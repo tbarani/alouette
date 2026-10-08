@@ -10,6 +10,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/io/pvd.h"
 #include "alouette/io/vti.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -180,18 +181,34 @@ int main(int argc, char** argv) {
     std::printf("alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
                 name.c_str(), Nx, Ny, dt, steps);
 
+    // ParaView time series: <out>/<name>_f<a>.pvd referencing the .vti frames.
+    // ParaView opens the .pvd and offers a time scrubber. PvdWriter is
+    // move-only (it owns an ofstream), so it must be emplace_back'd.
+    std::vector<alouette::PvdWriter> pvd;
+    pvd.reserve(static_cast<std::size_t>(solver.n_fields()));
+    for (int a = 0; a < solver.n_fields(); ++a) {
+      pvd.emplace_back(out_dir + "/" + name + "_f" + std::to_string(a) + ".pvd");
+    }
+
     for (long n = 0; n < steps; ++n) {
       solver.step();
       if (snap_every > 0 && (n + 1) % snap_every == 0) {
         for (int a = 0; a < solver.n_fields(); ++a) {
-          const std::string path =
-              out_dir + "/" + name + "_f" + std::to_string(a) + "_" +
-              std::to_string(n + 1) + ".vti";
-          alouette::write_vti_2d(path, "u" + std::to_string(a),
-                                 solver.field(a), 0.0, 0.0, grid.dx, grid.dy);
+          const std::string fname =
+              name + "_f" + std::to_string(a) + "_" + std::to_string(n + 1) +
+              ".vti";
+          alouette::write_vti_2d(out_dir + "/" + fname,
+                                 "u" + std::to_string(a), solver.field(a), 0.0,
+                                 0.0, grid.dx, grid.dy);
+          pvd[a].append(solver.time(), fname);
         }
       }
     }
+    for (auto& p : pvd) {
+      p.close();
+    }
+    std::printf("  output          = %s/%s_f*.pvd\n", out_dir.c_str(),
+                name.c_str());
 
     std::printf("  final time      = %g\n", solver.time());
     std::printf("  Lyapunov F      = %.12g\n", solver.lyapunov());

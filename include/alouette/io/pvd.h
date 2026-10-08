@@ -28,6 +28,14 @@ class PvdWriter {
 
   ~PvdWriter();
 
+  // Movable but not copyable (std::ofstream is non-copyable). Note: the
+  // destructor must be user-declared above for RAII, which suppresses the
+  // implicit moves, so they are restated explicitly here.
+  PvdWriter(PvdWriter&&) = default;
+  PvdWriter& operator=(PvdWriter&&) = default;
+  PvdWriter(const PvdWriter&) = delete;
+  PvdWriter& operator=(const PvdWriter&) = delete;
+
   // Append a time-series entry pointing to `vti_file` (relative or absolute).
   void append(double time, const std::string& vti_file);
 

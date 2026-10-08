@@ -273,6 +273,32 @@ ParaView from M0: hand-written `.vti` + parallel `.pvti` + `.pvd`. No VTK depend
 Microstructure input reads VTK legacy. At thousands of ranks, per-rank files bottleneck
 — I/O sits behind an interface so an aggregated path (HDF5/ADIOS2) can be added.
 
+### Visualization quick start
+```bash
+# Writes out_spinodal/spinodal_f0.pvd + 40 .vti frames (t=0..100):
+#   homogeneous noise -> spinodal amplification -> phases separate -> coarsening.
+./build/tests/spinodal_demo [out_dir] [steps] [snapshot_every]
+
+# Independent check with the REAL VTK reader (use this, don't trust the writer):
+./scripts/verify_vti.sh out_spinodal
+
+# Then open in ParaView:
+paraview out_spinodal/spinodal_f0.pvd
+```
+Run the demo *outside* the spack env (or from the project root) so output lands in
+`./out_spinodal`; under ctest it lands in `build/tests/`. The CLI does the same with
+`alouette phase_field_run --model free_energies/spinodal_ch.json --steps 2000 --dt 0.05
+--snapshot-every 50 --out out`.
+
+**`.vti` writer uses `format="ascii"` — do not switch to appended-binary.** An earlier
+revision wrote an appended-binary block that ParaView *refused to open*, while the then
+existing marker-only `test_vti` still passed. The binary form has several mutually
+dependent pieces (file-format `version`, `header_type` UInt32/UInt64, the 8-byte length
+prefix, the DataArray `offset`) and any error leaves the XML superficially well-formed.
+ASCII has no such coupling, round-trips exactly (`.17g`), and costs ~2.5x size, which is
+irrelevant for visualization. **Always verify output with `scripts/verify_vti.sh`** (real
+`vtkXMLImageDataReader`) rather than with a marker/regex check.
+
 ## Related prior art (reference only — NOT a dependency)
 - INL's **Marlin** (formerly **"Swift"**, `idaholab/swift` → `idaholab/marlin`): MOOSE +
   libTorch spectral solver; CH and Swift–Hohenberg examples. Dev: Daniel Schwen, LGPL-2.1.

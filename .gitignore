@@ -21,3 +21,8 @@ spack-install.log
 # python
 __pycache__/
 *.pyc
+
+# demo output artifacts
+out/
+out_vti_test.vti
+out_spinodal/

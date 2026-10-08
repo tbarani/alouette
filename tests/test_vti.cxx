@@ -11,6 +11,7 @@
 #include "alouette/io/vti.h"
 
 #include <cstdio>
+#include <locale>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -26,7 +27,8 @@ static int run() {
   }
 
   const std::string path = "out_vti_test.vti";
-  alouette::write_vti_2d(path, "phi", phi, 0.0, 0.0, 1.0, 1.0);
+  const std::string array_name = "phi";
+  alouette::write_vti_2d(path, array_name, phi, 0.0, 0.0, 1.0, 1.0);
 
   std::ifstream in(path, std::ios::binary);
   if (!in) {
@@ -47,19 +49,67 @@ static int run() {
     return 1;
   }
 
-  // The appended-data section starts the payload after an 8-byte length
-  // prefix. The file must be at least large enough to hold the doubles.
-  const std::size_t expected_min =
-      content.find("<AppendedData") + 8 + Nx * Ny * sizeof(double);
-  if (content.size() < expected_min) {
-    std::fprintf(stderr, "FAIL: .vti too small (%zu < %zu bytes)\n",
-                 content.size(), expected_min);
+  // The writer uses format="ascii" (no appended-binary section). Check the
+  // attributes ParaView needs and round-trip the payload back to values.
+  // NOTE: this test previously asserted an appended-binary block that
+  // ParaView actually refused to open, so the payload round-trip below is the
+  // check that matters -- a marker-only test can pass on a broken writer.
+  const std::string arr_attrs =
+      "<DataArray type=\"Float64\" Name=\"" + array_name + "\" format=\"ascii\"";
+  if (content.find(arr_attrs) == std::string::npos) {
+    std::fprintf(stderr,
+                 "FAIL: .vti missing the ascii DataArray declaration "
+                 "('%s'); ParaView will refuse to open it\n",
+                 arr_attrs.c_str());
+    return 1;
+  }
+
+  const std::size_t body = content.find("format=\"ascii\"", 0);
+  if (body == std::string::npos) {
+    std::fprintf(stderr, "FAIL: .vti has no ascii format attribute\n");
+    return 1;
+  }
+  const std::size_t open = content.find('>', body) + 1;
+  const std::size_t close = content.find("</DataArray>", open);
+  if (open == std::string::npos || close == std::string::npos ||
+      close < open) {
+    std::fprintf(stderr, "FAIL: .vti ascii DataArray is unterminated\n");
+    return 1;
+  }
+
+  std::istringstream pay(
+      content.substr(open, close - open));
+  pay.imbue(std::locale::classic());
+  pay >> std::skipws;
+  double v = 0.0;
+  std::size_t n = 0;
+  bool ok = true;
+  while (pay >> v) {
+    if (n >= static_cast<std::size_t>(Nx) * Ny) {
+      ok = false;
+      break;
+    }
+    // The test field is i + j*Nx, exactly representable.
+    const double want =
+        static_cast<double>(n % Nx) + static_cast<double>(n / Nx) * Nx;
+    if (v != want) {
+      std::fprintf(stderr, "FAIL: .vti payload[%zu] = %g, expected %g\n", n, v,
+                   want);
+      ok = false;
+    }
+    ++n;
+  }
+  if ((n != static_cast<std::size_t>(Nx) * Ny) || !ok) {
+    if (n != static_cast<std::size_t>(Nx) * Ny) {
+      std::fprintf(stderr, "FAIL: .vti payload has %zu values, expected %zu\n",
+                   n, static_cast<std::size_t>(Nx) * Ny);
+    }
     return 1;
   }
 
   std::remove(path.c_str());
 
-  std::printf("PASS: vti write + structural check\n");
+  std::printf("PASS: vti write + ascii payload round-trip (%zu values)\n", n);
   return 0;
 }
 

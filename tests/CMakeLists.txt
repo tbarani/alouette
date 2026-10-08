@@ -81,3 +81,14 @@ set_tests_properties(test_spectral_grid_convergence PROPERTIES TIMEOUT 120)
 
 alouette_add_pf_test(test_ch_dt_convergence)
 set_tests_properties(test_ch_dt_convergence PROPERTIES TIMEOUT 300)
+
+# --- Visualization demo -----------------------------------------------------
+# Writes a ParaView time series: out_spinodal/spinodal_f0.pvd + .vti frames.
+# Not a numerical gate; verifies the output writer and gives something to open
+# in ParaView. Also runnable standalone:
+#   ./spinodal_demo [out_dir] [steps] [snapshot_every]
+add_executable(spinodal_demo test_spinodal_demo.cxx)
+target_link_libraries(spinodal_demo PRIVATE alouette_core)
+add_dependencies(spinodal_demo alouette_core)
+add_test(NAME demo.spinodal_vti COMMAND spinodal_demo)
+set_tests_properties(demo.spinodal_vti PROPERTIES TIMEOUT 180)
