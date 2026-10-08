@@ -1,0 +1,27 @@
+# alouette — spack environment (single source of truth for prerequisites)
+#
+#   spack env create alouette spack.yaml
+#   spack env activate alouette
+#   spack install -j8
+#
+# spack 1.0 YAML gotchas: NO trailing colon on a spec (`- cmake@3.28`, not
+# `- cmake@3.28:` — the latter is parsed as a null value and fails schema
+# validation), and package names use hyphens even though repo dirs are underscored.
+# `spack concretize` is the cheap way to validate this file.
+#
+# tfel/mgis is the long build pole (CMake, pulls Fortran bindings): start it as a
+# background workstream early. openmpi@4.1 may be dropped in favour of the system
+# OpenMPI 4.1.6 to save build time.
+
+spack:
+  specs:
+    - cmake@3.28
+    - openmpi@4.1
+    - kokkos@4 +openmp ~cuda ~rocm ~sycl
+    - fftw@3.3.10 +mpi +openmp
+    - heffte@2.4.1 +fftw ~cuda ~mkl
+    - tfel@5
+    - mgis@3
+    - nlohmann-json
+    - py-sympy
+  view: true

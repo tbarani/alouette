@@ -1,0 +1,19 @@
+# build
+build/
+out/
+
+# spack
+.spack-env/
+spack.lock
+*.spack.lock
+
+# OS
+.DS_Store
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# spack install log
+spack-install.log

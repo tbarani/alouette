@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""
+codegen_free_energy.py — generate a C++ `Model` implementation from a
+free-energy JSON declaration.
+
+M1 schema (multi-field, mixed conserved / non-conserved):
+
+  {
+    "name": "double_well_ch",
+    "nonconserved": [],                       # Allen-Cahn order parameters
+    "conserved": ["phi"],                     # Cahn-Hilliard fields
+    "parameters": {"kappa": 1.0, "M": 1.0, "S": 4.0},
+    "helmholtz": "(phi**2 - 1)**2 / 4",        # bulk free-energy density f(u)
+    "gradient_coeff": {"phi": "kappa"},        # kappa_a
+    "mobility":       {"phi": "M"},            # M_a
+    "stabilization":  {"phi": "S"}             # S_a
+  }
+
+Field ordering is `nonconserved` first, then `conserved`, matching the
+`Model` interface (alouette/models/Model.h).
+
+Optional keys:
+
+  "bulk"    — alias for "helmholtz" (accepted for backward compatibility).
+  "source"  — {"<field>": "<expression in x, y, t>"} manufactured (MMS)
+              source term, emitted as the model's optional `source()`.
+
+The script sympy-parses f, differentiates it analytically, applies common
+subexpression elimination (CSE), and emits two files under <out_dir>:
+
+  free_energy_<name>.h
+  free_energy_<name>.cxx
+
+The generated class `FreeEnergy_<Name>` implements `alouette::Model`. The
+generated code is Kokkos-free (it reads/writes through `Field<T>::host`).
+"""
+import argparse
+import json
+import os
+import sys
+
+try:
+    import sympy as sp
+except ImportError:
+    sys.stderr.write(
+        "ERROR: sympy is required for free-energy codegen "
+        "(install via the spack env: `spack env activate alouette` "
+        "or `pip install sympy`).\n"
+    )
+    raise
+
+# Elementary functions we know how to render.
+FUNC_MAP = {
+    "exp": "std::exp",
+    "log": "std::log",
+    "sqrt": "std::sqrt",
+    "sin": "std::sin",
+    "cos": "std::cos",
+    "tanh": "std::tanh",
+    "Abs": "std::fabs",
+}
+
+
+def to_c(expr, sym_map):
+    """Render a sympy expression as a C++ double expression.
+
+    `sym_map` maps a sympy symbol name to the C++ text that accesses it
+    (e.g. "phi" -> "u[0].get().host(i, j)"). Symbol names not in the map
+    are emitted verbatim (used for CSE temporaries and x/y/t).
+    """
+    if expr.is_Number:
+        if expr.is_Integer:
+            return f"{int(expr)}.0"
+        if expr.is_Rational:
+            return f"({int(expr.p)}.0 / {int(expr.q)}.0)"
+        return f"{float(expr)!r}"
+    if expr.is_Symbol:
+        return sym_map.get(expr.name, expr.name)
+    if expr.is_Add:
+        return " + ".join(f"({to_c(a, sym_map)})" for a in expr.args)
+    if expr.is_Mul:
+        return " * ".join(f"({to_c(a, sym_map)})" for a in expr.args)
+    if expr.is_Pow:
+        base, exp = expr.as_base_exp()
+        if exp.is_Integer and 0 <= int(exp) <= 8:
+            return "(" + " * ".join(
+                f"({to_c(base, sym_map)})" for _ in range(int(exp))
+            ) + ")"
+        return f"std::pow({to_c(base, sym_map)}, {to_c(exp, sym_map)})"
+    name = type(expr).__name__
+    if name in FUNC_MAP:
+        return f"{FUNC_MAP[name]}({to_c(expr.args[0], sym_map)})"
+    raise ValueError(
+        f"codegen: unsupported expression node {name!r} in {expr}. "
+        "Simplify the free-energy expression or extend the codegen."
+    )
+
+
+def cse_block(exprs, sym_map, indent):
+    """Return (declaration_lines, [rendered_exprs]) with shared CSE."""
+    reps, reduced = sp.cse(exprs, optimizations="basic")
+    if not isinstance(reduced, (list, tuple)):
+        reduced = [reduced]
+    lines = [
+        f"{indent}const double {sym} = {to_c(sub, sym_map)};"
+        for sym, sub in reps
+    ]
+    return lines, [to_c(r, sym_map) for r in reduced]
+
+
+def resolve(params, value):
+    """Resolve a coefficient that may be a parameter name or a number."""
+    if isinstance(value, str):
+        if value not in params:
+            raise KeyError(f"codegen: unknown parameter {value!r}")
+        return float(params[value])
+    return float(value)
+
+
+def render_source_fn(cname, fields, source):
+    """Emit the optional manufactured-source member (or nothing)."""
+    if not source:
+        return ""
+    x, y, t = sp.symbols("x y t", real=True)
+    sym_map = {"x": "x", "y": "y", "t": "t"}
+    lines = [
+        f"void {cname}::source(int field, const SpectralGrid2D& grid,",
+        "                     double t, Field<double>& out) const {",
+        "  const int Nx = grid.Nx;",
+        "  const int Ny = grid.Ny;",
+        "  Runtime::for_each_2d(Nx, Ny, [&](Index2D ij) {",
+        "    const double x = static_cast<double>(ij.i) * grid.dx;",
+        "    const double y = static_cast<double>(ij.j) * grid.dy;",
+        "    double v = 0.0;",
+    ]
+    for a, fld in enumerate(fields):
+        if fld not in source:
+            continue
+        expr = sp.sympify(source[fld], locals={"x": x, "y": y, "t": t})
+        lines.append(f"    if (field == {a}) {{")
+        lines.append(f"      v = {to_c(expr, sym_map)};")
+        lines.append("    }")
+    lines += [
+        "    out.host(ij.i, ij.j) = v;",
+        "  });",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def emit_header(out_dir, name, cname, nc, ncon, has_source):
+    source_decl = ""
+    if has_source == "true":
+        source_decl = (
+            "  void source(int field, const SpectralGrid2D& grid, double t,\n"
+            "              Field<double>& out) const override;\n"
+        )
+    h = f"""// AUTO-GENERATED by tools/codegen_free_energy.py — do not edit by hand.
+#pragma once
+
+#include "alouette/models/Model.h"
+
+#include <complex>
+#include <string>
+
+namespace alouette {{
+namespace generated {{
+
+class {cname} final : public Model {{
+ public:
+  {cname}() = default;
+
+  int n_nonconserved() const override {{ return {nc}; }}
+  int n_conserved() const override {{ return {ncon}; }}
+
+  void linear_symbol(int field, const SpectralGrid2D& grid,
+                     Field<std::complex<double>>& L) const override;
+
+  void explicit_rhs(const ConstFields& u, const Fields& N) const override;
+
+  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+                        Field<std::complex<double>>& P) const override;
+
+  double stabilization(int field) const override;
+
+  double lyapunov(const ConstFields& u,
+                  const SpectralGrid2D& grid) const override;
+
+  bool conserves_mass(int field) const override;
+
+  bool has_source() const override {{ return {has_source}; }}
+
+{source_decl}
+  std::string name() const override {{ return "{name}"; }}
+}};
+
+}}  // namespace generated
+}}  // namespace alouette
+"""
+    with open(os.path.join(out_dir, f"free_energy_{name}.h"), "w") as f:
+        f.write(h)
+
+
+def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
+                derivs, kappas, mobilities, Ss, source):
+    nf = len(fields)
+
+    # ---- linear_symbol -----------------------------------------------------
+    lin = [
+        f"void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,",
+        "                              Field<std::complex<double>>& L) const {",
+        "  Runtime::for_each_2d(grid.Nx, grid.Ny, [&](Index2D ij) {",
+        "    const double k2 = grid.ksq(ij.i, ij.j);",
+        "    double s = 0.0;",
+        "    switch (field) {",
+    ]
+    for a, fld in enumerate(fields):
+        M, kap = mobilities[a], kappas[a]
+        if a < nc:  # non-conserved: -M kappa k^2
+            lin.append(f"      case {a}: s = -{M!r} * {kap!r} * k2; break;")
+        else:       # conserved: -M kappa k^4
+            lin.append(
+                f"      case {a}: s = -{M!r} * {kap!r} * k2 * k2; break;")
+    lin += [
+        "      default: s = 0.0; break;",
+        "    }",
+        "    L.host(ij.i, ij.j) = std::complex<double>(s, 0.0);",
+        "  });",
+        "}",
+    ]
+
+    # ---- nonlinear_symbol --------------------------------------------------
+    nls = [
+        f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,",
+        "                              Field<std::complex<double>>& P) const {",
+        "  Runtime::for_each_2d(grid.Nx, grid.Ny, [&](Index2D ij) {",
+        "    const double k2 = grid.ksq(ij.i, ij.j);",
+        "    double s = 1.0;",
+        "    switch (field) {",
+    ]
+    for a, fld in enumerate(fields):
+        if a < nc:
+            nls.append(f"      case {a}: s = 1.0; break;")
+        else:
+            nls.append(f"      case {a}: s = -{mobilities[a]!r} * k2; break;")
+    nls += [
+        "      default: s = 1.0; break;",
+        "    }",
+        "    P.host(ij.i, ij.j) = std::complex<double>(s, 0.0);",
+        "  });",
+        "}",
+    ]
+
+    # ---- explicit_rhs ------------------------------------------------------
+    sym_map = {fld: f"u[{a}].get().host(i, j)" for a, fld in enumerate(fields)}
+    local_exprs = []
+    for a, fld in enumerate(fields):
+        d = derivs[a]
+        if a < nc:   # non-conserved: -M df/du
+            local_exprs.append(-sp.Float(mobilities[a]) * d)
+        else:        # conserved: df/du  (the Laplacian is P_a)
+            local_exprs.append(d)
+    cse_lines, reduced = cse_block(local_exprs, sym_map, "    ")
+    er = [
+        f"void {cname}::explicit_rhs(const ConstFields& u,",
+        "                              const Fields& N) const {",
+        "  const int Nx = u[0].get().extent(0);",
+        "  const int Ny = u[0].get().extent(1);",
+        "  Runtime::for_each_2d(Nx, Ny, [&](Index2D ij) {",
+        "    const int i = ij.i;",
+        "    const int j = ij.j;",
+    ]
+    er += cse_lines
+    for a in range(nf):
+        er.append(f"    N[{a}].get().host(i, j) = {reduced[a]};")
+    er += ["  });", "}"]
+
+    # ---- stabilization -----------------------------------------------------
+    st = [
+        f"double {cname}::stabilization(int field) const {{",
+        f"  const double S[{nf}] = {{{', '.join(repr(s) for s in Ss)}}};",
+        f"  if (field < 0 || field >= {nf}) return S[0];",
+        "  return S[field];",
+        "}",
+    ]
+
+    # ---- conserves_mass ----------------------------------------------------
+    cm = [
+        f"bool {cname}::conserves_mass(int field) const {{",
+        f"  return field >= {nc};",
+        "}",
+    ]
+
+    # ---- lyapunov ----------------------------------------------------------
+    fsym = {fld: f"u[{a}].get().host(i, j)" for a, fld in enumerate(fields)}
+    f_lines, f_red = cse_block([bulk_expr], fsym, "      ")
+    ly = [
+        f"double {cname}::lyapunov(const ConstFields& u,",
+        "                          const SpectralGrid2D& grid) const {",
+        "  const int Nx = grid.Nx;",
+        "  const int Ny = grid.Ny;",
+        "  const double dx = grid.dx;",
+        "  const double dy = grid.dy;",
+        "  double sum = 0.0;",
+        "  for (int j = 0; j < Ny; ++j) {",
+        "    for (int i = 0; i < Nx; ++i) {",
+        "      const int ip = (i + 1) % Nx;",
+        "      const int im = (i - 1 + Nx) % Nx;",
+        "      const int jp = (j + 1) % Ny;",
+        "      const int jm = (j - 1 + Ny) % Ny;",
+    ]
+    ly += f_lines
+    ly.append(f"      const double f = {f_red[0]};")
+    ly.append("      double grad = 0.0;")
+    for a, fld in enumerate(fields):
+        ly += [
+            "      {",
+            f"        const double gx = (u[{a}].get().host(ip, j) - "
+            f"u[{a}].get().host(im, j)) / (2.0 * dx);",
+            f"        const double gy = (u[{a}].get().host(i, jp) - "
+            f"u[{a}].get().host(i, jm)) / (2.0 * dy);",
+            f"        grad += 0.5 * {kappas[a]!r} * (gx * gx + gy * gy);",
+            "      }",
+        ]
+    ly += [
+        "      sum += f + grad;",
+        "    }",
+        "  }",
+        "  return sum * dx * dy;",
+        "}",
+    ]
+
+    parts = [lin, nls, er, st, cm, ly]
+    src_fn = render_source_fn(cname, fields, source)
+    body = "\n\n".join("\n".join(p) for p in parts)
+    if src_fn:
+        body += "\n\n" + src_fn.rstrip("\n")
+
+    cpp = f"""// AUTO-GENERATED by tools/codegen_free_energy.py — do not edit by hand.
+#include "free_energy_{name}.h"
+
+#include "alouette/core/Runtime.h"
+#include "alouette/core/SpectralGrid.h"
+
+#include <cmath>
+#include <complex>
+
+namespace alouette {{
+namespace generated {{
+
+{body}
+
+}}  // namespace generated
+}}  // namespace alouette
+"""
+    with open(os.path.join(out_dir, f"free_energy_{name}.cxx"), "w") as f:
+        f.write(cpp)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("json_path", help="Input free-energy JSON")
+    p.add_argument("out_dir", help="Output directory for generated sources")
+    args = p.parse_args()
+
+    with open(args.json_path) as f:
+        spec = json.load(f)
+
+    name = spec["name"]
+    params = spec.get("parameters", {})
+    nonconserved = list(spec.get("nonconserved", []))
+    conserved = list(spec.get("conserved", []))
+    fields = nonconserved + conserved
+    nc, ncon = len(nonconserved), len(conserved)
+    if not fields:
+        sys.stderr.write("ERROR: free energy declares no fields.\n")
+        return 1
+
+    bulk_str = spec.get("helmholtz", spec.get("bulk"))
+    if bulk_str is None:
+        sys.stderr.write("ERROR: free energy needs 'helmholtz' (or 'bulk').\n")
+        return 1
+
+    grad = spec.get("gradient_coeff", {})
+    mob = spec.get("mobility", {})
+    stab = spec.get("stabilization", {})
+
+    kappas, mobilities, Ss = [], [], []
+    for fld in fields:
+        kappas.append(resolve(params, grad.get(fld, params.get("kappa", 1.0))))
+        mobilities.append(resolve(params, mob.get(fld, params.get("M", 1.0))))
+        Ss.append(resolve(params, stab.get(fld, params.get("S", 4.0))))
+
+    syms = {fld: sp.symbols(fld, real=True) for fld in fields}
+    bulk_expr = sp.sympify(bulk_str, locals=syms)
+    derivs = [sp.diff(bulk_expr, syms[fld]) for fld in fields]
+
+    cname = f"FreeEnergy_{name}"
+    source = spec.get("source")
+    os.makedirs(args.out_dir, exist_ok=True)
+    emit_header(args.out_dir, name, cname, nc, ncon,
+                "true" if source else "false")
+    emit_source(args.out_dir, name, cname, fields, nc, ncon, bulk_expr,
+                derivs, kappas, mobilities, Ss, source)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

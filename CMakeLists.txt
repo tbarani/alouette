@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.22)
+project(alouette
+  VERSION 0.1.0
+  LANGUAGES CXX
+  DESCRIPTION "Fourier-spectral phase-field + homogenization solver")
+
+# C++20 (MGIS 3 requires it; everyone else is happy with it)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Position-independent code (heFFTe/Kokkos/MPI want this)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Emit build/compile_commands.json for clangd / editor tooling.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Find packages ---------------------------------------------------------------
+# Kokkos and heFFTe are provided by the spack env. After
+#   spack env activate alouette && spack install
+# the env's view exposes KokkosConfig.cmake and HeffteConfig.cmake.
+find_package(Kokkos 4 REQUIRED)
+
+# heFFTe installs `HeffteConfig.cmake` (capital H) and exports the imported
+# target `Heffte::Heffte` (which pulls in the FFTW backend and MPI).
+find_package(Heffte 2.4 REQUIRED)
+
+# MPI is a transitive dep of heffte; surface it explicitly.
+find_package(MPI REQUIRED)
+
+# JSON for runtime input
+find_package(nlohmann_json 3 REQUIRED)
+
+# Local CMake modules (AlouetteCodegen.cmake)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+
+# Testing must be enabled before the subdirectories register their tests.
+include(CTest)
+enable_testing()
+
+# Codegen --------------------------------------------------------------------
+# tools/codegen_free_energy.py reads free_energies/*.json and emits
+# generated/free_energy_<name>.{h,cpp} into the build dir. The script
+# must be runnable at build time — it uses the spack-provided py-sympy
+# from the env.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+# Subdirectories -------------------------------------------------------------
+add_subdirectory(src)
+add_subdirectory(tests)
+
+# Convenience target
+add_custom_target(run-ctest
+  COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+  USES_TERMINAL)
