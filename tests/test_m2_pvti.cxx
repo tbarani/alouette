@@ -1,21 +1,20 @@
 // M2 gate 4: the parallel .pvti tiles the global grid without seams.
 //
-// Runs the M2 solver under `mpirun -np N`, has every rank write its own .vti
-// slab, and rank 0 writes the .pvti mosaic. Then verifies, analytically:
+// Runs the M2 solver under `mpirun -np N` and writes a snapshot through the
+// user-facing OutputSeries API (io/Output.h) -- the test describes WHAT to
+// save and lets the writer handle the .vti/.pvti split, the halo and the
+// collector. Then verifies:
 //
-//   * the piece extents are pairwise disjoint and their union is exactly the
-//     global WholeExtent (no gaps, no overlaps) — this is the "no seams" claim;
-//   * each piece file exists, declares the SAME global WholeExtent, and its
-//     Piece extent matches the .pvti entry;
-//   * the union of the pieces' data reproduces the global field.
+//   * the mosaic covers every global cell;
+//   * each piece declares the shared global WholeExtent;
+//   * the collector lists one entry pointing at the frame.
 //
 // The independent check with a real VTK reader is scripts/verify_vti.sh (the
 // project rule: never trust a hand-written writer without a real reader).
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/pvti.h"
-#include "alouette/io/vti.h"
+#include "alouette/io/Output.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -23,12 +22,13 @@
 
 #include <mpi.h>
 
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <array>
 #include <vector>
 
 namespace {
@@ -36,6 +36,28 @@ namespace {
 constexpr int kN = 64;
 constexpr double kL = 32.0;
 constexpr double kDt = 0.05;
+
+// Parse `Extent="a b c d 0 0"` occurrences out of a VTK XML body.
+std::vector<std::array<int, 4>> parse_extents(const std::string& body,
+                                              const std::string& key) {
+  std::vector<std::array<int, 4>> out;
+  std::size_t pos = 0;
+  while ((pos = body.find(key, pos)) != std::string::npos) {
+    std::istringstream ls(body.substr(pos + key.size()));
+    std::array<int, 4> e{};
+    ls >> e[0] >> e[1] >> e[2] >> e[3];
+    out.push_back(e);
+    pos += key.size();
+  }
+  return out;
+}
+
+std::string slurp(const std::string& path) {
+  std::ifstream in(path);
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
 
 }  // namespace
 
@@ -45,22 +67,16 @@ static int run(const std::string& out_dir) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
-  if (rank == 0) {
-    std::filesystem::create_directories(out_dir);
-  }
-  MPI_Barrier(MPI_COMM_WORLD);
-
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
 
+  // A smooth, position-dependent field so a transposed or shifted slab is
+  // visible rather than looking plausible.
   const int x0 = solver.local_x0();
   const int y0 = solver.local_y0();
   const int nx = solver.field(0).extent(0);
   const int ny = solver.field(0).extent(1);
-
-  // A smooth, position-dependent field so a transposed or shifted slab is
-  // visible rather than looking plausible.
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
       const double gx = static_cast<double>(x0 + i) / kN;
@@ -73,46 +89,46 @@ static int run(const std::string& out_dir) {
     solver.step();
   }
 
-  // Write the seamless mosaic (one-row halo exchanged inside the writer).
-  const std::string pvti = out_dir + "/m2_mosaic.pvti";
-  alouette::write_pvti_mosaic(pvti, "m2_slab", "u0",
-                              solver.field(0), kN, kN, x0, y0, 0.0, 0.0,
-                              kL / kN, kL / kN, alouette::Runtime::mpi_comm());
+  // The whole post-processing story, in four lines.
+  alouette::OutputSeries out(out_dir, "m2_mosaic",
+                             alouette::output_grid(solver.grid()),
+                             alouette::Runtime::mpi_comm());
+  out.add("u0", solver.field(0));
+  out.write(solver.time());
+  const std::string frame = out.frame_path(0);
+  const std::string pvd = out.collector_path();
 
   int failures = 0;
   if (rank == 0) {
-    // The tiling check is on the .pvti the writer actually produced, parsed
-    // back from disk rather than from the in-memory intent.
-    std::ifstream in(pvti);
-    if (!in) {
-      std::fprintf(stderr, "FAIL: %s was not written\n", pvti.c_str());
-      return 1;
+    // 1. the collector exists and points at the frame.
+    const std::string pvd_body = slurp(pvd);
+    const std::string frame_name = frame.substr(frame.find_last_of('/') + 1);
+    if (pvd_body.find(frame_name) == std::string::npos) {
+      std::fprintf(stderr, "FAIL: collector does not list %s\n",
+                   frame_name.c_str());
+      ++failures;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    const std::string body = ss.str();
 
-    // Extract the Piece extents and check coverage with the VTK shared-layer
-    // convention: a piece for rows [y0, y1] covers y0..y1, and adjacent pieces
-    // legitimately repeat one row.
-    std::vector<std::array<int, 4>> ext;
-    std::size_t pos = 0;
-    while ((pos = body.find("<Piece Extent=\"", pos)) != std::string::npos) {
-      std::istringstream ls(body.substr(pos + 15));
-      std::array<int, 4> e{};
-      ls >> e[0] >> e[1] >> e[2] >> e[3];
-      ext.push_back(e);
-      pos += 15;
-    }
+    // 2. the mosaic covers every global cell. For np==1 the frame is a .vti;
+    //    for np>1 it is a .pvti listing pieces that SHARE one point layer.
+    const std::string body = slurp(frame);
+    const bool is_pvti = frame.size() > 5 &&
+                         frame.compare(frame.size() - 5, 5, ".pvti") == 0;
+    const std::string key = is_pvti ? "<Piece Extent=\"" : "<Piece Extent=\"";
+    const auto ext = parse_extents(body, key);
     if (ext.empty()) {
-      std::fprintf(stderr, "FAIL: .pvti declares no pieces\n");
-      return 1;
+      std::fprintf(stderr, "FAIL: %s declares no pieces\n", frame.c_str());
+      ++failures;
     }
-
     std::vector<int> cover(static_cast<std::size_t>(kN) * kN, 0);
     for (const auto& e : ext) {
       for (int j = e[2]; j <= e[3]; ++j) {
         for (int i = e[0]; i <= e[1]; ++i) {
+          if (i < 0 || i >= kN || j < 0 || j >= kN) {
+            std::fprintf(stderr, "FAIL: piece leaves the global grid\n");
+            ++failures;
+            continue;
+          }
           ++cover[static_cast<std::size_t>(j) * kN + i];
         }
       }
@@ -121,23 +137,39 @@ static int run(const std::string& out_dir) {
     for (int c : cover) {
       if (c == 0) ++gaps;
     }
-    std::printf("mosaic: %zu pieces, %d uncovered cells (shared-layer "
-                "convention)\n",
+    std::printf("frame %s: %zu pieces, %d uncovered cells\n", frame_name.c_str(),
                 ext.size(), gaps);
     if (gaps != 0) {
-      std::fprintf(stderr, "FAIL: .pvti mosaic leaves %d cells uncovered\n",
-                   gaps);
+      std::fprintf(stderr, "FAIL: mosaic leaves %d cells uncovered\n", gaps);
       ++failures;
+    }
+
+    // 3. every piece declares the shared global WholeExtent.
+    const std::string whole = "WholeExtent=\"0 " + std::to_string(kN - 1) +
+                              " 0 " + std::to_string(kN - 1) + " 0 0\"";
+    const std::string dir = out_dir;
+    const std::string stem = frame_name.substr(0, frame_name.find_last_of('.'));
+    for (int r = 0; r < np; ++r) {
+      const std::string piece =
+          is_pvti ? dir + "/" + stem + "_r" + std::to_string(r) + ".vti" : frame;
+      const std::string pb = slurp(piece);
+      if (pb.empty()) {
+        std::fprintf(stderr, "FAIL: missing piece %s\n", piece.c_str());
+        ++failures;
+      } else if (pb.find(whole) == std::string::npos) {
+        std::fprintf(stderr, "FAIL: %s has the wrong WholeExtent\n",
+                     piece.c_str());
+        ++failures;
+      }
     }
   }
 
-  int total_failures = 0;
-  MPI_Allreduce(&failures, &total_failures, 1, MPI_INT, MPI_SUM,
-                MPI_COMM_WORLD);
-  if (rank == 0 && total_failures == 0) {
-    std::printf("PASS: M2 parallel .pvti mosaic covers the grid (np=%d)\n", np);
+  int total = 0;
+  MPI_Allreduce(&failures, &total, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+  if (rank == 0 && total == 0) {
+    std::printf("PASS: M2 parallel mosaic via OutputSeries (np=%d)\n", np);
   }
-  return total_failures == 0 ? 0 : 1;
+  return total == 0 ? 0 : 1;
 }
 
 int main(int argc, char** argv) {

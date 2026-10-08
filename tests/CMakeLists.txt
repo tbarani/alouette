@@ -133,6 +133,19 @@ target_link_libraries(test_m2_strong_scale PRIVATE alouette_core)
 add_dependencies(test_m2_strong_scale alouette_core)
 add_test(NAME m2.strong_scale COMMAND test_m2_strong_scale)
 set_tests_properties(m2.strong_scale PROPERTIES TIMEOUT 900)
+
+# --- Post-processing API -----------------------------------------------------
+# The user-facing snapshot API (io/Output.h): labels, output path, multi-array
+# frames, collector. Exercised single-rank and under the pencil decomposition.
+add_executable(test_io_output test_io_output.cxx)
+target_link_libraries(test_io_output PRIVATE alouette_core)
+add_dependencies(test_io_output alouette_core)
+add_test(NAME io.output_series_1 COMMAND test_io_output out_output_test_np1)
+add_test(NAME io.output_series_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_io_output> out_output_test_np4)
+foreach(np 1 4)
+  set_tests_properties(io.output_series_${np} PROPERTIES TIMEOUT 300)
+endforeach()
 # Writes a ParaView time series: out_spinodal/spinodal_f0.pvd + .vti frames.
 # Not a numerical gate; verifies the output writer and gives something to open
 # in ParaView. Also runnable standalone:

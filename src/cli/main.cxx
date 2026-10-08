@@ -10,7 +10,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/pvd.h"
+#include "alouette/io/Output.h"
 #include "alouette/io/vti.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -177,35 +177,29 @@ int main(int argc, char** argv) {
       init_noise(solver, grid, seed);
     }
 
-    std::filesystem::create_directories(out_dir);
     std::printf("alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
                 name.c_str(), Nx, Ny, dt, steps);
 
-    // ParaView time series: <out>/<name>_f<a>.pvd referencing the .vti frames.
-    // ParaView opens the .pvd and offers a time scrubber. PvdWriter is
-    // move-only (it owns an ofstream), so it must be emplace_back'd.
-    std::vector<alouette::PvdWriter> pvd;
-    pvd.reserve(static_cast<std::size_t>(solver.n_fields()));
+    // One series per field, through the post-processing API: the label names
+    // the files and the collector, and OutputSeries handles the frame
+    // numbering, the .pvd and the single-rank/.pvti split. Move-only, so it is
+    // emplace_back'd.
+    std::vector<alouette::OutputSeries> series;
+    series.reserve(static_cast<std::size_t>(solver.n_fields()));
     for (int a = 0; a < solver.n_fields(); ++a) {
-      pvd.emplace_back(out_dir + "/" + name + "_f" + std::to_string(a) + ".pvd");
+      const std::string label = name + "_f" + std::to_string(a);
+      series.emplace_back(out_dir, label, alouette::output_grid(solver.grid()),
+                          alouette::Runtime::mpi_comm());
+      series.back().add("u" + std::to_string(a), solver.field(a));
     }
 
     for (long n = 0; n < steps; ++n) {
       solver.step();
       if (snap_every > 0 && (n + 1) % snap_every == 0) {
-        for (int a = 0; a < solver.n_fields(); ++a) {
-          const std::string fname =
-              name + "_f" + std::to_string(a) + "_" + std::to_string(n + 1) +
-              ".vti";
-          alouette::write_vti_2d(out_dir + "/" + fname,
-                                 "u" + std::to_string(a), solver.field(a), 0.0,
-                                 0.0, grid.dx, grid.dy);
-          pvd[a].append(solver.time(), fname);
+        for (auto& s : series) {
+          s.write(solver.time());
         }
       }
-    }
-    for (auto& p : pvd) {
-      p.close();
     }
     std::printf("  output          = %s/%s_f*.pvd\n", out_dir.c_str(),
                 name.c_str());

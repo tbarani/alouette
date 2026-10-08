@@ -18,6 +18,11 @@ PvdWriter::~PvdWriter() { close(); }
 void PvdWriter::append(double time, const std::string& vti_file) {
   out_ << "    <DataSet timestep=\"" << time << "\" file=\"" << vti_file
        << "\"/>\n";
+  // Flush after every entry: the .pvd must be readable and valid at any
+  // moment, not only once the writer is destroyed. A long run that is killed
+  // should still leave a usable time series, and tests read the file while the
+  // series is still open.
+  out_.flush();
   ++count_;
 }
 

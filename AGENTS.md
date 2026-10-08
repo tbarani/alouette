@@ -319,6 +319,32 @@ ParaView from M0: hand-written `.vti` + parallel `.pvti` + `.pvd`. No VTK depend
 Microstructure input reads VTK legacy. At thousands of ranks, per-rank files bottleneck
 — I/O sits behind an interface so an aggregated path (HDF5/ADIOS2) can be added.
 
+### Snapshot API — use this, don't hand-roll file names
+`io/Output.h` is the user-facing post-processing API. Describe **what** to save; the
+writer handles the layout:
+
+```cpp
+alouette::OutputSeries out(out_dir, "spinodal",          // directory, label
+                           alouette::output_grid(solver.grid()),
+                           alouette::Runtime::mpi_comm());
+out.add("phi", solver.field(0)).add("psi", solver.field(1));
+for (...) { solver.step(); out.write(solver.time()); }
+```
+
+It creates the directory, names frames from the label (`spinodal_000000.vti`,
+zero-padded so lexicographic order is chronological), writes several labelled arrays
+into ONE frame, keeps one `.pvd` collector, and picks `.vti` (np=1) vs a `.pvti`
+mosaic + per-rank pieces (np>1) by itself. `out.frame_path(f)` / `out.collector_path()`
+give the paths so tests can assert on them.
+
+Rules that come with it:
+- **Take the grid from `output_grid(solver.grid())`**, never from your own
+  `SpectralGrid2D`: the integrator works on a copy, so the caller's grid has no
+  decomposition information (see the M2 gotchas above).
+- Fields must be the solver's own (local-slab) fields, and all the same size.
+- The lower-level `write_vti_2d*` / `write_pvti_*` functions are still there for the
+  cases that genuinely need them; new code should go through `OutputSeries`.
+
 ### Visualization quick start
 ```bash
 # Writes out_spinodal/spinodal_f0.pvd + 40 .vti frames (t=0..100):

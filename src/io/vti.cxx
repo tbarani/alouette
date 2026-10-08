@@ -5,59 +5,82 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace alouette {
 
-void write_vti_2d_slab(const std::string& path,
-                       const std::string& array_name,
-                       const Field<double>& field,
-                       int global_nx, int global_ny,
-                       int slab_x0, int slab_y0,
-                       double origin_x, double origin_y,
-                       double dx, double dy) {
-  const int lnx = field.extent(0);
-  const int lny = field.extent(1);
-  const std::size_t count = static_cast<std::size_t>(lnx) * lny;
+namespace {
 
+// Shared validation for the slab writers.
+void check_slab(const std::vector<NamedField>& fields, int global_nx,
+                int global_ny, int slab_x0, int slab_y0) {
   if (global_nx <= 0 || global_ny <= 0) {
     throw std::invalid_argument(
-        "write_vti_2d_slab: global extents must be positive");
+        "write_vti: global extents must be positive");
   }
+  if (fields.empty()) {
+    throw std::invalid_argument("write_vti: no fields given");
+  }
+  const int lnx = fields.front().data->extent(0);
+  const int lny = fields.front().data->extent(1);
   if (lnx <= 0 || lny <= 0) {
     throw std::invalid_argument(
-        "write_vti_2d_slab: refusing to write an empty slab (a rank owns no "
-        "cells; skip it rather than emitting an invalid Piece extent)");
+        "write_vti: refusing to write an empty slab (a rank owns no cells; "
+        "skip it rather than emitting an invalid Piece extent)");
+  }
+  for (const NamedField& f : fields) {
+    if (f.data == nullptr) {
+      throw std::invalid_argument("write_vti: null field pointer");
+    }
+    if (f.data->extent(0) != lnx || f.data->extent(1) != lny) {
+      throw std::invalid_argument(
+          "write_vti: all fields in one snapshot must share the same extents");
+    }
   }
   if (slab_x0 < 0 || slab_y0 < 0 || slab_x0 + lnx > global_nx ||
       slab_y0 + lny > global_ny) {
     throw std::invalid_argument(
-        "write_vti_2d_slab: slab [x0..x1]x[y0..y1] leaves the global grid");
+        "write_vti: the slab leaves the global grid");
   }
+}
 
-  // VTK XML ImageData, format="ascii".
-  //
-  // % .17g guarantees a double round-trips exactly.
-  const double* data = field.data();
+}  // namespace
 
+void write_vti_2d_slab_arrays(const std::string& path,
+                              const std::vector<NamedField>& fields,
+                              int global_nx, int global_ny, int slab_x0,
+                              int slab_y0, double origin_x, double origin_y,
+                              double dx, double dy) {
+  check_slab(fields, global_nx, global_ny, slab_x0, slab_y0);
+  const int lnx = fields.front().data->extent(0);
+  const int lny = fields.front().data->extent(1);
+  const std::size_t count = static_cast<std::size_t>(lnx) * lny;
+
+  // VTK XML ImageData, format="ascii". %.17g round-trips a double exactly.
   std::ostringstream xml;
   xml << "<?xml version=\"1.0\"?>\n";
   xml << "<VTKFile type=\"ImageData\" version=\"0.1\" "
          "byte_order=\"LittleEndian\">\n";
-  // WholeExtent is the GLOBAL grid for every rank; Piece Extent is this
-  // rank's slab, which is what makes the pieces a seamless mosaic.
+  // WholeExtent is the GLOBAL grid for every rank; Piece Extent is this rank's
+  // slab, which is what makes the pieces a seamless mosaic.
   xml << "  <ImageData WholeExtent=\"0 " << global_nx - 1 << " 0 "
       << global_ny - 1 << " 0 0\" Origin=\"" << origin_x << " " << origin_y
       << " 0\" Spacing=\"" << dx << " " << dy << " 1\">\n";
   xml << "    <Piece Extent=\"" << slab_x0 << " " << slab_x0 + lnx - 1 << " "
       << slab_y0 << " " << slab_y0 + lny - 1 << " 0 0\">\n";
-  xml << "      <PointData Scalars=\"" << array_name << "\">\n";
-  xml << "        <DataArray type=\"Float64\" Name=\"" << array_name
-      << "\" format=\"ascii\" NumberOfComponents=\"1\">\n";
+  // The first array is the default scalar; the rest are still selectable in
+  // ParaView's array list.
+  xml << "      <PointData Scalars=\"" << fields.front().name << "\">\n";
   xml << std::setprecision(17);
-  for (std::size_t k = 0; k < count; ++k) {
-    xml << " " << data[k];
+  for (const NamedField& f : fields) {
+    const double* data = f.data->data();
+    xml << "        <DataArray type=\"Float64\" Name=\"" << f.name
+        << "\" format=\"ascii\" NumberOfComponents=\"1\">\n";
+    for (std::size_t k = 0; k < count; ++k) {
+      xml << " " << data[k];
+    }
+    xml << "\n        </DataArray>\n";
   }
-  xml << "\n        </DataArray>\n";
   xml << "      </PointData>\n";
   xml << "      <CellData>\n";
   xml << "      </CellData>\n";
@@ -67,9 +90,18 @@ void write_vti_2d_slab(const std::string& path,
 
   std::ofstream out(path, std::ios::binary);
   if (!out) {
-    throw std::runtime_error("write_vti_2d_slab: cannot open " + path);
+    throw std::runtime_error("write_vti: cannot open " + path);
   }
   out << xml.str();
+}
+
+void write_vti_2d_slab(const std::string& path, const std::string& array_name,
+                       const Field<double>& field, int global_nx, int global_ny,
+                       int slab_x0, int slab_y0, double origin_x,
+                       double origin_y, double dx, double dy) {
+  const std::vector<NamedField> fields{{array_name, &field}};
+  write_vti_2d_slab_arrays(path, fields, global_nx, global_ny, slab_x0, slab_y0,
+                           origin_x, origin_y, dx, dy);
 }
 
 void write_vti_2d(const std::string& path, const std::string& array_name,

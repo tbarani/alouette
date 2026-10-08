@@ -7,6 +7,7 @@ add_library(alouette_core
   io/vti.cxx
   io/pvd.cxx
   io/pvti.cxx
+  io/Output.cxx
   time/StabilizedSemiImplicit.cxx
 )
 
