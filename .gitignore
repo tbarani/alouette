@@ -17,3 +17,7 @@ spack.lock
 
 # spack install log
 spack-install.log
+
+# python
+__pycache__/
+*.pyc
