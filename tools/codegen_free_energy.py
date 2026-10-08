@@ -126,11 +126,11 @@ def render_source_fn(cname, fields, source):
     lines = [
         f"void {cname}::source(int field, const SpectralGrid2D& grid,",
         "                     double t, Field<double>& out) const {",
-        "  const int Nx = grid.Nx;",
-        "  const int Ny = grid.Ny;",
+        "  const int Nx = out.extent(0);",
+        "  const int Ny = out.extent(1);",
         "  Runtime::for_each_2d(Nx, Ny, [&](Index2D ij) {",
-        "    const double x = static_cast<double>(ij.i) * grid.dx;",
-        "    const double y = static_cast<double>(ij.j) * grid.dy;",
+        "    const double x = static_cast<double>(grid.ox0 + ij.i) * grid.dx;",
+        "    const double y = static_cast<double>(grid.oy0 + ij.j) * grid.dy;",
         "    double v = 0.0;",
     ]
     for a, fld in enumerate(fields):
@@ -209,7 +209,7 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     lin = [
         f"void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,",
         "                              Field<std::complex<double>>& L) const {",
-        "  Runtime::for_each_2d(grid.Nx, grid.Ny, [&](Index2D ij) {",
+        "  Runtime::for_each_2d(L.extent(0), L.extent(1), [&](Index2D ij) {",
         "    const double k2 = grid.ksq(ij.i, ij.j);",
         "    double s = 0.0;",
         "    switch (field) {",
@@ -233,7 +233,7 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     nls = [
         f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,",
         "                              Field<std::complex<double>>& P) const {",
-        "  Runtime::for_each_2d(grid.Nx, grid.Ny, [&](Index2D ij) {",
+        "  Runtime::for_each_2d(P.extent(0), P.extent(1), [&](Index2D ij) {",
         "    const double k2 = grid.ksq(ij.i, ij.j);",
         "    double s = 1.0;",
         "    switch (field) {",

@@ -1,4 +1,4 @@
-// vti: hand-written ParaView ImageData (.vti) writer (M0).
+// vti: hand-written ParaView ImageData (.vti) writer.
 //
 // ParaView XML ImageData format spec:
 //   - VTKFile > ImageData
@@ -6,11 +6,18 @@
 //             Spacing="sx sy sz" Direction="...">
 //   - <Piece Extent="x0 x1 y0 y1 z0 z1">
 //   - <PointData Scalars="name">
-//   - <DataArray Name="..." type="Float64" format="appended" offset="0">
-//   - <AppendedData encoding="base64">_DATA_</AppendedData>
+//   - <DataArray Name="..." type="Float64" format="ascii">
 //
-// M0: 2D single-rank. We emit a single .vti file. 3D and parallel
-// .pvti pieces are M2 work.
+// The writer uses format="ascii" deliberately: the appended-binary form has
+// several mutually-dependent pieces (file version, header_type, the length
+// prefix, the DataArray offset) and getting any one wrong makes ParaView
+// refuse the file while leaving the XML superficially well-formed. See the
+// note in the .cxx.
+//
+// M2 adds the slab-aware overload: with the MPI pencil decomposition each rank
+// owns a sub-box of the global grid, so the file has to carry the global
+// WholeExtent and the local Piece Extent. The single-rank overload is kept
+// (and forwards with slab origin 0,0 and the field's own extents as global).
 //
 // Backend-agnostic: takes a Field<double>.
 #pragma once
@@ -24,10 +31,30 @@ namespace alouette {
 // Write a 2D real field to `path` as a ParaView .vti (XML ImageData).
 // The field is laid out (Nx, Ny) with axis-0 the row index.
 // The field is interpreted as a slice in the z=0 plane.
+//
+// This is the single-rank form: the field's own extents are the global
+// extents and the slab starts at (0, 0).
 void write_vti_2d(const std::string& path,
                   const std::string& array_name,
                   const Field<double>& field,
                   double origin_x, double origin_y,
                   double dx, double dy);
+
+// Slab-aware form used by the M2 pencil decomposition.
+//
+//   * `global_nx` x `global_ny` is the WHOLE grid (the ImageData
+//     WholeExtent), which is the same for every rank;
+//   * (`slab_x0`, `slab_y0`) is the global index of this rank's local (0, 0),
+//     and the field's own extents give the slab size (the Piece Extent).
+//
+// Each rank calls this with its own field and its own slab origin, so the
+// resulting per-rank files are the pieces of one .pvti mosaic.
+void write_vti_2d_slab(const std::string& path,
+                       const std::string& array_name,
+                       const Field<double>& field,
+                       int global_nx, int global_ny,
+                       int slab_x0, int slab_y0,
+                       double origin_x, double origin_y,
+                       double dx, double dy);
 
 }  // namespace alouette

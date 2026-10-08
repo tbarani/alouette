@@ -50,6 +50,16 @@ class StabilizedSemiImplicit {
     return u_.at(static_cast<std::size_t>(a));
   }
 
+  // The grid the solver actually uses, i.e. with ox0/oy0 set to this rank's
+  // pencil origin. Callers MUST use this (not their own grid) to learn the
+  // decomposition: the constructor works on a copy, so the grid passed in is
+  // never modified.
+  const SpectralGrid2D& grid() const { return grid_; }
+
+  // Global index of this rank's local (0,0) cell. Convenience over grid().
+  int local_x0() const { return grid_.ox0; }
+  int local_y0() const { return grid_.oy0; }
+
   // Advance one step. The model's manufactured source (if any) is added at
   // time `time()`.
   void step();
@@ -64,6 +74,13 @@ class StabilizedSemiImplicit {
   void apply_dealias(Field<std::complex<double>>& f) const;
   ConstFields ubl_view() const;
   Fields nloc_view();
+
+  // Lazily built global-layout machinery used only by lyapunov(). The declared
+  // Lyapunov functional has a real-space stencil (|grad u|^2), so it needs the
+  // contiguous global field; assembling it is deferred because it costs O(N^2)
+  // per field per rank and most runs never ask for it.
+  struct Gather;
+  void ensure_gather() const;
 
   SpectralGrid2D grid_;
   const Model* model_{nullptr};
@@ -87,6 +104,9 @@ class StabilizedSemiImplicit {
   std::unique_ptr<Field<std::complex<double>>> work_hat_;
   std::unique_ptr<Field<std::complex<double>>> in_cplx_;
   std::vector<double> S_;
+
+  // Defined in the .cxx (it needs GatherBox, which is a .cxx detail).
+  mutable std::unique_ptr<Gather> gather_;
 };
 
 }  // namespace alouette

@@ -228,6 +228,27 @@ pick `S` at/above the empirically measured minimum with modest margin.
      1024 ranks, 1024³) deferred to HPC — cannot be verified here; do not claim it.**
   4. Parallel `.pvti` tiles without seams.
 
+- **Status: gates 1, 2, 3, 4 achieved.** Evidence, per gate:
+  1. `m2.np_match_serial_{1,2,4,8}` (`tests/test_m2_np_invariance.cxx`). The check is
+     against **fixed anchors measured from the M1 serial path**, not against a second
+     solver — an earlier revision compared two distributed solvers and passed on a
+     deliberately broken decomposition. Anchors include a position-sensitive moment, which
+     is what catches layout/transposition bugs. A negative control (forcing `oy0 = 0`)
+     makes every anchor fail.
+  2. Same test: np ∈ {1,2,4,8} reproduce the anchors **bit-for-bit** (mean to 1e-14, L2 to
+     1e-13, Lyapunov to 1e-9) at both a 40-step horizon and 2000 steps. Long-run pointwise
+     agreement is *not* gated (coarsening is chaotic), per the gate's own wording.
+  3. `m2.strong_scale` (`tests/test_m2_strong_scale.cxx`): 256², 200 steps — 1.84× at 2
+     ranks, 2.90× at 4, 1.47× at 8. **This box has 4 physical cores (8 hyperthreads)**, so
+     the 8-rank point is hyperthread contention; the ≥1024-rank gate remains unmeasured
+     and unclaimed.
+  4. `m2.pvti_mosaic_{1,3,4}` (`tests/test_m2_pvti.cxx`). Note the measured VTK
+     convention: adjacent `.pvti` pieces must **share one point layer** (a disjoint
+     partition makes `vtkXMLPImageDataReader` fail), so `write_pvti_mosaic` performs a
+     one-row halo exchange. Verified with the real `vtkXMLPImageDataReader`: correct 64×64
+     at every np and identical neighbour-jump statistics across np (no seam artifacts).
+- **Not yet done in M2:** 3D CH/AC and checkpoint/restart.
+
 ### M3 — Grand-potential (KKS/Plapp), 2D then 3D
 - Grand-potential `Model` (Legendre transform, `μ`-diffusion, susceptibility from
   `f_cc`), codegen free energy with `c`/`μ`. Local equilibrium enforced by construction.

@@ -6,6 +6,7 @@ add_library(alouette_core
   fft/HeffteBackend.cxx
   io/vti.cxx
   io/pvd.cxx
+  io/pvti.cxx
   time/StabilizedSemiImplicit.cxx
 )
 

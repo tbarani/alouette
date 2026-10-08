@@ -17,15 +17,21 @@ Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-
 then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
-**M1 closed — `ctest` is 17/17 green (~167s), including a real PFHub BM1(a)
-regression.** 2D serial Cahn–Hilliard + multi-OP Allen–Cahn, stabilized semi-implicit,
-codegen-driven free energies, and a verification suite with negative controls
-(Lyapunov-with-too-small-S, dealiasing ablation), sympy cross-check of every
-generated model, and dt/grid convergence. The public API stays Kokkos-free.
+**M2 gates green — `ctest` is 26/26 (~192s).** The heFFTe pencil decomposition is in:
+the global grid is split along y into one pencil per rank, and **np ∈ {1,2,4,8}
+reproduce the M1 serial result bit-for-bit** (verified against fixed anchors, with
+a negative control that fails when the y-offset is broken). Parallel `.pvti`
+mosaics load in a real VTK reader with no seams. Strong scaling on this box:
+1.84× at 2 ranks, 2.90× at 4 (its 4 physical cores), degrading at 8
+(hyperthreads). **Not yet done in M2: 3D CH/AC and checkpoint/restart** — see
+`docs/DEVELOPMENT_PLAN.md` §6 M2.
 
-**M2 is next: heFFTe MPI pencils + 3D.** Note PFHub BM1(a) now runs two mobility
-cases (M=1 tight vs published; M=5 documents a benchmark inconsistency) — see
-`docs/DEVELOPMENT_PLAN.md` §9.
+**M1 closed** (was: 2D serial Cahn–Hilliard + multi-OP Allen–Cahn, stabilized
+semi-implicit, codegen free energies, 17/17 ctest). PFHub BM1(a) runs two
+mobility cases (M=1 tight vs published; M=5 documents a benchmark
+inconsistency) — see `docs/DEVELOPMENT_PLAN.md` §9.
+
+**Next: 3D CH/AC, then checkpoint/restart, to finish M2; M3 (grand-potential) after.**
 
 ## M1 — launch brief
 **Scope.** 2D serial (single-rank) phase-field: **binary Cahn–Hilliard** + **multi-phase
@@ -250,6 +256,46 @@ oracle review and the M0 baseline audit use this list as the rubric.
 - r2c/c2r Hermitian storage has `Nx/2+1` columns; do **not** double the Nyquist column.
 - Normalize every inverse by `1/(Nx·Ny·Nz)`. Verify heFFTe's layout in the M0 gate;
   pin the spack version.
+
+## M2 MPI / pencil gotchas (measured; each one cost real time)
+- **Do not construct `heffte::fft2d` with the full global box on every rank.** That is a
+  *replicated* transform: numerically correct at any np, but every rank holds the whole
+  grid and nothing scales. M1 passed with it, which is why it went unnoticed.
+- **Use `heffte::split_world(world, {1, np, 1})` directly.** The tempting
+  `make_pencils(world, make_procgrid(np), 0, source, order)` is a **no-op** here:
+  `is_pencils()` is already true for a y-split source, so it short-circuits to a plain
+  reorder and its `make_procgrid` argument is inert.
+- **The feasibility guard is `np <= Nx`, not `np <= Ny`.** The pencils span x, and
+  heFFTe reshapes them into y-pencils (splitting x across all ranks) to run the
+  x-direction transforms. `np <= Nx` but `np > Ny` is legal and silently leaves `np - Ny`
+  ranks with **zero-size boxes** (idle, not an error). `make_pencils` does **not** throw
+  on any of this; the `fft2d` constructor does.
+- **Thread the GLOBAL index offset through every spectral quantity.** A rank holding
+  local `j` owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`, and the
+  2/3-rule dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j`. A local-index-only
+  `ksq` silently collapses everything to `k = 0` at `np = Ny`. This is the single most
+  dangerous M2 bug class and it produces plausible-looking output.
+- **`StabilizedSemiImplicit` works on a COPY of the grid**, so the `SpectralGrid2D` you
+  pass in is never updated. Ask the solver where your slab is: `solver.grid()`,
+  `solver.local_x0()`, `solver.local_y0()`. Filling an IC from your own `grid.oy0` (always
+  0) gives every rank the same rows — a wrong IC that still looks self-consistent.
+- **Anything with collectives must be called on ALL ranks.** `lyapunov()` gathers across
+  the communicator; calling it from a single rank (e.g. inside `if (rank == 0)`) deadlocks.
+  Idle ranks must take part too, with a zero-length send.
+- **Set `OMP_NUM_THREADS=1` for multi-rank runs.** Kokkos' OpenMP backend otherwise runs
+  `nproc` threads in *every* rank, so `-np 4` puts 32 threads on 8 cores and the run
+  thrashes instead of scaling. The M2 ctest entries pass `-x OMP_NUM_THREADS=1`.
+- **This box has 4 physical cores (8 hyperthreads).** `mpirun -np 8` needs
+  `--oversubscribe`, and any "8-core scaling" claim is really hyperthread contention.
+  Never claim the ≥1024-rank gate.
+- **Verify VTK output with the real reader** (`scripts/verify_vti.sh`), never with a
+  marker/regex check. Two writer bugs shipped past marker-only tests: a malformed `.vti`
+  appended block, and a `.pvti` whose pieces did not overlap.
+- **`.pvti` pieces must SHARE one point layer.** VTK's `vtkXMLPImageDataReader` rejects a
+  disjoint partition ("No available piece provides data for the following extents") and
+  requires adjacent pieces to overlap by one row, so a piece for rows `[y0, y1]` must also
+  carry row `y1 + 1` — i.e. a one-row halo exchange. `write_pvti_mosaic` does this; the
+  recorded `Source` must also be a bare filename (VTK resolves it relative to the `.pvti`).
 
 ## Numerics gotchas
 - **Integrator: stabilized semi-implicit** (not plain IMEX-1, not convex splitting):

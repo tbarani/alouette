@@ -26,3 +26,4 @@ __pycache__/
 out/
 out_vti_test.vti
 out_spinodal/
+out_pvti_np*/

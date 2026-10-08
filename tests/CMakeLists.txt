@@ -82,7 +82,57 @@ set_tests_properties(test_spectral_grid_convergence PROPERTIES TIMEOUT 120)
 alouette_add_pf_test(test_ch_dt_convergence)
 set_tests_properties(test_ch_dt_convergence PROPERTIES TIMEOUT 300)
 
-# --- Visualization demo -----------------------------------------------------
+# --- M2 gates: MPI pencils -----------------------------------------------
+# Run under `mpirun -np N`; the test builds its own M1 serial reference over
+# MPI_COMM_SELF and compares the distributed result against it.
+#
+# OMP_NUM_THREADS=1 is essential: Kokkos' OpenMP backend otherwise runs
+# `nproc` (8) threads in EVERY rank, so `-np 4` would put 32 software threads
+# on 8 cores and the run would thrash rather than scale.
+add_executable(test_m2_np_invariance test_m2_np_invariance.cxx)
+target_link_libraries(test_m2_np_invariance PRIVATE alouette_core)
+add_dependencies(test_m2_np_invariance alouette_core)
+if(MPIEXEC_EXECUTABLE)
+  set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" -x OMP_NUM_THREADS=1)
+else()
+  set(ALOUETTE_MPIRUN "")
+endif()
+add_test(NAME m2.np_match_serial_1 COMMAND $<TARGET_FILE:test_m2_np_invariance>)
+add_test(NAME m2.np_match_serial_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
+         $<TARGET_FILE:test_m2_np_invariance>)
+add_test(NAME m2.np_match_serial_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_m2_np_invariance>)
+# np=8 needs oversubscription: this box has 4 physical cores (8 hyperthreads),
+# so Open MPI's default slot count refuses an 8-rank launch. Correctness is
+# what is gated here; the scaling gate is separate and is honest about the
+# 4-core reality.
+add_test(NAME m2.np_match_serial_8 COMMAND ${ALOUETTE_MPIRUN} --oversubscribe
+         -np 8 $<TARGET_FILE:test_m2_np_invariance>)
+foreach(np 1 2 4 8)
+  set_tests_properties(m2.np_match_serial_${np} PROPERTIES TIMEOUT 600)
+endforeach()
+
+# Gate 4: parallel .pvti mosaic has no seams. Run at several np so the tiling
+# logic is exercised for uneven splits too.
+add_executable(test_m2_pvti test_m2_pvti.cxx)
+target_link_libraries(test_m2_pvti PRIVATE alouette_core)
+add_dependencies(test_m2_pvti alouette_core)
+add_test(NAME m2.pvti_mosaic_1 COMMAND test_m2_pvti out_pvti_np1)
+add_test(NAME m2.pvti_mosaic_3 COMMAND ${ALOUETTE_MPIRUN} -np 3
+         $<TARGET_FILE:test_m2_pvti> out_pvti_np3)
+add_test(NAME m2.pvti_mosaic_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_m2_pvti> out_pvti_np4)
+foreach(np 1 3 4)
+  set_tests_properties(m2.pvti_mosaic_${np} PROPERTIES TIMEOUT 300)
+endforeach()
+
+# Gate 3: strong scaling. The test is its own driver (it shells out to mpirun
+# for each rank count), so ctest must NOT wrap it in mpirun.
+add_executable(test_m2_strong_scale test_m2_strong_scale.cxx)
+target_link_libraries(test_m2_strong_scale PRIVATE alouette_core)
+add_dependencies(test_m2_strong_scale alouette_core)
+add_test(NAME m2.strong_scale COMMAND test_m2_strong_scale)
+set_tests_properties(m2.strong_scale PROPERTIES TIMEOUT 900)
 # Writes a ParaView time series: out_spinodal/spinodal_f0.pvd + .vti frames.
 # Not a numerical gate; verifies the output writer and gives something to open
 # in ParaView. Also runnable standalone:
