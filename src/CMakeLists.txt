@@ -8,6 +8,7 @@ add_library(alouette_core
   io/pvd.cxx
   io/pvti.cxx
   io/Output.cxx
+  io/Checkpoint.cxx
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
 )

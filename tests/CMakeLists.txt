@@ -205,3 +205,10 @@ set_tests_properties(test_abm PROPERTIES TIMEOUT 300)
 # monotone, and the large-dt accuracy of each is measured.
 alouette_add_pf_test(test_abm_lyapunov)
 set_tests_properties(test_abm_lyapunov PROPERTIES TIMEOUT 900)
+
+# --- Checkpoint / restart (M2) ----------------------------------------------
+# The test is its own driver: it shells out to mpirun at np=1 and np=4, because
+# a cross-rank-count restart cannot be checked inside one MPI job (an np=4 job
+# has no np=1 solver to compare against). ctest must NOT wrap it in mpirun.
+alouette_add_pf_test(test_checkpoint)
+set_tests_properties(test_checkpoint PROPERTIES TIMEOUT 600)

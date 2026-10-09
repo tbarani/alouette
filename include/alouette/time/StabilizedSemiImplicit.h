@@ -34,6 +34,7 @@
 #include <complex>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace alouette {
@@ -108,6 +109,16 @@ class StabilizedSemiImplicit {
 
   // The declared Lyapunov functional evaluated on the current state.
   double lyapunov() const;
+
+  // Collective checkpoint/restart of the full solver state: every field and
+  // the clock. The file stores the GLOBAL field in canonical order, so a
+  // checkpoint written on np ranks restarts on any np. Collective over the
+  // solver's communicator -- every rank must call it. See io/Checkpoint.h.
+  //
+  // `load_checkpoint` is virtual so a multistep scheme can reset whatever
+  // extrapolation history it keeps (that history is not physical state).
+  void save_checkpoint(const std::string& path) const;
+  virtual void load_checkpoint(const std::string& path);
 
   void set_dealiasing(bool on) { dealias_ = on; }
   bool dealiasing() const { return dealias_; }

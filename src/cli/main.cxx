@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -55,7 +56,10 @@ void usage() {
   std::fprintf(stderr,
                "usage: alouette phase_field_run --model <json> --steps N "
                "--dt dt --out out/\n"
-               "  optional: --snapshot-every N  --seed K\n");
+               "  optional: --snapshot-every N  --seed K\n"
+               "            --restart <ckpt>          (continue from a checkpoint)\n"
+               "            --checkpoint <ckpt>       (write a checkpoint)\n"
+               "            --checkpoint-every N      (write every N steps)\n");
 }
 
 // Circular-grain initial condition for the multi-phase Allen-Cahn model:
@@ -100,7 +104,7 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
 
   int rc = 0;
-  {
+  try {
     std::string command;
     std::string model_json;
     std::string out_dir = "out";
@@ -108,6 +112,9 @@ int main(int argc, char** argv) {
     double dt = 1e-3;
     long snap_every = 0;
     unsigned seed = 12345u;
+    std::string restart_path;
+    std::string checkpoint_path;
+    long checkpoint_every = 0;
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -132,6 +139,12 @@ int main(int argc, char** argv) {
         snap_every = std::atol(next("--snapshot-every").c_str());
       } else if (arg == "--seed") {
         seed = static_cast<unsigned>(std::atol(next("--seed").c_str()));
+      } else if (arg == "--restart") {
+        restart_path = next("--restart");
+      } else if (arg == "--checkpoint") {
+        checkpoint_path = next("--checkpoint");
+      } else if (arg == "--checkpoint-every") {
+        checkpoint_every = std::atol(next("--checkpoint-every").c_str());
       }
     }
 
@@ -171,7 +184,11 @@ int main(int argc, char** argv) {
     alouette::SpectralGrid2D grid(Nx, Ny, Lx, Ly);
 
     alouette::StabilizedSemiImplicit solver(grid, *model, dt);
-    if (name == "grain_growth") {
+    if (!restart_path.empty()) {
+      // Continue an existing run: the checkpoint supplies the state, so the
+      // initial condition must NOT be laid down on top of it.
+      solver.load_checkpoint(restart_path);
+    } else if (name == "grain_growth") {
       init_grain(solver, grid);
     } else {
       init_noise(solver, grid, seed);
@@ -179,6 +196,10 @@ int main(int argc, char** argv) {
 
     std::printf("alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
                 name.c_str(), Nx, Ny, dt, steps);
+    if (!restart_path.empty()) {
+      std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
+                  solver.time());
+    }
 
     // One series per field, through the post-processing API: the label names
     // the files and the collector, and OutputSeries handles the frame
@@ -200,6 +221,14 @@ int main(int argc, char** argv) {
           s.write(solver.time());
         }
       }
+      if (!checkpoint_path.empty() && checkpoint_every > 0 &&
+          (n + 1) % checkpoint_every == 0) {
+        solver.save_checkpoint(checkpoint_path);
+      }
+    }
+    if (!checkpoint_path.empty() && checkpoint_every <= 0) {
+      solver.save_checkpoint(checkpoint_path);
+      std::printf("  checkpoint      = %s\n", checkpoint_path.c_str());
     }
     std::printf("  output          = %s/%s_f*.pvd\n", out_dir.c_str(),
                 name.c_str());
@@ -218,6 +247,12 @@ int main(int argc, char** argv) {
       std::printf("  field %d mean    = %.12g%s\n", a, mean,
                   model->conserves_mass(a) ? " (conserved)" : "");
     }
+  } catch (const std::exception& e) {
+    // Every failure path in alouette_core reports through exceptions (AGENTS.md
+    // rule 7). Without this the CLI aborted with a std::terminate + MPI
+    // backtrace, which hides the actual message.
+    std::fprintf(stderr, "alouette: %s\n", e.what());
+    rc = 1;
   }
 
   alouette::Runtime::finalize();

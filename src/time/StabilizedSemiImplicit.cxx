@@ -1,6 +1,7 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "alouette/core/Runtime.h"
+#include "alouette/io/Checkpoint.h"
 
 #include <mpi.h>
 
@@ -371,6 +372,35 @@ double StabilizedSemiImplicit::lyapunov() const {
     v.emplace_back(std::cref(f));
   }
   return model_->lyapunov(v, gather_->grid);
+}
+
+void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
+  std::vector<NamedField> fields;
+  fields.reserve(u_.size());
+  for (std::size_t a = 0; a < u_.size(); ++a) {
+    fields.push_back({"u" + std::to_string(a), &u_[a]});
+  }
+  write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
+                   Runtime::mpi_comm());
+}
+
+void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
+  std::vector<Field<double>*> fields;
+  fields.reserve(u_.size());
+  for (Field<double>& f : u_) {
+    fields.push_back(&f);
+  }
+  const CheckpointInfo info =
+      read_checkpoint(path, output_grid(grid_), fields, Runtime::mpi_comm());
+
+  // A restart into the wrong model would be numerically plausible and wrong,
+  // so refuse it. An empty name means the file predates this check.
+  if (!info.model.empty() && info.model != model_->name()) {
+    throw std::runtime_error("load_checkpoint: '" + path + "' holds model '" +
+                             info.model + "' but this solver runs '" +
+                             model_->name() + "'");
+  }
+  time_ = info.time;
 }
 
 }  // namespace alouette

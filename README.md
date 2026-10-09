@@ -17,21 +17,41 @@ A Fourier-spectral solver for **phase-field microstructure evolution** and
 
 ## Status
 
-**Pre-scaffold — no code yet.** This repository currently contains planning documents
-only. Implementation begins at milestone M0.
+**M0 and M1 closed; M2 gates 1–4 green (`ctest` 40/40, ~275s).**
 
-## Documents
+- 2D serial Cahn–Hilliard and multi-OP Allen–Cahn, on free energies generated from JSON.
+- heFFTe pencil decomposition: `np ∈ {1,2,4,8}` reproduce the serial anchors bit-for-bit.
+- 3D CH/AC, parallel `.pvti` mosaics (verified with a real VTK reader).
+- Marlin/PFHub cross-validation benchmarks under `benchmarks/`.
+- **Not yet done in M2:** checkpoint/restart. Then M3 (grand-potential).
 
-- `AGENTS.md` — how to work in this repo; environment facts; conventions.
-- `docs/DEVELOPMENT_PLAN.md` — **the implementation contract**: milestones M0–M8 with
-  numbered exit gates. Start here before writing any code.
-- `docs/PLAN_REVIEW.md` — historical critical review and the decisions taken.
+No GPU on this machine and only 4 physical cores, so the thousands-of-cores scaling gate
+and the GPU path (M7) are explicitly open and unclaimed.
 
-## Quick start (once M0 exists)
+## Quick start
 
 ```bash
-spack env create alouette spack.yaml && spack env activate alouette && spack install -j8
+# Activate the spack environment and point CMake at its view (see AGENTS.md).
+source /tmp/alouette_env.sh          # written by `spack env activate ... --sh`
+export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
+
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
+
+Run a phase-field simulation and open it in ParaView:
+
+```bash
+./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+    --steps 2000 --dt 0.05 --snapshot-every 50 --out out
+paraview out/spinodal_f0.pvd
+```
+
+## Documents
+
+- `AGENTS.md` — how to work in this repo; environment facts; conventions; gotchas.
+- `docs/DEVELOPMENT_PLAN.md` — **the implementation contract**: milestones M0–M8 with
+  numbered exit gates. Start here before writing any code.
+- `docs/PLAN_REVIEW.md` — historical critical review and the decisions taken.
+- `benchmarks/README.md` — cross-validation cases and how agreement is judged.
