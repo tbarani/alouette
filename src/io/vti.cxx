@@ -13,8 +13,9 @@ namespace {
 
 // Shared validation for the slab writers.
 void check_slab(const std::vector<NamedField>& fields, int global_nx,
-                int global_ny, int slab_x0, int slab_y0) {
-  if (global_nx <= 0 || global_ny <= 0) {
+                int global_ny, int global_nz, int slab_x0, int slab_y0,
+                int slab_z0) {
+  if (global_nx <= 0 || global_ny <= 0 || global_nz <= 0) {
     throw std::invalid_argument(
         "write_vti: global extents must be positive");
   }
@@ -23,7 +24,8 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
   }
   const int lnx = fields.front().data->extent(0);
   const int lny = fields.front().data->extent(1);
-  if (lnx <= 0 || lny <= 0) {
+  const int lnz = fields.front().data->extent(2);
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     throw std::invalid_argument(
         "write_vti: refusing to write an empty slab (a rank owns no cells; "
         "skip it rather than emitting an invalid Piece extent)");
@@ -32,29 +34,34 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
     if (f.data == nullptr) {
       throw std::invalid_argument("write_vti: null field pointer");
     }
-    if (f.data->extent(0) != lnx || f.data->extent(1) != lny) {
+    if (f.data->extent(0) != lnx || f.data->extent(1) != lny ||
+        f.data->extent(2) != lnz) {
       throw std::invalid_argument(
           "write_vti: all fields in one snapshot must share the same extents");
     }
   }
-  if (slab_x0 < 0 || slab_y0 < 0 || slab_x0 + lnx > global_nx ||
-      slab_y0 + lny > global_ny) {
-    throw std::invalid_argument(
-        "write_vti: the slab leaves the global grid");
+  if (slab_x0 < 0 || slab_y0 < 0 || slab_z0 < 0 ||
+      slab_x0 + lnx > global_nx || slab_y0 + lny > global_ny ||
+      slab_z0 + lnz > global_nz) {
+    throw std::invalid_argument("write_vti: the slab leaves the global grid");
   }
 }
 
 }  // namespace
 
-void write_vti_2d_slab_arrays(const std::string& path,
-                              const std::vector<NamedField>& fields,
-                              int global_nx, int global_ny, int slab_x0,
-                              int slab_y0, double origin_x, double origin_y,
-                              double dx, double dy) {
-  check_slab(fields, global_nx, global_ny, slab_x0, slab_y0);
+void write_vti_slab_arrays(const std::string& path,
+                           const std::vector<NamedField>& fields, int global_nx,
+                           int global_ny, int global_nz, int slab_x0,
+                           int slab_y0, int slab_z0, double origin_x,
+                           double origin_y, double origin_z, double dx,
+                           double dy, double dz) {
+  check_slab(fields, global_nx, global_ny, global_nz, slab_x0, slab_y0,
+             slab_z0);
   const int lnx = fields.front().data->extent(0);
   const int lny = fields.front().data->extent(1);
-  const std::size_t count = static_cast<std::size_t>(lnx) * lny;
+  const int lnz = fields.front().data->extent(2);
+  const std::size_t count =
+      static_cast<std::size_t>(lnx) * lny * lnz;
 
   // VTK XML ImageData, format="ascii". %.17g round-trips a double exactly.
   std::ostringstream xml;
@@ -64,10 +71,12 @@ void write_vti_2d_slab_arrays(const std::string& path,
   // WholeExtent is the GLOBAL grid for every rank; Piece Extent is this rank's
   // slab, which is what makes the pieces a seamless mosaic.
   xml << "  <ImageData WholeExtent=\"0 " << global_nx - 1 << " 0 "
-      << global_ny - 1 << " 0 0\" Origin=\"" << origin_x << " " << origin_y
-      << " 0\" Spacing=\"" << dx << " " << dy << " 1\">\n";
+      << global_ny - 1 << " 0 " << global_nz - 1 << "\" Origin=\"" << origin_x
+      << " " << origin_y << " " << origin_z << "\" Spacing=\"" << dx << " "
+      << dy << " " << dz << "\">\n";
   xml << "    <Piece Extent=\"" << slab_x0 << " " << slab_x0 + lnx - 1 << " "
-      << slab_y0 << " " << slab_y0 + lny - 1 << " 0 0\">\n";
+      << slab_y0 << " " << slab_y0 + lny - 1 << " " << slab_z0 << " "
+      << slab_z0 + lnz - 1 << "\">\n";
   // The first array is the default scalar; the rest are still selectable in
   // ParaView's array list.
   xml << "      <PointData Scalars=\"" << fields.front().name << "\">\n";
@@ -93,6 +102,15 @@ void write_vti_2d_slab_arrays(const std::string& path,
     throw std::runtime_error("write_vti: cannot open " + path);
   }
   out << xml.str();
+}
+
+void write_vti_2d_slab_arrays(const std::string& path,
+                              const std::vector<NamedField>& fields,
+                              int global_nx, int global_ny, int slab_x0,
+                              int slab_y0, double origin_x, double origin_y,
+                              double dx, double dy) {
+  write_vti_slab_arrays(path, fields, global_nx, global_ny, 1, slab_x0, slab_y0,
+                        0, origin_x, origin_y, 0.0, dx, dy, 1.0);
 }
 
 void write_vti_2d_slab(const std::string& path, const std::string& array_name,

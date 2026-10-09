@@ -176,3 +176,17 @@ add_test(NAME m2.three_d_ac_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
 foreach(np 1 4)
   set_tests_properties(m2.three_d_ac_${np} PROPERTIES TIMEOUT 900)
 endforeach()
+
+# --- 3D ParaView output -----------------------------------------------------
+# Writes a 3D snapshot series (single-rank .vti and, under mpirun, a .pvti
+# mosaic split along z) and checks the geometry and payload. The real VTK
+# reader check is scripts/verify_vti.sh.
+add_executable(test_io_output_3d test_io_output_3d.cxx)
+target_link_libraries(test_io_output_3d PRIVATE alouette_core)
+add_dependencies(test_io_output_3d alouette_core)
+add_test(NAME io.output_3d_1 COMMAND test_io_output_3d out_pvti_3d_np1)
+add_test(NAME io.output_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_io_output_3d> out_pvti_3d_np4)
+foreach(np 1 4)
+  set_tests_properties(io.output_3d_${np} PROPERTIES TIMEOUT 300)
+endforeach()

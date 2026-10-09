@@ -45,16 +45,22 @@ namespace alouette {
 struct OutputGrid {
   int global_nx{0};
   int global_ny{0};
+  int global_nz{1};  // 1 for a 2D problem
   double lx{0.0};
   double ly{0.0};
+  double lz{1.0};
   double origin_x{0.0};
   double origin_y{0.0};
+  double origin_z{0.0};
   int local_x0{0};
   int local_y0{0};
+  int local_z0{0};
 
   // Grid spacing (derived, so it can never disagree with the extents).
   double dx() const { return lx / static_cast<double>(global_nx); }
   double dy() const { return ly / static_cast<double>(global_ny); }
+  double dz() const { return lz / static_cast<double>(global_nz); }
+  bool is_3d() const { return global_nz > 1; }
 };
 
 // Build an OutputGrid from the solver's own grid. Use the SOLVER's grid (i.e.

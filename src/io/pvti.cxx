@@ -18,8 +18,10 @@ namespace {
 struct Box {
   int x0{0};
   int y0{0};
+  int z0{0};
   int nx{0};
   int ny{0};
+  int nz{1};
 };
 
 constexpr int kHaloTag = 7;
@@ -66,7 +68,8 @@ void write_pvti_2d(const std::string& path,
   xml << "    <PCellData/>\n";
   for (const PvtiPiece& p : pieces) {
     xml << "    <Piece Extent=\"" << p.x0 << " " << p.x1 << " " << p.y0 << " "
-        << p.y1 << " 0 0\" Source=\"" << p.source << "\"/>\n";
+        << p.y1 << " " << p.z0 << " " << p.z1 << "\" Source=\"" << p.source
+        << "\"/>\n";
   }
   xml << "  </PImageData>\n";
   xml << "</VTKFile>\n";
@@ -78,11 +81,59 @@ void write_pvti_2d(const std::string& path,
   out << xml.str();
 }
 
+void write_pvti_3d(const std::string& path,
+                   const std::vector<std::string>& array_names, int global_nx,
+                   int global_ny, int global_nz, double origin_x,
+                   double origin_y, double origin_z, double dx, double dy,
+                   double dz, const std::vector<PvtiPiece>& pieces) {
+  if (global_nx <= 0 || global_ny <= 0 || global_nz <= 0) {
+    throw std::invalid_argument(
+        "write_pvti_3d: global extents must be positive");
+  }
+  if (pieces.empty()) {
+    throw std::invalid_argument("write_pvti_3d: no pieces given");
+  }
+  if (array_names.empty()) {
+    throw std::invalid_argument("write_pvti_3d: no arrays given");
+  }
+
+  std::ostringstream xml;
+  xml << "<?xml version=\"1.0\"?>\n";
+  xml << "<VTKFile type=\"PImageData\" version=\"0.1\" "
+         "byte_order=\"LittleEndian\">\n";
+  xml << "  <PImageData WholeExtent=\"0 " << global_nx - 1 << " 0 "
+      << global_ny - 1 << " 0 " << global_nz - 1 << "\" GhostLevel=\"0\" "
+      << "Origin=\"" << origin_x << " " << origin_y << " " << origin_z
+      << "\" Spacing=\"" << dx << " " << dy << " " << dz << "\">\n";
+  xml << "    <PPointData Scalars=\"" << array_names.front() << "\">\n";
+  for (const std::string& n : array_names) {
+    xml << "      <PDataArray type=\"Float64\" Name=\"" << n
+        << "\" NumberOfComponents=\"1\"/>\n";
+  }
+  xml << "    </PPointData>\n";
+  xml << "    <PCellData/>\n";
+  for (const PvtiPiece& p : pieces) {
+    xml << "    <Piece Extent=\"" << p.x0 << " " << p.x1 << " " << p.y0 << " "
+        << p.y1 << " " << p.z0 << " " << p.z1 << "\" Source=\"" << p.source
+        << "\"/>\n";
+  }
+  xml << "  </PImageData>\n";
+  xml << "</VTKFile>\n";
+
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    throw std::runtime_error("write_pvti_3d: cannot open " + path);
+  }
+  out << xml.str();
+}
+
 void write_pvti_mosaic(const std::string& pvti_path,
                        const std::string& piece_prefix,
                        const std::vector<NamedField>& fields, int global_nx,
-                       int global_ny, int slab_x0, int slab_y0, double origin_x,
-                       double origin_y, double dx, double dy, void* mpi_comm) {
+                       int global_ny, int global_nz, int slab_x0, int slab_y0,
+                       int slab_z0, double origin_x, double origin_y,
+                       double origin_z, double dx, double dy, double dz,
+                       void* mpi_comm) {
   // reinterpreting because this is the documented void* <-> MPI_Comm boundary
   // (keeps mpi.h out of the public headers).
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
@@ -96,63 +147,95 @@ void write_pvti_mosaic(const std::string& pvti_path,
   }
   const int nx = fields.front().data->extent(0);
   const int ny = fields.front().data->extent(1);
-  if (nx <= 0 || ny <= 0) {
+  const int nz = fields.front().data->extent(2);
+  if (nx <= 0 || ny <= 0 || nz <= 0) {
     throw std::invalid_argument("write_pvti_mosaic: this rank owns no cells");
   }
   for (const NamedField& f : fields) {
-    if (f.data->extent(0) != nx || f.data->extent(1) != ny) {
+    if (f.data->extent(0) != nx || f.data->extent(1) != ny ||
+        f.data->extent(2) != nz) {
       throw std::invalid_argument(
           "write_pvti_mosaic: all fields must share the same extents");
     }
   }
 
-  Box mine{slab_x0, slab_y0, nx, ny};
+  Box mine{slab_x0, slab_y0, slab_z0, nx, ny, nz};
   std::vector<Box> boxes(static_cast<std::size_t>(np));
-  if (MPI_Allgather(&mine, 4, MPI_INT, boxes.data(), 4, MPI_INT, comm) !=
+  if (MPI_Allgather(&mine, 6, MPI_INT, boxes.data(), 6, MPI_INT, comm) !=
       MPI_SUCCESS) {
     throw std::runtime_error("write_pvti_mosaic: box exchange failed");
   }
+
+  // The decomposition splits y for a 2D grid and z for 3D, matching the pencil
+  // backend. The shared layer is the first layer of the next rank along the
+  // split axis.
+  const bool split_z = (global_nz > 1);
   for (const Box& b : boxes) {
-    if (b.ny <= 0) {
+    if (split_z ? (b.nz <= 0) : (b.ny <= 0)) {
       throw std::invalid_argument(
-          "write_pvti_mosaic: an idle rank (zero rows) cannot take part; the "
-          "mosaic needs np <= the y extent");
+          "write_pvti_mosaic: an idle rank (zero layers) cannot take part; "
+          "the mosaic needs np <= the extent of the split axis");
     }
   }
 
-  // VTK requires adjacent pieces to SHARE one point layer, so this rank's
-  // piece spans rows [slab_y0, next_slab_y0] inclusive. Filling that extra row
-  // needs the next rank's first row: a one-row halo, for every array.
-  //
   // EVERY rank calls the exchange, with MPI_PROC_NULL standing in for a
   // missing neighbour. Gating the call on "do I have a successor?" is wrong:
-  // the LAST rank still has to SEND its first row to its predecessor, and if
+  // the LAST rank still has to SEND its first layer to its predecessor, and if
   // it skips the call its predecessor waits for a message that never comes.
   const bool has_next = (rank + 1 < np);
   const int prev = (rank > 0) ? rank - 1 : MPI_PROC_NULL;
   const int next = has_next ? rank + 1 : MPI_PROC_NULL;
 
-  const int ext_ny = has_next ? ny + 1 : ny;
+  // Size of one layer (the halo payload).
+  const int layer = nx * ny;  // for a z-split
+
   std::vector<Field<double>> ext;
   ext.reserve(fields.size());
-  std::vector<double> next_first_row(static_cast<std::size_t>(nx), 0.0);
+  std::vector<double> halo(static_cast<std::size_t>(layer), 0.0);
+
   for (std::size_t a = 0; a < fields.size(); ++a) {
-    ext.emplace_back("pvti_ext", nx, ext_ny);
     const Field<double>& src = *fields[a].data;
-    for (int j = 0; j < ny; ++j) {
-      for (int i = 0; i < nx; ++i) {
-        ext[a].host(i, j) = src.host(i, j);
+    const int ext_nz = (split_z && has_next) ? nz + 1 : nz;
+    const int ext_ny = (!split_z && has_next) ? ny + 1 : ny;
+    ext.emplace_back("pvti_ext", nx, ext_ny, ext_nz);
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          ext[a].host(i, j, k) = src.host(i, j, k);
+        }
       }
     }
-    // Send my first row to my predecessor; receive my successor's first row.
-    if (MPI_Sendrecv(src.data(), nx, MPI_DOUBLE, prev, kHaloTag,
-                     next_first_row.data(), nx, MPI_DOUBLE, next, kHaloTag,
-                     comm, MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-      throw std::runtime_error("write_pvti_mosaic: halo exchange failed");
-    }
-    if (has_next) {
+
+    if (split_z) {
+      // Send my first z-plane (k = 0); receive my successor's first z-plane.
+      if (MPI_Sendrecv(src.data(), layer, MPI_DOUBLE, prev, kHaloTag,
+                       halo.data(), layer, MPI_DOUBLE, next, kHaloTag, comm,
+                       MPI_STATUS_IGNORE) != MPI_SUCCESS) {
+        throw std::runtime_error("write_pvti_mosaic: halo exchange failed");
+      }
+      if (has_next) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            ext[a].host(i, j, nz) = halo[static_cast<std::size_t>(j) * nx + i];
+          }
+        }
+      }
+    } else {
+      // 2D: send my first y-row (j = 0) over all k (only k = 0 exists).
+      std::vector<double> first_row(static_cast<std::size_t>(nx), 0.0);
       for (int i = 0; i < nx; ++i) {
-        ext[a].host(i, ny) = next_first_row[static_cast<std::size_t>(i)];
+        first_row[static_cast<std::size_t>(i)] = src.host(i, 0, 0);
+      }
+      std::vector<double> next_row(static_cast<std::size_t>(nx), 0.0);
+      if (MPI_Sendrecv(first_row.data(), nx, MPI_DOUBLE, prev, kHaloTag,
+                       next_row.data(), nx, MPI_DOUBLE, next, kHaloTag, comm,
+                       MPI_STATUS_IGNORE) != MPI_SUCCESS) {
+        throw std::runtime_error("write_pvti_mosaic: halo exchange failed");
+      }
+      if (has_next) {
+        for (int i = 0; i < nx; ++i) {
+          ext[a].host(i, ny, 0) = next_row[static_cast<std::size_t>(i)];
+        }
       }
     }
   }
@@ -169,8 +252,9 @@ void write_pvti_mosaic(const std::string& pvti_path,
   for (std::size_t a = 0; a < fields.size(); ++a) {
     ext_named.push_back({fields[a].name, &ext[a]});
   }
-  write_vti_2d_slab_arrays(piece_path, ext_named, global_nx, global_ny, slab_x0,
-                           slab_y0, origin_x, origin_y, dx, dy);
+  write_vti_slab_arrays(piece_path, ext_named, global_nx, global_ny, global_nz,
+                        slab_x0, slab_y0, slab_z0, origin_x, origin_y, origin_z,
+                        dx, dy, dz);
 
   if (rank == 0) {
     std::vector<std::string> names;
@@ -181,14 +265,32 @@ void write_pvti_mosaic(const std::string& pvti_path,
     std::vector<PvtiPiece> pieces;
     for (int r = 0; r < np; ++r) {
       const Box& b = boxes[static_cast<std::size_t>(r)];
-      // Shared-layer convention: extend to the next rank's first row.
-      const int y1 = (r + 1 < np) ? boxes[static_cast<std::size_t>(r + 1)].y0
-                                  : b.y0 + b.ny - 1;
-      pieces.push_back({b.x0, b.x0 + b.nx - 1, b.y0, y1,
-                        piece_prefix + "_r" + std::to_string(r) + ".vti"});
+      PvtiPiece p;
+      p.x0 = b.x0;
+      p.x1 = b.x0 + b.nx - 1;
+      p.y0 = b.y0;
+      p.z0 = b.z0;
+      if (split_z) {
+        p.y1 = b.y0 + b.ny - 1;
+        // Shared-layer convention: extend to the next rank's first z-plane.
+        p.z1 = (r + 1 < np) ? boxes[static_cast<std::size_t>(r + 1)].z0
+                            : b.z0 + b.nz - 1;
+      } else {
+        p.z1 = b.z0 + b.nz - 1;
+        p.y1 = (r + 1 < np) ? boxes[static_cast<std::size_t>(r + 1)].y0
+                            : b.y0 + b.ny - 1;
+      }
+      p.source = piece_prefix + "_r" + std::to_string(r) + ".vti";
+      pieces.push_back(p);
     }
-    write_pvti_2d(pvti_path, names, global_nx, global_ny, origin_x, origin_y,
-                  dx, dy, pieces);
+    // For 3D the collector needs the 3D form.
+    if (split_z) {
+      write_pvti_3d(pvti_path, names, global_nx, global_ny, global_nz, origin_x,
+                    origin_y, origin_z, dx, dy, dz, pieces);
+    } else {
+      write_pvti_2d(pvti_path, names, global_nx, global_ny, origin_x, origin_y,
+                    dx, dy, pieces);
+    }
   }
 
   // Guarantee the contract callers rely on: when this returns, the whole frame

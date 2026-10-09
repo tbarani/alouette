@@ -29,12 +29,16 @@ OutputGrid output_grid(const SpectralGrid2D& grid) {
   OutputGrid g;
   g.global_nx = grid.Nx;
   g.global_ny = grid.Ny;
+  g.global_nz = grid.Nz;
   g.lx = grid.Lx;
   g.ly = grid.Ly;
+  g.lz = grid.Lz;
   g.origin_x = 0.0;
   g.origin_y = 0.0;
+  g.origin_z = 0.0;
   g.local_x0 = grid.ox0;
   g.local_y0 = grid.oy0;
+  g.local_z0 = grid.oz0;
   return g;
 }
 
@@ -130,15 +134,17 @@ void OutputSeries::write(double time) {
   const std::string stem = frame_stem(label_, frame_);
 
   if (np_ == 1) {
-    write_vti_2d_slab_arrays(directory_ + "/" + stem + ".vti", fields_,
-                             grid_.global_nx, grid_.global_ny, grid_.local_x0,
-                             grid_.local_y0, grid_.origin_x, grid_.origin_y,
-                             grid_.dx(), grid_.dy());
+    write_vti_slab_arrays(directory_ + "/" + stem + ".vti", fields_,
+                          grid_.global_nx, grid_.global_ny, grid_.global_nz,
+                          grid_.local_x0, grid_.local_y0, grid_.local_z0,
+                          grid_.origin_x, grid_.origin_y, grid_.origin_z,
+                          grid_.dx(), grid_.dy(), grid_.dz());
   } else {
     write_pvti_mosaic(directory_ + "/" + stem + ".pvti", stem, fields_,
-                      grid_.global_nx, grid_.global_ny, grid_.local_x0,
-                      grid_.local_y0, grid_.origin_x, grid_.origin_y, grid_.dx(),
-                      grid_.dy(), mpi_comm_);
+                      grid_.global_nx, grid_.global_ny, grid_.global_nz,
+                      grid_.local_x0, grid_.local_y0, grid_.local_z0,
+                      grid_.origin_x, grid_.origin_y, grid_.origin_z,
+                      grid_.dx(), grid_.dy(), grid_.dz(), mpi_comm_);
   }
 
   if (rank_ == 0) {
