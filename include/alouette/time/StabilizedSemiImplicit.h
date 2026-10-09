@@ -25,6 +25,7 @@
 
 #include <complex>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace alouette {
@@ -44,6 +45,17 @@ class StabilizedSemiImplicit {
   double dt() const { return dt_; }
   double time() const { return time_; }
   void set_time(double t) { time_ = t; }
+
+  // Change the time step between steps. The stabilized semi-implicit update
+  // reads dt at each step, so changing it mid-run is safe; this exists so a
+  // caller can mirror an adaptive schedule (the Marlin / PFHub benchmarks use
+  // one).
+  void set_dt(double dt) {
+    if (!(dt > 0.0)) {
+      throw std::invalid_argument("StabilizedSemiImplicit::set_dt: dt > 0");
+    }
+    dt_ = dt;
+  }
 
   Field<double>& field(int a) { return u_.at(static_cast<std::size_t>(a)); }
   const Field<double>& field(int a) const {

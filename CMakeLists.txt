@@ -49,6 +49,11 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_subdirectory(src)
 add_subdirectory(tests)
 
+# Benchmark cases reproduced from external codes for cross-validation.
+# Built by default (they are small), but registered as ctest tests only for the
+# ones that are cheap enough; the rest are run by hand via benchmarks/README.md.
+add_subdirectory(benchmarks)
+
 # Convenience target
 add_custom_target(run-ctest
   COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
