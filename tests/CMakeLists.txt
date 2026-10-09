@@ -34,6 +34,10 @@ function(alouette_add_pf_test tname)
   add_executable(${tname} ${tname}.cxx)
   target_link_libraries(${tname} PRIVATE alouette_core)
   add_dependencies(${tname} alouette_core)
+  # tests/reference holds the checked-in reference tables (gold.h, and the
+  # sympy cross-check table).
+  target_include_directories(${tname} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
   add_test(NAME ${tname} COMMAND ${tname})
 endfunction()
 
@@ -170,6 +174,8 @@ endforeach()
 add_executable(test_m2_3d_ac test_m2_3d_ac.cxx)
 target_link_libraries(test_m2_3d_ac PRIVATE alouette_core)
 add_dependencies(test_m2_3d_ac alouette_core)
+target_include_directories(test_m2_3d_ac PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME m2.three_d_ac_1 COMMAND test_m2_3d_ac)
 add_test(NAME m2.three_d_ac_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
          $<TARGET_FILE:test_m2_3d_ac>)

@@ -201,6 +201,26 @@ oracle review and the M0 baseline audit use this list as the rubric.
    product, norm, and Anderson-least-squares weight is a `MPI_Allreduce` over
    the full grid. Per-rank sums are a correctness bug.
 
+### Gold samples (`tests/reference/gold.h`)
+
+A gate that only prints PASS/FAIL hides *what* was computed, so a slow drift or a sign
+error can sit behind a loose tolerance. The physically significant tests therefore sample
+one or more quantities at a defined point and check them against a stored reference,
+printing both:
+
+```
+GOLD spinodal.peak_rate_sigma   computed=1.99900044847  reference=2  rel=5.00e-04 ok
+GOLD ac_shrink.r2_slope         computed=-2.03615437241 reference=-2 rel=1.81e-02 ok
+GOLD pfhub_bm1.F_at_t5_M5       computed=316.431334113  reference=316.434 rel=8.42e-06 ok
+```
+
+`gold::check` is relative, `gold::check_abs` absolute, `gold::record` prints without
+gating. Rules: the reference must be something you can **defend** (an analytic result, an
+independently recomputed number, or a published benchmark value) — not merely "what the
+code printed last time". Where it is the latter, say so in a comment and tie the tolerance
+to the discretisation error that justifies it. A gold sample is an *addition* to the
+test's own assertion, never a replacement for it.
+
 ### Current audit (M0 baseline, verified)
 - **No `using namespace` in `include/` or `src/`** — every symbol is qualified.
 - **No raw `new` / `delete`** anywhere in `include/` or `src/`. Every resource is

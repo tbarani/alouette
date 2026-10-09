@@ -18,6 +18,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
+
+#include "gold.h"
 #include <vector>
 
 namespace {
@@ -50,6 +53,10 @@ static int run() {
   std::size_t next = 0;
   const int total = static_cast<int>(std::lround(sample_times.back() / kDt));
   int bad = 0;
+  int gold_fail = 0;
+  // Stored L2 error against the MANUFACTURED solution at each sample time.
+  const double gold_l2[] = {4.63098539838e-05, 6.77382859785e-05,
+                             8.05349816584e-05};
   for (int n = 1; n <= total; ++n) {
     solver.step();
     if (next < sample_times.size() &&
@@ -65,13 +72,18 @@ static int run() {
       }
       const double l2 = std::sqrt(s / static_cast<double>(kN) / kN);
       std::printf("  t=%.2f  L2=%.6e (tol %.1e)\n", solver.time(), l2, kTol);
+      if (next < 3) {
+        gold_fail |= gold::check(
+            (std::string("mms_ac.L2_t") + std::to_string(next)).c_str(), l2,
+            gold_l2[next], 1e-6);
+      }
       if (l2 > kTol) {
         bad = 1;
       }
       ++next;
     }
   }
-  if (bad) {
+  if (bad || gold_fail != 0) {
     std::fprintf(stderr, "FAIL: MMS AC L2 above tolerance\n");
     return 1;
   }

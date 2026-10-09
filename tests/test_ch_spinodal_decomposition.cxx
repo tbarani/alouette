@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "gold.h"
+
 namespace {
 constexpr int kN = 64;
 constexpr double kTwoPi = 6.283185307179586;
@@ -101,6 +103,16 @@ static int run() {
   std::printf("worst non-peak rel rate err = %.3e (tol %.2f)\n", worst_rel,
               kTol);
 
+  // Gold samples: the two quantities that carry the physics. The references
+  // are ANALYTIC (sigma(k) = -M k^2 (f''(phi0) + kappa k^2) with
+  // f''(phi0) = -1), so this is a real physical check, not a snapshot.
+  int gold_fail = 0;
+  gold_fail |= gold::check("spinodal.peak_rate_sigma", peak_rate,
+                           sigma_peak_analytic, kTol);
+  gold_fail |= gold::check("spinodal.peak_wavenumber_k", peak_mode,
+                           k_peak_analytic, kTol);
+  gold_fail |= gold::check_abs("spinodal.worst_rate_err", worst_rel, 0.0, kTol);
+
   if (peak_k_err > kTol) {
     std::fprintf(stderr, "FAIL: peak wavenumber error %.3e > %.3f\n",
                  peak_k_err, kTol);
@@ -114,6 +126,10 @@ static int run() {
   if (worst_rel > kTol) {
     std::fprintf(stderr, "FAIL: spinodal growth-rate error %.3e > %.3f\n",
                  worst_rel, kTol);
+    return 1;
+  }
+  if (gold_fail != 0) {
+    std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     return 1;
   }
   std::printf("PASS: CH spinodal decomposition (peak wavenumber + rate within 2%)\n");

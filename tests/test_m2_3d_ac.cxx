@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+
+#include "gold.h"
 #include <vector>
 
 namespace {
@@ -153,6 +155,12 @@ static int run() {
                 monotone ? "yes" : "NO");
   }
 
+  // Gold sample: the measured R^2 slope against the ANALYTIC -4 M kappa for a
+  // sphere (twice the 2D circle value, which is what makes this a 3D check).
+  int gold_fail = 0;
+  gold_fail |= gold::check("ac_3d_sphere.r2_slope", slope, kExpectedSlope,
+                           kSlopeTol);
+
   if (!std::isfinite(slope) || rel > kSlopeTol) {
     if (rank == 0) {
       std::fprintf(stderr,
@@ -170,6 +178,12 @@ static int run() {
   if (!monotone) {
     if (rank == 0) {
       std::fprintf(stderr, "FAIL: 3D AC Lyapunov is not non-increasing\n");
+    }
+    ++failures;
+  }
+  if (gold_fail != 0) {
+    if (rank == 0) {
+      std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     }
     ++failures;
   }

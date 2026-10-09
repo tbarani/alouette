@@ -34,6 +34,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+
+#include "gold.h"
 #include <vector>
 
 namespace {
@@ -124,9 +126,20 @@ int shrinkage_case() {
 
   std::printf("grain shrink: R0=%.2f slope=%.5f expected=%.5f rel=%.3e\n", kR0,
               slope, expected, rel);
+
+  // Gold sample: the measured R^2 slope against the ANALYTIC -2 M kappa. This
+  // is the curvature-driven-shrinkage law itself, so the reference is a
+  // physical result rather than a snapshot.
+  const int gold_fail = gold::check("ac_shrink.r2_slope", slope, expected,
+                                    kSlopeTol);
+
   if (!std::isfinite(slope) || rel > kSlopeTol) {
     std::fprintf(stderr, "FAIL: R^2 slope %.5f off by %.3e > %.3f\n", slope,
                  rel, kSlopeTol);
+    return 1;
+  }
+  if (gold_fail != 0) {
+    std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     return 1;
   }
   return 0;

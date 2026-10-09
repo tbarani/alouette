@@ -16,6 +16,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "gold.h"
+
 namespace {
 constexpr int kN = 64;
 constexpr int kSteps = 10000;
@@ -65,12 +67,29 @@ static int run() {
   const double rel = std::abs(m1 - m0) / std::max(scale, 1e-30);
   std::printf("CH mass: mean0=%.15e mean1=%.15e rel=%.3e (tol %.1e)\n", m0,
               m1, rel, kMassTol);
+
+  // Gold samples: the conserved mean itself, and the L2 scale of the field.
+  // The references are the values this deterministic IC (fixed seed, fixed
+  // grid) has always produced; a change in the discretisation or integrator
+  // shows up as a drift here. The mean is ~1e-16, so it is checked absolutely.
+  int gold_fail = 0;
+  gold_fail |=
+      gold::check_abs("ch_mass.mean_start", m0, -1.1578601575787e-16, 1e-15);
+  gold_fail |=
+      gold::check_abs("ch_mass.mean_end", m1, -2.8758462625178e-17, 1e-15);
+  gold_fail |= gold::check("ch_mass.field_l2", scale, 8.1649658092805e-02, 1e-9);
+  gold_fail |= gold::check_abs("ch_mass.drift", rel, 0.0, kMassTol);
+
   if (!std::isfinite(m1)) {
     std::fprintf(stderr, "FAIL: mass is not finite\n");
     return 1;
   }
   if (rel > kMassTol) {
     std::fprintf(stderr, "FAIL: mass drift %.3e > %.1e\n", rel, kMassTol);
+    return 1;
+  }
+  if (gold_fail != 0) {
+    std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     return 1;
   }
   std::printf("PASS: CH mass conservation over %d steps\n", kSteps);

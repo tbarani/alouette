@@ -27,6 +27,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
+
+#include "gold.h"
 #include <vector>
 
 namespace {
@@ -63,6 +66,12 @@ static int run() {
   std::size_t next = 0;
   const int total = static_cast<int>(std::lround(sample_times.back() / kDt));
   int bad = 0;
+  int gold_fail = 0;
+  // Stored L2 error of the numerical solution against the CLOSED-FORM
+  // solution at each sample time. These are regression anchors: the reference
+  // is analytic, so the error should stay at the scheme's truncation level.
+  const double gold_l2[] = {1.63124229808e-08, 3.43035317404e-08,
+                             5.41037573842e-08};
   for (int n = 1; n <= total; ++n) {
     solver.step();
     if (next < sample_times.size() &&
@@ -78,13 +87,18 @@ static int run() {
       }
       const double l2 = std::sqrt(s / static_cast<double>(kN) / kN);
       std::printf("  t=%.2f  L2=%.6e (tol %.1e)\n", solver.time(), l2, kTol);
+      if (next < 3) {
+        gold_fail |= gold::check(
+            (std::string("ch_linear.L2_t") + std::to_string(next)).c_str(), l2,
+            gold_l2[next], 1e-6);
+      }
       if (l2 > kTol) {
         bad = 1;
       }
       ++next;
     }
   }
-  if (bad) {
+  if (bad || gold_fail != 0) {
     std::fprintf(stderr, "FAIL: linear-mode CH L2 above tolerance\n");
     return 1;
   }

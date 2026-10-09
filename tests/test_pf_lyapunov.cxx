@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "gold.h"
+
 namespace {
 constexpr int kN = 64;
 constexpr double kTwoPi = 6.283185307179586;
@@ -65,8 +67,21 @@ static int ch_case() {
   const double tol = kRiseTol * (std::abs(r.F0) + 1.0);
   std::printf("CH lyapunov: F0=%.12g F1=%.12g max_rise=%.3e (tol %.1e)\n",
               r.F0, r.F1, r.Fmax_rise, tol);
+  // Gold samples: the endpoints of the decay curve. The reference is the
+  // value this deterministic IC has always produced; a change in the
+  // discretisation or integrator shows up here even if the monotonicity
+  // assertion still passes.
+  int gold_fail = 0;
+  gold_fail |= gold::check("ch_lyap.F_start", r.F0, 1.0092334604300e+01, 1e-9);
+  gold_fail |= gold::check("ch_lyap.F_end", r.F1, 9.8698752529900e+00, 1e-8);
+  gold_fail |= gold::check_abs("ch_lyap.max_rise", r.Fmax_rise, 0.0, tol);
+
   if (r.Fmax_rise > tol) {
     std::fprintf(stderr, "FAIL: CH Lyapunov increased by %.3e\n", r.Fmax_rise);
+    return 1;
+  }
+  if (gold_fail != 0) {
+    std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     return 1;
   }
   return 0;
@@ -96,8 +111,17 @@ static int ac_case() {
   const double tol = kRiseTol * (std::abs(r.F0) + 1.0);
   std::printf("AC lyapunov: F0=%.12g F1=%.12g max_rise=%.3e (tol %.1e)\n",
               r.F0, r.F1, r.Fmax_rise, tol);
+  int gold_fail = 0;
+  gold_fail |= gold::check("ac_lyap.F_start", r.F0, 3.3431655848900e+01, 1e-9);
+  gold_fail |= gold::check("ac_lyap.F_end", r.F1, 2.9608813203300e+01, 1e-8);
+  gold_fail |= gold::check_abs("ac_lyap.max_rise", r.Fmax_rise, 0.0, tol);
+
   if (r.Fmax_rise > tol) {
     std::fprintf(stderr, "FAIL: AC Lyapunov increased by %.3e\n", r.Fmax_rise);
+    return 1;
+  }
+  if (gold_fail != 0) {
+    std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     return 1;
   }
   return 0;

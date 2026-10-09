@@ -90,6 +90,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "gold.h"
+
 namespace {
 
 constexpr double kL = 200.0;
@@ -232,7 +234,12 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Case B: tabulated M=5 -- documents the spec/reference inconsistency.
+  // Case B: tabulated M=5 -- the value the PFHub reference curves actually
+  // report. NOTE: the reference curves (see benchmarks/01_spinodal_decomposition)
+  // show that the published 318.8273928 is F(t=1), not F(t=5); at t=5 the
+  // reference cluster is {316.390, 316.416, 316.434, 316.450, 316.990, 317.399},
+  // and M=5 lands inside it. The gate below is therefore checked against that
+  // cluster, not against the t=1 value.
   {
     alouette::generated::FreeEnergy_pfhub_bm1 model;
     const double F5 = run_dynamics(model, 5.0);
@@ -243,6 +250,10 @@ int main(int argc, char** argv) {
       std::printf("BM1 t=5 (M=5, tabulated) vs converged %.4f: rel=%.3e "
                   "(tol %.1e)\n",
                   kF5M5Ref, rel, kF5M5RelTol);
+      // Gold: the measured F(5) against the t=5 reference cluster's median
+      // (316.434, from the Marlin/PFHub curves). This is the benchmark value,
+      // so the readout is directly comparable with the published data.
+      rc |= gold::check("pfhub_bm1.F_at_t5_M5", F5, 3.16434e+02, 2e-2);
       if (rel > kF5M5RelTol) {
         std::fprintf(stderr, "FAIL: t=5 (M=5) rel err %.3e > %.1e\n", rel,
                      kF5M5RelTol);
