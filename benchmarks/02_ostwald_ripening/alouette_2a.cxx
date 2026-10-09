@@ -42,6 +42,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/Model.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_ostwald_ripening.h"
@@ -51,6 +52,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <fstream>
 #include <string>
 
@@ -103,24 +105,43 @@ static int run(int argc, char** argv) {
   const std::string out_csv = (argc > 1) ? argv[1] : "alouette_2a.csv";
   const double dt = (argc > 2) ? std::atof(argv[2]) : 0.01;
   const double tmax = (argc > 3) ? std::atof(argv[3]) : 100.0;
+  // Marlin runs this case with [TensorSolver] AdamsBashforthMoulton
+  // (predictor_order = 2, corrector_order = 2, corrector_steps = 0) and
+  // substeps = 2000. That is 2e6 substeps to t~1e4, which is out of reach for
+  // a 200x200 five-field problem here, so instead we take the SAME scheme with
+  // a fixed effective dt inside Marlin's own effective-dt range (its outer dt
+  // runs 0.001..10, so dt/2000 runs 5e-7..5e-3).
+  const std::string scheme = (argc > 4) ? argv[4] : "si";
 
   alouette::generated::FreeEnergy_ostwald_ripening model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
-  alouette::StabilizedSemiImplicit solver(grid, model, dt);
+  std::unique_ptr<alouette::StabilizedSemiImplicit> solver;
+  if (scheme == "abm") {
+    auto abm = std::make_unique<alouette::AdamsBashforthMoulton>(grid, model, dt);
+    abm->set_predictor_order(2);
+    abm->set_corrector_order(2);
+    abm->set_corrector_steps(0);
+    solver = std::move(abm);
+  } else {
+    solver = std::make_unique<alouette::StabilizedSemiImplicit>(grid, model, dt);
+  }
+  if (rank == 0) {
+    std::printf("alouette 2a: scheme=%s dt=%g\n", scheme.c_str(), dt);
+  }
 
   // Field layout: 0..3 are n1..n4 (non-conserved), 4 is c (conserved).
-  const int x0 = solver.local_x0();
-  const int y0 = solver.local_y0();
-  const int nx = solver.field(0).extent(0);
-  const int ny = solver.field(0).extent(1);
+  const int x0 = solver->local_x0();
+  const int y0 = solver->local_y0();
+  const int nx = solver->field(0).extent(0);
+  const int ny = solver->field(0).extent(1);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
       const double x = (x0 + i) * grid.dx;
       const double y = (y0 + j) * grid.dy;
       for (int a = 0; a < 4; ++a) {
-        solver.field(a).host(i, j) = ic_n(x, y, a + 1);
+        solver->field(a).host(i, j) = ic_n(x, y, a + 1);
       }
-      solver.field(4).host(i, j) = ic_c(x, y);
+      solver->field(4).host(i, j) = ic_c(x, y);
     }
   }
 
@@ -132,23 +153,23 @@ static int run(int argc, char** argv) {
       return 1;
     }
     csv << "time,F\n";
-    csv << "0," << solver.lyapunov() << "\n";
+    csv << "0," << solver->lyapunov() << "\n";
   }
 
   int step = 0;
-  while (solver.time() < tmax) {
-    solver.step();
+  while (solver->time() < tmax) {
+    solver->step();
     ++step;
-    const double F = solver.lyapunov();
+    const double F = solver->lyapunov();
     if (rank == 0) {
-      csv << solver.time() << "," << F << "\n";
+      csv << solver->time() << "," << F << "\n";
     }
   }
 
   if (rank == 0) {
     csv.close();
     std::printf("alouette 2a: dt=%g, %d steps, t=%.6g, wrote %s\n", dt, step,
-                solver.time(), out_csv.c_str());
+                solver->time(), out_csv.c_str());
   }
   return 0;
 }

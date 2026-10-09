@@ -196,3 +196,12 @@ add_test(NAME io.output_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
 foreach(np 1 4)
   set_tests_properties(io.output_3d_${np} PROPERTIES TIMEOUT 300)
 endforeach()
+
+# --- Adams-Bashforth-Moulton scheme ------------------------------------------
+alouette_add_pf_test(test_abm)
+set_tests_properties(test_abm PROPERTIES TIMEOUT 300)
+
+# Which scheme should be the default: both must keep the declared Lyapunov
+# monotone, and the large-dt accuracy of each is measured.
+alouette_add_pf_test(test_abm_lyapunov)
+set_tests_properties(test_abm_lyapunov PROPERTIES TIMEOUT 900)

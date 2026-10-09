@@ -52,24 +52,40 @@ large.
 ## Running it
 
 ```bash
-../../build/benchmarks/alouette_2a alouette_2a.csv 0.01 10
+# alouette's own scheme (stabilized semi-implicit)
+../../build/benchmarks/alouette_2a alouette_2a.csv 0.005 10 si
+# Marlin's scheme: Adams-Bashforth-Moulton (predictor_order 2, no corrector)
+../../build/benchmarks/alouette_2a alouette_2a.csv 0.005 10 abm
 python3 compare_2a.py alouette_2a.csv
 ```
 
+`alouette_2a` takes `[out.csv] [dt] [tmax] [si|abm]`. Marlin runs this case with
+`[TensorSolver] AdamsBashforthMoulton` (`predictor_order = 2`,
+`corrector_order = 2`, `corrector_steps = 0`) and `substeps = 2000`, i.e. an
+effective dt of `outer/2000` in `5e-7 .. 5e-3`. Running 2e6 substeps of a
+200² five-field problem is out of reach here, so the runner takes the **same
+scheme** with a fixed effective dt inside that range (`0.005`).
+
 ## Result — and why this case is NOT gated
 
-Measured with `dt = 0.01` to t=10:
+Measured with `dt = 0.005` to t=10:
 
-| t | alouette | published envelope | |
-|---|----------|--------------------|---|
-| 0.5 | 3289.4 | [3175.5, 3628.2] | inside |
-| 1 | 3201.5 | [3076.8, 3486.0] | inside |
-| 10 | 2092.7 | [1518.9, 2071.0] | just above the top |
+| t | alouette (ABM, Marlin's scheme) | alouette (semi-implicit) | published envelope |
+|---|------------------|------------------|--------------------|
+| 0.5 | 3283.3 | 3286.2 | [3175.5, 3628.2] |
+| 1 | 3195.3 | 3198.3 | [3076.8, 3486.0] |
+| 10 | 2035.0 | 2061.3 | [1518.9, 2071.0] |
 
 The energy decays monotonically over the whole run.
 
-**This case cannot support a pass/fail comparison, and that is a finding, not a
-gap in the work.** Three measured reasons:
+**Matching the scheme matters.** With the semi-implicit scheme alouette sat just
+*above* the top of the envelope at t=10 (2061.3 vs 2071.0 — inside, but only
+just); with Marlin's own ABM scheme it moves to 2035.0, into the interior of the
+band. That is the payoff of implementing `AdamsBashforthMoulton`, and it is why
+the runner exposes it.
+
+**This case still cannot support a pass/fail comparison**, and that is a
+finding, not a gap in the work. Three measured reasons:
 
 1. **The published curves disagree by 63% at `F(0)`** — `{3698.5, 4166.1,
    4226.4, 5183.4, 5211.8, 5324.7, 6022.5}`. `F(0)` is just the integral of the

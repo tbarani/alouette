@@ -1,0 +1,187 @@
+#include "alouette/time/AdamsBashforthMoulton.h"
+
+#include "alouette/core/Runtime.h"
+
+#include <algorithm>
+#include <complex>
+#include <cstddef>
+#include <stdexcept>
+#include <vector>
+
+namespace alouette {
+
+namespace {
+
+// Standard Adams-Bashforth (predictor) weights, zero-padded. Row k is the
+// k-th order scheme; entry 0 multiplies Nhat^n, entry i multiplies Nhat^{n-i}.
+// Identical to Marlin's `beta`.
+constexpr double kBeta[AdamsBashforthMoulton::kMaxOrder]
+                      [AdamsBashforthMoulton::kMaxOrder] = {
+    {1.0, 0.0, 0.0, 0.0, 0.0},                          // AB1
+    {3.0 / 2.0, -1.0 / 2.0, 0.0, 0.0, 0.0},             // AB2
+    {23.0 / 12.0, -16.0 / 12.0, 5.0 / 12.0, 0.0, 0.0},  // AB3
+    {55.0 / 24.0, -59.0 / 24.0, 37.0 / 24.0, -9.0 / 24.0, 0.0},  // AB4
+    {190.0 / 720.0, -2774.0 / 720.0, 2616.0 / 720.0, -1274.0 / 720.0,
+     251.0 / 720.0},  // AB5
+};
+
+// Standard Adams-Moulton (corrector) weights, zero-padded. Row k is the k-th
+// order scheme; entry 0 multiplies Nhat^{n+1}, entry i multiplies Nhat^{n+1-i}.
+// Identical to Marlin's `alpha`.
+constexpr double kAlpha[AdamsBashforthMoulton::kMaxOrder]
+                       [AdamsBashforthMoulton::kMaxOrder] = {
+    {1.0, 0.0, 0.0, 0.0, 0.0},                           // AM1
+    {0.5, 0.5, 0.0, 0.0, 0.0},                           // AM2
+    {5.0 / 12.0, 8.0 / 12.0, -1.0 / 12.0, 0.0, 0.0},     // AM3
+    {9.0 / 24.0, 19.0 / 24.0, -5.0 / 24.0, 1.0 / 24.0, 0.0},  // AM4
+    {251.0 / 720.0, 646.0 / 720.0, -264.0 / 720.0, 106.0 / 720.0,
+     -19.0 / 720.0},  // AM5
+};
+
+void check_order(int order, const char* what) {
+  if (order < 1 || order > AdamsBashforthMoulton::kMaxOrder) {
+    throw std::invalid_argument(std::string("AdamsBashforthMoulton: ") + what +
+                                " must be in 1.." +
+                                std::to_string(AdamsBashforthMoulton::kMaxOrder));
+  }
+}
+
+}  // namespace
+
+AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
+                                             const Model& model, double dt)
+    : StabilizedSemiImplicit(grid, model, dt) {
+  // One history slot per field per past step we can need.
+  hist_.reserve(static_cast<std::size_t>(n_fields()));
+  for (int a = 0; a < n_fields(); ++a) {
+    hist_.emplace_back();
+    hist_.back().reserve(static_cast<std::size_t>(kMaxOrder - 1));
+    for (int i = 0; i < kMaxOrder - 1; ++i) {
+      hist_.back().emplace_back("nhist", lnx(), lny(), lnz());
+    }
+  }
+
+  // u^n, kept for the corrector.
+  un_.reserve(static_cast<std::size_t>(n_fields()));
+  for (int a = 0; a < n_fields(); ++a) {
+    un_.emplace_back("un", lnx(), lny(), lnz());
+  }
+}
+
+void AdamsBashforthMoulton::set_predictor_order(int order) {
+  check_order(order, "predictor_order");
+  pred_order_ = order;
+}
+
+void AdamsBashforthMoulton::set_corrector_order(int order) {
+  check_order(order, "corrector_order");
+  corr_order_ = order;
+}
+
+void AdamsBashforthMoulton::set_corrector_steps(int steps) {
+  if (steps < 0) {
+    throw std::invalid_argument(
+        "AdamsBashforthMoulton: corrector_steps must be >= 0");
+  }
+  corr_steps_ = steps;
+}
+
+void AdamsBashforthMoulton::apply_update(double h) {
+  const int nf = n_fields();
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
+
+  // A change of step size invalidates the multistep weights, so fall back to
+  // the first-order predictor for one step (Marlin does the same).
+  const bool dt_changed = (h != last_h_);
+  last_h_ = h;
+
+  // Keep u^n: the corrector re-applies the update from u^n, not from the
+  // predicted value.
+  for (int a = 0; a < nf; ++a) {
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          un_[a].host(i, j, k) = uhat_[a].host(i, j, k);
+        }
+      }
+    }
+  }
+
+  // ---- Adams-Bashforth predictor ----------------------------------------
+  // Available history: hist_len_ past values, plus the current Nhat. On the
+  // very first step hist_len_ is 0, which selects AB1.
+  for (int a = 0; a < nf; ++a) {
+    const int order = std::min(dt_changed ? 0 : hist_len_, pred_order_);
+    const Field<std::complex<double>>& la = Lhat_[a];
+    const Field<std::complex<double>>& na = nhat_[a];
+    const std::vector<Field<std::complex<double>>>& ha = hist_[a];
+    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+      std::complex<double> num =
+          un_[a].host(ijk.i, ijk.j, ijk.k) +
+          (h * kBeta[order][0]) * na.host(ijk.i, ijk.j, ijk.k);
+      for (int i = 1; i <= order; ++i) {
+        num += (h * kBeta[order][i]) *
+               ha[static_cast<std::size_t>(i - 1)].host(ijk.i, ijk.j, ijk.k);
+      }
+      const double den = 1.0 - h * la.host(ijk.i, ijk.j, ijk.k).real();
+      uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
+    });
+  }
+
+  // Record Nhat^n for the next step's history, BEFORE any corrector
+  // overwrites nhat_. hist_[a][0] must become Nhat^n for the next call, so the
+  // valid entries shift right by one.
+  const int cap = kMaxOrder - 1;
+  if (hist_len_ < cap) {
+    ++hist_len_;
+  }
+  for (int a = 0; a < nf; ++a) {
+    for (int i = hist_len_ - 1; i > 0; --i) {
+      hist_[a][static_cast<std::size_t>(i)] =
+          hist_[a][static_cast<std::size_t>(i - 1)];
+    }
+    hist_[a][0] = nhat_[a];
+  }
+
+  // ---- Adams-Moulton corrector (optional) -------------------------------
+  if (corr_steps_ <= 0) {
+    return;
+  }
+
+  // Each corrector iteration: evaluate Nhat at the current iterate, then
+  // re-apply the update from u^n with the AM weights.
+  for (int it = 0; it < corr_steps_; ++it) {
+    for (int a = 0; a < nf; ++a) {
+      fft_->inverse(uhat_[a].data(), u_[a].data());
+    }
+    forward_state();
+    compute_nhat(time_ + h);
+
+    // The available history after the push above: hist_[a][0] is Nhat^n,
+    // hist_[a][1] is Nhat^{n-1}, ...  The AM row of order q uses
+    // Nhat^{n+1} (the value just computed) plus the first q-1 history
+    // entries.
+    const int order = std::min(1 + hist_len_,
+                               corr_order_);
+    for (int a = 0; a < nf; ++a) {
+      const Field<std::complex<double>>& la = Lhat_[a];
+      const Field<std::complex<double>>& nnew = nhat_[a];
+      const std::vector<Field<std::complex<double>>>& ha = hist_[a];
+      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+        std::complex<double> num =
+            un_[a].host(ijk.i, ijk.j, ijk.k) +
+            (h * kAlpha[order - 1][0]) * nnew.host(ijk.i, ijk.j, ijk.k);
+        for (int i = 1; i < order; ++i) {
+          num += (h * kAlpha[order - 1][i]) *
+                 ha[static_cast<std::size_t>(i - 1)].host(ijk.i, ijk.j, ijk.k);
+        }
+        const double den = 1.0 - h * la.host(ijk.i, ijk.j, ijk.k).real();
+        uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
+      });
+    }
+  }
+}
+
+}  // namespace alouette

@@ -172,12 +172,17 @@ void StabilizedSemiImplicit::step() {
 }
 
 void StabilizedSemiImplicit::advance(double h, double t) {
-  const int nf = n_fields();
-  const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
-  const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
-  const int nz = fft_->inbox_high()[2] - fft_->inbox_low()[2] + 1;
+  forward_state();
+  compute_nhat(t);
+  apply_update(h);
+  inverse_state();
+}
 
-  // 1. Forward transform of the current state.
+void StabilizedSemiImplicit::forward_state() {
+  const int nf = n_fields();
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
   for (int a = 0; a < nf; ++a) {
     const Field<double>& ua = u_[a];
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
@@ -186,8 +191,15 @@ void StabilizedSemiImplicit::advance(double h, double t) {
     });
     fft_->forward(in_cplx_->data(), uhat_[a].data());
   }
+}
 
-  // 2. Band-limited copies used to evaluate the nonlinear term.
+void StabilizedSemiImplicit::compute_nhat(double t) {
+  const int nf = n_fields();
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
+
+  // Band-limited copies used to evaluate the nonlinear term.
   for (int a = 0; a < nf; ++a) {
     const Field<std::complex<double>>& uh = uhat_[a];
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
@@ -197,10 +209,10 @@ void StabilizedSemiImplicit::advance(double h, double t) {
     fft_->inverse(work_hat_->data(), ubl_[a].data());
   }
 
-  // 3. Local nonlinear densities n_a(u).
+  // Local nonlinear densities n_a(u).
   model_->explicit_rhs(ubl_view(), nloc_view());
 
-  // 4. Spectral explicit term Nhat_a = P_a . FFT(n_a) [+ FFT(source_a)].
+  // Spectral explicit term Nhat_a = P_a . FFT(n_a).
   for (int a = 0; a < nf; ++a) {
     const Field<double>& na = nloc_[a];
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
@@ -230,8 +242,20 @@ void StabilizedSemiImplicit::advance(double h, double t) {
       });
     }
   }
+}
 
-  // 5. Stabilized semi-implicit update in Fourier space.
+void StabilizedSemiImplicit::inverse_state() {
+  const int nf = n_fields();
+  for (int a = 0; a < nf; ++a) {
+    fft_->inverse(uhat_[a].data(), u_[a].data());
+  }
+}
+
+void StabilizedSemiImplicit::apply_update(double h) {
+  const int nf = n_fields();
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
   for (int a = 0; a < nf; ++a) {
     const double S = S_[a];
     const double inv1 = 1.0 + S * h;
@@ -240,15 +264,9 @@ void StabilizedSemiImplicit::advance(double h, double t) {
       const std::complex<double> num =
           inv1 * uhat_[a].host(ijk.i, ijk.j, ijk.k) +
           h * nhat_[a].host(ijk.i, ijk.j, ijk.k);
-      const double den =
-          1.0 + h * (S - la.host(ijk.i, ijk.j, ijk.k).real());
+      const double den = 1.0 + h * (S - la.host(ijk.i, ijk.j, ijk.k).real());
       uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
     });
-  }
-
-  // 6. Inverse transform back to real space.
-  for (int a = 0; a < nf; ++a) {
-    fft_->inverse(uhat_[a].data(), u_[a].data());
   }
 }
 

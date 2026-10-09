@@ -1,5 +1,4 @@
-// StabilizedSemiImplicit: spectral IMEX time integrator for phase-field
-// models (M1, serial / single-rank 2D).
+// StabilizedSemiImplicit: spectral IMEX time integrator for phase-field models.
 //
 // Update, per field a, in Fourier space (see docs/DEVELOPMENT_PLAN.md §5):
 //
@@ -13,9 +12,18 @@
 // to the band-limited state used to evaluate the nonlinearity and to the
 // transformed nonlinear term.
 //
+// This class is also the BASE for other spectral schemes (see
+// time/AdamsBashforthMoulton.h): the step driver is
+//
+//     forward_state() -> compute_nhat() -> apply_update() -> inverse_state()
+//
+// and a subclass only overrides `apply_update`, so the FFT plumbing, the
+// dealiasing, the source term and the Lyapunov gather are shared rather than
+// duplicated.
+//
 // The class owns its FFT backend (RAII) and copies of the state fields.
 // Nothing here is Kokkos-facing: all elementwise work goes through
-// Field<T>::host and Runtime::for_each_2d.
+// Field<T>::host and Runtime::for_each_3d.
 #pragma once
 
 #include "alouette/core/Field.h"
@@ -34,7 +42,7 @@ class StabilizedSemiImplicit {
  public:
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
                          double dt);
-  ~StabilizedSemiImplicit();
+  virtual ~StabilizedSemiImplicit();
 
   StabilizedSemiImplicit(const StabilizedSemiImplicit&) = delete;
   StabilizedSemiImplicit& operator=(const StabilizedSemiImplicit&) = delete;
@@ -46,10 +54,9 @@ class StabilizedSemiImplicit {
   double time() const { return time_; }
   void set_time(double t) { time_ = t; }
 
-  // Change the time step between steps. The stabilized semi-implicit update
-  // reads dt at each step, so changing it mid-run is safe; this exists so a
-  // caller can mirror an adaptive schedule (the Marlin / PFHub benchmarks use
-  // one).
+  // Change the time step between steps. The update reads dt at each step, so
+  // changing it mid-run is safe; this exists so a caller can mirror an
+  // adaptive schedule (the Marlin / PFHub benchmarks use one).
   void set_dt(double dt) {
     if (!(dt > 0.0)) {
       throw std::invalid_argument("StabilizedSemiImplicit::set_dt: dt > 0");
@@ -61,9 +68,10 @@ class StabilizedSemiImplicit {
   // step() advances the clock by dt() but performs `n` internal updates of
   // dt()/n. Default 1, i.e. off.
   //
-  // This is NOT needed for stability -- the scheme is unconditionally stable --
-  // it is for accuracy when the outer dt is large, and it is how the Marlin
-  // benchmarks are run. With n = 1 the update is bit-identical to before.
+  // This is NOT needed for stability -- the stabilized scheme is
+  // unconditionally stable -- it is for accuracy when the outer dt is large,
+  // and it is how the Marlin benchmarks are run. With n = 1 the update is
+  // bit-identical to before.
   void set_substeps(int n) {
     if (n < 1) {
       throw std::invalid_argument(
@@ -93,8 +101,9 @@ class StabilizedSemiImplicit {
   // time `time()`.
   void step();
 
-  // One stabilized semi-implicit update of size `h` at physical time `t`.
-  // step() calls this `substeps()` times with h = dt/substeps.
+  // One update of size `h` at physical time `t`. step() calls this
+  // `substeps()` times with h = dt/substeps. Not virtual: the scheme-specific
+  // part is `apply_update`.
   void advance(double h, double t);
 
   // The declared Lyapunov functional evaluated on the current state.
@@ -103,17 +112,29 @@ class StabilizedSemiImplicit {
   void set_dealiasing(bool on) { dealias_ = on; }
   bool dealiasing() const { return dealias_; }
 
- private:
+ protected:
+  // ---- scheme hook -------------------------------------------------------
+  // Turn the current uhat_ (u^n) and nhat_ (N^n) into the next uhat_.
+  // Subclasses override this and nothing else.
+  virtual void apply_update(double h);
+
+  // ---- shared spectral plumbing ------------------------------------------
+  // u_ -> uhat_ (forward transform of the state).
+  void forward_state();
+  // uhat_ -> nhat_: band-limited inverse transform, the model's local
+  // nonlinear density, its transform, dealiasing and the P_a symbol, plus the
+  // manufactured source at time `t`.
+  void compute_nhat(double t);
+  // uhat_ -> u_.
+  void inverse_state();
+
   void apply_dealias(Field<std::complex<double>>& f) const;
   ConstFields ubl_view() const;
   Fields nloc_view();
 
-  // Lazily built global-layout machinery used only by lyapunov(). The declared
-  // Lyapunov functional has a real-space stencil (|grad u|^2), so it needs the
-  // contiguous global field; assembling it is deferred because it costs O(N^2)
-  // per field per rank and most runs never ask for it.
-  struct Gather;
-  void ensure_gather() const;
+  int lnx() const { return u_.empty() ? 0 : u_.front().extent(0); }
+  int lny() const { return u_.empty() ? 0 : u_.front().extent(1); }
+  int lnz() const { return u_.empty() ? 0 : u_.front().extent(2); }
 
   SpectralGrid2D grid_;
   const Model* model_{nullptr};
@@ -138,6 +159,14 @@ class StabilizedSemiImplicit {
   std::unique_ptr<Field<std::complex<double>>> work_hat_;
   std::unique_ptr<Field<std::complex<double>>> in_cplx_;
   std::vector<double> S_;
+
+ private:
+  // Lazily built global-layout machinery used only by lyapunov(). The declared
+  // Lyapunov functional has a real-space stencil (|grad u|^2), so it needs the
+  // contiguous global field; assembling it is deferred because it costs O(N^2)
+  // per field per rank and most runs never ask for it.
+  struct Gather;
+  void ensure_gather() const;
 
   // Defined in the .cxx (it needs GatherBox, which is a .cxx detail).
   mutable std::unique_ptr<Gather> gather_;

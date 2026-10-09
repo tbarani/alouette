@@ -59,4 +59,15 @@ inline void record(const char* name, double value) {
               value);
 }
 
+// One-sided check: `computed` must not exceed `limit`. This is the right shape
+// for a property rather than a value -- e.g. "the Lyapunov functional must not
+// rise", where any non-positive number is acceptable and there is no single
+// reference to compare against.
+inline int check_le(const char* name, double computed, double limit) {
+  const bool ok = computed <= limit;
+  std::printf("  GOLD %-32s computed=%-19.12g must_be<=%-11.6g %s\n", name,
+              computed, limit, ok ? "ok" : "MISMATCH");
+  return ok ? 0 : 1;
+}
+
 }  // namespace gold
