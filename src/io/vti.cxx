@@ -22,6 +22,11 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
   if (fields.empty()) {
     throw std::invalid_argument("write_vti: no fields given");
   }
+  for (const NamedField& f : fields) {
+    if (f.data == nullptr) {
+      throw std::invalid_argument("write_vti: null field pointer");
+    }
+  }
   const int lnx = fields.front().data->extent(0);
   const int lny = fields.front().data->extent(1);
   const int lnz = fields.front().data->extent(2);
@@ -31,9 +36,6 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
         "skip it rather than emitting an invalid Piece extent)");
   }
   for (const NamedField& f : fields) {
-    if (f.data == nullptr) {
-      throw std::invalid_argument("write_vti: null field pointer");
-    }
     if (f.data->extent(0) != lnx || f.data->extent(1) != lny ||
         f.data->extent(2) != lnz) {
       throw std::invalid_argument(

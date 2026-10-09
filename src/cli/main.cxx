@@ -22,6 +22,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <mpi.h>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -29,7 +31,6 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -62,38 +63,66 @@ void usage() {
                "            --checkpoint-every N      (write every N steps)\n");
 }
 
-// Circular-grain initial condition for the multi-phase Allen-Cahn model:
-// phase 0 inside radius R0 (tanh profile), phase 1 outside.
-void init_grain(alouette::StabilizedSemiImplicit& s,
-                const alouette::SpectralGrid2D& grid) {
-  const double cx = 0.5 * grid.Lx;
-  const double cy = 0.5 * grid.Ly;
-  const double R0 = 0.25 * std::min(grid.Lx, grid.Ly);
-  const double w = std::sqrt(2.0);
-  auto& p0 = s.field(0);
-  auto& p1 = s.field(1);
-  for (int j = 0; j < grid.Ny; ++j) {
-    for (int i = 0; i < grid.Nx; ++i) {
-      const double x = i * grid.dx - cx;
-      const double y = j * grid.dy - cy;
-      const double r = std::sqrt(x * x + y * y);
-      const double inside = 0.5 * (1.0 - std::tanh((r - R0) / w));
-      p0.host(i, j) = inside;
-      p1.host(i, j) = 1.0 - inside;
+// Deterministic, decomposition-independent pseudo-random value at the GLOBAL
+// index (i, j).
+//
+// This has to be a function of the global index, not a sequential RNG walk
+// over the local slab: with a pencil decomposition each rank owns a different
+// slab, so a sequential generator would hand every rank a different sequence
+// and the run would change with np.
+double noise_at(int i, int j, unsigned seed) {
+  unsigned int h = 0x9E3779B9u ^ (seed * 0x85EBCA6Bu);
+  h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
+  h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
+  h *= 0x27D4EB2Fu;
+  h ^= h >> 15;
+  return -0.1 + 0.2 * (static_cast<double>(h & 0xFFFFFFu) / 16777216.0);
+}
+
+// Fill the noise IC.
+//
+// IMPORTANT: loop over THIS RANK'S LOCAL slab (the solver's own extents) and
+// take the physical coordinate from the GLOBAL index. The solver works on a
+// copy of the grid, so the grid the caller passed in has no decomposition
+// information -- looping to its Nx/Ny would write past the end of the slab.
+void init_noise(alouette::StabilizedSemiImplicit& s, unsigned seed) {
+  const int x0 = s.local_x0();
+  const int y0 = s.local_y0();
+  for (int a = 0; a < s.n_fields(); ++a) {
+    alouette::Field<double>& f = s.field(a);
+    const int nx = f.extent(0);
+    const int ny = f.extent(1);
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        f.host(i, j) = noise_at(x0 + i, y0 + j, seed);
+      }
     }
   }
 }
 
-void init_noise(alouette::StabilizedSemiImplicit& s,
-                const alouette::SpectralGrid2D& grid, unsigned seed) {
-  std::mt19937_64 rng(seed);
-  std::uniform_real_distribution<double> dist(-0.1, 0.1);
-  for (int a = 0; a < s.n_fields(); ++a) {
-    auto& f = s.field(a);
-    for (int j = 0; j < grid.Ny; ++j) {
-      for (int i = 0; i < grid.Nx; ++i) {
-        f.host(i, j) = dist(rng);
-      }
+// Circular-grain initial condition for the multi-phase Allen-Cahn model:
+// phase 0 inside radius R0 (tanh profile), phase 1 outside. Same rule: local
+// extents, global coordinates.
+void init_grain(alouette::StabilizedSemiImplicit& s) {
+  const alouette::SpectralGrid& g = s.grid();
+  const double cx = 0.5 * g.Lx;
+  const double cy = 0.5 * g.Ly;
+  const double R0 = 0.25 * std::min(g.Lx, g.Ly);
+  const double w = std::sqrt(2.0);
+  alouette::Field<double>& p0 = s.field(0);
+  alouette::Field<double>& p1 = s.field(1);
+  const int x0 = s.local_x0();
+  const int y0 = s.local_y0();
+  const int nx = p0.extent(0);
+  const int ny = p0.extent(1);
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      const double x = (x0 + i) * g.dx - cx;
+      const double y = (y0 + j) * g.dy - cy;
+      const double r = std::sqrt(x * x + y * y);
+      const double inside = 0.5 * (1.0 - std::tanh((r - R0) / w));
+      p0.host(i, j) = inside;
+      p1.host(i, j) = 1.0 - inside;
     }
   }
 }
@@ -189,9 +218,9 @@ int main(int argc, char** argv) {
       // initial condition must NOT be laid down on top of it.
       solver.load_checkpoint(restart_path);
     } else if (name == "grain_growth") {
-      init_grain(solver, grid);
+      init_grain(solver);
     } else {
-      init_noise(solver, grid, seed);
+      init_noise(solver, seed);
     }
 
     std::printf("alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
@@ -236,14 +265,20 @@ int main(int argc, char** argv) {
     std::printf("  final time      = %g\n", solver.time());
     std::printf("  Lyapunov F      = %.12g\n", solver.lyapunov());
     for (int a = 0; a < solver.n_fields(); ++a) {
-      double mean = 0.0;
+      // Global reduction, not a loop to the JSON's Nx/Ny: this rank holds only
+      // its own slab, so indexing past the local extent is a heap overrun.
+      double local_sum = 0.0;
       const auto& f = solver.field(a);
-      for (int j = 0; j < Ny; ++j) {
-        for (int i = 0; i < Nx; ++i) {
-          mean += f.host(i, j);
+      const int lnx = f.extent(0);
+      const int lny = f.extent(1);
+      for (int j = 0; j < lny; ++j) {
+        for (int i = 0; i < lnx; ++i) {
+          local_sum += f.host(i, j);
         }
       }
-      mean /= static_cast<double>(Nx) * static_cast<double>(Ny);
+      double total = 0.0;
+      MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      const double mean = total / (static_cast<double>(Nx) * static_cast<double>(Ny));
       std::printf("  field %d mean    = %.12g%s\n", a, mean,
                   model->conserves_mass(a) ? " (conserved)" : "");
     }

@@ -11,8 +11,10 @@
 //     </Collection>
 //   </VTKFile>
 //
-// M0: write the .pvd incrementally from a single rank. M2 will add
-// parallel pieces (.pvti).
+// Written incrementally, from rank 0 only, through io/Output.h's OutputSeries
+// (the parallel case points at the .pvti mosaic that OutputSeries also writes).
+// The closing tags are re-written after every entry, so the file on disk is a
+// valid document at all times -- a killed run still leaves a readable series.
 #pragma once
 
 #include <fstream>
@@ -45,6 +47,12 @@ class PvdWriter {
  private:
   std::ofstream out_;
   std::size_t count_{0};
+
+  // Write the closing tags, flush, then seek back over them. Called after
+  // every append so the file is valid XML at every instant -- a run killed by
+  // a wall-clock limit still leaves a readable time series. Flushing alone did
+  // not deliver that, because the closing tags were only written in close().
+  void write_footer();
 };
 
 }  // namespace alouette

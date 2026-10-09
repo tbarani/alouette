@@ -1,5 +1,6 @@
 #include "alouette/io/pvd.h"
 
+#include <ios>
 #include <stdexcept>
 
 namespace alouette {
@@ -11,25 +12,35 @@ PvdWriter::PvdWriter(const std::string& path) : out_(path) {
   out_ << "<?xml version=\"1.0\"?>\n";
   out_ << "<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">\n";
   out_ << "  <Collection>\n";
+  // Leave a complete (if empty) document on disk straight away.
+  write_footer();
 }
 
 PvdWriter::~PvdWriter() { close(); }
 
+void PvdWriter::write_footer() {
+  const std::streampos here = out_.tellp();
+  out_ << "  </Collection>\n";
+  out_ << "</VTKFile>\n";
+  // Flush so the closing tags are durable, then rewind so the NEXT append
+  // overwrites them. The file therefore always ends with a valid document.
+  out_.flush();
+  out_.seekp(here);
+}
+
 void PvdWriter::append(double time, const std::string& vti_file) {
   out_ << "    <DataSet timestep=\"" << time << "\" file=\"" << vti_file
        << "\"/>\n";
-  // Flush after every entry: the .pvd must be readable and valid at any
-  // moment, not only once the writer is destroyed. A long run that is killed
-  // should still leave a usable time series, and tests read the file while the
-  // series is still open.
-  out_.flush();
+  write_footer();
   ++count_;
 }
 
 void PvdWriter::close() {
   if (!out_.is_open()) return;
-  out_ << "  </Collection>\n";
-  out_ << "</VTKFile>\n";
+  // The footer is already the last thing in the file; move to the end so the
+  // stream is finalised there.
+  out_.seekp(0, std::ios::end);
+  out_.flush();
   out_.close();
 }
 

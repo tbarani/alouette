@@ -200,11 +200,14 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   `make_pencils(world, make_procgrid(np), 0, source, order)` is a **no-op**: `is_pencils()`
   is already true for a split source, so it short-circuits to a plain reorder and its
   `make_procgrid` argument is inert.
-- **The feasibility guard is `np <= Nx`, not `np <= Ny`.** The pencils span x, and heFFTe
-  reshapes them into y-pencils (splitting x across all ranks) to run the x-direction
-  transforms. `np <= Nx` but `np > Ny` is legal and silently leaves `np - Ny` ranks with
-  **zero-size boxes** (idle, not an error). `make_pencils` does **not** throw on this; the
-  transform constructor does.
+- **The decomposition cannot leave a rank empty, so `np` must not exceed the SPLIT axis.**
+  The split is along y for 2D and z for 3D, so the run needs `np <= Ny` (2D) and
+  `np <= Nz` (3D). Exceeding it is **not** a silent idle rank: `Field` requires positive
+  extents, so the empty ranks throw `Field: extents must be positive` from inside the
+  integrator constructor (measured: Ny=2 with np=4). The backend now rejects it up front
+  with a message that says why. There is also a second, independent bound on the axes the
+  pencils SPAN (`np <= Nx` for 2D, `np <= Nx*Ny` for 3D), because heFFTe reshapes the
+  pencils across all ranks to run the remaining 1-D transforms.
 - **Thread the GLOBAL index offset through every spectral quantity.** A rank holding local
   `j` owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`/`z`, and the
   2/3-rule dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j` / `grid.oz0 + k`. A

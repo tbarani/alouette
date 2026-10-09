@@ -4,11 +4,28 @@
 
 #include <cmath>
 #include <complex>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace alouette {
 
 namespace {
+
+// Reject a grid that cannot be built. Without this, Nx = 0 gives dx = inf/NaN
+// and an empty wavenumber table, and the failure surfaces much later as an
+// out-of-range index in ksq()/apply_dx().
+void check_grid(int Nx, int Ny, int Nz, double Lx, double Ly, double Lz) {
+  if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
+    throw std::invalid_argument(
+        "SpectralGrid: extents must be positive (got " + std::to_string(Nx) +
+        "x" + std::to_string(Ny) + "x" + std::to_string(Nz) + ")");
+  }
+  if (!(Lx > 0.0) || !(Ly > 0.0) || !(Lz > 0.0)) {
+    throw std::invalid_argument(
+        "SpectralGrid: domain lengths must be positive and finite");
+  }
+}
 
 // Wavenumbers in FFT order: 0, 1, ..., N/2-1, -N/2, ..., -1 (even N);
 // 0, 1, ..., (N-1)/2, -(N-1)/2, ..., -1 (odd N).
@@ -26,8 +43,12 @@ std::vector<double> fft_wavenumbers(int N, double L) {
 
 SpectralGrid::SpectralGrid(int Nx_, int Ny_, double Lx_, double Ly_,
                            int origin_x, int origin_y)
-    : Nx(Nx_), Ny(Ny_), Nz(1), Lx(Lx_), Ly(Ly_), Lz(1.0), dx(Lx_ / Nx_),
-      dy(Ly_ / Ny_), dz(1.0), ox0(origin_x), oy0(origin_y), oz0(0) {
+    : Nx(Nx_), Ny(Ny_), Nz(1), Lx(Lx_), Ly(Ly_), Lz(1.0),
+      ox0(origin_x), oy0(origin_y), oz0(0) {
+  check_grid(Nx, Ny, Nz, Lx, Ly, Lz);
+  dx = Lx / Nx;
+  dy = Ly / Ny;
+  dz = 1.0;
   kx = fft_wavenumbers(Nx, Lx);
   ky = fft_wavenumbers(Ny, Ly);
   kz.assign(1, 0.0);  // a single plane contributes no z wavenumber
@@ -36,9 +57,12 @@ SpectralGrid::SpectralGrid(int Nx_, int Ny_, double Lx_, double Ly_,
 SpectralGrid::SpectralGrid(int Nx_, int Ny_, int Nz_, double Lx_, double Ly_,
                            double Lz_, int origin_x, int origin_y,
                            int origin_z)
-    : Nx(Nx_), Ny(Ny_), Nz(Nz_), Lx(Lx_), Ly(Ly_), Lz(Lz_), dx(Lx_ / Nx_),
-      dy(Ly_ / Ny_), dz(Lz_ / Nz_), ox0(origin_x), oy0(origin_y),
-      oz0(origin_z) {
+    : Nx(Nx_), Ny(Ny_), Nz(Nz_), Lx(Lx_), Ly(Ly_), Lz(Lz_), ox0(origin_x),
+      oy0(origin_y), oz0(origin_z) {
+  check_grid(Nx, Ny, Nz, Lx, Ly, Lz);
+  dx = Lx / Nx;
+  dy = Ly / Ny;
+  dz = Lz / Nz;
   kx = fft_wavenumbers(Nx, Lx);
   ky = fft_wavenumbers(Ny, Ly);
   kz = fft_wavenumbers(Nz, Lz);

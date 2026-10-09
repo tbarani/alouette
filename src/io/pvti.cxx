@@ -145,6 +145,11 @@ void write_pvti_mosaic(const std::string& pvti_path,
   if (fields.empty()) {
     throw std::invalid_argument("write_pvti_mosaic: no fields given");
   }
+  for (const NamedField& f : fields) {
+    if (f.data == nullptr) {
+      throw std::invalid_argument("write_pvti_mosaic: null field pointer");
+    }
+  }
   const int nx = fields.front().data->extent(0);
   const int ny = fields.front().data->extent(1);
   const int nz = fields.front().data->extent(2);

@@ -57,12 +57,27 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
   const std::array<int, 3> pgrid =
       (Nz == 1) ? std::array<int, 3>{1, np, 1} : std::array<int, 3>{1, 1, np};
 
-  // The feasibility constraint is on the axes the pencils SPAN: heFFTe
-  // reshapes the pencils to run each 1-D transform, and each reshape splits
-  // the spanned axes across all ranks. For the 2D y-split that means np <= Nx
-  // (measured). Guarding here gives a clear message instead of a throw from
-  // deep inside the plan constructor; the constructor's own check still
-  // catches anything this misses.
+  // Two independent constraints, and BOTH are hard.
+  //
+  //  * The SPLIT axis (y for 2D, z for 3D) must have at least np points.
+  //    Otherwise some ranks get an empty pencil -- and this build cannot
+  //    represent an empty rank, because Field requires positive extents. The
+  //    run then aborts deep inside the integrator with a message about Field
+  //    extents rather than anything about the decomposition. Measured: Ny=2
+  //    with np=4 throws "Field: extents must be positive" on ranks 2 and 3.
+  //  * The axes the pencils SPAN (x for 2D, the x-y plane for 3D) must also
+  //    have at least np points, because heFFTe reshapes the pencils across all
+  //    ranks to run the remaining 1-D transforms.
+  const int split_extent = (Nz == 1) ? Ny : Nz;
+  if (np > split_extent) {
+    throw std::invalid_argument(
+        "HeffteBackendC2C: the communicator has " + std::to_string(np) +
+        " ranks but the decomposition splits an axis with only " +
+        std::to_string(split_extent) +
+        " points, which would leave ranks holding an empty pencil; this build "
+        "cannot represent an empty rank, so np <= " +
+        std::to_string(split_extent) + " is required.");
+  }
   if (Nz == 1) {
     if (np > Nx) {
       throw std::invalid_argument(
