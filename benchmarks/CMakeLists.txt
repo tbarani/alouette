@@ -1,9 +1,13 @@
 # Benchmark runners.
 #
-# These reproduce cases from other codes so alouette can be compared against a
-# published reference. They are NOT gates: they are cross-validation drivers,
-# and the comparison lives in each case's compare.py. They are built by default
-# because they are small, but only the cheap ones are registered with ctest.
+# These reproduce cases from other codes so alouette can be compared against an
+# independent reference. They are NOT gates: the gates live in tests/ and are
+# pinned to analytically-derived or independently-recomputed values.
+#
+# Each case has:
+#   alouette_<case>   the runner, writing CSV (time, F, ...)
+#   compare*.py       the scientific comparison against the published curves
+#   check_run.py      a cheap sanity check used by the ctest smoke entries
 #
 # See benchmarks/README.md for what each case is and where it comes from.
 
@@ -11,3 +15,39 @@
 add_executable(alouette_1a 01_spinodal_decomposition/alouette_1a.cxx)
 target_link_libraries(alouette_1a PRIVATE alouette_core)
 add_dependencies(alouette_1a alouette_core)
+
+# --- 02a: Ostwald ripening (Marlin benchmark 02a) ----------------------------
+add_executable(alouette_2a 02_ostwald_ripening/alouette_2a.cxx)
+target_link_libraries(alouette_2a PRIVATE alouette_core)
+add_dependencies(alouette_2a alouette_core)
+
+# --- ctest smoke coverage ----------------------------------------------------
+# Short runs so the drivers are built and exercised by CI. The scientific
+# comparison is run by hand (benchmarks/README.md) because it needs the
+# reference curves and is not a pass/fail gate for the solver.
+find_program(ALOUETTE_PYTHON NAMES python3)
+if(ALOUETTE_PYTHON)
+  add_test(NAME benchmark.1a_smoke
+           COMMAND ${ALOUETTE_PYTHON}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/check_run.py
+                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_1a.csv)
+  set_tests_properties(benchmark.1a_smoke PROPERTIES
+    FIXTURES_REQUIRED benchmark_1a_run)
+  add_test(NAME benchmark.1a_run
+           COMMAND $<TARGET_FILE:alouette_1a>
+                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_1a.csv 0.05 5)
+  set_tests_properties(benchmark.1a_run PROPERTIES
+    FIXTURES_SETUP benchmark_1a_run TIMEOUT 600)
+
+  add_test(NAME benchmark.2a_smoke
+           COMMAND ${ALOUETTE_PYTHON}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/check_run.py
+                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_2a.csv)
+  set_tests_properties(benchmark.2a_smoke PROPERTIES
+    FIXTURES_REQUIRED benchmark_2a_run)
+  add_test(NAME benchmark.2a_run
+           COMMAND $<TARGET_FILE:alouette_2a>
+                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_2a.csv 0.01 1)
+  set_tests_properties(benchmark.2a_run PROPERTIES
+    FIXTURES_SETUP benchmark_2a_run TIMEOUT 900)
+endif()

@@ -163,6 +163,15 @@ void StabilizedSemiImplicit::apply_dealias(
 }
 
 void StabilizedSemiImplicit::step() {
+  const int nsub = (substeps_ > 0) ? substeps_ : 1;
+  const double h = dt_ / static_cast<double>(nsub);
+  for (int s = 0; s < nsub; ++s) {
+    advance(h, time_ + static_cast<double>(s) * h);
+  }
+  time_ += dt_;
+}
+
+void StabilizedSemiImplicit::advance(double h, double t) {
   const int nf = n_fields();
   const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
   const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
@@ -208,7 +217,7 @@ void StabilizedSemiImplicit::step() {
 
   if (model_->has_source()) {
     for (int a = 0; a < nf; ++a) {
-      model_->source(a, grid_, time_, src_[a]);
+      model_->source(a, grid_, t, src_[a]);
       const Field<double>& sa = src_[a];
       Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
         in_cplx_->host(ijk.i, ijk.j, ijk.k) =
@@ -225,14 +234,14 @@ void StabilizedSemiImplicit::step() {
   // 5. Stabilized semi-implicit update in Fourier space.
   for (int a = 0; a < nf; ++a) {
     const double S = S_[a];
-    const double inv1 = 1.0 + S * dt_;
+    const double inv1 = 1.0 + S * h;
     const Field<std::complex<double>>& la = Lhat_[a];
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
       const std::complex<double> num =
           inv1 * uhat_[a].host(ijk.i, ijk.j, ijk.k) +
-          dt_ * nhat_[a].host(ijk.i, ijk.j, ijk.k);
+          h * nhat_[a].host(ijk.i, ijk.j, ijk.k);
       const double den =
-          1.0 + dt_ * (S - la.host(ijk.i, ijk.j, ijk.k).real());
+          1.0 + h * (S - la.host(ijk.i, ijk.j, ijk.k).real());
       uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
     });
   }
@@ -241,8 +250,6 @@ void StabilizedSemiImplicit::step() {
   for (int a = 0; a < nf; ++a) {
     fft_->inverse(uhat_[a].data(), u_[a].data());
   }
-
-  time_ += dt_;
 }
 
 void StabilizedSemiImplicit::ensure_gather() const {

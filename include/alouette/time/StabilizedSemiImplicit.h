@@ -57,6 +57,22 @@ class StabilizedSemiImplicit {
     dt_ = dt;
   }
 
+  // Optional substepping, mirroring Marlin's `spectral_solve_substeps`: each
+  // step() advances the clock by dt() but performs `n` internal updates of
+  // dt()/n. Default 1, i.e. off.
+  //
+  // This is NOT needed for stability -- the scheme is unconditionally stable --
+  // it is for accuracy when the outer dt is large, and it is how the Marlin
+  // benchmarks are run. With n = 1 the update is bit-identical to before.
+  void set_substeps(int n) {
+    if (n < 1) {
+      throw std::invalid_argument(
+          "StabilizedSemiImplicit::set_substeps: n >= 1");
+    }
+    substeps_ = n;
+  }
+  int substeps() const { return substeps_; }
+
   Field<double>& field(int a) { return u_.at(static_cast<std::size_t>(a)); }
   const Field<double>& field(int a) const {
     return u_.at(static_cast<std::size_t>(a));
@@ -76,6 +92,10 @@ class StabilizedSemiImplicit {
   // Advance one step. The model's manufactured source (if any) is added at
   // time `time()`.
   void step();
+
+  // One stabilized semi-implicit update of size `h` at physical time `t`.
+  // step() calls this `substeps()` times with h = dt/substeps.
+  void advance(double h, double t);
 
   // The declared Lyapunov functional evaluated on the current state.
   double lyapunov() const;
@@ -98,6 +118,7 @@ class StabilizedSemiImplicit {
   SpectralGrid2D grid_;
   const Model* model_{nullptr};
   double dt_{0.0};
+  int substeps_{1};
   double time_{0.0};
   bool dealias_{true};
 

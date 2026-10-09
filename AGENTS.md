@@ -280,6 +280,12 @@ oracle review and the M0 baseline audit use this list as the rubric.
   pass in is never updated. Ask the solver where your slab is: `solver.grid()`,
   `solver.local_x0()`, `solver.local_y0()`. Filling an IC from your own `grid.oy0` (always
   0) gives every rank the same rows — a wrong IC that still looks self-consistent.
+- **Time stepping is a choice, not physics.** `set_dt` changes dt between steps, and
+  `set_substeps(n)` makes each `step()` take `n` inner updates of `dt/n` while advancing the
+  clock by `dt` (this is Marlin's `spectral_solve_substeps`). Both default to off/1 and are
+  bit-identical to before. They exist so the benchmark runners can mirror another code's
+  schedule; a fixed effective dt and a substepped adaptive schedule agree to the
+  discretisation level (measured 7e-4 on PFHub BM1a).
 - **Anything with collectives must be called on ALL ranks.** `lyapunov()` gathers across
   the communicator; calling it from a single rank (e.g. inside `if (rank == 0)`) deadlocks.
   Idle ranks must take part too, with a zero-length send.

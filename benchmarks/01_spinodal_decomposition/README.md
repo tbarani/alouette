@@ -65,10 +65,28 @@ that actually enters the update is `dt/1000` — at most **0.3**. Marlin's
 
     ubar = (ubar + sub_dt * nonlinear) / (1 - sub_dt * linear)
 
-which is the same stabilized semi-implicit form alouette uses. The runner
-therefore integrates with a fixed *effective* dt (`0.01` by default, passed as
-an argument), which is what accuracy depends on. `dt = 0.05` is already too
-coarse: it misses the reference median at t=10 by 2.9%.
+which is the same stabilized semi-implicit form alouette uses.
+
+There are two ways to reproduce that, and both are available:
+
+* **fixed effective dt** (default): pass `dt`; the runner integrates with a
+  constant dt of the same order. `dt = 0.05` is already too coarse — it misses
+  the reference median at t=10 by 2.9% — while `dt = 0.01` is fine.
+* **Marlin's own schedule**: pass `substeps > 1`, and the runner grows an
+  adaptive outer dt (1, ×1.1, capped at 300) while `StabilizedSemiImplicit`
+  takes `substeps` inner updates of `outer/substeps` per `step()`.
+
+```bash
+# fixed effective dt
+../../build/benchmarks/alouette_1a alouette_1a.csv 0.01 100
+# Marlin's adaptive outer dt with 1000 substeps
+../../build/benchmarks/alouette_1a alouette_1a.csv 1 5 1000 1.1 300
+```
+
+The two agree to 7.4e-4 at t=5 (measured: 316.497 vs 316.261), i.e. at the
+discretisation level — substepping is a time-stepping choice, not a different
+physics. `set_substeps` is optional in the integrator and defaults to 1, where
+the update is bit-identical to before.
 
 ## Result (measured)
 

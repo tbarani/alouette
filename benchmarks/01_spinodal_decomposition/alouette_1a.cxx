@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -82,14 +83,19 @@ static int run(int argc, char** argv) {
   const std::string out_csv = (argc > 1) ? argv[1] : "alouette_1a.csv";
   // Marlin steps an adaptive OUTER dt (1, growth 1.1, dtmax 300) and divides
   // each step into `spectral_solve_substeps = 1000` substeps, so the dt that
-  // actually enters the update is at most 0.3. We integrate with a fixed
-  // EFFECTIVE dt of the same order, which is what the accuracy depends on.
-  const double dt = (argc > 2) ? std::atof(argv[2]) : 0.05;
+  // actually enters the update is at most 0.3. Two ways to reproduce that:
+  //   * a fixed EFFECTIVE dt of the same order (the default, `dt`);
+  //   * Marlin's actual schedule, by passing substeps > 1 (see below).
+  const double dt = (argc > 2) ? std::atof(argv[2]) : 0.01;
   const double tmax = (argc > 3) ? std::atof(argv[3]) : 100.0;
+  const int substeps = (argc > 4) ? std::atoi(argv[4]) : 1;
+  const double growth = (argc > 5) ? std::atof(argv[5]) : 1.1;
+  const double dtmax = (argc > 6) ? std::atof(argv[6]) : 300.0;
 
   alouette::generated::FreeEnergy_pfhub_bm1 model;
   alouette::SpectralGrid grid(kN, kN, kL, kL);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
+  solver.set_substeps(substeps);
 
   // IC in global coordinates (the slab offset keeps every rank consistent).
   const int x0 = solver.local_x0();
@@ -114,9 +120,16 @@ static int run(int argc, char** argv) {
   }
 
   int step = 0;
+  double outer = dt;
   while (solver.time() < tmax) {
+    // With substeps == 1 this is a fixed dt; with substeps > 1 it is Marlin's
+    // adaptive outer dt with the substeps taken inside step().
+    solver.set_dt(substeps > 1 ? outer : dt);
     solver.step();
     ++step;
+    if (substeps > 1) {
+      outer = std::min(outer * growth, dtmax);
+    }
 
     // Marlin writes a row at TIMESTEP_END.
     const alouette::Field<double>& c = solver.field(0);
@@ -140,7 +153,7 @@ static int run(int argc, char** argv) {
 
   if (rank == 0) {
     csv.close();
-    std::printf("alouette 1a: dt=%g, %d steps, t=%.6g, wrote %s\n", dt, step,
+    std::printf("alouette 1a: dt=%g substeps=%d, %d steps, t=%.6g, wrote %s\n", dt, substeps, step,
                 solver.time(), out_csv.c_str());
   }
   return 0;

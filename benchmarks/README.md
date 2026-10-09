@@ -14,7 +14,13 @@ codes discretise differently.
 | # | Case | Source | Reference |
 |---|------|--------|-----------|
 | 01 | Spinodal decomposition | Marlin `benchmarks/01_spinodal_decomposition` (= PFHub Benchmark 1a) | 15 independent codes' F(t), shipped in that folder |
-| 02 | Ostwald ripening | Marlin `benchmarks/02_oswald_ripening` | that folder's `results.2a.1.json` |
+| 02 | Ostwald ripening | Marlin `benchmarks/02_oswald_ripening` (their spelling) | that folder's `results.2a.1.json` |
+
+Case 01 is gated: its reference codes agree to 0.3% through the linear regime.
+Case 02 is **not** gated, and its README explains why with measurements — its
+published curves disagree by 63% at `F(0)`, where they should be identical, and
+Marlin's own run of it uses a different time integrator (Adams–Bashforth–Moulton,
+not the semi-implicit scheme). It is kept as a runnable coupled CH+AC case.
 
 Marlin (formerly "Swift") is INL's MOOSE + libTorch spectral solver:
 <https://github.com/idaholab/marlin>. It is a *reference*, not a dependency —
