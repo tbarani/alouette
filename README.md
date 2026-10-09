@@ -45,7 +45,16 @@ Run a phase-field simulation and open it in ParaView:
 ```bash
 ./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
     --steps 2000 --dt 0.05 --snapshot-every 50 --out out
-paraview out/spinodal_f0.pvd
+paraview out/spinodal_ch.pvd      # one frame per snapshot, all fields inside
+```
+
+The CLI can also checkpoint and restart a long run:
+
+```bash
+./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+    --steps 1000 --dt 0.05 --checkpoint-every 100 --checkpoint run.ckpt --out out
+./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+    --steps 1000 --dt 0.05 --restart run.ckpt --out out2
 ```
 
 ## Documents

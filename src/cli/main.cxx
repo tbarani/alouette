@@ -230,25 +230,21 @@ int main(int argc, char** argv) {
                   solver.time());
     }
 
-    // One series per field, through the post-processing API: the label names
-    // the files and the collector, and OutputSeries handles the frame
-    // numbering, the .pvd and the single-rank/.pvti split. Move-only, so it is
-    // emplace_back'd.
-    std::vector<alouette::OutputSeries> series;
-    series.reserve(static_cast<std::size_t>(solver.n_fields()));
+    // ONE series with every field in one frame: that is the whole point of the
+    // post-processing API (several labelled arrays per file, one .pvd). An
+    // earlier revision created one series per field, which multiplied the file
+    // count by n_fields for no benefit.
+    alouette::OutputSeries series(out_dir, name,
+                                  alouette::output_grid(solver.grid()),
+                                  alouette::Runtime::mpi_comm());
     for (int a = 0; a < solver.n_fields(); ++a) {
-      const std::string label = name + "_f" + std::to_string(a);
-      series.emplace_back(out_dir, label, alouette::output_grid(solver.grid()),
-                          alouette::Runtime::mpi_comm());
-      series.back().add("u" + std::to_string(a), solver.field(a));
+      series.add("u" + std::to_string(a), solver.field(a));
     }
 
     for (long n = 0; n < steps; ++n) {
       solver.step();
       if (snap_every > 0 && (n + 1) % snap_every == 0) {
-        for (auto& s : series) {
-          s.write(solver.time());
-        }
+        series.write(solver.time());
       }
       if (!checkpoint_path.empty() && checkpoint_every > 0 &&
           (n + 1) % checkpoint_every == 0) {
@@ -259,8 +255,7 @@ int main(int argc, char** argv) {
       solver.save_checkpoint(checkpoint_path);
       std::printf("  checkpoint      = %s\n", checkpoint_path.c_str());
     }
-    std::printf("  output          = %s/%s_f*.pvd\n", out_dir.c_str(),
-                name.c_str());
+    std::printf("  output          = %s\n", series.collector_path().c_str());
 
     std::printf("  final time      = %g\n", solver.time());
     std::printf("  Lyapunov F      = %.12g\n", solver.lyapunov());
