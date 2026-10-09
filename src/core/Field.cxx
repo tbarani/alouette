@@ -17,6 +17,7 @@ namespace detail {
 struct FieldImpl {
   int Nx{0};
   int Ny{0};
+  int Nz{1};
   void* ptr{nullptr};
   std::shared_ptr<void> owner;
 };
@@ -29,11 +30,11 @@ struct ViewFor;
 
 template <>
 struct ViewFor<double> {
-  using view_type = Kokkos::View<double**>;
+  using view_type = Kokkos::View<double***>;
 
   static void* make(std::shared_ptr<void>& owner, const std::string& name,
-                    int Nx, int Ny) {
-    auto v = std::make_shared<view_type>(name, Nx, Ny);
+                    int Nx, int Ny, int Nz) {
+    auto v = std::make_shared<view_type>(name, Nx, Ny, Nz);
     owner = std::static_pointer_cast<void>(v);
     return v->data();
   }
@@ -43,21 +44,31 @@ struct ViewFor<double> {
 // (two doubles), which is what heFFTe expects on the FFT call sites.
 template <>
 struct ViewFor<std::complex<double>> {
-  using view_type = Kokkos::View<Kokkos::complex<double>**>;
+  using view_type = Kokkos::View<Kokkos::complex<double>***>;
 
   static void* make(std::shared_ptr<void>& owner, const std::string& name,
-                    int Nx, int Ny) {
-    auto v = std::make_shared<view_type>(name, Nx, Ny);
+                    int Nx, int Ny, int Nz) {
+    auto v = std::make_shared<view_type>(name, Nx, Ny, Nz);
     owner = std::static_pointer_cast<void>(v);
     return v->data();
   }
 };
 
 template <typename T>
-std::size_t linear_index(int Nx, int i, int j) {
+std::size_t linear_index(int Nx, int Ny, int i, int j, int k) {
   // Kokkos default layout for a host CPU build is LayoutLeft: axis 0 is the
-  // fast (contiguous) index, i.e. offset = i + Nx * j.
-  return static_cast<std::size_t>(i) + static_cast<std::size_t>(Nx) * static_cast<std::size_t>(j);
+  // fast (contiguous) index, i.e. offset = i + Nx*(j + Ny*k). For Nz == 1
+  // this is i + Nx*j, exactly the M0/M1 2D layout.
+  return static_cast<std::size_t>(i) +
+         static_cast<std::size_t>(Nx) *
+             (static_cast<std::size_t>(j) +
+              static_cast<std::size_t>(Ny) * static_cast<std::size_t>(k));
+}
+
+void check_extents(int Nx, int Ny, int Nz) {
+  if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
+    throw std::invalid_argument("Field: extents must be positive");
+  }
 }
 
 }  // namespace
@@ -65,11 +76,18 @@ std::size_t linear_index(int Nx, int i, int j) {
 }  // namespace detail
 
 template <typename T>
-Field<T>::Field(const std::string& name, int Nx, int Ny) : Nx_(Nx), Ny_(Ny) {
+Field<T>::Field(const std::string& name, int Nx, int Ny)
+    : Field(name, Nx, Ny, 1) {}
+
+template <typename T>
+Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz)
+    : Nx_(Nx), Ny_(Ny), Nz_(Nz) {
+  detail::check_extents(Nx, Ny, Nz);
   impl_ = std::make_unique<detail::FieldImpl>();
   impl_->Nx = Nx;
   impl_->Ny = Ny;
-  impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, Nx, Ny);
+  impl_->Nz = Nz;
+  impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, Nx, Ny, Nz);
 }
 
 template <typename T>
@@ -82,13 +100,17 @@ template <typename T>
 Field<T>& Field<T>::operator=(Field&&) noexcept = default;
 
 template <typename T>
-Field<T>::Field(const Field& other) : Nx_(other.Nx_), Ny_(other.Ny_) {
+Field<T>::Field(const Field& other)
+    : Nx_(other.Nx_), Ny_(other.Ny_), Nz_(other.Nz_) {
   impl_ = std::make_unique<detail::FieldImpl>();
   impl_->Nx = Nx_;
   impl_->Ny = Ny_;
-  impl_->ptr = detail::ViewFor<T>::make(impl_->owner, "field_copy", Nx_, Ny_);
+  impl_->Nz = Nz_;
+  impl_->ptr =
+      detail::ViewFor<T>::make(impl_->owner, "field_copy", Nx_, Ny_, Nz_);
   const std::size_t n =
-      static_cast<std::size_t>(Nx_) * static_cast<std::size_t>(Ny_);
+      static_cast<std::size_t>(Nx_) * static_cast<std::size_t>(Ny_) *
+      static_cast<std::size_t>(Nz_);
   std::copy_n(static_cast<const T*>(other.impl_->ptr), n,
               static_cast<T*>(impl_->ptr));
 }
@@ -105,12 +127,24 @@ Field<T>& Field<T>::operator=(const Field& other) {
 
 template <typename T>
 T& Field<T>::host(int i, int j) {
-  return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, i, j)];
+  return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i, j, 0)];
 }
 
 template <typename T>
 const T& Field<T>::host(int i, int j) const {
-  return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, i, j)];
+  return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i,
+                                                                   j, 0)];
+}
+
+template <typename T>
+T& Field<T>::host(int i, int j, int k) {
+  return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i, j, k)];
+}
+
+template <typename T>
+const T& Field<T>::host(int i, int j, int k) const {
+  return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i,
+                                                                   j, k)];
 }
 
 // M0 CPU build: the backing store is host memory, so these are no-ops.
@@ -128,7 +162,10 @@ int Field<T>::extent(int dim) const {
   if (dim == 1) {
     return Ny_;
   }
-  throw std::out_of_range("Field::extent: dim must be 0 or 1");
+  if (dim == 2) {
+    return Nz_;
+  }
+  throw std::out_of_range("Field::extent: dim must be 0, 1 or 2");
 }
 
 template <typename T>

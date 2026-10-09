@@ -54,7 +54,13 @@ static int run(const std::string& dir) {
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
-  std::filesystem::remove_all(dir);
+  // Clean up any previous run. Rank 0 does it, then a barrier: if every rank
+  // removed the directory there is a window where a lagging rank deletes the
+  // tree that rank 0 has already re-created for this run.
+  if (rank == 0) {
+    std::filesystem::remove_all(dir);
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
 
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);

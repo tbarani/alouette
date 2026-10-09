@@ -155,3 +155,24 @@ target_link_libraries(spinodal_demo PRIVATE alouette_core)
 add_dependencies(spinodal_demo alouette_core)
 add_test(NAME demo.spinodal_vti COMMAND spinodal_demo)
 set_tests_properties(demo.spinodal_vti PROPERTIES TIMEOUT 180)
+
+# --- M2: 3D ----------------------------------------------------------------
+add_executable(test_m2_3d test_m2_3d.cxx)
+target_link_libraries(test_m2_3d PRIVATE alouette_core)
+add_dependencies(test_m2_3d alouette_core)
+add_test(NAME m2.three_d_1 COMMAND test_m2_3d)
+add_test(NAME m2.three_d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_m2_3d>)
+foreach(np 1 4)
+  set_tests_properties(m2.three_d_${np} PROPERTIES TIMEOUT 600)
+endforeach()
+
+add_executable(test_m2_3d_ac test_m2_3d_ac.cxx)
+target_link_libraries(test_m2_3d_ac PRIVATE alouette_core)
+add_dependencies(test_m2_3d_ac alouette_core)
+add_test(NAME m2.three_d_ac_1 COMMAND test_m2_3d_ac)
+add_test(NAME m2.three_d_ac_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_m2_3d_ac>)
+foreach(np 1 4)
+  set_tests_properties(m2.three_d_ac_${np} PROPERTIES TIMEOUT 900)
+endforeach()

@@ -59,6 +59,7 @@ class StabilizedSemiImplicit {
   // Global index of this rank's local (0,0) cell. Convenience over grid().
   int local_x0() const { return grid_.ox0; }
   int local_y0() const { return grid_.oy0; }
+  int local_z0() const { return grid_.oz0; }
 
   // Advance one step. The model's manufactured source (if any) is added at
   // time `time()`.

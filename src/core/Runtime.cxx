@@ -19,6 +19,14 @@ void run_2d(int Nx, int Ny, Kernel2D kernel, void* ctx) {
       [kernel, ctx](int i, int j) { kernel(i, j, ctx); });
 }
 
+void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx) {
+  Kokkos::parallel_for(
+      "alouette::run_3d",
+      Kokkos::MDRangePolicy<Kokkos::DefaultHostExecutionSpace, Kokkos::Rank<3>>(
+          {0, 0, 0}, {Nx, Ny, Nz}),
+      [kernel, ctx](int i, int j, int k) { kernel(i, j, k, ctx); });
+}
+
 }  // namespace detail
 
 void Runtime::init(int& argc, char**& argv) {

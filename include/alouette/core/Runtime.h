@@ -24,6 +24,13 @@ struct Index2D {
   int j;  // axis 1: slow index
 };
 
+// Grid index passed to a 3D kernel.
+struct Index3D {
+  int i;  // axis 0: fast/contiguous index
+  int j;  // axis 1
+  int k;  // axis 2: slowest index
+};
+
 namespace detail {
 
 // Type-erased 2D kernel: invoked as kernel(i, j, ctx).
@@ -32,6 +39,12 @@ using Kernel2D = void (*)(int, int, void*);
 // Run `kernel(i, j, ctx)` over [0, Nx) x [0, Ny) using the runtime backend.
 // Defined in Runtime.cxx; the only place that knows about the backend.
 void run_2d(int Nx, int Ny, Kernel2D kernel, void* ctx);
+
+// Type-erased 3D kernel: invoked as kernel(i, j, k, ctx).
+using Kernel3D = void (*)(int, int, int, void*);
+
+// Run `kernel(i, j, k, ctx)` over [0, Nx) x [0, Ny) x [0, Nz).
+void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
 
 }  // namespace detail
 
@@ -53,6 +66,10 @@ class Runtime {
   // Implementation in core/Runtime.tpp (included below).
   template <class F>
   static void for_each_2d(int Nx, int Ny, F&& f);
+
+  // Apply a 3D kernel over a grid. Same contract, with Index3D.
+  template <class F>
+  static void for_each_3d(int Nx, int Ny, int Nz, F&& f);
 };
 
 }  // namespace alouette

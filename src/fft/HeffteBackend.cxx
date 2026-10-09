@@ -1,16 +1,16 @@
-// HeffteBackend.cxx — definitions for the heFFTe-backed 2D c2c FFT with an
+// HeffteBackend.cxx — definitions for the heFFTe-backed c2c FFT with an
 // MPI pencil decomposition.
 //
 // heFFTe 2.4.1 API:
-//   heffte::fft2d<backend_tag> fft(inbox, outbox, comm);
+//   heffte::fft3d<backend_tag> fft(inbox, outbox, comm);   // fft2d is this with Nz=1
 //   fft.forward(in, out);
 //   fft.backward(in, out, heffte::scale::full);   // full = 1/N normalisation
 //
 // For c2c the inbox and outbox are identical in shape; the layout is
-// FFTW-style with axis 0 the slowest-varying index (contiguous in memory).
+// FFTW-style with axis 0 the fastest-varying (contiguous) index.
 //
 // Real fields are embedded as complex with zero imaginary part (M0's
-// choice, unchanged in M1/M2); a true r2c path is a later milestone.
+// choice, unchanged since); a true r2c path is a later milestone.
 
 #include "alouette/fft/HeffteBackend.h"
 
@@ -28,18 +28,18 @@ namespace alouette {
 
 namespace {
 
-using pencil_fft_t = HeffteBackend2DC2C::fft_t;
+using pencil_fft_t = HeffteBackendC2C::fft_t;
 
-// Build the pencil decomposition of a global (Nx, Ny) grid and return the
+// Build the pencil decomposition of a global (Nx, Ny, Nz) grid and return the
 // heFFTe plan for THIS rank's pencil.
 //
-// The global world box is split along y into `np` pencils, each spanning the
-// full x range; the plan is built with the same box for inbox and outbox, so
+// 2D (Nz == 1) splits along y and spans x; 3D splits along z and spans x and
+// y. Either way the plan is built with the same box for inbox and outbox, so
 // the spectral buffer keeps the real-space shape.
-pencil_fft_t make_pencil_fft(int Nx, int Ny, void* mpi_comm) {
-  if (Nx <= 0 || Ny <= 0) {
+pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
+  if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     throw std::invalid_argument(
-        "HeffteBackend2DC2C: Nx and Ny must be positive");
+        "HeffteBackendC2C: Nx, Ny and Nz must be positive");
   }
 
   // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
@@ -50,37 +50,43 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, void* mpi_comm) {
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &np);
 
-  // The feasibility constraint is on Nx -- the axis the pencils SPAN -- not Ny
-  // (the axis they are split along). heFFTe reshapes the y-pencils into
-  // x-pencils to run the x-direction 1-D transforms, and that reshape splits
-  // x across all ranks, so it needs np <= Nx.
-  //
-  // With np <= Nx but np > Ny the transform still works; it just leaves
-  // `np - Ny` ranks with empty pencils, i.e. idle. That is a scaling problem,
-  // not a correctness one, and every consumer here copes with zero extents.
-  if (np > Nx) {
+  const std::array<int, 3> order{0, 1, 2};  // axis 0 is fast/contiguous
+  const heffte::box3d<int> world({0, 0, 0}, {Nx - 1, Ny - 1, Nz - 1}, order);
+
+  // Split axis: y for a 2D problem, z for 3D.
+  const std::array<int, 3> pgrid =
+      (Nz == 1) ? std::array<int, 3>{1, np, 1} : std::array<int, 3>{1, 1, np};
+
+  // The feasibility constraint is on the axes the pencils SPAN: heFFTe
+  // reshapes the pencils to run each 1-D transform, and each reshape splits
+  // the spanned axes across all ranks. For the 2D y-split that means np <= Nx
+  // (measured). Guarding here gives a clear message instead of a throw from
+  // deep inside the plan constructor; the constructor's own check still
+  // catches anything this misses.
+  if (Nz == 1) {
+    if (np > Nx) {
+      throw std::invalid_argument(
+          "HeffteBackendC2C: the communicator has " + std::to_string(np) +
+          " ranks but the grid has only Nx=" + std::to_string(Nx) +
+          " points along the x axis, which the y-split pencils span; np <= Nx"
+          " is required.");
+    }
+  } else if (np > Nx * Ny) {
     throw std::invalid_argument(
-        "HeffteBackend2DC2C: the communicator has " + std::to_string(np) +
-        " ranks but the grid has only Nx=" + std::to_string(Nx) +
-        " points along the (un-split) x axis. The pencils span x, so np <= Nx"
-        " is required.");
+        "HeffteBackendC2C: the communicator has " + std::to_string(np) +
+        " ranks but the grid has only Nx*Ny=" + std::to_string(Nx * Ny) +
+        " cells in the plane the z-split pencils span.");
   }
 
-  const std::array<int, 3> order{0, 1, 2};  // axis 0 is fast/contiguous
-  // The full 2D world grid; the third dimension has extent 1, exactly what
-  // heffte::box2d builds.
-  const heffte::box3d<int> world({0, 0, 0}, {Nx - 1, Ny - 1, 0}, order);
-
-  // Split along y into np pencils, each spanning the full x range. Note that
-  // make_pencils(..., dimension=0, source, order) short-circuits to a plain
-  // reorder when the source is already a y-split, so it is a no-op here and we
-  // call split_world directly (see the header for the full note).
+  // Note that make_pencils(..., dimension, source, order) short-circuits to a
+  // plain reorder for these sources, so it is a no-op here and we call
+  // split_world directly (see the header for the full note).
   const std::vector<heffte::box3d<int>> pencils =
-      heffte::split_world(world, std::array<int, 3>{1, np, 1});
+      heffte::split_world(world, pgrid);
 
   if (rank < 0 || rank >= static_cast<int>(pencils.size())) {
     throw std::runtime_error(
-        "HeffteBackend2DC2C: this rank has no pencil in the decomposition");
+        "HeffteBackendC2C: this rank has no pencil in the decomposition");
   }
   return pencil_fft_t(pencils[static_cast<std::size_t>(rank)],
                       pencils[static_cast<std::size_t>(rank)], comm);
@@ -88,50 +94,55 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, void* mpi_comm) {
 
 }  // namespace
 
-HeffteBackend2DC2C::HeffteBackend2DC2C(int Nx, int Ny, void* mpi_comm)
-    : Nx_(Nx), Ny_(Ny), fft_(make_pencil_fft(Nx, Ny, mpi_comm)) {
+HeffteBackendC2C::HeffteBackendC2C(int Nx, int Ny, int Nz, void* mpi_comm)
+    : Nx_(Nx), Ny_(Ny), Nz_(Nz), fft_(make_pencil_fft(Nx, Ny, Nz, mpi_comm)) {
   const std::size_t local = static_cast<std::size_t>(size_inbox());
   real_scratch_.assign(local, std::complex<double>(0.0, 0.0));
   workspace_.assign(fft_.size_workspace(), std::complex<double>(0.0, 0.0));
 }
 
-std::array<int, 2> HeffteBackend2DC2C::inbox_low() const {
-  return {fft_.inbox().low[0], fft_.inbox().low[1]};
+std::array<int, 3> HeffteBackendC2C::inbox_low() const {
+  return {fft_.inbox().low[0], fft_.inbox().low[1], fft_.inbox().low[2]};
 }
-std::array<int, 2> HeffteBackend2DC2C::inbox_high() const {
-  return {fft_.inbox().high[0], fft_.inbox().high[1]};
+std::array<int, 3> HeffteBackendC2C::inbox_high() const {
+  return {fft_.inbox().high[0], fft_.inbox().high[1], fft_.inbox().high[2]};
 }
-int HeffteBackend2DC2C::size_inbox() const {
+int HeffteBackendC2C::size_inbox() const {
   return static_cast<int>(fft_.inbox().count());
 }
 
-std::array<int, 2> HeffteBackend2DC2C::outbox_low() const {
-  return {fft_.outbox().low[0], fft_.outbox().low[1]};
+std::array<int, 3> HeffteBackendC2C::outbox_low() const {
+  return {fft_.outbox().low[0], fft_.outbox().low[1], fft_.outbox().low[2]};
 }
-std::array<int, 2> HeffteBackend2DC2C::outbox_high() const {
-  return {fft_.outbox().high[0], fft_.outbox().high[1]};
+std::array<int, 3> HeffteBackendC2C::outbox_high() const {
+  return {fft_.outbox().high[0], fft_.outbox().high[1], fft_.outbox().high[2]};
 }
-int HeffteBackend2DC2C::size_outbox() const {
+int HeffteBackendC2C::size_outbox() const {
   return static_cast<int>(fft_.outbox().count());
 }
 
-void HeffteBackend2DC2C::forward(const std::complex<double>* in,
-                                 std::complex<double>* out) {
+void HeffteBackendC2C::forward(const std::complex<double>* in,
+                               std::complex<double>* out) {
   fft_.forward(in, out, workspace_.data());
 }
 
-void HeffteBackend2DC2C::inverse(const std::complex<double>* in,
-                                 double* out) {
-  // heFFTe's `scale::full` applies the GLOBAL 1/(Nx*Ny) normalisation.
-  fft_.backward(in, real_scratch_.data(), workspace_.data(), heffte::scale::full);
+void HeffteBackendC2C::inverse(const std::complex<double>* in, double* out) {
+  // heFFTe's `scale::full` applies the GLOBAL 1/(Nx*Ny*Nz) normalisation.
+  fft_.backward(in, real_scratch_.data(), workspace_.data(),
+                heffte::scale::full);
   for (std::size_t i = 0; i < real_scratch_.size(); ++i) {
     out[i] = real_scratch_[i].real();
   }
 }
 
+std::unique_ptr<FftBackend> make_heffte_backend_c2c(int Nx, int Ny, int Nz,
+                                                     void* mpi_comm) {
+  return std::make_unique<HeffteBackendC2C>(Nx, Ny, Nz, mpi_comm);
+}
+
 std::unique_ptr<FftBackend> make_heffte_backend_2d_c2c(int Nx, int Ny,
                                                         void* mpi_comm) {
-  return std::make_unique<HeffteBackend2DC2C>(Nx, Ny, mpi_comm);
+  return make_heffte_backend_c2c(Nx, Ny, 1, mpi_comm);
 }
 
 }  // namespace alouette

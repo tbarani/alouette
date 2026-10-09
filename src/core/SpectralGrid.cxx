@@ -8,57 +8,97 @@
 
 namespace alouette {
 
-SpectralGrid2D::SpectralGrid2D(int Nx_, int Ny_, double Lx_, double Ly_,
-                               int origin_x, int origin_y)
-    : Nx(Nx_), Ny(Ny_), Lx(Lx_), Ly(Ly_), dx(Lx_ / Nx_), dy(Ly_ / Ny_),
-      ox0(origin_x), oy0(origin_y) {
-  // Wavenumbers in FFT order: 0, 1, ..., N/2-1, -N/2, ..., -1
-  auto fft_wavenumbers = [](int N, double L) {
-    std::vector<double> k(N);
-    const double dk = 2.0 * M_PI / L;
-    for (int n = 0; n < N; ++n) {
-      // FFT ordering: 0,1,...,N/2-1, -N/2, ..., -1 (even N);
-      // 0,1,...,(N-1)/2, -(N-1)/2, ..., -1 (odd N).
-      const int m = (n < (N + 1) / 2) ? n : (n - N);
-      k[n] = dk * m;
-    }
-    return k;
-  };
-  kx = fft_wavenumbers(Nx, Lx);
-  ky = fft_wavenumbers(Ny, Ly);
+namespace {
+
+// Wavenumbers in FFT order: 0, 1, ..., N/2-1, -N/2, ..., -1 (even N);
+// 0, 1, ..., (N-1)/2, -(N-1)/2, ..., -1 (odd N).
+std::vector<double> fft_wavenumbers(int N, double L) {
+  std::vector<double> k(static_cast<std::size_t>(N));
+  const double dk = 2.0 * M_PI / L;
+  for (int n = 0; n < N; ++n) {
+    const int m = (n < (N + 1) / 2) ? n : (n - N);
+    k[static_cast<std::size_t>(n)] = dk * m;
+  }
+  return k;
 }
 
-double SpectralGrid2D::ksq(int i, int j) const {
+}  // namespace
+
+SpectralGrid::SpectralGrid(int Nx_, int Ny_, double Lx_, double Ly_,
+                           int origin_x, int origin_y)
+    : Nx(Nx_), Ny(Ny_), Nz(1), Lx(Lx_), Ly(Ly_), Lz(1.0), dx(Lx_ / Nx_),
+      dy(Ly_ / Ny_), dz(1.0), ox0(origin_x), oy0(origin_y), oz0(0) {
+  kx = fft_wavenumbers(Nx, Lx);
+  ky = fft_wavenumbers(Ny, Ly);
+  kz.assign(1, 0.0);  // a single plane contributes no z wavenumber
+}
+
+SpectralGrid::SpectralGrid(int Nx_, int Ny_, int Nz_, double Lx_, double Ly_,
+                           double Lz_, int origin_x, int origin_y,
+                           int origin_z)
+    : Nx(Nx_), Ny(Ny_), Nz(Nz_), Lx(Lx_), Ly(Ly_), Lz(Lz_), dx(Lx_ / Nx_),
+      dy(Ly_ / Ny_), dz(Lz_ / Nz_), ox0(origin_x), oy0(origin_y),
+      oz0(origin_z) {
+  kx = fft_wavenumbers(Nx, Lx);
+  ky = fft_wavenumbers(Ny, Ly);
+  kz = fft_wavenumbers(Nz, Lz);
+}
+
+double SpectralGrid::ksq(int i, int j) const {
   const double k0 = kx[static_cast<std::size_t>(i + ox0)];
   const double k1 = ky[static_cast<std::size_t>(j + oy0)];
   return k0 * k0 + k1 * k1;
 }
 
-void SpectralGrid2D::apply_dx(Field<std::complex<double>>& buf) const {
+double SpectralGrid::ksq(int i, int j, int k) const {
+  const double k0 = kx[static_cast<std::size_t>(i + ox0)];
+  const double k1 = ky[static_cast<std::size_t>(j + oy0)];
+  const double k2 = kz[static_cast<std::size_t>(k + oz0)];
+  return k0 * k0 + k1 * k1 + k2 * k2;
+}
+
+void SpectralGrid::apply_dx(Field<std::complex<double>>& buf) const {
   const int nx = buf.extent(0);
   const int ny = buf.extent(1);
+  const int nz = buf.extent(2);
   const std::vector<double>* ktab = &kx;
   const int ox = ox0;
-  Runtime::for_each_2d(nx, ny, [&buf, ktab, ox](Index2D ij) {
+  Runtime::for_each_3d(nx, ny, nz, [&buf, ktab, ox](Index3D ijk) {
     // i*k_x * phi_hat
-    const double kx = (*ktab)[static_cast<std::size_t>(ij.i + ox)];
-    const std::complex<double> v = buf.host(ij.i, ij.j);
-    buf.host(ij.i, ij.j) =
+    const double kx = (*ktab)[static_cast<std::size_t>(ijk.i + ox)];
+    const std::complex<double> v = buf.host(ijk.i, ijk.j, ijk.k);
+    buf.host(ijk.i, ijk.j, ijk.k) =
         std::complex<double>(-kx * v.imag(), kx * v.real());
   });
 }
 
-void SpectralGrid2D::apply_dy(Field<std::complex<double>>& buf) const {
+void SpectralGrid::apply_dy(Field<std::complex<double>>& buf) const {
   const int nx = buf.extent(0);
   const int ny = buf.extent(1);
+  const int nz = buf.extent(2);
   const std::vector<double>* ktab = &ky;
   const int oy = oy0;
-  Runtime::for_each_2d(nx, ny, [&buf, ktab, oy](Index2D ij) {
+  Runtime::for_each_3d(nx, ny, nz, [&buf, ktab, oy](Index3D ijk) {
     // i*k_y * phi_hat
-    const double ky = (*ktab)[static_cast<std::size_t>(ij.j + oy)];
-    const std::complex<double> v = buf.host(ij.i, ij.j);
-    buf.host(ij.i, ij.j) =
+    const double ky = (*ktab)[static_cast<std::size_t>(ijk.j + oy)];
+    const std::complex<double> v = buf.host(ijk.i, ijk.j, ijk.k);
+    buf.host(ijk.i, ijk.j, ijk.k) =
         std::complex<double>(-ky * v.imag(), ky * v.real());
+  });
+}
+
+void SpectralGrid::apply_dz(Field<std::complex<double>>& buf) const {
+  const int nx = buf.extent(0);
+  const int ny = buf.extent(1);
+  const int nz = buf.extent(2);
+  const std::vector<double>* ktab = &kz;
+  const int oz = oz0;
+  Runtime::for_each_3d(nx, ny, nz, [&buf, ktab, oz](Index3D ijk) {
+    // i*k_z * phi_hat
+    const double kz = (*ktab)[static_cast<std::size_t>(ijk.k + oz)];
+    const std::complex<double> v = buf.host(ijk.i, ijk.j, ijk.k);
+    buf.host(ijk.i, ijk.j, ijk.k) =
+        std::complex<double>(-kz * v.imag(), kz * v.real());
   });
 }
 

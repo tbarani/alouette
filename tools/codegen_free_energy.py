@@ -121,27 +121,29 @@ def render_source_fn(cname, fields, source):
     """Emit the optional manufactured-source member (or nothing)."""
     if not source:
         return ""
-    x, y, t = sp.symbols("x y t", real=True)
-    sym_map = {"x": "x", "y": "y", "t": "t"}
+    x, y, z, t = sp.symbols("x y z t", real=True)
+    sym_map = {"x": "x", "y": "y", "z": "z", "t": "t"}
     lines = [
         f"void {cname}::source(int field, const SpectralGrid2D& grid,",
         "                     double t, Field<double>& out) const {",
         "  const int Nx = out.extent(0);",
         "  const int Ny = out.extent(1);",
-        "  Runtime::for_each_2d(Nx, Ny, [&](Index2D ij) {",
-        "    const double x = static_cast<double>(grid.ox0 + ij.i) * grid.dx;",
-        "    const double y = static_cast<double>(grid.oy0 + ij.j) * grid.dy;",
+        "  const int Nz = out.extent(2);",
+        "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
+        "    const double x = static_cast<double>(grid.ox0 + ijk.i) * grid.dx;",
+        "    const double y = static_cast<double>(grid.oy0 + ijk.j) * grid.dy;",
+        "    const double z = static_cast<double>(grid.oz0 + ijk.k) * grid.dz;",
         "    double v = 0.0;",
     ]
     for a, fld in enumerate(fields):
         if fld not in source:
             continue
-        expr = sp.sympify(source[fld], locals={"x": x, "y": y, "t": t})
+        expr = sp.sympify(source[fld], locals={"x": x, "y": y, "z": z, "t": t})
         lines.append(f"    if (field == {a}) {{")
         lines.append(f"      v = {to_c(expr, sym_map)};")
         lines.append("    }")
     lines += [
-        "    out.host(ij.i, ij.j) = v;",
+        "    out.host(ijk.i, ijk.j, ijk.k) = v;",
         "  });",
         "}",
     ]
@@ -206,11 +208,14 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     nf = len(fields)
 
     # ---- linear_symbol -----------------------------------------------------
+    # Dimension-agnostic: the loop runs over the LOCAL extents (a 2D field has
+    # extent(2) == 1) and reads wavenumbers at the GLOBAL index.
     lin = [
         f"void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,",
         "                              Field<std::complex<double>>& L) const {",
-        "  Runtime::for_each_2d(L.extent(0), L.extent(1), [&](Index2D ij) {",
-        "    const double k2 = grid.ksq(ij.i, ij.j);",
+        "  Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2),",
+        "                       [&](Index3D ijk) {",
+        "    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);",
         "    double s = 0.0;",
         "    switch (field) {",
     ]
@@ -224,7 +229,7 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     lin += [
         "      default: s = 0.0; break;",
         "    }",
-        "    L.host(ij.i, ij.j) = std::complex<double>(s, 0.0);",
+        "    L.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);",
         "  });",
         "}",
     ]
@@ -233,8 +238,9 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     nls = [
         f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,",
         "                              Field<std::complex<double>>& P) const {",
-        "  Runtime::for_each_2d(P.extent(0), P.extent(1), [&](Index2D ij) {",
-        "    const double k2 = grid.ksq(ij.i, ij.j);",
+        "  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),",
+        "                       [&](Index3D ijk) {",
+        "    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);",
         "    double s = 1.0;",
         "    switch (field) {",
     ]
@@ -246,13 +252,13 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     nls += [
         "      default: s = 1.0; break;",
         "    }",
-        "    P.host(ij.i, ij.j) = std::complex<double>(s, 0.0);",
+        "    P.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);",
         "  });",
         "}",
     ]
 
     # ---- explicit_rhs ------------------------------------------------------
-    sym_map = {fld: f"u[{a}].get().host(i, j)" for a, fld in enumerate(fields)}
+    sym_map = {fld: f"u[{a}].get().host(i, j, k)" for a, fld in enumerate(fields)}
     local_exprs = []
     for a, fld in enumerate(fields):
         d = derivs[a]
@@ -266,13 +272,15 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
         "                              const Fields& N) const {",
         "  const int Nx = u[0].get().extent(0);",
         "  const int Ny = u[0].get().extent(1);",
-        "  Runtime::for_each_2d(Nx, Ny, [&](Index2D ij) {",
-        "    const int i = ij.i;",
-        "    const int j = ij.j;",
+        "  const int Nz = u[0].get().extent(2);",
+        "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
+        "    const int i = ijk.i;",
+        "    const int j = ijk.j;",
+        "    const int k = ijk.k;",
     ]
     er += cse_lines
     for a in range(nf):
-        er.append(f"    N[{a}].get().host(i, j) = {reduced[a]};")
+        er.append(f"    N[{a}].get().host(i, j, k) = {reduced[a]};")
     er += ["  });", "}"]
 
     # ---- stabilization -----------------------------------------------------
@@ -292,41 +300,54 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     ]
 
     # ---- lyapunov ----------------------------------------------------------
-    fsym = {fld: f"u[{a}].get().host(i, j)" for a, fld in enumerate(fields)}
+    # The declared functional is int [f(u) + sum_a (kappa_a/2)|grad u_a|^2].
+    # Dimension-agnostic: the z term vanishes identically for a 2D grid
+    # (kz == 0 and the k +/- 1 neighbours coincide), so the 2D value is
+    # unchanged.
+    fsym = {fld: f"u[{a}].get().host(i, j, k)" for a, fld in enumerate(fields)}
     f_lines, f_red = cse_block([bulk_expr], fsym, "      ")
     ly = [
         f"double {cname}::lyapunov(const ConstFields& u,",
         "                          const SpectralGrid2D& grid) const {",
         "  const int Nx = grid.Nx;",
         "  const int Ny = grid.Ny;",
+        "  const int Nz = grid.Nz;",
         "  const double dx = grid.dx;",
         "  const double dy = grid.dy;",
+        "  const double dz = grid.dz;",
         "  double sum = 0.0;",
-        "  for (int j = 0; j < Ny; ++j) {",
-        "    for (int i = 0; i < Nx; ++i) {",
-        "      const int ip = (i + 1) % Nx;",
-        "      const int im = (i - 1 + Nx) % Nx;",
+        "  for (int k = 0; k < Nz; ++k) {",
+        "    const int kp = (k + 1) % Nz;",
+        "    const int km = (k - 1 + Nz) % Nz;",
+        "    for (int j = 0; j < Ny; ++j) {",
         "      const int jp = (j + 1) % Ny;",
         "      const int jm = (j - 1 + Ny) % Ny;",
+        "      for (int i = 0; i < Nx; ++i) {",
+        "        const int ip = (i + 1) % Nx;",
+        "        const int im = (i - 1 + Nx) % Nx;",
     ]
     ly += f_lines
-    ly.append(f"      const double f = {f_red[0]};")
-    ly.append("      double grad = 0.0;")
+    ly.append(f"        const double f = {f_red[0]};")
+    ly.append("        double grad = 0.0;")
     for a, fld in enumerate(fields):
         ly += [
-            "      {",
-            f"        const double gx = (u[{a}].get().host(ip, j) - "
-            f"u[{a}].get().host(im, j)) / (2.0 * dx);",
-            f"        const double gy = (u[{a}].get().host(i, jp) - "
-            f"u[{a}].get().host(i, jm)) / (2.0 * dy);",
-            f"        grad += 0.5 * {kappas[a]!r} * (gx * gx + gy * gy);",
-            "      }",
+            "        {",
+            f"          const double gx = (u[{a}].get().host(ip, j, k) - "
+            f"u[{a}].get().host(im, j, k)) / (2.0 * dx);",
+            f"          const double gy = (u[{a}].get().host(i, jp, k) - "
+            f"u[{a}].get().host(i, jm, k)) / (2.0 * dy);",
+            f"          const double gz = (u[{a}].get().host(i, j, kp) - "
+            f"u[{a}].get().host(i, j, km)) / (2.0 * dz);",
+            f"          grad += 0.5 * {kappas[a]!r} * "
+            f"(gx * gx + gy * gy + gz * gz);",
+            "        }",
         ]
     ly += [
-        "      sum += f + grad;",
+        "        sum += f + grad;",
+        "      }",
         "    }",
         "  }",
-        "  return sum * dx * dy;",
+        "  return sum * dx * dy * dz;",
         "}",
     ]
 
