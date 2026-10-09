@@ -1,0 +1,6 @@
+{
+  "name": "bad_helmholtz",
+  "conserved": ["phi"],
+  "parameters": {},
+  "helmholtz": "(phii**2 - 1)**2 / 4"
+}

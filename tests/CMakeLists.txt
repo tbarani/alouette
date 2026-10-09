@@ -212,3 +212,16 @@ set_tests_properties(test_abm_lyapunov PROPERTIES TIMEOUT 900)
 # has no np=1 solver to compare against). ctest must NOT wrap it in mpirun.
 alouette_add_pf_test(test_checkpoint)
 set_tests_properties(test_checkpoint PROPERTIES TIMEOUT 600)
+
+# --- codegen guard ----------------------------------------------------------
+# The codegen must REJECT a free energy whose 'helmholtz' names something that
+# is not a declared field. sympy's sympify silently accepts an unknown
+# identifier as a free symbol, and sp.diff then returns 0, so a typo would
+# compile into a model with no driving force and no error anywhere. This test
+# pins the guard (WILL_FAIL: the command is expected to exit non-zero).
+add_test(NAME codegen.rejects_unknown_symbol
+  COMMAND ${Python3_EXECUTABLE}
+          ${CMAKE_SOURCE_DIR}/tools/codegen_free_energy.py
+          ${CMAKE_CURRENT_SOURCE_DIR}/reference/bad_helmholtz.json
+          ${CMAKE_CURRENT_BINARY_DIR}/gen_bad)
+set_tests_properties(codegen.rejects_unknown_symbol PROPERTIES WILL_FAIL TRUE)

@@ -414,6 +414,27 @@ def main():
 
     syms = {fld: sp.symbols(fld, real=True) for fld in fields}
     bulk_expr = sp.sympify(bulk_str, locals=syms)
+
+    # Reject an identifier that is not a declared field.
+    #
+    # sympify silently accepts an unknown name as a free symbol, and
+    # sp.diff(expr, declared_field) then returns 0. So a typo in "helmholtz"
+    # ("phii" for "phi") would compile into a model with NO driving force and
+    # no error anywhere -- the run would look plausible and be wrong. That is
+    # the one failure mode this pipeline must not have, since the whole point
+    # is that the derivatives are generated rather than written by hand.
+    unknown = bulk_expr.free_symbols - set(syms.values())
+    if unknown:
+        sys.stderr.write(
+            "ERROR: free energy {!r}: 'helmholtz' mentions {} which are not "
+            "declared fields {}.\n".format(
+                name,
+                ", ".join(sorted(str(s) for s in unknown)),
+                ", ".join(sorted(syms)),
+            )
+        )
+        return 1
+
     derivs = [sp.diff(bulk_expr, syms[fld]) for fld in fields]
 
     cname = f"FreeEnergy_{name}"
