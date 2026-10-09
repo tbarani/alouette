@@ -52,7 +52,7 @@
 // This is a reference/spec inconsistency, not a solver bug: an independent
 // Python re-implementation of the same scheme reproduces the C++ value
 // bit-for-bit, and the linear growth rate is validated against the analytic
-// sigma(k) in test_ch_spinodal_dispersion. The t=5 gate below is therefore set
+// sigma(k) in test_ch_spinodal_decomposition. The t=5 gate below is therefore set
 // to the published value with a tolerance that covers this discrepancy
 // (documented), while the t=0 and bulk gates remain tight.
 //

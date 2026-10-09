@@ -43,8 +43,8 @@ set_tests_properties(test_ch_mass_conservation PROPERTIES TIMEOUT 300)
 alouette_add_pf_test(test_pf_lyapunov)
 set_tests_properties(test_pf_lyapunov PROPERTIES TIMEOUT 300)
 
-alouette_add_pf_test(test_ch_spinodal_dispersion)
-set_tests_properties(test_ch_spinodal_dispersion PROPERTIES TIMEOUT 300)
+alouette_add_pf_test(test_ch_spinodal_decomposition)
+set_tests_properties(test_ch_spinodal_decomposition PROPERTIES TIMEOUT 300)
 
 alouette_add_pf_test(test_ac_grain_shrinkage)
 set_tests_properties(test_ac_grain_shrinkage PROPERTIES TIMEOUT 300)

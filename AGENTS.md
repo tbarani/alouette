@@ -52,7 +52,8 @@ spack toolchain); pass it the M1 spec below.
   `Runtime::for_each_2d`. Dealiasing (2/3 rule) on the nonlinear term is mandatory.
 - Wire a `cli` command `phase_field_run --model <json> --steps N --dt dt --out out/`.
 - Add two more free energies under `free_energies/`: a multi-OP grain-growth
-  `json` (Fan–Chen) and a second CH variant for the dispersion test (e.g.
+  `json` (Fan–Chen) and a second CH variant for the spinodal decomposition test
+  (e.g.
   different κ or non-symmetric well).
 
 **Gates (all must pass before M2).**
@@ -191,7 +192,7 @@ oracle review and the M0 baseline audit use this list as the rubric.
 6. **No magic numbers in production paths.** Constants in named `constexpr`
    (e.g. `kCurvatureBound`, `k2pi`). Inline literals are allowed in `tests/` but
    should be promoted to a named constant when reused or when they're a *gate*
-   (mass-conservation tolerance, dispersion 2%, dt-convergence 0.1, etc.).
+   (mass-conservation tolerance, spinodal growth-rate 2%, dt-convergence 0.1, etc.).
 7. **Errors via exceptions or explicit `Result<T>`.** No silent fallthrough; no
    `assert` for user-recoverable conditions. `assert` is reserved for
    "this cannot happen" preconditions and is stripped in release builds by

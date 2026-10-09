@@ -1,6 +1,7 @@
-// M1 gate 3: early spinodal growth of the binary Cahn-Hilliard model matches
-// the analytic dispersion relation sigma(k) = -M k^2 (f''(phi0) + kappa k^2)
-// to within 2% on the peak wavenumber and the peak rate.
+// M1 gate 3: early spinodal decomposition of the binary Cahn-Hilliard model
+// matches the analytic growth-rate dispersion relation
+// sigma(k) = -M k^2 (f''(phi0) + kappa k^2) to within 2% on the peak
+// wavenumber and the peak rate.
 //
 // Setup: uniform background phi0 (where f'' = 3 phi0^2 - 1) plus a single
 // small Fourier mode; the k-mode evolves as exp(sigma(k) t) in the linear
@@ -111,11 +112,11 @@ static int run() {
     return 1;
   }
   if (worst_rel > kTol) {
-    std::fprintf(stderr, "FAIL: dispersion rate error %.3e > %.3f\n",
+    std::fprintf(stderr, "FAIL: spinodal growth-rate error %.3e > %.3f\n",
                  worst_rel, kTol);
     return 1;
   }
-  std::printf("PASS: CH spinodal dispersion (peak + rate within 2%%)\n");
+  std::printf("PASS: CH spinodal decomposition (peak wavenumber + rate within 2%)\n");
   return 0;
 }
 
