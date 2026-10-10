@@ -294,14 +294,43 @@ alone, and still must not be claimed — this box has 4 physical cores.
 ### M3 — Grand-potential (KKS/Plapp), 2D then 3D
 - Grand-potential `Model` (Legendre transform, `μ`-diffusion, susceptibility from
   `f_cc`), codegen free energy with `c`/`μ`. Local equilibrium enforced by construction.
+- **Restriction (decided):** the two phases have **equal susceptibility** (`χ_α = χ_β`). This
+  is what makes the μ operator exactly diagonal in Fourier space and removes the per-point
+  root find — and it is what mature implementations ship (MOOSE's `GrandPotentialPFM` uses
+  equal-curvature parabolas with unequal offsets). **M3 gates on this case only**; the general
+  case is M3b, below, so that M3 cannot close green while the variable-coefficient operator
+  has never been exercised.
+- **Units (decided):** `f` and `kappa` are **non-dimensional by convention** — the user
+  supplies a consistent set, as the existing nine declarations implicitly assume. Real units
+  (J/m², m²/s) are a prerequisite for any real-material application layer, which is not
+  currently a milestone; introducing them is a schema-wide change and must be planned as one.
 - **Gate:**
   1. Equilibrium: two-phase coexistence recovers the common-tangent compositions and a
      uniform `μ`; interface profile matches the 1D analytic/numerical reference.
+     For matched parabolas with unequal offsets the exact equilibrium is
+     `μ* = (K_α − K_β)/(c_α − c_β)`, a non-trivial constant — gate on that, not on `μ = 0`.
   2. Closed-system Helmholtz F non-increasing; Ω explicitly **not** required to decrease
-     (document, don't gate on it).
+     (document, don't gate on it). Ω is the wrong functional here because it describes an
+     open system — see Zhang, Warren & Voorhees, *PRE* 111, L022104 (2025).
   3. Quantitative check: solute-trapping-free growth at a chosen interface width vs a
-     thin-interface benchmark (or published KKS/Plapp reference).
+     thin-interface benchmark (or published KKS/Plapp reference). **Requires a second method
+     that can FAIL it** — the KKS Newton route (as MOOSE's `KKSPhaseChemicalPotential`), not
+     a stored output. A δ-insensitivity test with nothing that fails it proves very little.
   4. 3D run reproduces 2D statistics.
+- Design and full validation strategy: [`docs/DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md).
+
+### M3b — Grand-potential: unmatched susceptibilities (`χ_α ≠ χ_β`)
+- **Named so it cannot be forgotten.** M3 gates on matched χ, which means it can close green
+  without ever exercising a variable-coefficient μ operator; this milestone exists to make
+  that debt explicit rather than implied.
+- The μ equation becomes `(1/χ̄) ∇·(M∇μ)` with `χ̄ = Σ_α h_α χ_α` varying across the
+  interface. The existing constant-coefficient `linear_symbol` split cannot represent it.
+- **First deliverable is a numerical study, not code:** lagged coefficient vs operator
+  splitting vs a real-space correction for `∇χ̄·∇μ`. Each has a different error signature;
+  measure before choosing.
+- Non-parabolic `f` (needing a runtime root find) lands here too, for the same reason.
+- **Gate:** the M3 δ-independence test still passes, and the study's predicted error scaling
+  is reproduced.
 
 ### M4 — Scalar steady thermal homogenization (Green-operator pilot)
 - `∇·(λ(x)(∇θ+E))=0`; effective `λ*_{ij}=⟨λ(∇θ_j+e_j)⟩_i`. FD Green operator default;

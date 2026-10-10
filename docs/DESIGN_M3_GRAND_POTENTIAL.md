@@ -1,6 +1,8 @@
 # Design note — M3: grand-potential, and the `Model` / schema extension it needs
 
-**Status:** proposal, awaiting a decision on §7.
+**Status:** **approved** — see §7 for the five decisions and their consequences. M3 is
+unblocked; the unmatched-susceptibility case is now the named milestone M3b in
+`DEVELOPMENT_PLAN.md`.
 **Author:** Tommaso Barani.
 **Contract:** `DEVELOPMENT_PLAN.md` §M3. This note does not change the contract; it proposes
 how to satisfy it.
@@ -357,26 +359,22 @@ grand-potential *functional*) is the quantity that decreases, and treating Ω it
 Lyapunov functional leads to substantive errors. **Read it before writing the gate.** E must
 print both and gate only on `F`.
 
-## 7. Decisions needed
+## 7. Decisions taken
 
-The literature check in §1.1 has narrowed this from four questions to two-and-a-half.
+All five were approved as recommended. Recorded here and, where they bind the contract, in
+`DEVELOPMENT_PLAN.md`.
 
-1. **Matched-susceptibility restriction for M3** — *now much easier to answer*. MOOSE's
-   `GrandPotentialPFM` ships exactly this (equal-curvature parabolas, unequal offsets), so it
-   is the standard practical choice rather than a restriction we are imposing. It is still
-   your call because it *is* a restriction on the physics, and because M3 would then pass its
-   gates without ever exercising a variable-coefficient μ operator.
-2. **`derived_field` as the single interface addition** — MOOSE reaches the same information
-   through named material properties; a string-keyed diagnostic is the spectral-code
-   equivalent. Still a public interface change, so still needs sign-off.
-3. **The `grand_potential` schema block** — MOOSE requires one free energy expression per
-   phase and auto-differentiates it symbolically, which is what §5.1 proposes and what the
-   codegen already does. All nine existing declarations must keep generating byte-identical
-   code, and that is a gate.
-4. **The two open convention questions** carried over from the audit, still unanswered by
-   anything I found: are `f` and `kappa` non-dimensional by convention or dimensional?
-   Should the grid be mandatory in the free-energy JSON? Grand-potential makes both
-   answerable in one place rather than case by case.
+| # | Decision | Consequence |
+|---|---|---|
+| 1 | **Matched susceptibilities for M3**; the unmatched case becomes the named milestone **M3b** | M3's μ operator is exactly diagonal and needs no root find. M3b is written into the contract with its own gate, so M3 cannot close green while the variable-coefficient operator has never been exercised |
+| 2 | **`derived_field` approved** as the single interface addition | String-keyed, defaulted to `false`, so no existing model changes. Every validation layer gets `c`; so do the checkpoint and the writers |
+| 3 | **The `grand_potential` schema block approved** as proposed | Additive. **Gate: all nine existing declarations must keep generating byte-identical code** |
+| 4 | **Option B for the negative control** — implement the KKS Newton route as a second method | More work than a deliberately-wrong variant, but it is the two-method cross-check the NIST guide recommends, it gives layer B something that can genuinely fail, and it quantifies what grand-potential buys in accuracy and cost |
+| 5 | **`f` and `kappa` are non-dimensional by convention**; units are a prerequisite for the application layer | Keeps M3 simple. Real units (J/m², m²/s) are a schema-wide change and must be planned as one — recorded as a prerequisite, since the application layer is not currently a milestone |
+
+Nothing here changes the governing equations as approved; decision 1 *restricts* them and
+decision 5 *defers* a convention question rather than answering it. Both are recorded in the
+contract.
 
 ## 8. Risks
 

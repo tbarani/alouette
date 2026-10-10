@@ -32,7 +32,12 @@ then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
   3D ParaView output, HDF5 checkpoint/restart, and a **two-axis 3D decomposition** — which
   lifted the rank ceiling from `np <= Nz` to `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)` — are all
   done.
-- **Next: M3 (grand-potential).**
+- **Next: M3 (grand-potential)** — design approved
+  (`docs/DESIGN_M3_GRAND_POTENTIAL.md`), 2D gated first. Two contract amendments came with
+  it: M3 is restricted to **matched susceptibilities** (`χ_α = χ_β`), and the unmatched case
+  is the named milestone **M3b** so the debt is explicit rather than implied. `f` and `kappa`
+  are **non-dimensional by convention**; real units are a prerequisite for the application
+  layer.
 - **Documentation** — every `.h`/`.cxx`/`.py`/`.sh` file carries a Doxygen header
   (`\file`, `\brief`, `\author`), the public API is documented, and `doxygen Doxyfile` is
   warning-clean. `docs/README.md` maps which document is authoritative for what.
