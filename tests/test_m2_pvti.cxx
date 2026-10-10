@@ -1,16 +1,20 @@
-// M2 gate 4: the parallel .pvti tiles the global grid without seams.
-//
-// Runs the M2 solver under `mpirun -np N` and writes a snapshot through the
-// user-facing OutputSeries API (io/Output.h) -- the test describes WHAT to
-// save and lets the writer handle the .vti/.pvti split, the halo and the
-// collector. Then verifies:
-//
-//   * the mosaic covers every global cell;
-//   * each piece declares the shared global WholeExtent;
-//   * the collector lists one entry pointing at the frame.
-//
-// The independent check with a real VTK reader is scripts/verify_vti.sh (the
-// project rule: never trust a hand-written writer without a real reader).
+/**
+ * \file test_m2_pvti.cxx
+ * \brief M2 gate 4: the parallel .pvti tiles the global grid without seams.
+ * \author Tommaso Barani
+ *
+ * Runs the M2 solver under `mpirun -np N` and writes a snapshot through the
+ * user-facing OutputSeries API (io/Output.h) -- the test describes WHAT to
+ * save and lets the writer handle the .vti/.pvti split, the halo and the
+ * collector. Then verifies:
+ *
+ *   * the mosaic covers every global cell;
+ *   * each piece declares the shared global WholeExtent;
+ *   * the collector lists one entry pointing at the frame.
+ *
+ * The independent check with a real VTK reader is scripts/verify_vti.sh (the
+ * project rule: never trust a hand-written writer without a real reader).
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -61,6 +65,11 @@ std::string slurp(const std::string& path) {
 
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \param out_dir Input for the test.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run(const std::string& out_dir) {
   int rank = 0;
   int np = 1;
@@ -172,6 +181,12 @@ static int run(const std::string& out_dir) {
   return total == 0 ? 0 : 1;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const std::string out = (argc > 1) ? argv[1] : "out_pvti";

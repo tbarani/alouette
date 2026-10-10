@@ -1,52 +1,115 @@
-// Runtime: the single, backend-agnostic entry point for process
-// initialisation and elementwise kernels (3D; a 2D problem is Nz == 1).
-//
-// Design (M0):
-//   * Tests and public code never include the backend headers. They call
-//     Runtime::init(argc, argv) instead of MPI_Init + backend::initialize,
-//     and Runtime::for_each_3d instead of a raw backend parallel loop.
-//   * The backend and MPI dependencies live entirely in Runtime.cxx.
-//
-// Ordering note: MPI is initialised first, then the backend. The backend may
-// consume the MPI communicator when built with an MPI-enabled backend, and
-// OpenMPI must be up before the backend's initialisation probes the
-// environment.
+/**
+ * \file Runtime.h
+ * \brief Runtime: the single, backend-agnostic entry point for process initialisation
+ *         and elementwise kernels (3D; a 2D problem is Nz == 1).
+ * \author Tommaso Barani
+ *
+ * Design (M0):
+ *   * Tests and public code never include the backend headers. They call
+ *     Runtime::init(argc, argv) instead of MPI_Init + backend::initialize,
+ *     and Runtime::for_each_3d instead of a raw backend parallel loop.
+ *   * The backend and MPI dependencies live entirely in Runtime.cxx.
+ *
+ * Ordering note: MPI is initialised first, then the backend. The backend may
+ * consume the MPI communicator when built with an MPI-enabled backend, and
+ * OpenMPI must be up before the backend's initialisation probes the
+ * environment.
+ */
 #pragma once
 
 #include <cstddef>
 
 namespace alouette {
 
-// Grid index passed to a 3D kernel.
+/**
+ * \brief Grid index passed to a 3D kernel.
+ */
 struct Index3D {
-  int i;  // axis 0: fast/contiguous index
-  int j;  // axis 1
-  int k;  // axis 2: slowest index
+  int i;  ///< axis 0: fast/contiguous index
+  int j;  ///< axis 1
+  int k;  ///< axis 2: slowest index
 };
 
 namespace detail {
 
-// Type-erased 3D kernel: invoked as kernel(i, j, k, ctx).
+/**
+ * \brief Type-erased 3D kernel: invoked as `kernel(i, j, k, ctx)`.
+ *
+ * A plain function pointer, so the dispatch needs no per-kernel allocation;
+ * `ctx` carries whatever the callable needs (see Runtime.tpp).
+ */
 using Kernel3D = void (*)(int, int, int, void*);
 
-// Run `kernel(i, j, k, ctx)` over [0, Nx) x [0, Ny) x [0, Nz).
+/**
+ * \brief Run `kernel(i, j, k, ctx)` over `[0, Nx) x [0, Ny) x [0, Nz)`.
+ *
+ * The single place in the library that knows about the Kokkos execution space
+ * (see Runtime.cxx). A non-positive extent on any axis is a no-op rather than a
+ * zero-extent MDRangePolicy, so an idle rank -- which legitimately owns no
+ * cells -- can join a collective loop with no special case.
+ *
+ * \param Nx     Extent along the fast axis; non-positive means "nothing to do".
+ * \param Ny     Extent along the middle axis; non-positive means "nothing to do".
+ * \param Nz     Extent along the slow axis; non-positive means "nothing to do".
+ * \param kernel Type-erased kernel invoked at every (i, j, k).
+ * \param ctx    Opaque context forwarded to `kernel` unchanged.
+ */
 void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
 
 }  // namespace detail
 
+/**
+ * \brief The single, backend-agnostic entry point for process initialisation
+ *        and elementwise kernels.
+ *
+ * Tests and user code never include the backend headers: they call
+ * `Runtime::init` instead of `MPI_Init` plus the backend initialiser, and
+ * `Runtime::for_each_3d` instead of a raw backend parallel loop. The backend
+ * and MPI dependencies live entirely in Runtime.cxx.
+ */
 class Runtime {
  public:
-  // Initialise MPI, then the backend. Safe to call once per process.
+  /**
+   * \brief Initialise MPI, then the backend. Safe to call once per process.
+   *
+   * MPI is brought up first because a backend built with MPI support may
+   * consume the communicator, and OpenMPI must be up before the backend's
+   * initialisation probes the environment. A second call is a no-op, not an
+   * MPI error.
+   *
+   * \param argc The process' argument count, forwarded by reference to
+   *             MPI_Init and to the backend initialiser, as both require.
+   * \param argv The process' argument vector, forwarded likewise.
+   */
   static void init(int& argc, char**& argv);
 
-  // Finalise the backend, then MPI (reverse of init).
+  /// Finalise the backend, then MPI (reverse of init).
   static void finalize();
 
-  // The MPI communicator as an opaque void* (avoids mpi.h in public headers).
-  // Cast back to MPI_Comm in an implementation file.
+  /**
+   * \brief The MPI communicator as an opaque `void*`.
+   *
+   * Returning `void*` keeps `mpi.h` out of the public headers; cast it back
+   * to `MPI_Comm` in an implementation file -- the sanctioned
+   * `reinterpret_cast` boundary.
+   *
+   * \return The communicator, as an opaque `void*`.
+   */
   static void* mpi_comm();
 
-  // Apply a 3D kernel over a grid. Same contract, with Index3D.
+  /**
+   * \brief Apply a 3D kernel over a grid.
+   *
+   * Same contract as `detail::run_3d`, with the callable receiving an
+   * `Index3D` instead of three ints and a non-positive extent on any axis
+   * being a no-op.
+   *
+   * \tparam F Callable invoked as `f(Index3D{i, j, k})`.
+   * \param Nx  Extent along the fast axis.
+   * \param Ny  Extent along the middle axis.
+   * \param Nz  Extent along the slow axis.
+   * \param f   Kernel to apply at every grid point.
+   */
   template <class F>
   static void for_each_3d(int Nx, int Ny, int Nz, F&& f);
 };

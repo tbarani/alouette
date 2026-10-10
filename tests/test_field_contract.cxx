@@ -1,16 +1,20 @@
-// Field access contract: the guards that turn SILENT wrong answers into errors.
-//
-// Why this exists. `host(i, j)` is the 2D accessor; on a field with Nz > 1 it
-// used to compute the offset with k = 0 and hand back a real reference, so a
-// 2D loop over a 3D field looked correct and touched one plane. Nothing failed
-// -- the run just started from a degenerate state. The same class of problem
-// existed in the other direction: `host()` indexes the backing store directly,
-// so on a device build it would dereference DEVICE memory on the host.
-//
-// Both are programming errors, so `assert` is the natural tool -- except it is
-// compiled out in the Release build that is actually tested, which is precisely
-// how the hazard survived. These guards therefore throw, and this test pins
-// them.
+/**
+ * \file test_field_contract.cxx
+ * \brief Field access contract: the guards that turn SILENT wrong answers into errors.
+ * \author Tommaso Barani
+ *
+ * Why this exists. `host(i, j)` is the 2D accessor; on a field with Nz > 1 it
+ * used to compute the offset with k = 0 and hand back a real reference, so a
+ * 2D loop over a 3D field looked correct and touched one plane. Nothing failed
+ * -- the run just started from a degenerate state. The same class of problem
+ * existed in the other direction: `host()` indexes the backing store directly,
+ * so on a device build it would dereference DEVICE memory on the host.
+ *
+ * Both are programming errors, so `assert` is the natural tool -- except it is
+ * compiled out in the Release build that is actually tested, which is precisely
+ * how the hazard survived. These guards therefore throw, and this test pins
+ * them.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 
@@ -43,6 +47,12 @@ std::string message_of(F&& fn) {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
 

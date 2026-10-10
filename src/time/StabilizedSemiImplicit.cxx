@@ -1,3 +1,20 @@
+/**
+ * \file StabilizedSemiImplicit.cxx
+ * \brief StabilizedSemiImplicit: the default integrator and the base class for
+ *        the others.
+ * \author Tommaso Barani
+ *
+ * Holds the FFT plumbing, the 2/3-rule dealiasing, the source term and the
+ * spectral Lyapunov, and its step driver is
+ * forward_state -> compute_nhat -> apply_update -> inverse_state, with
+ * apply_update the protected virtual hook that subclasses override.
+ *
+ * Three things here are easy to get wrong and are called out where they happen:
+ * the GLOBAL index offset (ox0/oy0/oz0, read from the backend's inbox) must
+ * thread through ksq, the source term and the dealiasing; the integrator works
+ * on a COPY of the grid, so the caller's SpectralGrid is never updated; and
+ * lyapunov() is a global reduction that EVERY rank must call.
+ */
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "alouette/core/Runtime.h"

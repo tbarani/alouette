@@ -1,18 +1,22 @@
-// M2 3D Allen-Cahn: a spherical grain shrinks by curvature.
-//
-// The 3D analogue of tests/test_ac_grain_shrinkage.cxx. For a non-conserved
-// order parameter the interface velocity is v = -M*kappa*K, where K is the
-// total (mean) curvature. For a sphere K = 2/R, so
-//
-//     dR/dt = -2*M*kappa/R   =>   R^2(t) = R0^2 - 4*M*kappa*t
-//
-// i.e. the 3D slope is TWICE the 2D circle slope (-2*M*kappa). That factor of
-// two is the whole point of this test: it distinguishes genuine 3D curvature
-// from a 2D solver with a third index bolted on.
-//
-// Resolution note: the interface width is W = sqrt(8*kappa/3) and the 3D grid
-// has to be small enough to run, so R0/W is lower here than in the 2D gate and
-// the slope tolerance is correspondingly looser. The measured value is printed.
+/**
+ * \file test_m2_3d_ac.cxx
+ * \brief M2 3D Allen-Cahn: a spherical grain shrinks by curvature.
+ * \author Tommaso Barani
+ *
+ * The 3D analogue of tests/test_ac_grain_shrinkage.cxx. For a non-conserved
+ * order parameter the interface velocity is v = -M*kappa*K, where K is the
+ * total (mean) curvature. For a sphere K = 2/R, so
+ *
+ *     dR/dt = -2*M*kappa/R   =>   R^2(t) = R0^2 - 4*M*kappa*t
+ *
+ * i.e. the 3D slope is TWICE the 2D circle slope (-2*M*kappa). That factor of
+ * two is the whole point of this test: it distinguishes genuine 3D curvature
+ * from a 2D solver with a third index bolted on.
+ *
+ * Resolution note: the interface width is W = sqrt(8*kappa/3) and the 3D grid
+ * has to be small enough to run, so R0/W is lower here than in the 2D gate and
+ * the slope tolerance is correspondingly looser. The measured value is printed.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -67,6 +71,10 @@ double grain_radius(const alouette::Field<double>& f, const alouette::SpectralGr
 
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run() {
   int rank = 0;
   int np = 1;
@@ -197,6 +205,12 @@ static int run() {
   return total == 0 ? 0 : 1;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const int rc = run();

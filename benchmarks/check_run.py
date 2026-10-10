@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Sanity-check a benchmark runner's CSV.
 
+\file check_run.py
+\brief Sanity-check a benchmark runner's CSV.
+\author Tommaso Barani
+
 Used by the ctest smoke entries so the benchmark drivers are covered by CI: it
 runs the driver briefly and asserts the output is a usable time series with the
 energy decaying. It is NOT the scientific comparison -- that is each case's
@@ -12,6 +16,11 @@ import sys
 
 
 def main():
+    r"""Sanity-check a benchmark runner's CSV.
+
+    \return 0 for a usable, decaying energy series, 1 for a failure, 2 for
+            missing arguments.
+    """
     if len(sys.argv) < 2:
         print("usage: check_run.py <csv>")
         return 2

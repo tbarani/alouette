@@ -1,3 +1,18 @@
+/**
+ * \file Runtime.cxx
+ * \brief Runtime lifecycle (MPI + Kokkos) and the type-erased 3D kernel
+ *        dispatch.
+ * \author Tommaso Barani
+ *
+ * `init`/`finalize` are idempotent and track OWNERSHIP: if a host application
+ * already brought MPI up (a pybind11 embedding, a scheduler-launched job) we
+ * must not tear it down on the way out. Tearing down someone else's runtime is
+ * a hard failure that is very hard to attribute.
+ *
+ * `detail::run_3d` is the one place that knows about the Kokkos execution
+ * space; a rank with an empty slab is a no-op rather than a zero-extent
+ * MDRangePolicy.
+ */
 #include "alouette/core/Runtime.h"
 
 #include <mpi.h>

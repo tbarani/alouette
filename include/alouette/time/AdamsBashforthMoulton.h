@@ -1,33 +1,37 @@
-// AdamsBashforthMoulton: semi-implicit Adams-Bashforth-Moulton time integrator.
-//
-// This is the scheme Marlin calls `[TensorSolver] type = AdamsBashforthMoulton`
-// (and which its benchmarks 02a use). It is SEMI-IMPLICIT, not explicit: the
-// stiff linear term is still treated implicitly, and only the nonlinear term
-// gets the multistep extrapolation. Per substep, per field a:
-//
-//   predictor (Adams-Bashforth):
-//     uhat_a^* = [ uhat_a^n + h * sum_{i=0}^{p-1} beta_i * Nhat_a^{n-i} ]
-//                / [ 1 - h * Lhat_a(k) ]
-//
-//   corrector (Adams-Moulton, optional, `corrector_steps` times):
-//     uhat_a^{n+1} = [ uhat_a^n + h * sum_{i=0}^{q-1} alpha_i * Nhat_a^{n+1-i} ]
-//                    / [ 1 - h * Lhat_a(k) ]
-//
-// The coefficients are the standard AB/AM ones, identical to Marlin's:
-//
-//   beta  : AB1 {1}, AB2 {3/2, -1/2}, AB3 {23/12, -16/12, 5/12}, ...
-//   alpha : AM1 {1}, AM2 {1/2, 1/2}, AM3 {5/12, 8/12, -1/12}, ...
-//
-// Notes
-//   * There is NO stabilization constant S here -- Marlin's scheme has none.
-//     Stability comes from the implicit linear term plus substepping
-//     (`set_substeps`), which is why Marlin runs these cases with
-//     `substeps = 2000`.
-//   * The predictor order falls back to AB1 when the step size changes, as
-//     Marlin does (`dt_changed`), because the multistep weights assume a
-//     constant h.
-//   * Only `apply_update` differs from the base class, so the FFT plumbing,
-//     dealiasing, source term and Lyapunov gather are shared.
+/**
+ * \file AdamsBashforthMoulton.h
+ * \brief AdamsBashforthMoulton: semi-implicit Adams-Bashforth-Moulton time integrator.
+ * \author Tommaso Barani
+ *
+ * This is the scheme Marlin calls `[TensorSolver] type = AdamsBashforthMoulton`
+ * (and which its benchmarks 02a use). It is SEMI-IMPLICIT, not explicit: the
+ * stiff linear term is still treated implicitly, and only the nonlinear term
+ * gets the multistep extrapolation. Per substep, per field a:
+ *
+ *   predictor (Adams-Bashforth):
+ *     uhat_a^* = [ uhat_a^n + h * sum_{i=0}^{p-1} beta_i * Nhat_a^{n-i} ]
+ *                / [ 1 - h * Lhat_a(k) ]
+ *
+ *   corrector (Adams-Moulton, optional, `corrector_steps` times):
+ *     uhat_a^{n+1} = [ uhat_a^n + h * sum_{i=0}^{q-1} alpha_i * Nhat_a^{n+1-i} ]
+ *                    / [ 1 - h * Lhat_a(k) ]
+ *
+ * The coefficients are the standard AB/AM ones, identical to Marlin's:
+ *
+ *   beta  : AB1 {1}, AB2 {3/2, -1/2}, AB3 {23/12, -16/12, 5/12}, ...
+ *   alpha : AM1 {1}, AM2 {1/2, 1/2}, AM3 {5/12, 8/12, -1/12}, ...
+ *
+ * Notes
+ *   * There is NO stabilization constant S here -- Marlin's scheme has none.
+ *     Stability comes from the implicit linear term plus substepping
+ *     (`set_substeps`), which is why Marlin runs these cases with
+ *     `substeps = 2000`.
+ *   * The predictor order falls back to AB1 when the step size changes, as
+ *     Marlin does (`dt_changed`), because the multistep weights assume a
+ *     constant h.
+ *   * Only `apply_update` differs from the base class, so the FFT plumbing,
+ *     dealiasing, source term and Lyapunov gather are shared.
+ */
 #pragma once
 
 #include "alouette/core/SpectralGrid.h"
@@ -39,57 +43,162 @@
 
 namespace alouette {
 
+/**
+ * \brief Semi-implicit Adams-Bashforth-Moulton integrator: Marlin's scheme,
+ *        available but NOT the default.
+ *
+ * SEMI-IMPLICIT, not explicit: the stiff linear term is still treated
+ * implicitly and only the nonlinear term gets the multistep extrapolation.
+ * Per substep, per field a, the predictor is
+ *
+ *   uhat_a^* = [ uhat_a^n + h * sum_{i=0}^{p-1} beta_i * Nhat_a^{n-i} ]
+ *              / [ 1 - h * Lhat_a(k) ]
+ *
+ * and, when corrector_steps() > 0, the corrector is
+ *
+ *   uhat_a^{n+1} = [ uhat_a^n + h * sum_{i=0}^{q-1} alpha_i * Nhat_a^{n+1-i} ]
+ *                  / [ 1 - h * Lhat_a(k) ] ,
+ *
+ * with the standard AB/AM weights listed in the file header (identical to
+ * Marlin's `beta` and `alpha`).
+ *
+ * There is NO stabilization constant S here -- Marlin's scheme has none.
+ * Stability comes from the implicit linear term plus substepping
+ * (set_substeps), which is why Marlin runs these cases with substeps = 2000.
+ *
+ * The predictor order falls back to AB1 when the step size changes, as Marlin
+ * does (`dt_changed`), because the multistep weights assume a constant h.
+ *
+ * The scheme is FIRST ORDER regardless of predictor_order, because the
+ * backward-Euler linear term caps the order (measured: AB1/AB2/AB3 dt-halving
+ * ratios all about 2.0). That measurement is why the stabilized scheme remains
+ * the default.
+ *
+ * Only apply_update differs from the base class, so the FFT plumbing,
+ * dealiasing, source term and Lyapunov gather are shared.
+ */
 class AdamsBashforthMoulton : public StabilizedSemiImplicit {
  public:
-  // Highest supported AB/AM order (Marlin's `max_order`).
+  /// Highest supported AB/AM order (Marlin's `max_order`).
   static constexpr int kMaxOrder = 5;
 
+  /**
+   * \brief Construct the scheme and pre-allocate its multistep history.
+   *
+   * The history cannot be sized lazily -- Field has no default constructor --
+   * so it is allocated here: kMaxOrder - 1 past Nhat values per field plus one
+   * uhat^n copy per field.
+   *
+   * \param grid  Global box, copied by the base constructor (use grid()).
+   * \param model Model to integrate. Must outlive the solver.
+   * \param dt    Initial time step.
+   * \throws std::invalid_argument Propagated from the base constructor: dt
+   *         <= 0, or a model with no fields.
+   */
   AdamsBashforthMoulton(const SpectralGrid2D& grid, const Model& model,
                         double dt);
 
-  // Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.
+  /**
+   * \brief Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.
+   *
+   * The scheme ramps up from AB1 on the first step and after any change of
+   * step size, so a higher order buys no accuracy while the linear term stays
+   * backward-Euler.
+   *
+   * \param order Requested order.
+   * \throws std::invalid_argument If order is outside 1..kMaxOrder.
+   */
   void set_predictor_order(int order);
-  // Adams-Moulton corrector order, 1..kMaxOrder. Default 2.
+  /**
+   * \brief Adams-Moulton corrector order, 1..kMaxOrder. Default 2.
+   * \param order Requested corrector order.
+   * \throws std::invalid_argument If order is outside 1..kMaxOrder.
+   */
   void set_corrector_order(int order);
-  // Number of corrector iterations. Default 0, i.e. predictor only -- which is
-  // what Marlin's benchmarks use.
+  /**
+   * \brief Number of corrector iterations. Default 0, i.e. predictor only --
+   *        which is what Marlin's benchmarks use.
+   *
+   * Each iteration re-evaluates Nhat at the current iterate and re-applies the
+   * update from u^n, not from the predicted value.
+   *
+   * \param steps Number of corrector iterations per substep.
+   * \throws std::invalid_argument If steps < 0.
+   */
   void set_corrector_steps(int steps);
 
+  /**
+   * \brief Requested Adams-Bashforth predictor order.
+   * \return pred_order_, in 1..kMaxOrder.
+   */
   int predictor_order() const { return pred_order_; }
+  /**
+   * \brief Requested Adams-Moulton corrector order.
+   * \return corr_order_, in 1..kMaxOrder.
+   */
   int corrector_order() const { return corr_order_; }
+  /**
+   * \brief Number of corrector iterations per substep.
+   * \return corr_steps_; 0 means predictor only.
+   */
   int corrector_steps() const { return corr_steps_; }
 
-  // Restore the fields and the clock, then DROP the extrapolation history.
-  //
-  // The history is Nhat at previous steps, and Nhat = P_a * FFT(n_a) with
-  // P_a = -M k^2 for a conserved field -- which vanishes at k = 0 and is
-  // therefore not invertible, so the history cannot be recovered from a stored
-  // state. A restarted run re-initialises the multistep scheme: AB1 on the
-  // first step, then ramping up to the requested order. That is a property of
-  // the scheme, not a defect of the checkpoint, and it is why a restart of an
-  // order>1 ABM run is close to -- but not bit-identical to -- the
-  // uninterrupted run.
+  /**
+   * \brief Restore the fields and the clock, then DROP the extrapolation
+   *        history.
+   *
+   * The history is Nhat at previous steps, and Nhat = P_a * FFT(n_a) with
+   * P_a = -M k^2 for a conserved field -- which vanishes at k = 0 and is
+   * therefore not invertible, so the history cannot be recovered from a stored
+   * state. A restarted run re-initialises the multistep scheme: AB1 on the
+   * first step, then ramping up to the requested order. That is a property of
+   * the scheme, not a defect of the checkpoint, and it is why a restart of an
+   * order>1 ABM run is close to -- but not bit-identical to -- the
+   * uninterrupted run (measured deviation 1.44e-04).
+   *
+   * \param path HDF5 file written by save_checkpoint().
+   * \throws std::runtime_error Propagated from the base class if the file does
+   *         not match this solver or holds a different model.
+   */
   void load_checkpoint(const std::string& path) override;
 
  protected:
+  /**
+   * \brief One Adams-Bashforth predictor plus optional Adams-Moulton
+   *        corrector iterations.
+   *
+   * Overrides the base hook and nothing else, so the transforms, dealiasing,
+   * source term and Lyapunov gather stay shared. A change of step size
+   * invalidates the multistep weights, so the predictor falls back to AB1 for
+   * one step, as Marlin does (`dt_changed`); u^n is kept because the corrector
+   * re-applies the update from u^n rather than from the predicted value.
+   *
+   * \param h Length of this update.
+   */
   void apply_update(double h) override;
 
  private:
+  /// Requested Adams-Bashforth predictor order (default 2).
   int pred_order_{2};
+  /// Requested Adams-Moulton corrector order (default 2).
   int corr_order_{2};
+  /// Number of corrector iterations per substep (0 = predictor only).
   int corr_steps_{0};
 
-  // Nhat history per field, most recent first: hist_[a][0] is Nhat^{n-1}.
-  // The slots are pre-allocated (Field has no default constructor), so
-  // `hist_len_` -- not size() -- says how many are actually valid.
+  /// Nhat history per field, most recent first: hist_[a][0] is Nhat^{n-1}.
+  ///
+  /// The slots are pre-allocated (Field has no default constructor), so
+  /// `hist_len_` -- not size() -- says how many are actually valid.
   std::vector<std::vector<Field<std::complex<double>>>> hist_;
+  /// Number of valid history slots per field; ramps up from 0, which selects
+  /// AB1.
   int hist_len_{0};
 
-  // uhat^n, saved because the corrector re-applies the update from u^n rather
-  // than from the predicted value.
+  /// uhat^n, saved because the corrector re-applies the update from u^n rather
+  /// than from the predicted value.
   std::vector<Field<std::complex<double>>> un_;
 
-  // The h of the previous update; a change resets the predictor to AB1.
+  /// The h of the previous update; a change resets the predictor to AB1.
   double last_h_{-1.0};
 };
 

@@ -1,3 +1,22 @@
+/**
+ * \file pvti.cxx
+ * \brief Parallel .pvti mosaic writer, including the one-point shared layer
+ *        VTK requires.
+ * \author Tommaso Barani
+ *
+ * vtkXMLPImageDataReader rejects a disjoint partition: adjacent pieces must
+ * OVERLAP by one point layer, so a piece covering rows [y0, y1] must also carry
+ * row y1 + 1. That layer is a one-row halo exchange, and the recorded Source
+ * must be a bare filename because VTK resolves it relative to the .pvti.
+ * Consequence: the piece files overlap, so anything that concatenates them
+ * double-counts the shared row.
+ *
+ * The halo currently assumes a SINGLE split axis -- it walks a linear rank chain
+ * and extends in one direction. A two-axis decomposition (see choose_proc_grid
+ * in src/fft/HeffteBackend.cxx) would need the layer in BOTH directions plus the
+ * corner element, so that case is REFUSED here rather than written as a mosaic
+ * with a missing layer. See docs/HEFFTE_LIMITATION.md section 6.
+ */
 #include "alouette/io/pvti.h"
 
 #include "alouette/io/vti.h"

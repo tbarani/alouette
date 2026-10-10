@@ -1,22 +1,26 @@
-// Linear-mode Cahn-Hilliard verification (M1 code verification).
-//
-// Binary Cahn-Hilliard with a single Fourier-mode initial condition, compared
-// at sample times against the exact linear solution
-//
-//   phi(x,t) = A0 exp(sigma t) cos(k x),  sigma = -M k^2 (f'' + kappa k^2),
-//
-// which is exact for this initial condition in the small-amplitude limit. The
-// domain is chosen so the mode sits on the spinodal peak
-// (k = 1/sqrt(2 kappa), sigma = M/(4 kappa)).
-//
-// IMPORTANT (naming): this test is NOT the PFHub BM1 dataset and its numbers
-// are NOT the published PFHub reference values. It is a closed-form *linear*
-// solution check. The real PFHub benchmark 1(a) regression (published
-// initial condition, free_energy_1a.csv reference, seam discussion) lives in
-// tests/test_pfhub_bm1a.cxx. This file was previously misnamed
-// test_regression_pfhub_bm1.cxx; the numerics are unchanged.
-//
-// Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 6, §9.
+/**
+ * \file test_ch_linear_mode.cxx
+ * \brief Linear-mode Cahn-Hilliard verification (M1 code verification).
+ * \author Tommaso Barani
+ *
+ * Binary Cahn-Hilliard with a single Fourier-mode initial condition, compared
+ * at sample times against the exact linear solution
+ *
+ *   phi(x,t) = A0 exp(sigma t) cos(k x),  sigma = -M k^2 (f'' + kappa k^2),
+ *
+ * which is exact for this initial condition in the small-amplitude limit. The
+ * domain is chosen so the mode sits on the spinodal peak
+ * (k = 1/sqrt(2 kappa), sigma = M/(4 kappa)).
+ *
+ * IMPORTANT (naming): this test is NOT the PFHub BM1 dataset and its numbers
+ * are NOT the published PFHub reference values. It is a closed-form *linear*
+ * solution check. The real PFHub benchmark 1(a) regression (published
+ * initial condition, free_energy_1a.csv reference, seam discussion) lives in
+ * tests/test_pfhub_bm1a.cxx. This file was previously misnamed
+ * test_regression_pfhub_bm1.cxx; the numerics are unchanged.
+ *
+ * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 6, §9.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -48,6 +52,10 @@ double analytic(double x, double t, double sigma) {
 }
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run() {
   const double k2 = 0.5;  // (1/sqrt2)^2
   const double sigma = -kM * k2 * (-1.0 + kKappa * k2);  // f''(0) = -1
@@ -106,6 +114,12 @@ static int run() {
   return 0;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const int rc = run();

@@ -1,10 +1,15 @@
-// M1 gate 2: the declared Lyapunov functional F = int [f + sum (k/2)|grad|^2]
-// is monotonically non-increasing, every step, for both the conserved
-// Cahn-Hilliard model and the non-conserved multi-phase Allen-Cahn model.
-//
-// This is the stress test for the stabilization constant S: a mis-set S is
-// the most likely failure mode of the stabilized semi-implicit scheme.
-// Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 2.
+/**
+ * \file test_pf_lyapunov.cxx
+ * \brief M1 gate 2: the declared Lyapunov functional F = int [f + sum (k/2)|grad|^2]
+ *         is monotonically non-increasing, every step, for both the conserved
+ * \author Tommaso Barani
+ *
+ * Cahn-Hilliard model and the non-conserved multi-phase Allen-Cahn model.
+ *
+ * This is the stress test for the stabilization constant S: a mis-set S is
+ * the most likely failure mode of the stabilized semi-implicit scheme.
+ * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 2.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -49,6 +54,10 @@ RunResult run_and_track(alouette::StabilizedSemiImplicit& solver, int steps) {
 }
 }  // namespace
 
+/**
+ * \brief The Cahn-Hilliard case: the declared Lyapunov functional must decrease.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int ch_case() {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
@@ -87,6 +96,10 @@ static int ch_case() {
   return 0;
 }
 
+/**
+ * \brief The Allen-Cahn case: the declared Lyapunov functional must decrease.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int ac_case() {
   alouette::generated::FreeEnergy_grain_growth model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
@@ -127,6 +140,12 @@ static int ac_case() {
   return 0;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

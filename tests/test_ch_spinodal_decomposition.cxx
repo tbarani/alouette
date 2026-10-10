@@ -1,11 +1,16 @@
-// M1 gate 3: early spinodal decomposition of the binary Cahn-Hilliard model
-// matches the analytic growth-rate dispersion relation
-// sigma(k) = -M k^2 (f''(phi0) + kappa k^2) to within 2% on the peak
-// wavenumber and the peak rate.
-//
-// Setup: uniform background phi0 (where f'' = 3 phi0^2 - 1) plus a single
-// small Fourier mode; the k-mode evolves as exp(sigma(k) t) in the linear
-// regime. Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 3.
+/**
+ * \file test_ch_spinodal_decomposition.cxx
+ * \brief M1 gate 3: early spinodal decomposition of the binary Cahn-Hilliard model
+ *         matches the analytic growth-rate dispersion relation
+ * \author Tommaso Barani
+ *
+ * sigma(k) = -M k^2 (f''(phi0) + kappa k^2) to within 2% on the peak
+ * wavenumber and the peak rate.
+ *
+ * Setup: uniform background phi0 (where f'' = 3 phi0^2 - 1) plus a single
+ * small Fourier mode; the k-mode evolves as exp(sigma(k) t) in the linear
+ * regime. Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 3.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -43,6 +48,14 @@ double mode_amplitude(const alouette::Field<double>& f, int N, int mode,
 }
 }  // namespace
 
+/**
+ * \brief Measure the spinodal growth rate for one linearised mode.
+ * \param mode The Fourier mode index to seed.
+ * \param model The Cahn-Hilliard model under test.
+ * \param kappa The gradient coefficient.
+ * \param sigma_analytic Output: the analytic growth rate for that mode.
+ * \return The measured growth rate.
+ */
 static double measure_rate(int mode, const alouette::Model& model, double kappa,
                            double& sigma_analytic) {
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
@@ -66,6 +79,10 @@ static double measure_rate(int mode, const alouette::Model& model, double kappa,
   return sigma_num;
 }
 
+/**
+ * \brief Test body.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run() {
   alouette::generated::FreeEnergy_spinodal_ch model;
   const double kappa = 0.125;  // matches free_energies/spinodal_ch.json
@@ -136,6 +153,12 @@ static int run() {
   return 0;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const int rc = run();

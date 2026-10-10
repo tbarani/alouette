@@ -1,11 +1,16 @@
-// M0 gate (partial): write a .vti file and check it can be opened, is
-// non-empty, and carries the expected ParaView markers. A real
-// "opens in ParaView" check is a manual gate.
-//
-// backend-agnostic.
-//
-// The test body lives in run(): all Field allocations are destroyed when it
-// returns, before Runtime::finalize().
+/**
+ * \file test_vti.cxx
+ * \brief M0 gate (partial): write a .vti file and check it can be opened, is non-
+ *         empty, and carries the expected ParaView markers. A real
+ * \author Tommaso Barani
+ *
+ * "opens in ParaView" check is a manual gate.
+ *
+ * backend-agnostic.
+ *
+ * The test body lives in run(): all Field allocations are destroyed when it
+ * returns, before Runtime::finalize().
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/io/vti.h"
@@ -17,6 +22,10 @@
 #include <sstream>
 #include <string>
 
+/**
+ * \brief Test body.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run() {
   constexpr int Nx = 16;
   constexpr int Ny = 8;
@@ -150,6 +159,12 @@ static int run() {
   return 0;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const int rc = run();

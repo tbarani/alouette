@@ -1,23 +1,27 @@
-// Visualization demo: runs binary Cahn-Hilliard spinodal decomposition and
-// writes a ParaView time series.
-//
-// Writes out_spinodal/spinodal_f0.pvd + one frame per snapshot, covering
-// homogeneous noise -> spinodal amplification -> phase separation ->
-// coarsening. Run it, then:
-//
-//   paraview out_spinodal/spinodal_f0.pvd
-//
-// The post-processing goes through io/Output.h (OutputSeries): this file names
-// the label, the directory and the fields, and the writer handles the file
-// layout, the frame numbering and the collector.
-//
-// This is an output-producing test, not a numerical gate: it asserts that the
-// frames exist and that the payload round-trips to in-range values. An earlier
-// revision of the writer emitted a malformed appended-binary block that
-// ParaView refused to open while the then-existing marker-only test still
-// passed -- hence the value-level round-trip below.
-//
-// Reference: docs/DEVELOPMENT_PLAN.md §5 (stabilized semi-implicit), §9.
+/**
+ * \file test_spinodal_demo.cxx
+ * \brief Visualization demo: runs binary Cahn-Hilliard spinodal decomposition and
+ *         writes a ParaView time series.
+ * \author Tommaso Barani
+ *
+ * Writes out_spinodal/spinodal_f0.pvd + one frame per snapshot, covering
+ * homogeneous noise -> spinodal amplification -> phase separation ->
+ * coarsening. Run it, then:
+ *
+ *   paraview out_spinodal/spinodal_f0.pvd
+ *
+ * The post-processing goes through io/Output.h (OutputSeries): this file names
+ * the label, the directory and the fields, and the writer handles the file
+ * layout, the frame numbering and the collector.
+ *
+ * This is an output-producing test, not a numerical gate: it asserts that the
+ * frames exist and that the payload round-trips to in-range values. An earlier
+ * revision of the writer emitted a malformed appended-binary block that
+ * ParaView refused to open while the then-existing marker-only test still
+ * passed -- hence the value-level round-trip below.
+ *
+ * Reference: docs/DEVELOPMENT_PLAN.md §5 (stabilized semi-implicit), §9.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -51,6 +55,13 @@ constexpr double kDt = 0.05;
 // The label used for the series: it names the frames and the collector.
 constexpr const char* kLabel = "spinodal_f0";
 
+/**
+ * \brief Test body.
+ * \param out_dir Input for the test.
+ * \param steps Input for the test.
+ * \param snap_every Input for the test.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int run(const std::string& out_dir, int steps, int snap_every) {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kL, kL);
@@ -203,6 +214,12 @@ int run(const std::string& out_dir, int steps, int snap_every) {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const std::string out_dir = (argc > 1) ? argv[1] : "out_spinodal";

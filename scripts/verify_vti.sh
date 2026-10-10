@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# verify_vti.sh -- check a .vti / .pvti / .pvd time series with the REAL VTK reader.
+# \file verify_vti.sh
+# \brief Check a .vti / .pvti / .pvd time series with the REAL VTK reader.
+# \author Tommaso Barani
 #
+# Usage:
 #   ./scripts/verify_vti.sh <dir-containing-pvd>
 #
 # Uses /usr/bin/python3 with the system VTK (NOT the spack env, whose

@@ -1,28 +1,32 @@
-// Output: the user-facing post-processing API.
-//
-// Tests (and the CLI) should describe WHAT to save, not HOW to lay out a
-// ParaView file. OutputSeries is that description:
-//
-//   alouette::OutputSeries out("out_spinodal", "spinodal",
-//                              alouette::output_grid(solver.grid()),
-//                              alouette::Runtime::mpi_comm());
-//   out.add("phi", solver.field(0));
-//   out.add("psi", solver.field(1));
-//   for (...) { solver.step(); out.write(solver.time()); }
-//
-// It takes care of everything that used to be copy-pasted per test:
-//
-//   * creating the output directory;
-//   * zero-padded, chronologically sortable frame names built from the label;
-//   * one .pvd time-series collector, appended to as frames are written;
-//   * the single-rank (.vti) vs MPI-pencil (.pvti mosaic + per-rank pieces)
-//     branch, including the one-row halo VTK needs;
-//   * the local slab origin, taken from the grid description rather than
-//     re-derived by the caller (getting this wrong silently writes the wrong
-//     rows -- see AGENTS.md, "M2 MPI / pencil gotchas").
-//
-// The labels are the array names that end up inside the .vti files, and the
-// series label is what names the files, so a run is self-describing.
+/**
+ * \file Output.h
+ * \brief Output: the user-facing post-processing API.
+ * \author Tommaso Barani
+ *
+ * Tests (and the CLI) should describe WHAT to save, not HOW to lay out a
+ * ParaView file. OutputSeries is that description:
+ *
+ *   alouette::OutputSeries out("out_spinodal", "spinodal",
+ *                              alouette::output_grid(solver.grid()),
+ *                              alouette::Runtime::mpi_comm());
+ *   out.add("phi", solver.field(0));
+ *   out.add("psi", solver.field(1));
+ *   for (...) { solver.step(); out.write(solver.time()); }
+ *
+ * It takes care of everything that used to be copy-pasted per test:
+ *
+ *   * creating the output directory;
+ *   * zero-padded, chronologically sortable frame names built from the label;
+ *   * one .pvd time-series collector, appended to as frames are written;
+ *   * the single-rank (.vti) vs MPI-pencil (.pvti mosaic + per-rank pieces)
+ *     branch, including the one-row halo VTK needs;
+ *   * the local slab origin, taken from the grid description rather than
+ *     re-derived by the caller (getting this wrong silently writes the wrong
+ *     rows -- see AGENTS.md, "M2 MPI / pencil gotchas").
+ *
+ * The labels are the array names that end up inside the .vti files, and the
+ * series label is what names the files, so a run is self-describing.
+ */
 #pragma once
 
 #include "alouette/core/Field.h"
@@ -36,97 +40,218 @@
 
 namespace alouette {
 
-// Description of the grid a snapshot series lives on.
-//
-// `global_nx` x `global_ny` is the WHOLE grid (what goes in the file's
-// WholeExtent). (`local_x0`, `local_y0`) is the global index of THIS rank's
-// local (0, 0) -- 0,0 for a single-rank run. `origin_x`/`origin_y` are the
-// physical coordinates of global (0, 0), normally 0.
+/**
+ * \brief Description of the grid a snapshot series lives on.
+ *
+ * `global_nx` x `global_ny` is the WHOLE grid (what goes in the file's
+ * WholeExtent). (`local_x0`, `local_y0`) is the global index of THIS rank's
+ * local (0, 0) -- 0,0 for a single-rank run. `origin_x`/`origin_y` are the
+ * physical coordinates of global (0, 0), normally 0.
+ */
 struct OutputGrid {
-  int global_nx{0};
-  int global_ny{0};
-  int global_nz{1};  // 1 for a 2D problem
-  double lx{0.0};
-  double ly{0.0};
-  double lz{1.0};
-  double origin_x{0.0};
-  double origin_y{0.0};
-  double origin_z{0.0};
-  int local_x0{0};
-  int local_y0{0};
-  int local_z0{0};
+  int global_nx{0};  ///< Global extent along the fast axis.
+  int global_ny{0};  ///< Global extent along the middle axis.
+  int global_nz{1};  ///< Global extent along the slow axis; 1 for a 2D problem.
+  double lx{0.0};  ///< Domain length along x.
+  double ly{0.0};  ///< Domain length along y.
+  double lz{1.0};  ///< Domain length along z.
+  double origin_x{0.0};  ///< Physical coordinate of global (0,0,0) along x.
+  double origin_y{0.0};  ///< Physical coordinate of global (0,0,0) along y.
+  double origin_z{0.0};  ///< Physical coordinate of global (0,0,0) along z.
+  int local_x0{0};  ///< Global x index of this rank's local (0,0,0).
+  int local_y0{0};  ///< Global y index of this rank's local (0,0,0).
+  int local_z0{0};  ///< Global z index of this rank's local (0,0,0).
 
-  // Grid spacing (derived, so it can never disagree with the extents).
+  /**
+   * \brief Spacing along x.
+   *
+   * Derived, so it can never disagree with the extents.
+   *
+   * \return `lx / global_nx`.
+   */
   double dx() const { return lx / static_cast<double>(global_nx); }
+  /**
+   * \brief Spacing along y.
+   *
+   * Derived, so it can never disagree with the extents.
+   *
+   * \return `ly / global_ny`.
+   */
   double dy() const { return ly / static_cast<double>(global_ny); }
+  /**
+   * \brief Spacing along z.
+   *
+   * Derived, so it can never disagree with the extents.
+   *
+   * \return `lz / global_nz`.
+   */
   double dz() const { return lz / static_cast<double>(global_nz); }
+  /**
+   * \brief Whether the grid is genuinely 3D.
+   * \return True if `global_nz > 1` (a 2D problem is `global_nz == 1`).
+   */
   bool is_3d() const { return global_nz > 1; }
 };
 
-// Build an OutputGrid from the solver's own grid. Use the SOLVER's grid (i.e.
-// StabilizedSemiImplicit::grid()), never the one you passed in: the integrator
-// works on a copy, so the caller's grid carries no decomposition information.
+/**
+ * \brief Build an OutputGrid from the solver's own grid.
+ *
+ * Use the SOLVER's grid (i.e. StabilizedSemiImplicit::grid()), never the one
+ * you passed in: the integrator works on a copy, so the caller's grid carries
+ * no decomposition information.
+ *
+ * \param grid The solver's spectral grid (its copy), including the local
+ *             slab offsets.
+ * \return An OutputGrid describing the global grid, the domain lengths and
+ *         this rank's slab origin.
+ */
 OutputGrid output_grid(const SpectralGrid2D& grid);
 
-// A time series of snapshots: a directory, a label, and a set of named fields.
-//
-// Move-only (it owns an open .pvd stream). Writing happens on all ranks; the
-// collector is written by rank 0 only.
+/**
+ * \brief A time series of snapshots: a directory, a label, and a set of named
+ *        fields.
+ *
+ * Move-only (it owns an open .pvd stream). Writing happens on all ranks; the
+ * collector is written by rank 0 only.
+ */
 class OutputSeries {
  public:
-  // `directory` is created if missing. `label` names the frames (e.g.
-  // "spinodal" -> spinodal_000000.vti / spinodal.pvd) and is also the .pvd
-  // file stem. `mpi_comm` is the opaque communicator (see Runtime::mpi_comm);
-  // pass nullptr for a single-rank run.
+  /**
+   * \brief Open a snapshot series.
+   *
+   * `directory` is created if missing. `label` names the frames (e.g.
+   * "spinodal" -> spinodal_000000.vti / spinodal.pvd) and is also the .pvd
+   * file stem. `mpi_comm` is the opaque communicator (see Runtime::mpi_comm);
+   * pass nullptr for a single-rank run.
+   *
+   * COLLECTIVE: every rank must construct it.
+   *
+   * \param directory Output directory, created if it does not exist.
+   * \param label     Stem of the frame names and of the .pvd collector.
+   * \param grid      The grid the frames live on (see output_grid()).
+   * \param mpi_comm  Opaque communicator, or nullptr for a single-rank run.
+   * \throws std::invalid_argument If a global extent or a domain length is
+   *         not positive, or `label` or `directory` is empty.
+   * \throws std::runtime_error If the directory cannot be created, or the
+   *         .pvd collector cannot be opened.
+   */
   OutputSeries(std::string directory, std::string label, OutputGrid grid,
                void* mpi_comm = nullptr);
 
+  /// Destroy the series: closes the collector (see close()).
   ~OutputSeries();
 
+  /// Move construction: the moved-from series is left empty.
   OutputSeries(OutputSeries&&) noexcept;
+  /**
+   * \brief Move assignment: the moved-from series is left empty.
+   * \return `*this`.
+   */
   OutputSeries& operator=(OutputSeries&&) noexcept;
+  /// Not copyable: the series owns an open .pvd stream.
   OutputSeries(const OutputSeries&) = delete;
+  /// Not copyable: the series owns an open .pvd stream.
   OutputSeries& operator=(const OutputSeries&) = delete;
 
-  // Register a field under a label. The label is the array name written into
-  // the file. Returns *this so calls can be chained.
-  //
-  // The Field is borrowed and must outlive the series.
+  /**
+   * \brief Register a field under a label.
+   *
+   * The label is the array name written into the file. Returns *this so
+   * calls can be chained.
+   *
+   * The Field is borrowed and must outlive the series.
+   *
+   * \param name  Array name inside the frame files.
+   * \param field The solver's own field (this rank's local slab).
+   * \return `*this`, so registrations can be chained.
+   * \throws std::invalid_argument If `name` is empty, the field is empty
+   *         (this rank owns no cells), the name is already registered, or
+   *         the field's extents differ from the registered ones.
+   */
   OutputSeries& add(const std::string& name, const Field<double>& field);
 
-  // Write one frame at time `t` and append it to the collector.
+  /**
+   * \brief Write one frame at time `t` and append it to the collector.
+   *
+   * COLLECTIVE: call it on every rank (rank 0 also appends the .pvd entry).
+   * A single-rank run writes a .vti; an MPI run writes the .pvti mosaic plus
+   * the per-rank .vti pieces.
+   *
+   * \param time Time stamp recorded in the collector.
+   * \throws std::runtime_error If no field was registered, or the underlying
+   *         writer fails.
+   */
   void write(double time);
 
-  // Write one frame using the frame index as the time (handy for tests that
-  // do not track time).
+  /**
+   * \brief Write one frame using the frame index as the time.
+   *
+   * Handy for tests that do not track time.
+   *
+   * \throws std::runtime_error If no field was registered, or the underlying
+   *         writer fails.
+   */
   void write();
 
-  // Number of frames written so far.
+  /**
+   * \brief Number of frames written so far.
+   * \return The frame index that will be used by the next `write()`.
+   */
   int frame_count() const { return frame_; }
 
-  // Path of the file for a given frame (the .vti for a single-rank run, the
-  // .pvti otherwise). Useful for asserting on output in tests.
+  /**
+   * \brief Path of the file for a given frame.
+   *
+   * The .vti for a single-rank run, the .pvti otherwise. Useful for
+   * asserting on output in tests.
+   *
+   * \param frame Zero-based frame index.
+   * \return Path of that frame's file.
+   */
   std::string frame_path(int frame) const;
 
-  // Path of the collector.
+  /**
+   * \brief Path of the collector.
+   * \return The path of the .pvd file.
+   */
   std::string collector_path() const;
 
+  /**
+   * \brief The output directory.
+   * \return The directory the frames are written to.
+   */
   const std::string& directory() const { return directory_; }
+  /**
+   * \brief The series label.
+   * \return The stem of every frame file name.
+   */
   const std::string& label() const { return label_; }
 
-  // Number of fields registered.
+  /**
+   * \brief Number of fields registered.
+   * \return The count of registered fields.
+   */
   int field_count() const { return static_cast<int>(fields_.size()); }
 
  private:
+  /// Output directory the frames are written to.
   std::string directory_;
+  /// Stem of every frame file name and of the .pvd collector.
   std::string label_;
+  /// The grid the frames live on.
   OutputGrid grid_;
+  /// Opaque communicator; nullptr means a single-rank run.
   void* mpi_comm_{nullptr};
+  /// This rank's index in the communicator.
   int rank_{0};
+  /// Number of ranks in the communicator (1 = single-rank, writes .vti).
   int np_{1};
+  /// Index the next frame will be written with.
   int frame_{0};
 
+  /// The registered arrays, in the order they are written.
   std::vector<NamedField> fields_;
+  /// The collector, opened by rank 0 only.
   std::unique_ptr<PvdWriter> pvd_;
 };
 

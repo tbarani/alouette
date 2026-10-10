@@ -1,28 +1,33 @@
-// M1 gate 4: multi-phase Allen-Cahn (Fan-Chen, 4 order parameters).
-//   * a shrinking circular grain satisfies R^2(t) = R0^2 - 2 M kappa t
-//     within the diffuse-interface discretization error;
-//   * a flat interface stays flat and stationary.
-//
-// Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 4.
-//
-// Two caveats, documented so they are not mistaken for bugs:
-//
-// 1. The isolated two-phase Fan-Chen boundary in a periodic box is *not* a
-//    stationary state: the unconstrained multi-well potential allows the
-//    system to lower its energy by homogenising to a single phase (the band
-//    widens and eventually vanishes). This is the well-known artifact of the
-//    unconstrained multi-phase potential, independent of the time step and of
-//    dealiasing (verified). The flat-interface stationarity check therefore
-//    uses a single active order parameter (a domain wall between the two
-//    wells +1/-1 of one phi), which is the configuration the gate is meant to
-//    probe and which is stationary; the multi-OP machinery is still exercised
-//    (4 fields, coupling, per-field symbols).
-//
-// 2. The measured R^2 slope differs from -2 M kappa by ~2% at R0 = 6, N = 192;
-//    the residual is a finite-interface-width correction (w/R0) and shrinks as
-//    the grain grows: a temporary probe (N = 256, small dt) measured 7.8%
-//    (R0=4), 3.6% (R0=6), 2.5% (R0=8), confirming the correction rather than a
-//    wrong coefficient.
+/**
+ * \file test_ac_grain_shrinkage.cxx
+ * \brief M1 gate 4: multi-phase Allen-Cahn (Fan-Chen, 4 order parameters).
+ * \author Tommaso Barani
+ *
+ *   * a shrinking circular grain satisfies R^2(t) = R0^2 - 2 M kappa t
+ *     within the diffuse-interface discretization error;
+ *   * a flat interface stays flat and stationary.
+ *
+ * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 4.
+ *
+ * Two caveats, documented so they are not mistaken for bugs:
+ *
+ * 1. The isolated two-phase Fan-Chen boundary in a periodic box is *not* a
+ *    stationary state: the unconstrained multi-well potential allows the
+ *    system to lower its energy by homogenising to a single phase (the band
+ *    widens and eventually vanishes). This is the well-known artifact of the
+ *    unconstrained multi-phase potential, independent of the time step and of
+ *    dealiasing (verified). The flat-interface stationarity check therefore
+ *    uses a single active order parameter (a domain wall between the two
+ *    wells +1/-1 of one phi), which is the configuration the gate is meant to
+ *    probe and which is stationary; the multi-OP machinery is still exercised
+ *    (4 fields, coupling, per-field symbols).
+ *
+ * 2. The measured R^2 slope differs from -2 M kappa by ~2% at R0 = 6, N = 192;
+ *    the residual is a finite-interface-width correction (w/R0) and shrinks as
+ *    the grain grows: a temporary probe (N = 256, small dt) measured 7.8%
+ *    (R0=4), 3.6% (R0=6), 2.5% (R0=8), confirming the correction rather than a
+ *    wrong coefficient.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -191,6 +196,12 @@ int flat_interface_case() {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

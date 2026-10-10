@@ -1,29 +1,33 @@
-// StabilizedSemiImplicit: spectral IMEX time integrator for phase-field models.
-//
-// Update, per field a, in Fourier space (see docs/DEVELOPMENT_PLAN.md §5):
-//
-//   uhat_a^{n+1} = [ (1 + S_a dt) uhat_a^n + dt * Nhat_a^n ]
-//                  / [ 1 + dt (S_a - Lhat_a(k)) ]
-//
-// with Lhat_a the diagonal linear symbol (Model::linear_symbol) and Nhat_a
-// the transform of the explicit nonlinear term built from
-// Model::explicit_rhs (local density) and Model::nonlinear_symbol (the
-// spectral operator applied to it). The 2/3-rule dealiasing is applied both
-// to the band-limited state used to evaluate the nonlinearity and to the
-// transformed nonlinear term.
-//
-// This class is also the BASE for other spectral schemes (see
-// time/AdamsBashforthMoulton.h): the step driver is
-//
-//     forward_state() -> compute_nhat() -> apply_update() -> inverse_state()
-//
-// and a subclass only overrides `apply_update`, so the FFT plumbing, the
-// dealiasing, the source term and the Lyapunov gather are shared rather than
-// duplicated.
-//
-// The class owns its FFT backend (RAII) and copies of the state fields.
-// Nothing here is Kokkos-facing: all elementwise work goes through
-// Field<T>::host and Runtime::for_each_3d.
+/**
+ * \file StabilizedSemiImplicit.h
+ * \brief StabilizedSemiImplicit: spectral IMEX time integrator for phase-field models.
+ * \author Tommaso Barani
+ *
+ * Update, per field a, in Fourier space (see docs/DEVELOPMENT_PLAN.md §5):
+ *
+ *   uhat_a^{n+1} = [ (1 + S_a dt) uhat_a^n + dt * Nhat_a^n ]
+ *                  / [ 1 + dt (S_a - Lhat_a(k)) ]
+ *
+ * with Lhat_a the diagonal linear symbol (Model::linear_symbol) and Nhat_a
+ * the transform of the explicit nonlinear term built from
+ * Model::explicit_rhs (local density) and Model::nonlinear_symbol (the
+ * spectral operator applied to it). The 2/3-rule dealiasing is applied both
+ * to the band-limited state used to evaluate the nonlinearity and to the
+ * transformed nonlinear term.
+ *
+ * This class is also the BASE for other spectral schemes (see
+ * time/AdamsBashforthMoulton.h): the step driver is
+ *
+ *     forward_state() -> compute_nhat() -> apply_update() -> inverse_state()
+ *
+ * and a subclass only overrides `apply_update`, so the FFT plumbing, the
+ * dealiasing, the source term and the Lyapunov gather are shared rather than
+ * duplicated.
+ *
+ * The class owns its FFT backend (RAII) and copies of the state fields.
+ * Nothing here is Kokkos-facing: all elementwise work goes through
+ * Field<T>::host and Runtime::for_each_3d.
+ */
 #pragma once
 
 #include "alouette/core/Field.h"
@@ -39,25 +43,96 @@
 
 namespace alouette {
 
+/**
+ * \brief Stabilized semi-implicit spectral integrator: the DEFAULT scheme and
+ *        the base class of the others.
+ *
+ * One update of size h advances every field by the denominator-implicit,
+ * numerator-explicit rule of the file header,
+ *
+ *   uhat_a^{n+1} = [ (1 + S_a h) uhat_a^n + h * Nhat_a^n ]
+ *                  / [ 1 + h (S_a - Lhat_a(k)) ] ,
+ *
+ * with the 2/3-rule dealiasing applied both to the band-limited state used to
+ * evaluate the nonlinearity and to the transformed nonlinear term.
+ *
+ * The class is also the BASE of the other spectral schemes (see
+ * time/AdamsBashforthMoulton.h): the step driver is
+ *
+ *     forward_state() -> compute_nhat() -> apply_update() -> inverse_state()
+ *
+ * and a subclass overrides apply_update and nothing else, so the FFT
+ * plumbing, the dealiasing, the source term and the Lyapunov gather are shared
+ * rather than duplicated.
+ *
+ * Ownership: the solver owns its FFT backend (RAII) and copies of the state
+ * fields, and it works on a COPY of the grid -- grid() is this rank's
+ * authoritative layout. Nothing here is Kokkos-facing: all elementwise work
+ * goes through Field<T>::host and Runtime::for_each_3d.
+ */
 class StabilizedSemiImplicit {
  public:
+  /**
+   * \brief Construct a solver over a copy of `grid`, sized to the model.
+   *
+   * The FFT backend owns the pencil decomposition and is the only authority
+   * on how much data this rank holds; the grid copy is then told where that
+   * box sits in the global index space, so every spectral quantity (ksq,
+   * L(k), the source term, the 2/3-rule cut) is evaluated at GLOBAL modes --
+   * a rank holding local j owns global mode oy0 + j.
+   *
+   * \param grid  Global box. Copied, so the caller's grid is never
+   *              modified; ask grid() for the layout in use.
+   * \param model Model to integrate. Must outlive the solver.
+   * \param dt    Initial time step.
+   * \throws std::invalid_argument If dt <= 0, or if the model declares no
+   *         fields.
+   */
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
                          double dt);
+  /// Virtual destructor: the class is a polymorphic base.
   virtual ~StabilizedSemiImplicit();
 
+  /// Deleted: the solver owns its FFT backend, so it is not copyable.
   StabilizedSemiImplicit(const StabilizedSemiImplicit&) = delete;
+  /// Deleted: the solver owns its FFT backend, so it is not copy-assignable.
   StabilizedSemiImplicit& operator=(const StabilizedSemiImplicit&) = delete;
+  /// Deleted: the solver owns its FFT backend, so it is not movable.
   StabilizedSemiImplicit(StabilizedSemiImplicit&&) = delete;
+  /// Deleted: the solver owns its FFT backend, so it is not move-assignable.
   StabilizedSemiImplicit& operator=(StabilizedSemiImplicit&&) = delete;
 
+  /**
+   * \brief Number of order-parameter fields carried by the model.
+   * \return Field count (non-conserved first, then conserved).
+   */
   int n_fields() const { return static_cast<int>(u_.size()); }
+  /**
+   * \brief Current time step.
+   * \return dt_, re-read by every update, so it may change mid-run.
+   */
   double dt() const { return dt_; }
+  /**
+   * \brief Current physical time.
+   * \return The clock; step() advances it by dt().
+   */
   double time() const { return time_; }
+  /**
+   * \brief Overwrite the clock without advancing the state.
+   * \param t New physical time.
+   */
   void set_time(double t) { time_ = t; }
 
-  // Change the time step between steps. The update reads dt at each step, so
-  // changing it mid-run is safe; this exists so a caller can mirror an
-  // adaptive schedule (the Marlin / PFHub benchmarks use one).
+  /**
+   * \brief Change the time step between steps.
+   *
+   * The update reads dt at each step, so changing it mid-run is safe; this
+   * exists so a caller can mirror an adaptive schedule (the Marlin / PFHub
+   * benchmarks use one).
+   *
+   * \param dt New time step.
+   * \throws std::invalid_argument If dt is not > 0.
+   */
   void set_dt(double dt) {
     if (!(dt > 0.0)) {
       throw std::invalid_argument("StabilizedSemiImplicit::set_dt: dt > 0");
@@ -65,14 +140,24 @@ class StabilizedSemiImplicit {
     dt_ = dt;
   }
 
-  // Optional substepping, mirroring Marlin's `spectral_solve_substeps`: each
-  // step() advances the clock by dt() but performs `n` internal updates of
-  // dt()/n. Default 1, i.e. off.
-  //
-  // This is NOT needed for stability -- the stabilized scheme is
-  // unconditionally stable -- it is for accuracy when the outer dt is large,
-  // and it is how the Marlin benchmarks are run. With n = 1 the update is
-  // bit-identical to before.
+  /**
+   * \brief Optional substepping, mirroring Marlin's
+   *        `spectral_solve_substeps`: each step() advances the clock by dt()
+   *        but performs `n` internal updates of dt()/n. Default 1, i.e. off.
+   *
+   * This is NOT needed for stability -- it is for accuracy when the outer dt is
+   * large -- and it is how the Marlin benchmarks are run. With n = 1 the update
+   * is bit-identical to before.
+   *
+   * (The comment here used to call the stabilized scheme "unconditionally
+   * stable". It is not, and this project must not claim it: see the numerics
+   * section of AGENTS.md and DEVELOPMENT_PLAN.md section 5 -- S weakens the
+   * LINEAR damping and damps only the nonlinear term, so it is a heuristic, not
+   * a stability switch.)
+   *
+   * \param n Number of internal updates per step().
+   * \throws std::invalid_argument If n < 1.
+   */
   void set_substeps(int n) {
     if (n < 1) {
       throw std::invalid_argument(
@@ -80,108 +165,290 @@ class StabilizedSemiImplicit {
     }
     substeps_ = n;
   }
+  /**
+   * \brief Number of internal updates each step() performs.
+   * \return substeps_ >= 1; 1 means substepping is off.
+   */
   int substeps() const { return substeps_; }
 
+  /**
+   * \brief Mutable access to field `a`, in this rank's local slab.
+   *
+   * These are the solver's own fields: write them to set the initial state,
+   * and read them after a step to inspect it.
+   *
+   * \param a Field index in 0..n_fields()-1.
+   * \return The field, in the model's layout.
+   * \throws std::out_of_range If a is not a valid field index.
+   */
   Field<double>& field(int a) { return u_.at(static_cast<std::size_t>(a)); }
+  /**
+   * \brief Read-only access to field `a`, in this rank's local slab.
+   * \param a Field index in 0..n_fields()-1.
+   * \return The field, in the model's layout.
+   * \throws std::out_of_range If a is not a valid field index.
+   */
   const Field<double>& field(int a) const {
     return u_.at(static_cast<std::size_t>(a));
   }
 
-  // The grid the solver actually uses, i.e. with ox0/oy0 set to this rank's
-  // pencil origin. Callers MUST use this (not their own grid) to learn the
-  // decomposition: the constructor works on a copy, so the grid passed in is
-  // never modified.
+  /**
+   * \brief The grid the solver actually uses, i.e. with ox0/oy0 set to this
+   *        rank's pencil origin.
+   *
+   * Callers MUST use this (not their own grid) to learn the decomposition:
+   * the constructor works on a copy, so the grid passed in is never
+   * modified.
+   *
+   * \return The solver's authoritative layout.
+   */
   const SpectralGrid2D& grid() const { return grid_; }
 
-  // Global index of this rank's local (0,0) cell. Convenience over grid().
+  /**
+   * \brief Global index of this rank's local i = 0 cell. Convenience over
+   *        grid().
+   * \return grid().ox0.
+   */
   int local_x0() const { return grid_.ox0; }
+  /**
+   * \brief Global index of this rank's local j = 0 cell. Convenience over
+   *        grid().
+   * \return grid().oy0.
+   */
   int local_y0() const { return grid_.oy0; }
+  /**
+   * \brief Global index of this rank's local k = 0 cell. Convenience over
+   *        grid().
+   * \return grid().oz0.
+   */
   int local_z0() const { return grid_.oz0; }
 
-  // Advance one step. The model's manufactured source (if any) is added at
-  // time `time()`.
+  /**
+   * \brief Advance one step.
+   *
+   * Calls advance() `substeps()` times with h = dt()/`substeps()` and then
+   * advances the clock by dt(). The model's manufactured source (if any) is
+   * added at time `time()`.
+   */
   void step();
 
-  // One update of size `h` at physical time `t`. step() calls this
-  // `substeps()` times with h = dt/substeps. Not virtual: the scheme-specific
-  // part is `apply_update`.
+  /**
+   * \brief One update of size `h` at physical time `t`.
+   *
+   * step() calls this `substeps()` times with h = dt/substeps. Not virtual:
+   * the scheme-specific part is `apply_update`.
+   *
+   * \param h Length of this update.
+   * \param t Physical time at which the manufactured source is evaluated.
+   */
   void advance(double h, double t);
 
-  // The declared Lyapunov functional evaluated on the current state.
+  /**
+   * \brief The declared Lyapunov functional evaluated on the current state.
+   *
+   * F = integral [ f(u) + sum_a (kappa_a/2) |grad u_a|^2 ] dV. The bulk term
+   * is local; the gradient term is evaluated SPECTRALLY, which is exact for
+   * the discrete field -- Parseval gives
+   * int |grad u|^2 dV = (dV/N) sum_k k^2 |uhat_k|^2 for the backend's
+   * unnormalised forward transform -- so there is no O(dx^2) finite-difference
+   * error and no wrap-around seam.
+   *
+   * \warning COLLECTIVE: the two sums are reduced with an MPI_Allreduce over
+   *          the solver's communicator, so EVERY rank must call it, including
+   *          ranks that own no cells. Calling it from a single rank deadlocks.
+   * \return The functional value, independent of the decomposition because the
+   *         reduction is global.
+   */
   double lyapunov() const;
 
-  // Collective checkpoint/restart of the full solver state: every field and
-  // the clock. The file stores the GLOBAL field in canonical order, so a
-  // checkpoint written on np ranks restarts on any np. Collective over the
-  // solver's communicator -- every rank must call it. See io/Checkpoint.h.
-  //
-  // `load_checkpoint` is virtual so a multistep scheme can reset whatever
-  // extrapolation history it keeps (that history is not physical state).
+  /**
+   * \brief Collective checkpoint/restart of the full solver state: every field
+   *        and the clock.
+   *
+   * The file stores the GLOBAL field in canonical order, so a checkpoint
+   * written on np ranks restarts on any np. Collective over the solver's
+   * communicator -- every rank must call it. See io/Checkpoint.h.
+   *
+   * \param path HDF5 file to write; created or overwritten.
+   * \throws std::invalid_argument If there is nothing to save or the global
+   *         extents are invalid.
+   * \throws std::runtime_error If the HDF5 write fails.
+   */
   void save_checkpoint(const std::string& path) const;
+  /**
+   * \brief Collective restore of the fields and the clock from `path`.
+   *
+   * `load_checkpoint` is virtual so a multistep scheme can reset whatever
+   * extrapolation history it keeps (that history is not physical state).
+   * Collective over the solver's communicator -- every rank must call it.
+   *
+   * \param path HDF5 file written by save_checkpoint().
+   * \throws std::runtime_error If the file cannot be opened, has an
+   *         unsupported format version, or its global extents, domain
+   *         lengths, field count or slab shape do not match this solver. A
+   *         file holding a DIFFERENT model is refused for the same reason (a
+   *         restart into the wrong model would be numerically plausible and
+   *         wrong); an empty stored name means the file predates the check
+   *         and is accepted.
+   */
   virtual void load_checkpoint(const std::string& path);
 
+  /**
+   * \brief Turn the 2/3-rule dealiasing on or off.
+   * \param on True (the default) to zero the top third of each axis.
+   */
   void set_dealiasing(bool on) { dealias_ = on; }
+  /**
+   * \brief Whether the 2/3-rule dealiasing is active.
+   * \return The current setting (true by default).
+   */
   bool dealiasing() const { return dealias_; }
 
  protected:
   // ---- scheme hook -------------------------------------------------------
-  // Turn the current uhat_ (u^n) and nhat_ (N^n) into the next uhat_.
-  // Subclasses override this and nothing else.
+  /**
+   * \brief Turn the current uhat_ (u^n) and nhat_ (N^n) into the next uhat_.
+   *
+   * Subclasses override this and nothing else. The base implementation is the
+   * stabilized rule, per field a,
+   *
+   *   uhat_a^{n+1} = [ (1 + S_a h) uhat_a^n + h * Nhat_a^n ]
+   *                  / [ 1 + h (S_a - Lhat_a) ] ,
+   *
+   * where S damps the NONLINEAR term only -- the inverse gain on the linear
+   * part is -h*lambda/(1 + h*(S + lambda)), which WEAKENS as S grows, so S is
+   * a heuristic, not a stability switch. Measured minimum viable S: 0.10 for
+   * grain-growth Allen-Cahn; Cahn-Hilliard needs none, since with the exact
+   * spectral gradient it is monotone even at S = 0 (docs/DEVELOPMENT_PLAN.md
+   * §5).
+   *
+   * \param h Length of this update.
+   */
   virtual void apply_update(double h);
 
   // ---- shared spectral plumbing ------------------------------------------
-  // u_ -> uhat_ (forward transform of the state).
+  /**
+   * \brief u_ -> uhat_ (forward transform of the state).
+   */
   void forward_state();
-  // uhat_ -> nhat_: band-limited inverse transform, the model's local
-  // nonlinear density, its transform, dealiasing and the P_a symbol, plus the
-  // manufactured source at time `t`.
+  /**
+   * \brief uhat_ -> nhat_ (the explicit spectral term).
+   *
+   * Band-limited inverse transform, the model's local nonlinear density, its
+   * transform, dealiasing and the P_a symbol, plus the manufactured source at
+   * time `t`.
+   *
+   * \param t Physical time at which the manufactured source is evaluated.
+   */
   void compute_nhat(double t);
-  // uhat_ -> u_.
+  /**
+   * \brief uhat_ -> u_ (inverse transform back to the real state).
+   */
   void inverse_state();
 
+  /**
+   * \brief Apply the 2/3-rule dealiasing to a spectral field, in place.
+   *
+   * Zeroes the modes with |m| > N/3 on ANY axis, using the GLOBAL index
+   * (grid_.ox0 + i, ...) because the rule is about global modes: a
+   * local-index-only cut silently collapses everything onto k = 0 at
+   * np = Ny. No-op when dealiasing is off.
+   *
+   * \param f Spectral field to filter; modified in place.
+   */
   void apply_dealias(Field<std::complex<double>>& f) const;
+  /**
+   * \brief Non-owning const views over the band-limited real state.
+   * \return Reference wrappers over ubl_, in field order; this is what
+   *         Model::explicit_rhs consumes.
+   */
   ConstFields ubl_view() const;
+  /**
+   * \brief Non-owning writable views over the local nonlinear densities.
+   * \return Reference wrappers over nloc_, in field order; this is what
+   *         Model::explicit_rhs fills.
+   */
   Fields nloc_view();
 
+  /**
+   * \brief Local extent of the state fields along axis 0.
+   * \return nx of this rank's pencil, or 0 if the model has no fields.
+   */
   int lnx() const { return u_.empty() ? 0 : u_.front().extent(0); }
+  /**
+   * \brief Local extent of the state fields along axis 1.
+   * \return ny of this rank's pencil, or 0 if the model has no fields.
+   */
   int lny() const { return u_.empty() ? 0 : u_.front().extent(1); }
+  /**
+   * \brief Local extent of the state fields along axis 2.
+   * \return nz of this rank's pencil, or 0 if the model has no fields.
+   */
   int lnz() const { return u_.empty() ? 0 : u_.front().extent(2); }
 
+  /// Copy of the caller's grid, with ox0/oy0/oz0 set to this rank's pencil
+  /// origin -- the authoritative layout (see grid()).
   SpectralGrid2D grid_;
+  /// Model being integrated (non-owning; must outlive the solver).
   const Model* model_{nullptr};
+  /// Current time step, re-read by every update.
   double dt_{0.0};
+  /// Internal updates per step(); 1 means substepping is off.
   int substeps_{1};
+  /// Physical time of the current state; advanced by dt() per step().
   double time_{0.0};
+  /// Whether the 2/3-rule dealiasing of the nonlinear terms is active.
   bool dealias_{true};
 
-  // The transform is mutable because lyapunov() is logically const (it does
-  // not change the state) yet needs a forward transform to evaluate the
-  // gradient energy spectrally.
+  /**
+   * \brief The transform.
+   *
+   * The transform is mutable because lyapunov() is logically const (it does
+   * not change the state) yet needs a forward transform to evaluate the
+   * gradient energy spectrally.
+   */
   mutable std::unique_ptr<FftBackend> fft_;
 
-  std::vector<Field<double>> u_;       // current real state
-  std::vector<Field<double>> ubl_;     // band-limited copies (nonlinear)
-  std::vector<Field<double>> nloc_;    // local densities
-  std::vector<Field<double>> src_;     // manufactured source scratch
-  std::vector<Field<std::complex<double>>> uhat_;  // forward transform of u
-  std::vector<Field<std::complex<double>>> nhat_;  // explicit term (spectral)
-  std::vector<Field<std::complex<double>>> Lhat_;  // linear symbol
-  std::vector<Field<std::complex<double>>> Phat_;  // nonlinear symbol
+  /// Current real state, one slab per field.
+  std::vector<Field<double>> u_;
+  /// Band-limited copies (nonlinear), what the model's nonlinearity sees.
+  std::vector<Field<double>> ubl_;
+  /// Local densities, what the model's nonlinearity writes.
+  std::vector<Field<double>> nloc_;
+  /// Manufactured source scratch.
+  std::vector<Field<double>> src_;
+  /// Forward transform of u.
+  std::vector<Field<std::complex<double>>> uhat_;
+  /// Explicit term (spectral), built by compute_nhat().
+  std::vector<Field<std::complex<double>>> nhat_;
+  /// Linear symbol Lhat_a(k), evaluated at this rank's GLOBAL modes.
+  std::vector<Field<std::complex<double>>> Lhat_;
+  /// Nonlinear symbol P_a(k), applied to the transform of n_a.
+  std::vector<Field<std::complex<double>>> Phat_;
 
-  // Scratch spectral buffers (owned; Field has no default constructor, so
-  // these are heap-allocated after the grid is known).
+  /// Scratch spectral buffers (owned; Field has no default constructor, so
+  /// these are heap-allocated after the grid is known).
   std::unique_ptr<Field<std::complex<double>>> work_hat_;
+  /// Second scratch spectral buffer, used for the forward transform of the
+  /// manufactured source.
   std::unique_ptr<Field<std::complex<double>>> in_cplx_;
+  /// Per-field stabilization constant S_a (see Model::stabilization).
   std::vector<double> S_;
 
  private:
-  // Lazily allocated scratch for the spectral Lyapunov evaluation: the bulk
-  // density and one transform buffer. Kept mutable because lyapunov() is
-  // logically const.
+  /**
+   * \brief Lazily allocate the scratch for the spectral Lyapunov evaluation:
+   *        the bulk density and one transform buffer.
+   *
+   * Kept mutable because lyapunov() is logically const.
+   */
   void ensure_lyapunov_scratch() const;
 
+  /// Bulk density scratch for lyapunov() (mutable: logically const).
   mutable std::unique_ptr<Field<double>> lyap_bulk_;
+  /// Complex scratch for the forward transform in lyapunov().
   mutable std::unique_ptr<Field<std::complex<double>>> lyap_cplx_;
+  /// Spectral scratch for the gradient-energy sum in lyapunov().
   mutable std::unique_ptr<Field<std::complex<double>>> lyap_hat_;
 };
 

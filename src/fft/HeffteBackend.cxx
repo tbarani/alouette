@@ -1,16 +1,20 @@
-// HeffteBackend.cxx — definitions for the heFFTe-backed c2c FFT with an
-// MPI pencil decomposition.
-//
-// heFFTe 2.4.1 API:
-//   heffte::fft3d<backend_tag> fft(inbox, outbox, comm);   // fft2d is this with Nz=1
-//   fft.forward(in, out);
-//   fft.backward(in, out, heffte::scale::full);   // full = 1/N normalisation
-//
-// For c2c the inbox and outbox are identical in shape; the layout is
-// FFTW-style with axis 0 the fastest-varying (contiguous) index.
-//
-// Real fields are embedded as complex with zero imaginary part (M0's
-// choice, unchanged since); a true r2c path is a later milestone.
+/**
+ * \file HeffteBackend.cxx
+ * \brief HeffteBackend.cxx — definitions for the heFFTe-backed c2c FFT with an MPI
+ *         pencil decomposition.
+ * \author Tommaso Barani
+ *
+ * heFFTe 2.4.1 API:
+ *   heffte::fft3d<backend_tag> fft(inbox, outbox, comm);   // fft2d is this with Nz=1
+ *   fft.forward(in, out);
+ *   fft.backward(in, out, heffte::scale::full);   // full = 1/N normalisation
+ *
+ * For c2c the inbox and outbox are identical in shape; the layout is
+ * FFTW-style with axis 0 the fastest-varying (contiguous) index.
+ *
+ * Real fields are embedded as complex with zero imaginary part (M0's
+ * choice, unchanged since); a true r2c path is a later milestone.
+ */
 
 #include "alouette/fft/HeffteBackend.h"
 

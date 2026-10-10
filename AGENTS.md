@@ -9,11 +9,11 @@ portability · **heFFTe + FFTW3** (FFT) · **sympy** (free-energy codegen) · MF
 never hand-coded.
 
 **The implementation contract is `docs/DEVELOPMENT_PLAN.md`** (milestones M0–M8 with
-numbered exit gates). Do not start coding without reading it.
-`docs/PLAN_REVIEW.md` is the closed review/history, not the contract.
-`docs/CODE_AUDIT.md` lists the open findings and their priority — read it before a large
-refactor. `docs/AUDIT_FFT_AND_PHYSICS.md` has the reproduced baseline and the physics/FFT
-conventions. `docs/HEFFTE_LIMITATION.md` explains the `np` ceiling.
+numbered exit gates). Do not start coding without reading it. **`docs/README.md` is the
+map** — it says which document is authoritative for what and which findings are still open.
+The three you will actually need: `docs/CODE_AUDIT.md` (findings and their current status),
+`docs/HEFFTE_LIMITATION.md` (the `np` ceiling and its residual gaps), and
+`docs/AUDIT_FFT_AND_PHYSICS.md` (reproduced baseline plus the FFT and physics conventions).
 
 Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-potential
 (KKS/Plapp) — microstructure only, no fracture/damage. Steady thermal homogenization,
@@ -33,6 +33,9 @@ then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
   lifted the rank ceiling from `np <= Nz` to `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)` — are all
   done.
 - **Next: M3 (grand-potential).**
+- **Documentation** — every `.h`/`.cxx`/`.py`/`.sh` file carries a Doxygen header
+  (`\file`, `\brief`, `\author`), the public API is documented, and `doxygen Doxyfile` is
+  warning-clean. `docs/README.md` maps which document is authoritative for what.
 
 Never claim the ≥1024-rank weak-scaling gate or GPU support — there is no GPU here and
 only 4 physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run
@@ -183,6 +186,8 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
 *addition* to the test's own assertion, never a replacement for it.
 
 ## File layout convention
+- **Every source file opens with a Doxygen header** — `\file`, `\brief`,
+  `\author Tommaso Barani`, then the rationale. See **Documentation (Doxygen)** below.
 - **Headers are `.h`.** Source files are **`.cxx`**. **No `.cpp` / `.hpp` anywhere.**
 - **Public headers live under `include/alouette/...`** mirroring their subdirectory:
   `include/alouette/core/Field.h`, `include/alouette/fft/HeffteBackend.h`,
@@ -207,6 +212,35 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   ```bash
   git ls-files '*.cpp' '*.hpp'   # must be empty
   ```
+
+## Documentation (Doxygen)
+Every `.h`, `.cxx`, `.py` and `.sh` file opens with a Doxygen block — `\file`, `\brief`,
+`\author Tommaso Barani`, then the rationale for that file's design decisions. The
+rationale is the point: it records *why*, and usually the failure that motivated it.
+`Doxyfile` at the repo root drives the build.
+
+```bash
+doxygen Doxyfile                          # writes build/doxygen/html/ (gitignored)
+doxygen Doxyfile 2>&1 | grep -i warning   # the intent is ZERO
+```
+
+`WARN_NO_PARAMDOC=YES` is set, so a missing `\param` on a documented function is a warning:
+documenting a function means documenting all of it.
+
+Traps that are easy to hit (each produced warnings until fixed):
+- **Comments only.** Never touch code while documenting; the suite must pass unchanged.
+- **`tests/reference/codegen_reference.h` is AUTO-GENERATED** by
+  `tools/gen_derivative_reference.py`; editing it by hand is silently undone. Fix the
+  generator and re-run it. The generator is **not** wired into the build, so the checked-in
+  header can go stale — it had (7 models listed where `free_energies/` had 9).
+- **Literal text needs `\verbatim`.** A formula continuation line starting with `+` or `-`
+  is read as a Markdown list item, and `<json>` / `field_name_<i>` as HTML tags. Wrap
+  formulas in `\verbatim` and put code-ish tokens in backticks.
+- Doxygen has no shell parser, so `scripts/*.sh` keep the same header for human readers but
+  are excluded from `INPUT`.
+
+`docs/README.md` is the map: which document is authoritative for what, and which audits are
+open versus closed.
 
 ## FFT gotchas (these actually bite)
 - **The transform is c2c** (`make_heffte_backend_c2c`): there is no Hermitian half spectrum
@@ -314,7 +348,7 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
 - MGIS: integration points *are* voxels; borrow our buffers via `BehaviourDataView`/
   `StateView`, don't copy gradients/forces.
 
-## Output
+## I/O — ParaView and checkpoints
 ParaView is a first-class deliverable: hand-written `.vti` + parallel `.pvti` + `.pvd`.
 No VTK dependency. Microstructure input reads VTK legacy. Checkpoints use HDF5; the
 per-rank snapshot path still writes files, so at thousands of ranks it would bottleneck —
@@ -396,7 +430,7 @@ and wrapped at 12 values per line** (an earlier revision built the whole file in
   It used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while
   the field values stayed exact — invisible until something reconstructed coordinates.
 
-## Checkpoint / restart (`io/Checkpoint.h`)
+### Checkpoint / restart (`io/Checkpoint.h`)
 A single **HDF5** file written with **parallel HDF5** (`H5Pset_fapl_mpio`): root
 attributes for the metadata (`nx/ny/nz`, `lx/ly/lz`, `time`, `model`, `n_fields`,
 `field_name_<i>`), then one dataset per field named `u0`, `u1`, … with the GLOBAL shape

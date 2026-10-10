@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Compare alouette's benchmark 01a run against the PFHub reference curves.
 
+\file compare.py
+\brief Compare alouette's benchmark 01a run against the PFHub reference curves.
+\author Tommaso Barani
+
 This mirrors what the Marlin benchmark notebook does:
 
     benchmarks/01_spinodal_decomposition/notebook.ipynb
@@ -29,21 +33,33 @@ import math
 import os
 import sys
 
+## Directory containing this script (so the reference data resolves).
 HERE = os.path.dirname(os.path.abspath(__file__))
+## PFHub Benchmark 1a reference curves: 15 independent codes.
 REF = os.path.join(HERE, "reference_pfhub_1a.json")
 
-EARLY = [0, 1, 5]         # tight regime: the codes agree to ~0.3%
-MID = [10, 20, 100, 200]  # diverging: compare against the spread
+## Sample times in the tight linear regime: the codes agree to ~0.3% here.
+EARLY = [0, 1, 5]
+## Sample times once coarsening has started, compared against the spread.
+MID = [10, 20, 100, 200]
+## Sample times in the chaotic regime, reported but not gated.
 LATE = [500, 1000, 2000, 3000, 10000]
 
-EARLY_TOL = 0.01           # 1% against the reference median
+## Relative tolerance against the reference median in the early window.
+EARLY_TOL = 0.01
 # A curve only contributes a value at t if it has a sample within this factor
 # of t; otherwise the value would be a long interpolation of sparse data and
 # would pollute the spread (one shipped curve has only 9 samples).
+## Nearest-sample factor, in log space, for a curve to count at a time.
 LOCALITY = 2.0
 
 
 def load_alouette(path):
+    r"""Read alouette's (t, F) CSV output.
+
+    \param path CSV file with a header row naming at least the F column.
+    \return A (times, energies) pair of float lists.
+    """
     ts, F = [], []
     with open(path) as f:
         header = f.readline()
@@ -59,7 +75,13 @@ def load_alouette(path):
 
 
 def interp_log(ts, F, t):
-    """Interpolate F at t, linearly in log(t) (the notebook plots log-log)."""
+    r"""Interpolate F at t, linearly in log(t) (the notebook plots log-log).
+
+    \param ts Sample times, ascending.
+    \param F Energies at ts.
+    \param t Time to interpolate at.
+    \return The interpolated energy at time t.
+    """
     if t <= ts[0]:
         return F[0]
     if t >= ts[-1]:
@@ -76,11 +98,15 @@ def interp_log(ts, F, t):
 
 
 def covering(curves, t):
-    """Curves that can honestly give a value at t.
+    r"""Curves that can honestly give a value at t.
 
     Requires a sample within a factor of LOCALITY of t: a curve whose nearest
     samples straddle t by orders of magnitude would otherwise contribute a
     long extrapolation to the spread.
+
+    \param curves Reference curves, each a dict with `t` and `F`.
+    \param t Time at which a value is wanted.
+    \return The subset of curves spanning time t densely enough.
     """
     out = []
     for c in curves:
@@ -99,6 +125,14 @@ def covering(curves, t):
 
 
 def main():
+    r"""Compare a benchmark 01a CSV against the PFHub reference curves.
+
+    The early window is gated at \ref EARLY_TOL against the reference median;
+    the mid and late windows are only reported, because there the reference
+    codes themselves diverge.
+
+    \return 0 when the early-window gate passes, 1 otherwise.
+    """
     csv_path = sys.argv[1] if len(sys.argv) > 1 else "alouette_1a.csv"
     ts, F = load_alouette(csv_path)
     doc = json.load(open(REF))

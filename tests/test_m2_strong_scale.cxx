@@ -1,15 +1,19 @@
-// M2 gate 3: strong scaling 1 -> 8 ranks on this machine.
-//
-// HONEST SCOPE. This box has 4 physical cores (8 hyperthreads), so "1 -> 8
-// cores" is really 1 -> 4 cores plus hyperthread contention. The test reports
-// the measured speedups and only gates the part that is physically meaningful
-// here (real speedup up to the physical core count). The plan's
-// thousands-of-cores weak-scaling gate cannot be measured on this hardware and
-// is explicitly NOT claimed.
-//
-// Structure: argv[1] == "worker" runs the timed workload under mpirun;
-// otherwise this program is the driver, shells out to mpirun for each rank
-// count, and reports the table.
+/**
+ * \file test_m2_strong_scale.cxx
+ * \brief M2 gate 3: strong scaling 1 -> 8 ranks on this machine.
+ * \author Tommaso Barani
+ *
+ * HONEST SCOPE. This box has 4 physical cores (8 hyperthreads), so "1 -> 8
+ * cores" is really 1 -> 4 cores plus hyperthread contention. The test reports
+ * the measured speedups and only gates the part that is physically meaningful
+ * here (real speedup up to the physical core count). The plan's
+ * thousands-of-cores weak-scaling gate cannot be measured on this hardware and
+ * is explicitly NOT claimed.
+ *
+ * Structure: argv[1] == "worker" runs the timed workload under mpirun;
+ * otherwise this program is the driver, shells out to mpirun for each rank
+ * count, and reports the table.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -44,7 +48,10 @@ double noise_at(int i, int j) {
 }
 }  // namespace
 
-// Timed workload, run under mpirun.
+/**
+ * \brief Timed workload, run under mpirun.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int worker() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -71,6 +78,12 @@ static int worker() {
   return 0;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   if (argc > 1 && std::strcmp(argv[1], "worker") == 0) {
     alouette::Runtime::init(argc, argv);

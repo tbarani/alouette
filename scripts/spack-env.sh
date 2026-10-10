@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# spack-env.sh — put the spack-built dependencies for the `alouette` env on
-# PATH / CMAKE_PREFIX_PATH / LD_LIBRARY_PATH / PYTHONPATH.
+# \file spack-env.sh
+# \brief Put the spack-built dependencies for the `alouette` env on PATH /
+#        CMAKE_PREFIX_PATH / LD_LIBRARY_PATH / PYTHONPATH.
+# \author Tommaso Barani
 #
 # Usage (from the repository root):
 #   source scripts/spack-env.sh
+#
+# WARNING (measured): this is NOT sufficient for a FRESH configure -- it misses
+# heFFTe, so `find_package(Heffte 2.4)` fails. For a from-scratch configure use
+# the env-activation + view flow in AGENTS.md instead.
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH"
 #   cmake --build build -j8
 #   ctest --test-dir build --output-on-failure

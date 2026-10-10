@@ -1,32 +1,36 @@
-// AdamsBashforthMoulton: the scheme Marlin calls `[TensorSolver] type =
-// AdamsBashforthMoulton`, plus its convergence order.
-//
-// WHAT THE SCHEME IS. The linear (stiff) term is treated IMPLICITLY with
-// backward Euler; the nonlinear term gets the multistep extrapolation. Per
-// substep, per field a:
-//
-//   uhat^*  = [ uhat^n + h * sum_{i=0}^{p-1} beta_i Nhat^{n-i} ] / (1 - h Lhat)
-//   uhat^{n+1} = [ uhat^n + h * sum_{i=0}^{q-1} alpha_i Nhat^{n+1-i} ] / (1 - h Lhat)
-//
-// WHAT THAT IMPLIES FOR THE ORDER, and why this test asserts what it does.
-// The nonlinear part is p-th order, but the linear part is backward Euler,
-// which is FIRST order. The global order is the worse of the two, so the
-// scheme is first order in dt whatever `predictor_order` is set to. Raising
-// the predictor order sharpens the nonlinear extrapolation but cannot lift the
-// global order while the linear term stays backward Euler.
-//
-// That is not a defect in this implementation: it is what Marlin's code does
-// (both its FFTSemiImplicit and its AdamsBashforthMoulton divide by
-// `1 - sub_dt*linear_reciprocal`), and it is exactly why Marlin runs these
-// cases with `substeps = 2000` -- the first-order accuracy has to be bought
-// with a small step.
-//
-// So this test pins:
-//   1. the dt-halving ratio is ~2 for AB1, AB2 and AB2+AM2 -- first order;
-//   2. the predictor order is actually wired up, i.e. AB2 and AB3 differ from
-//      AB1 (the history is really being used);
-//   3. AB1 reproduces the base stabilized scheme's error, as it must, since
-//      AB1 is the base scheme's update with S = 0.
+/**
+ * \file test_abm.cxx
+ * \brief AdamsBashforthMoulton: the scheme Marlin calls `[TensorSolver] type =
+ *         AdamsBashforthMoulton`, plus its convergence order.
+ * \author Tommaso Barani
+ *
+ * WHAT THE SCHEME IS. The linear (stiff) term is treated IMPLICITLY with
+ * backward Euler; the nonlinear term gets the multistep extrapolation. Per
+ * substep, per field a:
+ *
+ *   uhat^*  = [ uhat^n + h * sum_{i=0}^{p-1} beta_i Nhat^{n-i} ] / (1 - h Lhat)
+ *   uhat^{n+1} = [ uhat^n + h * sum_{i=0}^{q-1} alpha_i Nhat^{n+1-i} ] / (1 - h Lhat)
+ *
+ * WHAT THAT IMPLIES FOR THE ORDER, and why this test asserts what it does.
+ * The nonlinear part is p-th order, but the linear part is backward Euler,
+ * which is FIRST order. The global order is the worse of the two, so the
+ * scheme is first order in dt whatever `predictor_order` is set to. Raising
+ * the predictor order sharpens the nonlinear extrapolation but cannot lift the
+ * global order while the linear term stays backward Euler.
+ *
+ * That is not a defect in this implementation: it is what Marlin's code does
+ * (both its FFTSemiImplicit and its AdamsBashforthMoulton divide by
+ * `1 - sub_dt*linear_reciprocal`), and it is exactly why Marlin runs these
+ * cases with `substeps = 2000` -- the first-order accuracy has to be bought
+ * with a small step.
+ *
+ * So this test pins:
+ *   1. the dt-halving ratio is ~2 for AB1, AB2 and AB2+AM2 -- first order;
+ *   2. the predictor order is actually wired up, i.e. AB2 and AB3 differ from
+ *      AB1 (the history is really being used);
+ *   3. AB1 reproduces the base stabilized scheme's error, as it must, since
+ *      AB1 is the base scheme's update with S = 0.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -116,6 +120,12 @@ double base_error(double dt) {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

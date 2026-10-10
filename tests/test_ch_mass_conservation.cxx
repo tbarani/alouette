@@ -1,10 +1,14 @@
-// M1 gate 1: the binary Cahn-Hilliard model conserves mass to < 1e-12
-// (relative) over 10k stabilized semi-implicit steps.
-//
-// The conserved operator has L(0) = 0 and nonlinear_symbol(0) = 0, so the
-// k = 0 mode is preserved exactly by construction; this test guards against
-// regressions in that (e.g. a stray non-zero mode-0 factor, or a wrong
-// normalisation). Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 1.
+/**
+ * \file test_ch_mass_conservation.cxx
+ * \brief M1 gate 1: the binary Cahn-Hilliard model conserves mass to < 1e-12
+ *         (relative) over 10k stabilized semi-implicit steps.
+ * \author Tommaso Barani
+ *
+ * The conserved operator has L(0) = 0 and nonlinear_symbol(0) = 0, so the
+ * k = 0 mode is preserved exactly by construction; this test guards against
+ * regressions in that (e.g. a stray non-zero mode-0 factor, or a wrong
+ * normalisation). Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 1.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -36,6 +40,10 @@ double mean_field(const alouette::Field<double>& f, int N) {
 }
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run() {
   alouette::generated::FreeEnergy_double_well_ch model;
   alouette::SpectralGrid2D grid(kN, kN, kTwoPi, kTwoPi);
@@ -96,6 +104,12 @@ static int run() {
   return 0;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const int rc = run();

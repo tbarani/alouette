@@ -47,7 +47,37 @@ The build is now **warning-clean** under `-Wall -Wextra`, and 43/43 ctest pass.
 
 ## 2. Open findings
 
-### 2.1 `Field` is not device-ready, despite its comment — HIGH (for M7)
+> **Status as of the documentation pass.** Findings 2.2, 2.3 and 2.9 are **closed**, and
+> the parts of 2.1 and 2.8 that were reachable without a GPU are closed too. The rest are
+> open and unchanged; each says so below. Closing notes name the test that pins the fix, so
+> a regression is a failure rather than a re-reading.
+>
+> | Finding | Status |
+> |---|---|
+> | 2.1 `Field` not device-ready | **partly** — contract corrected, `host()` now refuses non-host-accessible storage, `FieldImpl` duplication removed; the mirror itself is still an M7 prerequisite (no GPU here to verify against) |
+> | 2.2 Silent-wrong-answer footguns | **closed** — `host(i,j)` throws on a 3D field, and the dead 2D API (`transform`, `Field.tpp`, `for_each_2d`, `run_2d`, `Index2D`, `Kernel2D`) is deleted. Pinned by `field.access_contract` |
+> | 2.3 `Runtime` init/finalize | **closed** — idempotent, with ownership tracking so MPI we did not initialise is not finalised. Pinned by `runtime.init_contract` |
+> | 2.4 `HeffteBackendC2C` re-entrancy | open |
+> | 2.5 heFFTe in a public header | open, now stated accurately in `AGENTS.md` |
+> | 2.6 Duplicated sources of truth | open |
+> | 2.7 I/O costs and limits | open |
+> | 2.8 Test coverage gaps | **partly** — `np > Nz` IS now testable and tested (`m2.multiaxis`); the CLI smoke test is still missing |
+> | 2.9 Contract vs code drift | **closed** — both stale claims fixed (`DEVELOPMENT_PLAN.md:22` and the CH minimum-S figure) |
+
+### 2.1 `Field` is not device-ready, despite its comment — HIGH (for M7) — PARTLY CLOSED
+
+**Closed here:** the comment was the actual defect in this finding, and it is fixed — the
+header now states the real contract (hand-computed `LayoutLeft` offset, `data()` is a device
+pointer on a device build, no host mirror). `host()` now refuses storage that is not
+host-accessible instead of dereferencing device memory, and `FieldImpl`'s duplicate
+`Nx/Ny/Nz` are gone.
+
+**Still open:** the mirror itself. M7 remains a `Field` rewrite (mirror +
+`Kokkos::deep_copy` + a real host/device split), not a tweak, and it is **unverifiable on
+this machine** — there is no GPU.
+
+The original text follows.
+
 
 `include/alouette/core/Field.h` says *"M0 is CPU-only ... The M7 GPU milestone will make
 this device-aware."* That understates the work:
@@ -65,7 +95,18 @@ scheduled.
 Also: `detail::FieldImpl` stores `Nx/Ny/Nz` **in addition to** `Field::Nx_/Ny_/Nz_` —
 redundant state that can only ever disagree.
 
-### 2.2 Silent-wrong-answer footguns in the field API — MEDIUM
+### 2.2 Silent-wrong-answer footguns in the field API — MEDIUM — CLOSED
+
+**Closed.** `host(i, j)` on a field with `Nz > 1` now **throws** (naming the plane and
+pointing at the 3-argument form) on both the mutable and const overloads, and the dead 2D
+API is **deleted**: `Field::transform`, `Field.tpp`, `Runtime::for_each_2d`,
+`detail::run_2d`, `Index2D` and `Kernel2D` all had zero call sites. Pinned by
+`tests/test_field_contract.cxx` (`field.access_contract`).
+
+Deliberately a `throw` and not an `assert`: asserts are compiled out in the Release build
+that is actually tested, which is exactly how this hazard survived.
+
+The original text follows.
 
 * `host(i, j)` (2-arg) on a **3D** field silently addresses the `k = 0` plane. A 2D loop
   written against a 3D field therefore looks correct and touches one plane.
@@ -76,7 +117,14 @@ redundant state that can only ever disagree.
 `transform` and `Runtime::for_each_2d` have **zero call sites** — they are dead code kept
 for M0/M1 compatibility. Deleting them removes both footguns at once.
 
-### 2.3 `Runtime` init/finalize are not idempotent — MEDIUM (for M8)
+### 2.3 `Runtime` init/finalize are not idempotent — MEDIUM (for M8) — CLOSED
+
+**Closed.** Both are guarded (`MPI_Initialized`, `Kokkos::is_initialized`) and the library
+now tracks **ownership**: if a host application already brought MPI up, we do not finalise
+it on the way out. Pinned by `tests/test_runtime_contract.cxx` (`runtime.init_contract`),
+which brings MPI up itself to simulate exactly that embedding.
+
+The original text follows.
 
 `Runtime::init` calls `MPI_Init` and `Kokkos::initialize` unconditionally; `finalize`
 calls both unconditionally. There is no `MPI_Initialized` / `Kokkos::is_initialized`
@@ -119,7 +167,20 @@ every TU that includes the concrete class pays the heFFTe include cost. Consider
   stack (measured, `docs/`), not a choice — but it is worth knowing that a 1024³ 3-field
   snapshot is ~40 GB of text.
 
-### 2.8 Test coverage gaps — MEDIUM
+### 2.8 Test coverage gaps — MEDIUM — PARTLY CLOSED
+
+**Partly closed.** The `np` gap is gone: the ceiling turned out to be heFFTe's reshape line
+count rather than the empty pencil, so `np > Nz` **is** reachable and is now tested
+end-to-end by `tests/test_m2_multiaxis.cxx` (`m2.multiaxis_np1`, `m2.multiaxis_np8`), which
+also asserts that the two-axis path was actually taken. The CLI smoke test is still
+missing.
+
+Note for the first bullet: the codegen cross-check now covers **9** models, not 7 — the
+checked-in `tests/reference/codegen_reference.h` had gone stale, because the generator
+(`tools/gen_derivative_reference.py`) is not wired into the build. Regenerating it is a
+manual step, and nothing currently enforces it.
+
+The original text follows.
 
 * The codegen cross-check validates `bulk_density` only on **uniform** fields (where the
   gradient term is identically zero), so the generated bulk density is checked at one
@@ -131,7 +192,15 @@ every TU that includes the concrete class pays the heFFTe include cost. Consider
 * No test drives the CLI (the memory bug in finding #1 lived there). A single
   `mpirun -np 2` CLI smoke test would have caught it.
 
-### 2.9 Contract vs code drift — MEDIUM
+### 2.9 Contract vs code drift — MEDIUM — CLOSED
+
+**Closed.** Both stale claims are fixed: the locked-decisions table at
+`DEVELOPMENT_PLAN.md:22` now says S damps the nonlinear term and points at §5, and §5's
+"minimum viable S is 4.0 for CH" is corrected to the measured `CH=0.00, AC=0.10` (the old
+figure was the central-difference Lyapunov's wrap-around seam, not physics). The same stale
+CH figure was corrected in `AGENTS.md`.
+
+The retraction below is kept deliberately: a silently edited paragraph teaches nothing.
 
 * **CORRECTED (this bullet was wrong as first written).** `docs/DEVELOPMENT_PLAN.md` §5
   (lines 176-188) **already** corrects the stability claim in detail — it states that

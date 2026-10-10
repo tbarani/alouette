@@ -1,11 +1,15 @@
-// alouette CLI (M1).
-//
-//   alouette phase_field_run --model <json> --steps N --dt dt --out out/
-//
-// Reads the free-energy JSON (for the model name and optional grid), builds
-// the matching generated Model, integrates it with the stabilized
-// semi-implicit scheme, prints diagnostics, and writes ParaView .vti
-// snapshots of every field.
+/**
+ * \file main.cxx
+ * \brief alouette CLI (M1).
+ * \author Tommaso Barani
+ *
+ *   alouette phase_field_run --model `<json>` --steps N --dt dt --out out/
+ *
+ * Reads the free-energy JSON (for the model name and optional grid), builds
+ * the matching generated Model, integrates it with the stabilized
+ * semi-implicit scheme, prints diagnostics, and writes ParaView .vti
+ * snapshots of every field.
+ */
 
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -129,6 +133,13 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
 
 }  // namespace
 
+/**
+ * \brief CLI entry point: parse the subcommand and arguments, then run.
+ * \param argc Argument count, forwarded to alouette::Runtime::init.
+ * \param argv Argument vector, forwarded to alouette::Runtime::init.
+ * \return 0 on success; non-zero on a usage error or a failed run. Errors are
+ *         reported on stderr rather than by throwing out of main.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
 

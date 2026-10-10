@@ -1,20 +1,24 @@
-// 3D ParaView output: a 3D snapshot series writes correctly, single-rank and
-// under the pencil decomposition.
-//
-// This exercises the whole 3D I/O path end to end:
-//
-//   * OutputSeries picks the .vti / .pvti branch from the grid's dimensionality
-//     (a 3D grid is written as .pvti pieces even at np=1 when asked, and the
-//     mosaic splits along z);
-//   * the Piece extents tile the global grid (the VTK shared-layer convention);
-//   * the file declares a 3D WholeExtent and a matching Origin/Spacing;
-//   * the payload round-trips.
-//
-// The independent check with a real VTK reader is scripts/verify_vti.sh, and
-// the mosaic is additionally loaded with vtkXMLPImageDataReader in the commit
-// message / benchmarks workflow. A marker-only test is not enough: two writer
-// bugs shipped past marker-only tests already (a malformed appended block, and
-// a .pvti whose pieces did not overlap).
+/**
+ * \file test_io_output_3d.cxx
+ * \brief 3D ParaView output: a 3D snapshot series writes correctly, single-rank and
+ *         under the pencil decomposition.
+ * \author Tommaso Barani
+ *
+ * This exercises the whole 3D I/O path end to end:
+ *
+ *   * OutputSeries picks the .vti / .pvti branch from the grid's dimensionality
+ *     (a 3D grid is written as .pvti pieces even at np=1 when asked, and the
+ *     mosaic splits along z);
+ *   * the Piece extents tile the global grid (the VTK shared-layer convention);
+ *   * the file declares a 3D WholeExtent and a matching Origin/Spacing;
+ *   * the payload round-trips.
+ *
+ * The independent check with a real VTK reader is scripts/verify_vti.sh, and
+ * the mosaic is additionally loaded with vtkXMLPImageDataReader in the commit
+ * message / benchmarks workflow. A marker-only test is not enough: two writer
+ * bugs shipped past marker-only tests already (a malformed appended block, and
+ * a .pvti whose pieces did not overlap).
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -65,6 +69,11 @@ std::vector<std::array<int, 6>> parse_extents(const std::string& body,
 
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \param dir Input for the test.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run(const std::string& dir) {
   int rank = 0;
   int np = 1;
@@ -269,6 +278,12 @@ static int run(const std::string& dir) {
   return total == 0 ? 0 : 1;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const std::string dir = (argc > 1) ? argv[1] : "out_pvti_3d";

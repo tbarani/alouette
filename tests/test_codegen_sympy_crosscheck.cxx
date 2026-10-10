@@ -1,30 +1,34 @@
-// Codegen verification: cross-check every generated free-energy Model against
-// an independently sympy-computed reference table.
-//
-// tools/gen_derivative_reference.py evaluates, for each free_energies/*.json,
-// the declared bulk density f and its exact symbolic derivative d(f)/du_a at 64
-// sample field tuples, applies the Model interface convention for the explicit
-// local density
-//
-//   n_a = -M_a df/du_a   (non-conserved)   or   df/du_a   (conserved)
-//
-// and writes tests/reference/codegen_reference.h. This test loads that table
-// (C++ only — it never imports sympy) and checks:
-//
-//   * model.explicit_rhs(u)  == table.explicit_rhs       (rel tol 1e-12)
-//   * model.lyapunov(uniform u) == f(u) * area           (rel tol 1e-12)
-//
-// The uniform-field lyapunov check is valid because a constant field has zero
-// periodic central-difference gradient, so only the bulk term survives,
-// independent of kappa. This proves the codegen is correct for arbitrary
-// declared wells and for the sign/mobility convention, not just the shipped
-// ones.
-//
-// Regenerate the table after changing any free energy:
-//   python3 tools/gen_derivative_reference.py free_energies
-//       tests/reference/codegen_reference.h
-// (one line; the shell continuation is spelled out here to avoid a trailing
-// backslash inside a // comment, which -Wcomment flags)
+/**
+ * \file test_codegen_sympy_crosscheck.cxx
+ * \brief Codegen verification: cross-check every generated free-energy Model against
+ *         an independently sympy-computed reference table.
+ * \author Tommaso Barani
+ *
+ * tools/gen_derivative_reference.py evaluates, for each free-energy declaration in free_energies/,
+ * the declared bulk density f and its exact symbolic derivative d(f)/du_a at 64
+ * sample field tuples, applies the Model interface convention for the explicit
+ * local density
+ *
+ *   n_a = -M_a df/du_a   (non-conserved)   or   df/du_a   (conserved)
+ *
+ * and writes tests/reference/codegen_reference.h. This test loads that table
+ * (C++ only — it never imports sympy) and checks:
+ *
+ *   * model.explicit_rhs(u)  == table.explicit_rhs       (rel tol 1e-12)
+ *   * model.lyapunov(uniform u) == f(u) * area           (rel tol 1e-12)
+ *
+ * The uniform-field lyapunov check is valid because a constant field has zero
+ * periodic central-difference gradient, so only the bulk term survives,
+ * independent of kappa. This proves the codegen is correct for arbitrary
+ * declared wells and for the sign/mobility convention, not just the shipped
+ * ones.
+ *
+ * Regenerate the table after changing any free energy:
+ *   python3 tools/gen_derivative_reference.py free_energies
+ *       tests/reference/codegen_reference.h
+ * (one line; the shell continuation is spelled out here to avoid a trailing
+ * backslash inside a // comment, which -Wcomment flags)
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -146,6 +150,12 @@ int check_model(const ModelT& model, const ModelReference& ref) {
 }
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

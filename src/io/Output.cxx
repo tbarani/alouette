@@ -1,3 +1,18 @@
+/**
+ * \file Output.cxx
+ * \brief OutputSeries: the user-facing snapshot API.
+ * \author Tommaso Barani
+ *
+ * Describes WHAT to save; the writer decides the layout. It creates the
+ * directory, names frames from the label with zero padding (so lexicographic
+ * order is chronological), writes several labelled arrays into ONE frame, keeps
+ * one .pvd collector, and picks .vti (np == 1) versus a .pvti mosaic (np > 1)
+ * by itself.
+ *
+ * `output_grid` is the only supported way to build the OutputGrid: it takes the
+ * SOLVER's grid, not the caller's, because the integrator works on a copy and
+ * the caller's SpectralGrid carries no decomposition information.
+ */
 #include "alouette/io/Output.h"
 
 #include "alouette/io/pvti.h"

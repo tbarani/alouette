@@ -1,0 +1,42 @@
+# Documentation index
+
+Which document is authoritative for what. Read in this order.
+
+| Document | Authority | Status |
+|---|---|---|
+| [`../AGENTS.md`](../AGENTS.md) | **Orientation.** Measured environment facts, build/test commands, the gotchas that cost real time, and the enforced code patterns. Start here. | live |
+| [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit gates, the locked decisions, and the numerics. If code and this document disagree, one of them is a bug. | live |
+| [`HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md) | **The `np` ceiling**, measured, plus the two residual gaps it leaves (`.pvti` cannot yet write a two-axis decomposition; 2D stays capped at `min(Nx, Ny)`). | live — gaps open |
+| [`CODE_AUDIT.md`](CODE_AUDIT.md) | **Code audit.** §1 lists defects found and fixed; §2 lists findings with their current status. | §1 closed, §2 partly closed |
+| [`AUDIT_FFT_AND_PHYSICS.md`](AUDIT_FFT_AND_PHYSICS.md) | **Physics / FFT / deployment audit.** Reproduced baseline, the FFT conventions, and the F1–F5 findings. | F1–F5 closed |
+| [`PLAN_REVIEW.md`](PLAN_REVIEW.md) | **History.** A closed review of the plan as it stood. Not a contract, not current. | historical |
+
+## How the documentation is organised
+
+**Comments in the source are the primary documentation**, not these files. Every `.h`,
+`.cxx`, `.py` and `.sh` file opens with a Doxygen block (`\file`, `\brief`, `\author`, then
+the rationale), and the rationale records *why* a decision was made and what was measured —
+often including the failure that motivated it. That is deliberate: a reader who has only
+the code should still be able to tell a guard apart from an accident.
+
+Build the API docs with:
+
+```bash
+doxygen Doxyfile          # writes build/doxygen/html/ (gitignored)
+doxygen Doxyfile 2>&1 | grep -i warning   # the intent is zero
+```
+
+A file header carries `\author Tommaso Barani`.
+
+## What belongs where
+
+- A **measured fact about this machine or this toolchain** (versions, spack quirks, the VTK
+  reader's behaviour, the heFFTe segfault) → `AGENTS.md` if it changes how you work,
+  otherwise the source comment at the site it affects.
+- A **decision about the physics or the numerics** → `DEVELOPMENT_PLAN.md`, and the code.
+- **Anything that was measured and could regress** → a test that pins it, plus a comment.
+  A claim with no test is a claim that will rot; several findings in `CODE_AUDIT.md` exist
+  precisely because a comment asserted something the code no longer did.
+- **History** (what was tried, what was wrong, what was retracted) → keep it, but mark it
+  as history rather than deleting it. The retraction in `CODE_AUDIT.md` §2.9 is worth more
+  than a silently edited paragraph.

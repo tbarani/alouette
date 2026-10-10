@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# verify_vti_selftest.sh -- exercise scripts/verify_vti.sh itself.
+# \file verify_vti_selftest.sh
+# \brief Exercise scripts/verify_vti.sh itself, including a negative control.
+# \author Tommaso Barani
 #
+# Usage:
 #   ./scripts/verify_vti_selftest.sh <test_io_output-binary> <mpirun> <verify-script>
 #
 # Why: verify_vti.sh is named as the independent VTK check by several tests and

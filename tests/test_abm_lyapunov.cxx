@@ -1,23 +1,30 @@
-// Which scheme should be the default? The decisive property is whether the
-// declared Lyapunov functional stays monotone -- that is the M1 gate, and it is
-// what the stabilized semi-implicit scheme's S constant buys.
-//
-// Same CH setup as test_pf_lyapunov (M1 gate 2): a deterministic multi-mode IC
-// on a 2pi-periodic 64x64 grid, run to t=3 at several dt. Both schemes are
-// checked, and the readouts are gated:
-//
-//   * neither scheme may let the functional rise (the gate itself);
-//   * ABM's large-dt accuracy is measured against the stabilized scheme's.
-//
-// The measurement is what settles the question, and it does NOT say ABM is
-// worse: it stays monotone to dt=2 and is in fact closer to the converged
-// energy at large dt, because the stabilized scheme carries an O(dt*S) error
-// that ABM (faithful to Marlin, which has no S) does not. The reasons the
-// default nevertheless stays with the stabilized scheme are structural, not
-// accuracy: it is unconditionally stable and self-starting, whereas ABM is a
-// multistep extrapolation whose stability is not guaranteed in general, needs
-// history, and falls back to AB1 whenever dt changes. See the header of
-// time/AdamsBashforthMoulton.h.
+/**
+ * \file test_abm_lyapunov.cxx
+ * \brief Which scheme should be the default? The decisive property is whether the
+ *         declared Lyapunov functional stays monotone -- that is the M1 gate, and it
+ *         is
+ * \author Tommaso Barani
+ *
+ * what the stabilized semi-implicit scheme's S constant buys.
+ *
+ * Same CH setup as test_pf_lyapunov (M1 gate 2): a deterministic multi-mode IC
+ * on a 2pi-periodic 64x64 grid, run to t=3 at several dt. Both schemes are
+ * checked, and the readouts are gated:
+ *
+ *   * neither scheme may let the functional rise (the gate itself);
+ *   * ABM's large-dt accuracy is measured against the stabilized scheme's.
+ *
+ * The measurement is what settles the question, and it does NOT say ABM is
+ * worse: it stays monotone to dt=2 and is in fact closer to the converged
+ * energy at large dt, because the stabilized scheme carries an O(dt*S) error
+ * that ABM (faithful to Marlin, which has no S) does not. The reasons the
+ * default nevertheless stays with the stabilized scheme are structural, not
+ * accuracy: it is self-starting and needs no history, whereas ABM is a
+ * multistep extrapolation that needs history and falls back to AB1 whenever dt
+ * changes. (Not "unconditionally stable" -- S damps only the nonlinear term and
+ * weakens the linear damping; see AGENTS.md, numerics.) See the header of
+ * time/AdamsBashforthMoulton.h.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -71,6 +78,12 @@ void ic(alouette::Field<double>& phi, const alouette::SpectralGrid& g) {
 }
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

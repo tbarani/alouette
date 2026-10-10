@@ -1,3 +1,20 @@
+/**
+ * \file AdamsBashforthMoulton.cxx
+ * \brief AdamsBashforthMoulton: Marlin's AB/AM scheme, available but NOT the
+ *        default.
+ * \author Tommaso Barani
+ *
+ * Derives from StabilizedSemiImplicit and overrides ONLY apply_update: the stiff
+ * linear term stays implicit (/(1 - h*L)) and the nonlinear term gets the
+ * standard AB/AM multistep weights. It is FIRST ORDER regardless of
+ * predictor_order, because the backward-Euler linear term caps the order
+ * (measured: AB1/AB2/AB3 dt-halving ratios all about 2.0) -- which is why Marlin
+ * runs these cases with substeps = 2000.
+ *
+ * The extrapolation history is deliberately NOT checkpointed; a restart falls
+ * back to AB1 (measured deviation 1.44e-04). The default single-step scheme
+ * restarts bit-for-bit.
+ */
 #include "alouette/time/AdamsBashforthMoulton.h"
 
 #include "alouette/core/Runtime.h"

@@ -289,3 +289,12 @@ add_test(NAME m2.multiaxis_np8
          COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
                  $<TARGET_FILE:test_m2_multiaxis>)
 set_tests_properties(m2.multiaxis_np1 m2.multiaxis_np8 PROPERTIES TIMEOUT 300)
+
+# --- documentation is verified, not asserted --------------------------------
+# "The docs are warning-clean" was true once, by hand. This makes it a gate:
+# scripts/check_docs.sh runs Doxygen and fails on ANY warning (the Doxyfile sets
+# WARN_NO_PARAMDOC, so a missing \param counts). It SKIPS cleanly when doxygen is
+# not installed, so it cannot break a machine without it.
+add_test(NAME docs.doxygen_clean
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_docs.sh)
+set_tests_properties(docs.doxygen_clean PROPERTIES TIMEOUT 300)

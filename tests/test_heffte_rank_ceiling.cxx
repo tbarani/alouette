@@ -1,35 +1,39 @@
-// Pins the RANK CEILING of the heFFTe pencil decomposition, and the reason for
-// it.
-//
-// SUPERSEDES tests/test_heffte_empty_pencil.cxx. That test pinned "np > Ny is
-// refused because an empty pencil would be needed", and its own comment said to
-// invert it if the constructor ever started succeeding. The constructor did not
-// start succeeding -- the *explanation* was wrong, which is worse. The real
-// constraint is not the empty box; it is that heFFTe's pencils algorithm
-// reshapes the data before each of the three 1-D transforms so that every rank
-// holds whole lines along the current axis, so a reshape to axis a must
-// distribute the other two axes among np ranks:
-//
-//     np <= min(Ny*Nz, Nx*Nz, Nx*Ny)
-//
-// The grid below is chosen so that the two explanations DIFFER and the line-count
-// one is the binding constraint:
-//
-//     2 x 2 x 16, np = 8
-//
-// Every single-axis layout is available without an empty box -- splitting z
-// gives pz = 8 <= Nz = 16, so no rank is idle -- and yet the transform cannot be
-// planned, because a reshape to y must distribute x*z = 2*16 = 32 lines (fine)
-// but a reshape to z must distribute x*y = 2*2 = 4 lines among 8 ranks. Measured:
-// this throws inside heFFTe's plan builder. The empty-box rule would have
-// ALLOWED it.
-//
-// The test also constructs a grid that DOES admit np=8 (4x4x16, bound 16) so the
-// refusal is shown to be specific to the shape rather than blanket.
-//
-// The empty-pencil segfault is still real and still the reason the backend never
-// creates an idle rank (see choose_proc_grid); it is simply no longer the reason
-// np is capped.
+/**
+ * \file test_heffte_rank_ceiling.cxx
+ * \brief Pins the RANK CEILING of the heFFTe pencil decomposition, and the reason for
+ *         it.
+ * \author Tommaso Barani
+ *
+ * SUPERSEDES tests/test_heffte_empty_pencil.cxx. That test pinned "np > Ny is
+ * refused because an empty pencil would be needed", and its own comment said to
+ * invert it if the constructor ever started succeeding. The constructor did not
+ * start succeeding -- the *explanation* was wrong, which is worse. The real
+ * constraint is not the empty box; it is that heFFTe's pencils algorithm
+ * reshapes the data before each of the three 1-D transforms so that every rank
+ * holds whole lines along the current axis, so a reshape to axis a must
+ * distribute the other two axes among np ranks:
+ *
+ *     np <= min(Ny*Nz, Nx*Nz, Nx*Ny)
+ *
+ * The grid below is chosen so that the two explanations DIFFER and the line-count
+ * one is the binding constraint:
+ *
+ *     2 x 2 x 16, np = 8
+ *
+ * Every single-axis layout is available without an empty box -- splitting z
+ * gives pz = 8 <= Nz = 16, so no rank is idle -- and yet the transform cannot be
+ * planned, because a reshape to y must distribute x*z = 2*16 = 32 lines (fine)
+ * but a reshape to z must distribute x*y = 2*2 = 4 lines among 8 ranks. Measured:
+ * this throws inside heFFTe's plan builder. The empty-box rule would have
+ * ALLOWED it.
+ *
+ * The test also constructs a grid that DOES admit np=8 (4x4x16, bound 16) so the
+ * refusal is shown to be specific to the shape rather than blanket.
+ *
+ * The empty-pencil segfault is still real and still the reason the backend never
+ * creates an idle rank (see choose_proc_grid); it is simply no longer the reason
+ * np is capped.
+ */
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/Model.h"
@@ -81,6 +85,12 @@ std::string refusal_message(int Nx, int Ny, int Nz) {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rank = 0;

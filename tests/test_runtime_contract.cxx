@@ -1,12 +1,16 @@
-// Runtime::init / finalize must be idempotent, and must not tear down a runtime
-// it does not own.
-//
-// Why this exists. Both functions used to call MPI_Init / Kokkos::initialize
-// (and their finalizers) unconditionally. A second init is an MPI error, and --
-// worse -- a library that finalises MPI it did not initialise breaks the host
-// application. Both situations are normal for the intended deployments: a
-// pybind11 embedding (M8) and a scheduler-launched, possibly GPU-aware job
-// routinely have MPI up before our code runs.
+/**
+ * \file test_runtime_contract.cxx
+ * \brief Runtime::init / finalize must be idempotent, and must not tear down a
+ *         runtime it does not own.
+ * \author Tommaso Barani
+ *
+ * Why this exists. Both functions used to call MPI_Init / Kokkos::initialize
+ * (and their finalizers) unconditionally. A second init is an MPI error, and --
+ * worse -- a library that finalises MPI it did not initialise breaks the host
+ * application. Both situations are normal for the intended deployments: a
+ * pybind11 embedding (M8) and a scheduler-launched, possibly GPU-aware job
+ * routinely have MPI up before our code runs.
+ */
 #include "alouette/core/Runtime.h"
 
 #include <mpi.h>
@@ -23,6 +27,12 @@ void check(bool ok, const char* what) {
 }
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   // Simulate a host process that already has MPI up before alouette is loaded.
   // MPI_Init is called FIRST, so Runtime::init must notice and not re-init.

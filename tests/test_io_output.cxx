@@ -1,20 +1,24 @@
-// Tests for the post-processing API (io/Output.h).
-//
-// The point of OutputSeries is that a caller describes WHAT to save (labels and
-// a directory) and the writer handles the file layout, the frame numbering,
-// the collector and the single-rank/.pvti split. This test pins that contract:
-//
-//   * the label names the files and the .pvd;
-//   * the directory is created and is where everything lands;
-//   * several named fields land in ONE file, under their labels;
-//   * frame numbering is zero-padded so lexicographic order is chronological;
-//   * the .pvd lists every frame with its timestamp, and is readable while the
-//     series is still open.
-//
-// It drives a real solver rather than hand-built fields: with the pencil
-// decomposition the fields are LOCAL slabs, and only the solver knows their
-// size and origin (asking the caller's own grid is the mistake that
-// AGENTS.md's "M2 MPI / pencil gotchas" warns about).
+/**
+ * \file test_io_output.cxx
+ * \brief Tests for the post-processing API (io/Output.h).
+ * \author Tommaso Barani
+ *
+ * The point of OutputSeries is that a caller describes WHAT to save (labels and
+ * a directory) and the writer handles the file layout, the frame numbering,
+ * the collector and the single-rank/.pvti split. This test pins that contract:
+ *
+ *   * the label names the files and the .pvd;
+ *   * the directory is created and is where everything lands;
+ *   * several named fields land in ONE file, under their labels;
+ *   * frame numbering is zero-padded so lexicographic order is chronological;
+ *   * the .pvd lists every frame with its timestamp, and is readable while the
+ *     series is still open.
+ *
+ * It drives a real solver rather than hand-built fields: with the pencil
+ * decomposition the fields are LOCAL slabs, and only the solver knows their
+ * size and origin (asking the caller's own grid is the mistake that
+ * AGENTS.md's "M2 MPI / pencil gotchas" warns about).
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -48,6 +52,11 @@ std::string slurp(const std::string& path) {
 
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \param dir Input for the test.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run(const std::string& dir) {
   int rank = 0;
   int np = 1;
@@ -174,6 +183,12 @@ static int run(const std::string& dir) {
   return total == 0 ? 0 : 1;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const std::string dir = (argc > 1) ? argv[1] : "out_output_test";

@@ -3,6 +3,10 @@
 codegen_free_energy.py — generate a C++ `Model` implementation from a
 free-energy JSON declaration.
 
+\file codegen_free_energy.py
+\brief Generate a C++ `Model` implementation from a free-energy JSON declaration.
+\author Tommaso Barani
+
 M1 schema (multi-field, mixed conserved / non-conserved):
 
   {
@@ -49,7 +53,8 @@ except ImportError:
     )
     raise
 
-# Elementary functions we know how to render.
+## Elementary functions we know how to render (any other sympy node makes the
+## codegen fail loudly rather than emit something unverifiable).
 FUNC_MAP = {
     "exp": "std::exp",
     "log": "std::log",
@@ -62,11 +67,15 @@ FUNC_MAP = {
 
 
 def to_c(expr, sym_map):
-    """Render a sympy expression as a C++ double expression.
+    r"""Render a sympy expression as a C++ double expression.
 
     `sym_map` maps a sympy symbol name to the C++ text that accesses it
     (e.g. "phi" -> "u[0].get().host(i, j)"). Symbol names not in the map
     are emitted verbatim (used for CSE temporaries and x/y/t).
+
+    \param expr Sympy expression to render.
+    \param sym_map Symbol name to the C++ text that reads it.
+    \return The C++ source text evaluating expr.
     """
     if expr.is_Number:
         if expr.is_Integer:
@@ -97,7 +106,17 @@ def to_c(expr, sym_map):
 
 
 def cse_block(exprs, sym_map, indent):
-    """Return (declaration_lines, [rendered_exprs]) with shared CSE."""
+    r"""Return (declaration_lines, [rendered_exprs]) with shared CSE.
+
+    Common subexpressions are lifted into `const double` temporaries so the
+    generated body evaluates each shared subexpression once.
+
+    \param exprs Expressions to share subexpressions across.
+    \param sym_map Symbol name to the C++ text that reads it.
+    \param indent Leading whitespace for each generated declaration line.
+    \return A (declaration_lines, rendered_exprs) pair, one rendered
+            expression per entry of exprs.
+    """
     reps, reduced = sp.cse(exprs, optimizations="basic")
     if not isinstance(reduced, (list, tuple)):
         reduced = [reduced]
@@ -109,7 +128,12 @@ def cse_block(exprs, sym_map, indent):
 
 
 def resolve(params, value):
-    """Resolve a coefficient that may be a parameter name or a number."""
+    r"""Resolve a coefficient that may be a parameter name or a number.
+
+    \param params Declared parameter table from the JSON.
+    \param value Parameter name (a `str` key into params) or a number.
+    \return The coefficient as a float.
+    """
     if isinstance(value, str):
         if value not in params:
             raise KeyError(f"codegen: unknown parameter {value!r}")
@@ -118,7 +142,16 @@ def resolve(params, value):
 
 
 def render_source_fn(cname, fields, source):
-    """Emit the optional manufactured-source member (or nothing)."""
+    r"""Emit the optional manufactured-source member (or nothing).
+
+    Only the coordinates the manufactured expressions actually reference are
+    declared, so a time-only source does not leave unused locals behind.
+
+    \param cname Generated C++ class name.
+    \param fields Field names in interface order.
+    \param source Map of field name to an expression in x, y, z, t, or None.
+    \return The C++ definition text, or "" when there is no source.
+    """
     if not source:
         return ""
     x, y, z, t = sp.symbols("x y z t", real=True)
@@ -168,6 +201,16 @@ def render_source_fn(cname, fields, source):
 
 
 def emit_header(out_dir, name, cname, nc, ncon, has_source):
+    r"""Generate the C++ header for one free energy.
+
+    \param out_dir Directory the generated sources land in.
+    \param name Snake-case free-energy name (from the JSON).
+    \param cname Camel-case generated class name.
+    \param nc Number of non-conserved fields.
+    \param ncon Number of conserved fields.
+    \param has_source "true" when the declaration carries a source term.
+    \return None (the file is written as a side effect).
+    """
     source_decl = ""
     if has_source == "true":
         source_decl = (
@@ -223,6 +266,27 @@ class {cname} final : public Model {{
 
 def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
                 derivs, kappas, mobilities, Ss, source):
+    r"""Generate the C++ implementation for one free energy.
+
+    The derivatives are not hand-written: they come from derivs, which is
+    sympy's exact differentiation of the declared free energy. The linear
+    symbols are `-M_a kappa_a k^2` (non-conserved) and
+    `-M_a kappa_a k^4` (conserved), matching the interface convention.
+
+    \param out_dir Directory the generated sources land in.
+    \param name Snake-case free-energy name (from the JSON).
+    \param cname Camel-case generated class name.
+    \param fields Field names in interface order.
+    \param nc Number of non-conserved fields.
+    \param ncon Number of conserved fields.
+    \param bulk_expr Sympy expression for the bulk free-energy density.
+    \param derivs Per-field exact derivatives of bulk_expr.
+    \param kappas Per-field gradient coefficients kappa_a.
+    \param mobilities Per-field mobilities M_a.
+    \param Ss Per-field stabilization coefficients S_a.
+    \param source Map of field name to a manufactured expression, or None.
+    \return None (the file is written as a side effect).
+    """
     nf = len(fields)
 
     # ---- linear_symbol -----------------------------------------------------
@@ -394,6 +458,10 @@ namespace generated {{
 
 
 def main():
+    r"""Codegen entry point: one JSON in, one generated `.h`/`.cxx` pair out.
+
+    \return 0 on success, 1 when the declaration is rejected.
+    """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("json_path", help="Input free-energy JSON")
     p.add_argument("out_dir", help="Output directory for generated sources")

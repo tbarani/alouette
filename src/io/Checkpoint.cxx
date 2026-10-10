@@ -1,3 +1,22 @@
+/**
+ * \file Checkpoint.cxx
+ * \brief Parallel-HDF5 checkpoint write and read.
+ * \author Tommaso Barani
+ *
+ * One file, written with H5Pset_fapl_mpio: root attributes for the metadata
+ * (nx/ny/nz, lx/ly/lz, time, model, n_fields, `field_name_<i>`), then one
+ * dataset per field named u0, u1, ... with the GLOBAL shape (nz, ny, nx) in C
+ * order -- the last axis is the field's own contiguous axis, so no transpose is
+ * needed. Each rank selects its own hyperslab, which is what makes a checkpoint
+ * written on one rank count readable on another.
+ *
+ * Every HDF5 identifier is owned by H5Id (RAII): a checkpoint path that throws
+ * halfway through must not leak handles.
+ *
+ * Read validates grid extents, domain lengths, field count, slab shape AND the
+ * model name, so a mismatched restart is an error rather than a silently wrong
+ * run.
+ */
 #include "alouette/io/Checkpoint.h"
 
 #include "alouette/core/Runtime.h"

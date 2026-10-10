@@ -1,18 +1,22 @@
-// Spatial convergence of the spectral gradient operator.
-//
-// A smooth, analytic, periodic field (a separable Poisson kernel with
-// parameter r = 0.9) is sampled at N and 2N and its spectral gradient energy
-//
-//   E(N) = (1/2) int |grad u_N|^2 dA
-//
-// is computed by transforming, multiplying by i*k, and transforming back. For
-// an analytic periodic field the truncation error decays *super-algebraically*
-// (exponentially) in N, not at an algebraic O(h^p) rate. We compare E(32) and
-// E(64) against a high-resolution reference E(256) and require the error to
-// drop by at least kRatioTol (the measured ratio is much larger; the actual
-// numbers are printed).
-//
-// Reference: docs/DEVELOPMENT_PLAN.md §5 (spectral operators), §6 M1 gate 3.
+/**
+ * \file test_spectral_grid_convergence.cxx
+ * \brief Spatial convergence of the spectral gradient operator.
+ * \author Tommaso Barani
+ *
+ * A smooth, analytic, periodic field (a separable Poisson kernel with
+ * parameter r = 0.9) is sampled at N and 2N and its spectral gradient energy
+ *
+ *   E(N) = (1/2) int |grad u_N|^2 dA
+ *
+ * is computed by transforming, multiplying by i*k, and transforming back. For
+ * an analytic periodic field the truncation error decays *super-algebraically*
+ * (exponentially) in N, not at an algebraic O(h^p) rate. We compare E(32) and
+ * E(64) against a high-resolution reference E(256) and require the error to
+ * drop by at least kRatioTol (the measured ratio is much larger; the actual
+ * numbers are printed).
+ *
+ * Reference: docs/DEVELOPMENT_PLAN.md §5 (spectral operators), §6 M1 gate 3.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -84,6 +88,12 @@ double grad_energy(int N) {
 }
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

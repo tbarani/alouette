@@ -1,3 +1,23 @@
+/**
+ * \file Field.cxx
+ * \brief Field<T> implementation: the pimpl, the host accessors, and the two
+ *        guards that turn silent wrong answers into errors.
+ * \author Tommaso Barani
+ *
+ * The backing store is dispatched on T by ViewFor, which is specialised for
+ * `double` (Kokkos::View<double***>) and for `std::complex<double>`
+ * (Kokkos::View<Kokkos::complex<double>***>, layout-compatible with
+ * std::complex). The two specialisations are the only instantiations, so an
+ * unsupported element type fails to link rather than at run time.
+ *
+ * `host()` computes its offset BY HAND as i + Nx*(j + Ny*k) -- see the
+ * host/device contract in Field.h -- and refuses to do so when the storage is
+ * not host-accessible.
+ *
+ * FieldImpl deliberately does NOT store Nx/Ny/Nz: an earlier revision did, the
+ * values were written and never read, and they could only ever drift from the
+ * Field's own extents.
+ */
 #include "alouette/core/Field.h"
 
 #include <Kokkos_Core.hpp>
@@ -12,21 +32,24 @@
 namespace alouette {
 namespace detail {
 
-// Opaque backing store. The `owner` shared_ptr keeps whatever Kokkos view was
-// allocated alive; `ptr` is its first element.
-//
-// `host_accessible` is the MEMORY SPACE's answer, not ours: on a CPU build the
-// view lives in host memory and `host()` is a direct reference; on a device
-// build it does not, and `host()` must refuse rather than dereference device
-// memory.
-//
-// (This struct used to store Nx/Ny/Nz as well, duplicating Field's own extents.
-// They were written and never read -- state that could only ever drift -- so
-// they are gone.)
+/**
+ * \brief Opaque backing store for Field: a type-erased view plus the two facts
+ *        the accessors need.
+ *
+ * `host_accessible` is the MEMORY SPACE's answer, not ours: on a CPU build the
+ * view lives in host memory and `host()` is a direct reference; on a device
+ * build it does not, and `host()` must refuse rather than dereference device
+ * memory.
+ *
+ * (This struct used to store Nx/Ny/Nz as well, duplicating Field's own extents.
+ * They were written and never read -- state that could only ever drift -- so
+ * they are gone.)
+ */
 struct FieldImpl {
-  void* ptr{nullptr};
-  std::shared_ptr<void> owner;
-  bool host_accessible{true};
+  void* ptr{nullptr};            ///< First element of the view (device memory
+                                 ///< on a device build).
+  std::shared_ptr<void> owner;   ///< Keeps the Kokkos view alive.
+  bool host_accessible{true};    ///< May the host dereference `ptr` directly?
 };
 
 namespace {

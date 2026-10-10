@@ -1,82 +1,88 @@
-// PFHub benchmark 1(a) — "square periodic" Cahn–Hilliard regression.
-//
-// Published spec (pages.nist.gov/pfhub/benchmarks/benchmark1.ipynb, fetched and
-// verified for M1):
-//
-//   F = int ( f_chem(c) + (kappa/2)|grad c|^2 ) dV
-//   f_chem(c) = rho_s (c - c_alpha)^2 (c_beta - c)^2
-//   c_alpha = 0.3, c_beta = 0.7, rho_s = 5, kappa = 2, M = 5
-//   dc/dt = div{ M grad( df_chem/dc - kappa lap c ) }
-//   domain (a): Lx = Ly = 200, periodic
-//   IC: c = 0.5 + 0.01 ( cos(0.105 x) cos(0.11 y)
-//                       + (cos(0.13 x) cos(0.087 y))^2
-//                       + cos(0.025 x - 0.15 y) cos(0.07 x - 0.02 y) )
-//
-// Published reference (free_energy_1a.csv from the benchmark notebook):
-//   t=0        F = 319.0337102
-//   t=5        F = 318.8273928
-//   t=10000    F = 40.81065093   (not run here: cost; aspirational reference)
-//
-// --- Why the t=0 reference is NOT scheme-independent (important) ------------
-// The IC wavenumbers (0.105, 0.11, 0.13, 0.087, 0.025, 0.15, 0.07, 0.02) are
-// NOT integer multiples of 2*pi/200 = 0.0314159, so c(0,y) != c(200,y): the IC
-// is genuinely discontinuous across the periodic boundary (the notebook says
-// so explicitly). Any periodic gradient (spectral or central-difference) sees
-// a wrap-around "seam" whose energy contribution is grid- and scheme-dependent.
-//
-// Independent recomputation (high-resolution midpoint quadrature + analytic
-// interior gradient):
-//   bulk integral          = 318.9726449   (converged to 7 digits)
-//   interior grad energy   = 0.0706308     (converged; kappa/2 |grad c|^2)
-//   => true no-seam F0     = 319.0432757
-// The task brief quoted 0.049572 for the interior gradient, giving F0 =
-// 319.0222169; that number is NOT reproduced here and appears to stem from a
-// periodic-average (orthogonality) shortcut that drops the boundary terms of
-// the non-periodic domain. The published 319.0337102 is the authors' own
-// periodic value at their grid. Since the generated lyapunov uses periodic
-// central differences ((i+1)%Nx), its F0 also contains the seam and is
-// grid-dependent: measured 319.0373 (N=64), 319.0938 (N=200), 319.5117
-// (N=1600). It does not converge. We therefore gate the t=0 total on a band,
-// and gate the *scheme-independent* quantity (the bulk integral, via the
-// kappa=0 model) tightly.
-//
-// --- Why the t=5 reference does NOT match M=5 (found during M1, please vet) --
-// The notebook parameter table states M = 5 (confirmed by fetching
-// benchmark1.ipynb). Solving the specified PDE with M=5, kappa=2 on 200x200
-// gives F(t=5) = 316.43 (converged 316.37 as dt -> 0). The published
-// 318.8273928 is instead reproduced to 8e-5 by *M = 1* (F = 318.8527). Only
-// M*t enters the dynamics, so the published t=5 value appears to correspond to
-// an effective mobility of 1, not the tabulated 5. (The published t=10000 =
-// 40.81 is not matched by either M at the tested resolution; late-time
-// coarsening is scheme- and resolution-sensitive, so it does not discriminate.)
-// This is a reference/spec inconsistency, not a solver bug: an independent
-// Python re-implementation of the same scheme reproduces the C++ value
-// bit-for-bit, and the linear growth rate is validated against the analytic
-// sigma(k) in test_ch_spinodal_decomposition. The t=5 gate below is therefore set
-// to the published value with a tolerance that covers this discrepancy
-// (documented), while the t=0 and bulk gates remain tight.
-//
-// Note on the no-seam F0: the task brief originally quoted an interior
-// gradient of 0.049572 (hence F0 = 319.0222169). That value was WRONG: it came
-// from an analytic derivation that dropped the cross-terms between the cosine
-// modes, which do NOT vanish on a finite domain (they cancel only when
-// (k +/- k') L is a multiple of pi). Recomputed here, converged across
-// 2000/4000/8000-point quadrature: interior gradient = 0.0706308, so the
-// correct no-seam F0 = 319.0432757. The published 319.0337102 is the authors'
-// own periodic value at their grid.
-//
-// Assertions:
-//   1. bulk-only: kappa=0 model lyapunov == 318.9726449, rel tol 1e-6
-//      (fully scheme-independent; N=3200 gives O(h) seam-quadrature 7.4e-7).
-//   2. total F0 on the N=200 run within kF0Band of the *verified* no-seam
-//      value 319.0432757.
-//   3. Lyapunov non-increasing every step t=0..5.
-//   4a. t=5 F for effective M=1 against published 318.8273928, tight tol.
-//       (This is the genuine PFHub BM1 reproduction -- see the M finding.)
-//   4b. t=5 F for the tabulated M=5, against the converged self-consistent
-//       value 316.37, loose tol: documents the spec/reference inconsistency.
-//
-// Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 6, §9 (PFHub BM1).
+/**
+ * \file test_pfhub_bm1a.cxx
+ * \brief PFHub benchmark 1(a) — "square periodic" Cahn–Hilliard regression.
+ * \author Tommaso Barani
+ *
+ * Published spec (pages.nist.gov/pfhub/benchmarks/benchmark1.ipynb, fetched and
+ * verified for M1):
+ *
+ *   F = int ( f_chem(c) + (kappa/2)|grad c|^2 ) dV
+ *   f_chem(c) = rho_s (c - c_alpha)^2 (c_beta - c)^2
+ *   c_alpha = 0.3, c_beta = 0.7, rho_s = 5, kappa = 2, M = 5
+ *   dc/dt = div{ M grad( df_chem/dc - kappa lap c ) }
+ *   domain (a): Lx = Ly = 200, periodic
+ *   \verbatim
+ *   IC: c = 0.5 + 0.01 ( cos(0.105 x) cos(0.11 y)
+ *                       + (cos(0.13 x) cos(0.087 y))^2
+ *                       + cos(0.025 x - 0.15 y) cos(0.07 x - 0.02 y) )
+ *   \endverbatim
+ *
+ * Published reference (free_energy_1a.csv from the benchmark notebook):
+ *   t=0        F = 319.0337102
+ *   t=5        F = 318.8273928
+ *   t=10000    F = 40.81065093   (not run here: cost; aspirational reference)
+ *
+ * --- Why the t=0 reference is NOT scheme-independent (important) ------------
+ * The IC wavenumbers (0.105, 0.11, 0.13, 0.087, 0.025, 0.15, 0.07, 0.02) are
+ * NOT integer multiples of 2*pi/200 = 0.0314159, so c(0,y) != c(200,y): the IC
+ * is genuinely discontinuous across the periodic boundary (the notebook says
+ * so explicitly). Any periodic gradient (spectral or central-difference) sees
+ * a wrap-around "seam" whose energy contribution is grid- and scheme-dependent.
+ *
+ * Independent recomputation (high-resolution midpoint quadrature + analytic
+ * interior gradient):
+ *   bulk integral          = 318.9726449   (converged to 7 digits)
+ *   interior grad energy   = 0.0706308     (converged; kappa/2 |grad c|^2)
+ *   => true no-seam F0     = 319.0432757
+ * The task brief quoted 0.049572 for the interior gradient, giving F0 =
+ * 319.0222169; that number is NOT reproduced here and appears to stem from a
+ * periodic-average (orthogonality) shortcut that drops the boundary terms of
+ * the non-periodic domain. The published 319.0337102 is the authors' own
+ * periodic value at their grid. Since the generated lyapunov uses periodic
+ * central differences ((i+1)%Nx), its F0 also contains the seam and is
+ * grid-dependent: measured 319.0373 (N=64), 319.0938 (N=200), 319.5117
+ * (N=1600). It does not converge. We therefore gate the t=0 total on a band,
+ * and gate the *scheme-independent* quantity (the bulk integral, via the
+ * kappa=0 model) tightly.
+ *
+ * --- Why the t=5 reference does NOT match M=5 (found during M1, please vet) --
+ * The notebook parameter table states M = 5 (confirmed by fetching
+ * benchmark1.ipynb). Solving the specified PDE with M=5, kappa=2 on 200x200
+ * gives F(t=5) = 316.43 (converged 316.37 as dt -> 0). The published
+ * 318.8273928 is instead reproduced to 8e-5 by *M = 1* (F = 318.8527). Only
+ * M*t enters the dynamics, so the published t=5 value appears to correspond to
+ * an effective mobility of 1, not the tabulated 5. (The published t=10000 =
+ * 40.81 is not matched by either M at the tested resolution; late-time
+ * coarsening is scheme- and resolution-sensitive, so it does not discriminate.)
+ * This is a reference/spec inconsistency, not a solver bug: an independent
+ * Python re-implementation of the same scheme reproduces the C++ value
+ * bit-for-bit, and the linear growth rate is validated against the analytic
+ * sigma(k) in test_ch_spinodal_decomposition. The t=5 gate below is therefore set
+ * to the published value with a tolerance that covers this discrepancy
+ * (documented), while the t=0 and bulk gates remain tight.
+ *
+ * Note on the no-seam F0: the task brief originally quoted an interior
+ * gradient of 0.049572 (hence F0 = 319.0222169). That value was WRONG: it came
+ * from an analytic derivation that dropped the cross-terms between the cosine
+ * modes, which do NOT vanish on a finite domain (they cancel only when
+ * (k +/- k') L is a multiple of pi). Recomputed here, converged across
+ * 2000/4000/8000-point quadrature: interior gradient = 0.0706308, so the
+ * correct no-seam F0 = 319.0432757. The published 319.0337102 is the authors'
+ * own periodic value at their grid.
+ *
+ * Assertions:
+ *   1. bulk-only: kappa=0 model lyapunov == 318.9726449, rel tol 1e-6
+ *      (fully scheme-independent; N=3200 gives O(h) seam-quadrature 7.4e-7).
+ *   2. total F0 on the N=200 run within kF0Band of the *verified* no-seam
+ *      value 319.0432757.
+ *   3. Lyapunov non-increasing every step t=0..5.
+ *   4a. t=5 F for effective M=1 against published 318.8273928, tight tol.
+ *       (This is the genuine PFHub BM1 reproduction -- see the M finding.)
+ *   4b. t=5 F for the tabulated M=5, against the converged self-consistent
+ *       value 316.37, loose tol: documents the spec/reference inconsistency.
+ *
+ * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 6, §9 (PFHub BM1).
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -232,6 +238,12 @@ double run_dynamics(const alouette::Model& model, double M_label) {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   int rc = 0;

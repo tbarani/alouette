@@ -1,16 +1,20 @@
-// M2 3D: the solver runs in 3D, and the 3D path is np-invariant.
-//
-// The whole stack is dimension-agnostic: Field and SpectralGrid are 3D with
-// Nz = 1 as the 2D case, heFFTe's fft3d handles both, and the codegen emits
-// dimension-agnostic models. This test exercises the 3D branch:
-//
-//   1. 3D c2c FFT round-trip and Parseval;
-//   2. 3D Cahn-Hilliard conserves mass (a global reduction);
-//   3. np in {1,2,4} reproduce fixed np=1 anchors (mean, L2, Lyapunov).
-//
-// As in test_m2_np_invariance, the reference is FIXED anchors measured from the
-// np=1 path, not a second solver built from the same code -- a bug shared by
-// both would otherwise go undetected.
+/**
+ * \file test_m2_3d.cxx
+ * \brief M2 3D: the solver runs in 3D, and the 3D path is np-invariant.
+ * \author Tommaso Barani
+ *
+ * The whole stack is dimension-agnostic: Field and SpectralGrid are 3D with
+ * Nz = 1 as the 2D case, heFFTe's fft3d handles both, and the codegen emits
+ * dimension-agnostic models. This test exercises the 3D branch:
+ *
+ *   1. 3D c2c FFT round-trip and Parseval;
+ *   2. 3D Cahn-Hilliard conserves mass (a global reduction);
+ *   3. np in {1,2,4} reproduce fixed np=1 anchors (mean, L2, Lyapunov).
+ *
+ * As in test_m2_np_invariance, the reference is FIXED anchors measured from the
+ * np=1 path, not a second solver built from the same code -- a bug shared by
+ * both would otherwise go undetected.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -159,6 +163,10 @@ int check_fft(int rank) {
 
 }  // namespace
 
+/**
+ * \brief Test body.
+ * \return 0 on success, non-zero if any check failed.
+ */
 static int run() {
   int rank = 0;
   int np = 1;
@@ -250,6 +258,12 @@ static int run() {
   return total == 0 ? 0 : 1;
 }
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const int rc = run();

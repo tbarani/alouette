@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Compare alouette's benchmark 02a run against the reference curves.
 
+\file compare_2a.py
+\brief Compare alouette's benchmark 02a run against the reference curves.
+\author Tommaso Barani
+
 Same shape as 01a's compare.py, with an important difference in what can
 honestly be concluded.
 
@@ -19,14 +23,23 @@ import math
 import os
 import sys
 
+## Directory containing this script (so the reference data resolves).
 HERE = os.path.dirname(os.path.abspath(__file__))
+## Published Ostwald-ripening reference curves used by this case.
 REF = os.path.join(HERE, "reference_pfhub_2a.json")
 
+## Times at which alouette is reported against the published envelope.
 TIMES = [0.5, 1.0, 10.0, 100.0]
+## Nearest-sample factor, in log space, for a curve to count at a time.
 LOCALITY = 2.0
 
 
 def load(path):
+    r"""Read a (t, F) CSV produced by the 02a runner.
+
+    \param path CSV file whose first line is a header row.
+    \return A (times, energies) pair of float lists.
+    """
     ts, F = [], []
     with open(path) as f:
         f.readline()
@@ -40,6 +53,13 @@ def load(path):
 
 
 def interp(ts, F, t):
+    r"""Interpolate F at t, linearly in t (this case is not plotted log-log).
+
+    \param ts Sample times, ascending.
+    \param F Energies at ts.
+    \param t Time to interpolate at.
+    \return The interpolated energy at time t.
+    """
     if t <= ts[0]:
         return F[0]
     if t >= ts[-1]:
@@ -53,6 +73,15 @@ def interp(ts, F, t):
 
 
 def local_curves(curves, t):
+    r"""Curves that can honestly give a value at t.
+
+    Requires a sample within a factor of LOCALITY of t, so a sparse curve does
+    not contribute a long interpolation to the reported envelope.
+
+    \param curves Reference curves, each a dict with `t` and `F`.
+    \param t Time at which a value is wanted.
+    \return The subset of curves spanning time t densely enough.
+    """
     out = []
     for c in curves:
         ts = c["t"]
@@ -65,6 +94,14 @@ def local_curves(curves, t):
 
 
 def main():
+    r"""Compare a benchmark 02a CSV against the published reference curves.
+
+    Unlike 01a this case is not gated against the curves: their F(0) spread is
+    63%, so they cannot pin a trajectory. The gate here is physical (the
+    energy decays); the envelope comparison is reported for information.
+
+    \return 0 when the run is physical, 1 otherwise.
+    """
     csv_path = sys.argv[1] if len(sys.argv) > 1 else "alouette_2a.csv"
     ts, F = load(csv_path)
     doc = json.load(open(REF))

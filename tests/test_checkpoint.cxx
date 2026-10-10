@@ -1,25 +1,29 @@
-// M2 deliverable: checkpoint / restart.
-//
-// WHAT IS BEING VERIFIED, and why each part matters:
-//
-//  1. EXACTNESS. Stopping a run, writing a checkpoint, throwing the solver
-//     away, and restarting must reproduce the uninterrupted trajectory. The
-//     default stabilized semi-implicit scheme is single-step, so its state IS
-//     (fields, time) and a restart is bit-for-bit. A "close enough" restart is
-//     not good enough: it would make every long run irreproducible.
-//  2. FRESH OBJECT. The restart constructs a NEW solver and loads into it, so
-//     nothing can leak through in-memory state that the file does not carry.
-//  3. NP-PORTABILITY. A checkpoint written on 4 ranks is read back on 1 rank.
-//     This is the property that makes the format worth having: the file holds
-//     the GLOBAL field in canonical order, and each rank computes its own
-//     slice. A per-rank dump would pass test 1 and fail this one.
-//  4. NEGATIVE CONTROL. A checkpoint that does not match the running grid must
-//     be REFUSED, not silently misread.
-//
-// Structure: argv[1] == "worker" runs one scenario under mpirun; otherwise this
-// program is the driver, shells out to mpirun, and aggregates. The cross-np
-// test cannot be done inside one process -- an np=4 job has no np=1 solver to
-// compare against -- which is exactly the trap test_m2_np_invariance documents.
+/**
+ * \file test_checkpoint.cxx
+ * \brief M2 deliverable: checkpoint / restart.
+ * \author Tommaso Barani
+ *
+ * WHAT IS BEING VERIFIED, and why each part matters:
+ *
+ *  1. EXACTNESS. Stopping a run, writing a checkpoint, throwing the solver
+ *     away, and restarting must reproduce the uninterrupted trajectory. The
+ *     default stabilized semi-implicit scheme is single-step, so its state IS
+ *     (fields, time) and a restart is bit-for-bit. A "close enough" restart is
+ *     not good enough: it would make every long run irreproducible.
+ *  2. FRESH OBJECT. The restart constructs a NEW solver and loads into it, so
+ *     nothing can leak through in-memory state that the file does not carry.
+ *  3. NP-PORTABILITY. A checkpoint written on 4 ranks is read back on 1 rank.
+ *     This is the property that makes the format worth having: the file holds
+ *     the GLOBAL field in canonical order, and each rank computes its own
+ *     slice. A per-rank dump would pass test 1 and fail this one.
+ *  4. NEGATIVE CONTROL. A checkpoint that does not match the running grid must
+ *     be REFUSED, not silently misread.
+ *
+ * Structure: argv[1] == "worker" runs one scenario under mpirun; otherwise this
+ * program is the driver, shells out to mpirun, and aggregates. The cross-np
+ * test cannot be done inside one process -- an np=4 job has no np=1 solver to
+ * compare against -- which is exactly the trap test_m2_np_invariance documents.
+ */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -324,6 +328,12 @@ int worker_abm(const std::string& path) {
 
 }  // namespace
 
+/**
+ * \brief Test entry point.
+ * \param argc Forwarded to alouette::Runtime::init.
+ * \param argv Forwarded to alouette::Runtime::init.
+ * \return 0 on success, non-zero if any check failed.
+ */
 int main(int argc, char** argv) {
   if (argc > 3 && std::strcmp(argv[1], "worker") == 0) {
     alouette::Runtime::init(argc, argv);

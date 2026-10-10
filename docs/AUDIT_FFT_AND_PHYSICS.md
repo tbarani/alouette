@@ -232,9 +232,26 @@ vtkXMLPImageDataReader -> points=4096 dims=(16,16,16) scalars=u0    # 3D, np=4
 
 The script is broken. See finding 1.
 
-## 6. Five highest-risk correctness issues
+## 6. Five highest-risk correctness issues — ALL FIVE CLOSED
 
-### F1 — The documented independent output check cannot verify parallel output. **HIGH**
+> **Status: F1–F5 are all fixed**, each with a test that pins it. The findings are kept in
+> full because the *reasoning* is the durable part — several of them were initially
+> misdiagnosed, and the corrections are recorded in place.
+>
+> | | Issue | Fixed by | Pinned by |
+> |---|---|---|---|
+> | F1 | the documented independent output check could not verify parallel output | reader chosen by extension; the mosaic's `<Piece Extent>` list is checked for coverage and for the shared layer | `io.verify_vti_script`, with a negative control |
+> | F2 | `host(i, j)` on a 3D field silently addressed `k = 0` | it throws; the dead 2D API is deleted | `field.access_contract` |
+> | F3 | `Field` cannot run on a GPU and the comments understated the work | the contract is now accurate and `host()` refuses non-host-accessible storage | `field.access_contract` (CPU side only — **the device path is unverified, there is no GPU here**) |
+> | F4 | `Runtime::init`/`finalize` were not idempotent | guards plus ownership tracking | `runtime.init_contract` |
+> | F5 | `.vti` wrote `Origin`/`Spacing` at 6 significant digits | full precision in the header stream | `test_vti` (exact round-trip of a non-representable spacing) |
+>
+> Two further stale numerical claims were found while fixing these and are also closed: the
+> `DEVELOPMENT_PLAN.md:22` "unconditionally stable" row, and §5's "minimum viable S is 4.0
+> for CH". See `CODE_AUDIT.md` §2.9.
+
+### F1 — The documented independent output check cannot verify parallel output. **HIGH** — CLOSED
+
 
 `scripts/verify_vti.sh:47` unconditionally instantiates `vtk.vtkXMLImageDataReader()`,
 the **single-piece** reader. For a `.pvti` it returns 0 points, so the script reports
