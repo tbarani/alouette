@@ -15,6 +15,14 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Emit build/compile_commands.json for clangd / editor tooling.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Warnings. These were absent until the code audit; turning them on immediately
+# found a malformed printf format ("2%)") and several unused-parameter
+# overrides. Kept as warnings, not errors, so a new compiler cannot block a
+# build on a style change -- but the build is expected to be clean.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Wall -Wextra)
+endif()
+
 # Find packages ---------------------------------------------------------------
 # Kokkos and heFFTe are provided by the spack env. After
 #   spack env activate alouette && spack install

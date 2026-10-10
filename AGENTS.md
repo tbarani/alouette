@@ -11,6 +11,8 @@ never hand-coded.
 **The implementation contract is `docs/DEVELOPMENT_PLAN.md`** (milestones M0–M8 with
 numbered exit gates). Do not start coding without reading it.
 `docs/PLAN_REVIEW.md` is the closed review/history, not the contract.
+`docs/CODE_AUDIT.md` lists the open findings and their priority — read it before a large
+refactor. `docs/HEFFTE_LIMITATION.md` explains the `np` ceiling.
 
 Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-potential
 (KKS/Plapp) — microstructure only, no fracture/damage. Steady thermal homogenization,
@@ -208,7 +210,8 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   and the checkpoint skip one — but **heFFTe's `compute_transform` segfaults on a pencil
   with 0 cells** (measured: np=4 with Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the
   transform crashes inside `libheffte`). The backend rejects it up front with a message
-  that says so. See `docs/DEVELOPMENT_PLAN.md` §6 M2 "Known limitation".
+  that says so. **Full write-up: `docs/HEFFTE_LIMITATION.md`** (reproduction, impact,
+  options, and the pinning test `m2.empty_pencil_refused`).
 - **Thread the GLOBAL index offset through every spectral quantity.** A rank holding local
   `j` owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`/`z`, and the
   2/3-rule dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j` / `grid.oz0 + k`. A

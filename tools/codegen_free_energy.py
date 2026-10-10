@@ -123,6 +123,16 @@ def render_source_fn(cname, fields, source):
         return ""
     x, y, z, t = sp.symbols("x y z t", real=True)
     sym_map = {"x": "x", "y": "y", "z": "z", "t": "t"}
+
+    exprs = {}
+    used = set()
+    for a, fld in enumerate(fields):
+        if fld not in source:
+            continue
+        expr = sp.sympify(source[fld], locals={"x": x, "y": y, "z": z, "t": t})
+        exprs[a] = expr
+        used |= {str(s) for s in expr.free_symbols}
+
     lines = [
         f"void {cname}::source(int field, const SpectralGrid2D& grid,",
         "                     double t, Field<double>& out) const {",
@@ -130,15 +140,22 @@ def render_source_fn(cname, fields, source):
         "  const int Ny = out.extent(1);",
         "  const int Nz = out.extent(2);",
         "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
-        "    const double x = static_cast<double>(grid.ox0 + ijk.i) * grid.dx;",
-        "    const double y = static_cast<double>(grid.oy0 + ijk.j) * grid.dy;",
-        "    const double z = static_cast<double>(grid.oz0 + ijk.k) * grid.dz;",
-        "    double v = 0.0;",
     ]
-    for a, fld in enumerate(fields):
-        if fld not in source:
-            continue
-        expr = sp.sympify(source[fld], locals={"x": x, "y": y, "z": z, "t": t})
+    # Emit only the coordinates the expressions actually reference: an unused
+    # local is a warning, and warnings must stay clean so real ones stand out.
+    if "x" in used:
+        lines.append(
+            "    const double x = static_cast<double>(grid.ox0 + ijk.i) * grid.dx;")
+    if "y" in used:
+        lines.append(
+            "    const double y = static_cast<double>(grid.oy0 + ijk.j) * grid.dy;")
+    if "z" in used:
+        lines.append(
+            "    const double z = static_cast<double>(grid.oz0 + ijk.k) * grid.dz;")
+    if not (used & {"x", "y", "z"}):
+        lines.append("    (void)grid;  // the source depends on time only")
+    lines.append("    double v = 0.0;")
+    for a, expr in exprs.items():
         lines.append(f"    if (field == {a}) {{")
         lines.append(f"      v = {to_c(expr, sym_map)};")
         lines.append("    }")
@@ -241,7 +258,14 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
         "                              Field<std::complex<double>>& P) const {",
         "  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),",
         "                       [&](Index3D ijk) {",
-        "    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);",
+    ]
+    # k^2 is only needed by a conserved field (P_a = -M k^2); emitting it
+    # unconditionally warns for an all-Allen-Cahn model.
+    if ncon > 0:
+        nls.append("    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);")
+    if ncon == 0:
+        nls.append("    (void)grid;  // no conserved field, so P_a == 1 everywhere")
+    nls += [
         "    double s = 1.0;",
         "    switch (field) {",
     ]

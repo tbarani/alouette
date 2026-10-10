@@ -1,6 +1,6 @@
 # AlouetteCodegen.cmake
 #
-# Free-energy codegen: free_energies/<name>.json -> generated/free_energy_<name>.{h,cpp}
+# Free-energy codegen: free_energies/<name>.json -> generated/free_energy_<name>.{h,cxx}
 #
 # The codegen script (tools/codegen_free_energy.py) reads the JSON, parses the
 # free-energy density symbolically with sympy, differentiates as needed, applies

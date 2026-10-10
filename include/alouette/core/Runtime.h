@@ -1,5 +1,5 @@
 // Runtime: the single, backend-agnostic entry point for process
-// initialisation and 2D elementwise kernels.
+// initialisation and elementwise kernels (3D; a 2D problem is Nz == 1).
 //
 // Design (M0):
 //   * Tests and public code never include the backend headers. They call

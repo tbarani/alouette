@@ -261,6 +261,10 @@ an empty rank, and `lyapunov()` reduces zero contributions — but heFFTe's
 Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the transform crashes inside `libheffte`).
 `HeffteBackendC2C` therefore rejects the case up front with a message that says so.
 
+**Full write-up: [`docs/HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md)** — reproduction,
+what the rest of the stack already supports, impact, options, and how to know when it is
+fixed. Pinned by `tests/test_heffte_empty_pencil.cxx` (`m2.empty_pencil_refused`).
+
 **Consequence for the ≥1024-rank weak-scaling gate:** that gate stays open for two
 reasons now — no hardware here, *and* a grid whose split axis is smaller than the rank
 count cannot be decomposed at all. Revisit when heFFTe (or a replacement backend) can

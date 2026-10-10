@@ -225,3 +225,15 @@ add_test(NAME codegen.rejects_unknown_symbol
           ${CMAKE_CURRENT_SOURCE_DIR}/reference/bad_helmholtz.json
           ${CMAKE_CURRENT_BINARY_DIR}/gen_bad)
 set_tests_properties(codegen.rejects_unknown_symbol PROPERTIES WILL_FAIL TRUE)
+
+# --- heFFTe empty-pencil limitation (docs/HEFFTE_LIMITATION.md) -------------
+# The decomposition must REFUSE a configuration that would leave a rank with 0
+# cells, because heFFTe's transform segfaults on one. np=4 over a 2-row grid
+# would need two empty ranks. If this ever starts failing because the
+# constructor SUCCEEDED, heFFTe has been fixed and the guard can go.
+add_executable(test_heffte_empty_pencil test_heffte_empty_pencil.cxx)
+target_link_libraries(test_heffte_empty_pencil PRIVATE alouette_core)
+add_dependencies(test_heffte_empty_pencil alouette_core)
+add_test(NAME m2.empty_pencil_refused
+         COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_heffte_empty_pencil>)
+set_tests_properties(m2.empty_pencil_refused PROPERTIES TIMEOUT 120)

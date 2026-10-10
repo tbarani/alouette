@@ -63,4 +63,6 @@ The CLI can also checkpoint and restart a long run:
 - `docs/DEVELOPMENT_PLAN.md` — **the implementation contract**: milestones M0–M8 with
   numbered exit gates. Start here before writing any code.
 - `docs/PLAN_REVIEW.md` — historical critical review and the decisions taken.
+- `docs/CODE_AUDIT.md` — critical audit of the code, with open findings and their priority.
+- `docs/HEFFTE_LIMITATION.md` — the `np` ceiling: what it is, why, and the options.
 - `benchmarks/README.md` — cross-validation cases and how agreement is judged.

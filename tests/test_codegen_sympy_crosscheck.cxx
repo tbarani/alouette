@@ -21,8 +21,10 @@
 // ones.
 //
 // Regenerate the table after changing any free energy:
-//   python3 tools/gen_derivative_reference.py free_energies \
+//   python3 tools/gen_derivative_reference.py free_energies
 //       tests/reference/codegen_reference.h
+// (one line; the shell continuation is spelled out here to avoid a trailing
+// backslash inside a // comment, which -Wcomment flags)
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

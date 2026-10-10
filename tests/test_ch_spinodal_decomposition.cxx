@@ -132,7 +132,7 @@ static int run() {
     std::fprintf(stderr, "FAIL: a gold sample drifted\n");
     return 1;
   }
-  std::printf("PASS: CH spinodal decomposition (peak wavenumber + rate within 2%)\n");
+  std::printf("PASS: CH spinodal decomposition (peak wavenumber + rate within 2%%)\n");
   return 0;
 }
 
