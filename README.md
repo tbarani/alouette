@@ -17,13 +17,15 @@ A Fourier-spectral solver for **phase-field microstructure evolution** and
 
 ## Status
 
-**M0 and M1 closed; M2 gates 1–4 green (`ctest` 40/40, ~275s).**
+**M0–M2 closed; M2 gates 1–4 green (`ctest` 43/43, ~290s).**
 
 - 2D serial Cahn–Hilliard and multi-OP Allen–Cahn, on free energies generated from JSON.
 - heFFTe pencil decomposition: `np ∈ {1,2,4,8}` reproduce the serial anchors bit-for-bit.
 - 3D CH/AC, parallel `.pvti` mosaics (verified with a real VTK reader).
+- Checkpoint/restart on parallel HDF5, portable across rank counts.
 - Marlin/PFHub cross-validation benchmarks under `benchmarks/`.
-- **Not yet done in M2:** checkpoint/restart. Then M3 (grand-potential).
+- **Next:** M3 (grand-potential). See `docs/CODE_AUDIT.md` for open findings and
+  `docs/HEFFTE_LIMITATION.md` for the `np` ceiling.
 
 No GPU on this machine and only 4 physical cores, so the thousands-of-cores scaling gate
 and the GPU path (M7) are explicitly open and unclaimed.
@@ -64,5 +66,6 @@ The CLI can also checkpoint and restart a long run:
   numbered exit gates. Start here before writing any code.
 - `docs/PLAN_REVIEW.md` — historical critical review and the decisions taken.
 - `docs/CODE_AUDIT.md` — critical audit of the code, with open findings and their priority.
+- `docs/AUDIT_FFT_AND_PHYSICS.md` — physics/FFT/deployment audit with the reproduced baseline.
 - `docs/HEFFTE_LIMITATION.md` — the `np` ceiling: what it is, why, and the options.
 - `benchmarks/README.md` — cross-validation cases and how agreement is judged.

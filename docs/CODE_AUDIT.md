@@ -133,10 +133,13 @@ every TU that includes the concrete class pays the heFFTe include cost. Consider
 
 ### 2.9 Contract vs code drift — MEDIUM
 
-* `docs/DEVELOPMENT_PLAN.md` §5 states the scheme is *"unconditionally stable when S
-  meets the curvature bound"*. `test_lyapunov_negative_control` documents, with numbers,
-  that this does **not** hold as coded (the S terms cancel from the linear amplification
-  factor; S only weakly damps). The plan should be corrected or the claim withdrawn.
+* **CORRECTED (this bullet was wrong as first written).** `docs/DEVELOPMENT_PLAN.md` §5
+  (lines 176-188) **already** corrects the stability claim in detail — it states that
+  increasing S *weakens* the linear damping, that S damps the nonlinear term, and that
+  "unconditionally stable when S meets the curvature bound" is imprecise. The residual
+  inconsistency is only the locked-decisions table at `DEVELOPMENT_PLAN.md:22`, which
+  still reads "unconditionally stable". The audit originally claimed §5 itself was
+  uncorrected; that was a misreading and is retracted here.
 * Several header comments describe the M0/M1 state (`HeffteBackend.h` still frames
   everything as "M2 replaced it"; `AlouetteCodegen.cmake` says the codegen emits
   `{h,cpp}` when it emits `{h,cxx}`; `Runtime.h` says "2D elementwise kernels" while
