@@ -266,8 +266,11 @@ test headers is backed by a running check.
 `src/core/Field.cxx:132-137` implements the 2-argument one as
 `linear_index(Nx_, Ny_, i, j, 0)` — i.e. **k = 0, silently**. On a field with `Nz > 1` a
 2D loop therefore looks correct and touches one plane. The same hazard exists in
-`Field::transform` (`include/alouette/core/Field.tpp:19-29`), where a lambda taking
-`Index2D` is invoked `Nz` times per `(i,j)` with the same indices.
+`Field::transform` (`include/alouette/core/Field.tpp:19-29`, where a lambda taking
+`Index2D` was invoked `Nz` times per `(i,j)` with the same indices). **Both are now
+fixed**: the 2-argument `host(i,j)` throws on a field with `Nz > 1`, and `transform`,
+`Field.tpp`, `for_each_2d` and `run_2d` were deleted as dead code (zero call sites).
+Pinned by `tests/test_field_contract.cxx` (`field.access_contract`).
 
 The CLI uses the 2-argument form throughout its initial conditions and its mean
 diagnostic (`src/cli/main.cxx:88-133`, `:250-262`). Today the CLI is 2D-only (`:204`), so

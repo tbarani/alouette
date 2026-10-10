@@ -10,6 +10,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/io/vti.h"
 
+#include <cmath>
 #include <cstdio>
 #include <locale>
 #include <fstream>
@@ -107,9 +108,45 @@ static int run() {
     return 1;
   }
 
+  // Geometry must be recorded at FULL precision, not the default 6 digits.
+  // The payload above round-trips exactly, so a consumer that reconstructs
+  // coordinates (or differentiates) from the recorded Spacing would otherwise
+  // silently inherit ~1e-7 relative error.
+  {
+    const std::string gpath = "out_vti_geom.vti";
+    const double dx = 2.0 * M_PI / 64.0;  // 0.098174770424681035...
+    const double dy = 1.0 / 3.0;
+    alouette::write_vti_2d(gpath, array_name, phi, 0.0, 0.0, dx, dy);
+    std::ifstream gin(gpath, std::ios::binary);
+    if (!gin) {
+      std::fprintf(stderr, "FAIL: cannot open %s\n", gpath.c_str());
+      return 1;
+    }
+    std::ostringstream gss;
+    gss << gin.rdbuf();
+    const std::string g = gss.str();
+    const std::size_t sp = g.find("Spacing=\"");
+    double sx = 0.0;
+    double sy = 0.0;
+    if (sp == std::string::npos ||
+        std::sscanf(g.c_str() + sp + 9, "%lf %lf", &sx, &sy) != 2) {
+      std::fprintf(stderr, "FAIL: cannot parse Spacing from the .vti\n");
+      return 1;
+    }
+    if (sx != dx || sy != dy) {
+      std::fprintf(stderr,
+                   "FAIL: .vti Spacing lost precision: got %.17g %.17g, "
+                   "expected %.17g %.17g\n",
+                   sx, sy, dx, dy);
+      return 1;
+    }
+    std::remove(gpath.c_str());
+  }
+
   std::remove(path.c_str());
 
-  std::printf("PASS: vti write + ascii payload round-trip (%zu values)\n", n);
+  std::printf("PASS: vti write + ascii payload round-trip (%zu values), "
+              "geometry exact\n", n);
   return 0;
 }
 

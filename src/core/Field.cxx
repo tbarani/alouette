@@ -12,14 +12,21 @@
 namespace alouette {
 namespace detail {
 
-// Opaque backing store. The `owner` shared_ptr keeps whatever Kokkos view
-// was allocated alive; `ptr` is its first element (host-accessible in M0).
+// Opaque backing store. The `owner` shared_ptr keeps whatever Kokkos view was
+// allocated alive; `ptr` is its first element.
+//
+// `host_accessible` is the MEMORY SPACE's answer, not ours: on a CPU build the
+// view lives in host memory and `host()` is a direct reference; on a device
+// build it does not, and `host()` must refuse rather than dereference device
+// memory.
+//
+// (This struct used to store Nx/Ny/Nz as well, duplicating Field's own extents.
+// They were written and never read -- state that could only ever drift -- so
+// they are gone.)
 struct FieldImpl {
-  int Nx{0};
-  int Ny{0};
-  int Nz{1};
   void* ptr{nullptr};
   std::shared_ptr<void> owner;
+  bool host_accessible{true};
 };
 
 namespace {
@@ -31,6 +38,11 @@ struct ViewFor;
 template <>
 struct ViewFor<double> {
   using view_type = Kokkos::View<double***>;
+
+  // True when the host may dereference the backing store directly.
+  static constexpr bool host_accessible =
+      Kokkos::SpaceAccessibility<Kokkos::HostSpace,
+                                 typename view_type::memory_space>::accessible;
 
   static void* make(std::shared_ptr<void>& owner, const std::string& name,
                     int Nx, int Ny, int Nz) {
@@ -45,6 +57,10 @@ struct ViewFor<double> {
 template <>
 struct ViewFor<std::complex<double>> {
   using view_type = Kokkos::View<Kokkos::complex<double>***>;
+
+  static constexpr bool host_accessible =
+      Kokkos::SpaceAccessibility<Kokkos::HostSpace,
+                                 typename view_type::memory_space>::accessible;
 
   static void* make(std::shared_ptr<void>& owner, const std::string& name,
                     int Nx, int Ny, int Nz) {
@@ -87,9 +103,7 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz)
     : Nx_(Nx), Ny_(Ny), Nz_(Nz) {
   detail::check_extents(Nx, Ny, Nz);
   impl_ = std::make_unique<detail::FieldImpl>();
-  impl_->Nx = Nx;
-  impl_->Ny = Ny;
-  impl_->Nz = Nz;
+  impl_->host_accessible = detail::ViewFor<T>::host_accessible;
   impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, Nx, Ny, Nz);
 }
 
@@ -106,9 +120,7 @@ template <typename T>
 Field<T>::Field(const Field& other)
     : Nx_(other.Nx_), Ny_(other.Ny_), Nz_(other.Nz_) {
   impl_ = std::make_unique<detail::FieldImpl>();
-  impl_->Nx = Nx_;
-  impl_->Ny = Ny_;
-  impl_->Nz = Nz_;
+  impl_->host_accessible = detail::ViewFor<T>::host_accessible;
   impl_->ptr =
       detail::ViewFor<T>::make(impl_->owner, "field_copy", Nx_, Ny_, Nz_);
   const std::size_t n =
@@ -128,24 +140,53 @@ Field<T>& Field<T>::operator=(const Field& other) {
   return *this;
 }
 
+// Guards. Both are cheap (a predictable branch) and both exist because the
+// failure they prevent is SILENT: a wrong element, or a device pointer
+// dereferenced on the host.
+template <typename T>
+void Field<T>::check_host_accessible() const {
+  if (!impl_->host_accessible) {
+    throw std::logic_error(
+        "Field::host(): the backing store is not host-accessible, so it cannot "
+        "be read on the host. There is no host mirror yet -- see the "
+        "host/device contract in Field.h.");
+  }
+}
+
+template <typename T>
+void Field<T>::require_2d() const {
+  if (Nz_ != 1) {
+    throw std::logic_error(
+        "Field::host(i, j): this field has Nz=" + std::to_string(Nz_) +
+        ", so the 2-argument form would silently address the k = 0 plane. Use "
+        "host(i, j, k) instead.");
+  }
+}
+
 template <typename T>
 T& Field<T>::host(int i, int j) {
+  check_host_accessible();
+  require_2d();
   return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i, j, 0)];
 }
 
 template <typename T>
 const T& Field<T>::host(int i, int j) const {
+  check_host_accessible();
+  require_2d();
   return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i,
                                                                    j, 0)];
 }
 
 template <typename T>
 T& Field<T>::host(int i, int j, int k) {
+  check_host_accessible();
   return static_cast<T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i, j, k)];
 }
 
 template <typename T>
 const T& Field<T>::host(int i, int j, int k) const {
+  check_host_accessible();
   return static_cast<const T*>(impl_->ptr)[detail::linear_index<T>(Nx_, Ny_, i,
                                                                    j, k)];
 }

@@ -12,9 +12,19 @@
 // keeps the 2D results bit-identical while letting one integrator, one codegen
 // and one set of models serve both dimensionalities.
 //
-// M0 is CPU-only: the backing store is a host-accessible view, so
-// `host(i, j, k)` returns a direct reference and sync_host/sync_device are
-// no-ops. The M7 GPU milestone will make this device-aware.
+// HOST / DEVICE CONTRACT (accurate as of the audit -- the previous comment
+// claimed M7 would merely "make this device-aware", which understated it).
+//
+// On this CPU build the backing store is a host-accessible Kokkos view, so
+// `host(i, j, k)` returns a direct reference to it and sync_host/sync_device
+// are no-ops. `host()` computes its offset BY HAND as i + Nx*(j + Ny*k), which
+// is only valid while the view is host-accessible and LayoutLeft; and `data()`
+// hands out the view's raw pointer, which on a device build is a DEVICE
+// pointer. So a CUDA/HIP build is not a matter of switching a backend: it needs
+// a real host mirror (a separate host view plus deep copies in sync_host /
+// sync_device) before any physics kernel can run on the device. Until then,
+// `host()` on a non-host-accessible view is a programming error and is
+// reported as one rather than dereferencing device memory.
 #pragma once
 
 #include "alouette/core/Runtime.h"
@@ -24,8 +34,6 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include <type_traits>
-#include <utility>
 
 namespace alouette {
 
@@ -53,18 +61,14 @@ class Field {
 
   // Element access on the host mirror. Row-major usage is
   //   for k: for j: for i: host(i, j, k)   (i is the fast/contiguous axis).
+  //
+  // The 2-argument form is the 2D accessor and is GUARDED: on a field with
+  // Nz > 1 it would silently address the k = 0 plane, so it throws instead of
+  // handing out a wrong element. Use host(i, j, k) for anything 3D.
   T& host(int i, int j);
   const T& host(int i, int j) const;
   T& host(int i, int j, int k);
   const T& host(int i, int j, int k) const;
-
-  // Apply an elementwise kernel. The lambda may be
-  //   void(Index3D)                — capture what you need, or
-  //   void(Index3D, Field&)        — receives *this.
-  // It runs on the host mirror in M0.
-  // Implementation in core/Field.tpp (included below).
-  template <class F>
-  void transform(F&& f);
 
   // Mirror to/from the host. No-ops on an M0 CPU build.
   void sync_host();
@@ -89,6 +93,18 @@ class Field {
   }
 
  private:
+  // host(i, j) is the 2D accessor. On a field with Nz > 1 it would silently
+  // address the k = 0 plane, so it throws rather than returning a wrong
+  // element. (This is a programming error, not a recoverable condition -- but
+  // an `assert` would be compiled out in the Release build that is actually
+  // tested, which is the whole reason the hazard survived this long.)
+  void require_2d() const;
+
+  // Refuses to hand out a host reference to storage that is not host memory.
+  // On this CPU build it never fires; on a device build it turns what would be
+  // a device-pointer dereference on the host into a clear error.
+  void check_host_accessible() const;
+
   int Nx_{0};
   int Ny_{0};
   int Nz_{1};
@@ -96,5 +112,3 @@ class Field {
 };
 
 }  // namespace alouette
-
-#include "alouette/core/Field.tpp"

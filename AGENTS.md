@@ -173,7 +173,7 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   exception: it is co-located with its `.cxx` in `build/generated/`, so it is included
   without a prefix as `#include "free_energy_<name>.h"`.
 - Template implementations that must live in a header go in a **`.tpp`** file
-  (e.g. `include/alouette/core/Field.tpp`), `#include`-d at the end of the corresponding
+  (e.g. `include/alouette/core/Runtime.tpp`), `#include`-d at the end of the corresponding
   `.h`. `.tpp` is include-only; do **not** list it in `target_sources` or `add_library`.
 - Every `.h` has a **companion `.cxx`**, *unless* the header is a pure-virtual interface
   whose destructor is `= default` inline (then no companion is needed — the inline

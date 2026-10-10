@@ -90,6 +90,13 @@ void write_vti_slab_arrays(const std::string& path,
   // streamed value by value, wrapped over lines. %.17g round-trips a double
   // exactly.
   std::ostringstream xml;
+  // Full precision for the GEOMETRY as well as the payload. These used to be
+  // emitted at the default 6 significant digits, so a file recorded
+  // Spacing="0.0981748" for a true 0.098174770424681035 -- ~3e-7 relative error
+  // in the coordinates, invisible because the field values themselves are
+  // exact. Anything that reconstructs coordinates or differentiates using the
+  // recorded spacing inherits that error.
+  xml << std::setprecision(17);
   xml << "<?xml version=\"1.0\"?>\n";
   xml << "<VTKFile type=\"ImageData\" version=\"0.1\" "
          "byte_order=\"LittleEndian\">\n";

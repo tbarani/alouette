@@ -237,3 +237,37 @@ add_dependencies(test_heffte_empty_pencil alouette_core)
 add_test(NAME m2.empty_pencil_refused
          COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_heffte_empty_pencil>)
 set_tests_properties(m2.empty_pencil_refused PROPERTIES TIMEOUT 120)
+
+# --- the independent VTK check must itself be verified ----------------------
+# scripts/verify_vti.sh is named as the independent check for the parallel
+# output path by tests/test_m2_pvti.cxx, tests/test_io_output_3d.cxx and
+# AGENTS.md -- and it turned out to use the single-piece reader on .pvti
+# mosaics, so every np>1 frame was reported as READ ERROR while the files were
+# fine. This runs the script on a single-rank .vti series and a parallel .pvti
+# mosaic, requires both to pass, then corrupts a mosaic and requires a failure.
+add_test(NAME io.verify_vti_script
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti_selftest.sh
+                 $<TARGET_FILE:test_io_output> ${MPIEXEC_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti.sh)
+set_tests_properties(io.verify_vti_script PROPERTIES TIMEOUT 300)
+
+# --- Field access contract --------------------------------------------------
+# host(i, j) is the 2D accessor and must REFUSE on a 3D field (it used to
+# silently address k = 0); host() must refuse non-host-accessible storage.
+# Both guards throw rather than assert, because asserts are compiled out in the
+# Release build that is actually tested.
+add_executable(test_field_contract test_field_contract.cxx)
+target_link_libraries(test_field_contract PRIVATE alouette_core)
+add_dependencies(test_field_contract alouette_core)
+add_test(NAME field.access_contract COMMAND test_field_contract)
+set_tests_properties(field.access_contract PROPERTIES TIMEOUT 60)
+
+# --- Runtime init/finalize contract -----------------------------------------
+# init must be idempotent and must NOT re-init MPI; finalize must be idempotent
+# and must NOT tear down MPI it does not own. The test brings MPI up itself to
+# simulate a pybind11 embedding / scheduler-launched job.
+add_executable(test_runtime_contract test_runtime_contract.cxx)
+target_link_libraries(test_runtime_contract PRIVATE alouette_core)
+add_dependencies(test_runtime_contract alouette_core)
+add_test(NAME runtime.init_contract COMMAND test_runtime_contract)
+set_tests_properties(runtime.init_contract PROPERTIES TIMEOUT 60)

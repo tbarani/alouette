@@ -8,22 +8,6 @@ namespace alouette {
 
 namespace detail {
 
-void run_2d(int Nx, int Ny, Kernel2D kernel, void* ctx) {
-  // A rank with an empty slab runs no iterations. Guarding here (rather than
-  // relying on Kokkos) keeps an idle rank a no-op instead of an assertion.
-  if (Nx <= 0 || Ny <= 0) {
-    return;
-  }
-  // M0 runs the kernel on the host (OpenMP build): individual element writes
-  // go through Field::host, so a host execution space is what we want. The
-  // M7 GPU path will revisit this with a device-aware design.
-  Kokkos::parallel_for(
-      "alouette::run_2d",
-      Kokkos::MDRangePolicy<Kokkos::DefaultHostExecutionSpace, Kokkos::Rank<2>>(
-          {0, 0}, {Nx, Ny}),
-      [kernel, ctx](int i, int j) { kernel(i, j, ctx); });
-}
-
 void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     return;
@@ -37,16 +21,52 @@ void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx) {
 
 }  // namespace detail
 
+namespace {
+
+// Whether THIS library performed the initialisation. If a host application (a
+// pybind11 embedding, or a scheduler-launched GPU job) already brought MPI up,
+// we must not finalise it on the way out -- tearing down someone else's
+// runtime is a hard failure that is very hard to attribute.
+bool g_initialized = false;
+bool g_owns_mpi = false;
+bool g_owns_kokkos = false;
+
+}  // namespace
+
 void Runtime::init(int& argc, char**& argv) {
+  if (g_initialized) {
+    return;  // idempotent: a second init is a no-op, not an MPI error
+  }
   // MPI first, then Kokkos.
-  MPI_Init(&argc, &argv);
-  Kokkos::initialize(argc, argv);
+  int mpi_up = 0;
+  MPI_Initialized(&mpi_up);
+  if (mpi_up == 0) {
+    MPI_Init(&argc, &argv);
+    g_owns_mpi = true;
+  }
+  if (!Kokkos::is_initialized()) {
+    Kokkos::initialize(argc, argv);
+    g_owns_kokkos = true;
+  }
+  g_initialized = true;
 }
 
 void Runtime::finalize() {
-  // Reverse of init.
-  Kokkos::finalize();
-  MPI_Finalize();
+  if (!g_initialized) {
+    return;  // idempotent
+  }
+  // Reverse of init, and only what we own.
+  if (g_owns_kokkos && Kokkos::is_initialized()) {
+    Kokkos::finalize();
+  }
+  int mpi_done = 0;
+  MPI_Finalized(&mpi_done);
+  if (g_owns_mpi && mpi_done == 0) {
+    MPI_Finalize();
+  }
+  g_initialized = false;
+  g_owns_mpi = false;
+  g_owns_kokkos = false;
 }
 
 void* Runtime::mpi_comm() {
