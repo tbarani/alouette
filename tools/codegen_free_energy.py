@@ -185,8 +185,9 @@ class {cname} final : public Model {{
 
   double stabilization(int field) const override;
 
-  double lyapunov(const ConstFields& u,
-                  const SpectralGrid2D& grid) const override;
+  void bulk_density(const ConstFields& u, Field<double>& out) const override;
+
+  double gradient_coeff(int field) const override;
 
   bool conserves_mass(int field) const override;
 
@@ -287,71 +288,60 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     st = [
         f"double {cname}::stabilization(int field) const {{",
         f"  const double S[{nf}] = {{{', '.join(repr(s) for s in Ss)}}};",
-        f"  if (field < 0 || field >= {nf}) return S[0];",
+        f"  if (field < 0 || field >= {nf}) {{",
+        f'    throw std::out_of_range("{cname}::stabilization: field out of range");',
+        "  }",
         "  return S[field];",
+        "}",
+    ]
+
+    # ---- gradient_coeff ----------------------------------------------------
+    # kappa_a of the (kappa_a/2)|grad u_a|^2 term. The gradient term itself is
+    # assembled by the integrator, which owns the spectral operator.
+    gc = [
+        f"double {cname}::gradient_coeff(int field) const {{",
+        f"  const double K[{nf}] = {{{', '.join(repr(k) for k in kappas)}}};",
+        f"  if (field < 0 || field >= {nf}) {{",
+        f'    throw std::out_of_range("{cname}::gradient_coeff: field out of range");',
+        "  }",
+        "  return K[field];",
         "}",
     ]
 
     # ---- conserves_mass ----------------------------------------------------
     cm = [
         f"bool {cname}::conserves_mass(int field) const {{",
+        f"  if (field < 0 || field >= {nf}) {{",
+        f'    throw std::out_of_range("{cname}::conserves_mass: field out of range");',
+        "  }",
         f"  return field >= {nc};",
         "}",
     ]
 
-    # ---- lyapunov ----------------------------------------------------------
-    # The declared functional is int [f(u) + sum_a (kappa_a/2)|grad u_a|^2].
-    # Dimension-agnostic: the z term vanishes identically for a 2D grid
-    # (kz == 0 and the k +/- 1 neighbours coincide), so the 2D value is
-    # unchanged.
-    fsym = {fld: f"u[{a}].get().host(i, j, k)" for a, fld in enumerate(fields)}
-    f_lines, f_red = cse_block([bulk_expr], fsym, "      ")
-    ly = [
-        f"double {cname}::lyapunov(const ConstFields& u,",
-        "                          const SpectralGrid2D& grid) const {",
-        "  const int Nx = grid.Nx;",
-        "  const int Ny = grid.Ny;",
-        "  const int Nz = grid.Nz;",
-        "  const double dx = grid.dx;",
-        "  const double dy = grid.dy;",
-        "  const double dz = grid.dz;",
-        "  double sum = 0.0;",
-        "  for (int k = 0; k < Nz; ++k) {",
-        "    const int kp = (k + 1) % Nz;",
-        "    const int km = (k - 1 + Nz) % Nz;",
-        "    for (int j = 0; j < Ny; ++j) {",
-        "      const int jp = (j + 1) % Ny;",
-        "      const int jm = (j - 1 + Ny) % Ny;",
-        "      for (int i = 0; i < Nx; ++i) {",
-        "        const int ip = (i + 1) % Nx;",
-        "        const int im = (i - 1 + Nx) % Nx;",
+    # ---- bulk_density ------------------------------------------------------
+    # The generated f(u), evaluated at this rank's local cells. This replaces
+    # the old generated lyapunov(), which differentiated in real space with a
+    # periodic central difference: that is O(dx^2) and carried a wrap-around
+    # seam. The functional is now assembled by the integrator with an EXACT
+    # spectral gradient (StabilizedSemiImplicit::lyapunov).
+    bd_lines, bd_red = cse_block([bulk_expr], sym_map, "    ")
+    bd = [
+        f"void {cname}::bulk_density(const ConstFields& u,",
+        "                          Field<double>& out) const {",
+        "  const int Nx = out.extent(0);",
+        "  const int Ny = out.extent(1);",
+        "  const int Nz = out.extent(2);",
+        "  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {",
+        "    const int i = ijk.i;",
+        "    const int j = ijk.j;",
+        "    const int k = ijk.k;",
     ]
-    ly += f_lines
-    ly.append(f"        const double f = {f_red[0]};")
-    ly.append("        double grad = 0.0;")
-    for a, fld in enumerate(fields):
-        ly += [
-            "        {",
-            f"          const double gx = (u[{a}].get().host(ip, j, k) - "
-            f"u[{a}].get().host(im, j, k)) / (2.0 * dx);",
-            f"          const double gy = (u[{a}].get().host(i, jp, k) - "
-            f"u[{a}].get().host(i, jm, k)) / (2.0 * dy);",
-            f"          const double gz = (u[{a}].get().host(i, j, kp) - "
-            f"u[{a}].get().host(i, j, km)) / (2.0 * dz);",
-            f"          grad += 0.5 * {kappas[a]!r} * "
-            f"(gx * gx + gy * gy + gz * gz);",
-            "        }",
-        ]
-    ly += [
-        "        sum += f + grad;",
-        "      }",
-        "    }",
-        "  }",
-        "  return sum * dx * dy * dz;",
-        "}",
-    ]
+    bd += bd_lines
+    bd.append(f"    out.host(i, j, k) = {bd_red[0]};")
+    bd += ["  });", "}"]
 
-    parts = [lin, nls, er, st, cm, ly]
+    parts = [lin, nls, er, st, cm, bd, gc]
+
     src_fn = render_source_fn(cname, fields, source)
     body = "\n\n".join("\n".join(p) for p in parts)
     if src_fn:
@@ -365,6 +355,7 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
 
 #include <cmath>
 #include <complex>
+#include <stdexcept>
 
 namespace alouette {{
 namespace generated {{

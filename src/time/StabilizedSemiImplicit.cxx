@@ -14,18 +14,6 @@
 
 namespace alouette {
 
-// Per-rank pencil box, in global indices. Used to assemble the global
-// Lyapunov integral. At namespace scope (not the anonymous namespace) because
-// StabilizedSemiImplicit::Gather declares a member of this type.
-struct GatherBox {
-  int low_x{0};
-  int low_y{0};
-  int low_z{0};
-  int nx{0};
-  int ny{0};
-  int nz{1};
-};
-
 namespace {
 
 // 2/3-rule dealiasing: keep modes with |m| <= N/3, i.e. zero |m| when
@@ -36,14 +24,6 @@ constexpr int kDealiasFactor = 3;
 int signed_mode(int n, int N) { return (n < (N + 1) / 2) ? n : n - N; }
 
 }  // namespace
-
-// Definition of the forward-declared StabilizedSemiImplicit::Gather.
-struct StabilizedSemiImplicit::Gather {
-  SpectralGrid grid{1, 1, 1.0, 1.0};     // global twin of grid_
-  std::vector<GatherBox> boxes;           // per-rank pencil boxes
-  std::unique_ptr<std::vector<Field<double>>> fields;  // full-size copies
-  bool ready{false};
-};
 
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt)
@@ -271,107 +251,104 @@ void StabilizedSemiImplicit::apply_update(double h) {
   }
 }
 
-void StabilizedSemiImplicit::ensure_gather() const {
-  if (gather_ && gather_->ready) {
-    return;
+void StabilizedSemiImplicit::ensure_lyapunov_scratch() const {
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
+  if (!lyap_bulk_) {
+    lyap_bulk_ = std::make_unique<Field<double>>("lyap_bulk", nx, ny, nz);
   }
-  if (!gather_) {
-    gather_ = std::make_unique<Gather>();
+  if (!lyap_cplx_) {
+    lyap_cplx_ =
+        std::make_unique<Field<std::complex<double>>>("lyap_cplx", nx, ny, nz);
   }
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(Runtime::mpi_comm());
-  int np = 1;
-  MPI_Comm_size(comm, &np);
-
-  const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
-  const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
-  const int nz = fft_->inbox_high()[2] - fft_->inbox_low()[2] + 1;
-  GatherBox mine{grid_.ox0, grid_.oy0, grid_.oz0, nx, ny, nz};
-  gather_->boxes.resize(static_cast<std::size_t>(np));
-  if (MPI_Allgather(&mine, 6, MPI_INT, gather_->boxes.data(), 6, MPI_INT,
-                    comm) != MPI_SUCCESS) {
-    throw std::runtime_error(
-        "StabilizedSemiImplicit: cannot gather the pencil decomposition");
+  if (!lyap_hat_) {
+    lyap_hat_ =
+        std::make_unique<Field<std::complex<double>>>("lyap_hat", nx, ny, nz);
   }
-
-  // A global-layout twin of grid_ (offsets zero) to evaluate the model's
-  // Lyapunov integral, which uses a real-space stencil and therefore needs the
-  // contiguous global field.
-  gather_->grid = SpectralGrid(grid_.Nx, grid_.Ny, grid_.Nz, grid_.Lx, grid_.Ly,
-                               grid_.Lz);
-  gather_->fields = std::make_unique<std::vector<Field<double>>>();
-  gather_->fields->reserve(u_.size());
-  for (std::size_t a = 0; a < u_.size(); ++a) {
-    gather_->fields->emplace_back("u_gather", grid_.Nx, grid_.Ny, grid_.Nz);
-  }
-  gather_->ready = true;
 }
 
 double StabilizedSemiImplicit::lyapunov() const {
+  // F = int [ f(u) + sum_a (kappa_a/2)|grad u_a|^2 ] dV.
+  //
+  // The bulk term is local; the gradient term is evaluated SPECTRALLY, which is
+  // exact for the discrete field. With the unnormalised forward transform used
+  // by the backend (u_j = (1/N) sum_k uhat_k e^{+i k x_j}) Parseval gives
+  //
+  //   sum_j |grad u_j|^2 = (1/N) sum_k k^2 |uhat_k|^2 ,
+  //
+  // hence  int |grad u|^2 dV = dV * sum_j |grad u_j|^2
+  //                          = (dV/N) sum_k k^2 |uhat_k|^2 .
+  //
+  // The previous finite-difference stencil was O(dx^2) and carried a
+  // wrap-around seam; this has neither, and it needs no global gather.
+  //
+  // Everything is a GLOBAL reduction over the local slabs, so the value does
+  // not depend on the decomposition (AGENTS.md rule 8).
+  ensure_lyapunov_scratch();
+
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(Runtime::mpi_comm());
-  int np = 1;
-  MPI_Comm_size(comm, &np);
-
-  const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
-  const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
-  const int nz = fft_->inbox_high()[2] - fft_->inbox_low()[2] + 1;
-
-  // np == 1: the whole grid is local, so evaluate directly with no
-  // communication at all — exactly what M1 did. Every rank takes this branch
-  // (np is a communicator-wide constant), so the collective structure stays
-  // uniform.
-  if (np == 1) {
-    ConstFields v;
-    v.reserve(u_.size());
-    for (const auto& f : u_) {
-      v.emplace_back(std::cref(f));
-    }
-    return model_->lyapunov(v, grid_);
-  }
-
-  // np > 1: ONE collective sequence, executed by EVERY rank — including ranks
-  // that own no cells. An idle rank contributes nothing but must still call
-  // each collective, or the busy ranks block forever.
-  ensure_gather();
-
-  const bool idle = (nx <= 0 || ny <= 0 || nz <= 0);
-  const int send = idle ? 0 : nx * ny * nz;
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
   const int nf = n_fields();
 
-  std::vector<int> counts(static_cast<std::size_t>(np), 0);
-  std::vector<int> displs(static_cast<std::size_t>(np), 0);
-  for (int r = 0; r < np; ++r) {
-    const GatherBox& b = gather_->boxes[static_cast<std::size_t>(r)];
-    counts[static_cast<std::size_t>(r)] = b.nx * b.ny * b.nz;
-    // Rank r owns the global box starting at (low_x, low_y, low_z); its slab
-    // starts at that cell in the global row-major buffer.
-    displs[static_cast<std::size_t>(r)] =
-        ((b.low_z * grid_.Ny) + b.low_y) * grid_.Nx + b.low_x;
+  ConstFields v;
+  v.reserve(u_.size());
+  for (const auto& f : u_) {
+    v.emplace_back(std::cref(f));
   }
 
-  const double dummy = 0.0;
-  for (int a = 0; a < nf; ++a) {
-    const Field<double>& loc = u_[a];
-    Field<double>& dst = (*gather_->fields)[static_cast<std::size_t>(a)];
-    const double* sendbuf = idle ? &dummy : loc.data();
-    if (MPI_Allgatherv(sendbuf, send, MPI_DOUBLE, dst.data(), counts.data(),
-                       displs.data(), MPI_DOUBLE, comm) != MPI_SUCCESS) {
-      throw std::runtime_error(
-          "StabilizedSemiImplicit: cannot gather the fields for the Lyapunov "
-          "integral");
+  // ---- bulk term: int f(u) dV -------------------------------------------
+  model_->bulk_density(v, *lyap_bulk_);
+  // The local sums are SERIAL on purpose: they accumulate into a single double,
+  // which a Kokkos parallel_for over an OpenMP host space would race on. (The
+  // elementwise writes above are safe under parallel_for; reductions are not.)
+  double local_bulk = 0.0;
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        local_bulk += lyap_bulk_->host(i, j, k);
+      }
     }
   }
 
-  // Every rank now holds the identical global field, so they all compute the
-  // identical value: no broadcast is needed. (Redundant evaluation on every
-  // rank is the price of this simple, deadlock-free shape; it is a diagnostic
-  // path, and a spectral evaluation of the gradient energy can replace it when
-  // the 3D/homogenization work needs the memory.)
-  ConstFields v;
-  v.reserve(gather_->fields->size());
-  for (const auto& f : *gather_->fields) {
-    v.emplace_back(std::cref(f));
+  // ---- gradient term: (kappa_a/2) int |grad u_a|^2 dV, spectral ----------
+  double local_grad = 0.0;
+  for (int a = 0; a < nf; ++a) {
+    const double kappa = model_->gradient_coeff(a);
+    if (kappa == 0.0) {
+      continue;  // nothing to add, and no need to transform
+    }
+    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+      lyap_cplx_->host(ijk.i, ijk.j, ijk.k) =
+          std::complex<double>(u_[a].host(ijk.i, ijk.j, ijk.k), 0.0);
+    });
+    fft_->forward(lyap_cplx_->data(), lyap_hat_->data());
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          // ksq uses the GLOBAL index (grid_.ox0 + i, ...), which is what makes
+          // the sum decomposition-independent.
+          const double k2 = grid_.ksq(i, j, k);
+          const std::complex<double> h = lyap_hat_->host(i, j, k);
+          local_grad += 0.5 * kappa * k2 *
+                        (h.real() * h.real() + h.imag() * h.imag());
+        }
+      }
+    }
   }
-  return model_->lyapunov(v, gather_->grid);
+
+  double bulk = 0.0;
+  double grad = 0.0;
+  MPI_Allreduce(&local_bulk, &bulk, 1, MPI_DOUBLE, MPI_SUM, comm);
+  MPI_Allreduce(&local_grad, &grad, 1, MPI_DOUBLE, MPI_SUM, comm);
+
+  const double dV = grid_.dx * grid_.dy * grid_.dz;
+  const double cells =
+      static_cast<double>(grid_.Nx) * static_cast<double>(grid_.Ny) *
+      static_cast<double>(grid_.Nz);
+  return bulk * dV + grad * (dV / cells);
 }
 
 void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {

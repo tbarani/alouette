@@ -85,9 +85,20 @@ class Model {
   // Stabilization constant S_a for the stabilized semi-implicit scheme.
   virtual double stabilization(int field) const = 0;
 
-  // Declared (decreasing) Lyapunov functional F = int [f + sum (k/2)|grad|^2].
-  virtual double lyapunov(const ConstFields& u,
-                          const SpectralGrid2D& grid) const = 0;
+  // ---- the declared Lyapunov functional -------------------------------
+  // F = integral [ f(u) + sum_a (kappa_a/2)|grad u_a|^2 ] dV.
+  //
+  // The model declares the LOCAL thermodynamics only: `bulk_density` is the
+  // generated f(u), and `gradient_coeff` is kappa_a. The gradient term is a
+  // spectral operator, so the integrator assembles F (see
+  // StabilizedSemiImplicit::lyapunov). That keeps `Model` free of any Fourier
+  // machinery, exactly as `linear_symbol`/`nonlinear_symbol` do.
+
+  // f(u) at every cell, written into `out` (this rank's local extents).
+  virtual void bulk_density(const ConstFields& u, Field<double>& out) const = 0;
+
+  // kappa_a in the (kappa_a/2)|grad u_a|^2 term.
+  virtual double gradient_coeff(int field) const = 0;
 
   // Whether field a conserves its mass under the dynamics (conserved fields).
   virtual bool conserves_mass(int field) const = 0;

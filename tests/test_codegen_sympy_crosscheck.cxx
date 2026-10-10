@@ -102,9 +102,12 @@ int check_model(const ModelT& model, const ModelReference& ref) {
     return 1;
   }
 
-  // Uniform-field lyapunov: F = f * area, gradients vanish.
+  // Uniform-field bulk integral: F_bulk = f * area, gradients vanish. The
+  // gradient term of the full functional is assembled by the integrator with a
+  // spectral operator; here only the generated bulk density is under test.
   alouette::SpectralGrid2D grid(kGridW, kGridH, 1.0, 1.0);  // area = 1
   double max_lyap = 0.0;
+  alouette::Field<double> fdens("f", kGridW, kGridH);
   for (int s = 0; s < ref.n_samples; ++s) {
     alouette::ConstFields us;
     us.reserve(static_cast<std::size_t>(nf));
@@ -118,12 +121,19 @@ int check_model(const ModelT& model, const ModelReference& ref) {
       us.emplace_back(std::cref(fields[static_cast<std::size_t>(a)]));
     }
     const double expected = ref.bulk_value[s];
-    const double got = model.lyapunov(us, grid);
+    model.bulk_density(us, fdens);
+    double fsum = 0.0;
+    for (int j = 0; j < kGridH; ++j) {
+      for (int i = 0; i < kGridW; ++i) {
+        fsum += fdens.host(i, j);
+      }
+    }
+    const double got = fsum * grid.dx * grid.dy;
     const double scale = std::max(std::abs(expected), 1.0);
     max_lyap = std::max(max_lyap, std::abs(got - expected) / scale);
   }
   if (max_lyap > kRelTol) {
-    std::fprintf(stderr, "FAIL[%s]: uniform lyapunov rel err %.3e > %.1e\n",
+    std::fprintf(stderr, "FAIL[%s]: uniform bulk integral rel err %.3e > %.1e\n",
                  ref.name, max_lyap, kRelTol);
     return 1;
   }

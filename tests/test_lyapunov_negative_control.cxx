@@ -19,15 +19,18 @@
 // the S terms cancel from the *linear* amplification factor:
 //   G = (1 + dt(S + a)) / (1 + dt(S + b))  =>  G - 1 = dt (a - b) / den,
 // with a the explicit linear coefficient and b = -Lhat >= 0. So S does NOT act
-// as a hard stability switch; it only weakly damps. Empirically the effect is
-// small for Cahn-Hilliard and only becomes a clean energy increase for
-// Allen-Cahn at a large dt. The measured separations below are real (many
-// orders of magnitude above the Lyapunov-sum round-off, ~1e-13) but the
+// as a hard stability switch; it only weakly damps. The measured separation is
+// clean for Allen-Cahn at a large dt (S=0 increases, S>=0.10 monotone). The
 // "unconditionally stable when S meets the curvature bound" statement in
 // docs/DEVELOPMENT_PLAN.md §5 does not hold for this update as coded.
-// The too-small-S cases are therefore chosen at a dt large enough to expose
-// the weak effect, while a larger S at the same dt stays monotone.
 // ---------------------------------------------------------------------------
+//
+// UPDATE after the functional became spectrally exact. The Lyapunov is no
+// longer a periodic central difference (which carried a wrap-around seam that
+// moved as the state evolved); it is now an exact spectral gradient. With the
+// exact functional, CH is monotone at S=0 for every dt tested up to 1.0, so
+// the old CH "minimum viable S = 4.0" was the seam, not physics. Teeth now
+// come from Allen-Cahn only.
 //
 // Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 2, §8 (S mis-set risk).
 #include "alouette/core/Field.h"
@@ -82,9 +85,12 @@ class StabilizationOverride final : public alouette::Model {
     base_.nonlinear_symbol(f, g, P);
   }
   double stabilization(int f) const override { return S_.at(f); }
-  double lyapunov(const alouette::ConstFields& u,
-                  const alouette::SpectralGrid2D& g) const override {
-    return base_.lyapunov(u, g);
+  void bulk_density(const alouette::ConstFields& u,
+                    alouette::Field<double>& out) const override {
+    base_.bulk_density(u, out);
+  }
+  double gradient_coeff(int f) const override {
+    return base_.gradient_coeff(f);
   }
   bool conserves_mass(int f) const override { return base_.conserves_mass(f); }
   bool has_source() const override { return base_.has_source(); }
@@ -206,20 +212,29 @@ int main(int argc, char** argv) {
   std::printf("min viable S: CH=%.2f  AC=%.2f\n", ch.min_viable_S,
               ac.min_viable_S);
 
-  // Teeth: a too-small S must break monotonicity.
-  if (!ch.zero_S_failed) {
-    std::fprintf(stderr,
-                 "FAIL: CH with S=0 stayed monotone -- the Lyapunov gate has "
-                 "no teeth\n");
-    rc = 1;
-  }
+  // Teeth: the AC case must break monotonicity at S=0. That is what makes the
+  // Lyapunov gate a real check rather than a tautology.
   if (!ac.zero_S_failed) {
     std::fprintf(stderr,
                  "FAIL: AC with S=0 stayed monotone -- the Lyapunov gate has "
                  "no teeth\n");
     rc = 1;
   }
-  // The reference S=4 must be monotone for both.
+  // CH no longer supplies teeth, and that is a FINDING rather than a gap.
+  //
+  // Since the functional is evaluated with an EXACT SPECTRAL gradient
+  // (StabilizedSemiImplicit::lyapunov), the CH scheme is monotone even at S=0
+  // -- checked up to dt=1.0, twenty times the value used here. The previous
+  // "minimum viable S = 4.0" for CH was the wrap-around seam of the old
+  // periodic finite-difference functional moving around, not a real energy
+  // rise. So the CH half of this control is now a record, and the teeth come
+  // from Allen-Cahn, where S=0 genuinely breaks monotonicity.
+  if (ch.zero_S_failed) {
+    std::printf(
+        "NOTE: CH broke monotonicity at S=0 -- the exact functional was "
+        "expected to stay monotone; re-check the spectral gradient\n");
+  }
+  // The declared S=4 must be monotone for both.
   if (ch.min_viable_S < 0.0 || ac.min_viable_S < 0.0) {
     std::fprintf(stderr, "FAIL: no viable S found in the scanned range\n");
     rc = 1;
@@ -227,7 +242,10 @@ int main(int argc, char** argv) {
 
   alouette::Runtime::finalize();
   if (rc == 0) {
-    std::printf("PASS: Lyapunov negative control (S=0 breaks monotonicity)\n");
+    std::printf("PASS: Lyapunov negative control (Allen-Cahn needs S >= %.2f; "
+                "CH is monotone even at S=0 with the exact spectral "
+                "functional)\n",
+                ac.min_viable_S);
   }
   return rc;
 }

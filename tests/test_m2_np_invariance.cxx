@@ -184,11 +184,11 @@ static int run() {
       {"short.mean", short_state.mean, 2.7964227992925e-04, 1e-14},
       {"short.l2", short_state.l2, 5.3523689326829e-03, 1e-14},
       {"short.moment", short_state.moment, -1.4991468360297e-04, 1e-14},
-      {"short.energy", short_state.energy, 1.0239733127006e+03, 1e-9},
+      {"short.energy", short_state.energy, 1.0239749559150e+03, 1e-9},
       {"long.mean", long_state.mean, 2.7964227992911e-04, 1e-14},
       {"long.l2", long_state.l2, 7.0663451018227e-01, 1e-13},
       {"long.moment", long_state.moment, 9.0546077803396e-03, 1e-13},
-      {"long.energy", long_state.energy, 6.3856843169220e+02, 1e-9},
+      {"long.energy", long_state.energy, 6.4683537345439e+02, 1e-9},
   };
   for (const auto& c : checks) {
     const double err = std::abs(c.got - c.want);

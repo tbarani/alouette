@@ -154,7 +154,10 @@ class StabilizedSemiImplicit {
   double time_{0.0};
   bool dealias_{true};
 
-  std::unique_ptr<FftBackend> fft_;
+  // The transform is mutable because lyapunov() is logically const (it does
+  // not change the state) yet needs a forward transform to evaluate the
+  // gradient energy spectrally.
+  mutable std::unique_ptr<FftBackend> fft_;
 
   std::vector<Field<double>> u_;       // current real state
   std::vector<Field<double>> ubl_;     // band-limited copies (nonlinear)
@@ -172,15 +175,14 @@ class StabilizedSemiImplicit {
   std::vector<double> S_;
 
  private:
-  // Lazily built global-layout machinery used only by lyapunov(). The declared
-  // Lyapunov functional has a real-space stencil (|grad u|^2), so it needs the
-  // contiguous global field; assembling it is deferred because it costs O(N^2)
-  // per field per rank and most runs never ask for it.
-  struct Gather;
-  void ensure_gather() const;
+  // Lazily allocated scratch for the spectral Lyapunov evaluation: the bulk
+  // density and one transform buffer. Kept mutable because lyapunov() is
+  // logically const.
+  void ensure_lyapunov_scratch() const;
 
-  // Defined in the .cxx (it needs GatherBox, which is a .cxx detail).
-  mutable std::unique_ptr<Gather> gather_;
+  mutable std::unique_ptr<Field<double>> lyap_bulk_;
+  mutable std::unique_ptr<Field<std::complex<double>>> lyap_cplx_;
+  mutable std::unique_ptr<Field<std::complex<double>>> lyap_hat_;
 };
 
 }  // namespace alouette

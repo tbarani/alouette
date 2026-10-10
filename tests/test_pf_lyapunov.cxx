@@ -72,8 +72,8 @@ static int ch_case() {
   // discretisation or integrator shows up here even if the monotonicity
   // assertion still passes.
   int gold_fail = 0;
-  gold_fail |= gold::check("ch_lyap.F_start", r.F0, 1.0092334604300e+01, 1e-9);
-  gold_fail |= gold::check("ch_lyap.F_end", r.F1, 9.8698752529900e+00, 1e-8);
+  gold_fail |= gold::check("ch_lyap.F_start", r.F0, 1.0095886286200e+01, 1e-9);
+  gold_fail |= gold::check("ch_lyap.F_end", r.F1, 9.8702047010100e+00, 1e-8);
   gold_fail |= gold::check_abs("ch_lyap.max_rise", r.Fmax_rise, 0.0, tol);
 
   if (r.Fmax_rise > tol) {
@@ -112,7 +112,7 @@ static int ac_case() {
   std::printf("AC lyapunov: F0=%.12g F1=%.12g max_rise=%.3e (tol %.1e)\n",
               r.F0, r.F1, r.Fmax_rise, tol);
   int gold_fail = 0;
-  gold_fail |= gold::check("ac_lyap.F_start", r.F0, 3.3431655848900e+01, 1e-9);
+  gold_fail |= gold::check("ac_lyap.F_start", r.F0, 3.3453887060400e+01, 1e-9);
   gold_fail |= gold::check("ac_lyap.F_end", r.F1, 2.9608813203300e+01, 1e-8);
   gold_fail |= gold::check_abs("ac_lyap.max_rise", r.Fmax_rise, 0.0, tol);
 

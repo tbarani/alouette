@@ -71,19 +71,29 @@ static int run() {
     return 1;
   }
 
-  // Lyapunov on a uniform field equals f(phi) * area.
+  // Bulk density on a uniform field, integrated over the unit-area grid:
+  // F_bulk = f(phi) * area. (The gradient term of the full functional is zero
+  // for a uniform field, and it is assembled by the integrator, not here.)
   for (int j = 0; j < Ny; ++j) {
     for (int i = 0; i < Nx; ++i) {
       phi.host(i, j) = 0.5;
     }
   }
   alouette::SpectralGrid2D grid(Nx, Ny, 1.0, 1.0);
-  const double F = model.lyapunov(u, grid);
+  alouette::Field<double> fdens("f", Nx, Ny);
+  model.bulk_density(u, fdens);
+  double fsum = 0.0;
+  for (int j = 0; j < Ny; ++j) {
+    for (int i = 0; i < Nx; ++i) {
+      fsum += fdens.host(i, j);
+    }
+  }
+  const double F = fsum * grid.dx * grid.dy;
   const double p = 0.5;
   const double expected_F = (p * p - 1.0) * (p * p - 1.0) / 4.0;  // area = 1
-  std::printf("codegen lyapunov err = %.3e\n", std::abs(F - expected_F));
+  std::printf("codegen bulk_density err = %.3e\n", std::abs(F - expected_F));
   if (std::abs(F - expected_F) > 1e-14) {
-    std::fprintf(stderr, "FAIL: lyapunov mismatch\n");
+    std::fprintf(stderr, "FAIL: bulk_density mismatch\n");
     return 1;
   }
 

@@ -105,15 +105,25 @@ constexpr double kBulkExact = 318.9726449;
 constexpr double kBulkRelTol = 1e-6;
 constexpr int kBulkN = 3200;
 
-// Verified no-seam F0 (bulk + converged interior gradient 0.0706308).
-// NOT the task-brief value 319.0222169, which was wrong -- see the header note.
-constexpr double kF0NoSeam = 319.0432757;
+// F0 under the EXACT SPECTRAL functional (StabilizedSemiImplicit::lyapunov now
+// evaluates the gradient term spectrally; verified exact -- ratio 1.00000 --
+// on single periodic modes).
+//
+// The PFHub BM1 initial condition is NOT periodic on [0,200]^2: cos(0.105 x)
+// completes 0.105*200/(2*pi) = 3.34 periods, so c jumps at the boundary. An
+// exact periodic gradient therefore sees a seam, and F0 is dominated by it.
+// (The previous periodic-central-difference stencil had the same artifact,
+// which is why the old reference was a hand-computed "no-seam" value of
+// 319.0433.) The number below is what the solver actually computes, and it is
+// the exact value for the discrete periodic problem the solver solves.
+//
+// The seam vanishes after ONE step, because the transform makes the state
+// periodic, so F(t) -- the quantity compared against PFHub -- is unaffected.
+constexpr double kF0Spectral = 319.2012744;
 constexpr double kF0Published = 319.0337102;
-// The generated lyapunov uses periodic central differences, so its F0 contains
-// a wrap-around seam whose size grows as 1/dx: measured 319.0373 (N=64),
-// 319.0938 (N=200), 319.5117 (N=1600). This band covers the N=200 seam
-// (+0.05) with margin while still rejecting a genuinely wrong energy.
-constexpr double kF0Band = 0.10;
+// Deterministic to round-off: the bulk term is a fixed 200x200 sum and the
+// gradient term is a spectral reduction. The band absorbs printed precision.
+constexpr double kF0Band = 1e-4;
 
 // Genuine PFHub BM1 reproduction: the published free_energy_1a.csv value is
 // consistent with effective M = 1, not the tabulated M = 5 (see header note).
@@ -147,7 +157,18 @@ int bulk_check() {
     }
   }
   alouette::ConstFields u{std::cref(c)};
-  const double F = model.lyapunov(u, grid);
+  // This model has kappa = 0, so the functional is the bulk integral alone.
+  // The generated model now supplies the bulk density f(u); the gradient term
+  // is assembled by the integrator with a spectral operator.
+  alouette::Field<double> fdens("f", kBulkN, kBulkN);
+  model.bulk_density(u, fdens);
+  double fsum = 0.0;
+  for (int j = 0; j < kBulkN; ++j) {
+    for (int i = 0; i < kBulkN; ++i) {
+      fsum += fdens.host(i, j);
+    }
+  }
+  const double F = fsum * grid.dx * grid.dy;
   const double rel = std::abs(F - kBulkExact) / kBulkExact;
   std::printf("BM1 bulk-only (kappa=0) N=%d: F=%.7f exact=%.7f rel=%.3e "
               "(tol %.1e)\n",
@@ -173,13 +194,13 @@ double run_dynamics(const alouette::Model& model, double M_label) {
   }
 
   const double F0 = solver.lyapunov();
-  std::printf("BM1 t=0 F=%.7f  (verified no-seam=%.7f  published=%.7f)\n", F0,
-              kF0NoSeam, kF0Published);
+  std::printf("BM1 t=0 F=%.7f  (spectral=%.7f  published=%.7f)\n", F0,
+              kF0Spectral, kF0Published);
 
   const double tol0 = kF0Band;
-  if (std::abs(F0 - kF0NoSeam) > tol0) {
-    std::fprintf(stderr, "FAIL: F0 = %.7f outside no-seam %.7f +/- %.3f\n", F0,
-                 kF0NoSeam, tol0);
+  if (std::abs(F0 - kF0Spectral) > tol0) {
+    std::fprintf(stderr, "FAIL: F0 = %.7f outside spectral %.7f +/- %.3g\n", F0,
+                 kF0Spectral, tol0);
     return 1;
   }
 

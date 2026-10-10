@@ -226,7 +226,7 @@ static int run() {
       {"mean", s1.mean, -2.0341352192190221e-04, 1e-14},
       {"l2", s1.l2, 2.5070819882313834e-03, 1e-12},
       {"moment", s1.moment, -9.5397019139950198e-09, 1e-12},
-      {"energy", s1.energy, 1.0239950182806291e+03, 1e-8},
+      {"energy", s1.energy, 1.0239953174168e+03, 1e-8},
   };
   for (const auto& c : checks) {
     const double err = std::abs(c.got - c.want);

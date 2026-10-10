@@ -247,9 +247,23 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   BM1a).
 - Cahn–Hilliard: `L(k)=−Mκk⁴`. Allen–Cahn (grain growth): `Lᵢ(k)=−Mᵢκᵢk²`.
 - **2/3-rule dealiasing is mandatory** on nonlinear terms (cubic aliases otherwise).
+- **The Lyapunov functional is evaluated SPECTRALLY and is exact.** `Model` declares
+  only the local thermodynamics (`bulk_density` = the generated f(u), and
+  `gradient_coeff` = κ_a); `StabilizedSemiImplicit::lyapunov()` assembles
+  `F = ∫f(u)dV + Σ_a (κ_a/2)∫|∇u_a|²dV` with `∫|∇u|²dV = (dV/N)·Σ_k k²|û_k|²`
+  (Parseval, for the backend's unnormalised forward transform). Verified exact — ratio
+  1.00000 — on single periodic modes. The old generated `lyapunov` used a *periodic
+  central difference*, which is O(dx²) and carried a wrap-around seam; that is gone, and
+  with it the global gather (`lyapunov()` is now one `MPI_Allreduce`, no O(N) copy).
+  Consequence to remember: an **exact periodic gradient sees a seam for a non-periodic
+  IC**. PFHub BM1's IC is not periodic on [0,200]² (cos(0.105x) completes 3.34 periods),
+  so its F0 is seam-dominated; the seam vanishes after one step, so F(t) is unaffected.
 - **Energy-decay gate is per-model**: CH/AC in a closed system → Helmholtz F decreases.
   **Grand-potential: Ω is NOT monotone** — gate on the declared Lyapunov/Helmholtz
   functional, never on Ω.
+  With the exact functional, `test_lyapunov_negative_control` shows **CH is monotone even
+  at S=0** (to dt=1.0) — the old "min viable S = 4.0" for CH was the FD seam, not physics.
+  Teeth now come from Allen–Cahn (S=0 increases; S ≥ 0.10 monotone).
 - Mechanics uses a **finite-difference Green operator** (Willot HEX1), not the classical
   Moulinec–Suquet one (rings at sharp interfaces, fails at high contrast). Acceleration
   is **Anderson on `div τ`** with **global** `MPI_Allreduce` inner products (not per-rank).
