@@ -12,14 +12,16 @@ never hand-coded.
 numbered exit gates). Do not start coding without reading it.
 `docs/PLAN_REVIEW.md` is the closed review/history, not the contract.
 `docs/CODE_AUDIT.md` lists the open findings and their priority — read it before a large
-refactor. `docs/HEFFTE_LIMITATION.md` explains the `np` ceiling.
+refactor. `docs/AUDIT_FFT_AND_PHYSICS.md` has the reproduced baseline and the physics/FFT
+conventions. `docs/HEFFTE_LIMITATION.md` explains the `np` ceiling.
 
 Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-potential
 (KKS/Plapp) — microstructure only, no fracture/damage. Steady thermal homogenization,
 then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
-**M0, M1 closed; M2 gates 1–4 green. `ctest` is 40/40 (~275s).**
+**M0–M2 closed (gates 1–4 green). `ctest` is 46/46 (~320s), zero warnings under
+`-Wall -Wextra`.**
 
 - **M1** — 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies.
   All six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -27,11 +29,13 @@ then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
   reproduce the M1 serial anchors **bit-for-bit**, with a negative control that fails when
   the offset is broken. Parallel `.pvti` mosaics verified with the real
   `vtkXMLPImageDataReader`. Strong scaling on this box: 1.84× @2, 2.90× @4 (its 4 physical
-  cores), degrading @8 (hyperthreads). **3D CH/AC and 3D ParaView output are done.**
-- **Not yet done in M2: checkpoint/restart.** Then M3 (grand-potential).
+  cores), degrading @8 (hyperthreads). 3D CH/AC, 3D ParaView output, and HDF5
+  checkpoint/restart are all done.
+- **Next: M3 (grand-potential).**
 
-Never claim the ≥1024-rank weak-scaling gate or GPU support — no GPU here and only 4
-physical cores.
+Never claim the ≥1024-rank weak-scaling gate or GPU support — there is no GPU here, only 4
+physical cores, **and** the decomposition cannot leave a rank empty
+(`docs/HEFFTE_LIMITATION.md`).
 
 ## Environment facts — measured, do not re-derive
 - `libfftw3-dev` is **absent** and `sudo` needs a password. **spack is the dependency
@@ -45,15 +49,22 @@ physical cores.
 - `kokkos` variants are `+openmp ~cuda ~rocm ~sycl` — there is **no `hip` variant**
   (ROCm is `rocm`). An invalid variant fails concretization, not just the build.
 - Verified concretizable: `cmake@3.28`, `openmpi@4.1`, `kokkos@4 +openmp`,
-  `fftw@3.3.10 +mpi +openmp`, `heffte@2.4.1 +fftw ~cuda ~mkl`, `tfel@5`, `mgis@3`,
-  `nlohmann-json`, `py-sympy`. **`kokkos-fft` and `kokkos-kernels` are NOT in spack** —
-  FetchContent if ever needed.
+  `fftw@3.3.10 +mpi +openmp`, `heffte@2.4.1 +fftw ~cuda ~mkl`, `hdf5@1.14 +mpi ~cxx
+  ~fortran`, `tfel@5`, `mgis@3`, `nlohmann-json`, `py-sympy`. **`kokkos-fft` and
+  `kokkos-kernels` are NOT in spack** — FetchContent if ever needed. HDF5 is required for
+  the checkpoint; it ships **no CMake config in the view**, so `FindHDF5` locates it
+  (`HDF5_PREFER_PARALLEL TRUE` → `HDF5_IS_PARALLEL=ON`).
 - MKL single-node FFTW3 works but exports **zero `fftw_mpi_*` symbols**. MKL is **not**
   needed (heFFTe + spack FFTW3 is the FFT stack); it is an optional heFFTe backend only.
 - `tfel` / `mgis` are installed (M4+ dep, not on the current critical path); Fortran
   bindings make `tfel` slow to build.
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
-- OpenMPI 4.1.6, g++ 13.3, cmake 3.28.3, Python 3.12.
+- Measured toolchain: **g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5,
+  sympy 1.14.0, HDF5 1.14.6**. (An earlier revision of this file listed 4.1.6 / 3.28.3 /
+  3.12 — those were never re-measured.)
+- **CMake warns ~40× that the view's `libgomp.so.1` may shadow the compiler's.** It does
+  load, but it is spack `gcc-runtime-13.3.0`, matching the compiler, so it is benign
+  *today*. It becomes an ABI hazard the moment the compiler and that runtime diverge.
 
 ## Build / test (verified)
 The spack env view is the source of truth for include paths.
@@ -94,6 +105,8 @@ ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
 ## Architecture
 - `core → fft → models|thermal|mechanics → time → io → cli`; codegen in
   `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
+  **`thermal/` and `mechanics/` do not exist yet** (M4/M5) — the tree today is `core`,
+  `fft`, `models`, `time`, `io`, `cli`.
 - **3D is the general case; 2D is `Nz = 1`** (one integrator, one codegen, one FFT layer
   serve both). heFFTe models 2D as 3D with one plane, and for `Nz=1` the z-gradient and
   `kz` vanish, so 2D stays bit-identical.
@@ -102,12 +115,15 @@ ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
   of PDE (e.g. grand-potential's local-equilibrium solve) = a new class behind the
   interface — never touch the integrator or FFT layer.
 - **Time integrators** (`time/`): `StabilizedSemiImplicit` is the **default** and also the
-  base class — it holds the FFT plumbing, dealiasing, source term and Lyapunov gather, and
-  its step driver is `forward_state → compute_nhat → apply_update → inverse_state` with
+  base class — it holds the FFT plumbing, dealiasing, source term and the spectral
+  Lyapunov, and its step driver is
+  `forward_state → compute_nhat → apply_update → inverse_state` with
   `apply_update` a protected virtual hook. `AdamsBashforthMoulton` (Marlin's scheme)
   derives from it and overrides **only** `apply_update`.
-- All field containers are `Kokkos::View` internally, but the **public API is Kokkos-free**
-  and tests include no Kokkos headers.
+- All field containers are `Kokkos::View` internally. The **interfaces** are backend-free
+  (`FftBackend`, `Model`) and tests include no Kokkos headers — but
+  `include/alouette/fft/HeffteBackend.h` includes `<heffte.h>` in the *header* (its member
+  needs a complete type), so heFFTe does leak into that one public header.
 - **No ghost layers** for spectral operators. Halos appear **only** if a real-space
   stencil or neighbor-based composite voxel is added (M6) — scope this, don't assume.
 
@@ -135,6 +151,10 @@ Every new file in `include/`, `src/`, and `tests/` is held to these rules.
 7. **Errors via exceptions or explicit `Result<T>`.** No silent fallthrough; no `assert`
    for user-recoverable conditions. `assert` is reserved for "this cannot happen"
    preconditions and is stripped in release builds.
+   **Corollary that cost real time:** never guard a programming error with `assert` if you
+   want it to fire in the Release build — it will not, and the Release build is what the
+   suite tests. The `Field::host(i,j)`-on-a-3D-field hazard survived for exactly that
+   reason; the guard is now a `throw` (`field.access_contract` pins it).
 8. **MPI-distributed code uses global reductions, not per-rank.** Every inner product,
    norm, and Anderson-least-squares weight is an `MPI_Allreduce` over the full grid.
    Per-rank sums are a correctness bug.
@@ -187,11 +207,22 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   ```
 
 ## FFT gotchas (these actually bite)
-- r2c/c2r Hermitian storage has `Nx/2+1` columns; do **not** double the Nyquist column.
-- Normalize every inverse by `1/(Nx·Ny·Nz)`.
+- **The transform is c2c** (`make_heffte_backend_c2c`): there is no Hermitian half spectrum
+  and therefore no Nyquist column to double *yet*. The plan's r2c target (`Nx/2+1`
+  columns) is **not implemented** — when it lands, do not double the Nyquist column.
+- Forward is **unnormalised**; the inverse applies heFFTe `scale::full` = global
+  `1/(Nx·Ny·Nz)`. Both conventions are pinned by `fft.roundtrip` (round trip **and**
+  Parseval < 1e-13) and `fft.spectral_derivative` (analytic periodic function).
 - **`Field<T>::host(i,j,k)` indexes the field's own (local-slab) storage, not the global
   grid.** A distributed field's extent is its pencil, so `host` is a local index; the
   backend owns the slab layout and `data()` is what the FFT calls consume.
+- **`host(i,j)` is the 2D form and THROWS on a field with `Nz > 1`.** It would otherwise
+  silently address the `k = 0` plane — a wrong answer, not a crash. Use `host(i,j,k)` for
+  anything 3D. Pinned by `field.access_contract`.
+- **`Field` has no host mirror.** `host()` hand-computes a `LayoutLeft` offset and `data()`
+  is a *device* pointer on a device build, so the GPU milestone is a `Field` rewrite, not
+  a backend switch; `host()` refuses non-host-accessible storage rather than dereferencing
+  device memory. Contract in `include/alouette/core/Field.h`.
 
 ## M2 MPI / pencil gotchas (measured; each one cost real time)
 - **Do not construct the transform with the full global box on every rank.** That is a
@@ -221,9 +252,9 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   never updated. Ask the solver where your slab is: `solver.grid()`, `solver.local_x0()`,
   `solver.local_y0()`, `solver.local_z0()`. Filling an IC from your own `grid.oy0` (always
   0) gives every rank the same rows — a wrong IC that still looks self-consistent.
-- **Anything with collectives must be called on ALL ranks.** `lyapunov()` gathers across
+- **Anything with collectives must be called on ALL ranks.** `lyapunov()` reduces across
   the communicator; calling it from a single rank (e.g. inside `if (rank == 0)`) deadlocks.
-  Idle ranks must take part too, with a zero-length send.
+  Idle ranks must take part too, with a zero-length contribution.
 - **Set `OMP_NUM_THREADS=1` for multi-rank runs.** Kokkos' OpenMP backend otherwise runs
   `nproc` threads in *every* rank, so `-np 4` puts 32 threads on 8 cores and the run
   thrashes instead of scaling. The ctest entries pass `-x OMP_NUM_THREADS=1`.
@@ -241,8 +272,10 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   multistep weights. It is **first order regardless of `predictor_order`** — the
   backward-Euler linear term caps the order (measured: AB1/AB2/AB3 dt-halving ratios all
   ≈ 2.0). That is why Marlin runs these cases with `substeps = 2000`. Keep the stabilized
-  scheme as the default: it is unconditionally stable and self-starting, whereas ABM needs
-  history and falls back to AB1 whenever `dt` changes.
+  scheme as the default: it is self-starting, and ABM needs history and falls back to AB1
+  whenever `dt` changes. **Do not call the stabilized scheme "unconditionally stable"** —
+  §5 of the plan measures that S *weakens* the linear damping and damps only the nonlinear
+  term, so S is a heuristic, not a stability switch.
 - **Time stepping is a choice, not physics.** `set_dt` changes dt between steps, and
   `set_substeps(n)` makes each `step()` take `n` inner updates of `dt/n` while advancing the
   clock by `dt` (Marlin's `spectral_solve_substeps`). Both default to off/1. They exist so
@@ -276,9 +309,9 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
 
 ## Output
 ParaView is a first-class deliverable: hand-written `.vti` + parallel `.pvti` + `.pvd`.
-No VTK dependency. Microstructure input reads VTK legacy. At thousands of ranks, per-rank
-files bottleneck — I/O sits behind an interface so an aggregated path (HDF5/ADIOS2) can be
-added.
+No VTK dependency. Microstructure input reads VTK legacy. Checkpoints use HDF5; the
+per-rank snapshot path still writes files, so at thousands of ranks it would bottleneck —
+I/O sits behind an interface so an aggregated snapshot path (HDF5/ADIOS2) can be added.
 
 ### Snapshot API — use this, don't hand-roll file names
 `io/Output.h` is the user-facing post-processing API. Describe **what** to save; the
@@ -299,9 +332,6 @@ keeps one `.pvd` collector, and picks `.vti` (np=1) vs a `.pvti` mosaic + per-ra
 assert on them.
 
 Rules that come with it:
-- **Take the grid from `output_grid(solver.grid())`**, never from your own
-  `SpectralGrid`: the integrator works on a copy, so the caller's grid has no
-  decomposition information (see the M2 gotchas above).
 - Fields must be the solver's own (local-slab) fields, and all the same size.
 - The lower-level `write_vti_*` / `write_pvti_*` functions remain for the cases that
   genuinely need them; new code should go through `OutputSeries`.
@@ -323,31 +353,34 @@ Run the demo *outside* the spack env (or from the project root) so output lands 
 `./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json --steps 2000 --dt 0.05
 --snapshot-every 50 --out out`.
 
-**`.vti` writer uses `format="ascii"` — and that is now a MEASURED result, not a
-precaution.** The appended forms were implemented and tested against the real
-`vtkXMLImageDataReader` (VTK 9.2) and every one failed:
-
-- `encoding="raw"`: the reader's XML parser never switches to raw mode and dies on the
-  first non-printable byte. Not specific to this writer — **`vtkXMLImageDataWriter`'s own
-  uncompressed appended output cannot be read back by VTK's own reader either** (a 128×128
-  array returns 0 points). Any block whose byte count has a leading `0x00` is affected.
-- `encoding="base64"` (VTK's own default transport, with and without zlib): also fails
-  ("junk after document element").
-- Explicit inline ASCII: reads back correctly.
-
-So ASCII is the only form the real reader accepts here. The payload is **streamed value by
-value and wrapped at 12 per line** (an earlier revision built the whole file in an
-`ostringstream` and emitted one unbounded line — ~300 MB of text for 256³). `%.17g`
-round-trips a double exactly.
+**`.vti` uses `format="ascii"` — MEASURED, not a precaution.** Every appended form was
+implemented and tested against the real reader (VTK 9.2) and all failed, including
+`vtkXMLImageDataWriter`'s **own** uncompressed appended output, which VTK's own reader
+cannot read back. ASCII is the only form this reader accepts. The payload is **streamed
+and wrapped at 12 values per line** (an earlier revision built the whole file in an
+`ostringstream` as one unbounded line — ~300 MB of text for 256³). Full evidence:
+`include/alouette/io/vti.h`.
 
 - **Verify VTK output with the real reader** (`scripts/verify_vti.sh`), never with a
-  marker/regex check. Two writer bugs shipped past marker-only tests: a malformed `.vti`
-  appended block, and a `.pvti` whose pieces did not overlap.
+  marker/regex check. It picks the reader by extension (`.pvti` needs
+  `vtkXMLPImageDataReader`, *not* the single-piece reader) and additionally checks the
+  mosaic's `<Piece Extent>` list for coverage and for the shared layer. Two writer bugs
+  shipped past marker-only tests: a malformed `.vti` appended block, and a `.pvti` whose
+  pieces did not overlap.
+- **The script is itself tested** (`scripts/verify_vti_selftest.sh` → `io.verify_vti_script`):
+  it must accept a valid `.vti` *and* a valid `.pvti`, and must **reject** a corrupted
+  mosaic. This exists because the script was silently broken for parallel output for a
+  long time while three files named it as the independent check — a verifier that cries
+  wolf gets ignored, and then a real regression looks like the usual noise.
 - **`.pvti` pieces must SHARE one point layer.** VTK's `vtkXMLPImageDataReader` rejects a
   disjoint partition and requires adjacent pieces to overlap by one layer, so a piece for
   rows `[y0, y1]` must also carry row `y1 + 1` — a one-row halo exchange.
   `write_pvti_mosaic` does this; the recorded `Source` must be a bare filename (VTK
-  resolves it relative to the `.pvti`).
+  resolves it relative to the `.pvti`). Note the consequence: the piece files **overlap**,
+  so anything that concatenates them double-counts the shared row.
+- **`.vti` records the geometry at full precision** (`setprecision(17)`, like the payload).
+  It used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while
+  the field values stayed exact — invisible until something reconstructed coordinates.
 
 ## Checkpoint / restart (`io/Checkpoint.h`)
 A single **HDF5** file written with **parallel HDF5** (`H5Pset_fapl_mpio`): root
