@@ -19,7 +19,7 @@ Structure: a **protected core** (M0–M2: verified 2D→3D MPI phase-field solve
 | Distribution | **MPI**, pencil decomposition, **target scale: thousands of cores** |
 | FFT / pencils | **heFFTe** (spack, `+fftw`), FFTW3 (spack, `+mpi +openmp`) |
 | Portability | **Kokkos from M0** (field containers + elementwise ops) |
-| Time integration | **Stabilized semi-implicit** (unconditionally stable, AD/codegen-friendly) |
+| Time integration | **Stabilized semi-implicit** (S damps the *nonlinear* term — see §5; **not** "unconditionally stable"), AD/codegen-friendly |
 | Free energies | **sympy codegen from JSON** → compiled C++; no hand-coded derivatives |
 | Phase-field scope | Binary **Cahn–Hilliard**, **multi-phase grain growth** (multi-OP Allen–Cahn), and **grand-potential** (KKS/Plapp). No fracture/damage |
 | Grand-potential sequencing | **Interface designed now; implemented as its own milestone (M3) after the core CH/AC is validated** |
@@ -181,9 +181,15 @@ stability switch: it damps the **nonlinear** term by shrinking G, which is what
 prevents overshoot blow-up when the explicit evaluation of f′ is large. The earlier
 "unconditionally stable when S meets the curvature bound" claim is imprecise — treat
 `S ≳ ½·max|f″|` as a *heuristic* for choosing S, not a proof of stability. Empirically
-(negative-control tests) the minimum viable S is **4.0 for CH** and **0.10 for
-grain-growth AC** on the shipped models — note CH's minimum is well above the naive
-½·max|f″| ≈ 1.7 bound, i.e. the k⁴ linear operator tightens the requirement.
+(negative-control tests) the minimum viable S is **0.10 for grain-growth AC** on the
+shipped models. The figure formerly quoted here — **4.0 for CH** — was an artefact of
+the *old central-difference Lyapunov*, whose wrap-around seam made F rise even on a
+decaying solution; it was never a property of the scheme. With the exact spectral
+functional (`Model::bulk_density` + `Model::gradient_coeff`, assembled by Parseval in
+`StabilizedSemiImplicit::lyapunov()`), **CH is monotone at S = 0** for every dt tested
+up to 1.0, so CH imposes no S requirement at all and the negative control's teeth come
+from Allen–Cahn alone (S=0 rises; S ≥ 0.10 monotone). Pinned by
+`tests/test_lyapunov_negative_control.cxx`.
 **Trade-off to document:** larger `S` reduces the nonlinear damping margin;
 pick `S` at/above the empirically measured minimum with modest margin.
 

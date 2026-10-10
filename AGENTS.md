@@ -265,8 +265,9 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
 - **Default integrator: stabilized semi-implicit** (not plain IMEX-1, not convex
   splitting): `φ̂ⁿ⁺¹ = [(1+S·dt)φ̂ⁿ + dt·N̂ⁿ] / [1 + dt·(S − L̂)]`, `L̂≤0`. S damps the
   **nonlinear** term, not the linear one (`G−1 = −dtλ/(1+dt(S+λ))` weakens as S grows) —
-  see `docs/DEVELOPMENT_PLAN.md` §5. Empirically minimum viable S: **CH 4.0, grain-growth
-  AC 0.10** (negative-control test).
+  see `docs/DEVELOPMENT_PLAN.md` §5. Empirically minimum viable S: **0.10 for grain-growth
+  AC**. **CH needs no S at all** — the old "4.0 for CH" was the central-difference Lyapunov's
+  wrap-around seam, not physics (see the Lyapunov bullet below).
 - **`AdamsBashforthMoulton` is Marlin's scheme** (available, not the default): the stiff
   linear term is implicit (`/(1 − h·L̂)`) and the nonlinear term gets the standard AB/AM
   multistep weights. It is **first order regardless of `predictor_order`** — the
