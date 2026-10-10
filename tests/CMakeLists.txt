@@ -298,3 +298,12 @@ set_tests_properties(m2.multiaxis_np1 m2.multiaxis_np8 PROPERTIES TIMEOUT 300)
 add_test(NAME docs.doxygen_clean
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_docs.sh)
 set_tests_properties(docs.doxygen_clean PROPERTIES TIMEOUT 300)
+
+# --- codegen additivity gate ------------------------------------------------
+# Proves the free-energy codegen still emits byte-identical code for the
+# EXISTING declarations. Built for the M3 schema change (a `grand_potential`
+# block must be purely additive) but valuable on its own: without it, "the
+# schema change is additive" is a claim that rots. SKIPs cleanly without sympy.
+add_test(NAME codegen.baseline_identical
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_baseline.sh)
+set_tests_properties(codegen.baseline_identical PROPERTIES TIMEOUT 300)
