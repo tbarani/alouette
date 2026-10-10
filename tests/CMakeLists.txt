@@ -316,3 +316,14 @@ set_tests_properties(codegen.baseline_identical PROPERTIES TIMEOUT 300)
 add_test(NAME codegen.grand_potential_refusals
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_refusals.sh)
 set_tests_properties(codegen.grand_potential_refusals PROPERTIES TIMEOUT 300)
+
+# --- M3: grand-potential local equilibrium ----------------------------------
+# Exact values derived independently with sympy: the common-tangent mu* = 1/2
+# (a non-trivial constant, because the phases have unequal offsets), the derived
+# composition c, the Helmholtz bulk density, and the constant-coefficient mu
+# operator that the matched-susceptibility restriction buys.
+add_executable(test_m3_grand_potential test_m3_grand_potential.cxx)
+target_link_libraries(test_m3_grand_potential PRIVATE alouette_core)
+add_dependencies(test_m3_grand_potential alouette_core)
+add_test(NAME m3.grand_potential_equilibrium COMMAND test_m3_grand_potential)
+set_tests_properties(m3.grand_potential_equilibrium PROPERTIES TIMEOUT 120)

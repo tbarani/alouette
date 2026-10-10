@@ -192,8 +192,7 @@ class Model {
    * \return False by default; a generated subclass overrides it to true when a
    *         source was declared.
    */
-  virtual bool has_source() const { return false; }
-  /**
+  virtual bool has_source() const { return false; }  /**
    * \brief Optional manufactured (MMS) source term S_a(x, y, t). Default: none.
    *
    * The default implementation leaves `out` untouched: it is a no-op unless
@@ -210,6 +209,34 @@ class Model {
     (void)grid;
     (void)t;
     (void)out;
+  }
+
+  /**
+   * \brief A physical field DERIVED from the order parameters, by name.
+   *
+   * Order parameters are not the only thing worth looking at. A grand-potential
+   * model carries `mu`, but the conserved quantity is the composition
+   * `c = sum_alpha h_alpha(phi) c_alpha(mu)`, which is not a field and cannot be
+   * reached any other way. Every validation layer needs it (mass conservation,
+   * the partition coefficient, the common-tangent check), and so do the
+   * checkpoint and the writers.
+   *
+   * String-keyed rather than one virtual per diagnostic: the same models also
+   * want `omega` and `chi`, and a typed accessor per quantity would grow the
+   * interface every time a new one is useful.
+   *
+   * \param name Key of the requested field, e.g. `"c"`.
+   * \param u    The current real fields, in the fixed field layout.
+   * \param out  Output: the derived field at every cell of this rank's slab,
+   *             written in place. Untouched when the return value is false.
+   * \return True if this model provides `name`; false otherwise (the default).
+   */
+  virtual bool derived_field(const std::string& name, const ConstFields& u,
+                             Field<double>& out) const {
+    (void)name;
+    (void)u;
+    (void)out;
+    return false;
   }
 
   /**
