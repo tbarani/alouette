@@ -41,6 +41,47 @@ the 2018 paper, and their U-(Pu)-Zr bubble paper states that it uses Cahn–Hill
 value here is the physics it pins down — lenticular bubbles, vacancy-limited growth,
 percolation → release — and one analytic anchor (§6, layer H).
 
+### 1.1 What implementations actually do (checked, not assumed)
+
+**MOOSE's phase-field module is the closest prior art**, and it answers three of the four
+questions in §7:
+
+* *"A free energy expression has to be provided for each individual phase."* — the module's
+  own documentation. Per-phase free energies are not a design choice we are inventing; they
+  are a requirement of the formulation, and §5.1 matches it.
+* `DerivativeParsedMaterial` *"does everything the ParsedMaterial does, plus automatic
+  symbolic differentiation of the function expression"*. So the standard practice is
+  **declare f as an expression, get its derivatives symbolically, never hand-code them** —
+  which is what `tools/codegen_free_energy.py` already does with sympy. The schema extension
+  widens an approach the project already has; it does not introduce a new one.
+* MOOSE's `GrandPotentialPFM` test declares its phases as `(0.1-cm)^2`, `(0.9-cd)^2 + 0.5`,
+  `(0.9-cs)^2` — **equal curvature, unequal offset**. That is the matched-susceptibility case
+  of §3, and it is what a mature implementation actually ships. It is also what corrected
+  this note (§3).
+* MOOSE keeps **both** routes: `KKSPhaseChemicalPotential` enforces the pointwise equality
+  `dF_a/dc_a = dF_b/dc_b` with `c_a` as a *nonlinear variable* (a per-point Newton solve),
+  while the grand-potential kernels avoid that solve. Having both is also the two-method
+  cross-check the NIST guide recommends (§6).
+
+**Zhang, Warren & Voorhees 2025 (*PRE* 111, L022104)** — the Ω-vs-F question, now published.
+The reason Ω must not be gated on is not a subtlety, it is an **ensemble**: *"Minimizing the
+grand potential implies a different problem where a system can exchange mass with its
+surroundings at every point, leading to a condition of isochemical potential and invalidating
+mass conservation of the system."* A closed phase-field system is canonical, not
+grand-canonical — so Ω is the wrong functional for the problem we are solving, and the
+Helmholtz F is the right one. The same paper states the case for the formulation itself: the
+KKS local-equilibrium constraint *"is a nonlinear equation for general free energies and must
+be solved at each grid point and each timestep, a computationally expensive undertaking. To
+avoid this, carefully crafted free energy densities can be used"* — the grand-potential route
+exists precisely to skip that solve, which is what §3 exploits.
+
+**NIST / CHiMaD community practice** — there is a *Phase Field Method Recommended Practices*
+guide (pages.nist.gov/pf-recommended-practices, contributors include Aagesen, Warren, Schwen,
+Guyer, Keller), whose chapters are Model Formulation, Numerical Implementation, Data
+Generation and Curation, Software Development, Problem Set-Up and Result Dissemination. Its
+verification taxonomy is adopted in §6. Note also that it names **Doxygen** as the de facto
+standard for C++ API documentation, which is what this repository now uses throughout.
+
 ## 2. The model M3 targets
 
 Two phases, isothermal, one composition, parabolic free energies:
@@ -83,28 +124,39 @@ For parabolic `f_alpha`, the inversion is closed-form and the transform is trivi
 
 ```
 f_alpha'(c) = (c - ca)/chi_alpha = mu   =>   c_alpha(mu) = ca + chi_alpha mu
-omega_alpha(mu) = -chi_alpha mu^2 / 2 - ca mu
+omega_alpha(mu) = K_alpha - ca mu - chi_alpha mu^2 / 2
 ```
 
 so **no root find is needed at all** — the "local-equilibrium solve" degenerates to
-evaluating two quadratics. And the common-tangent condition `omega_alpha(mu) = omega_beta(mu)`
+evaluating two quadratics. The common-tangent condition `omega_alpha(mu) = omega_beta(mu)`
 has, in general, two roots
 
 ```
 mu = 0      and      mu = 2 (cb - ca) / (chi_alpha - chi_beta)
 ```
 
-the second of which **diverges when the susceptibilities match**. So under matched χ the
-equilibrium is uniquely at `mu = 0` with `c_alpha = ca`, `c_beta = cb` — a well-posed,
-non-degenerate two-phase model. The Allen–Cahn driving force is
+the second of which **diverges when the susceptibilities match**, leaving
 
 ```
-sum_alpha h_alpha'(phi) omega_alpha(mu) = h_alpha'(phi) (cb - ca) mu      (matched chi)
+mu* = (K_alpha - K_beta) / (ca - cb)          (matched chi)
 ```
 
-i.e. **exactly linear in μ and vanishing at equilibrium**, which is the correct physics: the
+**Corrected after checking the literature.** An earlier revision of this note claimed the
+matched case forces `mu* = 0`. That is true only if the two phases have equal *offsets*
+`K_alpha = K_beta`. The standard practical choice does not: MOOSE's `GrandPotentialPFM`
+test declares `(0.1-cm)^2` and `(0.9-cd)^2 + 0.5`, i.e. **equal curvature, unequal offset**,
+for which `mu*` is the non-zero constant above. (Verified symbolically, both cases.) This is
+a *better* target than `mu = 0`: it is a non-trivial exact number, and a test at `mu = 0`
+would never exercise the offset handling at all.
+
+The Allen–Cahn driving force is then
+
+```
+sum_alpha h_alpha'(phi) omega_alpha(mu) = h_alpha'(phi) [ (K_alpha - K_beta) + (cb - ca) mu ]
+```
+
+which **vanishes exactly at `mu*`** and is linear in `mu - mu*` — the correct physics: the
 interface moves in response to the chemical-potential difference and stops when it is zero.
-(Verified symbolically with sympy, including the divergence of the second root.)
 
 **Contrast with Cahn–Hilliard**, which is what makes this worth stating: CH puts its
 nonlinearity *inside* a differential operator (`div(M grad f'(c))`), which is why it needs
@@ -256,9 +308,23 @@ Out of scope for M3, each with its own reason:
 
 ## 6. Validation strategy
 
-Each layer has a reference that can be **defended** — an analytic result or an independently
-recomputed number — never "what the code printed last time". Where the reference is the
-latter, it says so and the tolerance is tied to the discretisation error that justifies it.
+Aligned with the NIST/CHiMaD *Recommended Practices* taxonomy, which names three code
+verification approaches: **comparison to analytic solutions**, **the method of manufactured
+solutions**, and **scaling laws** (coarsening rate vs time, convergence rate vs
+discretisation). It also warns that *"regression tests only guarantee to maintain the status
+quo, they do not guarantee the correctness of the simulation results"* — which is precisely
+why the layers below carry analytic references rather than stored outputs, and why the
+project's gold-sample rule forbids "what the code printed last time".
+
+Its Numerical Implementation chapter further recommends starting simple and using the simpler
+implementation as a reference: *"Solutions obtained with the simpler method can be used as
+reference solutions as part of your code verification strategy. Obtaining the same solution
+with two methods is no guarantee that both are correct, but it is an encouraging sign."* That
+is the same argument as the negative control below, and MOOSE's parallel KKS kernel (§1.1)
+gives us a concrete second method to compare against.
+
+Each layer has a reference that can be **defended** — an analytic result, a community
+benchmark, or an independently recomputed number.
 
 | # | Layer | Reference | Failure caught |
 |---|---|---|---|
@@ -270,6 +336,13 @@ latter, it says so and the tolerance is tied to the discretisation error that ju
 | F | Convergence | Spectral in space; first order in dt | Reuses `spectral_grid_convergence` / `pf_dt_halving` |
 | G | 3D reproduces 2D statistics | The contract's gate 4 | Reuses the np-invariance machinery |
 | H | Application anchor | GB bubble **dihedral angle**: `gamma_GB = 2 gamma_s cos(theta)`, a classic analytic result | Wrong GB/bubble energetics; spurious third phase |
+| I | **Classical nucleation** | The Recommended Practices guide gives exact numbers for a simple nucleus: driving force `Delta f = sqrt(2)/30`, interface energy `gamma = (1/3) sqrt(2)`, hence critical radius `r_c = gamma / Delta f = 10` in 2D (`2 gamma / Delta f = 20` in 3D). *"Ideally, the radius would remain constant with time."* | Interface-energy calibration; curvature-driven kinetics; a nucleus that shrinks or grows instead of holding |
+| J | Manufactured solutions | The project already has MMS for CH and AC; PFHub **BM7** is the community's MMS-for-Allen–Cahn benchmark | Order of accuracy of the discretisation |
+
+Layer I is worth calling out because it is the cheapest *physically meaningful* gate in the
+set: two exact constants (`Delta f`, `gamma`), one derived radius, and a property to hold
+(a nucleus at `r_c` stays put) rather than a value to match. It also tests the curvature
+term, which no other layer here exercises.
 
 **Layer B needs a negative control, and it is the strongest test in the set.** Keep the
 single-composition (WBM-style) variant as a *deliberately wrong* model and require it to
@@ -286,23 +359,35 @@ print both and gate only on `F`.
 
 ## 7. Decisions needed
 
-1. **Approve the matched-susceptibility restriction for M3** (§3, §5.5). It is what makes
-   the operator exactly representable by the existing spectral split, and it is a standard
-   modelling assumption — but it *is* a restriction on the physics, so it is your call.
-2. **Approve `derived_field` as the single interface addition** (§5.3). Public interface,
-   defaulted to false, so it is additive.
-3. **Approve the `grand_potential` schema block** (§5.1). Additive; all nine existing
-   declarations must keep generating byte-identical code, and that is a gate.
-4. **Confirm the open convention questions** carried over from the audit, now that they
-   bind: are `f` and `kappa` non-dimensional by convention or dimensional? Should the grid
-   be mandatory in the free-energy JSON? Grand-potential makes both answerable in one place
-   rather than case by case.
+The literature check in §1.1 has narrowed this from four questions to two-and-a-half.
+
+1. **Matched-susceptibility restriction for M3** — *now much easier to answer*. MOOSE's
+   `GrandPotentialPFM` ships exactly this (equal-curvature parabolas, unequal offsets), so it
+   is the standard practical choice rather than a restriction we are imposing. It is still
+   your call because it *is* a restriction on the physics, and because M3 would then pass its
+   gates without ever exercising a variable-coefficient μ operator.
+2. **`derived_field` as the single interface addition** — MOOSE reaches the same information
+   through named material properties; a string-keyed diagnostic is the spectral-code
+   equivalent. Still a public interface change, so still needs sign-off.
+3. **The `grand_potential` schema block** — MOOSE requires one free energy expression per
+   phase and auto-differentiates it symbolically, which is what §5.1 proposes and what the
+   codegen already does. All nine existing declarations must keep generating byte-identical
+   code, and that is a gate.
+4. **The two open convention questions** carried over from the audit, still unanswered by
+   anything I found: are `f` and `kappa` non-dimensional by convention or dimensional?
+   Should the grid be mandatory in the free-energy JSON? Grand-potential makes both
+   answerable in one place rather than case by case.
 
 ## 8. Risks
 
-- **The negative control is the expensive part.** A WBM-style variant is a second model
-  implementation whose only purpose is to fail. It is worth it — but it doubles the M3
-  codegen work, and if it is dropped the δ-independence test loses most of its value.
+- **The negative control is the expensive part — but the literature offers two ways to pay
+  for it.** Option A is the deliberately-wrong single-composition (WBM-style) variant. Option
+  B is the *honest* second method: implement the KKS route as MOOSE does (a per-point Newton
+  solve on `c_a` via a kernel) and cross-check the two, which is the comparison the NIST
+  guide recommends and which also tells us what the grand-potential formulation actually
+  buys in accuracy and cost. Option B is more work but produces something reusable; Option A
+  produces only a control. **If neither is built, layer B loses most of its value** — a
+  δ-insensitivity test with nothing that fails it proves very little.
 - **Matched χ hides the hard case.** M3 will pass its gates without ever exercising a
   variable-coefficient μ operator, so the general case must not be assumed to be "nearly
   done" once M3 closes.
