@@ -307,3 +307,12 @@ set_tests_properties(docs.doxygen_clean PROPERTIES TIMEOUT 300)
 add_test(NAME codegen.baseline_identical
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_baseline.sh)
 set_tests_properties(codegen.baseline_identical PROPERTIES TIMEOUT 300)
+
+# --- grand-potential codegen refusals ---------------------------------------
+# The interesting logic in the M3 schema is what it REFUSES: a non-invertible
+# f, unequal susceptibilities (M3b), a composition-dependent chi, an
+# interpolation that does not sum to 1, and an undeclared parameter name. Each
+# is a claim about behaviour, so each gets a case that must trip it.
+add_test(NAME codegen.grand_potential_refusals
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_refusals.sh)
+set_tests_properties(codegen.grand_potential_refusals PROPERTIES TIMEOUT 300)

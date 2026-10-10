@@ -141,6 +141,151 @@ def resolve(params, value):
     return float(value)
 
 
+class CodegenError(Exception):
+    r"""A declaration the generator refuses, with a reason to show the user."""
+
+
+## The composition symbol inside a phase free energy, and its conjugate.
+## A phase declares `f` as a function of `c` ALONE: the Legendre transform is
+## per phase, so it cannot be taken of a lumped expression -- which is why the
+## grand-potential schema carries per-phase f rather than reusing `helmholtz`.
+COMPOSITION = sp.Symbol("c", real=True)
+MU = sp.Symbol("mu", real=True)
+
+
+def build_grand_potential(spec, params, fields):
+    r"""Derive the grand-potential quantities, or refuse with a reason.
+
+    The symbolic job, and the three refusals that keep it honest:
+
+      * ``f'(c) = mu`` must invert to a SINGLE closed form. A general free
+        energy does not: sympy returns several roots, or a ``RootOf``. Falling
+        back to a runtime root find would bury a per-cell Newton solve in a hot
+        loop, so it is refused here instead.
+      * The phases must have EQUAL susceptibility ``chi = 1/f''``. That is the
+        approved M3 restriction; unequal chi makes the mu operator
+        variable-coefficient, which is milestone M3b and must not be generated
+        silently.
+      * The interpolation functions must sum to 1, or the bulk contributions are
+        double counted.
+
+    \param spec   The whole declaration.
+    \param params Declared parameter table (name -> value).
+    \param fields Order-parameter field names, in layout order.
+    \return Dict of derived sympy expressions and names.
+    \raises CodegenError On any refusal, naming the cause.
+    """
+    gp = spec["grand_potential"]
+    phases = gp.get("phases", {})
+    interp = gp.get("interpolation", {})
+    if len(phases) < 2:
+        raise CodegenError(
+            "grand_potential needs at least two phases, got {}.".format(
+                len(phases)))
+    if set(interp) != set(phases):
+        raise CodegenError(
+            "grand_potential: 'interpolation' must name exactly the declared "
+            "phases {}; got {}.".format(sorted(phases), sorted(interp)))
+
+    # A phase f may reference parameters BY NAME (unlike `helmholtz`, whose
+    # existing declarations inline their numbers). Resolve them to numbers
+    # before deriving, so the emitted code inlines constants exactly as the rest
+    # of the generator does.
+    #
+    # Match by NAME, not by symbol identity: `sympify` creates its free symbols
+    # with default assumptions, so `Symbol("chi")` from the parser is NOT equal
+    # to a `Symbol("chi", real=True)` we construct ourselves.
+    syms = {f: sp.Symbol(f, real=True) for f in fields}
+
+    derived = {}
+    for pname, pdef in phases.items():
+        if "f" not in pdef:
+            raise CodegenError(
+                "grand_potential phase {!r} declares no 'f'.".format(pname))
+        expr = sp.sympify(pdef["f"], locals=dict(syms, c=COMPOSITION))
+        unknown = expr.free_symbols - {COMPOSITION} - set(syms.values())
+        bad = [u for u in unknown if str(u) not in params]
+        if bad:
+            raise CodegenError(
+                "grand_potential phase {!r}: 'f' mentions {} which is neither a "
+                "declared parameter nor the composition symbol 'c'.".format(
+                    pname, ", ".join(sorted(str(u) for u in bad))))
+        f_expr = sp.expand(expr.subs({u: float(params[str(u)]) for u in unknown}))
+
+        if COMPOSITION not in f_expr.free_symbols:
+            raise CodegenError(
+                "grand_potential phase {!r}: 'f' does not depend on 'c', so "
+                "f'(c) = mu cannot be inverted.".format(pname))
+
+        fpp = sp.diff(f_expr, COMPOSITION, 2)
+        roots = sp.solve(sp.Eq(sp.diff(f_expr, COMPOSITION), MU), COMPOSITION)
+        if len(roots) != 1:
+            raise CodegenError(
+                "grand_potential phase {!r}: f'(c) = mu has {} roots, not one, "
+                "so the local-equilibrium solve would be ambiguous. Use a free "
+                "energy with a single-valued inverse (a parabola does).".format(
+                    pname, len(roots)))
+        c_of_mu = sp.simplify(roots[0])
+        if c_of_mu.atoms(sp.RootOf):
+            raise CodegenError(
+                "grand_potential phase {!r}: f'(c) = mu has NO CLOSED FORM "
+                "(sympy returned a RootOf). A runtime root find is deliberately "
+                "not generated: it would hide a per-cell Newton solve in the "
+                "inner loop. Use a free energy that inverts in closed form."
+                .format(pname))
+
+        derived[pname] = {
+            "f": f_expr,
+            "c_of_mu": sp.expand(c_of_mu),
+            "omega": sp.expand(sp.simplify(
+                f_expr.subs(COMPOSITION, c_of_mu) - MU * c_of_mu)),
+            "chi": sp.simplify(1 / fpp),
+        }
+
+    # M3 is restricted to matched susceptibilities: that is what keeps the mu
+    # operator constant-coefficient, and therefore exactly diagonal in Fourier
+    # space. Unequal chi is milestone M3b.
+    ref_name = next(iter(derived))
+    ref_chi = derived[ref_name]["chi"]
+    for pname, d in derived.items():
+        if d["chi"].free_symbols:
+            raise CodegenError(
+                "grand_potential phase {!r}: the susceptibility 1/f'' = {} "
+                "depends on the composition, so it is not a constant. Only "
+                "constant susceptibilities are supported.".format(
+                    pname, d["chi"]))
+        if sp.simplify(d["chi"] - ref_chi) != 0:
+            raise CodegenError(
+                "grand_potential: the phases have UNEQUAL susceptibilities "
+                "({} gives {}, {} gives {}). M3 is restricted to matched chi; "
+                "unequal chi makes the mu operator variable-coefficient and is "
+                "milestone M3b -- see docs/DEVELOPMENT_PLAN.md and "
+                "docs/DESIGN_M3_GRAND_POTENTIAL.md section 5.5.".format(
+                    ref_name, ref_chi, pname, d["chi"]))
+
+    h_exprs = {p: sp.sympify(h, locals=syms) for p, h in interp.items()}
+    h_sum = sp.simplify(sum(h_exprs.values()) - 1)
+    if h_sum != 0:
+        raise CodegenError(
+            "grand_potential: the interpolation functions must sum to 1; their "
+            "sum minus 1 simplifies to {}.".format(h_sum))
+
+    interp_out = {}
+    for pname, h_expr in h_exprs.items():
+        deps = h_expr.free_symbols & set(syms.values())
+        if len(deps) != 1:
+            raise CodegenError(
+                "grand_potential interpolation {!r} depends on {} order "
+                "parameters; exactly one is required.".format(
+                    pname, len(deps)))
+        phi = next(iter(deps))
+        interp_out[pname] = {"h": h_expr, "dh": sp.diff(h_expr, phi),
+                             "order_parameter": phi}
+
+    return {"phases": derived, "interpolation": interp_out,
+            "chi": ref_chi}
+
+
 def render_source_fn(cname, fields, source):
     r"""Emit the optional manufactured-source member (or nothing).
 
@@ -475,11 +620,19 @@ namespace generated {{
 def main():
     r"""Codegen entry point: one JSON in, one generated `.h`/`.cxx` pair out.
 
+    `--check` validates a declaration and reports what would be derived, without
+    emitting anything. It exists so the symbolic layer -- and in particular its
+    REFUSALS -- can be tested directly.
+
     \return 0 on success, 1 when the declaration is rejected.
     """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("json_path", help="Input free-energy JSON")
-    p.add_argument("out_dir", help="Output directory for generated sources")
+    p.add_argument("out_dir", nargs="?",
+                   help="Output directory for generated sources (omitted with "
+                        "--check)")
+    p.add_argument("--check", action="store_true",
+                   help="Validate and report; emit nothing")
     args = p.parse_args()
 
     with open(args.json_path) as f:
@@ -494,6 +647,31 @@ def main():
     if not fields:
         sys.stderr.write("ERROR: free energy declares no fields.\n")
         return 1
+
+    # Grand-potential declarations are validated here and EMITTED ELSEWHERE --
+    # the Model emission for them is not implemented yet, and refusing is the
+    # only honest option: a generated subclass that omitted the mu equation
+    # would compile and silently solve the wrong problem.
+    if "grand_potential" in spec:
+        try:
+            gp = build_grand_potential(spec, params, fields)
+        except CodegenError as e:
+            sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
+            return 1
+        if not args.check:
+            sys.stderr.write(
+                "ERROR: free energy {!r}: the grand-potential Model emission is "
+                "not implemented yet (M3 step 2). The declaration VALIDATES -- "
+                "run with --check to see what it derives.\n".format(name))
+            return 1
+        sys.stdout.write(
+            "OK {}: {} phases, chi = {}, mu-equilibrium target = {}\n".format(
+                name, len(gp["phases"]), gp["chi"],
+                "see DESIGN_M3_GRAND_POTENTIAL.md section 3"))
+        for pname, d in gp["phases"].items():
+            sys.stdout.write("   {}: c(mu) = {}\n".format(pname, d["c_of_mu"]))
+            sys.stdout.write("   {}: omega(mu) = {}\n".format(pname, d["omega"]))
+        return 0
 
     bulk_str = spec.get("helmholtz", spec.get("bulk"))
     if bulk_str is None:

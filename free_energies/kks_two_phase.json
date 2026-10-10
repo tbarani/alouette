@@ -1,0 +1,55 @@
+{
+  "_comment": [
+    "First grand-potential (KKS/Plapp) declaration -- M3.",
+    "See docs/DESIGN_M3_GRAND_POTENTIAL.md.",
+    "",
+    "Both phases are parabolas with the SAME curvature (chi = 0.5), which is the",
+    "approved M3 restriction: equal susceptibility keeps the mu operator exactly",
+    "diagonal in Fourier space. The offsets differ (Ka = 0, Kb = 0.3), so the",
+    "common-tangent equilibrium is at the non-trivial",
+    "    mu* = (Ka - Kb) / (ca - cb) = (0 - 0.3) / (0.2 - 0.8) = 0.5",
+    "which is what gate 1 tests. mu = 0 would be the degenerate equal-offset case",
+    "and would never exercise the offset handling.",
+    "",
+    "For a grand-potential declaration 'helmholtz' is the PHI-ONLY part (the",
+    "barrier). The full Helmholtz density is",
+    "    f(phi, c) = helmholtz + sum_alpha h_alpha(phi) f_alpha(c)",
+    "so the bulk free energy is derived from the phases and the interpolation",
+    "rather than declared twice."
+  ],
+
+  "name": "kks_two_phase",
+  "nonconserved": ["phi", "mu"],
+  "conserved": [],
+
+  "parameters": {
+    "chi": 0.5,
+    "ca": 0.2,
+    "cb": 0.8,
+    "Ka": 0.0,
+    "Kb": 0.3,
+    "W": 1.0,
+    "kappa": 2.0,
+    "L": 5.0,
+    "M": 1.0,
+    "S": 4.0
+  },
+
+  "helmholtz": "W * phi**2 * (1 - phi)**2",
+  "gradient_coeff": {"phi": "kappa"},
+  "mobility": {"phi": "L"},
+  "stabilization": {"phi": "S"},
+
+  "grand_potential": {
+    "composition_field": "mu",
+    "phases": {
+      "alpha": {"f": "(c - ca)**2 / (2*chi) + Ka"},
+      "beta": {"f": "(c - cb)**2 / (2*chi) + Kb"}
+    },
+    "interpolation": {
+      "alpha": "phi**3 * (10 - 15*phi + 6*phi**2)",
+      "beta": "1 - phi**3 * (10 - 15*phi + 6*phi**2)"
+    },
+    "mobility": "M"
+  }
+}
