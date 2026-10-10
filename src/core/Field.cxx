@@ -66,8 +66,11 @@ std::size_t linear_index(int Nx, int Ny, int i, int j, int k) {
 }
 
 void check_extents(int Nx, int Ny, int Nz) {
-  if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
-    throw std::invalid_argument("Field: extents must be positive");
+  // Zero is allowed: with a pencil decomposition a rank can own no cells (the
+  // decomposition split an axis with fewer points than there are ranks), and an
+  // empty rank must be representable rather than fatal. Negative is a bug.
+  if (Nx < 0 || Ny < 0 || Nz < 0) {
+    throw std::invalid_argument("Field: extents must be non-negative");
   }
 }
 

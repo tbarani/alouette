@@ -9,6 +9,11 @@ namespace alouette {
 namespace detail {
 
 void run_2d(int Nx, int Ny, Kernel2D kernel, void* ctx) {
+  // A rank with an empty slab runs no iterations. Guarding here (rather than
+  // relying on Kokkos) keeps an idle rank a no-op instead of an assertion.
+  if (Nx <= 0 || Ny <= 0) {
+    return;
+  }
   // M0 runs the kernel on the host (OpenMP build): individual element writes
   // go through Field::host, so a host execution space is what we want. The
   // M7 GPU path will revisit this with a device-aware design.
@@ -20,6 +25,9 @@ void run_2d(int Nx, int Ny, Kernel2D kernel, void* ctx) {
 }
 
 void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx) {
+  if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
+    return;
+  }
   Kokkos::parallel_for(
       "alouette::run_3d",
       Kokkos::MDRangePolicy<Kokkos::DefaultHostExecutionSpace, Kokkos::Rank<3>>(

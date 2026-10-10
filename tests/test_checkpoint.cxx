@@ -24,6 +24,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/Model.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_double_well_ch.h"
@@ -35,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -273,6 +275,53 @@ int worker_badgrid(const std::string& path) {
   return rc_all;
 }
 
+
+// Scenario: ABM restart fidelity. The extrapolation history is deliberately NOT
+// part of the checkpoint (see AdamsBashforthMoulton::load_checkpoint -- Nhat =
+// P_a*FFT(n_a) with P_a = -M k^2 is not invertible, so it cannot be recovered
+// from a stored state). A restarted order>1 ABM run therefore re-initialises the
+// multistep scheme and is close to, but NOT bit-identical to, the uninterrupted
+// run. This mode MEASURES the deviation and records it, so the limitation has a
+// number attached instead of a hand-wave.
+int worker_abm(const std::string& path) {
+  constexpr int kOrder = 2;
+  auto run = [&](bool split) {
+    alouette::generated::FreeEnergy_double_well_ch model;
+    alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    auto make = [&]() {
+      auto s = std::make_unique<alouette::AdamsBashforthMoulton>(grid, model, kDt);
+      s->set_predictor_order(kOrder);
+      s->set_corrector_steps(0);
+      return s;
+    };
+    if (!split) {
+      auto s = make();
+      init_ic(*s);
+      for (int n = 0; n < kSteps; ++n) s->step();
+      return measure(*s);
+    }
+    {
+      auto s = make();
+      init_ic(*s);
+      for (int n = 0; n < kHalf; ++n) s->step();
+      s->save_checkpoint(path);
+    }
+    auto s = make();
+    s->load_checkpoint(path);
+    for (int n = 0; n < kSteps - kHalf; ++n) s->step();
+    return measure(*s);
+  };
+  const Sig a = run(false);
+  const Sig b = run(true);
+  const double diff = sig_diff(a, b);
+  if (rank0() == 0) {
+    std::printf("  abm order=%d: uninterrupted l2=%.17g restart l2=%.17g "
+                "deviation=%.3e\n", kOrder, a.l2, b.l2, diff);
+    gold::record("checkpoint.abm_restart_deviation", diff);
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -289,6 +338,8 @@ int main(int argc, char** argv) {
       rc = worker_write(path);
     } else if (mode == "badgrid") {
       rc = worker_badgrid(path);
+    } else if (mode == "abm") {
+      rc = worker_abm(path);
     } else {
       std::fprintf(stderr, "unknown worker mode %s\n", mode.c_str());
     }
@@ -323,6 +374,9 @@ int main(int argc, char** argv) {
   ok &= run(4, "write", ckpt_w4, false);
   ok &= run(1, "read", ckpt_w4, false);
   ok &= run(1, "badgrid", ckpt_w4, false);
+  // ABM restart fidelity: a measurement, not a gate (the deviation is expected
+  // to be non-zero because the multistep history is not checkpointed).
+  ok &= run(1, "abm", "ckpt_abm.h5", false);
 
   if (ok) {
     std::printf("PASS: checkpoint/restart (exact at np=1 and np=4, portable "

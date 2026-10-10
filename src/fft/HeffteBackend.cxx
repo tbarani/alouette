@@ -57,25 +57,27 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
   const std::array<int, 3> pgrid =
       (Nz == 1) ? std::array<int, 3>{1, np, 1} : std::array<int, 3>{1, 1, np};
 
-  // Two independent constraints, and BOTH are hard.
+  // The axes the pencils SPAN (x for 2D, the x-y plane for 3D) must have at
+  // least np points, because heFFTe reshapes the pencils across all ranks to
+  // run the remaining 1-D transforms.
   //
-  //  * The SPLIT axis (y for 2D, z for 3D) must have at least np points.
-  //    Otherwise some ranks get an empty pencil -- and this build cannot
-  //    represent an empty rank, because Field requires positive extents. The
-  //    run then aborts deep inside the integrator with a message about Field
-  //    extents rather than anything about the decomposition. Measured: Ny=2
-  //    with np=4 throws "Field: extents must be positive" on ranks 2 and 3.
-  //  * The axes the pencils SPAN (x for 2D, the x-y plane for 3D) must also
-  //    have at least np points, because heFFTe reshapes the pencils across all
-  //    ranks to run the remaining 1-D transforms.
+  // The SPLIT axis (y for 2D, z for 3D) is bounded too, but for a different
+  // reason: it is a limitation of heFFTe, not of this code. Everything on our
+  // side now REPRESENTS an empty rank -- Field accepts a zero extent,
+  // for_each_* is a no-op on an empty slab, the writers and the checkpoint skip
+  // it, and lyapunov() reduces zero contributions. But heFFTe's
+  // compute_transform SEGFAULTS on a rank whose pencil has 0 cells (measured:
+  // np=4 with Ny=2, ranks 2 and 3 get local=(64,0,1) and the transform crashes
+  // inside libheffte). So the decomposition must not create one. Revisit when
+  // heFFTe (or its successor) can transform an empty pencil.
   const int split_extent = (Nz == 1) ? Ny : Nz;
   if (np > split_extent) {
     throw std::invalid_argument(
         "HeffteBackendC2C: the communicator has " + std::to_string(np) +
         " ranks but the decomposition splits an axis with only " +
         std::to_string(split_extent) +
-        " points, which would leave ranks holding an empty pencil; this build "
-        "cannot represent an empty rank, so np <= " +
+        " points. An empty pencil would be needed, and heFFTe's transform "
+        "segfaults on one (measured), so np <= " +
         std::to_string(split_extent) + " is required.");
   }
   if (Nz == 1) {

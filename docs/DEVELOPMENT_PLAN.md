@@ -247,7 +247,24 @@ pick `S` at/above the empirically measured minimum with modest margin.
      partition makes `vtkXMLPImageDataReader` fail), so `write_pvti_mosaic` performs a
      one-row halo exchange. Verified with the real `vtkXMLPImageDataReader`: correct 64×64
      at every np and identical neighbour-jump statistics across np (no seam artifacts).
-- **Not yet done in M2:** 3D CH/AC and checkpoint/restart.
+- **M2 is complete.** 3D CH/AC and checkpoint/restart are both done (checkpoint is a
+  parallel-HDF5 file, `io/Checkpoint.h`; `tests/test_checkpoint.cxx`).
+
+#### Known limitation: the decomposition cannot leave a rank empty
+
+`np` is capped at the SPLIT axis (`Ny` for 2D, `Nz` for 3D), in addition to the span
+bound (`np <= Nx` for 2D, `np <= Nx*Ny` for 3D). This is a **heFFTe limitation, not a
+design choice**: everything on our side now represents an empty rank — `Field` accepts a
+zero extent, `for_each_*` is a no-op on an empty slab, the writers and the checkpoint skip
+an empty rank, and `lyapunov()` reduces zero contributions — but heFFTe's
+`compute_transform` **segfaults** on a rank whose pencil has 0 cells (measured: np=4 with
+Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the transform crashes inside `libheffte`).
+`HeffteBackendC2C` therefore rejects the case up front with a message that says so.
+
+**Consequence for the ≥1024-rank weak-scaling gate:** that gate stays open for two
+reasons now — no hardware here, *and* a grid whose split axis is smaller than the rank
+count cannot be decomposed at all. Revisit when heFFTe (or a replacement backend) can
+transform an empty pencil.
 
 ### M3 — Grand-potential (KKS/Plapp), 2D then 3D
 - Grand-potential `Model` (Legendre transform, `μ`-diffusion, susceptibility from
