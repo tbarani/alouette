@@ -17,15 +17,21 @@
 // is what makes the file readable on a DIFFERENT number of ranks: the file
 // records the global grid, and whoever reads it computes their own offsets.
 //
-// FILE FORMAT (one file):
+// FORMAT. A single HDF5 file written with PARALLEL HDF5 (H5Pset_fapl_mpio), so
+// every rank writes its own hyperslab of one shared dataset:
 //
-//   line 1   ALOUETTE-CHECKPOINT <version> <json_len>\n
-//   then     <json_len> bytes of JSON metadata (UTF-8)
-//   then     the payload: n_fields * nx*ny*nz float64
+//   * root attributes: format_version, nx/ny/nz, lx/ly/lz, time, model,
+//     n_fields, field_name_<i>;
+//   * one dataset per field, named u0, u1, ..., each with the GLOBAL shape
+//     (nz, ny, nx) in C order -- the last axis is the contiguous one, which is
+//     the field's own storage order, so there is no transpose and in h5py a
+//     plane reads as d[k] with shape (ny, nx);
+//   * each rank selects the hyperslab of the global dataspace that it owns.
 //
-// The header is ASCII and self-describing on purpose: `head -c 200` on a
-// checkpoint tells you what is in it, which a bare binary struct would not.
-// The payload is raw float64 so a restart is exact -- no ASCII round-trip.
+// Because the file records the GLOBAL grid and each reader computes its own
+// hyperslab, a checkpoint written on one number of ranks is readable on any
+// other -- the property the bespoke per-rank dumps would have lost. The format
+// is also inspectable with h5dump/h5py.
 //
 // SCOPE / LIMITATION. This stores the *physical* state. A multistep
 // integrator's extrapolation history is a numerical artifact, not state, and

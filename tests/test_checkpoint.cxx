@@ -298,9 +298,9 @@ int main(int argc, char** argv) {
 
   // ---- driver: not an MPI program; it launches workers -------------------
   const std::string self = argv[0];
-  const std::string ckpt_self1 = "ckpt_self_np1.bin";
-  const std::string ckpt_self4 = "ckpt_self_np4.bin";
-  const std::string ckpt_w4 = "ckpt_written_np4.bin";
+  const std::string ckpt_self1 = "ckpt_self_np1.h5";
+  const std::string ckpt_self4 = "ckpt_self_np4.h5";
+  const std::string ckpt_w4 = "ckpt_written_np4.h5";
 
   auto run = [&](int np, const std::string& mode, const std::string& path,
                  bool oversubscribe) {

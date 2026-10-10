@@ -19,6 +19,7 @@ target_link_libraries(alouette_core
     Heffte::Heffte
     MPI::MPI_CXX
     nlohmann_json::nlohmann_json
+    HDF5::HDF5
 )
 
 target_include_directories(alouette_core

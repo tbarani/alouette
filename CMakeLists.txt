@@ -31,6 +31,11 @@ find_package(MPI REQUIRED)
 # JSON for runtime input
 find_package(nlohmann_json 3 REQUIRED)
 
+# HDF5 (parallel) for checkpoints. The spack build is +mpi, and it ships no
+# CMake config in the view, so CMake's own FindHDF5 locates it.
+set(HDF5_PREFER_PARALLEL TRUE)
+find_package(HDF5 REQUIRED COMPONENTS C)
+
 # Local CMake modules (AlouetteCodegen.cmake)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 

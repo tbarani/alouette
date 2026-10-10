@@ -2,14 +2,12 @@
 
 #include "alouette/core/Runtime.h"
 
+#include <hdf5.h>
 #include <mpi.h>
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <cstring>
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,45 +16,144 @@ namespace alouette {
 
 namespace {
 
-constexpr const char* kMagic = "ALOUETTE-CHECKPOINT";
-constexpr int kVersion = 1;
-
-// The largest header line we are willing to parse. The line is
-// "MAGIC version json_len\n" -- a few dozen bytes -- so this is generous; a
-// longer line means the file is not ours.
-constexpr int kMaxHeaderLine = 256;
-
 // reinterpreting because this is the documented void* <-> MPI_Comm boundary
 // (keeps mpi.h out of the public headers).
 MPI_Comm as_comm(void* comm) {
   return (comm == nullptr) ? MPI_COMM_WORLD : reinterpret_cast<MPI_Comm>(comm);
 }
 
-std::string make_header(const CheckpointInfo& info) {
-  nlohmann::json j;
-  j["magic"] = kMagic;
-  j["version"] = kVersion;
-  j["nx"] = info.nx;
-  j["ny"] = info.ny;
-  j["nz"] = info.nz;
-  j["lx"] = info.lx;
-  j["ly"] = info.ly;
-  j["lz"] = info.lz;
-  j["n_fields"] = info.n_fields;
-  j["time"] = info.time;
-  j["model"] = info.model;
-  j["field_names"] = info.field_names;
-  j["dtype"] = "float64";
-  const std::string body = j.dump();
-  return std::string(kMagic) + " " + std::to_string(kVersion) + " " +
-         std::to_string(body.size()) + "\n" + body;
+// Format 1 was the bespoke binary layout; 2 is HDF5.
+constexpr int kFormatVersion = 2;
+
+void fail(const std::string& what) {
+  throw std::runtime_error("checkpoint: HDF5 failed to " + what);
 }
 
-// Global row-major linear index of this rank's local (0,0,0).
-long long linear_offset(const OutputGrid& g) {
-  return ((static_cast<long long>(g.local_z0) * g.global_ny) + g.local_y0) *
-             g.global_nx +
-         g.local_x0;
+// HDF5 reports failure as a negative id.
+hid_t require(hid_t id, const std::string& what) {
+  if (id < 0) {
+    fail(what);
+  }
+  return id;
+}
+
+// Every HDF5 call that returns a status goes through this.
+void check(herr_t status, const std::string& what) {
+  if (status < 0) {
+    fail(what);
+  }
+}
+
+// RAII for an HDF5 handle. The closer is supplied explicitly because HDF5 needs
+// a different one per kind (H5Fclose for files, H5Sclose for dataspaces,
+// H5Pclose for property lists, H5Aclose for attributes, H5Tclose for types,
+// H5Oclose for objects) -- a generic "close by id" silently does the wrong
+// thing for a file or a dataspace.
+class H5Id {
+ public:
+  H5Id() = default;
+  H5Id(hid_t id, herr_t (*closer)(hid_t)) : id_(id), closer_(closer) {}
+  ~H5Id() { close(); }
+  H5Id(const H5Id&) = delete;
+  H5Id& operator=(const H5Id&) = delete;
+  H5Id(H5Id&& o) noexcept : id_(o.id_), closer_(o.closer_) {
+    o.id_ = -1;
+    o.closer_ = nullptr;
+  }
+  H5Id& operator=(H5Id&& o) noexcept {
+    if (this != &o) {
+      close();
+      id_ = o.id_;
+      closer_ = o.closer_;
+      o.id_ = -1;
+      o.closer_ = nullptr;
+    }
+    return *this;
+  }
+  hid_t get() const { return id_; }
+  void close() {
+    if (id_ >= 0 && closer_ != nullptr) {
+      closer_(id_);
+    }
+    id_ = -1;
+    closer_ = nullptr;
+  }
+
+ private:
+  hid_t id_{-1};
+  herr_t (*closer_)(hid_t){nullptr};
+};
+
+void write_double_attr(hid_t loc, const char* name, double value) {
+  H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
+             H5Sclose);
+  H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_DOUBLE, space.get(),
+                               H5P_DEFAULT, H5P_DEFAULT),
+                    std::string("create attribute ") + name),
+            H5Aclose);
+  check(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value), name);
+}
+
+void write_int_attr(hid_t loc, const char* name, int value) {
+  H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
+             H5Sclose);
+  H5Id attr(require(H5Acreate2(loc, name, H5T_NATIVE_INT, space.get(),
+                               H5P_DEFAULT, H5P_DEFAULT),
+                    std::string("create attribute ") + name),
+            H5Aclose);
+  check(H5Awrite(attr.get(), H5T_NATIVE_INT, &value), name);
+}
+
+void write_string_attr(hid_t loc, const char* name, const std::string& value) {
+  H5Id strtype(require(H5Tcopy(H5T_C_S1), "copy a string type"), H5Tclose);
+  check(H5Tset_size(strtype.get(), H5T_VARIABLE), "size a string type");
+  H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
+             H5Sclose);
+  H5Id attr(require(H5Acreate2(loc, name, strtype.get(), space.get(),
+                               H5P_DEFAULT, H5P_DEFAULT),
+                    std::string("create attribute ") + name),
+            H5Aclose);
+  const char* p = value.c_str();
+  check(H5Awrite(attr.get(), strtype.get(), &p), name);
+}
+
+double read_double_attr(hid_t loc, const char* name) {
+  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
+  if (attr.get() < 0) {
+    throw std::runtime_error(std::string("checkpoint: missing attribute ") +
+                             name);
+  }
+  double v = 0.0;
+  check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
+  return v;
+}
+
+int read_int_attr(hid_t loc, const char* name) {
+  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
+  if (attr.get() < 0) {
+    throw std::runtime_error(std::string("checkpoint: missing attribute ") +
+                             name);
+  }
+  int v = 0;
+  check(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
+  return v;
+}
+
+std::string read_string_attr(hid_t loc, const char* name) {
+  H5Id strtype(require(H5Tcopy(H5T_C_S1), "copy a string type"), H5Tclose);
+  check(H5Tset_size(strtype.get(), H5T_VARIABLE), "size a string type");
+  H5Id attr(H5Aopen(loc, name, H5P_DEFAULT), H5Aclose);
+  if (attr.get() < 0) {
+    throw std::runtime_error(std::string("checkpoint: missing attribute ") +
+                             name);
+  }
+  char* raw = nullptr;
+  check(H5Aread(attr.get(), strtype.get(), &raw), name);
+  const std::string out = (raw != nullptr) ? raw : "";
+  if (raw != nullptr) {
+    H5free_memory(raw);
+  }
+  return out;
 }
 
 void check_close(const char* what, double got, double want) {
@@ -68,86 +165,39 @@ void check_close(const char* what, double got, double want) {
   }
 }
 
-// Parse the metadata JSON that all ranks need. Rank 0 reads it from the file
-// and broadcasts it; the others just receive.
-std::string read_header_json(MPI_File fh, int rank, MPI_Comm comm,
-                             long long& header_len) {
-  std::string body;
-  long long json_len = 0;
+std::string field_dataset(int a) { return "u" + std::to_string(a); }
 
-  if (rank == 0) {
-    MPI_Offset file_size = 0;
-    if (MPI_File_get_size(fh, &file_size) != MPI_SUCCESS) {
-      throw std::runtime_error("read_checkpoint: cannot size the file");
-    }
-    if (file_size < static_cast<MPI_Offset>(kMaxHeaderLine)) {
-      // Fine -- the line is short; we just cannot read a full buffer.
-    }
-
-    char buf[kMaxHeaderLine];
-    const int want = static_cast<int>(
-        std::min<MPI_Offset>(file_size, static_cast<MPI_Offset>(kMaxHeaderLine)));
-    int got = 0;
-    if (want > 0) {
-      MPI_Status st;
-      if (MPI_File_read_at(fh, 0, buf, want, MPI_CHAR, &st) != MPI_SUCCESS) {
-        throw std::runtime_error("read_checkpoint: cannot read the header");
-      }
-      MPI_Get_count(&st, MPI_CHAR, &got);
-    }
-    if (got <= 0) {
-      throw std::runtime_error("read_checkpoint: the file is empty");
-    }
-
-    const void* nl = std::memchr(buf, '\n', static_cast<std::size_t>(got));
-    if (nl == nullptr) {
-      throw std::runtime_error(
-          "read_checkpoint: no header line (not an alouette checkpoint?)");
-    }
-    const long long line_len =
-        static_cast<const char*>(nl) - buf + 1;  // include the '\n'
-
-    char magic[kMaxHeaderLine] = {};
-    int version = 0;
-    long long declared = 0;
-    // The line is "MAGIC version json_len"; MAGIC has no spaces.
-    if (std::sscanf(buf, "%255s %d %lld", magic, &version, &declared) != 3) {
-      throw std::runtime_error("read_checkpoint: malformed header line");
-    }
-    if (std::strcmp(magic, kMagic) != 0) {
-      throw std::runtime_error(
-          std::string("read_checkpoint: not an alouette checkpoint (magic '") +
-          magic + "')");
-    }
-    if (version != kVersion) {
-      throw std::runtime_error("read_checkpoint: unsupported version " +
-                               std::to_string(version) + " (this build reads " +
-                               std::to_string(kVersion) + ")");
-    }
-    if (declared <= 0 || line_len + declared > file_size) {
-      throw std::runtime_error("read_checkpoint: header claims " +
-                               std::to_string(declared) +
-                               " bytes of metadata, which does not fit the file");
-    }
-
-    header_len = line_len + declared;
-    json_len = declared;
-    body.resize(static_cast<std::size_t>(json_len));
-    MPI_Status st;
-    if (MPI_File_read_at(fh, static_cast<MPI_Offset>(line_len), body.data(),
-                         static_cast<int>(json_len), MPI_CHAR,
-                         &st) != MPI_SUCCESS) {
-      throw std::runtime_error("read_checkpoint: cannot read the metadata");
-    }
+// A (nz, ny, nx) memory dataspace for this rank's slab, or H5S_NULL when the
+// rank owns no cells (a 0-length dimension is legal but a 0 hyperslab count is
+// not, so an empty rank selects nothing and is handed a dummy buffer).
+H5Id slab_memory_space(int lnx, int lny, int lnz) {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    return H5Id(require(H5Screate(H5S_NULL), "create a null dataspace"),
+                H5Sclose);
   }
+  const hsize_t mdims[3] = {static_cast<hsize_t>(lnz),
+                            static_cast<hsize_t>(lny),
+                            static_cast<hsize_t>(lnx)};
+  return H5Id(require(H5Screate_simple(3, mdims, nullptr),
+                      "create the memory dataspace"),
+              H5Sclose);
+}
 
-  MPI_Bcast(&header_len, 1, MPI_LONG_LONG, 0, comm);
-  MPI_Bcast(&json_len, 1, MPI_LONG_LONG, 0, comm);
-  if (rank != 0) {
-    body.resize(static_cast<std::size_t>(json_len));
+void select_slab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
+                 int lnz) {
+  if (lnx <= 0 || lny <= 0 || lnz <= 0) {
+    check(H5Sselect_none(fspace), "select nothing");
+    return;
   }
-  MPI_Bcast(body.data(), static_cast<int>(json_len), MPI_CHAR, 0, comm);
-  return body;
+  const hsize_t start[3] = {static_cast<hsize_t>(grid.local_z0),
+                            static_cast<hsize_t>(grid.local_y0),
+                            static_cast<hsize_t>(grid.local_x0)};
+  const hsize_t count[3] = {static_cast<hsize_t>(lnz),
+                            static_cast<hsize_t>(lny),
+                            static_cast<hsize_t>(lnx)};
+  check(H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start, nullptr, count,
+                            nullptr),
+        "select the slab");
 }
 
 }  // namespace
@@ -156,10 +206,6 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
                       const std::string& model, void* mpi_comm) {
   MPI_Comm comm = as_comm(mpi_comm);
-  int rank = 0;
-  int np = 1;
-  MPI_Comm_rank(comm, &rank);
-  MPI_Comm_size(comm, &np);
 
   if (fields.empty()) {
     throw std::invalid_argument("write_checkpoint: no fields to save");
@@ -167,16 +213,14 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   if (grid.global_nx <= 0 || grid.global_ny <= 0 || grid.global_nz <= 0) {
     throw std::invalid_argument("write_checkpoint: global extents must be > 0");
   }
-
-  // All fields must be the same shape: the payload is one flat global array
-  // per field, and the reader assumes a single slab geometry for all of them.
   const Field<double>* first = fields.front().data;
   if (first == nullptr) {
     throw std::invalid_argument("write_checkpoint: null field");
   }
   for (const NamedField& f : fields) {
     if (f.data == nullptr) {
-      throw std::invalid_argument("write_checkpoint: null field '" + f.name + "'");
+      throw std::invalid_argument("write_checkpoint: null field '" + f.name +
+                                  "'");
     }
     if (f.data->extent(0) != first->extent(0) ||
         f.data->extent(1) != first->extent(1) ||
@@ -185,7 +229,6 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
           "write_checkpoint: all fields must share one slab shape");
     }
   }
-
   const int lnx = first->extent(0);
   const int lny = first->extent(1);
   const int lnz = first->extent(2);
@@ -196,179 +239,174 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
         "write_checkpoint: the local slab does not fit the global grid");
   }
 
-  CheckpointInfo info;
-  info.nx = grid.global_nx;
-  info.ny = grid.global_ny;
-  info.nz = grid.global_nz;
-  info.lx = grid.lx;
-  info.ly = grid.ly;
-  info.lz = grid.lz;
-  info.n_fields = static_cast<int>(fields.size());
-  info.time = time;
-  info.model = model;
-  info.field_names.reserve(fields.size());
-  for (const NamedField& f : fields) {
-    info.field_names.push_back(f.name);
+  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
+            H5Pclose);
+  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+        "enable parallel file access");
+  H5Id file(require(H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
+                              fapl.get()),
+                    "create " + path),
+            H5Fclose);
+
+  // ---- metadata, as attributes on the root group ------------------------
+  write_int_attr(file.get(), "format_version", kFormatVersion);
+  write_int_attr(file.get(), "nx", grid.global_nx);
+  write_int_attr(file.get(), "ny", grid.global_ny);
+  write_int_attr(file.get(), "nz", grid.global_nz);
+  write_double_attr(file.get(), "lx", grid.lx);
+  write_double_attr(file.get(), "ly", grid.ly);
+  write_double_attr(file.get(), "lz", grid.lz);
+  write_double_attr(file.get(), "time", time);
+  write_string_attr(file.get(), "model", model);
+  write_int_attr(file.get(), "n_fields", static_cast<int>(fields.size()));
+  for (std::size_t a = 0; a < fields.size(); ++a) {
+    write_string_attr(file.get(), ("field_name_" + std::to_string(a)).c_str(),
+                      fields[a].name);
   }
 
-  std::string header;
-  if (rank == 0) {
-    header = make_header(info);
-  }
-  long long header_len = static_cast<long long>(header.size());
-  MPI_Bcast(&header_len, 1, MPI_LONG_LONG, 0, comm);
+  // ---- the data ---------------------------------------------------------
+  // Datasets are (nz, ny, nx) in C order, so the LAST axis is the contiguous
+  // one -- the field's own storage order (i fastest). No transpose, and in
+  // h5py a plane reads as d[k] with shape (ny, nx).
+  const hsize_t dims[3] = {static_cast<hsize_t>(grid.global_nz),
+                           static_cast<hsize_t>(grid.global_ny),
+                           static_cast<hsize_t>(grid.global_nx)};
+  H5Id fspace(require(H5Screate_simple(3, dims, nullptr),
+                      "create the dataspace"),
+              H5Sclose);
+  H5Id mspace = slab_memory_space(lnx, lny, lnz);
+  select_slab(fspace.get(), grid, lnx, lny, lnz);
 
-  MPI_File fh;
-  if (MPI_File_open(comm, path.c_str(), MPI_MODE_CREATE | MPI_MODE_WRONLY,
-                    MPI_INFO_NULL, &fh) != MPI_SUCCESS) {
-    throw std::runtime_error("write_checkpoint: cannot open " + path);
-  }
+  H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+            H5Pclose);
+  check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+        "enable collective transfer");
 
-  if (rank == 0) {
-    if (MPI_File_write_at(fh, 0, header.data(),
-                          static_cast<int>(header.size()), MPI_CHAR,
-                          MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-      MPI_File_close(&fh);
-      throw std::runtime_error("write_checkpoint: cannot write the header");
-    }
-  }
-
-  const long long global_cells = static_cast<long long>(info.nx) * info.ny * info.nz;
-  const long long slab_cells = static_cast<long long>(lnx) * lny * lnz;
-  const long long slab_offset = linear_offset(grid);
+  const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
   const double dummy = 0.0;
-  const int count = static_cast<int>(slab_cells);
-
-  for (int a = 0; a < info.n_fields; ++a) {
-    const double* src = (count > 0) ? fields[a].data->data() : &dummy;
-    const MPI_Offset off =
-        static_cast<MPI_Offset>(header_len) * sizeof(char) +
-        static_cast<MPI_Offset>(a) * global_cells * sizeof(double) +
-        static_cast<MPI_Offset>(slab_offset) * sizeof(double);
-    if (MPI_File_write_at_all(fh, off, src, count, MPI_DOUBLE,
-                              MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-      MPI_File_close(&fh);
-      throw std::runtime_error("write_checkpoint: cannot write field " +
-                               std::to_string(a));
-    }
+  for (std::size_t a = 0; a < fields.size(); ++a) {
+    H5Id dset(require(H5Dcreate2(file.get(),
+                                 field_dataset(static_cast<int>(a)).c_str(),
+                                 H5T_NATIVE_DOUBLE, fspace.get(), H5P_DEFAULT,
+                                 H5P_DEFAULT, H5P_DEFAULT),
+                     "create a dataset"),
+              H5Oclose);
+    const void* buf = empty ? static_cast<const void*>(&dummy)
+                            : static_cast<const void*>(fields[a].data->data());
+    check(H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
+                   dxpl.get(), buf),
+          "write a dataset");
   }
-
-  // Truncate anything past the payload: a checkpoint overwritten by a shorter
-  // one would otherwise keep a stale tail and still look well-formed.
-  const MPI_Offset total =
-      static_cast<MPI_Offset>(header_len) +
-      static_cast<MPI_Offset>(info.n_fields) * global_cells * sizeof(double);
-  MPI_File_set_size(fh, total);
-  MPI_File_close(&fh);
 }
 
 CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                void* mpi_comm) {
   MPI_Comm comm = as_comm(mpi_comm);
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
 
   if (fields.empty()) {
     throw std::invalid_argument("read_checkpoint: no fields to fill");
   }
 
-  MPI_File fh;
-  if (MPI_File_open(comm, path.c_str(), MPI_MODE_RDONLY, MPI_INFO_NULL, &fh) !=
-      MPI_SUCCESS) {
+  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
+            H5Pclose);
+  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+        "enable parallel file access");
+  H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
+  if (file.get() < 0) {
     throw std::runtime_error("read_checkpoint: cannot open " + path +
                              " for reading");
   }
 
-  long long header_len = 0;
-  const std::string body = read_header_json(fh, rank, comm, header_len);
-
   CheckpointInfo info;
-  try {
-    const nlohmann::json j = nlohmann::json::parse(body);
-    info.nx = j.at("nx").get<int>();
-    info.ny = j.at("ny").get<int>();
-    info.nz = j.at("nz").get<int>();
-    info.lx = j.at("lx").get<double>();
-    info.ly = j.at("ly").get<double>();
-    info.lz = j.at("lz").get<double>();
-    info.n_fields = j.at("n_fields").get<int>();
-    info.time = j.at("time").get<double>();
-    info.model = j.value("model", std::string());
-    info.field_names = j.value("field_names", std::vector<std::string>());
-  } catch (const std::exception& e) {
-    MPI_File_close(&fh);
-    throw std::runtime_error(
-        std::string("read_checkpoint: cannot parse the metadata: ") + e.what());
+  const int version = read_int_attr(file.get(), "format_version");
+  if (version != kFormatVersion) {
+    throw std::runtime_error("read_checkpoint: unsupported format version " +
+                             std::to_string(version) + " (this build reads " +
+                             std::to_string(kFormatVersion) + ")");
   }
-
-  // ---- validation: refuse a restart that would be silently wrong ----------
-  try {
-    if (info.nx != grid.global_nx || info.ny != grid.global_ny ||
-        info.nz != grid.global_nz) {
-      throw std::runtime_error(
-          "read_checkpoint: grid mismatch (file " + std::to_string(info.nx) +
-          "x" + std::to_string(info.ny) + "x" + std::to_string(info.nz) +
-          ", solver " + std::to_string(grid.global_nx) + "x" +
-          std::to_string(grid.global_ny) + "x" + std::to_string(grid.global_nz) +
-          ")");
-    }
-    check_close("domain length Lx", info.lx, grid.lx);
-    check_close("domain length Ly", info.ly, grid.ly);
-    check_close("domain length Lz", info.lz, grid.lz);
-    if (info.n_fields != static_cast<int>(fields.size())) {
-      throw std::runtime_error(
-          "read_checkpoint: field-count mismatch (file has " +
-          std::to_string(info.n_fields) + ", solver has " +
-          std::to_string(fields.size()) + ")");
-    }
-    for (Field<double>* f : fields) {
-      if (f == nullptr) {
-        throw std::runtime_error("read_checkpoint: null field");
-      }
-      if (f->extent(0) != fields.front()->extent(0) ||
-          f->extent(1) != fields.front()->extent(1) ||
-          f->extent(2) != fields.front()->extent(2)) {
-        throw std::runtime_error(
-            "read_checkpoint: all fields must share one slab shape");
-      }
-    }
-    const int lnx = fields.front()->extent(0);
-    const int lny = fields.front()->extent(1);
-    const int lnz = fields.front()->extent(2);
-    if (grid.local_x0 + lnx > grid.global_nx ||
-        grid.local_y0 + lny > grid.global_ny ||
-        grid.local_z0 + lnz > grid.global_nz) {
-      throw std::runtime_error(
-          "read_checkpoint: the local slab does not fit the global grid");
-    }
-  } catch (...) {
-    MPI_File_close(&fh);
-    throw;
-  }
-
-  const long long global_cells = static_cast<long long>(info.nx) * info.ny * info.nz;
-  const long long slab_cells =
-      static_cast<long long>(fields.front()->extent(0)) *
-      fields.front()->extent(1) * fields.front()->extent(2);
-  const long long slab_offset = linear_offset(grid);
-  double dummy = 0.0;
-  const int count = static_cast<int>(slab_cells);
-
+  info.nx = read_int_attr(file.get(), "nx");
+  info.ny = read_int_attr(file.get(), "ny");
+  info.nz = read_int_attr(file.get(), "nz");
+  info.lx = read_double_attr(file.get(), "lx");
+  info.ly = read_double_attr(file.get(), "ly");
+  info.lz = read_double_attr(file.get(), "lz");
+  info.time = read_double_attr(file.get(), "time");
+  info.model = read_string_attr(file.get(), "model");
+  info.n_fields = read_int_attr(file.get(), "n_fields");
   for (int a = 0; a < info.n_fields; ++a) {
-    double* dst = (count > 0) ? fields[a]->data() : &dummy;
-    const MPI_Offset off =
-        static_cast<MPI_Offset>(header_len) +
-        static_cast<MPI_Offset>(a) * global_cells * sizeof(double) +
-        static_cast<MPI_Offset>(slab_offset) * sizeof(double);
-    if (MPI_File_read_at_all(fh, off, dst, count, MPI_DOUBLE,
-                             MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-      MPI_File_close(&fh);
-      throw std::runtime_error("read_checkpoint: cannot read field " +
-                               std::to_string(a));
+    info.field_names.push_back(read_string_attr(
+        file.get(), ("field_name_" + std::to_string(a)).c_str()));
+  }
+
+  // ---- validation: refuse a restart that would be silently wrong ---------
+  if (info.nx != grid.global_nx || info.ny != grid.global_ny ||
+      info.nz != grid.global_nz) {
+    throw std::runtime_error(
+        "read_checkpoint: grid mismatch (file " + std::to_string(info.nx) + "x" +
+        std::to_string(info.ny) + "x" + std::to_string(info.nz) + ", solver " +
+        std::to_string(grid.global_nx) + "x" +
+        std::to_string(grid.global_ny) + "x" +
+        std::to_string(grid.global_nz) + ")");
+  }
+  check_close("domain length Lx", info.lx, grid.lx);
+  check_close("domain length Ly", info.ly, grid.ly);
+  check_close("domain length Lz", info.lz, grid.lz);
+  if (info.n_fields != static_cast<int>(fields.size())) {
+    throw std::runtime_error(
+        "read_checkpoint: field-count mismatch (file has " +
+        std::to_string(info.n_fields) + ", solver has " +
+        std::to_string(fields.size()) + ")");
+  }
+  for (Field<double>* f : fields) {
+    if (f == nullptr) {
+      throw std::runtime_error("read_checkpoint: null field");
+    }
+    if (f->extent(0) != fields.front()->extent(0) ||
+        f->extent(1) != fields.front()->extent(1) ||
+        f->extent(2) != fields.front()->extent(2)) {
+      throw std::runtime_error(
+          "read_checkpoint: all fields must share one slab shape");
     }
   }
-  MPI_File_close(&fh);
+
+  const int lnx = fields.front()->extent(0);
+  const int lny = fields.front()->extent(1);
+  const int lnz = fields.front()->extent(2);
+  if (grid.local_x0 + lnx > grid.global_nx ||
+      grid.local_y0 + lny > grid.global_ny ||
+      grid.local_z0 + lnz > grid.global_nz) {
+    throw std::runtime_error(
+        "read_checkpoint: the local slab does not fit the global grid");
+  }
+
+  H5Id mspace = slab_memory_space(lnx, lny, lnz);
+  H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+            H5Pclose);
+  check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+        "enable collective transfer");
+
+  const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
+  double dummy = 0.0;
+  for (int a = 0; a < info.n_fields; ++a) {
+    H5Id dset(H5Dopen2(file.get(), field_dataset(a).c_str(), H5P_DEFAULT),
+              H5Oclose);
+    if (dset.get() < 0) {
+      throw std::runtime_error("read_checkpoint: missing dataset " +
+                               field_dataset(a));
+    }
+    H5Id fspace(require(H5Dget_space(dset.get()), "get the dataspace"),
+                H5Sclose);
+    select_slab(fspace.get(), grid, lnx, lny, lnz);
+    void* buf =
+        empty ? static_cast<void*>(&dummy)
+              : static_cast<void*>(
+                    fields[static_cast<std::size_t>(a)]->data());
+    check(H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
+                  dxpl.get(), buf),
+          "read a dataset");
+  }
+
   return info;
 }
 

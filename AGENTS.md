@@ -345,7 +345,27 @@ round-trips a double exactly.
   `write_pvti_mosaic` does this; the recorded `Source` must be a bare filename (VTK
   resolves it relative to the `.pvti`).
 
+## Checkpoint / restart (`io/Checkpoint.h`)
+A single **HDF5** file written with **parallel HDF5** (`H5Pset_fapl_mpio`): root
+attributes for the metadata (`nx/ny/nz`, `lx/ly/lz`, `time`, `model`, `n_fields`,
+`field_name_<i>`), then one dataset per field named `u0`, `u1`, … with the GLOBAL shape
+`(nz, ny, nx)` in C order (last axis contiguous = the field's own storage order, so no
+transpose; in h5py a plane is `d[k]` with shape `(ny, nx)`). Each rank selects its own
+hyperslab, which is what makes a checkpoint **written on one rank count readable on
+another**.
+
+- API: `solver.save_checkpoint(path)` / `solver.load_checkpoint(path)` (collective — every
+  rank must call). CLI: `--restart <f>`, `--checkpoint <f>`, `--checkpoint-every N`.
+- Validation on read covers grid extents, domain lengths, field count, slab shape and the
+  **model name**, so a mismatched restart is an error rather than a silently wrong run.
+- The ABM extrapolation history is deliberately **not** stored (see the override in
+  `AdamsBashforthMoulton`); the default single-step scheme restarts bit-for-bit.
+- `tests/test_checkpoint.cxx` shells out to mpirun: np=1/np=4 restart differ by exactly
+  0.0, a file written on 4 ranks reads back on 1, and a mismatched grid is refused.
+- Inspect with `h5dump -H <file>` (the spack env has it).
+
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
+
 Cross-validation cases reproduced from **other** codes — Marlin's
 `01_spinodal_decomposition` (= PFHub Benchmark 1a) and `02_ostwald_ripening`. These are
 **not** gates: the reference is another code's published output, which is exactly what
