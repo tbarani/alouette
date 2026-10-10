@@ -7,6 +7,7 @@ Which document is authoritative for what. Read in this order.
 | [`../AGENTS.md`](../AGENTS.md) | **Orientation.** Measured environment facts, build/test commands, the gotchas that cost real time, and the enforced code patterns. Start here. | live |
 | [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit gates, the locked decisions, and the numerics. If code and this document disagree, one of them is a bug. | live |
 | [`HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md) | **The `np` ceiling**, measured, plus the two residual gaps it leaves (`.pvti` cannot yet write a two-axis decomposition; 2D stays capped at `min(Nx, Ny)`). | live — gaps open |
+| [`DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md) | **M3 design note.** What grand-potential needs from the `Model` interface and the free-energy schema, the matched-susceptibility restriction that makes the μ operator exactly diagonal, the deliberate non-goals, and the layered validation strategy. | proposal — awaiting decisions |
 | [`CODE_AUDIT.md`](CODE_AUDIT.md) | **Code audit.** §1 lists defects found and fixed; §2 lists findings with their current status. | §1 closed, §2 partly closed |
 | [`AUDIT_FFT_AND_PHYSICS.md`](AUDIT_FFT_AND_PHYSICS.md) | **Physics / FFT / deployment audit.** Reproduced baseline, the FFT conventions, and the F1–F5 findings. | F1–F5 closed |
 | [`PLAN_REVIEW.md`](PLAN_REVIEW.md) | **History.** A closed review of the plan as it stood. Not a contract, not current. | historical |
