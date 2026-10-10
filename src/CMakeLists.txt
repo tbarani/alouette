@@ -41,6 +41,27 @@ foreach(fe_json IN LISTS ALOUETTE_FREE_ENERGIES)
   alouette_codegen_free_energy("${fe_json}")
 endforeach()
 
+# The model registry, generated from the same declarations. The CLI used to
+# resolve names through a hand-written if-chain, and it drifted: five of nine
+# declarations were unreachable from the command line, including both benchmark
+# models, and the only symptom was "unknown model name". Generating it means a
+# declaration is selectable because it exists.
+set(ALOUETTE_REGISTRY_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(ALOUETTE_REGISTRY_H "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.h")
+set(ALOUETTE_REGISTRY_CXX "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.cxx")
+add_custom_command(
+  OUTPUT "${ALOUETTE_REGISTRY_H}" "${ALOUETTE_REGISTRY_CXX}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${ALOUETTE_REGISTRY_DIR}"
+  COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
+          "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
+  DEPENDS ${ALOUETTE_FREE_ENERGIES}
+          "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
+  COMMENT "codegen model registry"
+  VERBATIM)
+target_sources(alouette_core PRIVATE "${ALOUETTE_REGISTRY_CXX}"
+                                     "${ALOUETTE_REGISTRY_H}")
+
 # Executable ---------------------------------------------------------------
 add_executable(alouette cli/main.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)

@@ -19,10 +19,7 @@
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
-#include "free_energy_double_well_ch.h"
-#include "free_energy_grain_growth.h"
-#include "free_energy_mms_ac.h"
-#include "free_energy_spinodal_ch.h"
+#include "free_energy_registry.h"
 
 #include <nlohmann/json.hpp>
 
@@ -41,20 +38,10 @@
 namespace {
 
 std::unique_ptr<alouette::Model> make_model(const std::string& name) {
-  using namespace alouette::generated;  // NOLINT(.cxx only)
-  if (name == "double_well_ch") {
-    return std::make_unique<FreeEnergy_double_well_ch>();
-  }
-  if (name == "spinodal_ch") {
-    return std::make_unique<FreeEnergy_spinodal_ch>();
-  }
-  if (name == "grain_growth") {
-    return std::make_unique<FreeEnergy_grain_growth>();
-  }
-  if (name == "mms_ac") {
-    return std::make_unique<FreeEnergy_mms_ac>();
-  }
-  return nullptr;
+  // Generated: see tools/codegen_registry.py. The hand-written version this
+  // replaced had drifted out of sync with free_energies/, so five of nine
+  // declarations could not be selected from the command line at all.
+  return alouette::generated::make_model(name);
 }
 
 void usage() {
@@ -207,6 +194,11 @@ int main(int argc, char** argv) {
     auto model = make_model(name);
     if (!model) {
       std::fprintf(stderr, "unknown model name %s\n", name.c_str());
+      std::fprintf(stderr, "available:");
+      for (const std::string& n : alouette::generated::model_names()) {
+        std::fprintf(stderr, " %s", n.c_str());
+      }
+      std::fprintf(stderr, "\n");
       alouette::Runtime::finalize();
       return 2;
     }
@@ -287,6 +279,39 @@ int main(int argc, char** argv) {
       const double mean = total / (static_cast<double>(Nx) * static_cast<double>(Ny));
       std::printf("  field %d mean    = %.12g%s\n", a, mean,
                   model->conserves_mass(a) ? " (conserved)" : "");
+    }
+
+    // Derived physical fields. `c` is the one that matters for a
+    // grand-potential model: it is the conserved quantity, and it is NOT a
+    // field, so without this there is no way to see whether composition is
+    // conserved. Model::derived_field defaults to "not provided".
+    {
+      const std::string derived = "c";
+      const alouette::Field<double>& f0 = solver.field(0);
+      alouette::Field<double> c("c", f0.extent(0), f0.extent(1), f0.extent(2));
+      alouette::ConstFields us;
+      for (int a = 0; a < model->n_fields(); ++a) {
+        us.push_back(std::cref(solver.field(a)));
+      }
+      if (model->derived_field(derived, us, c)) {
+        double local_c = 0.0;
+        const int nx = c.extent(0);
+        const int ny = c.extent(1);
+        const int nz = c.extent(2);
+        for (int k = 0; k < nz; ++k) {
+          for (int j = 0; j < ny; ++j) {
+            for (int i = 0; i < nx; ++i) {
+              local_c += c.host(i, j, k);
+            }
+          }
+        }
+        double total_c = 0.0;
+        MPI_Allreduce(&local_c, &total_c, 1, MPI_DOUBLE, MPI_SUM,
+                      MPI_COMM_WORLD);
+        std::printf("  derived c mean  = %.12g (conserved)\n",
+                    total_c / (static_cast<double>(Nx) *
+                               static_cast<double>(Ny)));
+      }
     }
   } catch (const std::exception& e) {
     // Every failure path in alouette_core reports through exceptions (AGENTS.md
