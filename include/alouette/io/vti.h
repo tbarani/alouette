@@ -8,10 +8,22 @@
 //   - <PointData Scalars="name">
 //   - <DataArray Name="..." type="Float64" format="ascii">
 //
-// The writer uses format="ascii" deliberately: the appended-binary form has
-// several mutually-dependent pieces (file version, header_type, the length
-// prefix, the DataArray offset) and getting any one wrong makes ParaView
-// refuse the file while leaving the XML superficially well-formed.
+// The writer uses format="ascii", and that is now a MEASURED conclusion rather
+// than a precaution. The appended forms were implemented and tested against the
+// real vtkXMLImageDataReader (VTK 9.2) and all of them failed:
+//
+//   * encoding="raw" -- the reader's XML parser never switches to raw mode and
+//     dies on the first non-printable byte. This is not specific to this
+//     writer: vtkXMLImageDataWriter's OWN uncompressed appended output cannot
+//     be read back by VTK's own reader either (a 128x128 array returns 0
+//     points). Any block whose byte count has a leading 0x00 is affected.
+//   * encoding="base64" (VTK's own default transport, with and without zlib) --
+//     also fails to read back in this build.
+//   * Explicit inline ASCII -- reads back correctly.
+//
+// The payload is streamed value by value and wrapped (12 per line) so the file
+// is not materialised in memory and is diff-able; %.17g round-trips a double
+// exactly.
 //
 // The writer is 3D; a 2D problem is Nz = 1 (a single plane), which is exactly
 // how the rest of the code models it. For Nz = 1 the emitted Piece extent is

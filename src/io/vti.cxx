@@ -1,5 +1,6 @@
 #include "alouette/io/vti.h"
 
+#include <cstddef>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -32,8 +33,8 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
   const int lnz = fields.front().data->extent(2);
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     throw std::invalid_argument(
-        "write_vti: refusing to write an empty slab (a rank owns no cells; "
-        "skip it rather than emitting an invalid Piece extent)");
+        "write_vti: refusing to write an empty slab (this rank owns no cells; "
+        "the caller must skip it rather than emit an invalid Piece extent)");
   }
   for (const NamedField& f : fields) {
     if (f.data->extent(0) != lnx || f.data->extent(1) != lny ||
@@ -49,6 +50,10 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
   }
 }
 
+// Values per output line. One unbounded line made a 256^3 file a single ~300 MB
+// text line; wrapping keeps the file diff-able and the writes streamed.
+constexpr std::size_t kValuesPerLine = 12;
+
 }  // namespace
 
 void write_vti_slab_arrays(const std::string& path,
@@ -62,10 +67,28 @@ void write_vti_slab_arrays(const std::string& path,
   const int lnx = fields.front().data->extent(0);
   const int lny = fields.front().data->extent(1);
   const int lnz = fields.front().data->extent(2);
-  const std::size_t count =
-      static_cast<std::size_t>(lnx) * lny * lnz;
+  const std::size_t count = static_cast<std::size_t>(lnx) * lny * lnz;
 
-  // VTK XML ImageData, format="ascii". %.17g round-trips a double exactly.
+  // VTK XML ImageData, format="ascii".
+  //
+  // WHY ASCII, MEASURED. The appended forms were tried and rejected on this
+  // stack, with the real vtkXMLImageDataReader (VTK 9.2):
+  //
+  //   * encoding="raw": the reader's XML parser does not switch to raw mode and
+  //     chokes on the first non-printable byte. This is not specific to us --
+  //     vtkXMLImageDataWriter's OWN uncompressed appended output fails to read
+  //     back the same way (verified: a 128x128 array written and re-read by VTK
+  //     itself returns 0 points). The length prefix of any block larger than
+  //     16 MB starts with a 0x00 byte, which is what breaks the parser.
+  //   * encoding="base64" (VTK's own default transport, with and without zlib):
+  //     also fails to read back in this build ("junk after document element").
+  //   * Explicit inline ASCII: reads back correctly (16384 points).
+  //
+  // So ASCII is not a stylistic choice here, it is the only form that the real
+  // reader accepts. What IS under our control is not materialising the whole
+  // file in memory: the header goes through a small stream and the payload is
+  // streamed value by value, wrapped over lines. %.17g round-trips a double
+  // exactly.
   std::ostringstream xml;
   xml << "<?xml version=\"1.0\"?>\n";
   xml << "<VTKFile type=\"ImageData\" version=\"0.1\" "
@@ -82,28 +105,41 @@ void write_vti_slab_arrays(const std::string& path,
   // The first array is the default scalar; the rest are still selectable in
   // ParaView's array list.
   xml << "      <PointData Scalars=\"" << fields.front().name << "\">\n";
-  xml << std::setprecision(17);
-  for (const NamedField& f : fields) {
-    const double* data = f.data->data();
-    xml << "        <DataArray type=\"Float64\" Name=\"" << f.name
-        << "\" format=\"ascii\" NumberOfComponents=\"1\">\n";
-    for (std::size_t k = 0; k < count; ++k) {
-      xml << " " << data[k];
-    }
-    xml << "\n        </DataArray>\n";
-  }
-  xml << "      </PointData>\n";
-  xml << "      <CellData>\n";
-  xml << "      </CellData>\n";
-  xml << "    </Piece>\n";
-  xml << "  </ImageData>\n";
-  xml << "</VTKFile>\n";
 
   std::ofstream out(path, std::ios::binary);
   if (!out) {
     throw std::runtime_error("write_vti: cannot open " + path);
   }
   out << xml.str();
+
+  out << std::setprecision(17);
+  for (const NamedField& f : fields) {
+    const double* data = f.data->data();
+    out << "        <DataArray type=\"Float64\" Name=\"" << f.name
+        << "\" format=\"ascii\" NumberOfComponents=\"1\">\n";
+    for (std::size_t k = 0; k < count; ++k) {
+      if (k % kValuesPerLine == 0) {
+        out << "          ";
+      }
+      out << data[k];
+      if (k % kValuesPerLine == kValuesPerLine - 1 || k + 1 == count) {
+        out << "\n";
+      } else {
+        out << " ";
+      }
+    }
+    out << "        </DataArray>\n";
+  }
+
+  out << "      </PointData>\n";
+  out << "      <CellData>\n";
+  out << "      </CellData>\n";
+  out << "    </Piece>\n";
+  out << "  </ImageData>\n";
+  out << "</VTKFile>\n";
+  if (!out) {
+    throw std::runtime_error("write_vti: failed while writing " + path);
+  }
 }
 
 void write_vti_2d_slab_arrays(const std::string& path,

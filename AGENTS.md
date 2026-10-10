@@ -305,13 +305,22 @@ Run the demo *outside* the spack env (or from the project root) so output lands 
 `./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json --steps 2000 --dt 0.05
 --snapshot-every 50 --out out`.
 
-**`.vti` writer uses `format="ascii"` — do not switch to appended-binary.** An earlier
-revision wrote an appended-binary block that ParaView *refused to open*, while the then
-existing marker-only `test_vti` still passed. The binary form has several mutually
-dependent pieces (file-format `version`, `header_type` UInt32/UInt64, the 8-byte length
-prefix, the DataArray `offset`) and any error leaves the XML superficially well-formed.
-ASCII has no such coupling, round-trips exactly (`.17g`), and costs ~2.5x size, which is
-irrelevant for visualization.
+**`.vti` writer uses `format="ascii"` — and that is now a MEASURED result, not a
+precaution.** The appended forms were implemented and tested against the real
+`vtkXMLImageDataReader` (VTK 9.2) and every one failed:
+
+- `encoding="raw"`: the reader's XML parser never switches to raw mode and dies on the
+  first non-printable byte. Not specific to this writer — **`vtkXMLImageDataWriter`'s own
+  uncompressed appended output cannot be read back by VTK's own reader either** (a 128×128
+  array returns 0 points). Any block whose byte count has a leading `0x00` is affected.
+- `encoding="base64"` (VTK's own default transport, with and without zlib): also fails
+  ("junk after document element").
+- Explicit inline ASCII: reads back correctly.
+
+So ASCII is the only form the real reader accepts here. The payload is **streamed value by
+value and wrapped at 12 per line** (an earlier revision built the whole file in an
+`ostringstream` and emitted one unbounded line — ~300 MB of text for 256³). `%.17g`
+round-trips a double exactly.
 
 - **Verify VTK output with the real reader** (`scripts/verify_vti.sh`), never with a
   marker/regex check. Two writer bugs shipped past marker-only tests: a malformed `.vti`
