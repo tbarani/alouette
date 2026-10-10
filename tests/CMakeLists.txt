@@ -226,17 +226,19 @@ add_test(NAME codegen.rejects_unknown_symbol
           ${CMAKE_CURRENT_BINARY_DIR}/gen_bad)
 set_tests_properties(codegen.rejects_unknown_symbol PROPERTIES WILL_FAIL TRUE)
 
-# --- heFFTe empty-pencil limitation (docs/HEFFTE_LIMITATION.md) -------------
-# The decomposition must REFUSE a configuration that would leave a rank with 0
-# cells, because heFFTe's transform segfaults on one. np=4 over a 2-row grid
-# would need two empty ranks. If this ever starts failing because the
-# constructor SUCCEEDED, heFFTe has been fixed and the guard can go.
-add_executable(test_heffte_empty_pencil test_heffte_empty_pencil.cxx)
-target_link_libraries(test_heffte_empty_pencil PRIVATE alouette_core)
-add_dependencies(test_heffte_empty_pencil alouette_core)
-add_test(NAME m2.empty_pencil_refused
-         COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_heffte_empty_pencil>)
-set_tests_properties(m2.empty_pencil_refused PROPERTIES TIMEOUT 120)
+# --- heFFTe rank ceiling (docs/HEFFTE_LIMITATION.md) -------------------------
+# np is capped by the number of 1-D lines heFFTe can distribute before each
+# reshape: np <= min(Ny*Nz, Nx*Nz, Nx*Ny). The grid 2x2x16 over np=8 is chosen so
+# that this bound -- and NOT the empty-box rule -- is what refuses it, and a
+# 4x4x16 grid at the same np is accepted, so the refusal is shown to be specific.
+# SUPERSEDES test_heffte_empty_pencil.cxx, whose explanation was wrong.
+add_executable(test_heffte_rank_ceiling test_heffte_rank_ceiling.cxx)
+target_link_libraries(test_heffte_rank_ceiling PRIVATE alouette_core)
+add_dependencies(test_heffte_rank_ceiling alouette_core)
+add_test(NAME m2.rank_ceiling_refused
+         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+                 $<TARGET_FILE:test_heffte_rank_ceiling>)
+set_tests_properties(m2.rank_ceiling_refused PROPERTIES TIMEOUT 120)
 
 # --- the independent VTK check must itself be verified ----------------------
 # scripts/verify_vti.sh is named as the independent check for the parallel
@@ -271,3 +273,19 @@ target_link_libraries(test_runtime_contract PRIVATE alouette_core)
 add_dependencies(test_runtime_contract alouette_core)
 add_test(NAME runtime.init_contract COMMAND test_runtime_contract)
 set_tests_properties(runtime.init_contract PROPERTIES TIMEOUT 60)
+
+# --- M2 amendment: the two-axis decomposition (3D rank ceiling lifted) -------
+# A thin-in-z grid where np > Nz is impossible for the single-axis split, so the
+# run must go through the two-axis fallback. The test asserts the slab really was
+# split in two axes, then checks np-invariance against serial anchors.
+add_executable(test_m2_multiaxis test_m2_multiaxis.cxx)
+target_link_libraries(test_m2_multiaxis PRIVATE alouette_core)
+add_dependencies(test_m2_multiaxis alouette_core)
+add_test(NAME m2.multiaxis_np1 COMMAND test_m2_multiaxis)
+# np=8 > Nz=4, so this run CANNOT use the single-axis split and must take the
+# two-axis fallback -- which is the point of the test. --oversubscribe because
+# this box has 4 physical cores; without it mpirun refuses to start.
+add_test(NAME m2.multiaxis_np8
+         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+                 $<TARGET_FILE:test_m2_multiaxis>)
+set_tests_properties(m2.multiaxis_np1 m2.multiaxis_np8 PROPERTIES TIMEOUT 300)

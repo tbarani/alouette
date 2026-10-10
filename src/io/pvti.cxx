@@ -4,6 +4,7 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -180,6 +181,33 @@ void write_pvti_mosaic(const std::string& pvti_path,
       throw std::invalid_argument(
           "write_pvti_mosaic: an idle rank (zero layers) cannot take part; "
           "the mosaic needs np <= the extent of the split axis");
+    }
+  }
+
+  // This writer's halo assumes a SINGLE split axis: it walks a linear rank chain
+  // and extends by one layer in that one direction. The backend can now split
+  // TWO axes (see choose_proc_grid in HeffteBackend.cxx), and a piece of a
+  // two-axis decomposition needs the shared layer in BOTH directions AND the
+  // corner element, so the exchange below would produce a mosaic with a missing
+  // layer -- which VTK rejects, or worse, reads with a silent hole. Refuse
+  // rather than write that.
+  {
+    std::vector<int> ys;
+    std::vector<int> zs;
+    for (const Box& b : boxes) {
+      ys.push_back(b.y0);
+      zs.push_back(b.z0);
+    }
+    std::sort(ys.begin(), ys.end());
+    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+    std::sort(zs.begin(), zs.end());
+    zs.erase(std::unique(zs.begin(), zs.end()), zs.end());
+    if (ys.size() > 1 && zs.size() > 1) {
+      throw std::invalid_argument(
+          "write_pvti_mosaic: this decomposition splits BOTH y and z, and this "
+          "writer's one-layer halo assumes a single split axis. Writing it "
+          "anyway would produce a mosaic VTK cannot read. Generalising the halo "
+          "is a separate change (see docs/HEFFTE_LIMITATION.md).");
     }
   }
 

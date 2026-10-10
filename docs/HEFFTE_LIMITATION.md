@@ -1,37 +1,69 @@
-# heFFTe empty-pencil limitation
+# heFFTe rank ceiling: the empty pencil, and the real bound
 
-**Status:** open, external (upstream library), measured and reproducible.
+**Status:** ceiling LIFTED for 3D (two-axis split). Two residual gaps, §6.
 **Affects:** the `np` upper bound of every distributed run.
-**Blocks:** the ≥1024-rank weak-scaling gate (in addition to the missing hardware).
-**Pinned by:** `tests/test_heffte_empty_pencil.cxx` (`ctest -R m2.empty_pencil_refused`).
+**Pinned by:** `tests/test_heffte_rank_ceiling.cxx` (`ctest -R m2.rank_ceiling_refused`)
+and `tests/test_m2_multiaxis.cxx` (`ctest -R m2.multiaxis`).
+
+> **This document previously gave the wrong reason for the ceiling.** It said np
+> was capped by the split axis (`np <= Ny` in 2D, `np <= Nz` in 3D) because a
+> larger np would need an empty pencil, and that heFFTe segfaults on one. The
+> segfault is real and is reproduced in §3. It is not what caps np. The cap comes
+> from heFFTe's **reshape** step (§2), which is much more permissive for 3D —
+> `np <= Nz` was never the real bound there, and splitting a second axis reaches
+> the real one. The old test asserted the refusal and passed for the wrong
+> reason, which is why it was replaced rather than edited.
 
 ---
 
-## 1. Summary
+## 1. The real bound
 
-A rank that owns **zero cells** cannot be transformed. heFFTe's
-`compute_transform` **segfaults** on a pencil with 0 cells. The transform is a
-collective operation, so an idle rank cannot simply skip it.
-
-Consequence: the decomposition must never create an empty pencil, so
+heFFTe's pencils algorithm runs the three 1-D transforms in turn and **reshapes**
+the data before each one, so that every rank holds whole lines along the axis
+being transformed. A reshape to axis *a* must therefore distribute the other two
+axes among np ranks, giving
 
 ```
-np <= Ny      (2D, split along y)
-np <= Nz      (3D, split along z)
+np <= min( Ny·Nz , Nx·Nz , Nx·Ny )        (the x, y and z line counts)
 ```
 
-in addition to the pre-existing span bound (`np <= Nx` for 2D, `np <= Nx·Ny` for
-3D). `HeffteBackendC2C` rejects a violating configuration up front with a message
-that names the real cause.
+`HeffteBackendC2C` enforces this and names the bound in the message. Measured:
 
-This is a **library limitation, not a design choice**. Everything on our side
-represents an empty rank correctly (§3); the only thing missing is a transform
-that can run on one.
+| shape | bound | old guard | note |
+|---|---|---|---|
+| `64 × 2 × 1` | 2 | 2 | 2D: unchanged, and unavoidable — see below |
+| `128 × 128 × 1` | 128 | 128 | np=64 constructs |
+| `2 × 2 × 16` | 4 | 16 | np=8 is refused **without** any empty box |
+| `64 × 64 × 4` | 256 | 4 | np=32 constructs with `{1,8,4}` |
+| `16 × 16 × 16` | 256 | 16 | np=32 constructs with `{1,4,8}` |
 
-## 2. Symptom and reproduction
+For **2D** (`Nz == 1`) the expression collapses to `min(Nx, Ny)`, which is exactly
+the old guard. That is not a coincidence and there is nothing to recover: a single
+plane offers only `Ny` lines to distribute along x, so no layout — not even one
+that splits x *and* y — can exceed it. Measured: a `64 × 2` plane over 4 ranks
+fails for `{1,4,1}`, `{4,1,1}` **and** `{2,2,1}`.
 
-Grid `64 × 2`, `mpirun -np 4`. The y-split distributes 2 rows over 4 ranks, so
-two ranks own no cells. Measured local boxes:
+For **3D** the old guard was the no-empty-box condition for the z-only split, not
+the real bound, and the gap is large: a `64 × 64 × 4` grid went from 4 ranks to
+256. This is what `choose_proc_grid()` in `src/fft/HeffteBackend.cxx` exploits —
+it keeps the historical single-axis z-split whenever `np <= Nz` (so every M2
+measurement keeps its exact layout) and falls back to splitting y *and* z via
+heFFTe's own `make_procgrid2d()` otherwise.
+
+## 2. What the two-axis split does NOT change
+
+The offsets. `StabilizedSemiImplicit` reads `grid_.ox0/oy0/oz0` straight from
+`fft_->inbox_low()`, so `ksq`, the 2/3-rule dealiasing, the source terms, the
+writers and the HDF5 hyperslabs were already layout-agnostic. Nothing outside the
+backend and the `.pvti` halo needed changing.
+
+## 3. The empty pencil (still real, still the reason for no idle ranks)
+
+A rank that owns **zero cells** cannot be transformed: heFFTe's
+`compute_transform` **segfaults** on a pencil with 0 cells, and the transform is
+collective, so an idle rank cannot simply skip it.
+
+Grid `64 × 2`, `mpirun -np 4`, z-only split. Measured local boxes:
 
 ```
 rank 0: oy0=0 local=(64,1,1)
@@ -51,73 +83,64 @@ Signal: Segmentation fault (11)
 [ 2] ./probe(+0x280e1)      <-- HeffteBackendC2C::forward
 ```
 
-So the crash is inside heFFTe, on the empty rank, in the transform kernel —
-**not** in our code. The failure is a segfault rather than an exception, which is
-why the guard has to be in front of it.
-
-Reproduce by temporarily lowering the guard: `tests/test_heffte_empty_pencil.cxx`
-asserts the refusal, and its failure message says what to do if the constructor
-ever starts succeeding.
-
-## 3. What our side already supports
-
-The whole stack below the transform is ready for an empty rank — this was
-implemented and is not speculative:
-
-| Layer | Behaviour on a rank with 0 cells |
-|---|---|
-| `Field` | accepts a **zero** extent (negative is still a bug) |
-| `Runtime::run_2d` / `run_3d` | no-op, instead of a zero-extent `MDRangePolicy` |
-| `lyapunov()` | one `MPI_Allreduce`; an idle rank contributes 0 and still takes part |
-| `write_vti_slab_arrays` | refuses an empty slab with a message telling the caller to skip |
-| `write_pvti_mosaic` | refuses to build a mosaic containing an empty piece |
-| `io/Checkpoint` | writes/reads nothing for an empty rank (HDF5 `H5S_NULL`) |
-| collectives generally | idle ranks must participate with zero-length sends |
-
-The only missing piece is `FftBackend::forward` / `inverse`.
+So the crash is inside heFFTe, on the empty rank — not in our code. The failure is
+a segfault rather than an exception, which is why the decomposition must never
+create one. Everything on our side can *represent* an idle rank (`Field` accepts a
+zero extent, `for_each_*` is a no-op on an empty slab, `lyapunov()` reduces a zero
+contribution, the writers and the checkpoint skip it) — but representing one is
+not the same as transforming one, and the fix is to not create one rather than to
+accommodate it. Note that the `64 × 2` case in §1 is refused by the line bound,
+which is *stricter* than the empty-box rule, so that grid cannot be run at np=4 by
+any layout.
 
 ## 4. Impact
 
-* **Correctness:** none. The guard fires before anything can go wrong, and the
-  error names the cause. Runs that satisfy `np <= split-axis` are unaffected.
-* **Capability:** a run cannot use more ranks than the split axis has points. For
-  a 3D grid this means `np <= Nz` — e.g. a `256³` grid caps at 256 ranks with the
-  current z-split. That is well short of the thousands-of-cores target.
-* **The ≥1024-rank weak-scaling gate** therefore stays open for **two** reasons:
-  no hardware on this machine, *and* this decomposition limit. Neither may be
-  claimed.
+* **Correctness:** none. The guard fires before anything can go wrong and names
+  the cause. Runs that satisfy the bound are unaffected — verified by the M2
+  np-invariance anchors, which still reproduce bit-for-bit.
+* **Capability:** for 3D the ceiling is now the line-count bound, i.e.
+  `Nx·Ny·Nz / max(Nx,Ny,Nz)`. For a `256³` grid that is 65536 ranks rather than
+  256. For a *thin* grid — the case that actually hurt — `512 × 512 × 32` now
+  admits 16384 ranks instead of 32.
+* **2D gains nothing**, and cannot: the bound is `min(Nx, Ny)`.
+* **The ≥1024-rank weak-scaling gate** remains open for the hardware reason
+  alone. It still must not be claimed: there is no machine here with that many
+  cores, and this box has 4.
 
-## 5. Options
+## 5. Options (updated)
 
-Ordered by cost.
+1. ~~Split more than one axis.~~ **Done** for 3D, as described in §1.
+2. **Give idle ranks a real (duplicated) box.** Fragile — the decomposition would
+   no longer partition the grid, so it risks wrong results or a hang rather than a
+   clean failure. **Not recommended**, and now unnecessary for 3D.
+3. **Replace or upgrade the backend.** Still worth re-testing on a heFFTe bump:
+   a version that reshapes without the line-count constraint would lift the 2D
+   bound too, which is the only remaining structural limit.
+4. ~~Accept it and document it.~~ Superseded.
 
-1. **Split more than one axis.** A 3D decomposition could split x *and* z (or use
-   a 2D process grid), so a rank owns a box in two axes and empty ranks are far
-   harder to produce. This is the standard fix and the most likely to work
-   without touching heFFTe; it needs a new pencil layout, `np <= Nx·Nz` becomes
-   the bound, and every global-offset calculation must keep working.
-2. **Give idle ranks a real (duplicated) box.** Have `split_world` return a
-   1-cell box for ranks that would be empty, and discard their output. Fragile:
-   the decomposition would no longer partition the grid, so it risks wrong
-   results or a hang rather than a clean failure. **Not recommended.**
-3. **Replace or upgrade the backend.** A different FFT backend (or a heFFTe
-   version that handles empty pencils) removes the constraint at the source.
-   Worth re-testing whenever heFFTe is bumped.
-4. **Accept it and document it.** What is in place now: the guard, this document,
-   the pinning test, and the notes in `AGENTS.md` and `DEVELOPMENT_PLAN.md`.
+## 6. Residual gaps
 
-## 6. How to know it is fixed
+1. **`.pvti` output refuses a two-axis decomposition.** `write_pvti_mosaic` walks
+   a linear rank chain and extends the piece by one layer along the single split
+   axis. A two-axis piece needs the shared layer in *both* directions *and* the
+   corner element. Until that exchange is generalised the writer **throws** rather
+   than emitting a mosaic with a missing layer (which VTK would either reject or,
+   worse, read with a silent hole). So a `np > Nz` run computes correctly but
+   cannot be visualised yet. The general fix is two sequential face exchanges
+   (extend in z, then in y — the corner arrives with the second), with neighbours
+   derived from the gathered box list rather than from `rank ± 1`.
+2. **2D is still capped at `min(Nx, Ny)`** and no layout change can help; only a
+   backend that does not reshape into whole lines could.
 
-`tests/test_heffte_empty_pencil.cxx` fails if the constructor **succeeds** for
-`np=4` over a 2-row grid. That is the signal to:
+## 7. How to know it changed
 
-1. delete the split-axis guard in `src/fft/HeffteBackend.cxx`;
-2. invert the test into a real idle-rank run (construct, step, and check
-   np-invariance at `np > Ny`);
-3. re-measure strong scaling, since idle ranks change the parallel efficiency.
+`tests/test_heffte_rank_ceiling.cxx` fails if the constructor starts **succeeding**
+for `2 × 2 × 16` at `np=8`. That is the signal to relax the guard in
+`src/fft/HeffteBackend.cxx` and re-measure.
 
-## 7. Environment
+## 8. Environment
 
 heFFTe 2.4.1 (`heffte@2.4.1 +fftw ~cuda ~mkl`), spack, OpenMPI 4.1.8, g++ 13.3,
-OpenMP Kokkos backend, Linux x86-64. The finding is about `compute_transform` for
-a `box3d` with `count() == 0`; it has not been reported upstream.
+OpenMP Kokkos backend, Linux x86-64. The finding is about
+`make_procgrid2d`/`make_pencils` in `heffte_geometry.h`; it has not been reported
+upstream.

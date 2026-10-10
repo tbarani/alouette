@@ -256,25 +256,40 @@ pick `S` at/above the empirically measured minimum with modest margin.
 - **M2 is complete.** 3D CH/AC and checkpoint/restart are both done (checkpoint is a
   parallel-HDF5 file, `io/Checkpoint.h`; `tests/test_checkpoint.cxx`).
 
-#### Known limitation: the decomposition cannot leave a rank empty
+#### Rank ceiling: heFFTe's reshape bound (amended after M2)
 
-`np` is capped at the SPLIT axis (`Ny` for 2D, `Nz` for 3D), in addition to the span
-bound (`np <= Nx` for 2D, `np <= Nx*Ny` for 3D). This is a **heFFTe limitation, not a
-design choice**: everything on our side now represents an empty rank — `Field` accepts a
-zero extent, `for_each_*` is a no-op on an empty slab, the writers and the checkpoint skip
-an empty rank, and `lyapunov()` reduces zero contributions — but heFFTe's
-`compute_transform` **segfaults** on a rank whose pencil has 0 cells (measured: np=4 with
-Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the transform crashes inside `libheffte`).
-`HeffteBackendC2C` therefore rejects the case up front with a message that says so.
+`np` is capped by the number of 1-D lines heFFTe can distribute before each reshape:
+
+```
+np <= min(Ny·Nz, Nx·Nz, Nx·Ny)
+```
+
+This is a **heFFTe limitation, not a design choice**. It was previously documented here as
+`np <= Ny` (2D) / `np <= Nz` (3D) and attributed to the empty pencil. That was the wrong
+reason: `np <= Nz` is only the no-empty-box condition for the z-only split, and the real 3D
+bound is much weaker. `HeffteBackendC2C` now keeps the historical single-axis z-split while
+it fits and otherwise splits y **and** z, which took a `64x64x4` grid from 4 ranks to 256.
+For **2D** the expression collapses to `min(Nx, Ny)` — exactly the old guard, and
+unbeatable: a single plane offers only `Ny` lines, so no layout can improve on it.
+
+The empty pencil is a separate, still-real hazard: heFFTe's `compute_transform`
+**segfaults** on a rank whose pencil has 0 cells (measured: np=4 with Ny=2 gives ranks 2
+and 3 `local=(64,0,1)` and the transform crashes inside `libheffte`). Everything on our side
+can *represent* an idle rank — `Field` accepts a zero extent, `for_each_*` is a no-op on an
+empty slab, the writers and the checkpoint skip it, and `lyapunov()` reduces zero
+contributions — but representing one is not transforming one, so the decomposition must
+never create one.
 
 **Full write-up: [`docs/HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md)** — reproduction,
-what the rest of the stack already supports, impact, options, and how to know when it is
-fixed. Pinned by `tests/test_heffte_empty_pencil.cxx` (`m2.empty_pencil_refused`).
+measured bounds, residual gaps. Pinned by `tests/test_heffte_rank_ceiling.cxx`
+(`m2.rank_ceiling_refused`) and `tests/test_m2_multiaxis.cxx` (`m2.multiaxis`).
 
-**Consequence for the ≥1024-rank weak-scaling gate:** that gate stays open for two
-reasons now — no hardware here, *and* a grid whose split axis is smaller than the rank
-count cannot be decomposed at all. Revisit when heFFTe (or a replacement backend) can
-transform an empty pencil.
+**Two residual gaps**, both in the write-up: a two-axis run cannot yet write `.pvti` (the
+one-layer halo assumes a single split axis, so the writer refuses rather than emit a mosaic
+with a hole), and 2D remains capped at `min(Nx, Ny)`.
+
+**Consequence for the ≥1024-rank weak-scaling gate:** it stays open for the hardware reason
+alone, and still must not be claimed — this box has 4 physical cores.
 
 ### M3 — Grand-potential (KKS/Plapp), 2D then 3D
 - Grand-potential `Model` (Legendre transform, `μ`-diffusion, susceptibility from

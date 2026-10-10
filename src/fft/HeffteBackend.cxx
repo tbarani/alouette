@@ -17,6 +17,7 @@
 #include <heffte.h>
 #include <mpi.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -30,12 +31,51 @@ namespace {
 
 using pencil_fft_t = HeffteBackendC2C::fft_t;
 
+// Choose the process grid.
+//
+// Two layouts exist:
+//   * the historical SINGLE-AXIS split (y for 2D, z for 3D). Every M2
+//     measurement -- the bit-for-bit np anchors and the strong-scaling table --
+//     was taken with it, so it stays the first choice whenever it is legal.
+//     Changing the factorisation is a measured decision of its own, not a side
+//     effect of lifting the ceiling.
+//   * a TWO-AXIS split when that single axis is too short, which for 3D means
+//     splitting y and z and leaving x whole.
+//
+// The two-axis fallback is what lifts the 3D ceiling, and it is only used for
+// 3D. For 2D there is nothing to fall back to: Nz == 1, so z cannot be split,
+// and the bound below reduces to min(Nx, Ny) whether or not x is split too.
+// Measured (tests/test_m2_multiaxis.cxx and the probes in the commit message):
+// a 64x2 plane over 4 ranks fails for EVERY layout, including {2,2,1} and
+// {4,1,1}.
+std::array<int, 3> choose_proc_grid(const heffte::box3d<int>& world, int np,
+                                    bool is_2d) {
+  if (is_2d) {
+    return {1, np, 1};
+  }
+  if (np <= world.size[2]) {
+    return {1, 1, np};
+  }
+  // z is too short for one rank per plane: split y and z, leaving x whole.
+  // direction_1d == 0 is the axis left whole.
+  try {
+    return heffte::make_procgrid2d(world, 0, heffte::make_procgrid(np));
+  } catch (const std::exception&) {
+    throw std::invalid_argument(
+        "HeffteBackendC2C: " + std::to_string(np) +
+        " ranks cannot be laid out on a " + std::to_string(world.size[0]) +
+        "x" + std::to_string(world.size[1]) + "x" +
+        std::to_string(world.size[2]) +
+        " grid without leaving a rank with an empty box, and heFFTe's transform "
+        "segfaults on an empty pencil (measured).");
+  }
+}
+
 // Build the pencil decomposition of a global (Nx, Ny, Nz) grid and return the
 // heFFTe plan for THIS rank's pencil.
 //
-// 2D (Nz == 1) splits along y and spans x; 3D splits along z and spans x and
-// y. Either way the plan is built with the same box for inbox and outbox, so
-// the spectral buffer keeps the real-space shape.
+// The plan is built with the same box for inbox and outbox, so the spectral
+// buffer keeps the real-space shape and no transpose is exposed to callers.
 pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     throw std::invalid_argument(
@@ -53,47 +93,42 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
   const std::array<int, 3> order{0, 1, 2};  // axis 0 is fast/contiguous
   const heffte::box3d<int> world({0, 0, 0}, {Nx - 1, Ny - 1, Nz - 1}, order);
 
-  // Split axis: y for a 2D problem, z for 3D.
-  const std::array<int, 3> pgrid =
-      (Nz == 1) ? std::array<int, 3>{1, np, 1} : std::array<int, 3>{1, 1, np};
-
-  // The axes the pencils SPAN (x for 2D, the x-y plane for 3D) must have at
-  // least np points, because heFFTe reshapes the pencils across all ranks to
-  // run the remaining 1-D transforms.
+  // The real ceiling. heFFTe's pencils algorithm runs the three 1-D transforms
+  // in turn and RESHAPES the data before each one so that every rank holds
+  // whole lines along the current axis. A reshape to axis a must distribute the
+  // other two axes among np ranks, so
   //
-  // The SPLIT axis (y for 2D, z for 3D) is bounded too, but for a different
-  // reason: it is a limitation of heFFTe, not of this code. Everything on our
-  // side now REPRESENTS an empty rank -- Field accepts a zero extent,
-  // for_each_* is a no-op on an empty slab, the writers and the checkpoint skip
-  // it, and lyapunov() reduces zero contributions. But heFFTe's
-  // compute_transform SEGFAULTS on a rank whose pencil has 0 cells (measured:
-  // np=4 with Ny=2, ranks 2 and 3 get local=(64,0,1) and the transform crashes
-  // inside libheffte). So the decomposition must not create one. Revisit when
-  // heFFTe (or its successor) can transform an empty pencil.
-  const int split_extent = (Nz == 1) ? Ny : Nz;
-  if (np > split_extent) {
+  //     np <= min(Ny*Nz, Nx*Nz, Nx*Ny)      (the x, y and z line counts)
+  //
+  // and exceeding it throws from inside heFFTe's plan builder (measured).
+  //
+  // This is much weaker than what this code used to enforce for 3D -- np <= Nz,
+  // which is only the no-empty-box condition for the z-only split. Measured on
+  // a 64x64x4 grid: np <= 4 before, np <= 256 now. For 2D (Nz == 1) the bound
+  // reduces to min(Nx, Ny), i.e. exactly the old guard: with a single plane
+  // there are only Ny lines to distribute, so a 2D run gains nothing from a
+  // two-axis split and none is possible.
+  //
+  // The other constraint is that no rank may own an EMPTY box: heFFTe's
+  // compute_transform SEGFAULTS on a pencil with 0 cells. Everything on our
+  // side can REPRESENT an empty rank (Field accepts a zero extent, for_each_*
+  // is a no-op on an empty slab, the writers and the checkpoint skip it, and
+  // lyapunov() reduces zero contributions), but the transform is collective,
+  // so an idle rank cannot simply skip it. choose_proc_grid() therefore never
+  // creates one -- that is what the two-axis fallback is for.
+  const int max_ranks = std::min({Ny * Nz, Nx * Nz, Nx * Ny});
+  if (np > max_ranks) {
     throw std::invalid_argument(
-        "HeffteBackendC2C: the communicator has " + std::to_string(np) +
-        " ranks but the decomposition splits an axis with only " +
-        std::to_string(split_extent) +
-        " points. An empty pencil would be needed, and heFFTe's transform "
-        "segfaults on one (measured), so np <= " +
-        std::to_string(split_extent) + " is required.");
+        "HeffteBackendC2C: " + std::to_string(np) + " ranks on a " +
+        std::to_string(Nx) + "x" + std::to_string(Ny) + "x" +
+        std::to_string(Nz) +
+        " grid: heFFTe reshapes to whole 1-D lines before each transform, so np"
+        " cannot exceed min(Ny*Nz, Nx*Nz, Nx*Ny) = " +
+        std::to_string(max_ranks) +
+        " (measured: a larger np throws inside heFFTe's plan builder).");
   }
-  if (Nz == 1) {
-    if (np > Nx) {
-      throw std::invalid_argument(
-          "HeffteBackendC2C: the communicator has " + std::to_string(np) +
-          " ranks but the grid has only Nx=" + std::to_string(Nx) +
-          " points along the x axis, which the y-split pencils span; np <= Nx"
-          " is required.");
-    }
-  } else if (np > Nx * Ny) {
-    throw std::invalid_argument(
-        "HeffteBackendC2C: the communicator has " + std::to_string(np) +
-        " ranks but the grid has only Nx*Ny=" + std::to_string(Nx * Ny) +
-        " cells in the plane the z-split pencils span.");
-  }
+
+  const std::array<int, 3> pgrid = choose_proc_grid(world, np, Nz == 1);
 
   // Note that make_pencils(..., dimension, source, order) short-circuits to a
   // plain reorder for these sources, so it is a no-op here and we call

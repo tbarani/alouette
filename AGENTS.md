@@ -20,21 +20,23 @@ Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-
 then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
-**M0–M2 closed (gates 1–4 green). `ctest` is 46/46 (~320s), zero warnings under
+**M0–M2 closed (gates 1–4 green). `ctest` is 48/48 (~320s), zero warnings under
 `-Wall -Wextra`.**
 
 - **M1** — 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies.
   All six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
-- **M2** — heFFTe pencil decomposition (split y for 2D, split z for 3D); np ∈ {1,2,4,8}
-  reproduce the M1 serial anchors **bit-for-bit**, with a negative control that fails when
-  the offset is broken. Parallel `.pvti` mosaics verified with the real
-  `vtkXMLPImageDataReader`. Strong scaling on this box: 1.84× @2, 2.90× @4 (its 4 physical
-  cores), degrading @8 (hyperthreads). 3D CH/AC, 3D ParaView output, and HDF5
-  checkpoint/restart are all done.
+- **M2** — heFFTe pencil decomposition; np ∈ {1,2,4,8} reproduce the M1 serial anchors
+  **bit-for-bit**, with a negative control that fails when the offset is broken. Parallel
+  `.pvti` mosaics verified with the real `vtkXMLPImageDataReader`. Strong scaling on this
+  box: 1.84× @2, 2.90× @4 (its 4 physical cores), degrading @8 (hyperthreads). 3D CH/AC,
+  3D ParaView output, HDF5 checkpoint/restart, and a **two-axis 3D decomposition** — which
+  lifted the rank ceiling from `np <= Nz` to `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)` — are all
+  done.
 - **Next: M3 (grand-potential).**
 
-Never claim the ≥1024-rank weak-scaling gate or GPU support — there is no GPU here, only 4
-physical cores, **and** the decomposition cannot leave a rank empty
+Never claim the ≥1024-rank weak-scaling gate or GPU support — there is no GPU here and
+only 4 physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run
+is still capped at `min(Nx, Ny)` and a two-axis run cannot yet write `.pvti`
 (`docs/HEFFTE_LIMITATION.md`).
 
 ## Environment facts — measured, do not re-derive
@@ -233,16 +235,20 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
   `make_pencils(world, make_procgrid(np), 0, source, order)` is a **no-op**: `is_pencils()`
   is already true for a split source, so it short-circuits to a plain reorder and its
   `make_procgrid` argument is inert.
-- **The decomposition cannot leave a rank empty, so `np` must not exceed the SPLIT axis
-  (a heFFTe limitation, not a design choice).** The split is along y for 2D and z for 3D,
-  so the run needs `np <= Ny` (2D) and `np <= Nz` (3D), on top of the span bound
-  (`np <= Nx` for 2D, `np <= Nx*Ny` for 3D). Our side now *represents* an empty rank —
-  `Field` accepts a zero extent, `for_each_*` is a no-op on an empty slab, the writers
-  and the checkpoint skip one — but **heFFTe's `compute_transform` segfaults on a pencil
-  with 0 cells** (measured: np=4 with Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the
-  transform crashes inside `libheffte`). The backend rejects it up front with a message
-  that says so. **Full write-up: `docs/HEFFTE_LIMITATION.md`** (reproduction, impact,
-  options, and the pinning test `m2.empty_pencil_refused`).
+- **The rank ceiling is heFFTe's RESHAPE, not the empty pencil.** Before each of the three
+  1-D transforms heFFTe reshapes so that every rank holds whole lines along the current
+  axis, so `np <= min(Ny*Nz, Nx*Nz, Nx*Ny)`. For **3D** that is far weaker than the old
+  `np <= Nz` guard: the backend keeps the historical single-axis z-split while it fits and
+  otherwise splits y **and** z (`choose_proc_grid`), which took a `64x64x4` grid from 4
+  ranks to 256. For **2D it collapses to `min(Nx, Ny)`** — a single plane offers only `Ny`
+  lines, so no layout can beat it (measured: `64x2` over 4 ranks fails for `{1,4,1}`,
+  `{4,1,1}` *and* `{2,2,1}`). The empty pencil is a **separate, still-real** hazard:
+  heFFTe's `compute_transform` **segfaults on a pencil with 0 cells** (measured: np=4 with
+  Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the transform crashes inside `libheffte`),
+  which is why the decomposition must never create one. Our side can *represent* an idle
+  rank, but representing one is not transforming one. **Full write-up:
+  `docs/HEFFTE_LIMITATION.md`** (reproduction, measured bounds, residual gaps); pinned by
+  `m2.rank_ceiling_refused` and `m2.multiaxis`.
 - **Thread the GLOBAL index offset through every spectral quantity.** A rank holding local
   `j` owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`/`z`, and the
   2/3-rule dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j` / `grid.oz0 + k`. A
@@ -379,6 +385,13 @@ and wrapped at 12 values per line** (an earlier revision built the whole file in
   `write_pvti_mosaic` does this; the recorded `Source` must be a bare filename (VTK
   resolves it relative to the `.pvti`). Note the consequence: the piece files **overlap**,
   so anything that concatenates them double-counts the shared row.
+- **The writer REFUSES a two-axis decomposition.** It walks a linear rank chain and
+  extends by one layer along the single split axis; a two-axis piece needs the shared
+  layer in both directions *and* the corner element. Until that exchange is generalised,
+  an `np > Nz` run computes correctly but cannot be written to `.pvti` — it throws rather
+  than emitting a mosaic with a hole. The fix is two sequential face exchanges (extend in
+  z, then in y — the corner arrives with the second), with neighbours derived from the
+  gathered box list rather than from `rank ± 1`.
 - **`.vti` records the geometry at full precision** (`setprecision(17)`, like the payload).
   It used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while
   the field values stayed exact — invisible until something reconstructed coordinates.

@@ -351,8 +351,11 @@ with `grid.dx/dy/dz` to 1e-15 relative.
   as a VTK requirement; worth an explicit warning in `pvti.h` since the pieces are
   individually readable and look independent.
 * The decomposition cannot leave a rank empty — a heFFTe defect, capped and documented in
-  `docs/HEFFTE_LIMITATION.md`, pinned by `tests/test_heffte_empty_pencil.cxx`. `np` is
-  bounded by the split axis (Ny in 2D, Nz in 3D).
+  `docs/HEFFTE_LIMITATION.md`. **Superseded**: the ceiling was re-measured and the empty
+  pencil is NOT what bounds `np`. The real bound is heFFTe's reshape line count,
+  `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)`; the backend now splits two axes for 3D and the old
+  `np <= Nz` figure is gone. Pinned by `tests/test_heffte_rank_ceiling.cxx` and
+  `tests/test_m2_multiaxis.cxx`.
 * `docs/CODE_AUDIT.md` §2.9 states that `DEVELOPMENT_PLAN.md` §5 "still claims
   unconditional stability". That is **wrong**: §5 (lines 176-188) already corrects it in
   detail. The residual inconsistency is only the locked-decisions table at
