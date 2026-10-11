@@ -351,3 +351,14 @@ target_link_libraries(test_m3_interface PRIVATE alouette_core)
 add_dependencies(test_m3_interface alouette_core)
 add_test(NAME m3.interface_equilibrium COMMAND test_m3_interface)
 set_tests_properties(m3.interface_equilibrium PROPERTIES TIMEOUT 300)
+
+# --- initial conditions are declared, not invented ---------------------------
+# The CLI's generic default fills EVERY field with noise, so a grand-potential
+# run started at c ~ 0 when the physical composition is ~0.75: it converged and
+# looked plausible while simulating nothing. The IC now lives in the declaration.
+# This checks it is honoured, that a bad one is REFUSED rather than defaulted,
+# and that a declaration without one is unchanged.
+add_test(NAME cli.initial_condition
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_initial_condition.sh
+                 $<TARGET_FILE:alouette>)
+set_tests_properties(cli.initial_condition PROPERTIES TIMEOUT 300)

@@ -50,6 +50,22 @@
   "mobility": {"phi": "L", "c": "M"},
   "stabilization": {"phi": "S", "c": "S"},
 
+  "_initial_condition_comment": [
+    "The initial condition is PHYSICS, so it lives with the physics. The CLI's",
+    "generic default fills EVERY field with noise, which for this model meant",
+    "starting at c ~ 0 when the physical composition is ~0.75: the run converged",
+    "and looked plausible while simulating nothing.",
+    "",
+    "phi = 0.5 uniform (the barrier top, so both phases are present) with a small",
+    "noise seed; c = c_eq(0.5) + chi*mu* = 0.5 + 0.25 = 0.75 uniform, which is",
+    "the common-tangent equilibrium composition. A run started here is a real",
+    "simulation, and it is reproducible from the JSON alone."
+  ],
+  "initial_condition": {
+    "phi": {"kind": "noise", "mean": 0.5, "amplitude": 0.05},
+    "c": {"kind": "uniform", "value": 0.75}
+  },
+
   "grand_potential": {
     "composition_field": "c",
     "phases": {

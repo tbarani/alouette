@@ -76,16 +76,81 @@ double noise_at(int i, int j, unsigned seed) {
 // take the physical coordinate from the GLOBAL index. The solver works on a
 // copy of the grid, so the grid the caller passed in has no decomposition
 // information -- looping to its Nx/Ny would write past the end of the slab.
-void init_noise(alouette::StabilizedSemiImplicit& s, unsigned seed) {
+/// Seed the fields from the declaration's `initial_condition` block.
+///
+/// Why this exists. The generic noise above fills EVERY field, so a
+/// grand-potential run started at c ~ 0 when the physical composition is ~0.75:
+/// it ran, converged, and looked plausible while simulating nothing. The
+/// initial condition is physics, so it belongs with the physics.
+///
+/// Schema, per field name:
+///   "initial_condition": {
+///     "phi": {"kind": "noise",   "mean": 0.5, "amplitude": 0.1},
+///     "c":   {"kind": "uniform", "value": 0.75}
+///   }
+///
+/// A field with no entry falls back to the generic noise, so existing
+/// declarations behave exactly as before.
+///
+/// \param s    The solver, already constructed.
+/// \param spec The parsed declaration.
+/// \param seed Seed for the `noise` kind.
+/// \throws std::invalid_argument On an unknown kind or a malformed entry.
+void init_from_spec(alouette::StabilizedSemiImplicit& s,
+                    const nlohmann::json& spec, unsigned seed) {
+  const nlohmann::json ic = spec.value("initial_condition",
+                                       nlohmann::json::object());
+
+  // The declaration fixes the field layout (non-conserved first, then
+  // conserved), so the CLI can name the fields it is seeding without the Model
+  // interface having to expose per-field names.
+  std::vector<std::string> names;
+  for (const char* key : {"nonconserved", "conserved"}) {
+    if (spec.contains(key)) {
+      for (const auto& n : spec.at(key)) {
+        names.push_back(n.get<std::string>());
+      }
+    }
+  }
+  if (static_cast<int>(names.size()) != s.n_fields()) {
+    throw std::invalid_argument(
+        "initial_condition: the declaration lists " +
+        std::to_string(names.size()) + " field names but the model has " +
+        std::to_string(s.n_fields()) + " fields");
+  }
+
   const int x0 = s.local_x0();
   const int y0 = s.local_y0();
   for (int a = 0; a < s.n_fields(); ++a) {
     alouette::Field<double>& f = s.field(a);
     const int nx = f.extent(0);
     const int ny = f.extent(1);
+
+    // Fall back to the generic noise when the declaration says nothing, so
+    // existing declarations behave exactly as they did.
+    std::string kind = "noise";
+    double mean = 0.0;
+    double amp = 0.1;
+    double value = 0.0;
+    if (ic.contains(names[static_cast<std::size_t>(a)])) {
+      const nlohmann::json& e = ic.at(names[static_cast<std::size_t>(a)]);
+      kind = e.value("kind", "noise");
+      mean = e.value("mean", 0.0);
+      amp = e.value("amplitude", 0.1);
+      value = e.value("value", 0.0);
+    }
+    if (kind != "noise" && kind != "uniform") {
+      throw std::invalid_argument(
+          "initial_condition for '" + names[static_cast<std::size_t>(a)] +
+          "': unknown kind '" + kind + "' (expected 'noise' or 'uniform')");
+    }
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        f.host(i, j) = noise_at(x0 + i, y0 + j, seed);
+        // noise_at returns [-0.1, 0.1); rescale to [-1, 1) so `amplitude` means
+        // what it says.
+        f.host(i, j) = (kind == "uniform")
+                           ? value
+                           : mean + amp * (noise_at(x0 + i, y0 + j, seed) / 0.1);
       }
     }
   }
@@ -223,7 +288,7 @@ int main(int argc, char** argv) {
     } else if (name == "grain_growth") {
       init_grain(solver);
     } else {
-      init_noise(solver, seed);
+      init_from_spec(solver, spec, seed);
     }
 
     std::printf("alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
