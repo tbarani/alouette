@@ -327,3 +327,14 @@ target_link_libraries(test_m3_grand_potential PRIVATE alouette_core)
 add_dependencies(test_m3_grand_potential alouette_core)
 add_test(NAME m3.grand_potential_equilibrium COMMAND test_m3_grand_potential)
 set_tests_properties(m3.grand_potential_equilibrium PROPERTIES TIMEOUT 120)
+
+# --- M3 / O1: composition conservation --------------------------------------
+# Two controlled configurations, because the audit's measurement was confounded
+# (the CLI fills EVERY field with noise, mu included, so comparing runs at
+# different dt compared different trajectories). Case 1 isolates the transport
+# by setting h'(phi) = 0; case 2 activates the coupling and proves it moved.
+add_executable(test_m3_transport test_m3_transport.cxx)
+target_link_libraries(test_m3_transport PRIVATE alouette_core)
+add_dependencies(test_m3_transport alouette_core)
+add_test(NAME m3.transport_conservation COMMAND test_m3_transport)
+set_tests_properties(m3.transport_conservation PROPERTIES TIMEOUT 300)
