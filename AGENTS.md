@@ -556,11 +556,32 @@ Three things about it are load-bearing and each cost time:
   interface offers one. Beckermann's derivation of that form states its assumption — *"equal
   thermal conductivities"* — so it is exactly the case a phase-dependent `alpha` leaves
   behind. Evolving `H` makes `T` pointwise and the equation expressible.
+- **The latent part of `H` is `h(φ)`, NOT `φ`.** Derive it and it is forced: the entropy is
+  `s = −∂f/∂T ∝ h(φ)`, so `e = f − T∂f/∂T` carries `−S_L·h(φ)`. Hence
+  `H = c_p·T + S_L·h(φ)`. The linear form releases latent heat wherever `∂_tφ ≠ 0` —
+  including far from either equilibrium — which is exactly the pathology `h` was chosen to
+  avoid, since `h'(0) = h'(1) = 0`. Consequence to remember: `∇²T` is then
+  `(∇²H − S_L[h''|∇φ|² + h'∇²φ])/c_p`, **not** a constant multiple of `∇²H − S_L∇²φ`. It is
+  still pointwise, so the extension covers it.
+- **The free energy needs the heat-capacity term.** Without
+  `−c_p(T−T_m)²/(2T_m)`, the implied internal energy is *independent of T*, so the free
+  energy and the heat equation are not from one potential. With it, `∂e/∂T = c_p·T/T_m > 0`.
 - **The implicit part is `A·lap H`, not `A·lap T`.** A diagonal symbol can only act on the
   field's *own* transform, and the field is `H`. So the model's density is
-  `div(α∇T) − A·lap H`. Writing `A·lap T` looks right and is wrong whenever `S_L ≠ 0`,
-  because `∇²T = ∇²H − S_L∇²φ`. With `S_L = 0` the two coincide — so a latent-heat-free test
-  cannot catch it.
+  `div(α∇T) − A·lap H`. Writing `A·lap T` looks right and is wrong whenever `S_L ≠ 0`. With
+  `S_L = 0` the two coincide — so a latent-heat-free test cannot catch it.
+- **`A = ½(α_α+α_β)/c_p`, and the diffusion part is UNCONDITIONALLY stable.** The mode
+  amplification is `ρ = (1 − dt·k²(α/c_p − A))/(1 + dt·k²A)`, so `|ρ| ≤ 1` for every `dt`
+  exactly when `A ≥ α_max/(2c_p)`; the midpoint maximises the margin. **The reference split
+  is not the dt bottleneck.**
+- **What the dt limit actually is.** Not the conductivity contrast. The explicit couplings
+  are `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. Measured on the real scheme
+  (`thermal.phase_field` CASE 5): the growth **falls** as `dt` grows — 1.00023 at `dt=1e-3`
+  to 0.99897 at `dt=6.4e-2` — the opposite of an explicit-scheme limit, because the implicit
+  part damps. So the loop sets no `dt` limit at these parameters. Read the caveat in the
+  test: the base state is *continuum*-unstable (eigenvalues −0.5, −1.52), so the absolute
+  growth is the operator's, not the scheme's; the **trend** in `dt` is what carries the
+  conclusion.
 - **The order parameter relaxes at fixed TEMPERATURE.** `df/dφ|_T`, not `df/dφ|_H`.
   Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
   fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T` — the *adiabatic*
@@ -578,7 +599,27 @@ between phases.
 
 **`lyapunov()` is NOT this system's Lyapunov.** The temperature equation is a diffusion, not
 a gradient flow of the free energy, so no single functional decreases. Gate on the enthalpy
-(conserved to roundoff) and on the reported temperature.
+(conserved to roundoff) and on the reported temperature. (With the `c_p` term in place, a
+*fixed-enthalpy* relaxation would make a genuine Lyapunov test constructible — a reason to
+revisit the fixed-T choice later, not now.)
+
+**Known omissions, stated rather than hidden:**
+
+- **The barrier energy is not in the enthalpy.** `e` carries `W·g(φ)` as well as
+  `−S_L·h(φ)`, and `H = c_p·T + S_L·h(φ)` keeps only the second. Dropping the barrier's
+  contribution is conventional but it *is* a dropped term, and it shows up as a `W·g'(φ)∂_tφ`
+  source the heat equation does not have.
+- **The coupling constants are not yet Stefan-number nondimensionalised.** `S_L` appears as
+  `L/c_p` in the heat equation and divided by `T_m` in the free energy. The next step is to
+  write the model in the standard `St` / Karma–Rappel `λ` form, which makes the tie explicit
+  rather than conventional.
+- **`h(φ)` gives the ARITHMETIC (parallel) mean conductivity**, so at high contrast a diffuse
+  interface's effective conductance is orientation-dependent — an interface normal to `∇T`
+  behaves closer to the harmonic mean. This is a known property of diffuse-interface heat
+  transport, not a bug, but it will show up against a sharp-interface Stefan profile.
+- **No thin-interface analysis and no physical validation.** Everything above is internal
+  consistency. A 1D two-phase Stefan problem with a published conductivity contrast is the
+  minimal physical test, and it is not done.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 

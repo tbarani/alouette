@@ -106,6 +106,11 @@ struct ThermalPhaseFieldParams {
   double latent{0.0};
   /// Melting temperature T_m.
   double melting{1.0};
+  /// Specific heat c_p. Only the RATIO L/c_p enters the dynamics, but it must
+  /// be explicit: without a T-dependent term in the free energy the implied
+  /// internal energy does not depend on T, so the free energy and the evolution
+  /// equations are not from one potential.
+  double cp{1.0};
   /// Barrier height W in `W g(phi)`.
   double W{1.0};
   /// Gradient coefficient kappa of the order parameter.
@@ -191,12 +196,68 @@ class ThermalPhaseField : public Model {
    */
   double conductivity(double phi) const;
   /**
-   * \brief T = H - S_L phi, the recovered temperature.
+   * \brief T = (H - S_L h(phi)) / c_p, the recovered temperature.
+   *
+   * The latent part is `h(phi)`, NOT `phi`. That is forced by the free energy:
+   * its coupling is `h(phi)`, so the entropy `s = -df/dT` is proportional to
+   * `h(phi)` and the internal energy carries `-S_L h(phi)`. Using `phi` instead
+   * releases latent heat wherever `d_t phi` is non-zero -- including far from
+   * either equilibrium -- which is exactly the pathology `h` was chosen to
+   * avoid, since `h'(0) = h'(1) = 0`.
+   *
    * \param H The enthalpy.
    * \param phi The order parameter.
    * \return The temperature.
    */
   double temperature(double H, double phi) const;
+
+  /**
+   * \brief H = c_p T + S_L h(phi), the inverse of temperature().
+   * \param phi The order parameter.
+   * \param T The temperature.
+   * \return The enthalpy.
+   */
+  double enthalpy(double phi, double T) const;
+
+  /**
+   * \brief h''(phi) = 6 - 12 phi. Needed for lap T under the chain rule.
+   * \param phi The order parameter.
+   * \return The second derivative.
+   */
+  static double interpolation_double_prime(double phi);
+
+  /**
+   * \brief The Helmholtz free energy density f(phi, T).
+   *
+   *   f = W g(phi) + (S_L/T_m)(T - T_m) h(phi) - (c_p/(2 T_m))(T - T_m)^2
+   *
+   * The last term is the heat capacity. It carries no phi, so it changes
+   * neither the driving force nor the enthalpy's phi-dependence -- but it is
+   * what makes `e = f - T df/dT` depend on T at all, i.e. what makes the free
+   * energy and the heat equation come from ONE potential.
+   *
+   * \param phi The order parameter.
+   * \param T The temperature.
+   * \return The free energy density.
+   */
+  double free_energy(double phi, double T) const;
+
+  /**
+   * \brief The internal energy density e = f - T df/dT.
+   *
+   * For the above f this is `W g(phi) - S_L h(phi) + (c_p/(2 T_m))(T^2 - T_m^2)`.
+   * `de/dT = c_p T/T_m`, which is `c_p` near T = T_m -- the property the model
+   * needs to be a thermodynamically closed system.
+   *
+   * NOTE the `W g(phi)` term: the barrier energy is part of the internal energy
+   * too, and the enthalpy evolved here does NOT carry it. That is a documented
+   * omission, not an oversight -- see the class comment.
+   *
+   * \param phi The order parameter.
+   * \param T The temperature.
+   * \return The internal energy density.
+   */
+  double internal_energy(double phi, double T) const;
   /**
    * \brief df/dphi at FIXED T.
    *

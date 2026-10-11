@@ -40,6 +40,12 @@ ThermalPhaseField::ThermalPhaseField(ThermalPhaseFieldParams params)
     throw std::invalid_argument(
         "ThermalPhaseField: L_phi must not be negative");
   }
+  if (p_.cp <= 0.0) {
+    throw std::invalid_argument("ThermalPhaseField: c_p must be positive");
+  }
+  if (p_.melting <= 0.0) {
+    throw std::invalid_argument("ThermalPhaseField: T_m must be positive");
+  }
 }
 
 int ThermalPhaseField::n_nonconserved() const { return 1; }
@@ -59,8 +65,31 @@ double ThermalPhaseField::conductivity(double phi) const {
   return h * p_.alpha_alpha + (1.0 - h) * p_.alpha_beta;
 }
 
+double ThermalPhaseField::interpolation_double_prime(double phi) {
+  return 6.0 - 12.0 * phi;
+}
+
 double ThermalPhaseField::temperature(double H, double phi) const {
-  return H - p_.latent * phi;
+  return (H - p_.latent * interpolation(phi)) / p_.cp;
+}
+
+double ThermalPhaseField::enthalpy(double phi, double T) const {
+  return p_.cp * T + p_.latent * interpolation(phi);
+}
+
+double ThermalPhaseField::free_energy(double phi, double T) const {
+  const double d = T - p_.melting;
+  const double g = phi * phi * (1.0 - phi) * (1.0 - phi);
+  return p_.W * g + p_.latent / p_.melting * d * interpolation(phi) -
+         p_.cp / (2.0 * p_.melting) * d * d;
+}
+
+double ThermalPhaseField::internal_energy(double phi, double T) const {
+  // e = f - T df/dT, which for this f is exactly:
+  const double g = phi * phi * (1.0 - phi) * (1.0 - phi);
+  return p_.W * g - p_.latent * interpolation(phi) +
+         p_.cp / (2.0 * p_.melting) *
+             (T * T - p_.melting * p_.melting);
 }
 
 double ThermalPhaseField::dfdphi(double phi, double T) const {
@@ -72,10 +101,15 @@ double ThermalPhaseField::dfdphi(double phi, double T) const {
 }
 
 double ThermalPhaseField::reference_diffusivity() const {
-  // Zhu/Chen/Shen/Tikare's choice, A = (max + min)/2. It minimises the largest
-  // value of |alpha - A|, so it makes the explicit correction as small as it
-  // can be while keeping the implicit part diagonal.
-  return 0.5 * (p_.alpha_alpha + p_.alpha_beta);
+  // Zhu/Chen/Shen/Tikare's choice, A = (max + min)/2, scaled by 1/c_p because
+  // the operator acts on H while the physics is in T = H/c_p (plus the latent
+  // part). The diffusion amplification for a mode is
+  //     rho = (1 - dt k^2 (alpha/c_p - A)) / (1 + dt k^2 A)
+  // and |rho| <= 1 for every dt exactly when A >= alpha_max/(2 c_p); the
+  // midpoint satisfies that with the largest margin, since it minimises the
+  // largest |alpha/c_p - A|. So the reference split is UNCONDITIONALLY STABLE
+  // for the diffusion part, and is not the dt bottleneck.
+  return 0.5 * (p_.alpha_alpha + p_.alpha_beta) / p_.cp;
 }
 
 void ThermalPhaseField::linear_symbol(int field, const SpectralGrid2D& grid,
@@ -149,6 +183,7 @@ void ThermalPhaseField::explicit_rhs(const ConstFields& u,
   const int nz = N[0].get().extent(2);
   const double A = reference_diffusivity();
   const double SL = p_.latent;
+  const double cp = p_.cp;
   const double dalpha = p_.alpha_alpha - p_.alpha_beta;
 
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
@@ -175,15 +210,29 @@ void ThermalPhaseField::explicit_rhs(const ConstFields& u,
     const double alpha = conductivity(phi);
     const double dap = dalpha * interpolation_prime(phi);
 
-    // T = H - S_L phi, so both derivatives follow from the fields' own.
+    // T = (H - S_L h(phi)) / c_p, so BOTH derivatives follow by the chain rule
+    // from the fields' own. Note the h''|grad phi|^2 term: with the latent part
+    // proportional to h(phi) rather than phi, lap T is no longer a constant
+    // multiple of lap H minus a multiple of lap phi. It is still pointwise,
+    // which is all the extension requires.
+    const double hp = interpolation_prime(phi);
+    const double hpp = interpolation_double_prime(phi);
     const double lapH = d.laplacian(1).host(i, j, k);
-    const double lapT = lapH - SL * d.laplacian(0).host(i, j, k);
+    const double lapPhi = d.laplacian(0).host(i, j, k);
+    double gphi_sq = 0.0;
+    for (int c = 0; c < d.dim; ++c) {
+      const double gphi = d.d(0, c).host(i, j, k);
+      gphi_sq += gphi * gphi;
+    }
+    const double lapT =
+        (lapH - SL * (hpp * gphi_sq + hp * lapPhi)) / cp;
 
-    // grad alpha . grad T, with grad alpha = alpha'(phi) grad phi.
+    // grad alpha . grad T, with grad alpha = alpha'(phi) grad phi and
+    // grad T = (grad H - S_L h'(phi) grad phi) / c_p.
     double dot = 0.0;
     for (int c = 0; c < d.dim; ++c) {
       const double gphi = d.d(0, c).host(i, j, k);
-      const double gT = d.d(1, c).host(i, j, k) - SL * gphi;
+      const double gT = (d.d(1, c).host(i, j, k) - SL * hp * gphi) / cp;
       dot += (dap * gphi) * gT;
     }
 
