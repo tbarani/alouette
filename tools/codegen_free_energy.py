@@ -287,41 +287,67 @@ def build_grand_potential(spec, params, fields):
             "composition_field": gp.get("composition_field", "mu")}
 
 
-def emit_grand_potential(out_dir, name, cname, fields, gp, params, stab,
-                         barrier_str, kappa, L_mob, M):
+def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
+                         stab, barrier_str, kappa, L_mob, M, state="phi-c"):
     r"""Emit the `.h`/`.cxx` for a grand-potential `Model` subclass.
 
-    The equations, and where each term goes (see
-    docs/DESIGN_M3_GRAND_POTENTIAL.md section 3):
+    STATE REPRESENTATION: phi and c (Option A of the integration spec). The
+    conserved field is the COMPOSITION, and mu is recovered from it pointwise:
 
-        dphi/dt = -L [ W g'(phi) + sum_a h_a'(phi) omega_a(mu) ] + kappa lap phi
-        chi dmu/dt = div( M grad mu ) - sum_a c_a(mu) h_a'(phi) dphi/dt
+        c = c(phi, mu)  =>  mu = [c - c_eq(phi)] / chi ,
+        c_eq(phi) = h(phi) ca + [1 - h(phi)] cb          (chi constant, matched)
 
-    The integrator composes `du/dt = L_a u_a + P_a[FT(n_a)]`, so:
+    Why not evolve mu directly (Option B). The mu equation is
 
-      * `phi`: `L = -L kappa k^2` (the gradient term, implicit and exact),
-        `P = 1`, `n = -L [ W g' + sum h_a' omega_a ]` (local, explicit).
-      * `mu`:  `L = -(M/chi) k^2` -- the diffusion term, CONSTANT-COEFFICIENT
-        because the susceptibility is matched, which is what makes it exactly
-        diagonal in Fourier space. `P = 1`, `n = -(1/chi) sum c_a h_a' dphi/dt`.
+        chi dmu/dt = div( M grad mu ) - c_phi dphi/dt
 
-    Both fields are declared non-conserved: the classification only selects the
-    L/P shape and the model writes both symbols explicitly. `mu` is not a
-    conserved quantity -- `c` is, and `c` is not a field, which is why
-    `derived_field("c")` exists.
+    and that last term needs the FULL dphi/dt. The framework's split hands
+    `explicit_rhs` only the LOCAL part -- the Laplacian is applied separately by
+    the integrator through `linear_symbol` -- so a model cannot supply it. At
+    equilibrium W g' - kappa lap phi = 0, so the true rate vanishes while the
+    local part is -L W g' != 0, and the mu source drives mu away from
+    equilibrium even AT equilibrium. Measured: an equilibrium interface
+    collapsed from sigma = 0.3355 to the fully homogenised 0.9991
+    (tests/test_m3_interface.cxx, and docs/M3_CONFORMANCE_AUDIT.md).
+
+    Option A has no dphi/dt term at all. Substituting the recovery into
+    dc/dt = div(M grad mu) gives, for constant M and chi,
+
+        dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)
+
+    and BOTH terms are constant-coefficient Laplacians, so both are exactly
+    diagonal in Fourier space and the k = 0 mode is untouched: composition is
+    conserved by construction, independent of dealiasing. The second term is a
+    spectral operator applied to a pointwise function of phi, which is exactly
+    what `nonlinear_symbol` + `explicit_rhs` exist for.
+
+    The phi equation is unchanged in form:
+
+        dphi/dt = L kappa lap phi - L [ W g'(phi) + h'(phi)(omega_a - omega_b) ]
+
+    with mu evaluated pointwise from (phi, c).
 
     \param out_dir Directory the generated sources land in.
     \param name    Snake-case free-energy name.
     \param cname   Camel-case generated class name.
     \param fields  Field names in interface order.
+    \param nc      Number of non-conserved fields (phi).
+    \param ncon    Number of conserved fields (c).
     \param gp      The derived grand-potential dict from build_grand_potential.
     \param params  Declared parameter table (for the barrier expression).
     \param stab    Per-field stabilization coefficients.
     \param barrier_str The declared phi-only part of `helmholtz`.
     \param kappa   Gradient coefficient of the order parameter.
     \param L_mob   Allen-Cahn mobility.
-    \param M       Atomic mobility in the mu equation.
+    \param M       Atomic mobility in the transport equation.
+    \param state   Only "phi-c" is implemented; kept explicit so the choice is
+                   visible at the call site.
     """
+    if state != "phi-c":
+        raise CodegenError(
+            "grand_potential: state {!r} is not implemented; only 'phi-c' "
+            "(evolve phi and c, recover mu) is.".format(state))
+
     comp = gp["composition_field"]
     if comp not in fields:
         raise CodegenError(
@@ -329,30 +355,41 @@ def emit_grand_potential(out_dir, name, cname, fields, gp, params, stab,
             "{}.".format(comp, fields))
     phi_field = gp["interpolation"][next(iter(gp["interpolation"]))]["order_parameter"]
     phi_idx = fields.index(str(phi_field))
-    mu_idx = fields.index(comp)
+    c_idx = fields.index(comp)
+    if phi_idx == c_idx:
+        raise CodegenError("grand_potential: phi and c must be different fields.")
+    # Model.h fixes the layout: non-conserved fields first, then conserved. The
+    # grand-potential model has one of each, so phi must precede c. Getting this
+    # wrong is silent -- the counts come out right but every index is off.
+    if phi_idx != 0 or c_idx != 1:
+        raise CodegenError(
+            "grand_potential: the field layout must be [phi, c] (non-conserved "
+            "first, then conserved); got phi at {} and {} at {}.".format(
+                phi_idx, comp, c_idx))
     chi = gp["chi"]
     phase_names = list(gp["phases"])
     a_name, b_name = phase_names[0], phase_names[1]
 
-    # sym_map for rendering: only `mu` appears in the derived phase expressions.
     smu = {str(MU): "mu"}
 
     def render(expr):
         return to_c(expr, smu)
 
-    c_a, c_b = render(gp["phases"][a_name]["c_of_mu"]), render(gp["phases"][b_name]["c_of_mu"])
-    w_a, w_b = render(gp["phases"][a_name]["omega"]), render(gp["phases"][b_name]["omega"])
+    c_a = render(gp["phases"][a_name]["c_of_mu"])
+    c_b = render(gp["phases"][b_name]["c_of_mu"])
+    w_a = render(gp["phases"][a_name]["omega"])
+    w_b = render(gp["phases"][b_name]["omega"])
     h_a = render(gp["interpolation"][a_name]["h"])
     h_b = render(gp["interpolation"][b_name]["h"])
     dh_a = render(gp["interpolation"][a_name]["dh"])
-    # f_a is a function of the COMPOSITION, not of mu: it must be rendered
-    # against the local c_a/c_b, which are themselves functions of mu. Rendering
-    # it with the mu symbol map emits a bare `c` and does not compile.
+    # f_a is a function of the COMPOSITION, rendered against the local c_a/c_b.
     f_a = to_c(gp["phases"][a_name]["f"], {"c": "c_a"})
     f_b = to_c(gp["phases"][b_name]["f"], {"c": "c_b"})
+    # c_eq(phi) = h_a ca + h_b cb, the composition at mu = 0. Its two phase
+    # compositions are CONSTANTS here, so the expression is phi-only.
+    ca0 = render(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))
+    cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
 
-    # The barrier g(phi) is the declared phi-only part of `helmholtz`. Parameters
-    # may be named there, so substitute them the same way the phases are.
     phi_sym = sp.Symbol(str(phi_field), real=True)
     g_expr = sp.sympify(barrier_str, locals={str(phi_field): phi_sym})
     g_expr = g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
@@ -361,6 +398,10 @@ def emit_grand_potential(out_dir, name, cname, fields, gp, params, stab,
     dg_c = to_c(sp.diff(g_expr, phi_sym), {str(phi_field): "phi"})
 
     nf = len(fields)
+    # The transport coefficients, as C++ literals.
+    d_c = float(M) / float(chi)
+    l_phi = -float(L_mob) * float(kappa)
+
     h = f"""/**
  * \\file free_energy_{name}.h
  * \\brief Generated grand-potential `Model` subclass for `{name}`.
@@ -369,8 +410,10 @@ def emit_grand_potential(out_dir, name, cname, fields, gp, params, stab,
  * AUTO-GENERATED by tools/codegen_free_energy.py -- do not edit by hand; edit
  * free_energies/{name}.json (or the generator) and rebuild.
  *
- * Field layout: index {phi_idx} is the order parameter `{phi_field}`, index {mu_idx} is
- * the chemical potential `{comp}`. See the .cxx for the equations.
+ * Field layout: index {phi_idx} is the order parameter `{phi_field}`, index {c_idx} is the
+ * CONSERVED composition `{comp}`. The chemical potential `mu` is NOT a field --
+ * it is recovered pointwise from (phi, c) and is available through
+ * `derived_field("mu")`. See the .cxx for the equations and why.
  */
 #pragma once
 
@@ -386,8 +429,8 @@ class {cname} final : public Model {{
  public:
   {cname}() = default;
 
-  int n_nonconserved() const override {{ return {nf}; }}
-  int n_conserved() const override {{ return 0; }}
+  int n_nonconserved() const override {{ return {nc}; }}
+  int n_conserved() const override {{ return {ncon}; }}
 
   void linear_symbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
@@ -415,17 +458,28 @@ class {cname} final : public Model {{
  *
  * AUTO-GENERATED by tools/codegen_free_energy.py -- do not edit by hand.
  *
- * The equations, with `phi` at index {phi_idx} and `mu` at index {mu_idx}:
+ * STATE: phi (index {phi_idx}) and c (index {c_idx}). `mu` is recovered, not evolved:
  *
- *   dphi/dt = -L [ W g'(phi) + sum_a h_a'(phi) omega_a(mu) ] + kappa lap phi
- *   chi dmu/dt = div( M grad mu ) - sum_a c_a(mu) h_a'(phi) dphi/dt
+ *     mu(phi, c) = [c - c_eq(phi)] / chi ,   c_eq(phi) = h_a ca + h_b cb
  *
- * `chi` is matched across the phases, which is the M3 restriction: it is what
- * keeps the mu operator CONSTANT-COEFFICIENT and therefore exactly diagonal in
- * Fourier space. Unequal chi is milestone M3b.
+ * EQUATIONS, with chi matched across the phases (the M3 restriction, which is
+ * what keeps every operator below constant-coefficient):
  *
- * The local-equilibrium solve is closed-form (no root find): for a parabolic f,
- * `c_a(mu) = ca + chi mu` and `omega_a(mu) = K_a - ca mu - chi mu^2/2`.
+ *     dphi/dt = L kappa lap phi
+ *               - L [ W g'(phi) + h'(phi) (omega_a(mu) - omega_b(mu)) ]
+ *
+ *     dc/dt   = div( M grad mu )
+ *             = (M/chi) lap c - (M/chi) lap c_eq(phi)
+ *
+ * Both terms of the c equation are constant-coefficient Laplacians, so both are
+ * exactly diagonal in Fourier space and the k = 0 mode is untouched: composition
+ * is conserved BY CONSTRUCTION, independent of dealiasing.
+ *
+ * Evolving mu directly instead would need the FULL dphi/dt in the mu equation,
+ * and the framework's split only exposes the local part to a model -- the
+ * Laplacian is applied separately. At equilibrium that mismatch is maximal, and
+ * it is not small: it collapsed an equilibrium interface from sigma = 0.3355 to
+ * 0.9991 (tests/test_m3_interface.cxx).
  */
 #include "free_energy_{name}.h"
 
@@ -444,6 +498,7 @@ constexpr double kChi = {float(chi)!r};
 constexpr double kM = {float(M)!r};
 constexpr double kL = {float(L_mob)!r};
 constexpr double kKappa = {float(kappa)!r};
+constexpr double kDc = {d_c!r};       // M / chi, the transport coefficient
 }}  // namespace
 
 void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
@@ -452,8 +507,8 @@ void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
     const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
     double s = 0.0;
     switch (field) {{
-      case {phi_idx}: s = -kL * kKappa * k2; break;   // kappa lap phi
-      case {mu_idx}: s = -(kM / kChi) * k2; break;    // (M/chi) lap mu
+      case {phi_idx}: s = {l_phi!r} * k2; break;   // L kappa lap phi
+      case {c_idx}: s = -kDc * k2; break;          // (M/chi) lap c
       default: s = 0.0; break;
     }}
     L.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);
@@ -463,11 +518,11 @@ void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
 void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,
                                Field<std::complex<double>>& P) const {{
   Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2), [&](Index3D ijk) {{
-    (void)grid;
+    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
     double s = 0.0;
     switch (field) {{
-      case {phi_idx}: s = 1.0; break;
-      case {mu_idx}: s = 1.0; break;
+      case {phi_idx}: s = 1.0; break;              // the local driving force
+      case {c_idx}: s = kDc * k2; break;           // -(M/chi) lap c_eq(phi)
       default: s = 0.0; break;
     }}
     P.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);
@@ -483,28 +538,29 @@ void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
     const int j = ijk.j;
     const int k = ijk.k;
     const double phi = u[{phi_idx}].get().host(i, j, k);
-    const double mu = u[{mu_idx}].get().host(i, j, k);
+    const double c = u[{c_idx}].get().host(i, j, k);
 
-    // Local equilibrium, closed form.
-    const double c_a = {c_a};
-    const double c_b = {c_b};
-    const double w_a = {w_a};
-    const double w_b = {w_b};
+    // Local recovery of the chemical potential. Closed form, no iteration, and
+    // no clipping: for a parabolic f every real c is admissible.
+    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
+    const double mu = (c - c_eq) / kChi;
+
     const double h_a = {h_a};
     const double h_b = {h_b};
     const double dh_a = {dh_a};
     const double dh_b = -dh_a;   // the interpolation is a partition of unity
+    const double w_a = {w_a};
+    const double w_b = {w_b};
 
-    // Allen-Cahn rate. Its own gradient term is implicit (linear_symbol), so
-    // only the LOCAL part appears here. g'(phi) already carries the barrier
-    // height: the declared expression had its parameters substituted.
-    const double dphi_dt = -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+    // Allen-Cahn rate, LOCAL part only: its gradient term is implicit and is
+    // applied by the integrator through linear_symbol.
+    N[{phi_idx}].get().host(i, j, k) =
+        -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
 
-    N[{phi_idx}].get().host(i, j, k) = dphi_dt;
-    N[{mu_idx}].get().host(i, j, k) =
-        -(c_a * dh_a + c_b * dh_b) * dphi_dt / kChi;
-    (void)h_a;
-    (void)h_b;
+    // The composition's source is c_eq(phi); the Laplacian of it is applied
+    // spectrally through nonlinear_symbol.
+    N[{c_idx}].get().host(i, j, k) = h_a * ({ca0}) + h_b * ({cb0});
+    (void)mu;
   }});
 }}
 
@@ -517,9 +573,10 @@ double {cname}::stabilization(int field) const {{
 }}
 
 bool {cname}::conserves_mass(int field) const {{
-  (void)field;
-  return false;   // neither phi nor mu is a conserved quantity; c is, and c is
-                  // not a field -- use derived_field("c")
+  if (field < 0 || field >= {nf}) {{
+    throw std::out_of_range("{cname}::conserves_mass: field out of range");
+  }}
+  return field == {c_idx};
 }}
 
 void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
@@ -531,7 +588,9 @@ void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
     const int j = ijk.j;
     const int k = ijk.k;
     const double phi = u[{phi_idx}].get().host(i, j, k);
-    const double mu = u[{mu_idx}].get().host(i, j, k);
+    const double c = u[{c_idx}].get().host(i, j, k);
+    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
+    const double mu = (c - c_eq) / kChi;
     // The declared Lyapunov functional is the HELMHOLTZ free energy, assembled
     // from the PHASE free energies at their own compositions -- not the grand
     // potential, which is the wrong functional for a closed system (Zhang,
@@ -543,6 +602,7 @@ void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
     const double h_a = {h_a};
     const double h_b = {h_b};
     out.host(i, j, k) = ({g_c}) + (h_a * f_a + h_b * f_b);
+    (void)mu;
   }});
 }}
 
@@ -553,7 +613,7 @@ double {cname}::gradient_coeff(int field) const {{
 
 bool {cname}::derived_field(const std::string& name, const ConstFields& u,
                             Field<double>& out) const {{
-  if (name != "c") {{
+  if (name != "mu") {{
     return false;
   }}
   const int Nx = out.extent(0);
@@ -564,12 +624,11 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
     const int j = ijk.j;
     const int k = ijk.k;
     const double phi = u[{phi_idx}].get().host(i, j, k);
-    const double mu = u[{mu_idx}].get().host(i, j, k);
-    const double c_a = {c_a};
-    const double c_b = {c_b};
+    const double c = u[{c_idx}].get().host(i, j, k);
     const double h_a = {h_a};
     const double h_b = {h_b};
-    out.host(i, j, k) = h_a * c_a + h_b * c_b;
+    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
+    out.host(i, j, k) = (c - c_eq) / kChi;
   }});
   return true;
 }}
@@ -581,7 +640,6 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
         f.write(h)
     with open(os.path.join(out_dir, f"free_energy_{name}.cxx"), "w") as f:
         f.write(cpp)
-
 
 def render_source_fn(cname, fields, source):
     r"""Emit the optional manufactured-source member (or nothing).
@@ -991,8 +1049,8 @@ def main():
                     for f in fields]
             cname = f"FreeEnergy_{name}"
             os.makedirs(args.out_dir, exist_ok=True)
-            emit_grand_potential(args.out_dir, name, cname, fields, gp, params,
-                                 stab, barrier, kappa, L_mob, M)
+            emit_grand_potential(args.out_dir, name, cname, fields, nc, ncon,
+                                 gp, params, stab, barrier, kappa, L_mob, M)
         except CodegenError as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1

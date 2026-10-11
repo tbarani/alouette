@@ -1,26 +1,36 @@
 {
   "_comment": [
-    "First grand-potential (KKS/Plapp) declaration -- M3.",
-    "See docs/DESIGN_M3_GRAND_POTENTIAL.md.",
+    "Grand-potential (KKS/Plapp) declaration -- M3.",
+    "See docs/DESIGN_M3_GRAND_POTENTIAL.md and docs/M3_CONFORMANCE_AUDIT.md.",
     "",
-    "Both phases are parabolas with the SAME curvature (chi = 0.5), which is the",
-    "approved M3 restriction: equal susceptibility keeps the mu operator exactly",
-    "diagonal in Fourier space. The offsets differ (Ka = 0, Kb = 0.3), so the",
-    "common-tangent equilibrium is at the non-trivial",
+    "STATE: phi and c are the FIELDS; mu is recovered pointwise.",
+    "    mu(phi,c) = [c - c_eq(phi)] / chi,  c_eq = h_a*ca + h_b*cb",
+    "Evolving mu directly instead needs the FULL dphi/dt in the mu equation, and",
+    "the framework's operator split only exposes its LOCAL part to a model -- the",
+    "Laplacian is applied separately by the integrator. At equilibrium that",
+    "mismatch is maximal, and it is not small: it collapsed an equilibrium",
+    "interface from sigma = 0.3355 to the homogenised 0.9991. Evolving c has no",
+    "dphi/dt term at all, and",
+    "    dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)",
+    "is two constant-coefficient Laplacians, so the k = 0 mode is untouched and",
+    "composition is conserved BY CONSTRUCTION, independent of dealiasing.",
+    "",
+    "Both phases are parabolas with the SAME curvature (chi = 0.5) -- the approved",
+    "M3 restriction, which is what keeps every operator constant-coefficient. The",
+    "offsets DIFFER (Ka = 0, Kb = 0.3), so the common-tangent equilibrium is at",
     "    mu* = (Ka - Kb) / (ca - cb) = (0 - 0.3) / (0.2 - 0.8) = 0.5",
-    "which is what gate 1 tests. mu = 0 would be the degenerate equal-offset case",
-    "and would never exercise the offset handling.",
+    "which is what gate 1 tests. mu* = 0 is the degenerate equal-offset case and",
+    "would never exercise the offset handling.",
     "",
     "For a grand-potential declaration 'helmholtz' is the PHI-ONLY part (the",
     "barrier). The full Helmholtz density is",
-    "    f(phi, c) = helmholtz + sum_alpha h_alpha(phi) f_alpha(c)",
-    "so the bulk free energy is derived from the phases and the interpolation",
-    "rather than declared twice."
+    "    f(phi, c) = helmholtz + sum_a h_a(phi) f_a(c_a)",
+    "so the bulk free energy is derived from the phases rather than declared twice."
   ],
 
   "name": "kks_two_phase",
-  "nonconserved": ["phi", "mu"],
-  "conserved": [],
+  "nonconserved": ["phi"],
+  "conserved": ["c"],
 
   "parameters": {
     "chi": 0.5,
@@ -36,12 +46,12 @@
   },
 
   "helmholtz": "W * phi**2 * (1 - phi)**2",
-  "gradient_coeff": {"phi": "kappa"},
-  "mobility": {"phi": "L"},
-  "stabilization": {"phi": "S"},
+  "gradient_coeff": {"phi": "kappa", "c": 0.0},
+  "mobility": {"phi": "L", "c": "M"},
+  "stabilization": {"phi": "S", "c": "S"},
 
   "grand_potential": {
-    "composition_field": "mu",
+    "composition_field": "c",
     "phases": {
       "alpha": {"f": "(c - ca)**2 / (2*chi) + Ka"},
       "beta": {"f": "(c - cb)**2 / (2*chi) + Kb"}

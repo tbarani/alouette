@@ -85,21 +85,25 @@ int run() {
   std::printf("M3 grand-potential (kks_two_phase)\n");
 
   // ---- field layout ------------------------------------------------------
-  check_true("two non-conserved fields (phi, mu)",
-             model.n_nonconserved() == 2 && model.n_conserved() == 0);
-  check_true("neither field conserves mass (c does; c is not a field)",
-             !model.conserves_mass(0) && !model.conserves_mass(1));
+  // Option A: phi is the non-conserved order parameter, c the CONSERVED
+  // composition, and mu is recovered from them rather than evolved.
+  check_true("one non-conserved field (phi) and one conserved (c)",
+             model.n_nonconserved() == 1 && model.n_conserved() == 1);
+  check_true("only the composition conserves mass",
+             !model.conserves_mass(0) && model.conserves_mass(1));
 
   // ---- uniform state at the common-tangent equilibrium -------------------
   alouette::Field<double> phi("phi", kN, kN);
-  alouette::Field<double> mu("mu", kN, kN);
+  alouette::Field<double> c("c", kN, kN);
+  // phi = 1/2 and c = c_eq(1/2) + chi*mu*, i.e. mu = mu* = 1/2 uniformly.
+  // c_eq(1/2) = h_a(1/2)*0.2 + h_b(1/2)*0.8 = 0.5.
   for (int j = 0; j < kN; ++j) {
     for (int i = 0; i < kN; ++i) {
       phi.host(i, j) = 0.5;
-      mu.host(i, j) = 0.5;
+      c.host(i, j) = 0.5 + 0.5 * 0.5;
     }
   }
-  alouette::ConstFields u{std::cref(phi), std::cref(mu)};
+  alouette::ConstFields u{std::cref(phi), std::cref(c)};
 
   alouette::Field<double> n_phi("n_phi", kN, kN);
   alouette::Field<double> n_mu("n_mu", kN, kN);
@@ -107,20 +111,28 @@ int run() {
   model.explicit_rhs(u, rhs);
 
   check_close("explicit_rhs[phi] at (1/2, mu*)", n_phi.host(0, 0), 0.0, 1e-14);
-  check_close("explicit_rhs[mu]  at (1/2, mu*)", n_mu.host(0, 0), 0.0, 1e-14);
+  // The composition's source is c_eq(phi), NOT zero: its Laplacian is applied
+  // spectrally through nonlinear_symbol, and at equilibrium lap(c_eq) cancels
+  // the lap(c) term in linear_symbol.
+  check_close("explicit_rhs[c] at (1/2, mu*) = c_eq(1/2)", n_mu.host(0, 0), 0.5,
+              1e-14);
 
   // ---- the derived composition ------------------------------------------
   // This is the quantity every validation layer needs and the reason
   // Model::derived_field exists: c is not a field.
-  alouette::Field<double> c("c", kN, kN);
-  check_true("derived_field(\"c\") is provided", model.derived_field("c", u, c));
-  check_close("c at (1/2, mu*)", c.host(0, 0), 0.75, 1e-14);
+  alouette::Field<double> mu("mu", kN, kN);
+  alouette::Field<double> untouched("untouched", kN, kN);
+  untouched.host(0, 0) = -123.0;
+  check_true("derived_field(\"mu\") is provided", model.derived_field("mu", u, mu));
+  check_close("recovered mu at (1/2, mu*)", mu.host(0, 0), 0.5, 1e-14);
+  // c IS a field now, so it must NOT be offered as a derived one: a model that
+  // answered here would be handing back a field under a diagnostic name.
+  check_true("derived_field(\"c\") is NOT provided (c is a field)",
+             !model.derived_field("c", u, untouched));
 
   // An unknown key must be REFUSED, not silently filled: the default returns
   // false and leaves `out` untouched, and a caller that ignored the return
   // value would otherwise plot zeros.
-  alouette::Field<double> untouched("untouched", kN, kN);
-  untouched.host(0, 0) = -123.0;
   check_true("derived_field(\"not_a_field\") returns false",
              !model.derived_field("not_a_field", u, untouched));
   check_close("...and leaves the output untouched", untouched.host(0, 0), -123.0,
@@ -130,6 +142,7 @@ int run() {
   alouette::Field<double> bulk("bulk", kN, kN);
   model.bulk_density(u, bulk);
   check_close("bulk f at (1/2, mu*)", bulk.host(0, 0), 11.0 / 40.0, 1e-14);
+  (void)mu;
 
   // ---- the mu operator must be CONSTANT-COEFFICIENT ----------------------
   // This is the whole point of the matched-susceptibility restriction: the
@@ -139,20 +152,26 @@ int run() {
   alouette::Field<std::complex<double>> L("L", kN, kN);
   model.linear_symbol(1, grid, L);
   const double k2 = grid.ksq(1, 0);
-  check_close("linear_symbol[mu] = -(M/chi) k^2", L.host(1, 0).real(),
+  check_close("linear_symbol[c] = -(M/chi) k^2", L.host(1, 0).real(),
               -2.0 * k2, 1e-13);
 
   // The order parameter's symbol carries the gradient term, -L kappa k^2.
   model.linear_symbol(0, grid, L);
   check_close("linear_symbol[phi] = -L kappa k^2", L.host(1, 0).real(),
-              -5.0 * 2.0 * k2, 1e-13);
+              -10.0 * k2, 1e-13);
+
+  // The composition's SECOND operator: -(M/chi) lap c_eq(phi), which is what
+  // makes dc/dt = (M/chi) lap (c - c_eq) spectrally exact.
+  model.nonlinear_symbol(1, grid, L);
+  check_close("nonlinear_symbol[c] = +(M/chi) k^2", L.host(1, 0).real(),
+              2.0 * k2, 1e-13);
 
   // ---- off equilibrium the driving force must NOT vanish -----------------
   // A test that only checks zeros would pass for a model that always returns
   // zero. Perturb mu away from mu* and require a non-zero, signed response.
   for (int j = 0; j < kN; ++j) {
     for (int i = 0; i < kN; ++i) {
-      mu.host(i, j) = 0.5 + 0.1;
+      c.host(i, j) = 0.5 + 0.5 * 0.6;
     }
   }
   model.explicit_rhs(u, rhs);
@@ -161,10 +180,11 @@ int run() {
   // mu = 0.6 the bracket is (15/8)(3/50) = 9/80 and dphi/dt = -5 (9/80) = -9/16.
   check_close("explicit_rhs[phi] off equilibrium (mu = 0.6)",
               n_phi.host(0, 0), -9.0 / 16.0, 1e-13);
-  // n_mu = -(c_a dh_a + c_b dh_b) dphi_dt / chi, with c_a = 1/2, c_b = 11/10 at
-  // mu = 0.6 and dh_b = -dh_a = -15/8, giving -81/64.
-  check_close("explicit_rhs[mu]  off equilibrium (mu = 0.6)",
-              n_mu.host(0, 0), -81.0 / 64.0, 1e-13);
+  // The composition's source is c_eq(phi) and depends on phi ONLY -- it does not
+  // involve mu at all in Option A, which is precisely why the coupling that
+  // broke Option B cannot arise here.
+  check_close("explicit_rhs[c] is c_eq(phi), independent of mu",
+              n_mu.host(0, 0), 0.5, 1e-14);
 
   if (failures == 0) {
     std::printf(

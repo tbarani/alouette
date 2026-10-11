@@ -55,6 +55,21 @@ constexpr int kN = 32;
 constexpr double kL = 16.0;
 constexpr int kMode = 1;
 
+constexpr double kChi = 0.5;
+constexpr double kCa = 0.2;
+constexpr double kCb = 0.8;
+
+/// The interpolation h_alpha(phi) the JSON declares.
+double h_alpha(double phi) {
+  return phi * phi * phi * (10.0 - 15.0 * phi + 6.0 * phi * phi);
+}
+
+/// c_eq(phi) = h_a ca + h_b cb. phi and c are the FIELDS; mu is recovered as
+/// (c - c_eq)/chi, so seeding a uniform mu means seeding c = c_eq + chi*mu.
+double c_of(double phi, double mu) {
+  return h_alpha(phi) * kCa + (1.0 - h_alpha(phi)) * kCb + kChi * mu;
+}
+
 /// The k of the seeded mode, and D = M/chi for this declaration (M = 1,
 /// chi = 1/2).
 double mode_k() { return 2.0 * M_PI * kMode / kL; }
@@ -159,24 +174,41 @@ RunResult run_case(double uniform_phi, int steps, double dt,
     for (int i = 0; i < nx; ++i) {
       const double x = (static_cast<double>(x0 + i) + 0.5) * (kL / kN);
       if (noisy) {
-        solver.field(0).host(i, j) = uniform_phi + noise_at(x0 + i, y0 + j, 1u);
-        solver.field(1).host(i, j) = kMuStar + noise_at(x0 + i, y0 + j, 2u);
+        const double ph = uniform_phi + noise_at(x0 + i, y0 + j, 1u);
+        solver.field(0).host(i, j) = ph;
+        solver.field(1).host(i, j) = c_of(ph, kMuStar + noise_at(x0 + i, y0 + j, 2u));
       } else {
         solver.field(0).host(i, j) = uniform_phi;
-        solver.field(1).host(i, j) = kMuStar + kAmplitude * std::cos(k * x);
+        solver.field(1).host(i, j) = c_of(uniform_phi, kMuStar + kAmplitude * std::cos(k * x));
       }
     }
   }
 
-  alouette::Field<double> c("c", nx, ny, 1);
+  // In Option A the composition IS field 1, and mu is the derived quantity.
+  const alouette::Field<double>& c = solver.field(1);
+  alouette::Field<double> mu_f("mu", nx, ny, 1);
   alouette::ConstFields us{std::cref(solver.field(0)), std::cref(solver.field(1))};
+  if (!model.derived_field("mu", us, mu_f)) {
+    throw std::runtime_error("the model does not provide derived_field(\"mu\")");
+  }
 
   RunResult r;
-  if (!model.derived_field("c", us, c)) {
-    throw std::runtime_error("the model does not provide derived_field(\"c\")");
+  // DIAGNOSTIC: what does the model actually return for the AC source?
+  {
+    alouette::Field<double> n0("n0", nx, ny, 1);
+    alouette::Field<double> n1("n1", nx, ny, 1);
+    alouette::Fields rhs{std::ref(n0), std::ref(n1)};
+    model.explicit_rhs(us, rhs);
+    const Stats s0 = stats_of(n0);
+    const Stats smu = stats_of(mu_f);
+    int rk = 0; MPI_Comm_rank(MPI_COMM_WORLD, &rk);
+    if (rk == 0 && uniform_phi == 0.5) {
+      std::printf("  [diag] N[phi] range = [%.9g, %.9g]  mu range = [%.9g, %.9g]\n",
+                  s0.lo, s0.hi, smu.lo, smu.hi);
+    }
   }
   const Stats cs0 = stats_of(c);
-  const Stats ms0 = stats_of(solver.field(1));
+  const Stats ms0 = stats_of(mu_f);
   const Stats ps0 = stats_of(solver.field(0));
   r.c0 = cs0.sum;
   r.mu_amp0 = 0.5 * (ms0.hi - ms0.lo);
@@ -186,11 +218,11 @@ RunResult run_case(double uniform_phi, int steps, double dt,
     solver.step();
   }
 
-  if (!model.derived_field("c", us, c)) {
-    throw std::runtime_error("the model does not provide derived_field(\"c\")");
+  if (!model.derived_field("mu", us, mu_f)) {
+    throw std::runtime_error("the model does not provide derived_field(\"mu\")");
   }
   const Stats cs1 = stats_of(c);
-  const Stats ms1 = stats_of(solver.field(1));
+  const Stats ms1 = stats_of(mu_f);
   const Stats ps1 = stats_of(solver.field(0));
   r.c1 = cs1.sum;
   r.mu_amp1 = 0.5 * (ms1.hi - ms1.lo);
@@ -263,8 +295,8 @@ int run() {
   const double rel_mass_c = std::abs(b1.c1 - b1.c0) / std::max(std::abs(b1.c0), 1e-300);
   if (rank == 0) {
     std::printf("  coupled mass drift (relative), dt=0.05  = %.6e\n", rel_mass_c);
-    std::printf("  phi spread: %.6e -> %.6e (must grow: the coupling is live)\n",
-                b1.phi_spread0, b1.phi_spread1);
+    std::printf("  phi spread: %.6e -> %.6e\n", b1.phi_spread0, b1.phi_spread1);
+    std::printf("  mu  amplitude: %.6e -> %.6e\n", b1.mu_amp0, b1.mu_amp1);
   }
   // The test must not be vacuous. phi starts UNIFORM, so any spread at all
   // proves the phase driving force acted, i.e. that the coupling term

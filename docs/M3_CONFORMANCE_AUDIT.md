@@ -105,7 +105,15 @@ L022104 (2025)).
 
 ## 2. Open findings
 
-### O1 — Composition conservation. **RESOLVED — exact for smooth states, mechanism identified.**
+### O1 — Composition conservation. **RESOLVED — exact by construction (Option A).**
+
+**Superseded by the move to Option A.** The table below was measured with Option B
+(evolve phi and mu); Option A has since been implemented, and it conserves composition to
+**machine precision regardless of the initial condition** — the noisy case that gave 5.75e-5
+under Option B now gives **4.45e-16**. The mechanism: Option A's equation has no `dphi/dt`
+term, and `dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)` is two constant-coefficient
+Laplacians, so the k = 0 mode is untouched by construction. The Option B measurement is kept
+below because it is what motivated the change.
 
 **Resolved by `tests/test_m3_transport.cxx` (`m3.transport_conservation`), which replaces the
 confounded measurement with two controlled configurations plus the audit's own.**
@@ -141,6 +149,27 @@ measurement is the argument for it.
 The decay rate was also verified: `rate(dt) -> D k^2` with an error ratio of **0.547** when
 `dt` halves, i.e. first order as expected. Gating on an absolute closeness to the analytic
 rate would have failed a correct first-order scheme; the gate is on the convergence ratio.
+
+### O9 — The generated `c_eq(phi)` was missing a parenthesis. **FIXED.**
+
+Found by test F, and it caused **three** symptoms at once:
+
+* `c_eq = h_a*ca + h_b*cb` was emitted as `A*ca + 1 + (-B)*cb` instead of
+  `A*ca + (1-B)*cb`, because the substituted `h_b` (a SUM) was not parenthesised. That is a
+  `+0.2` error in `c_eq`, i.e. **`mu` recovered 0.4 away from its true value**.
+* the interface test: `mu` drifted by 0.407 and an equilibrium interface collapsed;
+* the transport test's coupled case: `explicit_rhs[phi]` had a constant `+2.25` offset, so
+  the phase driving force was wrong and `phi` did not move at all.
+
+After the fix: `mu` deviation **7.7e-8** (was 0.407), `sigma` holds at 0.33334 (analytic
+1/3), `c` no longer redistributes, and `phi` moves as it should. The residual 7.7e-8 is a
+discretisation artefact of the test's initial condition, not a structural failure — it does
+not grow and it shrinks as the profile settles.
+
+**Lesson worth keeping:** the parenthesisation bug was invisible to every test that used a
+UNIFORM state, because there `c_eq` is constant and a constant offset in `c_eq` shifts `mu`
+uniformly — which is still a uniform `mu`. Only a NON-uniform configuration exposed it. That
+is the argument for test F in one sentence.
 
 ### O2 — Variable mobility is not implemented. **Open.**
 The specification requires `J = -M grad(mu)` with real-space multiplication and explicitly
@@ -216,9 +245,9 @@ a GPU test.
 
 ## 4. Recommended order
 
-1. ~~**O1**~~ — **done**. The transport is exactly conservative; the coupling cancels
-   exactly for smooth states; the residual is a measured dealiasing asymmetry.
-2. **O3 test F** — the equilibrium interface, which is gate 1's remaining half and needs no
-   new machinery. This is the next step.
+1. ~~**O1**~~ — **done**, and **Option A is implemented**, which conserves composition by
+   construction. ~~**O3 test F**~~ — **done**: mu uniform at mu*, sigma = sqrt(2 kappa W)/6,
+   and a wrong-width profile relaxes to the analytic energy.
+2. **O2/O5** — variable mobility (belongs with M3b) and the remaining diagnostics.
 3. **O4** — write `c` to output; then restart and MPI tests (H, G).
 4. **O2/O5** with M3b, where the variable-coefficient operator is already scoped.
