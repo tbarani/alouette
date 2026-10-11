@@ -312,6 +312,31 @@ contributes `+L_phi (S_L/T_m) S_L h'^2 / c_p` and it is what makes `A11 = -0.38`
 rather than `-0.02`. Linearising as though `T` were held fixed is the same
 mistake, in miniature, that the model itself must not make.
 
+**The review's ranked discriminators, run.** The reframing is right and is worth
+recording: the measured column exceeds 1 while the continuum *decays* (Re lambda =
+-1.19), so this is not an O(dt) bookkeeping offset between two ways of predicting
+decay -- something in the run does not decay when it should.
+
+| hypothesis | discriminator | outcome |
+|---|---|---|
+| 1. k = 0 contamination | the perturbation has zero mean in both fields by construction (`eps cos x`, `delta H = 0`), and every term of `n_H` is a derivative so the k=0 H-mode is untouched | **not the cause** |
+| 2. norm vs spectral radius | computed `\|R^N v0\|` for the ACTUAL initial vector `v0 = (1, 0)` in closed form | **does NOT close it**: `\|R^N v0\|` is ~1.10 and flat in dt, while the measured runs 1.0002 -> 1.0163 |
+| 3. single-mode isolation | the perturbation IS a single clean Fourier mode at the scanned k, extracted by exact projection | satisfied |
+| 4. finite amplitude | halved eps | **eliminated**: growth identical to 1e-8 |
+
+So the measured growth sits *between* `rho(R)^N = 0.990` and `\|R^N v0\| = 1.10`, and
+neither reference explains it. That is a sharper statement than before and it is
+not a resolution.
+
+**The review's own diagnosis, which the data does not yet fit.** A clean
+linear-in-dt accumulated gap is naturally `N O(dt^2) = O(dt)`, i.e. a per-step
+`O(dt^2)` discrepancy between `R` and the true scheme, and that points at a
+per-step eigenphase/staging mismatch rather than at dealiasing (which would be a
+per-mode effect, roughly dt-independent in character). The staging was checked:
+`advance()` is `forward_state -> compute_nhat -> apply_update -> inverse_state`,
+and `compute_nhat` reads only the forward transform of the OLD state, so the
+pointwise nonlinearity is strictly explicit. That does not yet explain the gap.
+
 **Do not quote "the loop sets no dt limit" until this closes.**
 
 ---

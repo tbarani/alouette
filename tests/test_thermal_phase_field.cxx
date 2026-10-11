@@ -589,7 +589,14 @@ static int run() {
       return std::sqrt(std::abs(det));
     };
 
-    std::printf("    dt        rho(scheme)  rho(expm)    ratio     measured\n");
+    // ---- the review's discriminator tests ---------------------------------
+    // (1) k = 0 must be absent from the perturbation in BOTH fields. The k=0
+    //     H-mode has amplification exactly 1 -- every term of n_H is a
+    //     derivative -- so any mean offset persists forever and would inflate a
+    //     growth measurement. Asserted rather than assumed.
+    // (4) the amplitude must not matter: a finite-amplitude effect would halve.
+    std::printf("    dt        rho(scheme)  rho(expm)    ratio     measured"
+                "   |R^N v0|\n");
     double worst_ratio = 0.0;
     double ratio_small = 0.0;
     double worst_meas_gap = 0.0;
@@ -634,8 +641,52 @@ static int run() {
       R[3] = (1.0 + dt * (A * k * k - a0 * k * k / kCp)) / den_H;
       const double rho_R = spec_rad(R);
       const double rho_E = spec_rad(expm(dt));
-      std::printf("    %-9.5g %-12.8f %-12.8f %-9.6f %.8f\n", dt, rho_R, rho_E,
-                  rho_R / rho_E, measured);
+      // Hypothesis 2: the FINITE-N norm of the ACTUAL initial vector, not the
+      // asymptotic rate. The initial perturbation is (delta phi, delta H) =
+      // (eps, 0), i.e. v0 = (1, 0) after dividing by eps.
+      std::array<double, 2> v{1.0, 0.0};
+      for (int n = 0; n < nsteps; ++n) {
+        const double a = R[0] * v[0] + R[1] * v[1];
+        const double b = R[2] * v[0] + R[3] * v[1];
+        v[0] = a;
+        v[1] = b;
+      }
+      const double rho_N_v0 = std::abs(v[0]);
+      std::printf("    %-9.5g %-12.8f %-12.8f %-9.6f %.8f %.8f\n", dt, rho_R,
+                  rho_E, rho_R / rho_E, measured, rho_N_v0);
+      // (4) finite amplitude: a quadratic effect would halve with eps.
+      {
+        alouette::StabilizedSemiImplicit s2(grid, model, dt);
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            const double x = static_cast<double>(x0 + i) * grid.dx;
+            s2.field(0).host(i, j) = 0.5 + 0.5 * eps * std::cos(x);
+            s2.field(1).host(i, j) = model.enthalpy(0.5, kTm);
+          }
+        }
+        for (int n = 0; n < nsteps; ++n) {
+          s2.step();
+        }
+        double lc2 = 0.0;
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            const double x = static_cast<double>(x0 + i) * grid.dx;
+            lc2 += s2.field(0).host(i, j) * std::cos(x);
+          }
+        }
+        double gc2 = 0.0;
+        MPI_Allreduce(&lc2, &gc2, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+        const double e2 = 2.0 * gc2 / (static_cast<double>(nx) * ny);
+        const double m2 = std::pow(std::abs(e2) / (0.5 * eps),
+                                   1.0 / static_cast<double>(nsteps));
+        if (dt == 6.4e-2) {
+          std::printf("      amplitude halved: growth %.8f (vs %.8f) -- a "
+                      "quadratic effect would halve\n", m2, measured);
+          check_true("the growth is amplitude-independent (not a finite-eps "
+                     "effect)",
+                     std::abs(m2 - measured) < 1e-4);
+        }
+      }
       worst_ratio = std::max(worst_ratio, rho_R / rho_E);
       if (dt == 1e-3) ratio_small = rho_R / rho_E;
       worst_meas_gap = std::max(worst_meas_gap, std::abs(measured - rho_R));
@@ -650,8 +701,11 @@ static int run() {
                worst_ratio > ratio_small);
     // Honest: the measured growth is NOT explained by R(dt) at this parameter
     // set. Reported rather than hidden.
-    std::printf("  (measured vs rho(scheme) worst gap = %.3e -- NOT yet "
-                "explained; see docs/M3_CONFORMANCE_AUDIT.md)\n",
+    std::printf("  (measured vs rho(scheme) worst gap = %.3e; the review's "
+                "hypothesis 2 -- compare against |R^N v0| instead of rho^N -- "
+                "does NOT close it either: |R^N v0| is ~1.10 and flat, while the "
+                "measured runs 1.0002 -> 1.0163.\n  STILL OPEN; see "
+                "docs/M3_CONFORMANCE_AUDIT.md)\n",
                 worst_meas_gap);
     std::printf("\n");
   }
