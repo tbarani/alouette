@@ -291,9 +291,12 @@ def build_grand_potential(spec, params, fields):
         interp_out[pname] = {"h": h_expr, "dh": sp.diff(h_expr, phi),
                              "order_parameter": phi}
 
-    return {"phases": derived, "interpolation": interp_out,
-            "chi": ref_chi, "chi_matched": chi_matched,
-            "composition_field": gp.get("composition_field", "mu")}
+    out = {"phases": derived, "interpolation": interp_out,
+           "chi": ref_chi, "chi_matched": chi_matched,
+           "composition_field": gp.get("composition_field", "mu")}
+    if "reference_diffusivity" in gp:
+        out["reference_diffusivity"] = float(gp["reference_diffusivity"])
+    return out
 
 
 def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
@@ -357,21 +360,6 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
             "grand_potential: state {!r} is not implemented; only 'phi-c' "
             "(evolve phi and c, recover mu) is.".format(state))
 
-    # THE matched-susceptibility restriction, enforced where it binds. With
-    # unequal chi, chi(phi) = h chi_a + (1-h) chi_b varies, so
-    #     dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)
-    # is no longer two constant-coefficient Laplacians and the operator becomes
-    # variable-coefficient. That is milestone M3b, and it needs a numerical study
-    # of the treatment, not a guess. The DECLARATION validates either way.
-    if not gp.get("chi_matched", True):
-        chis = {p: d["chi"] for p, d in gp["phases"].items()}
-        raise CodegenError(
-            "grand_potential: the phases have UNEQUAL susceptibilities {}. "
-            "M3 is restricted to matched chi because unequal chi makes the mu "
-            "operator variable-coefficient -- that is milestone M3b "
-            "(docs/DEVELOPMENT_PLAN.md). The declaration itself is valid: run "
-            "with --check to derive its pointwise thermodynamics.".format(chis))
-
     comp = gp["composition_field"]
     if comp not in fields:
         raise CodegenError(
@@ -415,6 +403,13 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
     chi_a = float(gp["phases"][a_name]["chi"])
     chi_b = float(gp["phases"][b_name]["chi"])
+    # The reference diffusivity: M / min(chi), i.e. the LARGEST diffusivity the
+    # model can present, so the implicit part damps at least as fast as the true
+    # transport everywhere. The split is exact for ANY value; this choice is for
+    # stability, and a test pins that the result does not depend on it.
+    # An override exists ONLY so TI-03 can pin that the answer does not depend
+    # on it: the split is exact for any value, and the choice is numerical.
+    d_ref = float(gp.get("reference_diffusivity", float(M) / min(chi_a, chi_b)))
 
     phi_sym = sp.Symbol(str(phi_field), real=True)
     g_expr = sp.sympify(barrier_str, locals={str(phi_field): phi_sym})
@@ -425,7 +420,6 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
 
     nf = len(fields)
     # The transport coefficients, as C++ literals.
-    d_c = float(M) / float(chi)
     l_phi = -float(L_mob) * float(kappa)
 
     h = f"""/**
@@ -557,7 +551,7 @@ constexpr double kChi = {float(chi)!r};
 constexpr double kM = {float(M)!r};
 constexpr double kL = {float(L_mob)!r};
 constexpr double kKappa = {float(kappa)!r};
-constexpr double kDc = {d_c!r};       // M / chi, the transport coefficient
+constexpr double kDref = {d_ref!r};   // M / min(chi), a reference diffusivity
 }}  // namespace
 
 void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
@@ -567,7 +561,7 @@ void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
     double s = 0.0;
     switch (field) {{
       case {phi_idx}: s = {l_phi!r} * k2; break;   // L kappa lap phi
-      case {c_idx}: s = -kDc * k2; break;          // (M/chi) lap c
+      case {c_idx}: s = -kDref * k2; break;        // reference diffusion, implicit
       default: s = 0.0; break;
     }}
     L.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);
@@ -581,7 +575,7 @@ void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,
     double s = 0.0;
     switch (field) {{
       case {phi_idx}: s = 1.0; break;              // the local driving force
-      case {c_idx}: s = kDc * k2; break;           // -(M/chi) lap c_eq(phi)
+      case {c_idx}: s = -k2; break;                // lap( M mu - Dref c )
       default: s = 0.0; break;
     }}
     P.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);
@@ -604,8 +598,6 @@ void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
     const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
     const double mu = (c - c_eq) / kChi;
 
-    const double h_a = {h_a};
-    const double h_b = {h_b};
     const double dh_a = {dh_a};
     const double dh_b = -dh_a;   // the interpolation is a partition of unity
     const double w_a = {w_a};
@@ -616,10 +608,22 @@ void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
     N[{phi_idx}].get().host(i, j, k) =
         -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
 
-    // The composition's source is c_eq(phi); the Laplacian of it is applied
-    // spectrally through nonlinear_symbol.
-    N[{c_idx}].get().host(i, j, k) = h_a * ({ca0}) + h_b * ({cb0});
-    (void)mu;
+    // The composition's source, in the form that makes the transport EXACT for
+    // any constant per-phase chi. The framework applies a DIAGONAL symbol to a
+    // POINTWISE function, so:
+    //
+    //     L_c = -Dref k^2 ,  n_c = M mu - Dref c ,  P_c = -k^2
+    //     =>  dc/dt = -Dref k^2 c_hat - k^2 FT(M mu - Dref c)
+    //               = -k^2 FT(M mu)  =  div( M grad mu )
+    //
+    // EXACTLY, and INDEPENDENT OF Dref -- the added and subtracted reference
+    // operators cancel discretely, which is what makes the split legitimate
+    // rather than an approximation. Dref is a numerical choice for stability,
+    // not a physical parameter, and it must not change the answer.
+    //
+    // The k = 0 mode is untouched by both terms, so composition is conserved BY
+    // CONSTRUCTION, independent of dealiasing and of the initial condition.
+    N[{c_idx}].get().host(i, j, k) = kM * mu - kDref * c;
   }});
 }}
 

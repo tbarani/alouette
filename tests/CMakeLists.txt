@@ -383,3 +383,13 @@ target_link_libraries(test_m3_thermodynamics PRIVATE alouette_core)
 add_dependencies(test_m3_thermodynamics alouette_core)
 add_test(NAME m3.thermodynamics COMMAND test_m3_thermodynamics)
 set_tests_properties(m3.thermodynamics PROPERTIES TIMEOUT 120)
+
+# --- spec TI-03: the reference-operator split is exact -----------------------
+# L_c = -Dref k^2, n_c = M*mu - Dref*c, P_c = -k^2 gives EXACTLY div(M grad mu)
+# for any Dref, so the answer must not depend on it. Two declarations identical
+# except Dref (8x apart) must converge to the same solution, and the composition
+# zero mode must not move at all -- both terms carry a factor k^2.
+add_test(NAME m3.reference_split
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_reference_split.sh
+                 $<TARGET_FILE:alouette>)
+set_tests_properties(m3.reference_split PROPERTIES TIMEOUT 600)

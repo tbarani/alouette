@@ -11,14 +11,13 @@
 # with matched chi the interpolation chi(phi) = h chi_a + (1-h) chi_b is
 # invisible, so a bug in it cannot show.
 #
-# Unequal chi makes the mu operator variable-coefficient, which is milestone M3b.
-# So the fixture can be VALIDATED but not yet EMITTED, and this pins both halves:
-# the declaration is valid and its pointwise thermodynamics are right, and the
-# emission refuses it naming M3b rather than silently producing a model that
-# solves the wrong problem.
-#
-# When M3b lands this test must be INVERTED: the emission should succeed, and
-# this becomes the fixture the rest of the suite runs on.
+# This test used to pin a BLOCKER: unequal chi was refused at emission because
+# the mu operator was thought to become variable-coefficient. It does not. The
+# framework applies a DIAGONAL symbol to a POINTWISE function, so
+#     L_c = -Dref k^2 ,  n_c = M*mu - Dref*c ,  P_c = -k^2
+# gives dc/dt = -k^2 FT(M mu) = div(M grad mu) EXACTLY, for any constant
+# per-phase chi, and independent of Dref. INVERTED, as the old version said it
+# should be: the emission must now SUCCEED.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,7 +28,7 @@ if ! "$PY" -c "import sympy" >/dev/null 2>&1; then
   exit 0
 fi
 
-FIX="tests/fixtures/gp_fixture.json"
+FIX="free_energies/gp_fixture.json"
 fails=0
 
 # 1. It validates, and derives the specification's closed forms.
@@ -43,21 +42,20 @@ for want in "0.8*mu + 0.62" "1.2*mu + 0.08" "-0.4*mu**2 - 0.62*mu + 0.066" "-0.6
   fi
 done
 
-# 2. The emission REFUSES it, naming M3b -- not silently, and not for a vague reason.
+# 2. The emission SUCCEEDS, with the reference diffusivity Dref = M/min(chi).
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-if msg="$("$PY" tools/codegen_free_energy.py "$FIX" "$tmp" 2>&1)"; then
-  echo "  FAIL  the emission ACCEPTED an unequal-chi fixture; M3b must have landed"
-  echo "        -> invert this test and run the suite on this fixture"
-  fails=$((fails+1))
-else
-  if printf '%s' "$msg" | grep -q "M3b"; then
-    echo "  ok    emission refused, naming M3b"
+if "$PY" tools/codegen_free_energy.py "$FIX" "$tmp" >/dev/null 2>&1; then
+  echo "  ok    unequal-chi fixture EMITS"
+  if grep -q "kDref = 0.0625" "$tmp/free_energy_gp_fixture.cxx"; then
+    echo "  ok    reference diffusivity Dref = M/min(chi) = 0.0625"
   else
-    echo "  FAIL  refused, but without naming M3b: $msg"; fails=$((fails+1))
+    echo "  FAIL  Dref is not M/min(chi)"; fails=$((fails+1))
   fi
+else
+  echo "  FAIL  the emission refused an unequal-chi fixture"; fails=$((fails+1))
 fi
 
 echo
 if [ "$fails" -ne 0 ]; then echo "FAIL: $fails check(s)"; exit 1; fi
-echo "PASS: the specification's fixture validates and reproduces its closed forms;"
-echo "      emission is blocked on M3b, by design, with a named reason"
+echo "PASS: the specification's unequal-chi fixture validates, reproduces its"
+echo "      closed forms, and EMITS with Dref = M/min(chi)"

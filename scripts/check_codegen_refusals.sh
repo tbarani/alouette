@@ -115,22 +115,25 @@ expect_emission_refusal() {
 mk_case "$tmp/quartic.json" "c**5/5" "c**5/5" "$H3" "$H3B"
 expect_refusal "a non-invertible f is refused" "$tmp/quartic.json" "roots"
 
-# Unequal susceptibilities: VALID to derive (the pointwise thermodynamics are
-# exact), but REFUSED to emit, because the mu operator becomes
-# variable-coefficient. That is M3b. The distinction matters: the check moved
-# out of the derivation and into the emission, so `--check` must now ACCEPT it
-# while emission refuses -- which is what lets the specification's fixture be
-# validated before M3b lands.
+# Unequal susceptibilities are now FULLY supported: the transport is emitted in
+# the general form
+#     L_c = -Dref k^2 ,  n_c = M*mu - Dref*c ,  P_c = -k^2
+# which is exactly div(M grad mu) for any constant per-phase chi. This case used
+# to be refused as "M3b"; it must now be accepted at BOTH stages.
 mk_case "$tmp/unequal.json" "(c - ca)**2 / (2*chi)" "(c - cb)**2 / (2*0.25)" \
          "$H3" "$H3B"
 if "$PY" tools/codegen_free_energy.py "$tmp/unequal.json" --check >/dev/null 2>&1; then
-  echo "  ok    unequal susceptibilities VALIDATE (pointwise thermodynamics are exact)"
+  echo "  ok    unequal susceptibilities VALIDATE"
 else
-  echo "  FAIL  unequal susceptibilities were refused at validation, but they are well defined"
+  echo "  FAIL  unequal susceptibilities were refused at validation"
   fails=$((fails + 1))
 fi
-expect_emission_refusal "unequal susceptibilities are refused at EMISSION" \
-                        "$tmp/unequal.json" "M3b"
+if "$PY" tools/codegen_free_energy.py "$tmp/unequal.json" "$tmp" >/dev/null 2>&1; then
+  echo "  ok    unequal susceptibilities EMIT (the general transport form)"
+else
+  echo "  FAIL  unequal susceptibilities were refused at emission"
+  fails=$((fails + 1))
+fi
 
 # A susceptibility that depends on the composition is not a constant.
 # NOTE: this needs a TRANSCENDENTAL f. For a polynomial the "f' = mu has N

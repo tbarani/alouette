@@ -111,11 +111,13 @@ int run() {
   model.explicit_rhs(u, rhs);
 
   check_close("explicit_rhs[phi] at (1/2, mu*)", n_phi.host(0, 0), 0.0, 1e-14);
-  // The composition's source is c_eq(phi), NOT zero: its Laplacian is applied
-  // spectrally through nonlinear_symbol, and at equilibrium lap(c_eq) cancels
-  // the lap(c) term in linear_symbol.
-  check_close("explicit_rhs[c] at (1/2, mu*) = c_eq(1/2)", n_mu.host(0, 0), 0.5,
-              1e-14);
+  // The composition's source is the REFERENCE-SPLIT form, not c_eq:
+  //     n_c = M*mu - Dref*c
+  // which combined with L_c = -Dref k^2 and P_c = -k^2 gives exactly
+  // div(M grad mu) for ANY Dref. Here M = 1, Dref = M/min(chi) = 2, mu = 1/2,
+  // c = 3/4, so n_c = 0.5 - 1.5 = -1.
+  check_close("explicit_rhs[c] at (1/2, mu*) = M*mu - Dref*c", n_mu.host(0, 0),
+              -1.0, 1e-14);
 
   // ---- the derived composition ------------------------------------------
   // This is the quantity every validation layer needs and the reason
@@ -163,8 +165,8 @@ int run() {
   // The composition's SECOND operator: -(M/chi) lap c_eq(phi), which is what
   // makes dc/dt = (M/chi) lap (c - c_eq) spectrally exact.
   model.nonlinear_symbol(1, grid, L);
-  check_close("nonlinear_symbol[c] = +(M/chi) k^2", L.host(1, 0).real(),
-              2.0 * k2, 1e-13);
+  check_close("nonlinear_symbol[c] = -k^2 (lap of the pointwise source)",
+              L.host(1, 0).real(), -k2, 1e-13);
 
   // ---- off equilibrium the driving force must NOT vanish -----------------
   // A test that only checks zeros would pass for a model that always returns
@@ -180,11 +182,10 @@ int run() {
   // mu = 0.6 the bracket is (15/8)(3/50) = 9/80 and dphi/dt = -5 (9/80) = -9/16.
   check_close("explicit_rhs[phi] off equilibrium (mu = 0.6)",
               n_phi.host(0, 0), -9.0 / 16.0, 1e-13);
-  // The composition's source is c_eq(phi) and depends on phi ONLY -- it does not
-  // involve mu at all in Option A, which is precisely why the coupling that
-  // broke Option B cannot arise here.
-  check_close("explicit_rhs[c] is c_eq(phi), independent of mu",
-              n_mu.host(0, 0), 0.5, 1e-14);
+  // Off equilibrium the reference-split source moves with mu: M*mu - Dref*c
+  // = 1*0.6 - 2*0.8 = -1.0.
+  check_close("explicit_rhs[c] off equilibrium (mu = 0.6)",
+              n_mu.host(0, 0), 1.0 * 0.6 - 2.0 * 0.8, 1e-13);
 
   if (failures == 0) {
     std::printf(
