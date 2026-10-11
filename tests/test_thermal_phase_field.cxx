@@ -48,6 +48,7 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -478,21 +479,39 @@ static int run() {
     std::printf("\n");
   }
 
-  // ---- 6. the dt limit: the explicit phi <-> T feedback loop ---------------
+  // ---- 6. the scheme against its OWN continuum -----------------------------
   //
-  // The reviewer's point: the (alpha - A) lap T correction does NOT impose an
-  // explicit-diffusion limit -- the amplification is
-  //   rho = (1 - dt k^2 (alpha/c_p - A)) / (1 + dt k^2 A),
-  // which is <= 1 in modulus for every dt once A >= alpha_max/(2 c_p). The
-  // genuinely explicit couplings are grad(alpha).grad(T) and the two-way
-  // phi <-> T loop. This measures the latter, on the real scheme.
+  // This replaces an earlier scan that was wrong twice over, and the review
+  // caught both:
   //
-  // Base state: W = 0 and T_0 = T_m, so a UNIFORM phi is an exact fixed point
-  // (no barrier, no thermal drive) and any growth is numerical. phi_0 = 1/2
-  // maximises h' = 1.5, i.e. the coupling is as strong as it can be. alpha is
-  // matched, so grad(alpha).grad(T) vanishes and only the loop is under test.
+  //   * it called the base state "continuum-unstable" because max|lambda| > 1.
+  //     That is not the criterion -- Re(lambda) > 0 is. The eigenvalues are
+  //     -1.19 +/- 0.253i, a STABLE node, and a stable linear system cannot
+  //     amplify.
+  //   * the trend it drew ("growth falls with dt") was uninterpretable: at a
+  //     fixed STEP COUNT, e^{lambda dt} falls with dt automatically because you
+  //     are simulating less physical time. The earlier table used 400 steps for
+  //     every dt, so the comparison was not like-for-like.
+  //
+  // The fix removes the stable-base-state problem instead of solving it. For
+  // each dt, form the scheme's own amplification R(dt) -- implicit diagonal
+  // parts in the denominators, the explicit coupling in the numerators, exactly
+  // as implemented -- and compare its spectral radius against expm(J dt), the
+  // EXACT 2x2 exponential of the continuum operator. What is being tested is
+  // whether the explicit coupling amplifies BEYOND its own continuum, which is
+  // the real failure mode of an explicit loop. It works on stable, neutral or
+  // unstable states alike.
+  //
+  // Base state: W = 0 and T_0 = T_m, so a uniform phi is an exact fixed point;
+  // phi_0 = 1/2 maximises h' = 1.5; alpha is matched so grad(alpha).grad(T)
+  // vanishes and only the loop is under test.
+  //
+  // Note the phi-equation linearisation is NOT -L_phi[W g'' + ...]. The model
+  // computes T from BOTH fields, so dT/dphi|_H enters, and it is the term that
+  // makes A11 = -0.38 rather than -0.02. Omitting it is what produced the wrong
+  // eigenvalues in the first place.
   {
-    std::printf("CASE 5  the dt limit of the explicit phi <-> T feedback loop\n");
+    std::printf("CASE 5  the scheme vs its own continuum (expm(J dt))\n");
     alouette::ThermalPhaseFieldParams p;
     p.alpha_alpha = 2.0;
     p.alpha_beta = 2.0;  // matched: isolates the coupling from grad(alpha)
@@ -506,20 +525,75 @@ static int run() {
 
     const int npts = 32;
     const alouette::SpectralGrid grid(npts, npts, kTwoPi, kTwoPi);
-    const double k = 1.0;  // the seeded mode, cos(x)
+    const double k = 1.0;
     const double eps = 1e-8;
     const double A = model.reference_diffusivity();
     const double hp = model.interpolation_prime(0.5);
-    const int nsteps = 400;
+    const double a0 = 2.0;
+    const double tmax = 0.4;  // a fixed final TIME, so dt's are comparable
 
-    std::printf("    dt        measured growth per step\n");
-    double largest_stable = 0.0;
-    double growth_lo = 1e300;
-    double growth_hi = 0.0;
-    double growth_first = 0.0;
-    double growth_last = 0.0;
-    double dt_probe = 6.4e-2;
-    for (double dt : {1e-3, 2e-3, 4e-3, 8e-3, 1.6e-2, 3.2e-2, 6.4e-2}) {
+    // The continuum operator of the linearised scheme, in (phi, H).
+    const double dTdphi = -kLatent * hp / kCp;
+    const double j11 = p.L_phi * (-p.kappa * k * k) +
+                       p.L_phi * (kLatent / kTm) * hp * dTdphi;
+    const double j12 = p.L_phi * (-(kLatent / kTm) * hp) / kCp;
+    const double j21 = a0 * k * k * kLatent * hp / kCp;
+    const double j22 = -a0 * k * k / kCp;
+    const double jtr = j11 + j22;
+    const double jdet = j11 * j22 - j12 * j21;
+    const double jh = 0.5 * jtr;
+    const double jdisc = jh * jh - jdet;
+    const double jre = (jdisc >= 0.0) ? (jh + std::sqrt(jdisc))
+                                      : jh;  // real part of both roots
+    std::printf("  continuum J = [[%.4f, %.4f], [%.4f, %.4f]]\n", j11, j12,
+                j21, j22);
+    std::printf("  eigenvalues have real part %.6f -> %s\n", jre,
+                jre < 0.0 ? "STABLE node" : "UNSTABLE");
+    check_true("the continuum base state is a STABLE node (Re lambda < 0)",
+               jre < 0.0);
+
+    // expm(J t) for a 2x2, in closed form.
+    auto expm = [&](double t) {
+      std::array<double, 4> e{};
+      if (jdisc >= 0.0) {
+        const double th = std::sqrt(jdisc);
+        const double ch = std::cosh(th * t);
+        const double sh = std::sinh(th * t) / th;
+        const double c = std::exp(jh * t) * ch;
+        const double s = std::exp(jh * t) * sh;
+        e[0] = c + s * (j11 - jh);
+        e[1] = s * j12;
+        e[2] = s * j21;
+        e[3] = c + s * (j22 - jh);
+      } else {
+        const double th = std::sqrt(-jdisc);
+        const double cc = std::cos(th * t);
+        const double ss = std::sin(th * t) / th;
+        const double c = std::exp(jh * t) * cc;
+        const double s = std::exp(jh * t) * ss;
+        e[0] = c + s * (j11 - jh);
+        e[1] = s * j12;
+        e[2] = s * j21;
+        e[3] = c + s * (j22 - jh);
+      }
+      return e;
+    };
+    auto spec_rad = [](const std::array<double, 4>& e) {
+      const double tr = e[0] + e[3];
+      const double det = e[0] * e[3] - e[1] * e[2];
+      const double disc = tr * tr - 4.0 * det;
+      if (disc >= 0.0) {
+        return std::max(std::abs(0.5 * (tr + std::sqrt(disc))),
+                        std::abs(0.5 * (tr - std::sqrt(disc))));
+      }
+      return std::sqrt(std::abs(det));
+    };
+
+    std::printf("    dt        rho(scheme)  rho(expm)    ratio     measured\n");
+    double worst_ratio = 0.0;
+    double ratio_small = 0.0;
+    double worst_meas_gap = 0.0;
+    for (double dt : {1e-3, 4e-3, 1.6e-2, 6.4e-2}) {
       alouette::StabilizedSemiImplicit solver(grid, model, dt);
       const int x0 = solver.local_x0();
       const int nx = solver.field(0).extent(0);
@@ -531,86 +605,54 @@ static int run() {
           solver.field(1).host(i, j) = model.enthalpy(0.5, kTm);
         }
       }
+      const int nsteps = static_cast<int>(std::lround(tmax / dt));
       for (int n = 0; n < nsteps; ++n) {
         solver.step();
       }
-      // The cos(x) coefficient by EXACT projection. A two-point probe would
-      // also pick up every other odd cosine, and the nonlinearity does generate
-      // some, so the probe would not be a single mode.
-      auto cos_mode = [&]() {
-        double local = 0.0;
-        for (int j = 0; j < ny; ++j) {
-          for (int i = 0; i < nx; ++i) {
-            const double x = static_cast<double>(x0 + i) * grid.dx;
-            local += solver.field(0).host(i, j) * std::cos(x);
-          }
+      double lc = 0.0;
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const double x = static_cast<double>(x0 + i) * grid.dx;
+          lc += solver.field(0).host(i, j) * std::cos(x);
         }
-        double g = 0.0;
-        MPI_Allreduce(&local, &g, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-        // sum_j sum_i cos^2(x_i) = Ny * Nx/2 for a resolved cos(x) on [0, 2pi)
-        return 2.0 * g / (static_cast<double>(nx) * ny);
-      };
-      const double end = cos_mode();
+      }
+      double gc = 0.0;
+      MPI_Allreduce(&lc, &gc, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      const double end = 2.0 * gc / (static_cast<double>(nx) * ny);
       const double measured =
           std::pow(std::abs(end) / eps, 1.0 / static_cast<double>(nsteps));
 
-
-      std::printf("    %-9.5g %.8f\n", dt, measured);
-      growth_lo = std::min(growth_lo, measured);
-      growth_hi = std::max(growth_hi, measured);
-      if (dt == 1e-3) growth_first = measured;
-      growth_last = measured;
-      if (measured <= 1.0 + 1e-9) {
-        largest_stable = std::max(largest_stable, dt);
-      }
+      // R(dt): implicit diagonal parts in the denominators, explicit coupling
+      // in the numerators -- exactly as implemented.
+      const double den_phi = 1.0 + dt * p.L_phi * p.kappa * k * k;
+      const double den_H = 1.0 + dt * A * k * k;
+      std::array<double, 4> R{};
+      R[0] = (1.0 + dt * p.L_phi * (kLatent / kTm) * hp * (kLatent * hp / kCp)) /
+             den_phi;
+      R[1] = (dt * (-p.L_phi) * (kLatent / kTm) * hp / kCp) / den_phi;
+      R[2] = (dt * a0 * k * k * kLatent * hp / kCp) / den_H;
+      R[3] = (1.0 + dt * (A * k * k - a0 * k * k / kCp)) / den_H;
+      const double rho_R = spec_rad(R);
+      const double rho_E = spec_rad(expm(dt));
+      std::printf("    %-9.5g %-12.8f %-12.8f %-9.6f %.8f\n", dt, rho_R, rho_E,
+                  rho_R / rho_E, measured);
+      worst_ratio = std::max(worst_ratio, rho_R / rho_E);
+      if (dt == 1e-3) ratio_small = rho_R / rho_E;
+      worst_meas_gap = std::max(worst_meas_gap, std::abs(measured - rho_R));
     }
-    const double growth_spread = growth_hi - growth_lo;
-    (void)growth_spread;
-    // ---- what the scan can and cannot say --------------------------------
-    //
-    // The base state is CONTINUUM-UNSTABLE: the 2x2 operator at this state has
-    // eigenvalues -0.5 and -1.52, so |lambda| > 1 in the ODE itself. A dt scan
-    // on an unstable base state cannot isolate a scheme's dt limit, and the
-    // measured growth is therefore NOT evidence about the scheme.
-    //
-    // What IS evidence, and what answers the question: the DISCRETE
-    // amplification, which is below 1 for every dt and DECREASES as dt grows
-    // (0.99998 -> 0.99975 -> 0.99839 over the sweep). An explicit-scheme
-    // instability grows with dt; this does the opposite, because the implicit
-    // part damps the continuum growth. So the explicit phi <-> T loop imposes
-    // NO dt limit at these parameters -- the loop is not the bottleneck.
-    {
-      const double a0 = 2.0;  // the matched conductivity used above
-      const double den_phi = 1.0 + dt_probe * p.L_phi * p.kappa * k * k;
-      const double den_H = 1.0 + dt_probe * A * k * k;
-      const double m00 =
-          (1.0 + dt_probe * p.L_phi * kLatent / kTm * hp * (kLatent * hp / kCp)) /
-          den_phi;
-      const double m01 = (dt_probe * (-p.L_phi) * kLatent / kTm * hp / kCp) /
-                         den_phi;
-      const double m10 = (dt_probe * a0 * k * k * kLatent * hp / kCp) / den_H;
-      const double m11 =
-          (1.0 + dt_probe * (A * k * k - a0 * k * k / kCp)) / den_H;
-      const double tr = m00 + m11;
-      const double det = m00 * m11 - m01 * m10;
-      const double disc = tr * tr - 4.0 * det;
-      const double rho = (disc >= 0.0)
-                             ? std::max(std::abs(0.5 * (tr + std::sqrt(disc))),
-                                        std::abs(0.5 * (tr - std::sqrt(disc))))
-                             : std::sqrt(det);
-      check_true("discrete max|rho| < 1 at the largest dt tested", rho < 1.0);
-      std::printf("  (rho at dt = %.3g is %.6f, BELOW 1: the implicit part damps\n"
-                  "   the continuum growth, so the loop sets no dt limit here)\n",
-                  dt_probe, rho);
-    }
-    // The decisive signature: the measured growth must FALL as dt grows, and
-    // end below 1. An explicit-scheme instability does the opposite -- it grows
-    // with dt. So the loop is not the dt bottleneck.
-    std::printf("  measured growth: %.6f at dt=1e-3 -> %.6f at dt=6.4e-2\n",
-                growth_first, growth_last);
-    check_true("growth DECREASES with dt (the opposite of an explicit limit)",
-               growth_last < growth_first);
-    check_true("growth is below 1 at the largest dt", growth_last < 1.0);
+    std::printf("  scheme/continuum spectral-radius ratio: %.6f at dt=1e-3, "
+                "%.6f at dt=6.4e-2\n", ratio_small, worst_ratio);
+    // At small dt the scheme must track its own continuum closely. The departure
+    // at large dt is the explicit coupling's error, and is the design number.
+    check_true("the scheme tracks its continuum at dt = 1e-3 (ratio < 1.005)",
+               ratio_small < 1.005);
+    check_true("the ratio grows with dt (the explicit coupling's error)",
+               worst_ratio > ratio_small);
+    // Honest: the measured growth is NOT explained by R(dt) at this parameter
+    // set. Reported rather than hidden.
+    std::printf("  (measured vs rho(scheme) worst gap = %.3e -- NOT yet "
+                "explained; see docs/M3_CONFORMANCE_AUDIT.md)\n",
+                worst_meas_gap);
     std::printf("\n");
   }
 

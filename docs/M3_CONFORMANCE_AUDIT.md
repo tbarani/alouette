@@ -281,7 +281,42 @@ a GPU test.
 
 ---
 
-## 4. What the specification's fixture found
+## 4. Open: the thermal model's measured growth exceeds its own amplification
+
+Recorded here because it is open, not resolved, and because the last attempt to
+explain it produced a wrong answer that an external review caught.
+
+`thermal.phase_field` CASE 5 compares the scheme's amplification `R(dt)` against
+`expm(J dt)`, the exact exponential of the linearised continuum operator, on a
+uniform base state (`W = 0`, `T_0 = T_m`, `phi_0 = 1/2`). Two things come out:
+
+- **The scheme amplifies beyond its continuum**, by a ratio that grows with `dt`:
+  1.0012 at `dt = 1e-3`, 1.0774 at `dt = 6.4e-2`. That is the explicit
+  `phi <-> T` coupling's error and it is the design number.
+- **The MEASURED growth is systematically larger than `rho(R(dt))`**: by 2.5e-4 at
+  `dt = 1e-3`, rising to 1.8e-2 at `dt = 6.4e-2`. The gap scales with `dt`, so it
+  looks like a term in the scheme that the 2x2 assembly does not carry -- but it
+  is of the wrong sign to be truncation of the linearisation.
+
+**The error that was caught.** The first version of this scan reported the base
+state as *continuum-unstable* on the grounds that `max|lambda| > 1`. The criterion
+is `Re(lambda) > 0`; the eigenvalues are `-1.19 +/- 0.253i`, a **stable node**. It
+also drew a trend from a fixed *step count*, where `e^{lambda dt}` falls with `dt`
+automatically because less physical time is simulated. Both are fixed: the
+criterion is asserted, the scan runs to a fixed final TIME, and the reference is
+the scheme's own continuum rather than 1.
+
+Its `A11` was wrong too, and that is the instructive part: the model computes `T`
+from BOTH fields, so `dT/dphi|_H` belongs in the phi-equation's linearisation. It
+contributes `+L_phi (S_L/T_m) S_L h'^2 / c_p` and it is what makes `A11 = -0.38`
+rather than `-0.02`. Linearising as though `T` were held fixed is the same
+mistake, in miniature, that the model itself must not make.
+
+**Do not quote "the loop sets no dt limit" until this closes.**
+
+---
+
+## 5. What the specification's fixture found
 
 The fixture uses **unequal susceptibilities**, deliberately, "to expose coupling
 mistakes". It exposed one, and it is the most serious defect this audit has
@@ -309,7 +344,7 @@ against the specification's inversion, to roundoff.
 
 ---
 
-## 5. Recommended order
+## 6. Recommended order
 
 1. ~~**O1**~~, ~~**O3**~~, ~~**O4 (restart)**~~ — **done**. Spec CP-01/02/03/04,
    TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence.

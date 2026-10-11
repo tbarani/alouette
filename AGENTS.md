@@ -575,13 +575,20 @@ Three things about it are load-bearing and each cost time:
   exactly when `A ≥ α_max/(2c_p)`; the midpoint maximises the margin. **The reference split
   is not the dt bottleneck.**
 - **What the dt limit actually is.** Not the conductivity contrast. The explicit couplings
-  are `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. Measured on the real scheme
-  (`thermal.phase_field` CASE 5): the growth **falls** as `dt` grows — 1.00023 at `dt=1e-3`
-  to 0.99897 at `dt=6.4e-2` — the opposite of an explicit-scheme limit, because the implicit
-  part damps. So the loop sets no `dt` limit at these parameters. Read the caveat in the
-  test: the base state is *continuum*-unstable (eigenvalues −0.5, −1.52), so the absolute
-  growth is the operator's, not the scheme's; the **trend** in `dt` is what carries the
-  conclusion.
+  are `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. `thermal.phase_field` CASE 5 measures
+  the scheme against **its own continuum**: for each `dt`, the spectral radius of the
+  scheme's amplification `R(dt)` against `expm(J·dt)`, the exact 2×2 exponential of the
+  linearised operator. The ratio is **1.0012 at `dt=1e-3` and 1.0774 at `dt=6.4e-2`** — the
+  scheme amplifies *beyond* its continuum, by an amount that grows with `dt`. That departure
+  is the explicit coupling's error and it is the design number.
+  **An earlier version of this scan was wrong twice and the review caught both**: it called
+  the base state unstable because `max|λ| > 1` (the criterion is `Re(λ) > 0`; the eigenvalues
+  are `−1.19 ± 0.253i`, a *stable* node), and it read a trend from a fixed *step count*,
+  where `e^{λdt}` falls with `dt` automatically because less physical time is simulated. The
+  `expm` comparison removes the stable-base-state problem rather than solving it.
+  **Still open:** the measured growth exceeds `ρ(R(dt))` by 2.5e-4 at `dt=1e-3` rising to
+  1.8e-2 at `dt=6.4e-2` — an O(dt) effect of the wrong sign, unexplained. Tracked in
+  `docs/M3_CONFORMANCE_AUDIT.md`. Do not quote the "no dt limit" conclusion until it closes.
 - **The order parameter relaxes at fixed TEMPERATURE.** `df/dφ|_T`, not `df/dφ|_H`.
   Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
   fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T` — the *adiabatic*
@@ -620,6 +627,11 @@ revisit the fixed-T choice later, not now.)
 - **No thin-interface analysis and no physical validation.** Everything above is internal
   consistency. A 1D two-phase Stefan problem with a published conductivity contrast is the
   minimal physical test, and it is not done.
+- **`∂e/∂T = c_p·T/T_m` is linear in `T`, not constant.** That is the artifact of the
+  quadratic `f_c = −c_p(T−T_m)²/(2T_m)`: it is `c_p` to first order near `T_m`, which is all
+  a quadratic potential can give — the exact constant-`c_p` entropy is `s ∝ ln T`. Every
+  Caginalp-family model with a quadratic potential has this. It bounds the `T`-range over
+  which "one potential" is more than a local statement.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 
