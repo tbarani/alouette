@@ -393,3 +393,19 @@ add_test(NAME m3.reference_split
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_reference_split.sh
                  $<TARGET_FILE:alouette>)
 set_tests_properties(m3.reference_split PROPERTIES TIMEOUT 600)
+
+# --- spec §7 CP-02/03/04: the coupling, isolated -----------------------------
+# Homogeneous transformation against an independent RK4 scalar ODE, zero
+# mobility, and a frozen order parameter. Plus the regression for the
+# unequal-chi constitutive defect these exposed.
+alouette_add_pf_test(test_m3_coupling)
+add_test(NAME m3.coupling COMMAND test_m3_coupling)
+set_tests_properties(m3.coupling PROPERTIES TIMEOUT 300)
+
+# --- spec §8 TI-02: the fully coupled manufactured solution ------------------
+# phi and c driven together against a known answer, with the forcing derived
+# twice (sympy in the declaration, closed form in the test) so a derivation or
+# emitter error cannot hide.
+alouette_add_pf_test(test_m3_mms)
+add_test(NAME m3.mms COMMAND test_m3_mms)
+set_tests_properties(m3.mms PROPERTIES TIMEOUT 600)

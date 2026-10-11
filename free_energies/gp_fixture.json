@@ -16,7 +16,7 @@
     "kappa": 0.02,
     "L": 1.0,
     "M": 0.05,
-    "S": 1.0
+    "S": 0.0
   },
   "helmholtz": "W * phi**2 * (1 - phi)**2",
   "gradient_coeff": {

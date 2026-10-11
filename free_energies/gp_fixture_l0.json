@@ -1,0 +1,55 @@
+{
+  "name": "gp_fixture_l0",
+  "nonconserved": [
+    "phi"
+  ],
+  "conserved": [
+    "c"
+  ],
+  "parameters": {
+    "ca_eq": 0.7,
+    "cb_eq": 0.2,
+    "chi_a": 0.8,
+    "chi_b": 1.2,
+    "mu_eq": 0.1,
+    "W": 1.0,
+    "kappa": 0.02,
+    "L": 0.0,
+    "M": 0.05,
+    "S": 0.0
+  },
+  "helmholtz": "W * phi**2 * (1 - phi)**2",
+  "gradient_coeff": {
+    "phi": "kappa",
+    "c": 0.0
+  },
+  "mobility": {
+    "phi": "L",
+    "c": "M"
+  },
+  "stabilization": {
+    "phi": "S",
+    "c": "S"
+  },
+  "grand_potential": {
+    "composition_field": "c",
+    "phases": {
+      "alpha": {
+        "f": "(c - ca_eq)**2 / (2*chi_a) + mu_eq*c"
+      },
+      "beta": {
+        "f": "(c - cb_eq)**2 / (2*chi_b) + mu_eq*c"
+      }
+    },
+    "interpolation": {
+      "alpha": "phi**2 * (3 - 2*phi)",
+      "beta": "1 - phi**2 * (3 - 2*phi)"
+    },
+    "mobility": "M"
+  },
+  "_comment": [
+    "CP-04: frozen order parameter. phi must be EXACTLY fixed while the conserved transport keeps running.",
+    "",
+    "Otherwise identical to gp_fixture.json."
+  ]
+}

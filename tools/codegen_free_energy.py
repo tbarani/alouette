@@ -300,7 +300,8 @@ def build_grand_potential(spec, params, fields):
 
 
 def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
-                         stab, barrier_str, kappa, L_mob, M, state="phi-c"):
+                         stab, barrier_str, kappa, L_mob, M, state="phi-c",
+                         source=None):
     r"""Emit the `.h`/`.cxx` for a grand-potential `Model` subclass.
 
     STATE REPRESENTATION: phi and c (Option A of the integration spec). The
@@ -346,6 +347,13 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     \param nc      Number of non-conserved fields (phi).
     \param ncon    Number of conserved fields (c).
     \param gp      The derived grand-potential dict from build_grand_potential.
+    \param source  Optional manufactured (MMS) source map, field name to an
+                   expression in x, y, z, t. The integrator adds a source RAW to
+                   the spectral explicit term -- it is NOT passed through P_a --
+                   so a composition source is representable exactly, including
+                   its zero mode. That is what makes spec TI-02 possible, and
+                   without it the grand-potential emitter silently ignored a
+                   declared `source` block.
     \param params  Declared parameter table (for the barrier expression).
     \param stab    Per-field stabilization coefficients.
     \param barrier_str The declared phi-only part of `helmholtz`.
@@ -403,6 +411,20 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
     chi_a = float(gp["phases"][a_name]["chi"])
     chi_b = float(gp["phases"][b_name]["chi"])
+    # chi(phi) = h_a chi_a + h_b chi_b, POINTWISE.
+    #
+    # This used to be the constant `chi_a`. That is correct only when the
+    # susceptibilities MATCH, and it is exactly the bug the specification's
+    # unequal-chi fixture was built to expose: with chi_a = 0.8, chi_b = 1.2 the
+    # kernel recovered mu = (c - c_eq)/0.8 while the callable
+    # `chemical_potential` recovered (c - c_eq)/chi(phi). The two disagreed, so
+    # the transport was driven by the wrong chemical potential -- and the
+    # callable round-trip test (TH-04) passed the whole time, because it used
+    # the callable. The kernel is what runs.
+    #
+    # The recovery is pointwise exact for unequal chi as well: it is the
+    # OPERATOR that needs matching chi, not the inversion.
+    chi_c = f"({h_a}) * ({chi_a!r}) + ({h_b}) * ({chi_b!r})"
     # The reference diffusivity: M / min(chi), i.e. the LARGEST diffusivity the
     # model can present, so the implicit part damps at least as fast as the true
     # transport everywhere. The split is exact for ANY value; this choice is for
@@ -421,6 +443,18 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     nf = len(fields)
     # The transport coefficients, as C++ literals.
     l_phi = -float(L_mob) * float(kappa)
+
+    # The optional manufactured source. `render_source_fn` is shared with the
+    # plain (non-grand-potential) emitter, so there is ONE implementation of the
+    # source kernel and one place for its conventions to live.
+    src_fn = render_source_fn(cname, fields, source)
+    src_decl = ""
+    if src_fn:
+        src_decl = (
+            "  bool has_source() const override { return true; }\n"
+            "  void source(int field, const SpectralGrid2D& grid, double t,\n"
+            "              Field<double>& out) const override;\n"
+        )
 
     h = f"""/**
  * \\file free_energy_{name}.h
@@ -463,6 +497,7 @@ class {cname} final : public Model {{
   bool conserves_mass(int field) const override;
   bool derived_field(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
+{src_decl}
 
   // ---- thermodynamics, callable ------------------------------------------
   // The verification suite must evaluate these DIRECTLY and compare them against
@@ -547,7 +582,6 @@ namespace alouette {{
 namespace generated {{
 
 namespace {{
-constexpr double kChi = {float(chi)!r};
 constexpr double kM = {float(M)!r};
 constexpr double kL = {float(L_mob)!r};
 constexpr double kKappa = {float(kappa)!r};
@@ -596,7 +630,7 @@ void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
     // Local recovery of the chemical potential. Closed form, no iteration, and
     // no clipping: for a parabolic f every real c is admissible.
     const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
-    const double mu = (c - c_eq) / kChi;
+    const double mu = (c - c_eq) / ({chi_c});
 
     const double dh_a = {dh_a};
     const double dh_b = -dh_a;   // the interpolation is a partition of unity
@@ -653,7 +687,7 @@ void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
     const double phi = u[{phi_idx}].get().host(i, j, k);
     const double c = u[{c_idx}].get().host(i, j, k);
     const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
-    const double mu = (c - c_eq) / kChi;
+    const double mu = (c - c_eq) / ({chi_c});
     // The declared Lyapunov functional is the HELMHOLTZ free energy, assembled
     // from the PHASE free energies at their own compositions -- not the grand
     // potential, which is the wrong functional for a closed system (Zhang,
@@ -691,7 +725,7 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
     const double h_a = {h_a};
     const double h_b = {h_b};
     const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
-    out.host(i, j, k) = (c - c_eq) / kChi;
+    out.host(i, j, k) = (c - c_eq) / ({chi_c});
   }});
   return true;
 }}
@@ -779,7 +813,7 @@ double {cname}::chemical_potential(double phi, double c) const {{
   const double chi = ha * {chi_a!r} + hb * {chi_b!r};
   return (c - c_eq) / chi;
 }}
-
+{src_fn}
 }}  // namespace generated
 }}  // namespace alouette
 """
@@ -1197,7 +1231,8 @@ def main():
             cname = f"FreeEnergy_{name}"
             os.makedirs(args.out_dir, exist_ok=True)
             emit_grand_potential(args.out_dir, name, cname, fields, nc, ncon,
-                                 gp, params, stab, barrier, kappa, L_mob, M)
+                                 gp, params, stab, barrier, kappa, L_mob, M,
+                                 source=spec.get("source"))
         except CodegenError as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
