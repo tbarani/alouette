@@ -428,3 +428,11 @@ add_test(NAME m3.report
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/report_m3.sh
                  ${CMAKE_BINARY_DIR})
 set_tests_properties(m3.report PROPERTIES TIMEOUT 1200)
+
+# --- derived fields in the frames (spec D2) ---------------------------------
+# `mu` is not a solver field, so add() cannot take it. Checks that it is in the
+# file, that its VALUES match an independent constitutive inversion, and that it
+# is REFRESHED per frame -- a stale buffer is indistinguishable from physics.
+alouette_add_pf_test(test_io_derived_field)
+add_test(NAME io.derived_field COMMAND test_io_derived_field)
+set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)

@@ -130,6 +130,70 @@ OutputSeries& OutputSeries::add(const std::string& name,
   return *this;
 }
 
+OutputSeries& OutputSeries::add_derived(const std::string& name,
+                                        FieldProvider provider) {
+  if (name.empty()) {
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: field name must not be empty");
+  }
+  if (!provider) {
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: provider must not be empty");
+  }
+  if (fields_.empty()) {
+    // The extents come from an ordinary field: every frame must have the same
+    // shape, and a computed field cannot be asked what shape it wants without
+    // being handed a buffer of some shape to write into.
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: register at least one ordinary field with "
+        "add() first, so the frame's extents are known");
+  }
+  for (const NamedField& f : fields_) {
+    if (f.name == name) {
+      throw std::invalid_argument("OutputSeries::add_derived: duplicate field "
+                                  "name '" + name + "'");
+    }
+  }
+  const Field<double>& like = *fields_.front().data;
+  auto buf = std::make_unique<Field<double>>(name, like.extent(0),
+                                             like.extent(1), like.extent(2));
+  // Register the pointer to the Field, not to the unique_ptr: the Field object
+  // stays put when the vectors reallocate or the series is moved, so the
+  // writer's borrowed pointer stays valid.
+  fields_.push_back({name, buf.get()});
+  derived_.push_back({name, std::move(buf), std::move(provider)});
+  return *this;
+}
+
+OutputSeries& OutputSeries::add_derived(const std::string& name,
+                                        const Model& model,
+                                        const ConstFields& u) {
+  if (name.empty()) {
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: field name must not be empty");
+  }
+  if (fields_.empty()) {
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: register at least one ordinary field with "
+        "add() first, so the frame's extents are known");
+  }
+  // Probe with a REAL buffer of the frame's shape, before anything is
+  // registered. Asking the model whether it answers to this name is the only
+  // way to refuse now rather than discover it inside the first write() -- by
+  // which point the run is already going and the frames carry an empty array,
+  // which in ParaView looks like a field of zeros.
+  const Field<double>& like = *fields_.front().data;
+  Field<double> probe("probe", like.extent(0), like.extent(1), like.extent(2));
+  if (!model.derived_field(name, u, probe)) {
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: the model '" + model.name() +
+        "' does not provide the derived field '" + name + "'");
+  }
+  return add_derived(name, [&model, &u, name](Field<double>& out) {
+    return model.derived_field(name, u, out);
+  });
+}
+
 std::string OutputSeries::collector_path() const {
   return directory_ + "/" + label_ + ".pvd";
 }
@@ -146,6 +210,18 @@ void OutputSeries::write(double time) {
     throw std::runtime_error(
         "OutputSeries::write: no fields registered; call add() first");
   }
+  // Refresh every computed field FIRST. This is the whole reason the series
+  // owns these buffers: a caller-owned one can go stale between writes, and a
+  // stale array looks exactly like a physical one.
+  for (const DerivedEntry& d : derived_) {
+    if (!d.provider(*d.buf)) {
+      throw std::runtime_error(
+          "OutputSeries::write: the derived field '" + d.name +
+          "' is no longer provided; the model or the field layout changed "
+          "under the series");
+    }
+  }
+
   const std::string stem = frame_stem(label_, frame_);
 
   if (np_ == 1) {

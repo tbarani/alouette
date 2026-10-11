@@ -196,7 +196,7 @@ conservation. Still missing: B (homogeneous evolution against a local ODE), D (t
 variable-mobility operator, which O2 blocks), F (the equilibrium interface profile and
 σ = √(2κW)/6), G (MPI consistency for this model), H (restart for this model).
 
-### O4 — Derived fields in output; restart. **MOSTLY RESOLVED.**
+### O4 — Derived fields in output; restart. **RESOLVED.**
 
 Restart IS now tested for this model (`m3.io_pa`, spec IO-01/02): np=1 restart is
 bit-for-bit identical to the uninterrupted run, a checkpoint written on 1 rank
@@ -208,8 +208,22 @@ NOTHING for every grand-potential model — the one quantity such a run most nee
 to see, silently absent). It also guards its diagnostics by rank; at np=2 every
 line used to print twice.
 
-**Still open:** `mu` is not yet written into `.vti`/`.pvti` frames (decision D2).
-The CLI reports it; ParaView cannot see it.
+**D2 is now done.** `OutputSeries::add_derived(name, model, u)` writes a computed field
+into the SAME frames, and the CLI registers `mu` for any model that provides it. Verified
+with the real `vtkXMLPDataReader`: `mu` comes back from both the `.vti` and the `.pvti`
+mosaic alongside `u0`/`u1`.
+
+The design point is that the series **owns the buffer and refills it inside `write()`**.
+Registering a caller-owned buffer would work until someone forgot to refill it, and a
+**stale array is indistinguishable from a physical one** in ParaView. `io.derived_field`
+pins the freshness: frame 1's `mu` is checked against frame 1's state (and against an
+independent constitutive inversion, to roundoff), and the test reports that a stale
+frame-0 buffer would differ from the truth by 5.6e-2 — so the check has teeth.
+
+`scripts/verify_vti.sh` was also extended: it checked only `GetScalars()`, so it would have
+**passed a frame that silently dropped the other arrays** — which is exactly what a
+multi-array frame is for. It now requires every declared `DataArray` to come back from the
+real reader.
 `derived_field("c")` now feeds a CLI diagnostic, but `OutputSeries` writes fields only, so a
 grand-potential run's ParaView output has φ and μ and no composition. Restart stores φ and μ
 and reconstructs `c` correctly by construction — but that is an argument, not a test.
@@ -301,7 +315,7 @@ against the specification's inversion, to roundoff.
    TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence.
 2. **O2/SP-03** — variable mobility. This is the one remaining *physics* gap, and
    it needs a real treatment (`grad M . grad mu`), not a split.
-3. **O4** — write `mu` into `.vti`/`.pvti` (D2).
+3. ~~**O4**~~ — **done** (D2: `add_derived`).
 4. **O5** — the remaining diagnostics (non-finite scan, min/max, the
    constitutive residual as a first-class CLI diagnostic rather than only a test).
 5. **Spec CO-01/CO-03 and TI-04's spatial half** — a closed coupled run with

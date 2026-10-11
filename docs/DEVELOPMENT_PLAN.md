@@ -320,14 +320,55 @@ alone, and still must not be claimed — this box has 4 physical cores.
 - Design and full validation strategy: [`docs/DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md).
 
 ### M3b — Grand-potential: unmatched susceptibilities (`χ_α ≠ χ_β`)
+
+> **AMENDED (measured, 2026-10). The premise below was wrong, and M3b needed no work.**
+> The two bullets marked **superseded** are kept rather than deleted, because the mistake
+> is instructive and the same reasoning recurs for variable mobility.
+>
+> The claim was that "the existing constant-coefficient `linear_symbol` split cannot
+> represent it". The split *is* diagonal — but the framework applies a **diagonal symbol to
+> a POINTWISE function**, and `μ = μ_eq + (c − c_eq(φ))/χ(φ)` is pointwise in the evolved
+> fields. So
+>
+> ```text
+> L_c = -D_ref k^2 ,   n_c = M·μ − D_ref·c ,   P_c = -k^2
+>   =>  dc/dt = -D_ref k^2 ĉ − k^2 FT(M·μ − D_ref·c)
+>             = -k^2 FT(M·μ) = div( M grad μ )
+> ```
+>
+> **exactly**, for any constant per-phase χ, and **independently of `D_ref`**: the added and
+> subtracted reference operators cancel term by term. There is no lagged coefficient, no
+> operator splitting and no real-space correction to choose between, and no numerical study
+> to run. `D_ref` is a numerical choice for stability, not a physical parameter.
+>
+> Verified symbolically first, then by spec TI-03 (`scripts/check_reference_split.sh`,
+> `ctest m3.reference_split`): two declarations identical except `D_ref`, 8× apart, give
+> `|dF|` of 1.64e-2, 6.21e-3, 1.56e-3, 4.27e-4 at dt = 0.1, 0.05, 0.025, 0.0125 — shrinking
+> under refinement, both converging to the same `F`, with the composition zero mode
+> untouched. Matched and unmatched χ are now **one code path**.
+>
+> **Where the treatment actually belongs.** Not here: with **variable mobility `M(x)`**
+> (spec SP-03), `−k²FT(Mμ) = ∇²(Mμ)` whereas the physics is
+> `∇·(M∇μ) = M∇²μ + ∇M·∇μ`, and the difference `∇M·∇μ` is a real-space product of two
+> gradients, which no diagonal symbol expresses. That is a genuine variable-coefficient
+> problem, and it is the one this milestone was mistakenly scoped for. It is tracked as
+> audit finding **O2** and reported `untested` in `build/m3_results.json`.
+>
+> **Still here:** non-parabolic `f` (needing a runtime root find), which is unaffected by
+> any of the above.
+>
+> **Gate:** unchanged — the M3 δ-independence test still passes (`m3.grand_potential`,
+> `m3.reference_split`).
+
 - **Named so it cannot be forgotten.** M3 gates on matched χ, which means it can close green
   without ever exercising a variable-coefficient μ operator; this milestone exists to make
   that debt explicit rather than implied.
-- The μ equation becomes `(1/χ̄) ∇·(M∇μ)` with `χ̄ = Σ_α h_α χ_α` varying across the
-  interface. The existing constant-coefficient `linear_symbol` split cannot represent it.
-- **First deliverable is a numerical study, not code:** lagged coefficient vs operator
+- ~~The μ equation becomes `(1/χ̄) ∇·(M∇μ)` with `χ̄ = Σ_α h_α χ_α` varying across the
+  interface. The existing constant-coefficient `linear_symbol` split cannot represent it.~~
+  — **superseded** (see the amendment above).
+- ~~**First deliverable is a numerical study, not code:** lagged coefficient vs operator
   splitting vs a real-space correction for `∇χ̄·∇μ`. Each has a different error signature;
-  measure before choosing.
+  measure before choosing.~~ — **superseded**: none of the three is needed.
 - Non-parabolic `f` (needing a runtime root find) lands here too, for the same reason.
 - **Gate:** the M3 δ-independence test still passes, and the study's predicted error scaling
   is reproduced.

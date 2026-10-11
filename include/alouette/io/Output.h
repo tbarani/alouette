@@ -33,7 +33,9 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/pvd.h"
 #include "alouette/io/vti.h"
+#include "alouette/models/Model.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -170,6 +172,58 @@ class OutputSeries {
    */
   OutputSeries& add(const std::string& name, const Field<double>& field);
 
+  /// Fills a field for this rank's slab; returns false to refuse.
+  using FieldProvider = std::function<bool(Field<double>&)>;
+
+  /**
+   * \brief Register a field COMPUTED at every write, rather than stored.
+   *
+   * Some of the most useful things to look at are not fields. A
+   * grand-potential model evolves the composition and RECOVERS the chemical
+   * potential from it, so `mu` is not a solver field at all -- `add()` cannot
+   * take it. Registering a caller-owned buffer instead would work, but it puts
+   * the refresh on the caller: forget it once and every frame from then on
+   * carries a stale array, which looks like physics and is not.
+   *
+   * So the series owns the buffer and calls the provider inside `write()`. A
+   * frame can therefore never contain a stale derived field, whatever the
+   * caller does.
+   *
+   * The provider is called on every rank, with this rank's local slab.
+   *
+   * At least one ordinary field must be registered first: that is what fixes
+   * the frame's extents. Every frame has to have the same shape.
+   *
+   * \param name     Array name inside the frame files.
+   * \param provider Called as `provider(out)`; returns false to refuse.
+   * \return `*this`, so registrations can be chained.
+   * \throws std::invalid_argument If `name` is empty or already registered, no
+   *         ordinary field has been registered yet, or `provider` is empty.
+   */
+  OutputSeries& add_derived(const std::string& name, FieldProvider provider);
+
+  /**
+   * \brief Register a field the MODEL derives, by name.
+   *
+   * The convenient form of the above: `mu` for a grand-potential model, `c` for
+   * a plain Cahn-Hilliard one, or any other name the model answers to. See
+   * `Model::derived_field`.
+   *
+   * `model` and `u` are borrowed and must outlive the series -- the same
+   * contract `add()` has for the fields it is given.
+   *
+   * \param name  Key passed to `Model::derived_field`.
+   * \param model The model, which must provide `name`.
+   * \param u     The solver's fields, in the model's own layout.
+   * \return `*this`, so registrations can be chained.
+   * \throws std::invalid_argument If `name` is empty or already registered, no
+   *         ordinary field has been registered yet, or the model does not
+   *         provide `name` -- refusing here rather than silently writing an
+   *         empty array for the whole run.
+   */
+  OutputSeries& add_derived(const std::string& name, const Model& model,
+                            const ConstFields& u);
+
   /**
    * \brief Write one frame at time `t` and append it to the collector.
    *
@@ -251,6 +305,15 @@ class OutputSeries {
 
   /// The registered arrays, in the order they are written.
   std::vector<NamedField> fields_;
+
+  /// A computed field: its buffer, and how to fill it.
+  struct DerivedEntry {
+    std::string name;                    ///< Array name in the frame files.
+    std::unique_ptr<Field<double>> buf;  ///< Owned; refreshed at every write.
+    FieldProvider provider;              ///< Fills `buf` for this rank's slab.
+  };
+  /// The computed fields, refreshed by `write()` before the frame is written.
+  std::vector<DerivedEntry> derived_;
   /// The collector, opened by rank 0 only.
   std::unique_ptr<PvdWriter> pvd_;
 };

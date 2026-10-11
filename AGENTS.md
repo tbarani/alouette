@@ -20,8 +20,9 @@ Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-
 then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
-**M0–M2 closed (gates 1–4 green). `ctest` is 48/48 (~320s), zero warnings under
-`-Wall -Wextra`.**
+**M0–M2 closed, M3 in progress against the external grand-potential test-suite
+specification. `ctest` is 67/67 (~430s), zero warnings under `-Wall -Wextra`,
+Doxygen warning-clean.**
 
 - **M1** — 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies.
   All six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -32,12 +33,30 @@ then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
   3D ParaView output, HDF5 checkpoint/restart, and a **two-axis 3D decomposition** — which
   lifted the rank ceiling from `np <= Nz` to `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)` — are all
   done.
-- **Next: M3 (grand-potential)** — design approved
-  (`docs/DESIGN_M3_GRAND_POTENTIAL.md`), 2D gated first. Two contract amendments came with
-  it: M3 is restricted to **matched susceptibilities** (`χ_α = χ_β`), and the unmatched case
-  is the named milestone **M3b** so the debt is explicit rather than implied. `f` and `kappa`
-  are **non-dimensional by convention**; real units are a prerequisite for the application
-  layer.
+- **M3 (grand-potential)** — design approved (`docs/DESIGN_M3_GRAND_POTENTIAL.md`), 2D
+  gated first, and implemented. `f` and `kappa` are **non-dimensional by convention**; real
+  units are a prerequisite for the application layer. Two things worth not re-deriving:
+  - **M3b needed nothing.** It was scoped as a numerical study (lagged coefficient vs
+    operator splitting vs real-space correction) on the grounds that unequal χ makes
+    `∇·(M∇μ)` variable-coefficient and the framework's operator split is diagonal. The
+    split *is* diagonal, but the framework applies a **diagonal symbol to a pointwise
+    function** — and `μ` is pointwise in the evolved fields. So
+    `L_c = −D_ref k²`, `n_c = M·μ − D_ref·c`, `P_c = −k²` gives `−k²FT(Mμ) = ∇·(M∇μ)`
+    **exactly** for any constant per-phase χ, and **independently of `D_ref`**: the added
+    and subtracted reference operators cancel term by term. `D_ref` is a numerical choice,
+    not a physical parameter. Matched and unmatched χ are now **one code path**. Pinned by
+    `m3.reference_split` (spec TI-03) and `m3.grand_potential`.
+  - **The matched-χ restriction in the contract is obsolete** — it was a consequence of the
+    scoping error above. What is *actually* unimplemented is **variable mobility `M(x)`**
+    (spec SP-03): there `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a
+    real-space product of two gradients, which no diagonal symbol expresses. That is where
+    the treatment belongs, not in M3b.
+- **Verification** — the specification's tests live in `tests/test_m3_*.cxx` plus
+  `tests/test_io_derived_field.cxx`, with shell gates in `scripts/check_*.sh`.
+  `scripts/report_m3.sh` writes `build/m3_results.json` in the spec §13 schema. Everything
+  not implemented is recorded there as `untested` **with its reason** (SP-03, PA-03/GPU, the
+  ≥1024-rank gate) — never as passed. `docs/M3_CONFORMANCE_AUDIT.md` is the authority on
+  what is and is not established.
 - **Documentation** — every `.h`/`.cxx`/`.py`/`.sh` file carries a Doxygen header
   (`\file`, `\brief`, `\author`), the public API is documented, and `doxygen Doxyfile` is
   warning-clean. `docs/README.md` maps which document is authoritative for what.
@@ -46,6 +65,27 @@ Never claim the ≥1024-rank weak-scaling gate or GPU support — there is no GP
 only 4 physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run
 is still capped at `min(Nx, Ny)` and a two-axis run cannot yet write `.pvti`
 (`docs/HEFFTE_LIMITATION.md`).
+
+### The two bugs that cost the most, and the pattern behind them
+
+Both were in the **generated grand-potential kernels**, and both survived a test that was
+supposed to catch exactly them:
+
+1. the generated `c_eq` was missing a parenthesis (`A*ca + 1 + (−B)*cb` for
+   `A*ca + (1−B)*cb`), a `+0.2` error in `c_eq` that made **μ wrong by 0.4**;
+2. the kernels recovered μ with a **constant** χ — `(c − c_eq)/χ_α` — where the
+   constitutive inversion needs the **pointwise** `χ(φ) = hχ_α + (1−h)χ_β`.
+
+The pattern: **a callable that mirrors a kernel is not a test of the kernel until something
+compares them.** Both bugs were invisible to every test built on a **uniform** state (a
+constant `c_eq` or `χ` offset shifts μ uniformly, which is self-consistent), and bug 2 was
+invisible to the round-trip test because that test exercises the *callable*, which always
+used the pointwise χ. The kernel is what runs.
+
+Guards now in place: `m3.constitutive` sweeps 441 `(φ, c)` states and pins the kernel's μ —
+recovered from its own composition source — against the specification's inversion; and the
+specification's fixture uses **unequal χ deliberately, "to expose coupling mistakes"**. Keep
+it that way. When you add a callable, add the comparison to the kernel in the same commit.
 
 ## Environment facts — measured, do not re-derive
 - `libfftw3-dev` is **absent** and `sudo` needs a password. **spack is the dependency
@@ -368,8 +408,30 @@ alouette::OutputSeries out(out_dir, "spinodal",          // directory, label
                            alouette::output_grid(solver.grid()),
                            alouette::Runtime::mpi_comm());
 out.add("phi", solver.field(0)).add("psi", solver.field(1));
+out.add_derived("mu", model, us);   // computed per frame; see below
 for (...) { solver.step(); out.write(solver.time()); }
 ```
+
+**Derived fields go in the same frames** with `add_derived`. Some of the most useful things
+to look at are not fields: a grand-potential model evolves the **composition** and
+*recovers* `mu` from it, so `add()` cannot take `mu` at all — before `add_derived` it was
+absent from every frame, and the one quantity such a run most needs to see was invisible in
+ParaView.
+
+```cpp
+out.add_derived("mu", model, us);          // by Model::derived_field name
+out.add_derived("tau", [&](Field<double>& f) { ...; return true; });  // or any computation
+```
+
+The series **owns the buffer and refills it inside `write()`**. That is the point: the
+obvious alternative — register a caller-owned buffer — writes a **stale array** the moment
+anyone forgets to refill it, and a stale array is indistinguishable from a physical one in
+ParaView. `io.derived_field` pins this by checking frame 1's `mu` against frame 1's state.
+
+Contract: an ordinary field must be registered first (that is what fixes the frame shape),
+a name the model does not answer to is refused **up front** rather than writing an empty
+array for the whole run, and the model and fields are borrowed — they must outlive the
+series.
 
 It creates the directory, names frames from the label (`spinodal_000000.vti`, zero-padded
 so lexicographic order is chronological), writes several labelled arrays into ONE frame,
@@ -393,11 +455,22 @@ Rules that come with it:
 # Then open in ParaView:
 paraview out_spinodal/spinodal_f0.pvd
 ```
+
 Run the demo *outside* the spack env (or from the project root) so output lands in
 `./out_spinodal`; under ctest it lands in `build/tests/`. The CLI (built at
 `build/src/alouette`) does the same with
 `./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json --steps 2000 --dt 0.05
 --snapshot-every 50 --out out`.
+
+A grand-potential run also writes `mu` into the same frames, so the recovered chemical
+potential is visible in ParaView rather than only in the terminal:
+
+```bash
+./build/src/alouette phase_field_run --model free_energies/gp_fixture.json \
+    --steps 200 --dt 0.05 --snapshot-every 20 --out out_gp
+./scripts/verify_vti.sh out_gp     # requires u0, u1 AND mu to come back
+paraview out_gp/gp_fixture.pvd
+```
 
 **`.vti` uses `format="ascii"` — MEASURED, not a precaution.** Every appended form was
 implemented and tested against the real reader (VTK 9.2) and all failed, including

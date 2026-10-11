@@ -154,6 +154,23 @@ for fn, t in zip(files, times):
         bad += 1
         continue
 
+    # EVERY declared array must come back, not just the active scalars.
+    # Checking GetScalars() alone would pass a frame that silently dropped the
+    # other arrays -- which is the whole point of a multi-array frame, and what
+    # a derived field like `mu` depends on. A dropped array is invisible in
+    # ParaView (the variable simply is not in the list), so nothing else
+    # notices either.
+    want_names = re.findall(r'(?:P)?DataArray[^>]*Name="([^"]+)"',
+                            open(path, encoding="utf-8").read())
+    pd = img.GetPointData()
+    got_names = [pd.GetArrayName(i) for i in range(pd.GetNumberOfArrays())]
+    if sorted(want_names) != sorted(got_names):
+        print("  ARRAY MISMATCH %s: file declares %s, reader gave %s"
+              % (fn, want_names, got_names))
+        bad += 1
+    elif len(files) <= 5 or fn in (files[0], files[-1]):
+        print("  arrays %s" % ",".join(got_names))
+
     lo, hi = arr.GetRange()
     if prev is not None and t <= prev:
         print("  NOT CHRONOLOGICAL %s: t=%s after %s" % (fn, t, prev))

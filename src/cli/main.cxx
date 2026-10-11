@@ -319,6 +319,30 @@ int main(int argc, char** argv) {
       series.add("u" + std::to_string(a), solver.field(a));
     }
 
+    // Derived fields go into the SAME frames. A grand-potential run evolves the
+    // COMPOSITION and recovers the chemical potential from it, so `mu` is not a
+    // solver field -- without this it is invisible in ParaView, which is the
+    // one quantity such a run most needs to look at. The series owns the
+    // buffers and refreshes them per frame, so a frame cannot carry a stale mu.
+    alouette::ConstFields derived_views;
+    for (int a = 0; a < solver.n_fields(); ++a) {
+      derived_views.push_back(std::cref(solver.field(a)));
+    }
+    for (const char* derived : {"mu", "c"}) {
+      const alouette::Field<double>& f0 = solver.field(0);
+      alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
+                                    f0.extent(2));
+      // Ask the model first: a name it does not answer to must not become an
+      // empty array in every frame.
+      if (model->derived_field(derived, derived_views, probe)) {
+        series.add_derived(derived, *model, derived_views);
+        if (rank == 0) {
+          std::printf("  frame array     = %s (derived, recomputed per frame)\n",
+                      derived);
+        }
+      }
+    }
+
     for (long n = 0; n < steps; ++n) {
       solver.step();
       if (snap_every > 0 && (n + 1) % snap_every == 0) {
