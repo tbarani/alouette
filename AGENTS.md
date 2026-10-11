@@ -87,6 +87,31 @@ recovered from its own composition source — against the specification's invers
 specification's fixture uses **unequal χ deliberately, "to expose coupling mistakes"**. Keep
 it that way. When you add a callable, add the comparison to the kernel in the same commit.
 
+### When a verification result is stubbornly unexplained, suspect the framing first
+
+Four rounds of external review on the thermal model closed by fixing, in order: the enthalpy
+form, the linearisation, the comparison's functionals, and the absence of a gate. **Every one
+of them was a defect in the comparison, not in the code** — and the two that were argued
+against had the same shape.
+
+- *"The enthalpy form and the missing heat capacity are separate concerns."* They are one
+  defect: the conserved variable and the coupling constant are **not independent choices**
+  once you derive both from `e = f − T∂f/∂T`.
+- *"The measured growth exceeds the scheme, so the operator must be at fault."* It was a
+  **per-step rate compared against a total** — the reference and the measurement were not the
+  same functional.
+
+Both framings were reasonable and both contained a hidden assumption. So:
+
+> When a result is stubbornly unexplained, the first suspect is the boundary you drew around
+> the problem — not the code inside it.
+
+The operational form of it, which is what actually caught these: **the reference must be
+derived from the same bookkeeping as the thing measured.** Same variables, same units, same
+functional, same normalisation. `m3.varcoeff`, `m3.reference_split` and
+`thermal.phase_field` CASE 1 all compare against the *scheme's own* quantity rather than the
+continuum, for exactly this reason.
+
 ## Environment facts — measured, do not re-derive
 - `libfftw3-dev` is **absent** and `sudo` needs a password. **spack is the dependency
   manager**; never plan on apt.
