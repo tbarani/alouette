@@ -242,11 +242,15 @@ def build_grand_potential(spec, params, fields):
             "chi": sp.simplify(1 / fpp),
         }
 
-    # M3 is restricted to matched susceptibilities: that is what keeps the mu
-    # operator constant-coefficient, and therefore exactly diagonal in Fourier
-    # space. Unequal chi is milestone M3b.
-    ref_name = next(iter(derived))
-    ref_chi = derived[ref_name]["chi"]
+    # Each phase's susceptibility must be a CONSTANT. That much is required for
+    # the closed-form recovery mu = mu_eq + (c - c_eq(phi))/chi(phi) to be a
+    # division rather than a root find.
+    #
+    # Whether the phases must have the SAME constant is a different question, and
+    # it belongs to the EMISSION, not here: unequal chi is perfectly well defined
+    # pointwise -- c_p, omega_p and chi_p are all exact -- and only the emitted
+    # OPERATOR needs matching chi. Enforcing it here would refuse the
+    # thermodynamic half of a legitimate fixture.
     for pname, d in derived.items():
         if d["chi"].free_symbols:
             raise CodegenError(
@@ -254,14 +258,10 @@ def build_grand_potential(spec, params, fields):
                 "depends on the composition, so it is not a constant. Only "
                 "constant susceptibilities are supported.".format(
                     pname, d["chi"]))
-        if sp.simplify(d["chi"] - ref_chi) != 0:
-            raise CodegenError(
-                "grand_potential: the phases have UNEQUAL susceptibilities "
-                "({} gives {}, {} gives {}). M3 is restricted to matched chi; "
-                "unequal chi makes the mu operator variable-coefficient and is "
-                "milestone M3b -- see docs/DEVELOPMENT_PLAN.md and "
-                "docs/DESIGN_M3_GRAND_POTENTIAL.md section 5.5.".format(
-                    ref_name, ref_chi, pname, d["chi"]))
+    ref_name = next(iter(derived))
+    ref_chi = derived[ref_name]["chi"]
+    chi_matched = all(sp.simplify(d["chi"] - ref_chi) == 0
+                      for d in derived.values())
 
     h_exprs = {p: sp.sympify(h, locals=syms) for p, h in interp.items()}
     h_sum = sp.simplify(sum(h_exprs.values()) - 1)
@@ -283,7 +283,7 @@ def build_grand_potential(spec, params, fields):
                              "order_parameter": phi}
 
     return {"phases": derived, "interpolation": interp_out,
-            "chi": ref_chi,
+            "chi": ref_chi, "chi_matched": chi_matched,
             "composition_field": gp.get("composition_field", "mu")}
 
 
@@ -347,6 +347,21 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
         raise CodegenError(
             "grand_potential: state {!r} is not implemented; only 'phi-c' "
             "(evolve phi and c, recover mu) is.".format(state))
+
+    # THE matched-susceptibility restriction, enforced where it binds. With
+    # unequal chi, chi(phi) = h chi_a + (1-h) chi_b varies, so
+    #     dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)
+    # is no longer two constant-coefficient Laplacians and the operator becomes
+    # variable-coefficient. That is milestone M3b, and it needs a numerical study
+    # of the treatment, not a guess. The DECLARATION validates either way.
+    if not gp.get("chi_matched", True):
+        chis = {p: d["chi"] for p, d in gp["phases"].items()}
+        raise CodegenError(
+            "grand_potential: the phases have UNEQUAL susceptibilities {}. "
+            "M3 is restricted to matched chi because unequal chi makes the mu "
+            "operator variable-coefficient -- that is milestone M3b "
+            "(docs/DEVELOPMENT_PLAN.md). The declaration itself is valid: run "
+            "with --check to derive its pointwise thermodynamics.".format(chis))
 
     comp = gp["composition_field"]
     if comp not in fields:

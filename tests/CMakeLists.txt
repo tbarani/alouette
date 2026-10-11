@@ -362,3 +362,12 @@ add_test(NAME cli.initial_condition
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_initial_condition.sh
                  $<TARGET_FILE:alouette>)
 set_tests_properties(cli.initial_condition PROPERTIES TIMEOUT 300)
+
+# --- the specification's grand-potential fixture -----------------------------
+# Unequal susceptibilities (chi_a = 0.8, chi_b = 1.2), deliberately, "to expose
+# coupling mistakes". It VALIDATES and reproduces the specification's closed
+# forms, but cannot be EMITTED until M3b (the variable-coefficient mu operator).
+# This pins both halves; invert it when M3b lands.
+add_test(NAME gp.fixture_valid_and_blocked
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_gp_fixture.sh)
+set_tests_properties(gp.fixture_valid_and_blocked PROPERTIES TIMEOUT 120)
