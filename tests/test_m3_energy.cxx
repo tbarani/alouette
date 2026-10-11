@@ -85,6 +85,8 @@
 
 #include "free_energy_gp_fixture.h"
 
+#include "verification_report.h"
+
 #include <mpi.h>
 
 #include <algorithm>
@@ -342,6 +344,20 @@ static int run() {
   std::printf("\n");
   check("omega_p'(mu) = -c_p(mu) (the Legendre identity)", worst_legendre, 0.0,
         1e-12);
+  {
+    report::Result r;
+    r.test_id = "m3.energy_derivatives";
+    r.model_representation = "phi-c (Option A), unequal chi";
+    r.grid = "32x32";
+    r.domain = "2pi x 2pi";
+    r.constitutive_residual = worst_legendre;
+    r.error_L2 = best_c;
+    r.error_Linf = best_p;
+    r.tolerance = 1e-13;
+    r.note = "CO-02: error_L2 is dF/dc vs int mu dc, error_Linf is dF/dphi vs "
+             "the spec bracket; both roundoff-limited";
+    report::record(r);
+  }
 
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: %d check(s) failed\n", failures);

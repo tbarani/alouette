@@ -16,8 +16,8 @@
  *
  * THE FORCING (spec TI-02):
  *
- *   S_phi = d_t phi_* - RHS_phi(phi_*, mu_*)
- *   S_c   = d_t c_*   - div( M grad mu_* )
+ *   `S_phi = d_t phi_* - RHS_phi(phi_*, mu_*)`
+ *   `S_c   = d_t c_*   - div( M grad mu_* )`
  *
  * ---------------------------------------------------------------------------
  * THE FORCING IS DERIVED TWICE, ON PURPOSE
@@ -42,10 +42,10 @@
  * For THIS solution the budget happens to be exactly zero, and it is worth
  * saying why rather than hiding it behind a tolerance. h''(1/2) = 0, so
  *
- *   <c_eq(phi_*)> = c_eq(1/2) = 0.45     for EVERY t,
+ *   mean(c_eq(phi_*)) = c_eq(1/2) = 0.45     for EVERY t,
  *
- * and <chi(phi_*) cos x> = 0 identically, so <c_*> = 0.45 for all t and
- * <S_c> = 0. The test therefore checks the BUDGET -- integrating <S_c> from the
+ * and mean(chi(phi_*) cos x) = 0 identically, so mean(c_*) = 0.45 for all t and
+ * mean(S_c) = 0. The test therefore checks the BUDGET -- integrating mean(S_c) from the
  * independently transcribed forcing -- and it comes out zero because the
  * solution conserves the mean, not because a tolerance was set wide.
  */
@@ -56,6 +56,8 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_gp_mms.h"
+
+#include "verification_report.h"
 
 #include <mpi.h>
 
@@ -244,6 +246,18 @@ int case_source() {
   }
   check("emitted S_phi vs independent derivation", worst_p, 0.0, 1e-15);
   check("emitted S_c vs independent derivation", worst_c, 0.0, 1e-15);
+  {
+    report::Result r;
+    r.test_id = "m3.mms.source";
+    r.model_representation = "phi-c (Option A), unequal chi";
+    r.backend = "heffte+fftw3 (c2c)";
+    r.grid = "32x32";
+    r.domain = "2pi x 2pi";
+    r.constitutive_residual = std::max(worst_p, worst_c);
+    r.tolerance = 1e-15;
+    r.note = "emitted source vs a second, independent closed-form derivation";
+    report::record(r);
+  }
 
   // The forcing must be non-trivial, or CASE B proves nothing. Compare the
   // MAGNITUDE of the reference, not the (zero) difference above.
@@ -350,7 +364,7 @@ int case_solution() {
   }
   std::printf("\n");
 
-  // The mass budget. <S_c> is integrated from the INDEPENDENTLY transcribed
+  // The mass budget. mean(S_c) is integrated from the INDEPENDENTLY transcribed
   // forcing with Simpson's rule, at high resolution -- not from the model.
   const int nq = 20000;
   const double hq = tmax / static_cast<double>(nq);
@@ -374,15 +388,33 @@ int case_solution() {
   budget *= hq / 3.0;
 
   const double drift = mean_end - mean0;
-  std::printf("  mass budget: <c>(T) - <c>(0) = %.6e,  int<S_c>dt = %.6e\n",
+  std::printf("  mass budget: <c>(T) - <c>(0) = %.6e,  intmean(S_c)dt = %.6e\n",
               drift, budget);
   check("mean composition drift vs the source budget", drift, budget, 1e-12);
+  {
+    report::Result r;
+    r.test_id = "m3.mms";
+    r.model_representation = "phi-c (Option A), unequal chi";
+    r.backend = "heffte+fftw3 (c2c)";
+    r.grid = "32x32";
+    r.domain = "2pi x 2pi";
+    r.mpi_ranks = 1;
+    r.timestep = dts.back();
+    r.final_time = tmax;
+    r.error_L2 = err_phi.back();
+    r.error_Linf = 1.0 * err_c.back();  // see note
+    r.mass_drift = drift;
+    r.observed_order = std::log2(err_phi[dts.size() - 2] / err_phi.back());
+    r.tolerance = 0.85;
+    r.note = "TI-02 coupled MMS; error_L2 is phi, error_Linf is c";
+    report::record(r);
+  }
   // ... and the budget is zero for a reason, not by tolerance: h''(1/2) = 0
-  // makes <c_eq(phi_*)> = c_eq(1/2) for every t.
-  // The reason the budget is zero: h''(1/2) = 0 makes <c_eq(phi_*)> = c_eq(1/2)
+  // makes mean(c_eq(phi_*)) = c_eq(1/2) for every t.
+  // The reason the budget is zero: h''(1/2) = 0 makes mean(c_eq(phi_*)) = c_eq(1/2)
   // for every t, so the mean composition does not move.
-  check("h''(1/2) = 0, so <c_*> is t-independent", fx::hpp(0.5), 0.0, 1e-15);
-  check("<c_*> = c_eq(1/2) = 0.45", fx::ceq(0.5), 0.45, 1e-15);
+  check("h''(1/2) = 0, so mean(c_*) is t-independent", fx::hpp(0.5), 0.0, 1e-15);
+  check("mean(c_*) = c_eq(1/2) = 0.45", fx::ceq(0.5), 0.45, 1e-15);
   check_le("the budget itself is at roundoff", std::abs(budget), 1e-14);
   std::printf("\n");
   return 0;

@@ -416,3 +416,15 @@ set_tests_properties(m3.mms PROPERTIES TIMEOUT 600)
 alouette_add_pf_test(test_m3_energy)
 add_test(NAME m3.energy_derivatives COMMAND test_m3_energy)
 set_tests_properties(m3.energy_derivatives PROPERTIES TIMEOUT 300)
+
+# --- spec §11 IO-01/02 + PA-01/02: checkpoint/restart and rank equivalence ----
+add_test(NAME m3.io_pa
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_m3_io_pa.sh
+                 $<TARGET_FILE:alouette>)
+set_tests_properties(m3.io_pa PROPERTIES TIMEOUT 600)
+
+# --- spec §13: the machine-readable verification report ----------------------
+add_test(NAME m3.report
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/report_m3.sh
+                 ${CMAKE_BINARY_DIR})
+set_tests_properties(m3.report PROPERTIES TIMEOUT 1200)

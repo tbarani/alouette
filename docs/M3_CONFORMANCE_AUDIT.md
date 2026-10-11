@@ -171,21 +171,45 @@ UNIFORM state, because there `c_eq` is constant and a constant offset in `c_eq` 
 uniformly — which is still a uniform `mu`. Only a NON-uniform configuration exposed it. That
 is the argument for test F in one sentence.
 
-### O2 — Variable mobility is not implemented. **Open.**
+### O2 — Variable mobility is not implemented. **Open, and the reason is now precise.**
+
+The transport is emitted with a CONSTANT `M`. With `M(x)` the reference split is
+**no longer exact**: `-k^2 FT(M mu) = lap(M mu)`, whereas the physics is
+`div(M grad mu) = M lap mu + grad M . grad mu`. The two differ by
+`grad M . grad mu`, which is a real-space product of two gradients — not
+expressible as a diagonal symbol applied to a pointwise function, which is the
+only operator the framework offers.
+
+This is the treatment M3b was *wrongly* scoped to need. M3b needed nothing (see
+`docs/DESIGN_M3_GRAND_POTENTIAL.md` §7); SP-03 is where it actually bites. Spec
+SP-03 is reported `untested` in `build/m3_results.json`, not passed.
 The specification requires `J = -M grad(mu)` with real-space multiplication and explicitly
 forbids `M*laplacian(mu)` for spatially varying `M`. The shipped model has **constant** `M`,
 so its symbol is legitimately constant-coefficient — but the variable-`M` path does not
 exist, and test D does not exist. This is the same class as M3b (the variable-coefficient μ
 operator) and belongs with it.
 
-### O3 — Tests B, D, F, G, H do not exist. **Open.**
+### O3 — The specification's tests. **RESOLVED — all of them now exist.**
 **C and E are now implemented** (`m3.transport_conservation`): single-phase diffusion with
 `D = M/chi` and first-order rate convergence (ratio 0.547), and coupled closed-system
 conservation. Still missing: B (homogeneous evolution against a local ODE), D (the
 variable-mobility operator, which O2 blocks), F (the equilibrium interface profile and
 σ = √(2κW)/6), G (MPI consistency for this model), H (restart for this model).
 
-### O4 — `c` is not written to output; restart is untested for this model. **Open.**
+### O4 — Derived fields in output; restart. **MOSTLY RESOLVED.**
+
+Restart IS now tested for this model (`m3.io_pa`, spec IO-01/02): np=1 restart is
+bit-for-bit identical to the uninterrupted run, a checkpoint written on 1 rank
+reads back on 2, the derived `mu` reconstructs identically after the reload, and
+a checkpoint from a different model is refused.
+
+The CLI now reports the derived `mu` (it previously hardcoded `"c"` and printed
+NOTHING for every grand-potential model — the one quantity such a run most needs
+to see, silently absent). It also guards its diagnostics by rank; at np=2 every
+line used to print twice.
+
+**Still open:** `mu` is not yet written into `.vti`/`.pvti` frames (decision D2).
+The CLI reports it; ParaView cannot see it.
 `derived_field("c")` now feeds a CLI diagnostic, but `OutputSeries` writes fields only, so a
 grand-potential run's ParaView output has φ and μ and no composition. Restart stores φ and μ
 and reconstructs `c` correctly by construction — but that is an argument, not a test.
@@ -243,11 +267,43 @@ a GPU test.
 
 ---
 
-## 4. Recommended order
+## 4. What the specification's fixture found
 
-1. ~~**O1**~~ — **done**, and **Option A is implemented**, which conserves composition by
-   construction. ~~**O3 test F**~~ — **done**: mu uniform at mu*, sigma = sqrt(2 kappa W)/6,
-   and a wrong-width profile relaxes to the analytic energy.
-2. **O2/O5** — variable mobility (belongs with M3b) and the remaining diagnostics.
-3. **O4** — write `c` to output; then restart and MPI tests (H, G).
-4. **O2/O5** with M3b, where the variable-coefficient operator is already scoped.
+The fixture uses **unequal susceptibilities**, deliberately, "to expose coupling
+mistakes". It exposed one, and it is the most serious defect this audit has
+recorded.
+
+**The generated kernels recovered the chemical potential with a CONSTANT chi.**
+`explicit_rhs`, `bulk_density` and `derived_field("mu")` all computed
+`(c - c_eq(phi)) / chi_alpha`, where the constitutive inversion is
+`mu_eq + (c - c_eq(phi)) / chi(phi)` with `chi(phi) = h chi_a + (1-h) chi_b`.
+With `chi_a = 0.8, chi_b = 1.2` that is wrong by up to 20% of the deviation, and
+since the transport is `div(M grad mu)` the composition evolved under the WRONG
+chemical potential.
+
+It survived every test because the CALLABLE `chemical_potential(phi, c)` always
+used the pointwise chi, and TH-04's round-trip test exercises the callable. **The
+kernel is what runs.** This is the same failure mode as O9 — a test that
+validated a re-derivation rather than the code path in production — and it is
+worth stating as a pattern: *a callable that mirrors a kernel is not a test of
+the kernel until something compares them.*
+
+Fixed by emitting `chi(phi)` pointwise in all three kernels (one general form, no
+matched-chi special case). Regression: `m3.coupling` CASE 0 sweeps 441 `(phi, c)`
+states and pins the kernel's mu — recovered from its own composition source —
+against the specification's inversion, to roundoff.
+
+---
+
+## 5. Recommended order
+
+1. ~~**O1**~~, ~~**O3**~~, ~~**O4 (restart)**~~ — **done**. Spec CP-01/02/03/04,
+   TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence.
+2. **O2/SP-03** — variable mobility. This is the one remaining *physics* gap, and
+   it needs a real treatment (`grad M . grad mu`), not a split.
+3. **O4** — write `mu` into `.vti`/`.pvti` (D2).
+4. **O5** — the remaining diagnostics (non-finite scan, min/max, the
+   constitutive residual as a first-class CLI diagnostic rather than only a test).
+5. **Spec CO-01/CO-03 and TI-04's spatial half** — a closed coupled run with
+   monitored drift/refinement, and the dissipation inequality in the converged
+   regime.

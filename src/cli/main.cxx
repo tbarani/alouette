@@ -291,11 +291,21 @@ int main(int argc, char** argv) {
       init_from_spec(solver, spec, seed);
     }
 
-    std::printf("alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
-                name.c_str(), Nx, Ny, dt, steps);
-    if (!restart_path.empty()) {
-      std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
-                  solver.time());
+    // Rank 0 reports. Everything below is a diagnostic over GLOBAL reductions,
+    // so without this guard every rank prints the SAME numbers and the output
+    // is duplicated np times -- unusable for anything that parses it, and
+    // misleading about what is per-rank and what is not. The collective calls
+    // (series.write, save_checkpoint, lyapunov) stay OUTSIDE the guard.
+    int rank = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    if (rank == 0) {
+      std::printf(
+          "alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
+          name.c_str(), Nx, Ny, dt, steps);
+      if (!restart_path.empty()) {
+        std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
+                    solver.time());
+      }
     }
 
     // ONE series with every field in one frame: that is the whole point of the
@@ -321,12 +331,19 @@ int main(int argc, char** argv) {
     }
     if (!checkpoint_path.empty() && checkpoint_every <= 0) {
       solver.save_checkpoint(checkpoint_path);
-      std::printf("  checkpoint      = %s\n", checkpoint_path.c_str());
+      if (rank == 0) {
+        std::printf("  checkpoint      = %s\n", checkpoint_path.c_str());
+      }
     }
-    std::printf("  output          = %s\n", series.collector_path().c_str());
+    if (rank == 0) {
+      std::printf("  output          = %s\n", series.collector_path().c_str());
+    }
 
-    std::printf("  final time      = %g\n", solver.time());
-    std::printf("  Lyapunov F      = %.12g\n", solver.lyapunov());
+    const double F = solver.lyapunov();  // collective: every rank must call it
+    if (rank == 0) {
+      std::printf("  final time      = %g\n", solver.time());
+      std::printf("  Lyapunov F      = %.12g\n", F);
+    }
     for (int a = 0; a < solver.n_fields(); ++a) {
       // Global reduction, not a loop to the JSON's Nx/Ny: this rank holds only
       // its own slab, so indexing past the local extent is a heap overrun.
@@ -342,40 +359,52 @@ int main(int argc, char** argv) {
       double total = 0.0;
       MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
       const double mean = total / (static_cast<double>(Nx) * static_cast<double>(Ny));
-      std::printf("  field %d mean    = %.12g%s\n", a, mean,
-                  model->conserves_mass(a) ? " (conserved)" : "");
+      if (rank == 0) {
+        std::printf("  field %d mean    = %.12g%s\n", a, mean,
+                    model->conserves_mass(a) ? " (conserved)" : "");
+      }
     }
 
-    // Derived physical fields. `c` is the one that matters for a
-    // grand-potential model: it is the conserved quantity, and it is NOT a
-    // field, so without this there is no way to see whether composition is
-    // conserved. Model::derived_field defaults to "not provided".
+    // Derived physical fields. Model::derived_field defaults to "not
+    // provided", and which name is provided depends on the model: a
+    // grand-potential model carries `mu` (it evolves the composition, so mu is
+    // the derived one), while a plain Cahn-Hilliard model carries `c`.
+    //
+    // This used to hardcode "c" and therefore printed NOTHING for the
+    // grand-potential models -- the one quantity a grand-potential run most
+    // needs to see, silently absent. Both names are now offered, and the
+    // conserved one is labelled as such so a reader can tell them apart.
     {
-      const std::string derived = "c";
-      const alouette::Field<double>& f0 = solver.field(0);
-      alouette::Field<double> c("c", f0.extent(0), f0.extent(1), f0.extent(2));
       alouette::ConstFields us;
       for (int a = 0; a < model->n_fields(); ++a) {
         us.push_back(std::cref(solver.field(a)));
       }
-      if (model->derived_field(derived, us, c)) {
-        double local_c = 0.0;
-        const int nx = c.extent(0);
-        const int ny = c.extent(1);
-        const int nz = c.extent(2);
+      const alouette::Field<double>& f0 = solver.field(0);
+      for (const char* derived : {"mu", "c"}) {
+        alouette::Field<double> d(derived, f0.extent(0), f0.extent(1),
+                                  f0.extent(2));
+        if (!model->derived_field(derived, us, d)) {
+          continue;
+        }
+        double local_d = 0.0;
+        const int nx = d.extent(0);
+        const int ny = d.extent(1);
+        const int nz = d.extent(2);
         for (int k = 0; k < nz; ++k) {
           for (int j = 0; j < ny; ++j) {
             for (int i = 0; i < nx; ++i) {
-              local_c += c.host(i, j, k);
+              local_d += d.host(i, j, k);
             }
           }
         }
-        double total_c = 0.0;
-        MPI_Allreduce(&local_c, &total_c, 1, MPI_DOUBLE, MPI_SUM,
+        double total_d = 0.0;
+        MPI_Allreduce(&local_d, &total_d, 1, MPI_DOUBLE, MPI_SUM,
                       MPI_COMM_WORLD);
-        std::printf("  derived c mean  = %.12g (conserved)\n",
-                    total_c / (static_cast<double>(Nx) *
-                               static_cast<double>(Ny)));
+        if (rank == 0) {
+          std::printf("  derived %-7s mean = %.12g\n", derived,
+                      total_d / (static_cast<double>(Nx) *
+                                 static_cast<double>(Ny)));
+        }
       }
     }
   } catch (const std::exception& e) {

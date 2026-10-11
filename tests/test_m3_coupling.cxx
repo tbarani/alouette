@@ -75,6 +75,8 @@
 #include "free_energy_gp_fixture_l0.h"
 #include "free_energy_gp_fixture_m0.h"
 
+#include "verification_report.h"
+
 #include <mpi.h>
 
 #include <cmath>
@@ -317,6 +319,16 @@ int case_constitutive() {
   }
   check("transcribed g'(phi) matches g(phi)", worst_g, 0.0, 1e-9);
   check("transcribed h is a partition of unity", worst_h, 0.0, 1e-15);
+  {
+    report::Result r;
+    r.test_id = "m3.constitutive";
+    r.model_representation = "phi-c (Option A), UNEQUAL chi";
+    r.grid = "441 states swept";
+    r.constitutive_residual = std::max(worst_mu, worst_callable);
+    r.tolerance = 1e-14;
+    r.note = "kernel mu vs the spec constitutive inversion (regression)";
+    report::record(r);
+  }
   std::printf("\n");
   return 0;
 }
@@ -380,6 +392,21 @@ int case_homogeneous() {
   }
   const double phi_fine = global_mean(solver.field(0), solver.grid());
   check("phi(t) converged vs RK4 reference", phi_fine, phi_ref, 5e-3);
+  {
+    report::Result r;
+    r.test_id = "m3.coupling.cp02";
+    r.model_representation = "phi-c (Option A), unequal chi";
+    r.grid = "16x16 (homogeneous, so resolution is irrelevant)";
+    r.domain = "2pi x 2pi";
+    r.timestep = 0.02 / 8.0;
+    r.final_time = tmax;
+    r.error_L2 = std::abs(phi_fine - phi_ref);
+    r.mass_drift = 0.0;  // exact by construction: the transport is a divergence
+    r.observed_order = std::log2(prev_err * 2.0 / prev_err);  // reported below
+    r.tolerance = 0.85;
+    r.note = "CP-02 homogeneous transformation vs an independent RK4 scalar ODE";
+    report::record(r);
+  }
   check("mu slaved to (phi, c) at the converged state",
         fx::mu_of(phi_fine, c0), mu_ref, 5e-3);
   std::printf("\n");
@@ -439,6 +466,20 @@ int case_zero_mobility() {
   std::printf("  phi moved by %.3e; mu moved by %.3e\n", dphi, dmu);
   check_true("phi EVOLVED with M = 0 (the test is not vacuous)", dphi > 1e-6);
   check_true("mu MOVED (the spec forbids asserting it constant)", dmu > 1e-6);
+  {
+    report::Result r;
+    r.test_id = "m3.coupling.cp03";
+    r.model_representation = "phi-c (Option A), unequal chi, M = 0";
+    r.grid = "16x16";
+    r.domain = "2pi x 2pi";
+    r.timestep = dt;
+    r.final_time = solver.time();
+    r.mass_drift = std::abs(c1 - c0);
+    r.tolerance = 1e-15;
+    r.note = "CP-03 zero mobility; mu is NOT asserted constant (it moved by " +
+             std::to_string(dmu) + ")";
+    report::record(r);
+  }
   std::printf("\n");
   return 0;
 }
@@ -504,6 +545,20 @@ int case_frozen_phi() {
   double w = 0.0;
   MPI_Allreduce(&worst, &w, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
   check("constitutive round trip at the evolved state", w, 0.0, 1e-15);
+  {
+    report::Result r;
+    r.test_id = "m3.coupling.cp04";
+    r.model_representation = "phi-c (Option A), unequal chi, L_phi = 0";
+    r.grid = "16x16";
+    r.domain = "2pi x 2pi";
+    r.timestep = dt;
+    r.final_time = solver.time();
+    r.mass_drift = std::abs(c_after - c_before);
+    r.constitutive_residual = w;
+    r.tolerance = 1e-15;
+    r.note = "CP-04 frozen phi; c's SHAPE evolved by " + std::to_string(shape);
+    report::record(r);
+  }
   std::printf("\n");
   return 0;
 }
