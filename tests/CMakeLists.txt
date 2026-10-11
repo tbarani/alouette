@@ -446,3 +446,11 @@ set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)
 alouette_add_pf_test(test_m3_varcoeff)
 add_test(NAME m3.varcoeff COMMAND test_m3_varcoeff)
 set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
+
+# --- coupled thermal / phase-field with a phase-dependent conductivity -------
+# The model this whole extension exists for: enthalpy form (so the latent heat is
+# expressible at all), Moelans interpolation for alpha(phi), and the derivatives
+# supplied by the framework to make div(alpha grad T) pointwise.
+alouette_add_pf_test(test_thermal_phase_field)
+add_test(NAME thermal.phase_field COMMAND test_thermal_phase_field)
+set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)

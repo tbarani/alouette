@@ -11,6 +11,7 @@ add_library(alouette_core
   io/Checkpoint.cxx
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
+  models/ThermalPhaseField.cxx
 )
 
 target_link_libraries(alouette_core

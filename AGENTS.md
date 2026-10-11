@@ -21,7 +21,7 @@ then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
 **M0–M2 closed, M3 in progress against the external grand-potential test-suite
-specification. `ctest` is 67/67 (~430s), zero warnings under `-Wall -Wextra`,
+specification. `ctest` is 72/72 (~385s), zero warnings under `-Wall -Wextra`,
 Doxygen warning-clean.**
 
 - **M1** — 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies.
@@ -164,6 +164,17 @@ ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
   **generated** from JSON by sympy. Adding a free energy = adding a JSON. Adding a *kind*
   of PDE (e.g. grand-potential's local-equilibrium solve) = a new class behind the
   interface — never touch the integrator or FFT layer.
+- **Variable coefficients** — a diagonal spectral operator **cannot** express
+  `∇·(a(u)∇v)`: it is `a∇²v + ∇a·∇v`, a product of two *derivatives*, and in Fourier space a
+  product of derivatives is a convolution. No rearrangement escapes this — it is a structural
+  limit, not a missing line of code. The framework therefore computes `∇u_a` and `∇²u_a`
+  spectrally once per stage and hands them to a model that declares
+  `Model::needs_gradients()`, and the operator becomes **pointwise** with `P_a = 1`. The
+  implicit part comes from the constant reference split of Zhu/Chen/Shen/Tikare
+  (PRE 60, 3564): `A = ½(max a + min a)`, `L_a = −Ak²`, correction explicit. That is the
+  *same* reference split derived independently for M3b — see `m3.reference_split`.
+  Pinned by `m3.varcoeff` (the operator vs an independently transcribed closed form, to
+  roundoff) and `thermal.phase_field`.
 - **Time integrators** (`time/`): `StabilizedSemiImplicit` is the **default** and also the
   base class — it holds the FFT plumbing, dealiasing, source term and the spectral
   Lyapunov, and its step driver is
@@ -526,6 +537,48 @@ another**.
 - `tests/test_checkpoint.cxx` shells out to mpirun: np=1/np=4 restart differ by exactly
   0.0, a file written on 4 ranks reads back on 1, and a mismatched grid is refused.
 - Inspect with `h5dump -H <file>` (the spack env has it).
+
+### Coupled thermal / phase-field (`models/ThermalPhaseField`)
+
+`models/ThermalPhaseField` is the first **hand-written** model (AGENTS.md's own rule: adding
+a free energy is a JSON, adding a *kind* of PDE is a class behind the interface). It solves
+
+```
+d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
+d_t H   = div( alpha(phi) grad T ),      T = H - S_L phi
+alpha(phi) = h(phi) alpha_a + [1-h(phi)] alpha_b     h = phi^2(3-2phi)
+```
+
+Three things about it are load-bearing and each cost time:
+
+- **The enthalpy form is not optional.** The textbook `d_t T = alpha lap T + S_L d_t phi`
+  needs *two* diagonal symbols on one field (one on `T`, a Laplacian on `phi`) and the
+  interface offers one. Beckermann's derivation of that form states its assumption — *"equal
+  thermal conductivities"* — so it is exactly the case a phase-dependent `alpha` leaves
+  behind. Evolving `H` makes `T` pointwise and the equation expressible.
+- **The implicit part is `A·lap H`, not `A·lap T`.** A diagonal symbol can only act on the
+  field's *own* transform, and the field is `H`. So the model's density is
+  `div(α∇T) − A·lap H`. Writing `A·lap T` looks right and is wrong whenever `S_L ≠ 0`,
+  because `∇²T = ∇²H − S_L∇²φ`. With `S_L = 0` the two coincide — so a latent-heat-free test
+  cannot catch it.
+- **The order parameter relaxes at fixed TEMPERATURE.** `df/dφ|_T`, not `df/dφ|_H`.
+  Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
+  fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T` — the *adiabatic*
+  relaxation, `O(L²/c_p)`, measured at **0.56** on the test's parameters. It runs, it
+  conserves, and it has the wrong interface kinetics.
+
+`h(φ) = φ²(3−2φ)` is the two-phase member of **Moelans**' interpolation family, whose
+defining property is a zero slope at the equilibrium values (`h'(0) = h'(1) = 0`) — which is
+what lets a *property* be interpolated without shifting the free-energy minima. Her group's
+own thermal work uses exactly this for a phase-dependent conductivity with a 10× contrast
+between phases.
+
+`T` and `alpha` are **derived fields**, so they go straight into ParaView with
+`OutputSeries::add_derived` — no extra machinery.
+
+**`lyapunov()` is NOT this system's Lyapunov.** The temperature equation is a diffusion, not
+a gradient flow of the free energy, so no single functional decreases. Gate on the enthalpy
+(conserved to roundoff) and on the reported temperature.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 

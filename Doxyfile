@@ -63,3 +63,14 @@ EXCLUDE_PATTERNS       = */build/*
 INPUT_ENCODING         = UTF-8
 TAB_SIZE               = 2
 MARKDOWN_SUPPORT       = YES
+
+# ---------------------------------------------------------------------------
+# Include-graph size.
+#
+# Doxygen's default is 50 nodes, and the include graph of `core/Field.h` and
+# `core/Runtime.h` has now outgrown it -- every new public header adds edges,
+# and a model header reaches Model.h reaches Field.h. The warning it emits
+# ("too many nodes") is a real warning, so `docs.doxygen_clean` fails on it, and
+# the build is warning-clean or it is not. Raising the limit is the documented
+# fix; silencing the graph entirely would lose the graphs.
+DOT_GRAPH_MAX_NODES = 120
