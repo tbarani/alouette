@@ -555,6 +555,35 @@ static int run() {
                 j21, j22);
     std::printf("  eigenvalues have real part %.6f -> %s\n", jre,
                 jre < 0.0 ? "STABLE node" : "UNSTABLE");
+    // THE REGRESSION GATE FOR THE LINEARISATION.
+    //
+    // The A11 sign error moved an eigenvalue from -0.38 to +0.34 -- a STABILITY
+    // FLIP, not a quantitative drift -- which makes this linearisation
+    // load-bearing for every stability conclusion drawn from it. It had no gate,
+    // and it took three review rounds to find. These are INDEPENDENTLY computed
+    // documented values, not re-derived here: hard-coding them is the point.
+    //
+    // At this state (W = 0, T_0 = T_m, phi_0 = 1/2, alpha matched, k = 1):
+    //   J = [[+0.34, -0.60], [+1.20, -2.00]]
+    //   eigenvalues -0.02445671 and -1.63554329  (real; marginally stable)
+    check("Re lambda_max of the corrected Jacobian (documented)", jre,
+          -0.02445671, 1e-6);
+    check("trace(J) (documented)", jtr, -1.66, 1e-12);
+    check("det(J) (documented)", jdet, 0.04, 1e-12);
+    // The invariants, as a cross-check on the eigenvalues themselves: a complex
+    // pair shares the real part, so for the real case this pins BOTH roots.
+    if (jdisc >= 0.0) {
+      const double lam1 = jh + std::sqrt(jdisc);
+      const double lam2 = jh - std::sqrt(jdisc);
+      check("trace = lambda_1 + lambda_2", jtr, lam1 + lam2, 1e-12);
+      check("det = lambda_1 * lambda_2", jdet, lam1 * lam2, 1e-12);
+      std::printf("  lambda_1 = %.8f, lambda_2 = %.8f (both negative)\n", lam1,
+                  lam2);
+    }
+    // The margin is thin, so say so: an error of 0.35 in A11 flips the sign.
+    check_true("the stability margin is thin (|Re lambda| < 0.05), so A11's "
+               "sign is load-bearing",
+               std::abs(jre) < 0.05);
     check_true("the continuum base state is STABLE (Re lambda < 0)", jre < 0.0);
     std::printf("  (marginally: Re lambda = %.6f, so a small error in A11 "
                 "flips the sign -- which is what happened twice)\n", jre);

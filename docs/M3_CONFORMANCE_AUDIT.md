@@ -331,6 +331,30 @@ against the exact exponential over the same final time:
 coupling's error, and the `dt` the model should be run at, are now both
 quantified.
 
+**THESE RATIOS ARE `T_f`-SPECIFIC.** The near-neutral eigenvalue is
+`lambda_1 = -0.02445671` -- a relaxation time of ~41 in these units -- so over
+`T_f = 0.4` that mode has barely decayed and is still in its transient. The
+comparison is like-for-like at each `dt`, which is what the `dt` trend needs, but
+the *quoted* number belongs to this `T_f`. Running the same scan at `10 T_f` will
+give a different ratio, not because the scheme changed but because the functional
+did.
+
+**The claim the numbers now support**, replacing the prohibited "no dt limit":
+
+> at the intended operating point the explicit `phi <-> T` coupling contributes
+> <= 0.5% amplitude error per `T_f`, measured against the scheme's own continuum.
+
+Not "no limit" -- a bounded error, at a stated `T_f`, against a derived reference.
+
+**The linearisation now has a regression gate.** The `A11` sign error moved an
+eigenvalue from `-0.38` to `+0.34`: a stability flip, not a drift. That makes the
+linearisation load-bearing for every stability conclusion drawn from it, and it
+had no gate -- three review rounds were spent finding it. `thermal.phase_field`
+now asserts the independently computed `Re lambda_max`, `trace(J)` and `det(J)`,
+plus the `trace = sum` / `det = product` invariants, against hard-coded documented
+values. It also asserts that the margin is thin (`|Re lambda| < 0.05`), so the
+next person to touch `A11` is told why it matters.
+
 The review's prediction held on both counts: the departure would move *down* from
 the earlier spectral-radius figure, and the flat-in-`dt` structure of the table
 would identify the answer as a different functional rather than as scheme != R.

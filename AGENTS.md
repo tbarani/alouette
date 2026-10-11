@@ -591,6 +591,14 @@ Three things about it are load-bearing and each cost time:
   eigenvalues are `−0.0245` and `−1.6355` — **stable, but marginally**, so that sign error
   very nearly flipped the stability itself. Compare *like functionals*, and check the
   leading sign of every derivative you write down.
+  **The claim the numbers support** — not "no dt limit", but: *at the intended operating
+  point the explicit `φ↔T` coupling contributes ≤ 0.5 % amplitude error per `T_f`, measured
+  against the scheme's own continuum.* The ratios are `T_f`-specific (the near-neutral mode
+  has a relaxation time of ~41, so it is still in its transient over `T_f = 0.4`); quote the
+  `T_f` with the number. **The linearisation has a regression gate** —
+  `thermal.phase_field` asserts `Re λ_max`, `trace(J)`, `det(J)` and the
+  `trace = Σλ` / `det = Πλ` invariants against documented values, because a sign error in
+  `A11` is a stability flip, not a drift, and it cost three review rounds to find.
 - **The order parameter relaxes at fixed TEMPERATURE.** `df/dφ|_T`, not `df/dφ|_H`.
   Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
   fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T` — the *adiabatic*

@@ -33,7 +33,7 @@ Structure: a **protected core** (M0–M2: verified 2D→3D MPI phase-field solve
 | Prereqs | **Managed by spack to the maximum extent** |
 | License | **Open-source GPL** → FFTW3 acceptable as default backend |
 | Dimensions | 2D gated before 3D at every milestone |
-| Python | Optional final milestone (pybind11; heFFTe `+python` is a hook) |
+| Python | **M8, pulled forward to the next active milestone** (amended 2026-10): pybind11 bindings over the closed M0–M3 core; spack `py-pybind11@3` + `py-numpy`, spack-env interpreter. heFFTe `+python` stays an unused hook — we wrap our own interface, not heFFTe's |
 
 ## 2. Verified environment constraints
 
@@ -48,7 +48,9 @@ Structure: a **protected core** (M0–M2: verified 2D→3D MPI phase-field solve
   `fftw`, `mgis`, `tfel`, `py-sympy`, `openmpi`. **Not in spack: `kokkos-fft`,
   `kokkos-kernels`.**
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
-- OpenMPI 4.1.6, g++ 13.3, cmake 3.28.3, Python 3.12.
+- g++ 13.3, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5 in the spack env (the
+  system 3.12 exists but has no numpy), sympy 1.14. Re-measured per `AGENTS.md` —
+  the 4.1.6 / 3.28.3 / 3.12 previously listed here were never re-measured.
 
 ## 3. Prerequisites — spack environment (single source of truth)
 
@@ -65,6 +67,9 @@ spack:
     - mgis@3:            # MFrontGenericInterfaceSupport (needs C++20)
     - nlohmann-json      # runtime input parsing
     - py-sympy           # free-energy codegen (build-time)
+    - py-pybind11@3      # M8 Python bindings; 3.x because the env Python is 3.14
+    - py-numpy           # M8 array boundary (2.x)
+    - py-mpi4py          # M8 embedding gate: brings MPI up before us, like a host app
   view: true
 ```
 
@@ -399,9 +404,168 @@ alone, and still must not be claimed — this box has 4 physical cores.
 - **Gate (open until hardware):** CPU Kokkos backend reproduces M2; with hardware, GPU
   matches CPU < 1e-10, speedup reported. **Never claim GPU support before this runs.**
 
-### M8 — Python interface (optional)
-- pybind11 (setup, `solve`, field access, ParaView export). heFFTe `+python` is a hook.
-- **Gate:** a Python script reproduces one C++ CLI run and plots the energy curve.
+### M8 — Python interface — **pulled forward to the next active milestone** (amended 2026-10)
+
+> **Amendment.** M8 was scoped as the optional final milestone. It is now the next
+> active milestone, executed after M3 and before M4. Safe to reorder because:
+> 1. It wraps **only the closed core** (M0–M3): the model registry, the solver, the
+>    fields, the snapshot series, the checkpoint. M4–M6 add physics *behind* those
+>    interfaces; the binding does not change when they land, it grows with them.
+> 2. Its historical prerequisite is already closed: `Runtime::init/finalize` are
+>    idempotent and **ownership-tracked** exactly for the embedded case
+>    (`CODE_AUDIT.md` §2.3, pinned by `runtime.init_contract`) — a Python process
+>    that already has MPI up (mpi4py) is the scenario that guard was built for.
+> 3. It is independent of both blocked tracks — M7 (no GPU here) and M4–M6 (not
+>    started) — so no blocked work is reordered.
+> 4. It removes the largest research friction in the workflow today: a new initial
+>    condition or a new observed quantity means a C++ edit and a rebuild. Live
+>    numpy access to the fields converts that into a script, which also pays for
+>    every M4+ numerical study.
+>
+> The number is kept rather than renumbering the milestone list: "M8 = Python" is
+> what the audit findings and the historical documents already say, and the house
+> precedent (M3b) is to name things, not renumber them.
+
+- **Bindings.** pybind11 from spack (`py-pybind11@3`; the env Python is 3.14.5 and
+  pybind11 2.13.x supports at most Python 3.13 — **verify the version pairing at
+  M8.0, do not assume it**). numpy (spack `py-numpy`, 2.x) is the array boundary.
+  These are the only new dependencies, both through spack. Target interpreter:
+  **the spack-env Python**, the same one that already runs the build-time codegen;
+  the system Python (3.12, no numpy) is explicitly not supported.
+- **Embedding model (decided): SPMD, mirroring the C++ tests.**
+  `mpirun -np 4 python script.py` runs one interpreter per rank over the same
+  script, exactly like a multi-rank ctest entry. The module does not hide MPI —
+  it exposes `rank()`, `size()` and the same collective contract the C++ API has
+  (`step()`, `lyapunov()`, `write()`, `save_checkpoint()` are collective; every
+  rank must call them, idle ranks included). A single-process master/slave
+  launcher (one Python process driving workers) is a deliberate non-goal: it
+  would reimplement `mpirun` and the collective contract as request routing.
+  `alouette.init()` is a no-op when MPI is already up (mpi4py first, then
+  `alouette` — we take nothing we do not own and finalize nothing we did not
+  start). To keep user scripts free of rank branches, `set_field` is given the
+  **same global array on every rank** and the binding scatters each rank's slab;
+  `gather` returns the global array on rank 0 and `None` elsewhere.
+- **Module surface (v1):**
+
+```python
+import alouette
+alouette.init()                                # MPI+Kokkos; no-op if already up
+alouette.rank(), alouette.size()
+model  = alouette.Model("spinodal_ch")          # compiled registry (build-time codegen)
+grid   = alouette.Grid(nx=64, ny=64, lx=..., ly=...)   # nz=1 default; 3D via nz
+solver = alouette.Solver(grid, model, dt=0.01)  # default stabilized scheme
+view   = solver.field(0)        # LIVE zero-copy numpy view of THIS RANK'S slab,
+                                # shape (nz, ny, nx) always -- no 2D accessor to misuse
+solver.set_field(0, u)          # scatter a GLOBAL array (same on every rank) into slabs
+u      = solver.gather(0)        # global array on rank 0, None elsewhere
+for _ in range(n): solver.step() # or advance(h, t); set_dt/set_substeps supported
+F      = solver.lyapunov()      # collective
+mu     = model.derived_field("mu", solver)     # recovered fields (grand-potential)
+solver.save_checkpoint(path)     # collective; load_checkpoint likewise
+out    = alouette.OutputSeries("out", "run", solver)  # .add / .add_derived / .write
+alouette.finalize()            # finalises only what init() actually started
+```
+
+- **The only core-side changes are small and additive** (if the binding seems to
+  need a physics, FFT or integrator change, that is a design smell, not a to-do):
+  1. `Runtime::init()` — a no-argument overload synthesizing `argc = 0,
+     argv = nullptr` (a Python process has no argv to forward), calling the
+     existing implementation, so C++ behaviour is unchanged. Pinned by extending
+     `tests/test_runtime_contract.cxx`.
+  2. A guarded raw-pointer accessor on `Field` (e.g. `host_data()`): `data()` is
+     a device pointer on a device build, so the binding must apply the same
+     refusal `host()` applies to non-host-accessible storage — never hand Python
+     a device pointer. Pinned by extending `tests/test_field_contract.cxx`.
+  3. Nothing else.
+- **Object lifetime is a named gate, not an accident.** The `Model`, and the
+  fields handed to `OutputSeries`, are borrowed in C++ and must outlive their
+  users; the binding must enforce that with `keep_alive` policies so a numpy view
+  cannot outlive the solver and a solver cannot outlive its model. Tested by
+  dropping references and continuing.
+- **Deliberate non-goals (v1).** No wrapping of the FFT backend, heFFTe internals,
+  Kokkos, or `Runtime::for_each` (numpy views over the fields are the user-kernel
+  extension point). Models stay build-time codegen: adding a free energy remains
+  "drop a JSON in `free_energies/`, rebuild" — Python-*defined* models are M8b. No
+  pip/PyPI packaging (import from the build tree via `PYTHONPATH`; packaging is
+  M8b). No GPU awareness — the binding must **refuse** non-host-accessible
+  storage, and the M7 `Field` host-mirror rewrite will revisit the zero-copy
+  story. No new C++ physics; thermal/mechanics extend the module when they land.
+
+#### Phasing (serial gated before parallel, like 2D before 3D)
+
+- **M8.0 — environment + build wiring (measure first).** Add `py-pybind11@3`,
+  `py-numpy`, `py-mpi4py` to the spack env; concretize; build and import a
+  hello-world module under the env Python. CMake: `option(ALOUETTE_BUILD_PYTHON
+  "Build the Python bindings" ON)`, `find_package(pybind11 CONFIG)` and
+  `find_package(Python3 COMPONENTS Interpreter Development.Module)`. The option
+  **degrades gracefully** (STATUS message, Python tests not registered) when
+  pybind11 is absent, so a C++-only checkout stays green — but an explicit
+  `-DALOUETTE_BUILD_PYTHON=ON` that cannot find it is a **hard error**, so
+  "silently skipped" can never masquerade as "passed". Module sources in
+  `src/python/` and test scripts in `tests/python/`, under the house file rules
+  (Doxygen headers, `.cxx` not `.cpp`, `m8.*` ctest names).
+  **Gate:** the hello-world module imports and round-trips a numpy array under
+  the env Python, AND the full C++ suite is green with the option OFF and with
+  pybind11 absent.
+- **M8.1 — serial bindings.** init/finalize, rank/size, model registry, Grid,
+  Solver (the default stabilized scheme; ABM is one line once the hierarchy is
+  exposed — include it or defer it explicitly, do not leave it ambiguous), live
+  field views, set_field/gather, step/advance, dt/substeps, lyapunov, derived
+  fields. **Gates:**
+  1. `m8.binding_contract` — import; `model_names()` matches `free_energies/`; an
+     unknown model name raises and lists the available ones; the view is genuinely
+     zero-copy (writing through it changes the solver state) with the right
+     shape/strides; set→gather round trip is **bit-exact**; a wrong-shape
+     `set_field` is **refused** (negative control); dropping the model before the
+     solver, and the solver before a view, keeps working (keep-alive).
+  2. `m8.serial_equivalence` — a Python driver of CH and of the grand-potential
+     fixture at np=1, vs its own small C++ anchor driver with the SAME uniform
+     initial condition: final mean, L2 and Lyapunov **hex-identical**. The binding
+     adds no arithmetic, so anything looser than bit-exact hides a transfer bug.
+     Mirrors the `m2.np_match_serial` anchor pattern, position-sensitive moment
+     included.
+  3. `m8.cli_reproduction` — the original M8 gate, made concrete: a Python script
+     reproduces a `phase_field_run` (same declaration with a deterministic uniform
+     `initial_condition`, same grid/dt/steps) and matches the CLI's final
+     Lyapunov and field means. The energy curve is recorded as CSV and checked
+     against the same gold values at sampled points; matplotlib stays an optional
+     demo, not a gate dependency.
+- **M8.2 — parallel and persistence.** SPMD under mpirun; `OutputSeries`;
+  checkpoints. **Gates:**
+  4. `m8.rank_invariance_{2,4}` — the M8.1 script under `${ALOUETTE_MPIRUN}`
+     (`OMP_NUM_THREADS=1`, the house rule — Kokkos' OpenMP threads otherwise
+     multiply inside every rank): `gather()` at np>1 equals the np=1 global field
+     bit-for-bit; set/gather identity; lyapunov invariant across np (the
+     collective path exercised from Python).
+  5. `m8.io_from_python` — frames written from Python at np=1 and np=4, accepted
+     by `scripts/verify_vti.sh` (the real VTK reader — the verifier that is
+     itself tested), with a derived `mu` present and **fresh in every frame**
+     (mirrors `io.derived_field`).
+  6. `m8.checkpoint_from_python` — save at np=1, continue at np=1: identical
+     continuation; a checkpoint written at np=4 from Python reads back at np=1
+     (the test shells out to mpirun, like `tests/test_checkpoint.cxx`).
+  7. `m8.embedding_contract` — mpi4py initialises MPI, then `alouette.init()`
+     no-ops (we do not own it); interpreter exit without an explicit finalize is
+     clean (no hang, no double-finalize); `import → init → finalize → init`
+     cycles are clean. The Python-side end-to-end of `runtime.init_contract`.
+- **M8b — named stretch, so it cannot be forgotten (mirrors M3b).** Python-defined
+  models: a pybind11 trampoline over `Model` with **vectorized numpy callbacks**
+  — the per-stage cost is one call per field, not per cell — which is also the
+  doorway to sympy-declared free energies without a rebuild; the AGENTS.md
+  kernel-vs-callable comparison rule applies to anything built that way. Plus:
+  pip-installable packaging (scikit-build-core); type stubs
+  (`py-pybind11-stubgen`); moving the CLI's `init_from_spec` into the library so
+  Python and the CLI share one initial-condition path. None of these block M8
+  closure; M8 closes green without them and records them as follow-ups rather
+  than silently absorbing them.
+- **Exit gate:** all of `m8.*` green with the option ON; the full pre-M8 suite
+  green with the option OFF **and** ON; Doxygen warning-clean with the new files
+  (enforced by the existing `docs.doxygen_clean`); a Python script reproduces one
+  C++ CLI run (gate 3).
+- Design note (the embedding/shutdown contract, the transfer layer, the type
+  surface, the per-gate references): [`DESIGN_M8_PYTHON.md`](DESIGN_M8_PYTHON.md) —
+  **proposed**; its §6 decisions 3–6 refine this milestone without changing its
+  gates.
 
 ## 7. Cross-cutting
 
@@ -428,6 +592,10 @@ alone, and still must not be claimed — this box has 4 physical cores.
 | heFFTe API drift / r2c layout asymmetry | Med | Pin spack version; verify layout in M0 gate |
 | MGIS/TFEL spack build long / fragile | Med | M0 background workstream; not on critical path until M5 |
 | Composite voxels hard; large-`p` memory | Low | M6 stretch + smooth fallback; note reduced-OP methods as future work |
+| pybind11 / numpy / Python ABI drift (env Python 3.14 needs pybind11 3.x) | Med | spack pins the versions; M8.0 builds and imports a hello-world module before any binding work |
+| Binding object-lifetime bugs (borrowed `Model`; numpy views outliving the solver) | Med | `keep_alive` policies + `m8.binding_contract` drop-the-reference checks |
+| Kokkos OpenMP threads oversubscribe under `mpirun`, from Python too | Med | `OMP_NUM_THREADS=1` in every Python mpirun test entry, same convention as the C++ tests |
+| Collective misuse from Python deadlocks (rank-branched scripts); interpreter-shutdown ordering | Med | SPMD contract documented in the module; `set_field` replicated-global design avoids the common branch; `m8.embedding_contract` pins the ownership/exit path |
 
 ## 9. Regression test references
 
@@ -491,9 +659,11 @@ Three structural gotchas about BM1(a) that any implementer must handle:
 2. M1 2D CH/AC (stabilized semi-implicit). Prove mass / Lyapunov / dispersion / shrinkage / dt-order.
 3. M2 heFFTe pencils + 3D + parallel I/O + checkpoint. Prove np-equivalence + scaling.
 4. M3 grand-potential (2D→3D). Prove coexistence / Helmholtz decay / quantitative growth.
-5. M4 scalar thermal homogenization. Prove Green operator + Anderson + contrast robustness.
-6. M5 tensor elasticity + MGIS.
-7. M6 microstructure → effective-properties pipeline.
-8. M7 GPU (blocked on hardware). 9. M8 Python (optional).
+5. **M8 Python bindings (pulled forward).** Wrap the closed core; prove serial
+   bit-equivalence, rank invariance, output/checkpoint, embedding ownership.
+6. M4 scalar thermal homogenization. Prove Green operator + Anderson + contrast robustness.
+7. M5 tensor elasticity + MGIS.
+8. M6 microstructure → effective-properties pipeline.
+9. M7 GPU (blocked on hardware).
 
 Stop at each gate and report the numbers. A skipped gate silently corrupts everything above it.
