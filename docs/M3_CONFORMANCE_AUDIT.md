@@ -341,10 +341,37 @@ did.
 
 **The claim the numbers now support**, replacing the prohibited "no dt limit":
 
-> at the intended operating point the explicit `phi <-> T` coupling contributes
-> <= 0.5% amplitude error per `T_f`, measured against the scheme's own continuum.
+> AT THE SCAN STATE (`W = 0`, `T_0 = T_m`, `phi_0 = 1/2`, `alpha` matched,
+> `k = 1`), the explicit `phi <-> T` coupling contributes <= 0.5% amplitude error
+> per `T_f`, measured against the scheme's own continuum.
 
 Not "no limit" -- a bounded error, at a stated `T_f`, against a derived reference.
+**Scoped to the scan state deliberately**: a Stefan interface has a larger driving
+force and different local eigenvalues, so this is not a model-wide bound and must
+not be quoted as one.
+
+**The fifth pre-registered Stefan diagnostic: the Stefan condition as an integral
+energy audit.** The four design decisions above are stated in advance; this is the
+fifth, and it is the most discriminating one available because it is INTEGRAL and
+therefore bypasses the interface-band question entirely.
+
+At each output time, compute
+
+- (a) the latent term `S_L d mean(h(phi))/dt`, and
+- (b) the conductive flux `int alpha(phi) d_n T ds` across the band boundary,
+
+and check `(a) - (b)` against `v_interface * latent heat` as the similarity
+solution predicts. Every quantity is a callable the model already exposes
+(`temperature`, `conductivity`, `interpolation`), so it is cheap.
+
+It partitions the failure modes, which is why it is worth pre-registering:
+
+- **sqrt(t) prefactor wrong but the energy audit closes** -> the error is in the
+  interface physics (mobility `L_phi`, arithmetic-mean conductivity);
+- **the energy audit fails too** -> the error is in the `H <-> T` machinery itself.
+
+That is exactly the partition between the two open caveats, decided by data rather
+than by guessing which to attack first.
 
 **The linearisation now has a regression gate.** The `A11` sign error moved an
 eigenvalue from `-0.38` to `+0.34`: a stability flip, not a drift. That makes the

@@ -563,13 +563,29 @@ static int run() {
     // and it took three review rounds to find. These are INDEPENDENTLY computed
     // documented values, not re-derived here: hard-coding them is the point.
     //
+    // PROVENANCE: these are INDEPENDENTLY COMPUTED, not re-derived here -- that
+    // is the point of hard-coding them. They were established in commit 0474b77
+    // (the closure of the dt scan) and are recorded in
+    // docs/M3_CONFORMANCE_AUDIT.md section 4. If a refactor makes one of them
+    // fail, the question is whether the PHYSICS changed, not whether the
+    // constant is stale.
+    //
     // At this state (W = 0, T_0 = T_m, phi_0 = 1/2, alpha matched, k = 1):
     //   J = [[+0.34, -0.60], [+1.20, -2.00]]
-    //   eigenvalues -0.02445671 and -1.63554329  (real; marginally stable)
+    //   trace = 0.34 - 2.00 = -1.66 exactly in the parameters
+    //   det   = 0.34*(-2.00) - (-0.60)*(1.20) = -0.68 + 0.72 = +0.04
+    //   eigenvalues -0.0244567050741 and -1.6355432949259
+    //
+    // Tolerances are matched to what each quantity IS, not to a house default:
+    // the invariants are exact in the parameters (1e-12), while the eigenvalue
+    // comes through a square root (1e-9). Asserting det to 0.04 would pass a 10%
+    // drift in A12*A21, which is the term the sign error lived in.
     check("Re lambda_max of the corrected Jacobian (documented)", jre,
-          -0.02445671, 1e-6);
-    check("trace(J) (documented)", jtr, -1.66, 1e-12);
-    check("det(J) (documented)", jdet, 0.04, 1e-12);
+          -0.0244567050741, 1e-9);
+    check("trace(J) (documented, exact in the parameters)", jtr,
+          -1.6600000000000, 1e-12);
+    check("det(J) (documented, exact in the parameters)", jdet,
+          0.0400000000000, 1e-12);
     // The invariants, as a cross-check on the eigenvalues themselves: a complex
     // pair shares the real part, so for the real case this pins BOTH roots.
     if (jdisc >= 0.0) {
