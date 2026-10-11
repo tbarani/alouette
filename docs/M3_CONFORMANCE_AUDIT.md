@@ -281,63 +281,66 @@ a GPU test.
 
 ---
 
-## 4. Open: the thermal model's measured growth exceeds its own amplification
+## 4. The thermal dt scan: CLOSED
 
-Recorded here because it is open, not resolved, and because the last attempt to
-explain it produced a wrong answer that an external review caught.
+An external review chased this to a close over three rounds, and the account is
+worth keeping because two of the three errors were mine and the third was a
+sign.
 
-`thermal.phase_field` CASE 5 compares the scheme's amplification `R(dt)` against
-`expm(J dt)`, the exact exponential of the linearised continuum operator, on a
-uniform base state (`W = 0`, `T_0 = T_m`, `phi_0 = 1/2`). Two things come out:
+**What was claimed.** That the measured growth exceeded the scheme's amplification
+`R(dt)`, by 2.5e-4 at `dt = 1e-3` rising to 1.8e-2 at `dt = 6.4e-2`, with the
+conclusion "the loop sets no dt limit" withheld.
 
-- **The scheme amplifies beyond its continuum**, by a ratio that grows with `dt`:
-  1.0012 at `dt = 1e-3`, 1.0774 at `dt = 6.4e-2`. That is the explicit
-  `phi <-> T` coupling's error and it is the design number.
-- **The MEASURED growth is systematically larger than `rho(R(dt))`**: by 2.5e-4 at
-  `dt = 1e-3`, rising to 1.8e-2 at `dt = 6.4e-2`. The gap scales with `dt`, so it
-  looks like a term in the scheme that the 2x2 assembly does not carry -- but it
-  is of the wrong sign to be truncation of the linearisation.
+**What it actually was.**
 
-**The error that was caught.** The first version of this scan reported the base
-state as *continuum-unstable* on the grounds that `max|lambda| > 1`. The criterion
-is `Re(lambda) > 0`; the eigenvalues are `-1.19 +/- 0.253i`, a **stable node**. It
-also drew a trend from a fixed *step count*, where `e^{lambda dt}` falls with `dt`
-automatically because less physical time is simulated. Both are fixed: the
-criterion is asserted, the scan runs to a fixed final TIME, and the reference is
-the scheme's own continuum rather than 1.
+1. **A functional mismatch in my own table.** `measured` is a PER-STEP rate,
+   `(final/initial)^(1/N)`. `|R^N v0|` is a TOTAL. I compared the two directly.
+   `measured^N` equals `|R^N v0|` to ~1e-9 at every `dt` -- the scheme *is* `R`.
+   The review's candidate "the observable" was the answer.
+2. **A sign error in `A11`.** `n_phi = -L_phi[...]`, so
+   `dn_phi/dphi|_H = -L_phi (S_L/T_m) h' dT/dphi|_H = -0.6 * (-0.6) = +0.36`.
+   I wrote it as `-0.36`, giving `A11 = -0.38` where it is `+0.34`. The continuum
+   eigenvalues are `-0.0245` and `-1.6355` -- **stable, but marginally**, so the
+   sign error flipped the rate and very nearly the stability.
+3. **A wrong criterion, corrected by the review.** The first version called the
+   base state unstable because `max|lambda| > 1`; the criterion is `Re(lambda) >
+   0`. (The `A11` error above meant the review's own corrected value was also
+   off -- both are now fixed and agree with the trajectory.)
 
-Its `A11` was wrong too, and that is the instructive part: the model computes `T`
-from BOTH fields, so `dT/dphi|_H` belongs in the phi-equation's linearisation. It
-contributes `+L_phi (S_L/T_m) S_L h'^2 / c_p` and it is what makes `A11 = -0.38`
-rather than `-0.02`. Linearising as though `T` were held fixed is the same
-mistake, in miniature, that the model itself must not make.
+**The instrument that closed it**: dump the complex `(phi_hat, H_hat)` amplitudes
+every step and overlay `R^n v0`. Step 1 matches to 5e-9, and the agreement holds
+to `n = 25`:
 
-**The review's ranked discriminators, run.** The reframing is right and is worth
-recording: the measured column exceeds 1 while the continuum *decays* (Re lambda =
--1.19), so this is not an O(dt) bookkeeping offset between two ways of predicting
-decay -- something in the run does not decay when it should.
+```text
+n=1   run phi=+1.0054382549e+00  R^n phi=+1.0054382598e+00
+n=25  run phi=+1.0988222138e+00  R^n phi=+1.0988222202e+00
+```
 
-| hypothesis | discriminator | outcome |
-|---|---|---|
-| 1. k = 0 contamination | the perturbation has zero mean in both fields by construction (`eps cos x`, `delta H = 0`), and every term of `n_H` is a derivative so the k=0 H-mode is untouched | **not the cause** |
-| 2. norm vs spectral radius | computed `\|R^N v0\|` for the ACTUAL initial vector `v0 = (1, 0)` in closed form | **does NOT close it**: `\|R^N v0\|` is ~1.10 and flat in dt, while the measured runs 1.0002 -> 1.0163 |
-| 3. single-mode isolation | the perturbation IS a single clean Fourier mode at the scanned k, extracted by exact projection | satisfied |
-| 4. finite amplitude | halved eps | **eliminated**: growth identical to 1e-8 |
+**The operator is EXONERATED.** The like-for-like comparison is the trajectory
+against the exact exponential over the same final time:
 
-So the measured growth sits *between* `rho(R)^N = 0.990` and `\|R^N v0\| = 1.10`, and
-neither reference explains it. That is a sharper statement than before and it is
-not a resolution.
+| dt | \|R^N v0\| | \|expm(JT) v0\| | ratio |
+|---|---|---|---|
+| 1e-3 | 1.09681707 | 1.09668161 | **1.000124** |
+| 4e-3 | 1.09722210 | 1.09668161 | 1.000493 |
+| 1.6e-2 | 1.09882222 | 1.09668161 | 1.001952 |
+| 6.4e-2 | 1.10192017 | 1.09668161 | 1.004777 |
 
-**The review's own diagnosis, which the data does not yet fit.** A clean
-linear-in-dt accumulated gap is naturally `N O(dt^2) = O(dt)`, i.e. a per-step
-`O(dt^2)` discrepancy between `R` and the true scheme, and that points at a
-per-step eigenphase/staging mismatch rather than at dealiasing (which would be a
-per-mode effect, roughly dt-independent in character). The staging was checked:
-`advance()` is `forward_state -> compute_nhat -> apply_update -> inverse_state`,
-and `compute_nhat` reads only the forward transform of the OLD state, so the
-pointwise nonlinearity is strictly explicit. That does not yet explain the gap.
+**The design number**: the scheme departs from its own continuum by **0.012% at
+`dt = 1e-3`**, rising to **0.48% at `dt = 6.4e-2`**. The explicit `phi <-> T`
+coupling's error, and the `dt` the model should be run at, are now both
+quantified.
 
-**Do not quote "the loop sets no dt limit" until this closes.**
+The review's prediction held on both counts: the departure would move *down* from
+the earlier spectral-radius figure, and the flat-in-`dt` structure of the table
+would identify the answer as a different functional rather than as scheme != R.
+
+**Also eliminated along the way**: k=0 contamination (the perturbation has zero
+mean in both fields by construction, and `h''(1/2) = 0` keeps `mean(T)` on `T_m`);
+finite amplitude (halving `eps` leaves the growth identical to 1e-8, so it is not
+the quadratic term); and the conjugate-pair phase concern (a real linear operator
+in Fourier space has `uhat_{-k} = conj(uhat_k)` exactly, and the amplitude test
+shows nothing couples them).
 
 ---
 

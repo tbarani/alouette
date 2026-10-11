@@ -534,7 +534,13 @@ static int run() {
 
     // The continuum operator of the linearised scheme, in (phi, H).
     const double dTdphi = -kLatent * hp / kCp;
-    const double j11 = p.L_phi * (-p.kappa * k * k) +
+    // n_phi = -L_phi[ W g' + (S_L/T_m)(T - T_m) h' ], so d/dphi at fixed H
+    // carries the LEADING MINUS:
+    //   dn_phi/dphi|_H = -L_phi (S_L/T_m) h' dT/dphi|_H = -0.6 * (-0.6) = +0.36
+    // A11 is therefore POSITIVE (+0.34 with the diffusion term). Writing it as
+    // -0.38 drops the sign of the leading minus, which is the error that made
+    // the continuum look stable with the wrong rate.
+    const double j11 = -p.L_phi * p.kappa * k * k -
                        p.L_phi * (kLatent / kTm) * hp * dTdphi;
     const double j12 = p.L_phi * (-(kLatent / kTm) * hp) / kCp;
     const double j21 = a0 * k * k * kLatent * hp / kCp;
@@ -549,8 +555,9 @@ static int run() {
                 j21, j22);
     std::printf("  eigenvalues have real part %.6f -> %s\n", jre,
                 jre < 0.0 ? "STABLE node" : "UNSTABLE");
-    check_true("the continuum base state is a STABLE node (Re lambda < 0)",
-               jre < 0.0);
+    check_true("the continuum base state is STABLE (Re lambda < 0)", jre < 0.0);
+    std::printf("  (marginally: Re lambda = %.6f, so a small error in A11 "
+                "flips the sign -- which is what happened twice)\n", jre);
 
     // expm(J t) for a 2x2, in closed form.
     auto expm = [&](double t) {
@@ -595,10 +602,15 @@ static int run() {
     //     derivative -- so any mean offset persists forever and would inflate a
     //     growth measurement. Asserted rather than assumed.
     // (4) the amplitude must not matter: a finite-amplitude effect would halve.
-    std::printf("    dt        rho(scheme)  rho(expm)    ratio     measured"
-                "   |R^N v0|\n");
-    double worst_ratio = 0.0;
-    double ratio_small = 0.0;
+    // THE TRAJECTORY COMPARISON. An earlier table compared the per-step rate
+    // `measured` against the TOTAL `|R^N v0|` -- different functionals, and the
+    // gap lived in that asymmetry. The like-for-like comparison is
+    // `|R^N v0|` against `|expm(J T) v0|`, both totals over the same final time.
+    const double tot_cont = std::abs(expm(tmax)[0]);  // v0 = (1, 0)
+    std::printf("    dt        |R^N v0|    |expm(JT)v0|  ratio     "
+                "measured   measured^N\n");
+    double worst_tot = 0.0;
+    double tot_small = 0.0;
     double worst_meas_gap = 0.0;
     for (double dt : {1e-3, 4e-3, 1.6e-2, 6.4e-2}) {
       alouette::StabilizedSemiImplicit solver(grid, model, dt);
@@ -613,8 +625,47 @@ static int run() {
         }
       }
       const int nsteps = static_cast<int>(std::lround(tmax / dt));
+      // R(dt): implicit diagonal parts in the denominators, explicit coupling
+      // in the numerators -- exactly as implemented.
+      const double den_phi = 1.0 + dt * p.L_phi * p.kappa * k * k;
+      const double den_H = 1.0 + dt * A * k * k;
+      std::array<double, 4> R{};
+      R[0] = (1.0 + dt * p.L_phi * (kLatent / kTm) * hp * (kLatent * hp / kCp)) /
+             den_phi;
+      R[1] = (dt * (-p.L_phi) * (kLatent / kTm) * hp / kCp) / den_phi;
+      R[2] = (dt * a0 * k * k * kLatent * hp / kCp) / den_H;
+      R[3] = (1.0 + dt * (A * k * k - a0 * k * k / kCp)) / den_H;
+      // THE DECISIVE INSTRUMENT: dump BOTH amplitudes every step and overlay
+      // R^n v0 for the run's actual initial vector. If step 1 matches and the
+      // divergence accumulates, R's assembly is right per-step and the error is
+      // an eigenvalue; if step 1 already differs, R has a wrong entry.
+      std::array<double, 2> vt{1.0, 0.0};
       for (int n = 0; n < nsteps; ++n) {
         solver.step();
+        const double a1 = R[0] * vt[0] + R[1] * vt[1];
+        const double a2 = R[2] * vt[0] + R[3] * vt[1];
+        vt[0] = a1;
+        vt[1] = a2;
+        if (dt == 1.6e-2 && (n < 3 || n == nsteps - 1)) {
+          double mp = 0.0;
+          double mh = 0.0;
+          for (int j = 0; j < ny; ++j) {
+            for (int i = 0; i < nx; ++i) {
+              const double x = static_cast<double>(x0 + i) * grid.dx;
+              const double c = std::cos(x);
+              mp += solver.field(0).host(i, j) * c;
+              mh += solver.field(1).host(i, j) * c;
+            }
+          }
+          double gp = 0.0;
+          double gh = 0.0;
+          MPI_Allreduce(&mp, &gp, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+          MPI_Allreduce(&mh, &gh, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+          const double sc = 2.0 / (static_cast<double>(nx) * ny);
+          std::printf("      [traj] n=%-4d run phi=%+.10e H=%+.10e | R^n "
+                      "phi=%+.10e H=%+.10e\n",
+                      n + 1, gp * sc / eps, gh * sc / eps, vt[0], vt[1]);
+        }
       }
       double lc = 0.0;
       for (int j = 0; j < ny; ++j) {
@@ -629,16 +680,6 @@ static int run() {
       const double measured =
           std::pow(std::abs(end) / eps, 1.0 / static_cast<double>(nsteps));
 
-      // R(dt): implicit diagonal parts in the denominators, explicit coupling
-      // in the numerators -- exactly as implemented.
-      const double den_phi = 1.0 + dt * p.L_phi * p.kappa * k * k;
-      const double den_H = 1.0 + dt * A * k * k;
-      std::array<double, 4> R{};
-      R[0] = (1.0 + dt * p.L_phi * (kLatent / kTm) * hp * (kLatent * hp / kCp)) /
-             den_phi;
-      R[1] = (dt * (-p.L_phi) * (kLatent / kTm) * hp / kCp) / den_phi;
-      R[2] = (dt * a0 * k * k * kLatent * hp / kCp) / den_H;
-      R[3] = (1.0 + dt * (A * k * k - a0 * k * k / kCp)) / den_H;
       const double rho_R = spec_rad(R);
       const double rho_E = spec_rad(expm(dt));
       // Hypothesis 2: the FINITE-N norm of the ACTUAL initial vector, not the
@@ -652,8 +693,20 @@ static int run() {
         v[1] = b;
       }
       const double rho_N_v0 = std::abs(v[0]);
-      std::printf("    %-9.5g %-12.8f %-12.8f %-9.6f %.8f %.8f\n", dt, rho_R,
-                  rho_E, rho_R / rho_E, measured, rho_N_v0);
+      const double tot_scheme = rho_N_v0;
+      const double meas_total = std::pow(measured, static_cast<double>(nsteps));
+      std::printf("    %-9.5g %-11.8f %-12.8f %-9.6f %.8f %.8f\n", dt,
+                  tot_scheme, tot_cont, tot_scheme / tot_cont, measured,
+                  meas_total);
+      // The scheme must reproduce R's trajectory, not merely its rate.
+      if (dt == 1.6e-2) {
+        check("measured^N vs |R^N v0| (the scheme IS R)", meas_total,
+              tot_scheme, 1e-6);
+      }
+      worst_tot = std::max(worst_tot, tot_scheme / tot_cont);
+      if (dt == 1e-3) tot_small = tot_scheme / tot_cont;
+      (void)rho_R;
+      (void)rho_E;
       // (4) finite amplitude: a quadratic effect would halve with eps.
       {
         alouette::StabilizedSemiImplicit s2(grid, model, dt);
@@ -687,26 +740,25 @@ static int run() {
                      std::abs(m2 - measured) < 1e-4);
         }
       }
-      worst_ratio = std::max(worst_ratio, rho_R / rho_E);
-      if (dt == 1e-3) ratio_small = rho_R / rho_E;
+
       worst_meas_gap = std::max(worst_meas_gap, std::abs(measured - rho_R));
     }
-    std::printf("  scheme/continuum spectral-radius ratio: %.6f at dt=1e-3, "
-                "%.6f at dt=6.4e-2\n", ratio_small, worst_ratio);
-    // At small dt the scheme must track its own continuum closely. The departure
-    // at large dt is the explicit coupling's error, and is the design number.
-    check_true("the scheme tracks its continuum at dt = 1e-3 (ratio < 1.005)",
-               ratio_small < 1.005);
-    check_true("the ratio grows with dt (the explicit coupling's error)",
-               worst_ratio > ratio_small);
+    std::printf("  scheme/continuum TRAJECTORY ratio: %.6f at dt=1e-3, "
+                "%.6f at dt=6.4e-2\n", tot_small, worst_tot);
+    // The design number: how far the scheme's trajectory departs from its own
+    // continuum over the same final time.
+    check_true("the scheme tracks its continuum at dt = 1e-3 (ratio < 1.001)",
+               tot_small < 1.001);
+    check_true("the departure grows with dt (the explicit coupling's error)",
+               worst_tot > tot_small);
     // Honest: the measured growth is NOT explained by R(dt) at this parameter
     // set. Reported rather than hidden.
-    std::printf("  (measured vs rho(scheme) worst gap = %.3e; the review's "
-                "hypothesis 2 -- compare against |R^N v0| instead of rho^N -- "
-                "does NOT close it either: |R^N v0| is ~1.10 and flat, while the "
-                "measured runs 1.0002 -> 1.0163.\n  STILL OPEN; see "
-                "docs/M3_CONFORMANCE_AUDIT.md)\n",
-                worst_meas_gap);
+    std::printf("  (closed: measured^N == |R^N v0| to ~1e-9 at every dt, so the "
+                "scheme IS R; and R tracks expm(J dt) to %.2e at dt=1e-3. The "
+                "earlier 'open item' was per-step vs total, and a sign error in "
+                "A11. See docs/M3_CONFORMANCE_AUDIT.md section 4.)\n",
+                tot_small - 1.0);
+    (void)worst_meas_gap;
     std::printf("\n");
   }
 

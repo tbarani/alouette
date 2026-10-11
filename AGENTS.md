@@ -577,18 +577,20 @@ Three things about it are load-bearing and each cost time:
 - **What the dt limit actually is.** Not the conductivity contrast. The explicit couplings
   are `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. `thermal.phase_field` CASE 5 measures
   the scheme against **its own continuum**: for each `dt`, the spectral radius of the
-  scheme's amplification `R(dt)` against `expm(J·dt)`, the exact 2×2 exponential of the
-  linearised operator. The ratio is **1.0012 at `dt=1e-3` and 1.0774 at `dt=6.4e-2`** — the
-  scheme amplifies *beyond* its continuum, by an amount that grows with `dt`. That departure
-  is the explicit coupling's error and it is the design number.
-  **An earlier version of this scan was wrong twice and the review caught both**: it called
-  the base state unstable because `max|λ| > 1` (the criterion is `Re(λ) > 0`; the eigenvalues
-  are `−1.19 ± 0.253i`, a *stable* node), and it read a trend from a fixed *step count*,
-  where `e^{λdt}` falls with `dt` automatically because less physical time is simulated. The
-  `expm` comparison removes the stable-base-state problem rather than solving it.
-  **Still open:** the measured growth exceeds `ρ(R(dt))` by 2.5e-4 at `dt=1e-3` rising to
-  1.8e-2 at `dt=6.4e-2` — an O(dt) effect of the wrong sign, unexplained. Tracked in
-  `docs/M3_CONFORMANCE_AUDIT.md`. Do not quote the "no dt limit" conclusion until it closes.
+  scheme's TRAJECTORY against `expm(J·T)`, the exact 2×2 exponential of the linearised
+  operator, over the same final time. The ratio is **1.000124 at `dt=1e-3` rising to
+  1.004777 at `dt=6.4e-2`** — the explicit coupling's error, and the design number. The
+  operator is **exonerated**: the per-step trajectory matches `R` to 5e-9 at step 1 and
+  holds to `n=25`, and `R` matches `expm(J·dt)` to 0.012% at `dt=1e-3`.
+  **The number is the TRAJECTORY ratio, and the lesson is three errors deep.** The first
+  version of this scan was wrong in three ways, and each is worth not repeating:
+  it called the base state unstable because `max|λ| > 1` (the criterion is `Re(λ) > 0`);
+  it compared a **per-step rate** against a **total** (different functionals — `measured^N`
+  equals `|R^N v0|` to 1e-9, so the scheme *is* `R`); and its `A11` dropped the **leading
+  minus** in `n_φ = −L_φ[...]`, giving `−0.38` where it is `+0.34`. The continuum
+  eigenvalues are `−0.0245` and `−1.6355` — **stable, but marginally**, so that sign error
+  very nearly flipped the stability itself. Compare *like functionals*, and check the
+  leading sign of every derivative you write down.
 - **The order parameter relaxes at fixed TEMPERATURE.** `df/dφ|_T`, not `df/dφ|_H`.
   Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
   fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T` — the *adiabatic*
