@@ -395,7 +395,124 @@ shows nothing couples them).
 
 ---
 
-## 5. What the specification's fixture found
+## 5. Stefan validation — case 1, pre-registered
+
+The problem formulation was handed over as a spec and reviewed before execution.
+**Three corrections were made to the comparison target**, all verified, and they
+are recorded here rather than left in a conversation because the next reader would
+otherwise re-derive them.
+
+### 5.1 The target, derived
+
+One phase, interface at `x = s(t)`, growing into an **undercooled** phase which is
+held at `T_m` and is flat. Nothing diffuses in the growing phase, so **its
+diffusivity never enters the target** — all conduction is in the undercooled phase
+with `alpha_l`. (The other one-phase convention — cold solid, liquid at `T_m` —
+puts the profile in the solid and `alpha_s` is then the right symbol. Mixing the
+two is the first error the reference script exists to prevent.)
+
+```text
+eta = x / (2 sqrt(alpha_l t)),   s(t) = 2 lam sqrt(alpha_l t)
+
+T(x,t) = T_0 + (T_m - T_0) erfc(eta) / erfc(lam)
+```
+
+The `1/erfc(lam)` is not optional: it is what makes `T(s(t),t) = T_m`. Without it
+the interface boundary condition of the target is violated by construction and
+every downstream error absorbs a spurious driving offset — `erfc(0.43275) =
+0.5405`, i.e. 46% at `St = 0.5`.
+
+From `rho L ds/dt = -k_l dT/dx|_s`, with `k_l = rho c_p alpha_l`, `S_L = L/c_p`:
+
+```text
+sqrt(pi) lam erfc(lam) exp(lam^2) = St
+```
+
+**The LHS is bounded by 1 from below**, since `lam exp(lam^2) erfc(lam) -> 1/sqrt(pi)`
+as `lam -> infinity`. So the equation has a solution **iff `St < 1`** — and that is
+the **hypercooling limit**, not a numerical preference: `St = 1` means
+`c_p dT = S_L`, the undercooling exactly equals the latent heat. Beyond it the melt
+is hypercooled, planar diffusive growth does not exist, and recalescence takes over.
+An inverted or `erf`-based form is unbounded, admits a root at any `St`, and would
+have returned a prefactor for a solution that does not exist.
+
+**For the two-phase case (1b/2):** `erf` does appear in the two-phase Neumann
+solution, on the *growing-phase* side, with `erfc` on the undercooled side. The
+split is **per side**, not a global `erfc`. Do not carry this single-sided form over.
+
+### 5.2 The reference, computed
+
+`scripts/stefan_reference.py` — independent, calls nothing in the model, and
+self-checks the Stefan condition from both sides independently. Output at the
+operating point, hard-coded into the test with the same provenance discipline as
+the eigenvalue constants (commit `0474b77`):
+
+```text
+St                                = 0.5
+lambda                            = 0.4327515994
+dlambda/dSt                       = 1.3838041149
+lambda^-1 dlambda/dSt             = 3.1976868875   <- calibration sensitivity
+erfc(lambda)                      = 0.5405356530
+Stefan-condition relative gap     = 4.553e-16      <- the self-check
+```
+
+**The sensitivity is the number that sets `St`.** A 1% error in `St` (i.e. in
+`S_L` or `dT`) is a **3.2%** error in `lambda`, and hence in the prefactor. The
+table makes the divergence explicit, which is why `St = 0.5` rather than "close
+to 1":
+
+```text
+St = 0.25 -> lambda = 0.1689990425
+St = 0.50 -> lambda = 0.4327515994
+St = 0.75 -> lambda = 0.9718502826
+St = 0.95 -> lambda = 2.9372780101
+St = 1.00 -> REFUSED (hypercooling)
+```
+
+### 5.3 Calibration note
+
+- **`St = 0.5`**, `lambda = 0.4327515994`. Chosen so the interface is
+  heat-flow-limited and the sensitivity is modest.
+- **Latent-heat integral identity: verified, no rescaling needed.** `H = c_p T +
+  S_L h(phi)` releases latent heat `∝ h'(phi)`, and across an interface sweeping
+  `phi: 0 -> 1` monotonically the total is `S_L [h(1) - h(0)] = S_L` since
+  `h(1) = 1`, `h(0) = 0`. `h'_max = 1.5` is a red herring for the *integral* — it
+  shapes the release *profile*, which is what makes the release interfacial. The
+  identity is asserted in the test setup, not assumed; if regularization ever
+  clips `phi` short of the equilibria, the clipped integral is the effective
+  latent heat and `S_L` must be corrected by the ratio.
+- **Band `phi in [0.1, 0.9]`**, pre-registered, with the band width reported in
+  cells alongside — `h'_max = 1.5` means the release profile is narrower than the
+  band suggests.
+- **`L_phi`: derived before measuring, D4 as confirmation not discovery.** The
+  scan-state relaxation eigenvalue (`-0.02445671`, a relaxation time of ~41) does
+  NOT transfer — a Stefan interface has a larger driving force. The criterion is
+  the local relaxation rate at the *initial* Stefan state, from the same
+  linearisation the eigenvalue gate protects.
+
+### 5.4 Pre-registered diagnostics
+
+Unchanged from the formulation, and untouched by the three corrections — which is
+the check that the corrections were in the target rather than in the run's design.
+
+| # | diagnostic | rule |
+|---|---|---|
+| D1 | RMS T-error inside `phi in [0.1,0.9]` vs outside, vs time | inside-band offset quantifies the arithmetic-mean conductivity |
+| D2 | max thermal penetration vs domain half-width | must hold, else the run is invalid by pre-registration |
+| D3 | `s(t)` vs `2 lambda sqrt(alpha_l t)`: prefactor and exponent | exponent 0.5; prefactor is the headline |
+| D4 | early-run interface tracking | lag implies mis-scaled `L_phi`; stop and recalibrate |
+| D5 | **integral Stefan energy audit** | the partition: prefactor wrong + audit closes => interface physics; audit fails => `H <-> T` machinery |
+
+### 5.5 Status
+
+**The reference and the calibration note are done. The run is not.** The remaining
+work, in the order agreed: `L_phi` from the initial-state relaxation rate, then D5
+instrumentation, then the run, with the D5 regression gate landing alongside the
+diagnostics rather than after.
+
+---
+
+## 6. What the specification's fixture found
 
 The fixture uses **unequal susceptibilities**, deliberately, "to expose coupling
 mistakes". It exposed one, and it is the most serious defect this audit has
@@ -423,7 +540,7 @@ against the specification's inversion, to roundoff.
 
 ---
 
-## 6. Recommended order
+## 7. Recommended order
 
 1. ~~**O1**~~, ~~**O3**~~, ~~**O4 (restart)**~~ — **done**. Spec CP-01/02/03/04,
    TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence.
