@@ -52,6 +52,7 @@
 
 #include <complex>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,83 @@ using ConstFields = std::vector<std::reference_wrapper<const Field<double>>>;
  * \brief Non-owning, Kokkos-free views over a set of writable real fields.
  */
 using Fields = std::vector<std::reference_wrapper<Field<double>>>;
+
+/**
+ * \brief Gradients and Laplacians of the fields, for models that ask for them.
+ *
+ * WHY THIS EXISTS. A diagonal spectral operator -- the only kind the framework
+ * offers -- cannot express a VARIABLE-COEFFICIENT operator. The physics needs
+ *
+ *   div( a(u) grad v )  =  a lap v + grad a . grad v
+ *
+ * and that right-hand side is a product of two DERIVATIVES. In Fourier space a
+ * product of derivatives is a convolution, which is not a diagonal symbol. No
+ * rearrangement escapes this: it is a genuine structural limit, not a missing
+ * line of code.
+ *
+ * But the right-hand side IS pointwise in the fields AND their derivatives --
+ * including the second derivatives, via the chain rule. So the framework
+ * computes them once, spectrally and exactly, and a model that declares
+ * `needs_gradients()` gets them and can then write the operator as a pointwise
+ * density with `nonlinear_symbol == 1`.
+ *
+ * This is exactly the scheme the literature uses for variable coefficients in
+ * spectral phase-field codes. Zhu, Chen, Shen & Tikare (PRE 60, 3564, 1999)
+ * split the variable coefficient `a` into a constant reference `A` and the
+ * correction `a - A`, treat `A` implicitly and the correction explicitly, with
+ * `A = (max a + min a)/2`. Here `A` goes in `linear_symbol` (diagonal, and
+ * still implicit) and the correction is part of the pointwise density.
+ *
+ * The layout is flat and dimension-agnostic, matching the rest of the
+ * interface: `dim` is 3 for a genuinely 3D grid and 2 when `Nz == 1`, and the
+ * components are x, y (and z).
+ */
+struct FieldDerivatives {
+  /// Number of fields, matching `Model::n_fields()`.
+  int n_fields{0};
+  /// Number of axes actually present: 3 for 3D, 2 when `Nz == 1`.
+  int dim{0};
+  /// `grad[a * dim + c]` is `d u_a / d x_c`. Empty unless asked for.
+  std::vector<std::reference_wrapper<const Field<double>>> grad;
+  /// `lap[a]` is `lap u_a`. Empty unless asked for.
+  std::vector<std::reference_wrapper<const Field<double>>> lap;
+
+  /**
+   * \brief The gradient of a field along one axis.
+   * \param a Field index in the fixed field layout.
+   * \param c Axis: 0 is x, 1 is y, 2 is z.
+   * \return This rank's slab of `d u_a / d x_c`.
+   * \throws std::out_of_range If either index is out of range -- which is also
+   *         what happens when the model overrode the derivative-taking
+   *         `explicit_rhs` but did not declare `needs_gradients()`, so the
+   *         mistake is a refusal rather than a read of uninitialised memory.
+   */
+  const Field<double>& d(int a, int c) const {
+    if (a < 0 || a >= n_fields || c < 0 || c >= dim ||
+        grad.size() != static_cast<std::size_t>(n_fields) * dim) {
+      throw std::out_of_range(
+          "FieldDerivatives::d: out of range (did the model declare "
+          "needs_gradients()?)");
+    }
+    return grad[static_cast<std::size_t>(a) * dim + c].get();
+  }
+
+  /**
+   * \brief The Laplacian of a field.
+   * \param a Field index in the fixed field layout.
+   * \return This rank's slab of `lap u_a`.
+   * \throws std::out_of_range If the index is out of range, or the derivatives
+   *         were not requested.
+   */
+  const Field<double>& laplacian(int a) const {
+    if (a < 0 || a >= n_fields || lap.size() != static_cast<std::size_t>(n_fields)) {
+      throw std::out_of_range(
+          "FieldDerivatives::laplacian: out of range (did the model declare "
+          "needs_gradients()?)");
+    }
+    return lap[static_cast<std::size_t>(a)].get();
+  }
+};
 
 /**
  * \brief Phase-field free-energy model interface (M1, multi-field).
@@ -129,6 +207,45 @@ class Model {
    * \param N Output: the local density of every field, written in place.
    */
   virtual void explicit_rhs(const ConstFields& u, const Fields& N) const = 0;
+
+  /**
+   * \brief Whether this model wants the fields' gradients and Laplacians.
+   *
+   * Default false. A model that returns true must also override the
+   * derivative-taking `explicit_rhs` below; the framework then computes
+   * `grad u_a` and `lap u_a` spectrally once per stage and hands them over.
+   *
+   * Opt-in rather than always-on because the derivatives cost one extra
+   * inverse transform per component per field per stage, and the great
+   * majority of models -- every constant-coefficient one -- do not want them.
+   *
+   * \return True if the model overrides the derivative-taking `explicit_rhs`.
+   */
+  virtual bool needs_gradients() const { return false; }
+
+  /**
+   * \brief Local real-space density n_a(u), for models that need derivatives.
+   *
+   * The default implementation IGNORES `d` and forwards to the two-argument
+   * `explicit_rhs`, so a model that does not override this compiles and behaves
+   * exactly as before.
+   *
+   * `d` carries the derivatives of the SAME band-limited fields that `u` holds,
+   * so `u` and its derivatives are consistent with each other. They are
+   * computed from the dealiased spectrum, so they contain no aliasing of their
+   * own; the product a model builds from them is still dealiased by the
+   * integrator, as every nonlinear term is.
+   *
+   * \param u The current real fields, in the fixed field layout.
+   * \param d The gradients and Laplacians of `u` (empty unless
+   *          `needs_gradients()`).
+   * \param N Output: the local density of every field, written in place.
+   */
+  virtual void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+                            const Fields& N) const {
+    (void)d;
+    explicit_rhs(u, N);
+  }
 
   /**
    * \brief Diagonal spectral symbol P_a(k) applied to the transform of n_a:

@@ -94,6 +94,44 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   in_cplx_ =
       std::make_unique<Field<std::complex<double>>>("in_cplx", nx, ny, nz);
 
+  // Derivatives, allocated ONLY when the model asked for them: the cost is one
+  // extra inverse transform per component per field per stage, and every
+  // constant-coefficient model would pay it for nothing.
+  need_derivs_ = model.needs_gradients();
+  derivs_.n_fields = nf;
+  // 2D is Nz == 1, and the z-derivative of anything is then identically zero.
+  derivs_.dim = (nz > 1) ? 3 : 2;
+  if (need_derivs_) {
+    grad_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
+    lap_.reserve(static_cast<std::size_t>(nf));
+    for (int a = 0; a < nf; ++a) {
+      for (int c = 0; c < derivs_.dim; ++c) {
+        grad_.emplace_back("grad_" + std::to_string(a) + "_" +
+                               std::to_string(c),
+                           nx, ny, nz);
+      }
+      lap_.emplace_back("lap_" + std::to_string(a), nx, ny, nz);
+    }
+    // Views are taken AFTER the last emplace_back, so no reallocation can
+    // invalidate them.
+    for (const Field<double>& g : grad_) {
+      derivs_.grad.push_back(std::cref(g));
+    }
+    for (const Field<double>& l : lap_) {
+      derivs_.lap.push_back(std::cref(l));
+    }
+    for (Field<double>& g : grad_) {
+      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+        g.host(ijk.i, ijk.j, ijk.k) = 0.0;
+      });
+    }
+    for (Field<double>& l : lap_) {
+      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+        l.host(ijk.i, ijk.j, ijk.k) = 0.0;
+      });
+    }
+  }
+
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
     work_hat_->host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
     in_cplx_->host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
@@ -191,6 +229,47 @@ void StabilizedSemiImplicit::forward_state() {
   }
 }
 
+void StabilizedSemiImplicit::compute_derivs(
+    int a, const Field<std::complex<double>>& src_hat) {
+  const int nx = lnx();
+  const int ny = lny();
+  const int nz = lnz();
+  const int ox = grid_.ox0;
+  const int oy = grid_.oy0;
+  const int oz = grid_.oz0;
+
+  // lap u -> -k^2 uhat. ksq() uses the GLOBAL index, like every other spectral
+  // quantity here (AGENTS.md: a local-index-only ksq collapses everything to
+  // k = 0 at np = Ny).
+  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+    const double k2 = grid_.ksq(ijk.i, ijk.j, ijk.k);
+    in_cplx_->host(ijk.i, ijk.j, ijk.k) =
+        std::complex<double>(-k2, 0.0) * src_hat.host(ijk.i, ijk.j, ijk.k);
+  });
+  fft_->inverse(in_cplx_->data(), lap_[static_cast<std::size_t>(a)].data());
+
+  for (int c = 0; c < derivs_.dim; ++c) {
+    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+      double kc = 0.0;
+      switch (c) {
+        case 0:
+          kc = grid_.kx[static_cast<std::size_t>(ox + ijk.i)];
+          break;
+        case 1:
+          kc = grid_.ky[static_cast<std::size_t>(oy + ijk.j)];
+          break;
+        default:
+          kc = grid_.kz[static_cast<std::size_t>(oz + ijk.k)];
+          break;
+      }
+      in_cplx_->host(ijk.i, ijk.j, ijk.k) =
+          std::complex<double>(0.0, kc) * src_hat.host(ijk.i, ijk.j, ijk.k);
+    });
+    fft_->inverse(in_cplx_->data(),
+                  grad_[static_cast<std::size_t>(a) * derivs_.dim + c].data());
+  }
+}
+
 void StabilizedSemiImplicit::compute_nhat(double t) {
   const int nf = n_fields();
   const int nx = lnx();
@@ -205,10 +284,24 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     });
     apply_dealias(*work_hat_);
     fft_->inverse(work_hat_->data(), ubl_[a].data());
+
+    // Derivatives of the SAME band-limited field the model is shown, taken from
+    // the already-dealiased spectrum in work_hat_ (read-only here). Computing
+    // them from ubl_ instead would reintroduce the aliasing that the filter
+    // just removed.
+    if (need_derivs_) {
+      compute_derivs(a, *work_hat_);
+    }
   }
 
-  // Local nonlinear densities n_a(u).
-  model_->explicit_rhs(ubl_view(), nloc_view());
+  // Local nonlinear densities n_a(u). The derivative-taking overload is used
+  // only when the model asked for it; its base implementation forwards to the
+  // two-argument one, so both paths are the same code for every existing model.
+  if (need_derivs_) {
+    model_->explicit_rhs(ubl_view(), derivs_, nloc_view());
+  } else {
+    model_->explicit_rhs(ubl_view(), nloc_view());
+  }
 
   // Spectral explicit term Nhat_a = P_a . FFT(n_a).
   for (int a = 0; a < nf; ++a) {

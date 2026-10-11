@@ -436,3 +436,13 @@ set_tests_properties(m3.report PROPERTIES TIMEOUT 1200)
 alouette_add_pf_test(test_io_derived_field)
 add_test(NAME io.derived_field COMMAND test_io_derived_field)
 set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)
+
+# --- spec SP-03 machinery: variable-coefficient operators --------------------
+# div(a(u) grad v) = a lap v + grad a . grad v is a product of two derivatives,
+# so no diagonal symbol can express it. The framework now supplies the
+# derivatives and the operator becomes pointwise. Gated against an independently
+# transcribed closed form, with the manufactured fields chosen so the 2/3-rule
+# dealiasing is a no-op and the comparison is exact to roundoff.
+alouette_add_pf_test(test_m3_varcoeff)
+add_test(NAME m3.varcoeff COMMAND test_m3_varcoeff)
+set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)

@@ -342,6 +342,17 @@ class StabilizedSemiImplicit {
    */
   void compute_nhat(double t);
   /**
+   * \brief Fill grad_/lap_ from the dealiased spectrum in `src_hat`.
+   *
+   * Called only when the model asked for derivatives. `src_hat` must hold the
+   * dealiased transform of the field being differentiated, so the derivatives
+   * belong to the same band-limited field the model is shown.
+   *
+   * \param a       Field index.
+   * \param src_hat The dealiased spectrum of field `a`.
+   */
+  void compute_derivs(int a, const Field<std::complex<double>>& src_hat);
+  /**
    * \brief uhat_ -> u_ (inverse transform back to the real state).
    */
   void inverse_state();
@@ -415,6 +426,14 @@ class StabilizedSemiImplicit {
   std::vector<Field<double>> ubl_;
   /// Local densities, what the model's nonlinearity writes.
   std::vector<Field<double>> nloc_;
+  /// Whether the model asked for gradients (Model::needs_gradients).
+  bool need_derivs_{false};
+  /// grad[a * dim + c] = d u_a / d x_c, of the BAND-LIMITED u the model sees.
+  std::vector<Field<double>> grad_;
+  /// lap[a] = lap u_a, same source.
+  std::vector<Field<double>> lap_;
+  /// Non-owning views handed to the model; rebuilt after grad_/lap_ are sized.
+  FieldDerivatives derivs_;
   /// Manufactured source scratch.
   std::vector<Field<double>> src_;
   /// Forward transform of u.
