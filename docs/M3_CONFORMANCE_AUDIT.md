@@ -497,13 +497,50 @@ the check that the corrections were in the target rather than in the run's desig
 
 | # | diagnostic | rule |
 |---|---|---|
-| D1 | RMS T-error inside `phi in [0.1,0.9]` vs outside, vs time | inside-band offset quantifies the arithmetic-mean conductivity |
-| D2 | max thermal penetration vs domain half-width | must hold, else the run is invalid by pre-registration |
-| D3 | `s(t)` vs `2 lambda sqrt(alpha_l t)`: prefactor and exponent | exponent 0.5; prefactor is the headline |
-| D4 | early-run interface tracking | lag implies mis-scaled `L_phi`; stop and recalibrate |
-| D5 | **integral Stefan energy audit** | the partition: prefactor wrong + audit closes => interface physics; audit fails => `H <-> T` machinery |
+| D1 | RMS T-error inside `phi in [0.1,0.9]` vs outside, vs time | inside-band offset quantifies the arithmetic-mean conductivity; outside-band error must converge with resolution |
+| D2 | max thermal penetration vs domain half-width | **half-width >= 5 * max over t_f of [2 sqrt(alpha t_f) + 2 lambda sqrt(alpha_l t_f)]**; state the margin. If violated the target is not a semi-infinite Stefan solution and **the run is invalid by pre-registration** |
+| D3 | `s(t)` vs `2 lambda sqrt(alpha_l t)`: prefactor and exponent | exponent = 0.5 within measured error; prefactor is the headline result |
+| D4 | early-run interface tracking: does `s(t)` follow the thermal front from small t | lag implies mis-scaled `L_phi`; **stop and recalibrate before interpreting anything else** |
+| D5 | **integral Stefan energy audit** | see 5.5 |
 
-### 5.5 Status
+**D2's resolution companion**, recorded with it so it is not chosen after the fact:
+>= 8 cells per interface width, and enough cells across the thermal profile near
+the interface; **record both ratios** in the report.
+
+**D5 in full.** At each output time compute (a) the latent term
+`S_L d mean(h(phi))/dt` and (b) the conductive flux `int alpha(phi) d_n T ds`
+across the band boundary, and check their sum against `v_interface * latent heat`
+from the similarity solution. Every quantity is a callable the model already
+exposes (`temperature`, `conductivity`, `interpolation`), so it is cheap — and it
+is **integral**, so it bypasses the interface-band question entirely.
+
+### 5.5 Failure partition, decided now rather than post hoc
+
+- **D3 prefactor off AND D5 closes** -> interface physics: quantify against the
+  arithmetic-mean/orientation caveat. The perpendicular/parallel pair (case 2) is
+  the follow-up that decomposes it.
+- **D5 fails** -> machinery bug. The run measured a bug, which is exactly what the
+  sequencing discipline exists to prevent. File it, fix it, re-run. **Do not
+  interpret D1-D4 until D5 closes.**
+- **D3 and D5 both close** -> the model passes its first physical validation;
+  record the prefactor error with its resolution scaling and close the Stefan item.
+
+### 5.6 Exclusions and sequencing gate
+
+**Excluded, deliberately** — recorded so they are not quietly added later:
+
+- dendritic growth, solutal cases, and two-phase Stefan (case 1b/2 territory);
+  **one-phase first**;
+- **retuning `W` or `kappa` to improve the match.** They are pre-registered
+  parameters. If the comparison fails the diagnosis route is the partition above,
+  **never parameter fiddling**.
+
+**Sequencing gate.** Case 1 (1D, one-phase) **must close D5 before case 2**
+(two-interface parallel cell, the orientation-dependence measurement) is attempted.
+If case 1 surfaces a machinery bug, case 2 would be measuring the bug — the same
+principle as holding the whole Stefan run until the dt scan closed, one level down.
+
+### 5.7 Status
 
 **The reference and the calibration note are done. The run is not.** The remaining
 work, in the order agreed: `L_phi` from the initial-state relaxation rate, then D5
