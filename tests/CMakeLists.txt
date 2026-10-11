@@ -409,3 +409,10 @@ set_tests_properties(m3.coupling PROPERTIES TIMEOUT 300)
 alouette_add_pf_test(test_m3_mms)
 add_test(NAME m3.mms COMMAND test_m3_mms)
 set_tests_properties(m3.mms PROPERTIES TIMEOUT 600)
+
+# --- spec §10 CO-02: free-energy directional derivatives ---------------------
+# F is the DECLARED Lyapunov (omega + mu c = sum h_p f_p(c_p) identically), so
+# this checks the solver's own energy against its own derivatives.
+alouette_add_pf_test(test_m3_energy)
+add_test(NAME m3.energy_derivatives COMMAND test_m3_energy)
+set_tests_properties(m3.energy_derivatives PROPERTIES TIMEOUT 300)
