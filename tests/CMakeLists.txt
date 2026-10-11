@@ -371,3 +371,15 @@ set_tests_properties(cli.initial_condition PROPERTIES TIMEOUT 300)
 add_test(NAME gp.fixture_valid_and_blocked
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_gp_fixture.sh)
 set_tests_properties(gp.fixture_valid_and_blocked PROPERTIES TIMEOUT 120)
+
+# --- spec section 5: grand-potential thermodynamics (TH-01..TH-05) -----------
+# The model's CALLABLE thermodynamics against analytic values, with a
+# finite-difference step sweep so truncation error is distinguished from
+# roundoff. Runs on the shipped matched-chi declaration because the spec's
+# unequal-chi fixture cannot be emitted until M3b; everything is written against
+# the declared h and g and the model's reported chi, so it transfers unchanged.
+add_executable(test_m3_thermodynamics test_m3_thermodynamics.cxx)
+target_link_libraries(test_m3_thermodynamics PRIVATE alouette_core)
+add_dependencies(test_m3_thermodynamics alouette_core)
+add_test(NAME m3.thermodynamics COMMAND test_m3_thermodynamics)
+set_tests_properties(m3.thermodynamics PROPERTIES TIMEOUT 120)

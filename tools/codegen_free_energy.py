@@ -258,6 +258,15 @@ def build_grand_potential(spec, params, fields):
                 "depends on the composition, so it is not a constant. Only "
                 "constant susceptibilities are supported.".format(
                     pname, d["chi"]))
+        # chi = 1/f'' must be POSITIVE: it is a susceptibility, and the
+        # inversion mu = (c - c_eq)/chi divides by it. A zero or negative chi
+        # would either divide by zero or silently invert the sign of the driving
+        # force, so it is refused rather than carried.
+        if d["chi"].is_real and d["chi"] <= 0:
+            raise CodegenError(
+                "grand_potential phase {!r}: the susceptibility 1/f'' = {} is "
+                "not positive. f must be convex in c for the inversion to be "
+                "well posed.".format(pname, d["chi"]))
     ref_name = next(iter(derived))
     ref_chi = derived[ref_name]["chi"]
     chi_matched = all(sp.simplify(d["chi"] - ref_chi) == 0
@@ -404,6 +413,8 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     # compositions are CONSTANTS here, so the expression is phi-only.
     ca0 = render(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))
     cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
+    chi_a = float(gp["phases"][a_name]["chi"])
+    chi_b = float(gp["phases"][b_name]["chi"])
 
     phi_sym = sp.Symbol(str(phi_field), real=True)
     g_expr = sp.sympify(barrier_str, locals={str(phi_field): phi_sym})
@@ -458,6 +469,39 @@ class {cname} final : public Model {{
   bool conserves_mass(int field) const override;
   bool derived_field(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
+
+  // ---- thermodynamics, callable ------------------------------------------
+  // The verification suite must evaluate these DIRECTLY and compare them against
+  // analytic expressions; inlined into the kernels they are unreachable. They
+  // are also what the diagnostic layer needs (susceptibility, phase
+  // compositions, constitutive residual).
+  //
+  // Phase index 0 is `{a_name}`, 1 is `{b_name}`.
+
+  /// Number of phases this declaration defines.
+  static constexpr int n_phases() {{ return 2; }}
+  /// Name of a phase, for messages.
+  std::string phase_name(int phase) const;
+  /// Interpolation h_alpha(phi). h_beta = 1 - h_alpha.
+  double interpolation(double phi) const;
+  /// Barrier g(phi), the phi-only part of `helmholtz`.
+  double barrier(double phi) const;
+  /// g'(phi).
+  double barrier_prime(double phi) const;
+  /// Phase composition c_p(mu).
+  double phase_composition(int phase, double mu) const;
+  /// Phase grand-potential density omega_p(mu) = f_p(c_p) - mu c_p.
+  double phase_grand_potential(int phase, double mu) const;
+  /// Phase susceptibility chi_p = 1/f_p''(c_p). Constant by construction.
+  double phase_susceptibility(int phase) const;
+  /// Mixture composition c(phi, mu) = sum_p h_p(phi) c_p(mu).
+  double composition(double phi, double mu) const;
+  /// Mixture susceptibility chi(phi) = sum_p h_p(phi) chi_p.
+  double susceptibility(double phi) const;
+  /// dc/dphi at fixed mu = h'(phi) (c_alpha - c_beta).
+  double composition_phi(double phi, double mu) const;
+  /// Inversion: the mu that makes c(phi, mu) = c. Closed form, no iteration.
+  double chemical_potential(double phi, double c) const;
 
   std::string name() const override {{ return "{name}"; }}
 }};
@@ -646,6 +690,90 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
     out.host(i, j, k) = (c - c_eq) / kChi;
   }});
   return true;
+}}
+
+
+// ---- thermodynamics, callable ----------------------------------------------
+//
+// These are the SAME expressions the kernels above use, factored out so the
+// verification suite can evaluate them directly. Two of them are worth stating
+// because they are what makes the formulation work:
+//
+//   c(phi, mu) = c_eq(phi) + chi(phi) mu          (LINEAR in mu, for parabolic f)
+//   mu(phi, c) = (c - c_eq(phi)) / chi(phi)       (so the inversion is a division)
+//
+// and the inversion holds for UNEQUAL susceptibilities too: the recovery is
+// pointwise exact either way. It is only the OPERATOR that needs matching chi.
+
+std::string {cname}::phase_name(int phase) const {{
+  if (phase == 0) return "{a_name}";
+  if (phase == 1) return "{b_name}";
+  throw std::out_of_range("{cname}::phase_name: phase out of range");
+}}
+
+double {cname}::interpolation(double phi) const {{
+  return {h_a};
+}}
+
+double {cname}::barrier(double phi) const {{
+  return {g_c};
+}}
+
+double {cname}::barrier_prime(double phi) const {{
+  return {dg_c};
+}}
+
+double {cname}::phase_composition(int phase, double mu) const {{
+  switch (phase) {{
+    case 0: return {c_a};
+    case 1: return {c_b};
+    default: throw std::out_of_range(
+                 "{cname}::phase_composition: phase out of range");
+  }}
+}}
+
+double {cname}::phase_grand_potential(int phase, double mu) const {{
+  switch (phase) {{
+    case 0: return {w_a};
+    case 1: return {w_b};
+    default: throw std::out_of_range(
+                 "{cname}::phase_grand_potential: phase out of range");
+  }}
+}}
+
+double {cname}::phase_susceptibility(int phase) const {{
+  switch (phase) {{
+    case 0: return {chi_a!r};
+    case 1: return {chi_b!r};
+    default: throw std::out_of_range(
+                 "{cname}::phase_susceptibility: phase out of range");
+  }}
+}}
+
+double {cname}::composition(double phi, double mu) const {{
+  const double ha = {h_a};
+  const double hb = {h_b};
+  return ha * ({c_a}) + hb * ({c_b});
+}}
+
+double {cname}::susceptibility(double phi) const {{
+  const double ha = {h_a};
+  const double hb = {h_b};
+  return ha * {chi_a!r} + hb * {chi_b!r};
+}}
+
+double {cname}::composition_phi(double phi, double mu) const {{
+  const double dha = {dh_a};
+  const double dhb = -dha;   // the interpolation is a partition of unity
+  return dha * ({c_a}) + dhb * ({c_b});
+}}
+
+double {cname}::chemical_potential(double phi, double c) const {{
+  const double ha = {h_a};
+  const double hb = {h_b};
+  const double c_eq = ha * ({ca0}) + hb * ({cb0});
+  const double chi = ha * {chi_a!r} + hb * {chi_b!r};
+  return (c - c_eq) / chi;
 }}
 
 }}  // namespace generated
