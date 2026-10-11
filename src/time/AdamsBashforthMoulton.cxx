@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file AdamsBashforthMoulton.cxx
  * \brief AdamsBashforthMoulton: Marlin's AB/AM scheme, available but NOT the

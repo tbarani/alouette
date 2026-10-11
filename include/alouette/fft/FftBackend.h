@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file FftBackend.h
  * \brief FftBackend: abstract c2c Fourier transform interface over a 3D box.

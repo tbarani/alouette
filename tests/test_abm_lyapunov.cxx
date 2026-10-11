@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_abm_lyapunov.cxx
  * \brief Which scheme should be the default? The decisive property is whether the

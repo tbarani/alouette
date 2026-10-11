@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_strong_scale.cxx
  * \brief M2 gate 3: strong scaling 1 -> 8 ranks on this machine.

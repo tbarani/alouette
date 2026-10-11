@@ -227,6 +227,34 @@ The retraction below is kept deliberately: a silently edited paragraph teaches n
 * `spack.yaml` now requires `hdf5`, but the build recipe in `AGENTS.md`/`README.md` does
   not mention it (it is only needed at configure time via `FindHDF5`).
 
+### 2.11 `gen_derivative_reference.py` cannot regenerate against the current declarations — MEDIUM — OPEN
+
+**Found 2026-10, while regenerating the header to add SPDX lines.** The failure is in
+*table evaluation*, not the header patch — the defect predates it.
+
+Measured with a per-file probe (one declaration per run of the generator):
+
+- All six **grand-potential** declarations (`gp_fixture`, `gp_fixture_dref`,
+  `gp_fixture_l0`, `gp_fixture_m0`, `gp_mms`, `kks_two_phase`) fail with
+  `TypeError: Cannot convert expression to float` — the generator predates the M3
+  `grand_potential` schema and cannot evaluate the bulk density of a phase-mixture
+  declaration. The other nine declarations regenerate cleanly.
+- The checked-in `tests/reference/codegen_reference.h` lists **8** models
+  (`grain_growth`, `mms_ac`, `mms_ch`, `ostwald_ripening`, `pfhub_bm1`, `pfhub_bm1_m1`,
+  `pfhub_bm1_nograd`, `spinodal_ch`); `double_well_ch` and the six grand-potential
+  declarations are absent — 8 listed where `free_energies/` has 15.
+
+**Consequence:** `codegen.sympy_crosscheck` passes, but its independent-sympy-path
+cross-check covers only the pre-M3 model set. The grand-potential models — the very
+models whose generated kernels produced the two costliest bugs of the project
+(AGENTS.md, "the two bugs that cost the most") — have **no** cross-check at all.
+A passing green test is here masking uncovered declarations, not covering them.
+
+**Fix:** extend the generator to evaluate the `grand_potential` block's mixture bulk
+density per sample tuple, regenerate, and pin the model count against
+`ls free_energies/*.json | wc -l` so the header cannot silently shrink again.
+Deliberately **not** done in the license commit that found it — it is M3-scope work.
+
 ## 3. What is genuinely good (do not regress)
 
 * **No raw `new`/`delete`/`malloc` anywhere**; every resource is RAII. No `assert` in

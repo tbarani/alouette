@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file HeffteBackend.h
  * \brief HeffteBackend.h — heFFTe-backed c2c FFT with an MPI pencil decomposition.

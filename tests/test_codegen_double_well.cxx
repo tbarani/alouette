@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_codegen_double_well.cxx
  * \brief M0 gate (codegen), updated to the M1 multi-field Model API: the generated

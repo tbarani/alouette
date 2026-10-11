@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_ch_spinodal_decomposition.cxx
  * \brief M1 gate 3: early spinodal decomposition of the binary Cahn-Hilliard model

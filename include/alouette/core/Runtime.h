@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file Runtime.h
  * \brief Runtime: the single, backend-agnostic entry point for process initialisation

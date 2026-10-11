@@ -454,3 +454,17 @@ set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
 alouette_add_pf_test(test_thermal_phase_field)
 add_test(NAME thermal.phase_field COMMAND test_thermal_phase_field)
 set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)
+
+# --- Stefan validation, case 1 ----------------------------------------------
+# The first PHYSICAL validation of the coupled model: a 1D one-phase Stefan
+# problem against the similarity solution, with the five diagnostics and the
+# failure partition pre-registered in docs/M3_CONFORMANCE_AUDIT.md section 5.
+# Serial on purpose: the grid is Ny = 1, so the 2D rank ceiling is 1.
+alouette_add_pf_test(test_stefan)
+add_test(NAME stefan.validation COMMAND test_stefan)
+set_tests_properties(stefan.validation PROPERTIES TIMEOUT 1200)
+
+# --- Stefan stability probe (DIAGNOSTIC, not a gate) ------------------------
+# Takes its knobs on the command line so the variants run CONCURRENTLY.
+add_executable(test_stefan_probe test_stefan_probe.cxx)
+target_link_libraries(test_stefan_probe PRIVATE alouette_core)

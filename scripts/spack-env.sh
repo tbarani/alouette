@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file spack-env.sh
 # \brief Put the spack-built dependencies for the `alouette` env on PATH /
 #        CMAKE_PREFIX_PATH / LD_LIBRARY_PATH / PYTHONPATH.

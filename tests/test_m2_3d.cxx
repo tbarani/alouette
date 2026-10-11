@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_3d.cxx
  * \brief M2 3D: the solver runs in 3D, and the 3D path is np-invariant.

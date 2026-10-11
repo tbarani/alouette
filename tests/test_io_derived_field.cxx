@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_io_derived_field.cxx
  * \brief Derived fields in the frames: `mu` must be present, correct, and FRESH.

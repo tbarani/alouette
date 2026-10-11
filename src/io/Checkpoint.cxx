@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file Checkpoint.cxx
  * \brief Parallel-HDF5 checkpoint write and read.

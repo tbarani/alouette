@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file Field.cxx
  * \brief Field<T> implementation: the pimpl, the host accessors, and the two

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 cmake_minimum_required(VERSION 3.22)
 project(alouette
   VERSION 0.1.0

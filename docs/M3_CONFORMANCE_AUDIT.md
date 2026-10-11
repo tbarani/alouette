@@ -540,12 +540,93 @@ is **integral**, so it bypasses the interface-band question entirely.
 If case 1 surfaces a machinery bug, case 2 would be measuring the bug — the same
 principle as holding the whole Stefan run until the dt scan closed, one level down.
 
-### 5.7 Status
+### 5.7 Results and findings
 
-**The reference and the calibration note are done. The run is not.** The remaining
-work, in the order agreed: `L_phi` from the initial-state relaxation rate, then D5
-instrumentation, then the run, with the D5 regression gate landing alongside the
-diagnostics rather than after.
+Executed: `tests/test_stefan.cxx` (ctest `stefan.validation`, 13/13), with
+`tests/test_stefan_probe.cxx` as the stability diagnostic that isolated the
+headline finding. All variants were run concurrently.
+
+#### What CLOSED (gated)
+
+| gate | result |
+|---|---|
+| lambda by two independent routes (Stefan condition; integral energy balance) | agree to 7.8e-11 |
+| the mobility relation `v = 3 eps L_phi (S_L/T_m) dT` (CASE 1, controlled) | 0.090136 vs 0.090588, rel 4.98e-3 |
+| D2 domain margin (two-interface form) | 6.32x, minimum 5 |
+| **D5 machinery**: `d/dt int_V H = [alpha dT/dx]` in the quasi-steady window, peak-normalised | **3.19e-5** (limit 5e-2) |
+| D5 bookkeeping: `int_V H` vs the same integral from the target's own fields | rel 5.03e-4 |
+| C3 dt convergence (residual does not grow at dt/2; s at t=8) | 5.4e-3 |
+| fields bounded over the full window (stability) | ok |
+
+The H <-> T machinery is CORRECT. That is what D5 was for, and it closes with
+three orders of margin.
+
+#### The headline finding: the MOBILITY CEILING
+
+The pre-registered calibration wanted `L_phi = 100` (kinetic undercooling <= 1%
+of dT). The committed scheme cannot run it. The probe isolated it, one knob at
+a time, all variants concurrent:
+
+```text
+L_phi=100, S_L=0    plain Allen-Cahn, mobility 100      STABLE to t=12
+L_phi=0,   S_L=1    thermal machinery alone             STABLE
+L_phi=3,   S_L=1    coupled, small mobility              STABLE
+L_phi=100, S_L=1    coupled, large mobility              BLOW-UP (t~5.4)
+  + S_phi = 5000, or S_H = 5000, or dt 4x smaller        BLOW-UP
+  boundary measured: L_phi <= 3 stable, L_phi >= 10 unstable, per unit time
+```
+
+Each part ALONE is stable. The blow-up is the EXPLICIT LATENT-HEAT FEEDBACK
+LOOP: phi moves -> h(phi) changes -> the enthalpy's explicit source
+`-S_L (h''|grad phi|^2 + h' lap phi)` moves H -> T moves -> `dfdphi`'s
+`S_L (T-T_m)/T_m h'` term drives phi harder. The loop gain scales with `L_phi`
+and saturates near the thermal rate (everything above ~30 blows at the same
+time), which is why NO stabilization and NO dt reaches it: it is a per-unit-time
+growth, not a per-step one.
+
+#### Why case 1 therefore CANNOT CLOSE with the committed model
+
+The Stefan regime needs the interface heat-flow-limited:
+`L_phi >= v_Stefan T_m / (3 eps S_L dT · 1%)` ≈ **63**. The scheme's stability
+ceiling is **~3**. The gap is a factor of ~20, and it is structural. At the
+largest stable mobility the run is KINETICS-DOMINATED and the recorded
+diagnostics measure the regime, not the model:
+
+- D4: the interface RACES (s = 13.3 at t_f vs target 3.0); the kinetic
+  undercooling reaches 280% of dT (wanted <= 1%).
+- D3: the fitted exponent is 2.09 (target 0.5) -- a near-linear racing law,
+  not a sqrt(t) Stefan law.
+- D1: at the racing speed the profile sharpens to `~kappa/v = 0.008 < dx` --
+  the band is physically unresolvable in this regime.
+
+Recorded, not gated, and never presented as passed. **Case 1 stays OPEN with
+this reason.** The case-2 sequencing gate (5.6) follows: case 2 is blocked
+until case 1 closes D5 in the Stefan regime.
+
+#### The separate change that would unlock it
+
+Per the spec's own rule (5.8: no new model code; anything the run reveals goes
+through the audit first, then a separate change), the candidate is a
+semi-implicit treatment of the latent-heat feedback -- the loop is explicit end
+to end, and that is what the ceiling measures. Options include lagging the
+`h(phi)` source in the H symbol, or a predictor for the T-coupling in `dfdphi`.
+Design and review first; it is NOT in this commit.
+
+#### Three initial-condition corrections, recorded because each was a real bug
+
+1. PHASE IDENTITY. The free energy forces `T < T_m => phi -> 1`, so the SOLID
+   is `phi = 1` and the conductivity assignment is `alpha_alpha = alpha_solid`.
+   The first run grew the wrong phase, at the right speed.
+2. PERIODICITY. A periodic domain with a growing solid NECESSARILY has TWO
+   interfaces -- the liquid arc has two boundary points. The first IC ignored
+   the second and put a STEP in phi and T at the wrap; the spectral Laplacian
+   of a step is delta-like and the run went NaN. The IC now builds both
+   interfaces with periodic-distance ramps, exactly periodic, and the T field
+   as the max of each interface's similarity profile (both are T_0 to machine
+   precision in the middle, so the max has no kink).
+3. The D5 measure. A per-frame relative residual blows up where the flux
+   crosses zero; the peak-normalised absolute residual over the quasi-steady
+   window is the honest measure and is what is gated.
 
 ---
 

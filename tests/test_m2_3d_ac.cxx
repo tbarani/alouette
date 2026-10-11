@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_3d_ac.cxx
  * \brief M2 3D Allen-Cahn: a spherical grain shrinks by curvature.

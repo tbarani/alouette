@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file check_codegen_refusals.sh
 # \brief The grand-potential codegen must REFUSE what it cannot verify.
 # \author Tommaso Barani

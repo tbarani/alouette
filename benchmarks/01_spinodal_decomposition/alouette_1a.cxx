@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file alouette_1a.cxx
  * \brief Benchmark 01a — spinodal decomposition (PFHub Benchmark 1a).

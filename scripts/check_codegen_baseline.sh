@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file check_codegen_baseline.sh
 # \brief Prove the free-energy codegen still produces byte-identical output.
 # \author Tommaso Barani

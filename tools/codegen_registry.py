@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 r"""
 codegen_registry.py — emit the model registry that maps a declared name to a
 generated `Model` subclass.

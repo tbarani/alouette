@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_codegen_sympy_crosscheck.cxx
  * \brief Codegen verification: cross-check every generated free-energy Model against

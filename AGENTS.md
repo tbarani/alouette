@@ -174,8 +174,14 @@ ctest --test-dir build --output-on-failure
   `-np 8` needs `--oversubscribe` on this 4-physical-core box. See the M2 gotchas.
 
 ## Licensing
-Project is **GPL** → FFTW3 (GPLv2+) as the default heFFTe backend is consistent. If it
-ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
+**GPL-3.0-or-later** — enacted (`LICENSE` at the root, `SPDX-License-Identifier` in every
+tracked source file), not merely declared. Two facts pin the choice and the version:
+- **FFTW3 is GPLv2+** and is the default heFFTe CPU backend — a linked GPL dependency makes
+  the combined work GPL, so GPL is the only family available while FFTW is used.
+- **Kokkos is Apache-2.0**, which is GPLv3-compatible but **GPLv2-incompatible** (the patent
+  clause) — so GPLv2-only cannot exist with Kokkos linked, and the "or later" on FFTW is what
+  lets a v2-era library meet an Apache-2.0 one inside a v3 binary. Never declare bare "GPL".
+If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
 
 ## Architecture
 - `core → fft → models|thermal|mechanics → time → io → cli`; codegen in
@@ -298,7 +304,11 @@ tie the tolerance to the discretisation error that justifies it. A gold sample i
 Every `.h`, `.cxx`, `.py` and `.sh` file opens with a Doxygen block — `\file`, `\brief`,
 `\author Tommaso Barani`, then the rationale for that file's design decisions. The
 rationale is the point: it records *why*, and usually the failure that motivated it.
-`Doxyfile` at the repo root drives the build.
+`Doxyfile` at the repo root drives the build. Above the Doxygen block, every tracked
+source file carries two comment lines — `SPDX-License-Identifier: GPL-3.0-or-later` and
+`Copyright 2026 Tommaso Barani` (`//` in C/C++, `#` elsewhere, after any shebang) — and
+the two are deliberately separate: the SPDX line is machine-read, the Doxygen block is
+the human record.
 
 ```bash
 doxygen Doxyfile                          # writes build/doxygen/html/ (gitignored)
@@ -313,7 +323,10 @@ Traps that are easy to hit (each produced warnings until fixed):
 - **`tests/reference/codegen_reference.h` is AUTO-GENERATED** by
   `tools/gen_derivative_reference.py`; editing it by hand is silently undone. Fix the
   generator and re-run it. The generator is **not** wired into the build, so the checked-in
-  header can go stale — it had (7 models listed where `free_energies/` had 9).
+  header can go stale — measured 2026-10 (CODE_AUDIT §2.11): the header lists 8 models
+  while `free_energies/` has 15, and the generator fails on all six grand-potential
+  declarations (it predates the M3 schema), so the sympy cross-check currently covers
+  **none** of the grand-potential models.
 - **Literal text needs `\verbatim`.** A formula continuation line starting with `+` or `-`
   is read as a Markdown list item, and `<json>` / `field_name_<i>` as HTML tags. Wrap
   formulas in `\verbatim` and put code-ish tokens in backticks.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_grand_potential.cxx
  * \brief M3: the grand-potential model's local equilibrium, at exact values.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_lyapunov_negative_control.cxx
  * \brief Negative control for the Lyapunov gate (M1 gate 2): prove the monotone-decay

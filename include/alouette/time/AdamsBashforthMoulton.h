@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file AdamsBashforthMoulton.h
  * \brief AdamsBashforthMoulton: semi-implicit Adams-Bashforth-Moulton time integrator.

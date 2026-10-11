@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_regression_mms_ac.cxx
  * \brief M1 gate 6b (regression anchor): MMS Allen-Cahn. The manufactured solution

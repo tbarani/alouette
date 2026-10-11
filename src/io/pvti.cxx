@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file pvti.cxx
  * \brief Parallel .pvti mosaic writer, including the one-point shared layer

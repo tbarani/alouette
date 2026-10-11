@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_multiaxis.cxx
  * \brief M2 (amended): the two-axis decomposition, i.e. the 3D rank ceiling lifted.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_varcoeff.cxx
  * \brief Spec SP-03: a VARIABLE-COEFFICIENT operator, with an analytic gate.

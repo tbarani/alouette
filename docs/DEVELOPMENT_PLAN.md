@@ -31,7 +31,7 @@ Structure: a **protected core** (M0–M2: verified 2D→3D MPI phase-field solve
 | Boundary conditions | **Periodic only** |
 | Output | **ParaView**: `.vti` / `.pvti` / `.pvd` from M0; scalable I/O path for thousands of cores |
 | Prereqs | **Managed by spack to the maximum extent** |
-| License | **Open-source GPL** → FFTW3 acceptable as default backend |
+| License | **GPL-3.0-or-later** (enacted: `LICENSE` + SPDX headers) — FFTW3 (GPLv2+) forces GPL; Kokkos (Apache-2.0) is GPLv3-compatible but not GPLv2, which pins the version |
 | Dimensions | 2D gated before 3D at every milestone |
 | Python | **M8, pulled forward to the next active milestone** (amended 2026-10): pybind11 bindings over the closed M0–M3 core; spack `py-pybind11@3` + `py-numpy`, spack-env interpreter. heFFTe `+python` stays an unused hook — we wrap our own interface, not heFFTe's |
 
@@ -79,9 +79,13 @@ spack env activate alouette
 spack install -j8        # TFEL/MFront is the long pole; run as an M0 background workstream
 ```
 
-**License:** project is **GPL** → FFTW3 (GPLv2+) as the default heFFTe backend is
-consistent. heFFTe BSD-3, Kokkos Apache-2.0+LLVM, MGIS/TFEL LGPL, sympy BSD. If the
-license ever changes to permissive, switch the heFFTe backend to `stock`/`+mkl`.
+**License:** project is **GPL-3.0-or-later** — `LICENSE` at the root plus SPDX headers;
+never bare "GPL". FFTW3 (GPLv2+) as the default heFFTe backend is what forces the GPL
+family, and Kokkos Apache-2.0+LLVM is GPLv3-compatible but **GPLv2-incompatible**, which
+is why the version is pinned to 3-or-later. The other deps impose nothing: heFFTe BSD-3,
+MGIS/TFEL LGPL, HDF5/OpenMPI BSD-style, nlohmann-json MIT, sympy BSD (build-time only).
+If the license ever changes to permissive, switch the heFFTe backend to `stock`/`+mkl`
+and drop FFTW.
 
 ## 4. Free-energy definition: sympy codegen from JSON (no hand-coded derivatives)
 

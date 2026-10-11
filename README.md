@@ -215,9 +215,11 @@ unclaimed**. Two further gaps are documented rather than hidden: a two-axis deco
 cannot yet be written to `.pvti`, and a 2D run is capped at `min(Nx, Ny)` ranks
 (`docs/HEFFTE_LIMITATION.md`).
 
-**Licence.** The project is intended to be GPL (which is consistent with FFTW3 as the
-default heFFTe backend), but there is **no `LICENSE` file in the tree yet** — that is a gap
-to close before the repository is shared, not a claim that can be made from the code alone.
+**Licence.** GPL-3.0-or-later — `LICENSE` at the root, and every source file carries an
+`SPDX-License-Identifier` line. FFTW3 (GPLv2+), the default heFFTe CPU backend, is what
+forces the GPL family; Kokkos (Apache-2.0) is GPLv3-compatible but not GPLv2, which pins
+the version. If the license ever changes to permissive, the heFFTe backend must switch to
+`stock`/`+mkl` and drop FFTW.
 
 ---
 

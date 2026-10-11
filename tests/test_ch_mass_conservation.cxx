@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_ch_mass_conservation.cxx
  * \brief M1 gate 1: the binary Cahn-Hilliard model conserves mass to < 1e-12

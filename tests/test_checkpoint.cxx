@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_checkpoint.cxx
  * \brief M2 deliverable: checkpoint / restart.

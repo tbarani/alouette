@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # alouette library --------------------------------------------------------
 add_library(alouette_core
   core/Runtime.cxx

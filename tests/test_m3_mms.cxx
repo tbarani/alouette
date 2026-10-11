@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_mms.cxx
  * \brief Spec §8 TI-02: the fully coupled manufactured solution.

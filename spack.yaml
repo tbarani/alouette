@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # alouette — spack environment (single source of truth for prerequisites)
 #
 #   spack env create alouette spack.yaml

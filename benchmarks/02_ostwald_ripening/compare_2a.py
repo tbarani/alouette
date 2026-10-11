@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 """Compare alouette's benchmark 02a run against the reference curves.
 
 \file compare_2a.py

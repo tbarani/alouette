@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file vti.cxx
  * \brief Hand-written .vti writer. ASCII only, and that is a MEASURED result.

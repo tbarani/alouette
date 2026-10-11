@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_field_contract.cxx
  * \brief Field access contract: the guards that turn SILENT wrong answers into errors.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_coupling.cxx
  * \brief Spec §7 CP-02/03/04 and the unequal-chi constitutive regression.

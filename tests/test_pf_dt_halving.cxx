@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_pf_dt_halving.cxx
  * \brief M1 gate 5: the stabilized semi-implicit scheme is first order in dt.

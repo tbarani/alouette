@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file check_initial_condition.sh
 # \brief The CLI must honour a declaration's `initial_condition`, and REFUSE a bad one.
 # \author Tommaso Barani

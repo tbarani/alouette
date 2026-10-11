@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_fft_roundtrip.cxx
  * \brief M0 gate: round-trip identity < 1e-13 and Parseval's identity < 1e-13.

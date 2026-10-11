@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file Runtime.cxx
  * \brief Runtime lifecycle (MPI + Kokkos) and the type-erased 3D kernel

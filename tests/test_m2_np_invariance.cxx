@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_np_invariance.cxx
  * \brief M2 gates 1 and 2: the pencil decomposition is np-invariant.

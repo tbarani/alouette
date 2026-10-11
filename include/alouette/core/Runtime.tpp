@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 // Template implementations for core/Runtime.h.
 //
 // Included at the bottom of Runtime.h. Do NOT add this file to any target's

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_pvti.cxx
  * \brief M2 gate 4: the parallel .pvti tiles the global grid without seams.

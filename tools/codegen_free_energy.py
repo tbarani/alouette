@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 """
 codegen_free_energy.py — generate a C++ `Model` implementation from a
 free-energy JSON declaration.

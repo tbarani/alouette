@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_io_output.cxx
  * \brief Tests for the post-processing API (io/Output.h).

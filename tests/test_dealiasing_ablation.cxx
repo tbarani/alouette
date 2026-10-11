@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_dealiasing_ablation.cxx
  * \brief Dealiasing ablation (M1 gate 2/§5): prove the 2/3 rule is actually wired in.

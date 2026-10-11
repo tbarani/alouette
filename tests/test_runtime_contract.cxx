@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_runtime_contract.cxx
  * \brief Runtime::init / finalize must be idempotent, and must not tear down a

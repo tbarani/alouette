@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_pf_lyapunov.cxx
  * \brief M1 gate 2: the declared Lyapunov functional F = int [f + sum (k/2)|grad|^2]

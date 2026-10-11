@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # Doxyfile for alouette.
 #
 # The project's file headers carry the *measured* rationale for each design

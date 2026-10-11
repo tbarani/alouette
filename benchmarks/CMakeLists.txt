@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # Benchmark runners.
 #
 # These reproduce cases from other codes so alouette can be compared against an

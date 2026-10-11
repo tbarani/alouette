@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_io_output_3d.cxx
  * \brief 3D ParaView output: a 3D snapshot series writes correctly, single-rank and

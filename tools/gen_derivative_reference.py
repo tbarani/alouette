@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 """
 gen_derivative_reference.py — emit a checked-in, sympy-computed reference table
 for the free-energy codegen cross-check (tests/test_codegen_sympy_crosscheck.cxx).
@@ -143,6 +145,8 @@ def emit(out_path, out_dir):
                        [cap[a] for a in range(nf)]))
 
     lines = []
+    lines.append("// SPDX-License-Identifier: GPL-3.0-or-later")
+    lines.append("// Copyright 2026 Tommaso Barani")
     lines.append("/**")
     lines.append(f" * \\file {os.path.basename(out_path)}")
     lines.append(" * \\brief AUTO-GENERATED reference tables for "

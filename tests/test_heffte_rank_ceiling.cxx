@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_heffte_rank_ceiling.cxx
  * \brief Pins the RANK CEILING of the heFFTe pencil decomposition, and the reason for

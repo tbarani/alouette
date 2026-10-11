@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # AlouetteCodegen.cmake
 #
 # Free-energy codegen: free_energies/<name>.json -> generated/free_energy_<name>.{h,cxx}

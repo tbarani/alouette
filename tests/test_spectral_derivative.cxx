@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_spectral_derivative.cxx
  * \brief M0 gate: spectral ∂x of sin(x) matches the analytic cos(x) to machine

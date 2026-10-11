@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_ch_dt_convergence.cxx
  * \brief Cahn-Hilliard temporal convergence (extends the MMS Allen-Cahn dt-halving

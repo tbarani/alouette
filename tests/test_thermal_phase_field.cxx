@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_thermal_phase_field.cxx
  * \brief The coupled thermal / phase-field model with a phase-dependent

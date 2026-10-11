@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file check_reference_split.sh
 # \brief Spec TI-03: the reference-operator split is exact, so Dref must not matter.
 # \author Tommaso Barani

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_spectral_grid_convergence.cxx
  * \brief Spatial convergence of the spectral gradient operator.

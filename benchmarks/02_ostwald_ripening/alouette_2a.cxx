@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file alouette_2a.cxx
  * \brief Benchmark 02a — Ostwald ripening (coupled Cahn-Hilliard + 4 Allen-Cahn).

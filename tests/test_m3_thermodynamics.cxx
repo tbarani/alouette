@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_thermodynamics.cxx
  * \brief Spec §5, TH-01..TH-05: the grand-potential thermodynamics.

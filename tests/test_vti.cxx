@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_vti.cxx
  * \brief M0 gate (partial): write a .vti file and check it can be opened, is non-

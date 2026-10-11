@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file verify_vti.sh
 # \brief Check a .vti / .pvti / .pvd time series with the REAL VTK reader.
 # \author Tommaso Barani

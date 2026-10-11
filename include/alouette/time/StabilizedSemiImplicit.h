@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file StabilizedSemiImplicit.h
  * \brief StabilizedSemiImplicit: spectral IMEX time integrator for phase-field models.

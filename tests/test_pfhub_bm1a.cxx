@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_pfhub_bm1a.cxx
  * \brief PFHub benchmark 1(a) — "square periodic" Cahn–Hilliard regression.

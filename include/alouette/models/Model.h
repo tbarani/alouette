@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file Model.h
  * \brief Model: phase-field free-energy model interface (M1, multi-field).

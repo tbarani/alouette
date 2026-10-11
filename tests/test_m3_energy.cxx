@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_energy.cxx
  * \brief Spec §10 CO-02: free-energy directional derivatives.

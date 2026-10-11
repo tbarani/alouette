@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_spinodal_demo.cxx
  * \brief Visualization demo: runs binary Cahn-Hilliard spinodal decomposition and

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file pvd.cxx
  * \brief PvdWriter: the .pvd collector, kept parseable at every moment.

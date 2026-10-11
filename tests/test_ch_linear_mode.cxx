@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file test_ch_linear_mode.cxx
  * \brief Linear-mode Cahn-Hilliard verification (M1 code verification).

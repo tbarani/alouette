@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file verification_report.h
  * \brief Machine-readable verification results, in the schema spec §13 asks for.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
 /**
  * \file pvd.h
  * \brief pvd: hand-written ParaView Data (.pvd) time-series collector (M0).
