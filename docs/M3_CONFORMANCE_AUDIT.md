@@ -783,6 +783,23 @@ Design and review first; it is NOT in this commit.
    crosses zero; the peak-normalised absolute residual over the quasi-steady
    window is the honest measure and is what is gated.
 
+#### Disposition: PARKED as OPEN-with-reason
+
+Case 1 is parked (2026-10-12). The machinery is validated and gated; the physical
+validation cannot reach the diffusion-limited regime with the committed model, and
+the reason is derived, not guessed: the at-fixed-`H` thermodynamics of a quadratic
+free energy (`docs/DESIGN_MOBILITY_CEILING.md` sections 9-11). Four routes were
+tested and closed: no-scheme-change (E1b), the coupled-block scheme (E2), resolution
+(E1c), and the local implicit solve (mis-specified, section 11).
+
+A WEAK validation is available and documented (`L_phi = 3`, kinetically-consistent
+IC, a 14.6% quasi-steady kinetic correction in the target) but was NOT wired into
+the gated test -- the consistent IC currently lives only in the probe. Taking it is
+a self-contained piece of work, recorded here so it is not re-derived. Case 2
+remains blocked by the 5.6 sequencing gate. The only remaining route to the strong
+validation is the model thermodynamics change AGENTS.md already names
+(`s ∝ ln T`); it needs its own design and review, and its payoff is a hypothesis.
+
 ---
 
 ## 6. What the specification's fixture found
