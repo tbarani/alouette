@@ -675,13 +675,28 @@ to revisit the fixed-T choice later, not now.
   interface's effective conductance is orientation-dependent. An interface normal to `∇T`
   behaves closer to the harmonic mean. This is a known property of diffuse-interface heat
   transport, not a bug, but it will show up against a sharp-interface Stefan profile.
-- **No thin-interface analysis and no physical validation.** Everything above is internal
-  consistency. A 1D two-phase Stefan problem with a published conductivity contrast is the
-  minimal physical test, and it is not done.
+- **Thin-interface analysis: DONE. Physical validation: PARKED with a derived reason.** The
+  thin-interface analysis is audit 5.9 (the Karma-Rappel cancellation needs
+  `L_phi* = alpha T_m/(a2 S_L dT eps^2) ~ 80`). The 1D Stefan case was then executed end to end
+  (`tests/test_stefan.cxx`, ctest `stefan.validation`): the MACHINERY is validated and gated
+  (D5 at 3.19e-5, the reference pinned two independent ways), but the physical validation
+  cannot reach the diffusion-limited regime. Parked OPEN-with-reason; the disposition is
+  `docs/M3_CONFORMANCE_AUDIT.md` 5.7 and the record is `docs/DESIGN_MOBILITY_CEILING.md`.
+- **The coupled thermal model has a MOBILITY CEILING, and it is a MODEL property, not a scheme
+  one.** Measured: stable at `L_phi = 3`, NaN at `>= 10`; no `dt` and no stabilization reaches
+  it. Derived: the local 2x2 at the interface puts the anti-damping `-beta h'^2`
+  (`beta = S_L^2/(T_m c_p)`) in the TRACE and NOT in the determinant -- a DYNAMICAL instability
+  of the at-fixed-enthalpy feedback, not a free-energy one, which is why `S_phi` does nothing.
+  Four routes are CLOSED: no-scheme-change, the coupled-block time scheme, resolution/aliasing,
+  and a local implicit solve at fixed `H` (mis-specified -- at fixed `H` the colder well always
+  wins, so it destroys the interface). Gated by ctest `latent_stability`; do not re-derive.
 - **`∂e/∂T = c_p·T/T_m` is linear in `T`, not constant.** That is the artifact of the quadratic
   `f_c = −c_p(T−T_m)²/(2T_m)`: it is `c_p` to first order near `T_m`, which is all a quadratic
   potential can give. The exact constant-`c_p` entropy is `s ∝ ln T`, and every Caginalp-family
-  model with a quadratic potential has this. It bounds the `T`-range over which "one potential"
+  model with a quadratic potential has this. **It is also the ROOT of the mobility ceiling
+  above**: at fixed `H` the quadratic term makes the colder well always win, so the
+  at-fixed-enthalpy feedback is anti-damping and the fixed-`H` local solve is ill-posed. It
+  bounds the `T`-range over which "one potential"
   is more than a local statement.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
