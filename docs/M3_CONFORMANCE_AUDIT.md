@@ -641,10 +641,8 @@ the factor-20 conflict this section first implied: the published route to a
 diffusion-limited interface is to pick the combination that CANCELS the kinetic
 coefficient, not to outrun the feedback loop with a huge mobility.
 
-What that combination is FOR THIS MODEL (enthalpy form, Moelans interpolation,
-variable conductivity) has to be derived -- the KR result is for the standard
-thermal model -- and that is the natural next piece of work, now with a published
-method rather than a guess.
+What that combination is FOR THIS MODEL is derived in 5.9 below -- and the answer
+is that it does NOT rescue the pre-registered parameter set.
 
 **The prefactor `3 eps` is the model-specific one and is MEASURED, not assumed.**
 The sharp-interface mobility is `v = M dF / int(phi'^2) dx` -- a pure number
@@ -652,6 +650,76 @@ times the interface width, with the number set by the double-well normalisation
 (`3W/(2 sqrt 2)` for the `(1-phi^2)^2/2` convention, `3 eps` here for
 `phi^2 (1-phi)^2`). CASE 1 pins it in situ to 0.5%, which is why it is measured
 rather than taken from a paper.
+
+#### 5.9 Thin-interface analysis for THIS model: the cancellation needs L_phi ~ 80
+
+Derived here, because 5.8's optimism ("the published route is to cancel the
+coefficient") has to be checked against this model's own numbers rather than
+assumed. It does not survive.
+
+**The mapping.** Scaling length by `eps = sqrt(2 kappa/W)` and time by the
+interface relaxation `1/(L_phi W)`, and using `kappa = W eps^2/2`:
+
+```text
+tau_tilde d_t phi = (1/2) lap phi - g'(phi) - lambda_tilde h'(phi) u
+  tau_tilde    = 1/(L_phi W)          dimensionless relaxation time
+  lambda_tilde = S_L dT / (W T_m)     dimensionless coupling
+  interface thermal diffusion time = eps^2 / alpha
+```
+
+That is the Karma-Rappel structure, so their bracket applies with the ratio of
+the interface diffusion time to the relaxation time:
+
+```text
+bracket = 1 - a2 lambda_tilde eps^2 L_phi / alpha
+bracket = 0  <=>  L_phi* = alpha / (a2 lambda_tilde eps^2)
+```
+
+**The number.** With the pre-registered set (`alpha = 1`, `S_L = 1`, `dT = 0.5`,
+`T_m = 1`, `W = 1`, `eps = 0.2`) and `a2 = 0.6267` borrowed from KR as a proxy:
+
+```text
+lambda_tilde = 0.5
+L_phi*  = 1 / (0.6267 x 0.5 x 0.04) = 79.8
+naive criterion at t_0 = 4.135     = 70.9
+measured stability ceiling         = ~3
+```
+
+**So the renormalisation RAISES the requirement (71 -> 80); it does not lower it.
+5.8's "the published route cancels the coefficient" is true as a statement about
+the model family and FALSE as a rescue for this parameter set.** And the effect
+is negligible where we can run: the bracket is 0.9937 / 0.9875 / 0.9749 / 0.9624
+at `L_phi = 0.5 / 1 / 2 / 3` -- a 0.6-3.8% correction. The 30% deviation seen in
+the racing run was the non-equilibrium profile, not this.
+
+**The lever, and why it is out of bounds.** `L_phi* = alpha T_m / (a2 S_L dT
+eps^2)`, i.e. it scales as `1/eps^2 = W/(2 kappa)`:
+
+```text
+kappa = 0.02 -> eps = 0.20  -> L_phi* = 79.8     <- pre-registered
+kappa = 0.10 -> eps = 0.45  -> L_phi* = 16.0
+kappa = 0.50 -> eps = 1.00  -> L_phi* =  3.2
+```
+
+So a wider interface WOULD bring the cancellation into reach -- but `eps = 1.0`
+is 5x wider and no longer thin against the thermal length (`2 sqrt(alpha t_f) ~
+7-9`), which is the assumption the whole comparison rests on. `kappa` is
+pre-registered and must not be retuned to make the match work (5.6).
+
+**Robustness of the conclusion.** `a2` is O(1) and model-specific -- it is a
+normalised moment of the interface profile for KR's potential and interpolation,
+not ours, and using it is a PROXY, flagged as such. The conclusion does not
+depend on its exact value: `L_phi*` scales as `1/a2`, so any O(1) `a2` leaves
+`L_phi*` in the 25-100 range, i.e. 8-30x above the measured ceiling. Deriving
+`a2` exactly for `g = phi^2(1-phi)^2` with `h = phi^2(3-2phi)` would refine a
+number that is already decisive.
+
+**What this changes.** The enabler is unchanged and is now the only one on the
+table: the semi-implicit treatment of the latent-heat coupling, which lifts the
+ceiling of ~3. With it, `L_phi ~ 80` becomes runnable, `beta` can be cancelled
+to zero, and the Stefan validation can close. Without it, no choice of the
+pre-registered parameters reaches the diffusion-limited regime -- and that is now
+a computed statement, not a pessimistic one.
 
 #### The separate change that would unlock it
 
