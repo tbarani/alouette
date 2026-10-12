@@ -1,4 +1,4 @@
-# M3 conformance audit — grand-potential against an external specification
+# M3 conformance audit: grand-potential against an external specification
 
 **Scope:** the M3 grand-potential implementation, checked against an independent integration
 specification (inspection → plan → model spec → state representation → thermodynamics → FFT
@@ -6,10 +6,10 @@ reuse → integrator → config/output/restart → diagnostics → tests → exe
 completion).
 
 **Verdict: partially conformant.** The thermodynamic core is correct and verified at exact
-values; the model is selectable and runs end-to-end; **composition conservation is now
-resolved** (finding O1: exact to machine precision for well-resolved states, with the
-state-dependent degradation mechanism identified and measured). What remains open is test
-coverage (O3), the variable-mobility path (O2), and output/restart (O4).
+values; the model is selectable and runs end-to-end; composition conservation is now resolved
+(finding O1: exact to machine precision for well-resolved states, with the state-dependent
+degradation mechanism identified and measured). What remains open is test coverage (O3), the
+variable-mobility path (O2), and output/restart (O4).
 
 **Baseline at the time of the audit:** 53/53 ctest (~300 s), zero build warnings, Doxygen
 clean, codegen baseline byte-identical for all 10 declarations, physics baseline
@@ -23,22 +23,21 @@ clean, codegen baseline byte-identical for all 10 declarations, physics baseline
 Done before any code, and recorded rather than recalled: `AGENTS.md` (environment facts,
 build/test commands, measured gotchas), `docs/AUDIT_FFT_AND_PHYSICS.md` (physics, FFT roles,
 reproduced baseline), `docs/DEVELOPMENT_PLAN.md` (the contract), `docs/HEFFTE_LIMITATION.md`
-(the rank ceiling). The unmodified baseline was built and run and its numbers recorded
+(the rank ceiling). We built and ran the unmodified baseline and recorded its numbers
 (`F = 6.27723884696` at np = 1, 2, 4).
 
 The specification's questions are all answered in `docs/DESIGN_M3_GRAND_POTENTIAL.md` §4:
 which quantities live in real vs Fourier space (real: the fields; Fourier: only the
-integrator's scratch), which are authoritative (φ and μ are fields; **c is derived**),
-whether RHS callbacks see stage or timestep states (timestep state, once per step),
-how implicit operators are represented (**spectral multipliers**, `linear_symbol`),
-scratch management (integrator-owned, reused), and how conservation is enforced and tested
-(`∇·(M∇μ)` is a divergence; see finding **O1** — it is *not* yet tested to a tolerance).
+integrator's scratch), which are authoritative (φ and μ are fields; `c` is derived),
+whether RHS callbacks see stage or timestep states (timestep state, once per step), how
+implicit operators are represented (spectral multipliers, `linear_symbol`), how scratch is
+managed (integrator-owned, reused), and how conservation is enforced and tested (`∇·(M∇μ)`
+is a divergence; see finding O1, which is *not* yet tested to a tolerance).
 
 ### 1.2 Reuse of the existing architecture (spec §2, §6, §7, §11)
 One additive virtual on `Model` (`derived_field`, defaulted to `false`) and a generated
-registry. **No** new FFT solver, **no** change to the integrator, **no** new field container,
-**no** duplicate spectral operator, **no** new indexing logic. The equations map onto the
-existing hooks:
+registry. No new FFT solver, no change to the integrator, no new field container, no duplicate
+spectral operator, no new indexing logic. The equations map onto the existing hooks:
 
 | spec term | existing hook |
 |---|---|
@@ -49,13 +48,12 @@ existing hooks:
 | `F` | `bulk_density` + `gradient_coeff` (κ=0 for μ), assembled spectrally |
 
 **The μ operator was derived, not inherited.** The specification warns against assuming a
-Cahn–Hilliard denominator is appropriate for grand-potential transport; it is not, and the
+Cahn-Hilliard denominator is appropriate for grand-potential transport; it is not, and the
 code writes `-(M/χ)k²` explicitly rather than reusing `-Mκk⁴`.
 
 ### 1.3 Model specification (spec §3)
-The implemented equations are the specification's, term for term. **The two
-parameterizations are the same up to a shift of the μ origin**, which is worth stating
-explicitly because it is easy to mistake for a discrepancy:
+The implemented equations are the specification's, term for term. The two parameterizations
+are the same up to a shift of the μ origin, which is easy to mistake for a discrepancy:
 
 ```
 spec:  omega_p(mu) = A_p - c_p_eq (mu - mu_eq) - 0.5 chi_p (mu - mu_eq)^2
@@ -66,24 +64,23 @@ here:  f_p(c) = (c - ca)^2 / (2 chi) + K_p        (parabolic, declared in JSON)
 ```
 
 Substituting `c_p_eq = ca + chi mu_eq` into the specification's form reproduces this one
-with `A_p = K_p - chi mu_eq^2/2 - ca mu_eq`. So `mu_eq` is **folded into the parameters**
-rather than named. The consequence to remember: the coexistence condition the specification
-writes as `A_alpha = A_beta` appears here as `omega_alpha(mu*) = omega_beta(mu*)` for a
-`mu*` determined by the parameters — `1/2` for the shipped declaration, **not** zero, because
-the offsets differ. That is deliberate: `mu* = 0` is the degenerate equal-offset case and
-would not exercise the offset handling.
+with `A_p = K_p - chi mu_eq^2/2 - ca mu_eq`. So `mu_eq` is folded into the parameters rather
+than named. The consequence: the coexistence condition the specification writes as
+`A_alpha = A_beta` appears here as `omega_alpha(mu*) = omega_beta(mu*)` for a `mu*`
+determined by the parameters, `1/2` for the shipped declaration and not zero, because the
+offsets differ. That is deliberate: `mu* = 0` is the degenerate equal-offset case and would
+not exercise the offset handling.
 
-Interpolation `h(phi) = phi^3(10 - 15phi + 6phi^2)` is **declared** in the JSON and
-differentiated symbolically, so `h'` cannot drift from `h`. Units: **non-dimensional by
-convention** (approved decision; real units are a prerequisite for the application layer).
+Interpolation `h(phi) = phi^3(10 - 15phi + 6phi^2)` is declared in the JSON and differentiated
+symbolically, so `h'` cannot drift from `h`. Units: **non-dimensional by convention**
+(approved decision; real units are a prerequisite for the application layer).
 
 ### 1.4 Thermodynamics through the existing interface (spec §5)
 `bulk_density`, `gradient_coeff`, `linear_symbol`, `nonlinear_symbol`, `explicit_rhs`,
-`stabilization`, `conserves_mass` — all existing virtuals. `chi_p > 0` is enforced
-implicitly by the requirement that `1/f''` be a positive constant. **No silent clipping and
-no global correction anywhere.** The inversion is closed form, and the codegen **refuses**
-to emit when `f'(c) = mu` has no single closed form, rather than burying a Newton solve in
-the inner loop.
+`stabilization`, `conserves_mass`: all existing virtuals. `chi_p > 0` is enforced implicitly
+by the requirement that `1/f''` be a positive constant. No silent clipping and no global
+correction anywhere. The inversion is closed form, and the codegen refuses to emit when
+`f'(c) = mu` has no single closed form, rather than burying a Newton solve in the inner loop.
 
 ### 1.5 Verification tests that exist (spec §10)
 **Test I (existing-model regression): PASS.** 52/52, physics baseline unchanged.
@@ -579,16 +576,16 @@ L_phi=100, S_L=1    coupled, large mobility              BLOW-UP (t~5.4)
 Each part ALONE is stable, and the growth is per-unit-time: no stabilization and
 no dt reaches it.
 
-**The MECHANISM is not established, and the attribution to a gain is doubted.**
-This section first read the result as the explicit latent-heat feedback loop with
-a gain scaling in `L_phi`. That is contradicted by the saturation: a gain
-proportional to `L_phi` must fail measurably EARLIER at `L_phi = 100` than at
-`L_phi = 30`, and both blow at `t ~ 5.4`. The competing hypothesis -- a PHYSICAL
-runaway from an initial condition inconsistent with the model's own kinetics,
-sharpening the profile below `dx` -- explains the saturation and is favoured by the
-evidence. `docs/DESIGN_MOBILITY_CEILING.md` records both, the discriminating
-evidence, and experiment E1 that decides. No scheme change is written until E1
-runs.
+**The MECHANISM is not established.** This section first read the result as the
+explicit latent-heat feedback loop with a gain scaling in `L_phi`. That reading
+is neither confirmed nor refuted: the saturation of the blow-up time at `t ~ 5.4`
+does NOT argue against it, because a two-leg loop gain saturates at the
+infinite-mobility limit -- an argument to the contrary in an earlier draft of the
+design note has been WITHDRAWN. What IS established: the `L_phi = 3` run is
+kinetics-dominated (its `dT_kin` reaches 280% of `dT`), and the NaN at
+`L_phi >= 10` is a separate observation whose cause is open.
+`docs/DESIGN_MOBILITY_CEILING.md` (rev 2) separates the two, lists the candidate
+mechanisms, and specifies E1a/E1b/E1c. No scheme change is written until they run.
 
 #### Why case 1 therefore CANNOT CLOSE with the committed model
 
@@ -723,11 +720,11 @@ number that is already decisive.
 **What this changes.** The requirement is computed and stands: `L_phi* ~ 80`, and
 no choice of the pre-registered parameters reaches the diffusion-limited regime at
 `L_phi ~ 3`. What does NOT follow is the remedy. `docs/DESIGN_MOBILITY_CEILING.md`
-shows the ceiling may not be a stability ceiling at all -- if it is a runaway from
-an IC inconsistent with the model's kinetics, then `L_phi ~ 80` may already be
-runnable (the drift number `P = v/(eps L_phi W)` is 0.013 there) and no scheme
-change is needed. Experiment E1 decides; until it runs, no scheme change is
-written.
+separates the two observations: the `L_phi = 3` racing is the model's own
+kinetics-dominated solution reached from an inconsistent IC, but it cannot explain
+the NaN at `L_phi >= 10` (the IC inconsistency there is 0.7-7% and SHRINKS while
+the blow-up gets faster). Whether `L_phi ~ 80` is runnable is exactly what E1b
+tests, and the answer is not assumed.
 
 #### The separate change that would unlock it
 

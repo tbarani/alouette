@@ -1,8 +1,8 @@
-# 02 — Ostwald ripening
+# 02: Ostwald ripening
 
-Reproduction of Marlin's benchmark `02_oswald_ripening` (note: Marlin's own
-directory name has a typo — the process is **Ostwald** ripening; the URLs below
-keep Marlin's spelling verbatim so they resolve).
+Reproduction of Marlin's benchmark `02_oswald_ripening`. Marlin's own directory
+name has a typo: the process is **Ostwald** ripening. The URLs below keep
+Marlin's spelling verbatim so they resolve.
 
 Sources (fetched, not retyped):
 
@@ -44,10 +44,9 @@ n_idx = epsilon ( cos(0.01 idx x - 4) cos((0.007 + 0.01 idx) y)
                       cos((0.031 + 0.001 idx) x - (0.004 + 0.001 idx) y) )^2
 ```
 
-Note the `n_i` reach ~1.19, outside the physical [0, 1] range. That is what the
-literal expression gives, and it is what Marlin runs too — but it means the IC
-is not a set of grain indicators, and the energy at t=0 is correspondingly
-large.
+The `n_i` reach ~1.19, outside the physical [0, 1] range. That is what the
+literal expression gives and what Marlin runs too, but it means the IC is not a
+set of grain indicators, so the energy at t=0 is correspondingly large.
 
 ## Running it
 
@@ -66,7 +65,7 @@ effective dt of `outer/2000` in `5e-7 .. 5e-3`. Running 2e6 substeps of a
 200² five-field problem is out of reach here, so the runner takes the **same
 scheme** with a fixed effective dt inside that range (`0.005`).
 
-## Result — and why this case is NOT gated
+## Result and why this case is NOT gated
 
 Measured with `dt = 0.005` to t=10:
 
@@ -78,8 +77,8 @@ Measured with `dt = 0.005` to t=10:
 
 The energy decays monotonically over the whole run.
 
-**Matching the scheme matters.** With the semi-implicit scheme alouette sat just
-*above* the top of the envelope at t=10 (2061.3 vs 2071.0 — inside, but only
+Matching the scheme matters. With the semi-implicit scheme alouette sat just
+*above* the top of the envelope at t=10 (2061.3 vs 2071.0, inside but only
 just); with Marlin's own ABM scheme it moves to 2035.0, into the interior of the
 band. That is the payoff of implementing `AdamsBashforthMoulton`, and it is why
 the runner exposes it.
@@ -87,7 +86,7 @@ the runner exposes it.
 **This case still cannot support a pass/fail comparison**, and that is a
 finding, not a gap in the work. Three measured reasons:
 
-1. **The published curves disagree by 63% at `F(0)`** — `{3698.5, 4166.1,
+1. **The published curves disagree by 63% at `F(0)`**: `{3698.5, 4166.1,
    4226.4, 5183.4, 5211.8, 5324.7, 6022.5}`. `F(0)` is just the integral of the
    initial condition: it is independent of the time integrator and only weakly
    resolution-dependent. A 63% spread means the seven codes are not solving the
@@ -96,7 +95,7 @@ finding, not a gap in the work. Three measured reasons:
 2. **The spread grows to ~100% by t ≥ 100.**
 3. **Marlin's own 02a run does not use the same integrator.** `2a.i` selects
    `[TensorSolver] type = AdamsBashforthMoulton` with `substeps = 2000` and a
-   2nd-order predictor/corrector — an explicit multistep scheme — whereas
+   2nd-order predictor/corrector, an explicit multistep scheme, whereas
    alouette (and Marlin's *01a*) use the semi-implicit update. Different
    schemes, different trajectories.
 

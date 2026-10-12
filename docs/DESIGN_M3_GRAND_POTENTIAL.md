@@ -1,6 +1,6 @@
-# Design note — M3: grand-potential, and the `Model` / schema extension it needs
+# M3 design note: grand-potential, and the `Model` / schema extension it needs
 
-**Status:** **approved** — see §7 for the five decisions and their consequences. M3 is
+**Status:** approved. See §7 for the five decisions and their consequences. M3 is
 unblocked; the unmatched-susceptibility case is now the named milestone M3b in
 `DEVELOPMENT_PLAN.md`.
 **Author:** Tommaso Barani.
@@ -12,7 +12,7 @@ how to satisfy it.
 
 ## 1. What each reference contributes
 
-**KKS (Kim, Kim & Suzuki 1999, *PRE* 60, 7186)** — identifies the defect that motivates the
+**KKS (Kim, Kim & Suzuki 1999, *PRE* 60, 7186)** identifies the defect that motivates the
 whole family. In the WBM formulation the interface carries a *single* intermediate
 composition, so the partition coefficient `k = c_s/c_l` depends on the interface width δ.
 Since δ must be ≫ the physical width to be affordable, `k` comes out wrong: **artificial
@@ -26,62 +26,63 @@ mu_alpha(c_alpha) = mu_beta(c_beta) = mu ,      c = h(phi) c_alpha + (1 - h(phi)
 The spurious WBM potential disappears, and `k` becomes δ-independent. The price is a
 **per-point nonlinear solve** for `(c_alpha, c_beta)` given `(phi, c)`.
 
-**Plapp 2011 (*PRE* 84, 031601)** — the Legendre transform. Start from the grand-potential
+**Plapp 2011 (*PRE* 84, 031601)** gives the Legendre transform. Start from the grand-potential
 functional `Omega = F - sum_i mu_i c_i` instead of `F`; the dynamical variable becomes **μ,
 not c**. This unifies both families above under one variational derivation. The
 computationally decisive consequence is in §3.
 
-**Aagesen, Gao, Schwen & Ahmed 2018 (*PRE* 98, 023309)** — the multiphase / multicomponent
+**Aagesen, Gao, Schwen & Ahmed 2018 (*PRE* 98, 023309)** is the multiphase / multicomponent
 extension, i.e. the practical formulation for grains plus bubbles. It motivates itself
 explicitly on preventing **spurious third-phase formation** at interfaces, which is a
 failure mode to test for, not to assume away.
 
-**Aagesen, Schwen & Tonks 2019 (*Comput. Mater. Sci.* 161, 35–45)** — intergranular fission
+**Aagesen, Schwen & Tonks 2019 (*Comput. Mater. Sci.* 161, 35–45)** covers intergranular fission
 gas bubbles on grain boundaries and triple junctions in UO₂. This is an **application and
 validation target, not a formulation source**: the group's grand-potential formulation is
 the 2018 paper, and their U-(Pu)-Zr bubble paper states that it uses Cahn–Hilliard. Its
-value here is the physics it pins down — lenticular bubbles, vacancy-limited growth,
-percolation → release — and one analytic anchor (§6, layer H).
+value here is the physics it pins down: lenticular bubbles, vacancy-limited growth,
+percolation → release, and one analytic anchor (§6, layer H).
 
 ### 1.1 What implementations actually do (checked, not assumed)
 
 **MOOSE's phase-field module is the closest prior art**, and it answers three of the four
 questions in §7:
 
-* *"A free energy expression has to be provided for each individual phase."* — the module's
+* *"A free energy expression has to be provided for each individual phase."* The module's
   own documentation. Per-phase free energies are not a design choice we are inventing; they
   are a requirement of the formulation, and §5.1 matches it.
 * `DerivativeParsedMaterial` *"does everything the ParsedMaterial does, plus automatic
   symbolic differentiation of the function expression"*. So the standard practice is
-  **declare f as an expression, get its derivatives symbolically, never hand-code them** —
+  **declare f as an expression, get its derivatives symbolically, never hand-code them**,
   which is what `tools/codegen_free_energy.py` already does with sympy. The schema extension
   widens an approach the project already has; it does not introduce a new one.
 * MOOSE's `GrandPotentialPFM` test declares its phases as `(0.1-cm)^2`, `(0.9-cd)^2 + 0.5`,
-  `(0.9-cs)^2` — **equal curvature, unequal offset**. That is the matched-susceptibility case
-  of §3, and it is what a mature implementation actually ships. It is also what corrected
-  this note (§3).
+  `(0.9-cs)^2`, i.e. **equal curvature, unequal offset**. That is the matched-susceptibility
+  case of §3, and it is what a mature implementation actually ships. It is also what
+  corrected this note (§3).
 * MOOSE keeps **both** routes: `KKSPhaseChemicalPotential` enforces the pointwise equality
   `dF_a/dc_a = dF_b/dc_b` with `c_a` as a *nonlinear variable* (a per-point Newton solve),
   while the grand-potential kernels avoid that solve. Having both is also the two-method
   cross-check the NIST guide recommends (§6).
 
-**Zhang, Warren & Voorhees 2025 (*PRE* 111, L022104)** — the Ω-vs-F question, now published.
-The reason Ω must not be gated on is not a subtlety, it is an **ensemble**: *"Minimizing the
-grand potential implies a different problem where a system can exchange mass with its
-surroundings at every point, leading to a condition of isochemical potential and invalidating
-mass conservation of the system."* A closed phase-field system is canonical, not
-grand-canonical — so Ω is the wrong functional for the problem we are solving, and the
-Helmholtz F is the right one. The same paper states the case for the formulation itself: the
-KKS local-equilibrium constraint *"is a nonlinear equation for general free energies and must
-be solved at each grid point and each timestep, a computationally expensive undertaking. To
-avoid this, carefully crafted free energy densities can be used"* — the grand-potential route
-exists precisely to skip that solve, which is what §3 exploits.
+**Zhang, Warren & Voorhees 2025 (*PRE* 111, L022104)** answers the Ω-vs-F question, now
+published. The reason Ω must not be gated on is not a subtlety, it is an **ensemble**:
+*"Minimizing the grand potential implies a different problem where a system can exchange
+mass with its surroundings at every point, leading to a condition of isochemical potential
+and invalidating mass conservation of the system."* A closed phase-field system is
+canonical, not grand-canonical, so Ω is the wrong functional for the problem we are
+solving, and the Helmholtz F is the right one. The same paper states the case for the
+formulation itself: the KKS local-equilibrium constraint *"is a nonlinear equation for
+general free energies and must be solved at each grid point and each timestep, a
+computationally expensive undertaking. To avoid this, carefully crafted free energy
+densities can be used"*. The grand-potential route exists precisely to skip that solve,
+which is what §3 exploits.
 
-**NIST / CHiMaD community practice** — there is a *Phase Field Method Recommended Practices*
+**NIST / CHiMaD community practice**: there is a *Phase Field Method Recommended Practices*
 guide (pages.nist.gov/pf-recommended-practices, contributors include Aagesen, Warren, Schwen,
 Guyer, Keller), whose chapters are Model Formulation, Numerical Implementation, Data
 Generation and Curation, Software Development, Problem Set-Up and Result Dissemination. Its
-verification taxonomy is adopted in §6. Note also that it names **Doxygen** as the de facto
+verification taxonomy is adopted in §6. It also names **Doxygen** as the de facto
 standard for C++ API documentation, which is what this repository now uses throughout.
 
 ## 2. The model M3 targets
@@ -119,7 +120,7 @@ That is not a detail, it is the design. Two regimes:
 |---|---|---|
 | `chi_bar` | constant | varies across the interface only |
 | μ operator | `-(M/chi) k^2`, **exactly diagonal in Fourier space** | `(1/chi_bar) div(M grad mu)`, variable-coefficient |
-| Fits the existing `linear_symbol` split? | **yes, exactly** | no — needs a lagged coefficient or an operator split |
+| Fits the existing `linear_symbol` split? | **yes, exactly** | no, needs a lagged coefficient or an operator split |
 | Inversion `c_alpha(mu)` | analytic (below) | analytic (below) |
 
 For parabolic `f_alpha`, the inversion is closed-form and the transform is trivial:
@@ -129,7 +130,7 @@ f_alpha'(c) = (c - ca)/chi_alpha = mu   =>   c_alpha(mu) = ca + chi_alpha mu
 omega_alpha(mu) = K_alpha - ca mu - chi_alpha mu^2 / 2
 ```
 
-so **no root find is needed at all** — the "local-equilibrium solve" degenerates to
+so **no root find is needed at all**. The "local-equilibrium solve" degenerates to
 evaluating two quadratics. The common-tangent condition `omega_alpha(mu) = omega_beta(mu)`
 has, in general, two roots
 
