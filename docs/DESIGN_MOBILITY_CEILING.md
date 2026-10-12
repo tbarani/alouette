@@ -155,7 +155,11 @@ was the cheap outcome, and it is ruled out.
 
 ### 5.2 If E1/E2 confirm H1: the coupled-block scheme
 
-**THIS IS THE ROUTE -- E1 excluded H2 and H3 for O2 (section 8).** What the fix CANNOT be: a symbol. A constant implicit
+**WITHDRAWN. E2 shows the fix cannot work.** E1 established H1 (section 8) and
+E2 then located the unstable eigenvalue in the SEMI-DISCRETE OPERATOR: no `dt`
+and no time-scheme constant appears in the 2x2, so no time discretisation removes
+it. See section 9. The coupled-block candidates below are kept only as a record
+of what was considered. What the fix CANNOT be: a symbol. A constant implicit
 addition cancels between the scheme's numerator and denominator exactly, which
 is why `S_phi = 5000` does nothing. The candidates, in increasing cost:
 
@@ -270,3 +274,77 @@ is a real one, and it is available now, at no further cost.
 the gate test `test_stefan.cxx` exits cleanly. The probe is a diagnostic, so this
 does not affect any recorded number, but it should be fixed before it is relied on
 in a script.
+
+
+## 9. Results: E2 -- the instability is the OPERATOR's, and 5.2 is withdrawn
+
+`tests/test_latent_stability.cxx` (ctest `latent_stability`) linearises the model
+at the interface (`phi = 1/2`, so `g'' = -1`, `h' = 1.5`) in `(dphi, dH)` on
+modes `e^{ikx}`:
+
+```text
+M11 = -L_phi (kappa k^2 + W g'' - beta h'^2)      beta = S_L^2/(T_m c_p)
+M12 = -L_phi (S_L/(T_m c_p)) h'
+M21 =  (alpha S_L h'/c_p) k^2
+M22 = -(alpha/c_p) k^2
+```
+
+**Two exact consequences.**
+
+1. **The anti-damping is NOT in the determinant.**
+   `det(M) = L_phi (alpha/c_p) k^2 (kappa k^2 + W g'')` -- the `beta h'^2` term
+   CANCELS, verified to 2e-16 relative. So this is not a free-energy instability
+   (the free energy remains a Lyapunov function of the phi dynamics alone); it is
+   a DYNAMICAL one, entering the TRACE.
+2. **It is the at-fixed-enthalpy feedback.** At fixed `H`, raising `phi` LOWERS
+   `T`, which increases the driving force for `phi -> 1`: positive feedback,
+   proportional to `L_phi`, localised where `h'` is large -- AT THE INTERFACE.
+   That is the measured signature exactly.
+
+**The trace criterion** (the exact content):
+
+```text
+tr(M) < 0  <=>  k^2 (L_phi kappa + alpha/c_p) > L_phi (1 + 2.25 beta)
+```
+
+so the trace is positive for `k < k*`, and `k*` SATURATES as `L_phi -> infinity`
+-- the measured saturation of the blow-up time.
+
+```text
+  L_phi    k* (trace band edge)     interface content k ~ 1/eps = 5.0
+     3        3.033                  STABLE
+    10        5.204                  UNSTABLE
+    30        7.806                  UNSTABLE
+   100       10.408                  UNSTABLE
+   inf       12.748                  UNSTABLE (saturates)
+```
+
+**THE ONSET IS HEURISTIC; THE MECHANISM IS NOT.** A plane-wave analysis cannot
+resolve a LOCALISED profile: the determinant also carries the Allen-Cahn band
+`kappa k^2 < W|g''|` (`k < 7.07` here), which would be violated at `k ~ 1/eps`
+even though the interface profile is a minimiser and is demonstrably stable. So
+`k*` against `k ~ 1/eps` is a heuristic comparison and the onset it gives
+(`L_phi = 9.09`) is a heuristic number -- which the MEASURED boundary (stable at
+3, unstable at 10) brackets. What is exact: the trace criterion, the determinant
+cancellation, and the mechanism's `L_phi`-proportionality, interface localisation
+and scheme-independence.
+
+**THE REACHABILITY CONCLUSION.** The thin-interface cancellation of audit 5.9
+wants `L_phi* ~ 80` for a zero kinetic coefficient. The instability onset is
+~9, far below it. So the diffusion-limited regime is UNREACHABLE for this model:
+it becomes linearly unstable well before it gets there. This is the "negative
+interface dissipation" pathology the thin-interface literature documents for
+exactly this reason.
+
+**What this rules out, and what it leaves.**
+
+- **5.1** (no scheme change) was already ruled out by E1b.
+- **5.2** (the coupled-block scheme) is WITHDRAWN: the unstable eigenvalue is the
+  operator's, so no time discretisation removes it. Implementing it would have
+  lifted nothing.
+- **5.3** (resolution) is not the mechanism either: the growth is an operator
+  eigenvalue, not the state leaving the representable manifold.
+- What is LEFT is a MODEL-level change: the `beta h'^2` term in the trace is what
+  destabilises, and it comes from relaxing `phi` at fixed TEMPERATURE while the
+  enthalpy is the conserved variable. That is a model question, not a scheme one,
+  and it is the honest next item.

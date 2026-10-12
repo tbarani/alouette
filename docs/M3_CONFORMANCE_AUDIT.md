@@ -265,12 +265,12 @@ a GPU test.
 ## 3. What this audit changed
 
 1. **The model was not selectable.** `make_model` in `src/cli/main.cxx` was a hand-written
-   if-chain, and **five of nine** declarations were unreachable — including both
-   cross-validation benchmarks. Pre-existing, not introduced by M3; M3 added a sixth. Fixed
+   if-chain, and five of nine declarations were unreachable, including both cross-validation
+   benchmarks. Pre-existing, not introduced by M3; M3 added a sixth. Fixed
    as a class: `tools/codegen_registry.py` generates the registry from the declarations, and
    the "unknown model name" message now lists what is available. All 10 now run.
 2. **`c` is now reported.** The CLI prints the mean of a model's `derived_field("c")` when it
-   provides one. Without it there was no way to see composition at all — which is how O1
+   provides one. Without it there was no way to see composition at all, which is how O1
    stayed invisible.
 3. Reintroduced and re-fixed a `-Wcomment` (`free_energies/*.json` inside a generated
    comment).
@@ -291,7 +291,7 @@ conclusion "the loop sets no dt limit" withheld.
 
 1. **A functional mismatch in my own table.** `measured` is a PER-STEP rate,
    `(final/initial)^(1/N)`. `|R^N v0|` is a TOTAL. I compared the two directly.
-   `measured^N` equals `|R^N v0|` to ~1e-9 at every `dt` -- the scheme *is* `R`.
+   `measured^N` equals `|R^N v0|` to ~1e-9 at every `dt`, the scheme *is* `R`.
    The review's candidate "the observable" was the answer.
 2. **A sign error in `A11`.** `n_phi = -L_phi[...]`, so
    `dn_phi/dphi|_H = -L_phi (S_L/T_m) h' dT/dphi|_H = -0.6 * (-0.6) = +0.36`.
@@ -301,7 +301,7 @@ conclusion "the loop sets no dt limit" withheld.
 3. **A wrong criterion, corrected by the review.** The first version called the
    base state unstable because `max|lambda| > 1`; the criterion is `Re(lambda) >
    0`. (The `A11` error above meant the review's own corrected value was also
-   off -- both are now fixed and agree with the trajectory.)
+   off; both are now fixed and agree with the trajectory.)
 
 **The instrument that closed it**: dump the complex `(phi_hat, H_hat)` amplitudes
 every step and overlay `R^n v0`. Step 1 matches to 5e-9, and the agreement holds
@@ -328,7 +328,7 @@ coupling's error, and the `dt` the model should be run at, are now both
 quantified.
 
 **THESE RATIOS ARE `T_f`-SPECIFIC.** The near-neutral eigenvalue is
-`lambda_1 = -0.02445671` -- a relaxation time of ~41 in these units -- so over
+`lambda_1 = -0.02445671`, a relaxation time of ~41 in these units, so over
 `T_f = 0.4` that mode has barely decayed and is still in its transient. The
 comparison is like-for-like at each `dt`, which is what the `dt` trend needs, but
 the *quoted* number belongs to this `T_f`. Running the same scan at `10 T_f` will
@@ -341,7 +341,7 @@ did.
 > `k = 1`), the explicit `phi <-> T` coupling contributes <= 0.5% amplitude error
 > per `T_f`, measured against the scheme's own continuum.
 
-Not "no limit" -- a bounded error, at a stated `T_f`, against a derived reference.
+Not "no limit". A bounded error, at a stated `T_f`, against a derived reference.
 **Scoped to the scan state deliberately**: a Stefan interface has a larger driving
 force and different local eigenvalues, so this is not a model-wide bound and must
 not be quoted as one.
@@ -372,7 +372,7 @@ than by guessing which to attack first.
 **The linearisation now has a regression gate.** The `A11` sign error moved an
 eigenvalue from `-0.38` to `+0.34`: a stability flip, not a drift. That makes the
 linearisation load-bearing for every stability conclusion drawn from it, and it
-had no gate -- three review rounds were spent finding it. `thermal.phase_field`
+had no gate; three review rounds were spent finding it. `thermal.phase_field`
 now asserts the independently computed `Re lambda_max`, `trace(J)` and `det(J)`,
 plus the `trace = sum` / `det = product` invariants, against hard-coded documented
 values. It also asserts that the margin is thin (`|Re lambda| < 0.05`), so the
@@ -722,9 +722,16 @@ number that is already decisive.
 
 **What this changes.** The requirement is computed and stands: `L_phi* ~ 80`, and
 no choice of the pre-registered parameters reaches the diffusion-limited regime at
-`L_phi ~ 3`. What does NOT follow is the remedy. E1 RAN, and `L_phi ~ 80` is NOT runnable with the committed
-scheme: the instability is real, seed-independent and excluded from being the IC
-or aliasing. The coupled-block treatment (design note 5.2) is the route. A usable
+`L_phi ~ 3`. What does NOT follow is the remedy. E1 AND E2 RAN. `L_phi ~ 80` is NOT reachable -- but NOT because
+of the scheme. The local linearisation at the interface (ctest `latent_stability`)
+puts the unstable eigenvalue in the SEMI-DISCRETE OPERATOR: the anti-damping
+`beta h'^2` cancels exactly from the determinant and appears only in the TRACE, so
+it is a dynamical instability of the at-fixed-enthalpy feedback, with no dt or
+scheme constant in it. The trace band edge saturates as `L_phi -> infinity`,
+matching the measured saturation, and the heuristic onset (~9 at the interface
+scale `k ~ 1/eps`) is bracketed by the measured boundary (stable at 3, unstable
+at 10). The coupled-block treatment is therefore WITHDRAWN: it would lift
+nothing. A usable
 by-product: `L_phi = 3` with a kinetically-consistent IC is stable with a proper
 interface, so a WEAK Stefan validation (a 14.6% quasi-steady kinetic correction in
 the target) is available now.

@@ -470,3 +470,10 @@ set_tests_properties(stefan.validation PROPERTIES TIMEOUT 1200)
 # Takes its knobs on the command line so the variants run CONCURRENTLY.
 add_executable(test_stefan_probe test_stefan_probe.cxx)
 target_link_libraries(test_stefan_probe PRIVATE alouette_core)
+
+# --- the latent-heat feedback's linear stability at the interface ------------
+# E2 of docs/DESIGN_MOBILITY_CEILING.md: the coupled model is linearly unstable
+# above a critical mobility, and the unstable eigenvalue belongs to the
+# SEMI-DISCRETE OPERATOR, so no time scheme can remove it.
+alouette_add_pf_test(test_latent_stability)
+add_test(NAME latent_stability COMMAND test_latent_stability)
