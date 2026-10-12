@@ -102,18 +102,18 @@ L022104 (2025)).
 
 ## 2. Open findings
 
-### O1 — Composition conservation. **RESOLVED — exact by construction (Option A).**
+### O1: Composition conservation. **RESOLVED: exact by construction (Option A).**
 
 **Superseded by the move to Option A.** The table below was measured with Option B
 (evolve phi and mu); Option A has since been implemented, and it conserves composition to
-**machine precision regardless of the initial condition** — the noisy case that gave 5.75e-5
-under Option B now gives **4.45e-16**. The mechanism: Option A's equation has no `dphi/dt`
+**machine precision regardless of the initial condition**: the noisy case that gave 5.75e-5
+under Option B now gives 4.45e-16. The mechanism: Option A's equation has no `dphi/dt`
 term, and `dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)` is two constant-coefficient
 Laplacians, so the k = 0 mode is untouched by construction. The Option B measurement is kept
 below because it is what motivated the change.
 
-**Resolved by `tests/test_m3_transport.cxx` (`m3.transport_conservation`), which replaces the
-confounded measurement with two controlled configurations plus the audit's own.**
+Resolved by `tests/test_m3_transport.cxx` (`m3.transport_conservation`), which replaces the
+confounded measurement with two controlled configurations plus the audit's own.
 
 | configuration | relative mass drift | what it isolates |
 |---|---|---|
@@ -124,7 +124,7 @@ confounded measurement with two controlled configurations plus the audit's own.*
 **The transport is exactly conservative.** `dc/dt = div(M grad mu)` is a divergence, the
 k = 0 mode is never touched, and the measured drift is machine precision. There is no bug.
 
-**The coupling cancels exactly for smooth states** — drift 0.0 — and the audit's 6.4e-7
+**The coupling cancels exactly for smooth states** (drift 0.0), and the audit's 6.4e-7
 appears only with a white-noise initial condition. The mechanism is a **dealiasing
 asymmetry**: the φ update's *implicit* part is applied to every mode by the spectral linear
 symbol, while the *explicit* sources (including the `dφ/dt` fed into the μ equation) are
@@ -143,67 +143,66 @@ composition *by construction*, independent of dealiasing. If a future configurat
 guaranteed mass budget rather than a state-dependent one, Option A is the answer and this
 measurement is the argument for it.
 
-The decay rate was also verified: `rate(dt) -> D k^2` with an error ratio of **0.547** when
+We also verified the decay rate: `rate(dt) -> D k^2` with an error ratio of 0.547 when
 `dt` halves, i.e. first order as expected. Gating on an absolute closeness to the analytic
 rate would have failed a correct first-order scheme; the gate is on the convergence ratio.
 
-### O9 — The generated `c_eq(phi)` was missing a parenthesis. **FIXED.**
+### O9: The generated `c_eq(phi)` was missing a parenthesis. **FIXED.**
 
-Found by test F, and it caused **three** symptoms at once:
+Found by test F, and it caused three symptoms at once:
 
 * `c_eq = h_a*ca + h_b*cb` was emitted as `A*ca + 1 + (-B)*cb` instead of
   `A*ca + (1-B)*cb`, because the substituted `h_b` (a SUM) was not parenthesised. That is a
-  `+0.2` error in `c_eq`, i.e. **`mu` recovered 0.4 away from its true value**.
+  `+0.2` error in `c_eq`, i.e. `mu` recovered 0.4 away from its true value.
 * the interface test: `mu` drifted by 0.407 and an equilibrium interface collapsed;
 * the transport test's coupled case: `explicit_rhs[phi]` had a constant `+2.25` offset, so
   the phase driving force was wrong and `phi` did not move at all.
 
-After the fix: `mu` deviation **7.7e-8** (was 0.407), `sigma` holds at 0.33334 (analytic
+After the fix: `mu` deviation 7.7e-8 (was 0.407), `sigma` holds at 0.33334 (analytic
 1/3), `c` no longer redistributes, and `phi` moves as it should. The residual 7.7e-8 is a
-discretisation artefact of the test's initial condition, not a structural failure — it does
+discretisation artefact of the test's initial condition, not a structural failure: it does
 not grow and it shrinks as the profile settles.
 
 **Lesson worth keeping:** the parenthesisation bug was invisible to every test that used a
 UNIFORM state, because there `c_eq` is constant and a constant offset in `c_eq` shifts `mu`
-uniformly — which is still a uniform `mu`. Only a NON-uniform configuration exposed it. That
+uniformly, which is still a uniform `mu`. Only a NON-uniform configuration exposed it. That
 is the argument for test F in one sentence.
 
-### O2 — Variable mobility is not implemented. **Open, and the reason is now precise.**
+### O2: Variable mobility is not implemented. **Open, and the reason is now precise.**
 
 The transport is emitted with a CONSTANT `M`. With `M(x)` the reference split is
 **no longer exact**: `-k^2 FT(M mu) = lap(M mu)`, whereas the physics is
 `div(M grad mu) = M lap mu + grad M . grad mu`. The two differ by
-`grad M . grad mu`, which is a real-space product of two gradients — not
-expressible as a diagonal symbol applied to a pointwise function, which is the
-only operator the framework offers.
+`grad M . grad mu`, which is a real-space product of two gradients, not expressible as a
+diagonal symbol applied to a pointwise function, which is the only operator the framework
+offers.
 
 This is the treatment M3b was *wrongly* scoped to need. M3b needed nothing (see
 `docs/DESIGN_M3_GRAND_POTENTIAL.md` §7); SP-03 is where it actually bites. Spec
-SP-03 is reported `untested` in `build/m3_results.json`, not passed.
-The specification requires `J = -M grad(mu)` with real-space multiplication and explicitly
-forbids `M*laplacian(mu)` for spatially varying `M`. The shipped model has **constant** `M`,
-so its symbol is legitimately constant-coefficient — but the variable-`M` path does not
-exist, and test D does not exist. This is the same class as M3b (the variable-coefficient μ
-operator) and belongs with it.
+SP-03 is reported `untested` in `build/m3_results.json`, not passed. The specification
+requires `J = -M grad(mu)` with real-space multiplication and explicitly forbids
+`M*laplacian(mu)` for spatially varying `M`. The shipped model has constant `M`, so its
+symbol is legitimately constant-coefficient, but the variable-`M` path does not exist, and
+test D does not exist. This is the same class as M3b (the variable-coefficient μ operator)
+and belongs with it.
 
-### O3 — The specification's tests. **RESOLVED — all of them now exist.**
+### O3: The specification's tests. **RESOLVED: all of them now exist.**
 **C and E are now implemented** (`m3.transport_conservation`): single-phase diffusion with
 `D = M/chi` and first-order rate convergence (ratio 0.547), and coupled closed-system
 conservation. Still missing: B (homogeneous evolution against a local ODE), D (the
 variable-mobility operator, which O2 blocks), F (the equilibrium interface profile and
 σ = √(2κW)/6), G (MPI consistency for this model), H (restart for this model).
 
-### O4 — Derived fields in output; restart. **RESOLVED.**
+### O4: Derived fields in output; restart. **RESOLVED.**
 
 Restart IS now tested for this model (`m3.io_pa`, spec IO-01/02): np=1 restart is
 bit-for-bit identical to the uninterrupted run, a checkpoint written on 1 rank
 reads back on 2, the derived `mu` reconstructs identically after the reload, and
 a checkpoint from a different model is refused.
 
-The CLI now reports the derived `mu` (it previously hardcoded `"c"` and printed
-NOTHING for every grand-potential model — the one quantity such a run most needs
-to see, silently absent). It also guards its diagnostics by rank; at np=2 every
-line used to print twice.
+The CLI now reports the derived `mu`. It previously hardcoded `"c"` and printed NOTHING for
+every grand-potential model, the one quantity such a run most needs to see, silently absent.
+It also guards its diagnostics by rank; at np=2 every line used to print twice.
 
 **D2 is now done.** `OutputSeries::add_derived(name, model, u)` writes a computed field
 into the SAME frames, and the CLI registers `mu` for any model that provides it. Verified
@@ -215,29 +214,29 @@ Registering a caller-owned buffer would work until someone forgot to refill it, 
 **stale array is indistinguishable from a physical one** in ParaView. `io.derived_field`
 pins the freshness: frame 1's `mu` is checked against frame 1's state (and against an
 independent constitutive inversion, to roundoff), and the test reports that a stale
-frame-0 buffer would differ from the truth by 5.6e-2 — so the check has teeth.
+frame-0 buffer would differ from the truth by 5.6e-2, so the check has teeth.
 
-`scripts/verify_vti.sh` was also extended: it checked only `GetScalars()`, so it would have
-**passed a frame that silently dropped the other arrays** — which is exactly what a
+We also extended `scripts/verify_vti.sh`: it checked only `GetScalars()`, so it would have
+**passed a frame that silently dropped the other arrays**, which is exactly what a
 multi-array frame is for. It now requires every declared `DataArray` to come back from the
 real reader.
 `derived_field("c")` now feeds a CLI diagnostic, but `OutputSeries` writes fields only, so a
 grand-potential run's ParaView output has φ and μ and no composition. Restart stores φ and μ
-and reconstructs `c` correctly by construction — but that is an argument, not a test.
+and reconstructs `c` correctly by construction, but that is an argument, not a test.
 
-### O5 — Diagnostics are incomplete. **Open.**
+### O5: Diagnostics are incomplete. **Open.**
 Present: `c` mean, `F`. Missing from spec §9: max constitutive residual `|c - c(phi,mu)|`,
 min/max of φ, c, μ, minimum susceptibility and mobility, non-finite detection, and a
 *scaled* mass-drift measure.
 
-### O6 — The conserved/non-conserved classification is INERT. **Documentation fix.**
+### O6: The conserved/non-conserved classification is INERT. **Documentation fix.**
 `n_nonconserved`, `n_conserved` and `conserves_mass` are consumed only by the CLI's printed
-label and by tests — **the integrator never reads them**, because a model writes both
+label and by tests, but **the integrator never reads them**, because a model writes both
 symbols explicitly. So declaring μ "non-conserved" has no functional consequence at all.
 `DESIGN_M3_GRAND_POTENTIAL.md` §5.4 says the classification "only selects the L/P shape",
 which understates it. The design note should say the classification is *descriptive*.
 
-### O7 — Deviations from the specification's assumptions. **Documentation only.**
+### O7: Deviations from the specification's assumptions. **Documentation only.**
 - **State representation: Option B was chosen** (evolve φ and μ), where the specification
   prefers Option A (evolve φ and c) "when the framework already has suitable conserved-field
   infrastructure and thermodynamic inversion is well posed". Both conditions arguably hold
@@ -245,7 +244,7 @@ which understates it. The design note should say the classification is *descript
   operator **constant-coefficient and exactly diagonal**, whereas Option A puts a
   composition-dependent inversion and the transport in the way of that property. This is a
   defensible choice but it is a **deviation from the stated preference** and the specification
-  asks for the choice to be documented — it is, but it should also be revisited if O1 proves
+  asks for the choice to be documented. It is, but it should also be revisited if O1 proves
   to be a real conservation defect, since Option A conserves `c` by construction.
 - **The framework is c2c, not r2c.** The specification assumes r2c/Hermitian storage; there
   is no half spectrum and no Nyquist column here. Not a defect, but the spec's §6 checklist
@@ -253,9 +252,9 @@ which understates it. The design note should say the classification is *descript
 - **The specification says "do not store phi, c and mu as three independently updated state
   variables."** Only φ and μ are stored; `c` is derived, and the constitutive relation
   `c = c(phi,mu)` holds by construction at every evaluation. Conformant.
-- **`--check` mode** exists so declarations can be validated without emitting.
+- `--check` mode exists so declarations can be validated without emitting.
 
-### O8 — Not verifiable here. **Unclaimed.**
+### O8: Not verifiable here. **Unclaimed.**
 No GPU (M7 unclaimed, no device path exercised). No multi-node or ≥1024-rank run. No
 experimental data and no BISON coupling. The model uses the same host execution path as the
 existing models and adds no host/device transfer, but that is a statement about the code, not
@@ -576,16 +575,20 @@ L_phi=100, S_L=1    coupled, large mobility              BLOW-UP (t~5.4)
 Each part ALONE is stable, and the growth is per-unit-time: no stabilization and
 no dt reaches it.
 
-**The MECHANISM is not established.** This section first read the result as the
+**The MECHANISM IS NOW ESTABLISHED (E1, design note section 8).** This section first read the result as the
 explicit latent-heat feedback loop with a gain scaling in `L_phi`. That reading
 is neither confirmed nor refuted: the saturation of the blow-up time at `t ~ 5.4`
 does NOT argue against it, because a two-leg loop gain saturates at the
 infinite-mobility limit -- an argument to the contrary in an earlier draft of the
-design note has been WITHDRAWN. What IS established: the `L_phi = 3` run is
-kinetics-dominated (its `dT_kin` reaches 280% of `dT`), and the NaN at
-`L_phi >= 10` is a separate observation whose cause is open.
-`docs/DESIGN_MOBILITY_CEILING.md` (rev 2) separates the two, lists the candidate
-mechanisms, and specifies E1a/E1b/E1c. No scheme change is written until they run.
+design note has been WITHDRAWN. The two observations were separated and
+resolved: the `L_phi = 3` racing is the INITIAL CONDITION (a kinetically-consistent
+IC removes it entirely -- stable, proper 5-cell profile, overshoot 1e-6), and the
+NaN at `L_phi >= 10` is NOT (the same consistent IC still blows up, with a delay
+that scales with the seed and vanishes as the seed does, so the instability is
+seed-independent). Turning the 2/3 dealiasing OFF changes the blow-up time by
+nothing and the growth is interface-localised (`d2out/d2in` 0.67-0.73), which
+excludes aliasing. So the NaN IS an instability of the explicitly coupled system.
+`docs/DESIGN_MOBILITY_CEILING.md` (rev 3) records the experiments and the numbers.
 
 #### Why case 1 therefore CANNOT CLOSE with the committed model
 
@@ -719,12 +722,12 @@ number that is already decisive.
 
 **What this changes.** The requirement is computed and stands: `L_phi* ~ 80`, and
 no choice of the pre-registered parameters reaches the diffusion-limited regime at
-`L_phi ~ 3`. What does NOT follow is the remedy. `docs/DESIGN_MOBILITY_CEILING.md`
-separates the two observations: the `L_phi = 3` racing is the model's own
-kinetics-dominated solution reached from an inconsistent IC, but it cannot explain
-the NaN at `L_phi >= 10` (the IC inconsistency there is 0.7-7% and SHRINKS while
-the blow-up gets faster). Whether `L_phi ~ 80` is runnable is exactly what E1b
-tests, and the answer is not assumed.
+`L_phi ~ 3`. What does NOT follow is the remedy. E1 RAN, and `L_phi ~ 80` is NOT runnable with the committed
+scheme: the instability is real, seed-independent and excluded from being the IC
+or aliasing. The coupled-block treatment (design note 5.2) is the route. A usable
+by-product: `L_phi = 3` with a kinetically-consistent IC is stable with a proper
+interface, so a WEAK Stefan validation (a 14.6% quasi-steady kinetic correction in
+the target) is available now.
 
 #### The separate change that would unlock it
 

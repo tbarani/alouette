@@ -1,6 +1,6 @@
-# Design note — M8: the Python interface, and the embedding contract it needs
+# M8 design note: the Python interface, and the embedding contract it needs
 
-**Status:** **proposed** — see §6 for the six decisions and their consequences. The milestone
+**Status:** proposed. See §6 for the six decisions and their consequences. The milestone
 itself is already in the contract: `DEVELOPMENT_PLAN.md` §M8 was amended (2026-10) to pull the
 Python interface forward to the next active milestone.
 **Author:** Tommaso Barani.
@@ -17,46 +17,46 @@ shutdown contract, the transfer layer, the exact type surface).
 
 The prior art splits on exactly one axis, and it is the axis the embedding decision lives on:
 
-* **In-process SPMD bindings** — the Python module is imported by *every rank* of the same
+* **In-process SPMD bindings**: the Python module is imported by *every rank* of the same
   `mpirun` job, and the heavy work happens in the C++ layer underneath.
   **pyAMReX** (WarpX) is the strongest production example: pybind11 bindings of an
   MPI-parallel block-structured AMR code, numpy views over distributed data, SPMD under
-  `mpirun`. It demonstrates the fact that matters most to us: **the GIL does not stand in the
-  way of multi-rank parallelism**, because the ranks are processes and the solver work is in
-  C++ — the GIL only serialises the thin script layer on each rank.
+  `mpirun`. The fact that matters most to us: **the GIL does not stand in the way of
+  multi-rank parallelism**. The ranks are processes and the solver work is in C++, and the
+  GIL only serialises the thin script layer on each rank.
   **FEniCS/dolfinx** is the API-shape reference: every rank constructs the same objects over
   its own piece of the distributed problem, data access is local-by-default with an explicit
   gather idiom, and the rank-0-only output pattern is the documented norm. Its bindings also
-  moved pybind11 → nanobind without changing the user-facing API — evidence for keeping the
+  moved pybind11 → nanobind without changing the user-facing API, evidence for keeping the
   Python surface small and stable, so the binding technology remains a replaceable detail.
-* **Out-of-process drivers** — Python writes an input file, launches the solver binary, and
+* **Out-of-process drivers**: Python writes an input file, launches the solver binary, and
   reads results back from files. **AMITEX_FFTP** works this way (Python scripts drive the
   solver), and **Marlin** is effectively in this camp too: a MOOSE app driven by input files,
   with Python used around the run for post-processing published outputs. This model makes MPI
-  invisible, which is genuinely friendlier — and it forecloses the one thing M8 exists for:
+  invisible, which is genuinely friendlier, and it forecloses the one thing M8 exists for:
   *live* numpy access to the fields, ICs computed in numpy, per-step analysis without a
   round-trip through disk or a C++ rebuild. That is the trade this note decides (§6,
   decision 1), not an oversight on AMITEX's part.
 * **Python-first research codes.** **µSpectre** (already in this project's prior-art list as a
   cross-validation target for the mechanics path) is designed Python-first: the user-facing
-  API is Python, the numerics are C++. It is the strongest evidence for the *timing* decision
-  — for a research code, the Python surface tends to become the primary interface, which is
+  API is Python, the numerics are C++. It is the strongest evidence for the *timing* decision:
+  for a research code, the Python surface tends to become the primary interface, which is
   an argument for building it while the core is closed rather than last.
 
 **mpi4py** plays two specific roles here, neither of them "the way users do MPI":
 
 * it is the **embedding-ownership test case**: it initialises MPI *before* our `init()` runs,
   which is precisely the scenario `Runtime`'s ownership tracking was built for
-  (`CODE_AUDIT.md` §2.3, closed and pinned by `runtime.init_contract`) — M8 turns that C++
+  (`CODE_AUDIT.md` §2.3, closed and pinned by `runtime.init_contract`), and M8 turns that C++
   guard into an end-to-end Python gate (§5 G);
-* it is the **documented escape hatch** for a user who needs MPI beyond alouette's surface —
+* it is the **documented escape hatch** for a user who needs MPI beyond alouette's surface,
   same `MPI_COMM_WORLD`, so mixing is legal and supported by the ownership rule.
 
 **pybind11** itself contributes three mechanisms this design leans on, plus one version fact.
 The mechanisms: `py::array_t` numpy integration with a **base object** (zero-copy views that
 keep their owner alive), `py::keep_alive<Nurse, Patient>()` (exactly the "must outlive"
 discipline our headers already document for `Model`/`OutputSeries`), and GIL policies (which
-v1 deliberately does **not** use — §4.5). The version fact is a measured constraint, not a
+v1 deliberately does **not** use, see §4.5). The version fact is a measured constraint, not a
 choice: the spack env Python is **3.14.5**, and the pybind11 2.13.x line supports at most
 Python 3.13, so the binding is built against the **3.x line** (`py-pybind11@3`); the exact
 minimum workable version is an M8.0 measurement, not an assumption. numpy is the 2.x line
@@ -66,7 +66,7 @@ minimum workable version is an M8.0 measurement, not an assumption. numpy is the
 
 Four facts determine the design. Each is either measured already or is pinned by a gate.
 
-**Fact 1 — the version pairing is a constraint.** Env Python 3.14.5 → pybind11 3.x (above);
+**Fact 1: the version pairing is a constraint.** Env Python 3.14.5 → pybind11 3.x (above);
 numpy 2.x. M8.0's hello-world module build *is* the measurement, and it precedes any binding
 code — the same "fail early on dependencies" pattern M0 used for heFFTe/MGIS.
 

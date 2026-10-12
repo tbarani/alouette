@@ -1,4 +1,4 @@
-# Plan Review — `docs/DEVELOPMENT_PLAN.md`
+# Plan Review: `docs/DEVELOPMENT_PLAN.md`
 
 Status: **CLOSED**. All questions answered; agreed changes are folded into
 `docs/DEVELOPMENT_PLAN.md`. This file is the historical record of the critical review

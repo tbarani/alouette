@@ -7,6 +7,11 @@
  *        discriminate them, to run BEFORE any scheme change.
  * \author Tommaso Barani
  *
+ * Revision 3. E1a/E1b/E1c have RUN (section 8). The answer is H2 for O1 and H1
+ * for O2, with H3 excluded: the racing is the initial condition and the NaN is
+ * not. The contingent design is therefore 5.2, and 5.1's cheap outcome is
+ * unavailable.
+ *
  * Revision 2. The first draft made the evidence "favour" a physical runaway over
  * a numerical gain, on the strength of a saturation argument that does not hold
  * (section 3). It also used the mobility relation in a regime where it is
@@ -145,14 +150,12 @@ extension of an existing gate, not a new method.
 
 ### 5.1 If E1 shows stability at high mobility: no scheme change
 
-The ceiling was an IC artifact; the Stefan validation closes at `L_phi ~ 80`
-(with `P = 0.013` there, the profile is comfortably quasi-equilibrium), and the
-kinetic correction is 0.9% -- the pre-registered target holds to within its own
-accuracy. This is the cheapest outcome and E1b is the test of it.
+**UNAVAILABLE -- E1b came back unstable (section 8).** Kept for the record: this
+was the cheap outcome, and it is ruled out.
 
 ### 5.2 If E1/E2 confirm H1: the coupled-block scheme
 
-Then, and only then. What the fix CANNOT be: a symbol. A constant implicit
+**THIS IS THE ROUTE -- E1 excluded H2 and H3 for O2 (section 8).** What the fix CANNOT be: a symbol. A constant implicit
 addition cancels between the scheme's numerator and denominator exactly, which
 is why `S_phi = 5000` does nothing. The candidates, in increasing cost:
 
@@ -203,3 +206,67 @@ code is written before the experiments run.**
   correct kinetics-dominated solution. A validation at `L_phi = 3` with the
   corrected target is legitimate but weak (a 23.6% quasi-steady correction); the
   strong result needs E1b to come back stable.
+
+
+## 8. Results: E1 implemented
+
+`tests/test_stefan_probe.cxx` implements E1a/E1b/E1c: the kinetically-consistent
+initial condition (a one-line fixed point for `lam_eff`, `dT_kin`, `t_0`), the
+interface-localised-versus-global classification (the discrete second difference
+inside and outside the band), and the dealiasing knob. All seven runs concurrent.
+
+```text
+E1a  L=3   consistent IC   STABLE to t=12
+       lam_eff=0.340313  dT_kin=0.073114 (14.6% of dT)  t_0=6.6867
+       overshoot 9.6e-07   d2out/d2in = 0.846   profile stays ~5 cells
+
+E1b  L=10  consistent IC   NaN at t=8.500     (ORIGINAL IC: 8.000)
+E1b  L=30  consistent IC   NaN at t=5.699     (ORIGINAL IC: 5.446)
+E1b  L=100 consistent IC   NaN at t=5.524     (ORIGINAL IC: ~5.4)
+E1c  L=30  dealiasing OFF  NaN at t=5.699     -- IDENTICAL to dealiasing ON
+E1c  L=100 dealiasing OFF  NaN at t=5.524     -- IDENTICAL to dealiasing ON
+     classification at every blow-up: d2out/d2in = 0.675-0.726, i.e. LOCALISED
+```
+
+**O1 is H2, confirmed.** The consistent IC removes the racing entirely: stable,
+a proper ~5-cell interface, overshoot 1e-6, against the 280%-of-`dT` kinetic
+undercooling the inconsistent IC produced. The racing was the IC, exactly as
+hypothesised, and this is the note's one fully closed item.
+
+**O2 is NOT the IC.** The consistent IC still blows up at every mobility, and the
+delay it buys SCALES WITH THE SEED and vanishes as the seed vanishes:
+
+```text
+  L_phi    seed (dT_kin)    delay bought by the consistent IC
+     10       7.1% of dT     0.50 time units
+     30       2.4%           0.25
+    100       0.7%           0.12
+```
+
+so the blow-up time converges to ~5.5 as the seed goes to zero. A seed-INDEPENDENT
+instability is the signature of a genuine linear instability amplifying roundoff,
+not of a runaway. (And H2 had no mechanism at `L_phi = 100` in any case: `dT_kin`
+is 0.7% and `P = 0.0021`, so the steady state is diffusion-limited.)
+
+**H3 is excluded, two independent ways.** Turning the 2/3 dealiasing OFF changes
+the blow-up time by NOTHING (5.699 vs 5.699; 5.524 vs 5.524), so truncated-mode
+aliasing is not the mechanism. And the classification ratio `d2out/d2in` is
+0.67-0.73 at every blow-up -- below 1, i.e. the growth is localised in the
+interface band and NOT global ringing.
+
+**Conclusion: O2 is H1.** A seed-independent, interface-localised instability of
+the explicitly coupled system, whose blow-up time saturates in `L_phi` (5.70 at
+30, 5.52 at 100, the difference being `t_0`). Section 5.2 is the route to
+`L_phi ~ 80`; 5.1 is ruled out; 5.3 is excluded. Note that the saturation is now
+SUPPORTED rather than argued away -- the seed-independence is what makes it a
+property of the operator rather than of the data.
+
+**A usable by-product.** `L_phi = 3` with the consistent IC is now a stable
+configuration with a proper interface, `dT_kin` = 14.6% of `dT`. That is a WEAK
+Stefan validation (the target needs the quasi-steady kinetic correction) but it
+is a real one, and it is available now, at no further cost.
+
+**Wart, recorded.** The probe aborts during shutdown (after the verdict prints);
+the gate test `test_stefan.cxx` exits cleanly. The probe is a diagnostic, so this
+does not affect any recorded number, but it should be fixed before it is relied on
+in a script.

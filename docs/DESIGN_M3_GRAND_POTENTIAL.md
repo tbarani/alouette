@@ -57,10 +57,10 @@ questions in §7:
   which is what `tools/codegen_free_energy.py` already does with sympy. The schema extension
   widens an approach the project already has; it does not introduce a new one.
 * MOOSE's `GrandPotentialPFM` test declares its phases as `(0.1-cm)^2`, `(0.9-cd)^2 + 0.5`,
-  `(0.9-cs)^2`, i.e. **equal curvature, unequal offset**. That is the matched-susceptibility
+  `(0.9-cs)^2`, i.e. equal curvature, unequal offset. That is the matched-susceptibility
   case of §3, and it is what a mature implementation actually ships. It is also what
   corrected this note (§3).
-* MOOSE keeps **both** routes: `KKSPhaseChemicalPotential` enforces the pointwise equality
+* MOOSE keeps both routes: `KKSPhaseChemicalPotential` enforces the pointwise equality
   `dF_a/dc_a = dF_b/dc_b` with `c_a` as a *nonlinear variable* (a per-point Newton solve),
   while the grand-potential kernels avoid that solve. Having both is also the two-method
   cross-check the NIST guide recommends (§6).
@@ -82,7 +82,7 @@ which is what §3 exploits.
 guide (pages.nist.gov/pf-recommended-practices, contributors include Aagesen, Warren, Schwen,
 Guyer, Keller), whose chapters are Model Formulation, Numerical Implementation, Data
 Generation and Curation, Software Development, Problem Set-Up and Result Dissemination. Its
-verification taxonomy is adopted in §6. It also names **Doxygen** as the de facto
+verification taxonomy is adopted in §6. It also names Doxygen as the de facto
 standard for C++ API documentation, which is what this repository now uses throughout.
 
 ## 2. The model M3 targets
@@ -158,8 +158,9 @@ The Allen–Cahn driving force is then
 sum_alpha h_alpha'(phi) omega_alpha(mu) = h_alpha'(phi) [ (K_alpha - K_beta) + (cb - ca) mu ]
 ```
 
-which **vanishes exactly at `mu*`** and is linear in `mu - mu*` — the correct physics: the
-interface moves in response to the chemical-potential difference and stops when it is zero.
+which **vanishes exactly at `mu*`** and is linear in `mu - mu*`. That is the correct physics:
+the interface moves in response to the chemical-potential difference and stops when it is
+zero.
 
 **Contrast with Cahn–Hilliard**, which is what makes this worth stating: CH puts its
 nonlinearity *inside* a differential operator (`div(M grad f'(c))`), which is why it needs
@@ -167,7 +168,7 @@ the stabilized semi-implicit scheme and why `S` is a heuristic rather than a sta
 switch. Grand-potential moves the nonlinearity to a pointwise evaluation and leaves the
 operator constant-coefficient. It should integrate *more* cleanly than CH, not less.
 
-## 4. Gap analysis — what the current code does not have
+## 4. Gap analysis: what the current code does not have
 
 ### 4.1 The `Model` interface (`include/alouette/models/Model.h`)
 
@@ -180,7 +181,7 @@ virtual, and the model is free to write *any* symbol into `L`:
 
 | grand-potential term | existing hook |
 |---|---|
-| `L_mu = -(M/chi) k^2` | `linear_symbol` — the model writes it directly |
+| `L_mu = -(M/chi) k^2` | `linear_symbol`; the model writes it directly |
 | `P_mu = 1` | `nonlinear_symbol` |
 | `n_mu = (1/chi_bar) [ -sum_alpha c_alpha h_alpha'(phi) dphi/dt ]` | `explicit_rhs` |
 | `L_phi = -L_phi kappa k^2`, `P_phi = 1`, `n_phi = -L_phi [ W g' + sum h_alpha' omega_alpha ]` | as for grain-growth AC today |
@@ -197,13 +198,13 @@ at all.
 Current top-level keys, unioned over all declarations:
 `name, nonconserved, conserved, parameters, helmholtz, gradient_coeff, mobility, stabilization, source`.
 
-`helmholtz` is **one** expression of **all** fields. Grand-potential needs:
+`helmholtz` is one expression of all fields. Grand-potential needs:
 
-1. **per-phase free energies** `f_alpha(c)`, each a function of the composition alone —
-   the Legendre transform is per phase and cannot be taken of a lumped `helmholtz`;
+1. **per-phase free energies** `f_alpha(c)`, each a function of the composition alone. The
+   Legendre transform is per phase and cannot be taken of a lumped `helmholtz`;
 2. **a composition variable** and its conjugate μ, neither of which exists in the schema;
 3. **interpolation functions** `h_alpha(phi)` declared explicitly, because `h_alpha'` appears
-   in *both* evolution equations — today the interpolation is buried inside the `helmholtz`
+   in *both* evolution equations. Today the interpolation is buried inside the `helmholtz`
    expression, where it cannot be differentiated or reused.
 
 ### 4.3 Codegen (`tools/codegen_free_energy.py`)
@@ -214,10 +215,10 @@ inverse. It already refuses unknown symbols loudly, which is the right precedent
 
 ## 5. Proposed design
 
-### 5.1 Schema v2 — additive, not a rewrite
+### 5.1 Schema v2: additive, not a rewrite
 
 Keep every existing key working unchanged (all nine current declarations must keep
-generating identical code — that is a gate). Add a `grand_potential` block:
+generating identical code, and that is a gate). Add a `grand_potential` block:
 
 ```json
 {
@@ -245,13 +246,13 @@ generating identical code — that is a gate). Add a `grand_potential` block:
 
 Notes on the shape:
 
-- `phases` is a map, not a list, so a third phase is additive (Aagesen 2018) and so the
+- `phases` is a map, not a list, so a third phase is additive (Aagesen 2018) and the
   generated code can name them.
 - `interpolation` is declared, not inferred, so `h_alpha'` is a generated symbol.
 - The composition variable is a **dummy** in the phase expressions: `f` is a function of `c`
   only, and the codegen substitutes. That keeps the expressions readable and makes the
   Legendre transform unambiguous.
-- `chi_alpha` is *derived* from `f` (`1/f''`), never declared — a declared susceptibility
+- `chi_alpha` is *derived* from `f` (`1/f''`), never declared. A declared susceptibility
   could silently disagree with `f`, which is exactly the class of bug this project keeps
   finding.
 
@@ -268,7 +269,7 @@ Notes on the shape:
    local-equilibrium evaluation stays *inside* the model and the public interface does not
    grow a "solve" verb.
 
-### 5.3 Interface — one addition
+### 5.3 Interface: one addition
 
 Add a single narrow virtual to `Model`:
 
@@ -290,19 +291,19 @@ growing a virtual per diagnostic. It is also the natural place for the checkpoin
 
 `phi` is non-conserved (AC). `mu` is declared **non-conserved** as well: the integrator's
 classification only selects the `L`/`P` *shape*, and the model writes both symbols
-explicitly, so the classification is bookkeeping. `conserves_mass(mu) = false` is correct —
-μ is not conserved; `c` is, and `c` is not a field. The mass-conservation gate therefore
-runs on `derived_field("c")`, which is precisely why §5.3 is required.
+explicitly, so the classification is bookkeeping. `conserves_mass(mu) = false` is correct: μ
+is not conserved; `c` is, and `c` is not a field. The mass-conservation gate therefore runs
+on `derived_field("c")`, which is precisely why §5.3 is required.
 
 ### 5.5 Deliberate non-goals
 
 Out of scope for M3, each with its own reason:
 
-- **Unmatched susceptibilities** (`chi_alpha != chi_beta`) — makes the μ operator
+- **Unmatched susceptibilities** (`chi_alpha != chi_beta`) makes the μ operator
   variable-coefficient. Needs a numerical study (lagged coefficient vs operator splitting vs
   a real-space correction) *before* it is implemented, and that study is a milestone, not a
   patch. **M3 gates on the matched case.**
-- **Non-parabolic `f`** — needs a runtime root find; blocked on the same study plus a
+- **Non-parabolic `f`** needs a runtime root find; blocked on the same study plus a
   performance budget.
 - **More than two phases, or more than one composition** (Aagesen 2018). The schema above is
   shaped to admit them; the M3 gates do not require them.
@@ -315,7 +316,7 @@ Aligned with the NIST/CHiMaD *Recommended Practices* taxonomy, which names three
 verification approaches: **comparison to analytic solutions**, **the method of manufactured
 solutions**, and **scaling laws** (coarsening rate vs time, convergence rate vs
 discretisation). It also warns that *"regression tests only guarantee to maintain the status
-quo, they do not guarantee the correctness of the simulation results"* — which is precisely
+quo, they do not guarantee the correctness of the simulation results"*. That is precisely
 why the layers below carry analytic references rather than stored outputs, and why the
 project's gold-sample rule forbids "what the code printed last time".
 
@@ -326,21 +327,21 @@ with two methods is no guarantee that both are correct, but it is an encouraging
 is the same argument as the negative control below, and MOOSE's parallel KKS kernel (§1.1)
 gives us a concrete second method to compare against.
 
-Each layer has a reference that can be **defended** — an analytic result, a community
+Each layer has a reference that can be **defended**: an analytic result, a community
 benchmark, or an independently recomputed number.
 
 | # | Layer | Reference | Failure caught |
 |---|---|---|---|
 | A | Bulk thermodynamics (unit, no PDE) | `f_alpha'(c_alpha) = mu` and `omega_alpha(mu) = omega_beta(mu)` from sympy, checked at machine precision | Wrong Legendre transform; wrong branch |
 | B | **δ-independence of `k`** | `k` must be δ-independent and equal the common-tangent value | **The entire point of KKS** |
-| C | Equilibrium interface, 1D | Analytic `sigma = sqrt(2 kappa W) int_0^1 sqrt(g) dphi`. For the standard `g = phi^2 (1-phi)^2` this is **`sqrt(2 kappa W) / 6`** exactly (sympy-verified) — a single number to gate on. Plus the analytic profile and **μ uniform** | Wrong κ/W calibration; a non-uniform μ breaks local equilibrium |
-| D | Steady-state growth, 1D | The classical sharp-interface 1D solution — what KKS themselves validate against | Wrong mobility/kinetics; residual trapping |
-| E | Conservation and the right functional | Mass on `derived_field("c")` to machine precision; **Helmholtz `F` non-increasing** | Gating on Ω — see below |
+| C | Equilibrium interface, 1D | Analytic `sigma = sqrt(2 kappa W) int_0^1 sqrt(g) dphi`. For the standard `g = phi^2 (1-phi)^2` this is **`sqrt(2 kappa W) / 6`** exactly (sympy-verified), a single number to gate on. Plus the analytic profile and **μ uniform** | Wrong κ/W calibration; a non-uniform μ breaks local equilibrium |
+| D | Steady-state growth, 1D | The classical sharp-interface 1D solution, what KKS themselves validate against | Wrong mobility/kinetics; residual trapping |
+| E | Conservation and the right functional | Mass on `derived_field("c")` to machine precision; **Helmholtz `F` non-increasing** | Gating on Ω, see below |
 | F | Convergence | Spectral in space; first order in dt | Reuses `spectral_grid_convergence` / `pf_dt_halving` |
 | G | 3D reproduces 2D statistics | The contract's gate 4 | Reuses the np-invariance machinery |
-| H | Application anchor | GB bubble **dihedral angle**: `gamma_GB = 2 gamma_s cos(theta)`, a classic analytic result | Wrong GB/bubble energetics; spurious third phase |
-| I | **Classical nucleation** | The Recommended Practices guide gives exact numbers for a simple nucleus: driving force `Delta f = sqrt(2)/30`, interface energy `gamma = (1/3) sqrt(2)`, hence critical radius `r_c = gamma / Delta f = 10` in 2D (`2 gamma / Delta f = 20` in 3D). *"Ideally, the radius would remain constant with time."* | Interface-energy calibration; curvature-driven kinetics; a nucleus that shrinks or grows instead of holding |
-| J | Manufactured solutions | The project already has MMS for CH and AC; PFHub **BM7** is the community's MMS-for-Allen–Cahn benchmark | Order of accuracy of the discretisation |
+| H | Application anchor | GB bubble dihedral angle: `gamma_GB = 2 gamma_s cos(theta)`, a classic analytic result | Wrong GB/bubble energetics; spurious third phase |
+| I | Classical nucleation | The Recommended Practices guide gives exact numbers for a simple nucleus: driving force `Delta f = sqrt(2)/30`, interface energy `gamma = (1/3) sqrt(2)`, hence critical radius `r_c = gamma / Delta f = 10` in 2D (`2 gamma / Delta f = 20` in 3D). *"Ideally, the radius would remain constant with time."* | Interface-energy calibration; curvature-driven kinetics; a nucleus that shrinks or grows instead of holding |
+| J | Manufactured solutions | The project already has MMS for CH and AC; PFHub BM7 is the community's MMS-for-Allen–Cahn benchmark | Order of accuracy of the discretisation |
 
 Layer I is worth calling out because it is the cheapest *physically meaningful* gate in the
 set: two exact constants (`Delta f`, `gamma`), one derived radius, and a property to hold
@@ -354,8 +355,8 @@ passes everything else silently. Same shape as the CH `S=0` negative control.
 
 **Layer E: Ω is the trap, and the contract is already right.** `DEVELOPMENT_PLAN.md` says
 "Ω explicitly **not** required to decrease (document, don't gate on it)". There is a 2024
-paper — *Nonequilibrium thermodynamic foundation of the grand-potential phase field model*
-(arXiv:2409.18864) — arguing exactly this: the Helmholtz free energy (or the
+paper, *Nonequilibrium thermodynamic foundation of the grand-potential phase field model*
+(arXiv:2409.18864), arguing exactly this: the Helmholtz free energy (or the
 grand-potential *functional*) is the quantity that decreases, and treating Ω itself as the
 Lyapunov functional leads to substantive errors. **Read it before writing the gate.** E must
 print both and gate only on `F`.
@@ -370,8 +371,8 @@ All five were approved as recommended. Recorded here and, where they bind the co
 | 1 | **Matched susceptibilities for M3**; the unmatched case becomes the named milestone **M3b** | M3's μ operator is exactly diagonal and needs no root find. M3b is written into the contract with its own gate, so M3 cannot close green while the variable-coefficient operator has never been exercised |
 | 2 | **`derived_field` approved** as the single interface addition | String-keyed, defaulted to `false`, so no existing model changes. Every validation layer gets `c`; so do the checkpoint and the writers |
 | 3 | **The `grand_potential` schema block approved** as proposed | Additive. **Gate: all nine existing declarations must keep generating byte-identical code** |
-| 4 | **Option B for the negative control** — implement the KKS Newton route as a second method | More work than a deliberately-wrong variant, but it is the two-method cross-check the NIST guide recommends, it gives layer B something that can genuinely fail, and it quantifies what grand-potential buys in accuracy and cost |
-| 5 | **`f` and `kappa` are non-dimensional by convention**; units are a prerequisite for the application layer | Keeps M3 simple. Real units (J/m², m²/s) are a schema-wide change and must be planned as one — recorded as a prerequisite, since the application layer is not currently a milestone |
+| 4 | **Option B for the negative control**. Implement the KKS Newton route as a second method | More work than a deliberately-wrong variant, but it is the two-method cross-check the NIST guide recommends, it gives layer B something that can genuinely fail, and it quantifies what grand-potential buys in accuracy and cost |
+| 5 | **`f` and `kappa` are non-dimensional by convention**; units are a prerequisite for the application layer | Keeps M3 simple. Real units (J/m², m²/s) are a schema-wide change and must be planned as one. Recorded as a prerequisite, since the application layer is not currently a milestone |
 
 Nothing here changes the governing equations as approved; decision 1 *restricts* them and
 decision 5 *defers* a convention question rather than answering it. Both are recorded in the
@@ -379,13 +380,13 @@ contract.
 
 ## 8. Risks
 
-- **The negative control is the expensive part — but the literature offers two ways to pay
+- **The negative control is the expensive part, but the literature offers two ways to pay
   for it.** Option A is the deliberately-wrong single-composition (WBM-style) variant. Option
   B is the *honest* second method: implement the KKS route as MOOSE does (a per-point Newton
   solve on `c_a` via a kernel) and cross-check the two, which is the comparison the NIST
   guide recommends and which also tells us what the grand-potential formulation actually
   buys in accuracy and cost. Option B is more work but produces something reusable; Option A
-  produces only a control. **If neither is built, layer B loses most of its value** — a
+  produces only a control. **If neither is built, layer B loses most of its value**: a
   δ-insensitivity test with nothing that fails it proves very little.
 - **Matched χ hides the hard case.** M3 will pass its gates without ever exercising a
   variable-coefficient μ operator, so the general case must not be assumed to be "nearly
