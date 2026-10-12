@@ -9,11 +9,12 @@
  * Solves, on a periodic domain:
  *
  *   d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
- *   d_t H   = div( alpha(phi) grad T ),   T = H - S_L phi
+ *   d_t H   = div( alpha(phi) grad T ),   T = (H - S_L h(phi)) / c_p
  *
  * with the free energy
  *
- *   f(phi, T) = W g(phi) + S_L (T - T_m)/T_m h(phi),
+ *   f(phi, T) = W g(phi) + (S_L/T_m)(T - T_m) h(phi)
+ *               - (c_p/(2 T_m))(T - T_m)^2,
  *   g(phi) = phi^2 (1-phi)^2,   h(phi) = phi^2 (3 - 2 phi),
  *
  * and the conductivity interpolated between the phases,
@@ -34,10 +35,10 @@
  * ... and EQUAL THERMAL CONDUCTIVITIES" -- so it is precisely the case we need
  * to leave behind.
  *
- * Evolving the enthalpy removes the problem. H = T + S_L phi is the conserved
- * quantity, T is recovered pointwise, and
+ * Evolving the enthalpy removes the problem. H = c_p T + S_L h(phi) is the
+ * conserved quantity, T is recovered pointwise, and
  *
- *   d_t H = alpha lap(H - S_L phi)
+ *   d_t H = div( alpha(phi) grad T ),   T = (H - S_L h(phi)) / c_p
  *
  * is expressible with a diagonal symbol for the reference part and a pointwise
  * density for the correction. The literature calls this the energy density used
@@ -129,8 +130,8 @@ struct ThermalPhaseFieldParams {
  *
  * Field 0 is the non-conserved order parameter `phi`; field 1 is the conserved
  * enthalpy `H`. The temperature is NOT a field -- it is recovered pointwise as
- * `T = H - S_L phi` and is available through `derived_field("T")`, along with
- * `derived_field("alpha")` for the conductivity actually in force.
+ * `T = (H - S_L h(phi)) / c_p` and is available through `derived_field("T")`,
+ * along with `derived_field("alpha")` for the conductivity actually in force.
  */
 class ThermalPhaseField : public Model {
  public:
@@ -138,8 +139,7 @@ class ThermalPhaseField : public Model {
    * \brief Construct the model.
    * \param params Model parameters.
    * \throws std::invalid_argument If a diffusivity is negative, or kappa or
-   *         L_phi is negative, or the latent heat would make the recovery
-   *         non-monotone in a way the caller cannot see.
+   *         L_phi is negative, or c_p or T_m is not positive.
    */
   explicit ThermalPhaseField(ThermalPhaseFieldParams params = {});
 
@@ -265,8 +265,8 @@ class ThermalPhaseField : public Model {
    *
    * The distinction matters and is easy to get wrong: the free energy is a
    * function of (phi, T), and the order parameter relaxes at fixed temperature.
-   * Differentiating f(phi, H - S_L phi) with respect to phi instead gives
-   * df/dphi at fixed ENTHALPY, which differs by exactly -S_L df/dT -- an
+   * Differentiating f(phi, (H - S_L h(phi))/c_p) with respect to phi instead
+   * gives df/dphi at fixed ENTHALPY, which differs by exactly -S_L df/dT -- an
    * ADIABATIC relaxation rather than an isothermal one, and O(S_L^2). The two
    * agree only when there is no latent heat.
    *
