@@ -586,10 +586,10 @@ growth, not a per-step one.
 
 #### Why case 1 therefore CANNOT CLOSE with the committed model
 
-The Stefan regime needs the interface heat-flow-limited:
-`L_phi >= v_Stefan T_m / (3 eps S_L dT · 1%)` ≈ **63**. The scheme's stability
-ceiling is **~3**. The gap is a factor of ~20, and it is structural. At the
-largest stable mobility the run is KINETICS-DOMINATED and the recorded
+The Stefan regime needs the interface heat-flow-limited. The criterion is
+restated in 5.8 below -- the first version of it ("needs L_phi >= 63") was wrong
+as stated, in a way that matters. The scheme's stability ceiling is **~3**. At
+the largest stable mobility the run is KINETICS-DOMINATED and the recorded
 diagnostics measure the regime, not the model:
 
 - D4: the interface RACES (s = 13.3 at t_f vs target 3.0); the kinetic
@@ -602,6 +602,56 @@ diagnostics measure the regime, not the model:
 Recorded, not gated, and never presented as passed. **Case 1 stays OPEN with
 this reason.** The case-2 sequencing gate (5.6) follows: case 2 is blocked
 until case 1 closes D5 in the Stefan regime.
+
+#### 5.8 The L_phi criterion, restated -- and what the literature changes
+
+The number first quoted ("the Stefan regime needs `L_phi >= 63`") was WRONG AS
+STATED in two ways. Both are recorded, because the second is the substantive one.
+
+**1. It is time-dependent, and the time was omitted.** The kinetic undercooling
+is `dT_kin(t) = v(t) T_m / (3 eps L_phi S_L)` with `v = lam sqrt(alpha/t)`, so
+`v` is LARGEST at the START of the window and that is the binding time:
+
+```text
+dT_kin/dT = 0.7094 / L_phi  at t = t_0 = 4.135   ->  L_phi >= 71 for 1%
+            the quoted 63 corresponds to t = 5.24, which was never stated
+```
+
+Same discipline as the dt scan: quote the time with the number.
+
+**2. It is the BARE criterion.** The relation `v = 3 eps L_phi dF` was measured
+with `alpha = 0` (CASE 1) -- no diffusion inside the interface. With diffusion
+ON, the thin-interface analysis of Karma & Rappel (PRE 53, R3017, 1996; PRE 57,
+4323, 1998) shows the interface kinetic coefficient is **RENORMALISED** by the
+diffusional resistance of the interface region:
+
+```text
+beta = a1 (tau / (lambda W)) [ 1 - a2 lambda W^2 / (tau D) ]
+```
+
+and -- the point that matters here -- that renormalisation makes it possible "to
+make the kinetic undercooling of the interface arbitrarily small even for
+mesoscopic values of both the interface thickness and the phase-field relaxation
+time". There is a parameter COMBINATION giving a zero kinetic coefficient at ANY
+interface width; it is not a matter of driving `L_phi -> infinity`.
+
+So "the Stefan regime needs `L_phi >= 71`" is the naive criterion, and the ~3
+ceiling measured above is a real numerical constraint, but the two are **not** in
+the factor-20 conflict this section first implied: the published route to a
+diffusion-limited interface is to pick the combination that CANCELS the kinetic
+coefficient, not to outrun the feedback loop with a huge mobility.
+
+What that combination is FOR THIS MODEL (enthalpy form, Moelans interpolation,
+variable conductivity) has to be derived -- the KR result is for the standard
+thermal model -- and that is the natural next piece of work, now with a published
+method rather than a guess.
+
+**The prefactor `3 eps` is the model-specific one and is MEASURED, not assumed.**
+The sharp-interface mobility is `v = M dF / int(phi'^2) dx` -- a pure number
+times the interface width, with the number set by the double-well normalisation
+(`3W/(2 sqrt 2)` for the `(1-phi^2)^2/2` convention, `3 eps` here for
+`phi^2 (1-phi)^2`). CASE 1 pins it in situ to 0.5%, which is why it is measured
+rather than taken from a paper.
 
 #### The separate change that would unlock it
 
