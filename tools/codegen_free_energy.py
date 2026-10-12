@@ -301,8 +301,151 @@ def build_grand_potential(spec, params, fields):
     return out
 
 
+def parse_grand_potential_mobility(decl, params, phi_sym):
+    r"""Resolve the grand-potential mobility, constant or phi-dependent.
+
+    Two paths, and the declaration chooses:
+
+      * a number, or the NAME of a declared parameter, is the constant path --
+        byte-for-byte the M3b emission, where `L_c = -D_ref k^2`,
+        `n_c = M mu - D_ref c`, `P_c = -k^2` reproduces `div(M grad mu)`
+        exactly for any constant M;
+      * an expression that MENTIONS the order parameter selects the variable
+        path, where `div(M(phi) grad mu) = M lap mu + grad M . grad mu` is no
+        longer one Laplacian and the density must be pointwise (see
+        `emit_grand_potential`).
+
+    An expression that mentions neither the order parameter nor a declared
+    parameter is REFUSED, for the same reason the `helmholtz` check refuses an
+    undeclared field: sympify accepts an unknown name as a free symbol, and a
+    typo would otherwise compile into a mobility that silently ignores it.
+
+    The parameters are converted to exact rationals (from their decimal text)
+    before differentiating, so `M'(phi)` carries no floating-point noise. Each
+    value differs from the emitted float literal by at most half an ulp -- far
+    below the discretisation error of anything that uses it.
+
+    \param decl    The declared value: number, parameter name, or expression.
+    \param params  Declared parameter table (name -> value).
+    \param phi_sym The sympy symbol of the order parameter.
+    \return `{"constant": float}` on the constant path, or
+            `{"expr": M(phi), "prime": M'(phi), "max": float}` on the variable
+            one, `max` being the sampled maximum over `phi` in `[0, 1]`.
+    \raises CodegenError On an undeclared name, an unparsable expression, or a
+            mobility that is negative somewhere on `[0, 1]`.
+    """
+    if not isinstance(decl, str):
+        return {"constant": float(decl)}
+    if decl in params:
+        return {"constant": float(params[decl])}
+    try:
+        expr = sp.sympify(decl, locals={str(phi_sym): phi_sym})
+    except sp.SympifyError as e:
+        raise CodegenError(
+            "grand_potential: the mobility {!r} is neither a declared parameter "
+            "nor a parsable expression ({}).".format(decl, e))
+    unknown = expr.free_symbols - {phi_sym}
+    bad = [u for u in unknown if str(u) not in params]
+    if bad:
+        raise CodegenError(
+            "grand_potential: the mobility expression mentions {} which is "
+            "neither the order parameter {!r} nor a declared parameter.".format(
+                ", ".join(sorted(str(u) for u in bad)), str(phi_sym)))
+    # Rationalise the literals BEFORE the arithmetic: a declared `0.5` is a
+    # Float, and `M * (1 - 0.5 * h)` then carries rounding noise into both the
+    # emitted expression and its derivative (0.07500000000000001 for 0.075).
+    expr = expr.xreplace({f: sp.Rational(str(f)) for f in expr.atoms(sp.Float)})
+    expr = sp.expand(expr.subs(
+        {u: sp.Rational(str(float(params[str(u)]))) for u in unknown}))
+    if phi_sym not in expr.free_symbols:
+        return {"constant": float(expr)}
+    # The mobility multiplies a gradient, so a negative value would silently
+    # INVERT the transport. Refused rather than carried, like a non-positive
+    # susceptibility. The scan is on the nominal range of the order parameter.
+    samples = [float(expr.subs(phi_sym, sp.Rational(t, 1000)))
+               for t in range(1001)]
+    if min(samples) < 0.0:
+        raise CodegenError(
+            "grand_potential: the mobility is negative somewhere on phi in "
+            "[0, 1] (min {:.6g}); a mobility must not be.".format(min(samples)))
+    return {"expr": expr, "prime": sp.expand(sp.diff(expr, phi_sym)),
+            "max": max(samples)}
+
+
+def grand_potential_mu_partials(gp, phi_sym, c_sym):
+    r"""The chain-rule partials of `mu(phi, c)`, for the variable-mobility path.
+
+    The variable path writes the transport operator pointwise, and a pointwise
+    `lap mu` and `grad mu` need the FIRST and SECOND derivatives of the recovered
+    chemical potential:
+
+    \verbatim
+    grad mu = mu_c grad c + mu_phi grad phi
+    lap mu  = mu_c lap c + mu_phi lap phi + mu_cc |grad c|^2
+              + 2 mu_cphi grad c . grad phi + mu_phiphi |grad phi|^2
+    \endverbatim
+
+    They are derived with `chi(phi)` and `c_eq(phi)` as FUNCTIONS and only then
+    substituted, so each partial comes out factored over a power of `chi` rather
+    than as one expanded rational function -- which is what keeps the emitted C++
+    readable. The phase parameters are converted to exact rationals first, so the
+    derivatives are exact and no floating-point noise survives into the generated
+    code.
+
+    \param gp      The derived grand-potential dict (`build_grand_potential`).
+    \param phi_sym The sympy symbol of the order parameter.
+    \param c_sym   The sympy symbol of the composition.
+    \return Dict with `chi`, `c_eq`, and `partials`: a name -> (numerator,
+            power of chi in the denominator) map.
+    \raises CodegenError If a partial does not split over a power of chi, which
+            would mean the schema admitted a `mu` the emitter cannot write
+            pointwise.
+    """
+    names = list(gp["phases"])
+    a_name, b_name = names[0], names[1]
+    h_a = gp["interpolation"][a_name]["h"]
+    h_b = sp.expand(1 - h_a)   # the interpolation is a partition of unity
+    ca0 = sp.Rational(str(float(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))))
+    cb0 = sp.Rational(str(float(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))))
+    chi_a = sp.Rational(str(float(gp["phases"][a_name]["chi"])))
+    chi_b = sp.Rational(str(float(gp["phases"][b_name]["chi"])))
+    chi = sp.expand(h_a * chi_a + h_b * chi_b)
+    c_eq = sp.expand(h_a * ca0 + h_b * cb0)
+
+    chi_f = sp.Function("chi_p")(phi_sym)
+    ceq_f = sp.Function("ceq_p")(phi_sym)
+    mu_f = (c_sym - ceq_f) / chi_f
+    # Derivatives FIRST, then the functions: substituting chi_p(phi) into
+    # Derivative(chi_p(phi), phi) would leave an unevaluated derivative behind.
+    dsubs = {sp.Derivative(chi_f, (phi_sym, 1)): sp.diff(chi, phi_sym),
+             sp.Derivative(chi_f, (phi_sym, 2)): sp.diff(chi, phi_sym, 2),
+             sp.Derivative(ceq_f, (phi_sym, 1)): sp.diff(c_eq, phi_sym),
+             sp.Derivative(ceq_f, (phi_sym, 2)): sp.diff(c_eq, phi_sym, 2)}
+    fsubs = {chi_f: chi, ceq_f: c_eq}
+
+    partials = {}
+    for pname, expr_f in [
+            ("mu_c", sp.diff(mu_f, c_sym)),
+            ("mu_phi", sp.diff(mu_f, phi_sym)),
+            ("mu_cc", sp.diff(mu_f, c_sym, 2)),
+            ("mu_cphi", sp.diff(mu_f, c_sym, phi_sym)),
+            ("mu_phiphi", sp.diff(mu_f, phi_sym, 2))]:
+        num, den = sp.fraction(sp.together(expr_f))
+        power = 0
+        while den.has(chi_f):
+            den = den / chi_f
+            power += 1
+        if den != 1:
+            raise CodegenError(
+                "grand_potential: the partial {} does not split over a power of "
+                "chi(phi); the variable-mobility emitter cannot write it "
+                "pointwise.".format(pname))
+        partials[pname] = (sp.factor(num.subs(dsubs).subs(fsubs)), power)
+    return {"chi": chi, "c_eq": c_eq, "partials": partials}
+
+
 def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
-                         stab, barrier_str, kappa, L_mob, M, state="phi-c",
+                         stab, barrier_str, kappa, L_mob, mob, state="phi-c",
                          source=None):
     r"""Emit the `.h`/`.cxx` for a grand-potential `Model` subclass.
 
@@ -361,7 +504,10 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     \param barrier_str The declared phi-only part of `helmholtz`.
     \param kappa   Gradient coefficient of the order parameter.
     \param L_mob   Allen-Cahn mobility.
-    \param M       Atomic mobility in the transport equation.
+    \param mob     Atomic mobility in the transport equation: the parsed dict
+                   from `parse_grand_potential_mobility`. `{"constant": M}` is
+                   the M3b emission, unchanged; `{"expr": ..., "prime": ...}`
+                   selects the POINTWISE variable-mobility path.
     \param state   Only "phi-c" is implemented; kept explicit so the choice is
                    visible at the call site.
     """
@@ -433,7 +579,10 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     # stability, and a test pins that the result does not depend on it.
     # An override exists ONLY so TI-03 can pin that the answer does not depend
     # on it: the split is exact for any value, and the choice is numerical.
-    d_ref = float(gp.get("reference_diffusivity", float(M) / min(chi_a, chi_b)))
+    # On the variable path the mobility is a function of phi, so the reference is
+    # max_phi M(phi) / min(chi) -- still the largest diffusivity presented.
+    m_ref = float(mob["constant"]) if "constant" in mob else float(mob["max"])
+    d_ref = float(gp.get("reference_diffusivity", m_ref / min(chi_a, chi_b)))
 
     phi_sym = sp.Symbol(str(phi_field), real=True)
     g_expr = sp.sympify(barrier_str, locals={str(phi_field): phi_sym})
@@ -441,6 +590,27 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
                           if str(u) in params})
     g_c = to_c(g_expr, {str(phi_field): "phi"})
     dg_c = to_c(sp.diff(g_expr, phi_sym), {str(phi_field): "phi"})
+
+    # ---- the mobility, and (on the variable path) the chain-rule partials ----
+    #
+    # The constant path needs neither: M is a number and mu's derivatives never
+    # appear. The variable path needs both, and this is where they are derived
+    # and rendered. See parse_grand_potential_mobility and
+    # grand_potential_mu_partials for the derivation and the refusals.
+    variable_mob = "constant" not in mob
+    mu_cpp = {}
+    chi_cpp = ""
+    m_cpp = ""
+    mp_cpp = ""
+    if variable_mob:
+        csym = {str(phi_field): "phi", str(comp): "c"}
+        mu_parts = grand_potential_mu_partials(
+            gp, phi_sym, sp.Symbol(str(comp), real=True))
+        chi_cpp = to_c(mu_parts["chi"], csym)
+        m_cpp = to_c(mob["expr"], csym)
+        mp_cpp = to_c(mob["prime"], csym)
+        mu_cpp = {pname: (to_c(num, csym), power)
+                  for pname, (num, power) in mu_parts["partials"].items()}
 
     nf = len(fields)
     # The transport coefficients, as C++ literals.
@@ -458,6 +628,255 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
             "              Field<double>& out) const override;\n"
         )
 
+    # ---- the pieces that differ between the two mobility paths --------------
+    #
+    # Everything below is built so that the CONSTANT path reproduces the M3b
+    # emission BYTE FOR BYTE (a diff of build/src/generated is the check), and
+    # the variable path adds only what it needs.
+    if variable_mob:
+        needs_grad_decl = (
+            "\n  bool needs_gradients() const override { return true; }\n")
+        rhs3_decl = (
+            "  void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,\n"
+            "                    const Fields& N) const override;\n")
+        km_decl = ""
+        # The variable-mobility operator is POINTWISE, so no symbol is applied
+        # to it at all: P = 1 on both fields, and no wavenumber is needed here
+        # (computing k2 anyway was an unused-variable warning).
+        nonlinear_def = (
+            f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,\n"
+            f"                               Field<std::complex<double>>& P) const {{\n"
+            f"  // The variable-mobility operator is POINTWISE, so no symbol is applied\n"
+            f"  // to it: P = 1 on BOTH fields, exactly as for a hand-written\n"
+            f"  // variable-coefficient model. The density IS the operator.\n"
+            f"  (void)field;\n"
+            f"  (void)grid;\n"
+            f"  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),\n"
+            f"                       [&](Index3D ijk) {{\n"
+            f"                         P.host(ijk.i, ijk.j, ijk.k) =\n"
+            f"                             std::complex<double>(1.0, 0.0);\n"
+            f"                       }});\n"
+            f"}}\n")
+        var_mob_hdr = (
+            " *\n"
+            " * The declared mobility depends on the order parameter, so the\n"
+            " * transport operator is POINTWISE: the model declares\n"
+            " * `needs_gradients()` and overrides the derivative-taking\n"
+            " * `explicit_rhs`. See the .cxx for the derivation.\n")
+    else:
+        needs_grad_decl = ""
+        rhs3_decl = ""
+        km_decl = f"constexpr double kM = {float(mob['constant'])!r};\n"
+        nonlinear_def = (
+            f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,\n"
+            f"                               Field<std::complex<double>>& P) const {{\n"
+            f"  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2), [&](Index3D ijk) {{\n"
+            f"    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);\n"
+            f"    double s = 0.0;\n"
+            f"    switch (field) {{\n"
+            f"      case {phi_idx}: s = 1.0; break;              // the local driving force\n"
+            f"      case {c_idx}: s = -k2; break;                // lap( M mu - Dref c )\n"
+            f"      default: s = 0.0; break;\n"
+            f"    }}\n"
+            f"    P.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);\n"
+            f"  }});\n"
+            f"}}\n")
+        var_mob_hdr = ""
+
+    # The two explicit_rhs definitions. The constant path's is the M3b text,
+    # verbatim; the variable path's throws from the derivative-free overload (the
+    # framework must not be able to call it -- the density NEEDS the gradients)
+    # and writes the operator pointwise in the other.
+    if variable_mob:
+        def mu_rhs(pname):
+            num, power = mu_cpp[pname]
+            if power == 0:
+                return num
+            den = "chi" if power == 1 else f"chi{power}"
+            return f"({num}) / {den}"
+
+        rhs_defs = f"""void {cname}::explicit_rhs(const ConstFields& u,
+                                    const Fields& N) const {{
+  (void)u;
+  (void)N;
+  throw std::logic_error(
+      "{cname}: the framework called the derivative-free explicit_rhs, but "
+      "needs_gradients() is true");
+}}
+
+void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+                           const Fields& N) const {{
+  const int Nx = u[0].get().extent(0);
+  const int Ny = u[0].get().extent(1);
+  const int Nz = u[0].get().extent(2);
+  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[{phi_idx}].get().host(i, j, k);
+    const double c = u[{c_idx}].get().host(i, j, k);
+
+    // Local recovery of the chemical potential. Closed form, no iteration, and
+    // no clipping: for a parabolic f every real c is admissible.
+    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
+    const double mu = (c - c_eq) / ({chi_c});
+
+    const double dh_a = {dh_a};
+    const double dh_b = -dh_a;   // the interpolation is a partition of unity
+    const double w_a = {w_a};
+    const double w_b = {w_b};
+
+    // Allen-Cahn rate, LOCAL part only: its gradient term is implicit and is
+    // applied by the integrator through linear_symbol.
+    N[{phi_idx}].get().host(i, j, k) =
+        -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+
+    // The composition's transport, POINTWISE. The declared mobility M(phi)
+    // makes div(M grad mu) = M lap mu + grad M . grad mu, and the correction is
+    // a product of two GRADIENTS -- no diagonal symbol can express it, so the
+    // density below IS the operator (P_c = 1) and the chain rule supplies
+    // lap mu and grad mu from the framework's spectral derivatives.
+    //
+    //     L_c = -Dref k^2 ,  P_c = 1 ,
+    //     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c
+    //     =>  dc/dt = -Dref k^2 c_hat + FT(n_c)
+    //               = FT( M lap mu + grad M . grad mu )
+    //
+    // EXACTLY, for ANY Dref: FT(lap c) = -k^2 c_hat on the SAME state, so the
+    // added and subtracted reference operators cancel term by term, exactly as
+    // on the constant path. Dref is a numerical choice for stability.
+    //
+    // CONSERVATION IS NOT BY CONSTRUCTION here: P_c(0) = 1, so the k = 0 mode
+    // moves by exactly the MEAN of the density, which vanishes only up to the
+    // aliasing of the chain-rule assembly. The constant path has P_c(0) = 0 and
+    // cannot move mass at all. The test measures the residual.
+    const double chi = {chi_cpp};
+    const double chi2 = chi * chi;
+    const double chi3 = chi2 * chi;
+    const double mu_c = {mu_rhs("mu_c")};
+    const double mu_phi = {mu_rhs("mu_phi")};
+    const double mu_cc = {mu_rhs("mu_cc")};
+    const double mu_cphi = {mu_rhs("mu_cphi")};
+    const double mu_phiphi = {mu_rhs("mu_phiphi")};
+    const double mob = {m_cpp};
+    const double mob_prime = {mp_cpp};
+
+    double gc2 = 0.0;
+    double gphi2 = 0.0;
+    double gcgphi = 0.0;
+    for (int cc = 0; cc < d.dim; ++cc) {{
+      const double gc = d.d({c_idx}, cc).host(i, j, k);
+      const double gphi = d.d({phi_idx}, cc).host(i, j, k);
+      gc2 += gc * gc;
+      gphi2 += gphi * gphi;
+      gcgphi += gc * gphi;
+    }}
+    const double lap_c = d.laplacian({c_idx}).host(i, j, k);
+    const double lap_phi = d.laplacian({phi_idx}).host(i, j, k);
+    const double lap_mu = mu_c * lap_c + mu_phi * lap_phi + mu_cc * gc2 +
+                          2.0 * mu_cphi * gcgphi + mu_phiphi * gphi2;
+    const double grad_m_dot_grad_mu =
+        mob_prime * (mu_c * gcgphi + mu_phi * gphi2);
+
+    N[{c_idx}].get().host(i, j, k) =
+        mob * lap_mu + grad_m_dot_grad_mu - kDref * lap_c;
+  }});
+}}
+"""
+    else:
+        rhs_defs = f"""void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
+  const int Nx = u[0].get().extent(0);
+  const int Ny = u[0].get().extent(1);
+  const int Nz = u[0].get().extent(2);
+  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[{phi_idx}].get().host(i, j, k);
+    const double c = u[{c_idx}].get().host(i, j, k);
+
+    // Local recovery of the chemical potential. Closed form, no iteration, and
+    // no clipping: for a parabolic f every real c is admissible.
+    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
+    const double mu = (c - c_eq) / ({chi_c});
+
+    const double dh_a = {dh_a};
+    const double dh_b = -dh_a;   // the interpolation is a partition of unity
+    const double w_a = {w_a};
+    const double w_b = {w_b};
+
+    // Allen-Cahn rate, LOCAL part only: its gradient term is implicit and is
+    // applied by the integrator through linear_symbol.
+    N[{phi_idx}].get().host(i, j, k) =
+        -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+
+    // The composition's source, in the form that makes the transport EXACT for
+    // any constant per-phase chi. The framework applies a DIAGONAL symbol to a
+    // POINTWISE function, so:
+    //
+    //     L_c = -Dref k^2 ,  n_c = M mu - Dref c ,  P_c = -k^2
+    //     =>  dc/dt = -Dref k^2 c_hat - k^2 FT(M mu - Dref c)
+    //               = -k^2 FT(M mu)  =  div( M grad mu )
+    //
+    // EXACTLY, and INDEPENDENT OF Dref -- the added and subtracted reference
+    // operators cancel discretely, which is what makes the split legitimate
+    // rather than an approximation. Dref is a numerical choice for stability,
+    // not a physical parameter, and it must not change the answer.
+    //
+    // The k = 0 mode is untouched by both terms, so composition is conserved BY
+    // CONSTRUCTION, independent of dealiasing and of the initial condition.
+    N[{c_idx}].get().host(i, j, k) = kM * mu - kDref * c;
+  }});
+}}
+"""
+
+    # The equations paragraph of the .cxx header comment. The constant path's is
+    # the M3b text, verbatim.
+    if variable_mob:
+        equations_doc = (
+            " * EQUATIONS. The order parameter is unchanged in form:\n"
+            " *\n"
+            " *     dphi/dt = L kappa lap phi\n"
+            " *               - L [ W g'(phi) + h'(phi) (omega_a(mu) - omega_b(mu)) ]\n"
+            " *\n"
+            " * The composition's transport carries the DECLARED variable mobility\n"
+            " * M(phi):\n"
+            " *\n"
+            " *     dc/dt = div( M(phi) grad mu ) = M lap mu + grad M . grad mu\n"
+            " *\n"
+            " * and the correction is a product of two gradients, which no diagonal\n"
+            " * symbol can express. The density is therefore POINTWISE, with P_c = 1,\n"
+            " * and the chain-rule partials of mu(phi, c) supply lap mu and grad mu\n"
+            " * from the framework's spectral derivatives:\n"
+            " *\n"
+            " *     L_c = -Dref k^2 ,  P_c = 1 ,\n"
+            " *     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c\n"
+            " *     =>  dc/dt = -Dref k^2 c_hat + FT(n_c)\n"
+            " *               = FT( M lap mu + grad M . grad mu )\n"
+            " *\n"
+            " * EXACTLY, for any Dref: FT(lap c) = -k^2 c_hat on the same state, so\n"
+            " * the added and subtracted reference operators cancel term by term.\n"
+            " *\n"
+            " * CONSERVATION IS NOT BY CONSTRUCTION on this path: P_c(0) = 1, so the\n"
+            " * k = 0 mode moves by exactly the MEAN of the density, and that mean\n"
+            " * vanishes only up to the aliasing of the chain-rule assembly (on the\n"
+            " * constant path P_c(0) = 0 and the explicit term cannot move mass at\n"
+            " * all). A test measures the residual.")
+    else:
+        equations_doc = (
+            " * EQUATIONS, with chi matched across the phases (the M3 restriction, which is\n"
+            " * what keeps every operator below constant-coefficient):\n"
+            " *\n"
+            " *     dphi/dt = L kappa lap phi\n"
+            " *               - L [ W g'(phi) + h'(phi) (omega_a(mu) - omega_b(mu)) ]\n"
+            " *\n"
+            " *     dc/dt   = div( M grad mu )\n"
+            " *             = (M/chi) lap c - (M/chi) lap c_eq(phi)\n"
+            " *\n"
+            " * Both terms of the c equation are constant-coefficient Laplacians, so both are\n"
+            " * exactly diagonal in Fourier space and the k = 0 mode is untouched: composition\n"
+            " * is conserved BY CONSTRUCTION, independent of dealiasing.")
+
     h = f"""/**
  * \\file free_energy_{name}.h
  * \\brief Generated grand-potential `Model` subclass for `{name}`.
@@ -470,7 +889,7 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
  * CONSERVED composition `{comp}`. The chemical potential `mu` is NOT a field --
  * it is recovered pointwise from (phi, c) and is available through
  * `derived_field("mu")`. See the .cxx for the equations and why.
- */
+{var_mob_hdr} */
 #pragma once
 
 #include "alouette/models/Model.h"
@@ -487,11 +906,11 @@ class {cname} final : public Model {{
 
   int n_nonconserved() const override {{ return {nc}; }}
   int n_conserved() const override {{ return {ncon}; }}
-
+{needs_grad_decl}
   void linear_symbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
   void explicit_rhs(const ConstFields& u, const Fields& N) const override;
-  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+{rhs3_decl}  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
   double stabilization(int field) const override;
   void bulk_density(const ConstFields& u, Field<double>& out) const override;
@@ -552,18 +971,7 @@ class {cname} final : public Model {{
  *
  *     mu(phi, c) = [c - c_eq(phi)] / chi ,   c_eq(phi) = h_a ca + h_b cb
  *
- * EQUATIONS, with chi matched across the phases (the M3 restriction, which is
- * what keeps every operator below constant-coefficient):
- *
- *     dphi/dt = L kappa lap phi
- *               - L [ W g'(phi) + h'(phi) (omega_a(mu) - omega_b(mu)) ]
- *
- *     dc/dt   = div( M grad mu )
- *             = (M/chi) lap c - (M/chi) lap c_eq(phi)
- *
- * Both terms of the c equation are constant-coefficient Laplacians, so both are
- * exactly diagonal in Fourier space and the k = 0 mode is untouched: composition
- * is conserved BY CONSTRUCTION, independent of dealiasing.
+{equations_doc}
  *
  * Evolving mu directly instead would need the FULL dphi/dt in the mu equation,
  * and the framework's split only exposes the local part to a model -- the
@@ -584,8 +992,7 @@ namespace alouette {{
 namespace generated {{
 
 namespace {{
-constexpr double kM = {float(M)!r};
-constexpr double kL = {float(L_mob)!r};
+{km_decl}constexpr double kL = {float(L_mob)!r};
 constexpr double kKappa = {float(kappa)!r};
 constexpr double kDref = {d_ref!r};   // M / min(chi), a reference diffusivity
 }}  // namespace
@@ -604,65 +1011,8 @@ void {cname}::linear_symbol(int field, const SpectralGrid2D& grid,
   }});
 }}
 
-void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,
-                               Field<std::complex<double>>& P) const {{
-  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2), [&](Index3D ijk) {{
-    const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
-    double s = 0.0;
-    switch (field) {{
-      case {phi_idx}: s = 1.0; break;              // the local driving force
-      case {c_idx}: s = -k2; break;                // lap( M mu - Dref c )
-      default: s = 0.0; break;
-    }}
-    P.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(s, 0.0);
-  }});
-}}
-
-void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
-  const int Nx = u[0].get().extent(0);
-  const int Ny = u[0].get().extent(1);
-  const int Nz = u[0].get().extent(2);
-  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
-    const int i = ijk.i;
-    const int j = ijk.j;
-    const int k = ijk.k;
-    const double phi = u[{phi_idx}].get().host(i, j, k);
-    const double c = u[{c_idx}].get().host(i, j, k);
-
-    // Local recovery of the chemical potential. Closed form, no iteration, and
-    // no clipping: for a parabolic f every real c is admissible.
-    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
-    const double mu = (c - c_eq) / ({chi_c});
-
-    const double dh_a = {dh_a};
-    const double dh_b = -dh_a;   // the interpolation is a partition of unity
-    const double w_a = {w_a};
-    const double w_b = {w_b};
-
-    // Allen-Cahn rate, LOCAL part only: its gradient term is implicit and is
-    // applied by the integrator through linear_symbol.
-    N[{phi_idx}].get().host(i, j, k) =
-        -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
-
-    // The composition's source, in the form that makes the transport EXACT for
-    // any constant per-phase chi. The framework applies a DIAGONAL symbol to a
-    // POINTWISE function, so:
-    //
-    //     L_c = -Dref k^2 ,  n_c = M mu - Dref c ,  P_c = -k^2
-    //     =>  dc/dt = -Dref k^2 c_hat - k^2 FT(M mu - Dref c)
-    //               = -k^2 FT(M mu)  =  div( M grad mu )
-    //
-    // EXACTLY, and INDEPENDENT OF Dref -- the added and subtracted reference
-    // operators cancel discretely, which is what makes the split legitimate
-    // rather than an approximation. Dref is a numerical choice for stability,
-    // not a physical parameter, and it must not change the answer.
-    //
-    // The k = 0 mode is untouched by both terms, so composition is conserved BY
-    // CONSTRUCTION, independent of dealiasing and of the initial condition.
-    N[{c_idx}].get().host(i, j, k) = kM * mu - kDref * c;
-  }});
-}}
-
+{nonlinear_def}
+{rhs_defs}
 double {cname}::stabilization(int field) const {{
   const double S[{nf}] = {{{", ".join(str(float(s)) for s in stab)}}};
   if (field < 0 || field >= {nf}) {{
@@ -1193,6 +1543,19 @@ def main():
     if "grand_potential" in spec:
         try:
             gp = build_grand_potential(spec, params, fields)
+            phi_field = str(gp["interpolation"][
+                next(iter(gp["interpolation"]))]["order_parameter"])
+            # The mobility is part of the declaration, so `--check` validates it
+            # too: a refusal that only fires on EMISSION is a refusal that can be
+            # missed, and this one selects between two emitted operators.
+            #
+            # NOTE: read from the SPEC, not the derived gp dict -- the derived
+            # dict does not carry `mobility`, so `gp.get("mobility", ...)` always
+            # fell through to params["M"]. The declared value used to be
+            # decorative; here it is what selects the constant or variable path.
+            mob = parse_grand_potential_mobility(
+                spec["grand_potential"].get("mobility", params.get("M", 1.0)),
+                params, sp.Symbol(str(phi_field), real=True))
         except CodegenError as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
@@ -1200,6 +1563,13 @@ def main():
             sys.stdout.write(
                 "OK {}: {} phases, chi = {}\n".format(
                     name, len(gp["phases"]), gp["chi"]))
+            if "constant" in mob:
+                sys.stdout.write("   mobility: constant {}\n".format(
+                    mob["constant"]))
+            else:
+                sys.stdout.write(
+                    "   mobility: VARIABLE, M(phi) = {} (max {})\n".format(
+                        mob["expr"], mob["max"]))
             for pname, d in gp["phases"].items():
                 sys.stdout.write("   {}: c(mu) = {}\n".format(
                     pname, d["c_of_mu"]))
@@ -1218,8 +1588,6 @@ def main():
                 "comes from the phases).\n".format(name))
             return 1
         try:
-            phi_field = str(gp["interpolation"][
-                next(iter(gp["interpolation"]))]["order_parameter"])
             grad_spec = spec.get("gradient_coeff", {})
             mob_spec = spec.get("mobility", {})
             stab_spec = spec.get("stabilization", {})
@@ -1227,13 +1595,12 @@ def main():
                                                   params.get("kappa", 1.0)))
             L_mob = resolve(params, mob_spec.get(phi_field,
                                                  params.get("M", 1.0)))
-            M = resolve(params, gp.get("mobility", params.get("M", 1.0)))
             stab = [resolve(params, stab_spec.get(f, params.get("S", 4.0)))
                     for f in fields]
             cname = f"FreeEnergy_{name}"
             os.makedirs(args.out_dir, exist_ok=True)
             emit_grand_potential(args.out_dir, name, cname, fields, nc, ncon,
-                                 gp, params, stab, barrier, kappa, L_mob, M,
+                                 gp, params, stab, barrier, kappa, L_mob, mob,
                                  source=spec.get("source"))
         except CodegenError as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))

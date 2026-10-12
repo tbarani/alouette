@@ -145,3 +145,40 @@ coupling mistakes. So, in the same commit as the codegen change:
 
 Constant-M models: byte-identical behaviour, existing gates untouched. The
 `untested` record for SP-03 flips to a result only when the gate passes.
+
+## 8. Outcome (implemented)
+
+**Constant-M models are byte-identical.** Every one of the 15 declarations in
+`free_energies/` regenerates to the same bytes as before the change (`diff -r` of
+the generated tree, only the new fixture added). That is the sharp check that
+Option 1 was implemented and did not quietly drift into Option 2.
+
+**The gate is `m3.varmob`** (`tests/test_m3_varmob.cxx`), and the specification's
+test D is its core: the kernel's `n_c` against an independently transcribed
+`div(M(phi) grad mu) - Dref lap c`, pointwise on a non-uniform `(phi, c)` state
+(a phi ramp crossed with a c ramp) with the fixture's UNEQUAL chi. Measured
+1.1e-16 on a density scale of 0.13 -- roundoff, as the pointwise assembly
+demands. The negative controls fire: dropping the chi-partials changes the answer
+by 1.0e-1, and the constant-M operator differs by 1.7e-1.
+
+**Conservation, measured rather than claimed.** `P_c(0) = 1`, so the k = 0 mode
+moves by exactly the mean of the density; the one-step identity
+`mean(c)^1 - mean(c)^0 = dt * mean(n_c)` holds to the roundoff of the mean. On
+the deliberately near-cut test state the density's mean -- the aliasing of the
+chain-rule assembly, not a physical flux -- is 4.2e-6, against 2.4e-2 for the
+wrong (constant-M) operator. On a resolved state it is at roundoff. The constant
+path's mean cannot move at all.
+
+**The identity earned its place immediately.** It caught a wrong hand-transcribed
+`lap c` in the test itself (3.7e-6), which the pointwise comparison could NOT see:
+both sides consumed the same derivative input, so they agreed while both were
+wrong. That is the project's oldest lesson in a new place -- a comparison is only
+as good as the independence of its two sides -- and it is why the test also pins
+the one-step identity against the integrator's OWN derivatives.
+
+**One latent bug fixed on the way.** The declared `grand_potential.mobility` was
+DECORATIVE: `main()` read it from the DERIVED dict, which does not carry the key,
+so every declaration silently fell through to `params["M"]`. It happened to
+resolve to the same number in the old fixtures. The variable path reads the
+declaration from the spec, which is what makes "a mobility that mentions `phi`"
+an actual contract.

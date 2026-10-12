@@ -45,14 +45,21 @@ warning-clean.
     term. `D_ref` is a numerical choice, not a physical parameter. Matched and unmatched χ are
     now one code path. Pinned by `m3.reference_split` (spec TI-03) and `m3.grand_potential`.
   - **The matched-χ restriction in the contract is obsolete.** It was a consequence of the
-    scoping error above. What is actually unimplemented is variable mobility `M(x)` (spec
-    SP-03): there `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a real-space
-    product of two gradients, which no diagonal symbol expresses. That is where the treatment
-    belongs, not in M3b.
+    scoping error above. Variable mobility `M(x)` (spec SP-03) is where the structural limit
+    actually bites: `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a real-space
+    product of two gradients, which no diagonal symbol expresses. **It is now implemented and
+    gated** (`m3.varmob`), on the same pointwise structure as `ThermalPhaseField`: a mobility
+    expression that mentions `phi` selects `P_c = 1` with the chain-rule partials of `μ(φ,c)`,
+    and a number or parameter name keeps the pinned constant-M path BYTE-IDENTICAL. The two
+    paths are deliberately NOT unified (they agree only to the discretisation level, and
+    unifying would move every pinned M3 number). Design and outcome:
+    `docs/DESIGN_M3_VARIABLE_MOBILITY.md`; the conservation caveat (the variable path's k = 0
+    density mode is the aliasing of the chain-rule assembly, not zero by construction) is
+    measured in that test, not assumed.
 - **Verification.** The specification's tests live in `tests/test_m3_*.cxx` plus
   `tests/test_io_derived_field.cxx`, with shell gates in `scripts/check_*.sh`.
   `scripts/report_m3.sh` writes `build/m3_results.json` in the spec §13 schema. Everything not
-  implemented is recorded there as `untested` with its reason (SP-03, PA-03/GPU, the
+  implemented is recorded there as `untested` with its reason (PA-03/GPU, the
   ≥1024-rank gate), never as passed. `docs/M3_CONFORMANCE_AUDIT.md` is the authority on what is
   and is not established.
 - **Documentation.** Every `.h`/`.cxx`/`.py`/`.sh` file carries a Doxygen header (`\file`,

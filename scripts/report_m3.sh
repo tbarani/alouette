@@ -76,7 +76,8 @@ echo
 
 # --- the C++ tests, which emit their own records ----------------------------
 for t in test_m3_thermodynamics test_m3_grand_potential test_m3_transport \
-         test_m3_interface test_m3_coupling test_m3_mms test_m3_energy; do
+         test_m3_interface test_m3_coupling test_m3_mms test_m3_energy \
+         test_m3_varmob; do
   record_bin "m3.${t#test_m3_}" "$BUILD/tests/$t"
 done
 
@@ -99,10 +100,12 @@ echo
 printf '%d passed, %d failed\n' "$pass" "$fail"
 
 # --- PA-03, and the rank ceiling: stated, never silently omitted -------------
+# SP-03 is NOT here any more: it is implemented and gated, and
+# test_m3_varmob emits its own record (m3.sp03_variable_mobility) with the
+# numbers it measured. A static entry would contradict it.
 cat >>"$RAW" <<'EOF'
 {"test_id":"m3.pa03_gpu","status":"untested","note":"spec PA-03: CPU/GPU agreement. There is no GPU in this environment and the GPU backend (milestone M7) is not implemented. Reported untested, NOT passed, per spec section 11."}
 {"test_id":"m3.weak_scaling_1024","status":"untested","note":"the >=1024-rank weak-scaling gate. This box has 4 physical cores, and the decomposition is capped at np <= min(Ny*Nz, Nx*Nz, Nx*Ny) by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed."}
-{"test_id":"m3.sp03_variable_mobility","status":"untested","note":"spec SP-03 variable-mobility transport. The framework emits a CONSTANT M; with M(x) the reference split is no longer exact, because -k^2 FT(M mu) = lap(M mu) != div(M grad mu). Genuinely unimplemented; tracked in docs/M3_CONFORMANCE_AUDIT.md."}
 EOF
 
 # --- the artefact ------------------------------------------------------------

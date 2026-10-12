@@ -449,6 +449,20 @@ alouette_add_pf_test(test_m3_varcoeff)
 add_test(NAME m3.varcoeff COMMAND test_m3_varcoeff)
 set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
 
+# --- spec SP-03 proper: a GENERATED model with a variable mobility ----------
+# The machinery above is the framework capability; this is the grand-potential
+# model that declares `M(phi)` and gets the pointwise operator emitted for it.
+# The correction grad(M).grad(mu) cannot ride in the old density (P_c = -k^2
+# would apply a Laplacian to it), so the model switches to P_c = 1 with the
+# chain-rule partials of mu(phi, c) -- and those partials are the exact shape of
+# the constant-chi bug this suite already paid for, hence the unequal-chi
+# fixture and the non-uniform state. The kernel is compared against an
+# independently transcribed closed form, to roundoff, and the one-step k = 0
+# identity pins the conservation structure of both paths.
+alouette_add_pf_test(test_m3_varmob)
+add_test(NAME m3.varmob COMMAND test_m3_varmob)
+set_tests_properties(m3.varmob PROPERTIES TIMEOUT 300)
+
 # --- coupled thermal / phase-field with a phase-dependent conductivity -------
 # The model this whole extension exists for: enthalpy form (so the latent heat is
 # expressible at all), Moelans interpolation for alpha(phi), and the derivatives

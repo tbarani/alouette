@@ -41,13 +41,14 @@ trap 'rm -rf "$tmp"' EXIT
 fails=0
 
 # Write a declaration with the given `f` for phase alpha, keeping everything else
-# valid, and return the path.
+# valid, and return the path. The mobility is the optional sixth argument.
 mk_case() {
   local out="$1"; shift
   local f_alpha="$1"; shift
   local f_beta="$1"; shift
   local h_alpha="$1"; shift
-  local h_beta="$1"
+  local h_beta="$1"; shift
+  local mobility="${1:-1.0}"
   cat > "$out" <<JSON
 {
   "name": "probe",
@@ -59,7 +60,7 @@ mk_case() {
     "composition_field": "mu",
     "phases": {"alpha": {"f": "$f_alpha"}, "beta": {"f": "$f_beta"}},
     "interpolation": {"alpha": "$h_alpha", "beta": "$h_beta"},
-    "mobility": 1.0
+    "mobility": "$mobility"
   }
 }
 JSON
@@ -159,9 +160,42 @@ mk_case "$tmp/typo.json" "(c - ca)**2 / (2*chi) + Kx" \
 expect_refusal "an undeclared parameter name is refused" "$tmp/typo.json" \
                "neither a declared parameter"
 
+# --- the SP-03 mobility refusals --------------------------------------------
+# A mobility EXPRESSION is a new input, so it gets the same treatment as every
+# other one: what it cannot verify, it refuses.
+
+# An undeclared name inside the mobility would silently drop a factor.
+mk_case "$tmp/mob_typo.json" "(c - ca)**2 / (2*chi)" "(c - cb)**2 / (2*chi)" \
+         "$H3" "$H3B" "M0 * (1 - phi)"
+expect_refusal "a mobility with an undeclared name is refused" \
+               "$tmp/mob_typo.json" "neither the order parameter"
+
+# A negative mobility INVERTS the transport, so it is refused rather than
+# carried -- like a non-positive susceptibility.
+mk_case "$tmp/mob_neg.json" "(c - ca)**2 / (2*chi)" "(c - cb)**2 / (2*chi)" \
+         "$H3" "$H3B" "1 - 3*phi"
+expect_refusal "a negative mobility is refused" "$tmp/mob_neg.json" \
+               "a mobility must not be"
+
+# And a phi-dependent mobility is ACCEPTED, emitting the POINTWISE path.
+mk_case "$tmp/mob_var.json" "(c - ca)**2 / (2*chi)" "(c - cb)**2 / (2*chi)" \
+         "$H3" "$H3B" "1 - 0.5*phi**2*(3 - 2*phi)"
+if "$PY" tools/codegen_free_energy.py "$tmp/mob_var.json" "$tmp" >/dev/null 2>&1; then
+  echo "  ok    a phi-dependent mobility EMITS (the pointwise path)"
+else
+  echo "  FAIL  a phi-dependent mobility was refused at emission"
+  fails=$((fails + 1))
+fi
+if grep -q "needs_gradients" "$tmp/free_energy_probe.h"; then
+  echo "  ok    the variable path declares needs_gradients()"
+else
+  echo "  FAIL  the emitted variable-mobility model lacks needs_gradients()"
+  fails=$((fails + 1))
+fi
+
 echo
 if [ "$fails" -ne 0 ]; then
   echo "FAIL: $fails refusal check(s) did not hold"
   exit 1
 fi
-echo "PASS: grand-potential codegen accepts the valid declaration and refuses all five invalid ones"
+echo "PASS: grand-potential codegen accepts the valid declarations and refuses all eight invalid ones"

@@ -8,8 +8,9 @@ completion).
 **Verdict: partially conformant.** The thermodynamic core is correct and verified at exact
 values; the model is selectable and runs end-to-end; composition conservation is now resolved
 (finding O1: exact to machine precision for well-resolved states, with the state-dependent
-degradation mechanism identified and measured). What remains open is test coverage (O3), the
-variable-mobility path (O2), and output/restart (O4).
+degradation mechanism identified and measured); the variable-mobility path is implemented and
+gated (finding O2, below); output/restart is resolved (O4). What remains open is test coverage
+(O3) and the residual diagnostics (O5).
 
 **Baseline at the time of the audit:** 53/53 ctest (~300 s), zero build warnings, Doxygen
 clean, codegen baseline byte-identical for all 10 declarations, physics baseline
@@ -168,30 +169,62 @@ UNIFORM state, because there `c_eq` is constant and a constant offset in `c_eq` 
 uniformly, which is still a uniform `mu`. Only a NON-uniform configuration exposed it. That
 is the argument for test F in one sentence.
 
-### O2: Variable mobility is not implemented. **Open, and the reason is now precise.**
+### O2: Variable mobility. **RESOLVED: implemented, gated, and reported.**
 
-The transport is emitted with a CONSTANT `M`. With `M(x)` the reference split is
-**no longer exact**: `-k^2 FT(M mu) = lap(M mu)`, whereas the physics is
-`div(M grad mu) = M lap mu + grad M . grad mu`. The two differ by
-`grad M . grad mu`, which is a real-space product of two gradients, not expressible as a
-diagonal symbol applied to a pointwise function, which is the only operator the framework
-offers.
+The transport is emitted on TWO paths, chosen by the declaration itself:
 
-This is the treatment M3b was *wrongly* scoped to need. M3b needed nothing (see
-`docs/DESIGN_M3_GRAND_POTENTIAL.md` §7); SP-03 is where it actually bites. Spec
-SP-03 is reported `untested` in `build/m3_results.json`, not passed. The specification
-requires `J = -M grad(mu)` with real-space multiplication and explicitly forbids
-`M*laplacian(mu)` for spatially varying `M`. The shipped model has constant `M`, so its
-symbol is legitimately constant-coefficient, but the variable-`M` path does not exist, and
-test D does not exist. This is the same class as M3b (the variable-coefficient μ operator)
-and belongs with it.
+  * a number, or a declared parameter NAME, keeps the M3b emission byte for byte:
+    `L_c = -Dref k^2`, `n_c = M mu - Dref c`, `P_c = -k^2`, exact for any constant `M`;
+  * an expression that MENTIONS the order parameter selects the POINTWISE path:
+    `P_c = 1`, `needs_gradients()` true, and
 
-### O3: The specification's tests. **RESOLVED: all of them now exist.**
+    ```
+    n_c = M(phi) lap mu + grad M . grad mu - Dref lap c
+    ```
+
+    with the chain-rule partials of `mu(phi, c)` supplying `lap mu` and `grad mu`
+    from the framework's spectral derivatives. The correction `grad M . grad mu`
+    CANNOT ride in the old density: `P_c = -k^2` is applied to the WHOLE density, so
+    it would compute `lap(grad M . grad mu)`.
+
+The design is `docs/DESIGN_M3_VARIABLE_MOBILITY.md`, including why the two paths are
+NOT unified: they agree exactly in the continuum but only to the DISCRETISATION level on
+the grid (`mu(phi, c)` is not band-limited), so unifying would move every pinned M3
+number and force re-deriving closed results. The gate is `m3.varmob`
+(`tests/test_m3_varmob.cxx`); the specification's test D is its core: the kernel's
+`n_c` against an INDEPENDENTLY TRANSCRIBED `div(M(phi) grad mu) - Dref lap c`, on a
+non-uniform `(phi, c)` state with the fixture's unequal susceptibilities, to roundoff
+(measured 1.1e-16 on a scale of 0.13).
+
+Three things the gate pins, and each is worth recording:
+
+  * the chi-partials in the chain rule are the exact shape of the constant-chi bug this
+    suite already paid for. Dropping them changes the answer by 1.0e-1 here, against a
+    tolerance of 1.3e-13;
+  * CONSERVATION IS NOT BY CONSTRUCTION on the variable path. `P_c(0) = 1`, so the
+    k = 0 mode moves by exactly the MEAN of the density, and that mean is the aliasing
+    of the chain-rule assembly: 4.2e-6 on the deliberately near-cut test state (~3e-5
+    of the density scale), against 2.4e-2 for the wrong (constant-M) operator. The
+    one-step identity `mean(c)^1 - mean(c)^0 = dt * mean(n_c)` holds to the roundoff of
+    the mean, and it is what caught a wrong hand-transcribed `lap c` (3.7e-6) that the
+    pointwise comparison could not see -- both sides consumed the same derivative input;
+  * the declaration used to be DECORATIVE. `main()` read `gp.get("mobility", ...)` from
+    the DERIVED dict, which does not carry the key, so it always fell through to
+    `params["M"]`. The variable path reads it from the spec; the fixture
+    `free_energies/gp_varmob.json` declares `M * (1 - 0.5 h(phi))`.
+
+Historical note, kept because it is the lesson: this is the treatment M3b was *wrongly*
+scoped to need. M3b needed nothing (`docs/DESIGN_M3_GRAND_POTENTIAL.md` §7), because the
+constant-`M` operator is exact through the diagonal symbol; SP-03 is where the structural
+limit actually bites, and it is the same extension `ThermalPhaseField` already exercises.
+
+### O3: The specification's tests. **C, D and E exist; the rest is tracked in §7.**
 **C and E are now implemented** (`m3.transport_conservation`): single-phase diffusion with
 `D = M/chi` and first-order rate convergence (ratio 0.547), and coupled closed-system
-conservation. Still missing: B (homogeneous evolution against a local ODE), D (the
-variable-mobility operator, which O2 blocks), F (the equilibrium interface profile and
-σ = √(2κW)/6), G (MPI consistency for this model), H (restart for this model).
+conservation. **D is now implemented** (`m3.varmob`, see O2): the variable-mobility operator
+against an independently transcribed closed form. The remaining specification surface is the
+one §7 lists (CO-01/CO-03, TI-04's spatial half, the §12 CI tiers), with every unimplemented
+item recorded `untested` with its reason in `build/m3_results.json`.
 
 ### O4: Derived fields in output; restart. **RESOLVED.**
 
@@ -832,10 +865,12 @@ against the specification's inversion, to roundoff.
 
 ## 7. Recommended order
 
-1. ~~**O1**~~, ~~**O3**~~, ~~**O4 (restart)**~~: **done**. Spec CP-01/02/03/04,
-   TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence.
-2. **O2/SP-03**: variable mobility. This is the one remaining *physics* gap, and
-   it needs a real treatment (`grad M . grad mu`), not a split.
+1. ~~**O1**~~, ~~**O2**~~, ~~**O3**~~, ~~**O4 (restart)**~~: **done**. Spec CP-01/02/03/04,
+   TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence, and
+   SP-03 is implemented and gated by `m3.varmob`.
+2. ~~**O2/SP-03**~~: **done**. Variable mobility is emitted on the pointwise path
+   (`P_c = 1`, chain-rule partials of `mu(phi, c)`), additive to the pinned constant path;
+   see O2 above and `docs/DESIGN_M3_VARIABLE_MOBILITY.md`.
 3. ~~**O4**~~: **done** (D2: `add_derived`).
 4. **O5**: the remaining diagnostics (non-finite scan, min/max, the
    constitutive residual as a first-class CLI diagnostic rather than only a test).
