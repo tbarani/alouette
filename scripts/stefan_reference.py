@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
 # \file stefan_reference.py
 # \brief The one-phase Stefan similarity solution, derived rather than cited.
 # \author Tommaso Barani
