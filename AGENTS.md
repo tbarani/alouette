@@ -9,10 +9,11 @@ energies are **declared in JSON and code-generated**. Derivatives are never hand
 
 The implementation contract is `docs/DEVELOPMENT_PLAN.md` (milestones M0–M8 with numbered exit
 gates). Do not start coding without reading it. `docs/README.md` is the map: which document is
-authoritative for what, and which findings are still open. The three you will actually need
-are `docs/CODE_AUDIT.md` (findings and their current status), `docs/HEFFTE_LIMITATION.md` (the
-`np` ceiling and its residual gaps) and `docs/AUDIT_FFT_AND_PHYSICS.md` (reproduced baseline
-plus the FFT and physics conventions).
+authoritative for what, and which findings are still open. The ones you will actually need:
+`docs/M3_CONFORMANCE_AUDIT.md` (what is and is not established, every open item with its
+reason), `docs/CODE_AUDIT.md` (findings and status), `docs/HEFFTE_LIMITATION.md` (the `np`
+ceiling and its residual gaps) and `docs/AUDIT_FFT_AND_PHYSICS.md` (reproduced baseline plus the
+FFT and physics conventions).
 
 Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-potential
 (KKS/Plapp). Microstructure only, no fracture or damage. Steady thermal homogenization, then
@@ -20,9 +21,10 @@ elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
 
-M0–M2 are closed. M3 is in progress against the external grand-potential test-suite
-specification. `ctest` is 74/74 (~385s), zero warnings under `-Wall -Wextra`, Doxygen
-warning-clean.
+M0–M2 are closed. M3 (grand-potential) is implemented and conformance-audited against the
+external test-suite specification; the remaining surface is O5 (CLI diagnostics), CO-01/CO-03,
+TI-04's spatial half and the §12 CI tiers (`docs/M3_CONFORMANCE_AUDIT.md` §7). `ctest` is 78/78
+(~480s), zero warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -43,7 +45,8 @@ warning-clean.
     `P_c = −k²` gives `−k²FT(Mμ) = ∇·(M∇μ)` exactly for any constant per-phase χ, and
     independently of `D_ref`: the added and subtracted reference operators cancel term by
     term. `D_ref` is a numerical choice, not a physical parameter. Matched and unmatched χ are
-    now one code path. Pinned by `m3.reference_split` (spec TI-03) and `m3.grand_potential`.
+    now one code path. Pinned by `m3.reference_split` (spec TI-03) and
+    `m3.grand_potential_equilibrium`.
   - **The matched-χ restriction in the contract is obsolete.** It was a consequence of the
     scoping error above. Variable mobility `M(x)` (spec SP-03) is where the structural limit
     actually bites: `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a real-space
@@ -87,10 +90,11 @@ constant `c_eq` or `χ` offset shifts μ uniformly, which is self-consistent. Bu
 invisible to the round-trip test too, because that test exercises the callable, which always
 used the pointwise χ. The kernel is what runs.
 
-Guards now in place: `m3.constitutive` sweeps 441 `(φ, c)` states and pins the kernel's μ,
-recovered from its own composition source, against the specification's inversion. The
-specification's fixture uses unequal χ deliberately, "to expose coupling mistakes". Keep it
-that way. When you add a callable, add the comparison to the kernel in the same commit.
+Guards now in place: `m3.coupling` CASE 0 (record id `m3.constitutive`) sweeps 441 `(φ, c)`
+states and pins the kernel's μ, recovered from its own composition source, against the
+specification's inversion. The specification's fixture uses unequal χ deliberately, "to expose
+coupling mistakes". Keep it that way. When you add a callable, add the comparison to the kernel
+in the same commit.
 
 ### When a verification result is stubbornly unexplained, suspect the framing first
 
@@ -141,8 +145,7 @@ this reason.
   make `tfel` slow to build.
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
 - Measured toolchain: **g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5, sympy 1.14.0,
-  HDF5 1.14.6**. An earlier revision of this file listed 4.1.6 / 3.28.3 / 3.12; those were
-  never re-measured.
+  HDF5 1.14.6**.
 - **CMake warns ~40× that the view's `libgomp.so.1` may shadow the compiler's.** It does load,
   but it is spack `gcc-runtime-13.3.0`, matching the compiler, so it is benign today. It
   becomes an ABI hazard the moment the compiler and that runtime diverge.
@@ -172,11 +175,26 @@ ctest --test-dir build --output-on-failure
 ```
 
 - **One test:** `ctest --test-dir build -R <name> -V` (names: `ctest -N`).
+- **Export `OMP_NUM_THREADS=1` for the whole suite run**, not only for the `mpirun` entries
+  (which already pass `-x OMP_NUM_THREADS=1`): a serial entry otherwise lets Kokkos spawn one
+  thread per core, which thrashes this 4-core box and makes timing-sensitive entries flake.
+- Doxygen gate: `./scripts/check_docs.sh` (must print PASS).
 - `/tmp/alouette_env.sh` is cleared by reboot. Regenerate it.
-- Free-energy codegen runs at build time (needs `py-sympy`), and generated sources land under
-  `build/generated/`. To add a free energy, drop a JSON in `free_energies/` and add one line in
-  `src/CMakeLists.txt` via `alouette_codegen_free_energy(<json>)` (see
-  `cmake/AlouetteCodegen.cmake`).
+- Free-energy codegen runs at build time (needs `py-sympy`); generated sources land in
+  `build/src/generated/`. **Adding a free energy is only adding a JSON** in `free_energies/`:
+  `src/CMakeLists.txt` globs the directory (`CONFIGURE_DEPENDS`) and the model registry is
+  regenerated from it, so no CMake edit is needed.
+- **The codegen output is pinned by sha256**: `tests/reference/codegen_baseline.txt`, gated by
+  `scripts/check_codegen_baseline.sh` (ctest `codegen.baseline_identical`). An INTENDED codegen
+  change re-records it with `--update` **and says why in the commit**; an unintended one is a
+  regression. Adding a model must appear as added lines only -- that is the proof a codegen
+  change is additive.
+- `python3 tools/codegen_free_energy.py <json> --check` validates a declaration and reports what
+  it would derive (phases, chi, constant vs VARIABLE mobility) without emitting;
+  `scripts/check_codegen_refusals.sh` gates the refusals.
+- **After editing any `CMakeLists.txt`, re-run the configure step** (`cmake -S . -B build ...`)
+  before building a NEW target: `cmake --build build --target <new-target>` fails with "No rule
+  to make target" instead of auto-reconfiguring.
 - `compile_commands.json` is at `build/compile_commands.json`; `.clangd` points clangd at it
   for VSCodium.
 - Multi-rank ctest entries run through `mpirun -x OMP_NUM_THREADS=1` (np 2,3,4,8); `-np 8` needs
@@ -296,7 +314,7 @@ assertion, never a replacement for it.
   `${CMAKE_SOURCE_DIR}/src` to that list.
 - Project-internal includes use the `alouette/...` prefix (`#include "alouette/core/Field.h"`).
   The generated free-energy header is the one exception: it is co-located with its `.cxx` in
-  `build/generated/`, so it is included without a prefix as `#include "free_energy_<name>.h"`.
+  `build/src/generated/`, so it is included without a prefix as `#include "free_energy_<name>.h"`.
 - Template implementations that must live in a header go in a **`.tpp`** file (e.g.
   `include/alouette/core/Runtime.tpp`), `#include`-d at the end of the corresponding `.h`.
   `.tpp` is include-only; do not list it in `target_sources` or `add_library`.
@@ -336,7 +354,7 @@ Traps that are easy to hit. Each of these produced warnings until fixed.
   `tools/gen_derivative_reference.py`, and editing it by hand is silently undone. Fix the
   generator and re-run it. The generator is not wired into the build, so the checked-in header
   can go stale (measured 2026-10, CODE_AUDIT §2.11): the header lists 8 models while
-  `free_energies/` has 15, and the generator fails on all six grand-potential declarations (it
+  `free_energies/` has 16, and the generator fails on all seven grand-potential declarations (it
   predates the M3 schema), so the sympy cross-check currently covers none of the
   grand-potential models.
 - **Literal text needs `\verbatim`.** A formula continuation line starting with `+` or `-` is
@@ -388,7 +406,7 @@ open versus closed.
   transform crashes inside `libheffte`), which is why the decomposition must never create one.
   Our side can *represent* an idle rank, but representing one is not transforming one. Full
   write-up in `docs/HEFFTE_LIMITATION.md` (reproduction, measured bounds, residual gaps); pinned
-  by `m2.rank_ceiling_refused` and `m2.multiaxis`.
+  by `m2.rank_ceiling_refused` and `m2.multiaxis_np1` / `m2.multiaxis_np8`.
 - **Thread the GLOBAL index offset through every spectral quantity.** A rank holding local `j`
   owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`/`z` and the 2/3-rule
   dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j` / `grid.oz0 + k`. A local-index-only
@@ -593,9 +611,12 @@ free energy is a JSON, adding a *kind* of PDE is a class behind the interface). 
 
 ```
 d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
-d_t H   = div( alpha(phi) grad T ),      T = H - S_L phi
+d_t H   = div( alpha(phi) grad T ),      T = (H - S_L h(phi)) / c_p
 alpha(phi) = h(phi) alpha_a + [1-h(phi)] alpha_b     h = phi^2(3-2phi)
 ```
+
+(The header's intro block still carries the pre-`h(φ)` shorthand `T = H - S_L φ`; the member
+docs, the implementation and the tests all use `h(φ)`, and the bullet below says why.)
 
 Seven things about it are load-bearing, and each cost time.
 
@@ -622,32 +643,26 @@ Seven things about it are load-bearing, and each cost time.
   amplification is `ρ = (1 − dt·k²(α/c_p − A))/(1 + dt·k²A)`, so `|ρ| ≤ 1` for every `dt`
   exactly when `A ≥ α_max/(2c_p)`; the midpoint maximises the margin. **The reference split is
   not the dt bottleneck.**
-- **What the dt limit actually is.** Not the conductivity contrast. The explicit couplings are
+- **What the dt limit actually is.** Not the conductivity contrast: the explicit couplings are
   `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. `thermal.phase_field` CASE 5 measures the
-  scheme against **its own continuum**: for each `dt`, the spectral radius of the scheme's
-  TRAJECTORY against `expm(J·T)`, the exact 2×2 exponential of the linearised operator, over the
-  same final time. The ratio is **1.000124 at `dt=1e-3` rising to 1.004777 at `dt=6.4e-2`**, so
-  the explicit coupling's error is the design number. The operator is **exonerated**: the
-  per-step trajectory matches `R` to 5e-9 at step 1 and holds to `n=25`, and `R` matches
-  `expm(J·dt)` to 0.012% at `dt=1e-3`.
-  **The number is the TRAJECTORY ratio, and the lesson is three errors deep.** The first version
-  of this scan was wrong in three ways, and each is worth not repeating. It called the base state
-  unstable because `max|λ| > 1` (the criterion is `Re(λ) > 0`). It compared a **per-step rate**
-  against a **total** (different functionals: `measured^N` equals `|R^N v0|` to 1e-9, so the
-  scheme *is* `R`). And its `A11` dropped the **leading minus** in `n_φ = −L_φ[...]`, giving
-  `−0.38` where it is `+0.34`. The continuum eigenvalues are `−0.0245` and `−1.6355`, which is
-  **stable but marginally**, so that sign error very nearly flipped the stability itself. Compare
-  *like functionals*, and check the leading sign of every derivative you write down.
-  **The claim the numbers support** is not "no dt limit". It is this: *at the **scan state**
-  (`W=0`, `T_0=T_m`, `φ_0=½`, α matched, `k=1`) the explicit `φ↔T` coupling contributes ≤ 0.5 %
-  amplitude error per `T_f`, measured against the scheme's own continuum.* Scoped to that state
-  on purpose: a Stefan interface has a larger driving force and different local eigenvalues, so
-  it is not a model-wide bound. The ratios are `T_f`-specific (the near-neutral mode has a
-  relaxation time of ~41, so it is still in its transient over `T_f = 0.4`); quote the `T_f` with
-  the number. **The linearisation has a regression gate.** `thermal.phase_field` asserts
-  `Re λ_max`, `trace(J)`, `det(J)` and the `trace = Σλ` / `det = Πλ` invariants against
-  documented values, because a sign error in `A11` is a stability flip, not a drift, and it cost
-  three review rounds to find.
+  scheme's TRAJECTORY against `expm(J·T)` -- the exact 2×2 exponential of the linearised
+  operator, same final time -- and the ratio is **1.000124 at `dt=1e-3` rising to 1.004777 at
+  `dt=6.4e-2`**. The operator is exonerated: the per-step trajectory matches `R` to 5e-9 at step
+  1 and holds to `n=25`, and `R` matches `expm(J·dt)` to 0.012% at `dt=1e-3`.
+  **The claim is scoped to the SCAN STATE** (`W=0`, `T_0=T_m`, `φ_0=½`, α matched, `k=1`): there
+  the explicit `φ↔T` coupling contributes ≤ 0.5 % amplitude error per `T_f` -- not model-wide (a
+  Stefan interface has a larger driving force and different local eigenvalues). The ratios are
+  `T_f`-specific: the near-neutral mode relaxes over ~41, still transient at `T_f = 0.4`, so
+  quote the `T_f` with the number.
+  **The scan was wrong three times before it was right**, and each error is worth not repeating:
+  it called the base state unstable by testing `max|λ| > 1` (the criterion is `Re(λ) > 0`); it
+  compared a **per-step rate** against a **total** (`measured^N` equals `|R^N v0|` to 1e-9, so
+  the scheme *is* `R`); and its `A11` dropped the **leading minus** in `n_φ = −L_φ[...]`, giving
+  `−0.38` where it is `+0.34`. The continuum eigenvalues are `−0.0245` and `−1.6355` -- stable
+  but marginally -- so that sign error very nearly flipped the verdict. Compare *like
+  functionals*; check the leading sign of every derivative you write down. The linearisation is
+  gated (`Re λ_max`, `trace(J)`, `det(J)` and the `trace = Σλ` / `det = Πλ` invariants), because
+  a sign error in `A11` is a stability flip, not a drift, and it cost three review rounds.
 - **The order parameter relaxes at fixed TEMPERATURE**: `df/dφ|_T`, not `df/dφ|_H`.
   Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
   fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T`. That is the *adiabatic*
