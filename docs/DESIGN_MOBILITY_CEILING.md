@@ -7,6 +7,12 @@
  *        discriminate them, to run BEFORE any scheme change.
  * \author Tommaso Barani
  *
+ * Revision 4. Section 10 adds the literature comparison. It corrects section
+ * 9's conclusion in one respect: "no time scheme can fix it" was too strong.
+ * The eigenvalue IS the operator's, but the DYNAMICS ARE BOUNDED, and a local
+ * implicit solve of the phi relaxation -- the standard treatment in the
+ * solidification literature -- follows the flow instead of amplifying it.
+ *
  * Revision 3. E1a/E1b/E1c have RUN (section 8). The answer is H2 for O1 and H1
  * for O2, with H3 excluded: the racing is the initial condition and the NaN is
  * not. The contingent design is therefore 5.2, and 5.1's cheap outcome is
@@ -348,3 +354,67 @@ exactly this reason.
   destabilises, and it comes from relaxing `phi` at fixed TEMPERATURE while the
   enthalpy is the conserved variable. That is a model question, not a scheme one,
   and it is the honest next item.
+
+
+## 10. What other FFT / phase-field codes do, and what it corrects
+
+Searched on request. The relevant precedent is the solidification literature,
+which has been treating exactly this coupling for decades.
+
+**The standard treatment is a SPLIT with a LOCAL IMPLICIT or CLOSED-FORM solve of
+the latent-heat coupling.**
+
+- "A fast, robust, and accurate operator splitting method for phase-field
+  simulations of crystal growth" splits the phase-field equation into three
+  parts; the first is explicit, **the heat equation with a source term is solved
+  by a fast solver (multigrid), and the third -- a nonlinear equation -- is
+  evaluated using a CLOSED-FORM SOLUTION.**
+- The enthalpy-method iterative schemes for solidification (Voller; Bhattacharya
+  et al.) split the energy equation into diffusion and a **latent-heat
+  correction** in which the phase fraction is obtained from a **quadratic
+  equation**, then **iterate the coupling to convergence within the step**
+  (measured: 38 iterations to `1e-6` in the benchmark).
+- The same family is what the FFT-based dendritic-growth frameworks cite
+  (Ramirez/Beckermann/Karma; Sinhababu & Bhattacharya's pseudo-spectral PF).
+
+**The standard stabilizations do NOT apply here, and that is now confirmed from
+outside.** Convex-concave splitting (Eyre), C-IMEX with an optimised C, SAV, and
+energy quadratization all target the **free-energy nonlinearity**. Section 9's
+determinant cancellation proves the anti-damping is *outside* the free energy, so
+none of them can address it -- which is exactly why `S_phi = 5000` did nothing.
+An external reading of the field agrees with the internal derivation.
+
+**A velocity CFL exists and is quoted in the same paper**: `dt <= h/(10 |V_max|)`
+with `V_max` the maximum interface velocity. At `h = 0.04` and `V_max ~ 2.5` that
+is `dt <= 1.6e-3`, so the runs were inside it -- consistent with the measured
+`dt`-independence.
+
+**WHAT THIS CORRECTS IN SECTION 9.** Section 9 concluded "no time discretisation
+removes the eigenvalue, so no scheme change can work". The first half is right and
+the second half is too strong:
+
+- The eigenvalue IS the operator's, and it IS positive. But the DYNAMICS ARE
+  BOUNDED: at fixed `H`, `phi = 1/2` is a MAXIMUM of
+  `F(phi) = W g(phi) + (S_L/T_m)(T(phi) - T_m) h(phi)` with
+  `T(phi) = (H - S_L h(phi))/c_p` -- the linearisation gives `F'' = -5.5` there --
+  so the flow leaves the barrier top and lands in a WELL.
+- An EXPLICIT treatment amplifies the positive eigenvalue without bound, which is
+  what the runs measured. A **local implicit (or closed-form) solve follows the
+  flow and is bounded** -- which is precisely why every code in the literature
+  splits off the local part and solves it implicitly rather than explicitly.
+- So the fix is not the withdrawn coupled-block iteration (which changes only the
+  time discretisation of the same explicit operator). It is a **local implicit
+  solve of the `phi` relaxation**, which changes the effective operator.
+
+**The next experiment, before any code.** A probe that replaces the explicit local
+relaxation `n_phi = -L_phi df/dphi|_T` with an implicit one at fixed `H` (a local
+Newton or closed-form solve per cell per step, with the spectral diffusion
+unchanged), run at `L_phi = 10, 30, 100`. Prediction: the blow-up goes away and
+the profile stays resolved, because the positive eigenvalue is no longer being
+amplified. Falsifier: it still blows up, in which case the amplification is not
+the mechanism and section 9 stands as written.
+
+**Scope note.** This is a SCHEME change (a new integrator or a model step hook),
+not a model change -- but it is not the change section 5.2 described, and it must
+be designed against the local-solve structure the literature uses rather than
+invented.

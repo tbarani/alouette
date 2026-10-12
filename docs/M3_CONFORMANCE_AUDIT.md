@@ -732,7 +732,19 @@ scheme constant in it. The trace band edge saturates as `L_phi -> infinity`,
 matching the measured saturation, and the heuristic onset (~9 at the interface
 scale `k ~ 1/eps`) is bracketed by the measured boundary (stable at 3, unstable
 at 10). The coupled-block treatment is therefore WITHDRAWN: it would lift
-nothing. A usable
+nothing.
+
+**But the eigenvalue being the operator's does not mean no scheme can help**
+(design note section 10). At fixed H, `phi = 1/2` is a MAXIMUM of the local free
+energy (`F'' = -5.5`), so the dynamics are BOUNDED: the flow leaves the barrier top
+and lands in a well. An explicit treatment amplifies the positive eigenvalue
+without bound -- which is what the runs measured -- while a LOCAL IMPLICIT or
+closed-form solve follows the flow. That is exactly what the solidification
+literature does: split off the local latent-heat coupling and solve it implicitly
+(crystal-growth operator splitting: "the third step, a nonlinear equation, is
+evaluated using a closed-form solution"; enthalpy methods: a quadratic for the
+phase fraction plus a converged inner iteration). The proposed next experiment is
+a probe with an implicit local `phi` relaxation at `L_phi = 10/30/100`. A usable
 by-product: `L_phi = 3` with a kinetically-consistent IC is stable with a proper
 interface, so a WEAK Stefan validation (a 14.6% quasi-steady kinetic correction in
 the target) is available now.
