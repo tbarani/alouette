@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_pfhub_bm1a.cxx
- * \brief PFHub benchmark 1(a) — "square periodic" Cahn–Hilliard regression.
+ * \brief PFHub benchmark 1(a): "square periodic" Cahn–Hilliard regression.
  * \author Tommaso Barani
  *
  * Published spec (pages.nist.gov/pfhub/benchmarks/benchmark1.ipynb, fetched and

@@ -4,22 +4,23 @@ Which document is authoritative for what. Read in this order.
 
 | Document | Authority | Status |
 |---|---|---|
-| [`../AGENTS.md`](../AGENTS.md) | **Orientation.** Measured environment facts, build/test commands, the gotchas that cost real time, and the enforced code patterns. Start here. | live |
+| [`../AGENTS.md`](../AGENTS.md) | Orientation. Measured environment facts, build/test commands, the gotchas that cost real time, and the enforced code patterns. Start here. | live |
 | [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit gates, the locked decisions, and the numerics. If code and this document disagree, one of them is a bug. | live |
-| [`HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md) | **The `np` ceiling**, measured, plus the two residual gaps it leaves (`.pvti` cannot yet write a two-axis decomposition; 2D stays capped at `min(Nx, Ny)`). | live — gaps open |
-| [`DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md) | **M3 design note.** What grand-potential needs from the `Model` interface and the free-energy schema, the matched-susceptibility restriction that makes the μ operator exactly diagonal, the deliberate non-goals, and the layered validation strategy. | **approved** — decisions in §7 |
-| [`DESIGN_M8_PYTHON.md`](DESIGN_M8_PYTHON.md) | **M8 design note.** The Python interface: the in-process SPMD embedding decision, the transfer layer (`set_field`/`gather`), the shutdown contract (strict explicit finalize, best-effort atexit, ownership-based), the type surface, and the per-gate validation references. | **proposed** — decisions in §6 |
-| [`CODE_AUDIT.md`](CODE_AUDIT.md) | **Code audit.** §1 lists defects found and fixed; §2 lists findings with their current status. | §1 closed, §2 partly closed |
-| [`AUDIT_FFT_AND_PHYSICS.md`](AUDIT_FFT_AND_PHYSICS.md) | **Physics / FFT / deployment audit.** Reproduced baseline, the FFT conventions, and the F1–F5 findings. | F1–F5 closed |
-| [`PLAN_REVIEW.md`](PLAN_REVIEW.md) | **History.** A closed review of the plan as it stood. Not a contract, not current. | historical |
+| [`HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md) | The `np` ceiling, measured, plus the two residual gaps it leaves: `.pvti` cannot yet write a two-axis decomposition, and 2D stays capped at `min(Nx, Ny)`. | live, gaps open |
+| [`DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md) | M3 design note. What grand-potential needs from the `Model` interface and the free-energy schema, the matched-susceptibility restriction that makes the μ operator exactly diagonal, the deliberate non-goals, and the layered validation strategy. | **approved**, decisions in §7 |
+| [`DESIGN_MOBILITY_CEILING.md`](DESIGN_MOBILITY_CEILING.md) | Design note for the thermal/phase-field mobility ceiling. Records that the audit's attribution of the ceiling to a numerical GAIN is unproven and contradicted by the saturation of the blow-up time in `L_phi`, gives the two competing hypotheses, and specifies the decisive experiment (a kinetically-consistent initial condition) that must run BEFORE any scheme change. | **open**, awaiting experiment E1 |
+| [`DESIGN_M8_PYTHON.md`](DESIGN_M8_PYTHON.md) | M8 design note. The Python interface: the in-process SPMD embedding decision, the transfer layer (`set_field`/`gather`), the shutdown contract (strict explicit finalize, best-effort atexit, ownership-based), the type surface, and the per-gate validation references. | **proposed**, decisions in §6 |
+| [`CODE_AUDIT.md`](CODE_AUDIT.md) | Code audit. §1 lists defects found and fixed; §2 lists findings with their current status. | §1 closed, §2 partly closed |
+| [`AUDIT_FFT_AND_PHYSICS.md`](AUDIT_FFT_AND_PHYSICS.md) | Physics / FFT / deployment audit. Reproduced baseline, the FFT conventions, and the F1–F5 findings. | F1–F5 closed |
+| [`PLAN_REVIEW.md`](PLAN_REVIEW.md) | History. A closed review of the plan as it stood. Not a contract, not current. | historical |
 
 ## How the documentation is organised
 
-**Comments in the source are the primary documentation**, not these files. Every `.h`,
-`.cxx`, `.py` and `.sh` file opens with a Doxygen block (`\file`, `\brief`, `\author`, then
-the rationale), and the rationale records *why* a decision was made and what was measured —
-often including the failure that motivated it. That is deliberate: a reader who has only
-the code should still be able to tell a guard apart from an accident.
+The comments in the source are the primary documentation, not these files. Every `.h`, `.cxx`,
+`.py` and `.sh` file opens with a Doxygen block (`\file`, `\brief`, `\author`, then the
+rationale), and the rationale records *why* a decision was made and what was measured, often
+including the failure that motivated it. That is deliberate: a reader who has only the code
+should still be able to tell a guard apart from an accident.
 
 Build the API docs with:
 
@@ -33,12 +34,13 @@ A file header carries `\author Tommaso Barani`.
 ## What belongs where
 
 - A **measured fact about this machine or this toolchain** (versions, spack quirks, the VTK
-  reader's behaviour, the heFFTe segfault) → `AGENTS.md` if it changes how you work,
-  otherwise the source comment at the site it affects.
-- A **decision about the physics or the numerics** → `DEVELOPMENT_PLAN.md`, and the code.
-- **Anything that was measured and could regress** → a test that pins it, plus a comment.
-  A claim with no test is a claim that will rot; several findings in `CODE_AUDIT.md` exist
+  reader's behaviour, the heFFTe segfault) goes in `AGENTS.md` if it changes how you work, and
+  otherwise into the source comment at the site it affects.
+- A **decision about the physics or the numerics** goes in `DEVELOPMENT_PLAN.md`, and in the
+  code.
+- **Anything that was measured and could regress** gets a test that pins it, plus a comment. A
+  claim with no test is a claim that will rot. Several findings in `CODE_AUDIT.md` exist
   precisely because a comment asserted something the code no longer did.
-- **History** (what was tried, what was wrong, what was retracted) → keep it, but mark it
-  as history rather than deleting it. The retraction in `CODE_AUDIT.md` §2.9 is worth more
-  than a silently edited paragraph.
+- **History** (what was tried, what was wrong, what was retracted) is kept, and marked as history
+  rather than deleted. The retraction in `CODE_AUDIT.md` §2.9 is worth more than a silently
+  edited paragraph.

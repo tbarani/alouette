@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-# alouette — spack environment (single source of truth for prerequisites)
+# alouette: spack environment (single source of truth for prerequisites)
 #
 #   spack env create alouette spack.yaml
 #   spack env activate alouette
 #   spack install -j8
 #
 # spack 1.0 YAML gotchas: NO trailing colon on a spec (`- cmake@3.28`, not
-# `- cmake@3.28:` — the latter is parsed as a null value and fails schema
+# `- cmake@3.28:` the latter is parsed as a null value and fails schema
 # validation), and package names use hyphens even though repo dirs are underscored.
 # `spack concretize` is the cheap way to validate this file.
 #

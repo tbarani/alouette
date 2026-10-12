@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 """
-codegen_free_energy.py — generate a C++ `Model` implementation from a
+codegen_free_energy.py: generate a C++ `Model` implementation from a
 free-energy JSON declaration.
 
 \file codegen_free_energy.py
@@ -27,8 +27,8 @@ Field ordering is `nonconserved` first, then `conserved`, matching the
 
 Optional keys:
 
-  "bulk"    — alias for "helmholtz" (accepted for backward compatibility).
-  "source"  — {"<field>": "<expression in x, y, t>"} manufactured (MMS)
+  "bulk"    : alias for "helmholtz" (accepted for backward compatibility).
+  "source"  : {"<field>": "<expression in x, y, t>"} manufactured (MMS)
               source term, emitted as the model's optional `source()`.
 
 The script sympy-parses f, differentiates it analytically, applies common

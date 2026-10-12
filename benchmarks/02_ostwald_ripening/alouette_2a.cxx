@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file alouette_2a.cxx
- * \brief Benchmark 02a — Ostwald ripening (coupled Cahn-Hilliard + 4 Allen-Cahn).
+ * \brief Benchmark 02a: Ostwald ripening (coupled Cahn-Hilliard + 4 Allen-Cahn).
  * \author Tommaso Barani
  *
  * Same case as the Marlin benchmark of the same name:

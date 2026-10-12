@@ -1,150 +1,151 @@
 # AGENTS.md
 
-`alouette` — Fourier-spectral solver for **phase-field microstructure evolution** and
-**FFT-based homogenization**, with MFront/MGIS constitutive behaviours.
+`alouette` is a Fourier-spectral solver for phase-field microstructure evolution and
+FFT-based homogenization, with MFront/MGIS constitutive behaviours.
 
-Stack: **C++20 · MPI (pencil decomposition, target: thousands of cores) · Kokkos** for
-portability · **heFFTe + FFTW3** (FFT) · **sympy** (free-energy codegen) · MFront/MGIS
-(behaviours). Free energies are **declared in JSON and code-generated** — derivatives are
-never hand-coded.
+Stack: C++20, MPI (pencil decomposition, target: thousands of cores), Kokkos for portability,
+heFFTe + FFTW3 for the FFT, sympy for free-energy codegen, MFront/MGIS behaviours. Free
+energies are **declared in JSON and code-generated**. Derivatives are never hand-coded.
 
-**The implementation contract is `docs/DEVELOPMENT_PLAN.md`** (milestones M0–M8 with
-numbered exit gates). Do not start coding without reading it. **`docs/README.md` is the
-map** — it says which document is authoritative for what and which findings are still open.
-The three you will actually need: `docs/CODE_AUDIT.md` (findings and their current status),
-`docs/HEFFTE_LIMITATION.md` (the `np` ceiling and its residual gaps), and
-`docs/AUDIT_FFT_AND_PHYSICS.md` (reproduced baseline plus the FFT and physics conventions).
+The implementation contract is `docs/DEVELOPMENT_PLAN.md` (milestones M0–M8 with numbered exit
+gates). Do not start coding without reading it. `docs/README.md` is the map: which document is
+authoritative for what, and which findings are still open. The three you will actually need
+are `docs/CODE_AUDIT.md` (findings and their current status), `docs/HEFFTE_LIMITATION.md` (the
+`np` ceiling and its residual gaps) and `docs/AUDIT_FFT_AND_PHYSICS.md` (reproduced baseline
+plus the FFT and physics conventions).
 
 Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-potential
-(KKS/Plapp) — microstructure only, no fracture/damage. Steady thermal homogenization,
-then elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
+(KKS/Plapp). Microstructure only, no fracture or damage. Steady thermal homogenization, then
+elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 ## Status
-**M0–M2 closed, M3 in progress against the external grand-potential test-suite
-specification. `ctest` is 72/72 (~385s), zero warnings under `-Wall -Wextra`,
-Doxygen warning-clean.**
 
-- **M1** — 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies.
-  All six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
-- **M2** — heFFTe pencil decomposition; np ∈ {1,2,4,8} reproduce the M1 serial anchors
-  **bit-for-bit**, with a negative control that fails when the offset is broken. Parallel
-  `.pvti` mosaics verified with the real `vtkXMLPImageDataReader`. Strong scaling on this
-  box: 1.84× @2, 2.90× @4 (its 4 physical cores), degrading @8 (hyperthreads). 3D CH/AC,
-  3D ParaView output, HDF5 checkpoint/restart, and a **two-axis 3D decomposition** — which
-  lifted the rank ceiling from `np <= Nz` to `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)` — are all
-  done.
-- **M3 (grand-potential)** — design approved (`docs/DESIGN_M3_GRAND_POTENTIAL.md`), 2D
-  gated first, and implemented. `f` and `kappa` are **non-dimensional by convention**; real
-  units are a prerequisite for the application layer. Two things worth not re-deriving:
+M0–M2 are closed. M3 is in progress against the external grand-potential test-suite
+specification. `ctest` is 74/74 (~385s), zero warnings under `-Wall -Wextra`, Doxygen
+warning-clean.
+
+- **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
+  six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
+- **M2.** heFFTe pencil decomposition. `np ∈ {1,2,4,8}` reproduce the M1 serial anchors
+  bit-for-bit, with a negative control that fails when the offset is broken. Parallel `.pvti`
+  mosaics verified with the real `vtkXMLPImageDataReader`. Strong scaling on this box: 1.84×
+  @2, 2.90× @4 (its 4 physical cores), degrading @8 (hyperthreads). 3D CH/AC, 3D ParaView
+  output, HDF5 checkpoint/restart and a two-axis 3D decomposition are all done. That
+  decomposition lifted the rank ceiling from `np <= Nz` to `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)`.
+- **M3 (grand-potential).** Design approved (`docs/DESIGN_M3_GRAND_POTENTIAL.md`), 2D gated
+  first, and implemented. `f` and `kappa` are non-dimensional by convention; real units are a
+  prerequisite for the application layer. Two things are worth not re-deriving.
   - **M3b needed nothing.** It was scoped as a numerical study (lagged coefficient vs
     operator splitting vs real-space correction) on the grounds that unequal χ makes
-    `∇·(M∇μ)` variable-coefficient and the framework's operator split is diagonal. The
-    split *is* diagonal, but the framework applies a **diagonal symbol to a pointwise
-    function** — and `μ` is pointwise in the evolved fields. So
-    `L_c = −D_ref k²`, `n_c = M·μ − D_ref·c`, `P_c = −k²` gives `−k²FT(Mμ) = ∇·(M∇μ)`
-    **exactly** for any constant per-phase χ, and **independently of `D_ref`**: the added
-    and subtracted reference operators cancel term by term. `D_ref` is a numerical choice,
-    not a physical parameter. Matched and unmatched χ are now **one code path**. Pinned by
-    `m3.reference_split` (spec TI-03) and `m3.grand_potential`.
-  - **The matched-χ restriction in the contract is obsolete** — it was a consequence of the
-    scoping error above. What is *actually* unimplemented is **variable mobility `M(x)`**
-    (spec SP-03): there `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a
-    real-space product of two gradients, which no diagonal symbol expresses. That is where
-    the treatment belongs, not in M3b.
-- **Verification** — the specification's tests live in `tests/test_m3_*.cxx` plus
+    `∇·(M∇μ)` variable-coefficient and the framework's operator split is diagonal. The split
+    *is* diagonal, but the framework applies a **diagonal symbol to a pointwise function**,
+    and `μ` is pointwise in the evolved fields. So `L_c = −D_ref k²`, `n_c = M·μ − D_ref·c`,
+    `P_c = −k²` gives `−k²FT(Mμ) = ∇·(M∇μ)` exactly for any constant per-phase χ, and
+    independently of `D_ref`: the added and subtracted reference operators cancel term by
+    term. `D_ref` is a numerical choice, not a physical parameter. Matched and unmatched χ are
+    now one code path. Pinned by `m3.reference_split` (spec TI-03) and `m3.grand_potential`.
+  - **The matched-χ restriction in the contract is obsolete.** It was a consequence of the
+    scoping error above. What is actually unimplemented is variable mobility `M(x)` (spec
+    SP-03): there `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a real-space
+    product of two gradients, which no diagonal symbol expresses. That is where the treatment
+    belongs, not in M3b.
+- **Verification.** The specification's tests live in `tests/test_m3_*.cxx` plus
   `tests/test_io_derived_field.cxx`, with shell gates in `scripts/check_*.sh`.
-  `scripts/report_m3.sh` writes `build/m3_results.json` in the spec §13 schema. Everything
-  not implemented is recorded there as `untested` **with its reason** (SP-03, PA-03/GPU, the
-  ≥1024-rank gate) — never as passed. `docs/M3_CONFORMANCE_AUDIT.md` is the authority on
-  what is and is not established.
-- **Documentation** — every `.h`/`.cxx`/`.py`/`.sh` file carries a Doxygen header
-  (`\file`, `\brief`, `\author`), the public API is documented, and `doxygen Doxyfile` is
-  warning-clean. `docs/README.md` maps which document is authoritative for what.
+  `scripts/report_m3.sh` writes `build/m3_results.json` in the spec §13 schema. Everything not
+  implemented is recorded there as `untested` with its reason (SP-03, PA-03/GPU, the
+  ≥1024-rank gate), never as passed. `docs/M3_CONFORMANCE_AUDIT.md` is the authority on what is
+  and is not established.
+- **Documentation.** Every `.h`/`.cxx`/`.py`/`.sh` file carries a Doxygen header (`\file`,
+  `\brief`, `\author`), the public API is documented, and `doxygen Doxyfile` is warning-clean.
+  `docs/README.md` maps which document is authoritative for what.
 
-Never claim the ≥1024-rank weak-scaling gate or GPU support — there is no GPU here and
-only 4 physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run
-is still capped at `min(Nx, Ny)` and a two-axis run cannot yet write `.pvti`
+Never claim the ≥1024-rank weak-scaling gate or GPU support. There is no GPU here and only 4
+physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run is still
+capped at `min(Nx, Ny)` and a two-axis run cannot yet write `.pvti`
 (`docs/HEFFTE_LIMITATION.md`).
 
 ### The two bugs that cost the most, and the pattern behind them
 
-Both were in the **generated grand-potential kernels**, and both survived a test that was
-supposed to catch exactly them:
+Both were in the generated grand-potential kernels, and both survived a test that was supposed
+to catch exactly them.
 
 1. the generated `c_eq` was missing a parenthesis (`A*ca + 1 + (−B)*cb` for
-   `A*ca + (1−B)*cb`), a `+0.2` error in `c_eq` that made **μ wrong by 0.4**;
-2. the kernels recovered μ with a **constant** χ — `(c − c_eq)/χ_α` — where the
-   constitutive inversion needs the **pointwise** `χ(φ) = hχ_α + (1−h)χ_β`.
+   `A*ca + (1−B)*cb`), a `+0.2` error in `c_eq` that made μ wrong by 0.4;
+2. the kernels recovered μ with a constant χ, `(c − c_eq)/χ_α`, where the constitutive
+   inversion needs the pointwise `χ(φ) = hχ_α + (1−h)χ_β`.
 
 The pattern: **a callable that mirrors a kernel is not a test of the kernel until something
-compares them.** Both bugs were invisible to every test built on a **uniform** state (a
-constant `c_eq` or `χ` offset shifts μ uniformly, which is self-consistent), and bug 2 was
-invisible to the round-trip test because that test exercises the *callable*, which always
+compares them.** Both bugs were invisible to every test built on a uniform state, because a
+constant `c_eq` or `χ` offset shifts μ uniformly, which is self-consistent. Bug 2 was
+invisible to the round-trip test too, because that test exercises the callable, which always
 used the pointwise χ. The kernel is what runs.
 
-Guards now in place: `m3.constitutive` sweeps 441 `(φ, c)` states and pins the kernel's μ —
-recovered from its own composition source — against the specification's inversion; and the
-specification's fixture uses **unequal χ deliberately, "to expose coupling mistakes"**. Keep
-it that way. When you add a callable, add the comparison to the kernel in the same commit.
+Guards now in place: `m3.constitutive` sweeps 441 `(φ, c)` states and pins the kernel's μ,
+recovered from its own composition source, against the specification's inversion. The
+specification's fixture uses unequal χ deliberately, "to expose coupling mistakes". Keep it
+that way. When you add a callable, add the comparison to the kernel in the same commit.
 
 ### When a verification result is stubbornly unexplained, suspect the framing first
 
 Four rounds of external review on the thermal model closed by fixing, in order: the enthalpy
-form, the linearisation, the comparison's functionals, and the absence of a gate. **Every one
-of them was a defect in the comparison, not in the code** — and the two that were argued
-against had the same shape.
+form, the linearisation, the comparison's functionals, and the absence of a gate. Every one of
+them was a defect in the comparison, not in the code, and the two that were argued against had
+the same shape.
 
 - *"The enthalpy form and the missing heat capacity are separate concerns."* They are one
   defect: the conserved variable and the coupling constant are **not independent choices**
   once you derive both from `e = f − T∂f/∂T`.
 - *"The measured growth exceeds the scheme, so the operator must be at fault."* It was a
-  **per-step rate compared against a total** — the reference and the measurement were not the
-  same functional.
+  per-step rate compared against a total. The reference and the measurement were not the same
+  functional.
 
-Both framings were reasonable and both contained a hidden assumption. So:
+Both framings were reasonable and both contained a hidden assumption.
 
 > When a result is stubbornly unexplained, the first suspect is the boundary you drew around
-> the problem — not the code inside it.
+> the problem, not the code inside it.
 
 The operational form of it, which is what actually caught these: **the reference must be
 derived from the same bookkeeping as the thing measured.** Same variables, same units, same
-functional, same normalisation. `m3.varcoeff`, `m3.reference_split` and
-`thermal.phase_field` CASE 1 all compare against the *scheme's own* quantity rather than the
-continuum, for exactly this reason.
+functional, same normalisation. `m3.varcoeff`, `m3.reference_split` and `thermal.phase_field`
+CASE 1 all compare against the scheme's own quantity rather than the continuum, for exactly
+this reason.
 
-## Environment facts — measured, do not re-derive
-- `libfftw3-dev` is **absent** and `sudo` needs a password. **spack is the dependency
-  manager**; never plan on apt.
-- spack 1.0.1 lives at `/home/tommy/project_bis/spack` (not on PATH). Envs are created
-  under `spack/var/spack/environments/`.
-- **spack 1.0 YAML gotchas** (both cost time): a trailing colon makes a spec
-  `{'cmake@3.28': None}` and fails schema validation — write `- cmake@3.28`, no colon.
-  Package names use **hyphens** (`nlohmann-json`, `py-sympy`) even though the repo
-  directories are underscored.
-- `kokkos` variants are `+openmp ~cuda ~rocm ~sycl` — there is **no `hip` variant**
-  (ROCm is `rocm`). An invalid variant fails concretization, not just the build.
+## Environment facts, measured. Do not re-derive
+
+- `libfftw3-dev` is absent and `sudo` needs a password. spack is the dependency manager; never
+  plan on apt.
+- spack 1.0.1 lives at `/home/tommy/project_bis/spack` (not on PATH). Envs are created under
+  `spack/var/spack/environments/`.
+- **spack 1.0 YAML gotchas**, both of which cost time: a trailing colon makes a spec
+  `{'cmake@3.28': None}` and fails schema validation. Write `- cmake@3.28`, no colon. Package
+  names use hyphens (`nlohmann-json`, `py-sympy`) even though the repo directories are
+  underscored.
+- `kokkos` variants are `+openmp ~cuda ~rocm ~sycl`. There is **no `hip` variant** (ROCm is
+  `rocm`). An invalid variant fails concretization, not just the build.
 - Verified concretizable: `cmake@3.28`, `openmpi@4.1`, `kokkos@4 +openmp`,
-  `fftw@3.3.10 +mpi +openmp`, `heffte@2.4.1 +fftw ~cuda ~mkl`, `hdf5@1.14 +mpi ~cxx
-  ~fortran`, `tfel@5`, `mgis@3`, `nlohmann-json`, `py-sympy`. **`kokkos-fft` and
-  `kokkos-kernels` are NOT in spack** — FetchContent if ever needed. HDF5 is required for
-  the checkpoint; it ships **no CMake config in the view**, so `FindHDF5` locates it
-  (`HDF5_PREFER_PARALLEL TRUE` → `HDF5_IS_PARALLEL=ON`).
-- MKL single-node FFTW3 works but exports **zero `fftw_mpi_*` symbols**. MKL is **not**
-  needed (heFFTe + spack FFTW3 is the FFT stack); it is an optional heFFTe backend only.
-- `tfel` / `mgis` are installed (M4+ dep, not on the current critical path); Fortran
-  bindings make `tfel` slow to build.
+  `fftw@3.3.10 +mpi +openmp`, `heffte@2.4.1 +fftw ~cuda ~mkl`, `hdf5@1.14 +mpi ~cxx ~fortran`,
+  `tfel@5`, `mgis@3`, `nlohmann-json`, `py-sympy`. **`kokkos-fft` and `kokkos-kernels` are
+  NOT in spack.** Use FetchContent if ever needed. HDF5 is required for the checkpoint; it
+  ships no CMake config in the view, so `FindHDF5` locates it (`HDF5_PREFER_PARALLEL TRUE` →
+  `HDF5_IS_PARALLEL=ON`).
+- MKL single-node FFTW3 works but exports **zero `fftw_mpi_*` symbols**. MKL is not needed
+  (heFFTe + spack FFTW3 is the FFT stack); it is an optional heFFTe backend only.
+- `tfel` / `mgis` are installed (M4+ dep, not on the current critical path); Fortran bindings
+  make `tfel` slow to build.
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
-- Measured toolchain: **g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5,
-  sympy 1.14.0, HDF5 1.14.6**. (An earlier revision of this file listed 4.1.6 / 3.28.3 /
-  3.12 — those were never re-measured.)
-- **CMake warns ~40× that the view's `libgomp.so.1` may shadow the compiler's.** It does
-  load, but it is spack `gcc-runtime-13.3.0`, matching the compiler, so it is benign
-  *today*. It becomes an ABI hazard the moment the compiler and that runtime diverge.
+- Measured toolchain: **g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5, sympy 1.14.0,
+  HDF5 1.14.6**. An earlier revision of this file listed 4.1.6 / 3.28.3 / 3.12; those were
+  never re-measured.
+- **CMake warns ~40× that the view's `libgomp.so.1` may shadow the compiler's.** It does load,
+  but it is spack `gcc-runtime-13.3.0`, matching the compiler, so it is benign today. It
+  becomes an ABI hazard the moment the compiler and that runtime diverge.
 
 ## Build / test (verified)
-The spack env view is the source of truth for include paths.
-**`scripts/spack-env.sh` is NOT sufficient for a fresh configure — it misses heFFTe**
-(measured: `find_package(Heffte 2.4)` fails with it). Use the env-activation + view flow:
+
+The spack env view is the source of truth for include paths. **`scripts/spack-env.sh` is NOT
+sufficient for a fresh configure; it misses heFFTe** (measured: `find_package(Heffte 2.4)` fails
+with it). Use the env-activation + view flow:
+
 ```bash
 # One-time per shell: write the env-activation script.
 SPACK=/home/tommy/project_bis/spack/bin/spack
@@ -162,101 +163,104 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
 ctest --test-dir build --output-on-failure
 ```
+
 - **One test:** `ctest --test-dir build -R <name> -V` (names: `ctest -N`).
-- `/tmp/alouette_env.sh` is cleared by reboot — regenerate it.
-- Free-energy codegen runs at **build time** (needs `py-sympy`); generated sources land
-  under `build/generated/`. To add a free energy, drop a JSON in `free_energies/` and add
-  one line in `src/CMakeLists.txt` via `alouette_codegen_free_energy(<json>)`
-  (see `cmake/AlouetteCodegen.cmake`).
-- `compile_commands.json` is at `build/compile_commands.json`; `.clangd` points clangd at
-  it for VSCodium.
-- Multi-rank ctest entries run through `mpirun -x OMP_NUM_THREADS=1` (np 2,3,4,8);
-  `-np 8` needs `--oversubscribe` on this 4-physical-core box. See the M2 gotchas.
+- `/tmp/alouette_env.sh` is cleared by reboot. Regenerate it.
+- Free-energy codegen runs at build time (needs `py-sympy`), and generated sources land under
+  `build/generated/`. To add a free energy, drop a JSON in `free_energies/` and add one line in
+  `src/CMakeLists.txt` via `alouette_codegen_free_energy(<json>)` (see
+  `cmake/AlouetteCodegen.cmake`).
+- `compile_commands.json` is at `build/compile_commands.json`; `.clangd` points clangd at it
+  for VSCodium.
+- Multi-rank ctest entries run through `mpirun -x OMP_NUM_THREADS=1` (np 2,3,4,8); `-np 8` needs
+  `--oversubscribe` on this 4-physical-core box. See the M2 gotchas.
 
 ## Licensing
-**GPL-3.0-or-later** — enacted (`LICENSE` at the root, `SPDX-License-Identifier` in every
-tracked source file), not merely declared. Two facts pin the choice and the version:
-- **FFTW3 is GPLv2+** and is the default heFFTe CPU backend — a linked GPL dependency makes
-  the combined work GPL, so GPL is the only family available while FFTW is used.
-- **Kokkos is Apache-2.0**, which is GPLv3-compatible but **GPLv2-incompatible** (the patent
-  clause) — so GPLv2-only cannot exist with Kokkos linked, and the "or later" on FFTW is what
-  lets a v2-era library meet an Apache-2.0 one inside a v3 binary. Never declare bare "GPL".
+
+**GPL-3.0-or-later**, enacted (`LICENSE` at the root, `SPDX-License-Identifier` in every
+tracked source file) and not merely declared. Two facts pin the choice and the version.
+
+- **FFTW3 is GPLv2+** and is the default heFFTe CPU backend. A linked GPL dependency makes the
+  combined work GPL, so GPL is the only family available while FFTW is used.
+- **Kokkos is Apache-2.0**, which is GPLv3-compatible but GPLv2-incompatible (the patent
+  clause). GPLv2-only cannot exist with Kokkos linked, and the "or later" on FFTW is what lets
+  a v2-era library meet an Apache-2.0 one inside a v3 binary. Never declare bare "GPL".
+
 If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
 
 ## Architecture
+
 - `core → fft → models|thermal|mechanics → time → io → cli`; codegen in
   `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
-  **`thermal/` and `mechanics/` do not exist yet** (M4/M5) — the tree today is `core`,
-  `fft`, `models`, `time`, `io`, `cli`.
-- **3D is the general case; 2D is `Nz = 1`** (one integrator, one codegen, one FFT layer
-  serve both). heFFTe models 2D as 3D with one plane, and for `Nz=1` the z-gradient and
-  `kz` vanish, so 2D stays bit-identical.
-- `Model` carries **mixed conserved + non-conserved** fields; implementations are
-  **generated** from JSON by sympy. Adding a free energy = adding a JSON. Adding a *kind*
-  of PDE (e.g. grand-potential's local-equilibrium solve) = a new class behind the
-  interface — never touch the integrator or FFT layer.
-- **Variable coefficients** — a diagonal spectral operator **cannot** express
-  `∇·(a(u)∇v)`: it is `a∇²v + ∇a·∇v`, a product of two *derivatives*, and in Fourier space a
-  product of derivatives is a convolution. No rearrangement escapes this — it is a structural
-  limit, not a missing line of code. The framework therefore computes `∇u_a` and `∇²u_a`
-  spectrally once per stage and hands them to a model that declares
-  `Model::needs_gradients()`, and the operator becomes **pointwise** with `P_a = 1`. The
-  implicit part comes from the constant reference split of Zhu/Chen/Shen/Tikare
-  (PRE 60, 3564): `A = ½(max a + min a)`, `L_a = −Ak²`, correction explicit. That is the
-  *same* reference split derived independently for M3b — see `m3.reference_split`.
-  Pinned by `m3.varcoeff` (the operator vs an independently transcribed closed form, to
-  roundoff) and `thermal.phase_field`.
-- **Time integrators** (`time/`): `StabilizedSemiImplicit` is the **default** and also the
-  base class — it holds the FFT plumbing, dealiasing, source term and the spectral
-  Lyapunov, and its step driver is
-  `forward_state → compute_nhat → apply_update → inverse_state` with
-  `apply_update` a protected virtual hook. `AdamsBashforthMoulton` (Marlin's scheme)
-  derives from it and overrides **only** `apply_update`.
+  `thermal/` and `mechanics/` do not exist yet (M4/M5). The tree today is `core`, `fft`,
+  `models`, `time`, `io`, `cli`.
+- **3D is the general case; 2D is `Nz = 1`.** One integrator, one codegen and one FFT layer
+  serve both. heFFTe models 2D as 3D with one plane, and for `Nz=1` the z-gradient and `kz`
+  vanish, so 2D stays bit-identical.
+- `Model` carries mixed conserved and non-conserved fields; implementations are generated from
+  JSON by sympy. Adding a free energy is adding a JSON. Adding a *kind* of PDE (e.g.
+  grand-potential's local-equilibrium solve) is a new class behind the interface. Never touch
+  the integrator or the FFT layer.
+- **Variable coefficients.** A diagonal spectral operator **cannot** express `∇·(a(u)∇v)`: it
+  is `a∇²v + ∇a·∇v`, a product of two derivatives, and in Fourier space a product of
+  derivatives is a convolution. No rearrangement escapes this. It is a structural limit, not a
+  missing line of code. The framework therefore computes `∇u_a` and `∇²u_a` spectrally once per
+  stage and hands them to a model that declares `Model::needs_gradients()`, and the operator
+  becomes pointwise with `P_a = 1`. The implicit part comes from the constant reference split of
+  Zhu/Chen/Shen/Tikare (PRE 60, 3564): `A = ½(max a + min a)`, `L_a = −Ak²`, correction
+  explicit. That is the same reference split derived independently for M3b; see
+  `m3.reference_split`. Pinned by `m3.varcoeff` (the operator vs an independently transcribed
+  closed form, to roundoff) and `thermal.phase_field`.
+- **Time integrators** (`time/`). `StabilizedSemiImplicit` is the default and also the base
+  class. It holds the FFT plumbing, dealiasing, source term and the spectral Lyapunov, and its
+  step driver is `forward_state → compute_nhat → apply_update → inverse_state` with
+  `apply_update` a protected virtual hook. `AdamsBashforthMoulton` (Marlin's scheme) derives
+  from it and overrides **only** `apply_update`.
 - All field containers are `Kokkos::View` internally. The **interfaces** are backend-free
-  (`FftBackend`, `Model`) and tests include no Kokkos headers — but
-  `include/alouette/fft/HeffteBackend.h` includes `<heffte.h>` in the *header* (its member
-  needs a complete type), so heFFTe does leak into that one public header.
-- **No ghost layers** for spectral operators. Halos appear **only** if a real-space
-  stencil or neighbor-based composite voxel is added (M6) — scope this, don't assume.
+  (`FftBackend`, `Model`) and tests include no Kokkos headers, but
+  `include/alouette/fft/HeffteBackend.h` includes `<heffte.h>` in the header (its member needs
+  a complete type), so heFFTe does leak into that one public header.
+- **No ghost layers** for spectral operators. Halos appear only if a real-space stencil or a
+  neighbor-based composite voxel is added (M6). Scope this; don't assume.
 
 ## Code patterns and best practices (enforced)
-Every new file in `include/`, `src/`, and `tests/` is held to these rules.
 
-1. **RAII for all resources.** No naked `new`/`malloc`/`fftw_malloc` outside a
-   constructor; no manual free outside a destructor. heFFTe plans, MPI communicators, file
-   handles, and any future resource must be owned by an RAII wrapper.
-2. **`const` correctness.** Member functions that don't mutate state are `const`.
-   Function arguments that aren't modified are `const T&` or `const T*` (or by-value for
-   primitives). This is a hard gate, not a style preference.
+Every new file in `include/`, `src/` and `tests/` is held to these rules.
+
+1. **RAII for all resources.** No naked `new`/`malloc`/`fftw_malloc` outside a constructor; no
+   manual free outside a destructor. heFFTe plans, MPI communicators, file handles and any
+   future resource must be owned by an RAII wrapper.
+2. **`const` correctness.** Member functions that don't mutate state are `const`. Function
+   arguments that aren't modified are `const T&` or `const T*` (or by-value for primitives).
+   This is a hard gate, not a style preference.
 3. **No `using namespace` in headers.** Allowed in `.cxx` (tests, main, internal files) but
    **never** in `include/alouette/...`. Every public symbol is qualified.
-4. **Polymorphic bases have a `virtual` destructor.** `Model`, `FftBackend`, and any future
-   abstract base use `virtual ~Foo() = default;` inline — no companion `.cxx` needed.
+4. **Polymorphic bases have a `virtual` destructor.** `Model`, `FftBackend` and any future
+   abstract base use `virtual ~Foo() = default;` inline, so no companion `.cxx` is needed.
 5. **No C-style casts in new code.** `static_cast` for value conversion; `reinterpret_cast`
-   **only** with a justifying comment and only for the sanctioned `MPI_Comm` ↔ `void*`
-   boundary in the FFT/IO interfaces (keeps `mpi.h` out of the public surface). No
-   `const_cast` for const-correctness workarounds.
+   only with a justifying comment and only for the sanctioned `MPI_Comm` ↔ `void*` boundary in
+   the FFT/IO interfaces (keeps `mpi.h` out of the public surface). No `const_cast` for
+   const-correctness workarounds.
 6. **No magic numbers in production paths.** Use named `constexpr` (e.g. `kCurvatureBound`,
-   `k2pi`). Inline literals are allowed in `tests/`, but promote them to a named constant
-   when reused or when they are a *gate* (mass-conservation tolerance, spinodal
-   growth-rate 2%, dt-convergence 0.1, …).
-7. **Errors via exceptions or explicit `Result<T>`.** No silent fallthrough; no `assert`
-   for user-recoverable conditions. `assert` is reserved for "this cannot happen"
-   preconditions and is stripped in release builds.
-   **Corollary that cost real time:** never guard a programming error with `assert` if you
-   want it to fire in the Release build — it will not, and the Release build is what the
-   suite tests. The `Field::host(i,j)`-on-a-3D-field hazard survived for exactly that
-   reason; the guard is now a `throw` (`field.access_contract` pins it).
-8. **MPI-distributed code uses global reductions, not per-rank.** Every inner product,
-   norm, and Anderson-least-squares weight is an `MPI_Allreduce` over the full grid.
-   Per-rank sums are a correctness bug.
+   `k2pi`). Inline literals are allowed in `tests/`, but promote them to a named constant when
+   reused or when they are a *gate* (mass-conservation tolerance, spinodal growth-rate 2%,
+   dt-convergence 0.1, …).
+7. **Errors via exceptions or explicit `Result<T>`.** No silent fallthrough; no `assert` for
+   user-recoverable conditions. `assert` is reserved for "this cannot happen" preconditions and
+   is stripped in release builds.
+   **Corollary that cost real time:** never guard a programming error with `assert` if you want
+   it to fire in the Release build. It will not, and the Release build is what the suite tests.
+   The `Field::host(i,j)`-on-a-3D-field hazard survived for exactly that reason; the guard is
+   now a `throw` (`field.access_contract` pins it).
+8. **MPI-distributed code uses global reductions, not per-rank.** Every inner product, norm
+   and Anderson-least-squares weight is an `MPI_Allreduce` over the full grid. Per-rank sums
+   are a correctness bug.
 
 ### Gold samples (`tests/reference/gold.h`)
 
-A gate that only prints PASS/FAIL hides *what* was computed, so a slow drift or a sign
-error can sit behind a loose tolerance. The physically significant tests therefore sample
-one or more quantities at a defined point and check them against a stored reference,
-printing both:
+A gate that only prints PASS/FAIL hides *what* was computed, so a slow drift or a sign error
+can sit behind a loose tolerance. The physically significant tests therefore sample one or
+more quantities at a defined point and check them against a stored reference, printing both:
 
 ```
 GOLD spinodal.peak_rate_sigma   computed=1.99900044847  reference=2  rel=5.00e-04 ok
@@ -265,192 +269,194 @@ GOLD pfhub_bm1.F_at_t5_M5       computed=316.431334113  reference=316.434 rel=8.
 ```
 
 `gold::check` is relative, `gold::check_abs` absolute, `gold::check_le` one-sided
-(`computed ≤ limit`, for properties like "the Lyapunov must not rise"), `gold::record`
-prints without gating. Rules: the reference must be something you can **defend** (an
-analytic result, an independently recomputed number, or a published benchmark value) — not
-merely "what the code printed last time". Where it is the latter, say so in a comment and
-tie the tolerance to the discretisation error that justifies it. A gold sample is an
-*addition* to the test's own assertion, never a replacement for it.
+(`computed ≤ limit`, for properties like "the Lyapunov must not rise"), `gold::record` prints
+without gating. Rules: the reference must be something you can **defend** (an analytic result,
+an independently recomputed number, or a published benchmark value), not merely "what the code
+printed last time". Where it is the latter, say so in a comment and tie the tolerance to the
+discretisation error that justifies it. A gold sample is an *addition* to the test's own
+assertion, never a replacement for it.
 
 ## File layout convention
-- **Every source file opens with a Doxygen header** — `\file`, `\brief`,
-  `\author Tommaso Barani`, then the rationale. See **Documentation (Doxygen)** below.
-- **Headers are `.h`.** Source files are **`.cxx`**. **No `.cpp` / `.hpp` anywhere.**
+
+- **Every source file opens with a Doxygen header**: `\file`, `\brief`, and
+  `\author Tommaso Barani`, then the rationale. See the Documentation (Doxygen) section below.
+- **Headers are `.h`.** Source files are `.cxx`. **No `.cpp` / `.hpp` anywhere.**
 - **Public headers live under `include/alouette/...`** mirroring their subdirectory:
   `include/alouette/core/Field.h`, `include/alouette/fft/HeffteBackend.h`,
-  `include/alouette/io/vti.h`, `include/alouette/models/Model.h`. Source files (`.cxx`)
-  stay under `src/...`. The `include/` root is exposed via
-  `target_include_directories(alouette_core PUBLIC ${CMAKE_SOURCE_DIR}/include)`;
-  **never** add `${CMAKE_SOURCE_DIR}/src` to that list.
-- Project-internal includes use the `alouette/...` prefix
-  (`#include "alouette/core/Field.h"`). The generated free-energy header is the one
-  exception: it is co-located with its `.cxx` in `build/generated/`, so it is included
-  without a prefix as `#include "free_energy_<name>.h"`.
-- Template implementations that must live in a header go in a **`.tpp`** file
-  (e.g. `include/alouette/core/Runtime.tpp`), `#include`-d at the end of the corresponding
-  `.h`. `.tpp` is include-only; do **not** list it in `target_sources` or `add_library`.
-- Every `.h` has a **companion `.cxx`**, *unless* the header is a pure-virtual interface
-  whose destructor is `= default` inline (then no companion is needed — the inline
-  destructor provides the vtable anchor). Concrete subclasses do need their own `.cxx`.
-- Concrete classes whose members depend on heFFTe types must include `<heffte.h>` in the
-  **header** (not just the `.cxx`), so the member type is complete at every TU that
-  instantiates the class — hence `include/alouette/fft/HeffteBackend.h` includes it.
+  `include/alouette/io/vti.h`, `include/alouette/models/Model.h`. Source files (`.cxx`) stay
+  under `src/...`. The `include/` root is exposed via
+  `target_include_directories(alouette_core PUBLIC ${CMAKE_SOURCE_DIR}/include)`; never add
+  `${CMAKE_SOURCE_DIR}/src` to that list.
+- Project-internal includes use the `alouette/...` prefix (`#include "alouette/core/Field.h"`).
+  The generated free-energy header is the one exception: it is co-located with its `.cxx` in
+  `build/generated/`, so it is included without a prefix as `#include "free_energy_<name>.h"`.
+- Template implementations that must live in a header go in a **`.tpp`** file (e.g.
+  `include/alouette/core/Runtime.tpp`), `#include`-d at the end of the corresponding `.h`.
+  `.tpp` is include-only; do not list it in `target_sources` or `add_library`.
+- Every `.h` has a **companion `.cxx`**, unless the header is a pure-virtual interface whose
+  destructor is `= default` inline (then no companion is needed, because the inline destructor
+  provides the vtable anchor). Concrete subclasses do need their own `.cxx`.
+- Concrete classes whose members depend on heFFTe types must include `<heffte.h>` in the header
+  (not just the `.cxx`), so the member type is complete at every TU that instantiates the
+  class. Hence `include/alouette/fft/HeffteBackend.h` includes it.
 - **Enforce before any commit:**
   ```bash
   git ls-files '*.cpp' '*.hpp'   # must be empty
   ```
 
 ## Documentation (Doxygen)
-Every `.h`, `.cxx`, `.py` and `.sh` file opens with a Doxygen block — `\file`, `\brief`,
-`\author Tommaso Barani`, then the rationale for that file's design decisions. The
-rationale is the point: it records *why*, and usually the failure that motivated it.
-`Doxyfile` at the repo root drives the build. Above the Doxygen block, every tracked
-source file carries two comment lines — `SPDX-License-Identifier: GPL-3.0-or-later` and
-`Copyright 2026 Tommaso Barani` (`//` in C/C++, `#` elsewhere, after any shebang) — and
-the two are deliberately separate: the SPDX line is machine-read, the Doxygen block is
-the human record.
+
+Every `.h`, `.cxx`, `.py` and `.sh` file opens with a Doxygen block: `\file`, `\brief`,
+`\author Tommaso Barani`, then the rationale for that file's design decisions. The rationale is
+the point. It records *why*, and usually the failure that motivated it. `Doxyfile` at the repo
+root drives the build. Above the Doxygen block, every tracked source file carries two comment
+lines, `SPDX-License-Identifier: GPL-3.0-or-later` and `Copyright 2026 Tommaso Barani` (`//`
+in C/C++, `#` elsewhere, after any shebang), and the two are deliberately separate: the SPDX
+line is machine-read, the Doxygen block is the human record.
 
 ```bash
 doxygen Doxyfile                          # writes build/doxygen/html/ (gitignored)
 doxygen Doxyfile 2>&1 | grep -i warning   # the intent is ZERO
 ```
 
-`WARN_NO_PARAMDOC=YES` is set, so a missing `\param` on a documented function is a warning:
-documenting a function means documenting all of it.
+`WARN_NO_PARAMDOC=YES` is set, so a missing `\param` on a documented function is a warning.
+Documenting a function means documenting all of it.
 
-Traps that are easy to hit (each produced warnings until fixed):
+Traps that are easy to hit. Each of these produced warnings until fixed.
+
 - **Comments only.** Never touch code while documenting; the suite must pass unchanged.
 - **`tests/reference/codegen_reference.h` is AUTO-GENERATED** by
-  `tools/gen_derivative_reference.py`; editing it by hand is silently undone. Fix the
-  generator and re-run it. The generator is **not** wired into the build, so the checked-in
-  header can go stale — measured 2026-10 (CODE_AUDIT §2.11): the header lists 8 models
-  while `free_energies/` has 15, and the generator fails on all six grand-potential
-  declarations (it predates the M3 schema), so the sympy cross-check currently covers
-  **none** of the grand-potential models.
-- **Literal text needs `\verbatim`.** A formula continuation line starting with `+` or `-`
-  is read as a Markdown list item, and `<json>` / `field_name_<i>` as HTML tags. Wrap
-  formulas in `\verbatim` and put code-ish tokens in backticks.
-- Doxygen has no shell parser, so `scripts/*.sh` keep the same header for human readers but
-  are excluded from `INPUT`.
+  `tools/gen_derivative_reference.py`, and editing it by hand is silently undone. Fix the
+  generator and re-run it. The generator is not wired into the build, so the checked-in header
+  can go stale (measured 2026-10, CODE_AUDIT §2.11): the header lists 8 models while
+  `free_energies/` has 15, and the generator fails on all six grand-potential declarations (it
+  predates the M3 schema), so the sympy cross-check currently covers none of the
+  grand-potential models.
+- **Literal text needs `\verbatim`.** A formula continuation line starting with `+` or `-` is
+  read as a Markdown list item, and `<json>` / `field_name_<i>` as HTML tags. Wrap formulas in
+  `\verbatim` and put code-ish tokens in backticks.
+- Doxygen has no shell parser, so `scripts/*.sh` keep the same header for human readers but are
+  excluded from `INPUT`.
 
 `docs/README.md` is the map: which document is authoritative for what, and which audits are
 open versus closed.
 
 ## FFT gotchas (these actually bite)
-- **The transform is c2c** (`make_heffte_backend_c2c`): there is no Hermitian half spectrum
-  and therefore no Nyquist column to double *yet*. The plan's r2c target (`Nx/2+1`
-  columns) is **not implemented** — when it lands, do not double the Nyquist column.
+
+- **The transform is c2c** (`make_heffte_backend_c2c`). There is no Hermitian half spectrum
+  and therefore no Nyquist column to double *yet*. The plan's r2c target (`Nx/2+1` columns) is
+  not implemented; when it lands, do not double the Nyquist column.
 - Forward is **unnormalised**; the inverse applies heFFTe `scale::full` = global
-  `1/(Nx·Ny·Nz)`. Both conventions are pinned by `fft.roundtrip` (round trip **and**
-  Parseval < 1e-13) and `fft.spectral_derivative` (analytic periodic function).
-- **`Field<T>::host(i,j,k)` indexes the field's own (local-slab) storage, not the global
-  grid.** A distributed field's extent is its pencil, so `host` is a local index; the
-  backend owns the slab layout and `data()` is what the FFT calls consume.
+  `1/(Nx·Ny·Nz)`. Both conventions are pinned by `fft.roundtrip` (round trip **and** Parseval <
+  1e-13) and `fft.spectral_derivative` (analytic periodic function).
+- **`Field<T>::host(i,j,k)` indexes the field's own (local-slab) storage, not the global grid.**
+  A distributed field's extent is its pencil, so `host` is a local index; the backend owns the
+  slab layout and `data()` is what the FFT calls consume.
 - **`host(i,j)` is the 2D form and THROWS on a field with `Nz > 1`.** It would otherwise
-  silently address the `k = 0` plane — a wrong answer, not a crash. Use `host(i,j,k)` for
-  anything 3D. Pinned by `field.access_contract`.
-- **`Field` has no host mirror.** `host()` hand-computes a `LayoutLeft` offset and `data()`
-  is a *device* pointer on a device build, so the GPU milestone is a `Field` rewrite, not
-  a backend switch; `host()` refuses non-host-accessible storage rather than dereferencing
-  device memory. Contract in `include/alouette/core/Field.h`.
+  silently address the `k = 0` plane, which is a wrong answer and not a crash. Use
+  `host(i,j,k)` for anything 3D. Pinned by `field.access_contract`.
+- **`Field` has no host mirror.** `host()` hand-computes a `LayoutLeft` offset and `data()` is a
+  *device* pointer on a device build, so the GPU milestone is a `Field` rewrite, not a backend
+  switch. `host()` refuses non-host-accessible storage rather than dereferencing device memory.
+  Contract in `include/alouette/core/Field.h`.
 
 ## M2 MPI / pencil gotchas (measured; each one cost real time)
+
 - **Do not construct the transform with the full global box on every rank.** That is a
-  *replicated* transform: numerically correct at any np, but every rank holds the whole
-  grid and nothing scales. M1 passed with it, which is why it went unnoticed.
-- **Use `heffte::split_world(world, {1, np, 1})` directly** for 2D (split y) and
-  `{1, 1, np}` for 3D (split z). The tempting
-  `make_pencils(world, make_procgrid(np), 0, source, order)` is a **no-op**: `is_pencils()`
-  is already true for a split source, so it short-circuits to a plain reorder and its
-  `make_procgrid` argument is inert.
-- **The rank ceiling is heFFTe's RESHAPE, not the empty pencil.** Before each of the three
-  1-D transforms heFFTe reshapes so that every rank holds whole lines along the current
-  axis, so `np <= min(Ny*Nz, Nx*Nz, Nx*Ny)`. For **3D** that is far weaker than the old
-  `np <= Nz` guard: the backend keeps the historical single-axis z-split while it fits and
-  otherwise splits y **and** z (`choose_proc_grid`), which took a `64x64x4` grid from 4
-  ranks to 256. For **2D it collapses to `min(Nx, Ny)`** — a single plane offers only `Ny`
-  lines, so no layout can beat it (measured: `64x2` over 4 ranks fails for `{1,4,1}`,
-  `{4,1,1}` *and* `{2,2,1}`). The empty pencil is a **separate, still-real** hazard:
-  heFFTe's `compute_transform` **segfaults on a pencil with 0 cells** (measured: np=4 with
-  Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the transform crashes inside `libheffte`),
-  which is why the decomposition must never create one. Our side can *represent* an idle
-  rank, but representing one is not transforming one. **Full write-up:
-  `docs/HEFFTE_LIMITATION.md`** (reproduction, measured bounds, residual gaps); pinned by
-  `m2.rank_ceiling_refused` and `m2.multiaxis`.
-- **Thread the GLOBAL index offset through every spectral quantity.** A rank holding local
-  `j` owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`/`z`, and the
-  2/3-rule dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j` / `grid.oz0 + k`. A
-  local-index-only `ksq` silently collapses everything to `k = 0` at `np = Ny`. This is
-  the single most dangerous M2 bug class and it produces plausible-looking output.
-- **The integrator works on a COPY of the grid**, so the `SpectralGrid` you pass in is
-  never updated. Ask the solver where your slab is: `solver.grid()`, `solver.local_x0()`,
-  `solver.local_y0()`, `solver.local_z0()`. Filling an IC from your own `grid.oy0` (always
-  0) gives every rank the same rows — a wrong IC that still looks self-consistent.
-- **Anything with collectives must be called on ALL ranks.** `lyapunov()` reduces across
-  the communicator; calling it from a single rank (e.g. inside `if (rank == 0)`) deadlocks.
-  Idle ranks must take part too, with a zero-length contribution.
-- **Set `OMP_NUM_THREADS=1` for multi-rank runs.** Kokkos' OpenMP backend otherwise runs
-  `nproc` threads in *every* rank, so `-np 4` puts 32 threads on 8 cores and the run
-  thrashes instead of scaling. The ctest entries pass `-x OMP_NUM_THREADS=1`.
-- **This box has 4 physical cores (8 hyperthreads).** `mpirun -np 8` needs
-  `--oversubscribe`, and any "8-core scaling" claim is really hyperthread contention.
+  *replicated* transform: numerically correct at any np, but every rank holds the whole grid
+  and nothing scales. M1 passed with it, which is why it went unnoticed.
+- **Use `heffte::split_world(world, {1, np, 1})` directly** for 2D (split y) and `{1, 1, np}`
+  for 3D (split z). The tempting `make_pencils(world, make_procgrid(np), 0, source, order)` is
+  a **no-op**: `is_pencils()` is already true for a split source, so it short-circuits to a
+  plain reorder and its `make_procgrid` argument is inert.
+- **The rank ceiling is heFFTe's RESHAPE, not the empty pencil.** Before each of the three 1-D
+  transforms heFFTe reshapes so that every rank holds whole lines along the current axis, so
+  `np <= min(Ny*Nz, Nx*Nz, Nx*Ny)`. For **3D** that is far weaker than the old `np <= Nz`
+  guard: the backend keeps the historical single-axis z-split while it fits and otherwise splits
+  y **and** z (`choose_proc_grid`), which took a `64x64x4` grid from 4 ranks to 256. For **2D it
+  collapses to `min(Nx, Ny)`**, because a single plane offers only `Ny` lines and no layout can
+  beat it (measured: `64x2` over 4 ranks fails for `{1,4,1}`, `{4,1,1}` and `{2,2,1}`). The empty
+  pencil is a **separate, still-real** hazard: heFFTe's `compute_transform` **segfaults on a
+  pencil with 0 cells** (measured: np=4 with Ny=2 gives ranks 2 and 3 `local=(64,0,1)` and the
+  transform crashes inside `libheffte`), which is why the decomposition must never create one.
+  Our side can *represent* an idle rank, but representing one is not transforming one. Full
+  write-up in `docs/HEFFTE_LIMITATION.md` (reproduction, measured bounds, residual gaps); pinned
+  by `m2.rank_ceiling_refused` and `m2.multiaxis`.
+- **Thread the GLOBAL index offset through every spectral quantity.** A rank holding local `j`
+  owns global mode `oy0 + j`, so `ksq`, `L(k)`, the source's `x`/`y`/`z` and the 2/3-rule
+  dealiasing must all use `grid.ox0 + i` / `grid.oy0 + j` / `grid.oz0 + k`. A local-index-only
+  `ksq` silently collapses everything to `k = 0` at `np = Ny`. This is the single most dangerous
+  M2 bug class and it produces plausible-looking output.
+- **The integrator works on a COPY of the grid**, so the `SpectralGrid` you pass in is never
+  updated. Ask the solver where your slab is: `solver.grid()`, `solver.local_x0()`,
+  `solver.local_y0()`, `solver.local_z0()`. Filling an IC from your own `grid.oy0` (always 0)
+  gives every rank the same rows: a wrong IC that still looks self-consistent.
+- **Anything with collectives must be called on ALL ranks.** `lyapunov()` reduces across the
+  communicator; calling it from a single rank (e.g. inside `if (rank == 0)`) deadlocks. Idle
+  ranks must take part too, with a zero-length contribution.
+- **Set `OMP_NUM_THREADS=1` for multi-rank runs.** Kokkos' OpenMP backend otherwise runs `nproc`
+  threads in *every* rank, so `-np 4` puts 32 threads on 8 cores and the run thrashes instead
+  of scaling. The ctest entries pass `-x OMP_NUM_THREADS=1`.
+- **This box has 4 physical cores (8 hyperthreads).** `mpirun -np 8` needs `--oversubscribe`, and
+  any "8-core scaling" claim is really hyperthread contention.
 
 ## Numerics gotchas
-- **Default integrator: stabilized semi-implicit** (not plain IMEX-1, not convex
-  splitting): `φ̂ⁿ⁺¹ = [(1+S·dt)φ̂ⁿ + dt·N̂ⁿ] / [1 + dt·(S − L̂)]`, `L̂≤0`. S damps the
-  **nonlinear** term, not the linear one (`G−1 = −dtλ/(1+dt(S+λ))` weakens as S grows) —
-  see `docs/DEVELOPMENT_PLAN.md` §5. Empirically minimum viable S: **0.10 for grain-growth
-  AC**. **CH needs no S at all** — the old "4.0 for CH" was the central-difference Lyapunov's
+
+- **Default integrator: stabilized semi-implicit** (not plain IMEX-1, not convex splitting):
+  `φ̂ⁿ⁺¹ = [(1+S·dt)φ̂ⁿ + dt·N̂ⁿ] / [1 + dt·(S − L̂)]`, `L̂≤0`. S damps the **nonlinear** term,
+  not the linear one (`G−1 = −dtλ/(1+dt(S+λ))` weakens as S grows); see
+  `docs/DEVELOPMENT_PLAN.md` §5. Empirically minimum viable S is **0.10 for grain-growth AC**.
+  **CH needs no S at all.** The old "4.0 for CH" was the central-difference Lyapunov's
   wrap-around seam, not physics (see the Lyapunov bullet below).
-- **`AdamsBashforthMoulton` is Marlin's scheme** (available, not the default): the stiff
-  linear term is implicit (`/(1 − h·L̂)`) and the nonlinear term gets the standard AB/AM
-  multistep weights. It is **first order regardless of `predictor_order`** — the
-  backward-Euler linear term caps the order (measured: AB1/AB2/AB3 dt-halving ratios all
-  ≈ 2.0). That is why Marlin runs these cases with `substeps = 2000`. Keep the stabilized
-  scheme as the default: it is self-starting, and ABM needs history and falls back to AB1
-  whenever `dt` changes. **Do not call the stabilized scheme "unconditionally stable"** —
-  §5 of the plan measures that S *weakens* the linear damping and damps only the nonlinear
-  term, so S is a heuristic, not a stability switch.
+- **`AdamsBashforthMoulton` is Marlin's scheme** (available, not the default). The stiff linear
+  term is implicit (`/(1 − h·L̂)`) and the nonlinear term gets the standard AB/AM multistep
+  weights. It is **first order regardless of `predictor_order`**, because the backward-Euler
+  linear term caps the order (measured: AB1/AB2/AB3 dt-halving ratios all ≈ 2.0). That is why
+  Marlin runs these cases with `substeps = 2000`. Keep the stabilized scheme as the default: it
+  is self-starting, and ABM needs history and falls back to AB1 whenever `dt` changes. **Do not
+  call the stabilized scheme "unconditionally stable".** §5 of the plan measures that S
+  *weakens* the linear damping and damps only the nonlinear term, so S is a heuristic, not a
+  stability switch.
 - **Time stepping is a choice, not physics.** `set_dt` changes dt between steps, and
   `set_substeps(n)` makes each `step()` take `n` inner updates of `dt/n` while advancing the
-  clock by `dt` (Marlin's `spectral_solve_substeps`). Both default to off/1. They exist so
-  the benchmark runners can mirror another code's schedule; a fixed effective dt and a
-  substepped adaptive schedule agree to the discretisation level (measured 7e-4 on PFHub
-  BM1a).
+  clock by `dt` (Marlin's `spectral_solve_substeps`). Both default to off/1. They exist so the
+  benchmark runners can mirror another code's schedule; a fixed effective dt and a substepped
+  adaptive schedule agree to the discretisation level (measured 7e-4 on PFHub BM1a).
 - Cahn–Hilliard: `L(k)=−Mκk⁴`. Allen–Cahn (grain growth): `Lᵢ(k)=−Mᵢκᵢk²`.
 - **2/3-rule dealiasing is mandatory** on nonlinear terms (cubic aliases otherwise).
-- **The Lyapunov functional is evaluated SPECTRALLY and is exact.** `Model` declares
-  only the local thermodynamics (`bulk_density` = the generated f(u), and
-  `gradient_coeff` = κ_a); `StabilizedSemiImplicit::lyapunov()` assembles
-  `F = ∫f(u)dV + Σ_a (κ_a/2)∫|∇u_a|²dV` with `∫|∇u|²dV = (dV/N)·Σ_k k²|û_k|²`
-  (Parseval, for the backend's unnormalised forward transform). Verified exact — ratio
-  1.00000 — on single periodic modes. The old generated `lyapunov` used a *periodic
-  central difference*, which is O(dx²) and carried a wrap-around seam; that is gone, and
-  with it the global gather (`lyapunov()` is now one `MPI_Allreduce`, no O(N) copy).
-  Consequence to remember: an **exact periodic gradient sees a seam for a non-periodic
-  IC**. PFHub BM1's IC is not periodic on [0,200]² (cos(0.105x) completes 3.34 periods),
-  so its F0 is seam-dominated; the seam vanishes after one step, so F(t) is unaffected.
-- **Energy-decay gate is per-model**: CH/AC in a closed system → Helmholtz F decreases.
-  **Grand-potential: Ω is NOT monotone** — gate on the declared Lyapunov/Helmholtz
-  functional, never on Ω.
-  With the exact functional, `test_lyapunov_negative_control` shows **CH is monotone even
-  at S=0** (to dt=1.0) — the old "min viable S = 4.0" for CH was the FD seam, not physics.
+- **The Lyapunov functional is evaluated SPECTRALLY and is exact.** `Model` declares only the
+  local thermodynamics (`bulk_density` = the generated f(u), and `gradient_coeff` = κ_a);
+  `StabilizedSemiImplicit::lyapunov()` assembles
+  `F = ∫f(u)dV + Σ_a (κ_a/2)∫|∇u_a|²dV` with `∫|∇u|²dV = (dV/N)·Σ_k k²|û_k|²` (Parseval, for
+  the backend's unnormalised forward transform). Verified exact, ratio 1.00000, on single
+  periodic modes. The old generated `lyapunov` used a *periodic central difference*, which is
+  O(dx²) and carried a wrap-around seam; that is gone, and with it the global gather
+  (`lyapunov()` is now one `MPI_Allreduce`, no O(N) copy). Consequence to remember: an exact
+  periodic gradient sees a seam for a non-periodic IC. PFHub BM1's IC is not periodic on
+  [0,200]² (cos(0.105x) completes 3.34 periods), so its F0 is seam-dominated; the seam vanishes
+  after one step, so F(t) is unaffected.
+- **The energy-decay gate is per-model**: CH/AC in a closed system → Helmholtz F decreases.
+  **Grand-potential: Ω is NOT monotone.** Gate on the declared Lyapunov/Helmholtz functional,
+  never on Ω. With the exact functional, `test_lyapunov_negative_control` shows **CH is monotone
+  even at S=0** (to dt=1.0); the old "min viable S = 4.0" for CH was the FD seam, not physics.
   Teeth now come from Allen–Cahn (S=0 increases; S ≥ 0.10 monotone).
 - Mechanics uses a **finite-difference Green operator** (Willot HEX1), not the classical
-  Moulinec–Suquet one (rings at sharp interfaces, fails at high contrast). Acceleration
-  is **Anderson on `div τ`** with **global** `MPI_Allreduce` inner products (not per-rank).
-- MGIS: integration points *are* voxels; borrow our buffers via `BehaviourDataView`/
-  `StateView`, don't copy gradients/forces.
+  Moulinec–Suquet one (rings at sharp interfaces, fails at high contrast). Acceleration is
+  **Anderson on `div τ`** with **global** `MPI_Allreduce` inner products (not per-rank).
+- MGIS: integration points *are* voxels; borrow our buffers via
+  `BehaviourDataView`/`StateView`, don't copy gradients or forces.
 
-## I/O — ParaView and checkpoints
-ParaView is a first-class deliverable: hand-written `.vti` + parallel `.pvti` + `.pvd`.
-No VTK dependency. Microstructure input reads VTK legacy. Checkpoints use HDF5; the
-per-rank snapshot path still writes files, so at thousands of ranks it would bottleneck —
-I/O sits behind an interface so an aggregated snapshot path (HDF5/ADIOS2) can be added.
+## I/O: ParaView and checkpoints
 
-### Snapshot API — use this, don't hand-roll file names
-`io/Output.h` is the user-facing post-processing API. Describe **what** to save; the
-writer handles the layout:
+ParaView is a first-class deliverable: hand-written `.vti`, parallel `.pvti` and `.pvd`, with no
+VTK dependency. Microstructure input reads VTK legacy. Checkpoints use HDF5; the per-rank
+snapshot path still writes files, so at thousands of ranks it would bottleneck. I/O sits behind
+an interface so an aggregated snapshot path (HDF5/ADIOS2) can be added.
+
+### Snapshot API: use this, don't hand-roll file names
+
+`io/Output.h` is the user-facing post-processing API. Describe what to save; the writer handles
+the layout:
 
 ```cpp
 alouette::OutputSeries out(out_dir, "spinodal",          // directory, label
@@ -461,39 +467,38 @@ out.add_derived("mu", model, us);   // computed per frame; see below
 for (...) { solver.step(); out.write(solver.time()); }
 ```
 
-**Derived fields go in the same frames** with `add_derived`. Some of the most useful things
-to look at are not fields: a grand-potential model evolves the **composition** and
-*recovers* `mu` from it, so `add()` cannot take `mu` at all — before `add_derived` it was
-absent from every frame, and the one quantity such a run most needs to see was invisible in
-ParaView.
+**Derived fields go in the same frames** with `add_derived`. Some of the most useful things to
+look at are not fields. A grand-potential model evolves the composition and *recovers* `mu`
+from it, so `add()` cannot take `mu` at all. Before `add_derived` it was absent from every
+frame, and the one quantity such a run most needs to see was invisible in ParaView.
 
 ```cpp
 out.add_derived("mu", model, us);          // by Model::derived_field name
 out.add_derived("tau", [&](Field<double>& f) { ...; return true; });  // or any computation
 ```
 
-The series **owns the buffer and refills it inside `write()`**. That is the point: the
-obvious alternative — register a caller-owned buffer — writes a **stale array** the moment
-anyone forgets to refill it, and a stale array is indistinguishable from a physical one in
-ParaView. `io.derived_field` pins this by checking frame 1's `mu` against frame 1's state.
+The series **owns the buffer and refills it inside `write()`**, and that is the point. The
+obvious alternative, register a caller-owned buffer, writes a **stale array** the moment anyone
+forgets to refill it, and a stale array is indistinguishable from a physical one in ParaView.
+`io.derived_field` pins this by checking frame 1's `mu` against frame 1's state.
 
-Contract: an ordinary field must be registered first (that is what fixes the frame shape),
-a name the model does not answer to is refused **up front** rather than writing an empty
-array for the whole run, and the model and fields are borrowed — they must outlive the
-series.
+Contract: an ordinary field must be registered first (that is what fixes the frame shape), a
+name the model does not answer to is refused up front rather than writing an empty array for
+the whole run, and the model and fields are borrowed, so they must outlive the series.
 
-It creates the directory, names frames from the label (`spinodal_000000.vti`, zero-padded
-so lexicographic order is chronological), writes several labelled arrays into ONE frame,
-keeps one `.pvd` collector, and picks `.vti` (np=1) vs a `.pvti` mosaic + per-rank pieces
-(np>1) by itself. `out.frame_path(f)` / `out.collector_path()` give the paths so tests can
-assert on them.
+It creates the directory, names frames from the label (`spinodal_000000.vti`, zero-padded so
+lexicographic order is chronological), writes several labelled arrays into ONE frame, keeps one
+`.pvd` collector, and picks `.vti` (np=1) vs a `.pvti` mosaic + per-rank pieces (np>1) by
+itself. `out.frame_path(f)` / `out.collector_path()` give the paths so tests can assert on them.
 
 Rules that come with it:
+
 - Fields must be the solver's own (local-slab) fields, and all the same size.
-- The lower-level `write_vti_*` / `write_pvti_*` functions remain for the cases that
-  genuinely need them; new code should go through `OutputSeries`.
+- The lower-level `write_vti_*` / `write_pvti_*` functions remain for the cases that genuinely
+  need them; new code should go through `OutputSeries`.
 
 ### Visualization quick start
+
 ```bash
 # Writes out_spinodal/spinodal_f0.pvd + 40 .vti frames (t=0..100):
 ./build/tests/spinodal_demo [out_dir] [steps] [snapshot_every]
@@ -521,65 +526,63 @@ potential is visible in ParaView rather than only in the terminal:
 paraview out_gp/gp_fixture.pvd
 ```
 
-**`.vti` uses `format="ascii"` — MEASURED, not a precaution.** Every appended form was
+**`.vti` uses `format="ascii"`. MEASURED, not a precaution.** Every appended form was
 implemented and tested against the real reader (VTK 9.2) and all failed, including
-`vtkXMLImageDataWriter`'s **own** uncompressed appended output, which VTK's own reader
-cannot read back. ASCII is the only form this reader accepts. The payload is **streamed
-and wrapped at 12 values per line** (an earlier revision built the whole file in an
-`ostringstream` as one unbounded line — ~300 MB of text for 256³). Full evidence:
-`include/alouette/io/vti.h`.
+`vtkXMLImageDataWriter`'s **own** uncompressed appended output, which VTK's own reader cannot
+read back. ASCII is the only form this reader accepts. The payload is **streamed and wrapped at
+12 values per line** (an earlier revision built the whole file in an `ostringstream` as one
+unbounded line: ~300 MB of text for 256³). Full evidence in `include/alouette/io/vti.h`.
 
 - **Verify VTK output with the real reader** (`scripts/verify_vti.sh`), never with a
-  marker/regex check. It picks the reader by extension (`.pvti` needs
-  `vtkXMLPImageDataReader`, *not* the single-piece reader) and additionally checks the
-  mosaic's `<Piece Extent>` list for coverage and for the shared layer. Two writer bugs
-  shipped past marker-only tests: a malformed `.vti` appended block, and a `.pvti` whose
-  pieces did not overlap.
-- **The script is itself tested** (`scripts/verify_vti_selftest.sh` → `io.verify_vti_script`):
-  it must accept a valid `.vti` *and* a valid `.pvti`, and must **reject** a corrupted
-  mosaic. This exists because the script was silently broken for parallel output for a
-  long time while three files named it as the independent check — a verifier that cries
-  wolf gets ignored, and then a real regression looks like the usual noise.
+  marker/regex check. It picks the reader by extension (`.pvti` needs `vtkXMLPImageDataReader`,
+  *not* the single-piece reader) and additionally checks the mosaic's `<Piece Extent>` list for
+  coverage and for the shared layer. Two writer bugs shipped past marker-only tests: a malformed
+  `.vti` appended block, and a `.pvti` whose pieces did not overlap.
+- **The script is itself tested** (`scripts/verify_vti_selftest.sh` → `io.verify_vti_script`). It
+  must accept a valid `.vti` *and* a valid `.pvti`, and must **reject** a corrupted mosaic. This
+  exists because the script was silently broken for parallel output for a long time while three
+  files named it as the independent check. A verifier that cries wolf gets ignored, and then a
+  real regression looks like the usual noise.
 - **`.pvti` pieces must SHARE one point layer.** VTK's `vtkXMLPImageDataReader` rejects a
-  disjoint partition and requires adjacent pieces to overlap by one layer, so a piece for
-  rows `[y0, y1]` must also carry row `y1 + 1` — a one-row halo exchange.
-  `write_pvti_mosaic` does this; the recorded `Source` must be a bare filename (VTK
-  resolves it relative to the `.pvti`). Note the consequence: the piece files **overlap**,
-  so anything that concatenates them double-counts the shared row.
-- **The writer REFUSES a two-axis decomposition.** It walks a linear rank chain and
-  extends by one layer along the single split axis; a two-axis piece needs the shared
-  layer in both directions *and* the corner element. Until that exchange is generalised,
-  an `np > Nz` run computes correctly but cannot be written to `.pvti` — it throws rather
-  than emitting a mosaic with a hole. The fix is two sequential face exchanges (extend in
-  z, then in y — the corner arrives with the second), with neighbours derived from the
-  gathered box list rather than from `rank ± 1`.
-- **`.vti` records the geometry at full precision** (`setprecision(17)`, like the payload).
-  It used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while
-  the field values stayed exact — invisible until something reconstructed coordinates.
+  disjoint partition and requires adjacent pieces to overlap by one layer, so a piece for rows
+  `[y0, y1]` must also carry row `y1 + 1`: a one-row halo exchange. `write_pvti_mosaic` does
+  this; the recorded `Source` must be a bare filename (VTK resolves it relative to the `.pvti`).
+  Note the consequence: the piece files **overlap**, so anything that concatenates them
+  double-counts the shared row.
+- **The writer REFUSES a two-axis decomposition.** It walks a linear rank chain and extends by
+  one layer along the single split axis; a two-axis piece needs the shared layer in both
+  directions *and* the corner element. Until that exchange is generalised, an `np > Nz` run
+  computes correctly but cannot be written to `.pvti`; it throws rather than emitting a mosaic
+  with a hole. The fix is two sequential face exchanges (extend in z, then in y; the corner
+  arrives with the second), with neighbours derived from the gathered box list rather than from
+  `rank ± 1`.
+- **`.vti` records the geometry at full precision** (`setprecision(17)`, like the payload). It
+  used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while the field
+  values stayed exact: invisible until something reconstructed coordinates.
 
 ### Checkpoint / restart (`io/Checkpoint.h`)
-A single **HDF5** file written with **parallel HDF5** (`H5Pset_fapl_mpio`): root
-attributes for the metadata (`nx/ny/nz`, `lx/ly/lz`, `time`, `model`, `n_fields`,
-`field_name_<i>`), then one dataset per field named `u0`, `u1`, … with the GLOBAL shape
-`(nz, ny, nx)` in C order (last axis contiguous = the field's own storage order, so no
-transpose; in h5py a plane is `d[k]` with shape `(ny, nx)`). Each rank selects its own
-hyperslab, which is what makes a checkpoint **written on one rank count readable on
-another**.
 
-- API: `solver.save_checkpoint(path)` / `solver.load_checkpoint(path)` (collective — every
-  rank must call). CLI: `--restart <f>`, `--checkpoint <f>`, `--checkpoint-every N`.
+A single **HDF5** file written with **parallel HDF5** (`H5Pset_fapl_mpio`): root attributes for
+the metadata (`nx/ny/nz`, `lx/ly/lz`, `time`, `model`, `n_fields`, `field_name_<i>`), then one
+dataset per field named `u0`, `u1`, … with the GLOBAL shape `(nz, ny, nx)` in C order (last
+axis contiguous = the field's own storage order, so no transpose; in h5py a plane is `d[k]` with
+shape `(ny, nx)`). Each rank selects its own hyperslab, which is what makes a checkpoint
+**written on one rank count readable on another**.
+
+- API: `solver.save_checkpoint(path)` / `solver.load_checkpoint(path)` (collective: every rank
+  must call). CLI: `--restart <f>`, `--checkpoint <f>`, `--checkpoint-every N`.
 - Validation on read covers grid extents, domain lengths, field count, slab shape and the
   **model name**, so a mismatched restart is an error rather than a silently wrong run.
 - The ABM extrapolation history is deliberately **not** stored (see the override in
   `AdamsBashforthMoulton`); the default single-step scheme restarts bit-for-bit.
-- `tests/test_checkpoint.cxx` shells out to mpirun: np=1/np=4 restart differ by exactly
-  0.0, a file written on 4 ranks reads back on 1, and a mismatched grid is refused.
+- `tests/test_checkpoint.cxx` shells out to mpirun: np=1/np=4 restart differ by exactly 0.0, a
+  file written on 4 ranks reads back on 1, and a mismatched grid is refused.
 - Inspect with `h5dump -H <file>` (the spack env has it).
 
 ### Coupled thermal / phase-field (`models/ThermalPhaseField`)
 
-`models/ThermalPhaseField` is the first **hand-written** model (AGENTS.md's own rule: adding
-a free energy is a JSON, adding a *kind* of PDE is a class behind the interface). It solves
+`models/ThermalPhaseField` is the first **hand-written** model (AGENTS.md's own rule: adding a
+free energy is a JSON, adding a *kind* of PDE is a class behind the interface). It solves
 
 ```
 d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
@@ -587,110 +590,107 @@ d_t H   = div( alpha(phi) grad T ),      T = H - S_L phi
 alpha(phi) = h(phi) alpha_a + [1-h(phi)] alpha_b     h = phi^2(3-2phi)
 ```
 
-Three things about it are load-bearing and each cost time:
+Seven things about it are load-bearing, and each cost time.
 
-- **The enthalpy form is not optional.** The textbook `d_t T = alpha lap T + S_L d_t phi`
-  needs *two* diagonal symbols on one field (one on `T`, a Laplacian on `phi`) and the
-  interface offers one. Beckermann's derivation of that form states its assumption — *"equal
-  thermal conductivities"* — so it is exactly the case a phase-dependent `alpha` leaves
-  behind. Evolving `H` makes `T` pointwise and the equation expressible.
+- **The enthalpy form is not optional.** The textbook `d_t T = alpha lap T + S_L d_t phi` needs
+  *two* diagonal symbols on one field (one on `T`, a Laplacian on `phi`) and the interface offers
+  one. Beckermann's derivation of that form states its assumption, *"equal thermal
+  conductivities"*, which is exactly the case a phase-dependent `alpha` leaves behind. Evolving
+  `H` makes `T` pointwise and the equation expressible.
 - **The latent part of `H` is `h(φ)`, NOT `φ`.** Derive it and it is forced: the entropy is
   `s = −∂f/∂T ∝ h(φ)`, so `e = f − T∂f/∂T` carries `−S_L·h(φ)`. Hence
-  `H = c_p·T + S_L·h(φ)`. The linear form releases latent heat wherever `∂_tφ ≠ 0` —
-  including far from either equilibrium — which is exactly the pathology `h` was chosen to
-  avoid, since `h'(0) = h'(1) = 0`. Consequence to remember: `∇²T` is then
+  `H = c_p·T + S_L·h(φ)`. The linear form releases latent heat wherever `∂_tφ ≠ 0`, including
+  far from either equilibrium, which is exactly the pathology `h` was chosen to avoid, since
+  `h'(0) = h'(1) = 0`. Consequence to remember: `∇²T` is then
   `(∇²H − S_L[h''|∇φ|² + h'∇²φ])/c_p`, **not** a constant multiple of `∇²H − S_L∇²φ`. It is
   still pointwise, so the extension covers it.
-- **The free energy needs the heat-capacity term.** Without
-  `−c_p(T−T_m)²/(2T_m)`, the implied internal energy is *independent of T*, so the free
-  energy and the heat equation are not from one potential. With it, `∂e/∂T = c_p·T/T_m > 0`.
+- **The free energy needs the heat-capacity term.** Without `−c_p(T−T_m)²/(2T_m)` the implied
+  internal energy is *independent of T*, so the free energy and the heat equation are not from
+  one potential. With it, `∂e/∂T = c_p·T/T_m > 0`.
 - **The implicit part is `A·lap H`, not `A·lap T`.** A diagonal symbol can only act on the
-  field's *own* transform, and the field is `H`. So the model's density is
-  `div(α∇T) − A·lap H`. Writing `A·lap T` looks right and is wrong whenever `S_L ≠ 0`. With
-  `S_L = 0` the two coincide — so a latent-heat-free test cannot catch it.
+  field's *own* transform, and the field is `H`. So the model's density is `div(α∇T) − A·lap H`.
+  Writing `A·lap T` looks right and is wrong whenever `S_L ≠ 0`. With `S_L = 0` the two coincide,
+  so a latent-heat-free test cannot catch it.
 - **`A = ½(α_α+α_β)/c_p`, and the diffusion part is UNCONDITIONALLY stable.** The mode
   amplification is `ρ = (1 − dt·k²(α/c_p − A))/(1 + dt·k²A)`, so `|ρ| ≤ 1` for every `dt`
-  exactly when `A ≥ α_max/(2c_p)`; the midpoint maximises the margin. **The reference split
-  is not the dt bottleneck.**
-- **What the dt limit actually is.** Not the conductivity contrast. The explicit couplings
-  are `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. `thermal.phase_field` CASE 5 measures
-  the scheme against **its own continuum**: for each `dt`, the spectral radius of the
-  scheme's TRAJECTORY against `expm(J·T)`, the exact 2×2 exponential of the linearised
-  operator, over the same final time. The ratio is **1.000124 at `dt=1e-3` rising to
-  1.004777 at `dt=6.4e-2`** — the explicit coupling's error, and the design number. The
-  operator is **exonerated**: the per-step trajectory matches `R` to 5e-9 at step 1 and
-  holds to `n=25`, and `R` matches `expm(J·dt)` to 0.012% at `dt=1e-3`.
-  **The number is the TRAJECTORY ratio, and the lesson is three errors deep.** The first
-  version of this scan was wrong in three ways, and each is worth not repeating:
-  it called the base state unstable because `max|λ| > 1` (the criterion is `Re(λ) > 0`);
-  it compared a **per-step rate** against a **total** (different functionals — `measured^N`
-  equals `|R^N v0|` to 1e-9, so the scheme *is* `R`); and its `A11` dropped the **leading
-  minus** in `n_φ = −L_φ[...]`, giving `−0.38` where it is `+0.34`. The continuum
-  eigenvalues are `−0.0245` and `−1.6355` — **stable, but marginally**, so that sign error
-  very nearly flipped the stability itself. Compare *like functionals*, and check the
-  leading sign of every derivative you write down.
-  **The claim the numbers support** — not "no dt limit", but: *at the **scan state**
-  (`W=0`, `T_0=T_m`, `φ_0=½`, α matched, `k=1`) the explicit `φ↔T` coupling contributes
-  ≤ 0.5 % amplitude error per `T_f`, measured against the scheme's own continuum.* Scoped to
-  that state on purpose — a Stefan interface has a larger driving force and different local
-  eigenvalues, so it is not a model-wide bound. The ratios are `T_f`-specific (the near-neutral mode
-  has a relaxation time of ~41, so it is still in its transient over `T_f = 0.4`); quote the
-  `T_f` with the number. **The linearisation has a regression gate** —
-  `thermal.phase_field` asserts `Re λ_max`, `trace(J)`, `det(J)` and the
-  `trace = Σλ` / `det = Πλ` invariants against documented values, because a sign error in
-  `A11` is a stability flip, not a drift, and it cost three review rounds to find.
-- **The order parameter relaxes at fixed TEMPERATURE.** `df/dφ|_T`, not `df/dφ|_H`.
+  exactly when `A ≥ α_max/(2c_p)`; the midpoint maximises the margin. **The reference split is
+  not the dt bottleneck.**
+- **What the dt limit actually is.** Not the conductivity contrast. The explicit couplings are
+  `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. `thermal.phase_field` CASE 5 measures the
+  scheme against **its own continuum**: for each `dt`, the spectral radius of the scheme's
+  TRAJECTORY against `expm(J·T)`, the exact 2×2 exponential of the linearised operator, over the
+  same final time. The ratio is **1.000124 at `dt=1e-3` rising to 1.004777 at `dt=6.4e-2`**, so
+  the explicit coupling's error is the design number. The operator is **exonerated**: the
+  per-step trajectory matches `R` to 5e-9 at step 1 and holds to `n=25`, and `R` matches
+  `expm(J·dt)` to 0.012% at `dt=1e-3`.
+  **The number is the TRAJECTORY ratio, and the lesson is three errors deep.** The first version
+  of this scan was wrong in three ways, and each is worth not repeating. It called the base state
+  unstable because `max|λ| > 1` (the criterion is `Re(λ) > 0`). It compared a **per-step rate**
+  against a **total** (different functionals: `measured^N` equals `|R^N v0|` to 1e-9, so the
+  scheme *is* `R`). And its `A11` dropped the **leading minus** in `n_φ = −L_φ[...]`, giving
+  `−0.38` where it is `+0.34`. The continuum eigenvalues are `−0.0245` and `−1.6355`, which is
+  **stable but marginally**, so that sign error very nearly flipped the stability itself. Compare
+  *like functionals*, and check the leading sign of every derivative you write down.
+  **The claim the numbers support** is not "no dt limit". It is this: *at the **scan state**
+  (`W=0`, `T_0=T_m`, `φ_0=½`, α matched, `k=1`) the explicit `φ↔T` coupling contributes ≤ 0.5 %
+  amplitude error per `T_f`, measured against the scheme's own continuum.* Scoped to that state
+  on purpose: a Stefan interface has a larger driving force and different local eigenvalues, so
+  it is not a model-wide bound. The ratios are `T_f`-specific (the near-neutral mode has a
+  relaxation time of ~41, so it is still in its transient over `T_f = 0.4`); quote the `T_f` with
+  the number. **The linearisation has a regression gate.** `thermal.phase_field` asserts
+  `Re λ_max`, `trace(J)`, `det(J)` and the `trace = Σλ` / `det = Πλ` invariants against
+  documented values, because a sign error in `A11` is a stability flip, not a drift, and it cost
+  three review rounds to find.
+- **The order parameter relaxes at fixed TEMPERATURE**: `df/dφ|_T`, not `df/dφ|_H`.
   Differentiating the free energy as a function of the *evolved* fields `(φ, H)` gives the
-  fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T` — the *adiabatic*
-  relaxation, `O(L²/c_p)`, measured at **0.56** on the test's parameters. It runs, it
-  conserves, and it has the wrong interface kinetics.
+  fixed-enthalpy derivative, which differs by exactly `−S_L ∂f/∂T`. That is the *adiabatic*
+  relaxation, `O(L²/c_p)`, measured at **0.56** on the test's parameters. It runs, it conserves,
+  and it has the wrong interface kinetics.
 
-`h(φ) = φ²(3−2φ)` is the two-phase member of **Moelans**' interpolation family, whose
-defining property is a zero slope at the equilibrium values (`h'(0) = h'(1) = 0`) — which is
-what lets a *property* be interpolated without shifting the free-energy minima. Her group's
-own thermal work uses exactly this for a phase-dependent conductivity with a 10× contrast
-between phases.
+`h(φ) = φ²(3−2φ)` is the two-phase member of **Moelans**' interpolation family, whose defining
+property is a zero slope at the equilibrium values (`h'(0) = h'(1) = 0`). That is what lets a
+*property* be interpolated without shifting the free-energy minima. Her group's own thermal work
+uses exactly this for a phase-dependent conductivity with a 10× contrast between phases.
 
 `T` and `alpha` are **derived fields**, so they go straight into ParaView with
-`OutputSeries::add_derived` — no extra machinery.
+`OutputSeries::add_derived`, no extra machinery.
 
-**`lyapunov()` is NOT this system's Lyapunov.** The temperature equation is a diffusion, not
-a gradient flow of the free energy, so no single functional decreases. Gate on the enthalpy
-(conserved to roundoff) and on the reported temperature. (With the `c_p` term in place, a
-*fixed-enthalpy* relaxation would make a genuine Lyapunov test constructible — a reason to
-revisit the fixed-T choice later, not now.)
+**`lyapunov()` is NOT this system's Lyapunov.** The temperature equation is a diffusion, not a
+gradient flow of the free energy, so no single functional decreases. Gate on the enthalpy
+(conserved to roundoff) and on the reported temperature. With the `c_p` term in place, a
+*fixed-enthalpy* relaxation would make a genuine Lyapunov test constructible, which is a reason
+to revisit the fixed-T choice later, not now.
 
 **Known omissions, stated rather than hidden:**
 
-- **The barrier energy is not in the enthalpy.** `e` carries `W·g(φ)` as well as
-  `−S_L·h(φ)`, and `H = c_p·T + S_L·h(φ)` keeps only the second. Dropping the barrier's
-  contribution is conventional but it *is* a dropped term, and it shows up as a `W·g'(φ)∂_tφ`
-  source the heat equation does not have.
+- **The barrier energy is not in the enthalpy.** `e` carries `W·g(φ)` as well as `−S_L·h(φ)`, and
+  `H = c_p·T + S_L·h(φ)` keeps only the second. Dropping the barrier's contribution is
+  conventional, but it *is* a dropped term, and it shows up as a `W·g'(φ)∂_tφ` source the heat
+  equation does not have.
 - **The coupling constants are not yet Stefan-number nondimensionalised.** `S_L` appears as
   `L/c_p` in the heat equation and divided by `T_m` in the free energy. The next step is to
   write the model in the standard `St` / Karma–Rappel `λ` form, which makes the tie explicit
   rather than conventional.
 - **`h(φ)` gives the ARITHMETIC (parallel) mean conductivity**, so at high contrast a diffuse
-  interface's effective conductance is orientation-dependent — an interface normal to `∇T`
+  interface's effective conductance is orientation-dependent. An interface normal to `∇T`
   behaves closer to the harmonic mean. This is a known property of diffuse-interface heat
   transport, not a bug, but it will show up against a sharp-interface Stefan profile.
 - **No thin-interface analysis and no physical validation.** Everything above is internal
   consistency. A 1D two-phase Stefan problem with a published conductivity contrast is the
   minimal physical test, and it is not done.
-- **`∂e/∂T = c_p·T/T_m` is linear in `T`, not constant.** That is the artifact of the
-  quadratic `f_c = −c_p(T−T_m)²/(2T_m)`: it is `c_p` to first order near `T_m`, which is all
-  a quadratic potential can give — the exact constant-`c_p` entropy is `s ∝ ln T`. Every
-  Caginalp-family model with a quadratic potential has this. It bounds the `T`-range over
-  which "one potential" is more than a local statement.
+- **`∂e/∂T = c_p·T/T_m` is linear in `T`, not constant.** That is the artifact of the quadratic
+  `f_c = −c_p(T−T_m)²/(2T_m)`: it is `c_p` to first order near `T_m`, which is all a quadratic
+  potential can give. The exact constant-`c_p` entropy is `s ∝ ln T`, and every Caginalp-family
+  model with a quadratic potential has this. It bounds the `T`-range over which "one potential"
+  is more than a local statement.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 
-Cross-validation cases reproduced from **other** codes — Marlin's
-`01_spinodal_decomposition` (= PFHub Benchmark 1a) and `02_ostwald_ripening`. These are
-**not** gates: the reference is another code's published output, which is exactly what
-makes it worth having and also what makes it noisy. See `benchmarks/README.md` for how
-agreement is judged (early-time tight, late-time "inside the spread of the reference
-codes", because coarsening is chaotic).
+Cross-validation cases reproduced from **other** codes: Marlin's `01_spinodal_decomposition`
+(= PFHub Benchmark 1a) and `02_ostwald_ripening`. These are **not** gates. The reference is
+another code's published output, which is exactly what makes them worth having and also what
+makes them noisy. See `benchmarks/README.md` for how agreement is judged (early-time tight,
+late-time "inside the spread of the reference codes", because coarsening is chaotic).
 
 ```bash
 # 01a (gated): [out.csv] [dt] [tmax] [substeps] [growth] [dtmax]
@@ -701,13 +701,14 @@ python3 benchmarks/01_spinodal_decomposition/compare.py alouette_1a.csv
 python3 benchmarks/02_ostwald_ripening/compare_2a.py alouette_2a.csv
 ```
 
-## Related prior art (reference only — NOT a dependency)
+## Related prior art. Reference only, NOT a dependency.
+
 - INL's **Marlin** (formerly **"Swift"**, `idaholab/swift` → `idaholab/marlin`): MOOSE +
-  libTorch spectral solver. Source of the benchmark cases and the ABM scheme.
-  LGPL-2.1. **Do not pull in MOOSE or libTorch.**
-- **AMITEX_FFTP** (Gélébart et al., CEA): closest reference for the mechanics path —
-  2decomp pencils, FD Green operators, composite voxels, Anderson acceleration,
-  UMAT/MFront behaviours, stationary diffusion.
+  libTorch spectral solver. Source of the benchmark cases and the ABM scheme. LGPL-2.1. **Do
+  not pull in MOOSE or libTorch.**
+- **AMITEX_FFTP** (Gélébart et al., CEA): closest reference for the mechanics path (2decomp
+  pencils, FD Green operators, composite voxels, Anderson acceleration, UMAT/MFront behaviours,
+  stationary diffusion).
 - **Plapp 2011 / KKS 1999**: grand-potential formulation. **µSpectre**, **MFEM-MGIS**,
   **Cast3M**: cross-validation targets.
 - This project is standalone.

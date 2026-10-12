@@ -9,7 +9,7 @@ and `tests/test_m2_multiaxis.cxx` (`ctest -R m2.multiaxis`).
 > was capped by the split axis (`np <= Ny` in 2D, `np <= Nz` in 3D) because a
 > larger np would need an empty pencil, and that heFFTe segfaults on one. The
 > segfault is real and is reproduced in §3. It is not what caps np. The cap comes
-> from heFFTe's **reshape** step (§2), which is much more permissive for 3D —
+> from heFFTe's **reshape** step (§2), which is much more permissive for 3D.
 > `np <= Nz` was never the real bound there, and splitting a second axis reaches
 > the real one. The old test asserted the refusal and passed for the wrong
 > reason, which is why it was replaced rather than edited.
@@ -31,24 +31,24 @@ np <= min( Ny·Nz , Nx·Nz , Nx·Ny )        (the x, y and z line counts)
 
 | shape | bound | old guard | note |
 |---|---|---|---|
-| `64 × 2 × 1` | 2 | 2 | 2D: unchanged, and unavoidable — see below |
+| `64 × 2 × 1` | 2 | 2 | 2D: unchanged, and unavoidable; see below |
 | `128 × 128 × 1` | 128 | 128 | np=64 constructs |
 | `2 × 2 × 16` | 4 | 16 | np=8 is refused **without** any empty box |
 | `64 × 64 × 4` | 256 | 4 | np=32 constructs with `{1,8,4}` |
 | `16 × 16 × 16` | 256 | 16 | np=32 constructs with `{1,4,8}` |
 
-For **2D** (`Nz == 1`) the expression collapses to `min(Nx, Ny)`, which is exactly
-the old guard. That is not a coincidence and there is nothing to recover: a single
-plane offers only `Ny` lines to distribute along x, so no layout — not even one
-that splits x *and* y — can exceed it. Measured: a `64 × 2` plane over 4 ranks
-fails for `{1,4,1}`, `{4,1,1}` **and** `{2,2,1}`.
+For 2D (`Nz == 1`) the expression collapses to `min(Nx, Ny)`, exactly the old
+guard. That is not a coincidence and there is nothing to recover. A single plane
+offers only `Ny` lines to distribute along x, so no layout, not even one that
+splits x *and* y, can exceed it. Measured: a `64 × 2` plane over 4 ranks
+fails for `{1,4,1}`, `{4,1,1}` and `{2,2,1}`.
 
-For **3D** the old guard was the no-empty-box condition for the z-only split, not
+For 3D the old guard was the no-empty-box condition for the z-only split, not
 the real bound, and the gap is large: a `64 × 64 × 4` grid went from 4 ranks to
-256. This is what `choose_proc_grid()` in `src/fft/HeffteBackend.cxx` exploits —
-it keeps the historical single-axis z-split whenever `np <= Nz` (so every M2
-measurement keeps its exact layout) and falls back to splitting y *and* z via
-heFFTe's own `make_procgrid2d()` otherwise.
+256. `choose_proc_grid()` in `src/fft/HeffteBackend.cxx` exploits this. It keeps
+the historical single-axis z-split whenever `np <= Nz`, so every M2 measurement
+keeps its exact layout, and falls back to splitting y *and* z via heFFTe's own
+`make_procgrid2d()` otherwise.
 
 ## 2. What the two-axis split does NOT change
 
@@ -59,7 +59,7 @@ backend and the `.pvti` halo needed changing.
 
 ## 3. The empty pencil (still real, still the reason for no idle ranks)
 
-A rank that owns **zero cells** cannot be transformed: heFFTe's
+A rank that owns **zero cells** cannot be transformed. heFFTe's
 `compute_transform` **segfaults** on a pencil with 0 cells, and the transform is
 collective, so an idle rank cannot simply skip it.
 
@@ -83,26 +83,26 @@ Signal: Segmentation fault (11)
 [ 2] ./probe(+0x280e1)      <-- HeffteBackendC2C::forward
 ```
 
-So the crash is inside heFFTe, on the empty rank — not in our code. The failure is
+So the crash is inside heFFTe, on the empty rank, not in our code. The failure is
 a segfault rather than an exception, which is why the decomposition must never
-create one. Everything on our side can *represent* an idle rank (`Field` accepts a
+create one. Everything on our side can *represent* an idle rank: `Field` accepts a
 zero extent, `for_each_*` is a no-op on an empty slab, `lyapunov()` reduces a zero
-contribution, the writers and the checkpoint skip it) — but representing one is
-not the same as transforming one, and the fix is to not create one rather than to
-accommodate it. Note that the `64 × 2` case in §1 is refused by the line bound,
-which is *stricter* than the empty-box rule, so that grid cannot be run at np=4 by
-any layout.
+contribution, the writers and the checkpoint skip it. But representing one is not
+the same as transforming one, and the fix is to not create one rather than to
+accommodate it. The `64 × 2` case in §1 is refused by the line bound, which is
+*stricter* than the empty-box rule, so that grid cannot be run at np=4 by any
+layout.
 
 ## 4. Impact
 
 * **Correctness:** none. The guard fires before anything can go wrong and names
-  the cause. Runs that satisfy the bound are unaffected — verified by the M2
+  the cause. Runs that satisfy the bound are unaffected, verified by the M2
   np-invariance anchors, which still reproduce bit-for-bit.
 * **Capability:** for 3D the ceiling is now the line-count bound, i.e.
   `Nx·Ny·Nz / max(Nx,Ny,Nz)`. For a `256³` grid that is 65536 ranks rather than
-  256. For a *thin* grid — the case that actually hurt — `512 × 512 × 32` now
+  256. For a *thin* grid, the case that actually hurt, `512 × 512 × 32` now
   admits 16384 ranks instead of 32.
-* **2D gains nothing**, and cannot: the bound is `min(Nx, Ny)`.
+* 2D gains nothing, and cannot: the bound is `min(Nx, Ny)`.
 * **The ≥1024-rank weak-scaling gate** remains open for the hardware reason
   alone. It still must not be claimed: there is no machine here with that many
   cores, and this box has 4.
@@ -110,7 +110,7 @@ any layout.
 ## 5. Options (updated)
 
 1. ~~Split more than one axis.~~ **Done** for 3D, as described in §1.
-2. **Give idle ranks a real (duplicated) box.** Fragile — the decomposition would
+2. **Give idle ranks a real (duplicated) box.** Fragile. The decomposition would
    no longer partition the grid, so it risks wrong results or a hang rather than a
    clean failure. **Not recommended**, and now unnecessary for 3D.
 3. **Replace or upgrade the backend.** Still worth re-testing on a heFFTe bump:
@@ -124,12 +124,12 @@ any layout.
    a linear rank chain and extends the piece by one layer along the single split
    axis. A two-axis piece needs the shared layer in *both* directions *and* the
    corner element. Until that exchange is generalised the writer **throws** rather
-   than emitting a mosaic with a missing layer (which VTK would either reject or,
-   worse, read with a silent hole). So a `np > Nz` run computes correctly but
-   cannot be visualised yet. The general fix is two sequential face exchanges
-   (extend in z, then in y — the corner arrives with the second), with neighbours
-   derived from the gathered box list rather than from `rank ± 1`.
-2. **2D is still capped at `min(Nx, Ny)`** and no layout change can help; only a
+   than emitting a mosaic with a missing layer, which VTK would either reject or,
+   worse, read with a silent hole. So a `np > Nz` run computes correctly but
+   cannot be visualised yet. The general fix is two sequential face exchanges,
+   extend in z then in y, where the corner arrives with the second. Neighbours
+   come from the gathered box list rather than from `rank ± 1`.
+2. 2D is still capped at `min(Nx, Ny)`, and no layout change can help. Only a
    backend that does not reshape into whole lines could.
 
 ## 7. How to know it changed

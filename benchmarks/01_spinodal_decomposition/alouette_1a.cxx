@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file alouette_1a.cxx
- * \brief Benchmark 01a — spinodal decomposition (PFHub Benchmark 1a).
+ * \brief Benchmark 01a: spinodal decomposition (PFHub Benchmark 1a).
  * \author Tommaso Barani
  *
  * This is the same case as the Marlin benchmark of the same name:

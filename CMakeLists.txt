@@ -56,7 +56,7 @@ enable_testing()
 # Codegen --------------------------------------------------------------------
 # tools/codegen_free_energy.py reads free_energies/*.json and emits
 # generated/free_energy_<name>.{h,cpp} into the build dir. The script
-# must be runnable at build time — it uses the spack-provided py-sympy
+# must be runnable at build time: it uses the spack-provided py-sympy
 # from the env.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 

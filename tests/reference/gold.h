@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file gold.h
- * \brief gold.h — sampled reference ("gold") values for the physically significant
+ * \brief gold.h: sampled reference ("gold") values for the physically significant
  *         tests.
  * \author Tommaso Barani
  *
@@ -15,8 +15,8 @@
  *   GOLD ch_mass.mean_end        computed=0.0001234...  reference=0.0001234...  rel=1.2e-16 ok
  *
  * Rules of thumb for using this:
- *   * the reference must be a value you can DEFEND — an analytic result, an
- *     independently recomputed number, or a published benchmark value — not
+ *   * the reference must be a value you can DEFEND: an analytic result, an
+ *     independently recomputed number, or a published benchmark value. Not
  *     merely "whatever the code printed last time". Where it is the latter,
  *     say so and tie the tolerance to the discretisation error that justifies
  *     it.

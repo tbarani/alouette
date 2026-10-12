@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file HeffteBackend.cxx
- * \brief HeffteBackend.cxx — definitions for the heFFTe-backed c2c FFT with an MPI
+ * \brief HeffteBackend.cxx: definitions for the heFFTe-backed c2c FFT with an MPI
  *         pencil decomposition.
  * \author Tommaso Barani
  *
@@ -136,7 +136,7 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
 
   const std::array<int, 3> pgrid = choose_proc_grid(world, np, Nz == 1);
 
-  // Note that make_pencils(..., dimension, source, order) short-circuits to a
+  // make_pencils(..., dimension, source, order) short-circuits to a
   // plain reorder for these sources, so it is a no-op here and we call
   // split_world directly (see the header for the full note).
   const std::vector<heffte::box3d<int>> pencils =

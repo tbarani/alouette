@@ -14,7 +14,7 @@
  *   n_a = -M_a df/du_a   (non-conserved)   or   df/du_a   (conserved)
  *
  * and writes tests/reference/codegen_reference.h. This test loads that table
- * (C++ only — it never imports sympy) and checks:
+ * (C++ only; it never imports sympy) and checks:
  *
  *   * model.explicit_rhs(u)  == table.explicit_rhs       (rel tol 1e-12)
  *   * model.lyapunov(uniform u) == f(u) * area           (rel tol 1e-12)

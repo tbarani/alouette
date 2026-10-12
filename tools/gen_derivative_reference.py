@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 """
-gen_derivative_reference.py — emit a checked-in, sympy-computed reference table
+gen_derivative_reference.py: emit a checked-in, sympy-computed reference table
 for the free-energy codegen cross-check (tests/test_codegen_sympy_crosscheck.cxx).
 
 \file gen_derivative_reference.py

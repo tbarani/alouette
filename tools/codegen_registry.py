@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 r"""
-codegen_registry.py — emit the model registry that maps a declared name to a
+codegen_registry.py: emit the model registry that maps a declared name to a
 generated `Model` subclass.
 
     codegen_registry.py <out_dir> <free_energy.json> ...

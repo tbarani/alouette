@@ -1,4 +1,4 @@
-# 01 — Spinodal decomposition
+# 01: Spinodal decomposition
 
 Reproduction of Marlin's benchmark of the same name, which is itself **PFHub
 Benchmark 1a**.
@@ -45,8 +45,8 @@ for s in j1:                 # the 15 PFHub curves
 plt.plot(df1['time'], df1['F'], 'r')
 ```
 
-`compare.py` is the same logic without a notebook: it reads alouette's CSV,
-reads the reference curves, interpolates, and reports the agreement (see
+`compare.py` is the same logic without a notebook: it reads alouette's CSV and
+the reference curves, interpolates, and reports the agreement (see
 `../README.md` for why the early and late windows are judged differently).
 
 ## Running it
@@ -60,7 +60,7 @@ python3 compare.py alouette_1a.csv
 
 Marlin's `[Executioner]` uses `IterationAdaptiveDT` (dt = 1, growth 1.1,
 dtmax = 300) and `[Problem]` sets `spectral_solve_substeps = 1000`, so the dt
-that actually enters the update is `dt/1000` — at most **0.3**. Marlin's
+that actually enters the update is `dt/1000`, at most 0.3. Marlin's
 `FFTSemiImplicit` update is
 
     ubar = (ubar + sub_dt * nonlinear) / (1 - sub_dt * linear)
@@ -70,8 +70,8 @@ which is the same stabilized semi-implicit form alouette uses.
 There are two ways to reproduce that, and both are available:
 
 * **fixed effective dt** (default): pass `dt`; the runner integrates with a
-  constant dt of the same order. `dt = 0.05` is already too coarse — it misses
-  the reference median at t=10 by 2.9% — while `dt = 0.01` is fine.
+  constant dt of the same order. `dt = 0.05` is already too coarse, missing
+  the reference median at t=10 by 2.9%, while `dt = 0.01` is fine.
 * **Marlin's own schedule**: pass `substeps > 1`, and the runner grows an
   adaptive outer dt (1, ×1.1, capped at 300) while `StabilizedSemiImplicit`
   takes `substeps` inner updates of `outer/substeps` per `step()`.
@@ -84,7 +84,7 @@ There are two ways to reproduce that, and both are available:
 ```
 
 The two agree to 7.4e-4 at t=5 (measured: 316.497 vs 316.261), i.e. at the
-discretisation level — substepping is a time-stepping choice, not a different
+discretisation level. Substepping is a time-stepping choice, not a different
 physics. `set_substeps` is optional in the integrator and defaults to 1, where
 the update is bit-identical to before.
 
@@ -105,9 +105,9 @@ Inside the reference spread at every reported time; within 0.02% through t=5.
 
 The `F(0)` offset (+0.06, i.e. 2e-4 relative) is expected and already
 documented in `tests/test_pfhub_bm1a.cxx`: the IC wavenumbers are not integer
-multiples of `2*pi/200`, so the initial condition is genuinely discontinuous
-across the periodic boundary and any periodic gradient sees a wrap-around
-"seam" whose size depends on the grid.
+multiples of `2*pi/200`. The initial condition is therefore genuinely
+discontinuous across the periodic boundary, and any periodic gradient sees a
+wrap-around "seam" whose size depends on the grid.
 
 ## A correction this benchmark made to an earlier conclusion
 
@@ -126,7 +126,7 @@ and at t=5 the reference cluster is `{316.390, 316.416, 316.434, 316.450,
 316.990, 317.399}`. Alouette with the documented **M = 5** gives `F(5) =
 316.43`, squarely inside that cluster.
 
-So the discrepancy was a **time-indexing error**, not a mobility
+The discrepancy was a **time-indexing error**, not a mobility
 inconsistency, and no M = 1 reinterpretation is needed. The test's t=5 gate was
 loosened to accommodate a problem that does not exist; it should be retightened
 around the reference cluster.

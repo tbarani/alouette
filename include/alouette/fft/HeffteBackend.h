@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file HeffteBackend.h
- * \brief HeffteBackend.h — heFFTe-backed c2c FFT with an MPI pencil decomposition.
+ * \brief HeffteBackend.h: heFFTe-backed c2c FFT with an MPI pencil decomposition.
  * \author Tommaso Barani
  *
  * M0 owned the FULL GLOBAL world box on every MPI rank. That is a replicated

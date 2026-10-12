@@ -576,13 +576,19 @@ L_phi=100, S_L=1    coupled, large mobility              BLOW-UP (t~5.4)
   boundary measured: L_phi <= 3 stable, L_phi >= 10 unstable, per unit time
 ```
 
-Each part ALONE is stable. The blow-up is the EXPLICIT LATENT-HEAT FEEDBACK
-LOOP: phi moves -> h(phi) changes -> the enthalpy's explicit source
-`-S_L (h''|grad phi|^2 + h' lap phi)` moves H -> T moves -> `dfdphi`'s
-`S_L (T-T_m)/T_m h'` term drives phi harder. The loop gain scales with `L_phi`
-and saturates near the thermal rate (everything above ~30 blows at the same
-time), which is why NO stabilization and NO dt reaches it: it is a per-unit-time
-growth, not a per-step one.
+Each part ALONE is stable, and the growth is per-unit-time: no stabilization and
+no dt reaches it.
+
+**The MECHANISM is not established, and the attribution to a gain is doubted.**
+This section first read the result as the explicit latent-heat feedback loop with
+a gain scaling in `L_phi`. That is contradicted by the saturation: a gain
+proportional to `L_phi` must fail measurably EARLIER at `L_phi = 100` than at
+`L_phi = 30`, and both blow at `t ~ 5.4`. The competing hypothesis -- a PHYSICAL
+runaway from an initial condition inconsistent with the model's own kinetics,
+sharpening the profile below `dx` -- explains the saturation and is favoured by the
+evidence. `docs/DESIGN_MOBILITY_CEILING.md` records both, the discriminating
+evidence, and experiment E1 that decides. No scheme change is written until E1
+runs.
 
 #### Why case 1 therefore CANNOT CLOSE with the committed model
 
@@ -714,12 +720,14 @@ depend on its exact value: `L_phi*` scales as `1/a2`, so any O(1) `a2` leaves
 `a2` exactly for `g = phi^2(1-phi)^2` with `h = phi^2(3-2phi)` would refine a
 number that is already decisive.
 
-**What this changes.** The enabler is unchanged and is now the only one on the
-table: the semi-implicit treatment of the latent-heat coupling, which lifts the
-ceiling of ~3. With it, `L_phi ~ 80` becomes runnable, `beta` can be cancelled
-to zero, and the Stefan validation can close. Without it, no choice of the
-pre-registered parameters reaches the diffusion-limited regime -- and that is now
-a computed statement, not a pessimistic one.
+**What this changes.** The requirement is computed and stands: `L_phi* ~ 80`, and
+no choice of the pre-registered parameters reaches the diffusion-limited regime at
+`L_phi ~ 3`. What does NOT follow is the remedy. `docs/DESIGN_MOBILITY_CEILING.md`
+shows the ceiling may not be a stability ceiling at all -- if it is a runaway from
+an IC inconsistent with the model's kinetics, then `L_phi ~ 80` may already be
+runnable (the drift number `P = v/(eps L_phi W)` is 0.013 there) and no scheme
+change is needed. Experiment E1 decides; until it runs, no scheme change is
+written.
 
 #### The separate change that would unlock it
 
