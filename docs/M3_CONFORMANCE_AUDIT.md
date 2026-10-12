@@ -743,8 +743,17 @@ closed-form solve follows the flow. That is exactly what the solidification
 literature does: split off the local latent-heat coupling and solve it implicitly
 (crystal-growth operator splitting: "the third step, a nonlinear equation, is
 evaluated using a closed-form solution"; enthalpy methods: a quadratic for the
-phase fraction plus a converged inner iteration). The proposed next experiment is
-a probe with an implicit local `phi` relaxation at `L_phi = 10/30/100`. A usable
+phase fraction plus a converged inner iteration). The proposed next experiment was
+a probe with an implicit local `phi` relaxation at `L_phi = 10/30/100`. IT RAN
+AND IT WAS MIS-SPECIFIED (design note section 11): the fixed-H local relaxation
+is ill-posed for this model, because `f` carries `-(c_p/2T_m)(T-T_m)^2` and at
+fixed H the colder well always wins -- at the interface's own enthalpy the
+fixed-H minimum is `phi = 1`, so the split solidifies the whole domain and
+DESTROYS the interface (measured: `d2in = d2out = 0`, phi uniform). The correct
+version (fixed T) does not remove the anti-damping either, which comes from T's
+phi-dependence. Three routes are now closed and the remaining item is a MODEL
+thermodynamics change: the quadratic heat-capacity term, whose entropy is linear
+in T, against the exact `s ∝ ln T` -- the omission AGENTS.md already names. A usable
 by-product: `L_phi = 3` with a kinetically-consistent IC is stable with a proper
 interface, so a WEAK Stefan validation (a 14.6% quasi-steady kinetic correction in
 the target) is available now.

@@ -37,7 +37,7 @@ np <= min( Ny·Nz , Nx·Nz , Nx·Ny )        (the x, y and z line counts)
 | `64 × 64 × 4` | 256 | 4 | np=32 constructs with `{1,8,4}` |
 | `16 × 16 × 16` | 256 | 16 | np=32 constructs with `{1,4,8}` |
 
-For 2D (`Nz == 1`) the expression collapses to `min(Nx, Ny)`, exactly the old
+For 2D (`Nz == 1`) the expression collapses to `min(Nx, Ny)`, which is exactly the old
 guard. That is not a coincidence and there is nothing to recover. A single plane
 offers only `Ny` lines to distribute along x, so no layout, not even one that
 splits x *and* y, can exceed it. Measured: a `64 × 2` plane over 4 ranks

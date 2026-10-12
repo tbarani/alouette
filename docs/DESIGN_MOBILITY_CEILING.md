@@ -7,6 +7,11 @@
  *        discriminate them, to run BEFORE any scheme change.
  * \author Tommaso Barani
  *
+ * Revision 5. Section 11 reports the local-solve experiment: it ran, it did
+ * NOT succeed, and it was MIS-SPECIFIED. The fixed-H local relaxation is
+ * ill-posed for this model, and the reason is the same quadratic-potential
+ * artifact AGENTS.md already flags. Three routes are now closed.
+ *
  * Revision 4. Section 10 adds the literature comparison. It corrects section
  * 9's conclusion in one respect: "no time scheme can fix it" was too strong.
  * The eigenvalue IS the operator's, but the DYNAMICS ARE BOUNDED, and a local
@@ -418,3 +423,82 @@ the mechanism and section 9 stands as written.
 not a model change -- but it is not the change section 5.2 described, and it must
 be designed against the local-solve structure the literature uses rather than
 invented.
+
+
+## 11. Results: the local-solve experiment -- it ran, and it was mis-specified
+
+`tests/test_stefan_probe.cxx` gained a `split_phi` mode: a test-only subclass
+zeroes the order-parameter part of the explicit RHS (so the framework's step
+carries only the linear phi term and the whole enthalpy update), and the probe
+then applies the local phi relaxation IMPLICITLY at fixed `H`, by Newton on the
+model's own callables, with the `[0,1]` clamp the enthalpy methods use.
+
+```text
+baseline (explicit)   L=10  NaN at 8.500     L=100 NaN at 5.524
+split (implicit, H)   L=10  "STABLE"         L=30, L=100 "STABLE"
+                          but d2in = d2out = 0, phi UNIFORM, overshoot = 1
+```
+
+**The "STABLE" is a failure mode.** `d2in = d2out = 0` with `overshoot = 1` means
+phi became a CONSTANT -- there is no interface left to destabilise. The split did
+not fix the instability; it destroyed the physics.
+
+**Why, computed.** The local free energy at fixed `H` is
+
+```text
+F(phi) = W g(phi) + (S_L/T_m)(T(phi)-T_m) h(phi) - (c_p/(2 T_m))(T(phi)-T_m)^2
+         with  T(phi) = (H - S_L h(phi))/c_p
+```
+
+```text
+  H      F(0) liquid   F(1) solid    fixed-H minimum
+  0.50    -0.1250      -2.6250       phi = 1
+  1.00    +0.0000      -1.5000       phi = 1
+  1.50    -0.1250      -0.6250       phi = 1     <- the interface's OWN enthalpy
+  1.75    -0.2812      -0.2812       phi = 0
+  2.00    -0.5000      +0.0000       phi = 0
+```
+
+At the interface's own enthalpy (`T = T_m`, `phi = 1/2` implies `H = 1.5`) the
+fixed-`H` minimum is `phi = 1`: **the fixed-H relaxation solidifies the entire
+domain**, which is exactly what the runs did.
+
+**So the proposed fix was MIS-SPECIFIED**, and not for a scheme reason. `f`
+carries `-(c_p/(2 T_m))(T-T_m)^2`, so at fixed `H` the well with the LOWER
+temperature always wins, and converting liquid to solid at fixed `H` lowers `T`.
+That is the quadratic-potential artifact AGENTS.md already flags as a known
+omission (`de/dT = c_p T/T_m` is linear; the exact constant-`c_p` entropy is
+`s ∝ ln T`). It is what makes the fixed-`H` local solve ill-posed.
+
+**And the correct version does not help either.** Holding `T` fixed inside the
+local solve instead (which is what the model's own "relaxes at fixed TEMPERATURE"
+statement means) removes the nonlinearity's amplification but NOT the
+anti-damping: that comes from `T`'s phi-dependence, which is treated explicitly
+either way. So the local-solve route is closed as well.
+
+**What this reinforces.** The instability (section 9) and this ill-posedness share
+ONE root: the at-fixed-`H` thermodynamics of a quadratic free energy. Section 9's
+trace term `-beta h'^2` and this section's collapsed interface are two faces of
+the same structure.
+
+## 12. Status: three routes closed, and what is left
+
+```text
+5.1  no scheme change                       RULED OUT   (E1b: still blows up)
+5.2  coupled-block time scheme              WITHDRAWN   (E2: operator eigenvalue)
+5.3  resolution / representability          NOT THE MECHANISM (E1c: localised, dealias no-op)
+10   local implicit solve at fixed H        MIS-SPECIFIED (section 11: ill-posed)
+```
+
+What is left is a MODEL thermodynamics change, and it is the one AGENTS.md
+already names as the known omission: replace the quadratic heat-capacity term,
+whose `s` is linear in `T`, with the exact `s ∝ ln T` entropy, so that `f` is
+bounded and the at-fixed-`H` comparison of the wells is not decided by
+temperature alone. That is a model change, it needs its own design and review, and
+it is not something to start from a failing test.
+
+Until then the honest position stands: the Stefan validation runs at
+`L_phi = 3` with a kinetically-consistent IC and a target carrying a 14.6%
+quasi-steady kinetic correction -- a WEAK validation, and a real one -- and
+`L_phi ~ 80` is out of reach for a reason that is now understood rather than
+guessed.
