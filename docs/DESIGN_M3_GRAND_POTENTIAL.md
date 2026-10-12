@@ -26,22 +26,22 @@ mu_alpha(c_alpha) = mu_beta(c_beta) = mu ,      c = h(phi) c_alpha + (1 - h(phi)
 The spurious WBM potential disappears, and `k` becomes δ-independent. The price is a
 **per-point nonlinear solve** for `(c_alpha, c_beta)` given `(phi, c)`.
 
-**Plapp 2011 (*PRE* 84, 031601)** gives the Legendre transform. Start from the grand-potential
-functional `Omega = F - sum_i mu_i c_i` instead of `F`; the dynamical variable becomes **μ,
-not c**. This unifies both families above under one variational derivation. The
-computationally decisive consequence is in §3.
+**Plapp 2011 (*PRE* 84, 031601)** gives the Legendre transform. Start from the
+grand-potential functional `Omega = F - sum_i mu_i c_i` instead of `F`; the dynamical
+variable becomes **μ, not c**. This unifies both families above under one variational
+derivation. The computationally decisive consequence is in §3.
 
 **Aagesen, Gao, Schwen & Ahmed 2018 (*PRE* 98, 023309)** is the multiphase / multicomponent
 extension, i.e. the practical formulation for grains plus bubbles. It motivates itself
 explicitly on preventing **spurious third-phase formation** at interfaces, which is a
 failure mode to test for, not to assume away.
 
-**Aagesen, Schwen & Tonks 2019 (*Comput. Mater. Sci.* 161, 35–45)** covers intergranular fission
-gas bubbles on grain boundaries and triple junctions in UO₂. This is an **application and
-validation target, not a formulation source**: the group's grand-potential formulation is
-the 2018 paper, and their U-(Pu)-Zr bubble paper states that it uses Cahn–Hilliard. Its
-value here is the physics it pins down: lenticular bubbles, vacancy-limited growth,
-percolation → release, and one analytic anchor (§6, layer H).
+**Aagesen, Schwen & Tonks 2019 (*Comput. Mater. Sci.* 161, 35–45)** covers
+intergranular fission gas bubbles on grain boundaries and triple junctions in UO₂. This is
+an **application and validation target, not a formulation source**: the group's
+grand-potential formulation is the 2018 paper, and their U-(Pu)-Zr bubble paper states that
+it uses Cahn–Hilliard. Its value here is the physics it pins down: lenticular bubbles,
+vacancy-limited growth, percolation → release, and one analytic anchor (§6, layer H).
 
 ### 1.1 What implementations actually do (checked, not assumed)
 

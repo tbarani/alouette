@@ -201,16 +201,17 @@ reads back on 2, the derived `mu` reconstructs identically after the reload, and
 a checkpoint from a different model is refused.
 
 The CLI now reports the derived `mu`. It previously hardcoded `"c"` and printed NOTHING for
-every grand-potential model, the one quantity such a run most needs to see, silently absent.
-It also guards its diagnostics by rank; at np=2 every line used to print twice.
+every grand-potential model. That is the one quantity such a run most needs to see, and it
+was silently absent. It also guards its diagnostics by rank; at np=2 every line used to print
+twice.
 
 **D2 is now done.** `OutputSeries::add_derived(name, model, u)` writes a computed field
 into the SAME frames, and the CLI registers `mu` for any model that provides it. Verified
 with the real `vtkXMLPDataReader`: `mu` comes back from both the `.vti` and the `.pvti`
 mosaic alongside `u0`/`u1`.
 
-The design point is that the series **owns the buffer and refills it inside `write()`**.
-Registering a caller-owned buffer would work until someone forgot to refill it, and a
+The series **owns the buffer and refills it inside `write()`**. Registering a
+caller-owned buffer would work until someone forgot to refill it, and a
 **stale array is indistinguishable from a physical one** in ParaView. `io.derived_field`
 pins the freshness: frame 1's `mu` is checked against frame 1's state (and against an
 independent constitutive inversion, to roundoff), and the test reports that a stale
@@ -296,7 +297,7 @@ conclusion "the loop sets no dt limit" withheld.
 2. **A sign error in `A11`.** `n_phi = -L_phi[...]`, so
    `dn_phi/dphi|_H = -L_phi (S_L/T_m) h' dT/dphi|_H = -0.6 * (-0.6) = +0.36`.
    I wrote it as `-0.36`, giving `A11 = -0.38` where it is `+0.34`. The continuum
-   eigenvalues are `-0.0245` and `-1.6355` -- **stable, but marginally**, so the
+   eigenvalues are `-0.0245` and `-1.6355`, **stable, but marginally**, so the
    sign error flipped the rate and very nearly the stability.
 3. **A wrong criterion, corrected by the review.** The first version called the
    base state unstable because `max|lambda| > 1`; the criterion is `Re(lambda) >
@@ -391,7 +392,7 @@ shows nothing couples them).
 
 ---
 
-## 5. Stefan validation — case 1, pre-registered
+## 5. Stefan validation: case 1, pre-registered
 
 The problem formulation was handed over as a spec and reviewed before execution.
 **Three corrections were made to the comparison target**, all verified, and they
@@ -402,8 +403,8 @@ otherwise re-derive them.
 
 One phase, interface at `x = s(t)`, growing into an **undercooled** phase which is
 held at `T_m` and is flat. Nothing diffuses in the growing phase, so **its
-diffusivity never enters the target** — all conduction is in the undercooled phase
-with `alpha_l`. (The other one-phase convention — cold solid, liquid at `T_m` —
+diffusivity never enters the target**. All conduction is in the undercooled phase
+with `alpha_l`. (The other one-phase convention, cold solid, liquid at `T_m`,
 puts the profile in the solid and `alpha_s` is then the right symbol. Mixing the
 two is the first error the reference script exists to prevent.)
 
@@ -415,7 +416,7 @@ T(x,t) = T_0 + (T_m - T_0) erfc(eta) / erfc(lam)
 
 The `1/erfc(lam)` is not optional: it is what makes `T(s(t),t) = T_m`. Without it
 the interface boundary condition of the target is violated by construction and
-every downstream error absorbs a spurious driving offset — `erfc(0.43275) =
+every downstream error absorbs a spurious driving offset: `erfc(0.43275) =
 0.5405`, i.e. 46% at `St = 0.5`.
 
 From `rho L ds/dt = -k_l dT/dx|_s`, with `k_l = rho c_p alpha_l`, `S_L = L/c_p`:
@@ -425,7 +426,7 @@ sqrt(pi) lam erfc(lam) exp(lam^2) = St
 ```
 
 **The LHS is bounded by 1 from below**, since `lam exp(lam^2) erfc(lam) -> 1/sqrt(pi)`
-as `lam -> infinity`. So the equation has a solution **iff `St < 1`** — and that is
+as `lam -> infinity`. The equation has a solution **iff `St < 1`**, and that is
 the **hypercooling limit**, not a numerical preference: `St = 1` means
 `c_p dT = S_L`, the undercooling exactly equals the latent heat. Beyond it the melt
 is hypercooled, planar diffusive growth does not exist, and recalescence takes over.
@@ -438,7 +439,7 @@ split is **per side**, not a global `erfc`. Do not carry this single-sided form 
 
 ### 5.2 The reference, computed
 
-`scripts/stefan_reference.py` — independent, calls nothing in the model, and
+`scripts/stefan_reference.py` is independent, calls nothing in the model, and
 self-checks the Stefan condition from both sides independently. Output at the
 operating point, hard-coded into the test with the same provenance discipline as
 the eigenvalue constants (commit `0474b77`):
@@ -472,23 +473,23 @@ St = 1.00 -> REFUSED (hypercooling)
 - **Latent-heat integral identity: verified, no rescaling needed.** `H = c_p T +
   S_L h(phi)` releases latent heat `∝ h'(phi)`, and across an interface sweeping
   `phi: 0 -> 1` monotonically the total is `S_L [h(1) - h(0)] = S_L` since
-  `h(1) = 1`, `h(0) = 0`. `h'_max = 1.5` is a red herring for the *integral* — it
+  `h(1) = 1`, `h(0) = 0`. `h'_max = 1.5` is a red herring for the *integral*. It
   shapes the release *profile*, which is what makes the release interfacial. The
   identity is asserted in the test setup, not assumed; if regularization ever
   clips `phi` short of the equilibria, the clipped integral is the effective
   latent heat and `S_L` must be corrected by the ratio.
 - **Band `phi in [0.1, 0.9]`**, pre-registered, with the band width reported in
-  cells alongside — `h'_max = 1.5` means the release profile is narrower than the
+  cells alongside. `h'_max = 1.5` means the release profile is narrower than the
   band suggests.
 - **`L_phi`: derived before measuring, D4 as confirmation not discovery.** The
   scan-state relaxation eigenvalue (`-0.02445671`, a relaxation time of ~41) does
-  NOT transfer — a Stefan interface has a larger driving force. The criterion is
+  NOT transfer. A Stefan interface has a larger driving force. The criterion is
   the local relaxation rate at the *initial* Stefan state, from the same
   linearisation the eigenvalue gate protects.
 
 ### 5.4 Pre-registered diagnostics
 
-Unchanged from the formulation, and untouched by the three corrections — which is
+Unchanged from the formulation, and untouched by the three corrections. That is
 the check that the corrections were in the target rather than in the run's design.
 
 | # | diagnostic | rule |
@@ -507,8 +508,8 @@ the interface; **record both ratios** in the report.
 `S_L d mean(h(phi))/dt` and (b) the conductive flux `int alpha(phi) d_n T ds`
 across the band boundary, and check their sum against `v_interface * latent heat`
 from the similarity solution. Every quantity is a callable the model already
-exposes (`temperature`, `conductivity`, `interpolation`), so it is cheap — and it
-is **integral**, so it bypasses the interface-band question entirely.
+exposes (`temperature`, `conductivity`, `interpolation`), so it is cheap. It is
+**integral**, so it bypasses the interface-band question entirely.
 
 ### 5.5 Failure partition, decided now rather than post hoc
 
@@ -523,7 +524,7 @@ is **integral**, so it bypasses the interface-band question entirely.
 
 ### 5.6 Exclusions and sequencing gate
 
-**Excluded, deliberately** — recorded so they are not quietly added later:
+**Excluded, deliberately.** Recorded so they are not quietly added later:
 
 - dendritic growth, solutal cases, and two-phase Stefan (case 1b/2 territory);
   **one-phase first**;
@@ -533,8 +534,8 @@ is **integral**, so it bypasses the interface-band question entirely.
 
 **Sequencing gate.** Case 1 (1D, one-phase) **must close D5 before case 2**
 (two-interface parallel cell, the orientation-dependence measurement) is attempted.
-If case 1 surfaces a machinery bug, case 2 would be measuring the bug — the same
-principle as holding the whole Stefan run until the dt scan closed, one level down.
+If case 1 surfaces a machinery bug, case 2 would be measuring the bug. That is the
+same principle as holding the whole Stefan run until the dt scan closed, one level down.
 
 ### 5.7 Results and findings
 
@@ -779,27 +780,27 @@ chemical potential.
 
 It survived every test because the CALLABLE `chemical_potential(phi, c)` always
 used the pointwise chi, and TH-04's round-trip test exercises the callable. **The
-kernel is what runs.** This is the same failure mode as O9 — a test that
-validated a re-derivation rather than the code path in production — and it is
+kernel is what runs.** This is the same failure mode as O9, a test that
+validated a re-derivation rather than the code path in production, and it is
 worth stating as a pattern: *a callable that mirrors a kernel is not a test of
 the kernel until something compares them.*
 
 Fixed by emitting `chi(phi)` pointwise in all three kernels (one general form, no
 matched-chi special case). Regression: `m3.coupling` CASE 0 sweeps 441 `(phi, c)`
-states and pins the kernel's mu — recovered from its own composition source —
+states and pins the kernel's mu, recovered from its own composition source,
 against the specification's inversion, to roundoff.
 
 ---
 
 ## 7. Recommended order
 
-1. ~~**O1**~~, ~~**O3**~~, ~~**O4 (restart)**~~ — **done**. Spec CP-01/02/03/04,
+1. ~~**O1**~~, ~~**O3**~~, ~~**O4 (restart)**~~: **done**. Spec CP-01/02/03/04,
    TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence.
-2. **O2/SP-03** — variable mobility. This is the one remaining *physics* gap, and
+2. **O2/SP-03**: variable mobility. This is the one remaining *physics* gap, and
    it needs a real treatment (`grad M . grad mu`), not a split.
-3. ~~**O4**~~ — **done** (D2: `add_derived`).
-4. **O5** — the remaining diagnostics (non-finite scan, min/max, the
+3. ~~**O4**~~: **done** (D2: `add_derived`).
+4. **O5**: the remaining diagnostics (non-finite scan, min/max, the
    constitutive residual as a first-class CLI diagnostic rather than only a test).
-5. **Spec CO-01/CO-03 and TI-04's spatial half** — a closed coupled run with
+5. **Spec CO-01/CO-03 and TI-04's spatial half**: a closed coupled run with
    monitored drift/refinement, and the dissipation inequality in the converged
    regime.

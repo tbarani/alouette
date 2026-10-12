@@ -92,7 +92,7 @@ compares them.* The comparison, not the mirror, is the gate (§5 B/D).
 
 **Fact 4: the collective contract is inherited, not designed away.** `step()`,
 `lyapunov()`, `OutputSeries::write()`, `save_checkpoint()` are collective over the solver's
-communicator, that is the physics and I/O architecture, and Python cannot change it. So the
+communicator. That is the physics and I/O architecture, and Python cannot change it. So the
 binding's job is to make the contract visible and easy to keep, not to hide it: `rank()`
 and `size()` are exposed, the collective methods are documented as collective, and the two
 API decisions that remove the common rank-branches are taken in §4.3.
@@ -112,8 +112,8 @@ smell, not a to-do.
    Fix: a guarded accessor (e.g. `host_data()`) applying the same refusal `host()` does.
    Pinned by extending `tests/test_field_contract.cxx`.
 3. **No global↔slab transfer exists in the library.** The closest thing is the checkpoint's
-   per-rank hyperslab selection into the global-shape HDF5 dataset (`io/Checkpoint.cxx`),
-   the binding needs the in-memory version: `scatter` (global → slabs) and `gather`
+   per-rank hyperslab selection into the global-shape HDF5 dataset (`io/Checkpoint.cxx`).
+   The binding needs the in-memory version: `scatter` (global → slabs) and `gather`
    (slabs → global), designed in §4.3. The M2 gotcha is load-bearing here: the **solver's**
    `grid()` is the only authority for slab origins, never the grid passed to the
    constructor, which carries no decomposition information because the integrator works on a
@@ -229,8 +229,8 @@ Three rules, all pinned by the embedding gate:
    incremented in constructors and destructors, single-threaded under the GIL, which v1
    documents rather than locks.
 
-The four exit paths, explicit `finalize()` clean; exit with nothing live (hook finalises);
-exit with live objects (warned, skipped); mpi4py-owned MPI (no-op), are four cases of
+The four exit paths: explicit `finalize()` clean; exit with nothing live (hook finalises);
+exit with live objects (warned, skipped); mpi4py-owned MPI (no-op). These are four cases of
 `m8.embedding_contract`, plus `import → init → finalize → init` cycling.
 
 ### 4.5 Threading and the GIL
@@ -258,7 +258,7 @@ gains its Python twin in `m8.binding_contract`.
 
 The one thing that cannot be made safe: a rank-branched script that calls a collective on
 only some ranks **deadlocks**, and no binding can detect this at a price worth paying. So it
-documented, loudly, in the module docstring: *every rank runs the same calls; branch only
+is documented, loudly, in the module docstring: *every rank runs the same calls; branch only
 around the use of return values, never around the calls.* Honest limitation, stated up
 front.
 
@@ -286,7 +286,7 @@ arithmetic, so the strongest available equivalence is also the correct one.
 | # | ctest | Reference (defensible, not "last Tuesday's output") | Failure caught |
 |---|---|---|---|
 | A | `m8.binding_contract` | The documented C++ contracts: `Field` layout (`include/alouette/core/Field.h` header block), the headers' ownership rules, `model_names()` vs `free_energies/` | dtype/stride/shape bugs; a "zero-copy" that is secretly a copy (write-through must change solver state); keep-alive violations (drop the model, keep using the solver); wrong-shape `set_field` accepted |
-| B | `m8.serial_equivalence` | A purpose-built C++ anchor driver: same model, grid, dt, steps, same uniform IC, same call sequence | Any transfer bug, so final mean, L2 and Lyapunov **hex-identical**; a position-sensitive moment catches offset bugs (the `m2.np_match_serial` anchor pattern, deliberately reused) |
+| B | `m8.serial_equivalence` | A purpose-built C++ anchor driver: same model, grid, dt, steps, same uniform IC, same call sequence | Any transfer bug: final mean, L2 and Lyapunov **hex-identical**; a position-sensitive moment catches offset bugs (the `m2.np_match_serial` anchor pattern, deliberately reused) |
 | C | `m8.cli_reproduction` | The CLI itself, plus `gold::check` values; same declaration with a deterministic uniform `initial_condition` | Front-end divergence (dt/grid/steps plumbed differently); the energy curve CSV vs gold at sampled points |
 | D | `m8.rank_invariance_{2,4}` | The np=1 Python result (itself anchored by B/C) | Scatter/gather origin bugs, the `oy0` class: a gather that ignores origins cannot match the np=1 global field, so the comparison is its own negative control; the collective path from Python |
 | E | `m8.io_from_python` | `scripts/verify_vti.sh`, the real VTK reader, and a verifier that is itself tested (`io.verify_vti_script`) | Writer regressions; a stale derived `mu` in a frame (frame 1's `mu` checked against frame 1's state, per `io.derived_field`) |
