@@ -247,6 +247,22 @@ const T* Field<T>::data() const {
   return static_cast<const T*>(impl_->ptr);
 }
 
+// The guarded counterpart of data(): the same pointer on a host build, a clear
+// error instead of a device pointer on a device build. This is the accessor the
+// M8 Python binding goes through, so the guard is the tripwire that keeps the
+// zero-copy numpy view from reading device memory once M7 lands.
+template <typename T>
+T* Field<T>::host_data() {
+  check_host_accessible();
+  return data();
+}
+
+template <typename T>
+const T* Field<T>::host_data() const {
+  check_host_accessible();
+  return data();
+}
+
 // Only these two scalar types are needed across M0.
 template class Field<double>;
 template class Field<std::complex<double>>;

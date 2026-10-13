@@ -156,6 +156,28 @@ class Field {
   const T* data() const;
 
   /**
+   * \brief Raw contiguous storage, restricted to host-side consumers.
+   *
+   * This is the safe, host-mirror-only counterpart of data(). It applies the
+   * same refusal host() does (`check_host_accessible`), so it can never hand
+   * out a device pointer. The M8 Python binding uses it to expose this rank's
+   * slab to numpy as a zero-copy view: written against data() it would work on
+   * this CPU build and then silently leak a device pointer on the M7 build,
+   * whereas against host_data() a device build throws and the binding reports
+   * a clear error. On this CPU build the guard does not fire and host_data()
+   * is exactly data(); the refusal path is not exercised here because there is
+   * no GPU on this box.
+   *
+   * \return Pointer to the first element, valid on the host.
+   * \throws std::logic_error If the storage is not host-accessible.
+   * \see tests/test_field_contract.cxx (ctest `field.access_contract`)
+   *      for the gate on this contract.
+   */
+  T* host_data();
+  /// \copydoc host_data()
+  const T* host_data() const;
+
+  /**
    * \brief Shape introspection for backend plumbing.
    * \return The local extents as (Nx, Ny).
    */
