@@ -85,6 +85,24 @@ class Runtime {
    */
   static void init(int& argc, char**& argv);
 
+  /**
+   * \brief The no-argument overload, for a host process that has no command
+   *        line to forward.
+   *
+   * A Python process embedding this library through the M8 bindings has no
+   * `argc`/`argv` of its own to pass on, so this form synthesises
+   * `argc = 0, argv = nullptr` -- both legal for `MPI_Init` and for
+   * `Kokkos::initialize` -- and calls `init(argc, argv)`. Nothing else
+   * differs: the ordering (MPI, then the backend), the re-entry guard and the
+   * ownership tracking are inherited from the underlying call, so a second
+   * init is still a no-op and `finalize` still tears down only what this
+   * library brought up.
+   *
+   * Pinned by `tests/test_runtime_contract.cxx` (ctest
+   * `runtime.init_contract`).
+   */
+  static void init();
+
   /// Finalise the backend, then MPI (reverse of init).
   static void finalize();
 

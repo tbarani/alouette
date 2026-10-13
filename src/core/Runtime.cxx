@@ -68,6 +68,12 @@ void Runtime::init(int& argc, char**& argv) {
   g_initialized = true;
 }
 
+void Runtime::init() {
+  int argc = 0;
+  char** argv = nullptr;
+  init(argc, argv);
+}
+
 void Runtime::finalize() {
   if (!g_initialized) {
     return;  // idempotent
