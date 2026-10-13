@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+#
+# The examples suite. Built by default so it cannot rot against the library,
+# but deliberately NOT registered as ctest tests: examples are user-facing
+# documentation that prints, not gates. The GATED versions of the same
+# workflows live in tests/ -- see examples/README.md for the mapping.
+#
+# Layout: one numbered directory per example, each with a README.md; the
+# executable is named after the example without the number, so
+#   01_spinodal_decomposition/  ->  build/examples/spinodal_decomposition
+
+function(alouette_add_example target dir)
+  add_executable(${target}
+    "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/${target}.cxx")
+  target_link_libraries(${target} PRIVATE alouette_core)
+  # An example that includes a generated free-energy header must wait for the
+  # codegen custom commands wired into alouette_core.
+  add_dependencies(${target} alouette_core)
+  # support.h lives at the top of examples/ and is shared by every example.
+  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+endfunction()
+
+alouette_add_example(spinodal_decomposition 01_spinodal_decomposition)
+alouette_add_example(grain_growth           02_grain_growth)
+alouette_add_example(grand_potential        03_grand_potential)
+alouette_add_example(coupled_thermal        04_coupled_thermal)
+alouette_add_example(custom_model           05_custom_model)
+alouette_add_example(checkpoint_restart     06_checkpoint_restart)
+alouette_add_example(parallel_output        07_parallel_output)
+alouette_add_example(three_dimensional      08_three_dimensional)
+alouette_add_example(data_driven_run        09_data_driven_run)

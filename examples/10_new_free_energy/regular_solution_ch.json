@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "EXAMPLE (not compiled): the regular-solution free energy of example 05,",
+    "declared instead of hand-written. This file lives OUTSIDE free_energies/",
+    "on purpose: the build globs free_energies/*.json, so nothing here is",
+    "compiled until you copy it there. See README.md for the workflow.",
+    "",
+    "f(phi) = T [phi ln phi + (1 - phi) ln(1 - phi)] + Omega phi (1 - phi),",
+    "the regular-solution (logarithmic) model: the entropy of mixing plus a",
+    "demixing term. Defined on 0 < phi < 1; the spinodal is f'' < 0, which at",
+    "phi = 1/2 is T < Omega/2.",
+    "",
+    "The numbers ARE example 05's: T = 0.4 written inline, Omega = 1.2 inline.",
+    "A PLAIN declaration wants its f(phi) numerics INLINE (only the",
+    "grand-potential path substitutes parameter names into 'helmholtz'), so",
+    "the parameters block below carries only what the kappa/M/S references",
+    "need. If you want T and Omega to be named, hand-write the model",
+    "(examples/05_custom_model) -- that is exactly the trade this example",
+    "demonstrates.",
+    "",
+    "With these numbers f''(1/2) = 4T - 2 Omega = -0.8 < 0 (inside the",
+    "spinodal) and the fastest mode is",
+    "lambda* = 2 pi sqrt(2 kappa / (2 Omega - 4T)) = 7.02."
+  ],
+  "name": "regular_solution_ch",
+  "nonconserved": [],
+  "conserved": ["phi"],
+  "parameters": {
+    "kappa": 0.5,
+    "M": 1.0,
+    "S": 0.0
+  },
+  "helmholtz": "0.4 * (phi*log(phi) + (1 - phi)*log(1 - phi)) + 1.2 * phi * (1 - phi)",
+  "gradient_coeff": { "phi": "kappa" },
+  "mobility": { "phi": "M" },
+  "stabilization": { "phi": "S" }
+}

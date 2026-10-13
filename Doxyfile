@@ -34,7 +34,7 @@ OUTPUT_DIRECTORY       = build/doxygen
 # tooling keeps its `\file`/`\brief`/`\author` docstrings and its `\param` lines
 # -- they are correct documentation, readable in the source and via help() --
 # but it is not fed to Doxygen.
-INPUT                  = include src tests benchmarks
+INPUT                  = include src tests benchmarks examples
 FILE_PATTERNS          = *.h *.cxx
 RECURSIVE              = YES
 EXTENSION_MAPPING      = h=C++ cxx=C++

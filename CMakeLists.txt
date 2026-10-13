@@ -69,6 +69,12 @@ add_subdirectory(tests)
 # ones that are cheap enough; the rest are run by hand via benchmarks/README.md.
 add_subdirectory(benchmarks)
 
+# Runnable examples, one directory each with a README.md; examples/README.md is
+# the index and explains the common skeleton. Built by default so they cannot
+# rot, but NOT registered as ctest tests: they are user-facing documentation
+# that prints, not gates. The gated equivalents live in tests/.
+add_subdirectory(examples)
+
 # Convenience target
 add_custom_target(run-ctest
   COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure

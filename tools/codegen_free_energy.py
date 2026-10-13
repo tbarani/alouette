@@ -1647,6 +1647,27 @@ def main():
 
     derivs = [sp.diff(bulk_expr, syms[fld]) for fld in fields]
 
+    # `--check` VALIDATES AND REPORTS, without emitting. The grand-potential path
+    # has had this since --check was added; the plain path fell through to the
+    # emitter, which then crashed on out_dir = None (a TypeError, not a refusal).
+    # A flag that validates one declaration family and crashes on the other is a
+    # flag people learn to skip, which is worse than not having it.
+    if args.check:
+        sys.stdout.write(
+            "OK {}: {} field(s), {} nonconserved + {} conserved\n".format(
+                name, len(fields), nc, ncon))
+        for fld, d in zip(fields, derivs):
+            if d == 0:
+                sys.stdout.write(
+                    "   WARNING: df/d{} is ZERO -- no driving force for this "
+                    "field\n".format(fld))
+            else:
+                sys.stdout.write("   df/d{} = {}\n".format(fld, d))
+        sys.stdout.write(
+            "   kappa = {}, mobility = {}, S = {}\n".format(
+                kappas, mobilities, Ss))
+        return 0
+
     cname = f"FreeEnergy_{name}"
     source = spec.get("source")
     os.makedirs(args.out_dir, exist_ok=True)
