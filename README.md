@@ -3,17 +3,18 @@
 Alouette is a Fourier-spectral solver for phase-field microstructure evolution and FFT-based
 homogenization, with MFront/MGIS constitutive behaviours.
 
-It does one job: simulate how microstructure evolves in a periodic domain, at scale, and with
-evidence that the numbers are right. Free energies are declared in JSON and differentiated
-symbolically by sympy, so no derivative is ever hand-coded. A hand-coded derivative is a silent
-bug that produces plausible-looking physics.
+It does one job: simulate how microstructure evolves in a periodic domain, in parallel, and
+with evidence that the numbers are right. Free energies are declared in JSON and
+differentiated symbolically by sympy, so no derivative is ever hand-coded. A hand-coded
+derivative is a silent bug that produces plausible-looking physics.
 
 - **Physics.** Cahn–Hilliard, multi-phase grain growth (multi-order-parameter Allen–Cahn),
-  grand-potential (KKS/Plapp). Then steady thermal homogenization and elastic homogenization.
+  grand-potential (KKS/Plapp), coupled thermal/phase-field with latent heat. Planned next:
+  steady thermal and elastic homogenization.
 - **Method.** Pseudospectral (FFT) in space, stabilized semi-implicit in time, 2/3-rule
   dealiasing, finite-difference Green operators for mechanics.
-- **Stack.** C++20, MPI with heFFTe pencil decomposition, Kokkos for portability, heFFTe +
-  FFTW3, sympy codegen, MFront/MGIS behaviours.
+- **Stack.** C++20, MPI (heFFTe pencil decomposition over FFTW3), Kokkos for portability,
+  sympy codegen, MFront/MGIS behaviours.
 - **Output.** ParaView `.vti`, parallel `.pvti` and `.pvd`, plus parallel-HDF5
   checkpoint/restart.
 
@@ -38,6 +39,22 @@ variable is the chemical potential `mu` rather than the composition, and the int
 mixture of phases tied by local equilibrium `mu_alpha(c_alpha) = mu_beta(c_beta)`. See
 `docs/DESIGN_M3_GRAND_POTENTIAL.md`.
 
+**Coupled thermal / phase-field** (solidification with latent heat): the order parameter
+relaxes at fixed temperature while the heat equation transports an enthalpy `H`, and the
+temperature is recovered from it pointwise:
+
+```
+d_phi/dt = -L_phi ( df/dphi|_T - kappa lap phi )
+d_H/dt   = div( alpha(phi) grad T ),    T = (H + S_L h(phi)) / c_p
+```
+
+`alpha(phi)` interpolates the per-phase conductivities with `h(phi) = phi^2(3-2phi)`. The
+latent sign is derived rather than guessed. The conserved energy is `e = f - T df/dT`, so
+`H = c_p T - S_L h(phi)` and freezing releases heat. The first implementation carried the
+opposite sign, and the feedback loop it created was documented as a model property, a
+"mobility ceiling", until the derivation said otherwise
+(`docs/DESIGN_THERMAL_LATENT_SIGN.md`).
+
 The declared Lyapunov functional is the Helmholtz free energy
 
 ```
@@ -53,8 +70,8 @@ Time integration is the **stabilized semi-implicit** scheme, the default:
 phi_hat^{n+1} = [ (1 + S dt) phi_hat^n + dt N_hat^n ] / [ 1 + dt (S - L_hat) ]
 ```
 
-`S` damps the **nonlinear** term. It is a heuristic, *not* an unconditional stability switch:
-increasing `S` actually weakens the linear damping. `AdamsBashforthMoulton` (Marlin's scheme)
+`S` damps the **nonlinear** term. It is a heuristic, *not* an unconditional stability switch.
+Increasing `S` actually weakens the linear damping. `AdamsBashforthMoulton` (Marlin's scheme)
 is available and is first order in practice, regardless of its `predictor_order`.
 
 ---
@@ -69,7 +86,7 @@ export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
 # 2. Configure, build, test.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
-ctest --test-dir build --output-on-failure      # 74 tests, ~6.5 min
+ctest --test-dir build --output-on-failure      # 78 tests, ~8 min
 ```
 
 Run a simulation and look at it:
@@ -79,7 +96,7 @@ Run a simulation and look at it:
     --steps 2000 --dt 0.05 --snapshot-every 50 --out out
 
 ./scripts/verify_vti.sh out        # independent check with the REAL VTK reader
-paraview out/spinodal_ch.pvd       # then open it
+paraview out/spinodal_ch.pvd
 ```
 
 One test, verbosely:
@@ -107,10 +124,28 @@ Long runs can checkpoint and restart, portably across rank counts:
 
 ---
 
+## Examples
+
+Ten runnable, documented drivers live in `examples/`, one directory each with a `README.md`
+presenting the physics, the equations solved, and what to change. They print rather than
+assert, so they are deliberately not ctest gates; the gated versions of the same workflows
+live in `tests/`. `examples/README.md` is the index and the seven-step skeleton they all
+share.
+
+```bash
+./build/examples/spinodal_decomposition            # the minimal complete workflow
+./build/examples/coupled_thermal                   # a seed that grows, with T in the frames
+OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/parallel_output out_np4 600
+./scripts/verify_vti.sh out_np4                   # the real VTK reader, not a text scan
+```
+
+---
+
 ## Adding a free energy
 
-This is the intended extension path, and it does not require writing physics code. Drop a JSON
-into `free_energies/` and add one line to `src/CMakeLists.txt`:
+This is the intended extension path, and it does not require writing physics code. Drop a
+JSON into `free_energies/` and rebuild. `src/CMakeLists.txt` globs the directory and the
+model registry is regenerated from it, so no CMake edit is needed.
 
 ```json
 {
@@ -151,8 +186,9 @@ core  ->  fft  ->  models | thermal | mechanics  ->  time  ->  io  ->  cli
 - **`fft/`.** `FftBackend`, an abstract c2c transform interface, and `HeffteBackendC2C`, the
   only place that knows about heFFTe. Pencil decomposition, split along y for 2D and along
   **two axes** for 3D when a single axis is too short.
-- **`models/`.** The `Model` interface, plus **generated** implementations. One integrator, one
-  codegen and one FFT layer serve both 2D and 3D: 3D is the general case and 2D is `Nz = 1`.
+- **`models/`.** The `Model` interface, **generated** implementations, and
+  `ThermalPhaseField`, the first hand-written model. One integrator, one codegen and one FFT
+  layer serve both 2D and 3D: 3D is the general case and 2D is `Nz = 1`.
 - **`time/`.** `StabilizedSemiImplicit` (the default, and the base class holding the FFT
   plumbing, dealiasing and the spectral Lyapunov) and `AdamsBashforthMoulton`.
 - **`io/`.** `OutputSeries` (the user-facing snapshot API), hand-written VTK writers,
@@ -180,11 +216,11 @@ or a published benchmark. "What the code printed last time" is not a reference. 
 anyway, the comment says so and the tolerance is tied to the discretisation error that justifies
 it.
 
-**Negative controls.** A test that only checks the code does the right thing cannot detect a test
-that checks nothing. Where a property is claimed, something is made to fail it. The Lyapunov
-monotonicity gate is paired with an Allen–Cahn run at `S = 0` that *must* increase; the parallel
-decomposition is paired with a deliberately broken offset that *must* differ; the VTK
-verification script is paired with a corrupted mosaic that *must* be rejected.
+**Negative controls.** A gate that cannot fail is not evidence. Where a property is claimed,
+something is made to fail it. The Lyapunov monotonicity gate is paired with an Allen–Cahn run
+at `S = 0` that *must* increase; the parallel decomposition is paired with a deliberately
+broken offset that *must* differ; the VTK verification script is paired with a corrupted
+mosaic that *must* be rejected.
 
 **Claims that can rot are gates.** `scripts/check_docs.sh` fails on any Doxygen warning.
 `scripts/check_codegen_baseline.sh` fails if the codegen output changes for existing
@@ -194,15 +230,16 @@ declarations. `scripts/check_codegen_refusals.sh` fails if a refusal stops firin
 
 ## Status
 
-**M0–M2 closed, M3 in progress.** `ctest` is **74/74** (~6.5 min), warning-free under
-`-Wall -Wextra`.
+**M0–M2 closed; M3 implemented and conformance-audited.** `ctest` is 78/78 (~8 min),
+warning-free under `-Wall -Wextra`.
 
 | | |
 |---|---|
 | M0–M1 | 2D serial Cahn–Hilliard and multi-OP Allen–Cahn, free energies generated from JSON; PFHub BM1(a) regression |
 | M2 | heFFTe pencil decomposition, where `np ∈ {1,2,4,8}` reproduce the serial anchors **bit-for-bit**; 3D CH/AC; parallel `.pvti`; HDF5 checkpoint/restart |
 | M2 (amended) | two-axis 3D decomposition lifted the rank ceiling from `np ≤ Nz` to `np ≤ min(Ny·Nz, Nx·Nz, Nx·Ny)` |
-| M3 | grand-potential implemented in 2D against an external test-suite specification. `docs/M3_CONFORMANCE_AUDIT.md` records what is and is not established |
+| M3 | grand-potential, gated 2D first, audited against an external test-suite specification; what is established and what remains (CLI diagnostics, two conformance items, the spatial half of TI-04, the CI tiers) are recorded in `docs/M3_CONFORMANCE_AUDIT.md` |
+| Thermal / phase-field | coupled thermal/phase-field with latent heat and a phase-dependent conductivity, gated by its own tests; the 1D Stefan case closes as a machinery validation, its physical closing recorded as an open item |
 | M4–M8 | thermal homogenization, elasticity + MGIS, effective properties, GPU, Python interface |
 
 **Explicitly not claimed.** There is no GPU on the development machine and only 4 physical
@@ -256,6 +293,8 @@ doxygen Doxyfile 2>&1 | grep -i warning   # the intent is zero; scripts/check_do
 | [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit gates |
 | [`AGENTS.md`](AGENTS.md) | Orientation: environment facts, build/test commands, conventions, measured gotchas |
 | [`docs/DESIGN_M3_GRAND_POTENTIAL.md`](docs/DESIGN_M3_GRAND_POTENTIAL.md) | The M3 design note and validation strategy |
+| [`docs/M3_CONFORMANCE_AUDIT.md`](docs/M3_CONFORMANCE_AUDIT.md) | **The M3 authority.** What is and is not established, every open item with its reason |
+| [`docs/DESIGN_THERMAL_LATENT_SIGN.md`](docs/DESIGN_THERMAL_LATENT_SIGN.md) | The latent-heat sign: derivation, the "mobility ceiling" it explained, and the executed fix |
 | [`docs/HEFFTE_LIMITATION.md`](docs/HEFFTE_LIMITATION.md) | The rank ceiling, measured, with its residual gaps |
 | [`docs/CODE_AUDIT.md`](docs/CODE_AUDIT.md) | Code audit: findings and their current status |
 | [`docs/AUDIT_FFT_AND_PHYSICS.md`](docs/AUDIT_FFT_AND_PHYSICS.md) | Physics/FFT/deployment audit, with the reproduced baseline |
