@@ -86,7 +86,7 @@ export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
 # 2. Configure, build, test.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
-ctest --test-dir build --output-on-failure      # 78 tests, ~8 min
+ctest --test-dir build --output-on-failure      # 90 tests, ~9 min
 ```
 
 Run a simulation and look at it:
@@ -122,22 +122,75 @@ Long runs can checkpoint and restart, portably across rank counts:
     --steps 1000 --dt 0.05 --restart run.h5 --out out2
 ```
 
+The same solver runs from Python (env interpreter; see "Python interface" below):
+
+```bash
+export PYTHONPATH=$PWD/build/python
+python examples/11_python_bindings/run.py
+```
+
 ---
 
 ## Examples
 
-Ten runnable, documented drivers live in `examples/`, one directory each with a `README.md`
-presenting the physics, the equations solved, and what to change. They print rather than
-assert, so they are deliberately not ctest gates; the gated versions of the same workflows
-live in `tests/`. `examples/README.md` is the index and the seven-step skeleton they all
-share.
+Eleven runnable, documented drivers live in `examples/`, one directory each with a
+`README.md` presenting the physics, the equations solved, and what to change. They print
+rather than assert, so they are deliberately not ctest gates; the gated versions of the
+same workflows live in `tests/`. `examples/README.md` is the index and the seven-step
+skeleton they all share. Every example also has a Python mirror (`<name>.py` beside it).
 
 ```bash
 ./build/examples/spinodal_decomposition            # the minimal complete workflow
 ./build/examples/coupled_thermal                   # a seed that grows, with T in the frames
 OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/parallel_output out_np4 600
 ./scripts/verify_vti.sh out_np4                   # the real VTK reader, not a text scan
+
+export PYTHONPATH=$PWD/build/python                # the same example from Python
+python examples/01_spinodal_decomposition/spinodal_decomposition.py
 ```
+
+---
+
+## Python interface
+
+The same solver is importable: `import alouette` from the spack-env Python (the only
+supported interpreter — the system Python has no numpy). Live, zero-copy numpy views of
+every field, initial conditions built in numpy, per-step analysis without touching disk
+or rebuilding. The binding adds no arithmetic: its equivalence gates are bit-identical
+against the C++ solver.
+
+```python
+import alouette, numpy as np
+alouette.init()
+model  = alouette.Model("spinodal_ch")
+grid   = alouette.Grid(nx=64, ny=64, lx=2*np.pi, ly=2*np.pi)
+solver = alouette.Solver(grid, model, dt=0.05)     # or ThermalPhaseField(**params)
+solver.set_field(0, np.full((1, 64, 64), 0.3))     # global (Nz, Ny, Nx)
+for _ in range(100):
+    solver.step()
+print(solver.lyapunov())
+out = alouette.OutputSeries("out_py", "run", solver)
+out.add("phi", 0).add_derived("mu", model)          # mu lands in the same frames
+out.write(solver.time())
+alouette.finalize()
+```
+
+`examples/11_python_bindings/run.py` is the guided tour. What matters when writing
+scripts:
+
+- **SPMD**: `mpirun -x OMP_NUM_THREADS=1 -np 4 python script.py` runs one interpreter per
+  rank; `step`, `lyapunov`, `gather`, `write` and `save_checkpoint` are collective. Branch
+  only around the use of results, never around the calls.
+- **One array convention, `(Nz, Ny, Nx)`**, for `field()` views, `set_field`, `gather` and
+  checkpoints; a 2D problem is `Nz = 1`.
+- **`finalize()` is strict** — it refuses while a solver or an output series is still alive.
+- The gated surface is `tests/python/` (ctest `m8.*`): bit-exact np-invariance, cross-np
+  checkpoint restart, the real VTK reader on Python-written frames, the Python-vs-CLI
+  comparison, and the embedding/shutdown contract.
+
+Python-defined free energies are deliberately out of scope — adding a free energy stays
+"drop a JSON in `free_energies/`, rebuild" — and so is pip packaging: run from the build
+tree.
 
 ---
 
@@ -194,6 +247,9 @@ core  ->  fft  ->  models | thermal | mechanics  ->  time  ->  io  ->  cli
 - **`io/`.** `OutputSeries` (the user-facing snapshot API), hand-written VTK writers,
   parallel-HDF5 checkpoints.
 - **`cli/`.** The `alouette` executable.
+- **`python/`** (M8). The pybind11 binding: a leaf that links the whole core and never the
+  reverse (no `pybind11.h` outside `src/python/`). It adds no arithmetic — the same C++
+  objects, driven from scripts.
 
 Adding a *kind* of PDE is a new class behind the interface. Never a change to the integrator or
 the FFT layer.

@@ -1,8 +1,10 @@
 # M8 design note: the Python interface, and the embedding contract it needs
 
-**Status:** proposed. See §6 for the six decisions and their consequences. The milestone
-itself is already in the contract: `DEVELOPMENT_PLAN.md` §M8 was amended (2026-10) to pull the
-Python interface forward to the next active milestone.
+**Status:** implemented and gated (2026-10-13). §8 records the executed outcome: the four
+defects the gates caught, the one measured amendment to §4.4, and the FMA fence the anchor
+forced. See §6 for the six decisions and their consequences. The milestone itself is already
+in the contract: `DEVELOPMENT_PLAN.md` §M8 was amended (2026-10) to pull the Python
+interface forward to the next active milestone.
 **Author:** Tommaso Barani.
 **Contract:** `DEVELOPMENT_PLAN.md` §M8. This note does not change the contract; it proposes
 how to satisfy it and adds the design decisions the contract deliberately left open (the
@@ -233,6 +235,14 @@ The four exit paths: explicit `finalize()` clean; exit with nothing live (hook f
 exit with live objects (warned, skipped); mpi4py-owned MPI (no-op). These are four cases of
 `m8.embedding_contract`, plus `import → init → finalize → init` cycling.
 
+> **Amended 2026-10-13 (measured).** The cycling claim does not hold: Kokkos 4.7 refuses a
+> second `initialize()` ("Kokkos can be initialized at most once"), so the "clean cycle"
+> failed with a SIGABRT *inside Kokkos* — precisely the crash-instead-of-refusal the
+> contract's philosophy rejects. `Runtime::init` now REFUSES a re-init after an OWNED
+> teardown with a clear `std::runtime_error` (never a Kokkos abort); cycling remains legal
+> only when the host owns the runtime and nothing was torn down. Pinned by the extended
+> `runtime.init_contract` and by `m8.embedding_contract` case (d). See §8.
+
 ### 4.5 Threading and the GIL
 
 - **The GIL is held through `step()`/`lyapunov()`/`write()`.** In the SPMD model there is no
@@ -337,3 +347,47 @@ such.
   (backend re-entrancy) stays latent rather than becoming a new promise.
 - **Nothing here is verifiable on a GPU or at ≥1024 ranks**, and no performance claim is
   made. The note does not claim otherwise.
+
+## 8. Executed outcome (2026-10-13)
+
+**Status: implemented and gated.** All contract gates are green: the `m8.*` ctest entries
+(binding contract, serial equivalence, CLI reproduction, np-invariance 1/2/4, io 1/4,
+checkpoint, embedding), plus `examples.python_smoke` for the example mirrors. The full
+suite is 90/90 with the option ON and stays green with `-DALOUETTE_BUILD_PYTHON=OFF`.
+
+Measured facts:
+
+- **Version pairing**: pybind11 3.0.4 × Python 3.14.5 × gcc 13.3, first as a throwaway
+  probe (`/tmp/opencode/m8probe/`), then in-tree. `py-pybind11@3`, `py-numpy` and
+  `py-mpi4py` were promoted from incidental `mgis` dependencies to root specs — a
+  re-concretization could otherwise have dropped the binding's toolchain silently.
+- **The gates caught four defects before release; none was physics:**
+  1. `keep_alive<1, 2>` on the Solver constructor kept the GRID alive, not the model
+     (the model is argument 3). Caught in gate 3's review; pinned by gate 1's
+     drop-the-model case.
+  2. `set_field` was written against an `(Nx, Ny, Nz)` axis order while `field()`,
+     `gather()` and checkpoint datasets use `(Nz, Ny, Nx)` — `set_field(a, gather(a))`
+     could not round-trip. The convention is now one everywhere.
+  3. `add_derived(name, callable)` built the numpy view WITHOUT a base object, so
+     pybind11 made the array own its data — a silent COPY: every callable write was
+     discarded and the frames carried zeros. Gate 5's tau identity caught it by
+     parsing the FILES.
+  4. the live-object counter was an anonymous-namespace variable in a shared header —
+     one copy per translation unit once inlined, so the strict `finalize()` and the
+     atexit hook always saw zero; the hook then finalised Kokkos under a live solver
+     (the exact UB §4.4 forbids). Gate 7 caught it in a subprocess.
+- **One amendment to §4.4** (in the section, above): init after an OWNED teardown
+  refuses with a clear exception, because Kokkos 4.7 cannot re-initialise.
+- **One hardening the anchor forced**: at `-O3 -march=skylake` GCC contracts `sum += v*w`
+  into an FMA (one rounding) while Python rounds twice — a measured 1-ulp `m1` mismatch.
+  Gate 2's anchor routes every product through a volatile `rounded_product()` fence
+  (0 `vfmadd` in the object, measured); the full-field byte comparison remains the
+  primary artifact and the scalar reductions are the second line.
+- **Mirrors**: all eleven C++ examples have Python mirrors beside them, rot-checked by
+  the one `examples.python_smoke` ctest. The only binding added for them beyond the M8
+  surface is `alouette.ThermalPhaseField(**params)` — the hand-written model is not in
+  the JSON registry, so it needed its own constructor binding.
+
+Still open, as scoped: M8b (Python-defined models, packaging, stubs, `init_from_spec`
+unification) and the M7 coupling (the zero-copy story rests on host-accessible storage;
+`host_data()`'s refusal is the tripwire).

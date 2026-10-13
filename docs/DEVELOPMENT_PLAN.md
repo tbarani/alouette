@@ -430,6 +430,17 @@ alone, and still must not be claimed. This box has 4 physical cores.
 > what the audit findings and the historical documents already say, and the house
 > precedent (M3b) is to name things, not renumber them.
 
+**Status: executed; all seven gates green** (2026-10-13). Evidence: the `m8.*` ctest
+entries (binding contract, serial equivalence, CLI reproduction, np-invariance 1/2/4,
+io 1/4, checkpoint, embedding) plus `examples.python_smoke` for the example mirrors;
+suite 90/90 with the option ON and green with it OFF; a Python script reproduces the CLI
+run (gate 3). Two additive core changes (`Runtime::init()` no-arg overload,
+`Field::host_data()`), one behavioural guard (`Runtime::init` refuses a re-init after an
+OWNED finalize — Kokkos 4.7 cannot re-initialise), and one binding addition beyond the
+listed surface (`ThermalPhaseField(**params)`, needed by the example-04 mirror). The
+executed outcome, the §4.4 amendment and the four defects the gates caught before
+release: `DESIGN_M8_PYTHON.md` §8.
+
 - **Bindings.** pybind11 from spack (`py-pybind11@3`; the env Python is 3.14.5 and
   pybind11 2.13.x supports at most Python 3.13, so **verify the version pairing at
   M8.0 and do not assume it**). numpy (spack `py-numpy`, 2.x) is the array boundary.

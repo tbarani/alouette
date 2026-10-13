@@ -23,8 +23,10 @@ elastic. **Periodic BCs only.** 2D gated before 3D at every milestone.
 
 M0–M2 are closed. M3 (grand-potential) is implemented and conformance-audited against the
 external test-suite specification; the remaining surface is O5 (CLI diagnostics), CO-01/CO-03,
-TI-04's spatial half and the §12 CI tiers (`docs/M3_CONFORMANCE_AUDIT.md` §7). `ctest` is 78/78
-(~480s), zero warnings under `-Wall -Wextra`, Doxygen warning-clean.
+TI-04's spatial half and the §12 CI tiers (`docs/M3_CONFORMANCE_AUDIT.md` §7). M8 (the Python
+interface) is implemented and gated (see "Python interface (M8)" below and
+`docs/DESIGN_M8_PYTHON.md` §8). `ctest` is 90/90 (~525s), zero warnings under
+`-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -179,7 +181,15 @@ ctest --test-dir build --output-on-failure
   directory each with a `README.md`, and `examples/README.md` is the index plus
   the seven-step skeleton every example follows. Build one with
   `cmake --build build --target <name>`; run them from the repo root so their
-  `out_*` directories land there (gitignored).
+  `out_*` directories land there (gitignored). Every example has a Python mirror
+  (`<name>.py`, same directory); those run as
+  `PYTHONPATH=$PWD/build/python python examples/NN_*/<name>.py` from the repo
+  root, and the single `examples.python_smoke` ctest rot-checks them.
+- **Python (M8)**: the binding builds by default (`ALOUETTE_BUILD_PYTHON=ON`;
+  a hard error when pybind11 is missing, a clean skip when the option is OFF).
+  Its tests are the `m8.*` ctest entries plus `examples.python_smoke`; run a
+  script directly with `PYTHONPATH=$PWD/build/python python <script>`. The
+  env Python only — see the "Python interface (M8)" section below.
 - **Export `OMP_NUM_THREADS=1` for the whole suite run**, not only for the `mpirun` entries
   (which already pass `-x OMP_NUM_THREADS=1`): a serial entry otherwise lets Kokkos spawn one
   thread per core, which thrashes this 4-core box and makes timing-sensitive entries flake.
@@ -231,7 +241,9 @@ If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and d
 - `core → fft → models|thermal|mechanics → time → io → cli`; codegen in
   `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
   `thermal/` and `mechanics/` do not exist yet (M4/M5). The tree today is `core`, `fft`,
-  `models`, `time`, `io`, `cli`.
+  `models`, `time`, `io`, `cli`, `python` (M8: a leaf that links the whole core, never the
+  reverse — no `pybind11.h` outside `src/python/`, and the module never includes
+  `HeffteBackend.h`).
 - **3D is the general case; 2D is `Nz = 1`.** One integrator, one codegen and one FFT layer
   serve both. heFFTe models 2D as 3D with one plane, and for `Nz=1` the z-gradient and `kz`
   vanish, so 2D stays bit-identical.
@@ -741,6 +753,60 @@ to revisit the fixed-T choice later, not now.
   model with a quadratic potential has this. It bounds the `T`-range over which "one potential"
   is more than a local statement. (It was ALSO blamed for the mobility ceiling; that diagnosis
   was wrong — the ceiling was the latent sign. See `docs/DESIGN_THERMAL_LATENT_SIGN.md` §7.)
+
+## Python interface (M8)
+
+`import alouette` from the **spack-env Python** (3.14.5; the system Python 3.12 is
+unsupported — it has no numpy). pybind11 3.0.4 + numpy 2.5.1 come from the env view;
+there is no pip packaging and no Python-defined models (free energies stay JSON +
+rebuild — that boundary is deliberate). The module target is `alouette_py` with
+`OUTPUT_NAME alouette` (the target name avoids the CLI executable); import it with
+`PYTHONPATH=$PWD/build/python`.
+
+```python
+import alouette, numpy as np
+alouette.init()                                   # MPI, then Kokkos
+model  = alouette.Model("spinodal_ch")            # generated registry (or ThermalPhaseField(**params))
+grid   = alouette.Grid(nx=64, ny=64, lx=2*np.pi, ly=2*np.pi)
+solver = alouette.Solver(grid, model, dt=0.05)    # scheme="stabilized" (default) | "abm"
+solver.set_field(0, np.full((1, 64, 64), 0.3))    # GLOBAL (Nz, Ny, Nx); same array on every rank
+view   = solver.field(0)                          # LIVE zero-copy (Nz, Ny, Nx) slab view
+for _ in range(10): solver.step()
+out = alouette.OutputSeries("out_py", "run", solver)
+out.add("phi", 0).add_derived("mu", model)        # model-derived arrays, refreshed per frame
+out.write(solver.time())
+alouette.finalize()                               # STRICT: refuses while objects are live
+```
+
+Rules that cost time when missed:
+
+- **SPMD, exactly like the C++ tests.** `mpirun -x OMP_NUM_THREADS=1 -np 4 python script.py`
+  runs one interpreter per rank. `step`, `lyapunov`, `gather`, `write`, `save_checkpoint`
+  are COLLECTIVE — every rank calls them; branch only around the USE of results
+  (`if alouette.rank() == 0: print(...)`).
+- **One array convention, `(Nz, Ny, Nx)`.** `field()` views, `set_field` inputs, `gather`
+  results and checkpoint datasets all use it (C order). `gather` returns the global array
+  on rank 0 and `None` elsewhere; the same global array goes into `set_field` on every rank.
+- **`finalize()` is strict** (refuses while any Solver/OutputSeries/view is alive; drop
+  them first). The atexit hook finalises only when nothing is live and warns otherwise.
+  `init -> finalize -> init` after an OWNED teardown REFUSES with a clear exception
+  (Kokkos 4.7 cannot re-initialise); when mpi4py owns MPI, `init()` no-ops and `finalize()`
+  tears down nothing foreign.
+- **The gates**: `m8.binding_contract` (refusals, zero-copy proof, keep-alive),
+  `m8.serial_equivalence` (HEX-identical against a C++ anchor — the binding adds no
+  arithmetic, so anything looser would hide a transfer bug), `m8.cli_reproduction`,
+  `m8.rank_invariance_{1,2,4}` (fields bit-exact across np; `lyapunov` to 1e-12 — the
+  `MPI_Allreduce` summation order changes with np, the one documented non-bit comparison),
+  `m8.io_from_python_{1,4}` (real VTK reader), `m8.checkpoint_from_python` (np=4 write,
+  np=1 read), `m8.embedding_contract` (the four exit paths, in subprocesses).
+- **Never hand Python a raw `data()` pointer**: `host_data()` is the guarded accessor
+  (device-pointer refusal on a future device build) and the M7 tripwire.
+- Measured history, worth not repeating: the binding's first revision shipped three
+  transfer bugs, all caught by gates before release — a wrong `keep_alive` index on the
+  Solver constructor (it kept the grid, not the model), a `set_field` axis convention
+  inconsistent with `field()`/`gather()`, and a pybind11 numpy view built without a base
+  object (a silent COPY, so callable-derived frames carried zeros). Each fix has a
+  comment at its site.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 
