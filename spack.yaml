@@ -17,14 +17,17 @@
 
 spack:
   specs:
-    - cmake@3.28
-    - openmpi@4.1
-    - kokkos@4 +openmp ~cuda ~rocm ~sycl
-    - fftw@3.3.10 +mpi +openmp
-    - heffte@2.4.1 +fftw ~cuda ~mkl
-    - hdf5@1.14 +mpi ~cxx ~fortran
-    - tfel@5
-    - mgis@3
-    - nlohmann-json
-    - py-sympy
+  - cmake@3.28
+  - openmpi@4.1
+  - kokkos@4 +openmp ~cuda ~rocm ~sycl
+  - fftw@3.3.10 +mpi +openmp
+  - heffte@2.4.1 +fftw ~cuda ~mkl
+  - hdf5@1.14 +mpi ~cxx ~fortran
+  - tfel@5
+  - mgis@3
+  - nlohmann-json
+  - py-sympy
+  - py-pybind11@3
+  - py-numpy
+  - py-mpi4py
   view: true
