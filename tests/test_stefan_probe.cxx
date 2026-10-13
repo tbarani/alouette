@@ -68,7 +68,6 @@ double pdist(double x, double c) {
   if (d < -0.5 * kLx) d += kLx;
   return d;
 }
-double h_of(double p) { return p * p * (3.0 - 2.0 * p); }
 
 /// The periodic order parameter: SOLID (phi=1) on (kA0, kLx) U [0, kS0).
 double phi_profile(double x) {
@@ -233,8 +232,8 @@ int main(int argc, char** argv) {
     const double x = static_cast<double>(i) * kDx;
     const double ph = phi_profile(x);
     solver.field(0).host(i, 0) = ph;
-    solver.field(1).host(i, 0) = kCp * t_target(x, t_start, kin, consistent != 0) +
-                                 SL * h_of(ph);
+    solver.field(1).host(i, 0) =
+        model.enthalpy(ph, t_target(x, t_start, kin, consistent != 0));
   }
 
   std::printf("[L=%-6.4g dt=%-7.3g S=%-5.3g SH=%-5.3g SL=%-4.3g fz=%d IC=%s deal=%d] "

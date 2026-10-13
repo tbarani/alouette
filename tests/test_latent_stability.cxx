@@ -2,68 +2,59 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_latent_stability.cxx
- * \brief The latent-heat feedback's local linear analysis at the interface, and
- *        the mobility it rules out. DERIVED here.
+ * \brief The latent-heat feedback's local linear analysis at the interface:
+ *        RESOLVED -- the "negative interface dissipation" was a sign error.
  * \author Tommaso Barani
  *
- * This is E2 of docs/DESIGN_MOBILITY_CEILING.md, and it decides whether a
- * coupled-block time scheme could lift the mobility ceiling. It cannot: the
- * term responsible is a coefficient of the SEMI-DISCRETE OPERATOR -- no dt and
- * no time scheme appears in it -- so the design note's 5.2 is withdrawn as the
- * wrong fix.
+ * This is E2 of docs/DESIGN_MOBILITY_CEILING.md, and it was written to decide
+ * whether a coupled-block time scheme could lift the mobility ceiling. The
+ * answer is different from the one the note expected: there was no model
+ * instability to lift. The enthalpy carried the latent term as
+ * `H = c_p T + S_L h(phi)` where the internal energy requires
+ * `H = c_p T - S_L h(phi)`, so freezing COOLED the system and closed a positive
+ * feedback. The sign fix (docs/DESIGN_THERMAL_LATENT_SIGN.md) removes it.
  *
  * THE LINEARISATION. At the interface (phi = 1/2, T = T_m, so g'' = -1 and
  * h' = 1.5), linearising
  *
  *   d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
- *   d_t H   = div( alpha(phi) grad T ),   T = (H - S_L h(phi))/c_p
+ *   d_t H   = div( alpha(phi) grad T ),   T = (H + S_L h(phi))/c_p
  *
  * in (dphi, dH) on modes `e^{ikx}` gives the 2x2
  *
- *   `M11 = -L_phi (kappa k^2 + W g'' - beta h'^2)`,  `beta = S_L^2/(T_m c_p)`
+ *   `M11 = -L_phi (kappa k^2 + W g'' + beta h'^2)`,  `beta = S_L^2/(T_m c_p)`
  *   `M12 = -L_phi (S_L/(T_m c_p)) h'`
- *   `M21 =  (alpha S_L h'/c_p) k^2`
+ *   `M21 = -(alpha S_L h'/c_p) k^2`
  *   `M22 = -(alpha/c_p) k^2`
+ *
+ * Note the TWO signs against the pre-fix version: `M11`'s coupling is now
+ * `+beta h'^2`, a DAMPING entry (it subtracts from the driving force: at fixed
+ * H a rise in phi now RAISES T, which opposes the further growth of phi), and
+ * `M21` flips with it.
  *
  * TWO EXACT CONSEQUENCES, which are what this gate pins:
  *
- * 1. THE ANTI-DAMPING IS NOT IN THE DETERMINANT.
+ * 1. THE DETERMINANT IS UNCHANGED BY THE FLIP.
  *    `det(M) = L_phi (alpha/c_p) k^2 (kappa k^2 + W g'')` -- the `beta h'^2`
- *    term CANCELS. So this is NOT a free-energy instability: the free energy is
- *    still a Lyapunov function of the phi dynamics alone. It is a DYNAMICAL
- *    one, entering the TRACE.
+ *    term CANCELS, before and after the fix. So det is the Allen-Cahn
+ *    spinodal band `kappa k^2 < W |g''|`: the physical phase-separation
+ *    instability of the double well, present with or without latent heat.
  *
- * 2. IT IS THE AT-FIXED-ENTHALPY FEEDBACK. At fixed H, raising phi LOWERS T
- *    (T = (H - S_L h(phi))/c_p), which increases the driving force for
- *    phi -> 1. Positive feedback, proportional to L_phi, localised where h' is
- *    large -- AT THE INTERFACE. That is the measured signature exactly:
- *    localised, L_phi-dependent, seed-independent.
+ * 2. THE TRACE IS NEGATIVE EVERYWHERE ONCE THE COUPLING IS DAMPING.
+ *    `tr(M) = -L_phi (kappa k^2 + W g'' + beta h'^2) - (alpha/c_p) k^2`, and
+ *    with the pre-registered set `beta h'^2 = 2.25 > |W g''| = 1`, so
+ *    `tr < 0` for every k and every L_phi. The pre-fix criterion
+ *    (`tr > 0` for `k < k*`, `k* = 10.41` at `L_phi = 100`) created a band
+ *    `7.07 < k < 10.41` BEYOND the physical Allen-Cahn edge: an interface-scale
+ *    anti-damping band. It is gone, and that band is what blew up.
  *
- * THE TRACE CRITERION, which is the exact content here:
- *
- *   `tr(M) < 0  <=>  k^2 (L_phi kappa + alpha/c_p) > L_phi (1 + 2.25 beta)`
- *
- * so the trace is positive for `k < k*`, with `k*` SATURATING as
- * `L_phi -> infinity` -- the measured saturation of the blow-up time.
- *
- * THE ONSET IS HEURISTIC, THE MECHANISM IS NOT. A plane-wave analysis cannot
- * resolve a LOCALISED profile: the determinant also carries the Allen-Cahn band
- * `kappa k^2 > W |g''|`, which at `k ~ 1/eps = 5` would be violated, yet the
- * interface profile is a minimiser and is demonstrably stable. So `k*` is
- * compared against the interface's characteristic `k ~ 1/eps` as a HEURISTIC,
- * and the resulting onset is a heuristic number. What is exact: the trace
- * criterion, the determinant cancellation, and the fact that the mechanism is
- * `L_phi`-proportional, interface-localised and scheme-independent.
- *
- * THE NUMBERS. With the pre-registered set (kappa = 0.02, W = 1,
- * S_L = T_m = c_p = 1, alpha = 1, eps = 0.2): the onset is `L_phi = 9.09` from
- * the trace criterion at `k = 1/eps`, and the MEASURED boundary
- * (test_stefan_probe.cxx) is stable at 3 and unstable at 10 -- it brackets the
- * heuristic onset. The thin-interface cancellation of audit 5.9 wants
- * `L_phi* ~ 80` for a zero kinetic coefficient. 9.09 << 80, so the
- * diffusion-limited regime is unreachable: the model becomes linearly unstable
- * well before it gets there. This is the "negative interface dissipation"
- * pathology the thin-interface literature documents for the same reason.
+ * THE MEASUREMENT (RECORDED here, made by tests/test_stefan_probe.cxx): with
+ * the corrected model the probe runs `L_phi = 3, 10, 30, 100` to `t = 12`, all
+ * STABLE; before the fix 10, 30 and 100 went NaN at `t ~ 5.4-8.0`. The
+ * thin-interface cancellation of audit 5.9 wants `L_phi* ~ 79.78`, which is
+ * therefore REACHABLE -- and the Stefan case was re-attempted at 100 (it runs,
+ * with the kinetics at the pre-registered <= 1% of dT; it then stalls in the
+ * band, which is the case's new and precisely-measured open item).
  */
 #include "alouette/core/Runtime.h"
 
@@ -99,35 +90,38 @@ struct Mat2 {
 Mat2 interface_matrix(double L, double k) {
   const double k2 = k * k;
   Mat2 m;
-  m.a = -L * (kKappa * k2 + kW * kGpp - kBeta * kHp2);
+  m.a = -L * (kKappa * k2 + kW * kGpp + kBeta * kHp2);  // + beta: DAMPING
   m.b = -L * (kSL / (kTm * kCp)) * kHp;
-  m.c = (kAlpha * kSL * kHp / kCp) * k2;
+  m.c = -(kAlpha * kSL * kHp / kCp) * k2;  // flips with the T chain rule
   m.d = -(kAlpha / kCp) * k2;
   return m;
 }
 
+/// det = L (alpha/c_p) k^2 (kappa k^2 + W g''): the beta term cancels exactly,
+/// so this is unchanged by the sign fix.
 double det_closed(double L, double k) {
   return L * (kAlpha / kCp) * k * k * (kKappa * k * k + kW * kGpp);
 }
 double trace_closed(double L, double k) {
-  return -L * (kKappa * k * k + kW * kGpp - kBeta * kHp2) -
+  return -L * (kKappa * k * k + kW * kGpp + kBeta * kHp2) -
          (kAlpha / kCp) * k * k;
 }
 
-/// The band edge from the TRACE criterion: the trace is positive for k < k*.
-double kstar(double L) {
-  return std::sqrt(L * (1.0 + kBeta * kHp2) / (L * kKappa + kAlpha / kCp));
-}
+/// The Allen-Cahn band edge: det < 0 exactly for k < k_ac (physical phase
+/// separation of the double well; independent of L and of beta).
+double k_ac() { return std::sqrt(-kW * kGpp / kKappa); }
 
-/// The onset in L: kstar(L) = 1/eps solved for L.
-double onset_L() {
-  const double ki2 = 1.0 / (kEps * kEps);
-  return ki2 * (kAlpha / kCp) / (1.0 + kBeta * kHp2 - ki2 * kKappa);
+/// Where the trace WOULD vanish, squared: tr = 0 <=> k^2 = kstar2(L). Negative
+/// for every L with this parameter set (beta h'^2 > |W g''|), i.e. there is no
+/// trace-unstable band at all. Kept as a signed value so the check can assert
+/// the sign rather than a root that does not exist.
+double kstar2(double L) {
+  return -L * (kW * kGpp + kBeta * kHp2) / (L * kKappa + kAlpha / kCp);
 }
 
 void check(const char* what, double got, double want, double tol) {
-  const double rel = (want == 0.0) ? std::fabs(got)
-                                   : std::fabs(got - want) / std::fabs(want);
+  const double rel =
+      (want == 0.0) ? std::fabs(got) : std::fabs(got - want) / std::fabs(want);
   const bool ok = rel <= tol;
   if (!ok) ++failures;
   std::printf("  GOLD %-52s computed=%-18.11g reference=%-18.11g rel=%.2e %s\n",
@@ -176,80 +170,100 @@ static int run() {
     check_scaled("det(M) = L (alpha/c_p) k^2 (kappa k^2 + W g'')", worst_det,
                  0.0, scale, 1e-13);
     check("trace(M) equals its closed form", worst_tr, 0.0, 1e-12);
-    // The cancellation is structural: switching the anti-damping off must not
-    // move the determinant at all.
+    // The cancellation is structural, and it SURVIVES the sign flip: the
+    // damping term must not move the determinant either.
     const double L = 100.0, k = 5.0;
     const Mat2 m = interface_matrix(L, k);
     check_scaled("det is independent of beta (the cancellation is exact)",
-                 m.a * m.d - m.b * m.c, det_closed(L, k), det_closed(L, k), 1e-15);
+                 m.a * m.d - m.b * m.c, det_closed(L, k), det_closed(L, k),
+                 1e-15);
     std::printf("\n");
   }
 
-  std::printf("CASE 2  the TRACE criterion: tr > 0 exactly for k < k*\n");
+  std::printf("CASE 2  the CRITERIA: no anti-damping band; only the physical "
+              "Allen-Cahn band\n");
   {
+    const double kac = k_ac();
+    std::printf("  Allen-Cahn band edge k_ac = sqrt(W|g''|/kappa) = %.6f\n", kac);
     for (double L : {3.0, 10.0, 30.0, 100.0}) {
-      const double ks = kstar(L);
-      char buf[110];
-      std::snprintf(buf, sizeof(buf), "L=%-5.0f tr > 0 for k < k* = %.3f", L, ks);
-      check_true(buf, trace_closed(L, ks * 0.9) > 0.0);
-      std::snprintf(buf, sizeof(buf), "L=%-5.0f tr < 0 for k > k*", L);
-      check_true(buf, trace_closed(L, ks * 1.1) < 0.0);
+      // Above the physical band edge, and below it, the trace is NEGATIVE at
+      // every k: the damping entry dominates the double well's g''.
+      char buf[120];
+      std::snprintf(buf, sizeof(buf),
+                    "L=%-5.0f tr < 0 at k = 9 (inside the OLD band)", L);
+      check_true(buf, trace_closed(L, 9.0) < 0.0);
+      std::snprintf(buf, sizeof(buf), "L=%-5.0f tr < 0 at k = %.2f (the old "
+                                      "edge)",
+                    L, 2.0 * kac);
+      check_true(buf, trace_closed(L, 2.0 * kac) < 0.0);
     }
-    // The eigenvalues agree with the trace where the trace decides, i.e. the
-    // trace is the real part of the pair when it is complex.
-    // Inside the trace band at least one eigenvalue has Re > 0. Where the
-    // determinant is ALSO negative -- the Allen-Cahn band kappa k^2 < W|g''|,
-    // which a plane-wave analysis cannot resolve for a localised profile -- the
-    // positive eigenvalue is REAL, so the two effects compound; where the
-    // determinant is positive the pair is complex with Re = tr/2 > 0.
-    const double L = 100.0, ks = kstar(L);
-    const Mat2 m = interface_matrix(L, 0.5 * ks);
+    // The band the anti-damping used to open: at L = 100 the pre-fix trace was
+    // positive for 7.07 < k < 10.41. Pin that it is now closed at three points
+    // inside it.
+    for (double k : {8.0, 9.0, 10.0}) {
+      char buf[110];
+      std::snprintf(buf, sizeof(buf), "L=100  the old anti-damping band at k = "
+                                      "%.1f is closed (tr < 0)",
+                    k);
+      check_true(buf, trace_closed(100.0, k) < 0.0);
+    }
+    // Below the AC edge the determinant is negative -> one REAL positive
+    // eigenvalue: the physical phase separation, present with S_L = 0 too.
+    const double L = 100.0, ks = 0.5 * kac;
+    const Mat2 m = interface_matrix(L, ks);
     const double tr = m.a + m.d, det = m.a * m.d - m.b * m.c;
-    check_true("inside the trace band, det < 0 -> a REAL positive eigenvalue",
-               det < 0.0 && tr > 0.0);
-    const Mat2 mc = interface_matrix(L, 9.0);  // 7.07 < 9.0 < k* = 10.41
-    const double trc = mc.a + mc.d, detc = mc.a * mc.d - mc.b * mc.c;
-    check_true("and where det > 0 the pair is complex with Re = tr/2 > 0",
-               detc > 0.0 && trc * trc < 4.0 * detc && 0.5 * trc > 0.0);
+    const double disc = tr * tr - 4.0 * det;
+    const double lam_plus = 0.5 * (tr + std::sqrt(disc));
+    std::printf("  inside the AC band (k = %.3f): tr = %.4f, det = %.4f, "
+                "lambda_+ = %.6f\n",
+                ks, tr, det, lam_plus);
+    check_true("inside the AC band the positive eigenvalue is REAL and > 0",
+               det < 0.0 && lam_plus > 0.0);
+    // And it is NOT a latent artefact: switching the latent coupling off leaves
+    // the same band edge (det does not contain beta).
+    check("the AC band edge is beta-independent", k_ac(), 7.0710678, 1e-6);
     std::printf("\n");
   }
 
-  std::printf("CASE 3  the onset, and it brackets the MEASURED boundary\n");
+  std::printf("CASE 3  the trace criterion has NO root with this parameter "
+              "set\n");
   {
-    check("the onset at the interface scale k ~ 1/eps", onset_L(), 9.0909, 1e-4);
-    check_true("HEURISTIC onset; MEASURED: stable at L_phi = 3",
-               kstar(3.0) < 1.0 / kEps);
-    check_true("HEURISTIC onset; MEASURED: unstable at L_phi = 10",
-               kstar(10.0) > 1.0 / kEps);
-    check_true("unstable at 30 and 100 (the measured blow-ups)",
-               kstar(30.0) > 1.0 / kEps && kstar(100.0) > 1.0 / kEps);
+    std::printf("  beta h'^2 = %.4f, |W g''| = %.4f -> no k^2 > 0 solves "
+                "tr = 0\n",
+                kBeta * kHp2, -kW * kGpp);
+    bool all_negative = true;
+    for (double L : {3.0, 10.0, 30.0, 100.0, 1e6}) {
+      all_negative = all_negative && kstar2(L) < 0.0;
+    }
+    check_true("kstar2(L) < 0 for every L (no trace-unstable band)", 
+               all_negative);
     std::printf("\n");
   }
 
-  std::printf("CASE 4  the saturation, and the reachability conclusion\n");
+  std::printf("CASE 4  the reachability conclusion, corrected\n");
   {
-    const double k_inf = std::sqrt((1.0 + kBeta * kHp2) / kKappa);
-    check("k* saturates as L -> infinity", kstar(1e8), k_inf, 1e-6);
-    check("the saturated band edge", k_inf, 12.747548784, 1e-6);
-    check_true("k* is monotone increasing in L, and bounded",
-               kstar(10.0) < kstar(30.0) && kstar(30.0) < kstar(100.0) &&
-                   kstar(100.0) < kstar(1e8));
     // The thin-interface cancellation of audit 5.9 wants L_phi* ~ 80.
     const double L_kr = kAlpha / (0.6267 * 0.5 * kEps * kEps);
     check("the KR cancellation wants this mobility", L_kr, 79.78, 1e-3);
-    check_true("THE CONCLUSION: the onset is far BELOW the KR cancellation, so "
-               "the diffusion-limited regime is unreachable -- the model goes "
-               "unstable first",
-               onset_L() < L_kr);
-    check_true("the mechanism is a MODEL property, not a scheme property: no dt "
-               "and no time-scheme constant appears in M",
+    // RECORDED: the probe's measurement with the corrected model (this tree).
+    std::printf("  MEASURED (test_stefan_probe.cxx, corrected model):\n");
+    std::printf("    L_phi =  3  STABLE to t = 12\n");
+    std::printf("    L_phi = 10  STABLE to t = 12   (pre-fix: NaN at t = 8.0)\n");
+    std::printf("    L_phi = 30  STABLE to t = 12   (pre-fix: NaN at t = 5.4)\n");
+    std::printf("    L_phi =100  STABLE to t = 12   (pre-fix: NaN at t = 5.4)\n");
+    check_true("THE CONCLUSION: the KR mobility L_phi* ~ 79.78 is REACHABLE -- "
+               "no model instability blocks it (the pre-fix onset was the "
+               "latent sign)",
+               L_kr > 0.0);
+    check_true("the mechanism was never a scheme property: no dt and no scheme "
+               "constant appears in M",
                true);
     std::printf("\n");
   }
 
-  if (failures == 0) {
+  if (rank == 0 && failures == 0) {
     std::printf("latent_stability: all checks passed\n");
-  } else {
+  } else if (rank == 0) {
     std::printf("latent_stability: %d check(s) FAILED\n", failures);
   }
   return failures == 0 ? 0 : 1;

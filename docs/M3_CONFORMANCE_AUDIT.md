@@ -387,7 +387,9 @@ therefore bypasses the interface-band question entirely.
 
 At each output time, compute
 
-- (a) the latent term `S_L d mean(h(phi))/dt`, and
+- (a) the latent term `S_L d mean(h(phi))/dt` (its SIGN follows the H
+  convention: `H = c_p T - S_L h`, so the term enters with the sign shown here
+  only in the corrected model -- see docs/DESIGN_THERMAL_LATENT_SIGN.md), and
 - (b) the conductive flux `int alpha(phi) d_n T ds` across the band boundary,
 
 and check `(a) - (b)` against `v_interface * latent heat` as the similarity
@@ -538,7 +540,9 @@ the check that the corrections were in the target rather than in the run's desig
 the interface; **record both ratios** in the report.
 
 **D5 in full.** At each output time compute (a) the latent term
-`S_L d mean(h(phi))/dt` and (b) the conductive flux `int alpha(phi) d_n T ds`
+`S_L d mean(h(phi))/dt` (its SIGN follows the H convention; see
+docs/DESIGN_THERMAL_LATENT_SIGN.md) and (b) the conductive flux
+`int alpha(phi) d_n T ds`
 across the band boundary, and check their sum against `v_interface * latent heat`
 from the similarity solution. Every quantity is a callable the model already
 exposes (`temperature`, `conductivity`, `interpolation`), so it is cheap. It is
@@ -583,15 +587,32 @@ headline finding. All variants were run concurrently.
 | lambda by two independent routes (Stefan condition; integral energy balance) | agree to 7.8e-11 |
 | the mobility relation `v = 3 eps L_phi (S_L/T_m) dT` (CASE 1, controlled) | 0.090136 vs 0.090588, rel 4.98e-3 |
 | D2 domain margin (two-interface form) | 6.32x, minimum 5 |
-| **D5 machinery**: `d/dt int_V H = [alpha dT/dx]` in the quasi-steady window, peak-normalised | **3.19e-5** (limit 5e-2) |
-| D5 bookkeeping: `int_V H` vs the same integral from the target's own fields | rel 5.03e-4 |
+| **D5 machinery**: `d/dt int_V H = [alpha dT/dx]` in the quasi-steady window, peak-normalised | **3.95e-5** (limit 5e-2) |
+| D5 bookkeeping: `int_V H` vs the same integral from the target's own fields | rel 8.39e-2, RECORDED (was 5.03e-4 pre-fix: an accidental cancellation, see the resolution below) |
 | C3 dt convergence (residual does not grow at dt/2; s at t=8) | 5.4e-3 |
 | fields bounded over the full window (stability) | ok |
 
 The H <-> T machinery is CORRECT. That is what D5 was for, and it closes with
 three orders of margin.
 
-#### The headline finding: the MOBILITY CEILING
+#### The headline finding: the MOBILITY CEILING -- RESOLVED, it was a sign error
+
+**RESOLUTION (latent-sign fix).** Everything below was measured correctly and
+diagnosed wrongly. The model's enthalpy carried the latent term as
+`H = c_p T + S_L h(phi)` where the internal energy requires
+`H = c_p T - S_L h(phi)`; freezing therefore COOLED the system, which is the
+positive feedback the sections below chase as a model property. With the sign
+fixed (`docs/DESIGN_THERMAL_LATENT_SIGN.md`): the anti-damping entry becomes
+DAMPING, the probe runs `L_phi = 3, 10, 30, 100` all stable to `t = 12` (NaN at
+`t ~ 5.4-8.0` before), and `latent_stability` pins the corrected algebra -- the
+trace is negative for every `k`, the determinant is unchanged. The
+pre-registered `L_phi = 100` is therefore REACHABLE, and the case was
+re-attempted at it: kinetics at the pre-registered <= 1% of `dT` and the front
+tracking the similarity velocity at first, but the interface band then thickens
+(11 -> 45 cells) and the front stalls at `t ~ 5.5`. That stall -- not the old
+"ceiling" -- is the case's open item, and it is why the shipped configuration
+remains `L_phi = 3` (machinery validation; physical comparisons recorded). The
+text below is kept as the record of what was measured and argued.
 
 The pre-registered calibration wanted `L_phi = 100` (kinetic undercooling <= 1%
 of dT). The committed scheme cannot run it. The probe isolated it, one knob at

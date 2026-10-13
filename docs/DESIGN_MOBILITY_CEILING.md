@@ -7,6 +7,17 @@
  *        discriminate them, to run BEFORE any scheme change.
  * \author Tommaso Barani
  *
+ * Revision 6. RESOLVED: the ceiling was a SIGN ERROR in the model's enthalpy,
+ * not a property of the model. The `-beta h'^2` "anti-damping" tracked below
+ * was the at-fixed-H feedback of an enthalpy carrying `+S_L h(phi)` where the
+ * internal energy requires `-S_L h(phi)`. With the sign fixed the entry is
+ * DAMPING, the probe runs `L_phi = 10, 30, 100` stable to `t = 12` (they were
+ * NaN at `t ~ 5.4-8.0`), and the `s ~ ln T` thermodynamics this note proposes
+ * as "what is left" is NOT needed for the ceiling. The sections below remain
+ * accurate about what they MEASURED; their premise -- that the model was right
+ * and the scheme at fault -- was the error. Full derivation and post-mortem:
+ * docs/DESIGN_THERMAL_LATENT_SIGN.md.
+ *
  * Revision 5. Section 11 reports the local-solve experiment: it ran, it did
  * NOT succeed, and it was MIS-SPECIFIED. The fixed-H local relaxation is
  * ill-posed for this model, and the reason is the same quadratic-potential
@@ -497,8 +508,14 @@ bounded and the at-fixed-`H` comparison of the wells is not decided by
 temperature alone. That is a model change, it needs its own design and review, and
 it is not something to start from a failing test.
 
-Until then the honest position stands: the Stefan validation runs at
-`L_phi = 3` with a kinetically-consistent IC and a target carrying a 14.6%
-quasi-steady kinetic correction -- a WEAK validation, and a real one -- and
-`L_phi ~ 80` is out of reach for a reason that is now understood rather than
-guessed.
+RESOLVED (revision 6). The ceiling was the latent SIGN: the model's enthalpy
+carried `+S_L h(phi)` where the internal energy carries `-S_L h(phi)`, which
+made freezing COOL the system and closed the `-beta h'^2` anti-damping this note
+was tracking. With the sign fixed (docs/DESIGN_THERMAL_LATENT_SIGN.md) the entry
+is damping, `L_phi = 100` is stable, and the `s ∝ ln T` change above is not
+needed for the ceiling. What the fix did NOT unblock is the physical Stefan
+closing: at `L_phi = 100` the interface band thickens (11 -> 45 cells) and the
+front stalls at `t ~ 5.5` (the test records it), so the case still ships at
+`L_phi = 3` as a machinery validation. The sections above are kept as the record
+of the investigation; read them with this resolution in hand.
+

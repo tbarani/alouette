@@ -175,6 +175,11 @@ ctest --test-dir build --output-on-failure
 ```
 
 - **One test:** `ctest --test-dir build -R <name> -V` (names: `ctest -N`).
+- **Examples live in `examples/`** (built by default, NOT ctest gates): one
+  directory each with a `README.md`, and `examples/README.md` is the index plus
+  the seven-step skeleton every example follows. Build one with
+  `cmake --build build --target <name>`; run them from the repo root so their
+  `out_*` directories land there (gitignored).
 - **Export `OMP_NUM_THREADS=1` for the whole suite run**, not only for the `mpirun` entries
   (which already pass `-x OMP_NUM_THREADS=1`): a serial entry otherwise lets Kokkos spawn one
   thread per core, which thrashes this 4-core box and makes timing-sensitive entries flake.
@@ -611,12 +616,12 @@ free energy is a JSON, adding a *kind* of PDE is a class behind the interface). 
 
 ```
 d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
-d_t H   = div( alpha(phi) grad T ),      T = (H - S_L h(phi)) / c_p
+d_t H   = div( alpha(phi) grad T ),      T = (H + S_L h(phi)) / c_p
 alpha(phi) = h(phi) alpha_a + [1-h(phi)] alpha_b     h = phi^2(3-2phi)
 ```
 
-(The header's intro block still carries the pre-`h(φ)` shorthand `T = H - S_L φ`; the member
-docs, the implementation and the tests all use `h(φ)`, and the bullet below says why.)
+(The sign of the latent term is load-bearing: it was INVERTED until
+`docs/DESIGN_THERMAL_LATENT_SIGN.md`, and the bullet below derives the correct one.)
 
 Seven things about it are load-bearing, and each cost time.
 
@@ -625,12 +630,17 @@ Seven things about it are load-bearing, and each cost time.
   one. Beckermann's derivation of that form states its assumption, *"equal thermal
   conductivities"*, which is exactly the case a phase-dependent `alpha` leaves behind. Evolving
   `H` makes `T` pointwise and the equation expressible.
-- **The latent part of `H` is `h(φ)`, NOT `φ`.** Derive it and it is forced: the entropy is
-  `s = −∂f/∂T ∝ h(φ)`, so `e = f − T∂f/∂T` carries `−S_L·h(φ)`. Hence
-  `H = c_p·T + S_L·h(φ)`. The linear form releases latent heat wherever `∂_tφ ≠ 0`, including
-  far from either equilibrium, which is exactly the pathology `h` was chosen to avoid, since
-  `h'(0) = h'(1) = 0`. Consequence to remember: `∇²T` is then
-  `(∇²H − S_L[h''|∇φ|² + h'∇²φ])/c_p`, **not** a constant multiple of `∇²H − S_L∇²φ`. It is
+- **The latent part of `H` is `h(φ)`, NOT `φ` — and its sign is MINUS.** Derive it and it is
+  forced: the entropy is `s = −∂f/∂T ∝ h(φ)`, so `e = f − T∂f/∂T` carries `−S_L·h(φ)`, i.e. the
+  solid has the LOWER energy and freezing RELEASES latent heat. The conserved variable the heat
+  equation evolves has to be that energy, so `H = c_p·T − S_L·h(φ)` and
+  `T = (H + S_L·h(φ))/c_p`. Both halves of that were wrong at different times: the linear `φ`
+  form releases latent heat wherever `∂_tφ ≠ 0` (including far from equilibrium — the pathology
+  `h` was chosen to avoid, since `h'(0) = h'(1) = 0`), and the `+S_L·h(φ)` sign inverts the
+  feedback (freezing cools, which drives more freezing). That sign cost a documented "mobility
+  ceiling" and four closed investigation routes; see `docs/DESIGN_THERMAL_LATENT_SIGN.md`.
+  Consequence to remember: `∇²T` is then
+  `(∇²H + S_L[h''|∇φ|² + h'∇²φ])/c_p`, **not** a constant multiple of `∇²H + S_L∇²φ`. It is
   still pointwise, so the extension covers it.
 - **The free energy needs the heat-capacity term.** Without `−c_p(T−T_m)²/(2T_m)` the implied
   internal energy is *independent of T*, so the free energy and the heat equation are not from
@@ -686,9 +696,9 @@ to revisit the fixed-T choice later, not now.
 **Known omissions, stated rather than hidden:**
 
 - **The barrier energy is not in the enthalpy.** `e` carries `W·g(φ)` as well as `−S_L·h(φ)`, and
-  `H = c_p·T + S_L·h(φ)` keeps only the second. Dropping the barrier's contribution is
-  conventional, but it *is* a dropped term, and it shows up as a `W·g'(φ)∂_tφ` source the heat
-  equation does not have.
+  `H = c_p·T − S_L·h(φ)` keeps only the latent part (with the correct sign). Dropping the
+  barrier's contribution is conventional, but it *is* a dropped term, and it shows up as a
+  `W·g'(φ)∂_tφ` source the heat equation does not have.
 - **The coupling constants are not yet Stefan-number nondimensionalised.** `S_L` appears as
   `L/c_p` in the heat equation and divided by `T_m` in the free energy. The next step is to
   write the model in the standard `St` / Karma–Rappel `λ` form, which makes the tie explicit
@@ -697,29 +707,32 @@ to revisit the fixed-T choice later, not now.
   interface's effective conductance is orientation-dependent. An interface normal to `∇T`
   behaves closer to the harmonic mean. This is a known property of diffuse-interface heat
   transport, not a bug, but it will show up against a sharp-interface Stefan profile.
-- **Thin-interface analysis: DONE. Physical validation: PARKED with a derived reason.** The
-  thin-interface analysis is audit 5.9 (the Karma-Rappel cancellation needs
-  `L_phi* = alpha T_m/(a2 S_L dT eps^2) ~ 80`). The 1D Stefan case was then executed end to end
-  (`tests/test_stefan.cxx`, ctest `stefan.validation`): the MACHINERY is validated and gated
-  (D5 at 3.19e-5, the reference pinned two independent ways), but the physical validation
-  cannot reach the diffusion-limited regime. Parked OPEN-with-reason; the disposition is
-  `docs/M3_CONFORMANCE_AUDIT.md` 5.7 and the record is `docs/DESIGN_MOBILITY_CEILING.md`.
-- **The coupled thermal model has a MOBILITY CEILING, and it is a MODEL property, not a scheme
-  one.** Measured: stable at `L_phi = 3`, NaN at `>= 10`; no `dt` and no stabilization reaches
-  it. Derived: the local 2x2 at the interface puts the anti-damping `-beta h'^2`
-  (`beta = S_L^2/(T_m c_p)`) in the TRACE and NOT in the determinant -- a DYNAMICAL instability
-  of the at-fixed-enthalpy feedback, not a free-energy one, which is why `S_phi` does nothing.
-  Four routes are CLOSED: no-scheme-change, the coupled-block time scheme, resolution/aliasing,
-  and a local implicit solve at fixed `H` (mis-specified -- at fixed `H` the colder well always
-  wins, so it destroys the interface). Gated by ctest `latent_stability`; do not re-derive.
+- **Thin-interface analysis: DONE. The 1D Stefan case: MACHINERY VALIDATED; the physical
+  closing is open for a NEW, measured reason.** The thin-interface analysis is audit 5.9 (the
+  Karma–Rappel cancellation needs `L_phi* = α T_m/(a2 S_L dT ε²) ~ 79.8`). The case
+  (`tests/test_stefan.cxx`, ctest `stefan.validation`) ships at `L_phi = 3` and closes as a
+  machinery validation: D5's conservation audit at 3.95e-5, the integrated latent bookkeeping
+  exact, the physical comparisons (D1/D3/D4 and the D5 window integral) RECORDED. The old
+  blocker was the latent sign (bullet below), NOT kinetics: with it fixed, `L_phi = 100` runs —
+  kinetics at the pre-registered ≤1% of `dT`, the front tracking the similarity velocity at
+  first (0.213 vs 0.213) — but the interface band then thickens (11 → 45 cells) and the front
+  stalls at `t ≈ 5.5`. That stall is the case's precise new open item. Disposition:
+  `docs/M3_CONFORMANCE_AUDIT.md` 5.7; derivation: `docs/DESIGN_THERMAL_LATENT_SIGN.md`.
+- **The "mobility ceiling" was a SIGN ERROR, now fixed.** The committed model was stable at
+  `L_phi = 3` and NaN at `>= 10`, documented as a MODEL property with four investigation routes
+  closed. It was not: the enthalpy carried `+S_L·h(φ)` instead of `−S_L·h(φ)`, which made
+  freezing cool the system and closed a positive feedback. In the corrected interface 2x2 the
+  `βh'²` term (`β = S_L²/(T_m c_p)`) is DAMPING, the trace is negative for every `k` and every
+  `L_phi` once `βh'² > |W g''|`, and the determinant is UNCHANGED (the `β`-cancellation survives
+  the flip). Measured with `tests/test_stefan_probe.cxx`: `L_phi = 3, 10, 30, 100` all stable to
+  `t = 12` (pre-fix: NaN at 8.0/5.4/5.4). Gated by ctest `latent_stability`; the route-by-route
+  post-mortem is in `docs/DESIGN_THERMAL_LATENT_SIGN.md`.
 - **`∂e/∂T = c_p·T/T_m` is linear in `T`, not constant.** That is the artifact of the quadratic
   `f_c = −c_p(T−T_m)²/(2T_m)`: it is `c_p` to first order near `T_m`, which is all a quadratic
   potential can give. The exact constant-`c_p` entropy is `s ∝ ln T`, and every Caginalp-family
-  model with a quadratic potential has this. **It is also the ROOT of the mobility ceiling
-  above**: at fixed `H` the quadratic term makes the colder well always win, so the
-  at-fixed-enthalpy feedback is anti-damping and the fixed-`H` local solve is ill-posed. It
-  bounds the `T`-range over which "one potential"
-  is more than a local statement.
+  model with a quadratic potential has this. It bounds the `T`-range over which "one potential"
+  is more than a local statement. (It was ALSO blamed for the mobility ceiling; that diagnosis
+  was wrong — the ceiling was the latent sign. See `docs/DESIGN_THERMAL_LATENT_SIGN.md` §7.)
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 

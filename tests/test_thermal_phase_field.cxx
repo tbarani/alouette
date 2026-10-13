@@ -107,9 +107,10 @@ double lapH(double x, double y) {
   // d2/dx2 of 0.1 cos2x siny is -0.4, d2/dy2 is another -0.1: total -0.5.
   return -0.5 * std::cos(2.0 * x) * std::sin(y) - 0.05 * std::cos(y);
 }
-/// lap T by the chain rule on T = (H - S_L h(phi))/c_p:
-///   lap T = (lap H - S_L [h''|grad phi|^2 + h' lap phi]) / c_p
-/// The h''|grad phi|^2 term is new, and is what the linear latent form missed.
+/// lap T by the chain rule on T = (H + S_L h(phi))/c_p:
+///   lap T = (lap H + S_L [h''|grad phi|^2 + h' lap phi]) / c_p
+/// The h''|grad phi|^2 term is what the linear latent form missed; the PLUS is
+/// the latent-sign fix (docs/DESIGN_THERMAL_LATENT_SIGN.md).
 double gradPhiSq(double x, double y) {
   const double gx = -0.2 * std::sin(x);
   const double gy = 0.1 * std::cos(y);
@@ -117,7 +118,7 @@ double gradPhiSq(double x, double y) {
 }
 double lapT(double x, double y) {
   const double p = phi_of(x, y);
-  return (lapH(x, y) - kLatent * (hpp_of(p) * gradPhiSq(x, y) +
+  return (lapH(x, y) + kLatent * (hpp_of(p) * gradPhiSq(x, y) +
                                   hp_of(p) * lapPhi(x, y))) /
          kCp;
 }
@@ -129,8 +130,8 @@ double div_alpha_grad_T(double x, double y) {
   const double gpx = -0.2 * std::sin(x);
   const double gpy = 0.1 * std::cos(y);
   const double hp = hp_of(p);
-  const double gTx = (-0.2 * std::sin(2.0 * x) * std::sin(y) - kLatent * hp * gpx) / kCp;
-  const double gTy = (0.1 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y) -
+  const double gTx = (-0.2 * std::sin(2.0 * x) * std::sin(y) + kLatent * hp * gpx) / kCp;
+  const double gTy = (0.1 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y) +
                       kLatent * hp * gpy) / kCp;
   return alpha_of(p) * lapT(x, y) + (dap * gpx) * gTx + (dap * gpy) * gTy;
 }
@@ -328,7 +329,9 @@ static int run() {
         // The fixed-ENTHALPY derivative, which is what a naive declaration over
         // the evolved fields would give.
         const double H = H_of(0.0, 0.0);
-        auto f_of_H = [&](double ph) { return f(ph, H - kLatent * ph); };
+        auto f_of_H = [&](double ph) {
+          return f(ph, (H + kLatent * h_of(ph)) / kCp);
+        };
         const double fd_H =
             (f_of_H(phi + h) - f_of_H(phi - h)) / (2.0 * h);
         worst_diff = std::max(worst_diff, std::abs(fd_T - fd_H));
@@ -386,7 +389,7 @@ static int run() {
     check_true("derived_field(\"T\") is provided", model.derived_field("T", us, T));
     check_true("derived_field(\"alpha\") is provided",
                model.derived_field("alpha", us, al));
-    // T = (H - S_L h(phi))/c_p, so the identity is on h(phi), not phi.
+    // T = (H + S_L h(phi))/c_p, so the identity is on h(phi), not phi.
     double local_h = 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -395,9 +398,9 @@ static int run() {
     }
     double gh = 0.0;
     MPI_Allreduce(&local_h, &gh, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-    check("mean T vs (mean H - S_L mean h(phi))/c_p",
+    check("mean T vs (mean H + S_L mean h(phi))/c_p",
           global_sum(T) / (static_cast<double>(kN) * kN),
-          (H1 - kLatent * gh) / (static_cast<double>(kN) * kN) / kCp, 1e-14);
+          (H1 + kLatent * gh) / (static_cast<double>(kN) * kN) / kCp, 1e-14);
 
     // The conductivity really is the interpolated one, and it really varies.
     double lo = 1e300;
@@ -535,17 +538,18 @@ static int run() {
     const double tmax = 0.4;  // a fixed final TIME, so dt's are comparable
 
     // The continuum operator of the linearised scheme, in (phi, H).
-    const double dTdphi = -kLatent * hp / kCp;
-    // n_phi = -L_phi[ W g' + (S_L/T_m)(T - T_m) h' ], so d/dphi at fixed H
-    // carries the LEADING MINUS:
-    //   dn_phi/dphi|_H = -L_phi (S_L/T_m) h' dT/dphi|_H = -0.6 * (-0.6) = +0.36
-    // A11 is therefore POSITIVE (+0.34 with the diffusion term). Writing it as
-    // -0.38 drops the sign of the leading minus, which is the error that made
-    // the continuum look stable with the wrong rate.
+    //
+    // dT/dphi at FIXED H: with H = c_p T - S_L h(phi), a rise in phi RAISES T,
+    // so the derivative is PLUS S_L h'/c_p. Before the latent-sign fix
+    // (docs/DESIGN_THERMAL_LATENT_SIGN.md) it was minus, and j11/j21 below had
+    // the opposite signs.
+    const double dTdphi = kLatent * hp / kCp;
+    // n_phi = -L_phi[ W g' + (S_L/T_m)(T - T_m) h' ], so
+    //   dn_phi/dphi|_H = -L_phi (S_L/T_m) h' dT/dphi|_H  -- a DAMPING entry now.
     const double j11 = -p.L_phi * p.kappa * k * k -
                        p.L_phi * (kLatent / kTm) * hp * dTdphi;
     const double j12 = p.L_phi * (-(kLatent / kTm) * hp) / kCp;
-    const double j21 = a0 * k * k * kLatent * hp / kCp;
+    const double j21 = -a0 * k * k * kLatent * hp / kCp;
     const double j22 = -a0 * k * k / kCp;
     const double jtr = j11 + j22;
     const double jdet = j11 * j22 - j12 * j21;
@@ -566,26 +570,28 @@ static int run() {
     // documented values, not re-derived here: hard-coding them is the point.
     //
     // PROVENANCE: these are INDEPENDENTLY COMPUTED, not re-derived here -- that
-    // is the point of hard-coding them. They were established in commit 0474b77
-    // (the closure of the dt scan) and are recorded in
-    // docs/M3_CONFORMANCE_AUDIT.md section 4. If a refactor makes one of them
-    // fail, the question is whether the PHYSICS changed, not whether the
-    // constant is stale.
+    // is the point of hard-coding them. The values below are the CORRECTED
+    // model's (the latent-sign fix, docs/DESIGN_THERMAL_LATENT_SIGN.md); the
+    // pre-fix values were J = [[+0.34, -0.60], [+1.20, -2.00]], trace -1.66,
+    // det +0.04. Note WHICH entries moved: j11 and j21 flip, j12 and j22 do
+    // not, and det is UNCHANGED at +0.04 (the beta-cancellation survives).
+    // The old comment here condemned j11 = -0.38 as the sign error that "made
+    // the continuum look stable with the wrong rate" -- under the OLD model it
+    // was. It is now the correct value; do NOT "fix" it back to +0.34.
     //
     // At this state (W = 0, T_0 = T_m, phi_0 = 1/2, alpha matched, k = 1):
-    //   J = [[+0.34, -0.60], [+1.20, -2.00]]
-    //   trace = 0.34 - 2.00 = -1.66 exactly in the parameters
-    //   det   = 0.34*(-2.00) - (-0.60)*(1.20) = -0.68 + 0.72 = +0.04
-    //   eigenvalues -0.0244567050741 and -1.6355432949259
+    //   J = [[-0.38, -0.60], [-1.20, -2.00]]
+    //   trace = -0.38 - 2.00 = -2.38 exactly in the parameters
+    //   det   = -0.38*(-2.00) - (-0.60)*(-1.20) = +0.76 - 0.72 = +0.04
+    //   eigenvalues -0.0169271... and -2.3630728...
     //
     // Tolerances are matched to what each quantity IS, not to a house default:
     // the invariants are exact in the parameters (1e-12), while the eigenvalue
-    // comes through a square root (1e-9). Asserting det to 0.04 would pass a 10%
-    // drift in A12*A21, which is the term the sign error lived in.
+    // comes through a square root (1e-9).
     check("Re lambda_max of the corrected Jacobian (documented)", jre,
-          -0.0244567050741, 1e-9);
+          -0.0169271122, 1e-9);
     check("trace(J) (documented, exact in the parameters)", jtr,
-          -1.6600000000000, 1e-12);
+          -2.3800000000000, 1e-12);
     check("det(J) (documented, exact in the parameters)", jdet,
           0.0400000000000, 1e-12);
     // The invariants, as a cross-check on the eigenvalues themselves: a complex
@@ -677,10 +683,10 @@ static int run() {
       const double den_phi = 1.0 + dt * p.L_phi * p.kappa * k * k;
       const double den_H = 1.0 + dt * A * k * k;
       std::array<double, 4> R{};
-      R[0] = (1.0 + dt * p.L_phi * (kLatent / kTm) * hp * (kLatent * hp / kCp)) /
+      R[0] = (1.0 - dt * p.L_phi * (kLatent / kTm) * hp * (kLatent * hp / kCp)) /
              den_phi;
       R[1] = (dt * (-p.L_phi) * (kLatent / kTm) * hp / kCp) / den_phi;
-      R[2] = (dt * a0 * k * k * kLatent * hp / kCp) / den_H;
+      R[2] = (dt * (-a0) * k * k * kLatent * hp / kCp) / den_H;
       R[3] = (1.0 + dt * (A * k * k - a0 * k * k / kCp)) / den_H;
       // THE DECISIVE INSTRUMENT: dump BOTH amplitudes every step and overlay
       // R^n v0 for the run's actual initial vector. If step 1 matches and the
@@ -796,8 +802,17 @@ static int run() {
     // continuum over the same final time.
     check_true("the scheme tracks its continuum at dt = 1e-3 (ratio < 1.001)",
                tot_small < 1.001);
-    check_true("the departure grows with dt (the explicit coupling's error)",
-               worst_tot > tot_small);
+    // PRE-FIX this asserted that the departure GREW with dt (1.000124 at
+    // 1e-3 rising to 1.004777 at 6.4e-2), which was the explicit coupling's
+    // error under the inverted latent sign. With the corrected sign the
+    // coupling is damping and the departure is FLAT in dt -- 0.999858 at every
+    // dt in this scan, to six digits -- so the corrected statement is that it
+    // does not grow:
+    const double dt_spread = worst_tot - tot_small;
+    std::printf("  departure spread over the dt scan: %.3e "
+                "(dt-FLAT under the corrected sign)\n", dt_spread);
+    check_true("the departure does NOT grow with dt (the corrected coupling "
+               "is damping)", dt_spread < 1e-5);
     // Honest: the measured growth is NOT explained by R(dt) at this parameter
     // set. Reported rather than hidden.
     std::printf("  (closed: measured^N == |R^N v0| to ~1e-9 at every dt, so the "

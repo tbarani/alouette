@@ -9,7 +9,7 @@
  * Solves, on a periodic domain:
  *
  *   d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
- *   d_t H   = div( alpha(phi) grad T ),   T = (H - S_L h(phi)) / c_p
+ *   d_t H   = div( alpha(phi) grad T ),   T = (H + S_L h(phi)) / c_p
  *
  * with the free energy
  *
@@ -35,10 +35,12 @@
  * ... and EQUAL THERMAL CONDUCTIVITIES" -- so it is precisely the case we need
  * to leave behind.
  *
- * Evolving the enthalpy removes the problem. H = c_p T + S_L h(phi) is the
- * conserved quantity, T is recovered pointwise, and
+ * Evolving the enthalpy removes the problem. H = c_p T - S_L h(phi) is the
+ * conserved quantity (the MINUS sign is forced: the internal energy carries
+ * -S_L h(phi), so freezing releases latent heat -- see temperature()), T is
+ * recovered pointwise, and
  *
- *   d_t H = div( alpha(phi) grad T ),   T = (H - S_L h(phi)) / c_p
+ *   d_t H = div( alpha(phi) grad T ),   T = (H + S_L h(phi)) / c_p
  *
  * is expressible with a diagonal symbol for the reference part and a pointwise
  * density for the correction. The literature calls this the energy density used
@@ -130,7 +132,7 @@ struct ThermalPhaseFieldParams {
  *
  * Field 0 is the non-conserved order parameter `phi`; field 1 is the conserved
  * enthalpy `H`. The temperature is NOT a field -- it is recovered pointwise as
- * `T = (H - S_L h(phi)) / c_p` and is available through `derived_field("T")`,
+ * `T = (H + S_L h(phi)) / c_p` and is available through `derived_field("T")`,
  * along with `derived_field("alpha")` for the conductivity actually in force.
  */
 class ThermalPhaseField : public Model {
@@ -198,14 +200,26 @@ class ThermalPhaseField : public Model {
    */
   double conductivity(double phi) const;
   /**
-   * \brief T = (H - S_L h(phi)) / c_p, the recovered temperature.
+   * \brief T = (H + S_L h(phi)) / c_p, the recovered temperature.
    *
-   * The latent part is `h(phi)`, NOT `phi`. That is forced by the free energy:
-   * its coupling is `h(phi)`, so the entropy `s = -df/dT` is proportional to
-   * `h(phi)` and the internal energy carries `-S_L h(phi)`. Using `phi` instead
+   * TWO separate things fix this form: the latent part is `h(phi)`, NOT `phi`,
+   * and its sign is PLUS.
+   *
+   * The FUNCTION is forced by the free energy: the coupling is `h(phi)`, so the
+   * entropy `s = -df/dT` is proportional to `h(phi)`. Using `phi` instead
    * releases latent heat wherever `d_t phi` is non-zero -- including far from
    * either equilibrium -- which is exactly the pathology `h` was chosen to
    * avoid, since `h'(0) = h'(1) = 0`.
+   *
+   * The SIGN is forced by the internal energy,
+   * `e = f - T df/dT = W g - S_L h + (c_p/(2 T_m))(T^2 - T_m^2)`: its latent
+   * term is MINUS S_L h, i.e. the solid has the lower energy and freezing
+   * RELEASES latent heat. The conserved variable the heat equation evolves has
+   * to be that energy, so `H = c_p T - S_L h(phi)` (up to the approximations
+   * internal_energy() documents) and recovering T carries PLUS. The opposite
+   * sign is not a convention: it makes freezing COOL the system, which raises
+   * the driving force, which freezes harder -- a positive feedback. See
+   * docs/DESIGN_THERMAL_LATENT_SIGN.md.
    *
    * \param H The enthalpy.
    * \param phi The order parameter.
@@ -214,7 +228,12 @@ class ThermalPhaseField : public Model {
   double temperature(double H, double phi) const;
 
   /**
-   * \brief H = c_p T + S_L h(phi), the inverse of temperature().
+   * \brief H = c_p T - S_L h(phi), the inverse of temperature().
+   *
+   * The MINUS sign is what makes H the conserved variable: the internal energy
+   * carries `-S_L h(phi)` (freezing releases latent heat) and the heat
+   * equation's conserved quantity must be that energy. See temperature().
+   *
    * \param phi The order parameter.
    * \param T The temperature.
    * \return The enthalpy.
@@ -265,7 +284,7 @@ class ThermalPhaseField : public Model {
    *
    * The distinction matters and is easy to get wrong: the free energy is a
    * function of (phi, T), and the order parameter relaxes at fixed temperature.
-   * Differentiating f(phi, (H - S_L h(phi))/c_p) with respect to phi instead
+   * Differentiating f(phi, (H + S_L h(phi))/c_p) with respect to phi instead
    * gives df/dphi at fixed ENTHALPY, which differs by exactly -S_L df/dT -- an
    * ADIABATIC relaxation rather than an isothermal one, and O(S_L^2). The two
    * agree only when there is no latent heat.

@@ -72,11 +72,11 @@ double ThermalPhaseField::interpolation_double_prime(double phi) {
 }
 
 double ThermalPhaseField::temperature(double H, double phi) const {
-  return (H - p_.latent * interpolation(phi)) / p_.cp;
+  return (H + p_.latent * interpolation(phi)) / p_.cp;
 }
 
 double ThermalPhaseField::enthalpy(double phi, double T) const {
-  return p_.cp * T + p_.latent * interpolation(phi);
+  return p_.cp * T - p_.latent * interpolation(phi);
 }
 
 double ThermalPhaseField::free_energy(double phi, double T) const {
@@ -207,15 +207,16 @@ void ThermalPhaseField::explicit_rhs(const ConstFields& u,
     //     n_H = div( alpha grad T ) - A lap H
     //
     // Subtracting A lap T instead would look right and be wrong whenever
-    // S_L != 0, because lap T = lap H - S_L lap phi. With S_L = 0 the two
-    // coincide, which is exactly why a latent-heat-free test would not catch it.
+    // S_L != 0, because lap T is not a multiple of lap H: T = (H + S_L h)/c_p
+    // carries h''|grad phi|^2 + h' lap phi. With S_L = 0 the two coincide,
+    // which is exactly why a latent-heat-free test would not catch it.
     const double alpha = conductivity(phi);
     const double dap = dalpha * interpolation_prime(phi);
 
-    // T = (H - S_L h(phi)) / c_p, so BOTH derivatives follow by the chain rule
+    // T = (H + S_L h(phi)) / c_p, so BOTH derivatives follow by the chain rule
     // from the fields' own. Note the h''|grad phi|^2 term: with the latent part
     // proportional to h(phi) rather than phi, lap T is no longer a constant
-    // multiple of lap H minus a multiple of lap phi. It is still pointwise,
+    // multiple of lap H plus a multiple of lap phi. It is still pointwise,
     // which is all the extension requires.
     const double hp = interpolation_prime(phi);
     const double hpp = interpolation_double_prime(phi);
@@ -227,14 +228,14 @@ void ThermalPhaseField::explicit_rhs(const ConstFields& u,
       gphi_sq += gphi * gphi;
     }
     const double lapT =
-        (lapH - SL * (hpp * gphi_sq + hp * lapPhi)) / cp;
+        (lapH + SL * (hpp * gphi_sq + hp * lapPhi)) / cp;
 
     // grad alpha . grad T, with grad alpha = alpha'(phi) grad phi and
-    // grad T = (grad H - S_L h'(phi) grad phi) / c_p.
+    // grad T = (grad H + S_L h'(phi) grad phi) / c_p.
     double dot = 0.0;
     for (int c = 0; c < d.dim; ++c) {
       const double gphi = d.d(0, c).host(i, j, k);
-      const double gT = (d.d(1, c).host(i, j, k) - SL * hp * gphi) / cp;
+      const double gT = (d.d(1, c).host(i, j, k) + SL * hp * gphi) / cp;
       dot += (dap * gphi) * gT;
     }
 
