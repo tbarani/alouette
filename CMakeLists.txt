@@ -58,7 +58,44 @@ enable_testing()
 # generated/free_energy_<name>.{h,cpp} into the build dir. The script
 # must be runnable at build time: it uses the spack-provided py-sympy
 # from the env.
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+#
+# Development.Module is the M8 addition: pybind11 compiles against the
+# interpreter's headers, so the component is found in the SAME call (a
+# second find_package(Python3) would reset the found-component set), and
+# pybind11's own tools resolve their Python from these artifacts.
+find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
+
+# Python bindings (M8) -------------------------------------------------------
+# The option is ON by default (a checkout inside the spack env builds the
+# module), with explicit degrade semantics -- the pair is the gate:
+#   * option ON  + pybind11 absent -> FATAL_ERROR. Never a silent skip: a
+#     binding that was not built must not be able to masquerade as passing.
+#   * option OFF -> src/python is not processed and no m8.* entry is
+#     registered, so a C++-only checkout stays green.
+option(ALOUETTE_BUILD_PYTHON "Build the Python bindings" ON)
+
+if(ALOUETTE_BUILD_PYTHON)
+  # pybind11 from the spack env: the view exposes it under the standard
+  # pybind11Config.cmake path. The version pairing (3.x for Python 3.14)
+  # was measured in M8.0 -- see docs/DESIGN_M8_PYTHON.md sec 1.
+  find_package(pybind11 CONFIG QUIET)
+  if(NOT pybind11_FOUND)
+    message(FATAL_ERROR
+      "ALOUETTE_BUILD_PYTHON is ON but pybind11 was not found. "
+      "Activate the spack env (`spack env activate -d . --sh`) and "
+      "source /tmp/alouette_env.sh with CMAKE_PREFIX_PATH set to the "
+      ".spack-env/view. The binding depends on py-pybind11@3.")
+  endif()
+endif()
+
+# Whether the Python module target is actually built. tests/CMakeLists.txt
+# reads this to register (or not) the m8.* entries, so "build the module" and
+# "gate the module" cannot drift apart.
+if(ALOUETTE_BUILD_PYTHON AND pybind11_FOUND)
+  set(ALOUETTE_HAS_PYTHON TRUE)
+else()
+  set(ALOUETTE_HAS_PYTHON FALSE)
+endif()
 
 # Subdirectories -------------------------------------------------------------
 add_subdirectory(src)
@@ -74,6 +111,13 @@ add_subdirectory(benchmarks)
 # rot, but NOT registered as ctest tests: they are user-facing documentation
 # that prints, not gates. The gated equivalents live in tests/.
 add_subdirectory(examples)
+
+# The Python module. Optional: when the option is OFF (or pybind11 was absent,
+# which is already a hard error when the option is ON) the directory is not
+# processed at all.
+if(ALOUETTE_BUILD_PYTHON AND pybind11_FOUND)
+  add_subdirectory(src/python)
+endif()
 
 # Convenience target
 add_custom_target(run-ctest

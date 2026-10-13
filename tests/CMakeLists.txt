@@ -491,3 +491,20 @@ target_link_libraries(test_stefan_probe PRIVATE alouette_core)
 # SEMI-DISCRETE OPERATOR, so no time scheme can remove it.
 alouette_add_pf_test(test_latent_stability)
 add_test(NAME latent_stability COMMAND test_latent_stability)
+
+# --- M8.0: environment + build wiring probe ---------------------------------
+# Permanent cheap test: imports the module, round-trips a numpy array through
+# a trivial function. Catches ABI drift on env changes.
+# Registered only when ALOUETTE_BUILD_PYTHON is ON and pybind11 was found.
+
+# ALOUETTE_HAS_PYTHON is set by the root CMakeLists when the binding was
+# built. If it is not set (option OFF, or pybind11 absent at configure time),
+# we skip the registration entirely so a C++-only checkout stays green.
+if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME m8.env_pairing
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/env_pairing.py)
+  set_tests_properties(m8.env_pairing PROPERTIES TIMEOUT 60)
+endif()
