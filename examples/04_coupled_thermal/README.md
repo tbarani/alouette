@@ -104,7 +104,7 @@ threshold; do not trust the closed form to the last digit.
 
 # the two regimes:
 ./build/examples/coupled_thermal out_grow 2000 0.5    # R_c ~ 1.2 < 2.4: grows
-./build/examples/coupled_thermal out_melt 2000 0.3    # R_c ~ 2.0 > 2.4: MELTS
+./build/examples/coupled_thermal out_melt 4000 0.15   # the transition sits between 0.15 and 0.20: melts
 ```
 
 Measured (`... out_grow 4000 0.5`):
