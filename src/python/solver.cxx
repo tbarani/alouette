@@ -205,12 +205,18 @@ py::object gather_field(PySolver& solver, int a) {
 /**
  * \brief Scatter a global array into the solver's local slab.
  *
- * The caller passes the SAME global array on every rank (shape
- * (Nz, Ny, Nx) global, dtype float64). Each rank copies its own box
+ * The caller passes the SAME global array on every rank, shaped
+ * (Nz, Ny, Nx) -- the SAME convention as field() and gather(), so
+ * `set_field(a, gather(a))` round-trips and `set_field(a, field(a))`
+ * is meaningful at np=1. It also matches the checkpoint datasets
+ * (global shape (nz, ny, nx), C order). Each rank copies its own box
  * out of it using the solver's grid offsets. No communication.
  *
- * Shape/dtype checked on every rank; a mismatch refuses with both
- * shapes named.
+ * Shape checked on every rank; a mismatch refuses with both shapes
+ * named. (The convention was (Nx, Ny, Nz) in the first revision and
+ * was inconsistent with the view: a round trip through gather() could
+ * not be passed back to set_field(). Caught by the gate-3 fixer before
+ * any gate depended on it.)
  */
 void set_field(PySolver& solver, int a, py::array_t<double> u) {
   if (a < 0 || a >= solver.solver().n_fields()) {
@@ -218,7 +224,7 @@ void set_field(PySolver& solver, int a, py::array_t<double> u) {
         "Solver.set_field: index " + std::to_string(a) + " out of range");
   }
   const alouette::SpectralGrid& g = solver.grid();
-  const std::array<int, 3> global_shape = {g.Nx, g.Ny, g.Nz};
+  const std::array<int, 3> global_shape = {g.Nz, g.Ny, g.Nx};
   const std::array<int, 3> given_shape = {
       static_cast<int>(u.shape(0)),
       static_cast<int>(u.shape(1)),
@@ -230,15 +236,14 @@ void set_field(PySolver& solver, int a, py::array_t<double> u) {
         "Solver.set_field: array shape (" + std::to_string(given_shape[0]) +
         ", " + std::to_string(given_shape[1]) + ", " +
         std::to_string(given_shape[2]) + ") does not match the global grid "
-        "shape (" + std::to_string(global_shape[0]) + ", " +
-        std::to_string(global_shape[1]) + ", " + std::to_string(global_shape[2]) +
+        "shape (Nz, Ny, Nx) = (" + std::to_string(global_shape[0]) + ", " +
+        std::to_string(global_shape[1]) + ", " +
+        std::to_string(global_shape[2]) +
         "). The binding requires the SAME global array on every rank; "
         "refusing to truncate or resample.");
   }
-  // NumPy with default C-order and shape (Nx, Ny, Nz) -- but we accept
-  // any contiguous float64 array and let the unchecked view handle
-  // the strides. The source layout doesn't matter as long as the
-  // strides are sane.
+  // Accept any strided float64 array with the right shape; the
+  // unchecked view handles the strides.
   auto src = u.unchecked<3>();
   auto& f = solver.solver().field(a);
   const int lnx = f.extent(0);
@@ -249,7 +254,7 @@ void set_field(PySolver& solver, int a, py::array_t<double> u) {
     for (int j = 0; j < lny; ++j) {
       for (int i = 0; i < lnx; ++i) {
         dst[i + lnx * (j + lny * static_cast<std::size_t>(k))] =
-            src(g.ox0 + i, g.oy0 + j, g.oz0 + k);
+            src(g.oz0 + k, g.oy0 + j, g.ox0 + i);
       }
     }
   }
@@ -341,7 +346,11 @@ void register_py_solver(py::module_& m) {
            }),
            py::arg("grid"), py::arg("model"), py::arg("dt"),
            py::arg("scheme") = std::string("stabilized"),
-           py::keep_alive<1, 2>(),  // solver (self) keeps model alive
+           // 1 = self, 2 = grid, 3 = model: the solver keeps the MODEL
+           // alive. (This was keep_alive<1, 2> -- it kept the grid, not
+           // the model; caught by the gate-3 fixer's review before any
+           // gate depended on it.)
+           py::keep_alive<1, 3>(),
            "Construct a solver. dt must be > 0. The model must outlive "
            "the solver (enforced by keep_alive).");
 }
@@ -393,10 +402,12 @@ void bind_solver(py::module_& m) {
            "C-order. Writing through the view changes the solver's "
            "state. The view cannot outlive the solver.")
       .def("set_field", &set_field, py::arg("a"), py::arg("u"),
-           "Scatter a global array (shape (Nx, Ny, Nz), dtype float64) "
-           "into every rank's local slab. The SAME array must be passed "
-           "on every rank; no rank branch in the common path. Refuses "
-           "with both shapes if the input does not match the global grid.")
+           "Scatter a global array (shape (Nz, Ny, Nx), dtype float64) "
+           "into every rank's local slab -- the same convention as "
+           "field() and gather(), so set_field(a, gather(a)) round-trips. "
+           "The SAME array must be passed on every rank; no rank branch "
+           "in the common path. Refuses with both shapes named if the "
+           "input does not match the global grid.")
       .def("gather", &gather_field, py::arg("a"),
            "COLLECTIVE. Returns the global array on rank 0, None "
            "elsewhere. Each rank sends its slab; rank 0 assembles.")

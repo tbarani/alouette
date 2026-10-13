@@ -67,6 +67,55 @@ arrays are `u0..un` plus every derived name the model provides (`mu`, `c`, `T`,
 `alpha` are probed, and only the ones the model answers to are registered — a
 name it does not provide is skipped here, so it never becomes an empty array).
 
+## Python mirror
+
+`data_driven_run.py` is the same declaration-driven run through the binding:
+
+```bash
+source /tmp/alouette_env.sh          # the spack-env Python (see AGENTS.md)
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/09_data_driven_run/data_driven_run.py 500
+OMP_NUM_THREADS=1 python examples/09_data_driven_run/data_driven_run.py \
+    500 free_energies/spinodal_ch.json
+paraview out_kks_two_phase/kks_two_phase.pvd
+```
+
+Same JSON, same three data-driven things (model by name, grid from the `grid`
+block, IC from `initial_condition`), same output layout (`out_<name>`,
+`u0..un` plus derived). **Needs the spack-env Python** (source the env, then
+export `PYTHONPATH=$PWD/build/python`).
+
+What differs, and why — stated rather than hidden:
+
+* **argument order.** The mirrors keep one convention, `argv[1] = steps`
+  (default 500, the C++ default), so this script is
+  `data_driven_run.py [steps] [model.json]`, and `dt` is fixed at the C++
+  default 0.05;
+* **the mechanism.** The C++ example is compiled against the registry header
+  and calls `make_model(name)`. Python has no compiled-in driver: the script
+  reads the SAME JSON with `json`, takes `name` from it and calls
+  `alouette.Model(name)`, which resolves through the same generated registry
+  and refuses an unknown name the same way (listing the available models);
+  the grid and IC are then set directly from the spec's values;
+* **the IC kind evaluation.** `noise` is `mean + amplitude * U[-1, 1)` from a
+  seeded numpy generator on the GLOBAL grid (the C++ helper hashes the global
+  index over each rank's slab); the values are not bit-identical, the
+  np-independence is the same;
+* **the derived probe.** `Model::derived_field` returns `bool` in C++ and
+  raises `ValueError` in Python, so the probe is a `try/except`; a name the
+  model does not provide is still skipped, never registered as an empty array.
+
+Measured (`... data_driven_run.py 200`, mirroring the pair above):
+
+```
+  kks_two_phase:  F 33.214 -> 10.857     (frames carry u0, u1 and the derived mu)
+  spinodal_ch:    F 15.388 ->  6.279
+```
+
+The KKS run settles on the same equilibrium value as the C++ one (the
+two-phase window is physics); the noise-fed `F` values differ at the seed
+level.
+
 ## Adapt it
 
 * **Your own driver** — copy this file: it is the same seven-step skeleton as

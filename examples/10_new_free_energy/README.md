@@ -72,6 +72,39 @@ $f' = T\ln\frac{\phi}{1-\phi} + \Omega(1-2\phi)$, evaluated at the declared
 numbers — which is the check to make: the generated derivative is the physics,
 and `--check` reports it **before** anything is compiled.
 
+## Python mirror
+
+`new_free_energy.py` is the **consumer** side of the same declaration through
+the Python binding — the only side Python can be part of:
+
+```bash
+source /tmp/alouette_env.sh          # the spack-env Python (see AGENTS.md)
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/10_new_free_energy/new_free_energy.py 500
+```
+
+It reads `regular_solution_ch.json`, prints its declared name, layout and
+parameters, and checks it against `alouette.model_names()`, the generated
+registry. If the declaration HAS been adopted (steps 2–3 above), the script
+runs it in the same seven steps every example uses; if it has NOT, it prints
+those two adoption steps and exercises the same consumer path with a model
+this build does have. In the tree as shipped the declaration has not been
+copied into `free_energies/`, so the second branch is the one you will see.
+**Needs the spack-env Python.** `argv[1]` is the step count (default 500).
+
+Adding a NEW free energy is still "drop a JSON in `free_energies/`, rebuild":
+**Python defines no models** (M8b, deliberately out of scope). The `--check`
+validation, the registry regeneration and the codegen baseline all stay
+build-side; what the mirror demonstrates is that once the build has adopted a
+declaration, every Python driver can select it **by name** with no further
+change.
+
+One seed difference, on purpose: the declaration carries no
+`initial_condition` block, and the generic fallback (noise around 0) walks
+onto the boundary of the `log(phi)` domain, so the mirror seeds
+$\phi = 0.5 \pm 0.05$ explicitly — the same "the IC is physics" rule the
+example's own workflow states.
+
 ## One thing to do in the same commit
 
 The code generator's output is pinned by sha256 in

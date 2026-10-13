@@ -48,11 +48,28 @@ bool g_initialized = false;
 bool g_owns_mpi = false;
 bool g_owns_kokkos = false;
 
+// Set by finalize() when it actually tore down a runtime THIS library owns.
+// Kokkos 4.7 refuses re-initialisation ("Kokkos can be initialized at most
+// once"), and a second MPI_Init after an MPI_Finalize we performed is equally
+// erroneous -- so a later init() refuses with a clear exception instead of
+// aborting inside Kokkos. init/finalize is terminal once an OWNED teardown
+// happened; when the host owns everything (nothing was torn down), init after
+// finalize remains a legal no-op path. (Found by m8.embedding_contract, whose
+// cycling case aborted inside Kokkos::initialize.)
+bool g_torn_down = false;
+
 }  // namespace
 
 void Runtime::init(int& argc, char**& argv) {
   if (g_initialized) {
     return;  // idempotent: a second init is a no-op, not an MPI error
+  }
+  if (g_torn_down) {
+    throw std::runtime_error(
+        "Runtime::init: this process already finalised the runtime this "
+        "library owns, and it cannot be re-initialised (Kokkos 4.7 refuses "
+        "re-initialisation; MPI_Init after our MPI_Finalize is erroneous). "
+        "init/finalize is terminal once the owned runtime was torn down.");
   }
   // MPI first, then Kokkos.
   int mpi_up = 0;
@@ -79,6 +96,8 @@ void Runtime::finalize() {
     return;  // idempotent
   }
   // Reverse of init, and only what we own.
+  const bool owned_kokkos = g_owns_kokkos;
+  const bool owned_mpi = g_owns_mpi;
   if (g_owns_kokkos && Kokkos::is_initialized()) {
     Kokkos::finalize();
   }
@@ -86,6 +105,9 @@ void Runtime::finalize() {
   MPI_Finalized(&mpi_done);
   if (g_owns_mpi && mpi_done == 0) {
     MPI_Finalize();
+  }
+  if (owned_kokkos || owned_mpi) {
+    g_torn_down = true;
   }
   g_initialized = false;
   g_owns_mpi = false;

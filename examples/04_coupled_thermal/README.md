@@ -67,8 +67,8 @@ sharp-interface estimate is $\Gamma \approx 0.59$. **Measured, for this seed**
 | 0.50 | 0.366 → 0.988 | grows |
 | 0.30 | grows | grows |
 | 0.20 | 0.344 → 0.395 | grows, slowly |
-| 0.15 | 0.340 → 0.323 | MELTS |
-| 0.10 | 0.336 → 0.289 | melts, faster |
+| 0.15 | 0.340 → 0.263 | MELTS |
+| 0.10 | 0.336 → 0.158 | melts, faster |
 
 So the transition sits between $0.15$ and $0.20$, while the sharp-interface
 estimate puts it at $\approx 0.23$ — **~25% high**: for this *diffuse* interface
@@ -118,6 +118,28 @@ Measured (`... out_grow 4000 0.5`):
 The warming is the falsifiable consequence of the latent sign
 (`docs/DESIGN_THERMAL_LATENT_SIGN.md` §3.1): with the committed `+S_L h` the same
 run COOLED (T fell to 0.22), which was the defect.
+
+## Python mirror
+
+[`coupled_thermal.py`](coupled_thermal.py) runs the same workflow through the
+Python binding. It needs the **spack-env Python** (the system Python 3.12 has
+no numpy and is unsupported), with the env activated, from the repo root:
+
+```bash
+source /tmp/alouette_env.sh
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/04_coupled_thermal/coupled_thermal.py [steps] [undercooling]
+# defaults: 2000 steps of dt = 1e-3, dT = 0.5; frames in out_coupled_thermal/
+OMP_NUM_THREADS=1 python examples/04_coupled_thermal/coupled_thermal.py 4000 0.15   # the melting regime
+```
+
+Same model parameters, grid, dt, tanh seed and printed diagnostics — the
+default run reproduces the C++ numbers above to every printed digit — with `T`
+and `alpha` in the frames as derived arrays. Two translations are called out
+in the script: the seed's `H` is **transcribed** from the model's own
+`enthalpy()` because the binding does not expose it, and the printed `T` range
+is computed on rank 0 from `gather()`ed fields, because the binding has no
+global reduction over an arbitrary array.
 
 ## Adapt it
 

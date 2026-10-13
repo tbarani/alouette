@@ -43,9 +43,12 @@
 
 #include <mpi.h>
 
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+namespace py = pybind11;
 
 namespace alouette {
 namespace python {
@@ -180,6 +183,34 @@ PYBIND11_MODULE(alouette, m) {
   alouette::python::register_py_solver(m);
   alouette::python::bind_grid(m);
   alouette::python::bind_model(m);
+  alouette::python::bind_thermal_phase_field(m);  // after Model
   alouette::python::bind_solver(m);
+  alouette::python::bind_output_series(m);
+
+  // Best-effort shutdown hook (docs/DESIGN_M8_PYTHON.md sec 4.4 rule 2).
+  // Runs at interpreter exit. Finalises only when nothing is live:
+  // destroying live objects at exit (or finalising Kokkos under a view
+  // they still hold) is UB, so when objects ARE live this skips LOUDLY.
+  // The alternatives at that point are a benign "MPI_Finalize was not
+  // called" note (this path) or a crash (naive finalize), so skipping
+  // is the correct trade. Runtime::finalize() itself only tears down
+  // what Runtime::init() actually started -- foreign MPI (mpi4py, a
+  // launcher) is never touched.
+  py::module_::import("atexit")
+      .attr("register")(py::cpp_function([]() {
+        const int live = alouette::python::live_object_count();
+        if (live > 0) {
+          std::fprintf(
+              stderr,
+              "alouette: interpreter exiting with %d live "
+              "Solver/OutputSeries object(s); alouette.finalize() was "
+              "skipped to avoid tearing down the runtime under objects "
+              "that still hold it. Drop them before exit for a clean "
+              "shutdown.\n",
+              live);
+          return;
+        }
+        alouette::Runtime::finalize();
+      }));
 }
 /// \endcond

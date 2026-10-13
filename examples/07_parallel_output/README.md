@@ -83,6 +83,54 @@ the point:
   ...
 ```
 
+## Python mirror
+
+`parallel_output.py` is the same workflow through the Python binding:
+
+```bash
+source /tmp/alouette_env.sh          # the spack-env Python (see AGENTS.md)
+export PYTHONPATH=$PWD/build/python
+
+# the serial reference
+OMP_NUM_THREADS=1 python examples/07_parallel_output/parallel_output.py 600
+
+# the same run on 4 ranks (the same OMP_NUM_THREADS=1 rule as above)
+OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
+    python examples/07_parallel_output/parallel_output.py 600
+
+# check the output with the REAL VTK reader, not a text scan
+./scripts/verify_vti.sh out_parallel_np4
+```
+
+Same grid, same wave, same diagnostics; the output directory follows `np`
+(`out_parallel_np1` / `out_parallel_np4`), so the serial and parallel runs
+can sit side by side. **Needs the spack-env Python** (source the env, then
+export `PYTHONPATH=$PWD/build/python`); the system Python will not import
+the module. `argv[1]` is the step count (default 600, the C++ default).
+
+Two structural differences, both in the same direction — the binding makes
+the rules harder to break:
+
+* the IC is built once as a GLOBAL numpy array and scattered with
+  `set_field` (`(Nz, Ny, Nx)`, the same array on every rank), so the
+  global-index rule is the only expressible one;
+* `gather(0)` returns the global array on rank 0, where the mean is taken.
+
+Everything else is unchanged: the collectives are on every rank, and the
+writer still picks `.vti` vs `.pvti` itself — at np = 4 the frames are the
+`.pvti` mosaic plus the per-rank pieces (open `out_parallel_np4/parallel.pvd`
+in ParaView). Measured (this box, 600 steps):
+
+```
+  F(0)   = 963.010531422   (np = 1 and np = 4, identical to 12 digits)
+  F(600) = 461.932452778   (np = 1 and np = 4, identical to 12 digits)
+```
+
+The C++ run prints `461.932452777` for the same 600 steps: numpy's `cos`
+and libm's `cos` round the IC differently at the last bit, and the pattern
+is chaotic, so the two front-ends agree to ~1e-12 relative — while each
+stays exact across `np`, which is the property this example checks.
+
 ## Limits to know
 
 * **Rank ceiling (2D):** `np <= min(Nx, Ny)`. The empty-pencil case is worse:

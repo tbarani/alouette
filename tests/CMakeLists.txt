@@ -507,4 +507,113 @@ if(ALOUETTE_HAS_PYTHON)
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/env_pairing.py)
   set_tests_properties(m8.env_pairing PROPERTIES TIMEOUT 60)
+
+  # M8.1 gate 1: the binding contract (imports, refusals, the zero-copy
+  # proof, keep-alive, exception mapping, the init-required guard).
+  add_test(NAME m8.binding_contract
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/binding_contract.py)
+  set_tests_properties(m8.binding_contract PROPERTIES TIMEOUT 120)
+
+  # M8.1 gate 2: serial equivalence against a C++ anchor driver.
+  # test_m8_anchor is a HELPER binary, not its own gate: it prints the
+  # reference values and the gate is the Python comparison against them.
+  add_executable(test_m8_anchor test_m8_anchor.cxx)
+  target_link_libraries(test_m8_anchor PRIVATE alouette_core)
+  add_dependencies(test_m8_anchor alouette_core)
+
+  add_test(NAME m8.serial_equivalence
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/serial_equivalence.py
+            $<TARGET_FILE:test_m8_anchor>)
+  set_tests_properties(m8.serial_equivalence PROPERTIES TIMEOUT 300)
+
+  # M8.1 gate 3: the CLI is reproduced from Python (same declaration,
+  # same grid/dt/steps). The CLI path is passed in as argv[1].
+  add_test(NAME m8.cli_reproduction
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_reproduction.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(m8.cli_reproduction PROPERTIES TIMEOUT 300)
+
+  # M8.2 gate 4: np-invariance of set_field/gather/lyapunov from Python.
+  # ctest gives no ordering guarantee, so the np=1 entry is a FIXTURE that
+  # writes the anchor (global field + scalars); np=2/4 require it.
+  add_test(NAME m8.rank_invariance_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py --anchor)
+  set_tests_properties(m8.rank_invariance_1 PROPERTIES
+    TIMEOUT 300 FIXTURES_SETUP m8_np1_anchor)
+  foreach(np 2 4)
+    add_test(NAME m8.rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py)
+    set_tests_properties(m8.rank_invariance_${np} PROPERTIES
+      TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor)
+  endforeach()
+
+  # M8.2 gate 5: ParaView frames written from Python, verified by the REAL
+  # VTK reader (scripts/verify_vti.sh, which is itself tested).
+  # argv[1] is the output directory (relative to the ctest CWD, build/tests).
+  add_test(NAME m8.io_from_python_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np1)
+  set_tests_properties(m8.io_from_python_1 PROPERTIES TIMEOUT 300)
+  add_test(NAME m8.io_from_python_4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4
+            ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np4)
+  set_tests_properties(m8.io_from_python_4 PROPERTIES TIMEOUT 300)
+
+  # M8.2 gate 6: checkpoint/restart from Python, including the cross-np leg
+  # (the script shells out to mpirun itself, like tests/test_checkpoint.cxx).
+  # argv[1] is the mpirun executable.
+  if(MPIEXEC_EXECUTABLE)
+    add_test(NAME m8.checkpoint_from_python
+      COMMAND ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/checkpoint_from_python.py
+              ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(m8.checkpoint_from_python PROPERTIES TIMEOUT 600)
+  endif()
+
+  # M8.2 gate 7: the embedding/shutdown contract (docs/DESIGN_M8_PYTHON.md
+  # sec 4.4): the four exit paths, each in a subprocess so exit behaviour
+  # is observable.
+  add_test(NAME m8.embedding_contract
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/embedding_contract.py)
+  set_tests_properties(m8.embedding_contract PROPERTIES TIMEOUT 300)
+
+  # examples.python_smoke: a ROT ALARM for the Python mirrors of the C++
+  # examples (HANDOVER_M8.md section 11). The C++ examples cannot rot
+  # against the library because they are build targets; the Python mirrors
+  # have no build step, so this runs every examples/*/*.py with a tiny
+  # step override and checks EXIT CODES only. Not a physics gate.
+  add_test(NAME examples.python_smoke
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "OMP_NUM_THREADS=1"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/examples_smoke.py
+            ${CMAKE_SOURCE_DIR})
+  set_tests_properties(examples.python_smoke PROPERTIES TIMEOUT 600)
 endif()

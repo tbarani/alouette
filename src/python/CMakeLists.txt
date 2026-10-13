@@ -20,7 +20,9 @@ pybind11_add_module(alouette_py
   module.cxx
   grid.cxx
   model.cxx
+  thermal.cxx
   solver.cxx
+  output.cxx
 )
 
 target_link_libraries(alouette_py

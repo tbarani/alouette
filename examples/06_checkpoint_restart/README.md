@@ -63,6 +63,30 @@ Measured (`... out_checkpoint 200`):
 The zero is the point: `0` exactly, not "small". A restart that is merely
 *close* would make a long run depend on where it was interrupted.
 
+## Python mirror
+
+[`checkpoint_restart.py`](checkpoint_restart.py) runs run A / run B / compare
+through the binding — same 64²/[0,32)² grid, same dt = 0.05, same seed, and the
+same `max |phi_A - phi_B| = 0` check. It needs the **spack-env Python** (the
+system Python has no numpy and is unsupported), with the env activated, from
+the repo root:
+
+```bash
+source /tmp/alouette_env.sh
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/06_checkpoint_restart/checkpoint_restart.py [steps]
+# defaults: 400 steps; the file lands in out_checkpoint/state.h5
+OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 2 python examples/06_checkpoint_restart/checkpoint_restart.py
+```
+
+`save_checkpoint()` / `load_checkpoint()` are collective, and the file is
+decomposition-independent — the same script runs under `mpirun` (the cross-np
+leg, write on 4 ranks / read on 1, is gated in `tests/test_checkpoint.cxx`).
+The C++ example destroys the first-half solver with a scope brace; the mirror
+uses a function boundary and prints that the state then exists only in the
+file. Its final report is the same three lines: the two clocks, the two `F`
+values, and the bit-for-bit comparison.
+
 ## Adapt it
 
 * **A long run in a queue** — call `save_checkpoint` every N steps and on

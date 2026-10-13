@@ -68,8 +68,26 @@ paraview out_grain_growth/grain_growth.pvd
 Measured (`... out_grain_growth 120`):
 
 ```
-  F(0) = 3245.99  ->  F(120) = 3168.34   (decreased)
+  F(0) = 3719.70  ->  F(120) = 3168.34   (decreased)
   the four grains shrink; `sumsq` contracts towards the grain centres
+```
+
+## Python mirror
+
+`grain_growth.py` reproduces this example through the Python binding — the
+same circular `tanh` grains built in numpy over the global grid, same
+knobs, same `F`/frame diagnostics and the same `sumsq` array in the frames
+(`argv[1]` overrides the step count; the binding does not expose the
+declared `S`, so the header line omits it). It needs the spack-env Python
+and is rank-safe as written, so `mpirun` works on it too. Run from the
+repository root so `out_grain_growth/` lands there:
+
+```bash
+source /tmp/alouette_env.sh                      # see AGENTS.md "Build / test"
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/02_grain_growth/grain_growth.py [steps]
+# defaults: out_grain_growth, 600 steps of dt = 0.1
+paraview out_grain_growth/grain_growth.pvd
 ```
 
 ## Adapt it

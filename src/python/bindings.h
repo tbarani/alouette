@@ -80,6 +80,20 @@ void bind_model(pybind11::module_& m);
 void bind_solver(pybind11::module_& m);
 
 /**
+ * \brief Bind the `alouette.OutputSeries` class. Defined in output.cxx.
+ * \param m The pybind11 module to register the class on.
+ */
+void bind_output_series(pybind11::module_& m);
+
+/**
+ * \brief Bind the `alouette.ThermalPhaseField` class. Defined in
+ *        thermal.cxx. Must run AFTER bind_model (the class derives from
+ *        Model).
+ * \param m The pybind11 module to register the class on.
+ */
+void bind_thermal_phase_field(pybind11::module_& m);
+
+/**
  * \brief Register the PySolver class with pybind11. Called by bind_solver
  *        (solver.cxx) but the declaration is here so model.cxx can
  *        reference PySolver in its derived_field method.
@@ -87,14 +101,20 @@ void bind_solver(pybind11::module_& m);
  */
 void register_py_solver(pybind11::module_& m);
 
-namespace {
-
-// The live-object counter. GIL-protected by construction (only pybind11
-// ctors and dtors touch it, both under the GIL). A static int is enough
-// at v1: free-threaded (3.14t) builds are explicitly unsupported.
-int g_live_objects = 0;
-
-}  // namespace
+/**
+ * \brief The live-object counter: ONE entity per process, shared by every
+ *        binding translation unit.
+ *
+ * INLINE (external linkage) on purpose: an anonymous-namespace variable
+ * here gave each binding TU its own copy, and the strict finalize()
+ * (module.cxx) then never saw the solvers solver.cxx/output.cxx had
+ * registered; m8.embedding_contract caught the counter reading zero with
+ * a live Solver, finalising Kokkos under it (the exact UB the contract
+ * forbids). GIL-protected by construction (only pybind11 ctors and dtors
+ * touch it, both under the GIL). Free-threaded (3.14t) builds are
+ * explicitly unsupported and not claimed.
+ */
+inline int g_live_objects = 0;
 
 /**
  * \brief Number of live Solver/OutputSeries objects across all ranks.

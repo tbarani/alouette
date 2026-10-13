@@ -179,6 +179,27 @@ int main(int argc, char** argv) {
   check(mpi_done == 0,
         "MPI still up after Runtime::finalize (we did not own it)");
 
+  // A re-init after an OWNED teardown must REFUSE with a clear exception.
+  // In this test the library owned Kokkos (MPI was up first), so the
+  // finalize() above tore down an owned runtime. Kokkos 4.7 cannot be
+  // re-initialised ("Kokkos can be initialized at most once"), so without
+  // this guard the failure mode would be an abort inside Kokkos -- found
+  // by m8.embedding_contract's cycling case.
+  {
+    bool refused = false;
+    std::string what;
+    try {
+      alouette::Runtime::init(argc, argv);
+    } catch (const std::exception& e) {
+      refused = true;
+      what = e.what();
+    }
+    check(refused,
+          "Runtime::init after an OWNED finalize() refuses (no Kokkos abort)");
+    check(what.find("terminal") != std::string::npos,
+          "the refusal explains: init/finalize is terminal");
+  }
+
   // The host application tears its own MPI down.
   MPI_Finalize();
 

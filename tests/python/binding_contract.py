@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+r"""
+\file binding_contract.py
+\brief M8 gate 1 (m8.binding_contract): the Python binding's contract --
+       the init-required guard, the exception mapping, the live zero-copy
+       view, the byte-exact scatter/gather round trip, keep_alive, and the
+       strict finalize().
+\author Tommaso Barani
+
+WHAT THIS PINS, AND WHY IT IS DEFENSIBLE. The reference is the documented
+C++ contract, not "what the code printed last time":
+
+  - the Field layout (include/alouette/core/Field.h): host-accessible
+    Kokkos storage, LayoutLeft, offset i + Nx*(j + Ny*k), i.e. exactly a
+    C-order (Nz, Ny, Nx) float64 array -- so a view wraps it with no copy;
+  - the headers' ownership rules (Solver borrows its Model; a field view
+    keeps its solver alive through the numpy base object);
+  - the generated registry: model_names() must equal the `name` fields of
+    free_energies/*.json, read from the source tree (the CLI reads the same
+    declarations, and the two front-ends must not drift);
+  - the refusals the C++ side already owns (non-positive extents, unknown
+    model, wrong scatter shape, out-of-range field index) surfacing as
+    ValueError / IndexError / RuntimeError, never as a silent truncation.
+
+THE ZERO-COPY PROOF CARRIES ITS OWN NEGATIVE CONTROL. `v += 0.25` writes
+through the view and the companion assertion reads the SOLVER's state
+through a fresh view: a "view" that secretly copied would leave the state
+unchanged, so the assertion fails exactly when the mechanism is broken.
+The scatter/gather round trip is byte-for-byte (tobytes(), not a tolerance)
+because the binding adds no arithmetic -- every double crossing the Python
+boundary is a memcpy (docs/DESIGN_M8_PYTHON.md Fact 3) -- so anything looser
+would hide a dtype, stride or offset bug.
+
+WHY A PLAIN ORDERED SCRIPT, NOT unittest. Two phases only mean something in
+a fixed position: the pre-init refusals (group 1) must run before any
+init(), and the teardown (the finalize-refusal with live objects, then the
+ThermalPhaseField surface, then dropping EVERY live object and the final
+finalize) must run last. unittest's alphabetical method ordering cannot
+express either, so this is an ordered program with a check() helper that
+prints one `ok`/`FAIL` verdict per line; the summary is the last line and a
+non-zero exit status is the verdict (HANDOVER_M8.md sec 5 gate 1).
+
+ORDERING NOTE (the work order's): groups 12 (refusal), 13 and 14 all run
+BEFORE the final finalize(), so the whole gate needs exactly one
+init/finalize cycle. There is no re-init path: Kokkos 4.7 refuses
+re-initialisation after finalize (measured: "Kokkos::initialize() has
+already been called", SIGABRT), so the script must never need a second one.
+
+SHUTDOWN SAFETY OF THE GATE ITSELF. If the strict finalize() does NOT
+refuse with live Solver objects -- the exact contract this gate checks --
+then the runtime is already down while objects that hold Kokkos views are
+still alive, and destroying them at interpreter teardown is
+Kokkos-view-after-finalize UB (measured: SIGABRT, exit 134). That crash
+would mask the verdict, so on that path the script prints the summary and
+exits with os._exit(1): the failing check stays the observable outcome.
+"""
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+import alouette
+
+# The one configuration every check below uses: spinodal_ch on a 32x32,
+# L = 2*pi plane at dt = 0.01. Small enough to run in the gate's 120 s
+# timeout many times over, large enough that the position-sensitive
+# scatter/gather round trip is not degenerate.
+NX = 32
+NY = 32
+NZ = 1
+LX = 2.0 * math.pi
+LY = 2.0 * math.pi
+DT = 0.01
+SHAPE = (NZ, NY, NX)
+
+# tests/python/binding_contract.py -> tests/python -> tests -> repo root.
+# The script is run with cwd = build/tests (the ctest default), so the
+# source tree must be located from __file__, not from the cwd.
+ROOT = Path(__file__).resolve().parents[2]
+
+_failures = []
+_checks = 0
+
+# Set when the finalize-refusal check fails: the runtime is then down with
+# Solver objects still alive, and the ordinary interpreter teardown would
+# destroy Kokkos views after Kokkos::finalize (UB). finish() consults it.
+_teardown_unsafe = False
+
+
+def check(ok, label, detail=None):
+    """Print one verdict line; record failures for the summary.
+
+    :param ok: The verdict for this check.
+    :param label: One-line description of what was checked.
+    :param detail: Extra text, printed indented, when the check fails.
+    :return: `ok`, coerced to bool.
+    """
+    global _checks
+    _checks += 1
+    if ok:
+        print("ok    " + label, flush=True)
+    else:
+        print("FAIL  " + label, flush=True)
+        if detail:
+            print("      " + str(detail), flush=True)
+        _failures.append(label)
+    return bool(ok)
+
+
+def expect_raises(exc_type, fn, label, msg_all=()):
+    """PASS when fn() raises `exc_type` whose message contains `msg_all`.
+
+    A wrong exception type or no exception at all is a FAIL with the
+    actual outcome shown; the exception (or None) is returned so the
+    caller can branch on it.
+
+    :param exc_type: The required exception class.
+    :param fn: Zero-argument callable expected to raise.
+    :param label: Check label for the verdict line.
+    :param msg_all: Substrings the message must contain.
+    :return: The exception on success, otherwise None.
+    """
+    try:
+        fn()
+    except exc_type as exc:
+        missing = [part for part in msg_all if part not in str(exc)]
+        check(not missing, label,
+              "the message lacks {0}; raised: {1}".format(missing, exc))
+        return exc
+    except Exception as exc:  # a different exception type: report, do not mask
+        check(False, label, "raised {0} instead: {1}".format(
+            type(exc).__name__, exc))
+        return None
+    check(False, label, "nothing was raised")
+    return None
+
+
+def finish():
+    """Print the gate's summary and exit (0 on PASS, non-zero on FAIL)."""
+    if _failures:
+        print("FAIL: m8.binding_contract -- {0} of {1} checks failed:".format(
+            len(_failures), _checks), flush=True)
+        for label in _failures:
+            print("      - " + label, flush=True)
+        if _teardown_unsafe:
+            print("      finalize() did not refuse with live Solver objects, so "
+                  "the runtime is already finalised; exiting with os._exit so "
+                  "destroying those live Kokkos views during interpreter "
+                  "teardown (UB -- a measured SIGABRT) cannot mask the "
+                  "verdict.", flush=True)
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
+        sys.exit(1)
+    print("PASS: m8.binding_contract -- {0} checks: init guard, exception "
+          "mapping, zero-copy view, byte-exact scatter/gather, keep_alive, "
+          "strict finalize".format(_checks), flush=True)
+    sys.exit(0)
+
+
+print("m8.binding_contract: the Python binding contract", flush=True)
+
+# --- 1. refusals before init() ----------------------------------------------
+# Model() and Grid() do not touch MPI/Kokkos and must construct before
+# init(); everything else refuses, so Kokkos is never used uninitialised.
+try:
+    model = alouette.Model("spinodal_ch")
+    grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
+    check(True, "Model() and Grid() construct before init() (no init required)")
+except Exception as exc:
+    check(False, "Model() and Grid() construct before init() (no init required)",
+          "raised {0}: {1}".format(type(exc).__name__, exc))
+    finish()
+
+expect_raises(RuntimeError, alouette.rank,
+              "rank() before init() raises RuntimeError naming init",
+              msg_all=("init",))
+expect_raises(RuntimeError, alouette.size,
+              "size() before init() raises RuntimeError")
+expect_raises(RuntimeError, lambda: alouette.Solver(grid, model, dt=DT),
+              "Solver() before init() raises RuntimeError")
+
+# --- 2. init ----------------------------------------------------------------
+try:
+    alouette.init()
+    check(True, "init() succeeds")
+except Exception as exc:
+    check(False, "init() succeeds", "raised {0}: {1}".format(
+        type(exc).__name__, exc))
+    finish()
+
+rank = alouette.rank()
+check(rank == 0, "rank() == 0",
+      "rank() returned {0}; this gate is run without mpirun".format(rank))
+size = alouette.size()
+check(size == 1, "size() == 1",
+      "size() returned {0}; the ctest entry runs without mpirun".format(size))
+
+# --- 3. the generated registry vs the declarations --------------------------
+names = alouette.model_names()
+check(isinstance(names, list) and names == sorted(names),
+      "model_names() is a sorted list")
+declared = sorted(
+    json.loads(path.read_text())["name"]
+    for path in (ROOT / "free_energies").glob("*.json"))
+check(names == declared,
+      "model_names() equals the sorted name fields of free_energies/*.json",
+      "module-only: {0}; free_energies-only: {1}".format(
+          sorted(set(names) - set(declared)),
+          sorted(set(declared) - set(names))))
+
+# --- 4. unknown model: refused, listing what exists -------------------------
+expect_raises(ValueError, lambda: alouette.Model("definitely_not_a_real_model"),
+              "Model(unknown) raises ValueError listing the available names",
+              msg_all=("spinodal_ch", "gp_fixture"))
+
+# --- 5. Grid refusals (the C++ constructor's validation, mapped) ------------
+expect_raises(ValueError, lambda: alouette.Grid(nx=0, ny=8, lx=1.0, ly=1.0),
+              "Grid(nx=0, ...) raises ValueError")
+expect_raises(ValueError, lambda: alouette.Grid(nx=8, ny=8, lx=-1.0, ly=1.0),
+              "Grid(lx=-1.0, ...) raises ValueError")
+
+# --- 6. the live zero-copy view ---------------------------------------------
+solver = alouette.Solver(grid, model, dt=DT)
+solver.set_field(0, np.full(SHAPE, 0.5))
+view = solver.field(0)
+check(view.shape == SHAPE and view.dtype == np.dtype("float64"),
+      "field(0) is a (1, 32, 32) float64 view",
+      "shape {0}, dtype {1}".format(view.shape, view.dtype))
+check(view.flags["C_CONTIGUOUS"] and view.strides == (NY * NX * 8, NX * 8, 8),
+      "field(0) has the storage's C-order strides (8192, 256, 8) bytes",
+      "c_contiguous={0}, strides={1}".format(view.flags["C_CONTIGUOUS"],
+                                             view.strides))
+view += 0.25
+check(np.array_equal(solver.field(0), np.full(SHAPE, 0.75)),
+      "writing through the view changes the solver state (live, not a copy)")
+view[0, 7, 9] = 1.0
+check(solver.field(0)[0, 7, 9] == 1.0,
+      "a single-element write-through is visible through a fresh view")
+
+# --- 7. wrong-scatter-shape refusal names BOTH shapes -----------------------
+expect_raises(ValueError, lambda: solver.set_field(0, np.zeros((NX, NY, NZ))),
+              "set_field with shape (32, 32, 1) raises ValueError naming both",
+              msg_all=("(32, 32, 1)", "(Nz, Ny, Nx)"))
+
+# --- 8. set_field -> gather round trip, byte-exact --------------------------
+ix, iy = np.meshgrid(np.arange(NX), np.arange(NY), indexing="ij")
+u = (0.5 + 0.1 * np.sin(ix) * np.cos(iy)).reshape(SHAPE)
+solver.set_field(0, u)
+gathered = solver.gather(0)
+if rank != 0:
+    check(gathered is None, "gather() returns None on a non-zero rank")
+else:
+    check(gathered is not None, "gather() returns the global array on rank 0")
+    if gathered is not None:
+        check(gathered.tobytes() == np.ascontiguousarray(u).tobytes(),
+              "set_field -> gather round trip is byte-for-byte exact")
+        check(np.array_equal(gathered, u),
+              "gather() equals the scattered array")
+        check(np.array_equal(gathered, solver.field(0)),
+              "gather() equals the live field view")
+
+# --- 9. out-of-range field indices ------------------------------------------
+expect_raises(IndexError, lambda: solver.field(7), "field(7) raises IndexError")
+expect_raises(IndexError, lambda: solver.gather(7), "gather(7) raises IndexError")
+
+# --- 10. keep_alive: the solver keeps its model alive -----------------------
+m2 = alouette.Model("spinodal_ch")
+s2 = alouette.Solver(grid, m2, dt=DT)
+del m2
+try:
+    s2.step()
+    check(s2.time() > 0.0 and s2.model().name() == "spinodal_ch",
+          "the solver keeps its model alive: step() after `del m2`")
+except Exception as exc:
+    check(False, "the solver keeps its model alive: step() after `del m2`",
+          "raised {0}: {1}".format(type(exc).__name__, exc))
+
+# --- 11. keep_alive: the view keeps its solver alive ------------------------
+v2 = s2.field(0)
+del s2
+try:
+    total = float(v2.sum())
+    before = float(v2[0, 0, 0])
+    v2[0, 0, 0] = before + 1.0
+    check(np.isfinite(total) and float(v2[0, 0, 0]) == before + 1.0,
+          "the view keeps its solver alive: sum()/write-through after `del s2`")
+except Exception as exc:
+    check(False, "the view keeps its solver alive: sum()/write-through after "
+                 "`del s2`", "raised {0}: {1}".format(type(exc).__name__, exc))
+
+# --- 12a. strict finalize() refuses while objects are live ------------------
+refused = expect_raises(RuntimeError, alouette.finalize,
+                        "finalize() with live Solver objects raises RuntimeError "
+                        "naming them",
+                        msg_all=("live", "Solver"))
+if refused is None:
+    # The refusal did not fire: finalize() has already taken the runtime
+    # down while Solver objects are still alive. The final finalize cannot
+    # be exercised from this state, and the live objects cannot be dropped
+    # (their Kokkos views would be destroyed after Kokkos::finalize).
+    _teardown_unsafe = True
+    print("      NOTE: the strict finalize() did not refuse; the runtime is "
+          "already finalised with Solver objects still alive, so the final "
+          "finalize step is skipped and this run will exit early.", flush=True)
+
+# --- 13. the hand-written ThermalPhaseField surface (no solver needed) ------
+thermal = None
+try:
+    thermal = alouette.ThermalPhaseField()
+    check(thermal.name() == "thermal_phase_field" and thermal.n_fields() == 2,
+          "ThermalPhaseField(): name 'thermal_phase_field', n_fields 2",
+          "name={0!r}, n_fields={1}".format(thermal.name(), thermal.n_fields()))
+except Exception as exc:
+    check(False, "ThermalPhaseField(): name 'thermal_phase_field', n_fields 2",
+          "raised {0}: {1}".format(type(exc).__name__, exc))
+
+# --- 14. Grid repr ----------------------------------------------------------
+check("nx=32" in str(grid), "str(Grid) reports nx=32",
+      "str(Grid) = {0!r}".format(str(grid)))
+
+# --- 12b. the final finalize, after EVERY live object is dropped ------------
+if refused is not None:
+    del view     # the views must go first: v2's base holds the second solver
+    del v2
+    del solver   # drops the first solver (and, through keep_alive, `model`)
+    if thermal is not None:
+        del thermal
+    del model
+    try:
+        alouette.finalize()
+        check(True, "final finalize() succeeds once every live object is dropped")
+    except Exception as exc:
+        check(False, "final finalize() succeeds once every live object is dropped",
+              "raised {0}: {1}".format(type(exc).__name__, exc))
+else:
+    print("      final finalize() NOT RUN: the refusal contract failed above, "
+          "so the runtime is already down and the live objects cannot be "
+          "destroyed safely.", flush=True)
+
+finish()

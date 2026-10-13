@@ -40,18 +40,19 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 
 ## The suite
 
-| # | Example | Model | Teaches |
-|---|---|---|---|
-| 01 | [spinodal_decomposition](01_spinodal_decomposition/README.md) | `spinodal_ch` (CH) | the minimal complete workflow; `add()` and `add_derived()` |
-| 02 | [grain_growth](02_grain_growth/README.md) | `grain_growth` (4-field AC) | multi-field layouts; a tanh initial condition; why `S > 0` |
-| 03 | [grand_potential](03_grand_potential/README.md) | `gp_fixture` (KKS) | a derived field (`mu`) in the frames; a two-phase window |
-| 04 | [coupled_thermal](04_coupled_thermal/README.md) | `ThermalPhaseField` | two coupled physics; derived `T` and `alpha`; the Gibbs–Thomson radius |
-| 05 | [custom_model](05_custom_model/README.md) | hand-written CH | the whole `Model` contract, for your own physics |
-| 06 | [checkpoint_restart](06_checkpoint_restart/README.md) | `spinodal_ch` | stop and continue the SAME trajectory (HDF5, any np) |
-| 07 | [parallel_output](07_parallel_output/README.md) | `spinodal_ch` | `mpirun`, the `.pvti` mosaic, and the global-index IC |
-| 08 | [three_dimensional](08_three_dimensional/README.md) | `spinodal_ch` | 3D is the general case; `host(i,j,k)` and the 2D-accessor trap |
-| 09 | [data_driven_run](09_data_driven_run/README.md) | any declared | a driver configured by the JSON alone (the CLI's pattern) |
-| 10 | [new_free_energy](10_new_free_energy/README.md) | — (a JSON) | declaring and validating a NEW free energy |
+| # | Example | Model | Teaches | Python mirror |
+|---|---|---|---|---|
+| 01 | [spinodal_decomposition](01_spinodal_decomposition/README.md) | `spinodal_ch` (CH) | the minimal complete workflow; `add()` and `add_derived()` | `spinodal_decomposition.py` |
+| 02 | [grain_growth](02_grain_growth/README.md) | `grain_growth` (4-field AC) | multi-field layouts; a tanh initial condition; why `S > 0` | `grain_growth.py` |
+| 03 | [grand_potential](03_grand_potential/README.md) | `gp_fixture` (KKS) | a derived field (`mu`) in the frames; a two-phase window | `grand_potential.py` |
+| 04 | [coupled_thermal](04_coupled_thermal/README.md) | `ThermalPhaseField` | two coupled physics; derived `T` and `alpha`; the Gibbs–Thomson radius | `coupled_thermal.py` |
+| 05 | [custom_model](05_custom_model/README.md) | hand-written CH | the whole `Model` contract, for your own physics | `custom_model.py` |
+| 06 | [checkpoint_restart](06_checkpoint_restart/README.md) | `spinodal_ch` | stop and continue the SAME trajectory (HDF5, any np) | `checkpoint_restart.py` |
+| 07 | [parallel_output](07_parallel_output/README.md) | `spinodal_ch` | `mpirun`, the `.pvti` mosaic, and the global-index IC | `parallel_output.py` |
+| 08 | [three_dimensional](08_three_dimensional/README.md) | `spinodal_ch` | 3D is the general case; `host(i,j,k)` and the 2D-accessor trap | `three_dimensional.py` |
+| 09 | [data_driven_run](09_data_driven_run/README.md) | any declared | a driver configured by the JSON alone (the CLI's pattern) | `data_driven_run.py` |
+| 10 | [new_free_energy](10_new_free_energy/README.md) | — (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
+| 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
 
 ## Build and run
 
@@ -84,6 +85,28 @@ backend otherwise runs `nproc` threads in EVERY rank. (Kokkos prints an
 
 The 2D rank ceiling is `np <= min(Nx, Ny)`; a two-axis decomposition cannot be
 written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
+
+## Python mirrors
+
+Every C++ example has a Python mirror (`<name>.py` in the same directory) that
+reproduces the same workflow through the `alouette` module — same model, grid,
+dt and printed diagnostics. They need the spack-env Python (the only supported
+interpreter) and the built module on `PYTHONPATH`:
+
+```bash
+export PYTHONPATH=$PWD/build/python
+python examples/01_spinodal_decomposition/spinodal_decomposition.py
+OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
+    python examples/07_parallel_output/parallel_output.py
+```
+
+They print rather than assert, exactly like the C++ suite, and take an optional
+step-count override as `argv[1]`. A script has no build step to rot it against
+the library, so the single ctest entry `examples.python_smoke` runs every
+mirror with a tiny step count and checks exit codes only — a rot alarm, not a
+physics gate. The same rules apply in Python (every rank runs the same calls;
+ICs live on the GLOBAL `(Nz, Ny, Nx)` grid). The API is documented in
+`AGENTS.md` ("Python interface (M8)") and gated in `tests/python/` (`m8.*`).
 
 ## Conventions the examples assume
 

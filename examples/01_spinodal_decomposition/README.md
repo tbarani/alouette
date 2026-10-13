@@ -77,6 +77,23 @@ Measured (`./build/examples/spinodal_decomposition out_spinodal 300`):
 At the default 1000 steps the pattern coarsens further; the SHAPE is the check,
 not the digits (they move with the step count).
 
+## Python mirror
+
+`spinodal_decomposition.py` runs the same workflow through the Python
+binding — same model, grid, dt, 50-step frame cadence and printed
+diagnostics; `argv[1]` overrides the step count. It needs the spack-env
+Python (the system Python has no numpy or `alouette` module) and is
+rank-safe as written, so `mpirun` works on it too. Run from the repository
+root so `out_spinodal/` lands there:
+
+```bash
+source /tmp/alouette_env.sh                      # see AGENTS.md "Build / test"
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/01_spinodal_decomposition/spinodal_decomposition.py [steps]
+# defaults: out_spinodal, 1000 steps of dt = 0.05
+paraview out_spinodal/spinodal.pvd
+```
+
 ## Adapt it
 
 * **Different physics parameters** — edit `free_energies/spinodal_ch.json` and

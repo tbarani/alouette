@@ -90,6 +90,23 @@ Equal $\mu$ in both phases is the whole point of the formulation; if your run
 shows $\mu$ jumping across the interface at equilibrium, the coupling is wrong.
 `c` should separate into ~0.70 and ~0.20 domains.
 
+## Python mirror
+
+`grand_potential.py` reproduces this example through the Python binding —
+same fixture, grid, dt, initial state and diagnostics, with `mu` in the
+frames via the model-aware `out.add_derived("mu", model)` (`argv[1]`
+overrides the step count). It needs the spack-env Python and is rank-safe
+as written, so `mpirun` works on it too. Run from the repository root so
+`out_grand_potential/` lands there:
+
+```bash
+source /tmp/alouette_env.sh                      # see AGENTS.md "Build / test"
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/03_grand_potential/grand_potential.py [steps]
+# defaults: out_grand_potential, 1000 steps of dt = 0.05
+paraview out_grand_potential/grand_potential.pvd
+```
+
 ## Adapt it
 
 * **A different alloy** — the two-phase window, the susceptibilities and the

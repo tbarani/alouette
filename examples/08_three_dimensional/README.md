@@ -61,6 +61,45 @@ In parallel: `mpirun -np 4` on this grid takes the single-axis `z` split
 example 07; the two-axis case and the writer's current refusal are in
 `docs/HEFFTE_LIMITATION.md`.
 
+## Python mirror
+
+`three_dimensional.py` is the same `48³` run through the Python binding:
+
+```bash
+source /tmp/alouette_env.sh          # the spack-env Python (see AGENTS.md)
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/08_three_dimensional/three_dimensional.py 400
+paraview out_3d/three_dimensional.pvd
+
+# in parallel (z-split, 3D .pvti mosaic -- the rules are in example 07)
+OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
+    python examples/08_three_dimensional/three_dimensional.py 400
+```
+
+Same grid, same noise amplitude (0.05 around 0) and same seed (48), same
+diagnostics; the IC is one global `(48, 48, 48)` numpy array scattered with
+`set_field` instead of the `support.h` index hash — the noise *values*
+differ from the C++ hash (this example prints, it does not compare), and
+the run is np-independent either way. **Needs the spack-env Python.**
+`argv[1]` is the step count (default 400, the C++ default).
+
+The `host(i, j)` trap cannot be reproduced from Python: the binding's views
+have no 2D accessor — `solver.field(a)` is always `(Nz, Ny, Nx)`, for a 3D
+field and for a 2D one (`(1, ny, nx)`) — so the mirror prints the view shape
+where the C++ example catches the refusal. The trap is *designed out*
+rather than caught:
+
+```
+  field view shape = (48, 48, 48) (always (Nz, Ny, Nx); the host(i,j)-on-3D trap is designed out)
+```
+
+Measured (`... three_dimensional.py 80`):
+
+```
+  F(0) = 3478.675   ->   F(80) = 2875.584   (decreased)
+  wrote 2 frames + out_3d/three_dimensional.pvd
+```
+
 ## Adapt it
 
 * **Interface resolution** — keep at least ~3 cells across

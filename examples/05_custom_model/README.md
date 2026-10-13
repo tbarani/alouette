@@ -83,6 +83,39 @@ Measured (`... out_custom_model 300`), printed by the example itself:
   max|phi - 1/2| grows 0.24 -> 0.36 as the pattern develops
 ```
 
+## Python mirror
+
+[`custom_model.py`](custom_model.py) is the closest Python route — and it
+states the limit plainly: **Python cannot hand-write a `Model`** (M8 ships no
+model trampolines, deliberately: a Python-defined model would be a kernel no
+reference is compared against, the failure mode `AGENTS.md` documents twice).
+The supported route to "your own model" is the same in both front-ends — a
+JSON declaration plus build-time codegen, constructed by name from
+`alouette.model_names()`. Needs the **spack-env Python**, with the env
+activated, from the repo root:
+
+```bash
+source /tmp/alouette_env.sh
+export PYTHONPATH=$PWD/build/python
+OMP_NUM_THREADS=1 python examples/05_custom_model/custom_model.py [steps]
+# defaults: 1000 steps of dt = 0.05 on 128^2 over [0,32)^2; frames in out_custom_model/
+```
+
+The mirror runs `spinodal_ch`, read from `free_energies/spinodal_ch.json` (name
+and parameters come from the declaration, not from a copy in the script), and
+keeps the same shape of diagnostics: the analytic reference derived from the
+declaration's parameters, `F(t)`, the conserved mean, `max |phi - 1/2|`. It
+prints the refusal for the C++ example's hand-written name
+(`alouette.Model("regular_solution_ch")` raises `ValueError` listing the
+declared names), and it says which diagnostic has no counterpart: generated
+Cahn–Hilliard models expose **no** derived fields, so there is no `mu` for the
+frames (only the grand-potential models emit `mu` — example 03). The
+regular-solution free energy itself *would* be declarable — the codegen runs
+sympy, logarithms included — what is missing is the file, which this example
+cannot add without changing the registry and the pinned codegen baseline. The
+one hand-written model Python *can* construct is `alouette.ThermalPhaseField`,
+because the binding exposes that constructor (example 04).
+
 ## Adapt it
 
 * **Your free energy** — replace `f_density()` and `dfdphi()`; **transcribe the

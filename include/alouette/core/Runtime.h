@@ -79,6 +79,12 @@ class Runtime {
    * initialisation probes the environment. A second call is a no-op, not an
    * MPI error.
    *
+   * \throws std::runtime_error If a previous finalize() tore down a runtime
+   *         THIS library owns: Kokkos 4.7 refuses re-initialisation and a
+   *         second MPI_Init after our MPI_Finalize is erroneous, so the
+   *         refusal is an exception rather than an abort inside Kokkos.
+   *         init/finalize is terminal once an owned teardown happened. When
+   *         the host owns everything, init after finalize is a legal no-op.
    * \param argc The process' argument count, forwarded by reference to
    *             MPI_Init and to the backend initialiser, as both require.
    * \param argv The process' argument vector, forwarded likewise.
