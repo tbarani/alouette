@@ -3,11 +3,10 @@
 # The Python module. Built only when ALOUETTE_BUILD_PYTHON is ON and
 # pybind11 was found (the root CMakeLists gates that).
 #
-# M8.0.3 ships a stub module that exports the Runtime surface (init,
-# finalize, rank, size) plus the generated model registry, and proves the
-# pybind11 3 x Python 3.14 x gcc 13.3 pairing in-tree. The real binding
-# lands in M8.1 (docs/DEVELOPMENT_PLAN.md sec M8; the layout decision is
-# docs/DESIGN_M8_PYTHON.md sec 4.1).
+# M8.1 ships the full binding: module (Runtime + registry), Grid, Model,
+# Solver. The binding TUs are split per class (docs/DESIGN_M8_PYTHON.md
+# sec 4.1) and each is a thin pybind11 class_<> block; module.cxx calls
+# the per-class bind_* helpers in its PYBIND11_MODULE invocation.
 #
 # Containment rule (docs/DESIGN_M8_PYTHON.md sec 4.1): <pybind11/...> is
 # included in TUs under this directory ONLY. alouette_core never sees it,
@@ -19,6 +18,9 @@
 # the TU defines PyInit_alouette -- the import name matches the file.
 pybind11_add_module(alouette_py
   module.cxx
+  grid.cxx
+  model.cxx
+  solver.cxx
 )
 
 target_link_libraries(alouette_py
@@ -35,3 +37,14 @@ set_target_properties(alouette_py PROPERTIES
 # alouette public headers (already on alouette_core PUBLIC) and the
 # generated free-energy registry header (also PUBLIC on alouette_core via
 # the build/include dir).
+#
+# FindPython3 in the spack-env context resolves the Python include dir
+# to the concretized spec's internal prefix (e.g.
+# /home/tommy/project_bis/spack/opt/spack/.../python-3.14.5-.../include/python3.14)
+# rather than the view. The actual headers live in the view at
+# .spack-env/view/include/python3.14/, and pybind11/numpy.h needs them.
+# Force the module's include path and library to the view's locations.
+target_include_directories(alouette_py PRIVATE
+  ${CMAKE_BINARY_DIR}/../.spack-env/view/include/python3.14)
+target_link_directories(alouette_py PRIVATE
+  ${CMAKE_BINARY_DIR}/../.spack-env/view/lib)

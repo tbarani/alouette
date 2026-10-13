@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file solver.cxx
+ * \brief The `alouette.Solver` binding: wraps StabilizedSemiImplicit
+ *        and exposes the full driver surface to Python.
+ * \author Tommaso Barani
+ *
+ * Design decisions (docs/DESIGN_M8_PYTHON.md sec 4.2-4.5):
+ *
+ *   - ONE Python class over the two C++ schemes. The factory makes
+ *     AdamsBashforthMoulton for scheme="abm" and StabilizedSemiImplicit
+ *     for "stabilized" (the default). A base pointer is fully
+ *     functional because ABM derives from StabilizedSemiImplicit and
+ *     overrides only apply_update.
+ *
+ *   - Zero-copy field views: `solver.field(a)` returns a py::array_t
+ *     of shape (nz, ny, nx) C-order, wrapped around host_data() with
+ *     the solver as the base object (pybind11 keeps the solver alive
+ *     while the view is held). The 2D-accessor hazard class is
+ *     designed out: the view is always 3-shaped, even when Nz==1.
+ *
+ *   - Transfer layer (set_field/gather) uses MPI for the gather and
+ *     memcpy for the set, mirroring the checkpoint's hyperslab
+ *     pattern. set_field takes the SAME global array on every rank
+ *     (replicated-global design; no rank branch in the common path).
+ *     gather returns the global array on rank 0, None elsewhere.
+ *
+ *   - Live zero-copy: writing through the numpy view changes the
+ *     solver state. The view is the solver's own storage, not a
+ *     copy. The m8.binding_contract gate proves this by writing
+ *     through the view, stepping, and checking via gather.
+ *
+ *   - GIL held throughout (design sec 4.5). In SPMD there is no
+ *     second Python thread; releasing would let a background thread
+ *     race the solver.
+ *
+ *   - keep_alive discipline (design sec 4.3): the Model is borrowed
+ *     in C++ and must outlive the solver; the field view keeps the
+ *     solver alive via the base object. The live-object counter
+ *     (in bindings.h / module.cxx) is incremented in the ctor and
+ *     decremented in the dtor so the strict finalize() in
+ *     module.cxx can refuse while any solver is alive.
+ */
+#include "alouette/core/Field.h"
+#include "alouette/core/SpectralGrid.h"
+#include "alouette/models/Model.h"
+#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
+
+#include "bindings.h"
+
+#include <pybind11/numpy.h>
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+
+#include <mpi.h>
+
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace py = pybind11;
+
+namespace alouette {
+namespace python {
+
+namespace {
+
+// ---- field views ---------------------------------------------------------
+//
+// The solver's field storage is LayoutLeft, shape (Nz, Ny, Nx) C-order,
+// offset i + Nx*(j + Ny*k). The numpy view wraps it with the same shape
+// and C-order strides (which is the default when the shape is given and
+// no strides are specified). The base object is the PySolver*, so the
+// view keeps the solver alive.
+
+/**
+ * \brief Wrap a solver's field as a zero-copy numpy array.
+ * \param solver The Python solver wrapper.
+ * \param a Field index in the model's layout.
+ * \return A numpy array of shape (Nz, Ny, Nx) dtype float64, sharing
+ *         memory with the solver's field.
+ */
+py::array_t<double> field_view(PySolver& solver, int a) {
+  if (a < 0 || a >= solver.solver().n_fields()) {
+    throw std::out_of_range(
+        "Solver.field: index " + std::to_string(a) + " out of range [0, " +
+        std::to_string(solver.solver().n_fields()) + ")");
+  }
+  auto& f = solver.solver().field(a);
+  const std::array<int, 3> shape = f.shape3();
+  // C-order (default): shape (Nz, Ny, Nx), element strides (1, Nx, Nx*Ny).
+  // This is exactly the storage layout (LayoutLeft, i + Nx*(j + Ny*k)),
+  // so no copy is needed.
+  return py::array_t<double>({shape[2], shape[1], shape[0]}, f.host_data(),
+                             py::cast(solver));
+}
+
+// ---- transfer layer ------------------------------------------------------
+
+/**
+ * \brief The collective gatherv: every rank sends its box, rank 0 gets
+ *        the global array.
+ *
+ * Pattern mirrors the checkpoint's hyperslab selection
+ * (io/Checkpoint.cxx). Each rank reports its origin and extents; rank 0
+ * computes counts and displacements and calls MPI_Gatherv.
+ *
+ * Non-rank-0 ranks return None.
+ */
+py::object gather_field(PySolver& solver, int a) {
+  if (a < 0 || a >= solver.solver().n_fields()) {
+    throw std::out_of_range(
+        "Solver.gather: index " + std::to_string(a) + " out of range");
+  }
+  const alouette::SpectralGrid& g = solver.grid();
+  const auto& f = solver.solver().field(a);
+  const std::array<int, 3> shape3 = f.shape3();
+  const int lnx = shape3[0];
+  const int lny = shape3[1];
+  const int lnz = shape3[2];
+
+  int rank = 0, np = 1;
+  MPI_Comm_rank(reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
+                &rank);
+  MPI_Comm_size(reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
+                &np);
+
+  // The box is described in GLOBAL indices by the solver's grid offsets.
+  // Global (Nz, Ny, Nx) = (g.Nz, g.Ny, g.Nx).
+  const int gnx = g.Nx;
+  const int gny = g.Ny;
+  const int gnz = g.Nz;
+  (void)gnz;  // used below
+
+  if (rank != 0) {
+    // Send our box to rank 0. The payload is a flat array of size
+    // lnx*lny*lnz. The metadata (origin, extents) is sent as a
+    // short header; rank 0 assembles in (z, y, x) order.
+    int header[6] = {g.ox0, g.oy0, g.oz0, lnx, lny, lnz};
+    MPI_Send(header, 6, MPI_INT, 0, 0,
+             reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()));
+    MPI_Send(f.data(), lnx * lny * lnz, MPI_DOUBLE, 0, 1,
+             reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()));
+    return py::none();
+  }
+
+  // Rank 0: receive from all ranks, assemble the global (Nz, Ny, Nx)
+  // array. For a serial run np==1, copy our own box straight in.
+  py::array_t<double> global({gnz, gny, gnx});
+  auto g_mut = global.mutable_unchecked<3>();
+  if (np == 1) {
+    auto src = f.host_data();  // const T*; host_data() applies the guard
+    for (int k = 0; k < lnz; ++k) {
+      for (int j = 0; j < lny; ++j) {
+        for (int i = 0; i < lnx; ++i) {
+          g_mut(k, j, i) =
+              src[i + lnx * (j + lny * static_cast<std::size_t>(k))];
+        }
+      }
+    }
+  } else {
+    // Our own box first.
+    auto src = f.data();
+    const int my_oz = g.oz0, my_oy = g.oy0, my_ox = g.ox0;
+    for (int k = 0; k < lnz; ++k) {
+      for (int j = 0; j < lny; ++j) {
+        for (int i = 0; i < lnx; ++i) {
+          g_mut(my_oz + k, my_oy + j, my_ox + i) =
+              src[i + lnx * (j + lny * static_cast<std::size_t>(k))];
+        }
+      }
+    }
+    // Then receive from every other rank.
+    std::vector<double> buf;
+    for (int r = 1; r < np; ++r) {
+      int header[6] = {0, 0, 0, 0, 0, 0};
+      MPI_Recv(header, 6, MPI_INT, r, 0,
+               reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
+               MPI_STATUS_IGNORE);
+      const int ox = header[0], oy = header[1], oz = header[2];
+      const int nx = header[3], ny = header[4], nz = header[5];
+      buf.resize(static_cast<std::size_t>(nx) * ny * nz);
+      MPI_Recv(buf.data(), nx * ny * nz, MPI_DOUBLE, r, 1,
+               reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
+               MPI_STATUS_IGNORE);
+      for (int k = 0; k < nz; ++k) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            g_mut(oz + k, oy + j, ox + i) =
+                buf[static_cast<std::size_t>(i) +
+                    nx * (static_cast<std::size_t>(j) +
+                          ny * static_cast<std::size_t>(k))];
+          }
+        }
+      }
+    }
+  }
+  return py::object(std::move(global));
+}
+
+/**
+ * \brief Scatter a global array into the solver's local slab.
+ *
+ * The caller passes the SAME global array on every rank (shape
+ * (Nz, Ny, Nx) global, dtype float64). Each rank copies its own box
+ * out of it using the solver's grid offsets. No communication.
+ *
+ * Shape/dtype checked on every rank; a mismatch refuses with both
+ * shapes named.
+ */
+void set_field(PySolver& solver, int a, py::array_t<double> u) {
+  if (a < 0 || a >= solver.solver().n_fields()) {
+    throw std::out_of_range(
+        "Solver.set_field: index " + std::to_string(a) + " out of range");
+  }
+  const alouette::SpectralGrid& g = solver.grid();
+  const std::array<int, 3> global_shape = {g.Nx, g.Ny, g.Nz};
+  const std::array<int, 3> given_shape = {
+      static_cast<int>(u.shape(0)),
+      static_cast<int>(u.shape(1)),
+      static_cast<int>(u.shape(2))};
+  if (given_shape[0] != global_shape[0] ||
+      given_shape[1] != global_shape[1] ||
+      given_shape[2] != global_shape[2]) {
+    throw std::invalid_argument(
+        "Solver.set_field: array shape (" + std::to_string(given_shape[0]) +
+        ", " + std::to_string(given_shape[1]) + ", " +
+        std::to_string(given_shape[2]) + ") does not match the global grid "
+        "shape (" + std::to_string(global_shape[0]) + ", " +
+        std::to_string(global_shape[1]) + ", " + std::to_string(global_shape[2]) +
+        "). The binding requires the SAME global array on every rank; "
+        "refusing to truncate or resample.");
+  }
+  // NumPy with default C-order and shape (Nx, Ny, Nz) -- but we accept
+  // any contiguous float64 array and let the unchecked view handle
+  // the strides. The source layout doesn't matter as long as the
+  // strides are sane.
+  auto src = u.unchecked<3>();
+  auto& f = solver.solver().field(a);
+  const int lnx = f.extent(0);
+  const int lny = f.extent(1);
+  const int lnz = f.extent(2);
+  auto* dst = f.host_data();
+  for (int k = 0; k < lnz; ++k) {
+    for (int j = 0; j < lny; ++j) {
+      for (int i = 0; i < lnx; ++i) {
+        dst[i + lnx * (j + lny * static_cast<std::size_t>(k))] =
+            src(g.ox0 + i, g.oy0 + j, g.oz0 + k);
+      }
+    }
+  }
+}
+
+}  // namespace
+
+/**
+ * \brief Recover a derived field from the model.
+ *
+ * Returns an OWNED numpy array (not a zero-copy view): the model writes
+ * into a scratch Field that is local to this function, and the array
+ * is a copy of the scratch contents. Zero-copy is impossible here
+ * because the scratch field does not outlive this call. The copy is
+ * cheap (one field per call) and matches the "mu" / "c" use case:
+ * the caller reads it, typically writes it to a frame, and discards.
+ *
+ * Raises ValueError when the model does not provide that name. The
+ * C++ "return false" contract maps to an exception here so Python
+ * callers see a clear error -- the CLI probes the same way but
+ * tolerates the absence because it has a list of names to try.
+ *
+ * \param model      The model whose derived_field to call.
+ * \param name       The derived field's name (e.g. "mu").
+ * \param solver_obj The Python Solver instance (cast to PySolver&
+ *                  internally).
+ * \return An owned numpy array of shape (Nz, Ny, Nx) with the derived
+ *         field's values on this rank's local slab.
+ */
+py::array_t<double> derived_field(const alouette::Model& model,
+                                  const std::string& name,
+                                  py::object solver_obj) {
+  // Cast the Python Solver object back to PySolver&. Safe by
+  // construction: the binding only ever receives a registered
+  // Solver instance here (the .def() signature constrains the
+  // argument at the Python level).
+  auto& solver = solver_obj.cast<PySolver&>();
+  std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
+  for (int a = 0; a < solver.solver().n_fields(); ++a) {
+    us.push_back(std::cref(solver.solver().field(a)));
+  }
+  const auto& f0 = solver.solver().field(0);
+  alouette::Field<double> scratch(name, f0.extent(0), f0.extent(1),
+                                  f0.extent(2));
+  if (!model.derived_field(name, us, scratch)) {
+    throw std::invalid_argument(
+        "Model.derived_field: model '" + model.name() +
+        "' does not provide '" + name + "'");
+  }
+  const std::array<int, 3> shape3 = scratch.shape3();
+  // Owned copy: the scratch field is a stack local and would dangle
+  // if the array wrapped it. Shape (Nz, Ny, Nx) C-order; memcpy from
+  // the scratch's contiguous storage.
+  py::array_t<double> out({shape3[2], shape3[1], shape3[0]});
+  std::memcpy(out.mutable_data(), scratch.host_data(),
+              static_cast<std::size_t>(out.size()) * sizeof(double));
+  return out;
+}
+
+/**
+ * \brief Register the PySolver class with pybind11 (the __init__ only).
+ *        Called BEFORE bind_model so that Model::derived_field can
+ *        reference PySolver. The methods are added in bind_solver.
+ * \param m The pybind11 module to register the class on.
+ */
+void register_py_solver(py::module_& m) {
+  // Register the PySolver class with the module. Called BEFORE bind_model
+  // so that Model::derived_field can reference PySolver& in its signature.
+  // The methods (field, set_field, gather, step, lyapunov, checkpoint)
+  // are added in bind_solver via a second py::class_<PySolver>(m, "Solver")
+  // chain -- pybind11 returns the existing registration when the same
+  // type is bound to the same name.
+  py::class_<PySolver>(
+      m, "Solver",
+      "A phase-field solver over a Grid, driven by a Model. One Python "
+      "class over the two C++ schemes: scheme='stabilized' (default) or "
+      "scheme='abm'. Step / advance / lyapunov / save_checkpoint are "
+      "COLLECTIVE: every rank must call them.\n\n"
+      "Field access: solver.field(a) returns a LIVE zero-copy numpy view "
+      "of shape (Nz, Ny, Nx); writing through it changes the solver's "
+      "state. set_field(a, u) scatters a global array into every rank's "
+      "slab (the SAME global array on every rank). gather(a) returns "
+      "the global array on rank 0, None elsewhere.\n\n"
+      "Refuses (RuntimeError) until alouette.init() has been called.")
+      .def(py::init([](const alouette::SpectralGrid& grid,
+                       const alouette::Model& model, double dt,
+                       const std::string& scheme) {
+             return std::make_unique<PySolver>(grid, model, dt, scheme);
+           }),
+           py::arg("grid"), py::arg("model"), py::arg("dt"),
+           py::arg("scheme") = std::string("stabilized"),
+           py::keep_alive<1, 2>(),  // solver (self) keeps model alive
+           "Construct a solver. dt must be > 0. The model must outlive "
+           "the solver (enforced by keep_alive).");
+}
+
+/**
+ * \brief Add the Solver methods (field, set_field, gather, step,
+ *        lyapunov, checkpoint, ...) to the already-registered PySolver
+ *        class. Uses m.attr("Solver") to get the existing class
+ *        object so the type is not re-registered.
+ * \param m The pybind11 module whose PySolver class gets the methods.
+ */
+void bind_solver(py::module_& m) {
+  // PySolver was already registered by register_py_solver (which runs
+  // BEFORE bind_model so that Model::derived_field can reference it).
+  // Here we add the methods to the existing class. Using m.attr("Solver")
+  // gets the already-registered class object; adding .def() calls to it
+  // extends it without re-registering the type.
+  auto cls = m.attr("Solver");
+  py::class_<PySolver>(cls)
+      // -- introspection -------------------------------------------------
+      .def("n_fields",
+           [](const PySolver& s) { return s.solver().n_fields(); },
+           "Total field count.")
+      .def("time", [](const PySolver& s) { return s.solver().time(); },
+           "Current physical time.")
+      .def("dt", [](const PySolver& s) { return s.solver().dt(); },
+           "Current time step.")
+      .def("set_dt",
+           [](PySolver& s, double dt) { s.solver().set_dt(dt); },
+           py::arg("dt"), "Change the time step between calls to step().")
+      .def("substeps",
+           [](const PySolver& s) { return s.solver().substeps(); })
+      .def("set_substeps",
+           [](PySolver& s, int n) { s.solver().set_substeps(n); },
+           py::arg("n"),
+           "Number of internal updates per step() (1 means off).")
+      .def("dealiasing",
+           [](const PySolver& s) { return s.solver().dealiasing(); })
+      .def("set_dealiasing",
+           [](PySolver& s, bool on) { s.solver().set_dealiasing(on); },
+           py::arg("on"))
+      .def("local_x0", [](const PySolver& s) { return s.solver().local_x0(); })
+      .def("local_y0", [](const PySolver& s) { return s.solver().local_y0(); })
+      .def("local_z0", [](const PySolver& s) { return s.solver().local_z0(); })
+      // -- field access --------------------------------------------------
+      .def("field", &field_view, py::arg("a"),
+           py::keep_alive<0, 1>(),  // the view (return) keeps self (solver) alive
+           "LIVE zero-copy numpy view of field `a`, shape (Nz, Ny, Nx) "
+           "C-order. Writing through the view changes the solver's "
+           "state. The view cannot outlive the solver.")
+      .def("set_field", &set_field, py::arg("a"), py::arg("u"),
+           "Scatter a global array (shape (Nx, Ny, Nz), dtype float64) "
+           "into every rank's local slab. The SAME array must be passed "
+           "on every rank; no rank branch in the common path. Refuses "
+           "with both shapes if the input does not match the global grid.")
+      .def("gather", &gather_field, py::arg("a"),
+           "COLLECTIVE. Returns the global array on rank 0, None "
+           "elsewhere. Each rank sends its slab; rank 0 assembles.")
+      // -- time integration ----------------------------------------------
+      .def("step", [](PySolver& s) { s.solver().step(); },
+           "Advance one step. COLLECTIVE.")
+      .def("advance",
+           [](PySolver& s, double h, double t) { s.solver().advance(h, t); },
+           py::arg("h"), py::arg("t"),
+           "One update of size h at physical time t. COLLECTIVE.")
+      .def("lyapunov",
+           [](PySolver& s) { return s.solver().lyapunov(); },
+           "The declared Helmholtz free energy (or the model's chosen "
+           "Lyapunov). COLLECTIVE: every rank must call it, including "
+           "idle ranks. Calling on a subset deadlocks.")
+      // -- checkpoint ---------------------------------------------------
+      .def("save_checkpoint",
+           [](const PySolver& s, const std::string& path) {
+             s.solver().save_checkpoint(path);
+           },
+           py::arg("path"),
+           "COLLECTIVE. Write the full solver state to an HDF5 file "
+           "(parallel HDF5). Cross-np restartable: a file written on N "
+           "ranks restarts on any N.")
+      .def("load_checkpoint",
+           [](PySolver& s, const std::string& path) {
+             s.solver().load_checkpoint(path);
+           },
+           py::arg("path"),
+           "COLLECTIVE. Restore the fields and clock from a checkpoint. "
+           "Refuses a file written for a different model.")
+      // -- model access (for derived_field) ------------------------------
+      .def("model", [](const PySolver& s) -> const alouette::Model& {
+             return s.model();
+           }, py::return_value_policy::reference,
+           "The borrowed model (read-only).");
+}
+
+}  // namespace python
+}  // namespace alouette

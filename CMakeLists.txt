@@ -63,6 +63,19 @@ enable_testing()
 # interpreter's headers, so the component is found in the SAME call (a
 # second find_package(Python3) would reset the found-component set), and
 # pybind11's own tools resolve their Python from these artifacts.
+#
+# In the spack-env context, FindPython3 resolves the include dir via
+# `python3.14-config --prefix`, which returns the concretized spec's
+# internal prefix (e.g. .../spack/opt/.../python-3.14.5-.../), not the
+# view. The actual headers and lib live in the view. Force the view
+# paths as cache variables so pybind11_new_tools (which links the
+# Python development library) finds them.
+set(Python3_INCLUDE_DIRS
+  "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/include/python3.14"
+  CACHE PATH "Python3 include directory (view)" FORCE)
+set(Python3_LIBRARY
+  "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/lib/libpython3.14.so"
+  CACHE FILEPATH "Python3 library (view)" FORCE)
 find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
 
 # Python bindings (M8) -------------------------------------------------------
