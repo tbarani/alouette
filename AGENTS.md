@@ -205,6 +205,14 @@ ctest --test-dir build --output-on-failure
 - Multi-rank ctest entries run through `mpirun -x OMP_NUM_THREADS=1` (np 2,3,4,8); `-np 8` needs
   `--oversubscribe` on this 4-physical-core box. See the M2 gotchas.
 
+## Commits
+
+Commit as **`tbarani <tommaso.barani@cea.fr>`** — the identity this repository's
+history uses. The repo-local git config is set to exactly that, so a plain
+`git commit` is correct: do NOT pass a `-c user.name`/`-c user.email` override.
+This box's GLOBAL git config carries a different address, and agent sessions
+that copied it instead stamped the wrong author on a run of commits.
+
 ## Licensing
 
 **GPL-3.0-or-later**, enacted (`LICENSE` at the root, `SPDX-License-Identifier` in every
