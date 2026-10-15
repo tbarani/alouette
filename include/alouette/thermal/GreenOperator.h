@@ -46,8 +46,25 @@
 namespace alouette {
 namespace thermal {
 
+/**
+ * \brief Which Green operator the cell solve inverts.
+ *
+ * WillotFD is the default (the exact inverse of the 5/7-point scheme, so
+ * the fixed point IS the discrete network); Classical is the
+ * Moulinec-Suquet continuous operator, retained behind the switch as the
+ * documented negative control (its contrast-1e4 pathology is a gate).
+ */
 enum class GreenOperatorKind { WillotFD, Classical };
 
+/**
+ * \brief The Green-operator symbol assembler for the steady scalar cell
+ *        problem.
+ *
+ * Owns the precomputed per-mode symbol fields over the local slab (one
+ * complex Field per (i, j) operator entry plus one per axis for the
+ * residual monitor) and applies them to spectral buffers. The conventions
+ * (physical vs pixel units, the k = 0 guard) are in the file header.
+ */
 class GreenOperator {
  public:
   /**
@@ -72,13 +89,36 @@ class GreenOperator {
   GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid, int d,
                 GreenOperatorKind kind, double lambda0);
 
+  /**
+   * \brief The operator kind actually assembled.
+   * \return WillotFD or Classical.
+   */
   GreenOperatorKind kind() const { return kind_; }
+  /**
+   * \brief The reference conductivity the symbols were built with.
+   * \return lambda0.
+   */
   double lambda0() const { return lambda0_; }
+  /**
+   * \brief The dimensionality.
+   * \return 2 for a 2D cell, 3 for 3D.
+   */
   int d() const { return d_; }
 
-  /// Local slab extents (for buffer sizing by the driver).
+  /**
+   * \brief Local slab extents (for buffer sizing by the driver).
+   * \return The local extent along axis 0.
+   */
   int nx() const { return sym_op_[0][0].extent(0); }
+  /**
+   * \brief Local slab extents (for buffer sizing by the driver).
+   * \return The local extent along axis 1.
+   */
   int ny() const { return sym_op_[0][0].extent(1); }
+  /**
+   * \brief Local slab extents (for buffer sizing by the driver).
+   * \return The local extent along axis 2.
+   */
   int nz() const { return sym_op_[0][0].extent(2); }
 
   /**
@@ -102,7 +142,7 @@ class GreenOperator {
    *        (-2i sin(pi n / N) * exp(-i pi n / N), per axis, dimensionless).
    *
    * The L2 norm of the convergence monitor is then
-   *   eta = sqrt(Sum_q |r_hat|^2) / (N_cells * ||<J>||_2) ,
+   *   eta = sqrt(Sum_q |r_hat|^2) / (N_cells * ||`<J>`||_2) ,
    * a dimensionless number (Parseval under the unnormalised forward
    * transform: Sum_x |r|^2 = (1/N) Sum_q |r_hat|^2). The caller does the
    * Allreduce over the local sum and the normalisation.

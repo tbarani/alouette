@@ -44,8 +44,26 @@
 namespace alouette {
 namespace thermal {
 
+/**
+ * \brief The face-conductance rule for the bond network.
+ *
+ * HarmonicMean is the derived rule (design note 3(b)): it makes the
+ * voxel-aligned laminate's series limit exact. ArithmeticMean exists only
+ * as the m4.laminate_teeth negative control -- the same derivation
+ * rejects it.
+ */
 enum class FaceRule { HarmonicMean, ArithmeticMean };
 
+/**
+ * \brief The M4 solver: the steady scalar cell problem
+ *        `div( lambda(x) (grad theta + E) ) = 0` on a periodic voxel grid.
+ *
+ * The driver owns its own FFT backend (as the integrator does), the
+ * iteration is the direct Lippmann-Schwinger fixed point in gradient form,
+ * accelerated by core::Anderson, with Willot's eta_1 (L2 form) as the
+ * convergence monitor. The conventions and the iteration order are in the
+ * file header above and in docs/DESIGN_M4_HOMOGENIZATION.md.
+ */
 class ThermalCell {
  public:
   /**
@@ -73,10 +91,16 @@ class ThermalCell {
   /// The dimensionality (2 or 3).
   int d() const;
 
-  /// The operator kind actually assembled.
+  /**
+   * \brief The operator kind actually assembled.
+   * \return WillotFD or Classical.
+   */
   GreenOperatorKind kind() const { return kind_; }
 
-  /// The reference conductivity actually used.
+  /**
+   * \brief The reference conductivity actually used.
+   * \return lambda0 (the midpoint of the field's extremes unless pinned).
+   */
   double lambda0() const { return lambda0_; }
 
   /**
@@ -104,28 +128,44 @@ class ThermalCell {
    */
   bool solve(int max_iter, double eta_tol);
 
-  /// Number of outer iterations actually run (after the last solve()).
+  /**
+   * \brief Number of outer iterations actually run (after the last solve()).
+   * \return The iteration count.
+   */
   int iterations() const { return iterations_; }
 
-  /// Last monitored eta (after the last solve()).
+  /**
+   * \brief Last monitored eta (after the last solve()).
+   * \return The convergence monitor's final value.
+   */
   double residual() const { return residual_; }
 
   /**
-   * \brief The effective-conductivity entry lambda*_{ij} = <J_i^(j)> for
-   *        the load E = e_j of the most recent solve().
+   * \brief The effective-conductivity entry `lambda*_{ij} = <J_i^(j)>` for
+   *        the load `E = e_j` of the most recent solve().
    *
    * solve() writes ONE column: for the applied unit load along axis j,
-   * every row i of column j is filled with <J_i>. The caller fills the
+   * every row i of column j is filled with `<J_i>`. The caller fills the
    * full matrix by sweeping j = 0..d-1 (set_applied_gradient, solve,
    * read). Entries in other columns hold whatever an earlier solve left
    * there -- stale by design; the sweep overwrites each column.
    *
    * Only meaningful after a successful solve().
+   *
+   * \param i The flux axis (the row).
+   * \param j The load axis (the column; must match the last applied load).
+   * \return The stored `lambda*_{ij}`.
    */
   double effective(int i, int j) const { return lambda_star_[i * 3 + j]; }
 
-  /// The mean current <J_i> (global mean over the cell, per axis).
-  /// Available after solve() for diagnostics.
+  /**
+   * \brief The mean current `<J_i>` (global mean over the cell, per axis).
+   *
+   * Available after solve() for diagnostics.
+   *
+   * \param axis The flux axis (0 .. d() - 1).
+   * \return The globally-reduced mean current along that axis.
+   */
   double mean_current(int axis) const { return mean_current_[axis]; }
 
   /// The iterate (the gradient field) along one axis, read-only.

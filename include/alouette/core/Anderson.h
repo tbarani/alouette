@@ -41,6 +41,16 @@
 namespace alouette {
 namespace core {
 
+/**
+ * \brief Anderson acceleration (AA(m)) over per-axis distributed Fields.
+ *
+ * A physics-agnostic fixed-point accelerator: the driver supplies the
+ * iterate, its image under the fixed-point map, and the residual, and this
+ * class owns the history and the small constrained least-squares solve.
+ * The rationale (the reduction budget, the KKT solve, the stagnation
+ * policy) is in the file header above; the per-method contracts are on
+ * the methods.
+ */
 class Anderson {
  public:
   /**
@@ -58,15 +68,27 @@ class Anderson {
    */
   Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm);
 
-  /// The AA(m) parameter.
+  /**
+   * \brief The AA(m) parameter.
+   * \return The history depth requested at construction.
+   */
   int m() const { return m_; }
 
-  /// Number of components (axes) the iterate carries.
+  /**
+   * \brief Number of components (axes) the iterate carries.
+   * \return The d passed to the constructor (2 or 3 for the cell problem).
+   */
   int d() const { return d_; }
 
-  /// Number of LIVE history entries (0 .. m()); the rest of the allocated
-  /// slots are stale and never read (fixed after the rewrite review caught
-  /// the old body returning the allocated size, i.e. always m()).
+  /**
+   * \brief Number of LIVE history entries (0 .. m()).
+   *
+   * The rest of the allocated slots are stale and never read (fixed after
+   * the rewrite review caught the old body returning the allocated size,
+   * i.e. always m()).
+   *
+   * \return The number of slots the next mix() may use.
+   */
   int history_size() const { return live_; }
 
   /// Clear the history; the next step starts a fresh run.
