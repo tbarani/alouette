@@ -215,8 +215,11 @@ static void print_run(const alouette::thermal::ThermalCell& cell,
 
 /// Label of the yardstick run, used in messages and the summary block.
 constexpr const char* kFdLabel = "WillotFD+AA(5) 1e4";
+/// Label of the gated negative-control run (the summary block's key).
 constexpr const char* kClassicalPlainLabel = "Classical plain 1e4";
+/// Label of the recorded (not gated) classical+AA run at contrast 1e4.
 constexpr const char* kClassicalAaLabel = "Classical+AA(5) 1e4";
+/// Label of the recorded (not gated) contrast-100 classical run.
 constexpr const char* kClassicalLowLabel = "Classical plain 1e2";
 
 /**

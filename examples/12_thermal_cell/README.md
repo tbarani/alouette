@@ -1,0 +1,283 @@
+# 12 — Steady thermal cell (M4 homogenization)
+
+**Teaches:** the M4 steady solver — no `Model`, no `dt`, no time loop: a
+conductivity field $\lambda(x)$ goes in, the effective conductivity
+$\lambda^\*$ comes out, one column per applied unit load. Two fixtures with
+analytic references: a laminate whose series/parallel limits are **exact** for
+the discrete bond network, and Willot's disk bracketed by the 2D
+Hashin–Shtrikman bounds.
+
+## The physics
+
+The steady periodic cell problem for a given voxel conductivity
+$\lambda(x)$:
+
+$$\nabla\cdot\big(\lambda(x)(\nabla\theta + E)\big) = 0,
+  \qquad \langle\theta\rangle = 0,$$
+
+$$\lambda^\*_{ij} = \big\langle \lambda\,(\nabla\theta_j + e_j)_i \big\rangle
+  = \langle J_i^{(j)} \rangle ,$$
+
+with $E = e_j$ the applied **unit** macroscopic gradients (two in 2D) and
+$J$ the flux at bond centres. The extracted matrix must be **symmetric** —
+the discrete problem is self-adjoint — and the diagonal entries are the
+effective conductivities along the two axes.
+
+The solver is the direct Lippmann–Schwinger fixed point in the **gradient**
+form (the potential $\theta$ is never stored; it exists only as the inverse
+transform inside the operator application):
+
+$$P^k_i = (\lambda_{\text{face},i} - \lambda^0)\,\varepsilon^k_i,
+  \qquad
+  \varepsilon^{k+1} = E - \tilde G^0 * P^k ,$$
+
+one FFT pair per iteration, accelerated with **Anderson AA(5)** on the
+fixed-point residual. Three design decisions are load-bearing and each is
+visible in the printed numbers:
+
+* **The face conductance is the harmonic mean** of the two adjacent voxels.
+  The 1D periodic bond network has the exact effective conductance
+  $N / \sum_b (1/g_b)$, so matching the exact series composition
+  $N / \sum_\alpha (n_\alpha/\lambda^\alpha)$ forces
+  $1/g = \tfrac12(1/\lambda^\alpha + 1/\lambda^\beta)$ — the **harmonic**
+  mean. That is what makes the voxel-aligned laminate's series limit exact
+  rather than second-order (design note §3(b)). The *arithmetic* rule is kept
+  as the documented negative control (see *Adapt it*).
+* **$\lambda^0$ is the midpoint of the field's extremes** (Willot's eq. 12).
+  For two phases the plain iteration's contraction factor is then
+  $(\lambda_{\max}-\lambda_{\min})/(\lambda_{\max}+\lambda_{\min}) < 1$ for
+  **any** contrast — stability is free; *speed* is what Anderson buys.
+* **The stopping monitor is Willot 2014's $\eta_1$** (current conservation
+  $\|\nabla\!\cdot J\|_2 / \|\langle J\rangle\|_2$), dimensionless and
+  evaluated in the *same* FFT pair as the operator application — no real-space
+  pass, no halos. There is **no dealiasing**: the fixed point *is* the
+  definition of the discrete problem (§3(f)).
+
+## The two fixtures
+
+| fixture | geometry | reference |
+|---|---|---|
+| two-layer laminate | 50/50 split at $i=32$, $\lambda = 1$ / $1000$ (contrast $10^3$) | series load $E=e_x$: the voxel-weighted **harmonic** mean = `1.998001998…`; parallel load $E=e_y$: the **arithmetic** mean = `500.5` — exact |
+| Willot's disk | radius $64\sqrt{0.25/\pi} \approx 18.054$ cells at $(32,32)$, $\lambda = 1$ / $100$ (contrast 100) | 2D **Hashin–Shtrikman bounds** around each diagonal entry, computed with the **measured** voxel fraction |
+
+Both references are recomputed *inside the example* from the voxel array,
+independently of the solver, exactly as the `m4.laminate_2d` gate does — the
+reference and the measurement share the problem's own bookkeeping. The disk
+radius is not voxel-aligned, so the realised inclusion fraction is
+$1033/4096 = 0.2522$, not $0.25$; the bounds use the measured one.
+
+For $\lambda_1 < \lambda_2$, fractions $f_1, f_2$, dimension $d$ (design note
+§3(e)):
+
+$$\lambda^-_{HS} = \lambda_1 + \frac{f_2}{\frac{1}{\lambda_2-\lambda_1}
+  + \frac{f_1}{d\,\lambda_1}},
+  \qquad
+  \lambda^+_{HS} = \lambda_2 + \frac{f_1}{\frac{1}{\lambda_1-\lambda_2}
+  + \frac{f_2}{d\,\lambda_2}}.$$
+
+At $d = 1$ both collapse to the harmonic mean and as $d \to \infty$ both tend
+to the arithmetic mean. Using the wrong $d$ *widens the bracket silently* —
+which is why the example passes the grid's actual dimension (2) and prints it.
+
+## The skeleton in `thermal_cell.cxx`
+
+The seven steps of `examples/README.md`, adapted to a steady solve — the two
+that do not apply are marked and explained in the file header:
+
+1. **model** — *N/A*: the “model” here is the conductivity field
+   $\lambda(x)$, **data** built by the caller (`Field<double>`), not a codegen
+   free energy. No JSON is involved.
+2. **grid** — `SpectralGrid2D(64, 64, 64, 64)`: the global box, $h = 1$.
+3. **solver** — `ThermalCell(grid, comm, lambda)`: `WillotFD` operator,
+   harmonic faces, midpoint reference, Anderson on. It owns its own FFT
+   backend (as the integrator does) and does not touch `time/`.
+4. **initial state** — `set_applied_gradient(E)` resets the iterate to
+   $\varepsilon = E$; a deterministic zero-mean perturbation then moves it
+   **off** the answer. That is not decoration: the parallel laminate's exact
+   solution *is* $\varepsilon = E$, so a clean start would pass vacuously
+   (design note §6).
+5. **output** — one frame of the disk's $\lambda$ and its converged gradient,
+   written **only when a directory is passed** (see *The output frame*).
+6. **time loop** — *N/A*: `solve(max_iter, eta_tol)` runs the fixed-point
+   iteration until the monitor reaches `eta_tol`. The “iteration count” is
+   this example's clock.
+7. **final report** — the $2\times2$ $\lambda^\*$ of each fixture, the exact
+   references and their deviations, the HS bounds, the iteration counts, the
+   self-adjointness line.
+
+The two loads are swept explicitly: for the applied load along axis $j$,
+`solve()` writes **column $j$** of $\lambda^\*$ (every row $i$ becomes
+$\langle J_i\rangle$), so the full matrix is two solves and a read.
+
+## Run it
+
+```bash
+# one-time per shell (AGENTS.md, "Build / test"):
+source /tmp/alouette_env.sh
+export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
+
+cmake --build build --target thermal_cell        # after the one-time configure
+./build/examples/thermal_cell                    # prints only
+./build/examples/thermal_cell out_thermal_cell   # also writes ONE frame
+```
+
+Measured (`./build/examples/thermal_cell`, np = 1, about a second at 64²):
+
+```
+thermal_cell: M4 steady cell problem, 64x64 cells, Lx = Ly = 64 (h = 1), np = 1
+   solver: WillotFD Green operator, harmonic faces, lambda0 = midpoint of the extremes (D4), Anderson AA(5)
+   this rank's slab: 64 x 64 cells, local origin (x0 = 0, y0 = 0)
+
+-- Fixture 1: two-layer laminate, 50/50 at i = 32 (lam1 = 1, lam2 = 1000, contrast 1000)
+   references from the voxel array: harmonic = 1.9980019980020318  arithmetic = 500.5
+   lambda0 (D4 midpoint of the extremes) = 500.5
+   load E = e_x  iterations = 440     eta = 9.821e-11  converged = yes
+   load E = e_y  iterations = 81      eta = 8.071e-11  converged = yes
+   lambda* = [ 1.998001998  -1.546497696e-19 ]
+             [ -2.289641044e-26  500.5 ]
+   lambda*_xx = 1.9980019980193411  vs harmonic   1.9980019980020318  (rel dev 8.663e-12)
+   lambda*_yy = 500.50000000000011  vs arithmetic 500.5  (rel dev 2.271e-16)
+   off-diagonal (a laminate carries no shear coupling): -1.546e-19  -2.290e-26
+
+-- Fixture 2: Willot's disk, r = 18.054067 cells at (32, 32), lam1 = 1, lam2 = 100 (contrast 100)
+   measured voxel fraction: f2 = 1033/4096 = 0.2521972656 (analytic target 0.25; the radius is not voxel-aligned)
+   2D Hashin-Shtrikman bounds (d = 2): HS- = 1.656759647  HS+ = 15.40715799
+   lambda0 (D4 midpoint of the extremes) = 50.5
+   load E = e_x  iterations = 139     eta = 9.120e-09  converged = yes
+   load E = e_y  iterations = 139     eta = 9.228e-09  converged = yes
+   lambda* = [ 1.663694135  -1.33370228e-12 ]
+             [ 1.573879331e-16  1.663694135 ]
+   lambda*_xx = 1.663694135 in [HS-, HS+] = [1.656759647, 15.40715799]: yes
+   lambda*_yy = 1.663694135 in [HS-, HS+] = [1.656759647, 15.40715799]: yes
+   symmetry: |lambda*_xy - lambda*_yx| = 1.334e-12 (self-adjointness, design note section 3(d))
+
+   no output directory given: nothing written (pass one as argv[1] for one frame of the disk)
+```
+
+What the numbers say, and what they do **not**:
+
+* The laminate's two limits are hit to the **solve tolerance**, not to
+  roundoff: the printed deviations ($8.7\times10^{-12}$ and
+  $2.3\times10^{-16}$) are what `eta_tol = 1e-10` leaves on the table. The
+  gate (`m4.laminate_2d`) runs at `1e-10` too and its GOLD margin is the
+  discrete answer's own exactness — the example only has to be *legible*.
+* The harmonic reference moves in its last digits with the reduction order
+  ($1/\langle1/\lambda\rangle$ is an `MPI_Allreduce` sum): `…020318` at np = 1,
+  `…020212` at np = 4. The design note's `m4.rank_invariance` row accepts
+  `lambda*` to `1e-12` for exactly this reason (the one documented non-bit
+  comparison, as in `m8.rank_invariance`).
+* The disk at contrast 100 lands just above the lower HS bound — expected for
+  a 25% low-contrast inclusion, and the bounds bracket it from far above.
+* **Iteration counts are recorded, not gated.** The series laminate takes
+  hundreds of iterations because the midpoint reference's contraction factor at
+  contrast $10^3$ is $999/1001 \approx 0.998$: stable, and slow. That is the
+  design note's point in one line — *stability is free; speed is what Anderson
+  buys* — and the gated version of the comparison is `m4.anderson`.
+
+## Parallel (`mpirun`)
+
+The example is **SPMD-safe at any np** up to the 2D ceiling
+$\min(N_x, N_y) = 64$ (it was run at np = 1, 2 and 4 while this README was
+written). The cell builds its own FFT backend internally, so the
+caller cannot ask it where this rank's slab is before constructing it; the
+example therefore builds a **probe** with the same factory the cell uses
+(`make_heffte_backend_2d_c2c`) and reads its inbox. That is a *checked*
+convention, not an assumed one: the constructor compares the $\lambda$ field's
+local extents with its own backend's box and throws a descriptive error on a
+mismatch, so a decomposition drift is loud, never a silently misindexed solve.
+Every value written into a slab is a function of the **global** index
+(`low + local`), and every reduction (the references, the inclusion count)
+is one `MPI_Allreduce` over the full grid.
+
+```bash
+OMP_NUM_THREADS=1 mpirun --oversubscribe -np 4 ./build/examples/thermal_cell out_np4
+```
+
+Measured at np = 4: identical structure and slab `64 x 16` per rank; the
+printed $\lambda^\*$ matches the np = 1 values, and the frame is written as a
+`.pvti` mosaic (`thermal_cell_000000.pvti` + per-rank pieces) — the writer
+picks `.vti` vs `.pvti` **by itself**; nothing in the driver branches on np.
+One honest caveat: the **iteration counts** of the laminate move a little with
+np (440/81 at np = 1, 449/80 at np = 2, 315/108 at np = 4) because Anderson's
+mixing weights are `MPI_Allreduce` sums whose last bits change with the rank
+count; $\lambda^\*$ is unaffected at the printed precision, and the disk's
+139/139 counts did not move at all. The design note's rank-invariance row pins
+the *fields* and $\lambda^\*$, not the counts.
+`OMP_NUM_THREADS=1` is not optional on a small box (see `examples/README.md`).
+
+## The output frame (only when you pass a directory)
+
+`OutputSeries` accepts **standalone fields**, so the steady driver needs no
+`Model` and no solver grid: the `OutputGrid` is built from the probe's slab
+origin. One frame carries three arrays:
+
+| array | what it is |
+|---|---|
+| `lambda` | the disk's voxel conductivity |
+| `eps_x`, `eps_y` | the converged gradient $\varepsilon$ of the **last** solve ($E = e_y$) |
+
+```bash
+./build/examples/thermal_cell out_thermal_cell
+./scripts/verify_vti.sh out_thermal_cell   # the real VTK reader, not a text scan
+paraview out_thermal_cell/thermal_cell.pvd
+```
+
+Both the serial `.vti` and the np = 4 `.pvti` mosaic were verified with
+`scripts/verify_vti.sh` (the real `vtkXMLImageDataReader` /
+`vtkXMLPImageDataReader`). A steady solve has no time, so the frame's timestamp
+is a formality; there is one frame and no time series.
+
+There is **no Python mirror** of this example: M4's exit gate deliberately
+excludes the CLI and the Python binding (design note D10), so the C++ driver is
+the whole interface for now.
+
+## Adapt it
+
+* **A different microstructure** — replace `fill_disk` / `fill_two_layer` with
+  any rule for the voxel field `lambda(x)`. It is **data**, not a declaration:
+  no JSON, no codegen. (Building $\lambda(\phi)$ from a phase field is M6's
+  bridge, deliberately out of scope here.)
+* **The contrast** — the constants at the top (`kLam2`, `kDiskLam2`). At
+  contrast $10^4$ the discrete operator still converges in a finite iteration
+  count (`m4.contrast_1e4`); the *continuous* operator does not (see the next
+  point).
+* **The operator kind** — `GreenOperatorKind::Classical` (the
+  Moulinec–Suquet continuous symbol $q_iq_j/|q|^2$) is the documented
+  **negative control**: at high contrast it stalls or rings at interfaces.
+  `ThermalCell` takes it as a constructor argument in place of `WillotFD`;
+  `m4.classical_negative_control` is the gated version.
+* **The face rule** — `FaceRule::ArithmeticMean` is the second negative
+  control: it breaks the laminate's series limit by an $O(1/N)$ interface
+  error per boundary (`m4.laminate_teeth`). The default, harmonic, is the
+  rule the network computation forces.
+* **Other loads** — v1 accepts **unit** loads only (exactly one component
+  1.0); the general $E$ needs the apparent conductivity, which is not what
+  the gates pin. The full matrix comes from the sweep.
+* **Tolerance and budget** — `eta_tol` is the knob that trades iterations for
+  accuracy; the monitor floors out in double precision, so do not ask for
+  $10^{-16}$ (design note §8).
+* **3D** — the cell itself is already 3D-capable (`Nz > 1` flips it to
+  $d = 3$ and the operator becomes the 7-point Laplacian); what a 3D driver
+  would need is a 3D fixture and its own reference. This example stays 2D
+  because the design note's fixtures and references are 2D first (its
+  `m4.three_d` row is the gated 3D extension).
+
+## Go deeper
+
+* `tests/test_m4_laminate_2d.cxx` (`m4.laminate_2d`), `test_m4_anderson.cxx`
+  (`m4.anderson`), `test_m4_contrast_1e4.cxx`, `test_m4_laminate_teeth.cxx`,
+  `test_m4_classical_negative_control.cxx`, `test_m4_mean_gradient.cxx` — the
+  gated versions: the laminate GOLD sample, the ≥3× Anderson factor, the
+  contrast budget, the two negative controls, and the exact
+  $\langle\varepsilon\rangle = E$ bookkeeping. The design note's §6 table is
+  the full gate set; its `m4.hs_bounds_2d` and `m4.symmetry` rows cover the
+  two diagnostics this example prints beside the solves.
+* `docs/DESIGN_M4_HOMOGENIZATION.md` — §2 the problem and the fixed point,
+  §3(b) why harmonic, §3(d) self-adjointness, §3(e) the bounds and the
+  dimension trap, §5 the decisions D1–D10, §6 the full gate list.
+* `include/alouette/thermal/ThermalCell.h` and `GreenOperator.h` — the API and
+  the two wave-number bookkeepings (physical symbols for the operator, pixel
+  units for the monitor).
+* `examples/04_coupled_thermal/` — the phase-field thermal evolution
+  (`ThermalPhaseField`); M6 is where its $\phi$ field would feed this
+  example's `lambda(x)`.

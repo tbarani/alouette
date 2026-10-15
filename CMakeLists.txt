@@ -132,7 +132,19 @@ if(ALOUETTE_BUILD_PYTHON AND pybind11_FOUND)
   add_subdirectory(src/python)
 endif()
 
-# Convenience target
+# The default suite run: the two-phase strategy (measured ~2x on this
+# 4-physical-core box, and the only safe way to use ctest's own -j here).
+# Phase 1 runs the serial bulk 4-at-a-time -- ctest's parallelism, not
+# mpirun's; every test stays single-threaded (OMP_NUM_THREADS=1 is baked
+# in, the house rule). Phase 2 runs the `mpi`-labelled entries
+# sequentially, because concurrent mpirun launches exhaust OpenMPI's slot
+# count (a second np=4 launch FAILS, it does not merely slow down) and the
+# wall-time gate m2.strong_scale needs a quiet machine. The label contract
+# lives in tests/CMakeLists.txt: every entry that involves MPI ranks at any
+# point carries LABELS mpi -- adding an MPI test means adding the label.
 add_custom_target(run-ctest
-  COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+  COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
+          ${CMAKE_CTEST_COMMAND} -j4 -LE mpi --output-on-failure
+  COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
+          ${CMAKE_CTEST_COMMAND} -L mpi --output-on-failure
   USES_TERMINAL)
