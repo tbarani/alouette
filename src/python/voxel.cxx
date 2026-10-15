@@ -227,6 +227,9 @@ void bind_voxel(py::module_& m) {
       "at(id) raises IndexError for an unmapped id: there is no default "
       "conductivity, by design (D2). Runtime-free: holding a PhaseMap never "
       "blocks alouette.finalize().")
+      .def(py::init<>(),
+           "An empty map, filled with define(id, lam) -- the inline form of "
+           "the table (the no-file counterpart of from_coeffs/from_json).")
       .def_static("from_coeffs", &alouette::voxel::PhaseMap::from_coeffs,
                   py::arg("path"),
                   "Read a Merope Coeffs.txt: line i (0-based) is the "

@@ -240,7 +240,8 @@ The gated equivalents of the Python workflow are `tests/python/voxel_pipeline.py
 
 The two fixtures above are built by `fill_two_layer` / `fill_disk`. The optional
 flags read a **Mérope** voxelization instead — the AMITEX workflow, `Zone.vtk` +
-`Coeffs.txt` — and solve the same two-load sweep on the loaded field:
+`Coeffs.txt` — and solve a **d-load sweep** (2 or 3, from the file's own shape)
+on the loaded field:
 
 ```bash
 # the AMITEX path: the file's ids go through the Coeffs.txt table
@@ -248,32 +249,55 @@ flags read a **Mérope** voxelization instead — the AMITEX workflow, `Zone.vtk
 
 # explicit id -> lambda pairs instead (JSON, see below); positional out_dir still works
 ./build/examples/thermal_cell --structure Zone.vtk --phase-map map.json out_dir
+
+# inline pairs, no file at all
+./build/examples/thermal_cell --structure Zone.vtk --lambdas 0=1.0,1=50.0
+
+# the checked-in REAL Merope file, in parallel, with frames:
+OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/thermal_cell \
+    --structure tests/reference/merope_zone64/Zone.vtk \
+    --lambdas 0=1.0,1=50.0 out_merope_np4
 ```
 
 The file defines the geometry: the grid is built **from the file**, `L = n*dx`
 per axis, because `SPACING` is the file's authority (design note §3) — the
-example prints the derivation. The file's voxels *are* the solver's cells (one
-box, origin `(0, 0, 0)`), so this path is **2D and serial, stated rather than
-hidden**: it refuses `np != 1` rather than handing every rank the same corner
-slab, and it refuses a 3D file (`nz != 1`) because the fixtures, references and
-output here are 2D. The reference for an arbitrary microstructure is the
-**Wiener bracket** $\big[1/\langle1/\lambda\rangle,\,\langle\lambda\rangle\big]$
-recomputed from the loaded array (every diagonal entry of $\lambda^\*$ must lie
-inside), and the self-adjointness line is printed as usual.
+example prints the derivation. The path is **parallel and 2D/3D**: a probe
+backend tells each rank its own slab (the backend's inbox is the only authority
+on the decomposition), each rank fills its own box through
+`voxel::fill_local`, and `np` that does not divide the split extent (y for a 2D
+file, z for a 3D one) is refused loudly on every rank. With an output directory
+the structure path writes **one frame per load** (the microstructure + that
+solve's gradient fields), so ParaView can flip through the responses; at
+`np > 1` those are `.pvti` mosaics. The reference for an arbitrary
+microstructure is the **Wiener bracket**
+$\big[1/\langle1/\lambda\rangle,\,\langle\lambda\rangle\big]$ recomputed from
+the loaded array (every diagonal entry of $\lambda^\*$ must lie inside), and
+the self-adjointness line is printed as usual. One honest footnote: a
+**voxel-aligned laminate ATTAINS both bounds** — the Wiener interval is tight
+for layered media — so on a laminate file the computed entry sits ON the
+boundary and roundoff can print it microscopically outside (a `NO` by 1e-9
+with the value matching the bound to 9 digits is the extremal case working,
+not a failure).
 
-Measured (a hand-authored 4×3×1 id file with `--coeffs`, np = 1):
+Measured (the checked-in REAL Mérope file — 64³, 20 spheres, written by Mérope
+itself, `tests/reference/merope_zone64/` — at np = 4, all three frames
+verified by the real VTK reader):
 
 ```
-thermal_cell: structure input, 4x3x1 voxels, dx/dy/dz = 0.5/0.25/0.125, SCALARS "MaterialId" (unsigned_short ids)
-   domain from the file (SPACING is the authority): Lx = 4 * 0.5 = 2, Ly = 3 * 0.25 = 0.75
-   the file's voxels ARE the solver's cells: one box, origin (0, 0, 0), serial (np = 1)
-   phase map: Coeffs.txt (11 phases)
-   phases in use: 10 distinct ids, lambda in [2, 11]
-   solver: WillotFD Green operator, harmonic faces, lambda0 = midpoint of the extremes (D4), Anderson AA(5)
-   Wiener bracket from the voxel array: harmonic = 5.117538462  arithmetic = 6.5
+thermal_cell: structure input, 64x64x64 voxels, dx/dy/dz = 1/1/1, SCALARS "MaterialId" (unsigned_short ids), d = 3
+   the file's voxels ARE the solver's cells; solving on 4 rank(s)
+   phase map: inline --lambdas (2 phases)
+   phases in use: 0 -> 1; 1 -> 50;
+   load E = e_x  iterations = 141     eta = 8.961e-09  converged = yes
+   load E = e_y  iterations = 134     eta = 9.591e-09  converged = yes
+   load E = e_z  iterations = 140     eta = 8.968e-09  converged = yes
+   lambda*_xx = 1.207927697 in [1.072666283, 4.387180328]: yes
+   lambda*_yy = 1.217518546 in [1.072666283, 4.387180328]: yes
+   lambda*_zz = 1.215196921 in [1.072666283, 4.387180328]: yes
+   symmetry: max|lambda*_ij - lambda*_ji| = 3.532e-12 (self-adjointness, design note section 3(d))
 ```
 
-What the two map flags mean, and the one caveat that matters:
+What the three map flags mean, and the one caveat that matters:
 
 * `--coeffs Coeffs.txt` is the Mérope/AMITEX convention: **line `i` (0-based)
   is the coefficient of phase `i`** (design note §2.6, `printCoeffs`), read by
@@ -281,24 +305,31 @@ What the two map flags mean, and the one caveat that matters:
 * `--phase-map map.json` takes explicit pairs —
   `{"phases": [{"id": 0, "lambda": 1.5}, ...]}` — read by
   `PhaseMap::from_json`.
+* `--lambdas "0=1.0,1=50.0"` defines the same table inline
+  (`PhaseMap::define` per pair) — the no-file form; malformed pairs and
+  non-physical values are refused at the cause.
 * **A `removeUnusedPhase` `Coeffs.txt` is not a coefficient list.** That writer
   path renumbers phases and its values are an *id map* (`phaseValues[i] = i`,
   design note §2.6, `ConvertGrix.ixx`), so `--coeffs` refuses it at the first
   line (a `0` coefficient is non-positive, and non-positive is refused) — and
   where the values all happen to be positive it would read them as
-  conductivities. Write the corresponding `--phase-map` pairs instead.
+  conductivities. Write the corresponding `--phase-map` or `--lambdas` pairs
+  instead.
 * A **real-valued** structure (`float`/`double` SCALARS; Mérope's `Pure(real)`
   voxelization bakes the coefficients per phase) is used 1:1 — the payload *is*
   $\lambda(x)$ — so a map is refused; an id structure without a map is refused
   too (there is no default conductivity, design note D2 — an unmapped id
   throws rather than poisoning the solve).
 
-The reader is exercised two ways: `tests/test_voxel_cross_read.cxx` (ctest
+The reader is exercised three ways: `tests/test_voxel_cross_read.cxx` (ctest
 `voxel.vtk_cross_read`) reads a hand-authored Merope-format BINARY file with
 **both** alouette's reader and VTK's own legacy reader — run out of process by
 `scripts/verify_voxel_vtk.sh`, which can also be used by hand on any file — and
 compares the **full** id array (not a sample); a deliberately mis-authored
-little-endian twin is the negative control. The format facts (cell-data
+little-endian twin is the negative control; and **case 2 of the same gate reads
+the file the REAL Mérope wrote** (the checked-in `Zone.vtk` above — the
+hand-authored fixture proves the reader against the spec, the real file proves
+it against the writer; see its provenance README). The format facts (cell-data
 DIMENSIONS are node counts, big-endian payload, x-fastest order) and every
 refusal are specified in `docs/DESIGN_VOXEL_INPUT.md` §2; the frozen API is
 `include/alouette/io/voxel.h`.
