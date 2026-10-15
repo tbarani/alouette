@@ -800,5 +800,10 @@ target_link_libraries(test_voxel_cross_read PRIVATE alouette_core)
 add_dependencies(test_voxel_cross_read alouette_core)
 target_include_directories(test_voxel_cross_read PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME voxel.vtk_cross_read COMMAND test_voxel_cross_read)
+# Both paths explicit: argv[1] is the script, argv[2] is the checked-in
+# REAL-Merope fixture (tests/reference/merope_zone64/). The gate compares
+# the hand-authored fixture AND the real file against the real VTK reader.
+add_test(NAME voxel.vtk_cross_read COMMAND test_voxel_cross_read
+  ${CMAKE_SOURCE_DIR}/scripts/verify_voxel_vtk.sh
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference/merope_zone64/Zone.vtk)
 set_tests_properties(voxel.vtk_cross_read PROPERTIES TIMEOUT 120)

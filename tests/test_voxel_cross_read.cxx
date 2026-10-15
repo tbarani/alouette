@@ -22,6 +22,15 @@
  * voxel over the whole array, not a sample: a permutation of the payload
  * order or a one-voxel offset must not survive.
  *
+ * CASE 2 (run_real): the same three-party comparison on the file the REAL
+ * Merope wrote -- tests/reference/merope_zone64/Zone.vtk, checked in with
+ * its provenance README and generation script. The hand-authored fixture
+ * proves the reader against the SPEC; the real file proves it against the
+ * WRITER: Merope's own header bytes (the +1 DIMENSIONS, the two-space
+ * ORIGIN, CELL_DATA, the big-endian payload) on a 64^3 structure, read
+ * back identically by VTK and by alouette, with the file's identity (the
+ * 18121 sphere voxels) pinned.
+ *
  * Two traps this file is written around, both of which cost review rounds:
  *
  *   1. LEGACY STRUCTURED-POINTS VOXEL DATA IS CELL DATA. The file's
@@ -88,6 +97,20 @@ constexpr std::size_t kVoxels =
 
 /// The script path relative to the ctest working directory (build/tests).
 constexpr const char* kDefaultScript = "../../scripts/verify_voxel_vtk.sh";
+/// The REAL Merope fixture (tests/reference/merope_zone64/; see its README):
+/// written by Merope itself, 64^3, MaterialId, 18121 voxels of phase 1.
+constexpr const char* kDefaultRealFixture =
+    "../../tests/reference/merope_zone64/Zone.vtk";
+/// The real fixture's x voxel count (pinned: the file is frozen; a different
+/// file is a new provenance, not this one).
+constexpr int kRealNx = 64;
+/// The real fixture's y voxel count.
+constexpr int kRealNy = 64;
+/// The real fixture's z voxel count.
+constexpr int kRealNz = 64;
+/// The real fixture's phase-1 (sphere) voxel count, pinned from the file
+/// (tests/reference/merope_zone64/README.md records the identity).
+constexpr long long kRealPhase1Count = 18121;
 
 /// The authored (big-endian) fixture and the mis-authored control.
 constexpr const char* kFixtureBe = "voxel_cross_read_be.vtk";
@@ -539,15 +562,149 @@ int run(const std::string& script) {
 }  // namespace
 
 /**
+ * \brief The REAL-Merope case: the checked-in Zone.vtk that Merope itself
+ *        wrote (tests/reference/merope_zone64/), read by both readers.
+ *
+ * The hand-authored fixture above proves the reader against the SPEC; this
+ * case proves it against the WRITER. Three independent parties must agree:
+ * Merope wrote the file (recorded in the fixture's README), the real VTK
+ * legacy reader reads it (the script), and alouette::voxel::read_structure
+ * reads it -- the FULL array, not samples. The endianness and the +1
+ * node-count trap are both exercised for real here: a mis-scaled or
+ * mis-decoded payload cannot agree on 262144 voxels.
+ *
+ * Local failure accounting (not the file-level check() counter): the two
+ * cases report independently, so this case's verdict names itself.
+ *
+ * \param script Path to scripts/verify_voxel_vtk.sh.
+ * \param real_path Path to the checked-in Zone.vtk.
+ * \return 0 when every check passed, 1 otherwise.
+ */
+int run_real(const std::string& script, const std::string& real_path) {
+  int failures = 0;
+  const auto check_real = [&failures](bool ok, const std::string& what) {
+    if (!ok) {
+      ++failures;
+    }
+    std::printf("  [%s] %s\n", ok ? "ok" : "FAIL", what.c_str());
+  };
+
+  std::printf("\nvoxel.vtk_cross_read, case 2: the REAL Merope fixture "
+              "(%s)\n",
+              real_path.c_str());
+
+  // ---- alouette's reader ----------------------------------------------------
+  alouette::voxel::VoxelStructure s;
+  bool read_ok = true;
+  std::string read_error;
+  try {
+    s = alouette::voxel::read_structure(real_path);
+  } catch (const std::exception& e) {
+    read_ok = false;
+    read_error = e.what();
+  }
+  check_real(read_ok, "read_structure accepts the REAL Merope file");
+  if (!read_ok) {
+    std::fprintf(stderr, "  read_structure threw: %s\n", read_error.c_str());
+    return 1;
+  }
+  std::printf("  alouette: nx=%d ny=%d nz=%d dx=%g dy=%g dz=%g scalar=\"%s\" "
+              "integral=%s n=%zu\n",
+              s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
+              s.integral ? "yes" : "no", s.voxel_count());
+  check_real(s.nx == kRealNx && s.ny == kRealNy && s.nz == kRealNz,
+             "dims are 64x64x64 (the real file's DIMENSIONS are 65 65 65: "
+             "the +1 node-count trap, exercised by the real writer)");
+  check_real(s.scalar_name == "MaterialId", "scalar name is MaterialId");
+  check_real(s.integral && s.voxel_count() ==
+                                static_cast<std::size_t>(kRealNx) * kRealNy *
+                                    kRealNz,
+             "integral payload of full length");
+
+  long long n_phase1 = 0;
+  for (const std::uint16_t id : s.ids) {
+    if (id == 1) {
+      ++n_phase1;
+    }
+  }
+  std::printf("  phase histogram: %zu matrix, %lld spheres\n",
+              s.voxel_count() - static_cast<std::size_t>(n_phase1), n_phase1);
+  check_real(n_phase1 == kRealPhase1Count,
+             "the sphere voxel count is the recorded 18121 (the file's "
+             "identity; a different count is a different fixture)");
+
+  // ---- the independent reader, out of process -------------------------------
+  const int status = run_script(script, real_path, "voxel_cross_read_real.dump.txt",
+                                "voxel_cross_read_real.err.txt");
+  const VtkDump dump = parse_dump(read_text("voxel_cross_read_real.dump.txt"));
+  check_real(status == 0, "verify_voxel_vtk.sh exits 0 on the REAL file");
+  check_real(dump.parsed, "the dump matches the script's canonical grammar");
+  if (!dump.parsed) {
+    std::fprintf(stderr, "  script stdout:\n%s\n  script stderr:\n%s\n",
+                 read_text("voxel_cross_read_real.dump.txt").c_str(),
+                 read_text("voxel_cross_read_real.err.txt").c_str());
+    return 1;
+  }
+  std::printf("  vtk:      dims %d %d %d, scalars %s, %zu voxel lines, "
+              "verdict: %s\n",
+              dump.nx, dump.ny, dump.nz, dump.scalar_name.c_str(),
+              dump.values.size(), dump.verdict.c_str());
+  check_real(dump.nx == s.nx && dump.ny == s.ny && dump.nz == s.nz,
+             "VTK dims == alouette dims");
+  check_real(dump.scalar_name == s.scalar_name,
+             "VTK scalar name == alouette's");
+  check_real(dump.verdict.rfind("PASS", 0) == 0,
+             "the script's internal consistency check passed");
+  check_real(dump.values.size() == s.voxel_count(),
+             "the dump carries one line per voxel (the FULL array)");
+
+  // ---- the full-array comparison: the two readers against each other ---------
+  std::size_t agree = 0;
+  std::size_t mismatches = 0;
+  const std::size_t n = std::min(dump.values.size(), s.voxel_count());
+  for (std::size_t p = 0; p < n; ++p) {
+    if (dump.values[p] == static_cast<long long>(s.ids[p])) {
+      ++agree;
+    } else if (mismatches == 0) {
+      std::fprintf(stderr, "  first disagreement at p=%zu: vtk=%lld "
+                   "alouette=%d\n",
+                   p, dump.values[p], static_cast<int>(s.ids[p]));
+      ++mismatches;
+    } else {
+      ++mismatches;
+    }
+  }
+  std::printf("  full array: %zu/%zu voxels agree (the REAL VTK legacy reader "
+              "== alouette::voxel::read_structure, on the file the REAL "
+              "Merope wrote)\n",
+              agree, s.voxel_count());
+  check_real(mismatches == 0 && agree == s.voxel_count(),
+             "FULL id array agreement on the REAL Merope file");
+
+  if (failures == 0) {
+    std::printf("PASS: voxel.vtk_cross_read case 2 -- two independent readers "
+                "agree on every voxel of the file the REAL Merope wrote\n");
+  } else {
+    std::fprintf(stderr,
+                 "FAIL: voxel.vtk_cross_read case 2 -- %d check(s) failed\n",
+                 failures);
+  }
+  return failures == 0 ? 0 : 1;
+}
+
+/**
  * \brief Test entry point.
- * \param argc Argument count; the optional argv[1] overrides the script path.
+ * \param argc Argument count; argv[1] optionally overrides the script path,
+ *        argv[2] the REAL-Merope fixture path (both default to the ctest-cwd
+ *        relative paths).
  * \param argv Argument vector; forwarded to alouette::Runtime::init.
  * \return 0 on success, non-zero if any check failed.
  */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   const std::string script = (argc > 1) ? argv[1] : kDefaultScript;
-  const int rc = run(script);
+  const std::string real_fixture = (argc > 2) ? argv[2] : kDefaultRealFixture;
+  const int rc = run(script) + run_real(script, real_fixture);
   alouette::Runtime::finalize();
-  return rc;
+  return rc == 0 ? 0 : 1;
 }
