@@ -383,10 +383,23 @@ Measured facts:
   Gate 2's anchor routes every product through a volatile `rounded_product()` fence
   (0 `vfmadd` in the object, measured); the full-field byte comparison remains the
   primary artifact and the scalar reductions are the second line.
-- **Mirrors**: all eleven C++ examples have Python mirrors beside them, rot-checked by
-  the one `examples.python_smoke` ctest. The only binding added for them beyond the M8
-  surface is `alouette.ThermalPhaseField(**params)` — the hand-written model is not in
-  the JSON registry, so it needed its own constructor binding.
+- **Mirrors**: all C++ examples have Python mirrors beside them (twelve since the
+  voxel input landed), rot-checked by the one `examples.python_smoke` ctest. The
+  only bindings added for them beyond the M8 surface are
+  `alouette.ThermalPhaseField(**params)` — the hand-written model is not in the
+  JSON registry, so it needed its own constructor binding.
+
+**Amendment (2026-10-16): the voxel input and `alouette.ThermalCell`.** By user
+direction the module grew the Mérope pipeline: `read_structure`,
+`VoxelStructure` (owned `ids`/`values` arrays), `PhaseMap`, `to_lambda`, and
+`ThermalCell` itself (global-array constructor with internal single-axis
+slicing, live `gradient` views, counted by the live-object counter so the
+strict `finalize()` covers it). The design authority for that surface is
+`docs/DESIGN_VOXEL_INPUT.md` §10 (decisions D9–D12); its gates
+(`voxel.python_binding`, `voxel.python_rank_invariance_{1,2,4}` — the binding's
+slice proof) are recorded there (§11), not here. The finalize/atexit messages
+and this module's docstring were updated to name `ThermalCell` among the
+counted classes.
 
 Still open, as scoped: M8b (Python-defined models, packaging, stubs, `init_from_spec`
 unification) and the M7 coupling (the zero-copy story rests on host-accessible storage;

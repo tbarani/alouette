@@ -26,8 +26,10 @@ external test-suite specification; the remaining surface is O5 (CLI diagnostics)
 TI-04's spatial half and the §12 CI tiers (`docs/M3_CONFORMANCE_AUDIT.md` §7). M8 (the Python
 interface) is implemented and gated (see "Python interface (M8)" below and
 `docs/DESIGN_M8_PYTHON.md` §8). M4 (steady thermal homogenization) is implemented and gated
-(see "M4 homogenization" below and `docs/DESIGN_M4_HOMOGENIZATION.md` §10). `ctest` is
-103/103 (~330s via the two-phase default), zero warnings under
+(see "M4 homogenization" below and `docs/DESIGN_M4_HOMOGENIZATION.md` §10). The voxelized
+microstructure input (the Mérope path, pre-M5) is implemented, gated and bound to Python (see
+"Voxel input" below and `docs/DESIGN_VOXEL_INPUT.md` §11). `ctest` is
+117/117 (~330s via the two-phase default), zero warnings under
 `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
@@ -67,9 +69,14 @@ interface) is implemented and gated (see "Python interface (M8)" below and
   `div(lambda(x)(grad theta + E)) = 0` solved by the direct Lippmann–Schwinger fixed point
   with the WillotFD Green operator (the exact inverse of the 5/7-point scheme), the
   DERIVED harmonic face rule (the voxel-aligned laminate is exact, not second order), and
-  `core::Anderson` (AA(5)) acceleration. Thirteen `m4.*` ctest entries, all green; the
+  `core::Anderson` (AA(5)) acceleration. Fourteen `m4.*` ctest entries, all green; the
   classical operator is kept behind a switch as the gated negative control and DIVERGES
-  where WillotFD converges. Design, measured outcome and the review catches:
+  where WillotFD converges. The η₁ monitor's residual symbols are the PHYSICAL backward
+  symbols — the pixel-unit form is a divergence only at isotropic h and stalled at the
+  exact fixed point on anisotropic grids (found by the voxel example with real Mérope
+  spacing, fixed, and gated by `m4.anisotropic_monitor` with disk teeth a laminate cannot
+  provide: at the laminate fixed points the residual degenerates, so both forms converge).
+  Design, measured outcome and the review catches:
   `docs/DESIGN_M4_HOMOGENIZATION.md` (§10).
 - **Verification.** The specification's tests live in `tests/test_m3_*.cxx` plus
   `tests/test_io_derived_field.cxx`, with shell gates in `scripts/check_*.sh`.
@@ -183,7 +190,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 103 tests, ~5.5 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 117 tests, ~5.5 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -520,7 +527,10 @@ open versus closed.
 ## I/O: ParaView and checkpoints
 
 ParaView is a first-class deliverable: hand-written `.vti`, parallel `.pvti` and `.pvd`, with no
-VTK dependency. Microstructure input reads VTK legacy. Checkpoints use HDF5; the per-rank
+VTK dependency. Microstructure input reads Mérope-style VTK legacy
+(`io/voxel.h`; `docs/DESIGN_VOXEL_INPUT.md` is the authority — the format is
+specified byte-by-byte from Mérope's source, and the fixtures are validated
+against the real VTK legacy reader). Checkpoints use HDF5; the per-rank
 snapshot path still writes files, so at thousands of ranks it would bottleneck. I/O sits behind
 an interface so an aggregated snapshot path (HDF5/ADIOS2) can be added.
 
@@ -879,9 +889,41 @@ M4 and M5 contractually share, hence in `core/`. Design and the measured outcome
   negative control, symmetry (|λ\*yx−λ\*xy| = 1.5e-12), mean_gradient, three_d (+`_2`:
   the z-aligned laminate puts the interface ON the slab boundary, so the halo is
   genuinely exercised), rank_invariance_{1,2,4}.
-- **The example** is `examples/12_thermal_cell` (target `thermal_cell`). It has NO
-  Python mirror: the cell solver is not bound (a Python exposure would be an M8b-style
-  follow-up).
+- **The example** is `examples/12_thermal_cell` (target `thermal_cell`). It has a Python
+  mirror (`thermal_cell.py`) — the cell solver is bound (the voxel-input amendment,
+  `docs/DESIGN_VOXEL_INPUT.md` §10); the mirror writes no frame because the Python
+  `OutputSeries` binds Solver fields only.
+
+## Voxel input (`io/voxel.h`, the Mérope path)
+
+Voxelized microstructures load into the cell solver: `read_structure(path)` (VTK legacy,
+BINARY big-endian or ASCII) → `PhaseMap` (`from_coeffs` = Mérope's `Coeffs.txt`, line i =
+phase i, or `from_json` pairs) → `fill_local` (explicit box origin; the field IS the slab,
+extents from `shape3()`) → `ThermalCell`. The authority is `docs/DESIGN_VOXEL_INPUT.md`:
+the format is specified byte-by-byte from Mérope's source (commit `6aaaa00`, every fact
+cited), the AMITEX workflow (`Zone.vtk` + `Coeffs.txt`) is the model. The Python surface
+(§10): `read_structure`, `PhaseMap`, `to_lambda`, `alouette.ThermalCell` — the binding's
+rank/size slicing is proven by `voxel.python_rank_invariance_{1,2,4}`.
+
+- **The file's DIMENSIONS are NODE counts (voxels + 1)**; `CELL_DATA` is the authoritative
+  voxel count and must equal `(DIM_x−1)·(DIM_y−1)·max(DIM_z−1, 1)` (the z-rule is the 2D
+  case: a `DIMENSIONS x y 1` file is `(x, y, 1)` voxels). The payload is x-fastest C order
+  — the same layout as `Field` storage, so no transpose — and BINARY is big-endian.
+- **An unmapped id throws inside `fill_local`** (the production path), never a default: a
+  silent λ would poison the cell solve invisibly. Same for a hand-built `VoxelStructure`
+  whose payload length disagrees with its dims (UB turned into a named refusal).
+- **The reader is serial and MPI-free** (D1): any rank reads; distribution is explicit.
+  Every `voxel.*` gate's fixture is hand-authored bytes with provenance comments, and
+  `voxel.vtk_cross_read` validates them against the REAL VTK legacy reader
+  (`scripts/verify_voxel_vtk.sh`, cell data not point data).
+- **The gates** (13 `voxel.*` + the pipeline): read_binary/read_ascii (the two parsers
+  compared on the same content), merope_semantics (the refusals), phase_map, fill_local
+  (the offset teeth — non-degenerate fixtures; the physics gate is offset-BLIND by design),
+  fill_local_mpi_{2,4}, thermal_cell (file bytes → the pinned laminate values, both
+  directions, noisy-iterate), vtk_cross_read, python_binding, python_rank_invariance.
+- **Exception mapping in Python**: value-shaped refusals (enums, shapes, non-physical
+  values) → ValueError; index-shaped (a bad axis/field index) → IndexError;
+  `std::out_of_range` → IndexError naming the id.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 

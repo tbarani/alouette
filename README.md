@@ -88,7 +88,7 @@ export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
 # 2. Configure, build, test.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
-cmake --build build --target run-ctest           # 103 tests, ~5.5 min (two-phase default)
+cmake --build build --target run-ctest           # 117 tests, ~5.5 min (two-phase default)
 ```
 
 Run a simulation and look at it:
@@ -289,7 +289,7 @@ declarations. `scripts/check_codegen_refusals.sh` fails if a refusal stops firin
 
 ## Status
 
-**M0–M2 closed; M3, M8 and M4 implemented and gated.** `ctest` is 103/103 (~5.5 min
+**M0–M2 closed; M3, M8, M4 and the voxel input implemented and gated.** `ctest` is 117/117 (~5.5 min
 via the two-phase default), warning-free under `-Wall -Wextra`.
 
 | | |
@@ -300,7 +300,8 @@ via the two-phase default), warning-free under `-Wall -Wextra`.
 | M3 | grand-potential, gated 2D first, audited against an external test-suite specification; what is established and what remains (CLI diagnostics, two conformance items, the spatial half of TI-04, the CI tiers) are recorded in `docs/M3_CONFORMANCE_AUDIT.md` |
 | Thermal / phase-field | coupled thermal/phase-field with latent heat and a phase-dependent conductivity, gated by its own tests; the 1D Stefan case closes as a machinery validation, its physical closing recorded as an open item |
 | M8 | the Python interface: live zero-copy numpy views, SPMD collectives, bit-exact rank invariance, the real VTK reader on Python-written frames |
-| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; 13 gates incl. the classical-operator negative control (it diverges where the FD operator converges in 297 iterations) |
+| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; 14 gates incl. the classical-operator negative control (it diverges where the FD operator converges in 297 iterations) and the anisotropic-monitor cover |
+| Voxel input | Mérope voxelizations load into the cell solver (`Zone.vtk` + `Coeffs.txt`, the AMITEX thermal workflow): the format specified from Mérope's source, the reader + phase map + slab fill, the real VTK legacy reader as the independent check, and the pipeline gate landing on the pinned laminate physics; the whole path also runs from Python |
 | M5–M7 | elastic homogenization + MGIS, effective properties, GPU |
 
 **Explicitly not claimed.** There is no GPU on the development machine and only 4 physical

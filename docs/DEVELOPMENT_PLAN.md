@@ -441,7 +441,8 @@ listed surface (`ThermalPhaseField(**params)`, needed by the example-04 mirror).
 executed outcome, the §4.4 amendment and the four defects the gates caught before
 release: `DESIGN_M8_PYTHON.md` §8.
 
-**Status: executed; the gate table green** (2026-10-15). All thirteen `m4.*` ctest
+**Status: executed; the gate table green** (2026-10-15; amended 2026-10-16). All
+fourteen `m4.*` ctest
 entries pass: the laminate limits are EXACT (8.7e-12), Anderson is measured 6.78×
 (gate ≥3×), contrast 1e4 holds the pre-registered ≤3× budget at 2.32 (modest headroom,
 flagged), the classical negative control DIVERGES where the FD operator converges in
@@ -449,7 +450,19 @@ flagged), the classical negative control DIVERGES where the FD operator converge
 genuinely exercises the first halo. The measured table, the six review catches and the
 pinning: `docs/DESIGN_M4_HOMOGENIZATION.md` §10. Infrastructure that landed with the
 close-out: the two-phase default suite run (`run-ctest`, ctest labels `mpi`), measured
-~2× here.
+~2× here. The 2026-10-16 amendment: the pixel-unit η₁ monitor was a latent bug on
+anisotropic grids (stalled at the exact fixed point; every gate ran isotropic h = 1),
+fixed to the physical backward symbols and gated by `m4.anisotropic_monitor`
+(the M4 note's §10 postscript has the story and the numbers).
+
+**Voxelized microstructure input** (2026-10-16, by user direction, pre-M5):
+Mérope voxelizations (`Zone.vtk` + `Coeffs.txt`, the AMITEX thermal workflow)
+load into the cell solver — `read_structure` → `PhaseMap` → `fill_local` →
+`ThermalCell` — from C++ and from Python (`alouette.ThermalCell` bound, with
+`voxel.python_rank_invariance_{1,2,4}` as the binding's slice proof). The format
+is specified byte-by-byte from Mérope's source in `docs/DESIGN_VOXEL_INPUT.md`
+(the design authority; §11 has the executed outcome), fourteen new ctest entries
+(117/117 total).
 
 - **Bindings.** pybind11 from spack (`py-pybind11@3`; the env Python is 3.14.5 and
   pybind11 2.13.x supports at most Python 3.13, so **verify the version pairing at

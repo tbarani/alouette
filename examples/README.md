@@ -53,7 +53,7 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 09 | [data_driven_run](09_data_driven_run/README.md) | any declared | a driver configured by the JSON alone (the CLI's pattern) | `data_driven_run.py` |
 | 10 | [new_free_energy](10_new_free_energy/README.md) | — (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
-| 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one ParaView frame | — (not bound) |
+| 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one ParaView frame; `--structure` reads a Mérope voxelization | `thermal_cell.py` |
 
 ## Build and run
 
@@ -91,9 +91,9 @@ written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
 
 Every C++ example has a Python mirror (`<name>.py` in the same directory) that
 reproduces the same workflow through the `alouette` module — same model, grid,
-dt and printed diagnostics — except `12_thermal_cell`, whose solver is not
-exposed to Python (the mirrors are an M8 deliverable; the cell solver predates
-any binding of it). They need the spack-env Python (the only supported
+dt and printed diagnostics. (`12_thermal_cell`'s mirror prints the physics but
+writes no frame: the Python `OutputSeries` binds Solver fields, and the cell is
+not a Solver — the mirror's header says why.) They need the spack-env Python (the only supported
 interpreter) and the built module on `PYTHONPATH`:
 
 ```bash

@@ -473,4 +473,24 @@ documented on the accessor.
 
 Still open, as scoped: M5 inherits the operator *pattern* in `mechanics/` (the tensor
 Lippmann–Schwinger is a new class, not a shared one); the multi-axis halo refusal stays
-in force (D9); Python exposure of the cell solver and the CLI are not in the exit gate.
+in force (D9). Python exposure of the cell solver and the CLI were not in the exit
+gate — the Python exposure has since landed by user direction (the voxel-input
+amendment, `docs/DESIGN_VOXEL_INPUT.md` §10).
+
+**Postscript (2026-10-16): the pixel-unit monitor was a bug, found outside M4.**
+Section 3(c)'s "pixel-unit symbols for the stop monitor" was only meaningful as a
+*separate bookkeeping* from the operator's physical symbols — and on anisotropic grids
+the pixel-unit residual is NOT a divergence: the per-axis `h_a·kb_a` scaling stalls
+η at ~10⁻² AT the exact fixed point (the physical divergence there is roundoff) while
+λ\* stays correct, so an anisotropic Mérope file burned its whole iteration budget
+reporting `converged = no`. Every m4 gate runs h = 1 isotropic — the two forms are
+bit-identical there — which is exactly why the gate table never saw it. Found by the
+voxel example with real Mérope spacing (the cross-read fixer's quantitative proof:
+physical form 3.4e-16 vs monitor form 2.97e-2 at one stalled iterate); fixed by
+switching the residual symbols to the physical `willot_kstar` (no isotropic pin
+moved); gated by `m4.anisotropic_monitor`, whose author then PROVED the originally
+specified laminate fixture has no regression teeth (at the laminate fixed points
+the residual degenerates and both forms converge) and added the disk fixture — the
+old form stalls at η = 9.4e-2 / 4.8e-2 after 2000 iterations where the physical form
+converges in 348 / ~145. D6's amendment: one bookkeeping, physical units throughout;
+"pixel-unit" survives only as the h = 1 reading of Willot's isotropic η₁.
