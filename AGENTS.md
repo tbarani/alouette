@@ -25,7 +25,9 @@ M0–M2 are closed. M3 (grand-potential) is implemented and conformance-audited 
 external test-suite specification; the remaining surface is O5 (CLI diagnostics), CO-01/CO-03,
 TI-04's spatial half and the §12 CI tiers (`docs/M3_CONFORMANCE_AUDIT.md` §7). M8 (the Python
 interface) is implemented and gated (see "Python interface (M8)" below and
-`docs/DESIGN_M8_PYTHON.md` §8). `ctest` is 90/90 (~525s), zero warnings under
+`docs/DESIGN_M8_PYTHON.md` §8). M4 (steady thermal homogenization) is implemented and gated
+(see "M4 homogenization" below and `docs/DESIGN_M4_HOMOGENIZATION.md` §10). `ctest` is
+103/103 (~330s via the two-phase default), zero warnings under
 `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
@@ -61,6 +63,14 @@ interface) is implemented and gated (see "Python interface (M8)" below and
     `docs/DESIGN_M3_VARIABLE_MOBILITY.md`; the conservation caveat (the variable path's k = 0
     density mode is the aliasing of the chain-rule assembly, not zero by construction) is
     measured in that test, not assumed.
+- **M4 (thermal homogenization).** Implemented and gated: the steady scalar cell problem
+  `div(lambda(x)(grad theta + E)) = 0` solved by the direct Lippmann–Schwinger fixed point
+  with the WillotFD Green operator (the exact inverse of the 5/7-point scheme), the
+  DERIVED harmonic face rule (the voxel-aligned laminate is exact, not second order), and
+  `core::Anderson` (AA(5)) acceleration. Thirteen `m4.*` ctest entries, all green; the
+  classical operator is kept behind a switch as the gated negative control and DIVERGES
+  where WillotFD converges. Design, measured outcome and the review catches:
+  `docs/DESIGN_M4_HOMOGENIZATION.md` (§10).
 - **Verification.** The specification's tests live in `tests/test_m3_*.cxx` plus
   `tests/test_io_derived_field.cxx`, with shell gates in `scripts/check_*.sh`.
   `scripts/report_m3.sh` writes `build/m3_results.json` in the spec §13 schema. Everything not
@@ -173,8 +183,16 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-ctest --test-dir build --output-on-failure
+cmake --build build --target run-ctest           # the DEFAULT suite run: 103 tests, ~5.5 min
 ```
+
+`run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
+ctest's own `-j` on this box): the serial bulk runs 4-at-a-time, then the `mpi`-labelled
+entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot count
+(the second np=4 launch FAILS, it does not merely slow), and the wall-time gate
+`m2.strong_scale` needs a quiet machine. The label contract is in `tests/CMakeLists.txt`:
+**adding an MPI test means adding `LABELS mpi`**. The plain
+`ctest --test-dir build --output-on-failure` also works (~9 min).
 
 - **One test:** `ctest --test-dir build -R <name> -V` (names: `ctest -N`).
 - **Examples live in `examples/`** (built by default, NOT ctest gates): one
@@ -193,6 +211,8 @@ ctest --test-dir build --output-on-failure
 - **Export `OMP_NUM_THREADS=1` for the whole suite run**, not only for the `mpirun` entries
   (which already pass `-x OMP_NUM_THREADS=1`): a serial entry otherwise lets Kokkos spawn one
   thread per core, which thrashes this 4-core box and makes timing-sensitive entries flake.
+  The `run-ctest` default bakes it in; the parallelism of the fast run is ctest's own `-j4`,
+  never the tests' threads.
 - Doxygen gate: `./scripts/check_docs.sh` (must print PASS).
 - `/tmp/alouette_env.sh` is cleared by reboot. Regenerate it.
 - Free-energy codegen runs at build time (needs `py-sympy`); generated sources land in
@@ -240,8 +260,9 @@ If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and d
 
 - `core → fft → models|thermal|mechanics → time → io → cli`; codegen in
   `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
-  `thermal/` and `mechanics/` do not exist yet (M4/M5). The tree today is `core`, `fft`,
-  `models`, `time`, `io`, `cli`, `python` (M8: a leaf that links the whole core, never the
+  `thermal/` is M4 (the steady cell solver; see "M4 homogenization" below); `mechanics/` does
+  not exist yet (M5). The tree today is `core`, `fft`, `models`, `thermal`, `time`, `io`,
+  `cli`, `python` (M8: a leaf that links the whole core, never the
   reverse — no `pybind11.h` outside `src/python/`, and the module never includes
   `HeffteBackend.h`).
 - **3D is the general case; 2D is `Nz = 1`.** One integrator, one codegen and one FFT layer
@@ -807,6 +828,60 @@ Rules that cost time when missed:
   inconsistent with `field()`/`gather()`, and a pybind11 numpy view built without a base
   object (a silent COPY, so callable-derived frames carried zeros). Each fix has a
   comment at its site.
+
+## M4 homogenization (`thermal/`, `core/Anderson`)
+
+The steady scalar cell problem — `div(λ(x)(∇θ + E)) = 0` on a periodic voxel grid,
+effective `λ*_{ij} = ⟨λ(∇θ_j + e_j)⟩_i` — solved by the direct Lippmann–Schwinger fixed
+point with the **WillotFD Green operator** (the exact inverse of the 5/7-point scheme, so
+the fixed point IS the discrete network). The classical Moulinec–Suquet operator stays
+behind `GreenOperatorKind::Classical` as the gated negative control: it DIVERGES
+(non-finite) at contrast 1e4 within 3× the FD budget, and even at contrast 100 plain —
+Anderson does not rescue it, so the operator, not the accelerator, is the culprit.
+The face rule is the **harmonic mean** of adjacent voxels — derived, not stylistic: it
+makes the voxel-aligned laminate's series limit EXACT (`m4.laminate_2d` pins it at
+8.7e-12; `m4.laminate_teeth` shows the arithmetic rule misses by 3.2e-2). Acceleration is
+`alouette::core::Anderson` (AA(5), one `MPI_Allreduce` per step and per mix) — the piece
+M4 and M5 contractually share, hence in `core/`. Design and the measured outcome:
+`docs/DESIGN_M4_HOMOGENIZATION.md` (§10).
+
+- **The API**: `ThermalCell(grid, comm, lambda_voxels, kind, face_rule, lambda_ref,
+  use_anderson)`; `set_applied_gradient` (unit loads only, v1) → `solve(max_iter,
+  eta_tol)` → `effective(i,j)` (ONE column per load — sweep j to fill the matrix),
+  `mean_current`, `iterations`, `residual`, `gradient(axis)` (non-const for noisy ICs:
+  the gates start noisy so a solve must FIND the answer, not start on it). λ⁰ defaults
+  to the midpoint of the field's extremes (unconditionally stable for two phases;
+  stability is free, Anderson buys speed — measured 6.78× vs the plain scheme).
+- **Two wave-number bookkeepings, stated separately**: the operator and λ* use PHYSICAL
+  symbols (so the gradient and the effective conductivity come out in physical units);
+  the stopping monitor (Willot's η₁, L2 form) uses PIXEL-UNIT symbols, so it is a
+  dimensionless, literature-comparable number.
+- **The first real-space stencil** lives here: the face precompute exchanges one ghost
+  slice along the single split axis, at construction only. Multi-axis decompositions
+  are REFUSED (a loud throw, not a partial halo). The exchange is a ring shift (send to
+  one neighbour, receive from the other, same phase) — the naive same-neighbour
+  `MPI_Sendrecv` pairing is a circular-wait DEADLOCK (measured; the fixer that caught
+  the orchestrator's spec bug is credited in the code).
+- **k = 0 carries the load**: the operator's symbols vanish there, and the rank owning
+  global mode (0,0,0) pins `ε̂(0) = N·E` after every operator application, so ⟨ε⟩ = E
+  exactly at every iteration (`m4.mean_gradient`; 3.4e-15 worst measured). A writable
+  iterate can leave the spectral copy stale — `solve()` re-forwards defensively.
+- **Rank invariance is bit-exact only on the PLAIN scheme with a FIXED iteration count**
+  (`use_anderson=false`, `eta_tol=0`, `max_iter=50`): Anderson's Gram matrix is an
+  `MPI_SUM` whose order changes with np, and a tolerance stop could flip at the
+  boundary — a fixed schedule removes the decision. The gates reassemble the global
+  fields from per-rank slabs and `memcmp` against the np=1 anchor; λ\* (also an
+  `MPI_SUM`) compares at 1e-12 against the MATRIX's magnitude scale — the structural
+  zeros (cross terms ~1e-15) make a pure relative bound ill-posed (measured).
+- **Gates** (13 `m4.*` ctest entries): laminate_2d, laminate_teeth, hs_bounds_2d (d=2
+  bounds at the MEASURED voxel fraction; the dimension trap carries unit asserts),
+  anderson, contrast_1e4 (297/128 = 2.32 ≤ 3 — modest headroom, flagged), the classical
+  negative control, symmetry (|λ\*yx−λ\*xy| = 1.5e-12), mean_gradient, three_d (+`_2`:
+  the z-aligned laminate puts the interface ON the slab boundary, so the halo is
+  genuinely exercised), rank_invariance_{1,2,4}.
+- **The example** is `examples/12_thermal_cell` (target `thermal_cell`). It has NO
+  Python mirror: the cell solver is not bound (a Python exposure would be an M8b-style
+  follow-up).
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 

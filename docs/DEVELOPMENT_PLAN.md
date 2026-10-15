@@ -441,6 +441,16 @@ listed surface (`ThermalPhaseField(**params)`, needed by the example-04 mirror).
 executed outcome, the §4.4 amendment and the four defects the gates caught before
 release: `DESIGN_M8_PYTHON.md` §8.
 
+**Status: executed; the gate table green** (2026-10-15). All thirteen `m4.*` ctest
+entries pass: the laminate limits are EXACT (8.7e-12), Anderson is measured 6.78×
+(gate ≥3×), contrast 1e4 holds the pre-registered ≤3× budget at 2.32 (modest headroom,
+flagged), the classical negative control DIVERGES where the FD operator converges in
+297 iterations, rank invariance is bit-exact on the plain scheme, and the 3D np=2 run
+genuinely exercises the first halo. The measured table, the six review catches and the
+pinning: `docs/DESIGN_M4_HOMOGENIZATION.md` §10. Infrastructure that landed with the
+close-out: the two-phase default suite run (`run-ctest`, ctest labels `mpi`), measured
+~2× here.
+
 - **Bindings.** pybind11 from spack (`py-pybind11@3`; the env Python is 3.14.5 and
   pybind11 2.13.x supports at most Python 3.13, so **verify the version pairing at
   M8.0 and do not assume it**). numpy (spack `py-numpy`, 2.x) is the array boundary.

@@ -9,8 +9,10 @@ differentiated symbolically by sympy, so no derivative is ever hand-coded. A han
 derivative is a silent bug that produces plausible-looking physics.
 
 - **Physics.** Cahn–Hilliard, multi-phase grain growth (multi-order-parameter Allen–Cahn),
-  grand-potential (KKS/Plapp), coupled thermal/phase-field with latent heat. Planned next:
-  steady thermal and elastic homogenization.
+  grand-potential (KKS/Plapp), coupled thermal/phase-field with latent heat. Steady
+  thermal homogenization ships: the effective conductivity of periodic voxel cells,
+  with the exact discrete answer on laminates and Hashin–Shtrikman–bounded inclusions.
+  Planned next: elastic homogenization.
 - **Method.** Pseudospectral (FFT) in space, stabilized semi-implicit in time, 2/3-rule
   dealiasing, finite-difference Green operators for mechanics.
 - **Stack.** C++20, MPI (heFFTe pencil decomposition over FFTW3), Kokkos for portability,
@@ -86,7 +88,7 @@ export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
 # 2. Configure, build, test.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
-ctest --test-dir build --output-on-failure      # 90 tests, ~9 min
+cmake --build build --target run-ctest           # 103 tests, ~5.5 min (two-phase default)
 ```
 
 Run a simulation and look at it:
@@ -133,11 +135,12 @@ python examples/11_python_bindings/run.py
 
 ## Examples
 
-Eleven runnable, documented drivers live in `examples/`, one directory each with a
+Twelve runnable, documented drivers live in `examples/`, one directory each with a
 `README.md` presenting the physics, the equations solved, and what to change. They print
 rather than assert, so they are deliberately not ctest gates; the gated versions of the
 same workflows live in `tests/`. `examples/README.md` is the index and the seven-step
-skeleton they all share. Every example also has a Python mirror (`<name>.py` beside it).
+skeleton they all share. Every example also has a Python mirror (`<name>.py` beside it)
+except `12_thermal_cell` — the cell solver is not exposed to Python.
 
 ```bash
 ./build/examples/spinodal_decomposition            # the minimal complete workflow
@@ -286,8 +289,8 @@ declarations. `scripts/check_codegen_refusals.sh` fails if a refusal stops firin
 
 ## Status
 
-**M0–M2 closed; M3 implemented and conformance-audited.** `ctest` is 78/78 (~8 min),
-warning-free under `-Wall -Wextra`.
+**M0–M2 closed; M3, M8 and M4 implemented and gated.** `ctest` is 103/103 (~5.5 min
+via the two-phase default), warning-free under `-Wall -Wextra`.
 
 | | |
 |---|---|
@@ -296,7 +299,9 @@ warning-free under `-Wall -Wextra`.
 | M2 (amended) | two-axis 3D decomposition lifted the rank ceiling from `np ≤ Nz` to `np ≤ min(Ny·Nz, Nx·Nz, Nx·Ny)` |
 | M3 | grand-potential, gated 2D first, audited against an external test-suite specification; what is established and what remains (CLI diagnostics, two conformance items, the spatial half of TI-04, the CI tiers) are recorded in `docs/M3_CONFORMANCE_AUDIT.md` |
 | Thermal / phase-field | coupled thermal/phase-field with latent heat and a phase-dependent conductivity, gated by its own tests; the 1D Stefan case closes as a machinery validation, its physical closing recorded as an open item |
-| M4–M8 | thermal homogenization, elasticity + MGIS, effective properties, GPU, Python interface |
+| M8 | the Python interface: live zero-copy numpy views, SPMD collectives, bit-exact rank invariance, the real VTK reader on Python-written frames |
+| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; 13 gates incl. the classical-operator negative control (it diverges where the FD operator converges in 297 iterations) |
+| M5–M7 | elastic homogenization + MGIS, effective properties, GPU |
 
 **Explicitly not claimed.** There is no GPU on the development machine and only 4 physical
 cores, so the GPU path (M7) and the thousands-of-cores weak-scaling gate are **open and

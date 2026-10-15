@@ -1,8 +1,10 @@
 # M4 design note: scalar steady thermal homogenization (the Green-operator pilot)
 
-**Status:** approved (2026-10-15). See §7 for the ten decisions and their consequences.
-M4 is unblocked; implementation may start. D1 was revised after review: v1 proposed one
-`mechanics/` module; the revision keeps the reserved `thermal/` + `mechanics/` split.
+**Status:** implemented and gated (2026-10-15). §10 records the executed outcome: the
+measured gate table, the pinning, the six review catches and the measured deviations.
+See §7 for the ten decisions and their consequences. D1 was revised after review: v1
+proposed one `mechanics/` module; the revision keeps the reserved `thermal/` +
+`mechanics/` split.
 **Author:** Tommaso Barani.
 **Contract:** `DEVELOPMENT_PLAN.md` §M4 and its gate list.
 **References:** Moulinec & Suquet 1994, 1998; Michel, Moulinec & Suquet 2001; Willot 2014
@@ -406,3 +408,69 @@ No time dependence (steady cells only). No `λ(φ)` bridge, no composite voxels 
 tensor elasticity, no MGIS (M5). No GPU and no ≥1024-rank claims. No CLI or Python in
 the exit gate. No new free energies (the conductivity field is *data*, not a generated
 model). The integrator, the FFT layer, and the codegen are untouched.
+
+## 10. Executed outcome (2026-10-15)
+
+**Status: implemented and gated.** All thirteen `m4.*` ctest entries are green; the
+full suite is 103/103 through the new two-phase default (`run-ctest`: the serial bulk
+at `ctest -j4`, the `mpi`-labelled entries sequential — an infrastructure change that
+landed with this close-out, measured ~2× on this box, and the only safe way to use
+ctest's own `-j` here: concurrent `mpirun` launches exhaust OpenMPI's slot count).
+Zero warnings under `-Wall -Wextra`, Doxygen warning-clean.
+
+The measured gate table:
+
+| gate | measured |
+|---|---|
+| `laminate_2d` | series = the voxel harmonic mean, parallel = the arithmetic mean, both EXACT: worst rel **8.7e-12** against the pre-registered 1e-8; ⟨ε⟩=E at 1.5e-15; AA(5) counts 19/15 (contrast 10), 440/81 (1e3), 1375/323 (5-layer) |
+| `laminate_teeth` | the harmonic build hits (8.7e-12); the arithmetic build lands on the network prediction 2.0621881179478643 (6.25e-12) and MISSES the harmonic reference by **3.2e-2** — the 1e-3 detectability floor beaten 32× |
+| `hs_bounds_2d` | all six solves (contrasts 10/100/1e4 × both loads) inside the d=2 bounds at the MEASURED voxel fraction; the dimension trap carries the d=1/d→∞ unit asserts |
+| `anderson` | AA(5) 139 vs plain 942 on the contrast-100 disk: **6.78×** (gate ≥3×); λ* agreement 1.44e-10 |
+| `contrast_1e4` | n(1e4)=297 vs n(100)=128: ratio **2.32 ≤ 3** — passes with MODEST HEADROOM (~77% of the budget consumed); the pin is recorded, the pre-registration kept |
+| `classical_negative_control` | the plain classical operator is NON-FINITE within 3·n_fd = 891 at 1e4; recorded: classical+AA(5) also non-finite in budget (the operator is the culprit, not the accelerator), and plain classical diverges even at contrast 100 within 20000 — stronger than the literature's "slow" (Willot's 15 621 was with the optimal σ⁰) |
+| `symmetry` | \|λ*yx − λ*xy\| = **1.50e-12** against the limit C·η·λ2 = 8.13e-6; measured ratio 1.85e-6 → **C = 10 kept**; the raster anisotropy \|λ*xx−λ*yy\|/λ*xx = 4.8e-12, recorded |
+| `mean_gradient` | ⟨ε⟩ = E on both disk loads and the 5-layer laminate: worst **3.44e-15** against 1e-12 |
+| `three_d` (+`_2`) | the 3D laminate exact (harmonic 200/101, arithmetic 50.5, fractions counted); the 25% sphere inside the d=3 bounds at the measured fraction 0.2490; at np=2 the z-aligned interface sits ON the slab boundary — the halo genuinely exercised |
+| `rank_invariance_{1,2,4}` | the plain-scheme fields BIT-IDENTICAL to the np=1 anchor at np=2 and np=4 (32 768 bytes memcmp'd); λ* within 1.6e-15 of the bound |
+
+Cross-validation, unplanned and free: the two disk rasterizations (integer-centre and
+cell-centre) each reproduce EXACTLY across independently written gates — λ*xx =
+1.6636941349716186 in both `anderson` and `hs_bounds_2d` (integer-centre, 1033 voxels),
+1.6507201879080198 in both `symmetry` and `contrast_1e4` (cell-centre, 1020 voxels):
+two files, one number, per family.
+
+The six review catches, each credited at its site:
+
+1. **The orchestrator's Sendrecv spec was a circular-wait deadlock** (each rank's first
+   call waits on a message its neighbour only sends in its second); the driver fixer's
+   ring shift is the deadlock-free pattern.
+2. **Two compile defects in `ThermalCell.h`** (an invalid elaborated-type-specifier
+   member of an incomplete type; a duplicate member name colliding with the monitor) —
+   caught by the laminate-gate fixer's syntax check before anything linked.
+3. **The first Anderson draft's stagnation path zeroed the entry it had just stored**
+   (plus a self-move and m² Allreduces per mix); the rewrite fixes all three and cuts
+   the reduction budget to one per step and per mix.
+4. **`test_m4_mean_gradient`'s `fill_five_layer` dropped the exemplar's `x0 = x1`
+   advance**: columns 16..63 were NEVER WRITTEN — an uninitialized medium on 3/4 of
+   the domain that diverged (η = 8.56 after 20 000) while the mean checks still passed.
+   Found by the isolation-probe method (isolation → exact replication → the project's
+   own `-march` flags); the lesson — the checksum comparisons covered `eps` but never
+   the `lambda` field — is recorded in the test.
+5. **The orchestrator's `hs_bounds` spec was numerically impossible** (a 1e-12
+   asymptotic equality at d=1000, where the finite-d residual is 4.6e-3 — this note's
+   own "tolerance below the floor" trap, §8); implemented as a widening check at
+   d=1000 and the equality at d=1e18. The spec author accepts the correction.
+6. **The `laminate_teeth` prompt carried a mental-arithmetic slip** ("~2.0636"); the
+   network prediction is 2.0621881179478643, and the gate measured it to 6.25e-12.
+
+Measured deviations, documented at their sites: the rank-invariance λ* bound is applied
+against the matrix's magnitude scale (the structural-zero cross terms make a pure
+relative bound ill-posed — measured rel 0.6–1.35 on a 1e-15 residue); both disk
+rasterization conventions stand, each pinned by its own cross-validation; the 3D
+mean-gradient tolerance is 1e-10 (its own summation floor over 64³ is ~2.4e-12,
+measured); the λ* column semantics (`effective(i,j)` is one column per load) are
+documented on the accessor.
+
+Still open, as scoped: M5 inherits the operator *pattern* in `mechanics/` (the tensor
+Lippmann–Schwinger is a new class, not a shared one); the multi-axis halo refusal stays
+in force (D9); Python exposure of the cell solver and the CLI are not in the exit gate.
