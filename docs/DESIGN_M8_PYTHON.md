@@ -394,10 +394,13 @@ direction the module grew the Mérope pipeline: `read_structure`,
 `VoxelStructure` (owned `ids`/`values` arrays), `PhaseMap`, `to_lambda`, and
 `ThermalCell` itself (global-array constructor with internal single-axis
 slicing, live `gradient` views, counted by the live-object counter so the
-strict `finalize()` covers it). The design authority for that surface is
-`docs/DESIGN_VOXEL_INPUT.md` §10 (decisions D9–D12); its gates
-(`voxel.python_binding`, `voxel.python_rank_invariance_{1,2,4}` — the binding's
-slice proof) are recorded there (§11), not here. The finalize/atexit messages
+strict `finalize()` covers it) — and, later the same day, the grayscale-PNG
+reader `read_png_gray` (same `VoxelStructure` contract; gray value = phase
+id). The design authority for that surface is
+`docs/DESIGN_VOXEL_INPUT.md` §10 (decisions D9–D12) and §12 (the PNG
+amendment); its gates (`voxel.python_binding` — extended with the PNG case —
+and `voxel.python_rank_invariance_{1,2,4}` — the binding's slice proof) are
+recorded there (§11), not here. The finalize/atexit messages
 and this module's docstring were updated to name `ThermalCell` among the
 counted classes.
 

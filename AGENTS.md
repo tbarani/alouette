@@ -29,7 +29,7 @@ interface) is implemented and gated (see "Python interface (M8)" below and
 (see "M4 homogenization" below and `docs/DESIGN_M4_HOMOGENIZATION.md` §10). The voxelized
 microstructure input (the Mérope path, pre-M5) is implemented, gated and bound to Python (see
 "Voxel input" below and `docs/DESIGN_VOXEL_INPUT.md` §11). `ctest` is
-117/117 (~330s via the two-phase default), zero warnings under
+119/119 (~330s via the two-phase default), zero warnings under
 `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
@@ -160,6 +160,12 @@ this reason.
   `HDF5_IS_PARALLEL=ON`).
 - MKL single-node FFTW3 works but exports **zero `fftw_mpi_*` symbols**. MKL is not needed
   (heFFTe + spack FFTW3 is the FFT stack); it is an optional heFFTe backend only.
+- **The view's `libz` is zlib-ng in compat mode** (`libz.so.1.3.1.zlib-ng` beside a
+  standard `zlib.h`): the symbols the PNG reader uses (`crc32`, `inflate`,
+  `inflateInit_`, `zlibVersion`) are present unmangled (measured) — the opposite of the
+  MKL case, so `find_package(ZLIB)` resolving inside the view is safe and expected
+  (measured: it does). `/usr/include/zlib.h` also exists, so keep
+  `CMAKE_PREFIX_PATH` view-first.
 - `tfel` / `mgis` are installed (M4+ dep, not on the current critical path); Fortran bindings
   make `tfel` slow to build.
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
@@ -190,7 +196,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 117 tests, ~5.5 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 119 tests, ~5.5 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -527,10 +533,12 @@ open versus closed.
 ## I/O: ParaView and checkpoints
 
 ParaView is a first-class deliverable: hand-written `.vti`, parallel `.pvti` and `.pvd`, with no
-VTK dependency. Microstructure input reads Mérope-style VTK legacy
-(`io/voxel.h`; `docs/DESIGN_VOXEL_INPUT.md` is the authority — the format is
-specified byte-by-byte from Mérope's source, and the fixtures are validated
-against the real VTK legacy reader). Checkpoints use HDF5; the per-rank
+VTK dependency. Microstructure input reads Mérope-style VTK legacy and
+grayscale PNG images
+(`io/voxel.h`, `io/png.h`; `docs/DESIGN_VOXEL_INPUT.md` is the authority —
+both formats are specified byte-by-byte, and the fixtures are validated
+against the real VTK reader and against PIL respectively). Checkpoints use
+HDF5; the per-rank
 snapshot path still writes files, so at thousands of ranks it would bottleneck. I/O sits behind
 an interface so an aggregated snapshot path (HDF5/ADIOS2) can be added.
 
@@ -921,6 +929,17 @@ rank/size slicing is proven by `voxel.python_rank_invariance_{1,2,4}`.
   (the offset teeth — non-degenerate fixtures; the physics gate is offset-BLIND by design),
   fill_local_mpi_{2,4}, thermal_cell (file bytes → the pinned laminate values, both
   directions, noisy-iterate), vtk_cross_read, python_binding, python_rank_invariance.
+- **Grayscale PNG input** (`io/png.h`, §12): a hand-written PNG decoder (chunks parsed
+  directly; zlib for the deflate — the view's libz is zlib-ng compat, symbol-measured;
+  the only new CMake dep) for 8/16-bit grayscale, non-interlaced. **The gray value IS
+  the phase id** — a label image stays a label image; an intensity image refuses loudly
+  through D2. All five PNG filters are gated (PIL only emits {1,2}; the generator plants
+  0/3/4 itself), multi-IDAT and ancillary chunks are load-bearing fixtures, and the
+  cross-read is PIL (`scripts/verify_png_gray.py`, self-tested: it must reject the
+  corrupted fixture). The frontends print a **characteristics summary** after reading
+  (dims, bit depth via `scalar_name` Gray8/Gray16, per-phase surface fractions
+  decreasing). Gates: `voxel.png_read`, `voxel.png_thermal_cell` (the m4 laminate
+  anchors through the PNG pipeline), plus the binding case in `voxel.python_binding`.
 - **Exception mapping in Python**: value-shaped refusals (enums, shapes, non-physical
   values) → ValueError; index-shaped (a bad axis/field index) → IndexError;
   `std::out_of_range` → IndexError naming the id.

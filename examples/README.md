@@ -53,7 +53,7 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 09 | [data_driven_run](09_data_driven_run/README.md) | any declared | a driver configured by the JSON alone (the CLI's pattern) | `data_driven_run.py` |
 | 10 | [new_free_energy](10_new_free_energy/README.md) | — (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
-| 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one ParaView frame; `--structure` reads a Mérope voxelization | `thermal_cell.py` |
+| 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary) | `thermal_cell.py` |
 
 ## Build and run
 

@@ -450,90 +450,169 @@ converged on all three loads (η ≈ 9e-11, ~130 iterations) with
 λ\* = diag(1.208, 1.218, 1.215) inside the Wiener bracket, near-isotropic as
 the random-sphere RVE requires, symmetry 1.6e-13.
 
-## 10. Amendment (v1.2, by user direction): the Python exposure
+## 12. Amendment (v1.3, by user direction): grayscale PNG input
 
-**Scope, set by the user on 2026-10-16:** the M8 module grows the voxel path —
-`read_structure`, `PhaseMap`, the λ assembly, and `ThermalCell` itself — so
-Python runs the end-to-end MEROPÉ → λ\* pipeline. This overturns D8's original
-"no Python in the exit gate" clause and the M4 note's "the cell solver is not
-bound": `examples/12_thermal_cell` gains its Python mirror, and the
-every-example-has-a-mirror rule holds again with no exception. The binding layer
-follows every M8 rule (docs/DESIGN_M8_PYTHON.md): pybind11 confined to
-`src/python/`, the GIL held through every call, the strict `finalize()` honoured,
-SPMD collectives, ONE array convention.
+**Scope, set by the user on 2026-10-16:** a reader for 2D grayscale PNGs as
+computational geometry for the 2D homogenization — a segmented microstructure
+image (e.g. an SEM segmentation exported as PNG) is a phase field — **plus a
+characteristics summary of what was read** (dimensions, bit depth, and each
+phase's surface fraction, decreasingly ordered).
 
-**Decisions:**
+**Semantics — gray value = phase id, directly (no renumbering).** An 8-bit
+image yields ids 0..255, a 16-bit one 0..65535 — the `uint16` id space
+exactly, so a label image stays a label image and a black/white segmentation
+is the two phases `{0, 255}`. The alternative (renumber the distinct grays to
+0, 1, 2...) is rejected: a one-pixel edit could silently renumber every phase,
+and the house rule is that the MAP assigns meaning, never a hidden heuristic
+(D5). The `PhaseMap` refuses unmapped grays through the ordinary D2 path. The
+semantics are gated by a **negative control**: a map covering only `{0, 1}`
+on the 0/255 fixture must refuse, naming 255 — a renumbering decoder would
+fill it happily, so the refusal IS the proof that nothing was renumbered.
 
-- **D9 — the array convention is THE M8 convention: `(Nz, Ny, Nx)` C-order.**
-  `ids`/`values` return as arrays of that shape (the payload order IS that
-  layout — §2.3 — so no transpose); `to_lambda` returns the owned GLOBAL array;
-  `ThermalCell(grid, lam)` takes the SAME global array on every rank and slices
-  its own slab internally (the `set_field` precedent, replicated-global). The
-  slice derives the box from rank/size under the single-axis convention the m4
-  gates pin (2D splits y, 3D splits z); the binding refuses `np` that does not
-  divide the split extent LOUDLY, before construction (the m4 gates' own
-  refusal), and a multi-axis decomposition is refused by `ThermalCell` itself.
-  **The np>1 gate is the proof that this arithmetic matches the backend's actual
-  decomposition** — a wrong slice is invisible at np=1 and must fail the
-  pipeline at np=2/4, so the rank-invariance gate runs the FULL pipeline, not
-  just the fill.
-- **D10 — owned copies for structure data, live views for solver state.**
-  `ids`/`values`/`to_lambda` return OWNED arrays (the deliberate opposite of
-  `Solver.field()`'s live view: a file read is DATA, not state — mutating a
-  returned array must not corrupt the structure, and the gate pins that).
-  `gradient(axis)` returns a LIVE local-slab view with a base object keeping
-  the cell alive (the `m8.binding_contract` zero-copy proof pattern): the
-  noisy-iterate discipline must be reachable from Python, or the parallel
-  laminate gate would pass vacuously there too.
-- **D11 — the live-object counter counts `PyThermalCell`** (it holds
-  Kokkos/MPI/FFT state; `finalize()` must refuse while it lives).
-  `VoxelStructure` and `PhaseMap` are runtime-free data and are NOT counted —
-  touchable after `finalize()`, like a gathered numpy array.
-- **D12 — `set_applied_gradient(axis)` binds the v1 unit-load contract as an
-  int axis.** The C++ 3-vector form accepts non-unit loads only to throw; the
-  int refuses by construction. Enums are strings (the `scheme=` precedent):
-  `kind="willot_fd"|"classical"`, `face_rule="harmonic"|"arithmetic"`;
-  `lambda_ref=None` is the NaN midpoint default. Exception mapping, stated
-  precisely: VALUE-shaped refusals (unknown enum strings, wrong array shapes,
-  non-physical values, `np ∤ extent`) surface as ValueError; INDEX-shaped
-  refusals (a bad axis, a bad field index) as IndexError — the
-  `set_field`-index precedent; `std::out_of_range` from the C++ core maps to
-  IndexError per the M8 rule (an unmapped id names the id).
+**Format scope — stated, not hidden:** grayscale (PNG color type 0) at 8 or
+16 bits, non-interlaced (interlace byte 0; a value > 1 is its own refusal).
+Refused with the reason: color, palette and alpha images (convert to
+grayscale first); 1/2/4-bit depths (the packed-bit filtering is real
+complexity for little value; convert); Adam7 interlacing; chunk CRC
+mismatches; truncated or corrupt zlib streams; a filter byte outside 0..4;
+zero extents. **A hand-written decoder**, in the house tradition of the
+hand-written VTK reader: the PNG chunks are parsed directly and the IDAT
+stream is inflated with `zlib` — the one new CMake dependency
+(`find_package(ZLIB)`; measured: `libhdf5.so`'s `DT_NEEDED` already loads
+`libz.so.1` dynamically, so no new library enters the process; the view's
+`libz` is zlib-ng in compat mode, symbol set measured — `crc32`, `inflate`,
+`inflateInit_`, `zlibVersion` all present unmangled, the opposite of the MKL
+case; zlib's licence is GPL-3-compatible, no licensing impact). No image
+library is linked.
 
-**The API (bound surface):**
+**THE DECODE CONTRACT (pinned here; the frozen header defers to this note):**
 
-```python
-s   = alouette.read_structure("Zone.vtk")
-s.nx, s.ny, s.nz          # voxel dims
-s.dx, s.dy, s.dz          # spacing
-s.scalar_name, s.integral
-s.ids                     # (Nz, Ny, Nx) uint16, owned   [integral structures]
-s.values                  # (Nz, Ny, Nx) float64, owned [real structures]
-pm  = alouette.PhaseMap.from_coeffs("Coeffs.txt")   # or .from_json(path)
-pm.define(3, 15.0); pm.at(3); pm.covers(3); len(pm)
-lam = s.to_lambda(pm)     # integral: through the map (unmapped id -> the M8-mapped
-                          # exception for out_of_range, i.e. IndexError, naming the id)
-lam = s.to_lambda()       # real: 1:1 (integral-without-map refused)
-grid = alouette.Grid(nx=s.nx, ny=s.ny, nz=s.nz,
-                     lx=s.nx*s.dx, ly=s.ny*s.dy, lz=s.nz*s.dz)
-cell = alouette.ThermalCell(grid, lam, kind="willot_fd", face_rule="harmonic",
-                            lambda_ref=None, use_anderson=True)
-cell.set_applied_gradient(0)                 # E = e_x (v1: unit loads only)
-ok   = cell.solve(max_iter=2000, eta_tol=1e-10)   # COLLECTIVE: every rank
-cell.effective(i, j); cell.mean_current(i); cell.iterations(); cell.residual()
-cell.gradient(axis)     # LIVE local-slab view (noisy ICs; keeps the cell alive)
-```
+- Chunks: big-endian length (`<= 2^31-1`; a declared length exceeding the
+  remaining file refuses), type, data, CRC. **The CRC is `crc32(0,
+  type || data)`** compared against the stored big-endian value, checked
+  before the chunk is used.
+- **IHDR: the first chunk, exactly 13 bytes, unique.** Trailing bytes after
+  IEND contradict the file and are refused (the over-long-payload rule of
+  §2, same decision, same reason).
+- **IDAT: at least one, consecutive, concatenated before inflation.** A
+  decoder that assumes a single chunk fails *falsely* on libpng's default
+  8-KB IDAT chunking — any non-trivial real file is multi-IDAT, so this is
+  the contract's most load-bearing sentence. Zero-length IDAT chunks are
+  legal. A non-consecutive IDAT (interleaved with another chunk) is refused,
+  not leniently concatenated.
+- **The zlib stream is RFC 1950**: `inflateInit` (not raw `-15`, not gzip
+  `31`); a preset dictionary (`Z_NEED_DICT`) is forbidden by the PNG spec
+  and refused; `Z_STREAM_END` required; **zero leftover input** after the
+  stream end (the over-long-payload rule again); and the output must be
+  **exactly `(1 + rowbytes) * height`** bytes with `rowbytes = w` (8-bit) or
+  `2w` (16-bit). The decoder inflates into a pre-sized buffer computed from
+  IHDR *before* inflating — overflow and shortfall are both named refusals,
+  and a decompression bomb cannot allocate more than the image it declares.
+- **Ancillary/critical policy (spec §5.4):** a chunk whose first letter is
+  lowercase is ancillary and is **skipped, never refused** (pHYs, gAMA, tEXt,
+  tIME, eXIf are routine in real exports — refusing them would break the
+  user's first real file); an unknown **uppercase** (critical) chunk is
+  refused. **`tRNS` on a grayscale image is skipped and the gray value
+  remains the id** — it is not an alpha image, and D5 says the map assigns
+  meaning.
+- **Extents**: `w * h` and the inflated size must fit the frozen `int`
+  extents without overflow (size_t arithmetic, checked products) — refused
+  with the reason, never wrapped silently.
+- **16-bit samples are big-endian** — `(raw[2i] << 8) | raw[2i+1]`, assembled
+  **after** the row is unfiltered. PNG is big-endian regardless of host; no
+  `std::endian` anywhere (a different mechanism from the VTK path's D6).
 
-**The gates (pre-registered):**
+**THE FILTER FORMULAS (transcribed, so the implementation cannot drift):**
+filters operate on BYTES; `bpp = (bit_depth + 7) / 8` bytes per pixel (**2**
+for 16-bit gray — the classic bug is reaching back one byte instead of one
+sample). Reconstruction is in-place, streaming within the row; all arithmetic
+in `int` (never `char`), stored back mod 256.
+
+\verbatim
+bpp = (bit_depth + 7) / 8                  // 1 (8-bit), 2 (16-bit)
+a = (x >= bpp) ? cur[x - bpp] : 0          // same row, one sample back
+b = (row > 0)   ? prior[x]    : 0          // prior row, same column
+c = (row > 0 && x >= bpp) ? prior[x - bpp] : 0
+0 None:     Raw(x) = Filt(x)
+1 Sub:      Raw(x) = Filt(x) + a                        (mod 256)
+2 Up:       Raw(x) = Filt(x) + b                        (mod 256)
+3 Average:  Raw(x) = Filt(x) + ((a + b) / 2)            (mod 256)  // FLOOR
+4 Paeth:    p  = a + b - c                  // signed, may be negative
+            pa = |p-a|; pb = |p-b|; pc = |p-c|
+            Pr = (pa <= pb && pa <= pc) ? a : (pb <= pc) ? b : c
+            Raw(x) = Filt(x) + Pr                       (mod 256)
+\endverbatim
+
+The two silent-error traps, called out: **Average is floor division with int
+promotion** (`(uint8)a + b` in byte type wraps: promote first, then divide);
+**Paeth's tie-breaking is normative** — the spec's exact if-chain with `<=`
+and `pa` tested first, never "simplified". First row: `b = c = 0`; first
+`bpp` bytes of every row: `a = c = 0`.
+
+**Geometry:** `(nx, ny, 1)` voxels, spacing `(1, 1, 1)`. This is a
+**stated refusal to infer**, not an absence of information: PNG's `pHYs`
+chunk carries *display* pixel density (a screen hint — a 72-DPI scan would
+silently become 0.35 mm voxels), so it is skipped and the spacing is 1; a
+physical size is the caller's rescale through the example's `L = n·dx`.
+`scalar_name` is `"Gray8"` or `"Gray16"` — a descriptor of the source's own
+format, carried so the frontends can print the bit depth (the note
+deliberately overrides the review's blank-string suggestion here: the user's
+characteristics summary needs it, and it names the format rather than
+inventing a SCALARS semantic). Orientation, stated: PNG row 0 (the image's
+top) is grid `j = 0`; no flip is applied. The only fixture with y-flip teeth
+is the 16-bit pattern (its `(x + 2y) % k` form is non-symmetric under y-flip
+— it must stay that way), so the direction is gated there and nowhere else.
+
+**The characteristics summary (user requirement).** The frontends print,
+right after reading, what was read: dimensions, bit depth (from
+`scalar_name`), the phase count, and **each phase's surface fraction in
+decreasing order** (voxels and percentage; ties by ascending id). C++: the
+example prints it for any structure (VTK or PNG). Python: the mirror prints
+the same summary with numpy (`bincount` + a descending sort); no binding
+helper is added (four lines of numpy, and the binding surface stays the
+format-blind reader).
+
+**Frontends:** `alouette::voxel::read_png_gray` (C++),
+`alouette.read_png_gray` (Python — a one-function binding returning the same
+`VoxelStructure`), and the example's `--structure` accepts `.png` as well as
+`.vtk` (dispatched by extension, case-insensitively; anything else refused
+naming both readers — the two readers produce the same structure, so the
+whole downstream path is shared). The gates:
 
 | ctest | what it pins |
 |---|---|
-| `voxel.python_binding` | np=1, the whole bound contract: shapes/dtypes of `ids`/`values`/`to_lambda`; OWNED-COPY semantics (mutating `ids` does not change `to_lambda`'s output); every refusal through the binding (integral-without-map, real-with-map, unmapped id, bad axis, bad `kind`/`face_rule` strings, `np ∤ Ny` when run under mpirun); the LAMINATE pipeline → the SAME pinned series/parallel values at the SAME 1e-8 margin, with the noisy-iterate discipline exercised FROM PYTHON; `solve()` called on every rank (SPMD); the live `gradient` view (a write is visible to the solve) |
-| `voxel.python_rank_invariance_{1,2,4}` | the m4 recipe: PLAIN scheme (`use_anderson=False`), FIXED iteration count (`eta_tol=0`), the full pipeline per rank from the same structure; λ\* vs the np=1 anchor at the m4 `rank_invariance` tolerance (the `MPI_SUM` order is the one documented non-bit comparison); anchor/comparison FIXTURES wiring, `LABELS mpi` on the np>1 entries. **This gate is the binding's slice proof (D9)** |
+| `voxel.png_read` | the checked-in fixtures (`tests/reference/png/`, PIL-based generator as provenance): the 8-bit 0/255 laminate and the 16-bit multi-label pattern read EXACTLY (full array vs the generator's intent, histogram included); **all five filters exercised** (planted by the generator: filters 0/3/4 on hand-authored IDATs, incl. a 16-bit bpp=2 row; the gate asserts the union across fixtures is {0,1,2,3,4}); the multi-IDAT fixture equals its single-IDAT twin (the two-paths precedent); the ancillary-chunk fixture (pHYs/tEXt) reads correctly; **the full `VoxelStructure` pinned** (dims, `nz=1`, spacing (1,1,1), `integral`, `scalar_name` = Gray8/Gray16); the **gray=id negative control** ({0,1}-map on the 0/255 fixture refuses naming 255); an independent PIL re-read compared full-array (out of process, `scripts/verify_png_gray.py`); the refusals, each expect-thrown with the reason named: color, palette, 1-bit, interlaced, **filter byte 5**, **zero extents**, truncated chunk framing, **shortened zlib stream**, CRC-mismatched |
+| `voxel.png_thermal_cell` | the pipeline: the 8-bit laminate fixture → `read_png_gray` → `PhaseMap` (`0=1.0, 255=10.0` — the m4 two-layer contrast with the same 64x64 geometry, so the anchors are m4's own: series = 1.8181818…, parallel = 5.5) → `fill_local` → `ThermalCell` → those pinned values at the m4 1e-8 margin, noisy-iterate discipline |
+| `voxel.python_binding` (extended) | the bound `read_png_gray` on the laminate fixture: the same full array / dims / scalar_name as the C++ read (the when-you-add-a-callable rule) |
 
-Margins: inherited — the laminate's 1e-8 from `m4.laminate_2d`, the rank-invariance
-λ\* tolerance from `m4.rank_invariance`. No new tolerance without a measured
-floor. The Python laminate values must equal the C++ gate's values (both hit the
-same analytic anchors; a divergence would be a binding transfer bug — the
-`m8.serial_equivalence` logic, with the analytic anchor standing in for the C++
-anchor binary).
+Margins: inherited (the laminate's 1e-8); everything else is integer
+equality. No PNG MPI gate: `fill_local` is format-blind and the offset teeth
+live in the VTK fixtures (D13); these entries are serial.
+
+**Fixture provenance:** `tests/reference/png/generate.py` (PIL 10.2.0, the
+system Python) writes every fixture — the PIL-saved valid files AND the
+hand-authored ones (planted filters, multi-IDAT split, malformed variants,
+CRCs recomputed) — and is a genuinely independent filter *encoder*
+(implementing the spec's forward filters in Python). The gate recomputes the
+expected arrays from its formulas. Regeneration needs PIL; the checked-in
+files mean the gates never need it — **except the cross-read step**, which
+runs system PIL and hard-fails without it (the "the gates never need PIL"
+claim of the first draft was wrong and is corrected here).
+`scripts/verify_png_gray.py` follows the `verify_voxel_vtk.sh` discipline
+(env-scrub for the system Python; canonical dump) and is **self-tested inside
+`voxel.png_read`**: the gate must see it accept the valid fixtures and reject
+`corrupt_crc.png` — a verifier that cries wolf gets ignored, and a verifier
+that swallows errors makes the cross-read vacuous.
+
+**The close-out checklist** (the §9 pattern): `docs/README.md` authority
+line updated; `AGENTS.md`'s "Microstructure input reads Mérope-style VTK
+legacy" sentence extended to PNG; the suite count line; the example README's
+`.png` documentation and the characteristics summary; the new env fact (the
+view's zlib is zlib-ng compat, measured). **All done (2026-10-16): the suite
+is 119/119 with `voxel.png_read` + `voxel.png_thermal_cell` green (the
+planted-filter fixtures, the multi-IDAT and ancillary twins, the PIL
+cross-read self-tested against `corrupt_crc.png`, the nine named refusals
+plus the missing-file and non-PNG ones, the gray=id negative control, and the
+m4 laminate anchors: series 1.81818181819 at rel 3.1e-12, parallel 5.5 at
+6.5e-16). The characteristics summary prints identically from the C++ example
+and the Python mirror (byte-diffed during the frontends' review).**\n
