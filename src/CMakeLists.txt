@@ -5,6 +5,9 @@ add_library(alouette_core
   core/Runtime.cxx
   core/Field.cxx
   core/SpectralGrid.cxx
+  core/Anderson.cxx
+  thermal/GreenOperator.cxx
+  thermal/ThermalCell.cxx
   fft/HeffteBackend.cxx
   io/vti.cxx
   io/pvd.cxx

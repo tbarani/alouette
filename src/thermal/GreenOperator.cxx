@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file GreenOperator.cxx
+ * \brief The Green-operator symbol assembler: the implementation.
+ * \author Tommaso Barani
+ *
+ * The symbols are assembled once at construction, by reading the GLOBAL
+ * wave numbers at every local mode index. The WillotFD case uses the
+ * physical half-cell phases (the 1/h is kept so eps and lambda* are
+ * physical); the residual monitor uses pixel-unit phases (dimensionless,
+ * literature-comparable with Willot 2014's eta1).
+ *
+ * A note on k = 0: the operator denominator is |k|^2, which is 0 at k = 0
+ * (0/0). We set the symbol to 0 at k = 0 explicitly; the E-mode is
+ * injected by the driver after apply_operator(). Same for the residual
+ * monitor symbol (the backward divergence of a constant is 0).
+ */
+#include "alouette/thermal/GreenOperator.h"
+
+#include <cmath>
+#include <complex>
+#include <stdexcept>
+#include <string>
+
+namespace alouette {
+namespace thermal {
+
+namespace {
+
+// pi as a named constant: M_PI is not defined under strict -std=c++20
+// (CMAKE_CXX_EXTENSIONS is OFF in this project), and a bare literal is
+// a magic number (house rule 6).
+constexpr double kPi = 3.141592653589793238462643383279502884;
+
+// sin(pi * n_signed / N) for a signed mode index n (|n| <= N/2).
+double sin_pi_n_over_N(int n_signed, int N) {
+  return std::sin(kPi * static_cast<double>(n_signed) /
+                  static_cast<double>(N));
+}
+
+// Signed FFT frequency of an index n (n = 0..N-1).
+int signed_mode(int n, int N) {
+  return (n < (N + 1) / 2) ? n : n - N;
+}
+
+// Willot forward-difference symbol at a single mode (physical units):
+//   k_i = (2i/h) * sin(pi n / N) * exp(+i pi n / N)
+// Closed form: real = -2 sin^2(pi n/N) / h,  imag = +sin(2 pi n / N) / h.
+std::complex<double> willot_k(int n_signed, int N, double h) {
+  const double s = sin_pi_n_over_N(n_signed, N);
+  return {-2.0 * s * s / h, std::sin(2.0 * kPi * n_signed / N) / h};
+}
+
+// Willot backward-difference symbol k_i* = conj(k_i) (physical units):
+//   real = -2 sin^2 / h,  imag = -sin(2 pi n / N) / h.
+std::complex<double> willot_kstar(int n_signed, int N, double h) {
+  const double s = sin_pi_n_over_N(n_signed, N);
+  return {-2.0 * s * s / h, -std::sin(2.0 * kPi * n_signed / N) / h};
+}
+
+// Pixel-unit backward-divergence symbol R_a (dimensionless):
+//   R_a = -2i sin(pi n / N) * exp(-i pi n / N).
+// Closed form: real = -2 sin^2(pi n / N),  imag = -sin(2 pi n / N).
+std::complex<double> pixel_residual(int n_signed, int N) {
+  const double s = sin_pi_n_over_N(n_signed, N);
+  return {-2.0 * s * s, -std::sin(2.0 * kPi * n_signed / N)};
+}
+
+}  // namespace
+
+GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
+                             int d, GreenOperatorKind kind, double lambda0)
+    : kind_(kind), lambda0_(lambda0), d_(d) {
+  if (nx <= 0 || ny <= 0 || nz <= 0) {
+    throw std::invalid_argument(
+        "GreenOperator: local extents (nx, ny, nz) must be positive");
+  }
+  if (d_ != 2 && d_ != 3) {
+    throw std::invalid_argument("GreenOperator: d must be 2 (2D) or 3 (3D)");
+  }
+  if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
+    throw std::invalid_argument(
+        "GreenOperator: lambda0 must be positive and finite");
+  }
+  if (grid.Nx <= 0 || grid.Ny <= 0 || grid.Nz <= 0) {
+    throw std::invalid_argument(
+        "GreenOperator: grid global extents must be positive");
+  }
+  const int dims[3] = {grid.Nx, grid.Ny, grid.Nz};
+  const double h[3] = {grid.dx, grid.dy, grid.dz};
+  const int off[3] = {grid.ox0, grid.oy0, grid.oz0};
+
+  // Allocate the symbol fields. Sizes match the local spectral buffer.
+  for (int i = 0; i < d_; ++i) {
+    std::vector<Field<std::complex<double>>> row;
+    row.reserve(static_cast<std::size_t>(d_));
+    for (int j = 0; j < d_; ++j) {
+      const std::string name = "G_" + std::to_string(i) + std::to_string(j);
+      row.emplace_back(name, nx, ny, nz);
+    }
+    sym_op_.push_back(std::move(row));
+  }
+  for (int a = 0; a < d_; ++a) {
+    sym_res_.emplace_back("R_" + std::to_string(a), nx, ny, nz);
+  }
+
+  // Fill, one local mode at a time. The signed mode index uses the
+  // GLOBAL index (off + local) so the M2 offset rule is honoured.
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const int n[3] = {
+            signed_mode(off[0] + i, dims[0]),
+            signed_mode(off[1] + j, dims[1]),
+            signed_mode(off[2] + k, dims[2]),
+        };
+        const bool at_zero = (n[0] == 0 && n[1] == 0 && n[2] == 0);
+
+        // ksq = sum_m 4 sin^2(pi n_m / N_m) / h_m^2. The d=2 case has the
+        // z-component zero by construction (sin(0)=0) so the sum is right.
+        double ksq = 0.0;
+        for (int a = 0; a < d_; ++a) {
+          const double s = sin_pi_n_over_N(n[a], dims[a]);
+          ksq += 4.0 * s * s / (h[a] * h[a]);
+        }
+
+        if (kind_ == GreenOperatorKind::WillotFD) {
+          std::complex<double> kf[3];
+          std::complex<double> kb[3];
+          for (int a = 0; a < d_; ++a) {
+            kf[a] = willot_k(n[a], dims[a], h[a]);
+            kb[a] = willot_kstar(n[a], dims[a], h[a]);
+          }
+          for (int ii = 0; ii < d_; ++ii) {
+            for (int jj = 0; jj < d_; ++jj) {
+              if (at_zero) {
+                sym_op_[ii][jj].host(i, j, k) = {0.0, 0.0};
+              } else {
+                sym_op_[ii][jj].host(i, j, k) =
+                    kf[ii] * kb[jj] / (lambda0_ * ksq);
+              }
+            }
+          }
+        } else {
+          // Classical: q_i q_j / (lambda0 |q|^2) using grid.kx/ky/kz in 1/L.
+          const double qx = grid.kx[static_cast<std::size_t>(off[0] + i)];
+          const double qy = grid.ky[static_cast<std::size_t>(off[1] + j)];
+          const double qz = (d_ == 3)
+              ? grid.kz[static_cast<std::size_t>(off[2] + k)]
+              : 0.0;
+          const double q[3] = {qx, qy, qz};
+          for (int ii = 0; ii < d_; ++ii) {
+            for (int jj = 0; jj < d_; ++jj) {
+              if (at_zero) {
+                sym_op_[ii][jj].host(i, j, k) = {0.0, 0.0};
+              } else {
+                sym_op_[ii][jj].host(i, j, k) =
+                    std::complex<double>(q[ii] * q[jj] / (lambda0_ * ksq),
+                                         0.0);
+              }
+            }
+          }
+        }
+
+        for (int a = 0; a < d_; ++a) {
+          sym_res_[a].host(i, j, k) = pixel_residual(n[a], dims[a]);
+        }
+      }
+    }
+  }
+}
+
+void GreenOperator::apply_operator(
+    const std::vector<Field<std::complex<double>>>& P_hat,
+    std::vector<Field<std::complex<double>>>& eps_corr_hat) const {
+  const int nx = sym_op_[0][0].extent(0);
+  const int ny = sym_op_[0][0].extent(1);
+  const int nz = sym_op_[0][0].extent(2);
+  for (int i = 0; i < d_; ++i) {
+    std::complex<double>* out = eps_corr_hat[i].data();
+    const std::size_t n = eps_corr_hat[i].size();
+    for (std::size_t kk = 0; kk < n; ++kk) {
+      out[kk] = std::complex<double>(0.0, 0.0);
+    }
+  }
+  for (int i = 0; i < d_; ++i) {
+    for (int j = 0; j < d_; ++j) {
+      const std::complex<double>* gij = sym_op_[i][j].data();
+      const std::complex<double>* pj = P_hat[j].data();
+      std::complex<double>* outi = eps_corr_hat[i].data();
+      const std::size_t n = P_hat[j].size();
+      for (std::size_t kk = 0; kk < n; ++kk) {
+        outi[kk] -= gij[kk] * pj[kk];
+      }
+    }
+  }
+  (void)nx; (void)ny; (void)nz;
+}
+
+double GreenOperator::residual_norm2_local(
+    const std::vector<Field<std::complex<double>>>& eps_hat,
+    const std::vector<Field<std::complex<double>>>& P_hat) const {
+  const int nx = sym_res_[0].extent(0);
+  const int ny = sym_res_[0].extent(1);
+  const int nz = sym_res_[0].extent(2);
+  double local = 0.0;
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        std::complex<double> r{0.0, 0.0};
+        for (int a = 0; a < d_; ++a) {
+          const std::complex<double> Ra = sym_res_[a].host(i, j, k);
+          const std::complex<double> Ja =
+              lambda0_ * eps_hat[a].host(i, j, k) + P_hat[a].host(i, j, k);
+          r += Ra * Ja;
+        }
+        local += r.real() * r.real() + r.imag() * r.imag();
+      }
+    }
+  }
+  return local;
+}
+
+}  // namespace thermal
+}  // namespace alouette

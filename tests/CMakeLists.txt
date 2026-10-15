@@ -617,3 +617,17 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_SOURCE_DIR})
   set_tests_properties(examples.python_smoke PROPERTIES TIMEOUT 600)
 endif()
+
+# --- M4 homogenization gates -------------------------------------------------
+# The gate table is pre-registered by docs/DESIGN_M4_HOMOGENIZATION.md
+# section 6. The first gate proves the whole pipeline (the harmonic-face
+# laminate is EXACT, design note section 3(b)); the remaining gates are
+# dispatched against this now-stable ThermalCell surface and registered here
+# as their fixtures land.
+add_executable(test_m4_laminate_2d test_m4_laminate_2d.cxx)
+target_link_libraries(test_m4_laminate_2d PRIVATE alouette_core)
+add_dependencies(test_m4_laminate_2d alouette_core)
+target_include_directories(test_m4_laminate_2d PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m4.laminate_2d COMMAND test_m4_laminate_2d)
+set_tests_properties(m4.laminate_2d PROPERTIES TIMEOUT 300)

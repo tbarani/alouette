@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file ThermalCell.h
+ * \brief The M4 solver: the steady scalar cell problem
+ *        `div( lambda(x) (grad theta + E) ) = 0` on a periodic voxel grid.
+ * \author Tommaso Barani
+ *
+ * The driver owns its own FFT backend (as the integrator does); it does
+ * NOT subclass the integrator, it does NOT touch the time layer, and it
+ * does NOT touch the codegen. It is the first real-space-stencil owner
+ * in the codebase (the face-conductance precompute needs a 1-layer halo
+ * along the split axis -- D9), scoped to single-axis decompositions at
+ * v1.
+ *
+ * The iteration is the direct scheme in the GRADIENT form
+ *
+ *   P^k_i    = (lambda_face_i - lambda0) * eps^k_i          (real, pointwise)
+ *   eps_hat  = -G_op * P_hat + E-mode at k = 0                (one FFT pair)
+ *   eps^{k+1}= IFFT(eps_hat)                                  (real)
+ *
+ * accelerated by Anderson (core/Anderson.h) on the fixed-point residual
+ * g(x) - x, with the convergence monitor (Willot 2014's eta1, L2 form,
+ * pixel-unit symbols) reporting when to stop.
+ *
+ * The face conductances are the HARMONIC mean of the two adjacent voxels
+ * (D2, derived in the design note's section 3(b) as the rule that makes
+ * the voxel-aligned laminate series limit EXACT). A second rule,
+ * ArithmeticMean, is exposed for the m4.laminate_teeth gate; the
+ * arithmetic build is a documented negative control.
+ */
+#pragma once
+
+#include "alouette/core/Anderson.h"
+#include "alouette/core/Field.h"
+#include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/FftBackend.h"
+#include "alouette/thermal/GreenOperator.h"
+
+#include <array>
+#include <memory>
+#include <vector>
+
+namespace alouette {
+namespace thermal {
+
+enum class FaceRule { HarmonicMean, ArithmeticMean };
+
+class ThermalCell {
+ public:
+  /**
+   * \brief Construct the cell solver.
+   *
+   * \param grid           The spectral grid (caller-owned; the constructor
+   *                       sets grid.ox0/oy0/oz0 from the backend's inbox).
+   * \param mpi_comm       The MPI communicator (opaque void*).
+   * \param lambda_voxels  The voxel conductivity field (per-cell).
+   * \param kind           Which Green operator (default WillotFD).
+   * \param face_rule      Which face-conductance rule (default HarmonicMean).
+   * \param lambda_ref     The reference conductivity; pass NaN to use the
+   *                       midpoint of the field's extremes (Willot eq. 12).
+   * \param use_anderson   Mix with AA(m) on the fixed-point residual.
+   * \throws std::invalid_argument On non-positive extents, on a non-finite
+   *         explicit lambda_ref, or on a multi-axis decomposition (v1).
+   */
+  ThermalCell(const SpectralGrid& grid, void* mpi_comm,
+              const Field<double>& lambda_voxels,
+              GreenOperatorKind kind = GreenOperatorKind::WillotFD,
+              FaceRule face_rule = FaceRule::HarmonicMean,
+              double lambda_ref = std::numeric_limits<double>::quiet_NaN(),
+              bool use_anderson = true);
+
+  /// The dimensionality (2 or 3).
+  int d() const;
+
+  /// The operator kind actually assembled.
+  GreenOperatorKind kind() const { return kind_; }
+
+  /// The reference conductivity actually used.
+  double lambda0() const { return lambda0_; }
+
+  /**
+   * \brief Set the applied macroscopic gradient E (a unit load, v1).
+   *
+   * v1 accepts only unit loads: exactly one component equal to 1.0, the
+   * others 0.0. The effective-conductivity column written by the next
+   * solve() is indexed by that component (see effective()). Resets the
+   * iterate to eps = E and the Anderson history.
+   *
+   * \param E The applied gradient; a unit vector along one axis.
+   * \throws std::invalid_argument If E is not a unit load (v1 scope: the
+   *         gates apply unit loads; a general E needs the apparent
+   *         conductivity, which is not what the gates pin).
+   */
+  void set_applied_gradient(const std::array<double, 3>& E);
+
+  /**
+   * \brief Run the fixed-point iteration to tolerance.
+   *
+   * \param max_iter  Maximum outer iterations.
+   * \param eta_tol   Convergence tolerance on the monitor eta (dimensionless;
+   *                  see the design note's section 3(c)).
+   * \return true if the monitor reached eta_tol within max_iter.
+   */
+  bool solve(int max_iter, double eta_tol);
+
+  /// Number of outer iterations actually run (after the last solve()).
+  int iterations() const { return iterations_; }
+
+  /// Last monitored eta (after the last solve()).
+  double residual() const { return residual_; }
+
+  /**
+   * \brief The effective-conductivity entry lambda*_{ij} = <J_i^(j)> for
+   *        the load E = e_j of the most recent solve().
+   *
+   * solve() writes ONE column: for the applied unit load along axis j,
+   * every row i of column j is filled with <J_i>. The caller fills the
+   * full matrix by sweeping j = 0..d-1 (set_applied_gradient, solve,
+   * read). Entries in other columns hold whatever an earlier solve left
+   * there -- stale by design; the sweep overwrites each column.
+   *
+   * Only meaningful after a successful solve().
+   */
+  double effective(int i, int j) const { return lambda_star_[i * 3 + j]; }
+
+  /// The mean current <J_i> (global mean over the cell, per axis).
+  /// Available after solve() for diagnostics.
+  double mean_current(int axis) const { return mean_current_[axis]; }
+
+  /// The iterate (the gradient field) along one axis, read-only.
+  const Field<double>& gradient(int axis) const;
+
+  /**
+   * \brief Non-const access to the iterate along one axis, for initial
+   *        conditions.
+   *
+   * The gate fixtures deliberately start from a NOISY iterate so a
+   * solve must CONVERGE to the answer rather than start on it: the
+   * parallel laminate's exact solution is eps = E, so a clean start
+   * sits on the answer and the gate would pass vacuously
+   * (docs/DESIGN_M4_HOMOGENIZATION.md section 6, the laminate row).
+   * Write the initial condition BEFORE solve().
+   */
+  Field<double>& gradient(int axis);
+
+ private:
+  // ---- construction-time state ----
+  void* mpi_comm_;
+  int d_;
+  GreenOperatorKind kind_;
+  FaceRule face_rule_;
+  double lambda0_;
+  std::array<double, 3> E_;
+  /// The axis of the applied unit load (-1 before set_applied_gradient).
+  int applied_j_ = -1;
+  int nx_, ny_, nz_;
+  int Nx_, Ny_, Nz_;
+  int n_ranks_;
+  int my_rank_;
+  int split_axis_;  // 0, 1, 2 for single-axis split; -1 for np=1
+
+  std::unique_ptr<FftBackend> fft_;
+
+  // The Green operator (owns the d^2 symbol fields and d residual fields).
+  std::unique_ptr<GreenOperator> green_op_;
+
+  // Per-axis face conductances (real, local slab).
+  std::vector<Field<double>> lambda_face_;
+
+  // The real-space polarisation P = (lambda_face - lambda0) . eps, per
+  // axis. Assembled once per iteration (pointwise), then transformed.
+  std::vector<Field<double>> P_;
+
+  // The iterate (real, local slab) -- one per axis.
+  std::vector<Field<double>> eps_;
+
+  // Persistent spectral state: eps_hat_ (one per axis), P_hat_ (one per axis).
+  std::vector<Field<std::complex<double>>> eps_hat_;
+  std::vector<Field<std::complex<double>>> P_hat_;
+
+  // Scratch: in_cplx_ (1 complex) for the forward embedding; the inverse
+  // writes its result into the iterate directly (real).
+  std::unique_ptr<Field<std::complex<double>>> in_cplx_;
+
+  // Halo: the ghost row/plane along split_axis_ for the face precompute.
+  // Two per axis (the +a and -a ghosts), each sized to the local slab
+  // extent along the other two axes and depth 1 along the split axis.
+  std::vector<std::unique_ptr<Field<double>>> halo_plus_;
+  std::vector<std::unique_ptr<Field<double>>> halo_minus_;
+
+  // Anderson (optional).
+  std::unique_ptr<alouette::core::Anderson> anderson_;
+  // The proposed next iterate (g(x)) when Anderson is on: a scratch real
+  // field per axis.
+  std::vector<Field<double>> g_eps_;
+  // The fixed-point residual f = g(x) - x per axis (Anderson's LS input;
+  // NOT the convergence monitor -- that is the double `residual_` in the
+  // post-solve state, returned by residual()). Renamed from `residual_`
+  // after the name collided with the monitor's member (caught by the
+  // m4.laminate_2d gate fixer's syntax check before anything ever
+  // compiled against this header).
+  std::vector<Field<double>> fp_residual_;
+
+  // ---- post-solve state ----
+  int iterations_ = 0;
+  double residual_ = 0.0;
+  double lambda_star_[9] = {0};
+  double mean_current_[3] = {0};
+
+  // Helpers.
+  void exchange_halo();                                   // construction-time
+  void compute_face_conductances();                       // construction-time
+  void assemble_polarisation();                           // per-iteration
+  void apply_operator_with_E_mode();                      // per-iteration
+  void run_fft_pair();                                    // per-iteration
+  void compute_lambda_star_and_mean_current();            // post-solve
+};
+
+}  // namespace thermal
+}  // namespace alouette
