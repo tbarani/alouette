@@ -636,6 +636,47 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/examples_smoke.py
             ${CMAKE_SOURCE_DIR})
   set_tests_properties(examples.python_smoke PROPERTIES TIMEOUT 600)
+
+  # --- the voxel-input Python gates (DESIGN_VOXEL_INPUT.md sec 10) -----------
+  # voxel.python_binding: the whole bound contract at np=1 (owned-copy vs
+  # live-view proofs, every refusal, the laminate pipeline to the pinned
+  # values). Single-rank MPI runs fine concurrently (the m8.binding_contract
+  # precedent, green in phase 1), so it carries NO mpi label.
+  add_test(NAME voxel.python_binding
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "OMP_NUM_THREADS=1"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py contract)
+  set_tests_properties(voxel.python_binding PROPERTIES TIMEOUT 600)
+
+  # voxel.python_rank_invariance: the binding's SLICE PROOF (design sec 10,
+  # D9) -- a wrong rank/size slicing is invisible at np=1 and must break
+  # lambda* at np=2/4. The m4 recipe (plain scheme, FIXED 50-iteration
+  # schedule) makes the comparison well-posed across np. The anchor is
+  # LABELS mpi not because one rank is expensive but because the FIXTURES
+  # ordering must hold within phase 2 of the two-phase default suite run.
+  add_test(NAME voxel.python_rank_invariance_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "OMP_NUM_THREADS=1"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py anchor
+            ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
+  set_tests_properties(voxel.python_rank_invariance_1 PROPERTIES
+    FIXTURES_SETUP voxel_py_anchor TIMEOUT 300 LABELS mpi)
+  foreach(np 2 4)
+    add_test(NAME voxel.python_rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py compare
+              ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
+    set_tests_properties(voxel.python_rank_invariance_${np} PROPERTIES
+      FIXTURES_REQUIRED voxel_py_anchor RUN_SERIAL TRUE TIMEOUT 300
+      LABELS mpi)
+  endforeach()
 endif()
 
 # --- M4 homogenization gates -------------------------------------------------
@@ -702,3 +743,62 @@ add_test(NAME m4.rank_invariance_4
           ${CMAKE_CURRENT_BINARY_DIR}/m4_rank)
 set_tests_properties(m4.rank_invariance_4 PROPERTIES
   FIXTURES_REQUIRED m4_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+
+# The monitor on ANISOTROPIC pitches: the residual symbols must be the
+# PHYSICAL backward symbols, or the eta1 monitor stalls at the exact fixed
+# point (found by the voxel example with real Merope spacing; the fix is in
+# src/thermal/GreenOperator.cxx). Every other m4 gate runs h=1 isotropic,
+# which is exactly why this cover was missing. The 2000-iteration budget is
+# deliberately tight: the old h-scaled form burned 20000 and still reported
+# converged=no, so it FAILS this gate, not merely its tolerance.
+alouette_add_m4_gate(test_m4_anisotropic_monitor)
+
+# --- the voxel-input gates (docs/DESIGN_VOXEL_INPUT.md sec 5) ---------------
+# One binary per gate file, argv-selected modes (the house pattern). The
+# serial reader is MPI-free (D1), so only the mpirun entries carry
+# LABELS mpi; the phase-2 sequencing of the two-phase default suite run
+# keeps concurrent mpirun launches from exhausting OpenMPI's slots.
+add_executable(test_voxel_read test_voxel_read.cxx)
+target_link_libraries(test_voxel_read PRIVATE alouette_core)
+add_dependencies(test_voxel_read alouette_core)
+target_include_directories(test_voxel_read PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME voxel.read_binary COMMAND test_voxel_read read_binary)
+add_test(NAME voxel.read_ascii COMMAND test_voxel_read read_ascii)
+add_test(NAME voxel.merope_semantics COMMAND test_voxel_read merope_semantics)
+set_tests_properties(voxel.read_binary voxel.read_ascii voxel.merope_semantics
+  PROPERTIES TIMEOUT 60)
+
+add_executable(test_voxel_fill test_voxel_fill.cxx)
+target_link_libraries(test_voxel_fill PRIVATE alouette_core)
+add_dependencies(test_voxel_fill alouette_core)
+target_include_directories(test_voxel_fill PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME voxel.phase_map COMMAND test_voxel_fill phase_map)
+add_test(NAME voxel.fill_local COMMAND test_voxel_fill fill_local)
+set_tests_properties(voxel.phase_map voxel.fill_local PROPERTIES TIMEOUT 60)
+add_test(NAME voxel.fill_local_mpi_2
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_voxel_fill>
+          fill_local_mpi)
+add_test(NAME voxel.fill_local_mpi_4
+  COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_voxel_fill>
+          fill_local_mpi)
+set_tests_properties(voxel.fill_local_mpi_2 voxel.fill_local_mpi_4
+  PROPERTIES TIMEOUT 120 LABELS mpi)
+
+add_executable(test_voxel_thermal_cell test_voxel_thermal_cell.cxx)
+target_link_libraries(test_voxel_thermal_cell PRIVATE alouette_core)
+add_dependencies(test_voxel_thermal_cell alouette_core)
+target_include_directories(test_voxel_thermal_cell PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME voxel.thermal_cell COMMAND test_voxel_thermal_cell
+  ${CMAKE_CURRENT_BINARY_DIR}/voxel_thermal_cell)
+set_tests_properties(voxel.thermal_cell PROPERTIES TIMEOUT 900)
+
+add_executable(test_voxel_cross_read test_voxel_cross_read.cxx)
+target_link_libraries(test_voxel_cross_read PRIVATE alouette_core)
+add_dependencies(test_voxel_cross_read alouette_core)
+target_include_directories(test_voxel_cross_read PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME voxel.vtk_cross_read COMMAND test_voxel_cross_read)
+set_tests_properties(voxel.vtk_cross_read PROPERTIES TIMEOUT 120)

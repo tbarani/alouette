@@ -21,7 +21,8 @@
  *
  * accelerated by Anderson (core/Anderson.h) on the fixed-point residual
  * g(x) - x, with the convergence monitor (Willot 2014's eta1, L2 form,
- * pixel-unit symbols) reporting when to stop.
+ * physical backward symbols -- pixel-unit at the isotropic h = 1 of every
+ * m4 gate) reporting when to stop.
  *
  * The face conductances are the HARMONIC mean of the two adjacent voxels
  * (D2, derived in the design note's section 3(b) as the rule that makes
@@ -69,8 +70,10 @@ class ThermalCell {
   /**
    * \brief Construct the cell solver.
    *
-   * \param grid           The spectral grid (caller-owned; the constructor
-   *                       sets grid.ox0/oy0/oz0 from the backend's inbox).
+   * \param grid           The spectral grid (caller-owned, read-only: the
+   *                       global extents are taken from it; the slab layout
+   *                       is derived from the backend's inbox, which is the
+   *                       only authority on it).
    * \param mpi_comm       The MPI communicator (opaque void*).
    * \param lambda_voxels  The voxel conductivity field (per-cell).
    * \param kind           Which Green operator (default WillotFD).

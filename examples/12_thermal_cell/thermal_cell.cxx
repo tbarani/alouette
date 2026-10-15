@@ -70,6 +70,21 @@
  *     diagonal entry; the asymmetry |lambda*_xy - lambda*_yx| is printed as
  *     the self-adjointness line (section 3(d)).
  *
+ * THE STRUCTURE PATH (--structure)
+ * --------------------------------
+ * The optional flags read a Merope voxelization instead of the analytic
+ * fixtures -- the example's own stated extension point. `--structure
+ * <Zone.vtk>` takes the structure, and its ids go through `--coeffs
+ * <Coeffs.txt>` (line i = phase i, the AMITEX convention) or `--phase-map
+ * <map.json>` (explicit id/lambda pairs, which is how a `removeUnusedPhase`
+ * Coeffs.txt -- an id map, not coefficients -- must be consumed). The grid is
+ * built FROM the file: L = n*dx per axis, because SPACING is the file's
+ * authority (design note section 3), and the same two-load sweep then runs
+ * on the loaded lambda(x). That path is 2D and serial -- one box, origin
+ * (0, 0, 0), so it refuses np != 1 rather than handing every rank the same
+ * corner slab. The reader contract is include/alouette/io/voxel.h; the design
+ * authority is docs/DESIGN_VOXEL_INPUT.md.
+ *
  * SPMD SAFETY AT ANY np
  * ---------------------
  * The cell builds its own FFT backend internally, so where this rank's slab
@@ -90,6 +105,8 @@
  *   ./build/examples/thermal_cell                 # prints only
  *   ./build/examples/thermal_cell out_thermal_cell   # also writes one frame
  *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/thermal_cell out_np4
+ *   ./build/examples/thermal_cell --structure Zone.vtk --coeffs Coeffs.txt
+ *   ./build/examples/thermal_cell --structure Zone.vtk --phase-map map.json out_dir
  * \endverbatim
  *
  * The gated versions of the same solves are tests/test_m4_*.cxx (ctest entries
@@ -100,6 +117,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
 #include "alouette/io/Output.h"
+#include "alouette/io/voxel.h"
 #include "alouette/thermal/ThermalCell.h"
 
 // examples/support.h: the rank-0 guard and the global-reduction pattern.
@@ -107,10 +125,14 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <map>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -152,6 +174,10 @@ constexpr double kEtaTolLaminate = 1e-10;
 /// Convergence tolerance for the disk (Willot's own trade-off value, the one
 /// the `m4.anderson` gate uses).
 constexpr double kEtaTolDisk = 1e-8;
+/// Convergence tolerance for the structure path: the same trade-off value as
+/// the disk, because an arbitrary microstructure has no analytic reference --
+/// the file's own bracket is the Wiener interval, not an exact target.
+constexpr double kEtaTolStructure = kEtaTolDisk;
 /// Outer-iteration budget per solve; both fixtures converge far below it.
 constexpr int kMaxIter = 20000;
 
@@ -290,16 +316,18 @@ void load_solve_noisy(alouette::thermal::ThermalCell& cell,
  * `arithmetic = Sum(lambda) / N`. The local sums run over this rank's slab and
  * are reduced with one MPI_Allreduce each (house rule 8: a per-rank sum is a
  * wrong number that looks like a right one), and the division uses the GLOBAL
- * cell count.
+ * cell count, which the caller supplies so the function serves both the fixed
+ * 64x64 fixtures and a structure whose extents come from the file.
  *
  * COLLECTIVE: every rank must call this.
  *
  * \param f               The voxel conductivity slab.
+ * \param cells           The GLOBAL cell count (Nx*Ny of the grid in use).
  * \param mean            OUT: `<lambda>` over the whole grid.
  * \param reciprocal_mean OUT: `<1/lambda>` over the whole grid.
  */
-void global_lambda_means(const alouette::Field<double>& f, double& mean,
-                         double& reciprocal_mean) {
+void global_lambda_means(const alouette::Field<double>& f, double cells,
+                         double& mean, double& reciprocal_mean) {
   double local_sum = 0.0;
   double local_inv = 0.0;
   const int nx = f.extent(0);
@@ -315,8 +343,6 @@ void global_lambda_means(const alouette::Field<double>& f, double& mean,
   double inv = 0.0;
   MPI_Allreduce(&local_sum, &sum, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(&local_inv, &inv, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-  const double cells =
-      static_cast<double>(kNx) * static_cast<double>(kNy);
   mean = sum / cells;
   reciprocal_mean = inv / cells;
 }
@@ -361,16 +387,307 @@ void print_matrix(const double m[2][2]) {
   std::printf("             [ %.10g  %.10g ]\n", m[1][0], m[1][1]);
 }
 
+/// The command line: the output directory plus the optional structure input.
+struct Options {
+  /// Directory for the one-frame output (argv positional); empty = print only.
+  std::string out_dir;
+  /// The .vtk structure to read INSTEAD of the analytic fixtures; empty = the
+  /// example's historical behaviour, byte-for-byte.
+  std::string structure;
+  /// The Coeffs.txt (line i = phase i) for the structure's ids.
+  std::string coeffs;
+  /// The JSON phase map for the structure's ids.
+  std::string phase_map;
+};
+
 /**
- * \brief The example body: the two fixtures, the output, the report.
+ * \brief Parse the command line.
  *
- * Split out of main() so the entry point stays the three lines every alouette
- * driver has (Runtime::init, run, Runtime::finalize).
+ * The grammar is the design note's (section 3):
+ * \verbatim
+ *   thermal_cell [out_dir] [--structure file.vtk
+ *                 [--coeffs Coeffs.txt | --phase-map map.json]]
+ * \endverbatim
+ * Without `--structure` nothing changes: the two analytic fixtures run and
+ * print exactly what they always printed. `--coeffs` and `--phase-map` are
+ * mutually exclusive (both define the same id -> lambda table) and both
+ * require `--structure`. Whether a map is needed at all depends on the file's
+ * dtype and is decided in run_structure, where the structure has been read
+ * (an id structure needs one -- there is no default conductivity, D2 -- and a
+ * real-valued one refuses one, D4).
  *
- * \param out_dir Directory for the optional output frame; empty = no output.
+ * \param argc Argument count (argv[0] is the program name).
+ * \param argv Argument vector.
+ * \return The parsed options.
+ * \throws std::runtime_error On an unknown flag, a flag without its value, a
+ *         second positional argument, or an incompatible combination.
+ */
+Options parse_args(int argc, char** argv) {
+  Options opt;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    // Consume the value of a flag, refusing a missing one at the cause rather
+    // than letting an empty string travel into read_structure/PhaseMap.
+    const auto value = [&i, argc, argv](const char* flag) {
+      if (i + 1 >= argc) {
+        throw std::runtime_error(std::string(flag) + " needs a file path");
+      }
+      return std::string(argv[++i]);
+    };
+    if (arg == "--structure") {
+      opt.structure = value("--structure");
+    } else if (arg == "--coeffs") {
+      opt.coeffs = value("--coeffs");
+    } else if (arg == "--phase-map") {
+      opt.phase_map = value("--phase-map");
+    } else if (!arg.empty() && arg[0] == '-') {
+      throw std::runtime_error(
+          "unknown option '" + arg +
+          "' (usage: thermal_cell [out_dir] [--structure file.vtk "
+          "[--coeffs Coeffs.txt | --phase-map map.json]])");
+    } else if (opt.out_dir.empty()) {
+      opt.out_dir = arg;
+    } else {
+      throw std::runtime_error("more than one output directory given ('" +
+                               opt.out_dir + "' and '" + arg + "')");
+    }
+  }
+  if (!opt.coeffs.empty() && !opt.phase_map.empty()) {
+    throw std::runtime_error(
+        "--coeffs and --phase-map are mutually exclusive: both define the "
+        "same id -> lambda table");
+  }
+  if (opt.structure.empty() &&
+      (!opt.coeffs.empty() || !opt.phase_map.empty())) {
+    throw std::runtime_error(
+        "--coeffs/--phase-map need --structure: without it the example runs "
+        "its analytic fixtures");
+  }
+  return opt;
+}
+
+/**
+ * \brief The structure path: read a Merope-format .vtk, build lambda(x) from
+ *        it, and sweep the same two unit loads as the analytic fixtures.
+ *
+ * The file is the authority on the geometry: L = n*dx per axis, because
+ * SPACING is what Merope writes (at its 6-significant-digit ostream
+ * precision) and the derived L is printed. The grid, the field, the cell, the
+ * probe and the output frame are all built from the read structure -- nothing
+ * here assumes 64x64.
+ *
+ * SERIAL and 2D, stated rather than hidden: the whole structure is filled
+ * into ONE box with origin (0, 0, 0) on every rank, so this path refuses
+ * np != 1 instead of handing every rank the same corner slab (the `m4` gates
+ * distribute a structure by giving each rank its own box -- that is the
+ * extension point), and it refuses a 3D file because the example's fixtures,
+ * references and output are 2D (Nz = 1).
+ *
+ * \param opt The parsed command line (structure, map and output directory).
+ * \return 0 on success.
+ * \throws std::runtime_error On np > 1, a 3D structure, a missing or
+ *         inapplicable phase map; fill_local throws on an unmapped id (D2).
+ */
+int run_structure(const Options& opt) {
+  int np = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &np);
+  if (np != 1) {
+    throw std::runtime_error(
+        "the --structure path fills the whole file into one box with origin "
+        "(0, 0, 0), so it is serial: run it without mpirun (got np = " +
+        std::to_string(np) + ")");
+  }
+
+  const alouette::voxel::VoxelStructure s =
+      alouette::voxel::read_structure(opt.structure);
+  if (s.nz != 1) {
+    throw std::runtime_error(
+        "this example's solve is 2D (Nz = 1): '" + opt.structure +
+        "' has nz = " + std::to_string(s.nz) +
+        " (a 3D structure needs a 3D driver and its own reference)");
+  }
+
+  // L = n*dx per axis: the file's SPACING is the authority (design note
+  // section 3). Printed below, because everything downstream (grid, h,
+  // output geometry) is derived from it.
+  const double lx = static_cast<double>(s.nx) * s.dx;
+  const double ly = static_cast<double>(s.ny) * s.dy;
+
+  // The map is required for an id structure (no default conductivity, D2) and
+  // refused for a real-valued one (its payload IS the field, D4).
+  const bool have_map = !opt.coeffs.empty() || !opt.phase_map.empty();
+  if (s.integral && !have_map) {
+    throw std::runtime_error(
+        "the structure carries unsigned_short ids, so it needs "
+        "--coeffs <Coeffs.txt> or --phase-map <map.json>: there is no default "
+        "conductivity (design note D2)");
+  }
+  if (!s.integral && have_map) {
+    throw std::runtime_error(
+        "the structure carries real SCALARS (float/double): the payload IS "
+        "the conductivity field (design note D4), so --coeffs/--phase-map do "
+        "not apply");
+  }
+  alouette::voxel::PhaseMap map;
+  const std::string map_path = opt.coeffs.empty() ? opt.phase_map : opt.coeffs;
+  if (!opt.coeffs.empty()) {
+    map = alouette::voxel::PhaseMap::from_coeffs(opt.coeffs);
+  } else if (!opt.phase_map.empty()) {
+    map = alouette::voxel::PhaseMap::from_json(opt.phase_map);
+  }
+
+  if (alouette_examples::is_rank0()) {
+    std::printf("thermal_cell: structure input, %dx%dx%d voxels, "
+                "dx/dy/dz = %g/%g/%g, SCALARS \"%s\" (%s)\n",
+                s.nx, s.ny, s.nz, s.dx, s.dy, s.dz, s.scalar_name.c_str(),
+                s.integral ? "unsigned_short ids" : "real values");
+    std::printf("   domain from the file (SPACING is the authority): "
+                "Lx = %d * %g = %.17g, Ly = %d * %g = %.17g\n",
+                s.nx, s.dx, lx, s.ny, s.dy, ly);
+    std::printf("   the file's voxels ARE the solver's cells: one box, "
+                "origin (0, 0, 0), serial (np = 1)\n");
+  }
+
+  // NP = 1 above, so the box is the whole structure. The field IS the slab
+  // (the m4 pattern: Field(name, nx, ny)).
+  alouette::Field<double> lambda("lambda_structure", s.nx, s.ny);
+  if (s.integral) {
+    alouette::voxel::fill_local(s, map, 0, 0, 0, lambda);
+  } else {
+    alouette::voxel::fill_local(s, 0, 0, 0, lambda);
+  }
+
+  // The phase report, after fill_local: the unmapped-id refusal has already
+  // fired on the production path (D2), so every map.at() below is covered by
+  // construction.
+  if (s.integral && alouette_examples::is_rank0()) {
+    std::map<std::uint16_t, double> used;
+    for (const std::uint16_t id : s.ids) {
+      used.emplace(id, map.at(id));
+    }
+    std::printf("   phase map: %s (%zu phases)\n", map_path.c_str(),
+                map.size());
+    if (used.size() <= 8) {
+      std::printf("   phases in use:");
+      for (const auto& entry : used) {
+        std::printf(" %u -> %.10g;", static_cast<unsigned>(entry.first),
+                    entry.second);
+      }
+      std::printf("\n");
+    } else {
+      // The lambda range is computed over the lambdas, not read off the map's
+      // id order: ids are opaque and carry no ordering contract.
+      double lam_lo = used.begin()->second;
+      double lam_hi = lam_lo;
+      for (const auto& entry : used) {
+        lam_lo = std::min(lam_lo, entry.second);
+        lam_hi = std::max(lam_hi, entry.second);
+      }
+      std::printf("   phases in use: %zu distinct ids, lambda in [%.10g, "
+                  "%.10g]\n",
+                  used.size(), lam_lo, lam_hi);
+    }
+  }
+
+  const alouette::SpectralGrid2D grid(s.nx, s.ny, lx, ly);
+  auto probe = alouette::make_heffte_backend_2d_c2c(
+      s.nx, s.ny, alouette::Runtime::mpi_comm());
+  const std::array<int, 3> low = probe->inbox_low();
+  const std::array<int, 3> high = probe->inbox_high();
+  const int local_nx = high[0] - low[0] + 1;
+  const int local_ny = high[1] - low[1] + 1;
+  if (alouette_examples::is_rank0()) {
+    std::printf("   solver: WillotFD Green operator, harmonic faces, "
+                "lambda0 = midpoint of the extremes (D4), Anderson AA(5)\n");
+    std::printf("   this rank's slab: %d x %d cells, local origin "
+                "(x0 = %d, y0 = %d)\n",
+                local_nx, local_ny, low[0], low[1]);
+  }
+
+  // The file's own bracket: the Wiener interval [1/<1/lambda>, <lambda>]
+  // contains every diagonal entry of lambda* for ANY microstructure, so it
+  // is the reference an arbitrary file can be held to (there is no analytic
+  // target). Recomputed from the SAME array the solver sees.
+  double lam_mean = 0.0;
+  double lam_inv_mean = 0.0;
+  global_lambda_means(lambda, static_cast<double>(s.nx) * static_cast<double>(s.ny),
+                      lam_mean, lam_inv_mean);
+  const double wiener_lo = 1.0 / lam_inv_mean;
+  const double wiener_hi = lam_mean;
+
+  alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+                                      lambda);
+  if (alouette_examples::is_rank0()) {
+    std::printf("   Wiener bracket from the voxel array: "
+                "harmonic = %.10g  arithmetic = %.10g\n",
+                wiener_lo, wiener_hi);
+    std::printf("   lambda0 (D4 midpoint of the extremes) = %g\n",
+                cell.lambda0());
+  }
+
+  double star[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+  for (int j = 0; j < 2; ++j) {
+    std::array<double, 3> E{0.0, 0.0, 0.0};
+    E[static_cast<std::size_t>(j)] = 1.0;
+    load_solve_noisy(cell, E, low[0], low[1], kEtaTolStructure,
+                     (j == 0) ? "e_x" : "e_y");
+    for (int i = 0; i < 2; ++i) {
+      star[i][j] = cell.effective(i, j);
+    }
+  }
+
+  if (alouette_examples::is_rank0()) {
+    print_matrix(star);
+    std::printf("   lambda*_xx = %.10g in [%.10g, %.10g]: %s\n", star[0][0],
+                wiener_lo, wiener_hi,
+                (star[0][0] >= wiener_lo && star[0][0] <= wiener_hi) ? "yes"
+                                                                     : "NO");
+    std::printf("   lambda*_yy = %.10g in [%.10g, %.10g]: %s\n", star[1][1],
+                wiener_lo, wiener_hi,
+                (star[1][1] >= wiener_lo && star[1][1] <= wiener_hi) ? "yes"
+                                                                     : "NO");
+    std::printf("   symmetry: |lambda*_xy - lambda*_yx| = %.3e "
+                "(self-adjointness, design note section 3(d))\n",
+                std::abs(star[0][1] - star[1][0]));
+  }
+
+  if (!opt.out_dir.empty()) {
+    const alouette::SpectralGrid2D slab_grid(s.nx, s.ny, lx, ly, low[0],
+                                             low[1]);
+    alouette::OutputSeries out(opt.out_dir, "thermal_cell",
+                               alouette::output_grid(slab_grid),
+                               alouette::Runtime::mpi_comm());
+    out.add("lambda", lambda);
+    out.add("eps_x", cell.gradient(0));
+    out.add("eps_y", cell.gradient(1));
+    out.write(0.0);
+    if (alouette_examples::is_rank0()) {
+      std::printf("\n   wrote ONE frame:  %s\n", out.frame_path(0).c_str());
+      std::printf("   collector:         %s   (paraview %s)\n",
+                  out.collector_path().c_str(), out.collector_path().c_str());
+      std::printf("   independent check: ./scripts/verify_vti.sh %s\n",
+                  opt.out_dir.c_str());
+    }
+  } else if (alouette_examples::is_rank0()) {
+    std::printf("\n   no output directory given: nothing written "
+                "(pass one as a positional argument for one frame)\n");
+  }
+  return 0;
+}
+
+/**
+ * \brief The analytic-fixture body: the two fixtures, the output, the report.
+ *
+ * Split out of main() so the entry point stays the small driver every
+ * alouette example has (Runtime::init, dispatch, Runtime::finalize). Only the
+ * output directory of the command line is read here; the `--structure` flags
+ * route to run_structure() before this function is ever called.
+ *
+ * \param opt The parsed command line (only opt.out_dir is used).
  * \return 0 on success.
  */
-int run(const std::string& out_dir) {
+int run(const Options& opt) {
+  const std::string& out_dir = opt.out_dir;
   // ---- 2. grid -------------------------------------------------------------
   // The GLOBAL box. The solver copies it and layers this rank's pencil
   // decomposition on top; every later query goes through the cell or the
@@ -416,7 +733,9 @@ int run(const std::string& out_dir) {
   // lam2) = 1.998001998... and the arithmetic mean is 500.5.
   double lam_mean = 0.0;
   double lam_inv_mean = 0.0;
-  global_lambda_means(lambda_lam, lam_mean, lam_inv_mean);
+  global_lambda_means(lambda_lam,
+                      static_cast<double>(kNx) * static_cast<double>(kNy),
+                      lam_mean, lam_inv_mean);
   const double ref_harmonic = 1.0 / lam_inv_mean;
   const double ref_arithmetic = lam_mean;
 
@@ -580,19 +899,25 @@ int run(const std::string& out_dir) {
 
 /**
  * \brief Example 12 entry point.
+ *
+ * Two paths, one dispatch: `--structure` routes to the Mérope voxel reader
+ * (run_structure), anything else runs the analytic fixtures (run). Both are
+ * inside the same try/catch, so a bad flag, an unreadable file or a bad
+ * parameter is one clean message, never std::terminate.
+ *
  * \param argc Argument count; forwarded to alouette::Runtime::init.
- * \param argv Argument vector; argv[1], when given, is the directory for the
- *             optional one-frame output.
+ * \param argv Argument vector. argv[1] is either an output directory or the
+ *             first flag (`--structure`, `--coeffs`, `--phase-map`); see the
+ *             usage line in the file header.
  * \return 0 on success, 1 if the run threw.
  */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
 
-  const std::string out_dir = (argc > 1) ? argv[1] : "";
-
   int rc = 0;
   try {
-    rc = run(out_dir);
+    const Options opt = parse_args(argc, argv);
+    rc = opt.structure.empty() ? run(opt) : run_structure(opt);
   } catch (const std::exception& e) {
     // Every failure path in alouette_core reports through exceptions; without
     // this catch a bad parameter aborts with std::terminate and hides the

@@ -28,10 +28,10 @@
  *                G_ij(q) = q_i q_j / (lambda0 |q|^2) (real, symmetric).
  *                KEPT BEHIND A SWITCH as the documented negative control.
  *
- * The residual monitor (the backward divergence of J, evaluated in the
- * SAME pixel-unit symbols as Willot 2014) is INDEPENDENT of the operator
- * choice -- the convergence test is the discrete equilibrium, not the
- * choice of solver -- so the negative control flips only the Green
+ * The residual monitor (the backward divergence of J, evaluated with the
+ * SAME physical backward symbols as the operator) is INDEPENDENT of the
+ * operator choice -- the convergence test is the discrete equilibrium, not
+ * the choice of solver -- so the negative control flips only the Green
  * operator symbols, not the monitor. That is what makes the contrast-1e4
  * gate a real test of the operator.
  */
@@ -63,7 +63,7 @@ enum class GreenOperatorKind { WillotFD, Classical };
  * Owns the precomputed per-mode symbol fields over the local slab (one
  * complex Field per (i, j) operator entry plus one per axis for the
  * residual monitor) and applies them to spectral buffers. The conventions
- * (physical vs pixel units, the k = 0 guard) are in the file header.
+ * (physical units throughout, the k = 0 guard) are in the file header.
  */
 class GreenOperator {
  public:
@@ -138,8 +138,12 @@ class GreenOperator {
   /**
    * \brief Accumulate the LOCAL sum of |r_hat|^2 where
    *        r_hat = sum_i R_sym_[i] * (lambda0 * eps_hat_i + P_hat_i) ,
-   *        with R_sym_ the pixel-unit backward-divergence symbols
-   *        (-2i sin(pi n / N) * exp(-i pi n / N), per axis, dimensionless).
+   *        with R_sym_ the PHYSICAL backward-difference symbols
+   *        (-2 sin^2(pi n/N) - i sin(2 pi n/N), per axis, each carrying
+   *        its own 1/h). At h = 1 these coincide with Willot 2014's
+   *        dimensionless phases; on an anisotropic grid only this form
+   *        is a divergence (the h-scaled form does not vanish at the
+   *        fixed point -- measured; see the file header).
    *
    * The L2 norm of the convergence monitor is then
    *   eta = sqrt(Sum_q |r_hat|^2) / (N_cells * ||`<J>`||_2) ,
@@ -162,8 +166,9 @@ class GreenOperator {
   // The operator: sym_op_[i][j] is a Field<complex> over the local slab,
   // G_ij(q) at the local mode index, GLOBAL wave number.
   std::vector<std::vector<Field<std::complex<double>>>> sym_op_;
-  // The pixel-unit backward-divergence symbol per axis (residual monitor).
-  // Same shape as a spectral buffer.
+  // The PHYSICAL backward-difference symbol per axis (residual monitor; the
+  // same 1/h scaling as the operator's symbols, so the monitor is a true
+  // divergence on anisotropic grids too). Same shape as a spectral buffer.
   std::vector<Field<std::complex<double>>> sym_res_;
 };
 

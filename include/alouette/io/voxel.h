@@ -140,7 +140,9 @@ class PhaseMap {
    *
    * \param path The Coeffs.txt to read.
    * \return The map with phases 0..n-1.
-   * \throws std::runtime_error On an unreadable line or an empty line.
+   * \throws std::runtime_error On an unreadable line, an empty line, or a
+   *         non-finite or non-positive coefficient (a conductivity must be
+   *         physical; refused at the cause, not downstream).
    */
   static PhaseMap from_coeffs(const std::string& path);
 
@@ -213,8 +215,10 @@ class PhaseMap {
  * \param oy The slab's first voxel along y.
  * \param oz The slab's first voxel along z.
  * \param out The slab field to fill; its shape3() gives the extents.
- * \throws std::invalid_argument If the structure is not integral, the shape
- *         is non-positive, or the box lies outside the structure.
+ * \throws std::invalid_argument If the structure is not integral, its
+ *         payload length disagrees with its declared voxel count (a corrupt
+ *         VoxelStructure; read_structure never produces one), the shape is
+ *         non-positive, or the box lies outside the structure.
  * \throws std::out_of_range If an id in the box is unmapped.
  */
 void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
@@ -234,7 +238,9 @@ void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
  * \param oy The slab's first voxel along y.
  * \param oz The slab's first voxel along z.
  * \param out The slab field to fill; its shape3() gives the extents.
- * \throws std::invalid_argument If the structure is integral, the shape is
+ * \throws std::invalid_argument If the structure is integral, its payload
+ *         length disagrees with its declared voxel count (a corrupt
+ *         VoxelStructure; read_structure never produces one), the shape is
  *         non-positive, the box lies outside the structure, or a payload
  *         value is non-finite or non-positive.
  */

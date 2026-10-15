@@ -8,7 +8,8 @@
  *
  * M8.1 expands the M8.0 stub (commit f7d5ac6) into the full Runtime
  * surface: init/finalize/rank/size and the model registry, plus the
- * strict finalize() that refuses while Solver/OutputSeries objects are
+ * strict finalize() that refuses while Solver/OutputSeries/ThermalCell
+ * objects are
  * alive (docs/DESIGN_M8_PYTHON.md sec 4.4). The Grid, Model and Solver
  * classes are in their own TUs (grid.cxx, model.cxx, solver.cxx) and
  * bound via pybind11 cross-TU calls into the PYBIND11_MODULE block.
@@ -95,7 +96,8 @@ PYBIND11_MODULE(alouette, m) {
       "rank.\n"
       "\n"
       "Every rank runs the SAME calls. A collective -- step(), lyapunov(), "
-      "write(), save_checkpoint(), and the runtime calls here -- must be "
+      "write(), save_checkpoint(), ThermalCell.solve(), and the runtime "
+      "calls here -- must be "
       "called by every rank, idle ranks included: branching around a "
       "collective deadlocks, and no binding can detect that. Branch only "
       "around the USE of return values:\n"
@@ -110,8 +112,10 @@ PYBIND11_MODULE(alouette, m) {
       "Kokkos' OpenMP backend otherwise starts one thread per core in EVERY "
       "rank, which thrashes instead of scaling.\n"
       "\n"
-      "M8.1: the full surface -- Grid, Model, Solver, OutputSeries -- is "
-      "in this build. See HANDOVER_M8.md and docs/DESIGN_M8_PYTHON.md.";
+      "M8.1: the full surface -- Grid, Model, Solver, OutputSeries, plus "
+      "the voxel input (read_structure, PhaseMap) and ThermalCell -- is "
+      "in this build. See docs/DESIGN_M8_PYTHON.md and "
+      "docs/DESIGN_VOXEL_INPUT.md (sec 10).";
 
   m.def(
       "init", []() { alouette::Runtime::init(); },
@@ -131,14 +135,16 @@ PYBIND11_MODULE(alouette, m) {
         if (live > 0) {
           throw std::runtime_error(
               "alouette.finalize() refused: " + std::to_string(live) +
-              " live Solver/OutputSeries object(s) still held. Drop them "
+              " live Solver/OutputSeries/ThermalCell object(s) still held. "
+              "Drop them "
               "(del s; del out) before finalising. Silently destroying them "
               "here would be a Kokkos-view-after-finalize UB.");
         }
         alouette::Runtime::finalize();
       },
       "Finalise the backend, then MPI -- only what init() itself started. "
-      "Strict: refuses (RuntimeError) while any Solver or OutputSeries is "
+      "Strict: refuses (RuntimeError) while any Solver, OutputSeries or "
+      "ThermalCell is "
       "alive, naming the count. Idempotent; foreign MPI (mpi4py, a "
       "scheduler) is never torn down.");
 
@@ -182,6 +188,8 @@ PYBIND11_MODULE(alouette, m) {
   // registered before any .def() can reference it.
   alouette::python::register_py_solver(m);
   alouette::python::bind_grid(m);
+  alouette::python::bind_voxel(m);         // the Merope input path (no deps)
+  alouette::python::bind_thermal_cell(m);  // after Grid: __init__ takes a Grid
   alouette::python::bind_model(m);
   alouette::python::bind_thermal_phase_field(m);  // after Model
   alouette::python::bind_solver(m);
@@ -203,7 +211,7 @@ PYBIND11_MODULE(alouette, m) {
           std::fprintf(
               stderr,
               "alouette: interpreter exiting with %d live "
-              "Solver/OutputSeries object(s); alouette.finalize() was "
+              "Solver/OutputSeries/ThermalCell object(s); alouette.finalize() was "
               "skipped to avoid tearing down the runtime under objects "
               "that still hold it. Drop them before exit for a clean "
               "shutdown.\n",

@@ -14,6 +14,7 @@ add_library(alouette_core
   io/pvti.cxx
   io/Output.cxx
   io/Checkpoint.cxx
+  io/voxel.cxx
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
   models/ThermalPhaseField.cxx

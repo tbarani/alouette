@@ -68,6 +68,38 @@ void require_init(const char* what);
 void bind_grid(pybind11::module_& m);
 
 /**
+ * \brief Bind the `alouette.VoxelStructure` / `alouette.PhaseMap` classes and
+ *        the free `alouette.read_structure` function. Defined in voxel.cxx.
+ *
+ * The Merope voxel input path (docs/DESIGN_VOXEL_INPUT.md section 10):
+ * reading a VTK-legacy structure, the id -> conductivity map, and the
+ * lambda assembly. No ordering requirement against the other bind_*
+ * functions (nothing registered in this block is the type of an argument to
+ * another block); the module nevertheless calls it BEFORE bind_thermal_cell
+ * so the registration order mirrors the pipeline a script follows:
+ * read_structure -> PhaseMap -> to_lambda -> ThermalCell. Runtime-free data:
+ * the classes hold no Kokkos/MPI/FFT state and are NOT counted by the
+ * live-object counter (design note D11).
+ *
+ * \param m The pybind11 module to register the classes and function on.
+ */
+void bind_voxel(pybind11::module_& m);
+
+/**
+ * \brief Bind the `alouette.ThermalCell` class (the M4 steady cell solver).
+ *        Defined in thermalcell.cxx.
+ *
+ * Must run AFTER bind_grid: the constructor takes a `Grid` argument, so the
+ * Grid type has to be registered before this class's `__init__` can be
+ * built. The class IS counted by the live-object counter (design note D11:
+ * it owns a Kokkos/MPI/FFT stack), so the strict `finalize()` refuses while
+ * one is alive.
+ *
+ * \param m The pybind11 module to register the class on.
+ */
+void bind_thermal_cell(pybind11::module_& m);
+
+/**
  * \brief Bind the `alouette.Model` class. Defined in model.cxx.
  * \param m The pybind11 module to register the class on.
  */
@@ -117,7 +149,8 @@ void register_py_solver(pybind11::module_& m);
 inline int g_live_objects = 0;
 
 /**
- * \brief Number of live Solver/OutputSeries objects across all ranks.
+ * \brief Number of live Solver/OutputSeries/ThermalCell objects across
+ * all ranks.
  *
  * GIL-protected (incremented in pybind11 type constructors, decremented
  * in destructors -- both run under the GIL). Free-threaded builds are
@@ -128,14 +161,14 @@ inline int g_live_objects = 0;
 inline int live_object_count() { return g_live_objects; }
 
 /**
- * \brief Increment the live-object counter. Called by Solver/OutputSeries
- *        pybind11 ctors.
+ * \brief Increment the live-object counter. Called by Solver/OutputSeries/
+ *        ThermalCell pybind11 ctors.
  */
 inline void live_object_inc() { ++g_live_objects; }
 
 /**
- * \brief Decrement the live-object counter. Called by Solver/OutputSeries
- *        pybind11 dtors.
+ * \brief Decrement the live-object counter. Called by Solver/OutputSeries/
+ *        ThermalCell pybind11 dtors.
  */
 inline void live_object_dec() { --g_live_objects; }
 

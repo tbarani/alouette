@@ -227,16 +227,103 @@ Both the serial `.vti` and the np = 4 `.pvti` mosaic were verified with
 `vtkXMLPImageDataReader`). A steady solve has no time, so the frame's timestamp
 is a formality; there is one frame and no time series.
 
-There is **no Python mirror** of this example: M4's exit gate deliberately
-excludes the CLI and the Python binding (design note D10), so the C++ driver is
-the whole interface for now.
+**The Python mirror** is `thermal_cell.py` in this directory: the same two
+fixtures through the bound `alouette.ThermalCell` (the binding is
+`docs/DESIGN_VOXEL_INPUT.md` §10 — the M8 module grew the voxel path and the
+cell solver by user direction). The mirror prints the same matrices and
+verdicts; it does **not** write a frame (the Python `OutputSeries` binds
+Solver fields, and the cell is not a Solver — the mirror's header says why).
+The gated equivalents of the Python workflow are `tests/python/voxel_pipeline.py`
+(`voxel.python_binding`, `voxel.python_rank_invariance_{1,2,4}`).
+
+## Reading a Mérope voxelization (`--structure`)
+
+The two fixtures above are built by `fill_two_layer` / `fill_disk`. The optional
+flags read a **Mérope** voxelization instead — the AMITEX workflow, `Zone.vtk` +
+`Coeffs.txt` — and solve the same two-load sweep on the loaded field:
+
+```bash
+# the AMITEX path: the file's ids go through the Coeffs.txt table
+./build/examples/thermal_cell --structure Zone.vtk --coeffs Coeffs.txt
+
+# explicit id -> lambda pairs instead (JSON, see below); positional out_dir still works
+./build/examples/thermal_cell --structure Zone.vtk --phase-map map.json out_dir
+```
+
+The file defines the geometry: the grid is built **from the file**, `L = n*dx`
+per axis, because `SPACING` is the file's authority (design note §3) — the
+example prints the derivation. The file's voxels *are* the solver's cells (one
+box, origin `(0, 0, 0)`), so this path is **2D and serial, stated rather than
+hidden**: it refuses `np != 1` rather than handing every rank the same corner
+slab, and it refuses a 3D file (`nz != 1`) because the fixtures, references and
+output here are 2D. The reference for an arbitrary microstructure is the
+**Wiener bracket** $\big[1/\langle1/\lambda\rangle,\,\langle\lambda\rangle\big]$
+recomputed from the loaded array (every diagonal entry of $\lambda^\*$ must lie
+inside), and the self-adjointness line is printed as usual.
+
+Measured (a hand-authored 4×3×1 id file with `--coeffs`, np = 1):
+
+```
+thermal_cell: structure input, 4x3x1 voxels, dx/dy/dz = 0.5/0.25/0.125, SCALARS "MaterialId" (unsigned_short ids)
+   domain from the file (SPACING is the authority): Lx = 4 * 0.5 = 2, Ly = 3 * 0.25 = 0.75
+   the file's voxels ARE the solver's cells: one box, origin (0, 0, 0), serial (np = 1)
+   phase map: Coeffs.txt (11 phases)
+   phases in use: 10 distinct ids, lambda in [2, 11]
+   solver: WillotFD Green operator, harmonic faces, lambda0 = midpoint of the extremes (D4), Anderson AA(5)
+   Wiener bracket from the voxel array: harmonic = 5.117538462  arithmetic = 6.5
+```
+
+What the two map flags mean, and the one caveat that matters:
+
+* `--coeffs Coeffs.txt` is the Mérope/AMITEX convention: **line `i` (0-based)
+  is the coefficient of phase `i`** (design note §2.6, `printCoeffs`), read by
+  `PhaseMap::from_coeffs`.
+* `--phase-map map.json` takes explicit pairs —
+  `{"phases": [{"id": 0, "lambda": 1.5}, ...]}` — read by
+  `PhaseMap::from_json`.
+* **A `removeUnusedPhase` `Coeffs.txt` is not a coefficient list.** That writer
+  path renumbers phases and its values are an *id map* (`phaseValues[i] = i`,
+  design note §2.6, `ConvertGrix.ixx`), so `--coeffs` refuses it at the first
+  line (a `0` coefficient is non-positive, and non-positive is refused) — and
+  where the values all happen to be positive it would read them as
+  conductivities. Write the corresponding `--phase-map` pairs instead.
+* A **real-valued** structure (`float`/`double` SCALARS; Mérope's `Pure(real)`
+  voxelization bakes the coefficients per phase) is used 1:1 — the payload *is*
+  $\lambda(x)$ — so a map is refused; an id structure without a map is refused
+  too (there is no default conductivity, design note D2 — an unmapped id
+  throws rather than poisoning the solve).
+
+The reader is exercised two ways: `tests/test_voxel_cross_read.cxx` (ctest
+`voxel.vtk_cross_read`) reads a hand-authored Merope-format BINARY file with
+**both** alouette's reader and VTK's own legacy reader — run out of process by
+`scripts/verify_voxel_vtk.sh`, which can also be used by hand on any file — and
+compares the **full** id array (not a sample); a deliberately mis-authored
+little-endian twin is the negative control. The format facts (cell-data
+DIMENSIONS are node counts, big-endian payload, x-fastest order) and every
+refusal are specified in `docs/DESIGN_VOXEL_INPUT.md` §2; the frozen API is
+`include/alouette/io/voxel.h`.
+
+**A caveat that WAS a bug, now fixed and gated.** On a file with anisotropic
+`SPACING` ($h_x \ne h_y$) the printed `eta` monitor used to stall around
+$10^{-2}$ and report `converged = no` even though the iterate *is* the discrete
+fixed point (its physical divergence is roundoff). The monitor symbols were
+built per-axis in pixel units, which is only a divergence when the $h$'s are
+equal — every isotropic run was blind to it. The fix builds the residual from
+the **physical** backward symbols (bit-identical at $h = 1$, so no isotropic
+number moved), and `m4.anisotropic_monitor` gates it with teeth a laminate
+cannot provide: the disk's fixed point carries currents in both directions,
+where the old form stalls at $\eta \approx 9.4\times10^{-2}$ and
+$4.8\times10^{-2}$ while the fixed form converges in a few hundred iterations
+(the anisotropic-pitch laminate converges under BOTH forms — at its fixed
+points the residual degenerates — so the disk is the regression cover).
 
 ## Adapt it
 
 * **A different microstructure** — replace `fill_disk` / `fill_two_layer` with
   any rule for the voxel field `lambda(x)`. It is **data**, not a declaration:
   no JSON, no codegen. (Building $\lambda(\phi)$ from a phase field is M6's
-  bridge, deliberately out of scope here.)
+  bridge, deliberately out of scope here.) To load the field from a Mérope
+  voxelization instead, use `--structure` — the section above.
 * **The contrast** — the constants at the top (`kLam2`, `kDiskLam2`). At
   contrast $10^4$ the discrete operator still converges in a finite iteration
   count (`m4.contrast_1e4`); the *continuous* operator does not (see the next
@@ -276,8 +363,9 @@ the whole interface for now.
   §3(b) why harmonic, §3(d) self-adjointness, §3(e) the bounds and the
   dimension trap, §5 the decisions D1–D10, §6 the full gate list.
 * `include/alouette/thermal/ThermalCell.h` and `GreenOperator.h` — the API and
-  the two wave-number bookkeepings (physical symbols for the operator, pixel
-  units for the monitor).
+  the wave-number bookkeepings (physical symbols for the operator AND for the
+  monitor: pixel-unit at the isotropic h = 1 of the analytic fixtures, a true
+  divergence on anisotropic pitches — see `m4.anisotropic_monitor`).
 * `examples/04_coupled_thermal/` — the phase-field thermal evolution
   (`ThermalPhaseField`); M6 is where its $\phi$ field would feed this
   example's `lambda(x)`.

@@ -615,7 +615,9 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
  */
 const Field<double>& ThermalCell::gradient(int axis) const {
   if (axis < 0 || axis >= d_) {
-    throw std::invalid_argument("ThermalCell::gradient: axis out of range");
+    throw std::invalid_argument(
+        "ThermalCell::gradient: axis out of range for a " +
+        std::to_string(d_) + "-dimensional cell");
   }
   return eps_[static_cast<std::size_t>(axis)];
 }
@@ -628,7 +630,9 @@ const Field<double>& ThermalCell::gradient(int axis) const {
  */
 Field<double>& ThermalCell::gradient(int axis) {
   if (axis < 0 || axis >= d_) {
-    throw std::invalid_argument("ThermalCell::gradient: axis out of range");
+    throw std::invalid_argument(
+        "ThermalCell::gradient: axis out of range for a " +
+        std::to_string(d_) + "-dimensional cell");
   }
   return eps_[static_cast<std::size_t>(axis)];
 }

@@ -8,8 +8,11 @@
  * The symbols are assembled once at construction, by reading the GLOBAL
  * wave numbers at every local mode index. The WillotFD case uses the
  * physical half-cell phases (the 1/h is kept so eps and lambda* are
- * physical); the residual monitor uses pixel-unit phases (dimensionless,
- * literature-comparable with Willot 2014's eta1).
+ * physical); the residual monitor uses the same PHYSICAL backward
+ * symbols (at h = 1 they are bit-identical to Willot 2014's pixel-unit
+ * phases, so the isotropic literature comparison is unchanged -- but on
+ * an anisotropic grid only the physical form is a divergence; the
+ * pixel-unit form stalls at the exact fixed point, measured).
  *
  * A note on k = 0: the operator denominator is |k|^2, which is 0 at k = 0
  * (0/0). We set the symbol to 0 at k = 0 explicitly; the E-mode is
@@ -59,13 +62,15 @@ std::complex<double> willot_kstar(int n_signed, int N, double h) {
   return {-2.0 * s * s / h, -std::sin(2.0 * kPi * n_signed / N) / h};
 }
 
-// Pixel-unit backward-divergence symbol R_a (dimensionless):
-//   R_a = -2i sin(pi n / N) * exp(-i pi n / N).
-// Closed form: real = -2 sin^2(pi n / N),  imag = -sin(2 pi n / N).
-std::complex<double> pixel_residual(int n_signed, int N) {
-  const double s = sin_pi_n_over_N(n_signed, N);
-  return {-2.0 * s * s, -std::sin(2.0 * kPi * n_signed / N)};
-}
+// Physical backward-difference symbol (see willot_kstar). The residual R_a
+// below is the PHYSICAL divergence's per-axis symbol: the pixel-unit form
+// (h_a * kb_a) is a divergence only when every h is equal, which is why the
+// monitor previously stalled on anisotropic grids AT the exact fixed point
+// (the m4.anisotropic_monitor gate's disk fixture floors at eta = 9.4e-2 /
+// 4.8e-2 under the old form; the physical form is roundoff there and
+// converges in a few hundred iterations). At h = 1 the two forms are
+// bit-identical (x/1.0 == x), so every isotropic pin -- all the m4 gates
+// -- is unchanged by this.
 
 }  // namespace
 
@@ -164,7 +169,7 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
         }
 
         for (int a = 0; a < d_; ++a) {
-          sym_res_[a].host(i, j, k) = pixel_residual(n[a], dims[a]);
+          sym_res_[a].host(i, j, k) = willot_kstar(n[a], dims[a], h[a]);
         }
       }
     }

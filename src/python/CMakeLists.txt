@@ -21,6 +21,8 @@ pybind11_add_module(alouette_py
   grid.cxx
   model.cxx
   thermal.cxx
+  voxel.cxx
+  thermalcell.cxx
   solver.cxx
   output.cxx
 )
