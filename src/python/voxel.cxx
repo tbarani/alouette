@@ -2,8 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file voxel.cxx
- * \brief The `alouette.read_structure` / `alouette.VoxelStructure` /
- *        `alouette.PhaseMap` bindings: the Merope voxel input on the Python
+ * \brief The `alouette.read_structure` / `alouette.read_png_gray` /
+ *        `alouette.VoxelStructure` / `alouette.PhaseMap` bindings: the
+ *        Merope voxel input and the grayscale-PNG label images on the Python
  *        surface.
  * \author Tommaso Barani
  *
@@ -12,6 +13,14 @@
  * Python script can run `Zone.vtk` + `Coeffs.txt` -> lambda(x) -> ThermalCell
  * -> lambda*. The C++ contract is include/alouette/io/voxel.h; this TU is a
  * transfer layer over it and adds no format logic.
+ *
+ * The grayscale-PNG reader (design note section 12, the v1.3 amendment) is
+ * bound by the same principle with even less surface: `read_png_gray` is ONE
+ * function returning the same VoxelStructure, so every downstream binding
+ * (`ids`, `to_lambda`, the ThermalCell slicing) applies to a PNG unchanged.
+ * The format ends at the reader -- the binding knows nothing about pixels --
+ * and the D2 refusal (an unmapped gray THROWS inside fill_local) is inherited
+ * by construction, exactly as for a Merope id.
  *
  * Three decisions shape this TU, and each is a rule this house already paid
  * for:
@@ -43,6 +52,7 @@
  * and releasing would let a user's background thread race the runtime.
  */
 #include "alouette/core/Field.h"
+#include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
 
 #include "bindings.h"
@@ -306,6 +316,24 @@ void bind_voxel(py::module_& m) {
         "MPI-free: any rank may call it, and every rank gets the same "
         "structure. Any malformed file raises RuntimeError naming the "
         "reason. Runtime-free: callable after alouette.finalize().");
+
+  m.def("read_png_gray", &alouette::voxel::read_png_gray, py::arg("path"),
+        "Read an 8- or 16-bit grayscale PNG as the same VoxelStructure "
+        "read_structure returns. The gray value IS the phase id, directly "
+        "(0..255 for 8-bit, 0..65535 for 16-bit, the uint16 id space): a "
+        "label image stays a label image -- nothing is renumbered, and an "
+        "unmapped gray refuses through the ordinary D2 path "
+        "(fill_local/to_lambda names the id), never a default. The result is "
+        "integral (ids populated), (Nx, Ny, 1) voxels with spacing "
+        "(1, 1, 1) -- pHYs is a display hint and is deliberately not "
+        "inferred -- scalar_name 'Gray8'/'Gray16', and PNG row 0 is grid "
+        "j = 0 (no flip). Only non-interlaced grayscale (PNG color type 0) "
+        "is accepted: color, palette and alpha images, 1/2/4-bit depths, "
+        "Adam7 interlacing, a CRC mismatch, a truncated or corrupt zlib "
+        "stream and a filter byte outside 0..4 all raise RuntimeError "
+        "naming the reason. Serial and MPI-free: any rank may call it, and "
+        "every rank gets the same structure. Runtime-free: callable after "
+        "alouette.finalize().");
 }
 
 }  // namespace python

@@ -72,21 +72,33 @@
  *
  * THE STRUCTURE PATH (--structure)
  * --------------------------------
- * The optional flags read a Merope voxelization instead of the analytic
- * fixtures -- the example's own stated extension point. `--structure
- * <Zone.vtk>` takes the structure, and its ids go through `--coeffs
+ * The optional flags read a Merope voxelization -- or a grayscale PNG --
+ * instead of the analytic fixtures: the example's own stated extension
+ * point. `--structure` is dispatched BY EXTENSION, case-insensitively: a
+ * `.vtk` goes through `alouette::voxel::read_structure` (the Merope
+ * VTK-legacy reader) and a `.png` through `alouette::voxel::read_png_gray`
+ * (the grayscale label image whose GRAY VALUE IS the phase id, design note
+ * section 12); any other extension is refused up front, naming both readers
+ * and their formats. The two readers produce the same `VoxelStructure`, so
+ * everything downstream -- the map, the probe, fill_local, the solve, the
+ * frames -- is shared and format-blind. The ids go through `--coeffs
  * <Coeffs.txt>` (line i = phase i, the AMITEX convention), `--phase-map
  * <map.json>` (explicit id/lambda pairs, which is how a `removeUnusedPhase`
  * Coeffs.txt -- an id map, not coefficients -- must be consumed) or
- * `--lambdas 0=1.0,1=50.0` (inline pairs, no file at all). The grid is
- * built FROM the file: L = n*dx per axis, because SPACING is the file's
- * authority (design note section 3), and a d-load sweep (2 or 3, from the
- * file's own shape) then runs on the loaded lambda(x). That path is
- * PARALLEL: a probe backend tells each rank its own box, and each rank
- * fills its own slab through voxel::fill_local -- np that does not divide
- * the split extent (y for a 2D file, z for a 3D one) is refused loudly on
- * every rank. The reader contract is include/alouette/io/voxel.h; the design
- * authority is docs/DESIGN_VOXEL_INPUT.md.
+ * `--lambdas 0=1.0,1=50.0` (inline pairs, no file at all). Right after the
+ * map, BOTH integral paths print the characteristics summary: the
+ * dimensions, the scalar name (the bit-depth descriptor Gray8/Gray16 for a
+ * PNG), the phase count, and each phase's surface fraction in decreasing
+ * order (ties by ascending id), with the mapped lambda beside each row. The
+ * grid is built FROM the file: L = n*dx per axis, because SPACING is the
+ * file's authority (design note section 3) -- the stated (1, 1, 1) for a
+ * PNG -- and a d-load sweep (2 or 3, from the file's own shape) then runs on
+ * the loaded lambda(x). That path is PARALLEL: a probe backend tells each
+ * rank its own box, and each rank fills its own slab through
+ * voxel::fill_local -- np that does not divide the split extent (y for a 2D
+ * file, z for a 3D one) is refused loudly on every rank. The reader
+ * contracts are include/alouette/io/voxel.h and include/alouette/io/png.h;
+ * the design authority is docs/DESIGN_VOXEL_INPUT.md.
  *
  * SPMD SAFETY AT ANY np
  * ---------------------
@@ -111,6 +123,8 @@
  *   ./build/examples/thermal_cell --structure Zone.vtk --coeffs Coeffs.txt
  *   ./build/examples/thermal_cell --structure Zone.vtk --phase-map map.json out_dir
  *   ./build/examples/thermal_cell --structure Zone.vtk --lambdas 0=1.0,1=50.0
+ *   ./build/examples/thermal_cell --structure img.png --lambdas 0=1.0,255=10.0
+ *       # gray = id: a grayscale label image, the same shared path
  *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/thermal_cell \
  *       --structure tests/reference/merope_zone64/Zone.vtk \
  *       --lambdas 0=1.0,1=50.0 out_merope_np4   # the real Merope file, parallel
@@ -124,6 +138,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
 #include "alouette/io/Output.h"
+#include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
 #include "alouette/thermal/ThermalCell.h"
 
@@ -134,7 +149,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -142,6 +159,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -188,6 +206,19 @@ constexpr double kEtaTolDisk = 1e-8;
 constexpr double kEtaTolStructure = kEtaTolDisk;
 /// Outer-iteration budget per solve; both fixtures converge far below it.
 constexpr int kMaxIter = 20000;
+
+/// The characteristics summary's count column: the `        phase <id>:`
+/// prefix is padded to this many characters, so every row's voxel count (and
+/// therefore its percentage) starts at the same column whatever the id's
+/// width. 22 fits the widest possible id (`phase 65535:` ends at 20).
+constexpr std::size_t kSummaryCountColumn = 22;
+/// Above this many phases in use the summary prints only the top rows: a
+/// 4k image can carry hundreds of grays, and a wall of rows hides the shape
+/// of the distribution instead of showing it.
+constexpr std::size_t kSummaryPhaseLimit = 12;
+/// The rows printed when the limit above is exceeded; the omitted ones are
+/// summarised by a count and the lambda range over all phases in use.
+constexpr std::size_t kSummaryTopRows = 10;
 
 /// Amplitude of the deterministic perturbation of the initial iterate. Large
 /// enough that a clean start cannot be mistaken for a converged solve.
@@ -420,12 +451,169 @@ void print_matrix(const double m[2][2]) {
   std::printf("             [ %.10g  %.10g ]\n", m[1][0], m[1][1]);
 }
 
+/**
+ * \brief Case-insensitive "does `path` end with `suffix`?" test.
+ *
+ * The `--structure` extension dispatch: `.png` and `.PNG` both select the
+ * PNG reader. The suffix must be lowercase; the path's characters are
+ * lowered one at a time through `std::tolower` with the `unsigned char`
+ * cast the standard requires (passing a negative `char` is UB). The dispatch
+ * is on the EXTENSION, not on the file's bytes: a misnamed file is a loud
+ * extension refusal, never a guessed-and-misread structure.
+ *
+ * \param path   The argument to test.
+ * \param suffix The lowercase suffix to compare against (e.g. ".png").
+ * \return true when the last suffix.size() characters of path match,
+ *         ignoring case.
+ */
+bool ends_with_ci(const std::string& path, const std::string& suffix) {
+  if (path.size() < suffix.size()) {
+    return false;
+  }
+  const std::size_t offset = path.size() - suffix.size();
+  for (std::size_t i = 0; i < suffix.size(); ++i) {
+    const char c = path[offset + i];
+    const char lower = static_cast<char>(
+        std::tolower(static_cast<unsigned char>(c)));
+    if (lower != suffix[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * \brief Print one row of the characteristics summary.
+ *
+ * The row is
+ * \verbatim
+ *         phase <id>:    <count> voxels   <pct>%   lambda = <lambda>
+ * \endverbatim
+ * with the count column aligned at kSummaryCountColumn whatever the id's
+ * width, and the `lambda =` column present only when the map covers the id
+ * (on the production path every id in use IS covered -- fill_local threw
+ * otherwise, D2 -- so the guard is the helper staying honest for any
+ * caller, not a live branch).
+ *
+ * \param id    The phase id.
+ * \param count Its voxel count.
+ * \param total The total voxel count (the fraction's denominator).
+ * \param map   The phase map (the lambda column's source).
+ */
+void print_phase_summary_row(std::uint16_t id, std::size_t count,
+                             std::size_t total,
+                             const alouette::voxel::PhaseMap& map) {
+  std::string line =
+      "        phase " + std::to_string(static_cast<unsigned>(id)) + ":";
+  const std::size_t pad = (line.size() < kSummaryCountColumn)
+                              ? kSummaryCountColumn - line.size()
+                              : std::size_t{1};
+  line.append(pad, ' ');
+  line += std::to_string(count) + " voxels   ";
+  std::printf("%s%.6f%%", line.c_str(),
+              100.0 * static_cast<double>(count) /
+                  static_cast<double>(total));
+  if (map.covers(id)) {
+    std::printf("   lambda = %g", map.at(id));
+  }
+  std::printf("\n");
+}
+
+/**
+ * \brief The characteristics summary: what was read, and each phase's
+ *        surface fraction, decreasingly ordered.
+ *
+ * The user requirement of design note section 12: right after reading, the
+ * frontends print the dimensions, the scalar name (the bit depth's
+ * descriptor: `Gray8`/`Gray16` for a PNG), the phase count, and every
+ * phase's surface fraction in DECREASING order, with the mapped lambda
+ * beside each row. The sort key is the VOXEL COUNT, not the floating-point
+ * fraction: the denominator is the same for every row, so the two orders
+ * coincide exactly and no roundoff can break a tie arbitrarily; equal counts
+ * fall back to the ascending id (section 12's rule). With more than
+ * kSummaryPhaseLimit phases in use only the top kSummaryTopRows rows print,
+ * followed by the omitted count and the lambda range over ALL phases in use
+ * (the same closing the VTK report always used for a large map).
+ *
+ * The header's wording follows the source: a PNG is reported in the image's
+ * own frame (`WxH pixels`) because that is the user's summary's subject; a
+ * VTK file keeps the voxel wording and does NOT repeat the dimensions, which
+ * the structure print one line above already states. This function is
+ * rank-0 only (the caller guards): every input is replicated data, so no
+ * collective is involved.
+ *
+ * \param path The structure's path (named in the header line).
+ * \param png  true when the structure came from read_png_gray (pixel
+ *             wording); false for a VTK structure (voxel wording).
+ * \param s    The structure (must be integral; every id in use must be
+ *             covered by `map` -- fill_local has already enforced that on
+ *             the production path).
+ * \param map  The phase map (the lambda columns' source).
+ */
+void print_phase_summary(const std::string& path, bool png,
+                         const alouette::voxel::VoxelStructure& s,
+                         const alouette::voxel::PhaseMap& map) {
+  std::map<std::uint16_t, std::size_t> counts;
+  for (const std::uint16_t id : s.ids) {
+    ++counts[id];
+  }
+  /// One summary row before sorting: the id and its voxel count.
+  struct Row {
+    /// The phase id.
+    std::uint16_t id;
+    /// How many voxels carry it.
+    std::size_t count;
+  };
+  std::vector<Row> rows;
+  rows.reserve(counts.size());
+  for (const auto& entry : counts) {
+    rows.push_back(Row{entry.first, entry.second});
+  }
+  std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+    if (a.count != b.count) {
+      return a.count > b.count;  // decreasing surface fraction
+    }
+    return a.id < b.id;  // ties by ascending id (design note section 12)
+  });
+
+  if (png) {
+    std::printf("   read %s: %dx%d pixels, %s, %zu phases in use\n",
+                path.c_str(), s.nx, s.ny, s.scalar_name.c_str(), rows.size());
+  } else {
+    // The dims stay on the structure print above; repeating them here would
+    // be noise (the note's "do not duplicate").
+    std::printf("   read %s: %s, %zu phases in use\n", path.c_str(),
+                s.scalar_name.c_str(), rows.size());
+  }
+  std::printf("   phase summary (decreasing surface fraction):\n");
+
+  const std::size_t total = s.voxel_count();
+  const bool truncated = rows.size() > kSummaryPhaseLimit;
+  const std::size_t shown = truncated ? kSummaryTopRows : rows.size();
+  for (std::size_t i = 0; i < shown; ++i) {
+    print_phase_summary_row(rows[i].id, rows[i].count, total, map);
+  }
+  if (truncated) {
+    std::printf("   ... %zu more phases\n", rows.size() - shown);
+    // Over ALL phases in use, not only the shown rows: the range is the one
+    // piece of information the truncation must not hide.
+    double lam_lo = map.at(rows.front().id);
+    double lam_hi = lam_lo;
+    for (const Row& row : rows) {
+      lam_lo = std::min(lam_lo, map.at(row.id));
+      lam_hi = std::max(lam_hi, map.at(row.id));
+    }
+    std::printf("   lambda in [%.10g, %.10g] over all %zu phases in use\n",
+                lam_lo, lam_hi, rows.size());
+  }
+}
+
 /// The command line: the output directory plus the optional structure input.
 struct Options {
   /// Directory for the one-frame output (argv positional); empty = print only.
   std::string out_dir;
-  /// The .vtk structure to read INSTEAD of the analytic fixtures; empty = the
-  /// example's historical behaviour, byte-for-byte.
+  /// The .vtk/.png structure to read INSTEAD of the analytic fixtures;
+  /// empty = the example's historical behaviour, byte-for-byte.
   std::string structure;
   /// The Coeffs.txt (line i = phase i) for the structure's ids.
   std::string coeffs;
@@ -441,12 +629,14 @@ struct Options {
  *
  * The grammar is the design note's (section 3) plus the inline map source:
  * \verbatim
- *   thermal_cell [out_dir] [--structure file.vtk
+ *   thermal_cell [out_dir] [--structure file.vtk|file.png
  *                 [--coeffs Coeffs.txt | --phase-map map.json |
  *                  --lambdas 0=1.0,1=50.0]]
  * \endverbatim
  * Without `--structure` nothing changes: the two analytic fixtures run and
- * print exactly what they always printed. `--coeffs`, `--phase-map` and
+ * print exactly what they always printed. The structure's extension selects
+ * the reader (`.vtk` or `.png`, case-insensitively; anything else is refused
+ * in run_structure, naming both readers). `--coeffs`, `--phase-map` and
  * `--lambdas` are mutually exclusive (all three define the same id -> lambda
  * table) and all require `--structure`. Whether a map is needed at all
  * depends on the file's dtype and is decided in run_structure, where the
@@ -482,7 +672,7 @@ Options parse_args(int argc, char** argv) {
     } else if (!arg.empty() && arg[0] == '-') {
       throw std::runtime_error(
           "unknown option '" + arg +
-          "' (usage: thermal_cell [out_dir] [--structure file.vtk "
+          "' (usage: thermal_cell [out_dir] [--structure file.vtk|file.png "
           "[--coeffs Coeffs.txt | --phase-map map.json | "
           "--lambdas 0=1.0,1=50.0]])");
     } else if (opt.out_dir.empty()) {
@@ -509,14 +699,21 @@ Options parse_args(int argc, char** argv) {
 }
 
 /**
- * \brief The structure path: read a Merope-format .vtk, build lambda(x) from
- *        it, and sweep the d unit loads (2 or 3 -- the file's own shape).
+ * \brief The structure path: read a Merope-format .vtk (or a grayscale .png
+ *        label image), build lambda(x) from it, and sweep the d unit loads
+ *        (2 or 3 -- the file's own shape).
+ *
+ * The extension selects the reader, case-insensitively: `.png` goes through
+ * alouette::voxel::read_png_gray (gray value = phase id, design note section
+ * 12), `.vtk` through read_structure; any other extension is refused up
+ * front, naming both readers and their formats. The two produce the same
+ * VoxelStructure, so everything below is format-blind.
  *
  * The file is the authority on the geometry: L = n*dx per axis, because
  * SPACING is what Merope writes (at its 6-significant-digit ostream
- * precision) and the derived L is printed. The grid, the field, the cell, the
- * probe and the output frames are all built from the read structure -- nothing
- * here assumes 64x64.
+ * precision) and the derived L is printed; a PNG states (1, 1, 1). The grid,
+ * the field, the cell, the probe and the output frames are all built from
+ * the read structure -- nothing here assumes 64x64.
  *
  * PARALLEL and 2D/3D (the extension the previous revision documented as its
  * extension point): the slab layout comes from a PROBE BACKEND -- the
@@ -532,16 +729,36 @@ Options parse_args(int argc, char** argv) {
  * = phase i), `--phase-map` (JSON pairs) and `--lambdas` (inline `id=lambda`
  * pairs on the command line -- the no-file form). An id structure needs one
  * (there is no default conductivity, D2); a real-valued structure refuses
- * all three (its payload IS the field, D4).
+ * all three (its payload IS the field, D4). Both integral paths print the
+ * characteristics summary (dimensions, scalar name, phase count, and each
+ * phase's surface fraction decreasingly ordered) at the phase-report
+ * position; a real-valued structure has no phases and keeps the historical
+ * prints only.
  *
  * \param opt The parsed command line (structure, map and output directory).
  * \return 0 on success.
- * \throws std::runtime_error On an undecomposable np, a missing or
- *         inapplicable phase map; fill_local throws on an unmapped id (D2).
+ * \throws std::runtime_error On an unrecognised extension, an undecomposable
+ *         np, a missing or inapplicable phase map; read_png_gray and
+ *         read_structure throw on a malformed file; fill_local throws on an
+ *         unmapped id (D2).
  */
 int run_structure(const Options& opt) {
+  // The extension dispatch (design note section 12). A wrong extension is
+  // refused HERE, naming both readers -- never guessed from the file's bytes:
+  // a misnamed file would otherwise be decoded by the wrong parser and could
+  // silently produce a plausible-looking structure.
+  const bool is_png = ends_with_ci(opt.structure, ".png");
+  if (!is_png && !ends_with_ci(opt.structure, ".vtk")) {
+    throw std::runtime_error(
+        "unrecognised structure extension for '" + opt.structure +
+        "': expected .vtk (the Merope VTK-legacy reader, "
+        "alouette::voxel::read_structure) or .png (the grayscale PNG reader, "
+        "alouette::voxel::read_png_gray); the extension test is "
+        "case-insensitive");
+  }
   const alouette::voxel::VoxelStructure s =
-      alouette::voxel::read_structure(opt.structure);
+      is_png ? alouette::voxel::read_png_gray(opt.structure)
+             : alouette::voxel::read_structure(opt.structure);
   const int d = (s.nz == 1) ? 2 : 3;
 
   // L = n*dx per axis: the file's SPACING is the authority (design note
@@ -670,36 +887,15 @@ int run_structure(const Options& opt) {
     alouette::voxel::fill_local(s, low[0], low[1], low[2], lambda);
   }
 
-  // The phase report, after fill_local: the unmapped-id refusal has already
-  // fired on the production path (D2), so every map.at() below is covered by
-  // construction.
+  // The characteristics summary, at the phase-report position and after
+  // fill_local: the unmapped-id refusal has already fired on the production
+  // path (D2), so every map lookup inside is covered by construction. Only
+  // the integral path has phases: a real-valued structure IS the field (D4)
+  // and has no table to report.
   if (s.integral && alouette_examples::is_rank0()) {
-    std::map<std::uint16_t, double> used;
-    for (const std::uint16_t id : s.ids) {
-      used.emplace(id, map.at(id));
-    }
     std::printf("   phase map: %s (%zu phases)\n", map_path.c_str(),
                 map.size());
-    if (used.size() <= 8) {
-      std::printf("   phases in use:");
-      for (const auto& entry : used) {
-        std::printf(" %u -> %.10g;", static_cast<unsigned>(entry.first),
-                    entry.second);
-      }
-      std::printf("\n");
-    } else {
-      // The lambda range is computed over the lambdas, not read off the map's
-      // id order: ids are opaque and carry no ordering contract.
-      double lam_lo = used.begin()->second;
-      double lam_hi = lam_lo;
-      for (const auto& entry : used) {
-        lam_lo = std::min(lam_lo, entry.second);
-        lam_hi = std::max(lam_hi, entry.second);
-      }
-      std::printf("   phases in use: %zu distinct ids, lambda in [%.10g, "
-                  "%.10g]\n",
-                  used.size(), lam_lo, lam_hi);
-    }
+    print_phase_summary(opt.structure, is_png, s, map);
   }
 
   // The grid carries the global extents AND this rank's origin: the origin
@@ -1051,8 +1247,9 @@ int run(const Options& opt) {
 /**
  * \brief Example 12 entry point.
  *
- * Two paths, one dispatch: `--structure` routes to the Mérope voxel reader
- * (run_structure), anything else runs the analytic fixtures (run). Both are
+ * Two paths, one dispatch: `--structure` routes to the structure reader
+ * (run_structure: the Mérope VTK-legacy reader or the grayscale-PNG reader,
+ * by extension), anything else runs the analytic fixtures (run). Both are
  * inside the same try/catch, so a bad flag, an unreadable file or a bad
  * parameter is one clean message, never std::terminate.
  *

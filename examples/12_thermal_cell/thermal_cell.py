@@ -20,9 +20,14 @@ to_lambda -> the cell -> the unit-load sweep.
 
 THE STRUCTURE PATH (--structure)
 --------------------------------
-`--structure <file.vtk>` loads a Merope voxelization (the VTK-legacy format
-of docs/DESIGN_VOXEL_INPUT.md section 2) instead of the analytic fixtures.
-An INTEGRAL structure (unsigned_short ids) needs exactly ONE map source:
+`--structure <file.vtk|file.png>` loads a voxelized structure instead of the
+analytic fixtures. The EXTENSION selects the reader, case-insensitively
+(mirroring the C++ example): `.vtk` goes through alouette.read_structure (the
+Mérope VTK-legacy format of docs/DESIGN_VOXEL_INPUT.md section 2) and `.png`
+through alouette.read_png_gray (a grayscale label image, section 12: the GRAY
+VALUE IS the phase id, directly -- 8-bit ids 0..255, 16-bit ids 0..65535).
+Anything else is refused, naming both readers. An INTEGRAL structure
+(unsigned_short ids) needs exactly ONE map source:
 
     --coeffs <Coeffs.txt>     the AMITEX convention, line i (0-based) = phase i;
     --phase-map <map.json>    explicit pairs, {"phases": [{"id": ..,
@@ -38,6 +43,31 @@ at the MEASURED fraction of the high-conductivity phase (the file's
 voxelization is the authority, not a nominal target), with the usual two-phase
 assumption that the array's min is the matrix and its max the inclusion
 (load_and_solve.py's convention).
+
+A GRAYSCALE PNG is a LABEL image, not an intensity image: a black/white
+segmentation is the two phases {0, 255} and the map assigns the physics
+(--lambdas 0=1.0,255=10.0); a 256-gray photo is not "smoothed" into phases --
+every unmapped gray refuses loudly through the ordinary D2 path (fill_local
+names the id) instead of being silently renumbered. The reader accepts
+non-interlaced 8- or 16-bit grayscale only (convert color/palette/alpha
+images first); the geometry is (nx, ny, 1) with spacing (1, 1, 1) (PNG
+carries no physical scale -- pHYs is a display hint, not inferred), and PNG
+row 0 is grid j = 0 (no flip). The checked-in fixture
+tests/reference/png/lam2d_8bit.png is 64x64, gray 0 for x < 32 else 255 --
+the m4 two-layer laminate geometry in gray levels -- so with
+--lambdas 0=1.0,255=10.0 its anchors are the m4 laminate's own:
+series = 20/11 = 1.8181818181818181, parallel = 5.5:
+
+    PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py \
+        --structure tests/reference/png/lam2d_8bit.png --lambdas 0=1.0,255=10.0
+
+Right after reading -- on BOTH structure paths -- the mirror prints the
+characteristics summary of design note section 12: the dimensions, the scalar
+name (the bit depth's descriptor Gray8/Gray16 for a PNG), the phase count,
+and each phase's surface fraction in DECREASING order (voxels and percentage;
+ties by ascending id), with the mapped lambda beside each row when the map
+covers the id. More than 12 phases in use: the top 10 rows, then the omitted
+count and the lambda range over all of them.
 
 The real-Merope walkthrough -- the checked-in fixture, whose README
 (tests/reference/merope_zone64/README.md) records the expected values:
@@ -76,8 +106,8 @@ examples.python_smoke gate runs.
 Usage (the env Python only; see AGENTS.md):
     PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py [max_iter]
     PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py \
-        --structure <file.vtk> (--coeffs <Coeffs.txt> | --phase-map <map.json>
-        | --lambdas "id=lambda,...")
+        --structure <file.vtk|file.png> (--coeffs <Coeffs.txt> |
+        --phase-map <map.json> | --lambdas "id=lambda,...")
     OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 python \
         examples/12_thermal_cell/thermal_cell.py [max_iter]
 
@@ -110,6 +140,15 @@ K_DEFAULT_MAX_ITER = 2000
 
 # The PhaseMap key type: a uint16 phase id (PhaseMap.define's C++ signature).
 K_MAX_PHASE_ID = 65535
+
+# The characteristics summary's layout, mirroring the C++ example: the voxel
+# count column starts after this many characters of the "        phase
+# <id>:" prefix, and more than K_SUMMARY_PHASE_LIMIT phases in use print
+# only the top K_SUMMARY_TOP_ROWS rows (then the omitted count and the
+# lambda range over all of them).
+K_SUMMARY_COUNT_COLUMN = 22
+K_SUMMARY_PHASE_LIMIT = 12
+K_SUMMARY_TOP_ROWS = 10
 
 # Rank 0's identity, set once alouette.init() has run; every print in this
 # file goes through say() (SPMD: one interpreter per rank).
@@ -355,24 +394,116 @@ def phase_map_from_args(args: argparse.Namespace) -> tuple:
             f"--lambdas \"{args.lambdas}\"")
 
 
-def run_structure(args: argparse.Namespace, max_iter: int) -> None:
-    """The structure flow: read a Merope .vtk and sweep the unit loads.
+def structure_format(path: str) -> str:
+    """The reader selected by the --structure argument's extension.
 
-    Every rank reads the same file (the reader is serial and MPI-free),
+    Case-insensitive, exactly like the C++ example: .png -> the grayscale
+    PNG label image (alouette.read_png_gray; gray value = phase id, design
+    note section 12), .vtk -> the Merope VTK-legacy reader
+    (alouette.read_structure). Anything else is refused here, naming both
+    readers and their formats -- never guessed from the file's bytes, which
+    could decode a misnamed file with the wrong parser.
+
+    :param path: The --structure argument.
+    :return: "png" or "vtk".
+    :raises ValueError: On any other extension.
+    """
+    lower = path.lower()
+    if lower.endswith(".png"):
+        return "png"
+    if lower.endswith(".vtk"):
+        return "vtk"
+    raise ValueError(
+        f"unrecognised structure extension for '{path}': expected .vtk "
+        f"(alouette.read_structure, the Merope VTK-legacy reader) or .png "
+        f"(alouette.read_png_gray, the grayscale PNG reader); the extension "
+        f"test is case-insensitive")
+
+
+def print_phase_summary(path: str, fmt: str, structure, phase_map) -> None:
+    """The characteristics summary: what was read, decreasing fractions.
+
+    The user requirement of design note section 12 (the C++ example prints
+    the same table): the dimensions, the scalar name (the bit depth's
+    descriptor Gray8/Gray16 for a PNG), the phase count, and every phase's
+    surface fraction in DECREASING order, with the mapped lambda beside each
+    row. The sort key is the VOXEL COUNT (bincount), not the floating-point
+    fraction -- the denominator is the same for every row, so the orders
+    coincide exactly -- and a STABLE sort of the negated counts preserves
+    the ascending-id order between equal counts (ties by ascending id,
+    section 12). More than K_SUMMARY_PHASE_LIMIT phases in use: the top
+    K_SUMMARY_TOP_ROWS rows, then the omitted count and the lambda range
+    over ALL phases in use. Rank-0 printing only (say()); every input is
+    replicated data, so no collective is involved.
+
+    :param path: The structure's path (named in the header line).
+    :param fmt: "png" (pixel wording in the header) or "vtk" (voxel wording;
+        the dims are already stated by the structure print one line above).
+    :param structure: The integral VoxelStructure (every id in use is
+        covered by phase_map -- to_lambda/fill_local enforced it, D2).
+    :param phase_map: The PhaseMap (the lambda columns' source).
+    """
+    ids = structure.ids.reshape(-1).astype(np.int64)
+    # bincount needs non-negative ints: the cast above makes the dtype
+    # explicit (uint16 would work too, but the cast also documents the id
+    # space 0..65535 the histogram indexes).
+    counts = np.bincount(ids)
+    used = np.nonzero(counts)[0]  # ascending id
+    # Descending by count; `kind="stable"` keeps `used`'s ascending order
+    # between equal counts -- the tie rule, made explicit rather than left
+    # to the sort's implementation.
+    order = np.argsort(-counts[used], kind="stable")
+    total = int(ids.size)
+    if fmt == "png":
+        say(f"   read {path}: {structure.nx}x{structure.ny} pixels, "
+            f"{structure.scalar_name}, {len(used)} phases in use")
+    else:
+        say(f"   read {path}: {structure.scalar_name}, "
+            f"{len(used)} phases in use")
+    say("   phase summary (decreasing surface fraction):")
+    truncated = len(used) > K_SUMMARY_PHASE_LIMIT
+    shown = K_SUMMARY_TOP_ROWS if truncated else len(used)
+    for row in range(shown):
+        phase_id = int(used[order[row]])
+        count = int(counts[phase_id])
+        prefix = f"        phase {phase_id}:"
+        line = prefix + " " * max(1, K_SUMMARY_COUNT_COLUMN - len(prefix))
+        line += f"{count} voxels   {100.0 * count / total:.6f}%"
+        if phase_map.covers(phase_id):
+            line += f"   lambda = {phase_map.at(phase_id):g}"
+        say(line)
+    if truncated:
+        say(f"   ... {len(used) - shown} more phases")
+        lambdas_used = [float(phase_map.at(int(pid))) for pid in used]
+        say(f"   lambda in [{min(lambdas_used):.10g}, "
+            f"{max(lambdas_used):.10g}] over all {len(used)} phases in use")
+
+
+def run_structure(args: argparse.Namespace, max_iter: int) -> None:
+    """The structure flow: read a .vtk or .png structure and sweep the loads.
+
+    The extension selects the reader (case-insensitively): .png through
+    alouette.read_png_gray (gray value = phase id), .vtk through
+    alouette.read_structure; anything else is refused here, naming both.
+    Every rank reads the same file (the readers are serial and MPI-free),
     builds the same GLOBAL lambda array (to_lambda is replicated, D9) and
     calls the constructor/solve unconditionally (COLLECTIVE); only the
     report is rank-0. The grid comes from the file -- SPACING is the
     authority -- and is 2D when nz == 1, 3D otherwise, so the sweep covers
-    d = 2 or 3 axes.
+    d = 2 or 3 axes. Both integral paths print the characteristics summary
+    (print_phase_summary): dimensions, scalar name, phase count, and each
+    phase's surface fraction decreasingly ordered.
 
     :param args: The parsed command line (--structure and the map source).
     :param max_iter: The per-solve iteration budget.
-    :raises ValueError: On a structure/map-source mismatch (an integral
-        structure without a map, a real-valued one with one, a malformed
-        --lambdas list).
+    :raises ValueError: On an unrecognised extension, a structure/map-source
+        mismatch (an integral structure without a map, a real-valued one
+        with one, a malformed --lambdas list).
     """
     path = args.structure
-    structure = alouette.read_structure(path)
+    fmt = structure_format(path)
+    structure = (alouette.read_png_gray(path) if fmt == "png"
+                 else alouette.read_structure(path))
     sources = map_sources(args)
 
     # The dtype -- never the SCALARS name -- selects the path (D4/D5).
@@ -413,17 +544,8 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
 
     ids = structure.ids if structure.integral else None
     if structure.integral:
-        used = {}
-        for phase_id in np.unique(ids):
-            used[int(phase_id)] = float(lam[ids == phase_id][0])
         say(f"   phase source: {source_text}")
-        if len(used) <= 8:
-            listing = "; ".join(f"{phase_id} -> {value:.10g}"
-                                for phase_id, value in sorted(used.items()))
-            say(f"   phases in use ({len(used)} distinct): {listing}")
-        else:
-            say(f"   phases in use: {len(used)} distinct ids, lambda in "
-                f"[{float(lam.min()):.10g}, {float(lam.max()):.10g}]")
+        print_phase_summary(path, fmt, structure, phase_map)
 
     if structure.nz == 1:
         grid = alouette.Grid(nx=structure.nx, ny=structure.ny,
@@ -499,16 +621,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="thermal_cell.py",
         description="The steady cell problem (M4) through the Python "
-                    "binding: the two analytic fixtures, or a Merope "
-                    "voxelized structure (--structure).")
+                    "binding: the two analytic fixtures, or a voxelized "
+                    "structure (--structure: a Merope .vtk or a grayscale "
+                    ".png label image).")
     parser.add_argument(
         "max_iter", nargs="?", type=int, default=K_DEFAULT_MAX_ITER,
         help="per-solve iteration budget (default %(default)s; the smoke "
              "gate passes 5, under which converged=False is expected).")
     parser.add_argument(
-        "--structure", metavar="file.vtk",
-        help="read a Merope voxelized structure instead of the analytic "
-             "fixtures.")
+        "--structure", metavar="file.vtk|file.png",
+        help="read a voxelized structure instead of the analytic fixtures: "
+             ".vtk (Mérope VTK-legacy) or .png (a grayscale label image, "
+             "gray value = phase id).")
     parser.add_argument(
         "--coeffs", metavar="Coeffs.txt",
         help="the AMITEX Coeffs.txt for the structure's ids "

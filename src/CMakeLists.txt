@@ -15,6 +15,7 @@ add_library(alouette_core
   io/Output.cxx
   io/Checkpoint.cxx
   io/voxel.cxx
+  io/png.cxx
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
   models/ThermalPhaseField.cxx
@@ -27,6 +28,15 @@ target_link_libraries(alouette_core
     MPI::MPI_CXX
     nlohmann_json::nlohmann_json
     HDF5::HDF5
+  PRIVATE
+    # zlib, for the PNG reader (io/png.cxx): the deflate primitive the PNG
+    # spec mandates -- NOT an image library. Measured: libhdf5.so's
+    # DT_NEEDED already loads libz.so.1, so no new library enters the
+    # process; the CMake-level visibility is what is new. The view's libz is
+    # zlib-ng in compat mode (crc32/inflate/inflateInit_/zlibVersion present
+    # unmangled -- the opposite of the MKL case). PRIVATE: zlib must not leak
+    # into the public headers (io/png.h includes none of it).
+    ZLIB::ZLIB
 )
 
 target_include_directories(alouette_core

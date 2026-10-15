@@ -287,7 +287,10 @@ verified by the real VTK reader):
 thermal_cell: structure input, 64x64x64 voxels, dx/dy/dz = 1/1/1, SCALARS "MaterialId" (unsigned_short ids), d = 3
    the file's voxels ARE the solver's cells; solving on 4 rank(s)
    phase map: inline --lambdas (2 phases)
-   phases in use: 0 -> 1; 1 -> 50;
+   read tests/reference/merope_zone64/Zone.vtk: MaterialId, 2 phases in use
+   phase summary (decreasing surface fraction):
+        phase 0:      244023 voxels   93.087387%   lambda = 1
+        phase 1:      18121 voxels    6.912613%   lambda = 50
    load E = e_x  iterations = 141     eta = 8.961e-09  converged = yes
    load E = e_y  iterations = 134     eta = 9.591e-09  converged = yes
    load E = e_z  iterations = 140     eta = 8.968e-09  converged = yes
@@ -347,6 +350,94 @@ where the old form stalls at $\eta \approx 9.4\times10^{-2}$ and
 $4.8\times10^{-2}$ while the fixed form converges in a few hundred iterations
 (the anisotropic-pitch laminate converges under BOTH forms — at its fixed
 points the residual degenerates — so the disk is the regression cover).
+
+## Reading a grayscale PNG (`--structure x.png`)
+
+`--structure` also accepts a **grayscale PNG** — a segmented microstructure
+image (an SEM segmentation exported as PNG, a black/white reconstruction) *is*
+a phase field. The semantics are one decision, and it is the load-bearing one:
+**the gray value IS the phase id, directly, with no renumbering.** An 8-bit
+image yields ids 0…255, a 16-bit one 0…65535 (the `uint16` id space exactly),
+so a black/white segmentation is the two phases `{0, 255}` and the map assigns
+the physics. This is a **label image, not an intensity image**: a 256-gray
+photo is not “smoothed” into phases — every gray the map does not cover
+refuses **loudly** through the ordinary D2 path (`fill_local` names the id),
+instead of being silently renumbered. That refusal *is* the proof that nothing
+was renumbered: a renumbering decoder would map the photo onto 256 fresh ids
+and fill it happily; here the first unmapped gray stops the run with its value
+in the message.
+
+Supported scope, stated rather than hidden: **8- or 16-bit grayscale (PNG
+color type 0), non-interlaced**. Color, palette and alpha images refuse
+(convert to grayscale first), as do 1/2/4-bit depths (convert), Adam7
+interlacing, chunk CRC mismatches, truncated or corrupt zlib streams and
+filter bytes outside 0..4 — each naming the reason (`voxel.png_read` gates
+every refusal). The geometry is `(nx, ny, 1)` voxels with spacing
+`(1, 1, 1)`: PNG carries no physical scale — `pHYs` is a *display* hint and is
+deliberately not inferred — so the physics is the caller's rescale through
+`L = n·dx`, the same derivation as for a Mérope file. PNG **row 0 is grid
+`j = 0`** (no flip; ParaView draws y upward, so the image may appear
+vertically mirrored there — `pattern_16bit.png` is the fixture with y-flip
+teeth). The reader is dispatched by extension, case-insensitively; anything
+that is neither `.vtk` nor `.png` is refused up front, naming **both** readers
+and their formats, and the two readers produce the same `VoxelStructure`, so
+**everything downstream is shared**: the map flags, the probe/slab fill, the
+solve, the frames.
+
+Right after reading, **both** structure paths print the **characteristics
+summary** — what was read: the dimensions, the scalar name (the bit-depth
+descriptor `Gray8`/`Gray16` for a PNG), the phase count, and each phase's
+**surface fraction in decreasing order** (voxels and percentage; ties by
+ascending id), with the mapped `lambda` beside each row. More than 12 phases
+in use: the top 10 rows, then `... N more phases` and the lambda range over
+all of them.
+
+### The fixture walkthrough
+
+`tests/reference/png/lam2d_8bit.png` is 64×64, gray 0 for `x < 32` else 255 —
+the `m4.laminate_2d` two-layer geometry rendered in gray levels. Mapped at the
+m4 contrast (`0 → 1`, `255 → 10`) its discrete anchors are the `m4`
+laminate's own: **series `20/11 = 1.8181818181818181`** (the load normal to
+the layers, `lambda*_xx`) and **parallel `5.5`** (the load tangent,
+`lambda*_yy`) — exact for the discrete bond network, attained to the
+structure path's `eta_tol = 1e-8`.
+
+```bash
+./build/examples/thermal_cell --structure tests/reference/png/lam2d_8bit.png --lambdas 0=1.0,255=10.0
+   # series 1.8181818181818181 / parallel 5.5 (the m4 laminate anchors)
+
+# the Python mirror, same flags:
+PYTHONPATH=$PWD/build/python python examples/12_thermal_cell/thermal_cell.py \
+    --structure tests/reference/png/lam2d_8bit.png --lambdas 0=1.0,255=10.0
+```
+
+The characteristics lines are these (both frontends print them identically):
+
+```
+   read tests/reference/png/lam2d_8bit.png: 64x64 pixels, Gray8, 2 phases in use
+   phase summary (decreasing surface fraction):
+        phase 0:      2048 voxels   50.000000%   lambda = 1
+        phase 255:    2048 voxels   50.000000%   lambda = 10
+```
+
+Frames and parallelism are **exactly those of the VTK path**, because after
+the reader it *is* the VTK path: pass an output directory for one frame per
+load (`lambda` + the converged gradient of each solve, `.pvti` mosaics under
+`mpirun`), and the usual 2D constraint applies — a PNG splits y exactly like
+a 2D `.vtk`, so `np` must divide `ny = 64`.
+
+Fixture provenance: `tests/reference/png/README.md` (the inventory with the
+expected arrays) and the generator `tests/reference/png/generate.py` — PIL
+writes the real-encoder fixtures, and the hand-authored ones plant all five
+PNG filters and the multi-IDAT split. The decoder is cross-read against the
+real PIL reader, out of process, by `scripts/verify_png_gray.py` (itself
+self-tested: it must accept the valid fixtures and reject `corrupt_crc.png`),
+and the gate `voxel.png_read` pins the whole `VoxelStructure` (dims,
+`nz = 1`, spacing `(1,1,1)`, `integral`, `scalar_name = Gray8/Gray16`) plus
+the **gray=id negative control**: a map covering only `{0, 1}` on this 0/255
+fixture refuses, naming 255. The pipeline gate `voxel.png_thermal_cell` runs
+the fixture through `read_png_gray → PhaseMap → fill_local → ThermalCell` and
+pins the two anchors above.
 
 ## Adapt it
 

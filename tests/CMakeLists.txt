@@ -807,3 +807,23 @@ add_test(NAME voxel.vtk_cross_read COMMAND test_voxel_cross_read
   ${CMAKE_SOURCE_DIR}/scripts/verify_voxel_vtk.sh
   ${CMAKE_CURRENT_SOURCE_DIR}/reference/merope_zone64/Zone.vtk)
 set_tests_properties(voxel.vtk_cross_read PROPERTIES TIMEOUT 120)
+
+# The grayscale-PNG gates (docs/DESIGN_VOXEL_INPUT.md section 12): the
+# hand-written decoder against the checked-in fixtures (full arrays vs the
+# generator's formulas), the PIL cross-read through scripts/verify_png_gray.py
+# (which the gate self-tests: it MUST reject corrupt_crc.png), and the m4
+# laminate anchors through the PNG pipeline. Serial: the reader is MPI-free
+# and fill_local's offset teeth live in the VTK fixtures.
+add_executable(test_voxel_png test_voxel_png.cxx)
+target_link_libraries(test_voxel_png PRIVATE alouette_core)
+add_dependencies(test_voxel_png alouette_core)
+target_include_directories(test_voxel_png PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME voxel.png_read COMMAND test_voxel_png png_read
+  ${CMAKE_SOURCE_DIR}/scripts/verify_png_gray.py
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference/png)
+add_test(NAME voxel.png_thermal_cell COMMAND test_voxel_png png_thermal_cell
+  ${CMAKE_SOURCE_DIR}/scripts/verify_png_gray.py
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference/png)
+set_tests_properties(voxel.png_read voxel.png_thermal_cell
+  PROPERTIES TIMEOUT 300)

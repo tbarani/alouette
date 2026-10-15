@@ -46,6 +46,14 @@ find_package(nlohmann_json 3 REQUIRED)
 set(HDF5_PREFER_PARALLEL TRUE)
 find_package(HDF5 REQUIRED COMPONENTS C)
 
+# zlib: the PNG reader's deflate primitive (io/png.cxx). Not an image
+# library -- PNG mandates a zlib stream, and libhdf5.so already loads
+# libz.so.1 dynamically (measured), so this adds no new library to the
+# process. The view's libz is zlib-ng in compat mode (compatible API and
+# symbols, measured); CMAKE_PREFIX_PATH ordering resolves it inside the view
+# (the system /usr/include/zlib.h also exists and must not win).
+find_package(ZLIB REQUIRED)
+
 # Local CMake modules (AlouetteCodegen.cmake)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
