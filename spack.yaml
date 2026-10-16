@@ -14,6 +14,11 @@
 # tfel/mgis is the long build pole (CMake, pulls Fortran bindings): start it as a
 # background workstream early. openmpi@4.1 may be dropped in favour of the system
 # OpenMPI 4.1.6 to save build time.
+#
+# tfel/mgis are pinned to the DEVELOPMENT BRANCHES (user direction, 2026-10-16):
+# the mgis recipe requires `tfel@master` when `mgis@master` (the generic-interface
+# ABI evolves in lockstep), so the two move together. `@5.1:` uses py-pybind11 for
+# the python bindings -- no boost -- so the extra build cost is TFEL itself.
 
 spack:
   specs:
@@ -23,8 +28,8 @@ spack:
   - fftw@3.3.10 +mpi +openmp
   - heffte@2.4.1 +fftw ~cuda ~mkl
   - hdf5@1.14 +mpi ~cxx ~fortran
-  - tfel@5
-  - mgis@3
+  - tfel@master
+  - mgis@master
   - nlohmann-json
   - py-sympy
   - py-pybind11@3

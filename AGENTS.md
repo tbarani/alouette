@@ -154,7 +154,7 @@ this reason.
   `rocm`). An invalid variant fails concretization, not just the build.
 - Verified concretizable: `cmake@3.28`, `openmpi@4.1`, `kokkos@4 +openmp`,
   `fftw@3.3.10 +mpi +openmp`, `heffte@2.4.1 +fftw ~cuda ~mkl`, `hdf5@1.14 +mpi ~cxx ~fortran`,
-  `tfel@5`, `mgis@3`, `nlohmann-json`, `py-sympy`. **`kokkos-fft` and `kokkos-kernels` are
+  `tfel@master`, `mgis@master`, `nlohmann-json`, `py-sympy`. **`kokkos-fft` and `kokkos-kernels` are
   NOT in spack.** Use FetchContent if ever needed. HDF5 is required for the checkpoint; it
   ships no CMake config in the view, so `FindHDF5` locates it (`HDF5_PREFER_PARALLEL TRUE` →
   `HDF5_IS_PARALLEL=ON`).
@@ -166,8 +166,19 @@ this reason.
   MKL case, so `find_package(ZLIB)` resolving inside the view is safe and expected
   (measured: it does). `/usr/include/zlib.h` also exists, so keep
   `CMAKE_PREFIX_PATH` view-first.
-- `tfel` / `mgis` are installed (M4+ dep, not on the current critical path); Fortran bindings
-  make `tfel` slow to build.
+- **`tfel` / `mgis` are pinned to the DEVELOPMENT BRANCHES** (user direction, 2026-10-16;
+  the spack recipe's `mgis@master -> tfel@master` lockstep is why they move together; the
+  old `tfel@5.1.0`/`mgis@3.1.0` pair is uninstalled). Measured: `mfront` reports
+  **5.2.0-dev (git `ff0959ece`)**; building tfel master took 11m33s here. The view's MGIS
+  CMake config lives at **`share/mgis/cmake/`** (NOT `lib/cmake/`) and needs an explicit
+  hint — the directory is `mgis`, the package is `MFrontGenericInterface`, so CMake's
+  name-directory convention misses it (`MFrontGenericInterface_DIR` or
+  `share/mgis/cmake` on the prefix path; both measured working). Exported target:
+  `mgis::MFrontGenericInterface`. A behaviour compiled by this `mfront` loads in this
+  MGIS; the integration conventions measured so far (`Temperature` required; true tensor
+  shear components; the 6x6 tangent with `sigma_a = K_ab eps_b`) are pinned in
+  `docs/DESIGN_M5_ELASTICITY.md` §3g. Compile a behaviour with
+  `mfront --obuild --interface=generic <file>.mfront` (writes `src/libBehaviour.so`).
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
 - Measured toolchain: **g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5, sympy 1.14.0,
   HDF5 1.14.6**.

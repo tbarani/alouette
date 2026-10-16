@@ -494,3 +494,31 @@ the residual degenerates and both forms converge) and added the disk fixture —
 old form stalls at η = 9.4e-2 / 4.8e-2 after 2000 iterations where the physical form
 converges in 348 / ~145. D6's amendment: one bookkeeping, physical units throughout;
 "pixel-unit" survives only as the h = 1 reading of Willot's isotropic η₁.
+
+## 11. Amendment (2026-10-16, by user direction): the optional MFront/MGIS conductivity path
+
+The thermal homogenization gains an **optional** constitutive-data path: `λ(x)` may be
+produced by an MFront **material property** evaluated through MGIS (e.g. a
+temperature-dependent conductivity law) instead of — or combined with — the direct
+voxel field of §2. The design, the adapter contract (borrowed buffers, the TFEL
+component conventions, the `ALOUETTE_WITH_MGIS` CMake option and its OFF-means-nothing
+guarantee) and the gates (`mgis.adapter_contract`, `m5.mgis_conductivity`) live in
+**`docs/DESIGN_M5_ELASTICITY.md`** §5 (D10–D12) and §6; this section exists so a reader
+of this note finds the extension rather than a surprise. Three things about the
+boundaries, stated here because they are M4's surface:
+
+- **`ThermalCell` does not change.** It already accepts `lambda_voxels`; the MGIS path
+  is a *precompute* upstream of that constructor. No MGIS type enters `thermal/`.
+- **The shipped numbers do not move.** With `ALOUETTE_WITH_MGIS=OFF` (the default) the
+  build, the gates and every pinned value are byte-identical; with it ON the path is
+  opt-in per invocation (the example's frontend flag), and the `mgis.*` gates assert
+  the property-driven λ equals the direct one exactly where they describe the same
+  material.
+- **The nonlinear `λ(θ)` coupling is NOT part of this amendment.** A
+  temperature-dependent law evaluated at a caller-given `T0` field is a precompute; a
+  law evaluated *at the solution* makes the cell problem nonlinear and needs the M5
+  nonlinear machinery. It is recorded as a follow-up in the M5 note (§9), not smuggled
+  in here. The property evaluation uses a strict out-of-bounds policy with the
+  per-call status checked (a silently extrapolating law is the silent-wrong class the
+  house refuses) — see the M5 note's D12.
+
