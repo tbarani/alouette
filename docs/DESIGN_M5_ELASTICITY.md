@@ -1,8 +1,10 @@
 # M5 design note: tensor elasticity homogenization + MFront/MGIS behaviours
 
-**Status:** DRAFT v2 — the oracle review of 2026-10-16 is applied (R1–R13 of its report;
-§10 records the catches at close-out). Design only, nothing implemented; the user's
-green light comes after this revision.
+**Status:** DRAFT v3 — the oracle review of 2026-10-16 (R1–R13) applied, and the
+interface-sampling derivation that §3b reserved is DONE: its outcome (recorded there
+in full) OVERTURNS the v2 face-structure assumption and simplifies the design. Design
+only, nothing implemented; the user's green light for implementation is given (v3 is
+its basis).
 **Author:** Tommaso Barani.
 **Contract:** `DEVELOPMENT_PLAN.md` §M5 and its gate list, plus the user's direction of
 2026-10-16: **the thermal homogenization (M4) also consumes MGIS** for its local
@@ -49,7 +51,9 @@ symbol `k_i = e^{i q_i} − 1` is **verbatim the scalar operator M4 already deri
 implemented and gated** (`thermal::GreenOperator`, M4's decision **D3** — the operator
 default; M4's D2 is the face rule): the tensor path is a continuation, not a new
 construction. The internal consistency gate (§6, `m5.antiplane_reduction`) pins it
-through the measured M4 anchors. **The naming is recorded because it is ambiguous in
+through the laminate anchors — which both the M4 scalar structure and the tensor
+reduction reproduce exactly (the recorded difference between the two structures is
+§3b's, v3). **The naming is recorded because it is ambiguous in
 the literature**: this note calls the `k_i = e^{i q_i} − 1` family "HEX1" following
 AGENTS.md and the plan; Willot 2015 labels it the `W` scheme; the plan's fuller phrase
 "Willot HEX1 rotated staggered" is read as "HEX1 = the W (staggered) scheme, rotated =
@@ -194,9 +198,28 @@ labelling it the control would be a gate whose reference describes another objec
 is deferred with the rotated scheme.
 
 The operator is assembled from `k`, `k*` and the reference acoustic tensor
-`A_ik = k*_j C0_ij,kl k_l` in the symmetrized combination of eq. (24). The scalar
-operator falls out of the same formula as a special case, and the **anti-plane gate**
-makes the continuation executable — with one bookkeeping factor that is **stated so
+`A_ik = k*_j C0_ij,kl k_l` (Hermitian, NOT symmetric for complex k). **Two
+corrections from the oracle verification of 2026-10-17 are recorded here because
+both are silent-plausible errors:**
+
+- **Eq. (24) as printed is TRANSPOSED.** The paper's bracket `[k_m C0_mj,kn k*_n]`
+  is the transpose of the acoustic tensor its own eq. (19) produces; the correct
+  operator conjugates the two symbols (`[k*_m C0_mj,kn k_n]` — the backward symbol on
+  the stress slot, the forward on the displacement slot, exactly as eq. (19) assigns
+  them). The two coincide at `lambda0 = mu0`, at real-symbol modes, and on
+  1D-support fields — and the paper's `nu = 0.25` 3D fixtures have `lambda = mu`
+  exactly, so its 3D measurements are blind to the difference (the measured referee:
+  the corrected assembly satisfies the discrete equilibrium at 4.9e-16, the printed
+  one stalls at 8.3e-2).
+- **The apply is STRUCTURAL, never a naive stored contraction.** Per mode:
+  `b_i = sum_j k*_j tau_ij` (each stored shear component enters BOTH `b` rows — the
+  full 9-pair contraction counts every off-diagonal pair twice), `u = -A^{-1} b`,
+  `eps_corr = sym(k u)`. A stored 6x6 built from the naive `(1/4)`-symmetrized form
+  is WRONG BY 2X ON EVERY SHEAR COLUMN (measured: it still converges — to a
+  different problem — and corrupts every C* involving shear).
+
+The scalar operator falls out of the same formula as a special case, and the
+**anti-plane gate** makes the continuation executable — with one bookkeeping factor that is **stated so
 nobody "fixes" the operator by it**: restricting to `u_3(x_1, x_2)`, the tensor block
 reads `u_3 = −(k_1 tau_13 + k_2 tau_23)/(mu0 |k|²)`, `eps_corr_i3 = (k_i/2) u_3`, i.e.
 
@@ -205,45 +228,86 @@ the anti-plane block is (1/2) G~  in the STRAIN variables,
 G~_ij = k_i k_j*/(mu0 |k|^2),  and with  g_i = 2 eps_i3,  tau_i3 = (mu − mu0) g_i
 ```
 
-— which is **verbatim M4's polarization**. The factor `1/2` cancels in `tau` and in
-the correction; the fixed points and `lambda*` coincide to the solve tolerance, and
-that (never the operator entries, and never bit-identity) is the gate's criterion.
+— which is **verbatim M4's polarization**. The `1/2` of the strain symmetrization
+cancels the `2` of `g = 2 eps_i3` — and it does so only through the structural
+apply's both-rows entry of the shear (the naive stored form gives exactly half); the
+fixed points and `lambda*` coincide to the solve tolerance, and that (never the
+operator entries, and never bit-identity) is the gate's criterion.
 
-**(b) The interface treatment: derived by laminate exactness — and the part that is
-NOT determined by it, stated.** The discrete scheme evaluates `C(x) : eps(x)` where its
-own symbols put the components, so the staggering decides where each product is
-sampled. The three 1D reductions of a laminate with layers normal to `x1` fix:
+**(b) The interface treatment: the derivation is done, and it picks the paper's own
+voxel-centered sampling — there are no face rules in the tensor scheme.** This section
+was reserved for the milestone's flagged risk (the v2 "free entries" problem); the
+derivation is recorded here in full because its outcome *simplifies* the design:
 
-- the **anti-plane shear** problem (`u_3(x_1)`, `sigma_13 = mu d u_3/dx_1` continuous)
-  is literally M4's 1D network: the `mu` on the normal bond is the **harmonic mean**;
-- the **in-plane shear** problem (`u_2(x_1)`, `sigma_12 = mu d u_2/dx_1`) fixes `mu`
-  again;
-- the **normal** problem (`u_1(x_1)`, `sigma_11 = (lambda + 2 mu) d u_1/dx_1`) fixes
-  `lambda + 2 mu` on the normal bond. **But `harmonic(lambda + 2 mu)` is NOT
-  `harmonic(lambda) + 2 harmonic(mu)`, and every pure 1D reduction has the transverse
-  strains `eps_22, eps_33` identically zero** — so the `lambda` entries that multiply
-  them at an `x1`-bond are **free**: they change `C*_1122` of the same laminate, and
-  laminate "exactness" alone does not pick them. The note states the free entries
-  explicitly instead of overclaiming a derivation.
-
-The free entries are fixed by a stated principle: **the voxel-constant laminate must
-reproduce the full continuum laminate closed form, coupling components included** —
-not only the series/parallel scalars. Before the derivation is written,
-**Willot & Pellegrini 2008's own staggered-storage convention is checked as precedent**
-(their construction may already pin it; one hour of source reading beats inventing a
-rule). The gate then has teeth on the free part: `m5.laminate_exact` includes the
-**coupling loads** (`E = (0, E22, 0)` on an `x1`-laminate and its relatives) against
-the in-test full 6×6 laminate stiffness, and the arithmetic variant must fail the
-coupling loads too — not only the series scalar. **Measured clamp:** the anti-plane
-case above is already proven end-to-end at the M4 level; the normal/shear/coupling
-cases are the new work, gated before anything downstream uses them.
+- **The candidate structures.** The scheme must decide where each constitutive product
+  `C(x) : eps(x)` is sampled. Two families exist: (i) the **bond/face structure** —
+  M4's choice — where the per-axis fields live at bond centres and the coefficients at
+  faces (M4 derived the harmonic face rule from the 1D series composition, and
+  `m4.laminate_teeth` proved arithmetic faces wrong); (ii) the **voxel-centered
+  structure** — Willot 2015's own formulation (eq. 19: the fields are voxel-centred
+  grid functions, `sigma(x) = C(x) : eps(x)` pointwise) — the same discrete problem as
+  Willot's scalar convention "bonds inherit the voxel anchored at their origin node"
+  (his eq. 16, quoted in the M4 note §3b): the operator `d- (c d+ )` with the product
+  at the origin voxel *is* the origin-node network.
+- **The exactness theorem (voxel-centered).** For a laminate with layers normal to
+  `x1`, the exact continuum solution — per-layer constant `eps_11`, uniform tractions
+  `sigma_i1`, uniform transverse strains — sampled at voxel centres satisfies the
+  voxel-centered scheme IDENTICALLY: `sigma_11(x) = (lambda(x)+2 mu(x)) eps_11(x) +
+  lambda(x)(eps_22+eps_33)` is uniform by construction (each voxel uses its own phase
+  constants), every equilibrium direction closes, and the means are the
+  volume-fraction-weighted continuum closed form EXACTLY — every component, every
+  load, every contrast, ZERO interface corrections. The discrete `C*` IS the
+  continuum laminate stiffness.
+- **The rejection (bond/face structure).** The same coupling in the face structure
+  fails: `C*_{2211}` requires `eps_11 = S/(lambda_l + 2 mu_l)` at every point of layer
+  `l`, but harmonic-face bonds give `S/(lambda+2 mu)_h` at the interface bonds, and
+  every natural sampling of `eps_11` near an interface (left bond, right bond,
+  centred average) touches an interface bond — an `O(1/N)` deviation on the coupling
+  for EVERY face rule except the origin-node rule. The origin-node rule is not a face
+  rule at all: it IS the voxel-centered structure. So the v2 assumption (harmonic `mu`
+  and `lambda+2 mu` on bonds, free `lambda` entries fixed by the coupling loads) is
+  **unworkable as stated**: full-laminate exactness — v2's own principle — forces the
+  voxel-centered sampling throughout, and the free entries never exist.
+- **The consequence for the design.** No face precompute, no setup halo exchange, no
+  free-entry derivation; the tensor solver's constitutive work is pointwise at voxel
+  centres (and the symbol table becomes on-the-fly — a stored 6x6 complex table would
+  be ~9.7 GB at 256^3, §3h). The M4 SCALAR solver keeps its harmonic-face structure —
+  closed, pinned, its own legitimate object; the two structures coincide on
+  laminates (both exact) and differ on general microstructures by the interface
+  treatment, a recorded difference. The anti-plane reduction (§3a) therefore
+  reproduces the ORIGIN-NODE scalar network, not M4's harmonic-face one: the
+  `m5.antiplane_reduction` gate compares the analytic laminate anchors (which both
+  structures reproduce exactly) — the disk-level continuation is not claimed. (Honesty
+  note: M4's own 1D derivation under-determined its rule the same way — harmonic is
+  one solution of `sum_boundaries 1/g = sum_alpha 1/lambda_alpha`, origin-node another;
+  M4's teeth gate killed arithmetic only. The scalar choice was free; the tensor
+  choice is forced.)
+- **The teeth.** `m5.laminate_teeth` compiles the M4-style harmonic-face sampling into
+  the tensor law as the negative control: it PASSES the series/parallel scalars (exact,
+  as in M4) and FAILS the coupling loads at `O(1/N)` — measured, then pinned. The
+  teeth bite on exactly the component that forced the structure choice.
 
 **(c) The Nyquist convention is part of each operator's definition.** The *Continuum*
-control needs it stated and pinned: Willot's measured choice, `G(q) = (C0)^{-1}` at
-`q_i = pi` for even `L` (eq. 14), with the symmetrisation (15) recorded as his
-measured-inferior alternative. The `W` (HEX1) scheme needs none (symbol real at `pi`).
-The deferred `C`/`R` kinds have their own set-to-zero convention (eqs. 29, 41), recorded
-with them. A negative control with an undeclared convention is not a control.
+control needs it, and the mechanism is recorded (oracle-verified): the reality pairing
+`tau_hat(-q) = conj(tau_hat(q))` fails at a Nyquist index because `-q` flips only the
+OTHER components (`pi` is its own negative); the continuum operator's cross entries
+are odd under that single flip, so the inverse transform of `G*tau` picks up an
+imaginary part there. Willot's measured choice, `G(q) = (C0)^{-1}` at those modes
+(eq. 14), restores the pairing trivially (the symmetrisation (15) is his recorded
+measured-inferior alternative). The `W` (HEX1) scheme needs none — its symbol
+`e^{i pi} - 1 = -2` is real, invariant under its own sign flip, and the k/k*
+structure conjugates correctly under the partial flip (verified entry by entry). The
+deferred `C`/`R` kinds have their own set-to-zero convention (eqs. 29, 41), recorded
+with them. A negative control with an undeclared convention is not a control. **The
+compliance is the STORED-convention inverse**: invert the stored 6x6 reference
+stiffness once at construction (the normal block `lambda0`, the shear diagonal
+`2 mu0` — the true-component storage), and every convention (the `1/(2 mu0)` shear
+entries included) carries by construction. **The monitor is kind-independent**: its
+symbols are ALWAYS the HEX1 backward physical symbols (willot_kstar), for both kinds
+— M4's own discipline (thermal's `sym_res_` is filled unconditionally): the monitor
+judges the DISCRETE equilibrium, so the Continuum control's pathology shows up as a
+residual instead of being hidden by judging the control against its own continuum
+equilibrium.
 
 **(d) The reference medium: `C0` isotropic, per-component midpoint.** Default
 `kappa0 = (kappa_min + kappa_max)/2`, `mu0 = (mu_min + mu_max)/2` over the *voxel
@@ -339,7 +403,11 @@ plane-strain set (3 in-plane + 2 anti-plane); M4's "`d` forward transforms" beco
 component count. A full `C*` needs 6 loads in 3D / 5 in 2D, each with its own solve.
 The Anderson history is `m · (component count) · n_local` doubles plus the component
 fields; the 256³ sizing reference is re-derived once the component count lands (the
-M4 sizing note's frame, not its number).
+M4 sizing note's frame, not its number). The operator symbols are computed **on the
+fly** per mode (a stored 6×6 complex table would be ~9.7 GB at 256³; the per-mode
+assembly is a 3×3 inverse plus ~hundreds of flops, noise against the transforms) —
+a consequence of §3b v3, and a second one: the tensor linear path needs **no face
+precompute and no halo exchange at all**.
 
 ## 4. Gap analysis: what the code has, what it lacks
 
@@ -347,7 +415,8 @@ M4 sizing note's frame, not its number).
 the global-mode-offset discipline; `Field<double>`; `SpectralGrid` with physical wave
 numbers; `core::Anderson` (M4's D7 — this note does not re-decide it); the
 first-halo-exchange pattern and the face-precompute scaffolding from
-`thermal::GreenOperator` (setup-only halos, one layer per split axis); the gold-sample
+`thermal::GreenOperator` (listed for reuse *if* a future stencil needs it — under
+§3b v3 the tensor linear path needs NO halos and NO face precompute); the gold-sample
 harness; the ownership/strict-`finalize` runtime; the two-phase ctest default; the
 `m4.*` gate/count conventions; the build-time-codegen pattern (the precedent for
 compiling `.mfront` files at build time, exactly as `free_energies/*.json` are
@@ -355,11 +424,10 @@ code-generated).
 
 **Missing, all new code:**
 
-- The **tensor Green operator** (`mechanics/GreenOperator.{h,cxx}`): symbol tables for
-  HEX1 / Continuum (the control), the acoustic-tensor inverse per mode, the symmetrized
-  assembly, the per-kind Nyquist conventions of §3c, and the interface rules of §3b
-  (with the free entries of §3b fixed by the stated principle and pinned by the
-  coupling-load gate) as a per-component face/edge precompute.
+- The **tensor Green operator** (`mechanics/GreenOperator.{h,cxx}`): the per-kind
+  symbols for HEX1 / Continuum (the control), the acoustic-tensor inverse and the
+  symmetrized eq. 24 assembly per mode — **on the fly** (§3h), the per-kind Nyquist
+  conventions of §3c. No face precompute exists to write (§3b v3).
 - The **tensor cell driver** (`mechanics/MechanicsCell.{h,cxx}`): own FFT backend, load
   management (five/six strains), the fixed point, Anderson, the residual monitor
   (physical units — the M4 D6 *amendment*, one bookkeeping), the effective-tensor
@@ -393,7 +461,15 @@ precedent: record, never silently reinterpret), and the plan's §5 tree is amend
 the same commit that first lands `materials/`. Dependencies: `materials -> {core,
 mechanics}`; `mechanics -> {core, fft}`; `materials` never leaks into `thermal/`'s or
 `mechanics/`'s public headers except through `mechanics/LocalLaw.h`, which mentions no
-MGIS type. `core/` is untouched.
+MGIS type. `core/` gains exactly one piece: **`core::cell`
+(`core/CellSupport.{h,cxx}`)** — the physics-free driver plumbing (real/complex
+embedding, the applied-mean mode injection, the global mean / product mean / min-max
+reductions, the unit-load validation), extracted from the M4 driver by user direction
+(2026-10-16) rather than duplicated into M5 — the Anderson precedent one level up: a
+piece that proved shared moves into `core/`. The extraction is under a **bit-identity
+contract**: `thermal/` is closed and pinned, so the refactor replaced ThermalCell's
+inline patterns with helper calls and every m4 gold sample had to reproduce to the
+printed digit (the pre-refactor baseline was captured and diffed).
 
 **D2 — the default operator is HEX1** (the `W`/forward-backward scheme, the exact
 continuation of the gated M4 scalar operator); the **Continuum** operator is the
@@ -403,12 +479,13 @@ schemes and **TETRA2** are recorded as deferred kinds — a kind is a symbol tab
 code path. The plan's "Willot HEX1 rotated staggered" is read as D1's note records:
 HEX1 = the staggered `W` scheme; "rotated" = the deferred `G^R`, never the default.
 
-**D3 — the interface rules are derived and gated as §3b**: harmonic `mu` and
-`lambda + 2 mu` from the 1D reductions, the *free* `lambda` cross-coupling entries fixed
-by the full-laminate closed form (precedent check in Willot–Pellegrini 2008 first),
-pinned by `m5.laminate_exact` **including the coupling loads**, with arithmetic-variant
-teeth, and structurally cross-checked by the anti-plane reduction gate — which is also
-the M4-compatibility proof.
+**D3 — the interface sampling is the paper's voxel-centered structure** (§3b v3: the
+derivation is done; the M4-style face structure is REJECTED by the full-laminate
+principle it itself introduced). Pointwise `C(x) : eps(x)` at voxel centres; no faces,
+no free entries, no halos. Pinned by `m5.laminate_exact` on EVERY component including
+the coupling loads, with the harmonic-face variant as the teeth (it passes the
+series/parallel scalars and fails the coupling at O(1/N)), and cross-checked by the
+anti-plane reduction gate (the origin-node scalar identity, §3a).
 
 **D4 — `C0` = per-component midpoint of the voxel extremes** (§3d), Willot's measured
 direct-scheme optimum, overridable; for a `LocalLaw`-driven cell it is an explicit
@@ -429,11 +506,14 @@ M5 inherits the amendment, not the original.
 **D9 — `mechanics/LocalLaw.h`: the seam.** The built-in isotropic law implements it
 directly (the fast path every linear gate uses); `materials::MgisLaw` implements it
 over **one** MGIS manager (all voxels, 1:1, per-voxel properties — §3g-ii). The
-interface is *bulk* (whole local field in, whole local field out) because both
-implementations are vectorized over voxels — per-point virtual calls would be a cost
-with no benefit; a `want_tangent` flag maps to the MGIS `IntegrationType` (§3g-iv).
-The staging buffers are the cell's and are handed to the law by span — the borrow
-contract lives here, with the pointer-identity proof in `mgis.adapter_contract`.
+interface is *bulk over the per-component `Field`s* (whole local slab in, whole local
+slab out) because both implementations are vectorized over voxels — per-point virtual
+calls would be a cost with no benefit. The MGIS **adapter owns its point-major staging
+buffers internally** and repacks at its own boundary (the measured permutation of
+§3g-vi) — so the cell is layout-agnostic and the borrow contract's pointer-identity
+proof is adapter-local (`mgis.adapter_contract`). The tangent joins the interface with
+the Newton driver (D13, phase two): v1's seam is `stress()` only, and the MGIS
+`IntegrationType` maps to it (`INTEGRATION_NO_TANGENT_OPERATOR` on the plain path).
 
 **D10 — the CMake option: `ALOUETTE_WITH_MGIS` (default OFF).** When OFF: no
 `materials/` sources, no MGIS headers, no behaviours, no MGIS-dependent ctest entries —
@@ -505,16 +585,15 @@ D10 pattern); they follow once green.
 **The class sketch** (house style: backend-free interfaces, RAII, `const`):
 
 ```
-// mechanics/LocalLaw.h -- no MGIS type in sight; point-major buffers, stride 6 / 36
+// mechanics/LocalLaw.h -- no MGIS type in sight; bulk over the per-component Fields
 namespace alouette::mechanics {
 class LocalLaw {
  public:
   virtual ~LocalLaw() = default;
-  virtual std::size_t n_points() const = 0;
-  virtual void integrate(const double* strain,   // n_points * 6, point-major
-                         double* stress,         // n_points * 6, the caller's buffers
-                         double* tangent,        // n_points * 36, when want_tangent
-                         bool want_tangent) = 0;
+  // 6 per-voxel strain components in, 6 stress components out, the TFEL order,
+  // the CALLER's buffers. The tangent joins with the Newton driver (D13).
+  virtual void stress(const std::vector<Field<double>>& strain,
+                      std::vector<Field<double>>& sigma) = 0;
 };
 }  // namespace alouette::mechanics
 
@@ -531,10 +610,11 @@ class MechanicsCell {
                 double lambda_ref, double mu_ref);       // C0 explicit (D4)
   void set_applied_strain(const std::array<double, 6>& E);   // TFEL component order
   bool solve(int max_iterations, double eta_tolerance);
-  double effective(int ij, int kl) const;                    // one column per load
-  int iterations() const;  double residual() const;
-  const Field<double>& strain(int component) const;
+  // mean_stress(ij) of the last-solved load IS the C*_{ij,(kl)} column: sweep the
+  // loads to fill the matrix (the m4 effective(i,j) semantics, documented).
   double mean_stress(int component) const;
+  int iterations() const;  double residual() const;
+  Field<double>& strain(int component);   // non-const: the noisy-iterate discipline
 };
 }  // namespace alouette::mechanics
 ```
@@ -549,9 +629,9 @@ Multi-rank entries carry `LABELS mpi` (the AGENTS.md label contract).
 
 | gate | fixture | reference | criterion |
 |---|---|---|---|
-| `m5.antiplane_reduction` | 2D medium whose only stiffness is the anti-plane shear, `C_1313 = C_2323 = 2 mu` in the symmetric storage (stated, so the fixture is unambiguous) | M4's scalar `willot_kstar` path and its pinned laminate anchors | the tensor path lands on the M4 `lambda*` values to the solve tolerance from the same noisy start — the continuation proof; the block's `1/2` bookkeeping (§3a) is asserted, never "corrected" |
-| `m5.laminate_exact` | voxel-aligned 2- and 5-layer laminates, contrasts 10/100/1e4, the series/parallel load sets **and the coupling loads** (`E = (0, E22, 0)` and relatives) | the full 6×6 continuum laminate stiffness computed in-test from the 1D reduced system (§3b) | GOLD on every component the free entries can move — `C*_1122` included; tolerance pinned after measurement (the M4 1e-8 precedent) |
-| `m5.laminate_teeth` | the same with an arithmetic face variant compiled in | must FAIL the series case **and** a coupling load | the D3 negative control on both the derived and the free part |
+| `m5.antiplane_reduction` | 2D medium whose only stiffness is the anti-plane shear, `C_1313 = C_2323 = 2 mu` in the symmetric storage (stated, so the fixture is unambiguous) — an anisotropic C, so the fixture rides the LAW path with a test-local law (the built-in path is isotropic v1) | the analytic laminate anchors (the §3a origin-node reduction reproduces them exactly; M4's scalar path does too — the recorded §3b difference is not claimed at disk level) | the tensor path lands on the analytic values to the solve tolerance from the same noisy start — the symbol-table continuation proof; the block's `1/2` bookkeeping (§3a) is asserted, never "corrected" |
+| `m5.laminate_exact` | voxel-aligned 2- and 5-layer laminates, contrasts 10/100/1e4, the series/parallel load sets **and the coupling loads** (`E = (0, E22, 0)` and relatives) | the full 6×6 continuum laminate stiffness computed in-test from the 1D reduced system (§3b) | GOLD on EVERY component — the §3b v3 theorem says zero interface corrections, so the pinning should land near roundoff, and the pin RECORDS where it landed (an index/sign error in the operator assembly cannot hide here) |
+| `m5.laminate_teeth` | the same with the **harmonic-FACE** variant compiled in (the M4-style bond sampling — the rejected structure) | must PASS the series/parallel scalars and FAIL the coupling loads at `O(1/N)` | the D3 negative control, biting on exactly the component that forced the structure choice |
 | `m5.eshelby` | single cylinder (2D) / sphere (3D), `phi <= 2%`, contrast 10 | §3e dilute formula, dimension-dispatched | GOLD relative to the dilute estimate; tolerance pinned after measurement; two resolutions print the measured order |
 | `m5.checkerboard` | the Eshelby fixture | the index `X = ||eps − S(eps)||_2 / ||eps||_2` (per component; `S` the 2h neighbour mean) evaluated **on the interface band** (voxels with a different-phase neighbour, computed from the fixture) | `X` is pre-registered by formula *before* the run; the criterion is the **ratio** `X_continuum / X_hex1 >= R`, `R` pre-registered at >= 3 and pinned by the first measurement; HEX1's own `X` also below a pinned absolute bound; Willot 2015 §5 is the defense of the direction, the ratio is its defensible form |
 | `m5.hs_bounds` | sphere/random two-phase, contrasts 10/100/1e4 x both phases stiffer **including one opposite-sign contrast pair (`lambda` up, `mu` down)** | §3f 3D and 2D bounds | strict inside, all loads; the evaluator carries the collapse and dilute-consistency asserts (§3f) |
@@ -559,6 +639,7 @@ Multi-rank entries carry `LABELS mpi` (the AGENTS.md label contract).
 | `m5.classical_negative_control` | sphere, contrast 1e4, `GreenOperatorKind::Continuum` | Willot 2015 §5-6: ringing + slow/diverging | must FAIL to reach the tolerance in budget, **with the §3c `q_i = pi` convention declared in the code**; its contrast-100 count recorded |
 | `m5.symmetry` | sphere, contrast 100 | §2 self-adjointness | the major bound `|C*ij,kl − C*kl,ij| <= C eta_final C_scale` (`C` pinned after measurement, the m4.symmetry form) **and the minor asserts** `C*ij,kl = C*ji,kl = C*ij,lk` |
 | `m5.mean_strain` | any | §2 | `< eps > = E` to roundoff, `G'(0) = 0` asserted |
+| `m5.monitor_equilibrium` | the disk/sphere fixture with phases at `nu != 0.25` (so `lambda0 != mu0` — the `nu = 0.25` convention is BLIND to the eq. (24) transposition class) | the monitor's own floor (the `m4.anisotropic_monitor` precedent) | `eta_final` below the pre-registered floor (pin after measurement) — the gate for the two measured error classes (the shear-column factor 2: residual 0.43; the eq. (24) transposition: 8.3e-2) which `m5.laminate_exact` PROVABLY cannot referee: both candidate assemblies coincide identically on the laminate's 1D spectral support |
 | `m5.rank_invariance_{1,2,4}` | sphere, plain scheme, fixed iteration count | the M2/M8 pattern | fields bit-identical; `C*` to 1e-12 (the documented `MPI_Allreduce` caveat) |
 | `m5.three_d` | 3D laminate + 3D sphere 64³ | 2D analogues + §3e/f in 3D | same criteria; at least one `np = 2` run puts the interface on the slab boundary (the halo teeth) |
 | `mgis.adapter_contract` | the checked-in behaviours | §3g-iii | load/integrate/update on the **single 1:1 manager**; **pointer-identity borrow proof** on gradients/forces/tangent; the measured conventions pinned as identity tests (`Temperature` required; `sigma_xy = 2 mu eps_xy`; `K` 6×6 with `K[21] = 2 mu`; strides 6/6/36); PlaneStrain mapping (4-component order `(xx, yy, zz, xy)`, `eps_zz = 0`) and that **MGIS PlaneStrain cannot express the anti-plane loads** — a permanent hypothesis limitation, recorded (§9); `update` direction verified; the `STRICT` out-of-bounds policy and per-call status check; the refusals (missing library/behaviour, unsupported hypothesis) named |
@@ -614,12 +695,16 @@ phases, the nonlinear thermal coupling.
 - **Every margin above is pre-registered, not measured.** The first measured run pins
   each where it is defined. A gate whose tolerance ends up below its residual floor is
   redesigned, not loosened (the M4 §8 lesson).
-- **The interface rules (§3b) are the milestone's real technical risk, and the free
-  entries are its sharpest part.** The 1D reductions fix the harmonic `mu` and
-  `lambda + 2 mu`; they provably do not fix the `lambda` cross-coupling sampling, which
-  the coupling-load gate now bites. If Willot–Pellegrini 2008's precedent and the
-  full-laminate principle disagree with the transcription, the disagreement is the
-  finding — and it surfaces before anything downstream consumes the operator.
+- **The interface-sampling risk is RESOLVED** (§3b v3), and the symbol-assembly
+  risk was resolved BY THE VERIFICATION ITSELF (2026-10-17): the oracle's independent
+  re-derivation caught the shear-column factor 2 and the paper's transposed eq. (24)
+  BEFORE any code ran (§3a records both, with the numbers). The lesson that came with
+  them: `m5.laminate_exact` bites the factor 2 (the shear loads land ~17% off in a
+  two-phase example) but PROVABLY cannot referee the eq. (24) index placement — both
+  candidate assemblies coincide identically on the laminate's 1D spectral support —
+  which is exactly why the `m5.monitor_equilibrium` gate exists (§6): eta IS the
+  discrete-equilibrium residual, the quantity every error class found here violates
+  at a measurable scale.
 - **`TETRA2` cannot be implemented from memory.** Recorded, not guessed: its operator
   must be pinned from its source (Finel's proposition, via the AMITEX literature) as a
   separate design act.
@@ -659,8 +744,9 @@ scope). No composite voxels and no `C(phi)` coupling (M6). **No PFHub BM4**: the
 names it as M5's regression, but it is a *coupled* phase-field/mechanics benchmark —
 the M6 bridge's territory, by the plan's own architecture — so it is recorded
 `untested` with that reason in `build/m5_results.json` rather than silently dropped.
-No anisotropic phases, no general `C(x)` container beyond the documented extension
-path. No mixed-behaviour per-phase managers (the v2 compaction; v1 is one 1:1 manager,
+No anisotropic phases **in the built-in path** (the `LocalLaw` seam is C-agnostic —
+the anti-plane gate rides it with a test-local law); no general `C(x)` container
+beyond the documented extension path. No mixed-behaviour per-phase managers (the v2 compaction; v1 is one 1:1 manager,
 §3g-ii). **No MGIS `PlaneStrain` anti-plane coupling**: the hypothesis carries the
 4-component set `(xx, yy, zz, xy)` and cannot express the `13`/`23` loads — the 2D
 mechanics gates therefore run the built-in law, and the MGIS mechanics gates run 3D (a

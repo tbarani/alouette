@@ -58,6 +58,8 @@
  */
 #include "alouette/thermal/ThermalCell.h"
 
+#include "alouette/core/CellSupport.h"
+
 #include <mpi.h>
 
 #include <array>
@@ -112,10 +114,12 @@ double face_conductance(double left, double right, FaceRule rule) {
 /**
  * \brief The global mean currents `<J_i> = <lambda_face_i * eps_i>`.
  *
- * The elementwise product is summed by a plain serial loop and reduced with
- * one `MPI_Allreduce` per axis: house rule 8 forbids per-rank sums, and a
- * `Runtime::for_each_3d` (a Kokkos parallel loop on an OpenMP host build)
- * would race on the accumulator.
+ * The elementwise product and the reduction are delegated to
+ * `core::cell::global_mean_product`, which keeps the original serial loop
+ * (k, then j, then i) and one `MPI_Allreduce` per axis: house rule 8 forbids
+ * per-rank sums, and a `Runtime::for_each_3d` (a Kokkos parallel loop on an
+ * OpenMP host build) would race on the accumulator. The wrapper itself keeps
+ * its MPI_Comm signature and its 3-component shape for the two call sites.
  *
  * \param lambda_face Per-axis face conductances (local slab).
  * \param eps         Per-axis iterate (local slab, same shape).
@@ -128,23 +132,13 @@ std::array<double, 3> global_mean_currents(
     const std::vector<Field<double>>& lambda_face,
     const std::vector<Field<double>>& eps, int d, double ntot, MPI_Comm comm) {
   std::array<double, 3> out{0.0, 0.0, 0.0};
+  // The sanctioned MPI_Comm <-> void* boundary, in reverse (CellSupport.h):
+  // the helper owns the reduction, this wrapper only adapts the call.
+  void* const opaque_comm = reinterpret_cast<void*>(comm);
   for (int a = 0; a < d; ++a) {
-    const Field<double>& lf = lambda_face[static_cast<std::size_t>(a)];
-    const Field<double>& ep = eps[static_cast<std::size_t>(a)];
-    const int nx = ep.extent(0);
-    const int ny = ep.extent(1);
-    const int nz = ep.extent(2);
-    double local = 0.0;
-    for (int k = 0; k < nz; ++k) {
-      for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
-          local += lf.host(i, j, k) * ep.host(i, j, k);
-        }
-      }
-    }
-    double total = 0.0;
-    MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, comm);
-    out[static_cast<std::size_t>(a)] = total / ntot;
+    const std::size_t au = static_cast<std::size_t>(a);
+    out[au] = alouette::core::cell::global_mean_product(
+        lambda_face[au], eps[au], opaque_comm, ntot);
   }
   return out;
 }
@@ -279,30 +273,13 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
                        low[1], low[2]);
 
   // lambda0: the midpoint of the field's extremes (D4, Willot eq. 12) unless
-  // the caller pinned one. Both extents are GLOBAL reductions: a rank-local
-  // midpoint would differ from rank to rank and the operator would not be one
-  // operator anymore.
-  double local_min = std::numeric_limits<double>::infinity();
-  double local_max = -std::numeric_limits<double>::infinity();
-  for (int k = 0; k < nz_; ++k) {
-    for (int j = 0; j < ny_; ++j) {
-      for (int i = 0; i < nx_; ++i) {
-        const double v = lambda_voxels.host(i, j, k);
-        if (v < local_min) {
-          local_min = v;
-        }
-        if (v > local_max) {
-          local_max = v;
-        }
-      }
-    }
-  }
-  double lambda_min = 0.0;
-  double lambda_max = 0.0;
-  MPI_Allreduce(&local_min, &lambda_min, 1, MPI_DOUBLE, MPI_MIN, comm);
-  MPI_Allreduce(&local_max, &lambda_max, 1, MPI_DOUBLE, MPI_MAX, comm);
+  // the caller pinned one. Both extents are GLOBAL reductions (in the
+  // core::cell helper): a rank-local midpoint would differ from rank to rank
+  // and the operator would not be one operator anymore.
+  const std::array<double, 2> mm =
+      alouette::core::cell::global_minmax(lambda_voxels, mpi_comm_);
   if (std::isnan(lambda_ref)) {
-    lambda0_ = 0.5 * (lambda_min + lambda_max);
+    lambda0_ = 0.5 * (mm[0] + mm[1]);
     if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
       throw std::invalid_argument(
           "ThermalCell: the midpoint of the field's extremes is not positive "
@@ -432,23 +409,8 @@ int ThermalCell::d() const { return d_; }
  * inherits the previous load's mixing.
  */
 void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
-  int loaded_axis = -1;
-  int n_ones = 0;
-  for (int a = 0; a < 3; ++a) {
-    if (E[static_cast<std::size_t>(a)] == 1.0) {
-      ++n_ones;
-      loaded_axis = a;
-    } else if (E[static_cast<std::size_t>(a)] != 0.0) {
-      throw std::invalid_argument(
-          "ThermalCell::set_applied_gradient: v1 accepts unit loads only "
-          "(exactly one component 1.0, the others 0.0)");
-    }
-  }
-  if (n_ones != 1) {
-    throw std::invalid_argument(
-        "ThermalCell::set_applied_gradient: v1 accepts unit loads only "
-        "(exactly one component 1.0, the others 0.0)");
-  }
+  const int loaded_axis = alouette::core::cell::unit_load_index(
+      E.data(), 3, "ThermalCell::set_applied_gradient");
   if (loaded_axis >= d_) {
     throw std::invalid_argument(
         "ThermalCell::set_applied_gradient: the loaded component is outside "
@@ -465,10 +427,8 @@ void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
       eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) =
           E_[static_cast<std::size_t>(a)];
     });
-    Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-      in_cplx_->host(c.i, c.j, c.k) = std::complex<double>(
-          eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k), 0.0);
-    });
+    alouette::core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
+                                     *in_cplx_);
     fft_->forward(in_cplx_->data(),
                   eps_hat_[static_cast<std::size_t>(a)].data());
   }
@@ -505,10 +465,8 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   // defensively (d forward transforms, once per solve): the monitor and the
   // polarisation must describe one and the same iterate.
   for (int a = 0; a < d_; ++a) {
-    Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-      in_cplx_->host(c.i, c.j, c.k) = std::complex<double>(
-          eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k), 0.0);
-    });
+    alouette::core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
+                                     *in_cplx_);
     fft_->forward(in_cplx_->data(),
                   eps_hat_[static_cast<std::size_t>(a)].data());
   }
@@ -586,10 +544,8 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
       // Re-establish the invariant: before the next monitor reads eps_hat_ it
       // must be the transform of the new eps_.
       for (int a = 0; a < d_; ++a) {
-        Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-          in_cplx_->host(c.i, c.j, c.k) = std::complex<double>(
-              eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k), 0.0);
-        });
+        alouette::core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
+                                         *in_cplx_);
         fft_->forward(in_cplx_->data(),
                       eps_hat_[static_cast<std::size_t>(a)].data());
       }
@@ -764,14 +720,9 @@ void ThermalCell::apply_operator_with_E_mode() {
   green_op_->apply_operator(P_hat_, eps_hat_);
 
   const std::array<int, 3> low = fft_->inbox_low();
-  if (low[0] == 0 && low[1] == 0 && low[2] == 0) {
-    const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
-                        static_cast<double>(Nz_);
-    for (int a = 0; a < d_; ++a) {
-      eps_hat_[static_cast<std::size_t>(a)].host(0, 0, 0) =
-          std::complex<double>(ntot * E_[static_cast<std::size_t>(a)], 0.0);
-    }
-  }
+  const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
+                      static_cast<double>(Nz_);
+  alouette::core::cell::inject_mean_mode(low, eps_hat_, E_.data(), d_, ntot);
 }
 
 /**
@@ -784,11 +735,8 @@ void ThermalCell::apply_operator_with_E_mode() {
  */
 void ThermalCell::run_fft_pair() {
   for (int a = 0; a < d_; ++a) {
-    const Field<double>& p = P_[static_cast<std::size_t>(a)];
-    Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-      in_cplx_->host(c.i, c.j, c.k) =
-          std::complex<double>(p.host(c.i, c.j, c.k), 0.0);
-    });
+    alouette::core::cell::embed_real(P_[static_cast<std::size_t>(a)],
+                                     *in_cplx_);
     fft_->forward(in_cplx_->data(), P_hat_[static_cast<std::size_t>(a)].data());
   }
 }

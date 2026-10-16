@@ -238,7 +238,13 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
   The `run-ctest` default bakes it in; the parallelism of the fast run is ctest's own `-j4`,
   never the tests' threads.
 - Doxygen gate: `./scripts/check_docs.sh` (must print PASS).
-- `/tmp/alouette_env.sh` is cleared by reboot. Regenerate it.
+- `/tmp/alouette_env.sh` is cleared by reboot. Regenerate it. **Measured failure mode when
+  it is missing (2026-10-17):** a `source /tmp/alouette_env.sh 2>/dev/null` swallows the
+  failure, PATH keeps the system make 4.3 while the CMake cache's `CMAKE_MAKE_PROGRAM`
+  is the view's gmake 4.4.1, and the `alouette_py` LTO link dies with
+  `make: internal error: invalid --jobserver-auth string 'fifo:/tmp/GMfifo...'` —
+  GCC's `lto-wrapper` invokes plain `make` from PATH, and make 4.3 rejects 4.4's FIFO
+  jobserver auth. The env script puts the view's bin first, which makes both makes 4.4.1.
 - Free-energy codegen runs at build time (needs `py-sympy`); generated sources land in
   `build/src/generated/`. **Adding a free energy is only adding a JSON** in `free_energies/`:
   `src/CMakeLists.txt` globs the directory (`CONFIGURE_DEPENDS`) and the model registry is

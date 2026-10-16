@@ -6,8 +6,12 @@ add_library(alouette_core
   core/Field.cxx
   core/SpectralGrid.cxx
   core/Anderson.cxx
+  core/CellSupport.cxx
   thermal/GreenOperator.cxx
   thermal/ThermalCell.cxx
+  mechanics/GreenOperator.cxx
+  mechanics/MechanicsCell.cxx
+  mechanics/IsotropicLaw.cxx
   fft/HeffteBackend.cxx
   io/vti.cxx
   io/pvd.cxx
