@@ -174,7 +174,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 
 #include <mpi.h>
 
@@ -301,12 +301,12 @@ const double kSphereRadius =
 // ---------------------------------------------------------------------------
 
 /// The TFEL component names, for labels and printed evidence.
-constexpr std::array<const char*, alouette::mechanics::kStrainComponents>
+constexpr std::array<const char*, alouette::homogenization::mechanics::kStrainComponents>
     kComponentNames = {"xx", "yy", "zz", "xy", "xz", "yz"};
 
 /// The x <-> z relabeling of the stored components (see the file header for
 /// the rotation proof): xx<->zz, yy fixed, xy<->yz, xz fixed.
-constexpr std::array<int, alouette::mechanics::kStrainComponents> kSwapXZ = {
+constexpr std::array<int, alouette::homogenization::mechanics::kStrainComponents> kSwapXZ = {
     2, 1, 0, 5, 4, 3};
 
 }  // namespace
@@ -444,8 +444,8 @@ static m5ref::VoxelFractions fill_layers_z1(
  */
 static m5ref::Stiffness6 permute_xz(const m5ref::Stiffness6& ref) {
   m5ref::Stiffness6 out;
-  for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
-    for (int kl = 0; kl < alouette::mechanics::kStrainComponents; ++kl) {
+  for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
+    for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
       out.at(ij, kl) = ref.at(kSwapXZ[static_cast<std::size_t>(ij)],
                               kSwapXZ[static_cast<std::size_t>(kl)]);
     }
@@ -539,7 +539,7 @@ static int check_laminate_components(const char* tag,
                                      double* worst_rel, double* worst_zero) {
   int failures = 0;
   for (const int kl : m5ref::kLoadComponents3d) {
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       const double measured = sweep.stiffness.at(ij, kl);
       const double expected = ref.at(ij, kl);
       char name[64];
@@ -587,7 +587,7 @@ static int run_x_laminate(const alouette::SpectralGrid& grid, int nz_local,
   std::printf("   measured fractions: count1=%lld count2=%lld f2=%.17g\n",
               frac.count1, frac.count2, frac.f2);
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kLamMaxIter, kLamEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
@@ -668,7 +668,7 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
     ++failures;
   }
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kSphereMaxIter, kSphereEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
@@ -791,7 +791,7 @@ static int run_z_laminate(const alouette::SpectralGrid& grid, int z0,
   std::printf("   reference: laminate_stiffness_x1 relabeled by the x<->z "
               "permutation swap={2,1,0,5,4,3}\n");
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kLamMaxIter, kLamEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
@@ -813,7 +813,7 @@ static int run_z_laminate(const alouette::SpectralGrid& grid, int z0,
   // mean of every strain component must equal E: 1 on yz, 0 elsewhere. This
   // is the k = 0-owner discipline of the file header, in its SPMD form (the
   // driver's `mean_strain` is globally reduced).
-  for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+  for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
     char name[64];
     std::snprintf(name, sizeof(name), "zlam.mean_eps_%s",
                   kComponentNames[static_cast<std::size_t>(a)]);

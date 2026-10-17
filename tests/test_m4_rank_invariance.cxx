@@ -105,7 +105,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <mpi.h>
 
@@ -238,7 +238,7 @@ void fill_disk(alouette::Field<double>& lambda, int y0) {
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  * \param y0   Global index of this rank's first owned row.
  */
-void perturb_iterate(alouette::thermal::ThermalCell& cell, int y0) {
+void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int y0) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -267,17 +267,17 @@ void perturb_iterate(alouette::thermal::ThermalCell& cell, int y0) {
  * \param ny_local This rank's local y extent (the house uniform split).
  * \return The solved cell (never null; construction failures throw).
  */
-std::unique_ptr<alouette::thermal::ThermalCell> solve_fixture(int y0,
+std::unique_ptr<alouette::homogenization::thermal::ThermalCell> solve_fixture(int y0,
                                                               int ny_local) {
   alouette::Field<double> lambda("lambda_disk", kNx, ny_local);
   fill_disk(lambda, y0);
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
   // The plain scheme is REQUIRED for bit-comparability (see the file header).
   // lambda_ref stays NaN, i.e. the D4 midpoint of the field's extremes.
-  auto cell = std::make_unique<alouette::thermal::ThermalCell>(
+  auto cell = std::make_unique<alouette::homogenization::thermal::ThermalCell>(
       grid, alouette::Runtime::mpi_comm(), lambda,
-      alouette::thermal::GreenOperatorKind::WillotFD,
-      alouette::thermal::FaceRule::HarmonicMean,
+      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), /*use_anderson=*/false);
   cell->set_applied_gradient(kLoad);
   perturb_iterate(*cell, y0);
@@ -299,7 +299,7 @@ std::unique_ptr<alouette::thermal::ThermalCell> solve_fixture(int y0,
  * \param rank This process' rank, for the diagnostic line.
  * \return Number of failed local checks (0 on success).
  */
-int check_local_state(const alouette::thermal::ThermalCell& cell, int rank) {
+int check_local_state(const alouette::homogenization::thermal::ThermalCell& cell, int rank) {
   int fails = 0;
   if (cell.iterations() != kMaxIter) {
     std::fprintf(stderr,
@@ -646,7 +646,7 @@ int assemble_axis(const std::filesystem::path& dir, int axis, int np,
  * \return 0 when every check passed, 1 otherwise.
  */
 int compare_with_anchor(const std::filesystem::path& dir, int np,
-                        const alouette::thermal::ThermalCell& cell) {
+                        const alouette::homogenization::thermal::ThermalCell& cell) {
   // ---- 1. the layout assumption, checked BEFORE it is used ----------------
   std::vector<int> extents(static_cast<std::size_t>(np), 0);
   long long rows_total = 0;

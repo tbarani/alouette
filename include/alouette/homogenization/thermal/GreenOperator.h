@@ -44,6 +44,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace thermal {
 
 /**
@@ -173,4 +174,5 @@ class GreenOperator {
 };
 
 }  // namespace thermal
+}  // namespace homogenization
 }  // namespace alouette

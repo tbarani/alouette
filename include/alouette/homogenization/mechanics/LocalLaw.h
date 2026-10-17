@@ -33,6 +33,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 /// The number of symmetric strain/stress components carried everywhere.
@@ -68,4 +69,5 @@ class LocalLaw {
 };
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

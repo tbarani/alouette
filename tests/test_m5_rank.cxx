@@ -122,7 +122,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 
 #include "m5_fixtures.h"
 
@@ -194,8 +194,8 @@ constexpr double kMeanStrainTol = 1e-12;
 /// The number of 2D unit loads (the generalized-plane-strain set).
 constexpr int kNumLoads = static_cast<int>(m5ref::kLoadComponents2d.size());
 /// The TFEL component names, for labels and evidence lines (the order of
-/// alouette::mechanics::kStrainComponents).
-constexpr std::array<const char*, alouette::mechanics::kStrainComponents>
+/// alouette::homogenization::mechanics::kStrainComponents).
+constexpr std::array<const char*, alouette::homogenization::mechanics::kStrainComponents>
     kComponentNames = {"xx", "yy", "zz", "xy", "xz", "yz"};
 
 /// The largest file this test ever reads: the global field's byte count
@@ -220,9 +220,9 @@ struct LoadRecord {
   /// The applied unit load (the TFEL component set to 1.0).
   int component = -1;
   /// The measured column `mean_stress[a] = C*_{a,component}`.
-  std::array<double, alouette::mechanics::kStrainComponents> mean_stress{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> mean_stress{};
   /// The globally-reduced mean strain per component.
-  std::array<double, alouette::mechanics::kStrainComponents> mean_strain{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> mean_strain{};
   /// The final monitor value (the M5 eta; see MechanicsCell::residual).
   double eta = 0.0;
   /// The outer iterations actually run.
@@ -290,7 +290,7 @@ std::string strain_file_name(int load, int comp, bool anchor, int rank) {
  * \return The cell (never null; construction failures throw). It BORROWS
  *         `lambda` and `mu`: both must outlive it.
  */
-std::unique_ptr<alouette::mechanics::MechanicsCell> build_cell(
+std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> build_cell(
     alouette::Field<double>& lambda, alouette::Field<double>& mu, int y0,
     m5ref::VoxelFractions& fractions) {
   fractions = m5ref::fill_disk(
@@ -298,10 +298,10 @@ std::unique_ptr<alouette::mechanics::MechanicsCell> build_cell(
       m5ref::kWillotPhases[1].lambda, m5ref::kWillotPhases[1].mu, kDiskCentre,
       kDiskCentre - static_cast<double>(y0), std::sqrt(kDiskRadiusSquared));
   const alouette::SpectralGrid grid(kNx, kNy, kLx, kLy);
-  return std::make_unique<alouette::mechanics::MechanicsCell>(
+  return std::make_unique<alouette::homogenization::mechanics::MechanicsCell>(
       grid, alouette::Runtime::mpi_comm(), lambda, mu,
-      alouette::mechanics::GreenOperatorKind::WillotHEX1,
-      alouette::mechanics::kAutoMidpoint, alouette::mechanics::kAutoMidpoint,
+      alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
+      alouette::homogenization::mechanics::kAutoMidpoint, alouette::homogenization::mechanics::kAutoMidpoint,
       /*use_anderson=*/false);
 }
 
@@ -320,8 +320,8 @@ std::unique_ptr<alouette::mechanics::MechanicsCell> build_cell(
  * \param cell The solver; its six non-const strain(a) views are perturbed.
  * \param y0   Global index of this rank's first owned row.
  */
-void perturb_iterate_global(alouette::mechanics::MechanicsCell& cell, int y0) {
-  for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+void perturb_iterate_global(alouette::homogenization::mechanics::MechanicsCell& cell, int y0) {
+  for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
     alouette::Field<double>& eps = cell.strain(a);
     const double phase = static_cast<double>(a) * m5ref::kNoisePhaseStep;
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -531,13 +531,13 @@ bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
  * \param records OUT: one evidence record per load, in the sweep order.
  * \return Number of failed writes (0 on success).
  */
-int run_all_loads(alouette::mechanics::MechanicsCell& cell, int y0,
+int run_all_loads(alouette::homogenization::mechanics::MechanicsCell& cell, int y0,
                   const std::filesystem::path& dir, int rank, bool anchor,
                   std::array<LoadRecord, kNumLoads>& records) {
   int write_fails = 0;
   for (int l = 0; l < kNumLoads; ++l) {
     const int load = m5ref::kLoadComponents2d[static_cast<std::size_t>(l)];
-    std::array<double, alouette::mechanics::kStrainComponents> E{};
+    std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
     E[static_cast<std::size_t>(load)] = 1.0;
     cell.set_applied_strain(E);
     perturb_iterate_global(cell, y0);
@@ -548,12 +548,12 @@ int run_all_loads(alouette::mechanics::MechanicsCell& cell, int y0,
     rec.eta = cell.residual();
     rec.iterations = cell.iterations();
     rec.converged = converged;
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       rec.mean_stress[static_cast<std::size_t>(a)] = cell.mean_stress(a);
       rec.mean_strain[static_cast<std::size_t>(a)] = cell.mean_strain(a);
     }
 
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       const std::vector<char> bytes = field_bytes(cell.strain(a));
       if (!write_bytes(dir / strain_file_name(load, a, anchor, rank), bytes)) {
         ++write_fails;
@@ -581,7 +581,7 @@ int run_all_loads(alouette::mechanics::MechanicsCell& cell, int y0,
  * \param rank    This process' rank, for the diagnostic lines.
  * \return Number of failed local checks (0 on success).
  */
-int check_local_state(alouette::mechanics::MechanicsCell& cell,
+int check_local_state(alouette::homogenization::mechanics::MechanicsCell& cell,
                       const std::array<LoadRecord, kNumLoads>& records,
                       int rank) {
   int fails = 0;
@@ -598,7 +598,7 @@ int check_local_state(alouette::mechanics::MechanicsCell& cell,
                    rank, load_name, rec.iterations, kMaxIter);
       ++fails;
     }
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       const double want = (a == rec.component) ? 1.0 : 0.0;
       const double got = rec.mean_strain[static_cast<std::size_t>(a)];
       if (std::abs(got - want) > kMeanStrainTol) {
@@ -621,7 +621,7 @@ int check_local_state(alouette::mechanics::MechanicsCell& cell,
       }
     }
     bool finite = true;
-    for (int a = 0; a < alouette::mechanics::kStrainComponents && finite; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents && finite; ++a) {
       const alouette::Field<double>& eps = cell.strain(a);
       for (int j = 0; j < eps.extent(1) && finite; ++j) {
         for (int i = 0; i < eps.extent(0); ++i) {
@@ -805,7 +805,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
   int failures = 0;
   for (int l = 0; l < kNumLoads; ++l) {
     const int load = m5ref::kLoadComponents2d[static_cast<std::size_t>(l)];
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       std::vector<char> global;
       if (assemble_field(dir, load, a, np, extents, global) != 0) {
         return 1;
@@ -828,7 +828,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
   }
 
   // ---- 3. the C* evidence: the one documented non-bit comparison ----------
-  std::array<std::array<double, alouette::mechanics::kStrainComponents>,
+  std::array<std::array<double, alouette::homogenization::mechanics::kStrainComponents>,
              kNumLoads>
       reference{};
   for (int l = 0; l < kNumLoads; ++l) {
@@ -836,10 +836,10 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
     std::vector<double> values;
     if (!read_hex_floats(
             dir / ("stress_" + std::to_string(load) + ".txt"),
-            alouette::mechanics::kStrainComponents, values)) {
+            alouette::homogenization::mechanics::kStrainComponents, values)) {
       return 1;
     }
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       reference[static_cast<std::size_t>(l)][static_cast<std::size_t>(a)] =
           values[static_cast<std::size_t>(a)];
     }
@@ -864,7 +864,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
               kCSRelTol, scale);
   for (int l = 0; l < kNumLoads; ++l) {
     const LoadRecord& rec = records[static_cast<std::size_t>(l)];
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       const double computed =
           rec.mean_stress[static_cast<std::size_t>(a)];
       const double want =
@@ -1025,7 +1025,7 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
   for (int l = 0; l < kNumLoads; ++l) {
     const LoadRecord& rec = records[static_cast<std::size_t>(l)];
     double max_dev = 0.0;
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       const double want = (a == rec.component) ? 1.0 : 0.0;
       max_dev = std::max(
           max_dev,
@@ -1047,7 +1047,7 @@ int run_anchor(const std::filesystem::path& dir, int rank, int np) {
     const int load = m5ref::kLoadComponents2d[static_cast<std::size_t>(l)];
     std::string text;
     char line[64];
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       std::snprintf(line, sizeof(line), "%a\n",
                     records[static_cast<std::size_t>(l)]
                         .mean_stress[static_cast<std::size_t>(a)]);

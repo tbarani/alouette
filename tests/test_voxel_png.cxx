@@ -93,7 +93,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <mpi.h>
 
@@ -1064,7 +1064,7 @@ alouette::SpectralGrid grid_from_structure(
 /// gates' discipline: call AFTER set_applied_gradient, which resets the
 /// iterate to eps = E and clears the Anderson history).
 /// \param cell The solver; its non-const gradient(axis) views are perturbed.
-void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int axis = 0; axis < cell.d(); ++axis) {
     alouette::Field<double>& eps = cell.gradient(axis);
     const int nx = eps.extent(0);
@@ -1087,7 +1087,7 @@ void perturb_iterate(alouette::thermal::ThermalCell& cell) {
 /// \param E The applied unit load.
 /// \param label The case label for the printed line and failures.
 /// \return Number of failed checks.
-int load_solve_noisy(alouette::thermal::ThermalCell& cell,
+int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                      const std::array<double, 3>& E, const char* label) {
   cell.set_applied_gradient(E);
   perturb_iterate(cell);
@@ -1181,7 +1181,7 @@ bool run_png_thermal_cell(const std::string& dir) {
   failures += check_double_exact("L = n*dx reproduces the h = 1 grid (Ly)",
                                  grid.Ly, 64.0);
 
-  alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                       lambda);
   failures += check_int("the fixture is 2D (cell.d())", cell.d(), 2);
 

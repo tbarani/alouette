@@ -19,7 +19,7 @@
  * injected by the driver after apply_operator(). Same for the residual
  * monitor symbol (the backward divergence of a constant is 0).
  */
-#include "alouette/thermal/GreenOperator.h"
+#include "alouette/homogenization/thermal/GreenOperator.h"
 
 #include <cmath>
 #include <complex>
@@ -27,6 +27,7 @@
 #include <string>
 
 namespace alouette {
+namespace homogenization {
 namespace thermal {
 
 namespace {
@@ -228,4 +229,5 @@ double GreenOperator::residual_norm2_local(
 }
 
 }  // namespace thermal
+}  // namespace homogenization
 }  // namespace alouette

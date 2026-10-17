@@ -53,7 +53,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -229,7 +229,7 @@ static void fill_five_layer(alouette::Field<double>& f) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -254,7 +254,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
+static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
   cell.set_applied_gradient(E);
   perturb_iterate(cell);
@@ -282,7 +282,7 @@ static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
  * \return 0 if the check passed, 1 otherwise.
  */
 static int check_mean(const char* name,
-                      const alouette::thermal::ThermalCell& cell, int axis,
+                      const alouette::homogenization::thermal::ThermalCell& cell, int axis,
                       double reference) {
   const double m = mean_of(cell.gradient(axis));
   std::printf("   mean <eps_%d> = %.17g  (E_%d = %.17g)\n", axis, m, axis,
@@ -310,7 +310,7 @@ static int run() {
     alouette::Field<double> lambda("lambda_disk", kNx, kNy);
     fill_disk(lambda, kLam2, kLam1);
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
 
     // Load E = e_x: <eps_0> = 1, <eps_1> = 0.
@@ -330,7 +330,7 @@ static int run() {
     alouette::Field<double> lambda("lambda_5layer", kNx, kNy);
     fill_five_layer(lambda);
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
 
     // Load E = e_x (layer-normal): the converged eps is NOT E pointwise here,

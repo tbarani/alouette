@@ -140,7 +140,7 @@
  * carried through the same assembly. Nothing is zeroed by hand beyond
  * what the natural symbols do.
  */
-#include "alouette/mechanics/GreenOperator.h"
+#include "alouette/homogenization/mechanics/GreenOperator.h"
 
 #include <algorithm>
 #include <array>
@@ -152,6 +152,7 @@
 #include <utility>
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 namespace {
@@ -658,4 +659,5 @@ double GreenOperator::residual_norm2_local(
 }
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

@@ -246,8 +246,8 @@ inline Stiffness6 laminate_stiffness_x1(double lam1, double mu1, double lam2,
   // The homogeneous collapses: all phase 1 and all phase 2.
   const Stiffness6 c1 = detail::laminate_x1_entries(lam1, mu1, lam2, mu2, 0.0);
   const Stiffness6 c2 = detail::laminate_x1_entries(lam1, mu1, lam2, mu2, 1.0);
-  for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
-    for (int kl = 0; kl < alouette::mechanics::kStrainComponents; ++kl) {
+  for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
+    for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
       assert(approx_equal(c1.at(ij, kl),
                           detail::isotropic_entry(ij, kl, lam1, mu1),
                           kSelfCheckRel));

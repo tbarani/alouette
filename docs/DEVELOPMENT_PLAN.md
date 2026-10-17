@@ -134,8 +134,9 @@ src/
   core/        grid, Field (Kokkos::View), reductions, units
   fft/         FftBackend iface, HeffteBackend (+ KokkosFftBackend later)
   models/      Model iface, generated/ (sympy output), model factory
-  thermal/     steady_homogenization (scalar FD Green operator + Anderson)
-  mechanics/   green_operator (tensor FD), lippmann_schwinger, mgis_adapter
+  homogenization/
+    thermal/   steady_homogenization (scalar FD Green operator + Anderson)
+    mechanics/  green_operator (tensor FD), lippmann_schwinger
   time/        stabilized_semi_implicit, (bdf2 optional)
   io/          vti/pvti/pvd writers, microstructure reader (VTK legacy), checkpoint
   cli/         main.cpp
@@ -143,6 +144,14 @@ tools/         codegen_free_energy.py
 free_energies/ *.json
 tests/         ctest, one named test per gate
 ```
+
+> **Amendment (2026-10-17, by user direction):** the cell-solver modules moved under a
+> `homogenization/` umbrella with the physics subfolders kept — both modules are one
+> method family, and a flat form would collide the two `GreenOperator` classes and the
+> two public `GreenOperatorKind` enums. The `mgis_adapter` entry moves to the planned
+> `materials/` sibling (the MFront/MGIS constitutive interface, shared by both cell
+> solvers and the frontends). The recorded authority is `docs/DESIGN_M5_ELASTICITY.md`'s
+> D1 amendment; the sketch above is updated in place.
 
 ### Model interface (multi-physics, codegen-driven)
 

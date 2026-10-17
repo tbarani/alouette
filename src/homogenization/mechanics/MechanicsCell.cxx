@@ -74,12 +74,12 @@
  * because the frozen header declares no private init helper, that path lives
  * in the anonymous-namespace Skeleton/Workspace builders below.
  */
-#include "alouette/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 
 // IsotropicLaw.h is not pulled in by the frozen MechanicsCell.h (its member is
 // the LocalLaw base); the (lambda, mu) constructor owns the built-in law, so
 // the concrete header is included here.
-#include "alouette/mechanics/IsotropicLaw.h"
+#include "alouette/homogenization/mechanics/IsotropicLaw.h"
 
 #include "alouette/core/CellSupport.h"
 
@@ -96,6 +96,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 namespace {
@@ -794,4 +795,5 @@ void MechanicsCell::compute_means() {
 }
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

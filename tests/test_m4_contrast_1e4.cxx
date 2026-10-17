@@ -83,7 +83,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -198,7 +198,7 @@ static int fill_disk(alouette::Field<double>& f, double lam1, double lam2) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -247,10 +247,10 @@ static int run_case(const alouette::SpectralGrid& grid, double lam2,
               lam2, lam2 / kLam1, inside, kNx * kNy, fraction,
               kContinuumFraction);
 
-  alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                       lambda);
   const bool is_fd =
-      cell.kind() == alouette::thermal::GreenOperatorKind::WillotFD;
+      cell.kind() == alouette::homogenization::thermal::GreenOperatorKind::WillotFD;
   std::printf("   defaults: operator=%s lambda0=%.17g (harmonic faces, "
               "AA(5))\n",
               is_fd ? "WillotFD" : "Classical", cell.lambda0());

@@ -288,10 +288,15 @@ If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and d
 
 ## Architecture
 
-- `core → fft → models|thermal|mechanics → time → io → cli`; codegen in
+- `core → fft → models|homogenization{thermal,mechanics} → time → io → cli`; codegen in
   `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
-  `thermal/` is M4 (the steady cell solver; see "M4 homogenization" below); `mechanics/` does
-  not exist yet (M5). The tree today is `core`, `fft`, `models`, `thermal`, `time`, `io`,
+  `homogenization/thermal` is M4 (the steady scalar cell solver; see "M4 homogenization"
+  below); `homogenization/mechanics` is M5 (the tensor cell solver + the `LocalLaw`
+  seam). The umbrella is the 2026-10-17 move: both modules are one method family, and
+  the physics subfolders are kept because a flat form would collide the two
+  `GreenOperator` classes and the two public `GreenOperatorKind` enums — the recorded
+  decision is the D1 amendment in `docs/DESIGN_M5_ELASTICITY.md`. The tree today is
+  `core`, `fft`, `models`, `homogenization` (`thermal` + `mechanics`), `time`, `io`,
   `cli`, `python` (M8: a leaf that links the whole core, never the
   reverse — no `pybind11.h` outside `src/python/`, and the module never includes
   `HeffteBackend.h`).

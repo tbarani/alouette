@@ -63,7 +63,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -227,7 +227,7 @@ static double arithmetic_face_series_prediction(double lam1, double lam2,
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -254,7 +254,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
+static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
   cell.set_applied_gradient(E);
   perturb_iterate(cell);
@@ -308,19 +308,19 @@ static int run() {
 
   // ---------------- build 1: POSITIVE control (harmonic faces) ------------
   // The two builds differ in exactly one constructor argument (FaceRule).
-  alouette::thermal::ThermalCell cell_harm(
+  alouette::homogenization::thermal::ThermalCell cell_harm(
       grid, alouette::Runtime::mpi_comm(), lambda,
-      alouette::thermal::GreenOperatorKind::WillotFD,
-      alouette::thermal::FaceRule::HarmonicMean);
+      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean);
   failures += load_solve_noisy(cell_harm, {1.0, 0.0, 0.0}, "harmonic faces");
   failures += gold::check("teeth.harmonic_lamxx", cell_harm.effective(0, 0),
                           ref_harmonic, kRelTol);
 
   // ---------------- build 2: THE TEETH (arithmetic faces) -----------------
-  alouette::thermal::ThermalCell cell_arith(
+  alouette::homogenization::thermal::ThermalCell cell_arith(
       grid, alouette::Runtime::mpi_comm(), lambda,
-      alouette::thermal::GreenOperatorKind::WillotFD,
-      alouette::thermal::FaceRule::ArithmeticMean);
+      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
+      alouette::homogenization::thermal::FaceRule::ArithmeticMean);
   failures += load_solve_noisy(cell_arith, {1.0, 0.0, 0.0}, "arithmetic faces");
   const double computed_arith = cell_arith.effective(0, 0);
   failures +=

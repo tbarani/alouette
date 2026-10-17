@@ -911,9 +911,9 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
                                   double amp, const std::string& what) {
     auto row_norm = [](const Stiffness6& s) {
       double worst = 0.0;
-      for (int i = 0; i < alouette::mechanics::kStrainComponents; ++i) {
+      for (int i = 0; i < alouette::homogenization::mechanics::kStrainComponents; ++i) {
         double row = 0.0;
-        for (int j = 0; j < alouette::mechanics::kStrainComponents; ++j) {
+        for (int j = 0; j < alouette::homogenization::mechanics::kStrainComponents; ++j) {
           row += std::fabs(s.at(i, j));
         }
         worst = std::max(worst, row);
@@ -924,8 +924,8 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     // backward-error factor (see kEshelbySelfCheckRel and `condition_inf`).
     const double scale =
         std::max(amp * std::max(row_norm(a), row_norm(b)), kEshelbyFloor);
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
-      for (int kl = 0; kl < alouette::mechanics::kStrainComponents; ++kl) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
+      for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
         const double rel = std::fabs(a.at(ij, kl) - b.at(ij, kl)) / scale;
         if (rel > rep.worst_rel) {
           rep.worst_rel = rel;
@@ -1034,8 +1034,8 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     };
     const Stiffness6 c2 = eshelby_dilute_stiffness_2d(lam, mu, lam, mu, 0.3);
     const Stiffness6 m2 = eshelby_machinery_stiffness_2d(lam, mu, lam, mu, 0.3);
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
-      for (int kl = 0; kl < alouette::mechanics::kStrainComponents; ++kl) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
+      for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
         compare(c2.at(ij, kl), expect_2d(ij, kl), kEshelbySelfCheckRel,
                 "2D equal-phase collapse entry (" + std::to_string(ij) + "," +
                     std::to_string(kl) + ")");
@@ -1046,8 +1046,8 @@ inline EshelbyCheckReport check_eshelby_reference_math() {
     }
     const Stiffness6 c3 = eshelby_dilute_stiffness_3d(lam, mu, lam, mu, 0.3);
     const Stiffness6 m3 = eshelby_machinery_stiffness_3d(lam, mu, lam, mu, 0.3);
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
-      for (int kl = 0; kl < alouette::mechanics::kStrainComponents; ++kl) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
+      for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
         compare(c3.at(ij, kl), expect_3d(ij, kl), kEshelbySelfCheckRel,
                 "3D equal-phase collapse entry (" + std::to_string(ij) + "," +
                     std::to_string(kl) + ")");

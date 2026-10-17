@@ -73,6 +73,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 /**
@@ -218,4 +219,5 @@ class GreenOperator {
 };
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

@@ -52,7 +52,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -181,7 +181,7 @@ static int count_inclusion(const alouette::Field<double>& f) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -230,16 +230,16 @@ static int run() {
   // sweeping a single cell twice could not yield a plain count.
   //
   // cell_aa: the shipped default -- use_anderson = true, i.e. AA(m = 5).
-  alouette::thermal::ThermalCell cell_aa(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell_aa(grid, alouette::Runtime::mpi_comm(),
                                          lambda);
   // cell_plain: the plain direct scheme. use_anderson is the LAST parameter,
   // so the preceding defaults are spelled out. lambda_ref stays NaN, i.e. the
   // SAME D4 midpoint of the field's extremes that the defaulted cell above
   // resolves; both cells print it below.
-  alouette::thermal::ThermalCell cell_plain(
+  alouette::homogenization::thermal::ThermalCell cell_plain(
       grid, alouette::Runtime::mpi_comm(), lambda,
-      alouette::thermal::GreenOperatorKind::WillotFD,
-      alouette::thermal::FaceRule::HarmonicMean,
+      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), /*use_anderson=*/false);
 
   // The "same problem" claim, made checkable: both cells must resolve the

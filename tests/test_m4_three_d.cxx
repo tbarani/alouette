@@ -66,7 +66,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <mpi.h>
 
@@ -375,7 +375,7 @@ static double global_mean_of(const alouette::Field<double>& f) {
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  * \param z0   Global z index of the slab's local k = 0 (noise phase).
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell, int z0) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int z0) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int k = 0; k < eps.extent(2); ++k) {
@@ -414,7 +414,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell, int z0) {
  * \param noisy    True to start from the perturbed iterate.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve(alouette::thermal::ThermalCell& cell,
+static int load_solve(alouette::homogenization::thermal::ThermalCell& cell,
                       const std::array<double, 3>& E, const char* label,
                       int rank, int z0, int max_iter, double eta_tol,
                       bool noisy) {
@@ -553,7 +553,7 @@ static int run() {
                             ref_arithmetic_counts, ref_arithmetic,
                             kReferenceCrossTol);
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
     failures += check(cell.d() == 3,
                       "a 64^3 grid must produce the 3D cell problem (d == 3)");
@@ -643,7 +643,7 @@ static int run() {
     gold::record("disk3d.hs_lower", hs_lo);
     gold::record("disk3d.hs_upper", hs_hi);
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
     failures += check(cell.d() == 3,
                       "a 64^3 grid must produce the 3D cell problem (d == 3)");

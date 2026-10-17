@@ -85,7 +85,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/voxel.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <algorithm>
 #include <array>
@@ -391,7 +391,7 @@ static int count_equal(const alouette::Field<double>& f, double value) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     const int nx = eps.extent(0);
@@ -424,7 +424,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
  * \param eta_tol  The fixture's pre-registered monitor tolerance.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
+static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label,
                             int max_iter, double eta_tol) {
   cell.set_applied_gradient(E);
@@ -616,7 +616,7 @@ static int run_laminate_case(const std::filesystem::path& dir) {
     std::printf("   analytic references: harmonic=%.17g arithmetic=%.17g\n",
                 ref_harmonic, ref_arithmetic);
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
 
     char tag[64];
@@ -724,7 +724,7 @@ static int run_disk_case(const std::filesystem::path& dir) {
                  "CASE 2: the map must place the inclusion value on every "
                  "inclusion voxel");
 
-  alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                       lambda);
   // The dimension trap: the fixture is 2D, so the bounds MUST be evaluated at
   // d = 2 (they widen with d); take it from the solver, not from a constant.
@@ -829,7 +829,7 @@ static int run_real_case(const std::filesystem::path& dir) {
                  "CASE 3: L = n*dx must be the file's spacing (32), not the "
                  "h = 1 of the other fixtures");
 
-  alouette::thermal::ThermalCell cell(
+  alouette::homogenization::thermal::ThermalCell cell(
       grid, alouette::Runtime::mpi_comm(), lambda);
   const double ref_harmonic = 2.0 * kLam1 * kRealLam2 / (kLam1 + kRealLam2);
   std::printf("   analytic series reference: 2*%g*%g/(%g+%g) = %.17g "

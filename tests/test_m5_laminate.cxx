@@ -158,9 +158,9 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/mechanics/LocalLaw.h"
-#include "alouette/mechanics/MechanicsCell.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/mechanics/LocalLaw.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <algorithm>
 #include <array>
@@ -360,7 +360,7 @@ constexpr double kMonitorMu0 = 0.5 * (kOffNuMu1 + kOffNuMu2);
 constexpr double kMonitorEtaFloor = 1e-9;
 
 /// The component names, TFEL order (for the printed lines).
-constexpr const char* kComponentNames[alouette::mechanics::kStrainComponents] =
+constexpr const char* kComponentNames[alouette::homogenization::mechanics::kStrainComponents] =
     {"xx", "yy", "zz", "xy", "xz", "yz"};
 
 }  // namespace
@@ -448,7 +448,7 @@ static double arithmetic_mean(const alouette::Field<double>& field) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_thermal_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_thermal_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     const int nz = eps.extent(2);
@@ -503,7 +503,7 @@ static void perturb_thermal_iterate(alouette::thermal::ThermalCell& cell) {
  * serial-frame by construction (a product of the field's own indices, the
  * m5ref frame note); the gate runs at np = 1.
  */
-class HarmonicFaceCrossLaw : public alouette::mechanics::LocalLaw {
+class HarmonicFaceCrossLaw : public alouette::homogenization::mechanics::LocalLaw {
  public:
   /**
    * \brief Construct the law from the per-voxel Lame fields (borrowed).
@@ -586,7 +586,7 @@ class HarmonicFaceCrossLaw : public alouette::mechanics::LocalLaw {
  * multiplies the in-plane block, which stays identically zero at the fixed
  * point (the initial iterate and every correction preserve it).
  */
-class AntiplaneLaw : public alouette::mechanics::LocalLaw {
+class AntiplaneLaw : public alouette::homogenization::mechanics::LocalLaw {
  public:
   /**
    * \brief Construct the law from the per-voxel shear modulus (borrowed).
@@ -683,7 +683,7 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
   std::printf("   measured fractions: count1=%lld count2=%lld f2=%.17g\n",
               frac.count1, frac.count2, frac.f2);
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
@@ -710,7 +710,7 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
   double worst_rel = 0.0;
   double worst_zero = 0.0;
   for (const int kl : m5ref::kLoadComponents2d) {
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       const double measured = sweep.stiffness.at(ij, kl);
       const double expected = ref.at(ij, kl);
       char name[64];
@@ -831,9 +831,9 @@ static int run_teeth_coupling_fixture(
               tag, lam1, mu1, lam2, mu2, frac.f2, lambda0, mu0);
 
   HarmonicFaceCrossLaw law(lambda, mu);
-  alouette::mechanics::MechanicsCell cell(
+  alouette::homogenization::mechanics::MechanicsCell cell(
       grid, alouette::Runtime::mpi_comm(), law,
-      alouette::mechanics::GreenOperatorKind::WillotHEX1, lambda0, mu0, true);
+      alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, lambda0, mu0, true);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
 
@@ -918,9 +918,9 @@ static int run_teeth() {
               "cross terms harmonic on the x1-face\n");
 
   HarmonicFaceCrossLaw law(lambda, mu);
-  alouette::mechanics::MechanicsCell cell(
+  alouette::homogenization::mechanics::MechanicsCell cell(
       grid, alouette::Runtime::mpi_comm(), law,
-      alouette::mechanics::GreenOperatorKind::WillotHEX1, kTeethLambda0,
+      alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, kTeethLambda0,
       kTeethMu0, true);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
@@ -1089,9 +1089,9 @@ static int run_antiplane() {
                           kExactTol);
 
   AntiplaneLaw law(mu);
-  alouette::mechanics::MechanicsCell cell(
+  alouette::homogenization::mechanics::MechanicsCell cell(
       grid, alouette::Runtime::mpi_comm(), law,
-      alouette::mechanics::GreenOperatorKind::WillotHEX1, kAntiLambda0,
+      alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, kAntiLambda0,
       kAntiMu0, true);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
 
@@ -1126,7 +1126,7 @@ static int run_antiplane() {
 
   // The M4 cross-check: the SAME mu field as M4's conductivity, e_1 (series)
   // and e_2 (parallel) unit loads, each from M4's own noisy perturber.
-  alouette::thermal::ThermalCell m4(grid, alouette::Runtime::mpi_comm(), mu);
+  alouette::homogenization::thermal::ThermalCell m4(grid, alouette::Runtime::mpi_comm(), mu);
   m4.set_applied_gradient({1.0, 0.0, 0.0});
   perturb_thermal_iterate(m4);
   const bool m4_conv1 = m4.solve(kMaxIter, kEtaTol);
@@ -1198,7 +1198,7 @@ static int run_monitor() {
               radius, centre, centre, kOffNuLambda1, kOffNuMu1, kOffNuLambda2,
               kOffNuMu2, frac.f2);
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   std::printf("   derived reference C0: lambda0=%.17g mu0=%.17g\n",
               cell.lambda0(), cell.mu0());

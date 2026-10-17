@@ -75,7 +75,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -286,7 +286,7 @@ static double mean_of(const alouette::Field<double>& f) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -320,7 +320,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
  *              failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
+static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E,
                             const std::string& label) {
   cell.set_applied_gradient(E);
@@ -361,7 +361,7 @@ static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
  * \return Number of failed checks.
  */
 static int check_mean_gradient(const std::string& label,
-                               const alouette::thermal::ThermalCell& cell,
+                               const alouette::homogenization::thermal::ThermalCell& cell,
                                double expected_x, double expected_y) {
   const double mean_x = mean_of(cell.gradient(0));
   const double mean_y = mean_of(cell.gradient(1));
@@ -411,7 +411,7 @@ static int run() {
                 "pitch-independent): harmonic=%.17g arithmetic=%.17g\n",
                 ref_harmonic, ref_arithmetic);
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
 
     // SERIES: layers normal to x, load along x -> the harmonic mean.
@@ -460,7 +460,7 @@ static int run() {
     std::printf("   the teeth: with the OLD pixel-unit symbols these two "
                 "solves stall (~9.4e-2 / ~4.7e-2) and fail the budget\n");
 
-    alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+    alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                         lambda);
 
     // Load along x. The disk's fixed point carries currents in BOTH

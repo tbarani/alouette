@@ -36,13 +36,14 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
-#include "alouette/thermal/GreenOperator.h"
+#include "alouette/homogenization/thermal/GreenOperator.h"
 
 #include <array>
 #include <memory>
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace thermal {
 
 /**
@@ -261,4 +262,5 @@ class ThermalCell {
 };
 
 }  // namespace thermal
+}  // namespace homogenization
 }  // namespace alouette

@@ -56,7 +56,7 @@
  * There is no dealiasing (D5): the fixed point IS the discrete problem's
  * definition, so the 2/3 rule would silently change which problem is solved.
  */
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include "alouette/core/CellSupport.h"
 
@@ -73,6 +73,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace thermal {
 
 namespace {
@@ -764,4 +765,5 @@ void ThermalCell::compute_lambda_star_and_mean_current() {
 }
 
 }  // namespace thermal
+}  // namespace homogenization
 }  // namespace alouette

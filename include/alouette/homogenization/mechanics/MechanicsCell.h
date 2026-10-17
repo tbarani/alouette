@@ -44,8 +44,8 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
-#include "alouette/mechanics/GreenOperator.h"
-#include "alouette/mechanics/LocalLaw.h"
+#include "alouette/homogenization/mechanics/GreenOperator.h"
+#include "alouette/homogenization/mechanics/LocalLaw.h"
 
 #include <array>
 #include <limits>
@@ -53,6 +53,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 /// The sentinel for "derive the reference from the field" (the midpoint of
@@ -276,4 +277,5 @@ class MechanicsCell {
 };
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

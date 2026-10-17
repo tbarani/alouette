@@ -58,8 +58,8 @@
 #pragma once
 
 #include "alouette/core/Field.h"
-#include "alouette/mechanics/LocalLaw.h"
-#include "alouette/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/mechanics/LocalLaw.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 
 #include <array>
 #include <cmath>
@@ -76,7 +76,7 @@ namespace m5ref {
 
 /// The TFEL component order: xx, yy, zz, xy, xz, yz = 0..5, with TRUE tensor
 /// shear components (never doubled) -- the order of `kStrainComponents` in
-/// `alouette/mechanics/LocalLaw.h`, measured against MFront/MGIS
+/// `alouette/homogenization/mechanics/LocalLaw.h`, measured against MFront/MGIS
 /// (docs/DESIGN_M5_ELASTICITY.md section 3(g)-iii).
 inline constexpr int kCompXX = 0;
 /// The TFEL yy index (see the order above).
@@ -121,8 +121,8 @@ inline constexpr std::array<int, 6> kLoadComponents3d = {
  */
 struct Stiffness6 {
   /// The entries; default zero.
-  std::array<std::array<double, alouette::mechanics::kStrainComponents>,
-             alouette::mechanics::kStrainComponents>
+  std::array<std::array<double, alouette::homogenization::mechanics::kStrainComponents>,
+             alouette::homogenization::mechanics::kStrainComponents>
       c{};
 
   /**
@@ -522,7 +522,7 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
  * \param cell      The solver; its six `strain(a)` views are perturbed.
  * \param amplitude The perturbation amplitude; 0.0 leaves the iterate clean.
  */
-inline void perturb_iterate(alouette::mechanics::MechanicsCell& cell,
+inline void perturb_iterate(alouette::homogenization::mechanics::MechanicsCell& cell,
                             double amplitude = kNoiseAmplitude) {
   const int nx = cell.strain(0).extent(0);
   const int ny = cell.strain(0).extent(1);
@@ -530,7 +530,7 @@ inline void perturb_iterate(alouette::mechanics::MechanicsCell& cell,
   const double two_pi_over_nx = kTwoPi / static_cast<double>(nx);
   const double two_pi_over_ny = kTwoPi / static_cast<double>(ny);
   const double two_pi_over_nz = kTwoPi / static_cast<double>(nz);
-  for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+  for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
     alouette::Field<double>& eps = cell.strain(a);
     const double phase = static_cast<double>(a) * kNoisePhaseStep;
     for (int k = 0; k < nz; ++k) {
@@ -582,7 +582,7 @@ struct LoadEvidence {
   /// The applied unit load (the TFEL component set to 1.0).
   int component = -1;
   /// The measured column `mean_stress[ij] = C*_{ij,component}`.
-  std::array<double, alouette::mechanics::kStrainComponents> mean_stress{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> mean_stress{};
   /// The final monitor value (the M5 eta; see MechanicsCell::residual).
   double eta = 0.0;
   /// The outer iterations actually run.
@@ -610,14 +610,14 @@ struct LoadEvidence {
  * \throws std::invalid_argument If the component is out of range, or on the
  *         2D zz load (from the driver, with its own message).
  */
-inline LoadEvidence run_one_load(alouette::mechanics::MechanicsCell& cell,
+inline LoadEvidence run_one_load(alouette::homogenization::mechanics::MechanicsCell& cell,
                                  int component, const LoadControls& controls) {
-  if (component < 0 || component >= alouette::mechanics::kStrainComponents) {
+  if (component < 0 || component >= alouette::homogenization::mechanics::kStrainComponents) {
     throw std::invalid_argument(
         "m5ref::run_one_load: component out of range for a 6-component strain "
         "vector (TFEL order)");
   }
-  std::array<double, alouette::mechanics::kStrainComponents> E{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
   E[static_cast<std::size_t>(component)] = 1.0;
   cell.set_applied_strain(E);
   if (controls.noise_amplitude != 0.0) {
@@ -626,7 +626,7 @@ inline LoadEvidence run_one_load(alouette::mechanics::MechanicsCell& cell,
   const bool converged = cell.solve(controls.max_iter, controls.eta_tol);
   LoadEvidence ev;
   ev.component = component;
-  for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
+  for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
     ev.mean_stress[static_cast<std::size_t>(ij)] = cell.mean_stress(ij);
   }
   ev.eta = cell.residual();
@@ -677,7 +677,7 @@ struct SweepResult {
  * \param controls The pre-registered solve controls.
  * \return The measured stiffness and the per-load evidence.
  */
-inline SweepResult sweep_stiffness(alouette::mechanics::MechanicsCell& cell,
+inline SweepResult sweep_stiffness(alouette::homogenization::mechanics::MechanicsCell& cell,
                                    const LoadControls& controls) {
   SweepResult out;
   const bool is_2d = (cell.d() == 2);
@@ -687,7 +687,7 @@ inline SweepResult sweep_stiffness(alouette::mechanics::MechanicsCell& cell,
   for (std::size_t l = 0; l < n_loads; ++l) {
     const int component = is_2d ? kLoadComponents2d[l] : kLoadComponents3d[l];
     const LoadEvidence ev = run_one_load(cell, component, controls);
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       out.stiffness.at(ij, component) = ev.mean_stress[static_cast<std::size_t>(ij)];
     }
     out.loads.push_back(ev);

@@ -9,7 +9,7 @@
  *
  * WHAT THIS SHOWS
  * ---------------
- * M4 is not a time integrator. `alouette::thermal::ThermalCell` solves the
+ * M4 is not a time integrator. `alouette::homogenization::thermal::ThermalCell` solves the
  * STEADY periodic cell problem
  *
  * \verbatim
@@ -140,7 +140,7 @@
 #include "alouette/io/Output.h"
 #include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 // examples/support.h: the rank-0 guard and the global-reduction pattern.
 #include "support.h"
@@ -300,7 +300,7 @@ void fill_disk(alouette::Field<double>& f, int gx0, int gy0) {
  * \param gx0  Global x index of this rank's local i = 0.
  * \param gy0  Global y index of this rank's local j = 0.
  */
-void perturb_iterate(alouette::thermal::ThermalCell& cell, int gx0, int gy0,
+void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell, int gx0, int gy0,
                      int gz0, int Nx, int Ny, int Nz) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
@@ -351,7 +351,7 @@ void perturb_iterate(alouette::thermal::ThermalCell& cell, int gx0, int gy0,
  * \param eta_tol Convergence tolerance on the monitor eta.
  * \param label   Name of the loaded axis, for the printed line (e.g. "e_x").
  */
-void load_solve_noisy(alouette::thermal::ThermalCell& cell,
+void load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                       const std::array<double, 3>& E, int gx0, int gy0,
                       int gz0, int Nx, int Ny, int Nz, double eta_tol,
                       const char* label) {
@@ -927,7 +927,7 @@ int run_structure(const Options& opt) {
   const double wiener_lo = 1.0 / lam_inv_mean;
   const double wiener_hi = lam_mean;
 
-  alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                       lambda);
   if (alouette_examples::is_rank0()) {
     std::printf("   Wiener bracket from the voxel array: "
@@ -1086,7 +1086,7 @@ int run(const Options& opt) {
   const double ref_harmonic = 1.0 / lam_inv_mean;
   const double ref_arithmetic = lam_mean;
 
-  alouette::thermal::ThermalCell lam_cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell lam_cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda_lam);
   if (alouette_examples::is_rank0()) {
     std::printf("\n-- Fixture 1: two-layer laminate, 50/50 at i = %d "
@@ -1162,7 +1162,7 @@ int run(const Options& opt) {
       kDiskLam2 +
       f1 / (1.0 / (kDiskLam1 - kDiskLam2) + f2 / (kDim * kDiskLam2));
 
-  alouette::thermal::ThermalCell disk_cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell disk_cell(grid, alouette::Runtime::mpi_comm(),
                                            lambda_disk);
   if (alouette_examples::is_rank0()) {
     std::printf("\n-- Fixture 2: Willot's disk, r = %.6f cells at "

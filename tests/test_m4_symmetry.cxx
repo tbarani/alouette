@@ -63,7 +63,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -179,7 +179,7 @@ static int fill_disk(alouette::Field<double>& f) {
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -207,7 +207,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
  * \param label Case label for the printed line and failure messages.
  * \return Number of failed checks (0 on a converged solve that iterated).
  */
-static int load_solve_noisy(alouette::thermal::ThermalCell& cell,
+static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell,
                             const std::array<double, 3>& E, const char* label) {
   cell.set_applied_gradient(E);
   perturb_iterate(cell);
@@ -249,7 +249,7 @@ static int run() {
   std::printf("   rasterised: %d/%d voxels inside = %.17g area fraction\n",
               n_included, kNx * kNy, area_fraction);
 
-  alouette::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::thermal::ThermalCell cell(grid, alouette::Runtime::mpi_comm(),
                                       lambda);
 
   // ---- load 1: E = e_x; solve() writes column 0 of the lambda* matrix ----

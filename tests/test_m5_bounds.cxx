@@ -177,8 +177,8 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/mechanics/GreenOperator.h"
-#include "alouette/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/mechanics/GreenOperator.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 
 #include <algorithm>
 #include <array>
@@ -299,7 +299,7 @@ constexpr int kClassicalBudgetFactor = 3;
 constexpr int kClassicalLowBudget = 20000;
 
 /// The component names, TFEL order (for the printed lines).
-constexpr const char* kComponentNames[alouette::mechanics::kStrainComponents] =
+constexpr const char* kComponentNames[alouette::homogenization::mechanics::kStrainComponents] =
     {"xx", "yy", "zz", "xy", "xz", "yz"};
 
 // ---------------------------------------------------------------------------
@@ -454,7 +454,7 @@ struct GuardedSweep {
  * \param controls The pre-registered solve controls.
  * \return The sweep and the throw flag.
  */
-static GuardedSweep sweep_guarded(alouette::mechanics::MechanicsCell& cell,
+static GuardedSweep sweep_guarded(alouette::homogenization::mechanics::MechanicsCell& cell,
                                   const m5ref::LoadControls& controls) {
   GuardedSweep out;
   try {
@@ -483,7 +483,7 @@ static GuardedSweep sweep_guarded(alouette::mechanics::MechanicsCell& cell,
  *         evidence line that conflates them is wrong about which one the
  *         run exhibited.
  */
-static bool run_one_load_guarded(alouette::mechanics::MechanicsCell& cell,
+static bool run_one_load_guarded(alouette::homogenization::mechanics::MechanicsCell& cell,
                                  int component,
                                  const m5ref::LoadControls& controls,
                                  m5ref::LoadEvidence& evidence) {
@@ -509,9 +509,9 @@ static void print_stiffness(const char* tag, const m5ref::Stiffness6& s,
                             bool nu_corrected) {
   std::printf("   %s 6x6 %s:\n", tag,
               nu_corrected ? "(C_tensor = at/nu_B)" : "(stored at)");
-  for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
+  for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
     std::printf("     %-2s:", kComponentNames[ij]);
-    for (int kl = 0; kl < alouette::mechanics::kStrainComponents; ++kl) {
+    for (int kl = 0; kl < alouette::homogenization::mechanics::kStrainComponents; ++kl) {
       const double nu = (kl >= 3) ? 2.0 : 1.0;
       std::printf(" % .6e", nu_corrected ? s.at(ij, kl) / nu : s.at(ij, kl));
     }
@@ -654,7 +654,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
       " f2=%.17g (MEASURED)\n",
       tag, radius, kDiskCentre, kDiskCentre, lam2, mu2, frac.f2);
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   std::printf(
       "   reference medium: lambda0=%.17g mu0=%.17g (midpoint), "
@@ -974,7 +974,7 @@ static bool contrast_count(const char* tag, double scale,
   alouette::Field<double> mu("mu_contrast", kNx, kNy);
   m5ref::fill_disk(lambda, mu, kDiskLam1, kDiskMu1, scale * kDiskLam1,
                    scale * kDiskMu1, kDiskCentre, kDiskCentre, radius);
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   m5ref::LoadEvidence ev;
   const bool ok = run_one_load_guarded(cell, m5ref::kCompXX, controls, ev);
@@ -1205,10 +1205,10 @@ static ContinuumRun continuum_run(const char* tag, double scale,
   alouette::Field<double> mu("mu_continuum", kNx, kNy);
   m5ref::fill_disk(lambda, mu, kDiskLam1, kDiskMu1, scale * kDiskLam1,
                    scale * kDiskMu1, kDiskCentre, kDiskCentre, radius);
-  alouette::mechanics::MechanicsCell cell(
+  alouette::homogenization::mechanics::MechanicsCell cell(
       grid, alouette::Runtime::mpi_comm(), lambda, mu,
-      alouette::mechanics::GreenOperatorKind::Continuum,
-      alouette::mechanics::kAutoMidpoint, alouette::mechanics::kAutoMidpoint,
+      alouette::homogenization::mechanics::GreenOperatorKind::Continuum,
+      alouette::homogenization::mechanics::kAutoMidpoint, alouette::homogenization::mechanics::kAutoMidpoint,
       use_anderson);
   const m5ref::LoadControls controls{max_iter, eta_tol};
   m5ref::LoadEvidence ev;
@@ -1410,7 +1410,7 @@ static int run_symmetry() {
       "loads, ALL converged\n",
       radius, kContrasts[1], frac.f2);
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
   const GuardedSweep swept = sweep_guarded(cell, controls);
@@ -1442,17 +1442,17 @@ static int run_symmetry() {
   // exactly that (pair (xx,zz): 0 vs 0.5977, ratio 5.2e5) and the exclusion
   // below is the fix. The five admissible columns {xx, yy, xy, xz, yz} carry
   // the measurable major symmetry.
-  const double nu[alouette::mechanics::kStrainComponents] = {1.0, 1.0, 1.0,
+  const double nu[alouette::homogenization::mechanics::kStrainComponents] = {1.0, 1.0, 1.0,
                                                              2.0, 2.0, 2.0};
   double worst_corrected = 0.0;
   double worst_raw = 0.0;
   int worst_i = 0;
   int worst_j = 0;
-  for (int i = 0; i < alouette::mechanics::kStrainComponents; ++i) {
+  for (int i = 0; i < alouette::homogenization::mechanics::kStrainComponents; ++i) {
     if (i == m5ref::kCompZZ) {
       continue;
     }
-    for (int j = i + 1; j < alouette::mechanics::kStrainComponents; ++j) {
+    for (int j = i + 1; j < alouette::homogenization::mechanics::kStrainComponents; ++j) {
       if (j == m5ref::kCompZZ) {
         continue;
       }
@@ -1573,12 +1573,12 @@ static int run_mean_strain() {
       "solve(1, 0.0) from a NOISY start\n",
       kContrasts[0], frac.f2);
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
-  std::array<double, alouette::mechanics::kStrainComponents> worst_per_comp{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> worst_per_comp{};
   double worst_overall = 0.0;
   for (const int component : m5ref::kLoadComponents2d) {
-    std::array<double, alouette::mechanics::kStrainComponents> E{};
+    std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
     E[static_cast<std::size_t>(component)] = 1.0;
     cell.set_applied_strain(E);
     m5ref::perturb_iterate(cell);
@@ -1605,7 +1605,7 @@ static int run_mean_strain() {
             " must be > 0 -- a clean start would make the mean check vacuous");
 
     double worst_this_load = 0.0;
-    for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+    for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
       const double deviation =
           std::abs(cell.mean_strain(a) - E[static_cast<std::size_t>(a)]);
       worst_per_comp[static_cast<std::size_t>(a)] =
@@ -1623,7 +1623,7 @@ static int run_mean_strain() {
     worst_overall = std::max(worst_overall, worst_this_load);
   }
 
-  for (int a = 0; a < alouette::mechanics::kStrainComponents; ++a) {
+  for (int a = 0; a < alouette::homogenization::mechanics::kStrainComponents; ++a) {
     std::printf(
         "   component %-2s worst |<eps> - E| over the five loads = %.3e\n",
         kComponentNames[a], worst_per_comp[static_cast<std::size_t>(a)]);

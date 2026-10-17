@@ -179,7 +179,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/mechanics/MechanicsCell.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 
 #include <algorithm>
 #include <array>
@@ -307,7 +307,7 @@ constexpr double kExcludedChannelFloor = 1e-12;
 
 /// The component names, TFEL order (for the printed lines and the gold
 /// labels).
-constexpr const char* kComponentNames[alouette::mechanics::kStrainComponents] =
+constexpr const char* kComponentNames[alouette::homogenization::mechanics::kStrainComponents] =
     {"xx", "yy", "zz", "xy", "xz", "yz"};
 
 /// The three criterion components: the shear load's in-plane channels. xx and
@@ -438,9 +438,9 @@ static long long build_mask(const alouette::Field<double>& lambda, int nx,
  */
 struct MaskIndex {
   /// Per-component `<eps_c>_mask`.
-  std::array<double, alouette::mechanics::kStrainComponents> mean{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> mean{};
   /// Per-component `|| eps_c - <eps_c>_mask ||_2` over the mask.
-  std::array<double, alouette::mechanics::kStrainComponents> l2_dev{};
+  std::array<double, alouette::homogenization::mechanics::kStrainComponents> l2_dev{};
 };
 
 /**
@@ -452,13 +452,13 @@ struct MaskIndex {
  * \param mask_count The number of masked voxels (nonzero).
  * \return The per-component means and L2 deviations.
  */
-static MaskIndex compute_mask_index(alouette::mechanics::MechanicsCell& cell,
+static MaskIndex compute_mask_index(alouette::homogenization::mechanics::MechanicsCell& cell,
                                     const std::vector<char>& mask,
                                     long long mask_count) {
   const int nx = cell.strain(0).extent(0);
   const int ny = cell.strain(0).extent(1);
   MaskIndex out;
-  for (int c = 0; c < alouette::mechanics::kStrainComponents; ++c) {
+  for (int c = 0; c < alouette::homogenization::mechanics::kStrainComponents; ++c) {
     const alouette::Field<double>& f = cell.strain(c);
     double sum = 0.0;
     double sum2 = 0.0;
@@ -486,15 +486,15 @@ static MaskIndex compute_mask_index(alouette::mechanics::MechanicsCell& cell,
  * \param cell The solver to read.
  * \return `6 * nx * ny * nz` values, component-major, i fastest.
  */
-static std::vector<double> snapshot(alouette::mechanics::MechanicsCell& cell) {
+static std::vector<double> snapshot(alouette::homogenization::mechanics::MechanicsCell& cell) {
   const int nx = cell.strain(0).extent(0);
   const int ny = cell.strain(0).extent(1);
   const int nz = cell.strain(0).extent(2);
   std::vector<double> out;
-  out.reserve(static_cast<std::size_t>(alouette::mechanics::kStrainComponents) *
+  out.reserve(static_cast<std::size_t>(alouette::homogenization::mechanics::kStrainComponents) *
               static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny) *
               static_cast<std::size_t>(nz));
-  for (int c = 0; c < alouette::mechanics::kStrainComponents; ++c) {
+  for (int c = 0; c < alouette::homogenization::mechanics::kStrainComponents; ++c) {
     const alouette::Field<double>& f = cell.strain(c);
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
@@ -552,7 +552,7 @@ struct SettleResult {
  * \param bound The stagnation bound (`kStagnationBound`).
  * \return The iterations run, the last chunk's delta and the quiet flag.
  */
-static SettleResult settle(alouette::mechanics::MechanicsCell& cell, int cap,
+static SettleResult settle(alouette::homogenization::mechanics::MechanicsCell& cell, int cap,
                            double bound) {
   SettleResult out;
   std::vector<double> prev = snapshot(cell);
@@ -600,7 +600,7 @@ static int compare_dilute_entries(const char* tag,
   double wz = 0.0;
   for (int il = 0; il < n_loads; ++il) {
     const int kl = loads[il];
-    for (int ij = 0; ij < alouette::mechanics::kStrainComponents; ++ij) {
+    for (int ij = 0; ij < alouette::homogenization::mechanics::kStrainComponents; ++ij) {
       char name[64];
       std::snprintf(name, sizeof(name), "%s.%s%s", tag, kComponentNames[ij],
                     kComponentNames[kl]);
@@ -660,7 +660,7 @@ static int run_dilute_2d(int n, double* worst_rel, double* worst_zero) {
               ref.at(0, 0), ref.at(0, 1), ref.at(3, 3), ref.at(4, 4),
               ref.at(2, 0));
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   std::printf("   derived reference C0: lambda0=%.17g mu0=%.17g\n",
               cell.lambda0(), cell.mu0());
@@ -737,7 +737,7 @@ static int run_dilute_3d(int n, double* worst_rel, double* worst_zero) {
               "C1122=%.10g C1212=%.10g\n",
               ref.at(0, 0), ref.at(0, 1), ref.at(3, 3));
 
-  alouette::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
+  alouette::homogenization::mechanics::MechanicsCell cell(grid, alouette::Runtime::mpi_comm(),
                                           lambda, mu);
   std::printf("   derived reference C0: lambda0=%.17g mu0=%.17g\n",
               cell.lambda0(), cell.mu0());
@@ -957,14 +957,14 @@ static int run_checkerboard() {
     m5ref::fill_disk(lambda, mu, lam1, mu1, contrast * lam1, contrast * mu1,
                      centre, centre, radius);
 
-    alouette::mechanics::MechanicsCell hex(
+    alouette::homogenization::mechanics::MechanicsCell hex(
         grid, alouette::Runtime::mpi_comm(), lambda, mu,
-        alouette::mechanics::GreenOperatorKind::WillotHEX1);
-    alouette::mechanics::MechanicsCell cont(
+        alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1);
+    alouette::homogenization::mechanics::MechanicsCell cont(
         grid, alouette::Runtime::mpi_comm(), lambda, mu,
-        alouette::mechanics::GreenOperatorKind::Continuum);
+        alouette::homogenization::mechanics::GreenOperatorKind::Continuum);
 
-    std::array<double, alouette::mechanics::kStrainComponents> E{};
+    std::array<double, alouette::homogenization::mechanics::kStrainComponents> E{};
     E[static_cast<std::size_t>(m5ref::kCompXY)] = 1.0;
 
     hex.set_applied_strain(E);

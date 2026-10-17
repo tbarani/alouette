@@ -20,9 +20,10 @@
  */
 #pragma once
 
-#include "alouette/mechanics/LocalLaw.h"
+#include "alouette/homogenization/mechanics/LocalLaw.h"
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 /**
@@ -60,4 +61,5 @@ class IsotropicLaw : public LocalLaw {
 };
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

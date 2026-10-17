@@ -33,7 +33,7 @@
  * (OpenMP) parallel loop on this build and a throw out of a parallel region
  * is undefined behaviour, so every refusal completes before the kernel runs.
  */
-#include "alouette/mechanics/IsotropicLaw.h"
+#include "alouette/homogenization/mechanics/IsotropicLaw.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -41,6 +41,7 @@
 #include <vector>
 
 namespace alouette {
+namespace homogenization {
 namespace mechanics {
 
 namespace {
@@ -218,4 +219,5 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
 }
 
 }  // namespace mechanics
+}  // namespace homogenization
 }  // namespace alouette

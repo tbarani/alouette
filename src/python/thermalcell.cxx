@@ -9,7 +9,7 @@
  * WHY THIS EXISTS. docs/DESIGN_VOXEL_INPUT.md section 10 (the user-directed
  * amendment) exposes the whole pipeline -- `Zone.vtk` -> lambda(x) ->
  * ThermalCell -> `lambda*` -- to Python. The C++ contract is
- * include/alouette/thermal/ThermalCell.h; this TU is a transfer layer over
+ * include/alouette/homogenization/thermal/ThermalCell.h; this TU is a transfer layer over
  * it and adds no numerics.
  *
  * Four decisions shape this TU, and each has a failure it prevents:
@@ -56,8 +56,8 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/GreenOperator.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/GreenOperator.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include "bindings.h"
 
@@ -109,12 +109,12 @@ constexpr double kDefaultEtaTol = 1e-10;
  * \throws std::invalid_argument On any other string; the message lists the
  *         accepted values so a typo is correctable.
  */
-alouette::thermal::GreenOperatorKind parse_kind(const std::string& kind) {
+alouette::homogenization::thermal::GreenOperatorKind parse_kind(const std::string& kind) {
   if (kind.empty() || kind == "willot_fd") {
-    return alouette::thermal::GreenOperatorKind::WillotFD;
+    return alouette::homogenization::thermal::GreenOperatorKind::WillotFD;
   }
   if (kind == "classical") {
-    return alouette::thermal::GreenOperatorKind::Classical;
+    return alouette::homogenization::thermal::GreenOperatorKind::Classical;
   }
   throw std::invalid_argument("ThermalCell: unknown kind '" + kind +
                               "' (expected 'willot_fd' or 'classical')");
@@ -128,12 +128,12 @@ alouette::thermal::GreenOperatorKind parse_kind(const std::string& kind) {
  * \throws std::invalid_argument On any other string; the message lists the
  *         accepted values.
  */
-alouette::thermal::FaceRule parse_face_rule(const std::string& rule) {
+alouette::homogenization::thermal::FaceRule parse_face_rule(const std::string& rule) {
   if (rule.empty() || rule == "harmonic") {
-    return alouette::thermal::FaceRule::HarmonicMean;
+    return alouette::homogenization::thermal::FaceRule::HarmonicMean;
   }
   if (rule == "arithmetic") {
-    return alouette::thermal::FaceRule::ArithmeticMean;
+    return alouette::homogenization::thermal::FaceRule::ArithmeticMean;
   }
   throw std::invalid_argument("ThermalCell: unknown face_rule '" + rule +
                               "' (expected 'harmonic' or 'arithmetic')");
@@ -180,8 +180,8 @@ class PyThermalCell {
                 const std::optional<double>& lambda_ref, bool use_anderson)
       : grid_(std::move(grid)) {
     require_init("ThermalCell");
-    const alouette::thermal::GreenOperatorKind op = parse_kind(kind);
-    const alouette::thermal::FaceRule rule = parse_face_rule(face_rule);
+    const alouette::homogenization::thermal::GreenOperatorKind op = parse_kind(kind);
+    const alouette::homogenization::thermal::FaceRule rule = parse_face_rule(face_rule);
 
     // ---- the array contract (the set_field convention) -------------------
     if (lambda.ndim() != kAxes) {
@@ -267,7 +267,7 @@ class PyThermalCell {
     const double ref = lambda_ref.has_value()
                            ? *lambda_ref
                            : std::numeric_limits<double>::quiet_NaN();
-    cell_ = std::make_unique<alouette::thermal::ThermalCell>(
+    cell_ = std::make_unique<alouette::homogenization::thermal::ThermalCell>(
         grid_, alouette::Runtime::mpi_comm(), lam_local, op, rule, ref,
         use_anderson);
     // LAST: the C++ cell is fully built, so the destructor that will
@@ -394,13 +394,13 @@ class PyThermalCell {
    *        TU).
    * \return Mutable reference to the C++ ThermalCell.
    */
-  alouette::thermal::ThermalCell& cell() { return *cell_; }
+  alouette::homogenization::thermal::ThermalCell& cell() { return *cell_; }
 
  private:
   /// Copy of the grid the cell was built on (the PySolver precedent).
   alouette::SpectralGrid grid_;
   /// The C++ cell; owns its FFT backend, operator and accelerator.
-  std::unique_ptr<alouette::thermal::ThermalCell> cell_;
+  std::unique_ptr<alouette::homogenization::thermal::ThermalCell> cell_;
 };
 
 /**

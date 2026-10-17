@@ -7,11 +7,11 @@ add_library(alouette_core
   core/SpectralGrid.cxx
   core/Anderson.cxx
   core/CellSupport.cxx
-  thermal/GreenOperator.cxx
-  thermal/ThermalCell.cxx
-  mechanics/GreenOperator.cxx
-  mechanics/MechanicsCell.cxx
-  mechanics/IsotropicLaw.cxx
+  homogenization/thermal/GreenOperator.cxx
+  homogenization/thermal/ThermalCell.cxx
+  homogenization/mechanics/GreenOperator.cxx
+  homogenization/mechanics/MechanicsCell.cxx
+  homogenization/mechanics/IsotropicLaw.cxx
   fft/HeffteBackend.cxx
   io/vti.cxx
   io/pvd.cxx

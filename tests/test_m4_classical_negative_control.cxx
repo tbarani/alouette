@@ -54,8 +54,8 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/thermal/GreenOperator.h"
-#include "alouette/thermal/ThermalCell.h"
+#include "alouette/homogenization/thermal/GreenOperator.h"
+#include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include <array>
 #include <cmath>
@@ -173,7 +173,7 @@ static double fill_disk(alouette::Field<double>& f, double matrix_lambda,
  *
  * \param cell The solver; its non-const gradient(axis) views are perturbed.
  */
-static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
+static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     for (int j = 0; j < eps.extent(1); ++j) {
@@ -204,7 +204,7 @@ static void perturb_iterate(alouette::thermal::ThermalCell& cell) {
  *                  count so the reader can see how much budget was left).
  * \param converged The return value of solve(), as run by the caller.
  */
-static void print_run(const alouette::thermal::ThermalCell& cell,
+static void print_run(const alouette::homogenization::thermal::ThermalCell& cell,
                       const std::string& label, int budget, bool converged) {
   std::printf("   %-26s iterations=%-6d budget=%-6d eta=%.17g "
               "converged=%s (final eta is %s)\n",
@@ -252,7 +252,7 @@ static int run() {
   // ---- 1. the yardstick budget: the DEFAULT solver (WillotFD + AA(5)) ----
   std::printf("\n[1] the budget: DEFAULT solver (WillotFD + AA(5)), "
               "contrast %g, max_iter=%d\n", kLam2High, kMaxIterFd);
-  alouette::thermal::ThermalCell fd(grid, comm, lambda_high);
+  alouette::homogenization::thermal::ThermalCell fd(grid, comm, lambda_high);
   std::printf("   lambda_ref (midpoint of the field's extremes) = %.17g\n",
               fd.lambda0());
   fd.set_applied_gradient(kSeriesLoad);
@@ -275,10 +275,10 @@ static int run() {
   std::printf("\n[2] NEGATIVE CONTROL: GreenOperatorKind::Classical, "
               "use_anderson=false, contrast %g, max_iter=3*n_fd=%d\n",
               kLam2High, classical_budget);
-  alouette::thermal::ThermalCell classical_plain(
+  alouette::homogenization::thermal::ThermalCell classical_plain(
       grid, comm, lambda_high,
-      alouette::thermal::GreenOperatorKind::Classical,
-      alouette::thermal::FaceRule::HarmonicMean,
+      alouette::homogenization::thermal::GreenOperatorKind::Classical,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), false);
   classical_plain.set_applied_gradient(kSeriesLoad);
   perturb_iterate(classical_plain);
@@ -294,10 +294,10 @@ static int run() {
   // ---- 3a. RECORDED: Classical + AA(5) at contrast 1e4, same budget -----
   std::printf("\n[3a] RECORDED (not gated): Classical + AA(5), contrast %g, "
               "max_iter=3*n_fd=%d\n", kLam2High, classical_budget);
-  alouette::thermal::ThermalCell classical_aa(
+  alouette::homogenization::thermal::ThermalCell classical_aa(
       grid, comm, lambda_high,
-      alouette::thermal::GreenOperatorKind::Classical,
-      alouette::thermal::FaceRule::HarmonicMean,
+      alouette::homogenization::thermal::GreenOperatorKind::Classical,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), true);
   classical_aa.set_applied_gradient(kSeriesLoad);
   perturb_iterate(classical_aa);
@@ -312,10 +312,10 @@ static int run() {
   // ---- 3b. RECORDED: the plain classical scheme at contrast 1e2 ---------
   std::printf("\n[3b] RECORDED (not gated): Classical plain, contrast %g, "
               "max_iter=%d\n", kLam2Low, kMaxIterClassicalLow);
-  alouette::thermal::ThermalCell classical_low(
+  alouette::homogenization::thermal::ThermalCell classical_low(
       grid, comm, lambda_low,
-      alouette::thermal::GreenOperatorKind::Classical,
-      alouette::thermal::FaceRule::HarmonicMean,
+      alouette::homogenization::thermal::GreenOperatorKind::Classical,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
       std::numeric_limits<double>::quiet_NaN(), false);
   classical_low.set_applied_gradient(kSeriesLoad);
   perturb_iterate(classical_low);
