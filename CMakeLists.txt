@@ -118,6 +118,78 @@ else()
   set(ALOUETTE_HAS_PYTHON FALSE)
 endif()
 
+# ---------------------------------------------------------------------------
+# The MFront/MGIS constitutive interface (M5, docs/DESIGN_M5_ELASTICITY.md
+# D10). OFF by default -- recorded so a consistency-fixer does not flip it:
+# unlike ALOUETTE_BUILD_PYTHON (whose pybind11 is already in every
+# environment), TFEL is this project's heaviest single build (11m33s
+# measured here) and no non-MGIS feature needs it. OFF means NOTHING: no
+# materials/ sources, no MGIS headers, no behaviours, no MGIS-dependent
+# ctest entries -- the base build needs neither TFEL nor MGIS.
+option(ALOUETTE_WITH_MGIS
+       "Build the MFront/MGIS constitutive interface (materials/) and its gates" OFF)
+
+if(ALOUETTE_WITH_MGIS)
+  # The measured discovery recipe (AGENTS.md): the package config lives at
+  # <view>/share/mgis/cmake/ -- the view's directory is `mgis` while the
+  # package name is MFrontGenericInterface, so CMake's
+  # <prefix>/share/cmake/<PackageName>* convention misses it; the suffix
+  # form below carries the directory explicitly (both forms measured
+  # working). The exported target is mgis::MFrontGenericInterface, and the
+  # config's own find_dependency(TFEL...) resolves from the view's
+  # share/tfel/cmake (measured).
+  find_package(MFrontGenericInterface CONFIG REQUIRED
+               HINTS ${CMAKE_PREFIX_PATH}
+               PATH_SUFFIXES share/mgis/cmake)
+
+  # The behaviours are checked-in .mfront sources compiled at build time
+  # (D11), mfront-globbed like free_energies/. A missing mfront is a hard
+  # error, never a silent skip (the ALOUETTE_BUILD_PYTHON semantics).
+  find_program(MFRONT_EXECUTABLE mfront REQUIRED)
+  file(GLOB ALOUETTE_BEHAVIOUR_SOURCES CONFIGURE_DEPENDS behaviours/*.mfront)
+  if(NOT ALOUETTE_BEHAVIOUR_SOURCES)
+    message(FATAL_ERROR
+      "ALOUETTE_WITH_MGIS is ON but behaviours/*.mfront is empty")
+  endif()
+  set(ALOUETTE_BEHAVIOURS_DIR ${CMAKE_BINARY_DIR}/behaviours)
+  set(ALOUETTE_BEHAVIOUR_STAMPS "")
+  foreach(bh ${ALOUETTE_BEHAVIOUR_SOURCES})
+    get_filename_component(bname ${bh} NAME_WE)
+    string(TOUPPER "${bname}" bkey)
+    set(bdir ${ALOUETTE_BEHAVIOURS_DIR}/${bname})
+    # The artifact name depends on the DSL (measured): behaviours write
+    # src/libBehaviour.so; MaterialLaw sources write
+    # src/libGeneric<Material>.so with the @Material name
+    # (ThermalConductivity -> libGenericAlouette.so). One directory per
+    # source, so the two forms never collide.
+    file(READ "${bh}" bh_content)
+    if(bh_content MATCHES "@DSL[ \t]+MaterialLaw")
+      string(REGEX MATCH "@Material[ \t]+([A-Za-z0-9_]+)" _material "${bh_content}")
+      if(NOT CMAKE_MATCH_1)
+        message(FATAL_ERROR "behaviours/${bname}.mfront: a MaterialLaw without @Material")
+      endif()
+      set(blib ${bdir}/src/libGeneric${CMAKE_MATCH_1}.so)
+    else()
+      set(blib ${bdir}/src/libBehaviour.so)
+    endif()
+    add_custom_command(
+      OUTPUT ${bdir}/built.stamp
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${bdir}
+      COMMAND ${CMAKE_COMMAND} -E chdir ${bdir}
+              ${MFRONT_EXECUTABLE} --obuild --interface=generic ${bh}
+      COMMAND ${CMAKE_COMMAND} -E touch ${bdir}/built.stamp
+      DEPENDS ${bh}
+      COMMENT "mfront behaviours/${bname}.mfront"
+      VERBATIM)
+    list(APPEND ALOUETTE_BEHAVIOUR_STAMPS ${bdir}/built.stamp)
+    set(ALOUETTE_BH_${bkey}_LIB ${blib})
+  endforeach()
+  # The tests and the example consume ALOUETTE_BEHAVIOURS_DIR plus the
+  # ALOUETTE_BH_<NAME>_LIB paths (D11: absolute build-tree paths, no rpath
+  # guessing).
+  add_custom_target(alouette_behaviours ALL DEPENDS ${ALOUETTE_BEHAVIOUR_STAMPS})
+endif()
+
 # Subdirectories -------------------------------------------------------------
 add_subdirectory(src)
 add_subdirectory(tests)

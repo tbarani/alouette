@@ -236,6 +236,114 @@ Solver fields, and the cell is not a Solver — the mirror's header says why).
 The gated equivalents of the Python workflow are `tests/python/voxel_pipeline.py`
 (`voxel.python_binding`, `voxel.python_rank_invariance_{1,2,4}`).
 
+## Conductivity from an MFront material property (`--conductivity`)
+
+The optional flag replaces the analytic fixtures' constant phases with a
+**compiled MFront material property** evaluated per voxel:
+
+```bash
+LD_LIBRARY_PATH=$PWD/.spack-env/view/lib \
+./build/examples/thermal_cell --conductivity \
+    build/behaviours/ThermalConductivity/src/libGenericAlouette.so:Alouette_ThermalConductivity
+```
+
+Two naming rules are load-bearing, and both are the measured ones:
+
+* **The property name is the MGIS compound `<Material>_<Law>` name.** The
+  checked-in demonstrator (`behaviours/ThermalConductivity.mfront`) declares
+  `@Material Alouette` and `@Law ThermalConductivity`, so the name MGIS
+  registers for its material-property function is
+  `Alouette_ThermalConductivity` — *not* the bare law name (measured;
+  `include/alouette/materials/MgisProperty.h`). The law is
+  `k = 0.4 + 0.072 (T - 300)` with declared usage bounds `[250:350] K`.
+* **The argument is keyed by the input's glossary name.** The `.mfront`
+  declares `@Input T` with `T.setGlossaryName("Temperature")`, so the per-voxel
+  argument the adapter passes is the `Temperature` field (the same convention
+  MGIS uses for every behaviour's mandatory `Temperature`).
+
+The section maps **temperature onto the phases**: `T = 300 K` onto the
+`lambda = 0.4` phase and `T = 350 K` onto the `lambda = 4` phase, so the
+demonstrator evaluates to exactly the m4 laminate anchors and the two paths
+describe the same medium. Each of the section's own fixtures (the laminate and
+the disk, both at the 0.4/4.0 pair) is then solved **twice** — once on the
+constants, once on the property-evaluated field — with the same geometry and
+the same deterministic perturbation, and the two `lambda*` tables print side by
+side with the field's max deviation and the tables' worst deviation. The
+adapter's policy is **STRICT**: an argument outside the declared `@Bounds` is
+refused (its status is checked on every call), never extrapolated — the
+`m5.mgis_conductivity` gate's out-of-bounds fixture is exactly that refusal.
+
+Under `ALOUETTE_WITH_MGIS=OFF` the flag is refused with a message naming the
+flag and the build option, the analytic fixtures run unchanged, and the process
+exits 0 — the same both-builds contract as example 13's `--mgis`:
+
+```
+thermal_cell: --conductivity build/behaviours/ThermalConductivity/src/libGenericAlouette.so:Alouette_ThermalConductivity was given, but this build was configured with MFront/MGIS support OFF (ALOUETTE_WITH_MGIS=OFF; reconfigure with -DALOUETTE_WITH_MGIS=ON for the property path). Running the analytic fixtures without it.
+```
+
+A malformed `<library.so>:<property>` value — no colon, an empty half, a
+missing value — is a usage error in EITHER build and exits 2 (grammar first,
+feature second), as does combining the flag with `--structure` (the section
+applies to the analytic fixtures only) or with an output directory (it is a
+two-path comparison and writes no frame):
+
+```
+thermal_cell: --conductivity expects <library.so>:<property> (e.g. /path/to/libGenericAlouette.so:Alouette_ThermalConductivity, the MGIS <Material>_<Law> compound name); got 'nomad'
+```
+
+Measured (`ALOUETTE_WITH_MGIS=ON`; the base fixtures' output above is
+byte-identical — the section is **additive**, nothing in the existing path
+moved):
+
+```
+-- Conductivity from an MFront material property (--conductivity <library.so>:<property>)
+   library:  build/behaviours/ThermalConductivity/src/libGenericAlouette.so
+   property: Alouette_ThermalConductivity (the MGIS <Material>_<Law> compound name)
+   temperature mapping: phase lam = 0.4 -> T = 300 K;  phase lam = 4 -> T = 350 K
+   (the checked-in ThermalConductivity demonstrator, k = 0.4 + 0.072 (T - 300), evaluates to k = 0.4 at T = 300 K exactly and to k = 4 at T = 350 K within one ulp -- the printed field difference measures the residue; the adapter's STRICT policy refuses an argument outside the declared bounds)
+   both fixtures run TWICE -- once on the constants, once on the property-evaluated field -- with the same perturbation
+   [laminate 0.4/4.0] field max |lambda_property - lambda_direct| = 4.441e-16
+   [laminate 0.4/4.0] solving on the direct constants:
+   load E = e_x  iterations = 19      eta = 9.040e-11  converged = yes
+   load E = e_y  iterations = 15      eta = 1.571e-11  converged = yes
+   [laminate 0.4/4.0] solving on the property-evaluated field:
+   load E = e_x  iterations = 19      eta = 9.040e-11  converged = yes
+   load E = e_y  iterations = 15      eta = 1.571e-11  converged = yes
+   lambda* (laminate 0.4/4.0, direct constants) = [ 0.7272727273  -1.233090848e-24 ]
+             [ -2.675224545e-27  2.2 ]
+   lambda* (laminate 0.4/4.0, property field) = [ 0.7272727273  -1.491369731e-27 ]
+             [ -2.101573872e-27  2.2 ]
+   [laminate 0.4/4.0] worst |lambda*_property - lambda*_direct| = 1.332e-15; table scale (max |lambda*|) = 2.2
+   [laminate 0.4/4.0] worst deviation / scale = 6.056e-16  vs eta_tol = 1e-10: within the solve tolerance
+   [disk 0.4/4.0] field max |lambda_property - lambda_direct| = 4.441e-16
+   [disk 0.4/4.0] solving on the direct constants:
+   load E = e_x  iterations = 36      eta = 6.735e-09  converged = yes
+   load E = e_y  iterations = 36      eta = 6.586e-09  converged = yes
+   [disk 0.4/4.0] solving on the property-evaluated field:
+   load E = e_x  iterations = 36      eta = 6.735e-09  converged = yes
+   load E = e_y  iterations = 36      eta = 6.586e-09  converged = yes
+   lambda* (disk 0.4/4.0, direct constants) = [ 0.6088993758  -2.047328755e-12 ]
+             [ 1.94287861e-17  0.6088993759 ]
+   lambda* (disk 0.4/4.0, property field) = [ 0.6088993758  -2.047344682e-12 ]
+             [ 3.949497222e-18  0.6088993759 ]
+   [disk 0.4/4.0] worst |lambda*_property - lambda*_direct| = 3.331e-16; table scale (max |lambda*|) = 0.6088993759
+   [disk 0.4/4.0] worst deviation / scale = 5.470e-16  vs eta_tol = 1e-08: within the solve tolerance
+```
+
+The anchors are the m4 pair: the laminate lands on the harmonic mean
+`8/11 = 0.7272727273` (series) and the arithmetic mean `2.2` (parallel); the
+disk on `0.6088993758`. The field difference is the property's roundoff, not
+physics: `k = 0.4 + 0.072 (T - 300)` evaluates to `0.4` at `T = 300 K` exactly
+and to `4` at `T = 350 K` within one ulp — the printed
+`4.441e-16 = 2^-51` is that one step below `4.0` in the `[2,4)` binade — so the
+two `lambda*` tables agree to the solve tolerance (`6.1e-16` and `5.5e-16` of
+the table scale, against `1e-10` and `1e-8`). The iteration counts are
+identical on both halves of each pair, and the gated version is
+`m5.mgis_conductivity` (design note D12: the thermal MGIS consumption is a
+property precompute with a strict out-of-bounds policy, and the cell class does
+not change). The elastic sibling — a **behaviour** rather than a property,
+and the `LocalLaw` seam — is example 13's `--mgis`.
+
 ## Reading a Mérope voxelization (`--structure`)
 
 The two fixtures above are built by `fill_two_layer` / `fill_disk`. The optional

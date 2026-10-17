@@ -175,6 +175,25 @@ class GreenOperator {
       std::vector<Field<std::complex<double>>>& eps_corr_hat) const;
 
   /**
+   * \brief Evaluate the per-mode 6x6 strain Green symbol at a global wave
+   *        number (read-only; the Newton driver's input, note D13).
+   *
+   * The SAME symbol table apply_operator uses (kind-dependent: WillotHEX1
+   * or the Continuum control), so the Newton system the caller assembles
+   * is consistent with the operator that defines the fixed point. The
+   * caller builds (I + G_hat(k) (K - C0)) delta = -F_hat per mode itself.
+   * Row-major in the TFEL TRUE-shear component order, out[a*6+b]; the
+   * k = 0 mode maps to ZERO (the driver injects the load there).
+   *
+   * \param gi, gj, gk  The GLOBAL wave-number indices (the local index
+   *                    PLUS the rank's offset -- a local-only index
+   *                    collapses to k = 0, the m2 lesson; ask the solver
+   *                    for the offsets).
+   * \param out         OUT: the 36 complex symbol entries.
+   */
+  void symbol(int gi, int gj, int gk, std::complex<double> out[36]) const;
+
+  /**
    * \brief Accumulate the LOCAL sum of |r_hat|^2, where
    *        r_i(q) = sum_j k*_j ( tau_hat_ij + (C0:eps_hat)_ij )
    *        is the spectral stress divergence — i runs over ALL THREE

@@ -53,7 +53,8 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 09 | [data_driven_run](09_data_driven_run/README.md) | any declared | a driver configured by the JSON alone (the CLI's pattern) | `data_driven_run.py` |
 | 10 | [new_free_energy](10_new_free_energy/README.md) | — (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
-| 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary) | `thermal_cell.py` |
+| 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary); `--conductivity` evaluates a compiled MFront property per voxel | `thermal_cell.py` |
+| 13 | [mechanics_cell](13_mechanics_cell/README.md) | — (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | — (deferred, D14 — see below) |
 
 ## Build and run
 
@@ -91,10 +92,15 @@ written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
 
 Every C++ example has a Python mirror (`<name>.py` in the same directory) that
 reproduces the same workflow through the `alouette` module — same model, grid,
-dt and printed diagnostics. (`12_thermal_cell`'s mirror prints the physics but
-writes no frame: the Python `OutputSeries` binds Solver fields, and the cell is
-not a Solver — the mirror's header says why.) They need the spack-env Python (the only supported
-interpreter) and the built module on `PYTHONPATH`:
+dt and printed diagnostics. Two qualification notes. (`12_thermal_cell`'s
+mirror prints the physics but writes no frame: the Python `OutputSeries` binds
+Solver fields, and the cell is not a Solver — the mirror's header says why.
+`13_mechanics_cell` has no mirror yet: it is **deferred by design note D14**
+(the CLI and the Python binding are not in M5's exit gate, and the binding has
+no `LocalLaw`/`MgisLaw` analogue today). The smoke entry below enumerates
+`examples/*/*.py`, so an absent mirror is simply not enumerated — never a
+failure.) They need the spack-env Python (the only supported interpreter) and
+the built module on `PYTHONPATH`:
 
 ```bash
 export PYTHONPATH=$PWD/build/python

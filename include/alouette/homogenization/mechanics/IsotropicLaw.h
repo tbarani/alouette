@@ -55,6 +55,40 @@ class IsotropicLaw : public LocalLaw {
   void stress(const std::vector<Field<double>>& strain,
               std::vector<Field<double>>& sigma) override;
 
+  /**
+   * \brief Whether this law can produce the consistent tangent.
+   *
+   * The isotropic stiffness is its own exact tangent, constant per voxel,
+   * so this law serves the D13 Newton driver's v1 homogeneous scope.
+   *
+   * \return Always true.
+   */
+  bool supports_tangent() const override;
+
+  /**
+   * \brief Pointwise `sigma = C(x) : eps` AND the exact per-voxel tangent
+   *        `K = C(x)` (the D13 Newton driver's input).
+   *
+   * `sigma` is exactly the stress() result: stress() runs first, so the
+   * two entry points cannot disagree. The tangent is each voxel's isotropic
+   * stiffness in the stored TRUE-shear convention -- `lambda + 2 mu` on the
+   * normal diagonal, `lambda` off it, `2 mu` on the shear diagonal, zero
+   * elsewhere -- so `sigma_a = K_ab eps_b` holds pointwise by construction
+   * (the measured MFront/MGIS convention, note section 3(g)-iii).
+   *
+   * \param strain  The 6 strain components (read-only).
+   * \param sigma   OUT: the 6 stress components (overwritten).
+   * \param tangent OUT: the 36 per-voxel tangent components `K[a*6+b]`,
+   *                row-major, each a local-slab `Field<double>`; rebuilt
+   *                when the caller does not already pass 36 entries.
+   * \throws std::invalid_argument On a component-count or shape mismatch.
+   * \throws std::runtime_error On the first non-finite strain value (the
+   *         seam's loud refusal, raised by stress()).
+   */
+  void stress_and_tangent(const std::vector<Field<double>>& strain,
+                          std::vector<Field<double>>& sigma,
+                          std::vector<Field<double>>& tangent) override;
+
  private:
   const Field<double>& lambda_;
   const Field<double>& mu_;

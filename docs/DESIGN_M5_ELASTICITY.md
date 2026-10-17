@@ -647,9 +647,39 @@ observe at all). The full Newton–Krylov composite driver is **not** v1: the no
 composite gates run on laminate fixtures where the fixed point suffices and the
 in-test 1D reference is available (§6).
 
-**D14 — frontends.** Example 12 grows `--mgis <lib>:<behaviour>` for the elastic path
-and `--conductivity <lib>:<property>` for the thermal one (both refused with a clear
-message under `ALOUETTE_WITH_MGIS=OFF`), printing the same characteristics summary and
+**D13 sign record (measured 2026-10-17, at the driver's landing).** In the code the
+operator's symbol is `S = -Gamma_hat`: `apply_operator` carries the minus INSIDE (it
+returns the strain correction `-Gamma:tau`; the driver's fixed point is
+`eps = E - Gamma:tau`), so the per-mode Newton system assembles as
+`(I - S (K - C0)) delta_hat = -F_hat` — algebraically the `J` above with `G' = -S`.
+The sign is structural, not stylistic: the flipped form is SINGULAR at 31/32 modes on
+the standard fixture (measured; the one "solvable" mode is k = 0, where the symbol
+vanishes anyway). Recorded here and in the MechanicsCell.cxx header so nobody
+"corrects" it.
+
+**D13 v1 implementability record (measured 2026-10-17).** The v1 Newton's homogeneous
+scope is a TANGENT-CONSTANCY requirement, and it bites exactly where §3b predicted: a
+genuinely strain-dependent consistent tangent (the TRUE MGIS Norton/J2 tangent at a
+spatially non-uniform iterate) spreads over the slab — measured 0.79 on the scratch
+analogue against the 1e-12 floor — and the driver refuses it, correctly: a
+spatially-varying `K` makes `J` a field product, the convolution limit again, the v2
+composite Newton–Krylov driver's territory (§9). `m5.newton_quadratic` therefore runs
+a TEST-LOCAL nonlinear law with the analytic tangent frozen at the reference state
+(a spatially-constant `K` with a genuinely nonlinear stress): the noisy start still
+exercises the per-mode spectral machinery, and the multi-step residual slope measures
+the driver's quadratic convergence — measured 2.36 and 1.94 from amplitude-0.3 noise
+(against the >= 1.9 criterion), with the linear one-step exactness at 1.5e-16 beside
+it. The MGIS Norton/J2 stay gated through the paths they can carry: the plain fixed
+point (`m5.nonlinear_laminate`) and the closed-form uniaxial law-level path
+(`m5.j2_uniaxial`).
+
+**D14 — frontends.** Example 12 grows `--conductivity <lib>:<property>` for the
+thermal path; the M5 example (the design's "the example", §4 — a new
+`13_mechanics_cell`, the seven-step skeleton) carries `--mgis <lib>:<behaviour>` for
+the elastic path. (The earlier draft's "Example 12 grows `--mgis` for the elastic
+path" conflated the two: example 12 is the thermal cell and has no elastic path —
+amended here for precision, 2026-10-17.) Both flags are refused with a clear
+message under `ALOUETTE_WITH_MGIS=OFF`, printing the same characteristics summary and
 the same physics tables. CLI and Python binding are *not* in M5's exit gate (the M4
 D10 pattern); they follow once green.
 
@@ -716,7 +746,7 @@ Multi-rank entries carry `LABELS mpi` (the AGENTS.md label contract).
 | `mgis.adapter_contract` | the checked-in behaviours | §3g-iii | load/integrate/update on the **single 1:1 manager**; **pointer-identity borrow proof** on gradients/forces/tangent; the measured conventions pinned as identity tests (`Temperature` required; `sigma_xy = 2 mu eps_xy`; `K` 6×6 with `K[21] = 2 mu`; strides 6/6/36); PlaneStrain mapping (4-component order `(xx, yy, zz, xy)`, `eps_zz = 0`) and that **MGIS PlaneStrain cannot express the anti-plane loads** — a permanent hypothesis limitation, recorded (§9); `update` direction verified; the `STRICT` out-of-bounds policy and per-call status check; the refusals (missing library/behaviour, unsupported hypothesis) named |
 | `m5.mgis_elastic` | the two-phase sphere, `Elasticity.mfront` through `MgisLaw` | the built-in path | `C*` agrees to the solve tolerance — the plan's "MFront elastic reproduces the linear result" |
 | `m5.mgis_conductivity` | (thermal, the M4 material) the laminate fixture + a `T0`-dependent law | the direct `lambda` field | the table case is **exact** (roundoff) against the direct path and lands on the `m4.laminate_2d` anchors; the `T0`-varying case matches a directly computed field; an out-of-bounds argument refuses through the policy |
-| `m5.nonlinear_laminate` | Norton two-layer laminate, series load | the **steady** series rate is analytic; the **transient** is an in-test ODE integration of the 1D two-layer system (stated, not "analytic") | rate and transient within pinned tolerances; MFEM-MGIS/literature recorded as untested (§9) |
+| `m5.nonlinear_laminate` | Norton two-layer laminate, series load — **with the v1 MEASURED LIMIT (2026-10-17): the StandardElastoViscoPlasticity brick's `A`/`n` are process-global PARAMETERS, not material properties (`behaviour().mps` is empty, measured), so PER-PHASE creep constants are not expressible through the single 1:1 manager; the fixture is the two-layer GEOMETRY with a shared `A` (the f-weighted series formula collapses to the homogeneous form), and the two-phase series rate joins the v2 list (a properties-based Norton, or the mixed-behaviour managers, sec 9)** | the **transient** is an in-test ODE integration of the 1D system (stated, not "analytic"); the reference is the late-time rate balance of the held-strain relaxation (the only realizable history — `set_applied_strain` is unit-load-only, v1) — with the brick's first-step half-amplitude artifact worked around by an elastic pre-load + commit (source-derived; the measured effect on the trajectory 4.5e-2 -> 1.5e-3) | rate and transient within pinned tolerances (measured: worst trajectory 1.5e-3 vs 5e-3, end rate balance 1.4e-3 vs 5e-3, the RK4 sub-stepped cross-check 1.5e-14); MFEM-MGIS/literature recorded as untested (sec 9) |
 | `m5.newton_quadratic` | homogeneous Norton/J2, noisy start | D13's `F(eps)`, `J(eps) = I + G'(K − C0)` | Newton residual slope >= 1.9 over the last iterations, pinned |
 | `m5.j2_uniaxial` | homogeneous J2, monotone path | the closed-form uniaxial elasto-plastic curve | stress to a pinned tolerance, printed |
 
@@ -818,7 +848,12 @@ the M6 bridge's territory, by the plan's own architecture — so it is recorded
 No anisotropic phases **in the built-in path** (the `LocalLaw` seam is C-agnostic —
 the anti-plane gate rides it with a test-local law); no general `C(x)` container
 beyond the documented extension path. No mixed-behaviour per-phase managers (the v2 compaction; v1 is one 1:1 manager,
-§3g-ii). **No MGIS `PlaneStrain` anti-plane coupling**: the hypothesis carries the
+§3g-ii). **No per-phase creep constants in the Norton brick fixture**: the
+StandardElastoViscoPlasticity brick exports `A`/`n` as process-global parameters
+(`behaviour().mps` empty, measured 2026-10-17), so `m5.nonlinear_laminate` runs the
+two-layer geometry with a shared `A` — the two-phase series rate needs a
+properties-based Norton behaviour or the v2 mixed-behaviour managers (the sec 6 row
+records it). **No MGIS `PlaneStrain` anti-plane coupling**: the hypothesis carries the
 4-component set `(xx, yy, zz, xy)` and cannot express the `13`/`23` loads — the 2D
 mechanics gates therefore run the built-in law, and the MGIS mechanics gates run 3D (a
 permanent limitation of the interface, not a deferral). No GPU and no >=1024-rank
@@ -829,6 +864,119 @@ codegen and `core/` are untouched.
 
 ## 10. Executed outcome
 
-*(to be recorded at close-out, the M4 §10 pattern: the measured gate table, the
-pinning, the review catches — the v2 revision applied R1–R13 of the oracle review of
-2026-10-16, whose catches are listed here at close-out — and the deviations.)*
+**The stages.** The implementation landed in four verified commits: (1) the skeleton —
+the tensor Green operator (HEX1 the default, the Continuum kind the gated negative
+control with its declared Nyquist convention), the `MechanicsCell` driver, the
+`LocalLaw` seam, the built-in isotropic law, and the `core::cell` extraction (the
+shared driver plumbing, proven bit-identical by the 221-line m4 gold diff); (2) the
+reference math (the oracle-pinned builders, their embedded self-checks at
+2791+98 checks) and the sixteen base gates; (3) the `homogenization/` umbrella move
+(by user direction, the physics subfolders kept — 135/135 after the move); (4) the
+MGIS stage — `materials/` (the adapter over one 1:1 manager + the property
+evaluator), `behaviours/` (four checked-in `.mfront` sources compiled at build
+time), the `ALOUETTE_WITH_MGIS` option (default OFF), the six MGIS gates and the
+example frontends.
+
+**The verification state.** The full suite is **135/135 under OFF** (the default;
+the MGIS entries do not exist there — OFF means NOTHING, D10) and **141/141 under
+ON** (`build-mgis/`, the six MGIS gates included). Doxygen is warning-clean in both
+trees. `scripts/report_m5.sh` writes `m5_results.json` in the M3 pattern: the OFF
+report records 16 pass + 6 `not_configured` + the untested surface, the ON report
+22 pass. Every tolerance is pinned from measurement with its margin, and every
+refuted pre-registration is kept verbatim in the gates' records.
+
+**The measured headline numbers** (every gate prints computed AND reference):
+`laminate_exact` every component of the 6x6 closed form from noisy starts, worst
+structural rel 5.04e-15 at contrast 10 and 6.2e-10 at 1e4; `laminate_teeth` four
+legs with `C*_{1122}` deviating only on the mixed-nu leg (the equal-nu blindness
+condition derived and gated); `antiplane_reduction` the tensor `C_1313/2` equal to
+M4's scalar `lambda*_{11}` to 3e-12 — two codes, one number;
+`monitor_equilibrium` the eta floor 9.83e-11 pinned at nu != 0.25;
+`rank_invariance_{1,2,4}` the fields BIT-IDENTICAL across np, `C*` to 3e-15;
+`eshelby` the dilute reference at two resolutions (the observed order 0.676
+printed); `checkerboard` the v2 criterion MET at the pinned chi=1000 — the ratios
+9.41/9.41/9.50 against the pre-registered R=3, with the Continuum's eta-floor
+rising 0.158 -> 1.566 across the scan (the moderate-contrast discrete-equilibrium
+violation, the free datum the negative control cannot provide); `hs_bounds` the
+envelopes at four contrasts including the opposite-sign pair, with the in-plane
+anisotropy findings recorded; `contrast_1e4` the scalar statistic refuted (4.1288)
+and re-pinned at 4.5 with the saturation CO-GATED (r = 4.13 -> 1.29 -> 1.04, the
+count essentially flat by 1e6); `classical_negative_control` the Continuum kind
+DIVERGING at 1e4 (eta 139.7 within the budget), stalling at c100, and NOT rescued
+by AA — stronger than the m4 scalar control; `symmetry` the major |dC| 5.03e-12,
+the minor residue exactly 0; `mean_strain` 2.78e-15; `three_d` (+`_2`) the 64^3
+laminate all-36-components exact (1.07e-12), the sphere strictly inside the 3D
+bounds, and the np=2 z-laminate edge case (the interface ON the slab boundary) at
+5.6e-13. The MGIS side: the adapter contract's identity pins (the pointer-identity
+borrow proof, the strides 6/6/36, `sigma_xy = 2 mu eps_xy`, `K[21] = 2 mu`, the
+update direction executably verified, the K lazy allocation, the PlaneStrain
+4-component world with the anti-plane refusal); `mgis_elastic` the built-in and
+MFront paths agreeing at 4.7e-14 worst structural rel with IDENTICAL iteration
+counts per load; `mgis_conductivity` the property path bit-exact onto the direct
+field and the m4 laminate anchors (series 0.72727... at 3.06e-12); the nonlinear
+family: the J2 closed-form curve at 1e-13, the Newton slope 1.9406 against the
+pre-registered 1.90 (with the linear one-step exactness 1.5e-16 and the three
+refusals), and the Norton laminate trajectory against the in-test ODE at 1.5e-3
+(the elastic pre-load working around the brick's first-step half-amplitude).
+
+**The review catches** (the honest record; the oracle's review of 2026-10-16
+applied R1–R13 before implementation — these are the catches DURING it):
+
+1. **Two oracle reference slips**, both caught by the builders' probes: the printed
+   laminate anchor 2.0639 (the exact value 64/31 — the formulas right, the printed
+   value wrong) and the 2D reaction column (wrong by exactly
+   `f(mu_i - mu_m)(A_m - A_k)`, masked at `lam == mu` by the fixture coincidence
+   the oracle itself warned about). Both fixed with the guards extended — the
+   anchor asserted, the mutual assembly-vs-closed-form assert covering the
+   reaction row (the mutation tests prove both directions).
+2. **The monitor's equilibrium rows looped `i < d_`**, omitting the x3 force row —
+   exactly where the anti-plane equilibrium lives — so the anti-plane loads
+   converged vacuously after one iteration. Caught by `m5.antiplane_reduction`
+   (the operator proven correct by forcing the count); fixed; the gate is the
+   regression cover.
+3. **The teeth blindness condition**: the `C*_{1122}` leg is blind whenever the
+   phases share a Poisson ratio (the orchestrator's `lam != mu` premise refuted by
+   measurement at 4.88e-16; the fixer's algebra plus the mixed-nu leg closed the
+   row).
+4. **The checkerboard v1 refuted** (the ratio INVERTED: the index measured the
+   physical jump; the paper states the oscillations SURVIVE local averaging — the
+   v1's S operator is exactly that averaging) -> the oracle's paper-backed
+   diagnosis -> the v2 inclusion-interior uniformity deviation (zero physical
+   content by construction) -> the criterion MET at 9.4.
+5. **The contrast statistic refuted** (the m4 SCALAR `<= 3` proxy) -> the
+   saturation probe -> the re-pin at 4.5 with the saturation co-gated.
+6. **The in-plane anisotropy findings** (9–21 % extraction spreads; the anti-plane
+   at 1e-13, its exact scalar parent) — the staircase boundary's O(1/N)
+   orientation-dependent response, recorded, not hidden.
+7. **The D13 sign record and the v1 implementability record** (both in D13): the
+   operator's symbol carries the minus INSIDE (the flipped form singular at 31/32
+   modes, measured); a strain-dependent consistent tangent at a non-uniform
+   iterate spreads (0.79 against the 1e-12 floor) and is refused — so the Newton
+   gate's fixture is test-local BY DESIGN, and the MGIS-tangent Newton is the v2
+   composite driver's territory.
+8. **The Norton brick's parameters-vs-properties limit** (measured:
+   `behaviour().mps` empty) -> the nonlinear_laminate fixture's shared `A` and the
+   sec 9 deferral.
+9. **The adapter-side catches**: the frozen header's const-qualified integration
+   helper was un-implementable (MGIS's `integrate` has no const overload — the
+   declaration removed, the fact recorded); MGIS's `update()` header comment
+   claims the OPPOSITE direction (`s0 <- s1` is the verified one, pinned
+   executably by the A-B-A and commit tests); the K array is lazily allocated;
+   the Elasticity behaviour's missing-default properties fail at the FIRST
+   INTEGRATE, not at load; MGIS's PlaneStrain leaves `eps_zz` FREE (the cell pins
+   it).
+10. **The D14 example-wording amendment** (the thermal example grows
+    `--conductivity`; the new mechanics example (13) carries `--mgis`), with the
+    example evidence: the MGIS path ITERATION-FOR-ITERATION identical to the
+    built-in, agreeing to 6.7e-16.
+
+**The deviations from the pre-registered table** (all recorded in the rows
+themselves): the checkerboard v1 -> v2 (item 4), the contrast re-pin (item 5), the
+nonlinear_laminate's degenerate two-phase fixture (item 8), the Newton gate's
+test-local law (item 7), the thermal homogenization's unchanged surface (D12: the
+precompute only, M4 stays closed), and the CLI/Python deferral (D14: the exit gate
+covers the example frontends; CLI and Python follow once green). The results JSON
+records the untested surface honestly: TETRA2, the centred and rotated schemes,
+PFHub BM4 -> M6, the composite Newton beyond D13, the mixed-behaviour managers,
+the external cross-codes, GPU, the >=1024-rank gate, anisotropic phases, and the
+nonlinear thermal coupling.

@@ -49,6 +49,22 @@ target_include_directories(alouette_core
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
+# The MFront/MGIS constitutive interface (M5 D10): materials/ compiles into
+# alouette_core ONLY under ALOUETTE_WITH_MGIS=ON. The glob means the sources
+# arrive with the adapter, never a stub. The link is PUBLIC -- materials/
+# MgisLaw.h includes the MGIS headers (the HeffteBackend.h precedent), so
+# every consumer of that header needs the include path -- and
+# ALOUETTE_HAVE_MGIS=1 is an INTERFACE define so the frontends can refuse
+# their MGIS flags politely under OFF.
+if(ALOUETTE_WITH_MGIS)
+  file(GLOB ALOUETTE_MATERIALS_SOURCES CONFIGURE_DEPENDS materials/*.cxx)
+  if(ALOUETTE_MATERIALS_SOURCES)
+    target_sources(alouette_core PRIVATE ${ALOUETTE_MATERIALS_SOURCES})
+  endif()
+  target_link_libraries(alouette_core PUBLIC mgis::MFrontGenericInterface)
+  target_compile_definitions(alouette_core INTERFACE ALOUETTE_HAVE_MGIS=1)
+endif()
+
 # Generated free-energy models via the sympy codegen -----------------------
 # Every free_energies/*.json is compiled into alouette_core as a Model.
 include(AlouetteCodegen)

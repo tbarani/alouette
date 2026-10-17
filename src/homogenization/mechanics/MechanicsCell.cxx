@@ -66,7 +66,27 @@
  *   staging slot. That is safe by construction: `corr_hat_`'s contents are
  *   live only between `apply_operator()` and the copy into `eps_hat_`, and
  *   every embed site (set_applied_strain, solve()'s defensive re-transform,
- *   run_fft_pair, the Anderson re-transform) lies outside that window.
+ *   run_fft_pair, the Anderson re-transform, the Newton re-transform) lies
+ *   outside that window.
+ * - **The Newton driver's sign, resolved once (D13).** `apply_operator`
+ *   returns MINUS the strain Green operator's action: the classical
+ *   basic-scheme form is `eps = E - Gamma : tau`, and the header's
+ *   fixed-point line `eps_hat = E-mode - G'0 tau_hat` names `G' = Gamma`,
+ *   with the operator's own minus already inside `apply`. The Newton
+ *   residual is therefore
+ *   \verbatim
+ *     F(eps) = eps - E + G' tau = eps - (apply(tau) + E-mode),
+ *   \endverbatim
+ *   and `symbol()` transcribes apply_operator's per-mode matrix, i.e.
+ *   `S_hat = -G'hat`, so the per-mode Newton system is
+ *   \verbatim
+ *     (I - symbol (K - C0)) delta_hat = -F_hat.
+ *   \endverbatim
+ *   The sign is load-bearing and every flip of it still looks plausible on
+ *   a uniform state: the scratch rehearsal measures the resolved form
+ *   (one-step exactness on a homogeneous fixture) against the flipped one
+ *   (a step that barely reduces the residual), which is why the resolution
+ *   is recorded here, once, next to the driver that consumes it.
  *
  * There is no dealiasing (M5 D5, inherited from M4): the fixed point IS the
  * definition of the discrete problem, so the 2/3 rule would silently change
@@ -90,6 +110,7 @@
 #include <complex>
 #include <cstddef>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -107,6 +128,229 @@ constexpr int kAndersonM = 5;
 
 /// The number of normal (diagonal) components, in TFEL order (xx, yy, zz).
 constexpr int kNormalComponents = 3;
+
+/// The 6x6 per-voxel tangent entry count, row-major `K[a*6+b]` (the D13
+/// Newton driver's tangent layout, LocalLaw.h).
+constexpr int kTangentComponents = kSymComponents * kSymComponents;
+
+/// `sigma_ij = lambda eps_mm delta_ij + 2 mu eps_ij`: the stored shear
+/// components are TRUE tensor components, so the stored stiffness' shear
+/// diagonal reads `2 mu`, never `mu` (measured against MFront/MGIS; design
+/// note section 3(g)-iii: `K[0] = lambda + 2 mu`, `K[1] = lambda`,
+/// `K[21] = 2 mu`). The same factor the GreenOperator's reference
+/// compliance is built with, so C0 and K share one convention by
+/// construction.
+constexpr double kIsotropicShearFactor = 2.0;
+
+/// The v1 Newton driver's tangent-constancy floor (the D13 homogeneous
+/// scope). MEASURED: a homogeneous law -- the built-in isotropic law on
+/// constant (lambda, mu) fields, or a law with a state-independent tangent
+/// -- returns BIT-IDENTICAL tangent values at every voxel, so the global
+/// spread is exactly 0.0 (the scratch rehearsal prints it). A spatially
+/// heterogeneous law returns spreads of O(contrast) (measured 1.0 at a
+/// 2x two-region fixture, i.e. twelve orders above this floor). The floor
+/// is the roundoff scale of the solver's O(1) normalized moduli (the h = 1
+/// bookkeeping); a non-bit-identical per-voxel computation (same physical
+/// value, different arithmetic path) still sits far below it, while a real
+/// heterogeneity cannot. A relative floor is the recorded v2 refinement if
+/// a real-units law ever needs it.
+constexpr double kNewtonTangentSpread = 1e-12;
+
+/// Relative pivot floor of the Newton system's 6x6 Gauss-Jordan solve.
+/// The reference split (I + Ghat (K - C0)) must be invertible per mode for
+/// a Newton step to exist; like the operator's own kMinRelativePivot this
+/// is unreachable for a positive-definite K and a positive reference
+/// medium, and it exists so that a pathological configuration refuses
+/// LOUDLY instead of returning garbage (the v1 policy: never a silent use
+/// of an approximate inverse).
+constexpr double kNewtonMinRelativePivot = 1e-12;
+
+/**
+ * \brief The stored 6x6 reference stiffness `C0` in the TFEL TRUE-shear
+ *        convention (the same matrix GreenOperator::reference_compliance
+ *        builds: the normal block lambda0 / lambda0 + 2 mu0, the shear
+ *        diagonal 2 mu0).
+ *
+ * \param lambda0 The reference first Lamé coefficient.
+ * \param mu0     The reference shear modulus.
+ * \param c0      OUT: 36 entries, row-major `C0[a*6+b]`.
+ */
+void build_reference_stiffness(double lambda0, double mu0, double c0[36]) {
+  for (int r = 0; r < kSymComponents; ++r) {
+    for (int c = 0; c < kSymComponents; ++c) {
+      double value = 0.0;
+      if (r < kNormalComponents && c < kNormalComponents) {
+        value = (r == c) ? lambda0 + kIsotropicShearFactor * mu0 : lambda0;
+      } else if (r >= kNormalComponents && r == c) {
+        value = kIsotropicShearFactor * mu0;
+      }
+      c0[kSymComponents * r + c] = value;
+    }
+  }
+}
+
+/**
+ * \brief `tau_a = sigma_a - (lambda0 tr(eps) dnorm_a + 2 mu0 eps_a)`,
+ *        pointwise over the local slab.
+ *
+ * The tail of assemble_polarisation(), extracted so the Newton driver
+ * assembles F from the stress its OWN stress_and_tangent call produced
+ * (a second law evaluation per step would be wasted work, and with a
+ * state-carrying law it is work whose consistency rests on the restart
+ * discipline). The expressions are the original loop's, statement for
+ * statement, so the fixed-point path's arithmetic -- and the pinned m5
+ * numbers -- do not move.
+ *
+ * \param nx, ny, nz The local slab extents.
+ * \param lambda0    The reference first Lamé coefficient.
+ * \param mu0        The reference shear modulus.
+ * \param eps        The 6 strain components (read-only).
+ * \param sigma      The 6 stress components (read-only).
+ * \param tau        OUT: the 6 polarisation components (overwritten).
+ */
+void assemble_tau_from_sigma(int nx, int ny, int nz, double lambda0,
+                             double mu0,
+                             const std::vector<Field<double>>& eps,
+                             const std::vector<Field<double>>& sigma,
+                             std::vector<Field<double>>& tau) {
+  for (int a = 0; a < kSymComponents; ++a) {
+    const Field<double>& e0 = eps[0];
+    const Field<double>& e1 = eps[1];
+    const Field<double>& e2 = eps[2];
+    const Field<double>& ea = eps[static_cast<std::size_t>(a)];
+    const Field<double>& sa = sigma[static_cast<std::size_t>(a)];
+    Field<double>& ta = tau[static_cast<std::size_t>(a)];
+    const double dnorm = (a < kNormalComponents) ? 1.0 : 0.0;
+    Runtime::for_each_3d(nx, ny, nz, [&](Index3D c) {
+      const double tr = e0.host(c.i, c.j, c.k) + e1.host(c.i, c.j, c.k) +
+                        e2.host(c.i, c.j, c.k);
+      ta.host(c.i, c.j, c.k) =
+          sa.host(c.i, c.j, c.k) -
+          (lambda0 * tr * dnorm + 2.0 * mu0 * ea.host(c.i, c.j, c.k));
+    });
+  }
+}
+
+/**
+ * \brief Solve the per-mode 6x6 complex Newton system `M x = rhs` by
+ *        Gauss-Jordan elimination with partial pivoting (no LAPACK: a
+ *        6x6 system is a few hundred flops, and the operator's own
+ *        per-mode inverse is hand-rolled the same way).
+ *
+ * \param m   The 6x6 matrix, row-major `M[a*6+b]`.
+ * \param rhs The right-hand side, 6 entries.
+ * \param x   OUT: the solution, 6 entries.
+ * \throws std::runtime_error If the pivot is negligible relative to the
+ *         largest matrix entry (a singular Newton system: the reference
+ *         split cannot be inverted at that mode).
+ */
+void solve_dense_6x6(const std::complex<double> m[36],
+                     const std::complex<double> rhs[6],
+                     std::complex<double> x[6]) {
+  std::complex<double> a[6][12];
+  double scale = 0.0;
+  for (int r = 0; r < kSymComponents; ++r) {
+    for (int c = 0; c < kSymComponents; ++c) {
+      a[r][c] = m[kSymComponents * r + c];
+      a[r][kSymComponents + c] = (r == c) ? std::complex<double>(1.0, 0.0)
+                                          : std::complex<double>(0.0, 0.0);
+      const double mag = std::abs(a[r][c]);
+      if (mag > scale) {
+        scale = mag;
+      }
+    }
+  }
+  for (int col = 0; col < kSymComponents; ++col) {
+    int pivot = col;
+    for (int r = col + 1; r < kSymComponents; ++r) {
+      if (std::abs(a[r][col]) > std::abs(a[pivot][col])) {
+        pivot = r;
+      }
+    }
+    if (std::abs(a[pivot][col]) <= kNewtonMinRelativePivot * scale) {
+      throw std::runtime_error(
+          "MechanicsCell::solve_newton: singular Newton system -- the "
+          "per-mode matrix I + Ghat (K - C0) cannot be inverted (a "
+          "negligible pivot relative to the largest entry)");
+    }
+    if (pivot != col) {
+      for (int c = 0; c < 2 * kSymComponents; ++c) {
+        std::swap(a[col][c], a[pivot][c]);
+      }
+    }
+    const std::complex<double> d = a[col][col];
+    for (int c = 0; c < 2 * kSymComponents; ++c) {
+      a[col][c] /= d;
+    }
+    for (int r = 0; r < kSymComponents; ++r) {
+      if (r == col) {
+        continue;
+      }
+      const std::complex<double> f = a[r][col];
+      if (f == std::complex<double>(0.0, 0.0)) {
+        continue;
+      }
+      for (int c = 0; c < 2 * kSymComponents; ++c) {
+        a[r][c] -= f * a[col][c];
+      }
+    }
+  }
+  for (int r = 0; r < kSymComponents; ++r) {
+    std::complex<double> acc{0.0, 0.0};
+    for (int c = 0; c < kSymComponents; ++c) {
+      acc += a[r][kSymComponents + c] * rhs[c];
+    }
+    x[r] = acc;
+  }
+}
+
+/**
+ * \brief Enforce the v1 homogeneous scope: every one of the 36 tangent
+ *        components must be constant over the slab to the roundoff floor
+ *        (kNewtonTangentSpread), or the driver refuses LOUDLY.
+ *
+ * The Newton system is per-mode ONLY because a constant K commutes with
+ * the transform; a spatially varying K makes `G' (K - C0)` a field
+ * product, which no per-mode 6x6 system expresses (the v2 Newton-Krylov,
+ * design note section 9). Taking "the mean K" instead would be a silent
+ * change of the operator -- the exact failure mode this refusal exists to
+ * prevent. The returned matrix is the first voxel's values: within a
+ * passing spread every voxel is equal, and for the homogeneous fixtures
+ * they are bit-identical.
+ *
+ * \param tangent  The 36 per-voxel tangent fields from the law.
+ * \param mpi_comm The communicator (opaque `void*`); the min/max are
+ *                 GLOBAL reductions (house rule 8).
+ * \param k_out    OUT: 36 entries, row-major `K[a*6+b]`.
+ * \throws std::runtime_error On the first component whose global spread
+ *         exceeds the floor.
+ */
+void check_tangent_constancy(const std::vector<Field<double>>& tangent,
+                             void* mpi_comm, double k_out[36]) {
+  for (int c = 0; c < kTangentComponents; ++c) {
+    const Field<double>& t = tangent[static_cast<std::size_t>(c)];
+    const std::array<double, 2> extremes =
+        core::cell::global_minmax(t, mpi_comm);
+    const double spread = extremes[1] - extremes[0];
+    if (spread > kNewtonTangentSpread) {
+      // Scientific with full digit count: the spread/floor ratio is the
+      // message's whole point, and the default formatting would print the
+      // floor as "0.000000".
+      std::ostringstream msg;
+      msg << std::scientific;
+      msg << "MechanicsCell::solve_newton: the law's tangent is not constant "
+             "over the slab: K["
+          << (c / kSymComponents) << "," << (c % kSymComponents)
+          << "] spreads " << spread << " (floor " << kNewtonTangentSpread
+          << "). The v1 Newton driver is the HOMOGENEOUS scope (note D13): a "
+             "spatially varying K makes J = I + G'(K - C0) a field product, "
+             "not a per-mode system (the v2 Newton-Krylov composite driver, "
+             "design note section 9)";
+      throw std::runtime_error(msg.str());
+    }
+    k_out[c] = t.host(0, 0, 0);
+  }
+}
 
 /// The construction skeleton both constructors share: validation, the FFT
 /// backend and the local slab it owns. (The frozen header declares no
@@ -542,6 +786,208 @@ void MechanicsCell::set_applied_strain(
 }
 
 /**
+ * \brief Run the D13 Newton iteration on the fixed-point equation: the
+ *        implementation notes (the contract is on the declaration in
+ *        MechanicsCell.h).
+ *
+ * Each step: the law AND its consistent tangent in one call, the v1
+ * constant-tangent enforcement (loud refusal), the polarisation tail shared
+ * with the fixed point, the SAME monitor as solve(), then the exact per-mode
+ * inverse of `J = I - symbol (K - C0)` on `F = eps - (apply(tau) + E-mode)`
+ * (the file header's sign resolution) and the update `eps += IFFT(delta)`
+ * followed by the explicit re-transform `eps_hat = FFT(eps)`. The per-step
+ * FFT budget is 18 transforms (6 forward for tau, 6 inverse for the Newton
+ * correction, 6 forward for the re-transform), against the plain scheme's
+ * 12; the extra six buy the bit-level-exact monitor invariant. Nothing here
+ * mixes: v1 is pure Newton (the Anderson branch belongs to solve()).
+ *
+ * \throws std::runtime_error If no applied strain was set, the law answers
+ *         supports_tangent() false, or its tangent is not constant over the
+ *         slab (the v1 homogeneous scope).
+ */
+bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
+  if (load_component_ < 0) {
+    throw std::runtime_error(
+        "MechanicsCell::solve_newton: no applied strain -- call "
+        "set_applied_strain() first");
+  }
+  if (!law_->supports_tangent()) {
+    throw std::runtime_error(
+        "MechanicsCell::solve_newton: the law supports no consistent tangent "
+        "(supports_tangent() is false). The D13 Newton driver requires "
+        "LocalLaw::stress_and_tangent; the MGIS path maps this to "
+        "INTEGRATION_CONSISTENT_TANGENT_OPERATOR");
+  }
+  // The sanctioned MPI_Comm <-> void* boundary (house rule 5).
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
+                      static_cast<double>(Nz_);
+  const std::array<int, 3> low = fft_->inbox_low();
+
+  // The same defensive re-transform as solve(): strain(int) is writable and
+  // the gate fixtures deliberately start from a noisy iterate, so eps_hat_
+  // (the monitor's strain input) must be re-established BEFORE the first law
+  // evaluation, or the monitor and the polarisation would describe two
+  // different iterates.
+  for (int a = 0; a < kSymComponents; ++a) {
+    core::cell::embed_real(eps_[static_cast<std::size_t>(a)], corr_hat_[0]);
+    fft_->forward(corr_hat_[0].data(),
+                  eps_hat_[static_cast<std::size_t>(a)].data());
+  }
+
+  // The per-voxel tangent: 36 local-slab fields, allocated once per call.
+  // The frozen header carries no tangent member (the D13 seam stores nothing
+  // per iteration), and the driver only KEEPS the constant 6x6 that
+  // check_tangent_constancy extracts, so the fields are transient by design.
+  std::vector<Field<double>> tangent;
+  tangent.reserve(static_cast<std::size_t>(kTangentComponents));
+  for (int c = 0; c < kTangentComponents; ++c) {
+    tangent.emplace_back("K_" + std::to_string(c), nx_, ny_, nz_);
+  }
+
+  // The stored reference stiffness C0, once per call (its 36 entries are a
+  // pure function of the constructor-resolved references).
+  double c0[36];
+  build_reference_stiffness(lambda0_, mu0_, c0);
+
+  for (int it = 0; it < max_iter; ++it) {
+    // The law AND its consistent tangent in ONE call: the tangent is the
+    // law's own derivative at this iterate, and it is what the v1
+    // homogeneous scope is checked on (a state-carrying law re-integrates
+    // from its s0 here -- the seam's restart discipline).
+    law_->stress_and_tangent(eps_, sigma_, tangent);
+    double k[36];
+    check_tangent_constancy(tangent, mpi_comm_, k);
+
+    // tau = sigma - C0:eps, from the SAME stress the law just returned: a
+    // second law evaluation would be wasted work, and with a state-carrying
+    // law it is work whose consistency rests on the restart discipline.
+    assemble_tau_from_sigma(nx_, ny_, nz_, lambda0_, mu0_, eps_, sigma_, tau_);
+    // The forward half of the per-step FFT pair: tau_hat = FFT(tau).
+    run_fft_pair();
+
+    // ---- the monitor: solve()'s block verbatim (the same operator-
+    // independent residual, the same global reductions and normalizer);
+    // the local sum is serial, every reduction is global (house rule 8).
+    const double local_r2 =
+        green_op_->residual_norm2_local(eps_hat_, tau_hat_);
+    double r2 = 0.0;
+    MPI_Allreduce(&local_r2, &r2, 1, MPI_DOUBLE, MPI_SUM, comm);
+    double stress_norm2 = 0.0;
+    for (int a = 0; a < kSymComponents; ++a) {
+      const double m = core::cell::global_mean(
+          sigma_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
+      stress_norm2 += m * m;
+    }
+    const double stress_norm = std::sqrt(stress_norm2);
+    const double scale = (stress_norm > 0.0) ? stress_norm : mu0_;
+    const double eta = std::sqrt(r2) / (ntot * scale);
+    residual_ = eta;
+    iterations_ = it + 1;
+    if (eta <= eta_tol) {
+      compute_means();
+      return true;
+    }
+
+    // g = apply(tau) with the k = 0 mode pinned to the applied load: the
+    // fixed-point IMAGE of this iterate. It goes into corr_hat_ -- NOT
+    // through apply_operator_with_E_mode, whose copy into eps_hat_ would
+    // destroy F's first term, still needed below.
+    green_op_->apply_operator(tau_hat_, corr_hat_);
+    core::cell::inject_mean_mode(low, corr_hat_, E_.data(), kSymComponents,
+                                 ntot);
+
+    // F_hat = eps_hat - g_hat, staged in tau_hat_: the operator has consumed
+    // it and the next iteration re-fills it in run_fft_pair, so the reuse is
+    // dead-buffer-safe (the same argument as the embed staging slot).
+    for (int a = 0; a < kSymComponents; ++a) {
+      Field<std::complex<double>>& fa = tau_hat_[static_cast<std::size_t>(a)];
+      const Field<std::complex<double>>& ea =
+          eps_hat_[static_cast<std::size_t>(a)];
+      const Field<std::complex<double>>& ga =
+          corr_hat_[static_cast<std::size_t>(a)];
+      Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+        fa.host(c.i, c.j, c.k) =
+            ea.host(c.i, c.j, c.k) - ga.host(c.i, c.j, c.k);
+      });
+    }
+
+    // ---- the per-mode exact inverse: delta_hat = -J^{-1} F_hat with
+    // J = I - symbol (K - C0) (the file header's sign resolution). K is
+    // constant over the slab (enforced above), so J is per-mode and the 6x6
+    // complex Gauss-Jordan solve is exact; symbol() is the SAME assembly
+    // apply_operator just ran (GreenOperator.cxx's one source of truth), so
+    // the Newton system cannot drift from the operator that defines the
+    // fixed point. The six unit-vector probes make symbol() the dominant
+    // per-mode cost -- an accepted v1-homogeneous-scope cost (the gate
+    // fixtures are small; per-mode assembly economics are the v2
+    // Newton-Krylov's problem, note section 9).
+    double d[36];
+    for (int c = 0; c < kTangentComponents; ++c) {
+      d[c] = k[c] - c0[c];
+    }
+    for (int kk = 0; kk < nz_; ++kk) {
+      for (int jj = 0; jj < ny_; ++jj) {
+        for (int ii = 0; ii < nx_; ++ii) {
+          // The GLOBAL mode index (M2 rule: the backend's low corner + the
+          // local index; a local-only index collapses to k = 0 at np = N).
+          std::complex<double> s_hat[36];
+          green_op_->symbol(low[0] + ii, low[1] + jj, low[2] + kk, s_hat);
+          std::complex<double> m[36];
+          for (int a = 0; a < kSymComponents; ++a) {
+            for (int b = 0; b < kSymComponents; ++b) {
+              std::complex<double> acc =
+                  (a == b) ? std::complex<double>(1.0, 0.0)
+                           : std::complex<double>(0.0, 0.0);
+              for (int c = 0; c < kSymComponents; ++c) {
+                acc -= s_hat[a * kSymComponents + c] *
+                       d[c * kSymComponents + b];
+              }
+              m[a * kSymComponents + b] = acc;
+            }
+          }
+          std::complex<double> rhs[6];
+          std::complex<double> delta[6];
+          for (int a = 0; a < kSymComponents; ++a) {
+            rhs[a] = -tau_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk);
+          }
+          solve_dense_6x6(m, rhs, delta);
+          for (int a = 0; a < kSymComponents; ++a) {
+            corr_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk) = delta[a];
+          }
+        }
+      }
+    }
+
+    // eps += IFFT(delta), then re-establish eps_hat = FFT(eps) for the next
+    // step's monitor (the embed staging corr_hat_[0] is dead: its delta was
+    // consumed by the inverse above). The explicit re-transform keeps the
+    // monitor's invariant BIT-level exact rather than round-trip-approximate.
+    for (int a = 0; a < kSymComponents; ++a) {
+      fft_->inverse(corr_hat_[static_cast<std::size_t>(a)].data(),
+                    g_eps_[static_cast<std::size_t>(a)].data());
+    }
+    for (int a = 0; a < kSymComponents; ++a) {
+      Field<double>& xa = eps_[static_cast<std::size_t>(a)];
+      const Field<double>& da = g_eps_[static_cast<std::size_t>(a)];
+      Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+        xa.host(c.i, c.j, c.k) += da.host(c.i, c.j, c.k);
+      });
+    }
+    for (int a = 0; a < kSymComponents; ++a) {
+      core::cell::embed_real(eps_[static_cast<std::size_t>(a)], corr_hat_[0]);
+      fft_->forward(corr_hat_[0].data(),
+                    eps_hat_[static_cast<std::size_t>(a)].data());
+    }
+  }
+
+  // Budget exhausted: still report what the final iterate gives (best effort,
+  // solve()'s contract).
+  compute_means();
+  return false;
+}
+
+/**
  * \brief Run the fixed-point iteration to the monitor tolerance.
  *
  * Parameter documentation lives on the declaration in MechanicsCell.h; the
@@ -704,8 +1150,10 @@ Field<double>& MechanicsCell::strain(int component) {
  *
  * The constitutive evaluation goes through the seam (`LocalLaw::stress`), so
  * this helper is law-agnostic: the built-in isotropic law and any MGIS or
- * test-local implementation plug in here. The `C0 : eps` product is pointwise
- * and uses the TFEL true-shear convention -- the trace term carries
+ * test-local implementation plug in here. The `C0 : eps` tail itself is
+ * assemble_tau_from_sigma() -- the SAME function the Newton driver calls, so
+ * the fixed-point and Newton paths cannot drift in the C0 bookkeeping. It is
+ * pointwise and uses the TFEL true-shear convention: the trace term carries
  * `dnorm == 1` for the three normal components only, and the shear
  * components keep the `2 mu0 eps_a` factor with no trace contribution. The
  * trace is computed inside the kernel from the three normal strain fields:
@@ -714,22 +1162,7 @@ Field<double>& MechanicsCell::strain(int component) {
  */
 void MechanicsCell::assemble_polarisation() {
   law_->stress(eps_, sigma_);
-  for (int a = 0; a < kSymComponents; ++a) {
-    const Field<double>& e0 = eps_[0];
-    const Field<double>& e1 = eps_[1];
-    const Field<double>& e2 = eps_[2];
-    const Field<double>& ea = eps_[static_cast<std::size_t>(a)];
-    const Field<double>& sa = sigma_[static_cast<std::size_t>(a)];
-    Field<double>& ta = tau_[static_cast<std::size_t>(a)];
-    const double dnorm = (a < kNormalComponents) ? 1.0 : 0.0;
-    Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-      const double tr = e0.host(c.i, c.j, c.k) + e1.host(c.i, c.j, c.k) +
-                        e2.host(c.i, c.j, c.k);
-      ta.host(c.i, c.j, c.k) =
-          sa.host(c.i, c.j, c.k) -
-          (lambda0_ * tr * dnorm + 2.0 * mu0_ * ea.host(c.i, c.j, c.k));
-    });
-  }
+  assemble_tau_from_sigma(nx_, ny_, nz_, lambda0_, mu0_, eps_, sigma_, tau_);
 }
 
 /**

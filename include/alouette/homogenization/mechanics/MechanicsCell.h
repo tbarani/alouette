@@ -165,6 +165,31 @@ class MechanicsCell {
   bool solve(int max_iter, double eta_tol);
 
   /**
+   * \brief Run the NEWTON iteration on the fixed-point equation (note D13).
+   *
+   *   F(eps) = eps - E + G' * ( sigma(eps) - C0 : eps )
+   *   J(eps) = I + G' * ( K(eps) - C0 )
+   *
+   * The v1 Newton is the HOMOGENEOUS driver: the law's tangent must be
+   * constant over the slab to a roundoff floor (checked per step, a loud
+   * refusal otherwise -- a heterogeneous K makes J a field product, the
+   * v2 Newton-Krylov composite driver, note section 9). With K constant
+   * the per-mode 6x6 system (I + G_hat(k) (K - C0)) delta = -F_hat is
+   * solved exactly, so the convergence is cleanly quadratic from a noisy
+   * start (the m5.newton_quadratic gate's measurable).
+   *
+   * Requires law.supports_tangent(); the restart discipline is the law's
+   * own s0 (every stress_and_tangent call re-integrates from it).
+   *
+   * \param max_iter Maximum Newton steps.
+   * \param eta_tol  Convergence tolerance on the same monitor as solve().
+   * \return true if the monitor reached eta_tol within max_iter.
+   * \throws std::runtime_error If the law supports no tangent, or its
+   *         tangent is not constant over the slab (the v1 scope).
+   */
+  bool solve_newton(int max_iter, double eta_tol);
+
+  /**
    * \brief Number of outer iterations actually run (after the last
    *        solve()).
    * \return The iteration count.

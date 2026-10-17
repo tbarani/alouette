@@ -100,6 +100,36 @@
  * contracts are include/alouette/io/voxel.h and include/alouette/io/png.h;
  * the design authority is docs/DESIGN_VOXEL_INPUT.md.
  *
+ * THE CONDUCTIVITY PATH (--conductivity)
+ * --------------------------------------
+ * The optional flag replaces the fixtures' constant phases with a compiled
+ * MFront material property evaluated per voxel:
+ * `--conductivity <library.so>:<property>`, where `<property>` is the
+ * property's MGIS COMPOUND `<Material>_<Law>` name (e.g.
+ * `Alouette_ThermalConductivity`, measured -- see
+ * include/alouette/materials/MgisProperty.h). The demonstrator checked into
+ * `behaviours/` (ThermalConductivity.mfront, `@Material Alouette`) is linear
+ * in T, `k = 0.4 + 0.072 (T - 300)`, with declared usage bounds
+ * `[250:350]` K. The conductivity section maps T = 300 K onto the
+ * `lambda = 0.4` phase and T = 350 K onto the `lambda = 4` phase, so the
+ * property reproduces the m4 laminate anchors; each fixture (the laminate
+ * and the disk, at THIS section's own 0.4/4.0 anchors) is then solved
+ * TWICE -- once on the constants, once on the property-evaluated field --
+ * and the two lambda* tables print side by side with the field's max
+ * deviation and the tables' worst deviation. Both paths run the SAME
+ * geometry and the SAME deterministic perturbation, so the comparison
+ * tests the property, not the starting point. The adapter's policy is
+ * STRICT: an argument outside the declared `@Bounds` is refused (its own
+ * status checked on every call), never extrapolated. Under
+ * `ALOUETTE_WITH_MGIS=OFF` the flag is REFUSED with a message naming the
+ * flag and the build option, the analytic fixtures run unchanged, and the
+ * process exits 0 -- the refusal is informative, not an error (the same
+ * both-builds contract as example 13's `--mgis`). A malformed
+ * `<library.so>:<property>` value is a usage error (exit 2) in EITHER
+ * build: grammar first, feature second. The section writes no frames (it
+ * is a two-path comparison), so combining the flag with `--structure` or
+ * with an output directory is refused up front.
+ *
  * SPMD SAFETY AT ANY np
  * ---------------------
  * The cell builds its own FFT backend internally, so where this rank's slab
@@ -111,8 +141,11 @@
  * its own backend's box and throws a descriptive error on a mismatch, so a
  * drift here is loud, never a silently misindexed solve. Every value written
  * into the slabs is a function of the GLOBAL index (`low + local`), and every
- * reduction (the references, the inclusion count) is one MPI_Allreduce over
- * the full grid -- house rule 8. The 2D ceiling is np <= min(Nx, Ny) = 64.
+ * reduction (the references, the inclusion count, the property path's field
+ * difference) is one MPI_Allreduce over the full grid -- house rule 8. The
+ * 2D ceiling is np <= min(Nx, Ny) = 64. The property evaluation itself is
+ * collective-free (each rank evaluates its own slab, the SPMD pattern of
+ * MgisProperty.h).
  *
  * RUN IT
  * ------
@@ -128,6 +161,10 @@
  *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/thermal_cell \
  *       --structure tests/reference/merope_zone64/Zone.vtk \
  *       --lambdas 0=1.0,1=50.0 out_merope_np4   # the real Merope file, parallel
+ *   LD_LIBRARY_PATH=$PWD/.spack-env/view/lib \
+ *   ./build/examples/thermal_cell --conductivity \
+ *       $PWD/build/behaviours/ThermalConductivity/src/libGenericAlouette.so:Alouette_ThermalConductivity
+ *       # ALOUETTE_WITH_MGIS=ON; the property name is the <Material>_<Law> compound
  * \endverbatim
  *
  * The gated versions of the same solves are tests/test_m4_*.cxx (ctest entries
@@ -141,6 +178,10 @@
 #include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
 #include "alouette/homogenization/thermal/ThermalCell.h"
+
+#ifdef ALOUETTE_HAVE_MGIS
+#include "alouette/materials/MgisProperty.h"
+#endif
 
 // examples/support.h: the rank-0 guard and the global-reduction pattern.
 #include "support.h"
@@ -188,6 +229,22 @@ constexpr double kDiskLam1 = 1.0;
 /// Conductivity of the disk's inclusion (contrast 100).
 constexpr double kDiskLam2 = 100.0;
 
+/// The `--conductivity` section's two anchors: the m4 laminate pair
+/// (contrast 10). Both the laminate and the disk of that section use them;
+/// they are also the values the checked-in ThermalConductivity demonstrator
+/// evaluates to at its two temperatures (0.4 exactly at T = 300 K, 4.0 at
+/// T = 350 K), so the property path and the direct path describe the SAME
+/// medium.
+constexpr double kCondLam1 = 0.4;
+/// The second anchor; see above.
+constexpr double kCondLam2 = 4.0;
+/// The temperature mapped onto the `lambda = kCondLam1` phase, in K (the
+/// demonstrator's lower anchor).
+constexpr double kCondT1 = 300.0;
+/// The temperature mapped onto the `lambda = kCondLam2` phase, in K (the
+/// demonstrator's upper anchor).
+constexpr double kCondT2 = 350.0;
+
 /// pi; a local constant because strict -std=c++20 has no M_PI.
 constexpr double kPi = 3.14159265358979323846;
 /// 2 pi; same reason.
@@ -224,6 +281,28 @@ constexpr std::size_t kSummaryTopRows = 10;
 /// enough that a clean start cannot be mistaken for a converged solve.
 constexpr double kNoiseAmplitude = 0.3;
 
+/**
+ * \brief A usage error OF THE `--conductivity` FLAG: exit 2, distinct from a
+ *        runtime failure.
+ *
+ * A malformed `--conductivity` value or an impossible combination with it is
+ * the USER's mistake and is reported with exit 2; the legacy flags keep their
+ * historical `std::runtime_error` -> exit 1 mapping (their documented
+ * behaviour is not silently changed), and a failed property load, a missing
+ * library or a solve that throws stay runtime failures at exit 1. Both exit
+ * paths print one clean message through the main() catch, never
+ * std::terminate.
+ */
+class UsageError : public std::runtime_error {
+ public:
+  /**
+   * \brief Construct from the refusal message.
+   *
+   * \param what The message, printed as `thermal_cell: <what>`.
+   */
+  explicit UsageError(const std::string& what) : std::runtime_error(what) {}
+};
+
 /// The disk radius in cells: `Nx sqrt(0.25 / pi)` (Willot's 25% fixture).
 ///
 /// A function rather than a constexpr because `std::sqrt` is not constexpr
@@ -235,7 +314,7 @@ double disk_radius() {
 }
 
 /**
- * \brief Fill a slab with the two-layer laminate, by GLOBAL x index.
+ * \brief Fill a slab with a two-layer laminate, by GLOBAL x index.
  *
  * The laminate is voxel-aligned along x with the split at i = 32, so a cell
  * belongs to layer 1 when its global x index is below the split. The global
@@ -243,15 +322,23 @@ double disk_radius() {
  * y-split pencil the local i already is global on every rank, but writing it
  * as `gx0 + i` keeps the rule true even if the split axis ever moves.
  *
- * \param f   The voxel conductivity slab to fill (a 2D field, Nz = 1).
- * \param gx0 Global x index of this rank's local i = 0.
+ * The two layer VALUES are parameters, not constants: the `--conductivity`
+ * section fills the SAME geometry with its own 0.4/4.0 anchors and, for the
+ * property path, with the per-phase temperatures (300/350) -- same raster,
+ * different physics, which is what makes the two paths comparable.
+ *
+ * \param f    The voxel field to fill (a 2D field, Nz = 1).
+ * \param gx0  Global x index of this rank's local i = 0.
+ * \param lam1 The layer-1 value (global x below the split).
+ * \param lam2 The layer-2 value (global x at or above the split).
  */
-void fill_two_layer(alouette::Field<double>& f, int gx0) {
+void fill_two_layer(alouette::Field<double>& f, int gx0, double lam1,
+                    double lam2) {
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
-      f.host(i, j) = ((gx0 + i) < kTwoLayerSplit) ? kLam1 : kLam2;
+      f.host(i, j) = ((gx0 + i) < kTwoLayerSplit) ? lam1 : lam2;
     }
   }
 }
@@ -265,11 +352,18 @@ void fill_two_layer(alouette::Field<double>& f, int gx0) {
  * 0.25 -- the example MEASURES it (global_count_equal) and feeds the measured
  * value to the Hashin-Shtrikman bounds rather than the nominal one.
  *
- * \param f   The voxel conductivity slab to fill (a 2D field, Nz = 1).
- * \param gx0 Global x index of this rank's local i = 0.
- * \param gy0 Global y index of this rank's local j = 0.
+ * The two phase VALUES are parameters for the same reason as in
+ * fill_two_layer: the `--conductivity` section re-uses the raster with its
+ * 0.4/4.0 anchors and its 300/350 per-phase temperatures.
+ *
+ * \param f    The voxel field to fill (a 2D field, Nz = 1).
+ * \param gx0  Global x index of this rank's local i = 0.
+ * \param gy0  Global y index of this rank's local j = 0.
+ * \param lam1 The matrix value (outside the disk).
+ * \param lam2 The inclusion value (inside the disk).
  */
-void fill_disk(alouette::Field<double>& f, int gx0, int gy0) {
+void fill_disk(alouette::Field<double>& f, int gx0, int gy0, double lam1,
+               double lam2) {
   const double radius = disk_radius();
   const int nx = f.extent(0);
   const int ny = f.extent(1);
@@ -277,8 +371,7 @@ void fill_disk(alouette::Field<double>& f, int gx0, int gy0) {
     for (int i = 0; i < nx; ++i) {
       const double dx = static_cast<double>(gx0 + i) - kDiskCenter;
       const double dy = static_cast<double>(gy0 + j) - kDiskCenter;
-      f.host(i, j) =
-          (std::sqrt(dx * dx + dy * dy) <= radius) ? kDiskLam2 : kDiskLam1;
+      f.host(i, j) = (std::sqrt(dx * dx + dy * dy) <= radius) ? lam2 : lam1;
     }
   }
 }
@@ -444,12 +537,146 @@ int global_count_equal(const alouette::Field<double>& f, double value) {
 /**
  * \brief Print a 2x2 matrix in the two-line form the example's logs use.
  *
- * \param m The matrix; m[i][j] = lambda*_ij.
+ * \param m       The matrix; m[i][j] = lambda*_ij.
+ * \param caption The line's title (e.g. "lambda*", or the conductivity
+ *                comparison's per-path caption).
  */
-void print_matrix(const double m[2][2]) {
-  std::printf("   lambda* = [ %.10g  %.10g ]\n", m[0][0], m[0][1]);
+void print_matrix(const double m[2][2], const std::string& caption) {
+  std::printf("   %s = [ %.10g  %.10g ]\n", caption.c_str(), m[0][0], m[0][1]);
   std::printf("             [ %.10g  %.10g ]\n", m[1][0], m[1][1]);
 }
+
+#ifdef ALOUETTE_HAVE_MGIS
+
+/**
+ * \brief Global maximum |a - b| over two same-shaped local slabs.
+ *
+ * The per-voxel entry-wise comparison needs a GLOBAL maximum: a value
+ * written into the slabs is a function of the global index, but which rank
+ * holds the worst voxel depends on the decomposition, so a per-rank maximum
+ * is a wrong number that looks like a right one (house rule 8). One
+ * MPI_Allreduce(MPI_MAX) over the full grid makes the result
+ * decomposition-independent.
+ *
+ * COLLECTIVE: every rank must call this.
+ *
+ * \param a The first field (a 2D slab of the conductivity section).
+ * \param b The second field (same extents as `a`).
+ * \return The global maximum of |a(i,j) - b(i,j)|.
+ */
+double global_max_abs_diff(const alouette::Field<double>& a,
+                           const alouette::Field<double>& b) {
+  double local = 0.0;
+  const int nx = a.extent(0);
+  const int ny = a.extent(1);
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      local = std::max(local, std::abs(a.host(i, j) - b.host(i, j)));
+    }
+  }
+  double total = 0.0;
+  MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  return total;
+}
+
+/**
+ * \brief Solve one conductivity fixture twice -- direct constants vs
+ *        property-evaluated field -- and print the comparison.
+ *
+ * Both cells describe the SAME medium (the property evaluates the fixture's
+ * two anchors at the mapped temperatures), so the two lambda* tables must
+ * agree to the solve's own tolerance. The function prints the field's
+ * global max deviation, runs both sweeps (each load's solve prints its own
+ * iteration evidence through load_solve_noisy), then the two 2x2 tables
+ * side by side, the worst |lambda*_property - lambda*_direct| and its ratio
+ * to the tables' own scale. The scale-normalised form is the comparison
+ * the m4.symmetry gate uses: an absolute bound alone is meaningless when
+ * the entries span orders of magnitude, and a pure relative bound is
+ * ill-posed on the structural zeros.
+ *
+ * COLLECTIVE: every rank must call this (both sweeps and the field
+ * difference reduce globally).
+ *
+ * \param label        The fixture's name for the printed lines.
+ * \param direct_cell  The cell on the constant anchors (perturbed, solved).
+ * \param prop_cell    The cell on the property-evaluated field.
+ * \param lambda_direct The constant-anchor field (the field diff's left).
+ * \param lambda_prop  The property-evaluated field (the diff's right).
+ * \param gx0          Global x index of this rank's local i = 0.
+ * \param gy0          Global y index of this rank's local j = 0.
+ * \param Nx           Global x extent (the noise's period).
+ * \param Ny           Global y extent (the noise's period).
+ * \param eta_tol      Convergence tolerance of both solves (the verdict's
+ *                     yardstick; kEtaTolLaminate or kEtaTolDisk).
+ */
+void conductivity_fixture(
+    const char* label,
+    alouette::homogenization::thermal::ThermalCell& direct_cell,
+    alouette::homogenization::thermal::ThermalCell& prop_cell,
+    const alouette::Field<double>& lambda_direct,
+    const alouette::Field<double>& lambda_prop, int gx0, int gy0, int Nx,
+    int Ny, double eta_tol) {
+  const double field_diff = global_max_abs_diff(lambda_direct, lambda_prop);
+  if (alouette_examples::is_rank0()) {
+    std::printf("   [%s] field max |lambda_property - lambda_direct| = "
+                "%.3e\n",
+                label, field_diff);
+  }
+
+  double star_direct[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+  if (alouette_examples::is_rank0()) {
+    std::printf("   [%s] solving on the direct constants:\n", label);
+  }
+  for (int j = 0; j < 2; ++j) {
+    std::array<double, 3> E{0.0, 0.0, 0.0};
+    E[static_cast<std::size_t>(j)] = 1.0;
+    load_solve_noisy(direct_cell, E, gx0, gy0, 0, Nx, Ny, 1, eta_tol,
+                     (j == 0) ? "e_x" : "e_y");
+    for (int i = 0; i < 2; ++i) {
+      star_direct[i][j] = direct_cell.effective(i, j);
+    }
+  }
+
+  double star_prop[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+  if (alouette_examples::is_rank0()) {
+    std::printf("   [%s] solving on the property-evaluated field:\n", label);
+  }
+  for (int j = 0; j < 2; ++j) {
+    std::array<double, 3> E{0.0, 0.0, 0.0};
+    E[static_cast<std::size_t>(j)] = 1.0;
+    load_solve_noisy(prop_cell, E, gx0, gy0, 0, Nx, Ny, 1, eta_tol,
+                     (j == 0) ? "e_x" : "e_y");
+    for (int i = 0; i < 2; ++i) {
+      star_prop[i][j] = prop_cell.effective(i, j);
+    }
+  }
+
+  if (alouette_examples::is_rank0()) {
+    print_matrix(star_direct, std::string("lambda* (") + label +
+                                  ", direct constants)");
+    print_matrix(star_prop,
+                 std::string("lambda* (") + label + ", property field)");
+    double worst = 0.0;
+    double scale = 0.0;
+    for (int i = 0; i < 2; ++i) {
+      for (int j = 0; j < 2; ++j) {
+        worst = std::max(worst, std::abs(star_prop[i][j] - star_direct[i][j]));
+        scale = std::max(scale, std::max(std::abs(star_direct[i][j]),
+                                         std::abs(star_prop[i][j])));
+      }
+    }
+    std::printf("   [%s] worst |lambda*_property - lambda*_direct| = %.3e; "
+                "table scale (max |lambda*|) = %.10g\n",
+                label, worst, scale);
+    std::printf("   [%s] worst deviation / scale = %.3e  vs eta_tol = %g: "
+                "%s\n",
+                label, worst / scale, eta_tol,
+                (worst / scale <= eta_tol) ? "within the solve tolerance"
+                                           : "ABOVE the solve tolerance");
+  }
+}
+
+#endif  // ALOUETTE_HAVE_MGIS
 
 /**
  * \brief Case-insensitive "does `path` end with `suffix`?" test.
@@ -608,7 +835,39 @@ void print_phase_summary(const std::string& path, bool png,
   }
 }
 
-/// The command line: the output directory plus the optional structure input.
+/**
+ * \brief Split a `<library.so>:<property>` spec at its LAST colon.
+ *
+ * The last colon, not the first: a library PATH may itself contain a colon
+ * (mount points, Windows-style paths), while a property NAME cannot, so
+ * splitting at the right conserves the longer left-hand side. Both halves
+ * must be non-empty -- `:Alouette_ThermalConductivity`, `lib.so:` and
+ * `lib.so` are all refused here, at the cause, rather than travelling into
+ * the MGIS loader as a nonsense path. Grammar first, feature second: the
+ * split runs in BOTH builds, so an OFF build diagnoses the same typo the ON
+ * build would (exit 2 either way).
+ *
+ * \param spec      The raw value to split.
+ * \param library   OUT: the library path half.
+ * \param property  OUT: the property name half.
+ * \throws UsageError If the spec has no colon or an empty half.
+ */
+void parse_lib_spec(const std::string& spec, std::string& library,
+                    std::string& property) {
+  const std::size_t colon = spec.rfind(':');
+  if (colon == std::string::npos || colon == 0 || colon + 1 >= spec.size()) {
+    throw UsageError(
+        "--conductivity expects <library.so>:<property> (e.g. "
+        "/path/to/libGenericAlouette.so:Alouette_ThermalConductivity, the "
+        "MGIS <Material>_<Law> compound name); got '" +
+        spec + "'");
+  }
+  library = spec.substr(0, colon);
+  property = spec.substr(colon + 1);
+}
+
+/// The command line: the output directory plus the optional structure input
+/// and the optional MFront/materials property request.
 struct Options {
   /// Directory for the one-frame output (argv positional); empty = print only.
   std::string out_dir;
@@ -622,16 +881,26 @@ struct Options {
   /// Inline id=lambda pairs for the structure's ids (e.g. "0=1.0,1=50.0") --
   /// the no-file map source.
   std::string lambdas;
+  /// The `--conductivity` value exactly as given (empty = not requested);
+  /// printed in the OFF-build refusal, so the user sees what was ignored.
+  std::string conductivity_spec;
+  /// The library path half of `conductivity_spec` (the `<library.so>`).
+  std::string conductivity_lib;
+  /// The property name half of `conductivity_spec` (the MGIS compound
+  /// `<Material>_<Law>` name).
+  std::string conductivity_property;
 };
 
 /**
  * \brief Parse the command line.
  *
- * The grammar is the design note's (section 3) plus the inline map source:
+ * The grammar is the design note's (section 3) plus the inline map source
+ * and the MFront property request:
  * \verbatim
  *   thermal_cell [out_dir] [--structure file.vtk|file.png
  *                 [--coeffs Coeffs.txt | --phase-map map.json |
  *                  --lambdas 0=1.0,1=50.0]]
+ *   thermal_cell --conductivity <library.so>:<property>
  * \endverbatim
  * Without `--structure` nothing changes: the two analytic fixtures run and
  * print exactly what they always printed. The structure's extension selects
@@ -643,11 +912,22 @@ struct Options {
  * structure has been read (an id structure needs one -- there is no default
  * conductivity, D2 -- and a real-valued one refuses one, D4).
  *
+ * `--conductivity` applies to the ANALYTIC fixtures only (its section runs
+ * the laminate and the disk at its own anchors) and writes no frames, so it
+ * is refused together with `--structure` and with an output directory --
+ * both at exit 2 through UsageError, the flag's own usage contract. The
+ * legacy `--structure`/map errors keep their historical exit 1 (their
+ * `std::runtime_error` mapping is not silently changed).
+ *
  * \param argc Argument count (argv[0] is the program name).
  * \param argv Argument vector.
  * \return The parsed options.
+ * \throws UsageError On a missing or malformed `--conductivity` value, a
+ *         repeated `--conductivity`, or `--conductivity` combined with
+ *         `--structure` or an output directory (exit 2).
  * \throws std::runtime_error On an unknown flag, a flag without its value, a
- *         second positional argument, or an incompatible combination.
+ *         second positional argument, or an incompatible combination (the
+ *         legacy exit-1 contract).
  */
 Options parse_args(int argc, char** argv) {
   Options opt;
@@ -669,12 +949,29 @@ Options parse_args(int argc, char** argv) {
       opt.phase_map = value("--phase-map");
     } else if (arg == "--lambdas") {
       opt.lambdas = value("--lambdas");
+    } else if (arg == "--conductivity") {
+      // Its own missing-value check (UsageError, exit 2) rather than the
+      // `value` lambda's legacy runtime_error: the flag's whole usage
+      // contract is exit 2.
+      if (i + 1 >= argc) {
+        throw UsageError(
+            "--conductivity needs its <library.so>:<property> value");
+      }
+      if (!opt.conductivity_spec.empty()) {
+        throw UsageError("--conductivity given twice ('" +
+                         opt.conductivity_spec + "' and '" + argv[i + 1] +
+                         "'): one property per run");
+      }
+      opt.conductivity_spec = argv[++i];
+      parse_lib_spec(opt.conductivity_spec, opt.conductivity_lib,
+                     opt.conductivity_property);
     } else if (!arg.empty() && arg[0] == '-') {
       throw std::runtime_error(
           "unknown option '" + arg +
           "' (usage: thermal_cell [out_dir] [--structure file.vtk|file.png "
           "[--coeffs Coeffs.txt | --phase-map map.json | "
-          "--lambdas 0=1.0,1=50.0]])");
+          "--lambdas 0=1.0,1=50.0]] | --conductivity "
+          "<library.so>:<property>)");
     } else if (opt.out_dir.empty()) {
       opt.out_dir = arg;
     } else {
@@ -695,8 +992,121 @@ Options parse_args(int argc, char** argv) {
         "--coeffs/--phase-map/--lambdas need --structure: without it the "
         "example runs its analytic fixtures");
   }
+  if (!opt.conductivity_spec.empty()) {
+    if (!opt.structure.empty()) {
+      throw UsageError(
+          "--conductivity applies to the analytic fixtures only, not to a "
+          "--structure input: the property section solves the laminate and "
+          "the disk at its own 0.4/4.0 anchors (drop one of the two flags)");
+    }
+    if (!opt.out_dir.empty()) {
+      throw UsageError(
+          "--conductivity writes no frame (it is a two-path comparison of "
+          "the same fixtures), so it cannot be combined with the output "
+          "directory '" +
+          opt.out_dir + "'");
+    }
+  }
   return opt;
 }
+
+#ifdef ALOUETTE_HAVE_MGIS
+
+/**
+ * \brief The MFront/materials path: re-solve both fixtures on a property-
+ *        evaluated conductivity and print the two tables side by side.
+ *
+ * The flag's value is `<library.so>:<property>` (the property named by its
+ * MGIS compound `<Material>_<Law>` form, e.g. Alouette_ThermalConductivity).
+ * Each fixture's per-voxel temperature is the SAME raster as the fixture,
+ * filled with the two mapped temperatures -- so phase lam = kCondLam1
+ * carries T = kCondT1, phase lam = kCondLam2 carries T = kCondT2 -- and the
+ * property is evaluated per voxel through the adapter's STRICT policy
+ * (outside the declared bounds refuses, never extrapolates). Both fixtures
+ * are run TWICE: once on the direct constants, once on the
+ * property-evaluated field, with the same perturbation for both paths.
+ *
+ * \param opt         The parsed command line (the library and property).
+ * \param grid        The spectral grid (the same global box as run()).
+ * \param gx0         Global x index of this rank's local i = 0.
+ * \param gy0         Global y index of this rank's local j = 0.
+ * \param local_nx    This rank's slab extent along x.
+ * \param local_ny    This rank's slab extent along y.
+ * \return 0 on success.
+ * \throws std::runtime_error On a failed library/property load or any other
+ *         MGIS refusal (main maps it to exit 1: a bad library is a runtime
+ *         failure, a bad FLAG was exit 2).
+ */
+int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
+                     int gx0, int gy0, int local_nx, int local_ny) {
+  if (alouette_examples::is_rank0()) {
+    std::printf("\n-- Conductivity from an MFront material property "
+                "(--conductivity <library.so>:<property>)\n");
+    std::printf("   library:  %s\n", opt.conductivity_lib.c_str());
+    std::printf("   property: %s (the MGIS <Material>_<Law> compound "
+                "name)\n",
+                opt.conductivity_property.c_str());
+    std::printf("   temperature mapping: phase lam = %g -> T = %g K;  phase "
+                "lam = %g -> T = %g K\n",
+                kCondLam1, kCondT1, kCondLam2, kCondT2);
+    std::printf("   (the checked-in ThermalConductivity demonstrator, "
+                "k = 0.4 + 0.072 (T - 300), evaluates to k = %g at T = %g K "
+                "exactly and to k = %g at T = %g K within one ulp -- the "
+                "printed field difference measures the residue; the "
+                "adapter's STRICT policy refuses an argument outside the "
+                "declared bounds)\n",
+                kCondLam1, kCondT1, kCondLam2, kCondT2);
+    std::printf("   both fixtures run TWICE -- once on the constants, once "
+                "on the property-evaluated field -- with the same "
+                "perturbation\n");
+  }
+
+  // Fixture A: the laminate at THIS section's anchors.
+  {
+    alouette::Field<double> lam_direct("lambda_cond_lam_direct", local_nx,
+                                       local_ny);
+    alouette::Field<double> temperature("temperature_cond_lam", local_nx,
+                                        local_ny);
+    fill_two_layer(lam_direct, gx0, kCondLam1, kCondLam2);
+    fill_two_layer(temperature, gx0, kCondT1, kCondT2);
+    std::map<std::string, alouette::Field<double>> args;
+    args.emplace("Temperature", temperature);
+    alouette::Field<double> lam_prop = alouette::materials::evaluate_property(
+        opt.conductivity_lib, opt.conductivity_property, args);
+
+    alouette::homogenization::thermal::ThermalCell direct_cell(
+        grid, alouette::Runtime::mpi_comm(), lam_direct);
+    alouette::homogenization::thermal::ThermalCell prop_cell(
+        grid, alouette::Runtime::mpi_comm(), lam_prop);
+    conductivity_fixture("laminate 0.4/4.0", direct_cell, prop_cell,
+                         lam_direct, lam_prop, gx0, gy0, kNx, kNy,
+                         kEtaTolLaminate);
+  }
+
+  // Fixture B: Willot's disk at the same anchors.
+  {
+    alouette::Field<double> lam_direct("lambda_cond_disk_direct", local_nx,
+                                       local_ny);
+    alouette::Field<double> temperature("temperature_cond_disk", local_nx,
+                                        local_ny);
+    fill_disk(lam_direct, gx0, gy0, kCondLam1, kCondLam2);
+    fill_disk(temperature, gx0, gy0, kCondT1, kCondT2);
+    std::map<std::string, alouette::Field<double>> args;
+    args.emplace("Temperature", temperature);
+    alouette::Field<double> lam_prop = alouette::materials::evaluate_property(
+        opt.conductivity_lib, opt.conductivity_property, args);
+
+    alouette::homogenization::thermal::ThermalCell direct_cell(
+        grid, alouette::Runtime::mpi_comm(), lam_direct);
+    alouette::homogenization::thermal::ThermalCell prop_cell(
+        grid, alouette::Runtime::mpi_comm(), lam_prop);
+    conductivity_fixture("disk 0.4/4.0", direct_cell, prop_cell, lam_direct,
+                         lam_prop, gx0, gy0, kNx, kNy, kEtaTolDisk);
+  }
+  return 0;
+}
+
+#endif  // ALOUETTE_HAVE_MGIS
 
 /**
  * \brief The structure path: read a Merope-format .vtk (or a grayscale .png
@@ -1023,14 +1433,18 @@ int run_structure(const Options& opt) {
 }
 
 /**
- * \brief The analytic-fixture body: the two fixtures, the output, the report.
+ * \brief The analytic-fixture body: the two fixtures, the conductivity
+ *        section, the output, the report.
  *
  * Split out of main() so the entry point stays the small driver every
- * alouette example has (Runtime::init, dispatch, Runtime::finalize). Only the
- * output directory of the command line is read here; the `--structure` flags
- * route to run_structure() before this function is ever called.
+ * alouette example has (Runtime::init, dispatch, Runtime::finalize). The
+ * `--structure` flags route to run_structure() before this function is ever
+ * called; `opt.out_dir` selects the one-frame output and (on ON builds)
+ * `opt.conductivity_lib` appends the property-evaluated section after the
+ * two fixtures.
  *
- * \param opt The parsed command line (only opt.out_dir is used).
+ * \param opt The parsed command line (out_dir, and the conductivity request
+ *            on ON builds).
  * \return 0 on success.
  */
 int run(const Options& opt) {
@@ -1073,7 +1487,7 @@ int run(const Options& opt) {
   // Fixture 1: the two-layer laminate, 50/50 at i = 32, contrast 10^3.
   // ==========================================================================
   alouette::Field<double> lambda_lam("lambda_2layer", local_nx, local_ny);
-  fill_two_layer(lambda_lam, low[0]);
+  fill_two_layer(lambda_lam, low[0], kLam1, kLam2);
 
   // The references, recomputed from the voxel array independently of the
   // solver. For the 50/50 laminate the harmonic mean is 2 lam1 lam2 /(lam1 +
@@ -1119,7 +1533,7 @@ int run(const Options& opt) {
   const double dev_yy = std::abs(lam_star[1][1] - ref_arithmetic) /
                         ref_arithmetic;
   if (alouette_examples::is_rank0()) {
-    print_matrix(lam_star);
+    print_matrix(lam_star, "lambda*");
     std::printf("   lambda*_xx = %.17g  vs harmonic   %.17g  "
                 "(rel dev %.3e)\n",
                 lam_star[0][0], ref_harmonic, dev_xx);
@@ -1136,7 +1550,7 @@ int run(const Options& opt) {
   // contrast 100.
   // ==========================================================================
   alouette::Field<double> lambda_disk("lambda_disk", local_nx, local_ny);
-  fill_disk(lambda_disk, low[0], low[1]);
+  fill_disk(lambda_disk, low[0], low[1], kDiskLam1, kDiskLam2);
 
   // The MEASURED inclusion fraction: the radius is not voxel-aligned, so the
   // grid's fraction is 1033/4096 = 0.252197..., not 0.25 exactly. The bounds
@@ -1193,7 +1607,7 @@ int run(const Options& opt) {
   const double asym =
       std::abs(disk_star[0][1] - disk_star[1][0]);
   if (alouette_examples::is_rank0()) {
-    print_matrix(disk_star);
+    print_matrix(disk_star, "lambda*");
     std::printf("   lambda*_xx = %.10g in [HS-, HS+] = [%.10g, %.10g]: %s\n",
                 disk_star[0][0], hs_minus, hs_plus,
                 (disk_star[0][0] >= hs_minus && disk_star[0][0] <= hs_plus)
@@ -1207,6 +1621,19 @@ int run(const Options& opt) {
     std::printf("   symmetry: |lambda*_xy - lambda*_yx| = %.3e "
                 "(self-adjointness, design note section 3(d))\n",
                 asym);
+  }
+
+  // ---- the conductivity section (--conductivity, ON builds) ----------------
+  // A THIRD pair of fixtures at this section's own anchors: the laminate and
+  // the disk at 0.4/4.0, each solved on the constants and on the
+  // property-evaluated field. The call itself is compiled only under
+  // ALOUETTE_HAVE_MGIS (the OFF build refuses the flag in main() and must
+  // stay free of the MgisProperty surface -- hence the guard on the CALL,
+  // not only on the parser).
+  if (!opt.conductivity_lib.empty()) {
+#ifdef ALOUETTE_HAVE_MGIS
+    run_conductivity(opt, grid, low[0], low[1], local_nx, local_ny);
+#endif
   }
 
   // ---- 5. output (only when a directory was given) -------------------------
@@ -1247,17 +1674,25 @@ int run(const Options& opt) {
 /**
  * \brief Example 12 entry point.
  *
- * Two paths, one dispatch: `--structure` routes to the structure reader
+ * Three paths, one dispatch: `--structure` routes to the structure reader
  * (run_structure: the Mérope VTK-legacy reader or the grayscale-PNG reader,
- * by extension), anything else runs the analytic fixtures (run). Both are
- * inside the same try/catch, so a bad flag, an unreadable file or a bad
- * parameter is one clean message, never std::terminate.
+ * by extension), otherwise the analytic fixtures run (run, which appends the
+ * `--conductivity` section when the flag was given on an ON build). A
+ * well-formed `--conductivity` on an MFRONT/MGIS-OFF build is refused with
+ * an informative message naming the flag and the build option, and the
+ * analytic fixtures run unchanged with exit 0 (the both-builds contract of
+ * example 13's `--mgis`). All paths are inside the same try/catch, so a bad
+ * flag, an unreadable file or a bad parameter is one clean message, never
+ * std::terminate: a `UsageError` (the `--conductivity` contract) exits 2,
+ * every other failure exits 1 (the legacy mapping).
  *
  * \param argc Argument count; forwarded to alouette::Runtime::init.
  * \param argv Argument vector. argv[1] is either an output directory or the
- *             first flag (`--structure`, `--coeffs`, `--phase-map`); see the
- *             usage line in the file header.
- * \return 0 on success, 1 if the run threw.
+ *             first flag (`--structure`, `--coeffs`, `--phase-map`,
+ *             `--lambdas`, `--conductivity`); see the usage line in the file
+ *             header.
+ * \return 0 on success (including the OFF-build refusal), 2 on a
+ *         `--conductivity` usage error, 1 if the run threw.
  */
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
@@ -1265,7 +1700,23 @@ int main(int argc, char** argv) {
   int rc = 0;
   try {
     const Options opt = parse_args(argc, argv);
+#ifndef ALOUETTE_HAVE_MGIS
+    if (!opt.conductivity_spec.empty() && alouette_examples::is_rank0()) {
+      std::fprintf(stderr,
+                   "thermal_cell: --conductivity %s was given, but this "
+                   "build was configured with MFront/MGIS support OFF "
+                   "(ALOUETTE_WITH_MGIS=OFF; reconfigure with "
+                   "-DALOUETTE_WITH_MGIS=ON for the property path). "
+                   "Running the analytic fixtures without it.\n",
+                   opt.conductivity_spec.c_str());
+    }
+#endif
     rc = opt.structure.empty() ? run(opt) : run_structure(opt);
+  } catch (const UsageError& e) {
+    // The `--conductivity` contract: a bad value or a bad combination with
+    // the flag. Exit 2, as example 13's usage errors do.
+    std::fprintf(stderr, "thermal_cell: %s\n", e.what());
+    rc = 2;
   } catch (const std::exception& e) {
     // Every failure path in alouette_core reports through exceptions; without
     // this catch a bad parameter aborts with std::terminate and hides the

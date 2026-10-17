@@ -1,0 +1,25 @@
+@DSL       IsotropicPlasticMisesFlow;
+@Behaviour J2;
+@Author    Tommaso Barani (adapted);
+@Date      17/10/2026;
+@Description {
+  "Isotropic von Mises (J2) plasticity with linear hardening."
+  "Adapted from tests/Plasticity.mfront of the MFrontGenericInterface"
+  "(MGIS) distribution (Thomas Helfer, 2018, CeCILL-C (C) CEA-CNRS-INRIA);"
+  "the DSL form is the documented public usage. The elastic properties and"
+  "hardening keep these defaults and are OVERRIDDEN per voxel through"
+  "MGIS by the alouette gates where needed: the m5.j2_uniaxial gate pins"
+  "against sigma_y = s0 + H p, the closed-form uniaxial curve."
+}
+
+@Epsilon 1.e-16;
+
+@ElasticMaterialProperties {20000.0, 0.3};
+@Parameter s0 =  200.0;
+@Parameter H  = 2222.22222222;
+
+@FlowRule{
+  f       = seq-H*p-s0;
+  df_dseq = 1;
+  df_dp   = -H;
+}

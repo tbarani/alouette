@@ -855,6 +855,63 @@ add_test(NAME m5.three_d_2
 set_tests_properties(m5.three_d_2 PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
   LABELS mpi)
 
+# --- the MFront/MGIS gates (M5 D10; only under ALOUETTE_WITH_MGIS=ON) -------
+# Each test receives the BUILT behaviour-library paths as absolute argv
+# (D11's runtime-discovery pin -- no rpath guessing, no CWD reliance), in a
+# fixed order: <mode> <Elasticity> <Norton> <J2> <ThermalConductivity>;
+# each mode consumes what it needs. The tests set their WORKING_DIRECTORY
+# explicitly and depend on the behaviours target so the .so files exist
+# before the run. The entries record themselves as "not configured" in the
+# results JSON when the option is OFF (report_m5.sh).
+if(ALOUETTE_WITH_MGIS)
+  set(ALOUETTE_MGIS_TEST_ARGS
+      ${ALOUETTE_BH_ELASTICITY_LIB}
+      ${ALOUETTE_BH_NORTON_LIB}
+      ${ALOUETTE_BH_J2_LIB}
+      ${ALOUETTE_BH_THERMALCONDUCTIVITY_LIB})
+
+  add_executable(test_mgis_adapter test_mgis_adapter.cxx)
+  target_link_libraries(test_mgis_adapter PRIVATE alouette_core)
+  add_dependencies(test_mgis_adapter alouette_core alouette_behaviours)
+  target_include_directories(test_mgis_adapter PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+  add_test(NAME mgis.adapter_contract
+    COMMAND test_mgis_adapter ${ALOUETTE_MGIS_TEST_ARGS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(mgis.adapter_contract PROPERTIES TIMEOUT 300)
+
+  add_executable(test_m5_mgis test_m5_mgis.cxx)
+  target_link_libraries(test_m5_mgis PRIVATE alouette_core)
+  add_dependencies(test_m5_mgis alouette_core alouette_behaviours)
+  target_include_directories(test_m5_mgis PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+  add_test(NAME m5.mgis_elastic
+    COMMAND test_m5_mgis elastic ${ALOUETTE_MGIS_TEST_ARGS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME m5.mgis_conductivity
+    COMMAND test_m5_mgis conductivity ${ALOUETTE_MGIS_TEST_ARGS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(m5.mgis_elastic m5.mgis_conductivity
+    PROPERTIES TIMEOUT 600)
+
+  add_executable(test_m5_nonlinear test_m5_nonlinear.cxx)
+  target_link_libraries(test_m5_nonlinear PRIVATE alouette_core)
+  add_dependencies(test_m5_nonlinear alouette_core alouette_behaviours)
+  target_include_directories(test_m5_nonlinear PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+  add_test(NAME m5.nonlinear_laminate
+    COMMAND test_m5_nonlinear laminate ${ALOUETTE_MGIS_TEST_ARGS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME m5.newton_quadratic
+    COMMAND test_m5_nonlinear newton ${ALOUETTE_MGIS_TEST_ARGS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME m5.j2_uniaxial
+    COMMAND test_m5_nonlinear j2 ${ALOUETTE_MGIS_TEST_ARGS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(m5.nonlinear_laminate m5.newton_quadratic
+    m5.j2_uniaxial PROPERTIES TIMEOUT 900)
+endif()
+
 # --- the voxel-input gates (docs/DESIGN_VOXEL_INPUT.md sec 5) ---------------
 # One binary per gate file, argv-selected modes (the house pattern). The
 # serial reader is MPI-free (D1), so only the mpirun entries carry

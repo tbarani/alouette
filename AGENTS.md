@@ -28,9 +28,12 @@ interface) is implemented and gated (see "Python interface (M8)" below and
 `docs/DESIGN_M8_PYTHON.md` §8). M4 (steady thermal homogenization) is implemented and gated
 (see "M4 homogenization" below and `docs/DESIGN_M4_HOMOGENIZATION.md` §10). The voxelized
 microstructure input (the Mérope path, pre-M5) is implemented, gated and bound to Python (see
-"Voxel input" below and `docs/DESIGN_VOXEL_INPUT.md` §11). `ctest` is
-119/119 (~330s via the two-phase default), zero warnings under
-`-Wall -Wextra`, Doxygen warning-clean.
+"Voxel input" below and `docs/DESIGN_VOXEL_INPUT.md` §11). M5 (elastic homogenization, with
+the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
++ MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). `ctest` is 135/135 in the default
+tree (the two-phase default; the MGIS entries do not exist under `ALOUETTE_WITH_MGIS=OFF`)
+and 141/141 under `ALOUETTE_WITH_MGIS=ON` (a separate `build-mgis/` tree, the six MGIS gates
+included), zero warnings under `-Wall -Wextra`, Doxygen warning-clean in both trees.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -216,7 +219,14 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
 (the second np=4 launch FAILS, it does not merely slow), and the wall-time gate
 `m2.strong_scale` needs a quiet machine. The label contract is in `tests/CMakeLists.txt`:
 **adding an MPI test means adding `LABELS mpi`**. The plain
-`ctest --test-dir build --output-on-failure` also works (~9 min).
+`ctest --test-dir build --output-on-failure` also works.
+
+- **The MGIS variant (M5, `ALOUETTE_WITH_MGIS`)**: a SEPARATE tree —
+  `cmake -S . -B build-mgis -DCMAKE_BUILD_TYPE=Release -DALOUETTE_WITH_MGIS=ON && cmake --build build-mgis -j8` —
+  then the same two-phase suite there (141 entries: the six MGIS gates, the four
+  behaviours compiled at build time). The default tree stays OFF (135; OFF means
+  nothing — no materials/, no behaviours, no MGIS ctest entries).
+  `./scripts/report_m5.sh [build-dir]` writes `m5_results.json` for either tree.
 
 - **One test:** `ctest --test-dir build -R <name> -V` (names: `ctest -N`).
 - **Examples live in `examples/`** (built by default, NOT ctest gates): one
@@ -284,22 +294,34 @@ tracked source file) and not merely declared. Two facts pin the choice and the v
   clause). GPLv2-only cannot exist with Kokkos linked, and the "or later" on FFTW is what lets
   a v2-era library meet an Apache-2.0 one inside a v3 binary. Never declare bare "GPL".
 
+**The four `behaviours/*.mfront` sources are adaptations of the MFrontGenericInterface
+(MGIS) test suite's files** (Thomas Helfer, CeCILL-C © CEA-CNRS-INRIA), carried with
+their attribution in each file: the DSL/brick forms are the documented public usage, and
+CeCILL-C (a weak copyleft) is GPL-3-compatible, so the combined work stays
+GPL-3.0-or-later. `Elasticity.mfront` is near-verbatim (the smoke-test-proven form; the
+measured conventions were verified against it); `Norton.mfront` and `J2.mfront` are the
+same DSL/brick forms with our parameter documentation; `ThermalConductivity.mfront` is
+original (the gate anchors k(300 K) = 0.4 and k(350 K) = 4.0 are ours).
+
 If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and drop FFTW.
 
 ## Architecture
 
-- `core → fft → models|homogenization{thermal,mechanics} → time → io → cli`; codegen in
-  `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
+- `core → fft → models|homogenization{thermal,mechanics}|materials → time → io → cli`;
+  codegen in `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
   `homogenization/thermal` is M4 (the steady scalar cell solver; see "M4 homogenization"
   below); `homogenization/mechanics` is M5 (the tensor cell solver + the `LocalLaw`
-  seam). The umbrella is the 2026-10-17 move: both modules are one method family, and
+  seam); `materials/` is M5's MFront/MGIS adapter — the constitutive interface shared
+  by both cell solvers and the frontends, compiled only under
+  `ALOUETTE_WITH_MGIS=ON` (absent from the default tree by design, D10). The umbrella
+  is the 2026-10-17 move: both modules are one method family, and
   the physics subfolders are kept because a flat form would collide the two
   `GreenOperator` classes and the two public `GreenOperatorKind` enums — the recorded
   decision is the D1 amendment in `docs/DESIGN_M5_ELASTICITY.md`. The tree today is
-  `core`, `fft`, `models`, `homogenization` (`thermal` + `mechanics`), `time`, `io`,
-  `cli`, `python` (M8: a leaf that links the whole core, never the
-  reverse — no `pybind11.h` outside `src/python/`, and the module never includes
-  `HeffteBackend.h`).
+  `core`, `fft`, `models`, `homogenization` (`thermal` + `mechanics`), `materials`
+  (ON only), `time`, `io`, `cli`, `python` (M8: a leaf that links the whole core,
+  never the reverse — no `pybind11.h` outside `src/python/`, and the module never
+  includes `HeffteBackend.h`).
 - **3D is the general case; 2D is `Nz = 1`.** One integrator, one codegen and one FFT layer
   serve both. heFFTe models 2D as 3D with one plane, and for `Nz=1` the z-gradient and `kz`
   vanish, so 2D stays bit-identical.
@@ -923,6 +945,57 @@ M4 and M5 contractually share, hence in `core/`. Design and the measured outcome
   mirror (`thermal_cell.py`) — the cell solver is bound (the voxel-input amendment,
   `docs/DESIGN_VOXEL_INPUT.md` §10); the mirror writes no frame because the Python
   `OutputSeries` binds Solver fields only.
+
+## M5 (elastic homogenization + MGIS) (`homogenization/mechanics/`, `materials/`)
+
+The steady tensor cell problem `div(C(x):eps) = 0`, `<eps> = E` on a periodic voxel grid,
+by the direct Lippmann–Schwinger fixed point in strain form with the WillotFD HEX1 tensor
+operator (the exact continuation of M4's scalar operator; the Continuum kind stays behind
+the switch as the gated negative control — it DIVERGES at contrast 1e4, stalls at 100, and
+Anderson does not rescue it). The constitutive seam is `LocalLaw` (strain in, stress out,
+bulk over the slab's per-component `Field`s, no MGIS type in sight): the built-in
+`IsotropicLaw` is the fast path every linear gate uses; `materials::MgisLaw` (under
+`ALOUETTE_WITH_MGIS=ON`) implements it over ONE 1:1 MGIS manager whose integration points
+ARE the voxels — the plan's "borrow your buffers, no copying" taken literally, with the
+s0/s1 restart discipline (every `stress()` call re-integrates from the step's s0;
+`commit()` promotes between pseudo-steps) and the pointer-identity borrow proof gated
+adapter-locally. `evaluate_property` produces `lambda(x)` for the thermal cell from MFront
+material properties (the STRICT out-of-bounds policy, the per-call status check, the
+compound `<Material>_<Law>` name).
+
+- **The API**: `MechanicsCell(grid, comm, lambda_voxels, mu_voxels, kind, lambda_ref,
+  mu_ref, use_anderson)` or `MechanicsCell(grid, comm, law, kind, lambda0, mu0,
+  use_anderson)` (a law has no voxel fields to read a C0 midpoint from — D4, so the
+  reference is explicit); `set_applied_strain` (unit loads only, the zz load refused in
+  2D) → `solve(max_iter, eta_tol)` → `mean_stress(ij)` IS the C* column (sweep the loads
+  to fill the matrix, the m4 `effective(i,j)` semantics); `solve_newton` is the D13
+  Newton on the fixed-point equation — v1 is the HOMOGENEOUS scope (the tangent must be
+  constant over the slab; the strain-dependent-tangent refusal is BY DESIGN, the note's
+  D13 implementability record, and the operator's symbol carries the minus inside — the
+  sign record, also in D13).
+- **The MGIS option**: `ALOUETTE_WITH_MGIS` defaults OFF — OFF means NOTHING (no
+  materials/, no behaviours, no MGIS ctest entries), because TFEL is this project's
+  heaviest single build and no non-MGIS feature needs it (recorded so a
+  consistency-fixer does not flip it). ON: the measured discovery recipe (the package
+  config at `share/mgis/cmake/` — the view's directory is `mgis` while the package is
+  `MFrontGenericInterface`, so the suffix form carries it), `materials/` compiles into
+  `alouette_core`, `ALOUETTE_HAVE_MGIS=1` is an INTERFACE define (the frontends refuse
+  their MGIS flags politely under OFF), the four `behaviours/*.mfront` compile at build
+  time (mfront-globbed like `free_energies/`; behaviours → `libBehaviour.so`, MaterialLaw
+  sources → `libGeneric<Material>.so`), and the six MGIS gates register. The exit gate
+  ran BOTH trees: 135/135 OFF, 141/141 ON.
+- **The measured conventions** (all pinned by `mgis.adapter_contract`): the TFEL
+  component order (xx,yy,zz,xy,xz,yz) with TRUE tensor shear components
+  (`sigma_xy = 2 mu eps_xy`); `K` the 6x6 tangent with `sigma_a = K_ab eps_b` (`K[21] =
+  2 mu`); `Temperature` required on every behaviour; `update()` promotes `s0 <- s1`
+  (MGIS's own header comment claims the opposite — an upstream documentation defect,
+  gated by measurement); the K array is lazily allocated (an empty span until the first
+  consistent-tangent call); PlaneStrain is a 4-component world that CANNOT express the
+  anti-plane — the 2D cell runs TRIDIMENSIONAL with `Nz = 1` (the cell pins
+  `eps_zz = 0`; MGIS's PlaneStrain leaves ezz free).
+- `scripts/report_m5.sh [build-dir]` writes `m5_results.json` in the M3 pattern for
+  either tree (the MGIS entries record `not_configured` under OFF, the untested surface
+  with its reasons in both).
 
 ## Voxel input (`io/voxel.h`, the Mérope path)
 

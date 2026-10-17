@@ -1,0 +1,28 @@
+@DSL   MaterialLaw;
+@Material Alouette;
+@Law      ThermalConductivity;
+@Author   Tommaso Barani;
+@Date     17/10/2026;
+
+@Description
+{
+  "The M5 thermal-conductivity demonstrator: a linear-in-temperature law"
+  "chosen so the alouette gates land on the pinned m4 laminate anchors."
+  "T = 300 K evaluates to k = 0.4 and T = 350 K to k = 4.0 (the m4"
+  "two-phase contrast-10 pair), and the declared usage bounds [250:350] K"
+  "are the m5.mgis_conductivity out-of-bounds fixture: the STRICT policy"
+  "refuses an argument outside them instead of extrapolating."
+}
+
+@Output k;
+k.setGlossaryName("ThermalConductivity");
+
+@Input T;
+T.setGlossaryName("Temperature");
+
+@Bounds T in [250:350];
+
+@Function
+{
+  k = 0.4 + 0.072*(T-300);
+}

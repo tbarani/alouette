@@ -49,6 +49,15 @@ namespace {
 /// The number of normal (diagonal) components, in TFEL order (xx, yy, zz).
 constexpr int kNormalComponents = 3;
 
+/// The 6x6 per-voxel tangent entry count (row-major `K[a*6+b]`).
+constexpr int kTangentComponents = kStrainComponents * kStrainComponents;
+
+/// `sigma_ij = lambda eps_mm delta_ij + 2 mu eps_ij`: the stored shear
+/// components are TRUE tensor components, so the tangent's shear diagonal
+/// reads `2 mu`, never `mu` (measured against MFront/MGIS; note section
+/// 3(g)-iii: `K[0] = lambda + 2 mu`, `K[1] = lambda`, `K[21] = 2 mu`).
+constexpr double kShearFactor = 2.0;
+
 /// The local shape of a field, for the refusal messages.
 std::string shape_of(const Field<double>& f) {
   return "(" + std::to_string(f.extent(0)) + ", " +
@@ -215,6 +224,89 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
       sa.host(c.i, c.j, c.k) =
           2.0 * mu_.host(c.i, c.j, c.k) * ea.host(c.i, c.j, c.k);
     });
+  }
+}
+
+/**
+ * \brief Whether this law can produce the consistent tangent: yes --
+ *        the isotropic stiffness is its own exact tangent (declaration
+ *        documentation in IsotropicLaw.h).
+ * \return Always true.
+ */
+bool IsotropicLaw::supports_tangent() const { return true; }
+
+/**
+ * \brief Pointwise `sigma = C(x) : eps` plus the exact per-voxel tangent
+ *        `K = C(x)` (declaration documentation in IsotropicLaw.h).
+ *
+ * The body delegates the stress to `stress()` -- so the stress and the
+ * tangent can never disagree, and the loud-refusal validation is shared --
+ * and then fills the 36 tangent entries from the voxel `(lambda, mu)`.
+ * Two phases, deliberately (the `stress()` discipline): every validation
+ * completes serially before anything writes, then the kernels run through
+ * `for_each_3d` where nothing can throw (a throw out of a Kokkos parallel
+ * region would be undefined behaviour).
+ *
+ * \throws std::invalid_argument On a tangent-vector shape mismatch (the
+ *         seam misuse), before any output is written.
+ * \throws std::runtime_error On the first non-finite strain value (from
+ *         `stress()`).
+ */
+void IsotropicLaw::stress_and_tangent(
+    const std::vector<Field<double>>& strain,
+    std::vector<Field<double>>& sigma,
+    std::vector<Field<double>>& tangent) {
+  const int nx = lambda_.extent(0);
+  const int ny = lambda_.extent(1);
+  const int nz = lambda_.extent(2);
+
+  // The seam contract says the tangent is resized by the callee; Field is
+  // not default-constructible, so a size mismatch is rebuilt explicitly
+  // with named local-slab entries. An already-sized vector (the driver's
+  // reuse pattern) keeps its buffers -- nothing is reallocated per call.
+  const std::size_t n_entries = static_cast<std::size_t>(kTangentComponents);
+  if (tangent.size() != n_entries) {
+    tangent.clear();
+    tangent.reserve(n_entries);
+    for (int a = 0; a < kTangentComponents; ++a) {
+      tangent.emplace_back("K_" + std::to_string(a), nx, ny, nz);
+    }
+  }
+  // Serial shape validation BEFORE any output is written (a refused call
+  // leaves sigma and tangent untouched).
+  for (int a = 0; a < kTangentComponents; ++a) {
+    const Field<double>& t = tangent[static_cast<std::size_t>(a)];
+    if (t.extent(0) != nx || t.extent(1) != ny || t.extent(2) != nz) {
+      throw std::invalid_argument(
+          "IsotropicLaw::stress_and_tangent: tangent_" + std::to_string(a) +
+          " has local shape " + shape_of(t) + " but the Lame fields are " +
+          shape_of(lambda_));
+    }
+  }
+
+  // The stress: exactly stress()'s arithmetic (its validation included).
+  stress(strain, sigma);
+
+  // The tangent: C(x) in the stored TRUE-shear convention, per voxel. The
+  // three branches mirror `sigma = lambda tr(eps) I + 2 mu eps`: the normal
+  // block carries lambda off-diagonal, the shear diagonal carries 2 mu,
+  // and every other entry is structurally zero.
+  for (int a = 0; a < kStrainComponents; ++a) {
+    for (int b = 0; b < kStrainComponents; ++b) {
+      Field<double>& t =
+          tangent[static_cast<std::size_t>(a * kStrainComponents + b)];
+      Runtime::for_each_3d(nx, ny, nz, [&](Index3D c) {
+        const double lambda = lambda_.host(c.i, c.j, c.k);
+        const double mu = mu_.host(c.i, c.j, c.k);
+        double value = 0.0;
+        if (a < kNormalComponents && b < kNormalComponents) {
+          value = (a == b) ? lambda + kShearFactor * mu : lambda;
+        } else if (a == b) {
+          value = kShearFactor * mu;
+        }
+        t.host(c.i, c.j, c.k) = value;
+      });
+    }
   }
 }
 

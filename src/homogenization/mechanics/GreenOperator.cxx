@@ -364,6 +364,180 @@ bool is_nyquist_mode(const int global[3], const int dims[3]) {
   return false;
 }
 
+// The per-mode configuration the symbol assembly consumes: the kind's
+// symbol table (HEX1 / continuum), the reference constants and, for the
+// Continuum control, its declared Nyquist compliance replacement. Built
+// once per apply_operator call (its 6x6 inversion is once-per-call there)
+// and once per symbol() call.
+//
+// ONE ASSEMBLY, TWO FRONTS (the D13 requirement). symbol_action() below is
+// the single per-mode source of the 6x6 strain Green matrix: apply_operator
+// feeds it the polarisation mode and gets the correction mode, symbol()
+// feeds it the six unit vectors and gets the matrix columns. The Newton
+// driver's J = I - Ghat (K - C0) therefore CANNOT drift from the operator
+// that defines the fixed point -- there is only one place to change.
+struct SymbolContext {
+  GreenOperatorKind kind{GreenOperatorKind::WillotHEX1};
+  double lambda0{0.0};
+  double mu0{0.0};
+  int dims[3]{0, 0, 0};
+  double h[3]{0.0, 0.0, 0.0};
+  bool has_compliance{false};
+  double compliance[6][6]{};
+};
+
+// \brief Fill the per-mode context (see SymbolContext).
+// \param kind        Which operator.
+// \param lambda0     The reference first Lamé coefficient.
+// \param mu0         The reference shear modulus.
+// \param dims        The GLOBAL extents (for signed_mode and the Nyquist test).
+// \param h           The physical grid spacings.
+// \param ctx         OUT: the context; the compliance is computed only for
+//                    the Continuum kind (its declared convention).
+void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
+                          const int dims[3], const double h[3],
+                          SymbolContext& ctx) {
+  ctx.kind = kind;
+  ctx.lambda0 = lambda0;
+  ctx.mu0 = mu0;
+  for (int m = 0; m < kCartesianAxes; ++m) {
+    ctx.dims[m] = dims[m];
+    ctx.h[m] = h[m];
+  }
+  ctx.has_compliance = (kind == GreenOperatorKind::Continuum);
+  if (ctx.has_compliance) {
+    reference_compliance(lambda0, mu0, ctx.compliance);
+  }
+}
+
+/**
+ * \brief The per-mode action of the operator: `out = Ghat(k) tau`, the
+ *        6-vector form of the structural route.
+ *
+ * This is the ONE transcription of the file header's derivation (the
+ * difference symbols of the kind, the k = 0 zero guard, the Continuum
+ * Nyquist compliance branch, the acoustic tensor with the backward symbol
+ * on the stress slot, and the symmetrized displacement gradient). The
+ * sequence of operations reproduces the original fused apply_operator
+ * loop statement by statement, so the fixed-point path stays bit-identical
+ * (the m5 gates are pinned); `apply_operator` calls this per mode with the
+ * polarisation and `symbol()` calls it six times with the unit vectors.
+ *
+ * \param ctx    The per-mode configuration (kind, references, dims, h).
+ * \param global The GLOBAL mode indices (M2 rule: local index + offset).
+ * \param q      The physical wave numbers at that global mode.
+ * \param tau    The polarisation mode (6 true-shear components).
+ * \param out    OUT: the correction mode (6 true-shear components).
+ * \throws std::runtime_error If the reference acoustic tensor is singular
+ *         (unreachable for positive lambda0/mu0; loud, never garbage).
+ */
+void symbol_action(const SymbolContext& ctx, const int global[3],
+                   const double q[3], const std::complex<double> tau[6],
+                   std::complex<double> out[6]) {
+  // The difference symbols of the kind at this mode.
+  std::complex<double> km[3];
+  std::complex<double> ksm[3];
+  if (ctx.kind == GreenOperatorKind::WillotHEX1) {
+    for (int m = 0; m < kCartesianAxes; ++m) {
+      const int n = signed_mode(global[m], ctx.dims[m]);
+      km[m] = willot_k(n, ctx.dims[m], ctx.h[m]);
+      ksm[m] = willot_kstar(n, ctx.dims[m], ctx.h[m]);
+    }
+  } else {
+    for (int m = 0; m < kCartesianAxes; ++m) {
+      km[m] = std::complex<double>(0.0, q[m]);
+      ksm[m] = std::complex<double>(0.0, -q[m]);
+    }
+  }
+
+  // |k|^2 = k . k* = sum_m |k_m|^2 (real; exactly 0 at the DC mode).
+  double ksq = 0.0;
+  for (int m = 0; m < kCartesianAxes; ++m) {
+    ksq += std::norm(km[m]);
+  }
+
+  // ---- the k = 0 mode: zero, explicitly, BEFORE any division. The
+  // driver injects the applied mean strain after this call; the ordering
+  // is what makes <eps> = E exact.
+  if (ksq == 0.0) {
+    for (int a = 0; a < kSymComponents; ++a) {
+      out[a] = std::complex<double>(0.0, 0.0);
+    }
+    return;
+  }
+
+  // ---- the Continuum Nyquist convention (the control's DECLARED
+  // identity): the whole operator is replaced by the compliance there.
+  // WillotHEX1 never takes this branch (its symbol is real at q_m = pi --
+  // no convention needed).
+  if (ctx.kind == GreenOperatorKind::Continuum &&
+      is_nyquist_mode(global, ctx.dims)) {
+    for (int a = 0; a < kSymComponents; ++a) {
+      std::complex<double> corr{0.0, 0.0};
+      for (int b = 0; b < kSymComponents; ++b) {
+        corr -= ctx.compliance[a][b] * tau[b];
+      }
+      out[a] = corr;
+    }
+    return;
+  }
+
+  // ---- the equilibrium right-hand side, THROUGH THE DISPLACEMENT:
+  //   b_i = sum_j k*_j tau_ij.
+  // The stored set reconstructs the FULL symmetric tau (each shear
+  // component enters BOTH b rows); getting this fold wrong is the 2x trap
+  // of the file header.
+  std::complex<double> b[3] = {};
+  for (int c = 0; c < kSymComponents; ++c) {
+    const int i = kComponentCartesian[c][0];
+    const int j = kComponentCartesian[c][1];
+    b[i] += ksm[j] * tau[c];
+    if (i != j) {
+      b[j] += ksm[i] * tau[c];
+    }
+  }
+
+  // ---- the reference acoustic tensor A (the BACKWARD symbol on the
+  // stress slot -- the recorded deviation from the printed eq. (24) pair):
+  // A_ik = lambda0 k*_i k_k + mu0 (delta_ik |k|^2 + k_i k*_k).
+  std::complex<double> a[9];
+  for (int p = 0; p < kCartesianAxes; ++p) {
+    for (int s = 0; s < kCartesianAxes; ++s) {
+      a[3 * p + s] = ctx.lambda0 * ksm[p] * km[s] +
+                     ctx.mu0 * ((p == s ? ksq : 0.0) + km[p] * ksm[s]);
+    }
+  }
+
+  // NOT symmetric for the HEX1 symbols (A_pn = conj(A_np), but
+  // A_pn != A_np): a general complex 3x3 inverse, partial pivoting.
+  std::complex<double> ainv[9];
+  if (!invert_square(a, 3, ainv)) {
+    throw std::runtime_error(
+        "GreenOperator: singular reference acoustic tensor at global mode (" +
+        std::to_string(global[0]) + ", " + std::to_string(global[1]) + ", " +
+        std::to_string(global[2]) + ")");
+  }
+
+  // u = -A^{-1} b (A u = -b).
+  std::complex<double> u[3] = {};
+  for (int i = 0; i < kCartesianAxes; ++i) {
+    std::complex<double> acc{0.0, 0.0};
+    for (int m = 0; m < kCartesianAxes; ++m) {
+      acc += ainv[3 * i + m] * b[m];
+    }
+    u[i] = -acc;
+  }
+
+  // ---- eps_corr_(ij) = ( k_i u_j + k_j u_i ) / 2, the symmetrized
+  // displacement gradient (the 1/4 of eq. 24 obtained without any
+  // stored-contraction bookkeeping).
+  for (int c = 0; c < kSymComponents; ++c) {
+    const int i = kComponentCartesian[c][0];
+    const int j = kComponentCartesian[c][1];
+    out[c] = 0.5 * (km[i] * u[j] + km[j] * u[i]);
+  }
+}
+
 }  // namespace
 
 GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
@@ -397,6 +571,47 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
   // is stored, so there is nothing else to assemble here.
 }
 
+void GreenOperator::symbol(int gi, int gj, int gk,
+                          std::complex<double> out[36]) const {
+  if (gi < 0 || gi >= grid_.Nx || gj < 0 || gj >= grid_.Ny || gk < 0 ||
+      gk >= grid_.Nz) {
+    throw std::invalid_argument(
+        "GreenOperator::symbol: the GLOBAL mode indices must lie in [0, N) "
+        "along every axis (got (" +
+        std::to_string(gi) + ", " + std::to_string(gj) + ", " +
+        std::to_string(gk) + ") for a " + std::to_string(grid_.Nx) + " x " +
+        std::to_string(grid_.Ny) + " x " + std::to_string(grid_.Nz) +
+        " grid)");
+  }
+
+  const int dims[3] = {grid_.Nx, grid_.Ny, grid_.Nz};
+  const double h[3] = {grid_.dx, grid_.dy, grid_.dz};
+  SymbolContext ctx;
+  build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
+
+  const int global[3] = {gi, gj, gk};
+  // The physical wave numbers at that GLOBAL mode (the grid's tables are
+  // FFT-ordered by global index -- the M2 rule at the symbol level: the
+  // caller passes local + offset, and this indexing is the global one).
+  const double q[3] = {grid_.kx[static_cast<std::size_t>(gi)],
+                       grid_.ky[static_cast<std::size_t>(gj)],
+                       grid_.kz[static_cast<std::size_t>(gk)]};
+
+  // Column d of the 6x6 matrix: the action on the unit polarisation e_d.
+  // Row-major out[a*6+b], row = the correction component a, column = the
+  // polarisation component b (the header's contract). One assembly, two
+  // fronts: this is exactly the operator apply_operator applies per mode.
+  for (int d = 0; d < kSymComponents; ++d) {
+    std::complex<double> unit[6] = {};
+    unit[d] = std::complex<double>(1.0, 0.0);
+    std::complex<double> col[6];
+    symbol_action(ctx, global, q, unit, col);
+    for (int a = 0; a < kSymComponents; ++a) {
+      out[a * kSymComponents + d] = col[a];
+    }
+  }
+}
+
 void GreenOperator::apply_operator(
     const std::vector<Field<std::complex<double>>>& tau_hat,
     std::vector<Field<std::complex<double>>>& eps_corr_hat) const {
@@ -422,14 +637,11 @@ void GreenOperator::apply_operator(
   // of (lambda0_, mu0_) -- computed once per call, only for the kind that
   // declares the convention (see reference_compliance for why this is not
   // a constructor member).
-  double compliance[6][6] = {};
-  if (kind_ == GreenOperatorKind::Continuum) {
-    reference_compliance(lambda0_, mu0_, compliance);
-  }
-
   const int dims[3] = {grid_.Nx, grid_.Ny, grid_.Nz};
   const int off[3] = {grid_.ox0, grid_.oy0, grid_.oz0};
   const double h[3] = {grid_.dx, grid_.dy, grid_.dz};
+  SymbolContext ctx;
+  build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
 
   std::complex<double>* out[6];
   const std::complex<double>* tau[6];
@@ -453,112 +665,19 @@ void GreenOperator::apply_operator(
         const double q[3] = {grid_.kx_at(ii), grid_.ky_at(jj),
                              grid_.kz_at(kk)};
 
-        // The difference symbols of the kind at this mode.
-        std::complex<double> km[3];
-        std::complex<double> ksm[3];
-        if (kind_ == GreenOperatorKind::WillotHEX1) {
-          for (int m = 0; m < kCartesianAxes; ++m) {
-            const int n = signed_mode(global[m], dims[m]);
-            km[m] = willot_k(n, dims[m], h[m]);
-            ksm[m] = willot_kstar(n, dims[m], h[m]);
-          }
-        } else {
-          for (int m = 0; m < kCartesianAxes; ++m) {
-            km[m] = std::complex<double>(0.0, q[m]);
-            ksm[m] = std::complex<double>(0.0, -q[m]);
-          }
+        // The ONE per-mode assembly (symbol_action): the same function
+        // symbol() probes with the unit vectors, so the operator the Newton
+        // driver linearizes cannot drift from the operator applied here.
+        // The register copies are arithmetic-free: the sequence of floating
+        // operations is the original fused loop's, statement for statement.
+        std::complex<double> tau_mode[6];
+        for (int a = 0; a < kSymComponents; ++a) {
+          tau_mode[a] = tau[a][idx];
         }
-
-        // |k|^2 = k . k* = sum_m |k_m|^2 (real; exactly 0 at the DC mode).
-        double ksq = 0.0;
-        for (int m = 0; m < kCartesianAxes; ++m) {
-          ksq += std::norm(km[m]);
-        }
-
-        // ---- the k = 0 mode: zero, explicitly, BEFORE any division. The
-        // driver injects the applied mean strain after this call; the
-        // ordering is what makes <eps> = E exact.
-        if (ksq == 0.0) {
-          for (int a = 0; a < kSymComponents; ++a) {
-            out[a][idx] = std::complex<double>(0.0, 0.0);
-          }
-          continue;
-        }
-
-        // ---- the Continuum Nyquist convention (the control's DECLARED
-        // identity): the whole operator is replaced by the compliance
-        // there. WillotHEX1 never takes this branch (its symbol is real
-        // at q_m = pi -- no convention needed).
-        if (kind_ == GreenOperatorKind::Continuum &&
-            is_nyquist_mode(global, dims)) {
-          for (int a = 0; a < kSymComponents; ++a) {
-            std::complex<double> corr{0.0, 0.0};
-            for (int b = 0; b < kSymComponents; ++b) {
-              corr -= compliance[a][b] * tau[b][idx];
-            }
-            out[a][idx] = corr;
-          }
-          continue;
-        }
-
-        // ---- the equilibrium right-hand side, THROUGH THE DISPLACEMENT
-        // (the structural route the frozen header prescribes):
-        //   b_i = sum_j k*_j tau_hat_ij.
-        // The stored set reconstructs the FULL symmetric tau: each shear
-        // component (p, q), p != q, contributes to BOTH b_p (with k*_q)
-        // and b_q (with k*_p); a diagonal component enters one row only.
-        // Getting this fold wrong is the 2x trap of the file header.
-        std::complex<double> b[3] = {};
-        for (int c = 0; c < kSymComponents; ++c) {
-          const int i = kComponentCartesian[c][0];
-          const int j = kComponentCartesian[c][1];
-          b[i] += ksm[j] * tau[c][idx];
-          if (i != j) {
-            b[j] += ksm[i] * tau[c][idx];
-          }
-        }
-
-        // ---- the reference acoustic tensor A (see the file header; the
-        // BACKWARD symbol on the stress slot -- the recorded deviation
-        // from the printed eq. (24) pair):
-        // A_ik = lambda0 k*_i k_k + mu0 (delta_ik |k|^2 + k_i k*_k).
-        std::complex<double> a[9];
-        for (int p = 0; p < kCartesianAxes; ++p) {
-          for (int s = 0; s < kCartesianAxes; ++s) {
-            a[3 * p + s] = lambda0_ * ksm[p] * km[s] +
-                           mu0_ * ((p == s ? ksq : 0.0) + km[p] * ksm[s]);
-          }
-        }
-
-        // NOT symmetric for the HEX1 symbols (A_pn = conj(A_np), but
-        // A_pn != A_np): a general complex 3x3 inverse, partial pivoting.
-        std::complex<double> ainv[9];
-        if (!invert_square(a, 3, ainv)) {
-          throw std::runtime_error(
-              "GreenOperator::apply_operator: singular reference acoustic "
-              "tensor at global mode (" +
-              std::to_string(global[0]) + ", " + std::to_string(global[1]) +
-              ", " + std::to_string(global[2]) + ")");
-        }
-
-        // u = -A^{-1} b (A u = -b).
-        std::complex<double> u[3] = {};
-        for (int i = 0; i < kCartesianAxes; ++i) {
-          std::complex<double> acc{0.0, 0.0};
-          for (int m = 0; m < kCartesianAxes; ++m) {
-            acc += ainv[3 * i + m] * b[m];
-          }
-          u[i] = -acc;
-        }
-
-        // ---- eps_corr_(ij) = ( k_i u_j + k_j u_i ) / 2, the symmetrized
-        // displacement gradient: the two minor-pair averages of the
-        // derivation are exactly this symmetrization (the 1/4 of eq. 24),
-        // obtained without any stored-contraction bookkeeping.
-        for (int c = 0; c < kSymComponents; ++c) {
-          const int i = kComponentCartesian[c][0];
-          const int j = kComponentCartesian[c][1];
-          out[c][idx] = 0.5 * (km[i] * u[j] + km[j] * u[i]);
+        std::complex<double> out_mode[6];
+        symbol_action(ctx, global, q, tau_mode, out_mode);
+        for (int a = 0; a < kSymComponents; ++a) {
+          out[a][idx] = out_mode[a];
         }
       }
     }
