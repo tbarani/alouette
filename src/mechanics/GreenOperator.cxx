@@ -601,10 +601,17 @@ double GreenOperator::residual_norm2_local(
   // residual instead of being hidden by judging the control against its
   // own continuum equilibrium.
   //
-  // The row range is i = 1..d (the derivation: in a 2D run the third row
-  // is absent); in 3D the three equilibrium rows. The C0:eps trace
-  // carries eps_zz even at d = 2 (generalized plane strain: sigma_11 =
-  // lambda0 (eps_xx + eps_yy + eps_zz) + 2 mu0 eps_xx).
+  // The row range is ALL THREE FORCE ROWS always: the equilibrium
+  // sigma_ij,j = 0 has one row per force direction, and in a 2D
+  // generalized-plane-strain run the x3 row (k*_0 sigma_13 + k*_1
+  // sigma_23 = 0) IS the anti-plane equilibrium — omitting it made the
+  // anti-plane loads converge vacuously after one iteration (found by
+  // the m5.antiplane_reduction gate, 2026-10-17; the operator itself was
+  // proven correct by forcing the iteration count). The divergence
+  // COLUMNS run over the axes only (j = 0..d-1; at d = 2 the kz = 0
+  // symbols vanish anyway). The C0:eps trace carries eps_zz even at
+  // d = 2 (generalized plane strain: sigma_11 = lambda0 (eps_xx +
+  // eps_yy + eps_zz) + 2 mu0 eps_xx).
   //
   // The local sum below is serial; the caller does the MPI_Allreduce and
   // the normalisation by the mean stress (Parseval under the unnormalised
@@ -633,7 +640,7 @@ double GreenOperator::residual_norm2_local(
         // (C0:eps)_ij = lambda0 (eps_xx + eps_yy + eps_zz) delta_ij
         //               + 2 mu0 eps_ij   (true tensor shear components).
         const std::complex<double> trace = e[0] + e[1] + e[2];
-        for (int i = 0; i < d_; ++i) {
+        for (int i = 0; i < kCartesianAxes; ++i) {
           std::complex<double> r{0.0, 0.0};
           for (int j = 0; j < d_; ++j) {
             const int c = kPairToComponent[i][j];

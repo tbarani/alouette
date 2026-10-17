@@ -753,6 +753,108 @@ set_tests_properties(m4.rank_invariance_4 PROPERTIES
 # converged=no, so it FAILS this gate, not merely its tolerance.
 alouette_add_m4_gate(test_m4_anisotropic_monitor)
 
+# --- the M5 gates (docs/DESIGN_M5_ELASTICITY.md sec 6) ----------------------
+# The laminate family: the exact closed form (zero interface corrections,
+# sec 3(b) v3 -- the voxel-centered sampling), the teeth (the free-entry face
+# sampling must pass the scalars and FAIL the coupling loads), the anti-plane
+# reduction (the M4 continuation proof), and the monitor-equilibrium pin (the
+# gate the review proved necessary: the laminate PROVABLY cannot referee the
+# eq. (24) transposition class, because both candidate assemblies coincide
+# identically on the laminate's 1D spectral support; eta can). Serial gates:
+# the fixtures are local-slab and the driver's reductions are global.
+add_executable(test_m5_laminate test_m5_laminate.cxx)
+target_link_libraries(test_m5_laminate PRIVATE alouette_core)
+add_dependencies(test_m5_laminate alouette_core)
+target_include_directories(test_m5_laminate PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.laminate_exact COMMAND test_m5_laminate exact)
+add_test(NAME m5.laminate_teeth COMMAND test_m5_laminate teeth)
+add_test(NAME m5.antiplane_reduction COMMAND test_m5_laminate antiplane)
+add_test(NAME m5.monitor_equilibrium COMMAND test_m5_laminate monitor)
+set_tests_properties(m5.laminate_exact m5.laminate_teeth
+  m5.antiplane_reduction m5.monitor_equilibrium
+  PROPERTIES TIMEOUT 300)
+
+# The M5 rank invariance (the m4.rank_invariance pattern): the PLAIN scheme
+# at a FIXED iteration count is bit-identical across np -- the k = 0-owner
+# and global-offset discipline (v3: the tensor path has no halos, so this is
+# the decomposition edge case the three_d gate also exercises). np=1 writes
+# the anchor into the working directory; np=2/4 compare against it
+# (RUN_SERIAL + LABELS mpi: concurrent mpirun launches exhaust OpenMPI's
+# slots, the two-phase default's contract).
+add_executable(test_m5_rank test_m5_rank.cxx)
+target_link_libraries(test_m5_rank PRIVATE alouette_core)
+add_dependencies(test_m5_rank alouette_core)
+target_include_directories(test_m5_rank PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.rank_invariance_1
+  COMMAND test_m5_rank ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
+set_tests_properties(m5.rank_invariance_1 PROPERTIES
+  FIXTURES_SETUP m5_rank_anchor TIMEOUT 300 LABELS mpi)
+add_test(NAME m5.rank_invariance_2
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m5_rank>
+          ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
+set_tests_properties(m5.rank_invariance_2 PROPERTIES
+  FIXTURES_REQUIRED m5_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+add_test(NAME m5.rank_invariance_4
+  COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_m5_rank>
+          ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
+set_tests_properties(m5.rank_invariance_4 PROPERTIES
+  FIXTURES_REQUIRED m5_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+
+# The M5 Eshelby + checkerboard gates: the dilute-inclusion reference (the
+# oracle-pinned closed forms, dimension-dispatched, the builder's own mutual
+# assembly-vs-closed-form assert as the transcription proof) and the
+# local-field oscillation index (the interface band, the 2h neighbour mean,
+# the RATIO criterion -- the laminate PROVABLY cannot referee the operator's
+# transposition class; the monitor and the local-field index can).
+add_executable(test_m5_eshelby test_m5_eshelby.cxx)
+target_link_libraries(test_m5_eshelby PRIVATE alouette_core)
+add_dependencies(test_m5_eshelby alouette_core)
+target_include_directories(test_m5_eshelby PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.eshelby COMMAND test_m5_eshelby dilute)
+add_test(NAME m5.checkerboard COMMAND test_m5_eshelby checkerboard)
+set_tests_properties(m5.eshelby m5.checkerboard PROPERTIES TIMEOUT 600)
+
+# The M5 bounds family: the Hashin-Shtrikman bounds (with the opposite-sign
+# contrast pair -- the case the scalar stability heuristic cannot speak to),
+# the contrast-1e4 iteration statistic, the Continuum negative control (its
+# Nyquist convention declared in the operator), the C* symmetries (major and
+# minor), and the k = 0 bookkeeping.
+add_executable(test_m5_bounds test_m5_bounds.cxx)
+target_link_libraries(test_m5_bounds PRIVATE alouette_core)
+add_dependencies(test_m5_bounds alouette_core)
+target_include_directories(test_m5_bounds PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.hs_bounds COMMAND test_m5_bounds hs)
+add_test(NAME m5.contrast_1e4 COMMAND test_m5_bounds contrast)
+add_test(NAME m5.classical_negative_control COMMAND test_m5_bounds classical)
+add_test(NAME m5.symmetry COMMAND test_m5_bounds symmetry)
+add_test(NAME m5.mean_strain COMMAND test_m5_bounds mean_strain)
+set_tests_properties(m5.hs_bounds m5.contrast_1e4
+  m5.classical_negative_control m5.symmetry m5.mean_strain
+  PROPERTIES TIMEOUT 900)
+
+# The M5 3D gates: the 3D laminate (the closed form is dimension-agnostic)
+# and the 3D sphere (the 3D dilute and HS references), with the np = 2 entry
+# putting the interface ON the slab boundary -- the decomposition edge case
+# (v3: the tensor path has no halos, so the teeth are the k = 0-owner and
+# the global-offset discipline). 64^3 x six components x six loads is the
+# sizing; the long timeout is measured, not guessed.
+add_executable(test_m5_three_d test_m5_three_d.cxx)
+target_link_libraries(test_m5_three_d PRIVATE alouette_core)
+add_dependencies(test_m5_three_d alouette_core)
+target_include_directories(test_m5_three_d PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.three_d COMMAND test_m5_three_d)
+set_tests_properties(m5.three_d PROPERTIES TIMEOUT 1800)
+add_test(NAME m5.three_d_2
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m5_three_d>
+          ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(m5.three_d_2 PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+  LABELS mpi)
+
 # --- the voxel-input gates (docs/DESIGN_VOXEL_INPUT.md sec 5) ---------------
 # One binary per gate file, argv-selected modes (the house pattern). The
 # serial reader is MPI-free (D1), so only the mpirun entries carry

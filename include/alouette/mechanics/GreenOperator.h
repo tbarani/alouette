@@ -176,7 +176,12 @@ class GreenOperator {
   /**
    * \brief Accumulate the LOCAL sum of |r_hat|^2, where
    *        r_i(q) = sum_j k*_j ( tau_hat_ij + (C0:eps_hat)_ij )
-   *        is the spectral stress divergence. THE SYMBOLS ARE ALWAYS THE
+   *        is the spectral stress divergence — i runs over ALL THREE
+   *        FORCE ROWS always (the x3 row IS the anti-plane equilibrium,
+   *        live in 2D generalized plane strain; omitting it made the
+   *        anti-plane loads converge vacuously — found by the
+   *        m5.antiplane_reduction gate, 2026-10-17), j over the axes.
+   *        THE SYMBOLS ARE ALWAYS THE
    *        HEX1 BACKWARD PHYSICAL SYMBOLS (willot_kstar), INDEPENDENT OF
    *        THE OPERATOR KIND -- exactly as M4 fills its sym_res_
    *        unconditionally: the monitor judges the DISCRETE equilibrium,

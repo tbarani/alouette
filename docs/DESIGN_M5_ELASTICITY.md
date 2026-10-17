@@ -286,6 +286,18 @@ derivation is recorded here in full because its outcome *simplifies* the design:
   the tensor law as the negative control: it PASSES the series/parallel scalars (exact,
   as in M4) and FAILS the coupling loads at `O(1/N)` — measured, then pinned. The
   teeth bite on exactly the component that forced the structure choice.
+  **The teeth' blindness condition, measured (2026-10-17): the `C*_{1122}` deviation
+  vanishes IDENTICALLY whenever the two phases share a Poisson ratio** — the gate
+  fixer's algebra: at the E22 fixed point the deviation reduces to the interface
+  voxels' `(L-lam1)/(lam1+2 mu1) + (L-lam2)/(lam2+2 mu2)`, zero iff
+  `mu1/lam1 = mu2/lam2` — so the nu = 0.25 fixture AND a proportionally-scaled
+  nu != 0.25 pair are both blind on that entry (the orchestrator's original
+  "lam != mu un-blinds it" premise was wrong, refuted by measurement at 4.88e-16);
+  only a MIXED-nu pair bites. The gate therefore runs FOUR legs: the nu = 0.25 blind
+  boundary (the degeneracy derivation recorded), the nu = 0.25 deviations, the
+  proportional-nu still-blind leg (asserting the measured identity — the honest
+  negative control's negative control), and the mixed-nu leg where all three
+  coupling entries deviate, `C*_{1122}` included.
 
 **(c) The Nyquist convention is part of each operator's definition.** The *Continuum*
 control needs it, and the mechanism is recorded (oracle-verified): the reality pairing
@@ -409,6 +421,46 @@ assembly is a 3×3 inverse plus ~hundreds of flops, noise against the transforms
 a consequence of §3b v3, and a second one: the tensor linear path needs **no face
 precompute and no halo exchange at all**.
 
+**(i) The checkerboard index refutation (2026-10-17) and the v2.** The pre-registered
+2h-neighbour-mean index measured, on the interface band, the *physical* jump:
+X ~ jump/(2*||eps||) ~ 0.43-0.45 for both schemes (the model reproduces the measured
+0.4475 to 6%), so the scheme difference — the gate's object — was a few-percent
+perturbation under an O(1) physical floor, and the ratio inverted (the Continuum kind
+measures smoother because its spectral-collocation fixed point *is* the smoother
+object: the implemented Nyquist convention G=(C0)^{-1} is Willot's own measured-smoother
+choice (eq. 14 vs 15), and its band field's 2h deficit is its error — proven by its
+eta-floor of ~4.6e-2 under the discrete monitor at its own stagnated fixed point). The
+paper refutes the v1's premise twice over: its oscillations are documented at chi=10^3
+at a singular square corner (not the chi=10 disk), and it states the oscillations
+*survive local averaging* — the v1's S operator is precisely the averaging the artifact
+survives. The finding is an **index-validity** finding, not a thin-ratio one: the v2
+measures the inclusion-interior deviation from the *exactly uniform* analytical
+interior (`eps_int = A:E`, the classical circular-inhomogeneity result — zero physical
+content by construction, the mask at Chebyshev distance >= 2 so every strain stencil
+plus one bond of margin lies fully inside the phase), which is the paper's own
+inside-the-inclusion artifact observation (secs. 5.1/5.2: "checkerboard patterns in the
+inclusion", "oscillations ... close to the interface", "greatly reduced by G^W") made
+quantitative, at the highest contrast where both direct schemes stagnate (the scan
+{10..1000} with the stagnation contract; the Continuum's stopping criterion is
+stagnation, NEVER the discrete eta — its 4.6e-2 floor is itself the recorded
+moderate-contrast violation of the discrete equilibrium). The fixture: the DISK at
+f2 ~ 20% (r ~ 16 voxels, an interior mask of ~600 voxels), the load the paper's own
+eq. (42) pure in-plane shear. The general lesson is the house rule the thermal monitor
+already taught — *the reference must share the bookkeeping of the thing measured*: the
+v1's reference (the 2h-smooth field) shared its bookkeeping with the jump, so the
+index rewarded the continuum's diffused wrongness; the v2's reference has no physical
+structure at all on the mask, so every bit of it is numerical. **The v2's first
+measurement (2026-10-17): the criterion MET.** At the pinned chi=1000 (the highest
+stagnating contrast of the scan) the ratios are 9.41 / 9.41 / 9.50 against the
+pre-registered R=3 (the oracle's expected 3-10 band reproduced; the ratio rises
+monotonically through the scan, 3.01 at chi=100), HEX1's interior deviation 0.28% of
+E, and the Continuum's eta-floor rises 0.158 -> 1.566 across the scan — the
+moderate-contrast discrete-equilibrium violation growing with contrast, the free
+datum the negative control cannot provide. One pre-register-then-pin event came with
+it: the stagnation bound 1e-15 was inside the roundoff floor of a max over 6x4096
+values; pinned at 1e-12 (>= 2.6x above every measured verdict), the pre-registration
+kept verbatim and the rationale printed by the gate.
+
 ## 4. Gap analysis: what the code has, what it lacks
 
 **Present and reused as-is:** the c2c FFT layer and heFFTe pencil decomposition with
@@ -470,6 +522,25 @@ piece that proved shared moves into `core/`. The extraction is under a **bit-ide
 contract**: `thermal/` is closed and pinned, so the refactor replaced ThermalCell's
 inline patterns with helper calls and every m4 gold sample had to reproduce to the
 printed digit (the pre-refactor baseline was captured and diffed).
+
+**D1 amendment (2026-10-17, by user direction): the `homogenization/` umbrella.** Both
+cell-solver modules are one method family — `thermal/` and `mechanics/` contain nothing
+but the steady cell problems, and the `thermal/` name becomes genuinely ambiguous the
+moment the phase-field thermal model migrates into it (the M4 note already flagged that
+migration as possible) or M6 couples `lambda(phi)`. By user direction the two modules
+move under **`homogenization/`** with the physics subfolders kept —
+`include/alouette/homogenization/{thermal,mechanics}/`, the namespaces mirroring
+(`alouette::homogenization::thermal`; three levels, the `core::cell` precedent) —
+because a flat umbrella would collide the two `GreenOperator` classes and the two
+public `GreenOperatorKind` enums, and the subfolder form needs NO class or enum renames
+through the closed M4 surface and NO Python-binding API change. `materials/` stays a
+top-level sibling (named by role, like `core/`; its property path serves frontends, not
+only the cells). **Sequencing: the move is a DEDICATED MECHANICAL COMMIT at the next
+boundary** — after the in-flight gate swarm lands green, whose files write against the
+current paths and are re-included by the move — so the full suite re-run plus the m4
+gold diff PROVE the no-behavior-change claim (the same bit-identity-baseline discipline
+as the `core::cell` extraction). The plan's §5 tree is amended in that commit (the
+record-not-reinterpret rule; the M4-D1 precedent).
 
 **D2 — the default operator is HEX1** (the `W`/forward-backward scheme, the exact
 continuation of the gated M4 scalar operator); the **Continuum** operator is the
@@ -631,17 +702,17 @@ Multi-rank entries carry `LABELS mpi` (the AGENTS.md label contract).
 |---|---|---|---|
 | `m5.antiplane_reduction` | 2D medium whose only stiffness is the anti-plane shear, `C_1313 = C_2323 = 2 mu` in the symmetric storage (stated, so the fixture is unambiguous) — an anisotropic C, so the fixture rides the LAW path with a test-local law (the built-in path is isotropic v1) | the analytic laminate anchors (the §3a origin-node reduction reproduces them exactly; M4's scalar path does too — the recorded §3b difference is not claimed at disk level) | the tensor path lands on the analytic values to the solve tolerance from the same noisy start — the symbol-table continuation proof; the block's `1/2` bookkeeping (§3a) is asserted, never "corrected" |
 | `m5.laminate_exact` | voxel-aligned 2- and 5-layer laminates, contrasts 10/100/1e4, the series/parallel load sets **and the coupling loads** (`E = (0, E22, 0)` and relatives) | the full 6×6 continuum laminate stiffness computed in-test from the 1D reduced system (§3b) | GOLD on EVERY component — the §3b v3 theorem says zero interface corrections, so the pinning should land near roundoff, and the pin RECORDS where it landed (an index/sign error in the operator assembly cannot hide here) |
-| `m5.laminate_teeth` | the same with the **harmonic-FACE** variant compiled in (the M4-style bond sampling — the rejected structure) | must PASS the series/parallel scalars and FAIL the coupling loads at `O(1/N)` | the D3 negative control, biting on exactly the component that forced the structure choice |
+| `m5.laminate_teeth` | the harmonic-FACE variant compiled in (the M4-style bond sampling — the rejected structure), FOUR legs: the nu=0.25 blind boundary, the nu=0.25 deviations, the proportional-nu still-blind leg, the MIXED-nu leg (nu=0.25 vs 0.3) | must PASS the series/parallel scalars; `C*_{2222}`/`C*_{3322}` deviate on every leg, `C*_{1122}` deviates ONLY on the mixed-nu leg (the equal-nu blindness, section 3(b)) | the D3 negative control, biting on exactly the component that forced the structure choice — with its own blindness condition derived and gated |
 | `m5.eshelby` | single cylinder (2D) / sphere (3D), `phi <= 2%`, contrast 10 | §3e dilute formula, dimension-dispatched | GOLD relative to the dilute estimate; tolerance pinned after measurement; two resolutions print the measured order |
-| `m5.checkerboard` | the Eshelby fixture | the index `X = ||eps − S(eps)||_2 / ||eps||_2` (per component; `S` the 2h neighbour mean) evaluated **on the interface band** (voxels with a different-phase neighbour, computed from the fixture) | `X` is pre-registered by formula *before* the run; the criterion is the **ratio** `X_continuum / X_hex1 >= R`, `R` pre-registered at >= 3 and pinned by the first measurement; HEX1's own `X` also below a pinned absolute bound; Willot 2015 §5 is the defense of the direction, the ratio is its defensible form |
+| `m5.checkerboard` | the DISK at `f2 ~ 20%` (`r ~ 16` voxels — the v2 needs the exactly-uniform interior; the square's singular corner is the physical contamination the v1 died of), the contrast the highest at which BOTH direct schemes stagnate (the scan {10, 30, 100, 300, 1000}; the stagnation contract `<= 1e-15` over a 100-iteration continuation), the load the paper's own eq. (42) pure in-plane shear | the v2 index: the inclusion-INTERIOR uniformity deviation `X_c = \|\|eps_c − <eps_c>_mask\|\|_2 / \|\|E_c\|\|`, the mask = the inclusion voxels whose Chebyshev-2 ball lies fully in the phase (every strain stencil plus one bond of margin) — ZERO physical content BY CONSTRUCTION (the exact interior is the uniform `A:E`; sec 3(i); the paper's inside-the-inclusion artifact made quantitative) | the ratio `X_continuum / X_hex1 >= 3` pre-registered, pinned by the first measurement at the pinned contrast; the stagnation contract for BOTH solves (the Continuum's stopping is stagnation, NEVER the discrete eta — its eta-floor ~ 4.6e-2 recorded as a gate output, the moderate-contrast discrete-equilibrium violation); HEX1's absolute bound re-pinned from the measurement (the v1's 0.5 does not carry — a different quantity); the v1 attempt kept in the test header as the refuted pre-registration with its evidence |
 | `m5.hs_bounds` | sphere/random two-phase, contrasts 10/100/1e4 x both phases stiffer **including one opposite-sign contrast pair (`lambda` up, `mu` down)** | §3f 3D and 2D bounds | strict inside, all loads; the evaluator carries the collapse and dilute-consistency asserts (§3f) |
-| `m5.contrast_1e4` | sphere, contrast 1e4 | finite iteration counts at high contrast | `n(1e4) <= 3 n(100)`, pinned after measurement (the m4 statistic) |
+| `m5.contrast_1e4` | the disk, contrasts 100 / 1e4 / 1e5 / 1e6 (the saturation probe) | finite iteration counts at high contrast — Willot's finite-at-infinity claim | the m4 SCALAR statistic (`<= 3`) was REFUTED by the tensor's measurement (4.1288 — the two-constant in-plane conditioning does not follow the scalar proxy) and RE-PINNED at 4.5, with the saturation CO-GATED in the same run: r1=4.13 (100→1e4), r2=1.29 (1e4→1e5), r3=1.04 (1e5→1e6) — the count essentially flat by 1e6, the increments collapsing toward ~1300; the refuted pre-registration kept verbatim in the gate's record |
 | `m5.classical_negative_control` | sphere, contrast 1e4, `GreenOperatorKind::Continuum` | Willot 2015 §5-6: ringing + slow/diverging | must FAIL to reach the tolerance in budget, **with the §3c `q_i = pi` convention declared in the code**; its contrast-100 count recorded |
 | `m5.symmetry` | sphere, contrast 100 | §2 self-adjointness | the major bound `|C*ij,kl − C*kl,ij| <= C eta_final C_scale` (`C` pinned after measurement, the m4.symmetry form) **and the minor asserts** `C*ij,kl = C*ji,kl = C*ij,lk` |
 | `m5.mean_strain` | any | §2 | `< eps > = E` to roundoff, `G'(0) = 0` asserted |
 | `m5.monitor_equilibrium` | the disk/sphere fixture with phases at `nu != 0.25` (so `lambda0 != mu0` — the `nu = 0.25` convention is BLIND to the eq. (24) transposition class) | the monitor's own floor (the `m4.anisotropic_monitor` precedent) | `eta_final` below the pre-registered floor (pin after measurement) — the gate for the two measured error classes (the shear-column factor 2: residual 0.43; the eq. (24) transposition: 8.3e-2) which `m5.laminate_exact` PROVABLY cannot referee: both candidate assemblies coincide identically on the laminate's 1D spectral support |
 | `m5.rank_invariance_{1,2,4}` | sphere, plain scheme, fixed iteration count | the M2/M8 pattern | fields bit-identical; `C*` to 1e-12 (the documented `MPI_Allreduce` caveat) |
-| `m5.three_d` | 3D laminate + 3D sphere 64³ | 2D analogues + §3e/f in 3D | same criteria; at least one `np = 2` run puts the interface on the slab boundary (the halo teeth) |
+| `m5.three_d` | 3D laminate + 3D sphere 64³ | 2D analogues + §3e/f in 3D | same criteria; at least one `np = 2` run puts the interface ON the slab boundary (the decomposition edge case — v3: the tensor path has no halos, so the teeth are the k = 0-owner and global-offset discipline, not a stencil exchange) |
 | `mgis.adapter_contract` | the checked-in behaviours | §3g-iii | load/integrate/update on the **single 1:1 manager**; **pointer-identity borrow proof** on gradients/forces/tangent; the measured conventions pinned as identity tests (`Temperature` required; `sigma_xy = 2 mu eps_xy`; `K` 6×6 with `K[21] = 2 mu`; strides 6/6/36); PlaneStrain mapping (4-component order `(xx, yy, zz, xy)`, `eps_zz = 0`) and that **MGIS PlaneStrain cannot express the anti-plane loads** — a permanent hypothesis limitation, recorded (§9); `update` direction verified; the `STRICT` out-of-bounds policy and per-call status check; the refusals (missing library/behaviour, unsupported hypothesis) named |
 | `m5.mgis_elastic` | the two-phase sphere, `Elasticity.mfront` through `MgisLaw` | the built-in path | `C*` agrees to the solve tolerance — the plan's "MFront elastic reproduces the linear result" |
 | `m5.mgis_conductivity` | (thermal, the M4 material) the laminate fixture + a `T0`-dependent law | the direct `lambda` field | the table case is **exact** (roundoff) against the direct path and lands on the `m4.laminate_2d` anchors; the `T0`-varying case matches a directly computed field; an out-of-bounds argument refuses through the policy |
