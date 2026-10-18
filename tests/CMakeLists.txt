@@ -912,6 +912,45 @@ if(ALOUETTE_WITH_MGIS)
     m5.j2_uniaxial PROPERTIES TIMEOUT 900)
 endif()
 
+# --- the M6 gates (docs/DESIGN_M6_PIPELINE.md sec 6) ------------------------
+# The composite-voxel + pipeline family. All serial for v1 (the 2D-first
+# discipline; the multi-rank mirrors follow once the 2D family is green, the
+# note sec 9). The argv modes follow the house pattern.
+add_executable(test_m6_rule test_m6_rule.cxx)
+target_link_libraries(test_m6_rule PRIVATE alouette_core)
+add_dependencies(test_m6_rule alouette_core)
+target_include_directories(test_m6_rule PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m6.laminate_rule COMMAND test_m6_rule laminate)
+add_test(NAME m6.normal_spectral COMMAND test_m6_rule normal)
+set_tests_properties(m6.laminate_rule m6.normal_spectral PROPERTIES TIMEOUT 300)
+
+add_executable(test_m6_maps test_m6_maps.cxx)
+target_link_libraries(test_m6_maps PRIVATE alouette_core)
+add_dependencies(test_m6_maps alouette_core)
+target_include_directories(test_m6_maps PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m6.scalar_maps COMMAND test_m6_maps)
+set_tests_properties(m6.scalar_maps PROPERTIES TIMEOUT 600)
+
+add_executable(test_m6_pipeline test_m6_pipeline.cxx)
+target_link_libraries(test_m6_pipeline PRIVATE alouette_core)
+add_dependencies(test_m6_pipeline alouette_core)
+target_include_directories(test_m6_pipeline PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m6.pipeline_endtoend COMMAND test_m6_pipeline)
+set_tests_properties(m6.pipeline_endtoend PROPERTIES TIMEOUT 1800)
+
+add_executable(test_m6_composite test_m6_composite.cxx)
+target_link_libraries(test_m6_composite PRIVATE alouette_core)
+add_dependencies(test_m6_composite alouette_core)
+target_include_directories(test_m6_composite PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m6.composite_vs_threshold COMMAND test_m6_composite vs_threshold)
+add_test(NAME m6.elastic_composite COMMAND test_m6_composite elastic)
+set_tests_properties(m6.composite_vs_threshold m6.elastic_composite
+  PROPERTIES TIMEOUT 1800)
+
 # --- the voxel-input gates (docs/DESIGN_VOXEL_INPUT.md sec 5) ---------------
 # One binary per gate file, argv-selected modes (the house pattern). The
 # serial reader is MPI-free (D1), so only the mpirun entries carry

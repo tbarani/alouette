@@ -49,6 +49,18 @@ target_include_directories(alouette_core
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
+# The M6 composite-voxel module (docs/DESIGN_M6_PIPELINE.md D1): the
+# phase-field-to-property precompute + the laminate law. Globs like
+# materials/ (CONFIGURE_DEPENDS): the sources arrive with the implementation
+# waves, and the glob keeps the configure green through the window. Depends
+# on core + fft only (D1, R14a) -- never the solvers; the solvers consume
+# its output as plain property fields / a LocalLaw.
+file(GLOB ALOUETTE_COMPOSITE_SOURCES CONFIGURE_DEPENDS
+     homogenization/composite/*.cxx)
+if(ALOUETTE_COMPOSITE_SOURCES)
+  target_sources(alouette_core PRIVATE ${ALOUETTE_COMPOSITE_SOURCES})
+endif()
+
 # The MFront/MGIS constitutive interface (M5 D10): materials/ compiles into
 # alouette_core ONLY under ALOUETTE_WITH_MGIS=ON. The glob means the sources
 # arrive with the adapter, never a stub. The link is PUBLIC -- materials/

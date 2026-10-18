@@ -30,10 +30,13 @@ interface) is implemented and gated (see "Python interface (M8)" below and
 microstructure input (the Mérope path, pre-M5) is implemented, gated and bound to Python (see
 "Voxel input" below and `docs/DESIGN_VOXEL_INPUT.md` §11). M5 (elastic homogenization, with
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
-+ MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). `ctest` is 135/135 in the default
-tree (the two-phase default; the MGIS entries do not exist under `ALOUETTE_WITH_MGIS=OFF`)
-and 141/141 under `ALOUETTE_WITH_MGIS=ON` (a separate `build-mgis/` tree, the six MGIS gates
-included), zero warnings under `-Wall -Wextra`, Doxygen warning-clean in both trees.
++ MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
+effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 141/141 in the default
+tree (the two-phase default: the 135 base entries + the six M6 gates; the MGIS entries do
+not exist under `ALOUETTE_WITH_MGIS=OFF`) and 147/147 under `ALOUETTE_WITH_MGIS=ON` (a
+separate `build-mgis/` tree, the six MGIS gates and the six M6 gates included), zero
+warnings under `-Wall -Wextra`, Doxygen warning-clean in both trees.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -307,21 +310,23 @@ If the license ever changes to permissive, switch heFFTe to `stock`/`+mkl` and d
 
 ## Architecture
 
-- `core → fft → models|homogenization{thermal,mechanics}|materials → time → io → cli`;
+- `core → fft → models|homogenization{thermal,mechanics,composite}|materials → time → io → cli`;
   codegen in `tools/codegen_free_energy.py`, free-energy declarations in `free_energies/*.json`.
   `homogenization/thermal` is M4 (the steady scalar cell solver; see "M4 homogenization"
   below); `homogenization/mechanics` is M5 (the tensor cell solver + the `LocalLaw`
-  seam); `materials/` is M5's MFront/MGIS adapter — the constitutive interface shared
-  by both cell solvers and the frontends, compiled only under
-  `ALOUETTE_WITH_MGIS=ON` (absent from the default tree by design, D10). The umbrella
-  is the 2026-10-17 move: both modules are one method family, and
+  seam); `homogenization/composite` is M6 (the phase-field → property precompute + the
+  laminate law — the material-field construction both cell solvers consume; depends on
+  `core` + `fft` only, never the solvers); `materials/` is M5's MFront/MGIS adapter —
+  the constitutive interface shared by both cell solvers and the frontends, compiled
+  only under `ALOUETTE_WITH_MGIS=ON` (absent from the default tree by design, D10).
+  The umbrella is the 2026-10-17 move: both modules are one method family, and
   the physics subfolders are kept because a flat form would collide the two
   `GreenOperator` classes and the two public `GreenOperatorKind` enums — the recorded
   decision is the D1 amendment in `docs/DESIGN_M5_ELASTICITY.md`. The tree today is
-  `core`, `fft`, `models`, `homogenization` (`thermal` + `mechanics`), `materials`
-  (ON only), `time`, `io`, `cli`, `python` (M8: a leaf that links the whole core,
-  never the reverse — no `pybind11.h` outside `src/python/`, and the module never
-  includes `HeffteBackend.h`).
+  `core`, `fft`, `models`, `homogenization` (`thermal` + `mechanics` + `composite`),
+  `materials` (ON only), `time`, `io`, `cli`, `python` (M8: a leaf that links the
+  whole core, never the reverse — no `pybind11.h` outside `src/python/`, and the
+  module never includes `HeffteBackend.h`).
 - **3D is the general case; 2D is `Nz = 1`.** One integrator, one codegen and one FFT layer
   serve both. heFFTe models 2D as 3D with one plane, and for `Nz=1` the z-gradient and `kz`
   vanish, so 2D stays bit-identical.
@@ -996,6 +1001,53 @@ compound `<Material>_<Law>` name).
 - `scripts/report_m5.sh [build-dir]` writes `m5_results.json` in the M3 pattern for
   either tree (the MGIS entries record `not_configured` under OFF, the untested surface
   with its reasons in both).
+
+## M6 (the pipeline) (`homogenization/composite/`)
+
+The microstructure → effective-properties loop the plan's title states: a phase-field
+microstructure evolves, and at each snapshot its effective properties are measured
+(`lambda*(t)` through the M4 scalar cell; `C*` through the M5 tensor cell). The
+coupling is POST-HOC — one-directional: the phase field drives the material-property
+fields, never the reverse — and the solvers are unchanged as solvers: the composite
+voxel is, in the literature's own words, ONLY a material property modification. The
+interface-crossing voxels carry the rank-one LAMINATE rule (after
+Lendvai–Kabel–Schneider 2026), not a mixture average, with the fraction by the LEVER
+RULE over the model's coexistence pair `(c1, c2)` — **never the raw `[0,1]` reading**
+(the house's gate models have wells at ±1 and 0.3/0.7; a naive reading produces
+smooth, plausible-looking, WRONG composites, the M3-kernel class) — and the normal
+from the SPECTRAL gradient (exact, NO halo; AGENTS.md's "no ghost layers for
+spectral operators" stands unbroken). The sub-floor fallback voxels are loud and
+counted (the results-JSON tripwire).
+
+- **The API**: `PhaseFieldMap(grid, comm, c1, c2)` → `compute(phi)` → the
+  `InterfaceGeometry` (the lever fraction + the spectral normal + the GLOBAL
+  band/fallback counts) → `scalar_property(geometry, ScalarMap, lam1, lam2)` (the
+  four maps: Threshold / HInterpolation / ReussMixture / VoigtMixture — the
+  ranking MEASURED by `m6.scalar_maps`, never assumed) or the
+  `LaminateLaw(geometry, lam1, mu1, lam2, mu2)` on the M5 `LocalLaw` seam (the
+  anisotropic per-voxel `C*` assembled once at construction; the pure-phase voxels
+  bitwise-identical to `IsotropicLaw`).
+- **The gates** (six, all green): `m6.laminate_rule` (the three-way `C*` agreement
+  at 1.5e-16 — the implementation vs BOTH independent reference forms; the `+NNNN`
+  sign trap as a refusing test), `m6.normal_spectral` (the R1 pin, the
+  independent-transform anchors, the honest grid-limited analytic bounds),
+  `m6.scalar_maps` (the derived order on the controlled fixture, measured on the
+  cell values), `m6.pipeline_endtoend` (the CH spinodal → `lambda*(t)` with the
+  per-map envelopes, the plateau, the bit-exact checkpoint round-trip),
+  `m6.composite_vs_threshold` (the plan's claim: the factors 13.99 at 64² / 8.50
+  at 128² against the ≥2× floor), `m6.elastic_composite` (the tilted-laminate
+  factors 6105–97560 against the exact closed form).
+- **The claim shape** (pre-registered per the literature, sec 3.2 of the note): the
+  composite benefit is a CONSTANT-FACTOR error reduction (0.5–2 orders measured),
+  NOT a higher convergence order and NOT fewer solver iterations — and the
+  map-vs-map comparison can move the iteration counts (the R6 record: P3/P8's
+  unchanged-iteration claim is the same-microstructure filter comparison, not the
+  map comparison).
+- `scripts/report_m6.sh [build-dir]` writes `m6_results.json` (the M3 pattern) for
+  either tree. BM4 (the coupled elasto-chemical benchmark) is DEFERRED with its
+  complete specification recorded in the note's appendix A (a future "M6b" with its
+  own design note); the example is `examples/14_effective_properties` (both
+  workflows: the in-process pipeline and the two-run checkpoint form).
 
 ## Voxel input (`io/voxel.h`, the Mérope path)
 
