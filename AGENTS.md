@@ -64,14 +64,15 @@ trees.
     scoping error above. Variable mobility `M(x)` (spec SP-03) is where the structural limit
     actually bites: `−k²FT(Mμ) = ∇²(Mμ) ≠ ∇·(M∇μ)`, and the difference `∇M·∇μ` is a real-space
     product of two gradients, which no diagonal symbol expresses. **It is now implemented and
-    gated** (`m3.varmob`), on the same pointwise structure as `ThermalPhaseField`: a mobility
-    expression that mentions `phi` selects `P_c = 1` with the chain-rule partials of `μ(φ,c)`,
-    and a number or parameter name keeps the pinned constant-M path BYTE-IDENTICAL. The two
-    paths are deliberately NOT unified (they agree only to the discretisation level, and
-    unifying would move every pinned M3 number). Design and outcome:
-    `docs/DESIGN_M3_VARIABLE_MOBILITY.md`; the conservation caveat (the variable path's k = 0
-    density mode is the aliasing of the chain-rule assembly, not zero by construction) is
-    measured in that test, not assumed.
+    gated** (`m3.varmob`), on the same flux-divergence mechanism as `ThermalPhaseField`: a
+    mobility expression that mentions `phi` emits the flux hook `J_c = M(phi) grad mu(phi, c)`
+    (density `-Dref lap c`), and a number or parameter name keeps the pinned constant-M path
+    BYTE-IDENTICAL. The two paths are deliberately NOT unified (they agree only to the
+    discretisation level, and unifying would move every pinned M3 number). Design and outcome:
+    `docs/DESIGN_M3_VARIABLE_MOBILITY.md`; conservation is structural since the 2026-10-18
+    audit (the flux divergence's k = 0 is zero by construction, gated by `m3.varmob` at
+    `|delta mean(c)| <= 1e-14`), and the old "measured residual" caveat is history in that
+    note.
 - **M4 (thermal homogenization).** Implemented and gated: the steady scalar cell problem
   `div(lambda(x)(grad theta + E)) = 0` solved by the direct Lippmann–Schwinger fixed point
   with the WillotFD Green operator (the exact inverse of the 5/7-point scheme), the

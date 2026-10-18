@@ -378,8 +378,11 @@ class Model {
    *          fields declared by `has_flux()` must be filled; the others are
    *          neither written nor read.
    * \throws std::logic_error If called on a model that provides no flux (the
-   *         default implementation) -- that combination is a construction
-   *         error, not a runtime state.
+   *         default implementation). Note the detection point: a missing
+   *         override surfaces at the INTEGRATOR's first step (the first
+   *         `compute_nhat` calls this for every `has_flux` field), not at
+   *         construction -- only the `has_flux`-without-`needs_gradients`
+   *         half is a construction refusal (the integrator checks it there).
    */
   virtual void flux_density(const ConstFields& u, const FieldDerivatives& d,
                             Fields& J) const {

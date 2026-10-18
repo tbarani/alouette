@@ -245,6 +245,11 @@ above is the point-in-time report and is not rewritten.
   identically, so the dropped terms were exactly zero and the gate would
   not have failed before the fix. Recorded in the test header; the F01
   tooth is the np=4 leg.
+  Residual (recorded, not exercised): the audit's remediation also names
+  UNEVEN decompositions (for example np=3 on Nz=4, slab depths 2/1/1). The
+  gate covers np=1 and np=4 at 32x32x4 with one z-plane per rank, asserted.
+  The fix is dimension-global, so uneven slabs are covered by construction;
+  a dedicated uneven-slab leg remains an optional future addition.
 
 - **F03 (predictor-order selection off by one) — CLOSED (2026-10-18).**
   Row index `min(hist_len, order - 1)`: requested order k selects ABk.
@@ -403,6 +408,17 @@ above is the point-in-time report and is not rewritten.
   `OMP_NUM_THREADS=1` default when the caller has not set one; smoke-tested
   in a bare environment, from a foreign cwd, for both build trees, and on
   its refusal paths (executed-instead-of-sourced; no spack found).
+
+- **Post-review follow-ups (from the council review, 2026-10-18; non-blocking,
+  recorded for the next maintenance pass).** (i) `tests/test_thermal_phase_field.cxx`
+  CASE 5's dt-spread check is vacuous as written (`worst_tot = max(ratios)`
+  minus the dt=1e-3 ratio, identically zero whenever the ratios fall) and its
+  comment/label contradict the printed table; ground truth: the ratios fall
+  from 0.999858 (dt=1e-3) to 0.994113 (dt=6.4e-2). Fix the check two-sided,
+  and update the comment in the same commit as (ii) the stale CASE-5 numbers
+  in AGENTS.md (still the pre-latent-sign-fix 1.000124 -> 1.004777). (iii) The
+  standing residuals stay visible: F09's parameter fingerprint, an ASAN
+  build/test pass, and a serial-HDF5 refusal test (none exists on this box).
 
 - **F08 (HDF5 attribute readers trust scalar shape) — CLOSED (2026-10-18).**
   All three readers validate BEFORE any `H5Aread`: a single-element dataspace
