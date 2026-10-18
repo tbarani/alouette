@@ -32,11 +32,12 @@ microstructure input (the Mérope path, pre-M5) is implemented, gated and bound 
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 141/141 in the default
-tree (the two-phase default: the 135 base entries + the six M6 gates; the MGIS entries do
-not exist under `ALOUETTE_WITH_MGIS=OFF`) and 147/147 under `ALOUETTE_WITH_MGIS=ON` (a
-separate `build-mgis/` tree, the six MGIS gates and the six M6 gates included), zero
-warnings under `-Wall -Wextra`, Doxygen warning-clean in both trees.
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 146/146 in the default
+tree (the two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18
+audit-fix gates; the MGIS entries do not exist under `ALOUETTE_WITH_MGIS=OFF`) and 152/152
+under `ALOUETTE_WITH_MGIS=ON` (a separate `build-mgis/` tree, the six MGIS gates and the
+six M6 gates included), zero warnings under `-Wall -Wextra`, Doxygen warning-clean in both
+trees.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -84,6 +85,15 @@ warnings under `-Wall -Wextra`, Doxygen warning-clean in both trees.
   provide: at the laminate fixed points the residual degenerates, so both forms converge).
   Design, measured outcome and the review catches:
   `docs/DESIGN_M4_HOMOGENIZATION.md` (§10).
+- **The 2026-10-18 audit.** An independent code audit (`docs/CODE_AUDIT_2026-10-18.md`,
+  twelve findings F01–F12) was triaged, source-verified, and fixed in one campaign: all
+  twelve are CLOSED with pre-fix evidence in that file's resolution log (one recorded
+  deferral: F09's model-parameter fingerprint). Headline fixes: the ABM order/
+  coefficient/history/stage-time corrections, the 3D derivative dimensionality, the
+  conservative flux-divergence thermal transport (plus the generated variable-mobility
+  path — design and outcome in `docs/DESIGN_THERMAL_FLUX_TRANSPORT.md`), the
+  collective-safe validation policy, the transactional checkpoint, the Python/runtime
+  guards, the finiteness refusals and the CMake portability work.
 - **Verification.** The specification's tests live in `tests/test_m3_*.cxx` plus
   `tests/test_io_derived_field.cxx`, with shell gates in `scripts/check_*.sh`.
   `scripts/report_m3.sh` writes `build/m3_results.json` in the spec §13 schema. Everything not
@@ -196,7 +206,11 @@ this reason.
 
 The spack env view is the source of truth for include paths. **`scripts/spack-env.sh` is NOT
 sufficient for a fresh configure; it misses heFFTe** (measured: `find_package(Heffte 2.4)` fails
-with it). Use the env-activation + view flow:
+with it). **`source envAlouette.sh [build-dir]`** (checked in at the repo root) runs the
+whole flow below for you — spack activation, the view-first `CMAKE_PREFIX_PATH`, `PYTHONPATH`
+to the built Python module, and an `OMP_NUM_THREADS=1` default when the caller has not set
+one; on a machine where spack is not on PATH, set `ALOUETTE_SPACK_ROOT` first. The manual
+recipe below remains the record of what it does, and the fallback:
 
 ```bash
 # One-time per shell: write the env-activation script.
@@ -259,7 +273,10 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
   GCC's `lto-wrapper` invokes plain `make` from PATH, and make 4.3 rejects 4.4's FIFO
   jobserver auth. The env script puts the view's bin first, which makes both makes 4.4.1.
 - Free-energy codegen runs at build time (needs `py-sympy`); generated sources land in
-  `build/src/generated/`. **Adding a free energy is only adding a JSON** in `free_energies/`:
+  `build/src/generated/`. The interpreter is `ALOUETTE_CODEGEN_PYTHON` (a cache variable;
+  defaults to `python3` from PATH — the activated env's view python — with a configure-time
+  sympy smoke check; set it explicitly on machines where the default is wrong, 2026-10-18
+  audit F12). **Adding a free energy is only adding a JSON** in `free_energies/`:
   `src/CMakeLists.txt` globs the directory (`CONFIGURE_DEPENDS`) and the model registry is
   regenerated from it, so no CMake edit is needed.
 - **The codegen output is pinned by sha256**: `tests/reference/codegen_baseline.txt`, gated by
@@ -388,6 +405,15 @@ Every new file in `include/`, `src/` and `tests/` is held to these rules.
 8. **MPI-distributed code uses global reductions, not per-rank.** Every inner product, norm
    and Anderson-least-squares weight is an `MPI_Allreduce` over the full grid. Per-rank sums
    are a correctness bug.
+9. **Rank-local refusals that precede a collective are coordinated, not thrown locally.**
+   A validation that can fail on one rank (a bad voxel in that rank's own slab, a provider's
+   per-rank Boolean, a rank-0 filesystem probe) goes through `core::collective_failure`
+   (`include/alouette/core/Collective.h`): the failure flags are reduced, the FIRST failing
+   rank's message is broadcast, and every rank throws the same exception BEFORE the next
+   collective — otherwise the failing rank unwinds while its peers block (measured pre-fix:
+   a hang). Post-collective I/O failures are MPI's business, outside this pattern (the
+   boundary is documented in the header). Pinned by `runtime.collective_validation`
+   (2026-10-18 audit, F07).
 
 ### Gold samples (`tests/reference/gold.h`)
 
@@ -546,7 +572,10 @@ open versus closed.
   weights. It is **first order regardless of `predictor_order`**, because the backward-Euler
   linear term caps the order (measured: AB1/AB2/AB3 dt-halving ratios all ≈ 2.0). That is why
   Marlin runs these cases with `substeps = 2000`. Keep the stabilized scheme as the default: it
-  is self-starting, and ABM needs history and falls back to AB1 whenever `dt` changes. **Do not
+  is self-starting, and ABM needs history and DISCARDS it whenever `dt` (or the substep count)
+  changes, re-ramping from AB1 with new-spacing samples (a request of order k now selects ABk —
+  both the selection and the discard are the 2026-10-18 audit fixes; the old code kept
+  mixed-spacing history and ran one row too high). **Do not
   call the stabilized scheme "unconditionally stable".** §5 of the plan measures that S
   *weakens* the linear damping and damps only the nonlinear term, so S is a heuristic, not a
   stability switch.
@@ -756,7 +785,11 @@ Seven things about it are load-bearing, and each cost time.
 - **The implicit part is `A·lap H`, not `A·lap T`.** A diagonal symbol can only act on the
   field's *own* transform, and the field is `H`. So the model's density is `div(α∇T) − A·lap H`.
   Writing `A·lap T` looks right and is wrong whenever `S_L ≠ 0`. With `S_L = 0` the two coincide,
-  so a latent-heat-free test cannot catch it.
+  so a latent-heat-free test cannot catch it. As of the 2026-10-18 audit fix the `div(α∇T)`
+  half is computed in FLUX-DIVERGENCE form (`J = α∇T`, spectral divergence — discretely
+  conservative: a divergence's k = 0 is zero for ANY aliasing) through the optional
+  `Model::has_flux`/`flux_density` hook; the `−A·lap H` reference half is unchanged. Design,
+  demonstration and outcome: `docs/DESIGN_THERMAL_FLUX_TRANSPORT.md`.
 - **`A = ½(α_α+α_β)/c_p`, and the diffusion part is UNCONDITIONALLY stable.** The mode
   amplification is `ρ = (1 − dt·k²(α/c_p − A))/(1 + dt·k²A)`, so `|ρ| ≤ 1` for every `dt`
   exactly when `A ≥ α_max/(2c_p)`; the midpoint maximises the margin. **The reference split is

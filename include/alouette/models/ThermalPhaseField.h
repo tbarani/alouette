@@ -49,25 +49,51 @@
  * entropy or inverse temperature as the evolved variable.
  *
  * ---------------------------------------------------------------------------
- * WHY THE DERIVATIVES ARE NEEDED, AND WHAT THEY COST
+ * THE TRANSPORT IS CARRIED AS A FLUX, NOT AN EXPANDED POINTWISE FORM (F02)
  * ---------------------------------------------------------------------------
  * A phase-dependent conductivity makes the operator VARIABLE-COEFFICIENT:
  *
  *   div( alpha(phi) grad T ) = alpha lap T + grad alpha . grad T
  *
- * and that is a product of two derivatives, which no diagonal symbol can
- * express. This model therefore declares `needs_gradients()`, and the framework
- * supplies `grad u_a` and `lap u_a` spectrally; the operator becomes pointwise.
+ * Both sides are the same continuum operator, and the right-hand side is a
+ * product of two derivatives, which no diagonal symbol can express. Until
+ * 2026-10-18 this model carried that expanded right-hand side as a pointwise
+ * density and subtracted `A lap H` from it.
+ *
+ * DISCRETELY the two forms are NOT the same, and that was audit finding F02
+ * (docs/CODE_AUDIT_2026-10-18.md): a pointwise product of sampled fields folds
+ * harmonics beyond Nyquist back onto the resolved band, and the post-hoc 2/3
+ * filter cannot remove content that has already folded -- so the expanded
+ * form's discrete mean is not zero, while the implicit reference Laplacian
+ * (`L_H(0) = 0`) cannot cancel it. Total enthalpy then drifts by the spurious
+ * mean. The transport is therefore declared as a FLUX DIVERGENCE
+ * (Model::has_flux / Model::flux_density; docs/DESIGN_THERMAL_FLUX_TRANSPORT.md):
+ *
+ *   density: n_H = -A lap H
+ *   flux:    J_H = alpha(phi) grad T,   div J realized as sum_c i k_c FT(J_c)
+ *
+ * whose k = 0 symbol vanishes identically, so the transport cannot change the
+ * total on any grid, whatever the aliasing in the flux samples. THIS MODEL is
+ * the reason the hook exists; every constant-coefficient model needs nothing
+ * (its `P(0) = 0` already makes conservation exact by construction).
  *
  * The implicit part uses the constant reference split of Zhu, Chen, Shen &
- * Tikare (PRE 60, 3564, 1999):
+ * Tikare (PRE 60, 3564, 1999), acting on the field's OWN transform (H, not T):
  *
- *   A = (max alpha + min alpha)/2,   L_H = -A k^2,
- *   n_H = (alpha - A) lap T + grad alpha . grad T
+ *   A = (max alpha + min alpha)/(2 c_p),   L_H = -A k^2,   n_H = -A lap H
  *
- * so thermal diffusion -- which is the STIFFEST term in the system, with the
- * thermal explicit timestep limit smaller than the phase-field one -- is treated
- * implicitly and exactly, and only the small correction is explicit.
+ * so thermal diffusion -- the STIFFEST term in the system -- is treated
+ * implicitly and exactly, and the explicit half `-A lap H` cancels the
+ * implicit `-A k^2` below the dealiasing cut, term by term. What remains is
+ * the flux. The stability argument is untouched by the conversion: the mode
+ * amplification is `rho = (1 - dt k^2 (alpha/c_p - A))/(1 + dt k^2 A)` and
+ * `|rho| <= 1` for every dt exactly when `A >= alpha_max/(2 c_p)`, which the
+ * midpoint satisfies with the largest margin.
+ *
+ * The density `-A lap H` still carries the pre-existing truncation of the
+ * density path (recorded as O4 in the design note: it is benign for the
+ * band-limited state, since the derivative pipeline feeds it the
+ * already-dealiased spectrum).
  *
  * ---------------------------------------------------------------------------
  * THE INTERPOLATION IS MOELANS'
@@ -134,6 +160,12 @@ struct ThermalPhaseFieldParams {
  * enthalpy `H`. The temperature is NOT a field -- it is recovered pointwise as
  * `T = (H + S_L h(phi)) / c_p` and is available through `derived_field("T")`,
  * along with `derived_field("alpha")` for the conductivity actually in force.
+ *
+ * The enthalpy's transport `div(alpha(phi) grad T)` is carried as a FLUX
+ * DIVERGENCE (`has_flux(1)`): the density is `-A lap H` (the reference split's
+ * explicit half) and the flux is `J_H = alpha(phi) grad T`. That is the F02
+ * conversion; the file header above derives why the expanded pointwise form is
+ * not discretely conservative and this one is.
  */
 class ThermalPhaseField : public Model {
  public:
@@ -157,8 +189,9 @@ class ThermalPhaseField : public Model {
   int n_conserved() const override;
   /**
    * \brief Whether this model wants the fields' gradients and Laplacians.
-   * \return Always true: `alpha(phi)` varies, so the operator is
-   *         variable-coefficient and cannot be a diagonal symbol.
+   * \return Always true: the flux `J_H = alpha(phi) grad T` is built from the
+   *         fields' first derivatives, and the file header explains why the
+   *         variable-coefficient transport cannot be a diagonal symbol.
    */
   bool needs_gradients() const override;
 
@@ -173,6 +206,41 @@ class ThermalPhaseField : public Model {
   void explicit_rhs(const ConstFields& u, const Fields& N) const override;
   void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
                     const Fields& N) const override;
+
+  /**
+   * \brief Whether field `a`'s explicit term carries a flux-divergence
+   *        component.
+   *
+   * True for the enthalpy (field 1) only: its transport is the flux
+   * `J_H = alpha(phi) grad T` (audit F02,
+   * docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). The order parameter's transport is
+   * local and carries no flux.
+   *
+   * \param field Index of the order parameter in the fixed field layout.
+   * \return True for field 1, false for field 0 (and out-of-range indices).
+   */
+  bool has_flux(int field) const override;
+  /**
+   * \brief The enthalpy flux `J_{1,c} = alpha(phi) gT_c`, per axis.
+   *
+   * With `gT_c = (grad H_c + S_L h'(phi) grad phi_c)/c_p`, so the spectral
+   * divergence `sum_c i k_c FT(J_{1,c})` is `div(alpha grad T)` for the
+   * band-limited state, with a k = 0 coefficient of exactly zero on every grid
+   * (the structural conservation the expanded form lacks -- see the file
+   * header).
+   *
+   * Only the field-1 slabs (indices `1 * dim + c`) are written; the field-0
+   * slabs are left untouched (they are zeroed at solver construction and never
+   * read).
+   *
+   * \param u The current real fields, in the fixed field layout.
+   * \param d The gradients and Laplacians of `u` (the flux reads only the
+   *          first derivatives).
+   * \param J Output: flux densities in the `a * dim + c` layout.
+   * \throws std::logic_error Never: this model always provides its flux.
+   */
+  void flux_density(const ConstFields& u, const FieldDerivatives& d,
+                    Fields& J) const override;
   bool derived_field(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   std::string name() const override;
@@ -241,7 +309,12 @@ class ThermalPhaseField : public Model {
   double enthalpy(double phi, double T) const;
 
   /**
-   * \brief h''(phi) = 6 - 12 phi. Needed for lap T under the chain rule.
+   * \brief h''(phi) = 6 - 12 phi.
+   *
+   * The model no longer assembles `lap T` itself -- the transport is in flux
+   * form and needs only first derivatives -- but the verification suite's
+   * analytic closed forms do, and this is their public handle on it.
+   *
    * \param phi The order parameter.
    * \return The second derivative.
    */
@@ -295,8 +368,9 @@ class ThermalPhaseField : public Model {
    */
   double dfdphi(double phi, double T) const;
   /**
-   * \brief The constant reference diffusivity A = (max alpha + min alpha)/2.
-   * \return The reference diffusivity used by the implicit part.
+   * \brief The constant reference diffusivity A = (max alpha + min alpha)/(2 c_p).
+   * \return The reference diffusivity used by the implicit part (the symbol acts
+   *         on H, so the c_p scaling of T = H/c_p is folded in here).
    */
   double reference_diffusivity() const;
   /**

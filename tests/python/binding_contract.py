@@ -22,7 +22,14 @@ C++ contract, not "what the code printed last time":
     declarations, and the two front-ends must not drift);
   - the refusals the C++ side already owns (non-positive extents, unknown
     model, wrong scatter shape, out-of-range field index) surfacing as
-    ValueError / IndexError / RuntimeError, never as a silent truncation.
+    ValueError / IndexError / RuntimeError, never as a silent truncation;
+  - set_field refuses any NON-3-D input (0-D, 1-D, 2-D, 4-D) with a
+    ValueError naming the actual rank, raised BEFORE any shape access, and
+    leaves the field unchanged (F10 of docs/CODE_AUDIT_2026-10-18.md: the
+    binding used to read u.shape(0..2) first, so a 0-D/1-D/2-D input died
+    inside the shape access and a 4-D input got a bogus 3-tuple message);
+  - a valid but non-contiguous 3-D input is still accepted (the scatter
+    reads through unchecked<3>() and must honour strides).
 
 THE ZERO-COPY PROOF CARRIES ITS OWN NEGATIVE CONTROL. `v += 0.25` writes
 through the view and the companion assertion reads the SOLVER's state
@@ -158,8 +165,9 @@ def finish():
             os._exit(1)
         sys.exit(1)
     print("PASS: m8.binding_contract -- {0} checks: init guard, exception "
-          "mapping, zero-copy view, byte-exact scatter/gather, keep_alive, "
-          "strict finalize".format(_checks), flush=True)
+          "mapping, non-3-D set_field refusals, zero-copy view, byte-exact "
+          "scatter/gather, keep_alive, strict finalize".format(_checks),
+          flush=True)
     sys.exit(0)
 
 
@@ -248,6 +256,31 @@ expect_raises(ValueError, lambda: solver.set_field(0, np.zeros((NX, NY, NZ))),
               "set_field with shape (32, 32, 1) raises ValueError naming both",
               msg_all=("(32, 32, 1)", "(Nz, Ny, Nx)"))
 
+# --- 7b. set_field refuses a non-3-D input BEFORE touching its shape --------
+# F10 (CODE_AUDIT_2026-10-18): the binding read u.shape(0..2) before checking
+# u.ndim(), so a 0-D/1-D/2-D input died inside the shape access (a
+# deterministic IndexError on pybind11 3.x: "invalid axis: N (ndim = N)";
+# garbage or UB on older pybind11) instead of the documented ValueError, and
+# a 4-D input produced a bogus 3-tuple shape message built from its first
+# three axes. The contract: ValueError naming the ACTUAL rank, raised before
+# any shape access -- and a refused scatter must leave the field UNTOUCHED
+# (a partial assignment through a rejected call would be silent corruption).
+_before_refusals = np.array(solver.field(0))  # a copy: the view is live
+for _label, _bad in (
+        ("0-D", np.float64(0.75)),
+        ("1-D", np.zeros(NX)),
+        ("2-D", np.zeros((NY, NX))),
+        ("4-D", np.zeros((NZ, NY, NX, 2))),
+):
+    expect_raises(ValueError,
+                  lambda bad=_bad: solver.set_field(0, bad),
+                  "set_field with a {0} input raises ValueError naming the "
+                  "expected rank".format(_label),
+                  msg_all=("3-D", _label))
+    check(np.array_equal(solver.field(0), _before_refusals),
+          "the field is unchanged after the {0} set_field refusal".format(
+              _label))
+
 # --- 8. set_field -> gather round trip, byte-exact --------------------------
 ix, iy = np.meshgrid(np.arange(NX), np.arange(NY), indexing="ij")
 u = (0.5 + 0.1 * np.sin(ix) * np.cos(iy)).reshape(SHAPE)
@@ -264,6 +297,32 @@ else:
               "gather() equals the scattered array")
         check(np.array_equal(gathered, solver.field(0)),
               "gather() equals the live field view")
+
+# --- 8b. a valid but NON-CONTIGUOUS 3-D input is still accepted -------------
+# set_field's documented contract is "any strided float64 array with the
+# right shape" (src/python/solver.cxx): the scatter reads through
+# unchecked<3>(), which honours the strides. Pin it -- a regression that
+# demanded C-contiguity would reject a perfectly valid strided view.
+# (Slice the LAST axis: NumPy ignores the stride of an extent-1 axis when
+# computing the contiguous flags, so a row-slice of (1, 33, 32) is still
+# reported C-contiguous -- measured.)
+_nc_base = np.zeros((NZ, NY, NX + 1))
+_nc = _nc_base[:, :, :NX]
+_nc[...] = u
+check(not _nc.flags["C_CONTIGUOUS"] and _nc.shape == SHAPE,
+      "the non-contiguous probe is a strided (1, 32, 32) float64 view",
+      "c_contiguous={0}, strides={1}".format(_nc.flags["C_CONTIGUOUS"],
+                                             _nc.strides))
+try:
+    solver.set_field(0, _nc)
+    check(True, "set_field accepts a non-contiguous 3-D input")
+except Exception as exc:
+    check(False, "set_field accepts a non-contiguous 3-D input",
+          "raised {0}: {1}".format(type(exc).__name__, exc))
+_gathered_nc = solver.gather(0)  # collective: every rank calls it
+if rank == 0:
+    check(_gathered_nc is not None and np.array_equal(_gathered_nc, u),
+          "the scattered non-contiguous data arrives intact (gather == u)")
 
 # --- 9. out-of-range field indices ------------------------------------------
 expect_raises(IndexError, lambda: solver.field(7), "field(7) raises IndexError")

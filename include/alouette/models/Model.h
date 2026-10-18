@@ -306,6 +306,92 @@ class Model {
   virtual bool conserves_mass(int field) const = 0;
 
   /**
+   * \brief Whether field a's explicit term carries a flux-divergence
+   *        component. Default: none.
+   *
+   * Per-field opt-in -- the precedent is conserves_mass(int field), not the
+   * per-model has_source(). When it is true the integrator allocates the flux
+   * buffers and, after the density path, evaluates Model::flux_density and adds
+   * the spectral divergence of the flux to the transformed explicit term of
+   * that field.
+   *
+   * THE CONTRACT (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md, D1-D3):
+   *
+   *   * the flux term is added AFTER the `P_a` multiply of the density path and
+   *     is NOT subject to `P_a`;
+   *   * the flux needs at least the first derivatives of the fields, so a model
+   *     with `has_flux(a) == true` must also declare `needs_gradients()`: the
+   *     integrator refuses the combination loudly (std::invalid_argument at
+   *     construction; D2) instead of assembling a flux from absent
+   *     derivatives;
+   *   * the divergence is assembled as `sum_c i k_c FT(J_{a,c})` with the
+   *     GLOBAL wavenumbers (the M2 lesson: a local-index-only symbol collapses
+   *     to k = 0 at np = Ny), and each component's transform is dealiased
+   *     before the `i k_c` multiply -- exactly equivalent to dealiasing after,
+   *     because the truncation mask commutes with the diagonal `i k_c` symbol
+   *     (D3).
+   *
+   * WHY IT EXISTS: a variable-coefficient transport `div(a(u) grad v)` in this
+   * form has exactly zero mean on every grid -- the k = 0 symbol vanishes, so
+   * the total is conserved by construction whatever the aliasing. The expanded
+   * pointwise form `a lap v + grad a . grad v` is NOT: a pointwise product of
+   * sampled fields folds unresolved harmonics onto the zero mode, and a
+   * post-hoc spectral truncation cannot remove content that has already
+   * folded (audit finding F02). No model with constant transport needs this
+   * hook: there `P_a(0) = 0` already makes conservation exact.
+   *
+   * \param field Index of the order parameter in the fixed field layout.
+   * \return False by default; a model overrides it to opt a field in.
+   */
+  virtual bool has_flux(int field) const {
+    (void)field;
+    return false;
+  }
+
+  /**
+   * \brief Pointwise flux densities J_{a,c} for the fields with has_flux().
+   *
+   * The layout is the FULL `n_fields() * dim` set of fields, indexed
+   * `a * dim + c` -- uniform indexing, so the waste is bounded at `dim` slabs
+   * per non-opting field. `dim` matches the derivative view
+   * (`FieldDerivatives::dim`): 3 for a genuinely 3D grid, 2 when `Nz == 1`.
+   * Only the entries of the fields declared by `has_flux()` are read: the
+   * integrator zeroes the whole buffer at construction and consumes nothing
+   * else, so a model may leave the non-opting slabs untouched.
+   *
+   * The integrator adds `sum_c i k_c FT(J_{a,c})` to the transformed explicit
+   * term of each opting field, after the `P_a` multiply of the density path and
+   * NOT subject to `P_a` (see has_flux()).
+   *
+   * NON-PURE, with a throwing default (D8): a model that declares
+   * `has_flux(a) == true` without providing the flux is a loud error -- the
+   * same refusal style as ThermalPhaseField's derivative-free `explicit_rhs` --
+   * while every generated model that does not adopt the hook stays
+   * SOURCE-IDENTICAL, because there is no override to emit.
+   *
+   * \param u The current real fields, in the fixed field layout.
+   * \param d The gradients and Laplacians of `u`; the flux needs at least the
+   *          first derivatives, so `has_flux()` should not be set without
+   *          `needs_gradients()` (the integrator enforces this at
+   *          construction).
+   * \param J Output: the flux densities, written in place. The slabs for the
+   *          fields declared by `has_flux()` must be filled; the others are
+   *          neither written nor read.
+   * \throws std::logic_error If called on a model that provides no flux (the
+   *         default implementation) -- that combination is a construction
+   *         error, not a runtime state.
+   */
+  virtual void flux_density(const ConstFields& u, const FieldDerivatives& d,
+                            Fields& J) const {
+    (void)u;
+    (void)d;
+    (void)J;
+    throw std::logic_error(
+        "Model::flux_density: called, but this model provides no flux -- "
+        "has_flux(a) must be false for every field");
+  }
+
+  /**
    * \brief Whether this model carries a manufactured (MMS) source term
    *        S_a(x, y, t). Default: none.
    * \return False by default; a generated subclass overrides it to true when a

@@ -15,38 +15,52 @@
 # attached to it. The generated files land in
 # <current-binary-dir>/generated and are compiled into alouette_core.
 
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+# The code-generation interpreter is discovered SEPARATELY from the Python
+# bindings' development discovery (audit F12). The codegen runs at build time
+# in BOTH configurations -- bindings ON and OFF -- and needs only an
+# interpreter with sympy, never Python development artifacts. A dedicated
+# cache variable also means it can be pointed elsewhere without touching the
+# find_package(Python3) that the binding performs in the root CMakeLists (a
+# second call there would reset the found-component set). When the spack env
+# is activated its `python3` comes first on PATH, so the default search finds
+# the view's interpreter -- the one whose site-packages carry py-sympy.
+find_program(ALOUETTE_CODEGEN_PYTHON
+  NAMES python3 python
+  DOC "Python >= 3.10 with sympy, used at build time by the free-energy code generator; override to point at another interpreter")
 
-# Prefer the spack env view's python if it exists and has sympy. The
-# view's python ships with py-sympy in its site-packages, so the codegen
-# subprocess (run via this interpreter) can `import sympy` without any
-# extra PYTHONPATH. Without this, `find_package(Python3)` may pick a
-# spack-built `python@X.Y` whose site-packages don't include the env's
-# py-sympy, and the codegen step fails with "cannot import sympy".
-set(ALOUETTE_VIEW_PY
-    "${CMAKE_SOURCE_DIR}/.spack-env/view/bin/python3")
-if(EXISTS "${ALOUETTE_VIEW_PY}")
-  execute_process(
-    COMMAND "${ALOUETTE_VIEW_PY}" -c "import sympy"
-    RESULT_VARIABLE ALOUETTE_VIEW_SYMPY_OK
-    OUTPUT_QUIET ERROR_QUIET)
-  if(ALOUETTE_VIEW_SYMPY_OK EQUAL 0)
-    set(Python3_EXECUTABLE "${ALOUETTE_VIEW_PY}" CACHE FILEPATH
-        "Python interpreter for the codegen (overridden by env view)" FORCE)
-  endif()
+if(NOT ALOUETTE_CODEGEN_PYTHON)
+  message(FATAL_ERROR
+    "No Python interpreter was found for the free-energy code generator. "
+    "Set ALOUETTE_CODEGEN_PYTHON to a Python >= 3.10 with sympy, e.g. the "
+    "spack env view's python3: -DALOUETTE_CODEGEN_PYTHON=<view>/bin/python3.")
 endif()
 
-# Fail early if the chosen interpreter cannot import sympy (the codegen dependency).
+# The configure-time smoke check: importing sympy is the codegen's only
+# Python dependency, and a missing one must fail HERE (naming the variable
+# and how to set it) rather than halfway through a build.
 execute_process(
-  COMMAND "${Python3_EXECUTABLE}" -c "import sympy"
+  COMMAND "${ALOUETTE_CODEGEN_PYTHON}" -c "import sympy"
   RESULT_VARIABLE ALOUETTE_SYMPY_OK
   OUTPUT_QUIET ERROR_QUIET)
 if(NOT ALOUETTE_SYMPY_OK EQUAL 0)
   message(FATAL_ERROR
-    "The Python interpreter found by CMake (${Python3_EXECUTABLE}) cannot "
-    "import sympy. Free-energy codegen needs the spack env's py-sympy. "
-    "Re-run inside the spack environment, or pass "
-    "-DPython3_EXECUTABLE=<env-view>/bin/python3.")
+    "ALOUETTE_CODEGEN_PYTHON (${ALOUETTE_CODEGEN_PYTHON}) cannot import "
+    "sympy, which the free-energy code generator requires at build time. "
+    "Set it to a Python >= 3.10 with sympy, e.g. the spack env view's "
+    "python3: -DALOUETTE_CODEGEN_PYTHON=<view>/bin/python3.")
+endif()
+message(STATUS "free-energy codegen interpreter: ${ALOUETTE_CODEGEN_PYTHON}")
+
+# One ctest entry (codegen.rejects_unknown_symbol) runs the generator through
+# Python3_EXECUTABLE, and with ALOUETTE_BUILD_PYTHON=OFF nothing else defines
+# that name (the binding's find_package(Python3) is inside the binding block
+# in the root CMakeLists). Seed it from the codegen interpreter -- the same
+# interpreter the generator itself runs with -- non-FORCE, so an explicit
+# -DPython3_EXECUTABLE still wins and a bindings-ON configure (whose
+# find_package(Python3) ran first) is untouched.
+if(NOT Python3_EXECUTABLE)
+  set(Python3_EXECUTABLE "${ALOUETTE_CODEGEN_PYTHON}" CACHE FILEPATH
+      "Python interpreter (seeded from ALOUETTE_CODEGEN_PYTHON when the bindings are OFF)")
 endif()
 
 set(ALOUETTE_CODEGEN_SCRIPT
@@ -69,7 +83,7 @@ function(alouette_codegen_free_energy json_path)
   add_custom_command(
     OUTPUT "${out_h}" "${out_cxx}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
-    COMMAND "${Python3_EXECUTABLE}" "${ALOUETTE_CODEGEN_SCRIPT}"
+    COMMAND "${ALOUETTE_CODEGEN_PYTHON}" "${ALOUETTE_CODEGEN_SCRIPT}"
             "${json_path}" "${out_dir}"
     DEPENDS "${json_path}" "${ALOUETTE_CODEGEN_SCRIPT}"
     COMMENT "codegen free energy: ${json_name}"

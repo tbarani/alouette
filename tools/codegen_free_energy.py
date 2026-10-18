@@ -375,15 +375,17 @@ def parse_grand_potential_mobility(decl, params, phi_sym):
 def grand_potential_mu_partials(gp, phi_sym, c_sym):
     r"""The chain-rule partials of `mu(phi, c)`, for the variable-mobility path.
 
-    The variable path writes the transport operator pointwise, and a pointwise
-    `lap mu` and `grad mu` need the FIRST and SECOND derivatives of the recovered
+    The variable path's flux needs the FIRST derivatives of the recovered
     chemical potential:
 
     \verbatim
     grad mu = mu_c grad c + mu_phi grad phi
-    lap mu  = mu_c lap c + mu_phi lap phi + mu_cc |grad c|^2
-              + 2 mu_cphi grad c . grad phi + mu_phiphi |grad phi|^2
     \endverbatim
+
+    (The second-order partials are still derived, so the chi-splitting refusal
+    below keeps covering the full pointwise chain rule; the old expanded `lap
+    mu` assembly they fed is history -- audit F02, the transport is a flux now
+    -- and the emission reads only `mu_c` and `mu_phi`.)
 
     They are derived with `chi(phi)` and `c_eq(phi)` as FUNCTIONS and only then
     substituted, so each partial comes out factored over a power of `chi` rather
@@ -594,23 +596,26 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     # ---- the mobility, and (on the variable path) the chain-rule partials ----
     #
     # The constant path needs neither: M is a number and mu's derivatives never
-    # appear. The variable path needs both, and this is where they are derived
-    # and rendered. See parse_grand_potential_mobility and
-    # grand_potential_mu_partials for the derivation and the refusals.
+    # appear. The variable path needs `M(phi)`, `mu_c` and `mu_phi` for the flux
+    # `J_c = M(phi)(mu_c grad c + mu_phi grad phi)` -- and nothing else: the
+    # expanded density that needed the second-order partials is history (audit
+    # F02). See parse_grand_potential_mobility and grand_potential_mu_partials
+    # for the derivation and the refusals.
     variable_mob = "constant" not in mob
     mu_cpp = {}
     chi_cpp = ""
     m_cpp = ""
-    mp_cpp = ""
+    chi_max_power = 0
     if variable_mob:
         csym = {str(phi_field): "phi", str(comp): "c"}
         mu_parts = grand_potential_mu_partials(
             gp, phi_sym, sp.Symbol(str(comp), real=True))
         chi_cpp = to_c(mu_parts["chi"], csym)
         m_cpp = to_c(mob["expr"], csym)
-        mp_cpp = to_c(mob["prime"], csym)
-        mu_cpp = {pname: (to_c(num, csym), power)
-                  for pname, (num, power) in mu_parts["partials"].items()}
+        mu_cpp = {pname: (to_c(mu_parts["partials"][pname][0], csym),
+                          mu_parts["partials"][pname][1])
+                  for pname in ("mu_c", "mu_phi")}
+        chi_max_power = max(power for _, power in mu_cpp.values())
 
     nf = len(fields)
     # The transport coefficients, as C++ literals.
@@ -640,15 +645,31 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
             "  void explicit_rhs(const ConstFields& u, const FieldDerivatives& d,\n"
             "                    const Fields& N) const override;\n")
         km_decl = ""
-        # The variable-mobility operator is POINTWISE, so no symbol is applied
-        # to it at all: P = 1 on both fields, and no wavenumber is needed here
-        # (computing k2 anyway was an unused-variable warning).
+        # The composition opts into the flux-divergence hook (audit F02): the
+        # transport `div(M(phi) grad mu)` is assembled by the integrator as
+        # `sum_c i k_c FT(J_c)` from `flux_density`, AFTER the P_c multiply and
+        # NOT subject to P_c (D3 of docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). The
+        # k = 0 symbol of that sum vanishes identically, so the total
+        # composition cannot move on ANY grid, whatever the aliasing in the
+        # flux samples -- the structural conservation the old expanded density
+        # (M lap mu + grad M . grad mu) could not have.
+        flux_decl = (
+            "  bool has_flux(int field) const override;\n"
+            "  void flux_density(const ConstFields& u, const FieldDerivatives& d,\n"
+            "                    Fields& J) const override;\n")
+        # No wavenumber is needed here (computing k2 anyway was an
+        # unused-variable warning): the composition's density is the reference
+        # split's subtraction half, which is multiplied by P_c = 1, and the
+        # transport arrives as a flux divergence added by the integrator
+        # WITHOUT P_c.
         nonlinear_def = (
             f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,\n"
             f"                               Field<std::complex<double>>& P) const {{\n"
             f"  // The variable-mobility operator is POINTWISE, so no symbol is applied\n"
             f"  // to it: P = 1 on BOTH fields, exactly as for a hand-written\n"
-            f"  // variable-coefficient model. The density IS the operator.\n"
+            f"  // variable-coefficient model. The composition's density is the\n"
+            f"  // reference split's subtraction half (-Dref lap c); the transport\n"
+            f"  // itself is a flux divergence, added by the integrator without P_c.\n"
             f"  (void)field;\n"
             f"  (void)grid;\n"
             f"  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),\n"
@@ -660,12 +681,16 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
         var_mob_hdr = (
             " *\n"
             " * The declared mobility depends on the order parameter, so the\n"
-            " * transport operator is POINTWISE: the model declares\n"
-            " * `needs_gradients()` and overrides the derivative-taking\n"
-            " * `explicit_rhs`. See the .cxx for the derivation.\n")
+            " * transport is a FLUX DIVERGENCE: the model declares\n"
+            " * `needs_gradients()`, opts the composition into the flux hook\n"
+            " * (`has_flux`) and writes `J_c = M(phi) grad mu(phi, c)` in\n"
+            " * `flux_density`. The density is the reference split's subtraction\n"
+            " * half only, which is what makes the conservation structural\n"
+            " * (audit F02). See the .cxx for the derivation and the history.\n")
     else:
         needs_grad_decl = ""
         rhs3_decl = ""
+        flux_decl = ""
         km_decl = f"constexpr double kM = {float(mob['constant'])!r};\n"
         nonlinear_def = (
             f"void {cname}::nonlinear_symbol(int field, const SpectralGrid2D& grid,\n"
@@ -686,7 +711,8 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
     # The two explicit_rhs definitions. The constant path's is the M3b text,
     # verbatim; the variable path's throws from the derivative-free overload (the
     # framework must not be able to call it -- the density NEEDS the gradients)
-    # and writes the operator pointwise in the other.
+    # and writes the reference split's density half; its transport rides the
+    # flux-divergence hook (audit F02).
     if variable_mob:
         def mu_rhs(pname):
             num, power = mu_cpp[pname]
@@ -695,6 +721,58 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
             den = "chi" if power == 1 else f"chi{power}"
             return f"({num}) / {den}"
 
+        # The chi powers the two emitted partials actually use: mu_c = 1/chi,
+        # mu_phi = (...)/chi^2 for this schema. Emitting an unused chi3 would be
+        # an unused-variable warning, and warnings must stay clean so real ones
+        # stand out.
+        chi_decls = f"    const double chi = {chi_cpp};\n"
+        if chi_max_power >= 2:
+            chi_decls += "    const double chi2 = chi * chi;\n"
+        if chi_max_power >= 3:
+            chi_decls += "    const double chi3 = chi2 * chi;\n"
+
+        flux_defs = f"""bool {cname}::has_flux(int field) const {{ return field == {c_idx}; }}
+
+void {cname}::flux_density(const ConstFields& u, const FieldDerivatives& d,
+                           Fields& J) const {{
+  // The transport flux, per axis, from the chain-rule partials of the recovered
+  // chemical potential:
+  //
+  //     J_c = M(phi) grad mu(phi, c) ,
+  //     grad mu = mu_c grad c + mu_phi grad phi .
+  //
+  // The integrator assembles the spectral divergence sum_c i k_c FT(J_c) and
+  // adds it to the transformed explicit term AFTER the P_c multiply, NOT subject
+  // to P_c (D3). That sum's k = 0 coefficient is exactly zero, so the total
+  // composition cannot move on ANY grid, whatever the aliasing in the flux
+  // samples -- the structural conservation (audit F02,
+  // docs/DESIGN_THERMAL_FLUX_TRANSPORT.md section 5) this path did not have
+  // while it assembled the expanded form (see the file header's HISTORY).
+  const int Nx = u[0].get().extent(0);
+  const int Ny = u[0].get().extent(1);
+  const int Nz = u[0].get().extent(2);
+  Runtime::for_each_3d(Nx, Ny, Nz, [&](Index3D ijk) {{
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[{phi_idx}].get().host(i, j, k);
+    const double c = u[{c_idx}].get().host(i, j, k);
+{chi_decls}    const double mu_c = {mu_rhs("mu_c")};
+    const double mu_phi = {mu_rhs("mu_phi")};
+    const double mob = {m_cpp};
+    for (int cc = 0; cc < d.dim; ++cc) {{
+      const double gc = d.d({c_idx}, cc).host(i, j, k);
+      const double gphi = d.d({phi_idx}, cc).host(i, j, k);
+      // The FULL n_fields * dim layout (Model::flux_density): the composition is
+      // field {c_idx}, at index {c_idx} * dim + cc. The order parameter's slabs
+      // are left untouched (zeroed at construction, never read).
+      J[static_cast<std::size_t>({c_idx} * d.dim + cc)].get().host(i, j, k) =
+          mob * (mu_c * gc + mu_phi * gphi);
+    }}
+  }});
+}}
+
+"""
         rhs_defs = f"""void {cname}::explicit_rhs(const ConstFields& u,
                                     const Fields& N) const {{
   (void)u;
@@ -731,58 +809,29 @@ void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
     N[{phi_idx}].get().host(i, j, k) =
         -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
 
-    // The composition's transport, POINTWISE. The declared mobility M(phi)
-    // makes div(M grad mu) = M lap mu + grad M . grad mu, and the correction is
-    // a product of two GRADIENTS -- no diagonal symbol can express it, so the
-    // density below IS the operator (P_c = 1) and the chain rule supplies
-    // lap mu and grad mu from the framework's spectral derivatives.
+    // The composition's transport is a FLUX DIVERGENCE (flux_density): the
+    // density is the reference split's subtraction half only,
     //
     //     L_c = -Dref k^2 ,  P_c = 1 ,
-    //     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c
-    //     =>  dc/dt = -Dref k^2 c_hat + FT(n_c)
-    //               = FT( M lap mu + grad M . grad mu )
+    //     n_c = - Dref lap c
+    //     =>  dc/dt = -Dref k^2 c_hat + FT(n_c) + div( J_c )
+    //               = div( J_c )
     //
     // EXACTLY, for ANY Dref: FT(lap c) = -k^2 c_hat on the SAME state, so the
-    // added and subtracted reference operators cancel term by term, exactly as
-    // on the constant path. Dref is a numerical choice for stability.
+    // added and subtracted reference operators cancel term by term below the
+    // cut. Dref is a numerical choice for stability.
     //
-    // CONSERVATION IS NOT BY CONSTRUCTION here: P_c(0) = 1, so the k = 0 mode
-    // moves by exactly the MEAN of the density, which vanishes only up to the
-    // aliasing of the chain-rule assembly. The constant path has P_c(0) = 0 and
-    // cannot move mass at all. The test measures the residual.
-    const double chi = {chi_cpp};
-    const double chi2 = chi * chi;
-    const double chi3 = chi2 * chi;
-    const double mu_c = {mu_rhs("mu_c")};
-    const double mu_phi = {mu_rhs("mu_phi")};
-    const double mu_cc = {mu_rhs("mu_cc")};
-    const double mu_cphi = {mu_rhs("mu_cphi")};
-    const double mu_phiphi = {mu_rhs("mu_phiphi")};
-    const double mob = {m_cpp};
-    const double mob_prime = {mp_cpp};
-
-    double gc2 = 0.0;
-    double gphi2 = 0.0;
-    double gcgphi = 0.0;
-    for (int cc = 0; cc < d.dim; ++cc) {{
-      const double gc = d.d({c_idx}, cc).host(i, j, k);
-      const double gphi = d.d({phi_idx}, cc).host(i, j, k);
-      gc2 += gc * gc;
-      gphi2 += gphi * gphi;
-      gcgphi += gc * gphi;
-    }}
+    // The assembled divergence has a k = 0 symbol of exactly zero, so this path
+    // cannot move the total composition on any grid -- the structural
+    // conservation the pre-2026-10-18 expanded density
+    // `M lap mu + grad M . grad mu - Dref lap c` did NOT have (audit F02; the
+    // old form is recorded as HISTORY in the file header).
     const double lap_c = d.laplacian({c_idx}).host(i, j, k);
-    const double lap_phi = d.laplacian({phi_idx}).host(i, j, k);
-    const double lap_mu = mu_c * lap_c + mu_phi * lap_phi + mu_cc * gc2 +
-                          2.0 * mu_cphi * gcgphi + mu_phiphi * gphi2;
-    const double grad_m_dot_grad_mu =
-        mob_prime * (mu_c * gcgphi + mu_phi * gphi2);
-
-    N[{c_idx}].get().host(i, j, k) =
-        mob * lap_mu + grad_m_dot_grad_mu - kDref * lap_c;
+    N[{c_idx}].get().host(i, j, k) = -kDref * lap_c;
   }});
 }}
-"""
+
+{flux_defs}"""
     else:
         rhs_defs = f"""void {cname}::explicit_rhs(const ConstFields& u, const Fields& N) const {{
   const int Nx = u[0].get().extent(0);
@@ -840,28 +889,34 @@ void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
             " *               - L [ W g'(phi) + h'(phi) (omega_a(mu) - omega_b(mu)) ]\n"
             " *\n"
             " * The composition's transport carries the DECLARED variable mobility\n"
-            " * M(phi):\n"
+            " * M(phi) as a FLUX DIVERGENCE (audit F02,\n"
+            " * docs/DESIGN_THERMAL_FLUX_TRANSPORT.md section 5):\n"
             " *\n"
-            " *     dc/dt = div( M(phi) grad mu ) = M lap mu + grad M . grad mu\n"
+            " *     dc/dt = div( M(phi) grad mu )\n"
             " *\n"
-            " * and the correction is a product of two gradients, which no diagonal\n"
-            " * symbol can express. The density is therefore POINTWISE, with P_c = 1,\n"
-            " * and the chain-rule partials of mu(phi, c) supply lap mu and grad mu\n"
-            " * from the framework's spectral derivatives:\n"
+            " *     density:  n_c = - Dref lap c\n"
+            " *     flux:     J_c = M(phi) grad mu(phi, c)\n"
             " *\n"
-            " *     L_c = -Dref k^2 ,  P_c = 1 ,\n"
-            " *     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c\n"
-            " *     =>  dc/dt = -Dref k^2 c_hat + FT(n_c)\n"
-            " *               = FT( M lap mu + grad M . grad mu )\n"
+            " * with grad mu = mu_c grad c + mu_phi grad phi, pointwise from the\n"
+            " * framework's spectral first derivatives. The integrator assembles the\n"
+            " * divergence as sum_c i k_c FT(J_c) and adds it AFTER the P_c multiply,\n"
+            " * not subject to P_c (D3). The k = 0 symbol of that sum is exactly\n"
+            " * zero, so this transport cannot change the total composition on ANY\n"
+            " * grid, whatever the aliasing in the flux samples. The density is the\n"
+            " * reference split's subtraction half: it cancels the implicit\n"
+            " * `-Dref k^2` term below the cut, so Dref stays a numerical choice.\n"
             " *\n"
-            " * EXACTLY, for any Dref: FT(lap c) = -k^2 c_hat on the same state, so\n"
-            " * the added and subtracted reference operators cancel term by term.\n"
+            " * HISTORY (the pre-2026-10-18 state, kept as the record). This path\n"
+            " * used to assemble the EXPANDED pointwise form\n"
             " *\n"
-            " * CONSERVATION IS NOT BY CONSTRUCTION on this path: P_c(0) = 1, so the\n"
-            " * k = 0 mode moves by exactly the MEAN of the density, and that mean\n"
-            " * vanishes only up to the aliasing of the chain-rule assembly (on the\n"
-            " * constant path P_c(0) = 0 and the explicit term cannot move mass at\n"
-            " * all). A test measures the residual.")
+            " *     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c ,  P_c = 1 ,\n"
+            " *\n"
+            " * whose k = 0 mode moved by exactly the MEAN of the density -- zero only\n"
+            " * up to the aliasing of the chain-rule assembly, NOT by construction\n"
+            " * (the constant-mobility path has P_c(0) = 0 and could not move mass at\n"
+            " * all). F02 documents the same defect on the thermal path; the\n"
+            " * conversion above removes it here, and the gate measures the residual\n"
+            " * as a structural zero.")
     else:
         equations_doc = (
             " * EQUATIONS, with chi matched across the phases (the M3 restriction, which is\n"
@@ -910,7 +965,7 @@ class {cname} final : public Model {{
   void linear_symbol(int field, const SpectralGrid2D& grid,
                      Field<std::complex<double>>& L) const override;
   void explicit_rhs(const ConstFields& u, const Fields& N) const override;
-{rhs3_decl}  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
+{rhs3_decl}{flux_decl}  void nonlinear_symbol(int field, const SpectralGrid2D& grid,
                         Field<std::complex<double>>& P) const override;
   double stabilization(int field) const override;
   void bulk_density(const ConstFields& u, Field<double>& out) const override;

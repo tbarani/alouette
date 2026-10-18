@@ -135,9 +135,15 @@ class OutputSeries {
    * \param grid      The grid the frames live on (see output_grid()).
    * \param mpi_comm  Opaque communicator, or nullptr for a single-rank run.
    * \throws std::invalid_argument If a global extent or a domain length is
-   *         not positive, or `label` or `directory` is empty.
-   * \throws std::runtime_error If the directory cannot be created, or the
-   *         .pvd collector cannot be opened.
+   *         not positive, or `label` or `directory` is empty. These checks are
+   *         decided from the caller's own arguments and stay rank-local (F07's
+   *         recorded SPMD boundary).
+   * \throws std::runtime_error If the directory cannot be created -- a
+   *         filesystem-dependent failure of the rank-0-only mkdir, refused
+   *         COLLECTIVELY (F07): every rank throws the first failing rank's
+   *         message, prefixed `"rank <N>: "`, before the constructor's
+   *         barrier, so rank 0 refusing cannot strand its peers -- or the
+   *         .pvd collector cannot be opened (rank 0 only, local).
    */
   OutputSeries(std::string directory, std::string label, OutputGrid grid,
                void* mpi_comm = nullptr);
@@ -197,7 +203,9 @@ class OutputSeries {
    * the frame's extents. Every frame has to have the same shape.
    *
    * \param name     Array name inside the frame files.
-   * \param provider Called as `provider(out)`; returns false to refuse.
+   * \param provider Called as `provider(out)`; returns false to refuse (the
+   *                 refusal is collected across ranks at `write()`, so one
+   *                 rank's false cannot strand its peers).
    * \return `*this`, so registrations can be chained.
    * \throws std::invalid_argument If `name` is empty or already registered, no
    *         ordinary field has been registered yet, or `provider` is empty.
@@ -235,7 +243,11 @@ class OutputSeries {
    *
    * \param time Time stamp recorded in the collector.
    * \throws std::runtime_error If no field was registered, or the underlying
-   *         writer fails.
+   *         writer fails; or a derived provider returned false. The provider
+   *         refusal is COLLECTIVE-SAFE (F07): it is collected before the writer
+   *         is entered, so EVERY rank throws the first failing rank's message
+   *         (prefixed `"rank <N>: "`), including ranks whose own provider
+   *         returned true, and no frame is written.
    */
   void write(double time);
 
@@ -244,8 +256,9 @@ class OutputSeries {
    *
    * Handy for tests that do not track time.
    *
-   * \throws std::runtime_error If no field was registered, or the underlying
-   *         writer fails.
+   * \throws std::runtime_error If no field was registered, the underlying
+   *         writer fails, or a derived provider refused (see `write(double)`;
+   *         the refusal is collected across ranks).
    */
   void write();
 

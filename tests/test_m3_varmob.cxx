@@ -18,20 +18,38 @@
  *     div( M(phi) grad mu ) = M lap mu + grad M . grad mu
  *
  * and the correction is a product of two GRADIENTS. In Fourier space a product
- * of derivatives is a convolution, which no diagonal symbol can be. The
- * correction cannot ride in the old density either: `P_c = -k^2` is applied to
- * the WHOLE density, so putting it there would compute `lap(grad M . grad mu)`.
+ * of derivatives is a convolution, which no diagonal symbol can be. Nor can it
+ * be smuggled into the constant path's density: `P_c = -k^2` is applied to the
+ * WHOLE density, so the expansion there would come out as `lap(grad M . grad
+ * mu)`.
  *
- * THE FIX, and the one this test gates. The variable path writes the operator
- * POINTWISE (`P_c = 1`, `needs_gradients()` true, the derivative-taking
- * `explicit_rhs`), with the chain-rule partials of `mu(phi, c)` supplying
- * `lap mu` and `grad mu` from the framework's spectral derivatives:
+ * THE FIX, and what this test gates (audit F02; the conversion followed
+ * docs/DESIGN_THERMAL_FLUX_TRANSPORT.md section 5). The variable path declares
+ * `needs_gradients()`, opts the CONSERVED composition into the flux hook
+ * (`has_flux(1)` true) and writes the transport as its own divergence:
  *
- *     L_c = -Dref k^2 ,  P_c = 1 ,
+ *     density:  n_c = - Dref lap c            (P_c = 1)
+ *     flux:     J_c = M(phi) grad mu(phi, c)  (one component per axis)
+ *
+ * with `grad mu = mu_c grad c + mu_phi grad phi`, pointwise from the
+ * framework's spectral first derivatives. The integrator assembles
+ * `sum_c i k_c FT(J_c)` AFTER the P_c multiply and NOT subject to P_c, so the
+ * k = 0 symbol of the transport is EXACTLY zero: the total composition cannot
+ * move on ANY grid, whatever the aliasing in the flux samples. The density is
+ * the reference split's subtraction half and cancels the implicit `-Dref k^2`
+ * below the cut, so Dref stays a numerical choice.
+ *
+ * HISTORY (the pre-2026-10-18 state, kept as the record). The first
+ * implementation assembled the EXPANDED pointwise density on the same P_c = 1
+ * structure:
+ *
  *     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c
- *     =>  dc/dt = -Dref k^2 c_hat + FT(n_c) = FT( M lap mu + grad M . grad mu )
  *
- * EXACTLY, for any Dref, because `FT(lap c) = -k^2 c_hat` on the same state.
+ * algebraically exact, but conserved only up to the aliasing of the chain-rule
+ * assembly: `P_c(0) = 1` consumed the density's k = 0 mean (~-4.2e-6 on this
+ * state) as a residual of ~-4.2e-9 per step, not a structural zero. F02 names
+ * the same defect on the thermal path. CASE 4 records that residual and
+ * converts it into the structural gate.
  *
  * WHY THE CONSTANT PATH IS NOT TOUCHED. For constant M the pointwise form is
  * algebraically identical, but on the grid the two agree only to the
@@ -42,27 +60,31 @@
  * and pinned; the variable path is additive, selected by a declaration that
  * mentions the order parameter (docs/DESIGN_M3_VARIABLE_MOBILITY.md).
  *
- * WHAT IS COMPARED, AND WHY IT IS EXACT. The kernel's `n_c` is compared against
- * an INDEPENDENTLY TRANSCRIBED closed form of `div(M(phi) grad mu) - Dref lap c`
- * on a NON-UNIFORM state (a phi ramp crossed with a c ramp, so that grad and lap
- * of BOTH fields are nonzero), with the fixture's UNEQUAL susceptibilities --
- * which exist "to expose coupling mistakes", and the chi-partials in the
- * chain rule are exactly where that mistake would hide. The state is a finite
- * Fourier sum, so the spectral derivatives equal the analytic ones and the
- * comparison is exact to roundoff, not "close".
+ * WHAT IS COMPARED, AND WHY IT IS EXACT. The kernel's density `n_c` is pinned
+ * against `-Dref lap c`, where both sides multiply the SAME transcribed
+ * Laplacian by the same constant: that comparison is exact (tolerance 0). Each
+ * flux component is pinned against an INDEPENDENTLY TRANSCRIBED closed form of
+ * `M(phi) (mu_c d_c + mu_phi d_phi)` on a NON-UNIFORM state (a phi ramp crossed
+ * with a c ramp, so that grad of BOTH fields is nonzero), with the fixture's
+ * UNEQUAL susceptibilities -- which exist "to expose coupling mistakes", and the
+ * chi-partials in the chain rule are exactly where that mistake would hide. That
+ * comparison is exact to roundoff, not "close": the state is a finite Fourier
+ * sum, so the spectral derivatives are the analytic ones, and only the
+ * evaluation orders differ between the kernel's factored forms and the
+ * transcriptions.
  *
  * The two costliest bugs in this project were both in these generated kernels
  * and both were invisible to uniform-state tests: a missing parenthesis in
  * `c_eq`, and a mu recovery with a CONSTANT chi. The chi-partials here are that
- * second bug's exact shape, and a negative control below shows that dropping
- * them changes the answer by far more than the tolerance.
+ * second bug's exact shape, and a non-vacuity check below shows that dropping
+ * them would change the flux by far more than the tolerance.
  *
- * CONSERVATION IS NOT BY CONSTRUCTION on the variable path. `P_c(0) = 1`, so
- * the k = 0 mode moves by exactly the MEAN of the density, and that mean is the
- * equispaced integral of a pointwise product: it vanishes only up to the
- * aliasing of the chain-rule assembly. The constant path has `P_c(0) = 0` and
- * cannot move mass at all. Both are pinned, and the residual is RECORDED rather
- * than hidden.
+ * CONSERVATION IS BY CONSTRUCTION. The flux divergence's k = 0 coefficient is
+ * exactly zero (`sum_c i k_c FT(J_c)`), and the density's own k = 0 is the
+ * roundoff mean of a spectral Laplacian. One step must move the mean of c by 0
+ * to 1e-14 (CASE 4). The pre-conversion residual, ~4.2e-9, is five orders above
+ * that gate, so a silent fallback to the old density cannot pass; the constant
+ * path's structural zero (`P_c(0) = 0`) is pinned separately (CASE 5).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -192,15 +214,16 @@ double omega(int phase, double mu) {
 // c   = 0.45 + 0.15 cos 2x sin y + 0.05 cos y + 0.05 sin 8x
 //
 // A phi ramp crossed with a c ramp, so grad and lap of BOTH fields are nonzero
-// and every term of the variable-coefficient operator is exercised.
+// and the flux cannot degenerate: `mu_c grad c` and `mu_phi grad phi` both
+// carry content, and the reference density `-Dref lap c` is non-trivial.
 //
 // The mode-8 content is deliberate and stays below the 2/3-rule cut (|m| <= 10
 // for N = 32), so the framework's band-limited copy is the state itself and its
-// spectral derivatives are EXACTLY the analytic ones below. What it changes is
-// the k = 0 mode: the pointwise products of mu(phi, c) reach mode 32 and beyond,
-// so the assembly's aliasing residual at k = 0 is MEASURABLE rather than
-// roundoff -- which is what makes the one-step conservation identity a real
-// check instead of a comparison of two zeros.
+// spectral derivatives are EXACTLY the analytic ones below: the kernel pins are
+// comparisons, not approximations. (Under the PRE-conversion expanded density
+// this same content made the k = 0 aliasing residual measurable, ~-4.2e-6;
+// under the flux form the k = 0 transport is identically zero and that residual
+// is HISTORY -- recorded, not gated, in CASE 4.)
 double phi_of(double x, double y) {
   return 0.5 + 0.2 * std::cos(x) + 0.1 * std::sin(y) +
          0.05 * std::cos(8.0 * x);
@@ -226,21 +249,48 @@ double lapc_of(double x, double y) {
   // d2/dx2 of 0.15 cos2x siny is -0.6 cos2x siny, d2/dy2 is another
   // -0.15 cos2x siny: the total is -0.75. Writing -0.6 was a transcription
   // error, and the pointwise kernel comparison could NOT see it (both sides
-  // consumed the same derivative input) -- the one-step k = 0 identity did.
+  // consumed the same derivative input). The pre-conversion one-step k = 0
+  // identity did, because that density was a pointwise PRODUCT with the varying
+  // M(phi): a zero-mean error did not cancel in the mean. The flux form is
+  // linear in lap c, so that incidental tie is gone (recorded in the F02
+  // stage-2 report) and this transcription stands by inspection, cross-checked
+  // only where the framework's own derivative production is gated
+  // (`m3.varcoeff`).
   return -0.75 * std::cos(2.0 * x) * std::sin(y) - 0.05 * std::cos(y) -
          3.2 * std::sin(8.0 * x);
 }
 
-/// The independent closed form of `div(M(phi) grad mu) - Dref lap c`.
-/// `use_chi_coupling = false` drops the phi-derivatives of mu, which is the
-/// constant-chi recovery bug's shape; used as a negative control only.
-double density_of(double x, double y, bool use_chi_coupling = true) {
+/// The independent closed form of the FLUX components,
+/// `J_{c,axis} = M(phi) (mu_c d_c/dx_axis + mu_phi d_phi/dx_axis)`.
+/// The magnitude of the term a constant-chi recovery would drop
+/// (`M mu_phi d_phi/dx_axis`) is measured directly in CASE 2, so the coupling
+/// cannot hide behind a small flux.
+double flux_x_of(double x, double y) {
+  const double p = phi_of(x, y);
+  const double c = c_of(x, y);
+  return fx::mob(p) * (fx::mu_c(p) * dcdx_of(x, y) +
+                       fx::mu_phi(p, c) * dphidx_of(x));
+}
+double flux_y_of(double x, double y) {
+  const double p = phi_of(x, y);
+  const double c = c_of(x, y);
+  return fx::mob(p) * (fx::mu_c(p) * dcdy_of(x, y) +
+                       fx::mu_phi(p, c) * dphidy_of(y));
+}
+
+/// The independent closed form of the PHYSICAL pointwise rate
+/// `div(M(phi) grad mu) - Dref lap c = M lap mu + grad M . grad mu - Dref lap c`.
+/// The kernel no longer assembles this: the density carries only `-Dref lap c`
+/// and the transport rides the flux. This form is the reference for the
+/// NON-VACUITY check -- the part the density shed (`M lap mu + grad M . grad
+/// mu`) is what the flux must supply, and the state has to make it non-trivial.
+double density_of(double x, double y) {
   const double p = phi_of(x, y);
   const double c = c_of(x, y);
   const double mc = fx::mu_c(p);
-  const double mp = use_chi_coupling ? fx::mu_phi(p, c) : 0.0;
-  const double mcp = use_chi_coupling ? fx::mu_cphi(p) : 0.0;
-  const double mpp = use_chi_coupling ? fx::mu_phiphi(p, c) : 0.0;
+  const double mp = fx::mu_phi(p, c);
+  const double mcp = fx::mu_cphi(p);
+  const double mpp = fx::mu_phiphi(p, c);
 
   const double gcx = dcdx_of(x, y);
   const double gcy = dcdy_of(x, y);
@@ -265,7 +315,7 @@ double density_of(double x, double y, bool use_chi_coupling = true) {
 double phi_rate_of(double x, double y) {
   const double p = phi_of(x, y);
   const double mu = fx::mu_of(p, c_of(x, y));
-  const double kW = 1.0;    // W, the barrier height
+  const double kW = 1.0;     // W, the barrier height
   const double kLphi = 1.0;  // L, the Allen-Cahn mobility
   return -kLphi * (kW * fx::gp(p) +
                    fx::hp(p) * (fx::omega(0, mu) - fx::omega(1, mu)));
@@ -307,6 +357,13 @@ struct Worst {
 /// band-limited state the spectral derivatives are exactly these, so the
 /// kernel is exercised on the same numbers the integrator would supply.
 /// (The framework's own derivative production is gated by `m3.varcoeff`.)
+///
+/// NOTE: the kernel CONSUMES these fields, so the pins below compare the
+/// emitter against this transcription and cannot validate the transcription
+/// itself. The pre-conversion k = 0 identity incidentally did (the old density
+/// was nonlinear in the derivatives); under the flux form the mean is linear in
+/// lap c and that tie is gone -- recorded in the F02 stage-2 report rather than
+/// silently dropped.
 struct AnalyticDerivs {
   alouette::Field<double> dphidx, dphidy, dcdx, dcdy, lapphi, lapc;
   alouette::FieldDerivatives d;
@@ -373,6 +430,14 @@ static int run() {
              varmob.needs_gradients());
   check_true("constant path does NOT",
              !constmob.needs_gradients());
+  // The transport hook (audit F02): only the CONSERVED composition opts in, and
+  // only on the variable path. The constant path emits no flux override at all.
+  check_true("variable path: has_flux(1) is true (c rides the flux hook)",
+             varmob.has_flux(1));
+  check_true("variable path: has_flux(0) is false",
+             !varmob.has_flux(0));
+  check_true("constant path: has_flux(0) and has_flux(1) are false",
+             !constmob.has_flux(0) && !constmob.has_flux(1));
 
   {
     alouette::StabilizedSemiImplicit solver(grid, varmob, kDt);
@@ -395,7 +460,9 @@ static int run() {
     }
     check_true("variable path: 2-arg explicit_rhs THROWS", threw);
 
-    // The symbols. P_c = 1 is the whole point: the density IS the operator.
+    // The symbols. Both are POINTWISE (P = 1 on BOTH fields): the composition's
+    // density is only the reference split's subtraction half, and the transport
+    // rides the flux, which the integrator adds WITHOUT P_c.
     alouette::Field<std::complex<double>> Lc("L", nx, ny, 1);
     alouette::Field<std::complex<double>> Pc("P", nx, ny, 1);
     varmob.linear_symbol(1, grid, Lc);
@@ -443,16 +510,33 @@ static int run() {
       }
     }
     check("constant path: 2-arg and 3-arg agree", diff.all(), 0.0, 0.0);
+
+    // The constant path provides no flux at all: the base default refuses
+    // LOUDLY rather than answering zeros (D8), and the generated subclass emits
+    // no override -- pinned so a future emitter change cannot quietly add one.
+    bool flux_threw = false;
+    try {
+      std::vector<alouette::Field<double>> jf(
+          4, alouette::Field<double>("J", nx, ny, 1));
+      alouette::Fields J;
+      for (alouette::Field<double>& f : jf) {
+        J.push_back(std::ref(f));
+      }
+      constmob.flux_density(u, ad.d, J);
+    } catch (const std::exception&) {
+      flux_threw = true;
+    }
+    check_true("constant path: flux_density THROWS (no flux provided)",
+               flux_threw);
   }
 
-  // ---- 2. the kernel vs the independently transcribed closed form ----------
-  std::printf("\nCASE 2  the variable-mobility kernel vs the closed form\n");
+  // ---- 2. the variable-mobility kernel vs the independently transcribed forms
+  std::printf("\nCASE 2  the variable-mobility kernel vs the closed forms\n");
   double density_scale = 0.0;
   double density_err = 0.0;
-  double cross_scale = 0.0;
-  double coupling_scale = 0.0;
+  double flux_scale = 0.0;
+  double flux_err = 0.0;
   double k0_residual = 0.0;
-  double constmob_mean = 0.0;
   double step_predicted = 0.0;
   double step_measured = 0.0;
   {
@@ -470,64 +554,117 @@ static int run() {
 
     varmob.explicit_rhs(u, ad.d, N);
 
-    Worst rho, rphi, rnocoup, rcross, rc2;
-    double local_scale = 0.0;
+    // ---- (a) the density half: n_c == -Dref lap c, pointwise ---------------
+    Worst rho, rphi;
+    double local_dscale = 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        const double want = density_of(x, y);
+        const double want = -kDref * lapc_of(x, y);
         rho.note(std::abs(n1.host(i, j) - want));
-        local_scale = std::max(local_scale, std::abs(want));
+        local_dscale = std::max(local_dscale, std::abs(want));
 
         // the order-parameter rate, unchanged by the mobility path
         rphi.note(std::abs(n0.host(i, j) - phi_rate_of(x, y)));
-
-        // negative controls
-        rnocoup.note(std::abs(density_of(x, y, false) - want));
-        const double p = phi_of(x, y);
-        const double c = c_of(x, y);
-        const double gpx = dphidx_of(x), gpy = dphidy_of(y);
-        const double gcx = dcdx_of(x, y), gcy = dcdy_of(x, y);
-        rcross.note(std::abs(fx::mobp(p) *
-                             (fx::mu_c(p) * (gcx * gpx + gcy * gpy) +
-                              fx::mu_phi(p, c) * (gpx * gpx + gpy * gpy))));
-        rc2.note(std::abs(fx::mu_phi(p, c)));
       }
     }
-    const double err = rho.all();
-    double scale = 0.0;
-    MPI_Allreduce(&local_scale, &scale, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    density_scale = scale;
-    density_err = err;
-    std::printf("  |n_c| max = %.6g, worst error = %.3e\n", scale, err);
-    check("d_t c vs analytic div(M grad mu) - Dref lap c", err, 0.0,
-          1e-12 * scale + 1e-14);
+    density_err = rho.all();
+    MPI_Allreduce(&local_dscale, &density_scale, 1, MPI_DOUBLE, MPI_MAX,
+                  MPI_COMM_WORLD);
+    std::printf("  |n_c| max = %.6g, worst density error = %.3e\n",
+                density_scale, density_err);
+    // Exact, not "close": both sides multiply the SAME transcribed lap c by the
+    // same constant, so the tolerance is 0. A fallback to a transport-carrying
+    // density (the pre-conversion expansion, or the constant path's) would miss
+    // by 1e-2..1e-1 -- the CASE 3 contrast makes that size explicit.
+    check("density: n_c == -Dref lap c (reference split's subtraction half)",
+          density_err, 0.0, 0.0);
     check("d_t phi vs the transcribed order-parameter rate", rphi.all(), 0.0,
           1e-12);
 
-    cross_scale = rcross.all();
-    coupling_scale = rc2.all();
-    std::printf("  the grad(M).grad(mu) term is worth up to %.6g\n", cross_scale);
-    std::printf("  mu_phi is worth up to %.6g\n", coupling_scale);
-    check_true("the grad(M).grad(mu) term is non-trivial", cross_scale > 1e-3);
-    check_true("the chi-coupling partials are non-trivial",
-               coupling_scale > 1e-3);
-    // Dropping the phi-derivatives of mu -- the constant-chi recovery's shape --
-    // must change the answer by far more than the tolerance.
-    std::printf("  a constant-chi recovery would be wrong by up to %.6g\n",
-                rnocoup.all());
-    check_true("dropping the chi-coupling is measurably wrong",
-               rnocoup.all() > 1e-3);
+    // ---- (b) the flux: J_{1,c} == M(phi)(mu_c dc/dx_c + mu_phi dphi/dx_c) --
+    std::vector<alouette::Field<double>> Jf(
+        4, alouette::Field<double>("J", nx, ny, 1));
+    alouette::Fields J;
+    for (alouette::Field<double>& f : Jf) {
+      J.push_back(std::ref(f));
+    }
+    // Zero everything first: the full n_fields * dim layout has slabs the
+    // composition does not own, and reading an unwritten one would be UB. The
+    // generated model leaves them untouched -- pinned below.
+    for (alouette::Field<double>& f : Jf) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          f.host(i, j) = 0.0;
+        }
+      }
+    }
+    varmob.flux_density(u, ad.d, J);
+    Worst rchi, rshed, rslabs;
+    double worst_j[2] = {0.0, 0.0};
+    double scale_j[2] = {0.0, 0.0};
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = static_cast<double>(x0 + i) * grid.dx;
+        const double y = static_cast<double>(y0 + j) * grid.dy;
+        const double want[2] = {flux_x_of(x, y), flux_y_of(x, y)};
+        for (int c = 0; c < 2; ++c) {
+          const double got = Jf[static_cast<std::size_t>(2 + c)].host(i, j);
+          worst_j[c] = std::max(worst_j[c], std::abs(got - want[c]));
+          scale_j[c] = std::max(scale_j[c], std::abs(want[c]));
+        }
+        // The chi-coupling content of the flux: exactly what a constant-chi
+        // recovery would drop (J_full - J_no_coupling = M mu_phi grad phi).
+        const double p = phi_of(x, y);
+        const double cc = c_of(x, y);
+        const double coupling = fx::mob(p) * fx::mu_phi(p, cc);
+        rchi.note(std::max(std::abs(coupling * dphidx_of(x)),
+                           std::abs(coupling * dphidy_of(y))));
+        // The transport the density no longer carries: the physical rate minus
+        // the density half IS div J = M lap mu + grad M . grad mu.
+        rshed.note(std::abs(density_of(x, y) + kDref * lapc_of(x, y)));
+        // The slabs the composition does not own (the order parameter's).
+        rslabs.note(std::max(std::abs(Jf[0].host(i, j)),
+                             std::abs(Jf[1].host(i, j))));
+      }
+    }
+    double gwj[2] = {0.0, 0.0};
+    double gsj[2] = {0.0, 0.0};
+    MPI_Allreduce(worst_j, gwj, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(scale_j, gsj, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    std::printf("  |J| max = (%.6g, %.6g)\n", gsj[0], gsj[1]);
+    check("J_x == M(phi)(mu_c dc/dx + mu_phi dphi/dx) (field 1, comp 0)",
+          gwj[0], 0.0, 1e-12 * gsj[0] + 1e-14);
+    check("J_y == M(phi)(mu_c dc/dy + mu_phi dphi/dy) (field 1, comp 1)",
+          gwj[1], 0.0, 1e-12 * gsj[1] + 1e-14);
+    check("flux_density leaves the non-opting slabs at zero", rslabs.all(), 0.0,
+          0.0);
+    flux_err = std::max(gwj[0], gwj[1]);
+    flux_scale = std::max(gsj[0], gsj[1]);
+    std::printf("  the chi-coupling in the flux is worth up to %.6g\n",
+                rchi.all());
+    std::printf("  the transport the density shed is worth up to %.6g\n",
+                rshed.all());
+    check_true("the flux is non-trivial (a zero flux could not hide)",
+               flux_scale > 1e-3);
+    check_true("dropping the chi-coupling would change the flux measurably",
+               rchi.all() > 1e-3);
+    check_true(
+        "the transport shed by the density (M lap mu + grad M . grad mu) is "
+        "non-trivial",
+        rshed.all() > 1e-3);
 
-    // ---- 3. the constant path is a DIFFERENT operator on this state --------
-    // If the emitter had used the old constant-coefficient density for a
-    // variable mobility, the closed-form comparison above would fail. This
-    // makes the size of that difference explicit.
+    // ---- 3. the constant path is a DIFFERENT kernel on this state ----------
+    // The conversion touched only the variable path: the constant path still
+    // emits its M3b density `kM mu - kDref c` behind the diagonal P_c = -k^2
+    // (the generated diff is the proof, gated by codegen.baseline_identical).
+    // This makes the distance explicit: a fallback to the constant-coefficient
+    // kernel for a variable mobility would have failed the density pin above by
+    // about this margin.
     alouette::Field<double> m0("m0", nx, ny, 1), m1("m1", nx, ny, 1);
     alouette::Fields Nc{std::ref(m0), std::ref(m1)};
     constmob.explicit_rhs(u, Nc);
-    constmob_mean = global_mean(m1, kN * kN);
     Worst rdiff;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -539,42 +676,40 @@ static int run() {
     check_true("the constant-M answer is measurably different",
                rdiff.all() > 1e-3);
 
-    // ---- 4. conservation: the k = 0 mode, pinned and recorded --------------
+    // ---- 4. conservation: the k = 0 mode, structural and measured ----------
     //
-    // On the variable path P_c(0) = 1, so one step must move the mean of c by
-    // EXACTLY dt * mean(n_c) (S_c = 0, L_c(0) = 0). That identity is exact and
-    // is checked against the framework's own step, which also ties the kernel
-    // to the integrator: the integrator computes its own derivatives.
+    // CONVERSION RECORD (audit F02). Pre-conversion, this case checked the
+    // one-step identity
     //
-    // The residual mean of the density is then the equispaced integral of a
-    // pointwise product: it vanishes only up to the aliasing of the chain-rule
-    // assembly, NOT by construction. It is recorded, and gated at a level far
-    // above roundoff and far below any physical scale.
+    //     mean(c)^1 - mean(c)^0 == dt * mean(n_c) ,
+    //
+    // which held with BOTH sides ~-4.2e-9: P_c(0) = 1 consumed the density's
+    // k = 0 mean, and that mean was the ALIASING of the expanded chain-rule
+    // assembly (~-4.2e-6), not zero by construction. Under the flux form the
+    // identity still holds and both sides are ROUNDOFF zeros: the density's
+    // k = 0 is the mean of a spectral Laplacian (roundoff), and the flux
+    // contributes EXACTLY zero there because the assembled symbol i k_c
+    // vanishes at k = 0. The identity is therefore printed as the
+    // demonstration 0 = 0, and the conservation gate is its structural form:
+    // one step must not move the mean beyond the FFT round-trip floor. The
+    // pre-conversion residual sits five orders above that gate, so a silent
+    // fallback to the old density fails it.
     k0_residual = global_mean(n1, kN * kN);
     step_predicted = kDt * k0_residual;
     const double m_before = global_mean(solver.field(1), kN * kN);
     solver.step();
     const double m_after = global_mean(solver.field(1), kN * kN);
     step_measured = m_after - m_before;
-    // Relative to the predicted change, with a floor at the roundoff of the
-    // global mean (a sum of ~N doubles of size ~|mean(c)|). When the aliasing
-    // residual is measurable this is a real check of P_c(0) = 1, and it ties
-    // the kernel to the integrator, which computes its own derivatives.
-    check("one step moves mean(c) by exactly dt * mean(n_c)", step_measured,
-          step_predicted, 1e-9 * std::abs(step_predicted) + 1e-14);
-    std::printf("  the k = 0 mode of the density is %.3e (aliasing residual)\n",
-                k0_residual);
-    // The residual is the equispaced integral of a pointwise product: it is the
-    // ALIASING of the chain-rule assembly, not a physical flux. On a resolved
-    // state it is at roundoff (8e-19 before the mode-8 content was added); on
-    // this deliberately rough state it is ~3e-5 of the density's own scale. The
-    // gate sits an order of magnitude above that and far below what the WRONG
-    // operator gives: the constant-M kernel's mean on the same state, printed
-    // here as the contrast, is what a silent fallback to the old density would
-    // have produced.
-    std::printf("  the constant-M kernel's mean is %.3e\n", constmob_mean);
-    check_true("the k = 0 residual is a small fraction of the density scale",
-               std::abs(k0_residual) < 1e-3 * density_scale);
+    std::printf(
+        "  one-step mean(c) change = %.3e, dt * mean(n_c) = %.3e\n",
+        step_measured, step_predicted);
+    std::printf("  (both roundoff: the k = 0 flux symbol is exactly 0 -- "
+                "0 = 0)\n");
+    check("variable path: one step moves the mean by exactly 0 (structural)",
+          m_after, m_before, 1e-14);
+    std::printf(
+        "  mean(n_c) = %.3e (the spectral Laplacian's k = 0, roundoff)\n",
+        k0_residual);
   }
 
   // ---- 5. the constant path cannot move mass at all ------------------------
@@ -596,9 +731,10 @@ static int run() {
     return 1;
   }
   std::printf(
-      "PASS: spec SP-03 variable mobility M(phi) -- the pointwise transport\n"
-      "      operator vs an independently transcribed closed form, to\n"
-      "      roundoff, on a non-uniform state with unequal chi.\n");
+      "PASS: spec SP-03 variable mobility M(phi) -- density -Dref lap c and\n"
+      "      flux J_c = M(phi) grad mu pinned against independently\n"
+      "      transcribed closed forms on a non-uniform state with unequal chi;\n"
+      "      conservation structural (one step moves mean(c) by 0 <= 1e-14).\n");
 
   {
     report::Result r;
@@ -607,14 +743,16 @@ static int run() {
     r.grid = "32x32";
     r.domain = "2pi x 2pi";
     r.timestep = kDt;
-    r.error_Linf = density_err;
-    r.mass_drift = std::abs(k0_residual);
-    r.tolerance = 1e-12 * density_scale + 1e-14;
+    r.error_Linf = flux_err;
+    r.mass_drift = std::abs(step_measured);
+    r.tolerance = 1e-12 * flux_scale + 1e-14;
     r.note =
-        "kernel n_c vs an independently transcribed div(M(phi) grad mu) - "
-        "Dref lap c, pointwise on a non-uniform (phi, c) state; P_c = 1 and "
-        "the chain-rule partials of mu(phi,c) pinned; one-step k=0 identity "
-        "mean(c)^1 - mean(c)^0 = dt*mean(n_c) exact";
+        "flux form (audit F02): density n_c = -Dref lap c pinned EXACT; flux "
+        "J_c = M(phi)(mu_c grad c + mu_phi grad phi) per component vs an "
+        "independently transcribed closed form to roundoff; P_c = 1 and the "
+        "chi-coupling partials pinned; conservation STRUCTURAL -- the flux "
+        "divergence's k = 0 is exactly zero, and one step moves mean(c) by 0 "
+        "to 1e-14 (the pre-conversion expanded density moved it by ~4.2e-9)";
     report::record(r);
   }
   return 0;

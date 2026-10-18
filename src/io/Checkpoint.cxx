@@ -15,9 +15,15 @@
  * Every HDF5 identifier is owned by H5Id (RAII): a checkpoint path that throws
  * halfway through must not leak handles.
  *
- * Read validates grid extents, domain lengths, field count, slab shape AND the
- * model name, so a mismatched restart is an error rather than a silently wrong
- * run.
+ * Read validates the metadata, the model name, grid extents, domain lengths,
+ * field count, slab shape and each dataset's own rank/shape, so a mismatched
+ * restart is an error rather than a silently wrong run. The model check runs
+ * BEFORE any dataset is read, and datasets are staged in buffers the reader
+ * owns and copied over the caller's fields only after all reads succeeded: a
+ * refused restart never mutates the solver's state (audit F09). Attributes are
+ * shape- and type-checked before every H5Aread and datasets are validated
+ * independently of the root attributes, so a malformed file is refused rather
+ * than read past a scalar (audit F08).
  */
 #include "alouette/io/Checkpoint.h"
 
@@ -29,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -105,6 +112,75 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
+// ---- malformed-file validation (audit F08) --------------------------------
+//
+// H5Aread() writes the WHOLE attribute into a caller-provided scalar, so the
+// attribute's dataspace, element count and type class must be verified FIRST:
+// a file with `nz` stored as three integers otherwise writes 12 bytes into a
+// 4-byte int, and a variable-length string read into an int would write a
+// pointer into it. A malformed file is refused with a named error before any
+// such read -- never a partial one.
+
+const char* space_class_name(H5S_class_t c) {
+  switch (c) {
+    case H5S_SCALAR:
+      return "scalar";
+    case H5S_SIMPLE:
+      return "simple";
+    case H5S_NULL:
+      return "null";
+    default:
+      return "unknown";
+  }
+}
+
+const char* type_class_name(H5T_class_t c) {
+  switch (c) {
+    case H5T_INTEGER:
+      return "integer";
+    case H5T_FLOAT:
+      return "float";
+    case H5T_STRING:
+      return "string";
+    case H5T_NO_CLASS:
+      return "none";
+    default:
+      return "other";
+  }
+}
+
+// Require a single-element attribute of the given type class. HDF5's own
+// scalar form (rank 0) and a rank-1/1-element simple dataspace both qualify;
+// anything else is a malformed file.
+void require_scalar_attr(hid_t attr, const char* name, H5T_class_t want,
+                         const char* want_name) {
+  H5Id space(require(H5Aget_space(attr),
+                     std::string("get the dataspace of attribute ") + name),
+             H5Sclose);
+  const H5S_class_t sc = H5Sget_simple_extent_type(space.get());
+  const int ndims = H5Sget_simple_extent_ndims(space.get());
+  const hssize_t npoints = H5Sget_simple_extent_npoints(space.get());
+  const bool one_element = (sc == H5S_SCALAR && npoints == 1) ||
+                           (sc == H5S_SIMPLE && ndims == 1 && npoints == 1);
+  if (!one_element) {
+    throw std::runtime_error(
+        std::string("checkpoint: attribute '") + name +
+        "' is not a single scalar (dataspace class " + space_class_name(sc) +
+        ", rank " + std::to_string(ndims) + ", " + std::to_string(npoints) +
+        " elements) -- the file is malformed");
+  }
+  H5Id type(require(H5Aget_type(attr),
+                    std::string("get the type of attribute ") + name),
+            H5Tclose);
+  const H5T_class_t tc = H5Tget_class(type.get());
+  if (tc != want) {
+    throw std::runtime_error(
+        std::string("checkpoint: attribute '") + name + "' has type class " +
+        type_class_name(tc) + " (expected " + want_name +
+        ") -- the file is malformed");
+  }
+}
+
 void write_double_attr(hid_t loc, const char* name, double value) {
   H5Id space(require(H5Screate(H5S_SCALAR), "create a scalar dataspace"),
              H5Sclose);
@@ -144,6 +220,7 @@ double read_double_attr(hid_t loc, const char* name) {
     throw std::runtime_error(std::string("checkpoint: missing attribute ") +
                              name);
   }
+  require_scalar_attr(attr.get(), name, H5T_FLOAT, "float");
   double v = 0.0;
   check(H5Aread(attr.get(), H5T_NATIVE_DOUBLE, &v), name);
   return v;
@@ -155,6 +232,7 @@ int read_int_attr(hid_t loc, const char* name) {
     throw std::runtime_error(std::string("checkpoint: missing attribute ") +
                              name);
   }
+  require_scalar_attr(attr.get(), name, H5T_INTEGER, "integer");
   int v = 0;
   check(H5Aread(attr.get(), H5T_NATIVE_INT, &v), name);
   return v;
@@ -168,6 +246,7 @@ std::string read_string_attr(hid_t loc, const char* name) {
     throw std::runtime_error(std::string("checkpoint: missing attribute ") +
                              name);
   }
+  require_scalar_attr(attr.get(), name, H5T_STRING, "string");
   char* raw = nullptr;
   check(H5Aread(attr.get(), strtype.get(), &raw), name);
   const std::string out = (raw != nullptr) ? raw : "";
@@ -187,6 +266,38 @@ void check_close(const char* what, double got, double want) {
 }
 
 std::string field_dataset(int a) { return "u" + std::to_string(a); }
+
+// The field count is bounded BEFORE it drives any loop or per-field attribute
+// read: a malformed `n_fields` of 2^30 would otherwise make the reader attempt
+// a billion attribute opens. 1024 is far above any model this project
+// generates.
+constexpr int kMaxFields = 1024;
+
+// A field dataset is validated on its own -- a simple dataspace of rank 3 with
+// shape (nz, ny, nx) -- rather than the reader inferring it from the root
+// attributes (audit F08).
+void validate_field_dataset_space(hid_t fspace, const std::string& name, int nx,
+                                  int ny, int nz) {
+  if (H5Sget_simple_extent_type(fspace) != H5S_SIMPLE ||
+      H5Sget_simple_extent_ndims(fspace) != 3) {
+    throw std::runtime_error("read_checkpoint: dataset " + name +
+                             " is not a 3-D (nz, ny, nx) array -- the file is "
+                             "malformed");
+  }
+  hsize_t dims[3] = {0, 0, 0};
+  check(H5Sget_simple_extent_dims(fspace, dims, nullptr),
+        "get the dimensions of dataset " + name);
+  if (dims[0] != static_cast<hsize_t>(nz) ||
+      dims[1] != static_cast<hsize_t>(ny) ||
+      dims[2] != static_cast<hsize_t>(nx)) {
+    throw std::runtime_error(
+        "read_checkpoint: dataset " + name + " has shape (" +
+        std::to_string(dims[0]) + ", " + std::to_string(dims[1]) + ", " +
+        std::to_string(dims[2]) + ") but the header says (" +
+        std::to_string(nz) + ", " + std::to_string(ny) + ", " +
+        std::to_string(nx) + ") -- the file is malformed");
+  }
+}
 
 // A (nz, ny, nx) memory dataspace for this rank's slab, or H5S_NULL when the
 // rank owns no cells (a 0-length dimension is legal but a 0 hyperslab count is
@@ -228,6 +339,18 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::string& model, void* mpi_comm) {
   MPI_Comm comm = as_comm(mpi_comm);
 
+  // F07 INTERPLAY. Every refusal in this function is decided from the CALLER's
+  // own fields and grid -- the empty-fields check, the null-field checks, the
+  // shared-slab-shape check and the slab-fits-the-grid bound -- so on a
+  // well-formed job every rank sees the same values and the throw is
+  // deterministic across the communicator: either every rank throws, or none
+  // does, and no rank skips a collective H5Fcreate/H5Dwrite alone. This is the
+  // write-side counterpart of `read_checkpoint`'s file-metadata decisions, and
+  // it is deliberately NOT converted to a coordinated gate: a caller that
+  // hands different grids or fields to different ranks has broken the SPMD
+  // contract itself (the same boundary the read side records). The HDF5 calls
+  // below are collective, so the validations above them must come first -- as
+  // they do.
   if (fields.empty()) {
     throw std::invalid_argument("write_checkpoint: no fields to save");
   }
@@ -322,12 +445,21 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
 
 CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
+                               const std::string& expected_model,
                                void* mpi_comm) {
   MPI_Comm comm = as_comm(mpi_comm);
 
   if (fields.empty()) {
     throw std::invalid_argument("read_checkpoint: no fields to fill");
   }
+
+  // F07 INTERPLAY. Every refusal in this function is decided either from the
+  // FILE's metadata (identical on every rank that reads the same file) or from
+  // the CALLER's own grid/fields (also identical across a well-formed job), so
+  // the throw is deterministic across the communicator: either every rank
+  // throws, or none does, and no rank skips a collective H5Dread alone. The
+  // rank-local numeric-validation policy is a separate, deferred lane (audit
+  // F07); this function is not refactored to it.
 
   H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
             H5Pclose);
@@ -355,6 +487,29 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   info.time = read_double_attr(file.get(), "time");
   info.model = read_string_attr(file.get(), "model");
   info.n_fields = read_int_attr(file.get(), "n_fields");
+
+  // ---- metadata validation, before any of it drives a loop (audit F08) ----
+  if (info.nx <= 0 || info.ny <= 0 || info.nz <= 0) {
+    throw std::runtime_error(
+        "read_checkpoint: non-positive global extents in the file (" +
+        std::to_string(info.nx) + "x" + std::to_string(info.ny) + "x" +
+        std::to_string(info.nz) + ") -- the file is malformed");
+  }
+  if (!std::isfinite(info.lx) || !std::isfinite(info.ly) ||
+      !std::isfinite(info.lz) || !std::isfinite(info.time)) {
+    throw std::runtime_error(
+        "read_checkpoint: non-finite domain length or time in the file (lx=" +
+        std::to_string(info.lx) + ", ly=" + std::to_string(info.ly) +
+        ", lz=" + std::to_string(info.lz) +
+        ", time=" + std::to_string(info.time) + ") -- the file is malformed");
+  }
+  if (info.n_fields < 1 || info.n_fields > kMaxFields) {
+    throw std::runtime_error("read_checkpoint: field count " +
+                             std::to_string(info.n_fields) +
+                             " is outside 1.." +
+                             std::to_string(kMaxFields) +
+                             " -- the file is malformed");
+  }
   for (int a = 0; a < info.n_fields; ++a) {
     info.field_names.push_back(read_string_attr(
         file.get(), ("field_name_" + std::to_string(a)).c_str()));
@@ -401,31 +556,69 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
         "read_checkpoint: the local slab does not fit the global grid");
   }
 
+  // ---- the model is checked with every dataset still unread --------------
+  // (audit F09). This is the F09 fix: it used to live in the caller, AFTER
+  // read_checkpoint had already overwritten the live fields, so a wrong-model
+  // file left new data under the old clock. It deliberately precedes any
+  // H5Dread, and it sits AFTER the structural checks on purpose: for a file
+  // that is both the wrong model AND structurally incompatible (a different
+  // field count), the structural defect is the more specific report, and the
+  // m8 checkpoint gate pins that ordering. An empty recorded name means the
+  // file predates this field and is accepted.
+  if (!info.model.empty() && !expected_model.empty() &&
+      info.model != expected_model) {
+    throw std::runtime_error("read_checkpoint: '" + path + "' holds model '" +
+                             info.model + "' but this solver runs '" +
+                             expected_model + "'");
+  }
+
   H5Id mspace = slab_memory_space(lnx, lny, lnz);
   H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
             H5Pclose);
   check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
         "enable collective transfer");
 
+  // ---- stage every dataset in buffers WE own, then commit (audit F09) -----
+  // Reading straight into the caller's fields made a failure on dataset k
+  // leave datasets 0..k-1 already overwritten. The staging buffers are host
+  // memory like the fields on this build (the same assumption the write path
+  // makes; a device build would need a mirrored copy here).
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
+  const std::size_t slab_cells =
+      empty ? 1
+            : static_cast<std::size_t>(lnx) * static_cast<std::size_t>(lny) *
+                  static_cast<std::size_t>(lnz);
+  std::vector<std::vector<double>> staging(
+      static_cast<std::size_t>(info.n_fields),
+      std::vector<double>(slab_cells, 0.0));
   double dummy = 0.0;
   for (int a = 0; a < info.n_fields; ++a) {
-    H5Id dset(H5Dopen2(file.get(), field_dataset(a).c_str(), H5P_DEFAULT),
-              H5Oclose);
+    const std::string dname = field_dataset(a);
+    H5Id dset(H5Dopen2(file.get(), dname.c_str(), H5P_DEFAULT), H5Oclose);
     if (dset.get() < 0) {
-      throw std::runtime_error("read_checkpoint: missing dataset " +
-                               field_dataset(a));
+      throw std::runtime_error("read_checkpoint: missing dataset " + dname);
     }
-    H5Id fspace(require(H5Dget_space(dset.get()), "get the dataspace"),
-                H5Sclose);
+    H5Id fspace(
+        require(H5Dget_space(dset.get()), "get the dataspace of " + dname),
+        H5Sclose);
+    validate_field_dataset_space(fspace.get(), dname, info.nx, info.ny,
+                                 info.nz);
     select_slab(fspace.get(), grid, lnx, lny, lnz);
-    void* buf =
-        empty ? static_cast<void*>(&dummy)
-              : static_cast<void*>(
-                    fields[static_cast<std::size_t>(a)]->data());
+    void* buf = empty
+                    ? static_cast<void*>(&dummy)
+                    : static_cast<void*>(staging[static_cast<std::size_t>(a)]
+                                             .data());
     check(H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                   dxpl.get(), buf),
-          "read a dataset");
+          "read dataset " + dname);
+  }
+
+  // Every dataset has been read, so this commit cannot fail halfway through.
+  if (!empty) {
+    for (std::size_t a = 0; a < fields.size(); ++a) {
+      std::memcpy(static_cast<void*>(fields[a]->data()), staging[a].data(),
+                  slab_cells * sizeof(double));
+    }
   }
 
   return info;

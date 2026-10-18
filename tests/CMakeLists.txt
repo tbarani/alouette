@@ -228,6 +228,8 @@ set_tests_properties(test_abm_lyapunov PROPERTIES TIMEOUT 900)
 # a cross-rank-count restart cannot be checked inside one MPI job (an np=4 job
 # has no np=1 solver to compare against). ctest must NOT wrap it in mpirun.
 alouette_add_pf_test(test_checkpoint)
+# The malformed-file cases craft corrupted checkpoints with the HDF5 C API.
+target_link_libraries(test_checkpoint PRIVATE HDF5::HDF5)
 set_tests_properties(test_checkpoint PROPERTIES TIMEOUT 600 LABELS mpi)
 
 # --- codegen guard ----------------------------------------------------------
@@ -489,6 +491,73 @@ alouette_add_pf_test(test_thermal_phase_field)
 add_test(NAME thermal.phase_field COMMAND test_thermal_phase_field)
 set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)
 
+# --- F02: the flux-divergence transport (audit 2026-10-18) -------------------
+# The model used to assemble div(alpha grad T) as the EXPANDED pointwise form
+# `alpha lap T + grad(alpha).grad T`, whose sampled products fold unresolved
+# harmonics onto the DC mode: the enthalpy total drifted by dt * 0.288 per step
+# on the audit's fixture at Nx = 24. The transport is now a flux divergence
+# (Model::has_flux / flux_density; D1-D3 of docs/DESIGN_THERMAL_FLUX_TRANSPORT.md),
+# whose k = 0 symbol is exactly zero on every grid. This gate carries the old
+# assembly IN-TEST (the m4 negative-control pattern) so the failure stays
+# demonstrable after the conversion, plus the resolved-grid operator leg and the
+# matched-conductivity invariance. SERIAL: the fixture is 1D-in-2D (Ny = 1),
+# where the 2D rank ceiling is min(Nx, Ny) = 1 by design, like the Stefan case.
+# One ctest entry (the dotted name IS the gate), like the F01 block below:
+# the bare+dotted pairs of older blocks run the same binary twice.
+add_executable(test_thermal_flux_conservation test_thermal_flux_conservation.cxx)
+target_link_libraries(test_thermal_flux_conservation PRIVATE alouette_core)
+add_dependencies(test_thermal_flux_conservation alouette_core)
+target_include_directories(test_thermal_flux_conservation PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME thermal.flux_conservation COMMAND test_thermal_flux_conservation)
+set_tests_properties(thermal.flux_conservation PROPERTIES TIMEOUT 300)
+
+# --- F01 regression: 3D derivative dimensionality under decomposition --------
+# derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
+# np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently
+# dropped every z chain-rule term of ThermalPhaseField while the Laplacian kept
+# the z wavenumbers (audit F01). The gate runs the same 3D problem at np = 1
+# (the measured anchors) and np = 4; pre-fix np = 4 misses the anchors by
+# >= 4e-5 relative (tolerance 1e-12). NOT Nz = 2: on a 2-point z axis the only
+# non-DC z-mode is the Nyquist mode, whose discrete first derivative vanishes
+# identically, so that grid is blind to the defect (measured with the unfixed
+# code; see the test's header). The test asserts its own "one z-plane per rank"
+# configuration, so a future decomposition change fails loudly instead of
+# quietly losing its teeth.
+add_executable(test_thermal_phase_field_3d test_thermal_phase_field_3d.cxx)
+target_link_libraries(test_thermal_phase_field_3d PRIVATE alouette_core)
+add_dependencies(test_thermal_phase_field_3d alouette_core)
+target_include_directories(test_thermal_phase_field_3d PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME thermal.phase_field_3d_1 COMMAND test_thermal_phase_field_3d)
+add_test(NAME thermal.phase_field_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+         $<TARGET_FILE:test_thermal_phase_field_3d>)
+foreach(np 1 4)
+  set_tests_properties(thermal.phase_field_3d_${np} PROPERTIES TIMEOUT 600
+    LABELS mpi)
+endforeach()
+
+# --- F07 regression: the collective-safe validation gate ---------------------
+# A pre-collective validation that can fail on ONE rank must not strand its
+# peers inside the collective (audit F07: a NaN in rank 0's slab used to throw
+# there while rank 1 walked into heFFTe -- a deadlock, or an abort naming no
+# cause). core/Collective.h reduces the local verdict BEFORE the collective;
+# the PhaseFieldMap conversions are its first caller. This gate plants
+# one-rank faults (a NaN in a local slab, an inverted coexistence pair, a
+# wrong-shaped field) and requires EVERY rank to catch, with the message
+# naming the culprit. np=2 is the tooth; the np=1 entry pins the degenerate
+# single-rank behaviour. The binary's `nan` mode runs case 2 alone and is the
+# fix's step-1 capture lane (run it under `timeout` against unfixed code).
+add_executable(test_collective_validation test_collective_validation.cxx)
+target_link_libraries(test_collective_validation PRIVATE alouette_core)
+add_dependencies(test_collective_validation alouette_core)
+add_test(NAME runtime.collective_validation
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_collective_validation>)
+add_test(NAME runtime.collective_validation_1
+  COMMAND $<TARGET_FILE:test_collective_validation>)
+set_tests_properties(runtime.collective_validation
+  runtime.collective_validation_1 PROPERTIES TIMEOUT 120 LABELS mpi)
+
 # --- Stefan validation, case 1 ----------------------------------------------
 # The first PHYSICAL validation of the coupled model: a 1D one-phase Stefan
 # problem against the similarity solution, with the five diagnostics and the
@@ -614,8 +683,10 @@ if(ALOUETTE_HAS_PYTHON)
   endif()
 
   # M8.2 gate 7: the embedding/shutdown contract (docs/DESIGN_M8_PYTHON.md
-  # sec 4.4): the four exit paths, each in a subprocess so exit behaviour
-  # is observable.
+  # sec 4.4): the eight exit paths (a)-(h), each in a subprocess so exit
+  # behaviour is observable. (a)-(e) are the original contract; (f)-(h) are
+  # the F11 cases added by the 2026-10-18 audit fix -- owned teardown,
+  # foreign-MPI teardown, and externally finalised MPI.)
   add_test(NAME m8.embedding_contract
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${CMAKE_BINARY_DIR}/python"

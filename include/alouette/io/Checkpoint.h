@@ -104,24 +104,40 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
  * grid and each reader selects its own hyperslab, a checkpoint written on one
  * number of ranks can be read on any other.
  *
+ * TRANSACTIONAL: the metadata -- including the model name -- is validated
+ * before any dataset is read, and every dataset is staged in buffers this
+ * function owns and copied over `fields` only after all reads succeeded. A
+ * refused restart therefore leaves `fields` untouched.
+ *
+ * MALFORMED FILES: attributes are checked for a single-element dataspace and a
+ * compatible type class before every H5Aread, `n_fields` is bounded, each
+ * dataset is independently required to be a 3-D (nz, ny, nx) array, and
+ * non-positive extents or non-finite domain lengths / time are refused.
+ *
  * The global extents and domain lengths must match `grid`, and the field count
  * must match; anything else is a std::runtime_error rather than a silently
  * wrong restart.
  *
- * \param path     File to read.
- * \param grid     The solver's decomposition, from output_grid(solver.grid()).
- * \param fields   This rank's local fields to fill, all one shape.
- * \param mpi_comm Opaque communicator, or nullptr for MPI_COMM_WORLD.
+ * \param path           File to read.
+ * \param grid           The solver's decomposition, from output_grid(solver.grid()).
+ * \param fields         This rank's local fields to fill, all one shape.
+ * \param expected_model Model name this solver runs; a non-empty stored name
+ *                       that differs is refused BEFORE any dataset is read.
+ *                       An empty entry (either side) skips the check, so a
+ *                       file that predates the recorded name is accepted.
+ * \param mpi_comm       Opaque communicator, or nullptr for MPI_COMM_WORLD.
  * \return The metadata the file carried: extents, domain lengths, time, model
  *         name and field names.
  * \throws std::invalid_argument If `fields` is empty.
  * \throws std::runtime_error If the file cannot be opened, its format version
- *         is unsupported, the grid / domain lengths / field count do not match
- *         the solver, a field pointer is null, the slabs are inconsistent, a
- *         dataset is missing, or HDF5 fails while reading.
+ *         is unsupported, the file's metadata or a dataset is malformed, the
+ *         model name differs, the grid / domain lengths / field count do not
+ *         match the solver, a field pointer is null, the slabs are
+ *         inconsistent, a dataset is missing, or HDF5 fails while reading.
  */
 CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
+                               const std::string& expected_model,
                                void* mpi_comm);
 
 }  // namespace alouette

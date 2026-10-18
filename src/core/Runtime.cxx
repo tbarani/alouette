@@ -11,6 +11,15 @@
  * must not tear it down on the way out. Tearing down someone else's runtime is
  * a hard failure that is very hard to attribute.
  *
+ * `init` also refuses a process whose runtime is already DEAD: MPI that was
+ * initialised and finalised externally to this library, or a backend that was
+ * finalised, cannot be resurrected (Kokkos 4.7 refuses re-initialisation;
+ * MPI_Initialized stays true after MPI_Finalize, so a re-init attempt would
+ * look legal). A refused init throws before touching Kokkos, rather than
+ * handing the caller a live-looking runtime that is dead (F11 of
+ * docs/CODE_AUDIT_2026-10-18.md). `usable()` is the shared liveness probe
+ * used by the M8 guards.
+ *
  * `detail::run_3d` is the one place that knows about the Kokkos execution
  * space; a rank with an empty slab is a no-op rather than a zero-extent
  * MDRangePolicy.
@@ -71,9 +80,29 @@ void Runtime::init(int& argc, char**& argv) {
         "re-initialisation; MPI_Init after our MPI_Finalize is erroneous). "
         "init/finalize is terminal once the owned runtime was torn down.");
   }
-  // MPI first, then Kokkos.
+  // MPI first, then Kokkos. The liveness checks run BEFORE either init:
+  // MPI that is up but already finalised (and a backend that was finalised)
+  // cannot be brought up, and MPI_Initialized still reads true in the first
+  // case, so an unchecked MPI_Init skip would silently build a dead runtime.
   int mpi_up = 0;
   MPI_Initialized(&mpi_up);
+  int mpi_done = 0;
+  MPI_Finalized(&mpi_done);
+  if (mpi_up != 0 && mpi_done != 0) {
+    throw std::runtime_error(
+        "Runtime::init: MPI is initialised but already finalised in this "
+        "process (it was finalised externally to alouette), so there is no "
+        "live communicator to initialise a runtime over. MPI_Initialized "
+        "stays true after MPI_Finalize, which is why this is an explicit "
+        "refusal and not a re-init. Run a fresh process.");
+  }
+  if (Kokkos::is_finalized()) {
+    throw std::runtime_error(
+        "Runtime::init: the backend (Kokkos) was initialised and finalised "
+        "in this process (externally to alouette), and Kokkos 4.7 cannot be "
+        "re-initialised, so no runtime can be brought up. Run a fresh "
+        "process.");
+  }
   if (mpi_up == 0) {
     MPI_Init(&argc, &argv);
     g_owns_mpi = true;
@@ -112,6 +141,14 @@ void Runtime::finalize() {
   g_initialized = false;
   g_owns_mpi = false;
   g_owns_kokkos = false;
+}
+
+bool Runtime::usable() {
+  int up = 0;
+  int done = 0;
+  MPI_Initialized(&up);
+  MPI_Finalized(&done);
+  return up != 0 && done == 0 && Kokkos::is_initialized();
 }
 
 void* Runtime::mpi_comm() {

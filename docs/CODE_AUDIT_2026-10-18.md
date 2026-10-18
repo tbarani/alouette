@@ -7,6 +7,7 @@
 - Author: Perplexity AI assistant, at the repository owner's request.
 - Method: read-only source inspection plus independent rational-arithmetic and NumPy probes. The repository was NOT compiled or executed during this audit.
 - Status: findings are open recommendations, not implemented fixes. Severity is an audit assessment, not a runtime qualification.
+- Resolution: entries land in the **resolution log at the end** of this file as findings close; the body above stays the point-in-time record and is not rewritten.
 - This report supplements, and does not replace, `CODE_AUDIT.md`. Statements in the earlier report describe its own historical scope and evidence.
 
 Reviewed areas: core field/runtime/grid implementation, FFT backend, both time integrators, thermal phase-field model, checkpoint reader/writer, Python solver/runtime bindings, composite phase-field mapping, build configuration, and selected tests. Large retrieved files were truncated: the mechanics and thermal homogenization drivers and thermodynamic generator received partial review. Image parsers, constitutive adapters, all tests, and the complete generated-model execution paths were not exhaustively audited.
@@ -201,3 +202,240 @@ Relevant sources: [SpectralGrid.cxx](https://github.com/tbarani/alouette/blob/5a
 7. Run the full suite under sanitizers and across intentionally adverse decompositions, including uneven and one-plane local slabs. Revalidate physical results affected by numerical changes.
 
 Preserve the existing architecture unless evidence establishes that a change is necessary. Do not update numerical gold values merely to make tests pass. Each fix should demonstrate the old failure, the corrected invariant, and relevant physics regressions. No performance, GPU, cluster-scale, or complete-suite qualification is claimed by this report.
+
+## Resolution log
+
+Entries land here as findings close, each with its measured evidence. The body
+above is the point-in-time report and is not rewritten.
+
+- **F10 (Python input rank checked too late) — CLOSED (2026-10-18).**
+  `set_field` now rejects `ndim() != 3` as its FIRST validation, before any
+  shape access. Measured pre-fix (pybind11 3.0.4, this toolchain): 0/1/2-D
+  inputs raised the undocumented `IndexError: invalid axis` (pybind11 3.0.4
+  bounds-checks `shape()`; older versions would read past the shape array —
+  the structural memory-safety concern stands even though this toolchain's
+  manifestation is deterministic), and a 4-D input slipped past the shape
+  check into `unchecked<3>()` with a message that never named the rank
+  problem. Post-fix: all four ranks raise `ValueError` naming the expected
+  3-D shape, the field is snapshot-verified UNCHANGED after each refusal, and
+  a valid non-contiguous 3-D input still round-trips (gate:
+  `m8.binding_contract`, 40 checks).
+- **F11 (initialized is not usable MPI) — CLOSED (2026-10-18).** Measured
+  pre-fix: `alouette.rank()` after an owned teardown **aborted the MPI job**
+  (`MPI_Comm_rank` after `MPI_FINALIZE`), `rank()` after a foreign-MPI
+  finalize silently returned 0, and `init()` on externally finalised MPI
+  silently succeeded. Post-fix: `Runtime::usable()` (MPI initialised AND not
+  finalised, Kokkos alive) backs one `require_init` guard whose message
+  covers both dead states truthfully (never initialised vs finalised/torn
+  down); `Runtime::init` refuses externally finalised MPI and externally
+  finalised Kokkos before touching Kokkos. New subprocess cases (f)/(g)/(h)
+  in `m8.embedding_contract` (8 cases total); the existing "MPI not
+  initialised" message is byte-identical. The same guard covers
+  OutputSeries/ThermalCell/`VoxelStructure.to_lambda`/Solver.
+
+- **F01 (derivative dimensionality from the local slab) — CLOSED
+  (2026-10-18).** `derivs_.dim` now reads the GLOBAL `grid_.Nz`. The
+  regression gate (`thermal.phase_field_3d_1` / `_4`) runs a 3D
+  ThermalPhaseField fixture (3x conductivity contrast, latent heat) on
+  32x32x4 at np=1 and np=4 (one z-plane per rank, asserted) against anchors
+  measured from the fixed serial run; the pre-fix np=4 run misses them by
+  4.4e-05..7.5e-01 across the 11 signatures. Measurement corrected the
+  first draft of the fixture: np=2 on Nz=2 is BLIND — the only non-DC
+  z-mode is the Nyquist mode, whose sampled first derivative vanishes
+  identically, so the dropped terms were exactly zero and the gate would
+  not have failed before the fix. Recorded in the test header; the F01
+  tooth is the np=4 leg.
+
+- **F03 (predictor-order selection off by one) — CLOSED (2026-10-18).**
+  Row index `min(hist_len, order - 1)`: requested order k selects ABk.
+  The new recurrence test compares the solver against an INDEPENDENT
+  reference recurrence whose AB/AM weights are derived by Lagrange
+  integration at runtime (never copied from the production tables);
+  pre-fix mismatches 9.6e-04..2.6e-01 across requests 1..5, post-fix
+  <=1.75e-15 (tol 1e-12). The semantics change moved the pre-existing
+  RECORDED (not gated) MMS error figures; the gated first-order-ratio and
+  wired-history checks still pass.
+
+- **F04 (AB5 first coefficient) — CLOSED (2026-10-18).** 190/720 ->
+  1901/720 (the row now sums to exactly 1). The constant-forcing ladder
+  (orders 1..5, mature history) fails pre-fix at orders 4 and 5 by
+  2.376389e-01 per step — exactly the -991/720 row, now exposed by F03 for
+  request 4 as well as 5 — and passes post-fix at <=3.61e-16 (tol 1e-13).
+
+- **F05 (incompatible history across step changes) — CLOSED (2026-10-18).**
+  A step-size or substep-count change now DISCARDS the history and ramps
+  from new-spacing samples (the audit's second remediation option); the
+  changed step's corrector is consequently capped at AM2 (spacing
+  consistent). New dt-change/substeps-change cases with the corrector
+  active; pre-fix mismatches 3.1e-04..4.7, post-fix <=7.6e-15 (tol 1e-12).
+
+- **F06 (corrector source time during substeps) — CLOSED (2026-10-18).**
+  The stage time is threaded through `apply_update(h, t)`; the corrector
+  evaluates `compute_nhat(t + h)` (stage end), so every substage sees its
+  own time. New substep cases (substeps=4, AM1 and AM2) plus a direct
+  `advance(h, t != time_)` case; pre-fix AM1 1.8e-01 / AM2 9.1e-02 /
+  direct-advance 0.0805-vs-3.6968, post-fix <=5.6e-17 (AM2 exactly 0).
+
+- **Additional concern 1 (finiteness validation) — PARTIALLY CLOSED
+  (2026-10-18).** The integrator refuses non-finite `dt` (constructor and
+  `set_dt`; `dt <= 0` previously accepted NaN and `dt > 0` accepted +inf),
+  and `SpectralGrid` now refuses non-finite domain lengths (the message
+  already claimed "positive and finite" while +inf slipped through and
+  silently degenerated the wavenumber table). The other additional
+  concerns (signed-int FFT count arithmetic, the mobility sampler's
+  declared contract, the GPU audit) remain open.
+
+- **Integration evidence.** After the above, the full default suite is
+  **143/143** (102 serial + 41 mpi; the two new 3D entries included), the
+  touched TUs build warning-clean, and Doxygen stays warning-clean.
+
+- **F02 (aliased chain-rule transport is not discretely conservative) —
+  CLOSED (stages 1 + 2, 2026-10-18).**
+  The flux-divergence path (`J = alpha grad T`, spectral divergence; k=0
+  exactly zero for any aliasing) is implemented behind the optional
+  `Model::has_flux`/`flux_density` hook (non-pure, throwing default; post-`P_a`
+  contract; byte-identical null path) and `ThermalPhaseField` is converted.
+  New gate `thermal.flux_conservation` permanently carries the expanded form
+  as an in-test assembly — `0.288` at Nx=24 (repr. to 5.9e-15), roundoff at
+  Nx>=48 — plus the operator-level leg (5.4e-13, 119x margin), the
+  structural-zero solver drift (1e-18..3.4e-17; 292x margin), matched-alpha
+  invariance and the D2/D8 refusals. Pre-conversion capture: first-step
+  solver drift exactly `dt * 0.288`. The D-DEMO-2 prediction (the Stefan D5
+  audit improves) was REFUTED and recorded (+6.7e-8 rel on the resolved
+  fixture — the folded DC was already negligible there; the structural win is
+  the marginal-grid demonstration). CASE 2 rewritten (old check collapses by
+  construction); CASE 1/3/4/5 pin-identical; the 3D F01 gate's drift pin
+  tightened 1e-3 -> 1e-12. Suite: 144/144. Design and full outcome:
+  `docs/DESIGN_THERMAL_FLUX_TRANSPORT.md` §10.
+  **Stage 2 (2026-10-18):** the generated variable-mobility path
+  (`gp_varmob`) converted by the code generator (flux
+  `J_c = M(phi) grad mu(phi, c)`; density `-Dref lap c`); the
+  constant-mobility emission is BYTE-IDENTICAL and the baseline re-record
+  moved exactly the two `free_energy_gp_varmob` hashes. `m3.varmob`
+  restructured: density pinned EXACTLY (tolerance 0), per-component flux vs
+  independent transcriptions, the old conservation identity demonstrated as
+  `0 = 0` and replaced by the structural `|delta mean(c)| <= 1e-14`; mass
+  drift now `1.1e-15` (`sp03_variable_mobility` row `pass`, `error_Linf
+  2.1e-17`); `m3.*` 12/12, `m3.varcoeff`/`m3.reference_split` pin-identical.
+  Recorded finding: the conversion retired an incidental transcription tie
+  (the old mean identity was nonlinear in the derivatives and had caught a
+  wrong hand-transcribed `lap c` at 3.7e-6; the framework derivative side
+  stays gated by `m3.varcoeff`, green).
+
+- **F07 (rank-local refusals before collectives are not collective-safe) —
+  CLOSED (2026-10-18).** New `core::collective_failure(local_ok, message,
+  comm)`: allreduce the failure flags, rank-min to the FIRST failing rank,
+  broadcast its message — returns "" when every rank passed, otherwise the
+  byte-identical `"rank N: <message>"` on every rank; the caller then throws
+  its own type uniformly, before the next collective. The policy and its
+  BOUNDARY (post-collective/unrecoverable failures and object-lifecycle
+  misuse are not converted — recorded, not papered over) are documented in
+  the header. Converted: `PhaseFieldMap`'s constructor (extents + the pair)
+  and `compute()` (slab shape + the non-finite scan), one gate each before
+  the first collective; null-comm, moved-from and band-pass refusals stay
+  local with recorded reasons. Measured pre-fix: the one-rank-NaN scenario
+  HANGS (exit 124 under `timeout 30` — the failing rank unwinds while its
+  peer sits in `fft_->forward`); post-fix every rank catches the identical
+  `rank 0: …` message. New gates: `runtime.collective_validation` (np=2) and
+  `_1` (TIMEOUT 120, LABELS mpi). The read-only sweep covered the five
+  target sites (cells, integrator ctor, checkpoint, writers); the
+  "already-safe" refusals split into products of a preceding reduction
+  (both reference midpoints, the tangent-spread check), metadata/gathered-
+  array decisions (checkpoint read side — its own F07 comment; pvti
+  post-exchange), and no-communicator cases. Recorded candidates: the
+  ctor-check family (ThermalCell / MechanicsCell / StabilizedSemiImplicit —
+  one-gate sketches, caller-bug-reachable), the mid-schedule refusals
+  (Newton pivot, `IsotropicLaw` voxel re-validation, a derived provider
+  failing at frame k — per-iteration gate or deferred latch), and the
+  sharpest remaining instance, `OutputSeries`' rank-0 `create_directories`
+  failure before the `MPI_Barrier` (genuinely rank-local and
+  filesystem-dependent) — **CONVERTED in the follow-up micro-lane**: the
+  ctor's mkdir and `write()`'s per-rank derived-provider Booleans now go
+  through `collective_failure` before the barrier / the writer; the new gate
+  cases 6 and 7 measured the pre-fix HANGS (exit 124 — the peer blocked in
+  the ctor's `MPI_Barrier` and in the `.pvti` Allgather respectively) and
+  post-fix every rank throws the identical `rank 0: …` message. The ctor's
+  argument checks and `write()`'s empty-fields check stay local (the
+  recorded SPMD boundary). Amusingly instructive: the follow-up lane's own
+  FIRST conversion had the success path unsanitised (`local_ok` initialised
+  from the rank), so a VALID np>1 series would have thrown `"rank 0: "` —
+  case 7's ctor caught it before landing; the gate is correct only when the
+  success path passes too. The Checkpoint write side records its
+  determinism argument (doc-only).
+
+- **F12 (environment-specific build discovery) — CLOSED (2026-10-18).** The
+  root CMake no longer forces checkout-local view paths before the binding
+  option is tested: the option comes first; `Python3` discovery
+  (Interpreter + Development.Module, one call — the measured constraint) and
+  pybind11 live inside it; the `.spack-env/view` seeds are now a
+  binding-scoped, `if(EXISTS ...)`-guarded, NON-FORCE fallback (measured: a
+  plain non-FORCE seed reproduces the forced cache values exactly and the
+  module builds and imports; an explicit operator `-D` is no longer silently
+  overridden — the FORCE variant was kept only as the fallback the
+  measurement obsoleted). The code generator gets its own interpreter:
+  `ALOUETTE_CODEGEN_PYTHON` (`find_program`, cache-overridable) with ONE
+  configure-time `import sympy` smoke check whose failure names the variable
+  and the fix — the generated bytes are unchanged
+  (`codegen.baseline_identical` PASS; all 32 generated files sha256-identical
+  to the baseline). A C++-only configure (`ALOUETTE_BUILD_PYTHON=OFF`) now
+  performs ZERO Python-development discovery: fresh-tree evidence shows no
+  Python3/pybind11 in the configure log, no `m8.*` entries, and the codegen
+  tests green via the new interpreter variable. HDF5: `C` enabled in
+  `project(... LANGUAGES C CXX)` so `COMPONENTS C` is coherent, and a serial
+  HDF5 is now a hard `FATAL_ERROR` (the checkpoint's `H5Pset_fapl_mpio`
+  needs it; live but unexercised — no serial HDF5 exists on this box).
+  Measured on this box: fresh ON and OFF trees, the campaign `build/` and
+  `build-mgis/` (reconfigure + build green; `build/` at 146 entries).
+  Residuals recorded: `src/python/CMakeLists.txt`'s own view include/link
+  lines (out of the lane's scope; a harmless `-I` when the view is absent),
+  the `tests/CMakeLists.txt`-only dependency on `Python3_EXECUTABLE` (fed by
+  the codegen-interpreter seed), and the foreign-environment case
+  (Kokkos/heFFTe/MPI themselves come from this view — not testable here).
+
+- **Final integration evidence (2026-10-18, the campaign close-out).** The
+  full suites after the COMPLETE campaign: **146/146 in the default tree**
+  (103 serial + 43 mpi) and **152/152 in the `build-mgis` tree** (109 serial
+  + 43 mpi), zero failures; zero warnings under `-Wall -Wextra` in both;
+  Doxygen warning-clean; `git ls-files '*.cpp' '*.hpp'` empty. The
+  environment recipe is now a checked-in sourceable script,
+  **`envAlouette.sh`** (repo root): spack activation + view-first
+  `CMAKE_PREFIX_PATH` + `PYTHONPATH` to the built module + an
+  `OMP_NUM_THREADS=1` default when the caller has not set one; smoke-tested
+  in a bare environment, from a foreign cwd, for both build trees, and on
+  its refusal paths (executed-instead-of-sourced; no spack found).
+
+- **F08 (HDF5 attribute readers trust scalar shape) — CLOSED (2026-10-18).**
+  All three readers validate BEFORE any `H5Aread`: a single-element dataspace
+  (scalar rank-0 or simple rank-1 with one element — the writer emits
+  `H5S_SCALAR`, so a literal rank-1 requirement would reject every valid file;
+  both accepted, everything else refused with dataspace rank/element count/type
+  class named) and the type class (integer/float/string). `n_fields` bounded
+  (1024) before any per-field loop; every field dataset's rank and dims are
+  validated independently of the root attributes; non-positive extents and
+  non-finite `lx/ly/lz/time` refused. Measured pre-fix: a 3-element `nz`
+  int attribute was SILENTLY ACCEPTED (H5Aread wrote 12 bytes into the
+  4-byte destination; no crash in this Release build — ASAN is unavailable in
+  this campaign, so the sanitizer reproduction remains open as the audit
+  states); a float-typed `nx` was silently converted and accepted; a NaN
+  `time` was accepted; a deleted `u1` was refused only after `u0` had been
+  read into the live field. Post-fix all refuse with zero bytes changed and a
+  named malformation; five HDF5-crafted workers keep the teeth
+  (multi-element, wrong-type, +inf lx, NaN time, missing dataset).
+
+- **F09 (restart is not transactional; model checked after mutation) —
+  CLOSED except the deferred fingerprint item (2026-10-18).**
+  `read_checkpoint` now takes the expected model name and refuses a mismatch
+  BEFORE any dataset read; datasets stage into reader-owned buffers and commit
+  in a single `memcpy` only after every read succeeded. Measured pre-fix: a
+  wrong-model load threw with 30559 field bytes already overwritten and the
+  clock replaced; the missing-dataset refusal left `u0` mutated (32683 bytes).
+  Post-fix every refusal leaves the solver byte-identical (asserted) and the
+  restart equality is now FULL-FIELD byte equality (per-rank local-slab
+  memcmp summed to zero bytes at np=1 and np=4 — the audit's
+  verification-gap observation). Ordering note: the model check sits after the
+  grid/length/count validations (the pre-existing `m8.checkpoint_from_python`
+  gate pins the field-count message for a wrong-model + wrong-count file); the
+  F09 property — no mutation before the model check — holds regardless.
+  DEFERRED: the model/parameter FINGERPRINT + explicit override (name
+  equality does not establish parameter equality) needs a `Model`-interface
+  addition and remains open.

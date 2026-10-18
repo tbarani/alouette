@@ -48,13 +48,17 @@ namespace alouette {
 namespace python {
 
 /**
- * \brief Throw a clear RuntimeError when alouette.init() has not been called.
+ * \brief Throw a clear RuntimeError when the alouette runtime is not live.
  *
  * Every binding entry point that touches the solver, the model registry,
- * or the MPI communicator calls this first. The message names the call
- * that needs init(). Defined in module.cxx (which includes <mpi.h>); the
- * header just forward-declares it so other TUs can call it without
- * pulling in mpi.h themselves.
+ * or the MPI communicator calls this first. It refuses when MPI is not
+ * initialised, and equally when no LIVE runtime exists: MPI already
+ * finalised, or the backend (Kokkos) never initialised or torn down by a
+ * previous alouette.finalize() (Kokkos 4.7 cannot be re-initialised, so
+ * after finalize the process needs a fresh one). The message names the
+ * calling entry point and the situation. Defined in module.cxx (which
+ * includes <mpi.h>); the header just forward-declares it so other TUs can
+ * call it without pulling in mpi.h themselves.
  *
  * \param what Short name of the entry point that needs init(), used in
  *             the exception message (e.g. "Solver" or "rank").

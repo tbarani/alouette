@@ -16,13 +16,22 @@
  *    Comparing against the continuum would be wrong by O(dt) and would hide an
  *    error of the same size.
  *
- * 2. THE FULL OPERATOR, with unequal conductivities AND latent heat. The model's
- *    own density is compared against an independently transcribed closed form of
- *    `div( alpha(phi) grad T )`. The implicit part supplied by linear_symbol is
- *    `A lap H` -- a diagonal symbol can only act on the field's OWN transform --
- *    so the density is `div(alpha grad T) - A lap H`, and it is that sum which
- *    is compared. Getting this wrong by using `A lap T` instead is invisible
- *    when S_L = 0, which is why case 1 alone is not enough.
+ * 2. THE FULL OPERATOR, in FLUX form since audit F02 (2026-10-18). The model
+ *    carries `div( alpha(phi) grad T )` as: the density half `n_H = -A lap H`
+ *    (the reference split's explicit half, pinned pointwise against `-A lapH`)
+ *    and the flux `J_c = alpha(phi) gT_c` (pinned per component against the
+ *    analytic gradients). The analytic bridge `d_x Jx + d_y Jy ==
+ *    div( alpha(phi) grad T )` keeps every chain-rule term compared, at the
+ *    same tolerance as before the conversion -- the h''|grad phi|^2 content
+ *    now lives inside gT. Before the conversion the density itself carried the
+ *    EXPANDED form `alpha lap T + grad alpha . grad T`, which is not
+ *    discretely conservative: its mean folds unresolved harmonics onto DC and
+ *    drifts the total enthalpy (that is the finding; the solver-level evidence
+ *    is the gate `thermal.flux_conservation`). The implicit part supplied by
+ *    linear_symbol is `A lap H` -- a diagonal symbol can only act on the
+ *    field's OWN transform, and the field is H, not T -- and with the latent
+ *    heat on, `A lap T` and `A lap H` are measurably different, which is why
+ *    this case pins the difference rather than assuming it.
  *
  * 3. THE THERMODYNAMIC DERIVATIVE IS THE ISOTHERMAL ONE. The order parameter
  *    relaxes at fixed TEMPERATURE, so the driving force is df/dphi at fixed T.
@@ -123,17 +132,67 @@ double lapT(double x, double y) {
          kCp;
 }
 
-/// div( alpha(phi) grad T ), in closed form.
+/// grad T = (grad H + S_L h'(phi) grad phi) / c_p, one component at a time.
+/// Extracted so the flux pin (J_c == alpha gT_c) and the analytic bridge share
+/// ONE transcription of the chain rule, exactly as the model shares one gT
+/// construction between its flux components.
+double gTx_of(double x, double y) {
+  const double hp = hp_of(phi_of(x, y));
+  const double gpx = -0.2 * std::sin(x);
+  return (-0.2 * std::sin(2.0 * x) * std::sin(y) + kLatent * hp * gpx) / kCp;
+}
+double gTy_of(double x, double y) {
+  const double hp = hp_of(phi_of(x, y));
+  const double gpy = 0.1 * std::cos(y);
+  return (0.1 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y) +
+          kLatent * hp * gpy) /
+         kCp;
+}
+/// The analytic flux J = alpha(phi) grad T.
+double Jx_of(double x, double y) {
+  return alpha_of(phi_of(x, y)) * gTx_of(x, y);
+}
+double Jy_of(double x, double y) {
+  return alpha_of(phi_of(x, y)) * gTy_of(x, y);
+}
+/// d_x J_x and d_y J_y with the FULL product rule, including the phi-dependence
+/// of h'(phi): d_x gT_x carries h'' phi_x gT-part and h' phi_xx. Their sum is
+/// the analytic div(alpha grad T) below; that identity is the BRIDGE that keeps
+/// the chain-rule content compared after the F02 conversion -- the
+/// h''|grad phi|^2 term now lives inside gT, and there is no separately
+/// assembled lap T for it to hide in.
+double dxJx_of(double x, double y) {
+  const double p = phi_of(x, y);
+  const double dap = hp_of(p) * (kAlphaA - kAlphaB);
+  const double gpx = -0.2 * std::sin(x);
+  const double dgTx = (-0.4 * std::cos(2.0 * x) * std::sin(y) +
+                       kLatent * (hpp_of(p) * gpx * gpx +
+                                  hp_of(p) * (-0.2 * std::cos(x)))) /
+                      kCp;
+  return dap * gpx * gTx_of(x, y) + alpha_of(p) * dgTx;
+}
+double dyJy_of(double x, double y) {
+  const double p = phi_of(x, y);
+  const double dap = hp_of(p) * (kAlphaA - kAlphaB);
+  const double gpy = 0.1 * std::cos(y);
+  const double dgTy = (-0.1 * std::cos(2.0 * x) * std::sin(y) -
+                       0.05 * std::cos(y) +
+                       kLatent * (hpp_of(p) * gpy * gpy +
+                                  hp_of(p) * (-0.1 * std::sin(y)))) /
+                      kCp;
+  return dap * gpy * gTy_of(x, y) + alpha_of(p) * dgTy;
+}
+
+/// div( alpha(phi) grad T ), in closed form -- the EXPANSION. Kept as the
+/// analytic bridge (d_x Jx + d_y Jy == this); the model itself carries the two
+/// flux-form pieces, which CASE 2 pins separately.
 double div_alpha_grad_T(double x, double y) {
   const double p = phi_of(x, y);
   const double dap = hp_of(p) * (kAlphaA - kAlphaB);
   const double gpx = -0.2 * std::sin(x);
   const double gpy = 0.1 * std::cos(y);
-  const double hp = hp_of(p);
-  const double gTx = (-0.2 * std::sin(2.0 * x) * std::sin(y) + kLatent * hp * gpx) / kCp;
-  const double gTy = (0.1 * std::cos(2.0 * x) * std::cos(y) - 0.05 * std::sin(y) +
-                      kLatent * hp * gpy) / kCp;
-  return alpha_of(p) * lapT(x, y) + (dap * gpx) * gTx + (dap * gpy) * gTy;
+  return alpha_of(p) * lapT(x, y) + (dap * gpx) * gTx_of(x, y) +
+         (dap * gpy) * gTy_of(x, y);
 }
 
 double global_sum(const alouette::Field<double>& f) {
@@ -248,9 +307,11 @@ static int run() {
       }
     }
 
-    // Evaluate the model's density directly. The composition is gated
-    // separately (m3.varcoeff); what is under test here is the MODEL's algebra,
-    // including the A lap H subtraction that case 1 cannot see.
+    // Evaluate the model's pieces directly -- the two halves of the flux form,
+    // exactly as the solver consumes them (`explicit_rhs` for the density,
+    // `flux_density` for the flux). The composition with the spectral divergence
+    // is gated separately (`thermal.flux_conservation`); what is under test here
+    // is the MODEL's algebra on one frozen state.
     alouette::Field<double> n0("n0", nx, ny, 1);
     alouette::Field<double> n1("n1", nx, ny, 1);
     alouette::FieldDerivatives derivs;
@@ -286,30 +347,123 @@ static int run() {
     alouette::Fields ns{std::ref(n0), std::ref(n1)};
     model.explicit_rhs(us, derivs, ns);
 
-    double worst = 0.0;
-    double scale = 0.0;
+    // ---- the density half: n_H == -A lap H, pointwise ---------------------
+    double worst_n = 0.0;
+    double scale_n = 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         const double x = static_cast<double>(x0 + i) * grid.dx;
         const double y = static_cast<double>(y0 + j) * grid.dy;
-        // total = A lap H (implicit) + n_H (explicit) must be div(alpha grad T)
-        const double total = A * lapH(x, y) + n1.host(i, j);
-        worst = std::max(worst, std::abs(total - div_alpha_grad_T(x, y)));
-        scale = std::max(scale, std::abs(div_alpha_grad_T(x, y)));
+        worst_n = std::max(worst_n, std::abs(n1.host(i, j) + A * lapH(x, y)));
+        scale_n = std::max(scale_n, std::abs(A * lapH(x, y)));
       }
     }
-    double gw = 0.0;
-    double gs = 0.0;
-    MPI_Allreduce(&worst, &gw, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    MPI_Allreduce(&scale, &gs, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    std::printf("  |div(alpha grad T)| max = %.6g, worst error = %.3e\n", gs,
-                gw);
-    check("A lap H + n_H vs analytic div(alpha grad T)", gw, 0.0, 1e-13 * gs);
+    double gwn = 0.0;
+    double gsn = 0.0;
+    MPI_Allreduce(&worst_n, &gwn, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(&scale_n, &gsn, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    std::printf("  |A lap H| max = %.6g, worst error = %.3e\n", gsn, gwn);
+    check("n_H == -A lap H (the reference split's density half)", gwn, 0.0,
+          1e-13 * gsn);
+    // Non-vacuity: with S_L = 0 the two candidate reference densities coincide
+    // (lap T == lap H/c_p), so the pin only has teeth because the latent heat is
+    // on. Measure how far apart they are rather than asserting it in prose.
+    double split_gap = 0.0;
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = static_cast<double>(x0 + i) * grid.dx;
+        const double y = static_cast<double>(y0 + j) * grid.dy;
+        split_gap = std::max(split_gap, std::abs(A * lapH(x, y) - A * lapT(x, y)));
+      }
+    }
+    double gsplit = 0.0;
+    MPI_Allreduce(&split_gap, &gsplit, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    std::printf("  max |A lap H - A lap T| = %.6g (the latent discrimination)\n",
+                gsplit);
+    check_true("the latent heat makes -A lap T measurably different from "
+               "-A lap H",
+               gsplit > 1e-3);
 
-    // Non-vacuity: with S_L = 0 the two candidate subtractions coincide, so the
-    // case only has teeth because the latent heat is on.
-    check_true("the latent heat is non-zero (so A lap T != A lap H)",
-               std::abs(kLatent) > 1e-6);
+    // ---- the flux: J_{1,c} == alpha(phi) gT_c, per component --------------
+    check_true("has_flux(0) is false (the order parameter carries no flux)",
+               !model.has_flux(0));
+    check_true("has_flux(1) is true (the enthalpy's transport is a flux)",
+               model.has_flux(1));
+    std::vector<alouette::Field<double>> Jf(4, alouette::Field<double>(
+                                                   "J", nx, ny, 1));
+    alouette::Fields Js;
+    for (alouette::Field<double>& f : Jf) {
+      Js.push_back(std::ref(f));
+    }
+    model.flux_density(us, derivs, Js);
+    // The layout is the full n_fields * dim set, field 1 at index 1 * dim + c.
+    double worst_j[2] = {0.0, 0.0};
+    double scale_j[2] = {0.0, 0.0};
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = static_cast<double>(x0 + i) * grid.dx;
+        const double y = static_cast<double>(y0 + j) * grid.dy;
+        const double want[2] = {Jx_of(x, y), Jy_of(x, y)};
+        for (int c = 0; c < 2; ++c) {
+          const double got = Jf[static_cast<std::size_t>(2 + c)].host(i, j);
+          worst_j[c] = std::max(worst_j[c], std::abs(got - want[c]));
+          scale_j[c] = std::max(scale_j[c], std::abs(want[c]));
+        }
+      }
+    }
+    double gwj[2] = {0.0, 0.0};
+    double gsj[2] = {0.0, 0.0};
+    MPI_Allreduce(worst_j, gwj, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(scale_j, gsj, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    std::printf("  |J| max = (%.6g, %.6g)\n", gsj[0], gsj[1]);
+    check("J_x == alpha(phi) gT_x (field 1, component 0)", gwj[0], 0.0,
+          1e-13 * gsj[0]);
+    check("J_y == alpha(phi) gT_y (field 1, component 1)", gwj[1], 0.0,
+          1e-13 * gsj[1]);
+    // And the latent content of gT is non-trivial, so a dropped S_L h' grad phi
+    // term could not hide behind a small flux.
+    double lat_scale = 0.0;
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = static_cast<double>(x0 + i) * grid.dx;
+        const double y = static_cast<double>(y0 + j) * grid.dy;
+        lat_scale = std::max(
+            lat_scale,
+            std::abs(kLatent * hp_of(phi_of(x, y)) * (-0.2 * std::sin(x)) / kCp));
+      }
+    }
+    double glat = 0.0;
+    MPI_Allreduce(&lat_scale, &glat, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    check_true("the latent contribution to gT_x is non-trivial (S_L h' phi_x)",
+               glat > 1e-3);
+
+    // ---- the analytic bridge: d_x Jx + d_y Jy == div(alpha grad T) --------
+    // The divergence of the analytic flux IS the expansion this case has always
+    // transcribed, so the identity -- evaluated on the analytic side -- is what
+    // keeps every chain-rule term compared, at the same 1e-13 * scale tolerance
+    // the case used before the conversion. (The model-side content is pinned by
+    // the two checks above; this bridge guards their transcription.)
+    double worst_b = 0.0;
+    double scale_b = 0.0;
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = static_cast<double>(x0 + i) * grid.dx;
+        const double y = static_cast<double>(y0 + j) * grid.dy;
+        const double bridge = dxJx_of(x, y) + dyJy_of(x, y);
+        worst_b = std::max(worst_b, std::abs(bridge - div_alpha_grad_T(x, y)));
+        scale_b = std::max(scale_b, std::abs(div_alpha_grad_T(x, y)));
+      }
+    }
+    double gwb = 0.0;
+    double gsb = 0.0;
+    MPI_Allreduce(&worst_b, &gwb, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(&scale_b, &gsb, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    std::printf("  |div(alpha grad T)| max = %.6g, worst bridge error = %.3e\n",
+                gsb, gwb);
+    check("d_x Jx + d_y Jy vs analytic div(alpha grad T)", gwb, 0.0,
+          1e-13 * gsb);
+    check_true("the bridge is non-vacuous (the expansion is non-trivial)",
+               gsb > 1e-3);
 
     // ---- 3. the isothermal derivative ------------------------------------
     double worst_iso = 0.0;

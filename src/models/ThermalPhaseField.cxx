@@ -7,8 +7,8 @@
  * \author Tommaso Barani
  *
  * See the header for the equations, why the enthalpy is the evolved variable,
- * why the derivatives are needed, and what the model does not claim. This file
- * is the implementation.
+ * why the transport is carried in flux form (audit F02), why the derivatives are
+ * needed, and what the model does not claim. This file is the implementation.
  *
  * The one thing worth repeating here, because it is the mistake that produces a
  * model which runs, conserves and has the WRONG interface kinetics: the order
@@ -168,6 +168,47 @@ double ThermalPhaseField::gradient_coeff(int field) const {
 
 bool ThermalPhaseField::conserves_mass(int field) const { return field == 1; }
 
+bool ThermalPhaseField::has_flux(int field) const { return field == 1; }
+
+void ThermalPhaseField::flux_density(const ConstFields& u,
+                                     const FieldDerivatives& d,
+                                     Fields& J) const {
+  const int dim = d.dim;
+  const double SL = p_.latent;
+  const double cp = p_.cp;
+
+  // Only the enthalpy's slabs are written, at index 1 * dim + c -- the layout is
+  // the FULL n_fields * dim set (Model::flux_density), so the index arithmetic
+  // uses the global field index (1), not a counter over the opting fields.
+  //
+  //   J_{1,c} = alpha(phi) gT_c,
+  //   gT_c    = (grad H_c + S_L h'(phi) grad phi_c) / c_p
+  //
+  // The same first derivatives explicit_rhs already consumed: the flux needs no
+  // Laplacian, and the chain-rule content of lap T (the h''|grad phi|^2 term)
+  // lives entirely in gT_c now. The spectral divergence of this flux is
+  // assembled by the integrator as sum_c i k_c FT(J_c), which is
+  // div(alpha grad T) for the band-limited state with a k = 0 coefficient of
+  // exactly zero -- the structural conservation (F02).
+  for (int c = 0; c < dim; ++c) {
+    const Field<double>& gphi = d.d(0, c);
+    const Field<double>& gH = d.d(1, c);
+    Field<double>& jc = J[static_cast<std::size_t>(1 * dim + c)].get();
+    const int nx = jc.extent(0);
+    const int ny = jc.extent(1);
+    const int nz = jc.extent(2);
+    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+      const int i = ijk.i;
+      const int j = ijk.j;
+      const int k = ijk.k;
+      const double phi = u[0].get().host(i, j, k);
+      const double hp = interpolation_prime(phi);
+      const double gT = (gH.host(i, j, k) + SL * hp * gphi.host(i, j, k)) / cp;
+      jc.host(i, j, k) = conductivity(phi) * gT;
+    });
+  }
+}
+
 void ThermalPhaseField::explicit_rhs(const ConstFields& u,
                                      const Fields& N) const {
   (void)u;
@@ -184,9 +225,6 @@ void ThermalPhaseField::explicit_rhs(const ConstFields& u,
   const int ny = N[0].get().extent(1);
   const int nz = N[0].get().extent(2);
   const double A = reference_diffusivity();
-  const double SL = p_.latent;
-  const double cp = p_.cp;
-  const double dalpha = p_.alpha_alpha - p_.alpha_beta;
 
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
     const int i = ijk.i;
@@ -199,47 +237,25 @@ void ThermalPhaseField::explicit_rhs(const ConstFields& u,
     // ---- the order parameter: df/dphi at FIXED T -------------------------
     N[0].get().host(i, j, k) = -p_.L_phi * dfdphi(phi, T);
 
-    // ---- the enthalpy: div( alpha(phi) grad T ) --------------------------
-    // The implicit part supplied by linear_symbol is A * lap H -- a diagonal
-    // symbol can only act on the field's OWN transform, and the field is H, not
-    // T. So this density is the ENTIRE remainder:
+    // ---- the enthalpy: the reference split's EXPLICIT half only ----------
+    // The transport div(alpha(phi) grad T) is NO LONGER assembled here: it is
+    // carried as a flux divergence (flux_density), whose k = 0 symbol is
+    // exactly zero, so it cannot move the total (audit F02,
+    // docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). The expanded pointwise form
+    // `alpha lap T + grad alpha . grad T` folded unresolved harmonics onto the
+    // DC mode and drifted the total enthalpy.
     //
-    //     n_H = div( alpha grad T ) - A lap H
+    // What remains as the density is the subtraction half of the reference
+    // split,
     //
-    // Subtracting A lap T instead would look right and be wrong whenever
-    // S_L != 0, because lap T is not a multiple of lap H: T = (H + S_L h)/c_p
-    // carries h''|grad phi|^2 + h' lap phi. With S_L = 0 the two coincide,
-    // which is exactly why a latent-heat-free test would not catch it.
-    const double alpha = conductivity(phi);
-    const double dap = dalpha * interpolation_prime(phi);
-
-    // T = (H + S_L h(phi)) / c_p, so BOTH derivatives follow by the chain rule
-    // from the fields' own. Note the h''|grad phi|^2 term: with the latent part
-    // proportional to h(phi) rather than phi, lap T is no longer a constant
-    // multiple of lap H plus a multiple of lap phi. It is still pointwise,
-    // which is all the extension requires.
-    const double hp = interpolation_prime(phi);
-    const double hpp = interpolation_double_prime(phi);
-    const double lapH = d.laplacian(1).host(i, j, k);
-    const double lapPhi = d.laplacian(0).host(i, j, k);
-    double gphi_sq = 0.0;
-    for (int c = 0; c < d.dim; ++c) {
-      const double gphi = d.d(0, c).host(i, j, k);
-      gphi_sq += gphi * gphi;
-    }
-    const double lapT =
-        (lapH + SL * (hpp * gphi_sq + hp * lapPhi)) / cp;
-
-    // grad alpha . grad T, with grad alpha = alpha'(phi) grad phi and
-    // grad T = (grad H + S_L h'(phi) grad phi) / c_p.
-    double dot = 0.0;
-    for (int c = 0; c < d.dim; ++c) {
-      const double gphi = d.d(0, c).host(i, j, k);
-      const double gT = (d.d(1, c).host(i, j, k) + SL * hp * gphi) / cp;
-      dot += (dap * gphi) * gT;
-    }
-
-    N[1].get().host(i, j, k) = alpha * lapT + dot - A * lapH;
+    //     n_H = - A lap H ,
+    //
+    // because the implicit part supplied by linear_symbol is A * lap H -- a
+    // diagonal symbol can only act on the field's OWN transform, and the field
+    // is H, not T. The two cancel term by term below the dealiasing cut. (The
+    // split was stated as `A lap T` before the latent-sign fix; with S_L != 0
+    // the two differ, and the FIELD is H, so H is the only correct choice.)
+    N[1].get().host(i, j, k) = -A * d.laplacian(1).host(i, j, k);
   });
 }
 

@@ -34,13 +34,19 @@ namespace {
 // Standard Adams-Bashforth (predictor) weights, zero-padded. Row k is the
 // k-th order scheme; entry 0 multiplies Nhat^n, entry i multiplies Nhat^{n-i}.
 // Identical to Marlin's `beta`.
+//
+// F04: the first AB5 weight is 1901/720. It was transcribed as 190/720, which
+// made the row sum to -991/720 instead of 1, so a constant forcing was
+// integrated as -1.3764*h. Every other entry of every row was checked against
+// the standard table. The constant-forcing and Lagrange-reference gates in
+// tests/test_abm.cxx pin this for all five orders.
 constexpr double kBeta[AdamsBashforthMoulton::kMaxOrder]
                       [AdamsBashforthMoulton::kMaxOrder] = {
     {1.0, 0.0, 0.0, 0.0, 0.0},                          // AB1
     {3.0 / 2.0, -1.0 / 2.0, 0.0, 0.0, 0.0},             // AB2
     {23.0 / 12.0, -16.0 / 12.0, 5.0 / 12.0, 0.0, 0.0},  // AB3
     {55.0 / 24.0, -59.0 / 24.0, 37.0 / 24.0, -9.0 / 24.0, 0.0},  // AB4
-    {190.0 / 720.0, -2774.0 / 720.0, 2616.0 / 720.0, -1274.0 / 720.0,
+    {1901.0 / 720.0, -2774.0 / 720.0, 2616.0 / 720.0, -1274.0 / 720.0,
      251.0 / 720.0},  // AB5
 };
 
@@ -113,16 +119,25 @@ void AdamsBashforthMoulton::load_checkpoint(const std::string& path) {
   last_h_ = -1.0;
 }
 
-void AdamsBashforthMoulton::apply_update(double h) {
+void AdamsBashforthMoulton::apply_update(double h, double t) {
   const int nf = n_fields();
   const int nx = lnx();
   const int ny = lny();
   const int nz = lnz();
 
-  // A change of step size invalidates the multistep weights, so fall back to
-  // the first-order predictor for one step (Marlin does the same).
+  // A change of step size invalidates EVERY stored sample: the multistep
+  // weights assume a constant spacing. Discard the history and ramp back up on
+  // new-spacing samples (audit F05). Resetting the length here -- rather than
+  // merely forcing one AB1 update -- is what keeps later steps and correctors
+  // from mixing spacings under equal-spacing weights. The changed update then
+  // runs AB1, and its corrector is capped at AM2 (only the current interval's
+  // two samples are compatible with the new h), by the `hist_len_`-driven
+  // corrector cap below.
   const bool dt_changed = (h != last_h_);
   last_h_ = h;
+  if (dt_changed) {
+    hist_len_ = 0;
+  }
 
   // Keep u^n: the corrector re-applies the update from u^n, not from the
   // predicted value.
@@ -137,10 +152,14 @@ void AdamsBashforthMoulton::apply_update(double h) {
   }
 
   // ---- Adams-Bashforth predictor ----------------------------------------
-  // Available history: hist_len_ past values, plus the current Nhat. On the
-  // very first step hist_len_ is 0, which selects AB1.
+  // Available samples: hist_len_ past values plus the current Nhat. Row k-1 is
+  // the ABk rule, so a request for order k is capped at
+  // min(hist_len_, pred_order_ - 1). The old `min(dt_changed ? 0 : hist_len_,
+  // pred_order_)` indexed the table with a term-count and thus ran AB(k+1) for
+  // a request of ABk (audit F03); with the F05 reset above, a spacing change
+  // simply drives hist_len_ to 0, which selects AB1 (row 0).
   for (int a = 0; a < nf; ++a) {
-    const int order = std::min(dt_changed ? 0 : hist_len_, pred_order_);
+    const int order = std::min(hist_len_, pred_order_ - 1);
     const Field<std::complex<double>>& la = Lhat_[a];
     const Field<std::complex<double>>& na = nhat_[a];
     const std::vector<Field<std::complex<double>>>& ha = hist_[a];
@@ -178,13 +197,15 @@ void AdamsBashforthMoulton::apply_update(double h) {
   }
 
   // Each corrector iteration: evaluate Nhat at the current iterate, then
-  // re-apply the update from u^n with the AM weights.
+  // re-apply the update from u^n with the AM weights. The source is evaluated
+  // at the stage END t + h -- NOT at time_ + h, which coincides with it only
+  // during the first substep of a step() (audit F06).
   for (int it = 0; it < corr_steps_; ++it) {
     for (int a = 0; a < nf; ++a) {
       fft_->inverse(uhat_[a].data(), u_[a].data());
     }
     forward_state();
-    compute_nhat(time_ + h);
+    compute_nhat(t + h);
 
     // The available history after the push above: hist_[a][0] is Nhat^n,
     // hist_[a][1] is Nhat^{n-1}, ...  The AM row of order q uses

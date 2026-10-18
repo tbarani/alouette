@@ -7,6 +7,7 @@ add_library(alouette_core
   core/SpectralGrid.cxx
   core/Anderson.cxx
   core/CellSupport.cxx
+  core/Collective.cxx
   homogenization/thermal/GreenOperator.cxx
   homogenization/thermal/ThermalCell.cxx
   homogenization/mechanics/GreenOperator.cxx
@@ -101,7 +102,11 @@ set(ALOUETTE_REGISTRY_CXX "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.cxx")
 add_custom_command(
   OUTPUT "${ALOUETTE_REGISTRY_H}" "${ALOUETTE_REGISTRY_CXX}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${ALOUETTE_REGISTRY_DIR}"
-  COMMAND "${Python3_EXECUTABLE}"
+  # ALOUETTE_CODEGEN_PYTHON is the codegen interpreter discovered by
+  # cmake/AlouetteCodegen.cmake: the registry generator reads the same
+  # free-energy JSONs (and imports sympy), and it must keep working in a
+  # C++-only configure, where no Python3 discovery runs at all.
+  COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
           "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
           "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
   DEPENDS ${ALOUETTE_FREE_ENERGIES}

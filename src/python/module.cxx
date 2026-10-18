@@ -24,9 +24,14 @@
  * `rank()`/`size()` refuse loudly (std::runtime_error -> RuntimeError)
  * when MPI is not initialised rather than reporting rank 0 of an
  * uninitialised world: "rank 0 of MPI_COMM_WORLD" and "no world at all"
- * are different states, and only one of them is usable. MPI_Initialized
- * is the only reliable probe -- MPI_Comm_rank on a down MPI is
- * undefined, not merely wrong.
+ * are different states, and only one of them is usable. They also refuse
+ * when the runtime is INITIALISED BUT DEAD: MPI_Initialized alone stays
+ * true after MPI_Finalize (OpenMPI, measured) and stays true when a
+ * foreign process owns MPI while our backend was torn down, so the guard
+ * asks Runtime::usable() -- MPI up, MPI not finalised, backend alive.
+ * Entering MPI after MPI_Finalize is an abort, not merely wrong
+ * (measured: "MPI_Comm_rank() ... was called after MPI_FINALIZE" -> MPI
+ * job abort). See F11 of docs/CODE_AUDIT_2026-10-18.md.
  *
  * This is the one TU where `mpi.h` enters the Python surface, via the
  * sanctioned void* <-> MPI_Comm boundary (`Runtime::mpi_comm`), exactly
@@ -67,6 +72,24 @@ void require_init(const char* what) {
         "called first: MPI is not initialised, so there is no communicator "
         "or backend to use. Call alouette.init() (or mpi4py.MPI.Init()) "
         "before constructing solvers or accessing fields.");
+  }
+  // MPI is up, but that alone is not liveness: it may have been finalised
+  // (MPI_Initialized stays true after MPI_Finalize -- measured), the
+  // backend may have been torn down while foreign MPI stayed up, or --
+  // foreign MPI with alouette.init() never called -- the backend may not
+  // exist yet. In every such state the next MPI/Kokkos call is UB or an
+  // abort, so refuse here (F11 of docs/CODE_AUDIT_2026-10-18.md). The
+  // message must cover BOTH dead states truthfully: "was finalised" alone
+  // would send a user who merely forgot alouette.init() to a fresh
+  // process.
+  if (!alouette::Runtime::usable()) {
+    throw std::runtime_error(
+        std::string("alouette.") + what +
+        " requires a live alouette runtime, but this process has none: "
+        "either alouette.init() was never called (call it -- it no-ops on "
+        "an MPI the host already brought up) or the runtime was finalised "
+        "or torn down. After alouette.finalize() a process cannot be "
+        "re-initialised (Kokkos 4.7); run a fresh process.");
   }
 }
 
@@ -157,7 +180,9 @@ PYBIND11_MODULE(alouette, m) {
         return r;
       },
       "This process' rank in MPI_COMM_WORLD. Refuses (RuntimeError) when "
-      "MPI is not initialised: call init() first.");
+      "the runtime is not live: not initialised (call init() first), or "
+      "finalised -- MPI and/or the backend torn down -- in which case a "
+      "fresh process is required.");
 
   m.def(
       "size",
@@ -168,7 +193,9 @@ PYBIND11_MODULE(alouette, m) {
         return s;
       },
       "The number of ranks in MPI_COMM_WORLD. Refuses (RuntimeError) when "
-      "MPI is not initialised: call init() first.");
+      "the runtime is not live: not initialised (call init() first), or "
+      "finalised -- MPI and/or the backend torn down -- in which case a "
+      "fresh process is required.");
 
   m.def(
       "model_names",

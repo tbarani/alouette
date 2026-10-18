@@ -11,12 +11,23 @@
  * one .pvd collector, and picks .vti (np == 1) versus a .pvti mosaic (np > 1)
  * by itself.
  *
+ * F07 (docs/CODE_AUDIT_2026-10-18.md): the constructor's rank-0-only
+ * `create_directories` and `write()`'s per-rank derived-refresh verdicts are
+ * PRE-collective validations whose failure can be rank-local (a bad `--out`
+ * at np > 1 is a user-reachable hang: rank 0 refuses, its peers block in the
+ * barrier/exchange). Both are collected into `core::collective_failure`
+ * BEFORE the collective; every rank then throws the first failing rank's
+ * message. The argument checks that precede the constructor's gate stay
+ * LOCAL deliberately: a caller passing different arguments to different
+ * ranks has broken the SPMD contract itself (the recorded boundary).
+ *
  * `output_grid` is the only supported way to build the OutputGrid: it takes the
  * SOLVER's grid, not the caller's, because the integrator works on a copy and
  * the caller's SpectralGrid carries no decomposition information.
  */
 #include "alouette/io/Output.h"
 
+#include "alouette/core/Collective.h"
 #include "alouette/io/pvti.h"
 #include "alouette/io/vti.h"
 
@@ -32,6 +43,15 @@
 namespace alouette {
 
 namespace {
+
+// The house's opaque-communicator convention: `nullptr` means a single-rank
+// run on MPI_COMM_WORLD. Recomputed wherever the F07 gate needs a communicator;
+// reinterpreting because this is the documented void* <-> MPI_Comm boundary
+// (keeps mpi.h out of the public headers).
+MPI_Comm as_comm(void* mpi_comm) {
+  return (mpi_comm == nullptr) ? MPI_COMM_WORLD
+                               : reinterpret_cast<MPI_Comm>(mpi_comm);
+}
 
 // Zero-padded frame index so lexicographic order == chronological order.
 std::string frame_stem(const std::string& label, int frame) {
@@ -78,23 +98,36 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
     throw std::invalid_argument("OutputSeries: directory must not be empty");
   }
 
-  // reinterpreting because this is the documented void* <-> MPI_Comm boundary
-  // (keeps mpi.h out of the public headers).
-  MPI_Comm comm = (mpi_comm_ == nullptr)
-                      ? MPI_COMM_WORLD
-                      : reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = as_comm(mpi_comm_);
   MPI_Comm_rank(comm, &rank_);
   MPI_Comm_size(comm, &np_);
 
   // Rank 0 creates the directory, then everyone proceeds: a barrier keeps a
   // rank from trying to open its piece before the directory exists.
+  //
+  // F07 (docs/CODE_AUDIT_2026-10-18.md): the mkdir is rank-0-ONLY and its
+  // failure is filesystem-dependent, so it used to be rank-local -- rank 0
+  // threw while its peers walked straight into the barrier below and blocked
+  // (a bad --out at np > 1 is a user-reachable hang). The verdict is
+  // collected BEFORE the barrier: rank 0 records its message, every rank
+  // calls the same gate, and when anyone failed ALL of them throw the
+  // identical `std::runtime_error` carrying rank 0's `"rank 0: ..."` message.
+  bool local_ok = true;
+  std::string local_message;
   if (rank_ == 0) {
     std::error_code ec;
     std::filesystem::create_directories(directory_, ec);
     if (ec) {
-      throw std::runtime_error("OutputSeries: cannot create " + directory_ +
-                               ": " + ec.message());
+      local_ok = false;
+      local_message = "OutputSeries: cannot create " + directory_ + ": " +
+                      ec.message();
     }
+  }
+  const std::string failure =
+      core::collective_failure(local_ok, local_message,
+                               reinterpret_cast<void*>(comm));
+  if (!failure.empty()) {
+    throw std::runtime_error(failure);
   }
   MPI_Barrier(comm);
 
@@ -215,12 +248,29 @@ void OutputSeries::write(double time) {
   // Refresh every computed field FIRST. This is the whole reason the series
   // owns these buffers: a caller-owned one can go stale between writes, and a
   // stale array looks exactly like a physical one.
+  //
+  // F07 (docs/CODE_AUDIT_2026-10-18.md): the providers run per rank and
+  // return a data-dependent Boolean, so one rank's `false` used to unwind
+  // while its peers walked into the writer's collective halo exchange. Each
+  // entry's verdict is collected BEFORE the writer is entered: when any rank
+  // refused, EVERY rank -- the ranks whose provider returned true included --
+  // throws the first failing rank's message. The per-entry placement also
+  // makes the refusal's CALL sequence uniform: the remaining providers are
+  // not called on any rank (pre-fix, the failing rank alone skipped them).
+  MPI_Comm comm = as_comm(mpi_comm_);
   for (const DerivedEntry& d : derived_) {
-    if (!d.provider(*d.buf)) {
-      throw std::runtime_error(
-          "OutputSeries::write: the derived field '" + d.name +
-          "' is no longer provided; the model or the field layout changed "
-          "under the series");
+    const bool local_ok = d.provider(*d.buf);
+    std::string local_message;
+    if (!local_ok) {
+      local_message = "OutputSeries::write: the derived field '" + d.name +
+                      "' is no longer provided; the model or the field layout "
+                      "changed under the series";
+    }
+    const std::string failure =
+        core::collective_failure(local_ok, local_message,
+                                 reinterpret_cast<void*>(comm));
+    if (!failure.empty()) {
+      throw std::runtime_error(failure);
     }
   }
 

@@ -11,6 +11,14 @@
  * forward_state -> compute_nhat -> apply_update -> inverse_state, with
  * apply_update the protected virtual hook that subclasses override.
  *
+ * Since F02 the explicit term may also carry per-field FLUX-DIVERGENCE
+ * components: compute_nhat evaluates Model::flux_density and adds
+ * `sum_c i k_c FT(J_c)` after the density path, for the fields that opt in via
+ * Model::has_flux. The divergence's k = 0 symbol vanishes, so such a transport
+ * cannot change the total on any grid -- the structural conservation the
+ * expanded pointwise form `a lap v + grad a . grad v` cannot have. The buffers
+ * and transforms are allocated only when a field opts in.
+ *
  * Three things here are easy to get wrong and are called out where they happen:
  * the GLOBAL index offset (ox0/oy0/oz0, read from the backend's inbox) must
  * thread through ksq, the source term and the dealiasing; the integrator works
@@ -47,12 +55,32 @@ int signed_mode(int n, int N) { return (n < (N + 1) / 2) ? n : n - N; }
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt)
     : grid_(grid), model_(&model), dt_(dt) {
-  if (dt_ <= 0.0) {
-    throw std::invalid_argument("StabilizedSemiImplicit: dt must be > 0");
+  // `dt <= 0` alone accepts +inf, and `!(dt > 0)` alone accepts NaN (all NaN
+  // comparisons are false); either degenerates every update silently, so
+  // finiteness is checked explicitly (audit "Additional concerns" 1).
+  if (!(dt_ > 0.0) || !std::isfinite(dt_)) {
+    throw std::invalid_argument(
+        "StabilizedSemiImplicit: dt must be positive and finite");
   }
   const int nf = model.n_fields();
   if (nf <= 0) {
     throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
+  }
+
+  // D2 (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md): the flux is built from the
+  // derivative view, so `has_flux(a)` on a model that did not declare
+  // `needs_gradients()` would assemble the flux from absent derivatives. Refuse
+  // the combination HERE, loudly, rather than throwing mid-stage or -- worse --
+  // treating whatever the derivative views hold as physics.
+  if (!model.needs_gradients()) {
+    for (int a = 0; a < nf; ++a) {
+      if (model.has_flux(a)) {
+        throw std::invalid_argument(
+            "StabilizedSemiImplicit: field " + std::to_string(a) +
+            " declares has_flux() but the model does not declare "
+            "needs_gradients(); the flux needs at least the first derivatives");
+      }
+    }
   }
 
   // The FFT backend owns the pencil decomposition. Its LOCAL box is the only
@@ -102,7 +130,12 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   need_derivs_ = model.needs_gradients();
   derivs_.n_fields = nf;
   // 2D is Nz == 1, and the z-derivative of anything is then identically zero.
-  derivs_.dim = (nz > 1) ? 3 : 2;
+  // The GLOBAL Nz decides, NOT this rank's slab depth: `nz` is the backend's
+  // local box, so a decomposition that leaves ONE z-plane per rank would
+  // otherwise allocate only x/y gradients while the spectral Laplacian kept the
+  // z wavenumbers -- every z chain-rule term of a derivative-taking model
+  // silently dropped (audit F01, gated by thermal.phase_field_3d).
+  derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
   if (need_derivs_) {
     grad_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
     lap_.reserve(static_cast<std::size_t>(nf));
@@ -130,6 +163,32 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     for (Field<double>& l : lap_) {
       Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
         l.host(ijk.i, ijk.j, ijk.k) = 0.0;
+      });
+    }
+  }
+
+  // Flux buffers (F02), allocated ONLY when some field opts in via
+  // Model::has_flux: the layout is the FULL n_fields * dim, indexed
+  // a * dim + c (D3's buffer contract -- uniform indexing, so the waste is
+  // bounded at dim slabs per non-opting field). A model without the hook
+  // allocates nothing and runs no extra transform or arithmetic, so its path
+  // stays byte-identical. The buffers are zeroed here; the model fills only
+  // the slabs of the fields it declared.
+  bool any_flux = false;
+  for (int a = 0; a < nf; ++a) {
+    any_flux = any_flux || model.has_flux(a);
+  }
+  if (any_flux) {
+    flux_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
+    for (int b = 0; b < nf; ++b) {
+      for (int c = 0; c < derivs_.dim; ++c) {
+        flux_.emplace_back(
+            "flux_" + std::to_string(b) + "_" + std::to_string(c), nx, ny, nz);
+      }
+    }
+    for (Field<double>& f : flux_) {
+      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+        f.host(ijk.i, ijk.j, ijk.k) = 0.0;
       });
     }
   }
@@ -176,6 +235,15 @@ Fields StabilizedSemiImplicit::nloc_view() {
   return v;
 }
 
+Fields StabilizedSemiImplicit::flux_view() {
+  Fields v;
+  v.reserve(flux_.size());
+  for (auto& f : flux_) {
+    v.emplace_back(std::ref(f));
+  }
+  return v;
+}
+
 void StabilizedSemiImplicit::apply_dealias(
     Field<std::complex<double>>& f) const {
   if (!dealias_) {
@@ -212,7 +280,10 @@ void StabilizedSemiImplicit::step() {
 void StabilizedSemiImplicit::advance(double h, double t) {
   forward_state();
   compute_nhat(t);
-  apply_update(h);
+  // t is the stage START. apply_update also receives it so a corrector can
+  // evaluate time-dependent terms at the stage END t + h, which the outer
+  // clock time_ cannot give during substeps (audit F06).
+  apply_update(h, t);
   inverse_state();
 }
 
@@ -320,6 +391,56 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     });
   }
 
+  // Flux-divergence terms (audit F02, D3). Added AFTER the P_a multiply above
+  // and NOT subject to P_a: the transport is one divergence of a pointwise
+  // flux, not a density. The k = 0 coefficient of sum_c i k_c FT(J_c) vanishes
+  // identically, so a field with has_flux() cannot change its total on ANY
+  // grid, whatever the aliasing in the flux samples -- the structural
+  // conservation the expanded pointwise form `a lap v + grad a . grad v`
+  // cannot have. Evaluated from the same band-limited fields the density saw
+  // (ubl_view), and a model with no opting field never reaches this block
+  // (flux_ is empty: no buffers, no transforms, byte-identical path).
+  if (!flux_.empty()) {
+    Fields J = flux_view();
+    model_->flux_density(ubl_view(), derivs_, J);
+    for (int a = 0; a < nf; ++a) {
+      if (!model_->has_flux(a)) {
+        continue;
+      }
+      for (int c = 0; c < derivs_.dim; ++c) {
+        const Field<double>& jc =
+            flux_[static_cast<std::size_t>(a) * derivs_.dim + c];
+        Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+          in_cplx_->host(ijk.i, ijk.j, ijk.k) =
+              std::complex<double>(jc.host(ijk.i, ijk.j, ijk.k), 0.0);
+        });
+        fft_->forward(in_cplx_->data(), work_hat_->data());
+        // Per-component dealias BEFORE the i k_c multiply: the truncation mask
+        // commutes with the diagonal i k_c symbol, so this is exactly
+        // equivalent to dealiasing the assembled sum (D3) -- and it is the
+        // same policy the density path applies to FT(n_a). The k_c are read at
+        // the GLOBAL index by apply_d{c} (M2 lesson: a local-index-only symbol
+        // collapses everything to k = 0 at np = Ny).
+        apply_dealias(*work_hat_);
+        switch (c) {
+          case 0:
+            grid_.apply_dx(*work_hat_);
+            break;
+          case 1:
+            grid_.apply_dy(*work_hat_);
+            break;
+          default:
+            grid_.apply_dz(*work_hat_);
+            break;
+        }
+        const Field<std::complex<double>>& jh = *work_hat_;
+        Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+          nhat_[a].host(ijk.i, ijk.j, ijk.k) += jh.host(ijk.i, ijk.j, ijk.k);
+        });
+      }
+    }
+  }
+
   if (model_->has_source()) {
     for (int a = 0; a < nf; ++a) {
       model_->source(a, grid_, t, src_[a]);
@@ -344,7 +465,11 @@ void StabilizedSemiImplicit::inverse_state() {
   }
 }
 
-void StabilizedSemiImplicit::apply_update(double h) {
+void StabilizedSemiImplicit::apply_update(double h, double) {
+  // The stage time is unused by the base rule: the manufactured source was
+  // already folded into nhat_ by compute_nhat(t). It is in the signature for
+  // subclasses whose corrector evaluates the source at the stage END t + h
+  // (audit F06). Named parameters live in the header.
   const int nf = n_fields();
   const int nx = lnx();
   const int ny = lny();
@@ -479,16 +604,14 @@ void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
   for (Field<double>& f : u_) {
     fields.push_back(&f);
   }
+  // The model-name check moved INSIDE read_checkpoint, where it runs on the
+  // file's metadata BEFORE any dataset is read: a wrong-model file can no
+  // longer overwrite the live fields and then throw (audit F09 -- the check
+  // used to sit here, after the damage was done). Everything else about the
+  // call is unchanged.
   const CheckpointInfo info =
-      read_checkpoint(path, output_grid(grid_), fields, Runtime::mpi_comm());
-
-  // A restart into the wrong model would be numerically plausible and wrong,
-  // so refuse it. An empty name means the file predates this check.
-  if (!info.model.empty() && info.model != model_->name()) {
-    throw std::runtime_error("load_checkpoint: '" + path + "' holds model '" +
-                             info.model + "' but this solver runs '" +
-                             model_->name() + "'");
-  }
+      read_checkpoint(path, output_grid(grid_), fields, model_->name(),
+                      Runtime::mpi_comm());
   time_ = info.time;
 }
 

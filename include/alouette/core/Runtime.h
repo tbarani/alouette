@@ -113,6 +113,24 @@ class Runtime {
   static void finalize();
 
   /**
+   * \brief True when the library can be used in this process: MPI
+   *        initialised and not finalised, and the backend (Kokkos) alive.
+   *
+   * `MPI_Initialized` alone is not a liveness probe: OpenMPI keeps it true
+   * after `MPI_Finalize` (measured), so a guard that asks only that admits
+   * a DEAD runtime -- and after an owned teardown (or a partial one:
+   * foreign MPI plus our Kokkos, torn down by us) the backend cannot come
+   * back, because Kokkos 4.7 refuses re-initialisation. Callers use this
+   * to refuse with a clear error instead of entering MPI or Kokkos in a
+   * dead runtime (the M8 `require_init` guard; F11 of
+   * docs/CODE_AUDIT_2026-10-18.md).
+   *
+   * \return True when `MPI_Initialized && !MPI_Finalized && Kokkos
+   *         initialised`.
+   */
+  static bool usable();
+
+  /**
    * \brief The MPI communicator as an opaque `void*`.
    *
    * Returning `void*` keeps `mpi.h` out of the public headers; cast it back

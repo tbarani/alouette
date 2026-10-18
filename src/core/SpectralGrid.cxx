@@ -37,7 +37,12 @@ void check_grid(int Nx, int Ny, int Nz, double Lx, double Ly, double Lz) {
         "SpectralGrid: extents must be positive (got " + std::to_string(Nx) +
         "x" + std::to_string(Ny) + "x" + std::to_string(Nz) + ")");
   }
-  if (!(Lx > 0.0) || !(Ly > 0.0) || !(Lz > 0.0)) {
+  if (!(Lx > 0.0) || !(Ly > 0.0) || !(Lz > 0.0) || !std::isfinite(Lx) ||
+      !std::isfinite(Ly) || !std::isfinite(Lz)) {
+    // The `>` test alone accepts +inf (and rejects NaN), but +inf is not a
+    // usable length: dx degrades to inf and every wavenumber to 0, so the
+    // message would claim "positive and finite" while the grid is degenerate
+    // (audit "Additional concerns" 1). Finiteness is checked explicitly.
     throw std::invalid_argument(
         "SpectralGrid: domain lengths must be positive and finite");
   }

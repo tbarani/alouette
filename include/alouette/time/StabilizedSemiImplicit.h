@@ -71,6 +71,18 @@ namespace alouette {
  * fields, and it works on a COPY of the grid -- grid() is this rank's
  * authoritative layout. Nothing here is Kokkos-facing: all elementwise work
  * goes through Field<T>::host and Runtime::for_each_3d.
+ *
+ * FLUX-DIVERGENCE TERMS (audit F02, docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). A
+ * model may declare, per field, `has_flux(a)`: the integrator then evaluates
+ * `Model::flux_density` once per stage -- from the same band-limited fields
+ * the density sees -- and adds `sum_c i k_c FT(J_{a,c})` to that field's
+ * explicit term, AFTER the `P_a` multiply of the density path and NOT subject
+ * to `P_a`. Unlike the expanded pointwise form `a lap v + grad a . grad v`,
+ * this divergence has a k = 0 coefficient of exactly zero on every grid (the
+ * symbol vanishes there), so the transport cannot move the total whatever the
+ * aliasing in the flux samples. The flux buffers are allocated only when some
+ * field opts in, and every model without the hook is byte-identical: no new
+ * buffers, no new transforms, no new arithmetic.
  */
 class StabilizedSemiImplicit {
  public:
@@ -87,8 +99,11 @@ class StabilizedSemiImplicit {
    *              modified; ask grid() for the layout in use.
    * \param model Model to integrate. Must outlive the solver.
    * \param dt    Initial time step.
-   * \throws std::invalid_argument If dt <= 0, or if the model declares no
-   *         fields.
+   * \throws std::invalid_argument If dt is not positive and finite (NaN and
+   *         +inf are refused -- a bare `dt <= 0` test lets both through), if
+   *         the model declares no fields, or if a field declares has_flux()
+   *         without the model declaring needs_gradients() (the flux needs the
+   *         derivative view; docs/DESIGN_THERMAL_FLUX_TRANSPORT.md D2).
    */
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
                          double dt);
@@ -133,11 +148,12 @@ class StabilizedSemiImplicit {
    * benchmarks use one).
    *
    * \param dt New time step.
-   * \throws std::invalid_argument If dt is not > 0.
+   * \throws std::invalid_argument If dt is not positive and finite.
    */
   void set_dt(double dt) {
-    if (!(dt > 0.0)) {
-      throw std::invalid_argument("StabilizedSemiImplicit::set_dt: dt > 0");
+    if (!(dt > 0.0) || !std::isfinite(dt)) {
+      throw std::invalid_argument(
+          "StabilizedSemiImplicit::set_dt: dt must be positive and finite");
     }
     dt_ = dt;
   }
@@ -242,6 +258,9 @@ class StabilizedSemiImplicit {
    *
    * \param h Length of this update.
    * \param t Physical time at which the manufactured source is evaluated.
+   *          This is the stage START; the stage END is t + h, and t is handed
+   *          on to apply_update for schemes that need the endpoint (the ABM
+   *          corrector does; see AdamsBashforthMoulton).
    */
   void advance(double h, double t);
 
@@ -325,8 +344,15 @@ class StabilizedSemiImplicit {
    * §5).
    *
    * \param h Length of this update.
+   * \param t Physical time at the START of this update (the interval is
+   *          [t, t + h]). The base implementation ignores it -- the
+   *          manufactured source is already in nhat_ -- but a subclass whose
+   *          corrector evaluates time-dependent terms MUST use it for the
+   *          stage END: during substeps the outer clock time_ still points at
+   *          the outer step's start, and a direct advance(h, t) need not start
+   *          at time_ at all (audit F06).
    */
-  virtual void apply_update(double h);
+  virtual void apply_update(double h, double t);
 
   // ---- shared spectral plumbing ------------------------------------------
   /**
@@ -382,6 +408,16 @@ class StabilizedSemiImplicit {
    *         Model::explicit_rhs fills.
    */
   Fields nloc_view();
+  /**
+   * \brief Non-owning writable views over the flux densities.
+   *
+   * The layout is the FULL `n_fields() * dim` set, indexed `a * dim + c` (the
+   * buffer contract of Model::flux_density) -- not one slab per opting field.
+   * \return Reference wrappers over flux_, in `a * dim + c` order; empty when
+   *         no field declared has_flux(). This is what Model::flux_density
+   *         fills.
+   */
+  Fields flux_view();
 
   /**
    * \brief Local extent of the state fields along axis 0.
@@ -428,6 +464,10 @@ class StabilizedSemiImplicit {
   std::vector<Field<double>> ubl_;
   /// Local densities, what the model's nonlinearity writes.
   std::vector<Field<double>> nloc_;
+  /// Flux densities J_{a * dim + c} for the fields that declare has_flux();
+  /// EMPTY when none does, so the non-opting path allocates nothing. See
+  /// Model::has_flux and Model::flux_density.
+  std::vector<Field<double>> flux_;
   /// Whether the model asked for gradients (Model::needs_gradients).
   bool need_derivs_{false};
   /// grad[a * dim + c] = d u_a / d x_c, of the BAND-LIMITED u the model sees.

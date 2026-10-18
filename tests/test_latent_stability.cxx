@@ -55,6 +55,16 @@
  * therefore REACHABLE -- and the Stefan case was re-attempted at 100 (it runs,
  * with the kinetics at the pre-registered <= 1% of dT; it then stalls in the
  * band, which is the case's new and precisely-measured open item).
+ *
+ * RE-MEASURED after F02's flux-divergence conversion
+ * (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md; the transport is now carried by
+ * `ThermalPhaseField::flux_density` -- this file's stability criteria are
+ * continuum algebra and form-invariant, so the probe is a re-run, not a
+ * re-derivation). All four verdicts are UNCHANGED (STABLE to t = 12); the probe
+ * numbers moved only at the aliasing level, the largest being `L_phi = 10`'s
+ * end-to-end ratio `d2out/d2in = 0.72 -> 0.672` (pre/post). The `SplitModel`
+ * variant consumed the parent's `explicit_rhs` contract and still does: it now
+ * gets the `-A lap H` density half and inherits the flux for the transport.
  */
 #include "alouette/core/Runtime.h"
 
@@ -245,8 +255,14 @@ static int run() {
     // The thin-interface cancellation of audit 5.9 wants L_phi* ~ 80.
     const double L_kr = kAlpha / (0.6267 * 0.5 * kEps * kEps);
     check("the KR cancellation wants this mobility", L_kr, 79.78, 1e-3);
-    // RECORDED: the probe's measurement with the corrected model (this tree).
-    std::printf("  MEASURED (test_stefan_probe.cxx, corrected model):\n");
+    // RECORDED: the probe's measurement with the corrected model (this tree),
+    // re-run after F02's flux-divergence conversion -- all four verdicts
+    // identical, so only the provenance note moves. The probe's accompanying
+    // numbers moved at the aliasing level (largest: L_phi = 10's d2out/d2in
+    // 0.72 -> 0.672; L_phi = 3's overshoot 0.000639 -> 0.000637; 30 and 100
+    // unchanged to the printed digits).
+    std::printf("  MEASURED (test_stefan_probe.cxx, corrected model;\n");
+    std::printf("            re-measured post-F02 flux transport):\n");
     std::printf("    L_phi =  3  STABLE to t = 12\n");
     std::printf("    L_phi = 10  STABLE to t = 12   (pre-fix: NaN at t = 8.0)\n");
     std::printf("    L_phi = 30  STABLE to t = 12   (pre-fix: NaN at t = 5.4)\n");

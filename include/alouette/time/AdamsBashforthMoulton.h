@@ -28,9 +28,19 @@
  *     Stability comes from the implicit linear term plus substepping
  *     (`set_substeps`), which is why Marlin runs these cases with
  *     `substeps = 2000`.
- *   * The predictor order falls back to AB1 when the step size changes, as
- *     Marlin does (`dt_changed`), because the multistep weights assume a
- *     constant h.
+ *   * Requested order k selects the ABk rule: the predictor sums k samples
+ *     (the current one plus k - 1 past values), so the row index is k - 1 and
+ *     the implemented order ramps 1, 2, ..., k as the history fills (audit F03
+ *     fixed an off-by-one that ran AB(k+1) for a request of ABk).
+ *   * A CHANGE OF STEP SIZE DISCARDS the history and ramps back up on
+ *     new-spacing samples (audit F05). A one-update fallback that kept the old
+ *     history would later run equal-spacing weights over mixed spacings; the
+ *     changed update itself runs AB1 with its corrector capped at AM2 (the
+ *     current interval's two samples are the only compatible ones).
+ *   * The corrector evaluates the manufactured source at the stage END t + h,
+ *     where t is the stage time handed to apply_update -- NOT at time_ + h,
+ *     which during substeps is the outer step's start and coincides only at
+ *     substep zero (audit F06).
  *   * Only `apply_update` differs from the base class, so the FFT plumbing,
  *     dealiasing, source term and Lyapunov gather are shared.
  */
@@ -68,8 +78,11 @@ namespace alouette {
  * Stability comes from the implicit linear term plus substepping
  * (set_substeps), which is why Marlin runs these cases with substeps = 2000.
  *
- * The predictor order falls back to AB1 when the step size changes, as Marlin
- * does (`dt_changed`), because the multistep weights assume a constant h.
+ * Requested order k selects the ABk rule (k samples in the sum). A change of
+ * step size DISCARDS the multistep history and the scheme ramps back up on
+ * new-spacing samples; the changed update runs AB1 with its corrector capped
+ * at AM2. The corrector evaluates the manufactured source at the stage END
+ * t + h, with t the stage time handed to apply_update (audit F03/F05/F06).
  *
  * The scheme is FIRST ORDER regardless of predictor_order, because the
  * backward-Euler linear term caps the order (measured: AB1/AB2/AB3 dt-halving
@@ -103,9 +116,11 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
   /**
    * \brief Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.
    *
-   * The scheme ramps up from AB1 on the first step and after any change of
-   * step size, so a higher order buys no accuracy while the linear term stays
-   * backward-Euler.
+   * Order k selects the ABk rule (k samples: the current value plus k - 1
+   * past ones), so the implemented order ramps up as history accumulates. The
+   * scheme ramps up from AB1 on the first update and after any change of step
+   * size (the history is discarded), so a higher order buys no accuracy while
+   * the linear term stays backward-Euler.
    *
    * \param order Requested order.
    * \throws std::invalid_argument If order is outside 1..kMaxOrder.
@@ -171,13 +186,16 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *
    * Overrides the base hook and nothing else, so the transforms, dealiasing,
    * source term and Lyapunov gather stay shared. A change of step size
-   * invalidates the multistep weights, so the predictor falls back to AB1 for
-   * one step, as Marlin does (`dt_changed`); u^n is kept because the corrector
-   * re-applies the update from u^n rather than from the predicted value.
+   * discards the multistep history, so the changed update runs AB1 (with its
+   * corrector capped at AM2) and the order ramps back up on new-spacing
+   * samples; u^n is kept because the corrector re-applies the update from u^n
+   * rather than from the predicted value.
    *
    * \param h Length of this update.
+   * \param t Physical time at the START of this update; the corrector
+   *          evaluates the manufactured source at the stage END t + h.
    */
-  void apply_update(double h) override;
+  void apply_update(double h, double t) override;
 
  private:
   /// Requested Adams-Bashforth predictor order (default 2).

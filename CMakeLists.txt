@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 cmake_minimum_required(VERSION 3.22)
+# C is enabled for HDF5 discovery: FindHDF5 locates the C library (HDF5's
+# canonical API) and `COMPONENTS C` below is only coherent when the C
+# language is enabled. No C sources are compiled by this project.
 project(alouette
   VERSION 0.1.0
-  LANGUAGES CXX
+  LANGUAGES C CXX
   DESCRIPTION "Fourier-spectral phase-field + homogenization solver")
 
 # C++20 (MGIS 3 requires it; everyone else is happy with it)
@@ -42,9 +45,20 @@ find_package(MPI REQUIRED)
 find_package(nlohmann_json 3 REQUIRED)
 
 # HDF5 (parallel) for checkpoints. The spack build is +mpi, and it ships no
-# CMake config in the view, so CMake's own FindHDF5 locates it.
+# CMake config in the view, so CMake's own FindHDF5 locates it. The C
+# component is the one requested (C is enabled in project() for exactly
+# this), which keeps the discovery coherent: requesting COMPONENTS C while
+# enabling only CXX made the component set and the enabled languages
+# disagree (audit F12). HDF5_PREFER_PARALLEL steers the search; the
+# checkpoint's `H5Pset_fapl_mpio` calls make a parallel build REQUIRED, so
+# a serial result is a hard error rather than a silent link.
 set(HDF5_PREFER_PARALLEL TRUE)
 find_package(HDF5 REQUIRED COMPONENTS C)
+if(NOT HDF5_IS_PARALLEL)
+  message(FATAL_ERROR
+    "checkpoint/restart needs a PARALLEL HDF5 (H5Pset_fapl_mpio); "
+    "found a serial build at ${HDF5_LIBRARIES}")
+endif()
 
 # zlib: the PNG reader's deflate primitive (io/png.cxx). Not an image
 # library -- PNG mandates a zlib stream, and libhdf5.so already loads
@@ -63,28 +77,12 @@ enable_testing()
 
 # Codegen --------------------------------------------------------------------
 # tools/codegen_free_energy.py reads free_energies/*.json and emits
-# generated/free_energy_<name>.{h,cpp} into the build dir. The script
-# must be runnable at build time: it uses the spack-provided py-sympy
-# from the env.
-#
-# Development.Module is the M8 addition: pybind11 compiles against the
-# interpreter's headers, so the component is found in the SAME call (a
-# second find_package(Python3) would reset the found-component set), and
-# pybind11's own tools resolve their Python from these artifacts.
-#
-# In the spack-env context, FindPython3 resolves the include dir via
-# `python3.14-config --prefix`, which returns the concretized spec's
-# internal prefix (e.g. .../spack/opt/.../python-3.14.5-.../), not the
-# view. The actual headers and lib live in the view. Force the view
-# paths as cache variables so pybind11_new_tools (which links the
-# Python development library) finds them.
-set(Python3_INCLUDE_DIRS
-  "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/include/python3.14"
-  CACHE PATH "Python3 include directory (view)" FORCE)
-set(Python3_LIBRARY
-  "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/lib/libpython3.14.so"
-  CACHE FILEPATH "Python3 library (view)" FORCE)
-find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
+# generated/free_energy_<name>.{h,cxx} into the build dir. It is run at build
+# time by the interpreter in ALOUETTE_CODEGEN_PYTHON, discovered SEPARATELY
+# in cmake/AlouetteCodegen.cmake (audit F12): the codegen runs in every
+# configure -- bindings ON or OFF -- so it must not ride on the binding's
+# Python development discovery. A C++-only configure (option OFF) therefore
+# requires no Python development component at all.
 
 # Python bindings (M8) -------------------------------------------------------
 # The option is ON by default (a checkout inside the spack env builds the
@@ -93,9 +91,43 @@ find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
 #     binding that was not built must not be able to masquerade as passing.
 #   * option OFF -> src/python is not processed and no m8.* entry is
 #     registered, so a C++-only checkout stays green.
+# The option comes FIRST, BEFORE any Python discovery (audit F12): the
+# development components below are needed ONLY when the binding is built.
 option(ALOUETTE_BUILD_PYTHON "Build the Python bindings" ON)
 
 if(ALOUETTE_BUILD_PYTHON)
+  # Development.Module is the M8 addition: pybind11 compiles against the
+  # interpreter's headers, so Interpreter + Development.Module must be found
+  # in the SAME find_package call (a second find_package(Python3) would reset
+  # the found-component set), and pybind11's own tools resolve their Python
+  # from these artifacts.
+  #
+  # Checkout-local spack-view fallback, binding-block-scoped and applied ONLY
+  # when the checkout-local view directory actually exists. In the spack-env
+  # context, FindPython3 resolves the include dir via
+  # `python3.14-config --prefix`, which returns the concretized spec's
+  # internal prefix (e.g. .../spack/opt/.../python-3.14.5-.../), not the
+  # view; pybind11_new_tools -- which links the Python development library --
+  # then needs the view's artifacts. These two cache seeds only ever apply
+  # to THIS checkout (a configure elsewhere, or with the option OFF, never
+  # reaches them) and are kept as the measured workaround for the spack-view
+  # flow, not as a general Python discovery rule. They are deliberately
+  # NON-FORCE: measured on a fresh view configure, the seeds stick --
+  # FindPython3 consumes the seeded library as its documented special-case
+  # input and both cache values survive the configure -- so a tree whose
+  # cache already holds other Python3 paths is left to the operator's
+  # explicit choice rather than silently overridden.
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view")
+    set(Python3_INCLUDE_DIRS
+      "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/include/python3.14"
+      CACHE PATH "Python3 include directory (checkout-local spack view)")
+    set(Python3_LIBRARY
+      "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/lib/libpython3.14.so"
+      CACHE FILEPATH "Python3 library (checkout-local spack view)")
+  endif()
+
+  find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
+
   # pybind11 from the spack env: the view exposes it under the standard
   # pybind11Config.cmake path. The version pairing (3.x for Python 3.14)
   # was measured in M8.0 -- see docs/DESIGN_M8_PYTHON.md sec 1.

@@ -7,7 +7,7 @@
  * \author Tommaso Barani
  *
  * docs/DESIGN_M6_PIPELINE.md D2/D3. The pass is one snapshot's worth of work,
- * and five decisions in it are worth reading before the body:
+ * and six decisions in it are worth reading before the body:
  *
  * - **The band and the fraction come from the coexistence pair, never from a
  *   `[0,1]` reading of the field.** The gate's own models have wells at +-1
@@ -58,9 +58,30 @@
  *   loop, deliberately: `Runtime::for_each_3d` is a Kokkos parallel region on
  *   this build and a throw out of one is undefined behaviour (the
  *   `IsotropicLaw` precedent). The parallel kernels here cannot throw.
+ *
+ * - **The pre-collective refusals are COLLECTIVE-SAFE (F07,
+ *   docs/CODE_AUDIT_2026-10-18.md).** The slab-shape check, the non-finite
+ *   scan and the constructor's argument validations run on LOCAL data and can
+ *   fail on one rank alone -- and they precede collectives (the first
+ *   `fft_->forward`, the backend construction). A plain rank-local throw
+ *   there strands the peers inside heFFTe (measured pre-fix: a 2-rank hang,
+ *   exit 124 under `timeout`, for one NaN in one local slab). They are
+ *   therefore collected into `core::collective_failure`, which reduces the
+ *   local verdict first and hands EVERY rank the first failing rank's
+ *   message, prefixed `"rank <N>: "`; all ranks then throw the same
+ *   `std::invalid_argument` before the collective. Two refusals stay LOCAL,
+ *   each for a stated reason: the moved-from check (an object-lifecycle bug
+ *   outside the SPMD contract -- the peers need not be inside `compute()`),
+ *   and the band-pass refusals below (a fraction outside `(0, 1)`, a
+ *   non-unit normal). The band-pass ones fire only on construction bugs --
+ *   the header expects them never to -- and sit AFTER the spectrum exists;
+ *   they are deliberately not converted here (a second gate would run on
+ *   every snapshot for a refusal that cannot fire) and are recorded as a
+ *   residual of the audit lane rather than silently half-converted.
  */
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/fft/FftBackend.h"
 
@@ -173,7 +194,10 @@ std::string shape_of(const Field<double>& f) {
  *
  * \throws std::invalid_argument On a null communicator, non-positive extents,
  *         or a coexistence pair that does not satisfy `c1 < c2` (a NaN pair is
- *         refused by the same predicate).
+ *         refused by the same predicate). The extents/pair refusals are
+ *         COORDINATED over the communicator (F07): the reductions run before
+ *         the backend -- a collective -- is constructed, so a rank that got
+ *         its arguments wrong cannot strand its peers inside heFFTe.
  */
 PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1,
                              double c2)
@@ -185,22 +209,40 @@ PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1
       ny_(0),
       nz_(0) {
   if (mpi_comm == nullptr) {
+    // The one deliberate local refusal in this constructor: a null
+    // communicator leaves nothing to reduce over, and a caller that passes a
+    // valid communicator to some ranks and null to others has broken the
+    // SPMD contract at the level of the collective mechanism itself.
     throw std::invalid_argument("PhaseFieldMap: mpi_comm must not be null");
   }
+  // F07 (docs/CODE_AUDIT_2026-10-18.md): the argument validations below are
+  // collected into ONE coordinated gate BEFORE the backend is constructed
+  // (`make_heffte_backend_c2c` is a collective). Each is local: a rank can
+  // pass extents or a pair its peers did not. The gate reduces the local
+  // verdict first; every rank then throws the first failing rank's message.
+  bool local_ok = true;
+  std::string local_message;
   if (grid.Nx <= 0 || grid.Ny <= 0 || grid.Nz <= 0) {
-    throw std::invalid_argument(
+    local_ok = false;
+    local_message =
         "PhaseFieldMap: grid extents must be positive (got " +
         std::to_string(grid.Nx) + "x" + std::to_string(grid.Ny) + "x" +
-        std::to_string(grid.Nz) + ")");
+        std::to_string(grid.Nz) + ")";
   }
   // `!(c1 < c2)` rather than `c1 >= c2`: it refuses NaN too (every comparison
   // with NaN is false), and a silent clamp of an inconsistent pair would be a
   // wrong composite that looks self-consistent -- the M3-kernel failure class.
-  if (!(c1_ < c2_)) {
-    throw std::invalid_argument(
+  if (local_ok && !(c1_ < c2_)) {
+    local_ok = false;
+    local_message =
         "PhaseFieldMap: the coexistence pair must satisfy c1 < c2 (got c1 = " +
         std::to_string(c1_) + ", c2 = " + std::to_string(c2_) +
-        "); an inverted or degenerate pair is refused, never clamped");
+        "); an inverted or degenerate pair is refused, never clamped";
+  }
+  const std::string failure =
+      core::collective_failure(local_ok, local_message, mpi_comm);
+  if (!failure.empty()) {
+    throw std::invalid_argument(failure);
   }
 
   // The backend owns the pencil decomposition; its inbox is the only authority
@@ -246,44 +288,74 @@ PhaseFieldMap::~PhaseFieldMap() = default;
  * pinned floor, and the global (not per-rank) monitors.
  *
  * \throws std::invalid_argument On a slab-shape mismatch or a non-finite phase
- *         value.
+ *         value. Both are COORDINATED over the communicator (F07): every rank
+ *         throws the FIRST failing rank's message, prefixed `"rank <N>: "`,
+ *         before the first collective.
  * \throws std::runtime_error On a moved-from object (there is no backend to
  *         transform with -- a construction bug, the same family as the
  *         band-definition refusals below, and `std::runtime_error` is the type
- *         the header's declaration documents) or a band voxel whose lever
+ *         the header's declaration documents; this one stays LOCAL, see the
+ *         file header) or a band voxel whose lever
  *         fraction leaves `(0, 1)` or whose normal fails to normalise.
  */
 InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   if (!fft_) {
+    // A plain LOCAL refusal, deliberately NOT coordinated (F07's boundary):
+    // a moved-from object on SOME ranks only is a caller bug outside the SPMD
+    // contract -- the peers need not even be inside `compute()` -- so there is
+    // no promise to reduce over. The refusal is loud on the rank that made
+    // the mistake.
     throw std::runtime_error(
         "PhaseFieldMap::compute: this object was moved from (it owns no "
         "backend); recompute on the destination object instead");
   }
+
+  // F07 (docs/CODE_AUDIT_2026-10-18.md): the two PRE-collective validations
+  // -- the slab-shape check and the non-finite scan -- are collected into ONE
+  // coordinated gate placed BEFORE the first `fft_->forward`. Each inspects
+  // local data that can be bad on one rank alone (a NaN in one rank's slab --
+  // the audit's concrete source -- or a wrong-shaped field a single caller
+  // passed). Throwing rank-locally used to strand the peers inside heFFTe;
+  // the gate reduces the verdict first, so EVERY rank throws the first
+  // failing rank's message below, before any collective is entered.
+  bool local_ok = true;
+  std::string local_message;
   if (phi.extent(0) != nx_ || phi.extent(1) != ny_ || phi.extent(2) != nz_) {
-    throw std::invalid_argument(
+    local_ok = false;
+    local_message =
         "PhaseFieldMap::compute: the phase field has local shape " +
         shape_of(phi) + " but this rank's backend slab is (" +
         std::to_string(nx_) + ", " + std::to_string(ny_) + ", " +
         std::to_string(nz_) +
         ") -- the checked-convention rule: a field on another decomposition "
-        "would be silently misindexed");
+        "would be silently misindexed";
   }
 
-  // The loud refusal of a non-finite snapshot (serial: the throw must not
-  // escape a parallel region), naming the first offending voxel.
-  for (int k = 0; k < nz_; ++k) {
-    for (int j = 0; j < ny_; ++j) {
+  // The loud refusal of a non-finite snapshot (serial: collecting into the
+  // gate must not escape a parallel region), naming the first offending voxel
+  // OF THIS RANK -- the message that reaches every rank is the first FAILING
+  // rank's.
+  for (int k = 0; k < nz_ && local_ok; ++k) {
+    for (int j = 0; j < ny_ && local_ok; ++j) {
       for (int i = 0; i < nx_; ++i) {
         const double value = phi.host(i, j, k);
         if (!std::isfinite(value)) {
-          throw std::invalid_argument(
+          local_ok = false;
+          local_message =
               "PhaseFieldMap::compute: phi(" + std::to_string(i) + ", " +
               std::to_string(j) + ", " + std::to_string(k) + ") = " +
               std::to_string(value) +
-              " is not finite (a loud refusal, never a silent band reading)");
+              " is not finite (a loud refusal, never a silent band reading)";
+          break;
         }
       }
     }
+  }
+
+  const std::string failure =
+      core::collective_failure(local_ok, local_message, mpi_comm_);
+  if (!failure.empty()) {
+    throw std::invalid_argument(failure);
   }
 
   // ---- the spectral gradient: one forward, three i*k multiplies, three

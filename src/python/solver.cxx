@@ -217,8 +217,21 @@ py::object gather_field(PySolver& solver, int a) {
  * was inconsistent with the view: a round trip through gather() could
  * not be passed back to set_field(). Caught by the gate-3 fixer before
  * any gate depended on it.)
+ *
+ * The ndim check is FIRST, before any shape component is read
+ * (F10 of docs/CODE_AUDIT_2026-10-18.md): shape(0..2) on a 0-D/1-D/2-D
+ * array accesses axes that do not exist (on pybind11 3.x a deterministic
+ * IndexError, on older versions a garbage read), and a 4-D input whose
+ * first three axes equal the grid used to slip past the shape check and
+ * die inside unchecked<3>(). A refused scatter leaves the field
+ * untouched: nothing below the check is reached.
  */
 void set_field(PySolver& solver, int a, py::array_t<double> u) {
+  if (u.ndim() != 3) {
+    throw std::invalid_argument(
+        "Solver.set_field: expected a 3-D array (Nz, Ny, Nx); got a " +
+        std::to_string(u.ndim()) + "-D array");
+  }
   if (a < 0 || a >= solver.solver().n_fields()) {
     throw std::out_of_range(
         "Solver.set_field: index " + std::to_string(a) + " out of range");
@@ -407,7 +420,9 @@ void bind_solver(py::module_& m) {
            "field() and gather(), so set_field(a, gather(a)) round-trips. "
            "The SAME array must be passed on every rank; no rank branch "
            "in the common path. Refuses with both shapes named if the "
-           "input does not match the global grid.")
+           "input does not match the global grid, and with the actual "
+           "rank named if the input is not 3-D (checked before any shape "
+           "access).")
       .def("gather", &gather_field, py::arg("a"),
            "COLLECTIVE. Returns the global array on rank 0, None "
            "elsewhere. Each rank sends its slab; rank 0 assembles.")

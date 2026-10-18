@@ -153,28 +153,51 @@ Constant-M models: byte-identical behaviour, existing gates untouched. The
 the generated tree, only the new fixture added). That is the sharp check that
 Option 1 was implemented and did not quietly drift into Option 2.
 
-**The gate is `m3.varmob`** (`tests/test_m3_varmob.cxx`), and the specification's
-test D is its core: the kernel's `n_c` against an independently transcribed
-`div(M(phi) grad mu) - Dref lap c`, pointwise on a non-uniform `(phi, c)` state
-(a phi ramp crossed with a c ramp) with the fixture's UNEQUAL chi. Measured
-1.1e-16 on a density scale of 0.13 -- roundoff, as the pointwise assembly
-demands. The negative controls fire: dropping the chi-partials changes the answer
-by 1.0e-1, and the constant-M operator differs by 1.7e-1.
+**The gate is `m3.varmob`** (`tests/test_m3_varmob.cxx`). Since the flux
+conversion (below; audit F02, `docs/DESIGN_THERMAL_FLUX_TRANSPORT.md` section 5)
+it pins the transport in its two pieces, each against an independently
+transcribed closed form on the non-uniform `(phi, c)` state (a phi ramp crossed
+with a c ramp) with the fixture's UNEQUAL chi:
 
-**Conservation, measured rather than claimed.** `P_c(0) = 1`, so the k = 0 mode
-moves by exactly the mean of the density; the one-step identity
-`mean(c)^1 - mean(c)^0 = dt * mean(n_c)` holds to the roundoff of the mean. On
-the deliberately near-cut test state the density's mean -- the aliasing of the
-chain-rule assembly, not a physical flux -- is 4.2e-6, against 2.4e-2 for the
-wrong (constant-M) operator. On a resolved state it is at roundoff. The constant
-path's mean cannot move at all.
+- the density, `n_c == -Dref lap c`: EXACT (both sides multiply the same
+  transcribed Laplacian by the same constant), on a density scale of 2.4e-1;
+- the flux per component, `J_{c,axis} == M(phi) (mu_c d_c + mu_phi d_phi)`: 2.1e-17
+  and 4.3e-18 against components of scale 3.0e-2 and 8.6e-3 -- roundoff, as the
+  pointwise assembly demands;
+- the non-vacuity measures: the chi-coupling content of the flux (what a
+  constant-chi recovery would drop) is 1.9e-2, and the transport the density
+  sheds (`M lap mu + grad M . grad mu`) is 1.7e-1;
+- the constant-M kernel differs by 2.8e-1, so a silent fallback cannot hide.
 
-**The identity earned its place immediately.** It caught a wrong hand-transcribed
-`lap c` in the test itself (3.7e-6), which the pointwise comparison could NOT see:
-both sides consumed the same derivative input, so they agreed while both were
-wrong. That is the project's oldest lesson in a new place -- a comparison is only
-as good as the independence of its two sides -- and it is why the test also pins
-the one-step identity against the integrator's OWN derivatives.
+**Conservation: HISTORY, then structural (converted 2026-10-18).** As first
+implemented, `P_c(0) = 1`, so the k = 0 mode moved by exactly the mean of the
+pointwise density -- and that mean was the ALIASING of the expanded chain-rule
+assembly, not zero by construction: 4.2e-6 on the deliberately near-cut test
+state (~4.2e-9 per step), against 2.4e-2 for the wrong (constant-M) operator. The
+one-step identity `mean(c)^1 - mean(c)^0 = dt * mean(n_c)` held to the roundoff of
+the mean -- a consistency check, not a conservation guarantee -- and the
+conversion below supersedes the pre-conversion item 4 of the gate specification
+above.
+
+The F02 conversion moved the transport off the density and onto the flux hook
+(`has_flux(1)`, `J_c = M(phi) grad mu`; the density is only `-Dref lap c`), so the
+assembled divergence `sum_c i k_c FT(J_c)` has an EXACTLY zero k = 0 symbol on any
+grid, whatever the aliasing: conservation is now BY CONSTRUCTION. `m3.varmob`
+CASE 4 prints the identity as the 0 = 0 demonstration and gates the structural
+form -- one step moves `mean(c)` by 0 to 1e-14 (measured 1.1e-15, the summation
+roundoff of the mean; the pre-conversion 4.2e-9 sits five orders above the gate).
+The constant path's `P_c(0) = 0` was already structural and stays pinned.
+
+**The identity earned its place immediately -- and the conversion retired that
+tie.** It caught a wrong hand-transcribed `lap c` in the test itself (3.7e-6),
+which the pointwise comparison could NOT see: both sides consumed the same
+derivative input, so they agreed while both were wrong. That is the project's
+oldest lesson in a new place -- a comparison is only as good as the independence
+of its two sides. Under the flux form the mean is linear in `lap c`, so a
+zero-mean transcription error no longer shifts it (the framework's own derivative
+production remains gated by `m3.varcoeff`); the restructured test says so at the
+site (`AnalyticDerivs`, `lapc_of`) rather than dropping the protection silently,
+and the F02 stage-2 report records it as an open observation.
 
 **One latent bug fixed on the way.** The declared `grand_potential.mobility` was
 DECORATIVE: `main()` read it from the DERIVED dict, which does not carry the key,
