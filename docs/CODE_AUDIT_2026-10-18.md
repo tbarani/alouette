@@ -416,9 +416,12 @@ above is the point-in-time report and is not rewritten.
   labels state the measured behaviour (ratios falling 0.999858 -> 0.994113;
   the pre-fix growth above 1 is history). AGENTS.md's CASE-5 numbers now match,
   and its "<= 0.5 %" amplitude claim became the measured "<= 0.6 %". (iii) The
-  standing residuals stay visible: F09's parameter fingerprint, an ASAN
-  build/test pass (running at the time of writing), and a serial-HDF5 refusal
-  test (none exists on this box).
+  ASAN build/test pass is CLOSED (2026-10-18): the base commit reproduces the
+  F08 overrun under ASAN as a stack-buffer-overflow, and the fixed tree
+  refuses cleanly with `test_checkpoint` at zero ASAN errors (recipe and raw
+  outputs under /tmp/opencode/asan/; the pre-fix report is pre_probe.out).
+  The F09 parameter fingerprint and a serial-HDF5 refusal test (no serial
+  HDF5 exists on this box) remain, recorded.
 
 - **F08 (HDF5 attribute readers trust scalar shape) — CLOSED (2026-10-18).**
   All three readers validate BEFORE any `H5Aread`: a single-element dataspace
@@ -430,9 +433,15 @@ above is the point-in-time report and is not rewritten.
   validated independently of the root attributes; non-positive extents and
   non-finite `lx/ly/lz/time` refused. Measured pre-fix: a 3-element `nz`
   int attribute was SILENTLY ACCEPTED (H5Aread wrote 12 bytes into the
-  4-byte destination; no crash in this Release build — ASAN is unavailable in
-  this campaign, so the sanitizer reproduction remains open as the audit
-  states); a float-typed `nx` was silently converted and accepted; a NaN
+  4-byte destination; no crash in this Release build, and the ASAN
+  reproduction (pending in the audit) is now CLOSED: the 2026-10-18 pass
+  reproduced the overrun against the base commit as a stack-buffer-overflow
+  (WRITE of size 12 into the 4-byte `int v` in `read_int_attr`, reached via
+  `load_checkpoint`, mpirun included) and the fixed tree refuses the poisoned
+  attribute cleanly with the whole `test_checkpoint` driver (12 legs, np=1
+  and np=4) at zero ASAN errors; probe and outputs under
+  /tmp/opencode/asan/); a float-typed `nx` was silently converted and
+  accepted; a NaN
   `time` was accepted; a deleted `u1` was refused only after `u0` had been
   read into the live field. Post-fix all refuse with zero bytes changed and a
   named malformation; five HDF5-crafted workers keep the teeth
