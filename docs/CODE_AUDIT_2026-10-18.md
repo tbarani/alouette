@@ -409,16 +409,16 @@ above is the point-in-time report and is not rewritten.
   in a bare environment, from a foreign cwd, for both build trees, and on
   its refusal paths (executed-instead-of-sourced; no spack found).
 
-- **Post-review follow-ups (from the council review, 2026-10-18; non-blocking,
-  recorded for the next maintenance pass).** (i) `tests/test_thermal_phase_field.cxx`
-  CASE 5's dt-spread check is vacuous as written (`worst_tot = max(ratios)`
-  minus the dt=1e-3 ratio, identically zero whenever the ratios fall) and its
-  comment/label contradict the printed table; ground truth: the ratios fall
-  from 0.999858 (dt=1e-3) to 0.994113 (dt=6.4e-2). Fix the check two-sided,
-  and update the comment in the same commit as (ii) the stale CASE-5 numbers
-  in AGENTS.md (still the pre-latent-sign-fix 1.000124 -> 1.004777). (iii) The
+- **Post-review follow-ups (from the council review, 2026-10-18).** (i)+(ii)
+  CLOSED in the maintenance pass: the CASE 5 check is now TWO-SIDED (no dt may
+  anti-damp above a 1.001 ratio at any dt; the departure from the continuum is
+  bounded at 1e-2, measured worst 5.887e-3 at dt=6.4e-2) and the comments and
+  labels state the measured behaviour (ratios falling 0.999858 -> 0.994113;
+  the pre-fix growth above 1 is history). AGENTS.md's CASE-5 numbers now match,
+  and its "<= 0.5 %" amplitude claim became the measured "<= 0.6 %". (iii) The
   standing residuals stay visible: F09's parameter fingerprint, an ASAN
-  build/test pass, and a serial-HDF5 refusal test (none exists on this box).
+  build/test pass (running at the time of writing), and a serial-HDF5 refusal
+  test (none exists on this box).
 
 - **F08 (HDF5 attribute readers trust scalar shape) — CLOSED (2026-10-18).**
   All three readers validate BEFORE any `H5Aread`: a single-element dataspace

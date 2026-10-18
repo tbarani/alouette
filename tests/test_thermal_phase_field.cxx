@@ -818,6 +818,7 @@ static int run() {
                 "measured   measured^N\n");
     double worst_tot = 0.0;
     double tot_small = 0.0;
+    double best_tot = 1e300;
     double worst_meas_gap = 0.0;
     for (double dt : {1e-3, 4e-3, 1.6e-2, 6.4e-2}) {
       alouette::StabilizedSemiImplicit solver(grid, model, dt);
@@ -910,8 +911,10 @@ static int run() {
         check("measured^N vs |R^N v0| (the scheme IS R)", meas_total,
               tot_scheme, 1e-6);
       }
-      worst_tot = std::max(worst_tot, tot_scheme / tot_cont);
-      if (dt == 1e-3) tot_small = tot_scheme / tot_cont;
+      const double ratio = tot_scheme / tot_cont;
+      worst_tot = std::max(worst_tot, ratio);
+      best_tot = std::min(best_tot, ratio);
+      if (dt == 1e-3) tot_small = ratio;
       (void)rho_R;
       (void)rho_E;
       // (4) finite amplitude: a quadratic effect would halve with eps.
@@ -950,23 +953,28 @@ static int run() {
 
       worst_meas_gap = std::max(worst_meas_gap, std::abs(measured - rho_R));
     }
-    std::printf("  scheme/continuum TRAJECTORY ratio: %.6f at dt=1e-3, "
-                "%.6f at dt=6.4e-2\n", tot_small, worst_tot);
+    std::printf("  scheme/continuum TRAJECTORY ratio: %.6f at dt=1e-3; over "
+                "the scan, max %.6f, min %.6f\n", tot_small, worst_tot,
+                best_tot);
     // The design number: how far the scheme's trajectory departs from its own
-    // continuum over the same final time.
-    check_true("the scheme tracks its continuum at dt = 1e-3 (ratio < 1.001)",
-               tot_small < 1.001);
-    // PRE-FIX this asserted that the departure GREW with dt (1.000124 at
-    // 1e-3 rising to 1.004777 at 6.4e-2), which was the explicit coupling's
-    // error under the inverted latent sign. With the corrected sign the
-    // coupling is damping and the departure is FLAT in dt -- 0.999858 at every
-    // dt in this scan, to six digits -- so the corrected statement is that it
-    // does not grow:
-    const double dt_spread = worst_tot - tot_small;
-    std::printf("  departure spread over the dt scan: %.3e "
-                "(dt-FLAT under the corrected sign)\n", dt_spread);
-    check_true("the departure does NOT grow with dt (the corrected coupling "
-               "is damping)", dt_spread < 1e-5);
+    // continuum over the same final time. The check is TWO-SIDED, and each
+    // side earned its place: the PRE-FIX scan failed the upper side (the
+    // explicit coupling ANTI-damped under the inverted latent sign, 1.000124
+    // at 1e-3 rising to 1.004777 at 6.4e-2), while the corrected coupling
+    // damps slightly instead, its ratios running just BELOW 1 and falling
+    // slowly with dt. (The block previously asserted a one-sided "does not
+    // grow" as `max(ratios) - ratio(1e-3) < 1e-5`, which is identically zero
+    // once the ratios fall, so it could only ever catch a rise and never
+    // fired -- caught by the 2026-10-18 council review.)
+    check_true("no dt in the scan anti-damps the trajectory (ratio < 1.001 "
+               "at every dt)", worst_tot < 1.001);
+    // The lower side: the departure from the continuum stays BOUNDED at every
+    // dt. Measured worst 5.887e-3 at dt=6.4e-2 (the expected backward-Euler
+    // gap against the continuum), pinned at 1e-2.
+    std::printf("  worst departure from the continuum: %.3e\n",
+                1.0 - best_tot);
+    check_true("the departure stays within 1e-2 at every dt (damping, "
+               "bounded)", (1.0 - best_tot) < 1e-2);
     // Honest: the measured growth is NOT explained by R(dt) at this parameter
     // set. Reported rather than hidden.
     std::printf("  (closed: measured^N == |R^N v0| to ~1e-9 at every dt, so the "

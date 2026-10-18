@@ -798,11 +798,16 @@ Seven things about it are load-bearing, and each cost time.
 - **What the dt limit actually is.** Not the conductivity contrast: the explicit couplings are
   `∇α·∇T` (a mild CFL) and the two-way `φ↔T` loop. `thermal.phase_field` CASE 5 measures the
   scheme's TRAJECTORY against `expm(J·T)` -- the exact 2×2 exponential of the linearised
-  operator, same final time -- and the ratio is **1.000124 at `dt=1e-3` rising to 1.004777 at
-  `dt=6.4e-2`**. The operator is exonerated: the per-step trajectory matches `R` to 5e-9 at step
+  operator, same final time -- and the ratio stays just BELOW 1, falling slowly from **0.999858
+  at `dt=1e-3` to 0.994113 at `dt=6.4e-2`** (the departure grows to ~5.9e-3, the backward-Euler
+  gap against the continuum; the check is two-sided -- no dt may anti-damp above 1, and the
+  departure is bounded at 1e-2 -- since the 2026-10-18 council review found the old one-sided
+  form vacuous). The pre-latent-sign-fix scan was the opposite, 1.000124 rising to 1.004777,
+  and is history. The operator is exonerated: the per-step trajectory matches `R` to 5e-9 at step
   1 and holds to `n=25`, and `R` matches `expm(J·dt)` to 0.012% at `dt=1e-3`.
   **The claim is scoped to the SCAN STATE** (`W=0`, `T_0=T_m`, `φ_0=½`, α matched, `k=1`): there
-  the explicit `φ↔T` coupling contributes ≤ 0.5 % amplitude error per `T_f` -- not model-wide (a
+  the explicit `φ↔T` coupling contributes ≤ 0.6 % amplitude error per `T_f` (measured worst
+  5.887e-3 at `dt=6.4e-2`) -- not model-wide (a
   Stefan interface has a larger driving force and different local eigenvalues). The ratios are
   `T_f`-specific: the near-neutral mode relaxes over ~41, still transient at `T_f = 0.4`, so
   quote the `T_f` with the number.
