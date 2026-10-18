@@ -228,7 +228,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 119 tests, ~5.5 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 146 tests, ~14 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -241,8 +241,8 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
 
 - **The MGIS variant (M5, `ALOUETTE_WITH_MGIS`)**: a SEPARATE tree —
   `cmake -S . -B build-mgis -DCMAKE_BUILD_TYPE=Release -DALOUETTE_WITH_MGIS=ON && cmake --build build-mgis -j8` —
-  then the same two-phase suite there (141 entries: the six MGIS gates, the four
-  behaviours compiled at build time). The default tree stays OFF (135; OFF means
+  then the same two-phase suite there (152 entries: the six MGIS gates plus the rest,
+  the four behaviours compiled at build time). The default tree stays OFF (146; OFF means
   nothing — no materials/, no behaviours, no MGIS ctest entries).
   `./scripts/report_m5.sh [build-dir]` writes `m5_results.json` for either tree.
 
@@ -739,12 +739,20 @@ shape `(ny, nx)`). Each rank selects its own hyperslab, which is what makes a ch
 
 - API: `solver.save_checkpoint(path)` / `solver.load_checkpoint(path)` (collective: every rank
   must call). CLI: `--restart <f>`, `--checkpoint <f>`, `--checkpoint-every N`.
-- Validation on read covers grid extents, domain lengths, field count, slab shape and the
-  **model name**, so a mismatched restart is an error rather than a silently wrong run.
+- Validation on read runs BEFORE any mutation: attribute dataspace and type checked before
+  every `H5Aread`, `n_fields` bounded, each dataset's rank/dims verified independently of
+  the root attributes, non-finite lengths/times and non-positive extents refused, and the
+  **model name** checked before any dataset is read; datasets stage into reader-owned
+  buffers and commit in one copy, so a rejected restart leaves the solver byte-identical
+  (the 2026-10-18 audit hardening; the ASAN pass closed the memory-safety side, see the
+  F08 resolution entry).
 - The ABM extrapolation history is deliberately **not** stored (see the override in
   `AdamsBashforthMoulton`); the default single-step scheme restarts bit-for-bit.
-- `tests/test_checkpoint.cxx` shells out to mpirun: np=1/np=4 restart differ by exactly 0.0, a
-  file written on 4 ranks reads back on 1, and a mismatched grid is refused.
+- `tests/test_checkpoint.cxx` shells out to mpirun: np=1/np=4 restarts are FULL-FIELD byte
+  equal (memcmp, not just signatures), a file written on 4 ranks reads back on 1, a
+  mismatched grid and a wrong-model file are refused with zero bytes changed, and five
+  crafted malformed-file workers (multi-element and wrong-type attributes, +inf length,
+  NaN time, missing dataset) pin the transactional refusals.
 - Inspect with `h5dump -H <file>` (the spack env has it).
 
 ### Coupled thermal / phase-field (`models/ThermalPhaseField`)
@@ -918,14 +926,17 @@ Rules that cost time when missed:
   them first). The atexit hook finalises only when nothing is live and warns otherwise.
   `init -> finalize -> init` after an OWNED teardown REFUSES with a clear exception
   (Kokkos 4.7 cannot re-initialise); when mpi4py owns MPI, `init()` no-ops and `finalize()`
-  tears down nothing foreign.
+  tears down nothing foreign. After any teardown the whole guarded surface refuses too
+  (`Runtime::usable()` backs the guard; the message covers "never initialised" and
+  "finalised" distinctly, the F11 fix).
 - **The gates**: `m8.binding_contract` (refusals, zero-copy proof, keep-alive),
   `m8.serial_equivalence` (HEX-identical against a C++ anchor — the binding adds no
   arithmetic, so anything looser would hide a transfer bug), `m8.cli_reproduction`,
   `m8.rank_invariance_{1,2,4}` (fields bit-exact across np; `lyapunov` to 1e-12 — the
   `MPI_Allreduce` summation order changes with np, the one documented non-bit comparison),
   `m8.io_from_python_{1,4}` (real VTK reader), `m8.checkpoint_from_python` (np=4 write,
-  np=1 read), `m8.embedding_contract` (the four exit paths, in subprocesses).
+  np=1 read), `m8.embedding_contract` (the eight exit paths (a)-(h), in subprocesses, the
+  F11 lifecycle refusals included).
 - **Never hand Python a raw `data()` pointer**: `host_data()` is the guarded accessor
   (device-pointer refusal on a future device build) and the M7 tripwire.
 - Measured history, worth not repeating: the binding's first revision shipped three
