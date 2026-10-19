@@ -451,7 +451,7 @@ INTERPOLATION_BODY = r'''  if (count < 2)
   double barrier = kBarrierConstant;
   for (std::size_t i = 0; i < count; ++i) {
     barrier += @SINGLE@;
-    dbarrier_deta[i] += @SINGLE_D@;
+    dbarrier_deta[i] = @SINGLE_D@;
   }
   for (std::size_t i = 0; i < count; ++i) {
     for (std::size_t j = i + 1; j < count; ++j) {
@@ -615,6 +615,17 @@ struct CompositeState {
  * The pointwise algebra of the fission-gas model, with no spatial operator
  * and no time step: this is the local kernel, and the PDE is assembled on
  * top of it.
+ *
+ * THE DERIVATIVE BUFFERS ARE WRITTEN, NOT ACCUMULATED. The caller's
+ * `h_eta` and `dbarrier_deta` receive every entry: the single-term pass
+ * ASSIGNS each index and the pair pass adds its two contributions to those
+ * assigned values. A caller therefore passes UNINITIALIZED storage safely.
+ * (The kernel once accumulated into `dbarrier_deta` and the model passed an
+ * uninitialized stack array, so the order-parameter force carried the
+ * previous cell's derivative. The stage-2 gate missed it because the gate
+ * pre-zeroed its buffers and the stage-3 gates freeze the order parameters.
+ * The regression is in the gate: a case that pre-fills the buffers with NaN
+ * and requires the correct output.)
  *
  * \param eta The order parameters, the bubble at index 0.
  * \param count The number of order parameters, at least two.

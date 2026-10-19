@@ -274,6 +274,31 @@ int main() {
       close(point.dbarrier_deta[2], -53.0 / 80.0, 2e-14, "G1.b dB_2");
     }
 
+    // ---- G1b: the derivative buffers are WRITTEN, not accumulated -------
+    // The kernel once accumulated into dbarrier_deta, and the model passed
+    // an UNINITIALIZED stack array, so the order-parameter force carried
+    // the previous cell's derivative. This gate missed it, because it
+    // pre-zeroed its buffers and the stage-3 gates freeze the order
+    // parameters. The regression pre-fills them with NaN: a kernel that
+    // accumulates produces a non-finite result and refuses, a kernel that
+    // writes produces the correct numbers.
+    {
+      const std::vector<double> eta{0.5, 1.0 / 3.0};
+      const std::vector<double> gamma{0.0, 0.3, 0.3, 0.0};
+      const std::vector<double> coeff{2.0, 5.0};
+      const double nan = std::numeric_limits<double>::quiet_NaN();
+      std::vector<double> h_eta(2, nan);
+      std::vector<double> dbarrier(2, nan);
+      const auto state = evaluate_interpolation(eta.data(), eta.size(),
+                                                 gamma.data(), coeff.data(),
+                                                 h_eta.data(), dbarrier.data());
+      close(h_eta[0], 144.0 / 169.0, 2e-14, "G1b h_eta_0 written");
+      close(h_eta[1], -216.0 / 169.0, 2e-14, "G1b h_eta_1 written");
+      close(dbarrier[0], -43.0 / 60.0, 2e-14, "G1b dB_0 written");
+      close(dbarrier[1], -773.0 / 540.0, 2e-14, "G1b dB_1 written");
+      close(state.barrier, -2887.0 / 12960.0, 2e-14, "G1b barrier");
+    }
+
     // ---- G2: the pure phases -------------------------------------------
     // A single unit order parameter gives Q = 1, h = 1 in the bubble and
     // h = 0 in a grain, no switching derivative, and no barrier derivative.
@@ -518,13 +543,42 @@ int main() {
       const auto zero_mu =
           evaluate(eta, gamma, coeff, h_mix * kGasEquilibriumBubble,
                    h_mix * kVacancyEquilibriumBubble);
-      close(zero_mu.state.gas.mu, 0.0, 0.0, "G8 mu = 0 gas");
-      close(zero_mu.state.vacancy.mu, 0.0, 0.0, "G8 mu = 0 vacancy");
-      // EXACT, and the tolerance says so: a relative tolerance against a
-      // quantity whose own magnitude is the scale would be decorative.
-      // With no offsets the gap vanishes identically at mu = 0.
-      close(zero_mu.state.omega_bubble - zero_mu.state.omega_matrix, 0.0, 0.0,
-            "G8 mu = 0 gap");
+      // The canary is a CANCELLATION, and its tolerance is the
+      // cancellation's own condition number: mu = Va (c - c_eq)/H, and the
+      // two terms are of order 0.45 while their difference is their
+      // roundoff, so the relative accuracy of mu is set by 1/eps times the
+      // cancellation, not by eps. An exact-zero assertion would be
+      // optimizer-dependent (the same code passes unoptimized and fails at
+      // -O3), and a relative tolerance against a zero reference would be
+      // decorative.
+      const double mu_scale = kVa * std::abs(zero_mu.state.h *
+                                            kGasEquilibriumBubble) /
+                             (1.0 / kGasCurvatureMatrix);
+      require(std::abs(zero_mu.state.gas.mu) <= 1e-7 * mu_scale,
+              "G8 mu = 0 gas");
+      require(std::abs(zero_mu.state.vacancy.mu) <= 1e-7 * mu_scale,
+              "G8 mu = 0 vacancy");
+      // With no offsets the grand-potential gap vanishes at mu = 0. Its
+      // scale is the magnitude of the TERMS that produce it, evaluated at
+      // the chemical potential the kernel actually returned: the gap is
+      // linear in mu, so a mu that is not exactly zero (it is the roundoff
+      // of a cancellation) shows up in the gap scaled by the omegas' own
+      // size. Taking the scale from the omegas themselves would give zero
+      // here, since they are zero here.
+      const double gap_scale =
+          std::abs(zero_mu.state.gas.mu) *
+              std::abs(kGasEquilibriumBubble - kMatrixEquilibrium) / kVa +
+          std::abs(zero_mu.state.vacancy.mu) *
+              std::abs(kVacancyEquilibriumBubble - kMatrixEquilibrium) / kVa;
+      // The gap carries NO constant part: with no offsets it is linear in
+      // mu, so it must be proportional to the mu the kernel returned.
+      // A gap with a constant part (the phase energy offsets the plan
+      // ruled out) would show up here as a gap much larger than the mu
+      // explains.
+      require(std::abs(zero_mu.state.omega_bubble -
+                       zero_mu.state.omega_matrix) <=
+                  4.0 * std::max(gap_scale, 1e-280),
+              "G8 mu = 0 gap");
       for (std::size_t k = 0; k < eta.size(); ++k)
         close(zero_mu.eta_force[k], zero_mu.dbarrier_deta[k], 1e-14,
               "G8 mu = 0 force");

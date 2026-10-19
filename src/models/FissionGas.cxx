@@ -35,6 +35,44 @@ constexpr double kKimGrainInteraction = 1.5;
 /// Kim et al.'s bubble-grain interaction coefficient.
 constexpr double kKimBubbleInteraction = 0.922;
 
+/**
+ * \brief Run a cell loop whose body may refuse, and turn a refusal into a
+ *        UNIFORM, collective one.
+ *
+ * The pointwise kernel refuses per cell (Q = 0, a non-finite value), and a
+ * refusal on ONE rank only would unwind that rank while its peers walk
+ * into the next collective: the measured F07 hang. So the refusal is caught
+ * INSIDE the cell loop (an exception must not leave a Kokkos parallel
+ * region), counted atomically, and reduced through core::collective_failure
+ * BEFORE the next collective, so that every rank throws the same message.
+ *
+ * \param nx The local extent along the first axis.
+ * \param ny The local extent along the second axis.
+ * \param nz The local extent along the third axis.
+ * \param what What the loop was doing, for the refusal message.
+ * \param body The cell body, called with the cell index.
+ * \throws std::runtime_error If any rank's loop refused a cell.
+ */
+template <typename Body>
+void guarded_cells(int nx, int ny, int nz, const char* what, Body&& body) {
+  std::atomic<int> failures{0};
+  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+    try {
+      body(ijk);
+    } catch (const std::exception&) {
+      failures.fetch_add(1, std::memory_order_relaxed);
+    }
+  });
+  const std::string refusal = core::collective_failure(
+      failures.load(std::memory_order_relaxed) == 0,
+      std::string("fission-gas: a cell was refused by the pointwise kernel (") +
+          what + ")",
+      Runtime::mpi_comm());
+  if (!refusal.empty()) {
+    throw std::runtime_error(refusal);
+  }
+}
+
 }  // namespace
 
 FissionGasParams FissionGas::kim_parameters(std::size_t grains) {
@@ -119,6 +157,21 @@ FissionGas::FissionGas(FissionGasParams params) : p_(std::move(params)) {
     if (!std::isfinite(value)) {
       throw std::invalid_argument(
           "FissionGas: the interaction table must be finite");
+    }
+  }
+  // The table's SYMMETRY and its ZERO DIAGONAL are validated here, not at
+  // the first step: a transposed or mis-indexed pair is a CONFIGURATION
+  // error, and reporting it as a per-cell refusal would misdescribe it.
+  for (std::size_t i = 0; i < phases_; ++i) {
+    if (p_.interaction[i * phases_ + i] != 0.0) {
+      throw std::invalid_argument(
+          "FissionGas: the interaction table must have a zero diagonal");
+    }
+    for (std::size_t j = 0; j < i; ++j) {
+      if (p_.interaction[i * phases_ + j] != p_.interaction[j * phases_ + i]) {
+        throw std::invalid_argument(
+            "FissionGas: the interaction table must be symmetric");
+      }
     }
   }
   if (p_.gas.curvature_matrix <= 0.0 || p_.gas.curvature_bubble <= 0.0 ||
@@ -224,9 +277,8 @@ void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
   // caught INSIDE the cell loop (an exception must not leave a Kokkos
   // parallel region), counted atomically, and reduced BEFORE the next
   // collective, so every rank throws the same message.
-  std::atomic<int> failures{0};
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-    try {
+  guarded_cells(nx, ny, nz, "the order-parameter force", [&](Index3D ijk) {
+    {
       const int i = ijk.i;
       const int j = ijk.j;
       const int k = ijk.k;
@@ -261,18 +313,8 @@ void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
           p_.production_gas * production;
       N[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k) =
           p_.production_vacancy * production;
-    } catch (const std::exception&) {
-      failures.fetch_add(1, std::memory_order_relaxed);
     }
   });
-  const std::string refusal = core::collective_failure(
-      failures.load(std::memory_order_relaxed) == 0,
-      "fission-gas: a cell was refused by the pointwise kernel (all order "
-      "parameters vanishing, or a non-finite value)",
-      Runtime::mpi_comm());
-  if (!refusal.empty()) {
-    throw std::runtime_error(refusal);
-  }
 }
 
 void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
@@ -295,7 +337,7 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
   const int nx = J[0].get().extent(0);
   const int ny = J[0].get().extent(1);
   const int nz = J[0].get().extent(2);
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "the inventory flux", [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -358,7 +400,7 @@ void FissionGas::bulk_density(const ConstFields& u, Field<double>& out) const {
   const alouette::fission_gas::SpeciesParameters vacancy{
       p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
       p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "the Helmholtz density", [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -404,7 +446,7 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
   const alouette::fission_gas::SpeciesParameters vacancy{
       p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
       p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "a derived field", [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;

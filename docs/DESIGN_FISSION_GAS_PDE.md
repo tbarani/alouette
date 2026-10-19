@@ -119,9 +119,13 @@ Those numbers are extreme for a time step: `D = 6.4e-21 m^2/s` and
 configuration with the scales stated explicitly, which is also what the
 plan asks for ("define explicit reference scales before production time
 integration"). The scales are the interface width `l` (length), the barrier
-energy density `E` (energy per volume) and the derived time `l^2 / D_ref`
-(diffusion time); the mapping from the SI set is recorded in the gate, so
-the nondimensional numbers cannot be mistaken for physical ones.
+energy density `E` (energy per volume) and the derived time `l^2 / D_s`
+(the DIFFUSION time: the reference split's `D_ref` is a numerical knob and
+must not define a physical scale). The mapping from the SI set is
+recorded in the gate's header, so the nondimensional numbers cannot be
+mistaken for physical ones, and the one gate that needs the atomic volume
+runs it at its physical value (the transport's `Va` cancels identically, so
+the production is the only path where it shows).
 
 ## The dissipation question, stated honestly
 
@@ -240,10 +244,15 @@ framework's `source` hook. Both exist, and they are different mechanisms.
 
 **The per-cell refusals need the collective-failure wiring.** The pointwise
 kernel refuses per cell (`Q = 0`, a non-finite value) inside a distributed
-density path, and a refusal on one rank only would unwind that rank while
-its peers walk into the next FFT collective: the measured F07 hang. The
-model catches the refusal inside the cell loop, counts it atomically, and
-reduces it through `core::collective_failure` before the next collective.
+cell loop, and a refusal on one rank only would unwind that rank while its
+peers walk into the next collective: the measured F07 hang. The model
+catches the refusal inside the cell loop, counts it atomically, and reduces
+it through `core::collective_failure` before the next collective. This now
+applies to ALL FOUR cell loops (the force, the flux, the Helmholtz density
+and the derived fields), through one shared helper: the first version
+applied it to the force loop alone, which the council review caught (an
+exception escaping a Kokkos parallel region terminates the process at any
+rank count, and `lyapunov()` reduces right after the density).
 
 Two of the review's findings also corrected the HOUSE rather than the design:
 the kernel's derivatives must not square `Q` (the factored form is emitted
@@ -278,9 +287,17 @@ covers:
   the PRESCRIBED order parameters, not from the model's own switching field.
 * `G3` the manufactured solution. The source is computed in the MU form
   (Kim's Eq. (6b), the 2019's own form) and handed to the model in the c
-  form, so the gate shows the equivalence of the two forms as well as the
-  solution. The measured error after forty steps is 1.06e-4, the
-  first-order scheme's error.
+  form, and the measured error after forty steps is 1.06e-4, the
+  first-order scheme's error. The observed ORDER is measured too: the same
+  final time at half the dt halves the error, and the measured ratio is
+  1.99227 against the first-order value 2 (the gate accepts 1.6 to 2.5).
+  WHAT THE GATE DOES NOT SHOW, stated plainly: at a frozen, uniform
+  switching weight the two forms are the SAME equation by construction
+  (`Va chi mu_c = 1` makes the conversion the identity), so the gate
+  exercises the source's construction and the solution, not a non-trivial
+  equivalence between the forms. The equivalence's non-trivial content is
+  the mu form's coupling term `sum_i d rho_s/d phi_i d phi_i/dt`, which
+  vanishes exactly when the order parameters are frozen.
 * `G5` the reference split. Five reference values, each against the
   scheme's own discrete amplification
   `[(1 - dt (D - D_ref) k^2)/(1 + dt D_ref k^2)]^n`, to 1e-11.
@@ -290,23 +307,43 @@ covers:
   a decrease, at a dt where the discretisation's artefact is below the
   dissipation.
 
-THE ARTEFACT, MEASURED. The coupled discrete functional is not monotone at a
-practical dt: at dt = 5e-3 it turns around after five steps (6.554 -> 5.917
--> 7.435 over twenty steps), while at dt = 5e-4 it decreases throughout
-(6.509 -> 6.103). The cause is the reference split: its two halves cancel
-only up to O(dt), and the residual `(D_ref/va) int grad mu . grad c` has no
-sign. It is NOT the stabilisation (S = 0 and S = 1 give the same trajectory
-to five digits) and not a leak (the result is identical with one thread and
-with four). The continuum's dissipation has a sign (the oracle's derivation,
-re-derived here); the DISCRETE one carries this O(dt) residual, the same
-class as the thermal model's recorded O4 truncation.
+THE DISSIPATION, RE-MEASURED. An earlier version of this note recorded a
+"discretisation artefact": the coupled discrete functional was not monotone
+at a practical dt, and the turn-around was attributed to the reference
+split's O(dt) residual. THAT MEASUREMENT WAS TAKEN WITH A DEFECTIVE KERNEL
+LIVE, and the attribution was an artefact of the defect. The generated
+kernel accumulated into a buffer its own documentation called an OUTPUT,
+and the model passed it an uninitialised stack array, so the
+order-parameter force carried the previous cell's derivative (three council
+seats found it independently, one with a machine-level probe). On the fixed
+kernel the coupled functional decreases at EVERY step at dt = 5e-3 (6.554
+-> 4.877 over twenty steps) and at dt = 5e-4, and the gate now asserts the
+per-step decrease rather than a net one. The continuum's dissipation has a
+sign (the oracle's derivation, re-derived here), and the discrete one
+follows it once the kernel is correct.
+
+The lesson is the house's own: five of the six stage-3 gates froze the order
+parameters and the sixth was a one-sided inequality, so NOTHING pinned the
+eta assembly. The model-level assembly gate (G7) and the stage-2 regression
+that pre-fills the derivative buffers with NaN now do.
 
 STILL OPEN IN STAGE 3:
 
 * The coupled dissipation RATE against the continuum's analytic rate. The
   continuum's rate needs the gradients of `mu`, and the gate's own
   independent evaluation of them would introduce its own truncation error;
-  the sign is pinned, the rate is not.
+  the sign is pinned (at every step), the rate is not.
+* The DEALIASING of the production. The production is `s0 (1 - h)`, and
+  `1 - h` is a rational function of the order parameters, NOT a band-limited
+  field: the 2/3 rule removes its high modes, so only its MEAN (and hence
+  the inventory budget) is exact. The inventory gate is a budget gate, not a
+  pointwise one, and the question is recorded rather than answered.
+* The SPATIAL part of the eta equation has no analytic reference in the
+  gate. The assembly gate (G7) pins the model's force, density, symbols and
+  gradient coefficients against the kernel, on a non-uniform state with
+  unequal per-phase coefficients; what it does not pin is the eta
+  equation's interaction with the Laplacian, which is the framework
+  integrator's business (gated elsewhere) rather than the model's.
 * The manufactured gate uses a spatially UNIFORM switching weight, because
   the manufactured source of a spatially varying one needs the analytic
   derivatives of a rational function of the order parameters. The spatially

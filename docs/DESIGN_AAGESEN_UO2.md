@@ -197,11 +197,24 @@ are excluded from the multiplication, and the plan's `m g_eta_i` is really
 the partial derivative `dB/deta_i`. Two consequences:
 
 * the kernel returns the barrier `B` itself and its partials
-  `dB/deta_k = m_k (3 eta_k^2 - eta_k)/2 + 2 eta_k sum_{j != k} gamma_kj
+  `dB/deta_k = m_k (eta_k^3 - eta_k) + 2 eta_k sum_{j != k} gamma_kj
   eta_j^2`, and the plan's "m g" and "m g_eta_i" are read as `B` and
   `dB/deta_i` with the per-phase weights included;
 * the pair term keeps its own coefficient, so the G3 pair-counting anchor
   pins `gamma_ij` and NOT `m gamma_ij`.
+
+(Corrected 2026-10-19. The partial was written here as `m_k (3 eta_k^2 -
+eta_k)/2`, which is the form this plan transcribed from the 2019's Eq. (23).
+It is NOT the derivative of the barrier this plan writes: the derivative of
+`m_k (eta_k^4/4 - eta_k^2/2)` is `m_k (eta_k^3 - eta_k)`, and the two
+expressions differ everywhere except at their isolated intersections. The
+KERNEL implements the derivative of the barrier (the 2019's own Eq. (1) and
+Kim's Eq. (7) agree on that form), and the stage-2 gate's hand-transcribed
+reference agrees with it. So the CODE was right and this line was wrong. The
+residual question, which stage 6 must settle, is whether the 2019's printed
+Eq. (23) really carries `(3 phi_i^2 - phi_i)/2` -- in which case the 2019's
+Eq. (1) and Eq. (23) are inconsistent with each other -- or whether the
+extraction misread it.)
 
 The stage-2 force is therefore
 `eta_force_k = dB/deta_k + h_eta_k (omega_b - omega_m)`, and the plan's
@@ -523,14 +536,15 @@ Still open after the 2019 reading:
 * The per-phase `kappa` wiring, a stage-3 item.
 * The 2019's own parameter set, a stage-6 item: this branch runs Kim's.
 
-## Reproduce stage 1
+## Reproduce stages 1 and 2
 
-From the repository root with a Python interpreter providing SymPy:
+Both gates are now in the MAIN tree. They used to live in a standalone
+CMake project, which put the only exact-value pins on the kernels the model
+runs OUTSIDE the default suite: a generator regression would have shipped
+unverified.
 
-    cmake -S tests/fission_gas -B build-fission-gas \
-      -DPython3_EXECUTABLE="$(command -v python3)"
-    cmake --build build-fission-gas -j2
-    ctest --test-dir build-fission-gas -V
+    cmake --build build -j8
+    ctest --test-dir build -R fission_gas --output-on-failure
 
 Sandbox evidence: symbolic generation succeeded; direct g++ -std=c++20 -O2
 -Wall -Wextra -Wpedantic compilation produced no diagnostics; 2180 C++ checks
@@ -552,17 +566,8 @@ Production Alouette, Doxygen, the full regression suite, MPI and restart have
 NOT been built/run for this slice. No existing source or model baseline is
 changed. Main-suite registration is deferred to integration.
 
-## Reproduce stage 2
-
-The same tree carries the stage-2 gate, and the same three commands build
-and run it:
-
-    cmake -S tests/fission_gas -B build-fission-gas \
-      -DPython3_EXECUTABLE="$(command -v python3)"
-    cmake --build build-fission-gas -j2
-    ctest --test-dir build-fission-gas -V
-
-`fission_gas.interpolation` is the stage-2 gate. It uses the generators
+`fission_gas.thermodynamics` is the stage-1 gate and
+`fission_gas.interpolation` the stage-2 one. The stage-2 gate uses the generators
 `tools/codegen_fission_gas_thermodynamics.py` (stage 1, unchanged in its
 OUTPUT: the refactor that exposed `species_expressions()` for reuse
 reproduces the stage-1 header byte for byte) and the new

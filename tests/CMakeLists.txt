@@ -330,6 +330,14 @@ add_test(NAME codegen.baseline_identical
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_baseline.sh)
 set_tests_properties(codegen.baseline_identical PROPERTIES TIMEOUT 300)
 
+# --- the fission-gas codegen baseline --------------------------------------
+# The fission-gas generators are a SECOND codegen path, and the generated
+# headers are where both of the house's costliest historical bugs lived.
+# Without a hash, a silent change in what they emit is a green run.
+add_test(NAME fission_gas.codegen_baseline
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_fission_gas_baseline.sh)
+set_tests_properties(fission_gas.codegen_baseline PROPERTIES TIMEOUT 300)
+
 # --- grand-potential codegen refusals ---------------------------------------
 # The interesting logic in the M3 schema is what it REFUSES: a non-invertible
 # f, unequal susceptibilities (M3b), a composition-dependent chi, an
@@ -520,6 +528,27 @@ target_link_libraries(test_fission_gas PRIVATE alouette_core)
 add_dependencies(test_fission_gas alouette_core)
 add_test(NAME fission_gas.gates COMMAND test_fission_gas)
 set_tests_properties(fission_gas.gates PROPERTIES TIMEOUT 300)
+
+# The stage-1 and stage-2 gates: the exact-value pins on the generated
+# kernels the model runs. They used to live in a standalone CMake project
+# (tests/fission_gas/CMakeLists.txt) with its own interpreter discovery and
+# its own copy of the generated headers, which put the ONLY exact-value pins
+# on those kernels OUTSIDE the default suite: a generator regression would
+# have shipped unverified. The generated headers are PUBLIC on
+# alouette_core, so the tests register like any other gate.
+add_executable(test_fission_gas_thermodynamics
+               fission_gas/test_thermodynamics.cxx)
+target_link_libraries(test_fission_gas_thermodynamics PRIVATE alouette_core)
+add_dependencies(test_fission_gas_thermodynamics alouette_core)
+add_test(NAME fission_gas.thermodynamics COMMAND test_fission_gas_thermodynamics)
+set_tests_properties(fission_gas.thermodynamics PROPERTIES TIMEOUT 60)
+
+add_executable(test_fission_gas_interpolation
+               fission_gas/test_interpolation.cxx)
+target_link_libraries(test_fission_gas_interpolation PRIVATE alouette_core)
+add_dependencies(test_fission_gas_interpolation alouette_core)
+add_test(NAME fission_gas.interpolation COMMAND test_fission_gas_interpolation)
+set_tests_properties(fission_gas.interpolation PROPERTIES TIMEOUT 60)
 
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with

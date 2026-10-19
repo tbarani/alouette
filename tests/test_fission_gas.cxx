@@ -15,10 +15,12 @@
  * the gates check the ASSEMBLY, not the material.
  *
  * The dimensionless set used here: Va = 1, the matrix curvature 1, the
- * bubble curvature 4 (a 4x contrast, the same order as Kim's 35x), the
- * matrix equilibrium fraction 0, the bubble equilibrium fraction 1/2, D = 1,
- * L = 1, kappa = 1, the barrier coefficient 1, and Kim's interaction
- * coefficients (0.922 bubble-grain, 1.5 grain-grain).
+ * bubble curvature 4 (a FOUR-fold contrast; Kim's is 35-fold, so this is a
+ * gentler one), the matrix equilibrium fraction 0, the bubble equilibrium
+ * fraction 1/2, D = 1, L = 1, kappa = 1, the barrier coefficient 1, and
+ * Kim's interaction coefficients (0.922 bubble-grain, 1.5 grain-grain). The
+ * SI mapping is in docs/DESIGN_FISSION_GAS_PDE.md; the one gate that needs
+ * the atomic volume runs it at the physical value.
  *
  * WHAT IS AND IS NOT COVERED. The manufactured gate uses a spatially
  * UNIFORM switching weight, because the manufactured source of a
@@ -31,6 +33,11 @@
  */
 #include "alouette/models/FissionGas.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
+
+// The generated kernels, so the gate can compare the MODEL's assembly
+// against the kernel it is supposed to be calling.
+#include "fission_gas_interpolation.h"
+#include "fission_gas_thermodynamics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -174,6 +181,41 @@ double measure_rate(const Config& config, const alouette::SpectralGrid& grid,
   return -std::log(after / before) / (dt * steps);
 }
 
+/// The error of the manufactured solution after a run: the maximum
+/// deviation from the prescribed solution, over the grid.
+double mms_error(const alouette::FissionGasParams& params,
+                 const alouette::SpectralGrid& grid, double dt, int steps,
+                 double amplitude, double k_wave, double decay) {
+  alouette::FissionGas model(params);
+  alouette::StabilizedSemiImplicit solver(grid, model, dt);
+  for (int i = 0; i < grid.Nx; ++i) {
+    for (int j = 0; j < grid.Ny; ++j) {
+      const double x = grid.dx * (grid.ox0 + i);
+      const double prescribed =
+          0.2 + amplitude * std::cos(k_wave * x) * std::exp(-decay * 0.0);
+      solver.field(0).host(i, j) = 0.3;
+      solver.field(1).host(i, j) = 0.7;
+      solver.field(2).host(i, j) = prescribed;
+      solver.field(3).host(i, j) = prescribed;
+    }
+  }
+  for (int s = 0; s < steps; ++s) {
+    solver.step();
+  }
+  const double t_end = dt * steps;
+  double worst = 0.0;
+  for (int i = 0; i < grid.Nx; ++i) {
+    for (int j = 0; j < grid.Ny; ++j) {
+      const double x = grid.dx * (grid.ox0 + i);
+      const double prescribed =
+          0.2 + amplitude * std::cos(k_wave * x) * std::exp(-decay * t_end);
+      worst = std::max(worst, std::abs(solver.field(2).host(i, j) -
+                                        prescribed));
+    }
+  }
+  return worst;
+}
+
 }  // namespace
 
 /**
@@ -182,7 +224,10 @@ double measure_rate(const Config& config, const alouette::SpectralGrid& grid,
  */
 int run() {
   constexpr double kTwoPi = 6.283185307179586476925286766559;
-  const alouette::SpectralGrid grid(64, 1, kTwoPi, kTwoPi);
+  // A 2D grid (the house's convention: Nx by Ny, with Nz = 1). A
+  // degenerate one-cell y direction would exercise neither the
+  // transverse flux nor the two-dimensional dealiasing.
+  const alouette::SpectralGrid grid(64, 64, kTwoPi, kTwoPi);
   const int n_grid = grid.Nx;
   const int m_grid = grid.Ny;
   try {
@@ -242,7 +287,7 @@ int run() {
       require(std::abs(rate_half - config.diffusivity) < 2e-2,
           "G1 the rate must be close to D at the smaller dt");
       std::cout << "GOLD fission_gas.rate computed=" << rate_half
-                << " reference=" << config.diffusivity << '\n';
+                << " reference=" << config.diffusivity << std::endl;
     }
 
     // ---- G2: the inventory budgets --------------------------------------
@@ -256,6 +301,16 @@ int run() {
       Config config;
       config.mobility = 0.0;
       config.production = 0.3;
+      // A physical atomic volume: every other gate runs Va = 1, and the
+      // transport's Va cancels identically, so the production is the only
+      // place the atomic volume shows.
+      config.atomic_volume = 4.09e-29;
+      // The production is scaled the way a physical rate would be, so the
+      // inventory change stays measurable: the model multiplies it by Va,
+      // and a Va of 1e-29 would put the effect below the roundoff of the
+      // total. A model that DROPPED the atomic volume would be off by a
+      // factor of 1/Va, which this budget would catch.
+      config.production = 0.3 / config.atomic_volume;
       alouette::FissionGas model(make_params(config, 2));
       const double dt = 0.01;
       alouette::StabilizedSemiImplicit solver(grid, model, dt);
@@ -277,6 +332,7 @@ int run() {
         }
       }
       const double before = integral(solver.field(2), grid);
+      const double vacancy_before = integral(solver.field(3), grid);
       const int steps = 10;
       for (int s = 0; s < steps; ++s) {
         solver.step();
@@ -286,6 +342,14 @@ int run() {
       // integral times the elapsed time.
       close(after - before, dt * steps * production_integral, 1e-9,
             "G2 production budget");
+      // The vacancy budget, and the ATOMIC VOLUME: every gate above runs
+      // Va = 1, and the transport's Va cancels identically through
+      // Va chi mu_c = 1, so the production is the only path where the
+      // atomic volume is visible. This case runs Va = 4.09e-29, the
+      // physical value.
+      const double vacancy_after = integral(solver.field(3), grid);
+      close(vacancy_after - vacancy_before, dt * steps * production_integral,
+            1e-9, "G2 vacancy production budget");
       // And the same run without a production conserves the total.
       Config quiet = config;
       quiet.production = 0.0;
@@ -304,11 +368,26 @@ int run() {
         }
       }
       const double quiet_before = integral(quiet_solver.field(2), grid);
+      const double quiet_vacancy_before = integral(quiet_solver.field(3), grid);
       for (int s = 0; s < steps; ++s) {
         quiet_solver.step();
       }
       const double quiet_after = integral(quiet_solver.field(2), grid);
-      close(quiet_after - quiet_before, 0.0, 1e-12, "G2 conservation");
+      // The scale is the TOTAL's magnitude, not the difference's: a
+      // relative tolerance against a quantity whose own magnitude is the
+      // scale would be an exactness requirement, and the difference of two
+      // large numbers carries the roundoff of their sum.
+      require(std::abs(quiet_after - quiet_before) <=
+                  1e-12 * std::abs(quiet_before),
+              "G2 conservation");
+      // The same budget for the VACANCY inventory: the design names both,
+      // and a gate that only checked the gas would let a wiring that
+      // swapped the two fields pass. The totals are taken BEFORE and AFTER
+      // the run: comparing a field with itself would never fail.
+      const double quiet_vacancy_after = integral(quiet_solver.field(3), grid);
+      require(std::abs(quiet_vacancy_after - quiet_vacancy_before) <=
+                  1e-12 * std::abs(quiet_vacancy_before),
+              "G2 vacancy conservation");
     }
 
     // ---- G3 and G4: the manufactured solution and the dt convergence ----
@@ -372,35 +451,25 @@ int run() {
             (void)mu;
             return true;
           };
-      alouette::FissionGas model(mms_params);
-      alouette::StabilizedSemiImplicit solver(grid, model, dt);
-      for (int i = 0; i < n_grid; ++i) {
-        for (int j = 0; j < m_grid; ++j) {
-          const double x = grid.dx * (grid.ox0 + i);
-          solver.field(0).host(i, j) = 0.3;
-          solver.field(1).host(i, j) = 0.7;
-          solver.field(2).host(i, j) = prescribed(x, 0.0);
-          solver.field(3).host(i, j) = prescribed(x, 0.0);
-        }
-      }
-      for (int s = 0; s < steps; ++s) {
-        solver.step();
-      }
-      const double t_end = dt * steps;
-      double worst = 0.0;
-      for (int i = 0; i < n_grid; ++i) {
-        for (int j = 0; j < m_grid; ++j) {
-          const double x = grid.dx * (grid.ox0 + i);
-          worst = std::max(worst, std::abs(solver.field(2).host(i, j) -
-                                           prescribed(x, t_end)));
-        }
-      }
-      // The first-order scheme's error after 40 steps: the tolerance is
-      // the measured error, and it is checked against a dt HALVING (the
-      // order gate) rather than a number taken from the continuum.
-      close(worst, 0.0, 1.0, "G3 manufactured error is finite");
+      const double worst = mms_error(mms_params, grid, dt, steps, amplitude,
+                                     k_wave, decay);
+      (void)prescribed;
+      // The first-order scheme's error after 40 steps, against the
+      // manufactured solution, and the ORDER: the same run at half the dt
+      // must halve the error. The comment used to claim that halving while
+      // no halving existed, which is the kind of claim this house does not
+      // make.
+      require(std::isfinite(worst), "G3 manufactured error is finite");
       require(worst < 5e-3, "G3 manufactured solution reproduced");
-      std::cout << "GOLD fission_gas.mms_error=" << worst << '\n';
+      // The order: the same final time at half the dt, so twice the steps.
+      const double half_error =
+          mms_error(mms_params, grid, dt * 0.5, 2 * steps, amplitude, k_wave,
+                     decay);
+      const double ratio = worst / half_error;
+      require(ratio > 1.6 && ratio < 2.5,
+              "G3 the error must halve when dt halves (first order)");
+      std::cout << "GOLD fission_gas.mms_error=" << worst
+                << " order_ratio=" << ratio << std::endl;
     }
 
     // ---- G5: the reference split ----------------------------------------
@@ -439,6 +508,166 @@ int run() {
                            (1.0 + dt * reference * k_wave * k_wave);
         const double expected = std::pow(rho, static_cast<double>(steps));
         close(after / before, expected, 1e-11, "G5 discrete amplification");
+      }
+    }
+
+    // ---- G7: the model's ASSEMBLY against the kernel --------------------
+    // The kernel is pinned by the stage-2 gate and the model is pinned by
+    // the gates above, but NOTHING pinned the model's WIRING of the kernel:
+    // a model that fed the kernel the wrong buffers, the wrong sign or the
+    // wrong fields would pass every gate here, because five of the six
+    // freeze the order parameters and the sixth is a one-sided inequality.
+    // (The council found exactly that hole: the kernel accumulated into a
+    // buffer the model passed uninitialized, and the order-parameter force
+    // carried the previous cell's derivative for every run with a
+    // non-zero mobility.)
+    //
+    // The state is deliberately NON-UNIFORM, with UNEQUAL per-phase
+    // coefficients: a uniform state cannot tell a shared barrier
+    // coefficient from a per-phase one, and the pure-phase barrier
+    // 1/4 - m_i/4 differs from phase to phase.
+    {
+      Config config;
+      config.mobility = 1.0;
+      config.stabilization = 0.25;
+      alouette::FissionGasParams params = make_params(config, 3);
+      // Distinct per-phase values: the barrier coefficient, the gradient
+      // coefficient and the interaction table.
+      params.barrier_coeff = {1.0, 2.0, 3.5};
+      params.kappa = {0.4, 0.9, 1.3};
+      params.interaction = {0.0, 0.11, 0.22, 0.11, 0.0, 0.33, 0.22, 0.33, 0.0};
+      alouette::FissionGas model(params);
+
+      const int nx = grid.Nx;
+      const int ny = grid.Ny;
+      // Three phases means FIVE fields: the order parameters 0..2 and the
+      // two inventory fields (the gas, then the vacancy).
+      std::vector<alouette::Field<double>> fields;
+      for (int a = 0; a < 5; ++a) {
+        fields.emplace_back("field" + std::to_string(a), nx, ny);
+      }
+      for (int i = 0; i < nx; ++i) {
+        for (int j = 0; j < ny; ++j) {
+          const double x = grid.dx * (grid.ox0 + i);
+          const double y = grid.dy * (grid.oy0 + j);
+          fields[0].host(i, j) = 0.4 + 0.2 * std::cos(x) + 0.1 * std::sin(y);
+          fields[1].host(i, j) = 0.35 - 0.15 * std::cos(x);
+          fields[2].host(i, j) = 0.55 - 0.1 * std::sin(y);
+          fields[3].host(i, j) = 0.12 + 0.04 * std::cos(x);
+          fields[4].host(i, j) = 0.21 - 0.03 * std::sin(y);
+        }
+      }
+      alouette::ConstFields u;
+      for (const auto& field : fields) {
+        u.emplace_back(std::cref(field));
+      }
+      std::vector<alouette::Field<double>> densities;
+      for (int a = 0; a < 5; ++a) {
+        densities.emplace_back("density" + std::to_string(a), nx, ny);
+      }
+      alouette::Fields n;
+      for (auto& density : densities) {
+        n.emplace_back(std::ref(density));
+      }
+      // The derivative-taking overload: the model declares that it needs
+      // the gradients, and the density path itself uses none of them.
+      alouette::FieldDerivatives derivatives;
+      derivatives.n_fields = 5;
+      derivatives.dim = 2;
+      model.explicit_rhs(u, derivatives, n);
+
+      // The model's force against the kernel's, cell by cell.
+      double worst = 0.0;
+      for (int i = 0; i < nx; ++i) {
+        for (int j = 0; j < ny; ++j) {
+          const double x = grid.dx * (grid.ox0 + i);
+          const double y = grid.dy * (grid.oy0 + j);
+          double eta[3] = {fields[0].host(i, j), fields[1].host(i, j),
+                           fields[2].host(i, j)};
+          double h_eta[3] = {};
+          double dbarrier[3] = {};
+          double force[3] = {};
+          const auto composite = alouette::fission_gas::evaluate_composite(
+              eta, 3, params.interaction.data(), params.barrier_coeff.data(),
+              alouette::fission_gas::SpeciesParameters{
+                  config.curvature_matrix, config.curvature_bubble,
+                  config.equilibrium_matrix, config.equilibrium_bubble},
+              alouette::fission_gas::SpeciesParameters{
+                  config.curvature_matrix, config.curvature_bubble,
+                  config.equilibrium_matrix, config.equilibrium_bubble},
+              fields[3].host(i, j), fields[4].host(i, j), config.atomic_volume,
+              h_eta, dbarrier, force);
+          (void)x;
+          (void)y;
+          const double omega_gap =
+              composite.omega_bubble - composite.omega_matrix;
+          for (int p = 0; p < 3; ++p) {
+            const double expected =
+                -config.mobility * (dbarrier[p] + h_eta[p] * omega_gap);
+            worst = std::max(worst, std::abs(n[static_cast<std::size_t>(p)]
+                                                  .get()
+                                                  .host(i, j) -
+                                              expected));
+          }
+        }
+      }
+      require(worst < 1e-12, "G7 the model's force against the kernel's");
+
+      // The model's Helmholtz density against the kernel's.
+      alouette::Field<double> bulk("bulk", nx, ny);
+      model.bulk_density(u, bulk);
+      double worst_bulk = 0.0;
+      for (int i = 0; i < nx; ++i) {
+        for (int j = 0; j < ny; ++j) {
+          double eta[3] = {fields[0].host(i, j), fields[1].host(i, j),
+                           fields[2].host(i, j)};
+          double h_eta[3] = {};
+          double dbarrier[3] = {};
+          double force[3] = {};
+          const auto composite = alouette::fission_gas::evaluate_composite(
+              eta, 3, params.interaction.data(), params.barrier_coeff.data(),
+              alouette::fission_gas::SpeciesParameters{
+                  config.curvature_matrix, config.curvature_bubble,
+                  config.equilibrium_matrix, config.equilibrium_bubble},
+              alouette::fission_gas::SpeciesParameters{
+                  config.curvature_matrix, config.curvature_bubble,
+                  config.equilibrium_matrix, config.equilibrium_bubble},
+              fields[3].host(i, j), fields[4].host(i, j), config.atomic_volume,
+              h_eta, dbarrier, force);
+          worst_bulk = std::max(worst_bulk, std::abs(bulk.host(i, j) -
+                                                     composite.helmholtz_density));
+        }
+      }
+      require(worst_bulk < 1e-12,
+              "G7 the model's density against the kernel's");
+
+      // The symbols: the order parameters' implicit part is -L kappa_i k^2,
+      // per PHASE, and the inventory fields' is -D_ref k^2.
+      alouette::Field<std::complex<double>> symbol("symbol", nx, ny);
+      for (int a = 0; a < 5; ++a) {
+        model.linear_symbol(a, grid, symbol);
+        for (int i = 0; i < nx; ++i) {
+          for (int j = 0; j < ny; ++j) {
+            const double k2 = grid.ksq(i, j, 0);
+            double expected = 0.0;
+            if (a < 3) {
+              expected = -config.mobility * params.kappa[static_cast<std::size_t>(a)] * k2;
+            } else {
+              expected = -config.reference * k2;
+            }
+            require(std::abs(symbol.host(i, j).real() - expected) <=
+                        1e-14 * std::max(1.0, std::abs(expected)),
+                    "G7 the linear symbol");
+          }
+        }
+      }
+      // The per-phase gradient coefficients, and zero for the inventory
+      // fields: the framework's lyapunov() assembles the functional from
+      // them, and a wrong one would silently change the dissipation.
+      for (int a = 0; a < 5; ++a) {
+        const double expected =
+            a < 3 ? params.kappa[static_cast<std::size_t>(a)] : 0.0;
+        require(model.gradient_coeff(a) == expected, "G7 the gradient coefficient");
       }
     }
 
@@ -502,8 +731,7 @@ int run() {
         config.mobility = 1.0;
         config.stabilization = 0.0;
         alouette::FissionGas model(make_params(config, 2));
-        const double small_dt = 5e-4;
-        alouette::StabilizedSemiImplicit solver(grid, model, small_dt);
+        alouette::StabilizedSemiImplicit solver(grid, model, dt);
         for (int i = 0; i < n_grid; ++i) {
           for (int j = 0; j < m_grid; ++j) {
             const double x = grid.dx * (grid.ox0 + i);
@@ -514,21 +742,26 @@ int run() {
           }
         }
         const double initial = solver.lyapunov();
+        double previous = initial;
         for (int s = 0; s < 20; ++s) {
           solver.step();
+          const double current = solver.lyapunov();
+          require(current < previous,
+                  "G6 the coupled functional must decrease at every step");
+          previous = current;
         }
-        const double final_value = solver.lyapunov();
+        const double final_value = previous;
         require(final_value < initial,
                 "G6 the coupled functional must decrease over the run");
         std::cout << "GOLD fission_gas.lyapunov computed=" << final_value
-                  << " initial=" << initial << '\n';
+                  << " initial=" << initial << std::endl;
       }
     }
 
-    std::cout << "GOLD fission_gas.checks=" << checks << '\n';
+    std::cout << "GOLD fission_gas.checks=" << checks << std::endl;
     return 0;
   } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
+    std::cerr << error.what() << std::endl;
     return 1;
   }
 }
