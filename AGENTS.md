@@ -1198,7 +1198,11 @@ the review: it found a live bug that five gates missed, and says why.
   energies are dimensional, and `kim_parameters()` is the single factory for
   Kim et al.'s coefficient set -- do not let a 2019 twin grow beside it
   silently). The gates run a nondimensional O(1) configuration with the
-  scales stated in their own header.
+  scales stated in their own header. The EXAMPLE
+  (`examples/15_fission_gas`) is SI by design and is NOT `kim_parameters()`:
+  it is the published reference's own mix (Kim's thermodynamics with the
+  2019 interface width, transport and production), and its README states
+  the provenance and the temperature mix.
 - **The barrier is ONE scalar `m` multiplying the whole bracket**:
   `B = m [sum(eta^4/4 - eta^2/2) + sum gamma eta^2 eta^2 + 1/4]`, with one
   scalar `kappa` and a dimensionless symmetric interaction table. That is
@@ -1220,6 +1224,16 @@ the review: it found a live bug that five gates missed, and says why.
   one either set its own species or read a ratio that is
   `delta_c`-insensitive; G0 in `fission_gas.gates` now pins the factory
   against Kim's Table 1, including the `c_gb,eq + c_vb,eq == 1` edge.
+
+- The example is `examples/15_fission_gas` (`fission_gas`): the coupled
+  AC/CH grand-potential resolution on the periodic mirror of the SLOTH
+  test1 microstructure (1200 x 1120 nm, two GBs with five 44 nm bubbles
+  each, the 30 nm tanh IC, `mu = 0`, Kim's thermodynamics with the 2019
+  interface/transport/production). Two frames, ~4 s, the Python mirror
+  through the binding. It is a DEMONSTRATION, not a validation: the 20-step
+  window shows the coupled fields and the production budget, not growth,
+  and the reference comparison is qualitative (their ctest is one bubble in
+  a 600 x 224 nm half-cell). It has no checkpoint option on purpose.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 
