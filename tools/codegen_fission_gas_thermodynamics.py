@@ -14,8 +14,21 @@ from pathlib import Path
 import sympy as sp
 
 
-def generate():
-    """Return a C++20 header; all thermodynamic derivatives are symbolic."""
+def species_expressions():
+    """Return the symbolic species thermodynamics and their symbols.
+
+    The expressions are functions of (h, c, va, km, kb, cm, cb) and carry
+    every derivative symbolically: the chemical potential, the susceptibility,
+    the phase site fractions, the phase grand potentials, the mixture
+    Helmholtz density and the two partials mu_c and mu_h.
+
+    Stage 2 reuses THIS function rather than transcribing the thermodynamics
+    a second time. Two copies of a thermodynamics are two chances to
+    disagree, and the disagreement would stay invisible until the force is
+    compared against a derivative of the energy.
+
+    :return: A tuple of the expression dictionary and the symbol dictionary.
+    """
     h, c, va, km, kb, cm, cb, mu, x = sp.symbols(
         'h c va km kb cm cb mu x', real=True)
     fm = km * (x - cm)**2 / 2
@@ -24,14 +37,26 @@ def generate():
     xb = sp.solve(sp.Eq(sp.diff(fb, x), mu / va), x)[0]
     wm = sp.expand(fm.subs(x, xm) - mu * xm / va)
     wb = sp.expand(fb.subs(x, xb) - mu * xb / va)
-    mixture = (1-h) * xm + h * xb
+    mixture = (1 - h) * xm + h * xb
     recovered = sp.solve(sp.Eq(c, mixture), mu)[0]
     susceptibility = sp.diff(mixture / va, mu)
-    helmholtz = (1-h)*wm + h*wb + mu*c/va
-    expressions = [recovered, susceptibility, xm, xb, wm, wb, helmholtz,
-                   sp.diff(recovered, c), sp.diff(recovered, h)]
-    expressions = [sp.factor(e.subs(mu, recovered)) for e in expressions]
-    temporaries, values = sp.cse(expressions, symbols=sp.numbered_symbols('t'))
+    helmholtz = (1 - h) * wm + h * wb + mu * c / va
+    derived = [recovered, susceptibility, xm, xb, wm, wb, helmholtz,
+               sp.diff(recovered, c), sp.diff(recovered, h)]
+    derived = [sp.factor(e.subs(mu, recovered)) for e in derived]
+    names = ['mu', 'chi', 'matrix_c', 'bubble_c', 'matrix_omega',
+             'bubble_omega', 'helmholtz', 'mu_c', 'mu_h']
+    symbols = {'h': h, 'c': c, 'va': va, 'km': km, 'kb': kb, 'cm': cm, 'cb': cb}
+    return dict(zip(names, derived)), symbols
+
+
+def generate():
+    """Return a C++20 header; all thermodynamic derivatives are symbolic."""
+    expressions, _ = species_expressions()
+    ordered = [expressions[name] for name in
+               ['mu', 'chi', 'matrix_c', 'bubble_c', 'matrix_omega',
+                'bubble_omega', 'helmholtz', 'mu_c', 'mu_h']]
+    temporaries, values = sp.cse(ordered, symbols=sp.numbered_symbols('t'))
     body = '\n'.join('  const double %s = %s;' % (s, sp.ccode(e))
                      for s, e in temporaries)
     result = ',\n    '.join(sp.ccode(e) for e in values)

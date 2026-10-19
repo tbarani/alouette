@@ -547,3 +547,58 @@ is the point: the same generator, the same fixture, the same tolerances.
 Production Alouette, Doxygen, the full regression suite, MPI and restart have
 NOT been built/run for this slice. No existing source or model baseline is
 changed. Main-suite registration is deferred to integration.
+
+## Reproduce stage 2
+
+The same tree carries the stage-2 gate, and the same three commands build
+and run it:
+
+    cmake -S tests/fission_gas -B build-fission-gas \
+      -DPython3_EXECUTABLE="$(command -v python3)"
+    cmake --build build-fission-gas -j2
+    ctest --test-dir build-fission-gas -V
+
+`fission_gas.interpolation` is the stage-2 gate. It uses the generators
+`tools/codegen_fission_gas_thermodynamics.py` (stage 1, unchanged in its
+OUTPUT: the refactor that exposed `species_expressions()` for reuse
+reproduces the stage-1 header byte for byte) and the new
+`tools/codegen_fission_gas_interpolation.py`.
+
+What the stage-2 generator derives, and proves before it emits:
+
+* the switching derivatives by TWO routes, the sum rule on Q and the chain
+  rule through h(eta_b, Q), which must agree identically or the generator
+  refuses to emit;
+* the homogeneity of the switching weight (degree zero), checked on a
+  concrete three-phase configuration;
+* the pure-phase values, h = 1 in the bubble and h = 0 in a grain, with no
+  switching derivative;
+* the fixed-c HELMHOLDZ route against the fixed-mu grand-potential force,
+  checked on a three-phase configuration with the stage-1 thermodynamics
+  REUSED rather than transcribed a second time. The two routes are EQUAL;
+* the factorisation of the switching derivative, which is what makes the
+  tiny-order-parameter case work (see below).
+
+EXECUTED 2026-10-19 in the project environment: the configure, the build
+(no diagnostics under -Wall -Wextra -Wpedantic) and both gates succeed.
+`fission_gas.interpolation` PASSES with 71 checks and the gold lines
+`GOLD fission_gas.h computed=0.692308 reference=0.692308` and
+`GOLD fission_gas.max_force_error=6.56751e-11 control_gap=5.25716e+08`.
+The force agrees with the finite difference of the INDEPENDENTLY assembled
+energy to 6.6e-11, and the negative control's gap is 5.3e8, so the wrong
+route is excluded by a wide margin rather than by a hair.
+
+### Two things the stage-2 implementation found, worth keeping
+
+* **A finite-difference gate must compare the SIGNED difference over a
+  magnitude scale.** The first version of the derivative sweep compared
+  `fd/scale` against 1, and every negative derivative read as a 100% error:
+  the ratio of a negative quantity and a positive scale is -1, and |-1 - 1|
+  is 2. The gate was wrong, not the kernel. Any stage-3 gate of the same
+  shape has to compare `fd - value` over `|value|`.
+* **The switching derivative must not square Q.** The derived form
+  2 eta_b (Q - eta_b^2) / Q^2 underflows for order parameters of 1e-150:
+  Q is then 1e-300 and Q*Q is zero, so the derivative is an infinity and
+  the kernel refuses a perfectly finite state. The emitted form is the
+  factorised one, (2 eta_b/Q)(1 - h) and -(2 eta_k/Q) h, and the generator
+  PROVES the two forms identical rather than assuming it.
