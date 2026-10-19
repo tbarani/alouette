@@ -136,8 +136,12 @@ std::vector<double> interaction_table(std::size_t count,
   return gamma;
 }
 
-/// The pointwise Helmholtz density, assembled INDEPENDENTLY of the kernel:
-/// the reference barrier plus the stage-1 species Helmholtz densities.
+/// The pointwise Helmholtz density, assembled independently of the STAGE-2
+/// kernel: the reference barrier is hand-written here, and the species
+/// Helmholtz densities come from the stage-1 kernel, which is gated
+/// separately against hand-written parabolas and the Legendre identity.
+/// (Re-transcribing the thermodynamics here would be a SECOND copy of it,
+/// and two copies are two chances to disagree.)
 double reference_energy(const std::vector<double>& eta,
                         const std::vector<double>& gamma,
                         const std::vector<double>& barrier_coeff,
@@ -151,6 +155,53 @@ double reference_energy(const std::vector<double>& eta,
       kMatrixEquilibrium, kVacancyEquilibriumBubble);
   return reference_barrier(eta, gamma, barrier_coeff) + gas.helmholtz +
          vacancy.helmholtz;
+}
+
+/// The pointwise result with the derivative buffers owned by the caller.
+///
+/// The generated kernel writes its derivatives into the caller's buffers, so
+/// that the model can call it once per cell without a heap allocation in the
+/// innermost loop. The test wraps it in vectors and keeps the call sites
+/// readable.
+struct PointState {
+  alouette::fission_gas::InterpolationState state;
+  std::vector<double> h_eta;
+  std::vector<double> dbarrier_deta;
+};
+
+/// The composite pointwise result, with the caller's buffers.
+struct CompositePoint {
+  alouette::fission_gas::CompositeState state;
+  std::vector<double> h_eta;
+  std::vector<double> dbarrier_deta;
+  std::vector<double> eta_force;
+};
+
+PointState evaluate(const std::vector<double>& eta,
+                    const std::vector<double>& gamma,
+                    const std::vector<double>& barrier_coeff) {
+  PointState out;
+  out.h_eta.assign(eta.size(), 0.0);
+  out.dbarrier_deta.assign(eta.size(), 0.0);
+  out.state = alouette::fission_gas::evaluate_interpolation(
+      eta.data(), eta.size(), gamma.data(), barrier_coeff.data(),
+      out.h_eta.data(), out.dbarrier_deta.data());
+  return out;
+}
+
+CompositePoint evaluate(const std::vector<double>& eta,
+                        const std::vector<double>& gamma,
+                        const std::vector<double>& barrier_coeff,
+                        double c_gas, double c_vacancy) {
+  CompositePoint out;
+  out.h_eta.assign(eta.size(), 0.0);
+  out.dbarrier_deta.assign(eta.size(), 0.0);
+  out.eta_force.assign(eta.size(), 0.0);
+  out.state = alouette::fission_gas::evaluate_composite(
+      eta.data(), eta.size(), gamma.data(), barrier_coeff.data(),
+      gas_parameters(), vacancy_parameters(), c_gas, c_vacancy, kVa,
+      out.h_eta.data(), out.dbarrier_deta.data(), out.eta_force.data());
+  return out;
 }
 
 }  // namespace
@@ -177,27 +228,28 @@ int main() {
       const std::vector<double> eta{0.5, 1.0 / 3.0};
       const std::vector<double> gamma{0.0, 0.3, 0.3, 0.0};
       const std::vector<double> coeff{2.0, 5.0};
-      const auto state = evaluate_interpolation(eta, gamma, coeff);
-      close(state.q, 13.0 / 36.0, 2e-14, "G1.a q");
-      close(state.h, 9.0 / 13.0, 2e-14, "G1.a h");
-      close(state.h_eta[0], 144.0 / 169.0, 2e-14, "G1.a h_eta_0");
-      close(state.h_eta[1], -216.0 / 169.0, 2e-14, "G1.a h_eta_1");
-      close(state.barrier, -2887.0 / 12960.0, 2e-14, "G1.a barrier");
-      close(state.dbarrier_deta[0], -43.0 / 60.0, 2e-14, "G1.a dB_0");
-      close(state.dbarrier_deta[1], -773.0 / 540.0, 2e-14, "G1.a dB_1");
+      const auto point = evaluate(eta, gamma, coeff);
+      close(point.state.q, 13.0 / 36.0, 2e-14, "G1.a q");
+      close(point.state.h, 9.0 / 13.0, 2e-14, "G1.a h");
+      close(point.h_eta[0], 144.0 / 169.0, 2e-14, "G1.a h_eta_0");
+      close(point.h_eta[1], -216.0 / 169.0, 2e-14, "G1.a h_eta_1");
+      close(point.state.barrier, -2887.0 / 12960.0, 2e-14, "G1.a barrier");
+      close(point.dbarrier_deta[0], -43.0 / 60.0, 2e-14, "G1.a dB_0");
+      close(point.dbarrier_deta[1], -773.0 / 540.0, 2e-14, "G1.a dB_1");
       // The same quantities against the hand-transcribed reference, which is
       // the callable-versus-kernel comparison the plan asks for.
-      close(state.h, reference_h(eta), 1e-15, "G1.a h against the reference");
+      close(point.state.h, reference_h(eta), 1e-15,
+            "G1.a h against the reference");
       for (std::size_t k = 0; k < eta.size(); ++k) {
-        close(state.h_eta[k], reference_h_eta(eta, k), 1e-15,
+        close(point.h_eta[k], reference_h_eta(eta, k), 1e-15,
               "G1.a h_eta against the reference");
-        close(state.dbarrier_deta[k], reference_dbarrier_deta(eta, gamma, coeff,
-                                                              k),
-              1e-15, "G1.a dB against the reference");
+        close(point.dbarrier_deta[k],
+              reference_dbarrier_deta(eta, gamma, coeff, k), 1e-15,
+              "G1.a dB against the reference");
       }
-      close(state.barrier, reference_barrier(eta, gamma, coeff), 1e-15,
+      close(point.state.barrier, reference_barrier(eta, gamma, coeff), 1e-15,
             "G1.a barrier against the reference");
-      std::cout << "GOLD fission_gas.h computed=" << state.h
+      std::cout << "GOLD fission_gas.h computed=" << point.state.h
                 << " reference=" << 9.0 / 13.0 << '\n';
     }
     // Fixture B: three phases, eta = (1/2, 1/4, 1/4), gamma = (1/10, 1/5,
@@ -210,16 +262,16 @@ int main() {
       const std::vector<double> gamma{0.0, 0.1, 0.2, 0.1, 0.0, 0.5, 0.2, 0.5,
                                        0.0};
       const std::vector<double> coeff{1.0, 2.0, 3.0};
-      const auto state = evaluate_interpolation(eta, gamma, coeff);
-      close(state.q, 3.0 / 8.0, 2e-14, "G1.b q");
-      close(state.h, 2.0 / 3.0, 2e-14, "G1.b h");
-      close(state.h_eta[0], 8.0 / 9.0, 2e-14, "G1.b h_eta_0");
-      close(state.h_eta[1], -8.0 / 9.0, 2e-14, "G1.b h_eta_1");
-      close(state.h_eta[2], -8.0 / 9.0, 2e-14, "G1.b h_eta_2");
-      close(state.barrier, -21.0 / 5120.0, 2e-14, "G1.b barrier");
-      close(state.dbarrier_deta[0], -57.0 / 160.0, 2e-14, "G1.b dB_0");
-      close(state.dbarrier_deta[1], -141.0 / 320.0, 2e-14, "G1.b dB_1");
-      close(state.dbarrier_deta[2], -53.0 / 80.0, 2e-14, "G1.b dB_2");
+      const auto point = evaluate(eta, gamma, coeff);
+      close(point.state.q, 3.0 / 8.0, 2e-14, "G1.b q");
+      close(point.state.h, 2.0 / 3.0, 2e-14, "G1.b h");
+      close(point.h_eta[0], 8.0 / 9.0, 2e-14, "G1.b h_eta_0");
+      close(point.h_eta[1], -8.0 / 9.0, 2e-14, "G1.b h_eta_1");
+      close(point.h_eta[2], -8.0 / 9.0, 2e-14, "G1.b h_eta_2");
+      close(point.state.barrier, -21.0 / 5120.0, 2e-14, "G1.b barrier");
+      close(point.dbarrier_deta[0], -57.0 / 160.0, 2e-14, "G1.b dB_0");
+      close(point.dbarrier_deta[1], -141.0 / 320.0, 2e-14, "G1.b dB_1");
+      close(point.dbarrier_deta[2], -53.0 / 80.0, 2e-14, "G1.b dB_2");
     }
 
     // ---- G2: the pure phases -------------------------------------------
@@ -232,11 +284,9 @@ int main() {
                                                           kBubbleInteraction);
       const std::vector<double> coeff{kBarrierCoefficient,
                                       kBarrierCoefficient};
-      const auto bubble = evaluate_composite({1.0, 0.0}, gamma, coeff,
-                                              gas_parameters(),
-                                              vacancy_parameters(), 0.2, 0.3,
-                                              kVa);
-      close(bubble.h, 1.0, 0.0, "G2 bubble h");
+      const auto bubble = evaluate(std::vector<double>{1.0, 0.0}, gamma,
+                                   coeff, 0.2, 0.3);
+      close(bubble.state.h, 1.0, 0.0, "G2 bubble h");
       close(bubble.h_eta[0], 0.0, 0.0, "G2 bubble h_eta_0");
       close(bubble.h_eta[1], 0.0, 0.0, "G2 bubble h_eta_1");
       close(bubble.dbarrier_deta[0], 0.0, 0.0, "G2 bubble dB_0");
@@ -245,12 +295,10 @@ int main() {
       close(bubble.eta_force[1], 0.0, 0.0, "G2 bubble force_1");
       const double expected_barrier =
           0.25 + kBarrierCoefficient * (0.25 - 0.5);
-      close(bubble.barrier, expected_barrier, 2e-15, "G2 bubble barrier");
-      const auto grain = evaluate_composite({0.0, 1.0}, gamma, coeff,
-                                            gas_parameters(),
-                                            vacancy_parameters(), 0.2, 0.3,
-                                            kVa);
-      close(grain.h, 0.0, 0.0, "G2 grain h");
+      close(bubble.state.barrier, expected_barrier, 2e-15, "G2 bubble barrier");
+      const auto grain = evaluate(std::vector<double>{0.0, 1.0}, gamma,
+                                  coeff, 0.2, 0.3);
+      close(grain.state.h, 0.0, 0.0, "G2 grain h");
       close(grain.eta_force[0], 0.0, 0.0, "G2 grain force_0");
       close(grain.eta_force[1], 0.0, 0.0, "G2 grain force_1");
     }
@@ -265,11 +313,11 @@ int main() {
       const std::vector<double> gamma{0.0, 0.1, 0.2, 0.1, 0.0, 0.3, 0.2, 0.3,
                                        0.0};
       const std::vector<double> coeff{1.0, 1.0, 1.0};
-      const auto state = evaluate_interpolation(eta, gamma, coeff);
-      close(state.barrier, 0.1, 2e-14, "G3 barrier");
-      close(state.dbarrier_deta[0], 0.6, 2e-14, "G3 dB_0");
-      close(state.dbarrier_deta[1], 0.8, 2e-14, "G3 dB_1");
-      close(state.dbarrier_deta[2], 1.0, 2e-14, "G3 dB_2");
+      const auto point = evaluate(eta, gamma, coeff);
+      close(point.state.barrier, 0.1, 2e-14, "G3 barrier");
+      close(point.dbarrier_deta[0], 0.6, 2e-14, "G3 dB_0");
+      close(point.dbarrier_deta[1], 0.8, 2e-14, "G3 dB_1");
+      close(point.dbarrier_deta[2], 1.0, 2e-14, "G3 dB_2");
     }
 
     // ---- G4: homogeneity and finite-difference sweeps ------------------
@@ -280,12 +328,12 @@ int main() {
       const std::vector<double> gamma = interaction_table(4, kGrainInteraction,
                                                           kBubbleInteraction);
       const std::vector<double> coeff(4, kBarrierCoefficient);
-      const auto state = evaluate_interpolation(eta, gamma, coeff);
+      const auto point = evaluate(eta, gamma, coeff);
       double weighted = 0.0;
       double scale = 0.0;
       for (std::size_t k = 0; k < eta.size(); ++k) {
-        weighted += eta[k] * state.h_eta[k];
-        scale += std::abs(eta[k] * state.h_eta[k]);
+        weighted += eta[k] * point.h_eta[k];
+        scale += std::abs(eta[k] * point.h_eta[k]);
       }
       // The identity holds to the cancellation of the sum, not to the last
       // bit: the scale is the sum of the absolute contributions.
@@ -299,21 +347,22 @@ int main() {
           std::vector<double> minus = eta;
           plus[k] += eps;
           minus[k] -= eps;
-          const auto up = evaluate_interpolation(plus, gamma, coeff);
-          const auto down = evaluate_interpolation(minus, gamma, coeff);
-          const double h_derivative = (up.h - down.h) / (2.0 * eps);
+          const auto up = evaluate(plus, gamma, coeff);
+          const auto down = evaluate(minus, gamma, coeff);
+          const double h_derivative =
+              (up.state.h - down.state.h) / (2.0 * eps);
           const double b_derivative =
-              (up.barrier - down.barrier) / (2.0 * eps);
-          const double h_scale = std::max(std::abs(state.h_eta[k]), 1e-12);
-          const double b_scale = std::max(std::abs(state.dbarrier_deta[k]),
-                                          1e-12);
+              (up.state.barrier - down.state.barrier) / (2.0 * eps);
+          const double h_scale = std::max(std::abs(point.h_eta[k]), 1e-12);
+          const double b_scale =
+              std::max(std::abs(point.dbarrier_deta[k]), 1e-12);
           // The difference over the magnitude scale, NOT a ratio against
           // one: the derivatives carry signs, and a signed ratio against
           // one reads a negative derivative as a 100% error.
           best_h = std::min(best_h,
-                            std::abs(h_derivative - state.h_eta[k]) / h_scale);
+                            std::abs(h_derivative - point.h_eta[k]) / h_scale);
           best_b = std::min(
-              best_b, std::abs(b_derivative - state.dbarrier_deta[k]) / b_scale);
+              best_b, std::abs(b_derivative - point.dbarrier_deta[k]) / b_scale);
         }
         require(best_h < 1e-7, "G4 finite-difference h_eta");
         require(best_b < 1e-7, "G4 finite-difference dB/deta");
@@ -330,10 +379,7 @@ int main() {
       const std::vector<double> coeff(3, kBarrierCoefficient);
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
-      const auto state = evaluate_composite(eta, gamma, coeff,
-                                            gas_parameters(),
-                                            vacancy_parameters(), c_gas,
-                                            c_vacancy, kVa);
+      const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
       for (std::size_t k = 0; k < eta.size(); ++k) {
         double best = 1.0;
         for (double eps : {1e-4, 1e-5, 1e-6}) {
@@ -347,8 +393,8 @@ int main() {
                                                c_vacancy);
           const double derivative = (up - down) / (2.0 * eps);
           const double scale = std::max(std::abs(derivative),
-                                        std::abs(state.eta_force[k]));
-          best = std::min(best, std::abs(derivative - state.eta_force[k]) /
+                                        std::abs(point.eta_force[k]));
+          best = std::min(best, std::abs(derivative - point.eta_force[k]) /
                                    std::max(scale, 1e-280));
         }
         worst_force_error = std::max(worst_force_error, best);
@@ -368,19 +414,49 @@ int main() {
       const std::vector<double> coeff(3, kBarrierCoefficient);
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
-      const auto state = evaluate_composite(eta, gamma, coeff,
-                                            gas_parameters(),
-                                            vacancy_parameters(), c_gas,
-                                            c_vacancy, kVa);
-      const double spurious = (c_gas * state.gas.mu_h / kVa) +
-                              (c_vacancy * state.vacancy.mu_h / kVa);
+      const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
+      // The spurious term is PREDICTED, not read from the kernel. The
+      // kernel's own `mu_h` would make the comparison a tautology: `mu_h`
+      // cancels out of both sides, so a wrong `mu_h` would pass this gate.
+      // The prediction differentiates the chemical potential in h at fixed
+      // c -- the DEFINITION of mu_h, but through the mu assembly rather than
+      // through the derivative machinery.
+      const double eps_h = 1e-6;
+      const double h_mix = reference_h(eta);
+      const double mu_h_gas =
+          (evaluate_species(h_mix + eps_h, c_gas, kVa, kGasCurvatureMatrix,
+                            kGasCurvatureBubble, kMatrixEquilibrium,
+                            kGasEquilibriumBubble)
+               .mu -
+           evaluate_species(h_mix - eps_h, c_gas, kVa, kGasCurvatureMatrix,
+                            kGasCurvatureBubble, kMatrixEquilibrium,
+                            kGasEquilibriumBubble)
+               .mu) /
+          (2.0 * eps_h);
+      const double mu_h_vacancy =
+          (evaluate_species(h_mix + eps_h, c_vacancy, kVa,
+                            kVacancyCurvatureMatrix,
+                            kVacancyCurvatureBubble, kMatrixEquilibrium,
+                            kVacancyEquilibriumBubble)
+               .mu -
+           evaluate_species(h_mix - eps_h, c_vacancy, kVa,
+                            kVacancyCurvatureMatrix,
+                            kVacancyCurvatureBubble, kMatrixEquilibrium,
+                            kVacancyEquilibriumBubble)
+               .mu) /
+          (2.0 * eps_h);
+      const double spurious =
+          (c_gas * mu_h_gas + c_vacancy * mu_h_vacancy) / kVa;
       for (std::size_t k = 0; k < eta.size(); ++k) {
-        const double wrong = state.dbarrier_deta[k] +
-                             state.h_eta[k] *
-                                 ((state.omega_bubble - state.omega_matrix) -
+        const double wrong = point.dbarrier_deta[k] +
+                             point.h_eta[k] *
+                                 ((point.state.omega_bubble -
+                                   point.state.omega_matrix) -
                                   spurious);
-        const double gap = state.eta_force[k] - wrong;
-        close(gap, state.h_eta[k] * spurious, 1e-9, "G6 predicted gap");
+        const double gap = point.eta_force[k] - wrong;
+        // The tolerance is the finite-difference accuracy of the
+        // PREDICTION, not a slack in the comparison.
+        close(gap, point.h_eta[k] * spurious, 1e-6, "G6 predicted gap");
         worst_control_gap = std::max(worst_control_gap, std::abs(gap));
       }
       require(worst_control_gap > 1e-6,
@@ -397,28 +473,25 @@ int main() {
       const std::vector<double> coeff(3, kBarrierCoefficient);
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
-      const auto state = evaluate_composite(eta, gamma, coeff,
-                                            gas_parameters(),
-                                            vacancy_parameters(), c_gas,
-                                            c_vacancy, kVa);
-      const auto gas = evaluate_species(state.h, c_gas, kVa,
+      const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
+      const auto gas = evaluate_species(point.state.h, c_gas, kVa,
                                          kGasCurvatureMatrix,
                                          kGasCurvatureBubble,
                                          kMatrixEquilibrium,
                                          kGasEquilibriumBubble);
-      const auto vacancy = evaluate_species(state.h, c_vacancy, kVa,
+      const auto vacancy = evaluate_species(point.state.h, c_vacancy, kVa,
                                             kVacancyCurvatureMatrix,
                                             kVacancyCurvatureBubble,
                                             kMatrixEquilibrium,
                                             kVacancyEquilibriumBubble);
-      close(state.omega_matrix, gas.matrix_omega + vacancy.matrix_omega, 1e-12,
+      close(point.state.omega_matrix, gas.matrix_omega + vacancy.matrix_omega, 1e-12,
             "G7 omega_matrix");
-      close(state.omega_bubble, gas.bubble_omega + vacancy.bubble_omega, 1e-12,
+      close(point.state.omega_bubble, gas.bubble_omega + vacancy.bubble_omega, 1e-12,
             "G7 omega_bubble");
-      require(state.gas.mu != state.vacancy.mu,
+      require(point.state.gas.mu != point.state.vacancy.mu,
               "G7 the two species carry their own chemical potential");
       // The swapped wiring, as a positive control on the discrimination.
-      const double gap = state.omega_bubble - state.omega_matrix;
+      const double gap = point.state.omega_bubble - point.state.omega_matrix;
       const double swapped = (gas.bubble_omega - gas.matrix_omega) +
                              (vacancy.matrix_omega - vacancy.bubble_omega);
       require(std::abs(gap - swapped) > 1e-9,
@@ -433,25 +506,24 @@ int main() {
       const std::vector<double> coeff(3, kBarrierCoefficient);
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
-      const auto state = evaluate_composite(eta, gamma, coeff,
-                                            gas_parameters(),
-                                            vacancy_parameters(), c_gas,
-                                            c_vacancy, kVa);
-      close(state.helmholtz_density - state.omega_density,
-            (state.gas.mu * c_gas + state.vacancy.mu * c_vacancy) / kVa, 1e-12,
+      const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
+      close(point.state.helmholtz_density - point.state.omega_density,
+            (point.state.gas.mu * c_gas + point.state.vacancy.mu * c_vacancy) / kVa, 1e-12,
             "G8 Legendre identity");
       // With no energy offsets, the grand-potential gap vanishes exactly at
       // mu = 0, whatever the switching weight is. That is the canary for
       // the offsets question. The chemical potential is zero when the site
       // fraction is the mixture's equilibrium value, c_eq = (1-h) c_m + h c_b.
       const double h_mix = reference_h(eta);
-      const auto zero_mu = evaluate_composite(
-          eta, gamma, coeff, gas_parameters(), vacancy_parameters(),
-          h_mix * kGasEquilibriumBubble, h_mix * kVacancyEquilibriumBubble,
-          kVa);
-      close(zero_mu.gas.mu, 0.0, 1e-14, "G8 mu = 0 gas");
-      close(zero_mu.vacancy.mu, 0.0, 1e-14, "G8 mu = 0 vacancy");
-      close(zero_mu.omega_bubble - zero_mu.omega_matrix, 0.0, 1e-14,
+      const auto zero_mu =
+          evaluate(eta, gamma, coeff, h_mix * kGasEquilibriumBubble,
+                   h_mix * kVacancyEquilibriumBubble);
+      close(zero_mu.state.gas.mu, 0.0, 0.0, "G8 mu = 0 gas");
+      close(zero_mu.state.vacancy.mu, 0.0, 0.0, "G8 mu = 0 vacancy");
+      // EXACT, and the tolerance says so: a relative tolerance against a
+      // quantity whose own magnitude is the scale would be decorative.
+      // With no offsets the gap vanishes identically at mu = 0.
+      close(zero_mu.state.omega_bubble - zero_mu.state.omega_matrix, 0.0, 0.0,
             "G8 mu = 0 gap");
       for (std::size_t k = 0; k < eta.size(); ++k)
         close(zero_mu.eta_force[k], zero_mu.dbarrier_deta[k], 1e-14,
@@ -465,7 +537,7 @@ int main() {
       const std::vector<double> coeff(2, kBarrierCoefficient);
       bool refused = false;
       try {
-        (void)evaluate_interpolation({0.0, 0.0}, gamma, coeff);
+        (void)evaluate(std::vector<double>{0.0, 0.0}, gamma, coeff);
       } catch (const std::invalid_argument& error) {
         refused = std::string(error.what()).find("Q = 0") != std::string::npos;
       }
@@ -473,11 +545,12 @@ int main() {
       // The refusal is EXACTLY zero, not a threshold: order parameters of
       // 1e-150 square to 1e-300, which is still a number, and they are not
       // refused; 1e-200 squares to zero and is.
-      const auto tiny = evaluate_interpolation({1e-150, 2e-150}, gamma, coeff);
-      require(std::isfinite(tiny.h), "G9 subnormal order parameters allowed");
+      const auto tiny =
+          evaluate(std::vector<double>{1e-150, 2e-150}, gamma, coeff);
+      require(std::isfinite(tiny.state.h), "G9 subnormal order parameters allowed");
       refused = false;
       try {
-        (void)evaluate_interpolation({1e-200, 2e-200}, gamma, coeff);
+        (void)evaluate(std::vector<double>{1e-200, 2e-200}, gamma, coeff);
       } catch (const std::invalid_argument&) {
         refused = true;
       }
@@ -491,7 +564,7 @@ int main() {
           if (bad == 0) eta[1] = std::numeric_limits<double>::quiet_NaN();
           if (bad == 1) local[1] = 0.4;   // asymmetric
           if (bad == 2) local[0] = 0.7;   // nonzero diagonal
-          (void)evaluate_interpolation(eta, local, coeff);
+          (void)evaluate(eta, local, coeff);
         } catch (const std::invalid_argument&) {
           caught = true;
         }
@@ -499,7 +572,7 @@ int main() {
       }
       bool caught = false;
       try {
-        (void)evaluate_interpolation({0.5}, gamma, coeff);
+        (void)evaluate(std::vector<double>{0.5}, gamma, coeff);
       } catch (const std::invalid_argument&) {
         caught = true;
       }

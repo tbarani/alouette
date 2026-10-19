@@ -44,6 +44,14 @@ int main() {
     close(exact.mu_c, 160./17., 2e-14, "exact mu_c");
     std::cout << "GOLD fission_gas.mu computed=" << exact.mu
               << " reference=" << 12./17. << '\n';
+    // The exact partial derivative of mu with respect to the switching
+    // weight, at the same exact point. It is the quantity the stage-2
+    // negative control PREDICTS (by differentiating mu in h), so it needs
+    // an exact fixture of its own:
+    //   dmu/dh = va [ -(cb - cm) H - (c - c_eq)(1/kb - 1/km) ] / H^2
+    //          = 2 [ -(1/2)(17/80) - (3/40)(-3/20) ] / (17/80)^2
+    //          = -1216/289.
+    close(exact.mu_h, -1216./289., 2e-14, "exact mu_h");
 
     double max_roundtrip = 0., max_derivative = 0.;
     for (double h : {0., .1, .25, .5, .9, 1.}) {

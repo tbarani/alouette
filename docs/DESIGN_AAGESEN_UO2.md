@@ -450,10 +450,14 @@ callable that mirrors a kernel is not a test of the kernel.
   `P = 3`. The fixtures are ASYMMETRIC on purpose: at an all-equal `eta`,
   `h = 1/P` whichever index is the bubble, so a wrong bubble index is
   invisible there.
-* G2, pure phases: `g == 0` exactly, `h == 1` or `0` exactly, and
-  `eta_force == 0` exactly even though `omega_b - omega_m` is generally
-  nonzero. Gating the FORCE is what catches a force that drops the `h_eta`
-  factor or uses a wrong delta index.
+* G2, pure phases: `h == 1` or `0` exactly, and `eta_force == 0` exactly
+  even though `omega_b - omega_m` is generally nonzero. Gating the FORCE is
+  what catches a force that drops the `h_eta` factor or uses a wrong delta
+  index. The BARRIER at a pure phase is `1/4 - m_i/4`, NOT zero: the
+  additive `1/4` cancels the well minimum only in the shared-coefficient
+  construction, and with a per-phase coefficient it leaves a real energy
+  offset that differs from phase to phase. Stage 4's interface-energy
+  analysis has to carry that offset.
 * G3, the pair-counting anchor: at `eta = (1,1,1)` with three DIFFERENT
   `gamma` values, the exact `g` and `g_eta`. Pure phases cannot do this job,
   because a pair needs two nonzero etas: the all-equal-nonzero state is the

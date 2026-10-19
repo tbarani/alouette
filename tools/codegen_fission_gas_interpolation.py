@@ -85,6 +85,13 @@ def derive_switching():
     # Route A: the sum rule. Differentiating the sum with respect to one of
     # its own elements picks that element out of the sum, and the derivative
     # of eta_b^2 with respect to a general element is a Kronecker delta.
+    #
+    # The three substitutions below REPAIR what SymPy leaves in an
+    # inconvenient form, and they are the fragile part of this file: if a
+    # future SymPy evaluates the delta sum differently, a substitution
+    # becomes a silent no-op. The failure mode is a REFUSAL, not a false
+    # pass, because the two-route check below compares the results and
+    # refuses to emit when they disagree.
     kron = sp.KroneckerDelta(0, index)
     raw_bubble = sp.diff(eta[0]**2 / q_sum, eta[0])
     raw_other = sp.diff(eta[0]**2 / q_sum, eta[index])
@@ -375,8 +382,8 @@ def generate():
         'cg_eta_y': 'eta[j]',
         'cg_coeff': 'barrier_coeff[i]',
         'cg_interaction': 'interaction',
-        'cg_barrier_partial': 'state.dbarrier_deta[k]',
-        'cg_switching_partial': 'state.h_eta[k]',
+        'cg_barrier_partial': 'dbarrier_deta[k]',
+        'cg_switching_partial': 'h_eta[k]',
         'cg_omega_gap': 'omega_gap',
         'cg_barrier': 'state.barrier',
         'cg_h_weight': 'state.h',
@@ -399,45 +406,39 @@ def generate():
                                                             composite)
 
 
-INTERPOLATION_BODY = r'''  const std::size_t count = eta.size();
-  if (count < 2)
+INTERPOLATION_BODY = r'''  if (count < 2)
     throw std::invalid_argument(
         "fission-gas interpolation: at least two order parameters are "
         "required (the bubble and one grain)");
-  if (gamma.size() != count * count)
-    throw std::invalid_argument(
-        "fission-gas interpolation: the interaction table must be count x "
-        "count");
-  if (barrier_coeff.size() != count)
-    throw std::invalid_argument(
-        "fission-gas interpolation: one barrier coefficient per order "
-        "parameter is required");
-  for (double value : eta)
-    if (!std::isfinite(value))
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(eta[i]))
       throw std::invalid_argument(
           "fission-gas interpolation: non-finite order parameter");
-  for (double value : barrier_coeff)
-    if (!std::isfinite(value))
+    if (!std::isfinite(barrier_coeff[i]))
       throw std::invalid_argument(
           "fission-gas interpolation: non-finite barrier coefficient");
-  for (double value : gamma)
-    if (!std::isfinite(value))
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(gamma[i * count + i]))
       throw std::invalid_argument(
           "fission-gas interpolation: non-finite interaction coefficient");
-  for (std::size_t i = 0; i < count; ++i) {
     if (gamma[i * count + i] != 0.0)
       throw std::invalid_argument(
           "fission-gas interpolation: the interaction table must have a zero "
           "diagonal");
-    for (std::size_t j = 0; j < i; ++j)
+    for (std::size_t j = 0; j < i; ++j) {
+      if (!std::isfinite(gamma[i * count + j]))
+        throw std::invalid_argument(
+            "fission-gas interpolation: non-finite interaction coefficient");
       if (gamma[i * count + j] != gamma[j * count + i])
         throw std::invalid_argument(
             "fission-gas interpolation: the interaction table must be "
             "symmetric");
+    }
   }
   double q = 0.0;
-  for (double value : eta)
-    q += value * value;
+  for (std::size_t i = 0; i < count; ++i)
+    q += eta[i] * eta[i];
   if (q == 0.0)
     throw std::invalid_argument(
         "fission-gas interpolation: Q = 0, every order parameter vanishes "
@@ -445,61 +446,57 @@ INTERPOLATION_BODY = r'''  const std::size_t count = eta.size();
   InterpolationState state;
   state.q = q;
   state.h = @H@;
-  state.h_eta.assign(count, 0.0);
-  state.dbarrier_deta.assign(count, 0.0);
   for (std::size_t k = 0; k < count; ++k)
-    state.h_eta[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
+    h_eta[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
   double barrier = kBarrierConstant;
   for (std::size_t i = 0; i < count; ++i) {
     barrier += @SINGLE@;
-    state.dbarrier_deta[i] += @SINGLE_D@;
+    dbarrier_deta[i] += @SINGLE_D@;
   }
   for (std::size_t i = 0; i < count; ++i) {
     for (std::size_t j = i + 1; j < count; ++j) {
       const double interaction = gamma[i * count + j];
       barrier += @PAIR@;
-      state.dbarrier_deta[i] += @PAIR_DX@;
-      state.dbarrier_deta[j] += @PAIR_DY@;
+      dbarrier_deta[i] += @PAIR_DX@;
+      dbarrier_deta[j] += @PAIR_DY@;
     }
   }
   state.barrier = barrier;
   if (!std::isfinite(state.h) || !std::isfinite(state.barrier))
     throw std::overflow_error(
         "fission-gas interpolation: non-finite result");
-  for (double value : state.h_eta)
-    if (!std::isfinite(value))
+  for (std::size_t k = 0; k < count; ++k) {
+    if (!std::isfinite(h_eta[k]))
       throw std::overflow_error(
           "fission-gas interpolation: non-finite switching derivative");
-  for (double value : state.dbarrier_deta)
-    if (!std::isfinite(value))
+    if (!std::isfinite(dbarrier_deta[k]))
       throw std::overflow_error(
           "fission-gas interpolation: non-finite barrier derivative");
+  }
   return state;'''
 
 
 COMPOSITE_BODY = r'''  const InterpolationState state =
-      evaluate_interpolation(eta, gamma, barrier_coeff);
+      evaluate_interpolation(eta, count, gamma, barrier_coeff, h_eta,
+                             dbarrier_deta);
   const SpeciesState gas_state =
       evaluate_species(state.h, c_gas, va, gas.k_matrix, gas.k_bubble,
                        gas.c_matrix_eq, gas.c_bubble_eq);
   const SpeciesState vacancy_state =
       evaluate_species(state.h, c_vacancy, va, vacancy.k_matrix,
-                       vacancy.k_bubble, vacancy.c_matrix_eq,
-                       vacancy.c_bubble_eq);
+                      vacancy.k_bubble, vacancy.c_matrix_eq,
+                      vacancy.c_bubble_eq);
   CompositeState result;
   result.q = state.q;
   result.h = state.h;
   result.barrier = state.barrier;
-  result.h_eta = state.h_eta;
-  result.dbarrier_deta = state.dbarrier_deta;
-  result.eta_force.assign(state.dbarrier_deta.size(), 0.0);
   result.omega_matrix = gas_state.matrix_omega + vacancy_state.matrix_omega;
   result.omega_bubble = gas_state.bubble_omega + vacancy_state.bubble_omega;
   const double omega_gap = (gas_state.bubble_omega - gas_state.matrix_omega)
                            + (vacancy_state.bubble_omega
                               - vacancy_state.matrix_omega);
-  for (std::size_t k = 0; k < result.eta_force.size(); ++k)
-    result.eta_force[k] = @FORCE@;
+  for (std::size_t k = 0; k < count; ++k)
+    eta_force[k] = @FORCE@;
   result.omega_density = @OMEGA_DENSITY@;
   result.helmholtz_density = @HELMHOLTZ_DENSITY@;
   result.gas = gas_state;
@@ -510,8 +507,8 @@ COMPOSITE_BODY = r'''  const InterpolationState state =
       || !std::isfinite(result.helmholtz_density))
     throw std::overflow_error(
         "fission-gas composite: non-finite energy density");
-  for (double value : result.eta_force)
-    if (!std::isfinite(value))
+  for (std::size_t k = 0; k < count; ++k)
+    if (!std::isfinite(eta_force[k]))
       throw std::overflow_error("fission-gas composite: non-finite force");
   return result;'''
 
@@ -563,20 +560,28 @@ inline constexpr std::size_t kBubbleIndex = 0;
  * \brief The additive constant of the barrier, Kim's Eq. (7).
  *
  * It is a convention, not physics: it drops out of every barrier derivative
- * and it shifts the barrier as a whole. Its value is pinned by the gate at
- * the pure phases, where the barrier is zero.
+ * and it shifts the barrier as a whole. It is NOT the value that makes the
+ * barrier vanish at a pure phase: with a PER-PHASE barrier coefficient the
+ * pure-phase barrier is 1/4 - m_i/4, which is not zero and differs from
+ * phase to phase. The constant cancels the well minimum only in the
+ * shared-coefficient construction, and the per-phase offset it leaves
+ * behind is a real energy offset that stage 4 has to carry.
  */
 inline constexpr double kBarrierConstant = 0.25;
 
 /**
  * \brief The switching and barrier state at one point.
+ *
+ * The DERIVATIVES are not in this struct: they are one entry per order
+ * parameter, and the model evaluates this kernel once per cell, so the
+ * caller owns the buffers. A std::vector member would allocate once per
+ * cell, which is a per-cell heap allocation in the innermost loop of the
+ * solver.
  */
 struct InterpolationState {
   double q; ///< Sum of the squared order parameters.
   double h; ///< Bubble switching weight, in [0,1] by construction.
   double barrier; ///< The barrier B, with the per-phase and per-pair weights.
-  std::vector<double> h_eta; ///< The partial derivative dh/deta_k.
-  std::vector<double> dbarrier_deta; ///< The partial derivative dB/deta_k.
 };
 
 /**
@@ -596,9 +601,6 @@ struct CompositeState {
   double q; ///< Sum of the squared order parameters.
   double h; ///< Bubble switching weight.
   double barrier; ///< The barrier B.
-  std::vector<double> h_eta; ///< The partial derivative dh/deta_k.
-  std::vector<double> dbarrier_deta; ///< The partial derivative dB/deta_k.
-  std::vector<double> eta_force; ///< dB/deta_k + h_eta_k (omega_b - omega_m).
   double omega_matrix; ///< Species-summed grand potential of the matrix phase.
   double omega_bubble; ///< Species-summed grand potential of the bubble phase.
   double omega_density; ///< B + (1-h) omega_m + h omega_b.
@@ -615,17 +617,21 @@ struct CompositeState {
  * top of it.
  *
  * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, at least two.
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
  * \param barrier_coeff The barrier coefficient of each phase.
+ * \param h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
  * \return The switching and barrier state.
  * \throws std::invalid_argument For a non-finite input, fewer than two
  *         order parameters, a malformed interaction table, or Q = 0.
  * \throws std::overflow_error For a non-finite result.
  */
 inline InterpolationState evaluate_interpolation(
-    const std::vector<double>& eta, const std::vector<double>& gamma,
-    const std::vector<double>& barrier_coeff) {
+    const double* eta, std::size_t count, const double* gamma,
+    const double* barrier_coeff, double* h_eta, double* dbarrier_deta) {
 @INTERPOLATION@
 }
 
@@ -638,6 +644,7 @@ inline InterpolationState evaluate_interpolation(
  * FIXED chemical potential.
  *
  * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, at least two.
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
  * \param barrier_coeff The barrier coefficient of each phase.
@@ -646,16 +653,20 @@ inline InterpolationState evaluate_interpolation(
  * \param c_gas The gas site fraction.
  * \param c_vacancy The vacancy site fraction.
  * \param va The atomic volume [m^3].
+ * \param h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \param eta_force Output: the pointwise force, count entries.
  * \return The composite pointwise state.
  * \throws std::invalid_argument For the reasons of evaluate_interpolation()
  *         and of the stage-1 species kernel.
  * \throws std::overflow_error For a non-finite result.
  */
 inline CompositeState evaluate_composite(
-    const std::vector<double>& eta, const std::vector<double>& gamma,
-    const std::vector<double>& barrier_coeff, const SpeciesParameters& gas,
+    const double* eta, std::size_t count, const double* gamma,
+    const double* barrier_coeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
-    double va) {
+    double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
 @COMPOSITE@
 }
 }  // namespace alouette::fission_gas
