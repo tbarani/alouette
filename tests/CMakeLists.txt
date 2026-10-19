@@ -512,6 +512,15 @@ target_include_directories(test_thermal_flux_conservation PRIVATE
 add_test(NAME thermal.flux_conservation COMMAND test_thermal_flux_conservation)
 set_tests_properties(thermal.flux_conservation PROPERTIES TIMEOUT 300)
 
+# --- the fission-gas model: the stage-3 gates ------------------------------
+# The pointwise kernels are generated (tools/codegen_fission_gas_*.py) and
+# compiled into alouette_core, so this test only needs the library.
+add_executable(test_fission_gas test_fission_gas.cxx)
+target_link_libraries(test_fission_gas PRIVATE alouette_core)
+add_dependencies(test_fission_gas alouette_core)
+add_test(NAME fission_gas.gates COMMAND test_fission_gas)
+set_tests_properties(fission_gas.gates PROPERTIES TIMEOUT 300)
+
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
 # np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently

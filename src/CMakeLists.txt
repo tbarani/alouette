@@ -116,6 +116,44 @@ add_custom_command(
 target_sources(alouette_core PRIVATE "${ALOUETTE_REGISTRY_CXX}"
                                      "${ALOUETTE_REGISTRY_H}")
 
+# The fission-gas thermodynamics (stage 1) and the switching weight, the
+# barrier and the pointwise force (stage 2): SymPy-generated headers the
+# fission-gas model includes. They are NOT free energies: their derivatives
+# come from their own generators, and the model that uses them is
+# hand-written (models/FissionGas.cxx), because a fission-gas run is a new
+# KIND of PDE and not a new JSON.
+#
+# The interpolation generator imports the thermodynamics generator, so a
+# change in the thermodynamics must regenerate the composite header too.
+set(ALOUETTE_FISSION_THERMO_H
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/fission_gas_thermodynamics.h")
+set(ALOUETTE_FISSION_INTERP_H
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/fission_gas_interpolation.h")
+add_custom_command(
+  OUTPUT "${ALOUETTE_FISSION_THERMO_H}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory
+          "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
+          "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+          "${ALOUETTE_FISSION_THERMO_H}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+  COMMENT "codegen fission-gas thermodynamics"
+  VERBATIM)
+add_custom_command(
+  OUTPUT "${ALOUETTE_FISSION_INTERP_H}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory
+          "${CMAKE_CURRENT_BINARY_DIR}/generated"
+  COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
+          "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+          "${ALOUETTE_FISSION_INTERP_H}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+          "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+  COMMENT "codegen fission-gas interpolation and force"
+  VERBATIM)
+target_sources(alouette_core PRIVATE models/FissionGas.cxx
+                                     "${ALOUETTE_FISSION_THERMO_H}"
+                                     "${ALOUETTE_FISSION_INTERP_H}")
+
 # Executable ---------------------------------------------------------------
 add_executable(alouette cli/main.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
