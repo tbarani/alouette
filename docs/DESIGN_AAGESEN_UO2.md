@@ -15,6 +15,62 @@ explicitly summarizes the Aagesen model. The original 2019 full article has not
 been retrieved; its exact equations and parameter table remain to be checked.
 Do not silently import Kim's Xolotl coupling or source assumptions into 2019.
 
+## Source verification (2026-10-19, this branch)
+
+The Kim et al. (2022) PDF was retrieved (open access, 28 pp) and the equations
+this plan uses were read off the typeset pages 7--9, not from a secondary
+summary. What the reading confirmed, and what it changed:
+
+* Eq. (7) writes the interaction term as a double sum over ORDERED pairs,
+  `sum_{i=0}^{N} sum_{j != i} (gamma_ij/2) phi_i^2 phi_j^2`. For symmetric
+  gamma that equals this plan's unordered-once `sum_{i<j} gamma_ij phi_i^2
+  phi_j^2` (each unordered pair occurs twice with a 1/2). Kim's values are
+  symmetric (`gamma_ij = 1.5` grain-grain, `gamma_0i = gamma_i0 = 0.922`
+  bubble-grain, Eqs. 12a-b), so the two forms agree exactly and the unordered
+  form is cheaper. This plan's convention is kept, and the generator must take
+  gamma as a SYMMETRIC table.
+* Eq. (8) gives TWO switching functions: `h_UO2 = sum_{i=1}^{N} phi_i^2 / Q`
+  and `h_b = phi_0^2 / Q`, with `Q = sum_{i=0}^{N} phi_i^2`. The index set is
+  exactly {0} U {1..N}, so `h_UO2 = 1 - h_b` IDENTICALLY. This plan's single
+  `h` is the bubble weight `h_b`; the matrix weight is `1 - h`. They are never
+  independent inputs and no kernel may accept both.
+* The bubble is index 0 in Kim (`phi_0` is the void), the grains are 1..N, so
+  this plan's `eta_b` is Kim's `phi_0`. The stage-1 kernel's `h` is the bubble
+  weight, which agrees with the plan's `F_bulk = (1-h) omega_m + h omega_b`.
+* The variational sign was re-derived from Eqs. (6a) and (7) rather than taken
+  on trust. `Omega` depends on `phi` through `g` and the switching functions
+  only, and `omega_p` does not depend on `phi` at all when `mu_g, mu_v` are
+  held fixed, so
+  `dOmega/dphi_i = m g_i - kappa lap phi_i + (dh/dphi_i)(omega_b - omega_UO2)`
+  and therefore
+  `dphi_i/dt = L kappa lap phi_i - L [m g_i + h_i (omega_b - omega_m)]`,
+  which is the plan's equation. The fixed-`mu` statement is load-bearing: the
+  grand potential is `f_p - sum_s mu_s rho_s` and `rho_s` is a function of the
+  switching functions, so re-deriving `omega` as a function of the site
+  fractions and differentiating THAT at fixed `c` adds spurious terms.
+* Eq. (6b,c) in the conservative inventory form was re-derived. The `h`-motion
+  term of the `mu` equation (`- sum_i d rho_s/d phi_i d phi_i/dt`) CANCELS
+  exactly against the `dh/dt` term of `dc_s/dt` when `c_s` is written as a
+  function of `(mu_s, h)`, leaving
+  `dc_s/dt = div(Va D_s chi_s grad mu_s) + Va S_s`. The plan's conservative
+  form is therefore exact, not an approximation.
+* Kim's state variables are `(phi_i, mu_g, mu_v)`: the `mu` are evolved and the
+  concentrations are recovered from them. This plan instead evolves the site
+  fractions `c_g, c_v`. That is the same dynamics under a smooth change of
+  variable, and it is the conservative one, so the plan's choice stands; the
+  equivalence is a stage-3 gate to state, not an assumption to inherit.
+* Table 1's parameters reproduce the stage-1 fixtures already in the tree:
+  `Va = 0.0409 nm^3`, `k_UO2 = 2.57e9 J/m^3`, `k_b = 9.0e10 J/m^3`,
+  `c_g,b,eq = 0.454`, `c_v,b,eq = 0.546`, while the matrix gas and vacancy
+  equilibrium concentrations are `exp(-3 eV / k_B T)`, i.e. TINY (the
+  fixture's `cm = 0` is the small-concentration stand-in, not the tabulated
+  value). Also `sigma_GB = 1.5 J/m^2`, `l = 480 nm`, `kappa = (3/4) sigma_GB
+  l`, `m = (6 sigma_GB)/l`, `Dg = 0.0064 nm^2/s` and `L = 1.254e-16 m^3/(J s)`
+  at 1000 K.
+
+The 2019 article's own equation set and parameter table are STILL not
+retrieved; stage 6 covers that.
+
 This slice provides a SymPy-generated local kernel and independent C++ tests.
 It is NOT a registered Model, a PDE implementation or a calibrated UO2 run.
 It adds no sources, release, nucleation, grain tracking, MPI or Python binding.
@@ -119,7 +175,15 @@ relative derivative error: 1.88367e-10. The initial hand-computed golden mu
 contained an incorrect Va factor; the independent derivation exposed it and
 the fixture was corrected before acceptance. Retain the dimensional checks.
 
-CMake/CTest are unavailable in the assistant sandbox, so the CMake recipe has
-NOT been executed. Production Alouette, Doxygen, the full regression suite,
-MPI and restart have NOT been built/run for this slice. No existing source or
-model baseline is changed. Main-suite registration is deferred to integration.
+EXECUTED 2026-10-19 in the project environment (CMake 3.28.6, g++ 13.3.0,
+Python 3.14.5 with SymPy 1.14.0 from the spack-env view): the configure, the
+build (no diagnostics under -Wall -Wextra -Wpedantic) and the gate all
+succeed. `fission_gas.thermodynamics` PASSES with 2180 checks, the gold line
+`GOLD fission_gas.mu computed=0.705882 reference=0.705882`, max inventory
+round-trip error 1.44329e-15 and max reported relative derivative error
+1.88367e-10. The sandbox numbers above are reproduced here unchanged, which
+is the point: the same generator, the same fixture, the same tolerances.
+
+Production Alouette, Doxygen, the full regression suite, MPI and restart have
+NOT been built/run for this slice. No existing source or model baseline is
+changed. Main-suite registration is deferred to integration.

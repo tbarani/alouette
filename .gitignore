@@ -2,6 +2,9 @@
 build/
 out/
 
+# the standalone fission-gas stage tree (docs/DESIGN_AAGESEN_UO2.md)
+build-fission-gas/
+
 # spack
 .spack-env/
 spack.lock
