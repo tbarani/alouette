@@ -327,6 +327,33 @@ parameters and the sixth was a one-sided inequality, so NOTHING pinned the
 eta assembly. The model-level assembly gate (G7) and the stage-2 regression
 that pre-fills the derivative buffers with NaN now do.
 
+THE HOT PATH, MEASURED. A council performance seat measured the model at
+512^2 with five phases, 2D, np = 1, Release -O3: a full step is 1314.8 ms,
+of which the model's pointwise hooks are 282.1 ms (21%) -- the density path
+81.8 ms and the flux path 200.2 ms -- and the FFT plumbing owns the rest.
+Three findings, in the order they are worth doing:
+
+* `grad h` is species-independent and was computed INSIDE the species loop,
+  so the reduction ran twice per axis. Hoisting it above the loop is five
+  lines and was measured at -30% of the flux path. DONE in this commit.
+* The flux path re-runs the interpolation and both species solves that the
+  density path computed from the SAME band-limited fields one call earlier:
+  two full interpolations and four species solves per cell per stage where
+  one and two suffice, including the barrier arithmetic the flux discards.
+  A per-stage cache of the thirteen doubles the flux needs was measured at
+  -37% of the pointwise path (-8% of the whole step).
+* Every field access is an out-of-line `Field::host()` call with a guard
+  branch and index arithmetic: about 49 calls per cell per stage at 2D with
+  five phases, measured at ~78% of the fused pointwise path. Hoisting the
+  slab pointers once per hook invocation (the guard then fires once per
+  slab, not per access) is the fix, and it does not change `Field`'s public
+  contract.
+
+The second and third are stage-4 work, before the interface-energy terms
+make the per-cell state heavier, and the kernel's re-validation of
+domain-constant data (the interaction table's symmetry and finiteness, 43%
+of the kernel call) wants a hot variant with pre-validated parameters.
+
 STILL OPEN IN STAGE 3:
 
 * The coupled dissipation RATE against the continuum's analytic rate. The
