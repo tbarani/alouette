@@ -153,10 +153,11 @@ struct FissionGasParams {
   double stabilization{0.0};
   /// The atomic volume Va [m^3].
   double atomic_volume{4.09e-29};
-  /// The gas species.
+  /// The gas species (Kim: matrix 0, bubble 0.454).
   FissionGasSpecies gas{};
-  /// The vacancy species.
-  FissionGasSpecies vacancy{};
+  /// The vacancy species (Kim: matrix 0, bubble 0.546; the two bubble
+  /// equilibrium fractions sum to one along the bubble's Vac-Xe edge).
+  FissionGasSpecies vacancy{2.57e9, 9.0e10, 0.0, 0.546};
   /// The gas diffusivity D_g [m^2/s].
   double diffusivity_gas{6.4e-21};
   /// The vacancy diffusivity D_v [m^2/s].

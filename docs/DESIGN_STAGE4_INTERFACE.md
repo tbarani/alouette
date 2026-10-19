@@ -311,8 +311,8 @@ through the `eta_b = 1/2` contour of the upper surface away from the tip:
 
 | run | radius | circle fit | tip geometry | steps |
 |---|---|---|---|---|
-| primary | 1.5 l | 51.055 deg | 53.886 deg | 900 |
-| larger | 2.0 l | 51.702 deg | 53.910 deg | 900 |
+| primary | 1.5 l | 51.072 deg | 53.885 deg | 900 |
+| larger | 2.0 l | 51.699 deg | 53.919 deg | 900 |
 
 Against Young's `acos(sigma_mm/(2 sigma_mb)) = 50.011` degrees from the
 model's own two interface energies. The two sizes agree within 0.65

@@ -85,6 +85,14 @@ FissionGasParams FissionGas::kim_parameters(std::size_t grains) {
   params.phases = phases;
   params.barrier_coeff = kKimBarrierCoefficient;
   params.kappa = kKimGradientCoefficient;
+  // Kim's Table 1: the bubble equilibrates at c_g = 0.454 and c_v = 0.546
+  // (the Vac-Xe edge), and the matrix values are exp(-3 eV/kT), represented
+  // here by the small-concentration stand-in 0 (the stage-1 fixtures' choice,
+  // recorded in the plan). The FACTORY sets them explicitly: the struct
+  // defaults cannot express "different for the two species", and a vacancy
+  // bubble value of 0.454 silently changes the Gibbs-Thomson closure by 10%.
+  params.gas = {2.57e9, 9.0e10, 0.0, 0.454};
+  params.vacancy = {2.57e9, 9.0e10, 0.0, 0.546};
   params.interaction.assign(phases * phases, 0.0);
   for (std::size_t i = 0; i < phases; ++i) {
     for (std::size_t j = i + 1; j < phases; ++j) {
