@@ -71,6 +71,166 @@ summary. What the reading confirmed, and what it changed:
 The 2019 article's own equation set and parameter table are STILL not
 retrieved; stage 6 covers that.
 
+## Source verification of the 2019 original (2026-10-19, this branch)
+
+The 2019 article was retrieved (Aagesen, Schwen, Tonks, Zhang, Comput. Mater.
+Sci. 161 (2019) 35-45) and read off the typeset pages. It is the ORIGINAL this
+plan targets, so it outranks Kim's summary wherever the two differ. Kim's
+equations are, with the exceptions listed below, a faithful summary, and the
+exceptions are exactly the ones the plan warned about.
+
+What the 2019 original confirms, and what it changes:
+
+* The switching function is CONFIRMED, with the reading the oracle
+  recommended. Eq. (2) is the general multi-phase form
+  `h_alpha = (sum of the squares of the order parameters of phase alpha) /
+  (sum of the squares of ALL order parameters)`, and Eqs. (3)-(4) reduce it for
+  the two thermodynamic phases to `h_m = (sum_i m_i^2)/(b0^2 + sum_i m_i^2)`
+  and `h_b = b0^2/(b0^2 + sum_i m_i^2)`. The denominator includes the bubble,
+  so `h_m = 1 - h_b` holds IDENTICALLY, and the bubble is Kim's `phi_0` /
+  the plan's `eta_b`. The oracle's reading was right.
+* The Helmholtz energies have NO additive per-phase offsets. Eq. (10) is
+  `f_m,chem = k_vm (c_v - c_vm,eq)^2/2 + k_gm (c_g - c_gm,eq)^2/2` and
+  Eq. (14) is the same shape for the bubble, `f_b,chem = k_vb (c_v -
+  c_vb,eq)^2/2 + k_gb (c_g - c_gb,eq)^2/2`. The van der Waals offset `f0 =
+  2.22e9 J/m^3` of Eq. (13) is ABSORBED into that fit: `f0` is chosen so the
+  two phases' minima are equal, and the final parabolic form carries no
+  offset. The plan's no-offset assumption is therefore CORRECT for the 2019
+  model, which settles the oracle's first must-pin.
+* The pair-interaction form is CONFIRMED, with the same convention as the
+  plan. Eq. (1) writes `sum_i sum_{j != i} (m_ij/2) phi_i^2 phi_j^2`, the
+  ORDERED double sum with a 1/2, and the plan's unordered-once form is
+  equivalent to it for a symmetric table, with the plan's `gamma_ij`
+  corresponding to the 2019's `m_ij`.
+* The barrier coefficient is PER PHASE in the 2019 original, not shared.
+  Eq. (1) carries `m_i` for each grain and `m_0` for the bubble, and
+  Eq. (23) differentiates it as `m_i (3 phi_i^2 - phi_i)/2`. Kim's single
+  `m` is a simplification of the same model. The kernel therefore takes a
+  PER-PHASE barrier coefficient vector, and Kim's uniform `m` is the case
+  where every entry is equal. This is the oracle's third must-pin, answered.
+* The order-parameter equation of Eq. (23) REDUCES EXACTLY to the plan's
+  form, and the reduction is worth recording because it is not obvious. The
+  2019's h-term is the general `sum_alpha h_alpha d omega_alpha / d phi_i`
+  over the phases, and with
+  `d h_alpha / d phi_i = (2 phi_i / Q)(delta_{i in alpha} - h_alpha)` it
+  collapses, for the two thermodynamic phases, to
+  `h_eta_k (omega_b - omega_m)` with `h_eta_k = 2 eta_k (delta_{k,b} - h)/Q`.
+  The plan's equation is the 2019's equation.
+* The evolution equations for the chemical potentials, Eqs. (28)-(29), are
+  IDENTICAL to Kim's Eqs. (6b,c), including the `sum_i d rho_s / d phi_i
+  d phi_i / dt` term, so the conservative inventory form this plan uses is
+  the exact image of the 2019's equations and not an approximation.
+* The susceptibilities, Eqs. (31)-(32), are
+  `chi_s = h_m/(Va^2 k_sm) + h_b/(Va^2 k_sb)`, which is the stage-1 kernel's
+  `chi_s = H_s/Va^2` with `H_s = (1-h)/k_ms + h/k_bs` and `h = h_b` exactly.
+* The source terms are SWITCHED BY THE MATRIX WEIGHT, and this is a finding
+  that changes the stage-3 contract. The 2019 has `s_g = s_g0 h_m` and
+  `s_v = s_v0 h_m`: gas and vacancy production happen in the MATRIX, not in
+  the bubbles, and the switching function is a function of the state. The
+  house's `Model::source(field, grid, t, out)` takes space and time only, so
+  it cannot express this source. Stage 3 must either fold the h_m-weighted
+  production into the density path or extend the source contract, and the
+  choice must be recorded before the PDE is written.
+* There is no chemical reaction between gas and vacancies in the 2019 model:
+  the two source terms are independent and the susceptibility is diagonal.
+  The plan's "no off-diagonal susceptibility" is correct.
+* The bubble phase lies on the Vac-Xe edge of the Gibbs triangle, where
+  `c_v + c_g = 1`, and the bubble parabola was fitted along that edge. The
+  plan's independent-species treatment is an approximation of that, and the
+  plan's refusal to impose `c_g + c_v = 1` is the right call for a local
+  kernel; the constraint is a property of the 2019's bubble chemistry, not
+  of the equations.
+* The 2019's own simulation is 3D with FOUR grains (`m1..m4`) plus the
+  bubble (`b0`), that is FIVE order parameters, in a periodic hexagonal
+  arrangement, with a 30 nm interface width, T = 1200 K, and no gas release
+  through the periodic boundary. That is the concrete stage-4 and stage-6
+  fixture.
+
+### The 2019 parameters, and why this plan still uses Kim's
+
+The 2019's Table 1 and Kim's Table 1 give DIFFERENT numbers for the same
+model, and the differences are large:
+
+| quantity | 2019 original | Kim 2022 | note |
+|---|---|---|---|
+| `T` | 1200 K | 1000 / 1800 K | |
+| `k_gm = k_vm` | 4.81e11 J/m^3 | 2.57e9 J/m^3 | |
+| `k_gb = k_vb` | 9.0e10 J/m^3 | 9.0e10 J/m^3 | the same |
+| `c_gb,eq` / `c_vb,eq` | 0.454 / 0.546 | 0.454 / 0.546 | the same |
+| `m` (barrier) | 3.00e8 J/m^3 | `6 sigma_GB / l` | |
+| `kappa` | 3.38e8 J/m | `(3/4) sigma_GB l` | |
+| interface width | 30 nm | 480 nm | |
+| `Dg = Dv` | 0.1 nm^2/s | 0.0064 nm^2/s (1000 K) | |
+| `L` | 1.56e11 m^3/(J s) | 1.254e-16 m^3/(J s) (1000 K) | |
+
+Direction for this branch: use KIM's coefficients, as this plan already did
+and as the stage-1 fixtures already do (`Va = 4.09e-29 m^3`,
+`k_gm = k_vm = 2.57e9 J/m^3`, `k_gb = k_vb = 9.0e10 J/m^3`,
+`c_gb,eq = 0.454`, `c_vb,eq = 0.546`, `sigma_GB = 1.5 J/m^2`,
+`l = 480 nm`, `Dg = 0.0064 nm^2/s`, `L = 1.254e-16 m^3/(J s)` at 1000 K).
+The 2019's numbers are recorded here so that stage 6 can run the original's
+own configuration, and so that the difference is never mistaken for a
+transcription error.
+
+One coefficient does not transfer cleanly and stays open for stage 4: the
+grain-grain interaction. The 2019's Table 1 lists `m_ij/2 = 1.5` and its
+Eq. (15) evaluates the function `g` at the argument `m_ij/2 = 1.5`, while
+Kim's Eq. (12a) puts `gamma_ij = 1.5` in the SAME `(gamma_ij/2)` slot. If
+the two tables mean the same quantity, Kim's grain-pair value is half the
+2019's. The bubble-grain value agrees exactly (0.922 in both). The kernel
+takes the table at runtime, so nothing is baked in; the question is a
+stage-4 interface-energy question, and it is recorded rather than guessed.
+
+### One correction to this plan's transcription of the barrier
+
+This plan wrote the barrier as `g = sum_i (eta_i^4/4 - eta_i^2/2) + sum_{i<j}
+gamma_ij eta_i^2 eta_j^2 + 1/4` and then used `m g`, that is, it multiplied
+the WHOLE of `g`, pair terms included, by the single barrier coefficient `m`.
+Both sources say otherwise. Kim's Eq. (7) and the 2019's Eq. (1) put the
+barrier coefficient on the SINGLE-TERM sum only, and give the pair terms
+their own coefficients:
+
+    B = sum_i m_i (eta_i^4/4 - eta_i^2/2) + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4
+
+So the plan's `m g` is the uniform-`m_i` case of `B` only if the pair terms
+are excluded from the multiplication, and the plan's `m g_eta_i` is really
+the partial derivative `dB/deta_i`. Two consequences:
+
+* the kernel returns the barrier `B` itself and its partials
+  `dB/deta_k = m_k (3 eta_k^2 - eta_k)/2 + 2 eta_k sum_{j != k} gamma_kj
+  eta_j^2`, and the plan's "m g" and "m g_eta_i" are read as `B` and
+  `dB/deta_i` with the per-phase weights included;
+* the pair term keeps its own coefficient, so the G3 pair-counting anchor
+  pins `gamma_ij` and NOT `m gamma_ij`.
+
+The stage-2 force is therefore
+`eta_force_k = dB/deta_k + h_eta_k (omega_b - omega_m)`, and the plan's
+`m g_eta_i` is to be read as `dB/deta_i`. This is the only equation in the
+plan that the 2019 original actually contradicts, and it is a factor `m` on
+the pair term.
+
+### The source terms, and what they cost stage 3
+
+The 2019's production terms are `s_g = s_g0 h_m` and `s_v = s_v0 h_m`: both
+are switched by the MATRIX weight, so gas and vacancies are produced in the
+fuel matrix and not inside the bubbles. The house's `Model::source(field,
+grid, t, out)` receives space and time only, so it cannot express a source
+weighted by a state variable. Stage 3 has to either fold the `h_m`-weighted
+production into the density path, or extend the source contract to a
+state-dependent one. The choice must be recorded before the PDE is written,
+and the stage-3 gates must show the production going where the 2019 puts it.
+
+### The 2019's initial conditions
+
+The 2019's simulations are 3D, periodic, with FOUR grains (`m1..m4`) and the
+bubble (`b0`), that is FIVE order parameters, in a periodic hexagonal
+arrangement, 1200 K, a 30 nm interface width, and mesh refinement. The gas
+and vacancy diffusivities are equal (`Dg = Dv = 0.1 nm^2/s`) and the
+vacancy production rate is varied parametrically over `5 s_g0` to `20 s_g0`.
+This is the concrete fixture for stage 4 (a bubble on a grain boundary) and
+stage 6 (the original's own configuration), and it is the reason the order
+parameter count `P = 5` is worth having in a fixture.
+
 This slice provides a SymPy-generated local kernel and independent C++ tests.
 It is NOT a registered Model, a PDE implementation or a calibrated UO2 run.
 It adds no sources, release, nucleation, grain tracking, MPI or Python binding.
@@ -111,10 +271,15 @@ Q=0 collectively. Do not hide it with undocumented denominator regularization.
 
 Kim Eq. (7), counting unordered pairs ONCE:
 
-    g=sum_i(eta_i^4/4-eta_i^2/2)+sum_(i<j)gamma_ij*eta_i^2*eta_j^2+1/4
-    Omega=int[m*g+kappa/2*sum_i|grad eta_i|^2+(1-h)*omega_m+h*omega_b]dV
-    eta_dot_i=L*kappa*lap eta_i-L*[m*g_eta_i+h_eta_i*(omega_b-omega_m)]
+    B=sum_i m_i*(eta_i^4/4-eta_i^2/2)+sum_(i<j)gamma_ij*eta_i^2*eta_j^2+1/4
+    Omega=int[B+sum_i(kappa_i/2)|grad eta_i|^2+(1-h)*omega_m+h*omega_b]dV
+    eta_dot_i=L*kappa_i*lap eta_i-L*[dB/deta_i+h_eta_i*(omega_b-omega_m)]
 
+  (Corrected 2026-10-19 against the 2019 original. The earlier transcription
+  read "m g" with the pair terms inside g, which put a factor m on the pair
+  contribution; both sources put the barrier coefficient on the single-term
+  sum only, and per phase. The plan's "m g" is to be read as B and its
+  "m g_eta_i" as dB/deta_i. See the source verification section.)
 omega_p sums both species. The eta variation is at FIXED mu; differentiating
 recovered omega(eta,c) at fixed c would give a different, incorrect force.
 Cross-check against the fixed-c Helmholtz variation.
@@ -132,7 +297,8 @@ Existing Model hooks suffice for the proposed constant-kappa/mobility eta case:
 * needs_gradients=true; has_flux enabled for both conserved fields.
 * flux_density(c_s)=Va*D_s*chi_s*grad mu_s-Dref_s*grad c_s.
 * The flux divergence is added AFTER the density multiplier by the integrator.
-* bulk_density=F_bulk+m*g; gradient_coeff(eta)=kappa; gradient_coeff(c_s)=0.
+* bulk_density=F_bulk+B; gradient_coeff(eta)=kappa_i (per phase, per the
+  2019); gradient_coeff(c_s)=0.
 * derived_field: mu_g, mu_v, chi_g, chi_v, h, rho_g, rho_v.
 
 The reference diffusion cancels at the PDE level; finite-step dependence must
@@ -146,7 +312,9 @@ state-local reactions require explicit_rhs or a separately specified contract.
    trip, common mu, Legendre identity, chi, finite-difference step sweeps,
    atomic-volume scaling, and refusal tests. Implemented in this slice.
 2. Generated interpolation/barrier: pair counting, pure phases, Q=0 refusal,
-   derivatives, kernel-versus-callable comparisons.
+   derivatives, kernel-versus-callable comparisons. Scoped in detail by the
+   stage-2 amendments below, which add the eta force and the two energy
+   densities, both of which turned out to be local algebra.
 3. 2D PDE: frozen-eta analytic diffusion rates, gas/vacancy inventory budgets,
    manufactured coupled solution, mesh/dt convergence, reference-split study,
    source-free Helmholtz dissipation with its numerical assumptions stated.
@@ -158,6 +326,198 @@ state-local reactions require explicit_rhs or a separately specified contract.
 Do not pass a red gate. Later MPI CTest entries require LABELS mpi. No GPU,
 HPC scaling, experimental validation or original-paper reproduction is claimed.
 Periodic connectivity does not itself release gas from a periodic cell.
+
+## Stage 2 amendments (oracle review, 2026-10-19)
+
+Reviewed before implementation. The equations above survive; four points
+needed precision, and the stage-2 scope grew by the pieces that turned out to
+be local algebra.
+
+### The fixed-mu cross-check, stated so it cannot be misread
+
+The plan says the eta force is taken at fixed `mu` and warns that
+"differentiating recovered omega(eta,c) at fixed c would give a different,
+incorrect force". The warning is right, but the phrasing invites a
+misreading, because there are THREE routes and only one of them is wrong:
+
+1. Fixed-`mu` grand-potential variation, the correct one:
+   `dOmega/deta_k = m g_eta_k - kappa lap eta_k + h_eta_k (omega_b - omega_m)`.
+2. Fixed-`c` HELMHOLDZ variation, with the `mu` composed from the stage-1
+   inversion: `dF/deta_k` with
+   `F = m g + sum_s [(1-h) omega_ms + h omega_bs + mu_s c_s/va]`. This one
+   EQUALS route 1 exactly. The proof is one line:
+   `dF_s/dh|_c = (omega_bs - omega_ms) + [-(1-h) c_ms/va - h c_bs/va + c/va]
+   mu_h,s`, and the bracket is zero by the stage-1 mixture identity
+   `c = (1-h) c_ms + h c_bs`. The `mu`-coupling cancels.
+3. Fixed-`c` derivative of the composed GRAND potential, with no Legendre
+   term: `d/dh [(1-h) omega_ms(mu(h,c)) + h omega_bs(mu(h,c))]|_c =
+   (omega_bs - omega_ms) - (c_s/va) mu_h,s` per species. THIS is the wrong
+   one, and the spurious term is `- sum_s (c_s/va) mu_h,s` times `h_eta_k`.
+
+So the cross-check the plan asks for must compare route 1 with route 2 (they
+agree), and the negative control must be route 3 (it disagrees by a
+predictable amount). An implementer who builds the cross-check expecting a
+disagreement between routes 1 and 2 will "fix" the correct kernel. The
+generator pins the identity symbolically: the difference of routes 1 and 2 is
+simplified to zero at GENERATION time, and the generator refuses to emit if it
+is not.
+
+### Conventions the code must not re-invent
+
+* The bubble is Kim's `phi_0` and the grains are `phi_1..phi_N`. The bubble
+  index is baked into the generated header as index 0 and named in its doc
+  comment. The state is therefore `[eta_b, eta_1, ..., eta_N]`, that is
+  `P = N+1` order parameters, and the number of unordered interaction pairs is
+  `P(P-1)/2 = N(N+1)/2`. Two phases means ONE pair; bubble plus two grains
+  means THREE. The "N phases" wording elsewhere in this plan means N GRAINS,
+  and the two conventions differ by one, so a generator written against the
+  wrong one miscounts pairs silently.
+* `Q` sums over ALL order parameters, the bubble included. That is the only
+  implementable reading of Eq. (8): it makes `h` structurally lie in `[0,1]`
+  and makes the pure-bubble limit `h = 1` and the pure-grain limit `h = 0`
+  exactly. With the bubble excluded, `h` could exceed 1 and the pure-bubble
+  limit would be undefined.
+* `gamma` is a symmetric table with an unused diagonal. The kernel REFUSES an
+  asymmetric table and a nonzero diagonal: a transposed or mis-indexed pair is
+  a typo, and the refusal is cheaper than a wrong interface energy in stage 4.
+* The composite has ONE entry point that takes the raw `eta` and the raw
+  `c_s`, computes `h` once, and calls the stage-1 kernel internally. The
+  alternative, a caller passing a precomputed `h` or a precomputed species
+  state taken at a different `h`, makes the mismatch between the three places
+  `h` is used structurally possible.
+* Each species is evaluated at its OWN `mu_s`. "Common `mu`" means common
+  across the PHASES within one species, never shared between gas and vacancy.
+  Wiring `mu_g` into the vacancy evaluation is a real bug class, and the gate
+  list makes it detectable.
+* The `+1/4` in `g` is kept exactly as Kim writes it. It is an additive
+  constant: it drops out of every `g_eta_k` and it shifts `m g` as a whole, so
+  it is a convention rather than physics. It is pinned at the pure phases,
+  where `g = 0`, because that pins the transcription.
+* No second derivatives are generated. Nothing in stages 2 or 3 needs them.
+
+### The refusal surface, exhaustively
+
+Stage 2 refuses, and nothing else: a non-finite input; an invalid species
+coefficient (stage 1's own); `Q == 0`; an asymmetric `gamma`; a nonzero
+diagonal in `gamma`; a non-finite result; a lost positive susceptibility
+(stage 1's own).
+
+`Q == 0` means EXACTLY zero. No epsilon, no subnormal cutoff, no
+"undocumented denominator regularization": the plan forbids it, and a
+threshold would be exactly the ad-hoc clip the house rules reject. An `eta`
+of magnitude 1e-150 is not refused; an `eta` whose squares underflow to
+exactly zero is refused because `Q` is then exactly zero.
+
+There is no `eta` bound. Negative order parameters are fine, since everything
+depends on squares, and imposing `eta` in `[0,1]` or `[-1,1]` would be the
+clip the house rules reject. There is no `c` bound either: stage 1 evaluates
+parabolas, which are defined beyond physical site fractions, and
+admissibility stays an application-level policy.
+
+`Q == 0` is a RANK-LOCAL validation that precedes a collective. When the
+kernel enters the PDE (stage 3), it must go through `core::collective_failure`
+so that every rank throws the same exception BEFORE the next collective, or
+the failing rank unwinds while its peers block. That was a measured hang once
+already (house rule 9, the F07 fix). Recorded now so stage 3 does not
+rediscover it.
+
+### Stage-2 scope, grown
+
+The stage-2 gate list needs the eta FORCE and the two energy densities, and
+both turned out to be local algebra, so they are built now rather than inside
+the PDE where a mistake would be hard to attribute:
+
+* `eta_force_k = m g_eta_k + h_eta_k (omega_b - omega_m)`, with
+  `omega_b - omega_m = sum_s [ -(mu_s/va)(c_bs^eq - c_ms^eq) -
+  (mu_s^2/(2 va^2))(1/k_bs - 1/k_ms) ]`;
+* `omega_density = m g + (1-h) omega_m + h omega_b`, the omegas summed over
+  species;
+* `helmholtz_density = m g + sum_s helmholtz_s`.
+
+Their Legendre identity `helmholtz_density - omega_density = (mu_g c_g +
+mu_v c_v)/va` is a free gate that catches sign and `Va` errors in the
+assembly.
+
+### The stage-2 gate list
+
+No published numbers exist at stage 2 (the 2019 parameter table is
+unretrieved), so every reference is analytic-exact or independently
+recomputed. The references are transcribed BY HAND from Kim's equations in
+the test, never generated from the same SymPy source as the kernel: a
+callable that mirrors a kernel is not a test of the kernel.
+
+* G1, exact rational fixtures for `h`, `h_eta`, `g`, `g_eta`, at `P = 2` and
+  `P = 3`. The fixtures are ASYMMETRIC on purpose: at an all-equal `eta`,
+  `h = 1/P` whichever index is the bubble, so a wrong bubble index is
+  invisible there.
+* G2, pure phases: `g == 0` exactly, `h == 1` or `0` exactly, and
+  `eta_force == 0` exactly even though `omega_b - omega_m` is generally
+  nonzero. Gating the FORCE is what catches a force that drops the `h_eta`
+  factor or uses a wrong delta index.
+* G3, the pair-counting anchor: at `eta = (1,1,1)` with three DIFFERENT
+  `gamma` values, the exact `g` and `g_eta`. Pure phases cannot do this job,
+  because a pair needs two nonzero etas: the all-equal-nonzero state is the
+  only fixture that counts pairs, and it also discriminates double counting.
+* G4, the homogeneity identity `sum_k eta_k h_eta_k == 0` (h is degree zero
+  in `eta`) plus central-difference sweeps of `h_eta` and `g_eta` with the
+  stage-1 epsilon pattern.
+* G5, the centrepiece: the kernel's `eta_force_k` against the finite
+  difference of the HAND-ASSEMBLED energy `m g + sum_s helmholtz_s` with
+  respect to `eta_k` at fixed `c`. The measured thing is a force and the
+  reference is the derivative of the energy it must dissipate: same
+  variables, same functional.
+* G6, the negative control: the wrong route (route 3 above) differs from the
+  kernel by the predicted spurious term on an asymmetric fixture, and the
+  difference is printed and gated above a margin.
+* G7, species structure: the kernel's `omega_b - omega_m` equals the sum of
+  two independent stage-1 differences, and a swapped-`mu` wiring changes the
+  force measurably.
+* G8, the composite Legendre identity, and the `mu_s == 0` case where
+  `omega_b - omega_m == 0` exactly and the thermodynamic force vanishes at
+  any `h`. That is a consequence of the NO-OFFSET parabolas, and it is the
+  canary for the offsets question below.
+* G9, the refusals above, with the exact-zero `Q` semantics pinned.
+
+### Must be pinned from the 2019 source: now answered
+
+The 2019 original was retrieved on 2026-10-19 and settles the list the
+oracle compiled. The answers, with the part of this plan each one changes:
+
+1. Per-phase energy OFFSETS in `f_p`: NONE. Both phases are per-species
+   parabolas with no additive offset, so the plan's no-offset assumption is
+   correct and the G8 "mu = 0 gives a zero thermodynamic force" canary
+   stands. The `f0` of the van der Waals form is absorbed into the fit.
+2. The index set of Eq. (8)'s sum: the denominator covers ALL order
+   parameters, bubble included, and `h_m = 1 - h_b` holds identically. The
+   oracle's reading is confirmed.
+3. One shared `m` versus per-phase: PER PHASE in the 2019 original. The
+   kernel takes a per-phase barrier coefficient vector; Kim's uniform `m` is
+   the equal-entry case, and Kim's coefficients are what this branch uses.
+4. One shared `kappa` versus per-pair: PER PHASE in the 2019 original
+   (Eq. (1) carries `kappa_i`). It does not touch the stage-2 local algebra,
+   but stage 3's `gradient_coeff` wiring has to carry it per field.
+5. The exact pair-interaction form and the `+1/4`: CONFIRMED, the ordered
+   double sum with a 1/2 over unordered pairs once, and the `+1/4` is in
+   Eq. (1) as written.
+6. The `gamma` symmetry convention and the parameter values: the table is
+   symmetric in the 2019 original, and the values used here are Kim's, per
+   the direction above. The grain-grain coefficient has a factor-2 question
+   between the two papers, left open for stage 4.
+7. The species set: exactly two (gas atoms and uranium vacancies) in the
+   2019 original.
+8. That the 2019 eta variation is at fixed `mu`: CONFIRMED. Eq. (23) is
+   `-L dOmega/dphi_i` with the grand potential of Eq. (1), and the
+   `mu`-coupling enters only through the phase grand potentials.
+
+Still open after the 2019 reading:
+
+* The grain-grain interaction coefficient (the factor-2 question above), a
+  stage-4 interface-energy item.
+* The `h_m`-weighted source terms, a stage-3 contract item: the house's
+  `Model::source` takes space and time only, and the 2019's production is
+  switched by the matrix weight.
+* The per-phase `kappa` wiring, a stage-3 item.
+* The 2019's own parameter set, a stage-6 item: this branch runs Kim's.
 
 ## Reproduce stage 1
 
