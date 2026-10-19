@@ -216,7 +216,9 @@ switching weight the initial condition carries.
 
 Five seats (bugs, design, perf, spec, free) reviewed the branch before
 stage 4 could open, and the verdict was unanimous: ACCEPT-WITH-FIXES. The
-verdict's substance:
+full record -- the synthesis, the resolution log, and the five seat reports
+verbatim -- is `docs/COUNCIL_REVIEW_FISSION_GAS_2026-10-19.md`; this section
+is the summary that matters to the next stage. The verdict's substance:
 
 **One critical defect, found independently by all five seats** (three of
 them with machine-level measurements, before the fix was in the tree): the
