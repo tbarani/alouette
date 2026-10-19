@@ -681,6 +681,23 @@ if(ALOUETTE_HAS_PYTHON)
             $<TARGET_FILE:test_m8_anchor>)
   set_tests_properties(m8.serial_equivalence PROPERTIES TIMEOUT 300)
 
+  # The hand-written FissionGas model's binding: the C++ anchor writes the
+  # IC and the final five fields as raw doubles and %a diagnostics; the
+  # script constructs the same model through the binding and compares BYTE
+  # for byte (the binding adds no arithmetic), plus the explicit-D_ref path
+  # and the refusals. np = 1 only: the model's np > 1 coverage is the
+  # stage-5 rank-invariance gate (docs/DESIGN_STAGE5_MULTID.md).
+  add_executable(test_fission_gas_anchor test_fission_gas_anchor.cxx)
+  target_link_libraries(test_fission_gas_anchor PRIVATE alouette_core)
+  add_dependencies(test_fission_gas_anchor alouette_core)
+  add_test(NAME fission_gas.python
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/fission_gas_equivalence.py
+            $<TARGET_FILE:test_fission_gas_anchor>)
+  set_tests_properties(fission_gas.python PROPERTIES TIMEOUT 300)
+
   # M8.1 gate 3: the CLI is reproduced from Python (same declaration,
   # same grid/dt/steps). The CLI path is passed in as argv[1].
   add_test(NAME m8.cli_reproduction

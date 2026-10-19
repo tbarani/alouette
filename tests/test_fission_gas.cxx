@@ -232,6 +232,64 @@ int run() {
   const int n_grid = grid.Nx;
   const int m_grid = grid.Ny;
   try {
+    // ---- G0: the factory against Kim's Table 1 --------------------------
+    // `kim_parameters()` is a CALLABLE TOO, and nothing compared it to the
+    // table for two stages: it set the barrier, kappa and the interaction
+    // table but never the species parabolas, so the vacancy bubble
+    // equilibrium was 0.454 instead of 0.546 (a 10% error in the
+    // Gibbs-Thomson closure that every gate missed because they either set
+    // their own species or read the ratio, which is delta_c-insensitive).
+    // This pins the factory's whole surface, including the header's claim
+    // that a default-constructed FissionGasParams is Kim's Table 1.
+    {
+      const alouette::FissionGasParams two =
+          alouette::FissionGas::kim_parameters(2);
+      require(two.phases == 3, "G0 phases = grains + 1 (the bubble)");
+      close(two.barrier_coeff, 1.875e7, 1e-15, "G0 m = 6 sigma_GB / l");
+      close(two.kappa, 5.4e-7, 1e-15, "G0 kappa = (3/4) sigma_GB l");
+      // The species: identical curvatures, matrix 0 (the small-concentration
+      // stand-in), bubble 0.454 gas / 0.546 vacancy (Kim's Table 1).
+      close(two.gas.curvature_matrix, 2.57e9, 1e-15, "G0 k_gm");
+      close(two.gas.curvature_bubble, 9.0e10, 1e-15, "G0 k_gb");
+      close(two.vacancy.curvature_matrix, 2.57e9, 1e-15, "G0 k_vm");
+      close(two.vacancy.curvature_bubble, 9.0e10, 1e-15, "G0 k_vb");
+      close(two.gas.equilibrium_matrix, 0.0, 0.0, "G0 c_gm,eq");
+      close(two.vacancy.equilibrium_matrix, 0.0, 0.0, "G0 c_vm,eq");
+      close(two.gas.equilibrium_bubble, 0.454, 0.0, "G0 c_gb,eq");
+      close(two.vacancy.equilibrium_bubble, 0.546, 0.0, "G0 c_vb,eq");
+      // The Vac-Xe edge of the Gibbs triangle: exact, and the tooth that
+      // catches a swapped or duplicated value.
+      require(two.gas.equilibrium_bubble + two.vacancy.equilibrium_bubble ==
+                  1.0,
+              "G0 c_gb,eq + c_vb,eq == 1 exactly");
+      // The default-constructed struct must equal the factory's scalars and
+      // species: the header says the defaults ARE Kim's Table 1.
+      const alouette::FissionGasParams defaults{};
+      close(defaults.barrier_coeff, two.barrier_coeff, 0.0, "G0 default m");
+      close(defaults.kappa, two.kappa, 0.0, "G0 default kappa");
+      close(defaults.gas.curvature_matrix, two.gas.curvature_matrix, 0.0,
+            "G0 default k_gm");
+      close(defaults.gas.curvature_bubble, two.gas.curvature_bubble, 0.0,
+            "G0 default k_gb");
+      close(defaults.gas.equilibrium_bubble, two.gas.equilibrium_bubble, 0.0,
+            "G0 default c_gb,eq");
+      close(defaults.vacancy.equilibrium_bubble, two.vacancy.equilibrium_bubble,
+            0.0, "G0 default c_vb,eq");
+      // The interaction table: 0.922 for a bubble-grain pair, 1.5 for a
+      // grain-grain pair, zero diagonal, symmetric.
+      require(two.interaction.size() == 9, "G0 the table is phases x phases");
+      for (std::size_t i = 0; i < 3; ++i) {
+        require(two.interaction[i * 3 + i] == 0.0, "G0 the table diagonal");
+        for (std::size_t j = i + 1; j < 3; ++j) {
+          const double expected = (i == 0 || j == 0) ? 0.922 : 1.5;
+          close(two.interaction[i * 3 + j], expected, 0.0,
+                "G0 the bubble-grain / grain-grain value");
+          require(two.interaction[i * 3 + j] == two.interaction[j * 3 + i],
+                  "G0 the table is symmetric");
+        }
+      }
+    }
+
     // ---- G1: the frozen-order-parameter diffusion rate ------------------
     // The order parameters do not move (L = 0), the switching weight is
     // uniform, and the transport is then a CONSTANT-coefficient diffusion

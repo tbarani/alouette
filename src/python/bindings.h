@@ -130,6 +130,13 @@ void bind_output_series(pybind11::module_& m);
 void bind_thermal_phase_field(pybind11::module_& m);
 
 /**
+ * \brief Bind the `alouette.FissionGas` class. Defined in fission_gas.cxx.
+ *        Must run AFTER bind_model (the class derives from Model).
+ * \param m The pybind11 module to register the class on.
+ */
+void bind_fission_gas(pybind11::module_& m);
+
+/**
  * \brief Register the PySolver class with pybind11. Called by bind_solver
  *        (solver.cxx) but the declaration is here so model.cxx can
  *        reference PySolver in its derived_field method.

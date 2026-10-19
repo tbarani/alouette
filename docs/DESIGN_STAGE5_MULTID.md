@@ -1,0 +1,260 @@
+# Fission gas stage 5: 3D, MPI, registration, restart and output
+
+Base: tbarani/alouette, branch `aagesen-uo2`. Date: 2026-10-19. Status:
+design, before implementation.
+
+The contract is `docs/DESIGN_AAGESEN_UO2.md`, whose stage 5 is "3D/MPI
+decomposition equivalence, one-plane local slabs, restart/output", and
+whose recorded stage-5 list (`docs/DESIGN_FISSION_GAS_PDE.md`) adds "the
+CLI and Python registration" and "the checkpoint and restart coverage for a
+many-field hand-written model". Stage 4 is implemented and gated (see
+`docs/DESIGN_STAGE4_INTERFACE.md`); this note scopes what remains.
+
+## Landing record (2026-10-19)
+
+The Python registration and its gate landed AHEAD of the rest of this
+stage, because the stage-4 example's mirror needs the constructor and a
+council review required the binding to be gated in the same change. The
+model is bound as `alouette.FissionGas`; `tests/test_fission_gas_anchor.cxx`
+writes the IC and the final five fields, and
+`tests/python/fission_gas_equivalence.py` (ctest `fission_gas.python`)
+compares a serial Python run byte for byte, pins the explicit
+`reference_diffusivity_*` path and the refusals, and states that np > 1 is
+NOT covered until the rank-invariance gate below lands. The suite is 153
+entries. The remaining stage-5 entries are `fission_gas.three_d`,
+`fission_gas.rank_invariance_{1,2,4}`, `fission_gas.checkpoint` and
+`fission_gas.cli`: seven new entries, 160 in all.
+
+## What stages 3 and 4 did not cover
+
+The stage-1 and stage-2 gates are single-cell algebra. The stage-3 gate
+runs 2D at np = 1. The stage-4 interface gate is one-dimensional (a
+periodic two-kink cell) plus a 2D lens, both at np = 1. So the model has
+never carried a genuine 3D state, and its fields have never crossed a rank
+boundary. The checkpoints, the output path and the Python binding have
+never seen the model at all. Each of those is a place where a bug is
+invisible to every existing gate, which is why they are the stage.
+
+## The 3D path
+
+Every hook is written for a general dimension (`Runtime::for_each_3d`, the
+`FieldDerivatives` axis loop over `d.dim`, the `source` callback's z), but
+"written for" is not "pinned". Two gates pin it:
+
+1. **The 3D manufactured solution.** The stage-3 MMS is extended to the
+   mode `c = c0 + A cos(kx x) cos(ky y) cos(kz z) exp(-lambda t)`, with the
+   source constructed in the mu form and converted to the c form exactly as
+   the 2D gate does (`S_c = Va chi S_mu`, `S_mu = dmu/dt - D lap mu`, a
+   uniform switching weight). The gate runs 40 steps at `dt` and at
+   `dt/2`, requires the maximum error below `5e-3` and the first-order
+   ratio in `[1.6, 2.5]`, and reports both. This is the gate that exercises
+   the y and z chain-rule terms of the flux; a model that dropped one axis
+   (the F01 class) fails it.
+2. **The exact 3D planar interface.** The stage-4 exact gamma = 3/2 state
+   on a 3D grid, the two interfaces along x, `Ny x Nz` transverse cells.
+   The force against `kappa eta''` cell by cell, `lyapunov()/(Ly Lz) =
+   sigma_GB = 1.5 J/m^2`, and one step stationary. This pins the 3D
+   dealiasing of the eta force and the 3D gradient assembly of the
+   functional at the one state whose value is analytic.
+
+Both run at np = 1.
+
+## The rank invariance, and the checkpoint as the gather
+
+The rank-invariance gate does not hand-reassemble slabs. It uses the
+checkpoint's canonical GLOBAL layout as the gather:
+
+* the np = 1 entry (a ctest fixture setup) evolves the pinned 3D problem
+  for N steps and writes `fission_gas_anchor.h5` with
+  `solver.save_checkpoint`, plus the Lyapunov and the field means as
+  hexfloat (`%a`) in a text file;
+* each np > 1 entry evolves the SAME deterministic problem (the IC is a
+  function of the GLOBAL index, never of the local one), then constructs a
+  second solver with the same model and grid, loads the np = 1 anchor into
+  it, and compares the two solvers' LOCAL slabs byte for byte. Both
+  solvers have the same decomposition, so the comparison is a `memcmp` of
+  their own storage; the load is the gather.
+
+Why this is bit-exact and why it is the right comparison. The FFT layer,
+the model hooks and the integrator are the same objects in the same
+sequence at every np; the only np-dependent input is the decomposition,
+and the M2 gates pin the offset threading. The checkpoint read is itself
+gated (the generic `checkpoint.*` entries), and using it as the gather
+means the gate exercises the cross-np distribution at the same time. A
+tolerance here would hide the `ox0/oy0/oz0` class, which is the bug the
+gate exists for, so the fields are byte-identical.
+
+The ONE non-bit comparison is `lyapunov()`, an `MPI_Allreduce` whose
+summation order changes with np; it is compared to a relative `1e-12`
+against the matrix's own scale, exactly as `m8.rank_invariance` and
+`m4.rank_invariance` do.
+
+**The pinned problem.** A 3D `32 x 32 x 4` grid, `L = (2 pi)^3`, the
+nondimensional parameter set of the stage-3 gate (Va = 1, curvatures 1/4,
+equilibrium 0/1/2, D = 1, L = 1, kappa = 1, m = 1, gamma 0.922/1.5), a
+deterministic order-parameter and composition IC, 20 steps at `dt = 1e-2`.
+`Nz = 4` is deliberate: at np = 4 the backend's single-axis z-split gives
+each rank ONE plane, the "one-plane local slab" the plan names, and the
+test ASSERTS the local z extent is 1 at np = 4 (a decomposition that
+instead split y would silently not test the case). The rank ceiling for
+this grid is `min(Ny Nz, Nx Nz, Nx Ny) = 128 >= 4`.
+
+Entries: `fission_gas.rank_invariance_1` (fixture setup, np = 1),
+`fission_gas.rank_invariance_2`, `fission_gas.rank_invariance_4` (mpirun,
+`LABELS mpi`, `FIXTURES_REQUIRED`), following the `m8.rank_invariance`
+pattern.
+
+## The checkpoint and restart, for the five-field model
+
+The generic checkpoint is field-count-agnostic and model-name-checked, but
+nothing has exercised it with a FIVE-field model, and the ABM history is
+deliberately not stored (the model uses the single-step scheme, so that is
+not a limitation here). The gate:
+
+* `fission_gas.checkpoint` (np = 1): run 10 steps, save A; from the same
+  IC run 20 steps, load the 10-step state, run 10 more, and compare to the
+  straight 20 bit for bit (the single-step scheme restarts exactly); the
+  3D case runs the same leg on the rank-invariance grid. The
+  write-np1/read-np>1 direction is covered by the rank-invariance gate
+  (the anchor is written at np = 1 and read at np = 2 and 4, with the
+  five fields). The write-np>1/read-np1 direction is already gated
+  generically by `checkpoint.*` on a two-field model and is recorded as
+  NOT re-run for the five-field model; the reverse direction is the same
+  HDF5 hyperslab code with a different count.
+
+## The Python registration
+
+`alouette.FissionGas` is added next to `alouette.ThermalPhaseField`, with
+the same rule: the model is hand-written and not in the JSON registry, so
+the constructor is exposed directly, with the parameter struct's fields as
+keyword arguments. The surface:
+
+    model = alouette.FissionGas(
+        phases=3, barrier_coeff=1.0, kappa=1.0,
+        interaction=[[0,0.922,0.922],[0.922,0,1.5],[0.922,1.5,0]],
+        mobility=1.0, stabilization=0.0, atomic_volume=1.0,
+        gas=..., vacancy=...,                # see below
+        diffusivity_gas=1.0, diffusivity_vacancy=1.0,
+        reference_diffusivity_gas=1.0, reference_diffusivity_vacancy=1.0,
+        production_gas=0.0, production_vacancy=0.0)
+
+`interaction` is a `phases x phases` list of lists: the binding checks the
+shape, flattens it row-major, and the model's constructor keeps its
+symmetry and zero-diagonal refusals (surface as `ValueError`). The species
+parameters are FLAT keyword arguments (`gas_curvature_matrix`,
+`gas_curvature_bubble`, `gas_equilibrium_matrix`,
+`gas_equilibrium_bubble`, and the four `vacancy_*` twins): a nested dict
+would add an unchecked shape to the transfer, and this is the same
+argument that decided `ThermalPhaseField`'s flat surface. The derived
+fields (`h`, `mu_g`, `mu_v`, `chi_g`, `chi_v`, `rho_g`, `rho_v`) go through
+the existing `Model.derived_field(name, solver)` binding, so no new field
+code is needed.
+
+The gate `fission_gas.python` is a C++ anchor plus a comparison script,
+the `m8.serial_equivalence` pattern:
+* `test_fission_gas_anchor` constructs the pinned nondimensional model,
+  writes the IC as raw doubles, runs 20 steps, writes the five final
+  fields and prints hexfloat diagnostics (`%a`): the Lyapunov, the field
+  means, and `h`, `mu_g`, `chi_v` at two pinned cells;
+* `tests/python/fission_gas_equivalence.py` loads the IC, constructs the
+  same model through the binding, runs the same schedule, gathers, and
+  compares the fields BYTE FOR BYTE and the diagnostics with
+  `float.fromhex`. The binding adds no arithmetic, so a tolerance would
+  hide the transfer bug (the interaction table's order, the species
+  fields' pairing) that the gate exists for;
+* the refusals: a non-square or asymmetric table, a wrong phase count, a
+  negative curvature, and an unknown derived name map to `ValueError`.
+
+## The CLI registration
+
+A dedicated command, in its own translation unit, rather than a branch
+inside `phase_field_run`:
+
+    alouette fission_gas_run --params <json> [--steps N] [--dt dt]
+        [--out dir] [--snapshot-every N]
+        [--checkpoint f] [--restart f] [--checkpoint-every N]
+
+Why not extend `phase_field_run`: its JSON is a FREE-ENERGY declaration,
+and the M8 `cli_reproduction` gate compares its output bit for bit; a
+branch that changes the shared driver would put that gate at risk for no
+physics. The new command reuses the pieces that are already generic
+(`OutputSeries`, `Solver::save_checkpoint`/`load_checkpoint`, the
+`Runtime`), and shares no code with the free-energy driver.
+
+The params JSON, with every block optional except the grid:
+
+    {
+      "grid": {"Nx": 64, "Ny": 64, "Nz": 1, "Lx": 12, "Ly": 12, "Lz": 1},
+      "params": {
+        "grains": 2, "barrier_coeff": 6.0, "kappa": 0.75,
+        "interaction_bubble": 0.922, "interaction_grain": 1.5,
+        "mobility": 1.0, "stabilization": 2.0, "atomic_volume": 1.0,
+        "gas_curvature_matrix": 1.0, "gas_curvature_bubble": 4.0,
+        "gas_equilibrium_matrix": 0.0, "gas_equilibrium_bubble": 0.5,
+        "vacancy_curvature_matrix": 1.0, ...,
+        "diffusivity_gas": 0.0, ..., "production_gas": 0.0, ...
+      },
+      "initial_condition": {"kind": "bubble_gb", "radius": 1.5},
+      "output": {"label": "fission_gas"}
+    }
+
+The defaults are `kim_parameters(grains)`; the JSON overrides what it
+names, so the SI material and an O(1) nondimensional demo are the same
+code path. Two initial conditions:
+
+* `uniform`: `"values": [..]` in the fixed field order (the order
+  parameters, then c_g, c_v);
+* `bubble_gb`: a flat grain boundary at the middle of the last axis, two
+  grains, and a bubble of radius `radius` in units of `l` centred on the
+  boundary (a circle in 2D, a sphere in 3D). The species fields are set
+  to the Gibbs-Thomson state of that radius, `c_s = c_eq(h) + mu H_s/Va`
+  with `mu = sigma_mb Va / (R sum_s (c_bs - c_ms))`, the same closure the
+  stage-4 bubble gate uses.
+
+The command writes the five fields plus every derived field the model
+answers (`h`, `mu_g`, `mu_v`, `chi_g`, `chi_v`, `rho_g`, `rho_v`) into one
+frame series, and prints the global means and the Lyapunov on rank 0 (the
+collectives stay outside the guard).
+
+The gate `fission_gas.cli` runs the command on a small 2D grid and on a
+small 3D grid, verifies the frames with the REAL VTK reader
+(`scripts/verify_vti.sh`, which checks every declared array comes back),
+requires the seven derived names in the reader's list, and checks the
+restart path (run 5 steps, checkpoint, restart, run 5 more, compare the
+final means to a straight 10-step run).
+
+## The gate list
+
+| gate | what it pins | np |
+|---|---|---|
+| `fission_gas.three_d` | the 3D MMS (all three axes, the source, the order) and the exact 3D interface | 1 |
+| `fission_gas.rank_invariance_1` | the np = 1 anchor (fixture setup) | 1 |
+| `fission_gas.rank_invariance_2/4` | fields BIT-EXACT against the anchor, `lyapunov` to 1e-12, the local z extent 1 at np = 4 | 2, 4 |
+| `fission_gas.checkpoint` | the five-field restart, 2D and 3D, bit-identical; the generic cross-np leg is the rank gate's anchor | 1 |
+| `fission_gas.python` | the binding's transfer: byte-identical against the C++ anchor; the refusals | 1 |
+| `fission_gas.cli` | the command's 2D and 3D frames through the real reader, the derived names, the restart | 1 |
+
+The suite becomes 160 entries (152 + 8: three_d, the two MPI compares, the
+anchor, checkpoint, python, cli).
+
+## What this stage does not claim
+
+No GPU, no 1024-rank weak scaling, no gas release through the periodic
+boundary, no reproduction of the 2019's 3D polycrystal. The CLI is a
+driver, not a calibrated dataset: its defaults are `kim_parameters`, and
+the nondimensional demo numbers are a configuration, not a material. The
+write-np>1/read-np1 direction is recorded as generically gated and not
+re-run for the five-field model. The performance pass (the density-to-flux
+fusion cache, the `Field::host()` slab hoist, the kernel hot variant)
+remains recorded as follow-up work; 3D makes it more valuable, not less,
+and it is not a stage-5 gate.
+
+## Open items carried past stage 5
+
+* The coupled dissipation rate and the production's dealiasing (stage-3
+  records).
+* The spatially varying manufactured source.
+* The performance pass above.
+* Stage 6: the 2019's own parameter set, the coverage and saturation
+  cases, and the Eq. (1) vs Eq. (23) question (resolved in stage 4: Eq.
+  (23) is Eq. (1)'s derivative).

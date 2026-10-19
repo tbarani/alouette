@@ -243,7 +243,11 @@ defensible gold reference rather than a measured one.
    mu c/va`, pinned transitively by the stage-2 G8 Legendre identity and
    the `mu = 0` canary). The profile is relaxed with the model's own eta
    dynamics: `S = 2`, `dt = 1e-8 s`, stopping when the largest per-step
-   eta change falls below `1e-14` (186 steps measured). The measured
+   eta change falls below `1e-14` (188 steps measured; the count moved by two
+   when the factory's vacancy equilibrium was corrected, because the
+   projected `c_v = fl(h*0.546)` leaves a roundoff residue that the
+   `omega` prefactors amplify by `c_b k_b ~ 5e10`; the gated energies are
+   bit-identical). The measured
    `sigma_mb` is compared with `g(0.922) sqrt(kappa m) = 1.1670549395
    J/m^2` to `1e-6` relative; the measured agreement is 9.4e-10 relative,
    and the gold records both. The Young semi-dihedral angle 50.0108
@@ -315,7 +319,7 @@ through the `eta_b = 1/2` contour of the upper surface away from the tip:
 | larger | 2.0 l | 51.699 deg | 53.919 deg | 900 |
 
 Against Young's `acos(sigma_mm/(2 sigma_mb)) = 50.011` degrees from the
-model's own two interface energies. The two sizes agree within 0.65
+model's own two interface energies. The two sizes agree within 0.63
 degrees, and the gate requires 2 degrees from Young: the measured
 systematic (about +1 degree for the circle fit) is the diffuse triple-line
 core, and the tip reading is biased a further +2.8 degrees by the same
@@ -335,19 +339,6 @@ interface: that is pinned by the stage-2 G5/G8 and the stage-3 assembly
 gate instead. The 70.09-degree angle of the `gamma = 11.2` case is checked
 through the reference arithmetic, not through the model's own lens (the 2D
 gate runs at `gamma = 0.922` only).
-
-### What the gates do not claim
-
-No nucleation, no gas release, no elastic coupling, no reproduction of the
-2019's 3D polycrystal. The bubble is held at the coexistence chemical
-potential, not at a finite gas pressure; the gate is about the interface
-energies and the angle, and the size is a zero mode of the eta dynamics at
-`mu = 0`. At `mu = 0` the `h_eta (omega_b - omega_m)` coupling vanishes
-identically, so the interface gates never exercise it: it is pinned by the
-stage-2 G5/G8 and the stage-3 assembly gate instead. The 70.09-degree angle
-of the `gamma = 11.2` case is checked through the reference arithmetic,
-not through the model's own lens (the 2D gate runs at `gamma = 0.922`
-only).
 
 ## The corrections the branch needs, in order
 

@@ -32,9 +32,9 @@ microstructure input (the Mérope path, pre-M5) is implemented, gated and bound 
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 152/152 in the default
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 153/153 in the default
 tree (the two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18
-audit-fix gates + the six fission-gas gates of the `aagesen-uo2` branch; the MGIS entries
+audit-fix gates + the seven fission-gas gates of the `aagesen-uo2` branch; the MGIS entries
 do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a
 separate `build-mgis/`) was 152/152 at the M6 close and has NOT been re-configured or re-run
 on the fission-gas branch: rebuild it and expect 158 before quoting a number for it. Zero
@@ -229,7 +229,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 152 tests, ~15 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 153 tests, ~15 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -243,8 +243,8 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
 - **The MGIS variant (M5, `ALOUETTE_WITH_MGIS`)**: a SEPARATE tree —
   `cmake -S . -B build-mgis -DCMAKE_BUILD_TYPE=Release -DALOUETTE_WITH_MGIS=ON && cmake --build build-mgis -j8` —
   then the same two-phase suite there (152 entries at the M6 close; the fission-gas work
-  adds six, so a fresh configure gives 158: the six MGIS gates plus the rest, the four
-  behaviours compiled at build time). The default tree stays OFF (152; OFF means
+  adds seven, so a fresh configure gives 159: the six MGIS gates plus the rest, the four
+  behaviours compiled at build time). The default tree stays OFF (153; OFF means
   nothing — no materials/, no behaviours, no MGIS ctest entries).
   `./scripts/report_m5.sh [build-dir]` writes `m5_results.json` for either tree.
 
@@ -1163,11 +1163,15 @@ the review: it found a live bug that five gates missed, and says why.
   `src/models/FissionGas.cxx`): a new KIND of PDE is a class, not a JSON.
   It is NOT in the free-energy registry and is not exposed from the CLI or
   the Python binding.
-- The gates are `fission_gas.{thermodynamics,interpolation,gates,interface,bubble_gb,codegen_baseline}`
+- The gates are `fission_gas.{thermodynamics,interpolation,gates,interface,bubble_gb,python,codegen_baseline}`
   (`ctest -R fission_gas`). Stage 4 is implemented (the planar interface
   energy, the third phase, the width convergence, and the 2D bubble on a
   grain boundary); `docs/DESIGN_STAGE4_INTERFACE.md` has the measured
-  numbers and the open list.
+  numbers and the open list. The model is bound as `alouette.FissionGas`
+  (the constructor's defaults ARE `kim_parameters(1)`, pinned by the C++
+  factory gate G0); `fission_gas.python` compares a serial Python run BYTE
+  for byte against `tests/test_fission_gas_anchor.cxx`. The CLI does not
+  run it yet (stage 5).
   `scripts/check_fission_gas_baseline.sh` pins the two generated headers by
   sha256; an intended codegen change re-records it with `--update` and says
   why in the commit, as the free-energy baseline does.
@@ -1210,7 +1214,12 @@ the review: it found a live bug that five gates missed, and says why.
   branch that a source claim was rebuilt from a text extraction; read the
   typeset equations (or the PDF's glyphs) before changing a kernel, and
   when a formula is corrected, the correction needs its own analytic
-  anchor before the code moves.
+  anchor before the code moves. **A factory is a callable too**: the
+  `kim_parameters()` regression (the vacancy bubble equilibrium was 0.454
+  instead of Kim's 0.546 for two stages) survived every gate because each
+  one either set its own species or read a ratio that is
+  `delta_c`-insensitive; G0 in `fission_gas.gates` now pins the factory
+  against Kim's Table 1, including the `c_gb,eq + c_vb,eq == 1` edge.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 

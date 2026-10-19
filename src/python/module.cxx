@@ -219,6 +219,7 @@ PYBIND11_MODULE(alouette, m) {
   alouette::python::bind_thermal_cell(m);  // after Grid: __init__ takes a Grid
   alouette::python::bind_model(m);
   alouette::python::bind_thermal_phase_field(m);  // after Model
+  alouette::python::bind_fission_gas(m);          // after Model
   alouette::python::bind_solver(m);
   alouette::python::bind_output_series(m);
 

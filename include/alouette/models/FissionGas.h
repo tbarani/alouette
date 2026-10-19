@@ -153,10 +153,13 @@ struct FissionGasParams {
   double stabilization{0.0};
   /// The atomic volume Va [m^3].
   double atomic_volume{4.09e-29};
-  /// The gas species (Kim: matrix 0, bubble 0.454).
+  /// The gas species. Kim's bubble equilibrium is 0.454; the matrix value
+  /// is the small-concentration stand-in (Kim lists exp(-3 eV/kT), and the
+  /// factory deliberately does not hardcode a temperature).
   FissionGasSpecies gas{};
-  /// The vacancy species (Kim: matrix 0, bubble 0.546; the two bubble
-  /// equilibrium fractions sum to one along the bubble's Vac-Xe edge).
+  /// The vacancy species. Kim's bubble equilibrium is 0.546; the two
+  /// bubble fractions sum to one along the bubble's Vac-Xe edge. The
+  /// matrix value is the small-concentration stand-in (see `gas`).
   FissionGasSpecies vacancy{2.57e9, 9.0e10, 0.0, 0.546};
   /// The gas diffusivity D_g [m^2/s].
   double diffusivity_gas{6.4e-21};
@@ -328,6 +331,14 @@ class FissionGas : public Model {
    * and `l = 480 nm`. Those two invert 2019 Eqs. (16)-(17): the
    * grain-grain interface energy is `(sqrt(2)/3) sqrt(kappa m) = 1.5
    * J/m^2` exactly.
+   *
+   * The factory also sets the SPECIES parabolas, because a caller that
+   * gets the struct defaults would otherwise run a vacancy bubble
+   * equilibrium of 0.454 instead of 0.546 (a 10% error in the
+   * Gibbs-Thomson closure, invisible to the angle gates). The matrix
+   * equilibrium stays at the small-concentration stand-in 0; Kim's table
+   * lists exp(-3 eV/kT), which needs a temperature and is stage 6's
+   * parameter set.
    *
    * \param grains The number of grains; at least one.
    * \return The parameter set.
