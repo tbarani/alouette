@@ -385,3 +385,17 @@ STILL OPEN IN STAGE 3:
 * The model is not in the JSON registry (it is not a free-energy
   declaration) and is not exposed from the CLI or the Python binding. The
   stage-2 oracle's question about registration stands open.
+
+THE NEXT STAGES' GATE LISTS, recorded now rather than improvised later.
+Stage 4 (planar interface, interface energies, the bubble on a grain
+boundary, the dihedral convention, the width convergence, the third phase)
+needs: the planar interface's energy against the 2019's Eq. (15) relation
+`sigma_ij = g(m_ij) sqrt(2 kappa)`, the per-phase barrier offset
+`1/4 - m_i/4` carried explicitly, the bubble-on-a-boundary geometry, and
+the grain-grain `gamma` factor-2 question settled against the source. Stage
+5 (3D and MPI) needs: the CLI and Python registration, the checkpoint and
+restart coverage for a many-field hand-written model (nothing pins that
+today: the `name()` and the per-field datasets should work generically, but
+that is UNVERIFIED), the one-plane local slabs, and the output path. Stage 6
+needs: the 2019's own parameter set (recorded in the plan), the Eq. (1)
+versus Eq. (23) discrepancy, and the coverage and saturation cases.

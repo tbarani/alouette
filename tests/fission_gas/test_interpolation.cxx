@@ -326,6 +326,21 @@ int main() {
       close(grain.state.h, 0.0, 0.0, "G2 grain h");
       close(grain.eta_force[0], 0.0, 0.0, "G2 grain force_0");
       close(grain.eta_force[1], 0.0, 0.0, "G2 grain force_1");
+      // The pure GRAIN with a DISTINCT barrier coefficient. The pure-phase
+      // barrier is 1/4 - m_i/4, so it is NOT zero and it differs from
+      // phase to phase: with a per-phase coefficient the additive constant
+      // no longer cancels the well minimum, and that offset is a real
+      // energy offset that stage 4's interface energies have to carry. The
+      // uniform fixture above cannot see it.
+      const std::vector<double> distinct{3.0, 7.0};
+      const auto grain_distinct =
+          evaluate(std::vector<double>{0.0, 1.0}, gamma, distinct, 0.2, 0.3);
+      close(grain_distinct.state.barrier, 0.25 + 7.0 * (0.25 - 0.5), 2e-15,
+            "G2 pure grain barrier with a distinct coefficient");
+      const auto bubble_distinct =
+          evaluate(std::vector<double>{1.0, 0.0}, gamma, distinct, 0.2, 0.3);
+      close(bubble_distinct.state.barrier, 0.25 + 3.0 * (0.25 - 0.5), 2e-15,
+            "G2 pure bubble barrier with a distinct coefficient");
     }
 
     // ---- G3: the pair-counting anchor ----------------------------------

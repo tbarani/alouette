@@ -299,12 +299,14 @@ void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
           eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
           p_.barrier_coeff.data(), gas, vacancy, c_gas, c_vacancy,
           p_.atomic_volume, h_eta, dbarrier, force);
-      const double omega_gap = composite.omega_bubble - composite.omega_matrix;
       // The order parameter: the barrier's partial plus the switching
       // derivative times the grand-potential gap, at FIXED chemical potential.
       for (int p = 0; p < n_eta; ++p) {
+        // The kernel assembles the force (the barrier's partial plus the
+        // switching derivative times the grand-potential gap); the model
+        // only scales it by the mobility.
         N[static_cast<std::size_t>(p)].get().host(i, j, k) =
-            -p_.mobility * (dbarrier[p] + h_eta[p] * omega_gap);
+            -p_.mobility * force[p];
       }
       // The inventory fields: the PRODUCTION only, switched by the matrix
       // weight. The transport is in the flux.
@@ -344,7 +346,6 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
     double eta[max_phases];
     double h_eta[max_phases];
     double dbarrier[max_phases];
-    double force[max_phases];
     for (int p = 0; p < n_eta; ++p) {
       eta[p] = u[static_cast<std::size_t>(p)].get().host(i, j, k);
     }
@@ -354,8 +355,6 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
     const auto state = alouette::fission_gas::evaluate_interpolation(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
         p_.barrier_coeff.data(), h_eta, dbarrier);
-    (void)force;  // the interpolation does not produce a force; the flux
-                  // does not need one
     const auto gas_state = alouette::fission_gas::evaluate_species(
         state.h, c_gas, p_.atomic_volume, gas.k_matrix, gas.k_bubble,
         gas.c_matrix_eq, gas.c_bubble_eq);
@@ -515,7 +514,9 @@ void FissionGas::source(int field, const SpectralGrid2D& grid, double t,
                          const double y = grid.dy * (grid.oy0 + ijk.j);
                          const double z = grid.dz * (grid.oz0 + ijk.k);
                          double value = 0.0;
-                         p_.manufactured_source(field, x, y, z, t, value);
+                         if (!p_.manufactured_source(field, x, y, z, t, value)) {
+                           value = 0.0;  // the callback does not provide it
+                         }
                          out.host(ijk.i, ijk.j, ijk.k) = value;
                        });
 }

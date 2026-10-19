@@ -669,6 +669,13 @@ int run() {
             a < 3 ? params.kappa[static_cast<std::size_t>(a)] : 0.0;
         require(model.gradient_coeff(a) == expected, "G7 the gradient coefficient");
       }
+      // The stabilization: the order parameters' nonlinear term, and none
+      // for the inventory fields (their stiff part is already implicit).
+      for (int a = 0; a < 5; ++a) {
+        const double expected = a < 3 ? config.stabilization : 0.0;
+        require(model.stabilization(a) == expected,
+                "G7 the stabilization");
+      }
     }
 
     // ---- G6: the source-free dissipation --------------------------------
@@ -718,14 +725,16 @@ int run() {
         require(previous < initial, "G6 the frozen functional must decrease");
       }
       // (b) The coupled case: the net change must be a decrease, at a dt
-      // where the discretisation's artefact is below the dissipation. The
-      // artefact is MEASURED: the reference split's two halves cancel only
-      // up to O(dt), and the residual (D_ref/va) int grad mu . grad c has no
-      // sign, so at dt = 5e-3 the discrete functional turns around after
-      // five steps (6.554 -> 5.917 -> 7.435 over twenty steps) while at
-      // dt = 5e-4 it decreases throughout (6.509 -> 6.103). The
-      // stabilisation is NOT the cause: S = 0 and S = 1 give the same
-      // trajectory to five digits.
+      // at a dt where the discretisation's error is small. An earlier
+      // version of this gate recorded a "discretisation artefact" here: the
+      // functional was not monotone at dt = 5e-3 and the turn-around was
+      // blamed on the reference split. That measurement was taken with a
+      // DEFECTIVE kernel live -- the generated kernel accumulated into an
+      // uninitialised buffer, so the eta force carried the previous cell's
+      // derivative -- and the attribution was an artefact of the defect. On
+      // the fixed kernel the functional decreases at EVERY step at
+      // dt = 5e-3 (6.554 -> 4.877 over twenty steps) and at dt = 5e-4, and
+      // the gate asserts the per-step decrease rather than a net one.
       {
         Config config;
         config.mobility = 1.0;
