@@ -155,6 +155,10 @@ double reference_energy(const std::vector<double>& eta,
 
 }  // namespace
 
+/**
+ * \brief The stage-2 gate: the switching weight, the barrier and the force.
+ * \return 0 when every check passed, 1 on the first failure.
+ */
 int main() {
   using alouette::fission_gas::evaluate_composite;
   using alouette::fission_gas::evaluate_interpolation;

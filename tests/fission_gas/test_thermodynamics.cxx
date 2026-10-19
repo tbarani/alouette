@@ -26,6 +26,10 @@ void require(bool value, const char* name) {
 }
 }
 
+/**
+ * \brief The stage-1 gate: the species thermodynamics, independently gated.
+ * \return 0 when every check passed, 1 on the first failure.
+ */
 int main() {
   using alouette::fission_gas::evaluate_species;
   try {
