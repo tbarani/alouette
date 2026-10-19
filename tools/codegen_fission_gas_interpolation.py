@@ -171,32 +171,49 @@ def derive_switching():
 def derive_barrier():
     """Derive the barrier terms and their partials.
 
-    The barrier is the 2019 original's Eq. (1) with the two thermodynamic
-    phases of Kim's Eq. (7):
+    The barrier is the 2019 original's Eq. (1), which Kim's Eq. (7)
+    reproduces:
 
-        B = sum_i m_i (eta_i^4/4 - eta_i^2/2) + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4
+        B = m [ sum_i (eta_i^4/4 - eta_i^2/2)
+                + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4 ]
 
-    The barrier coefficient is per phase and multiplies the single-term sum
-    only; the pair terms carry their own interaction coefficient. The
-    partials are SymPy derivatives of those terms, and the emission puts the
-    pair contribution into per-index accumulators.
+    ONE scalar m multiplies the WHOLE bracket, pair terms and 1/4
+    included; `m` is "a constant free energy barrier coefficient" (2019
+    p. 36) and "a scalar weight" (Kim Eq. 7), and gamma is dimensionless.
+    The bracket is what the sources print: the 2019 Eq. (1)'s '[' opens
+    after m and closes after the 1/4, and Eq. (23) is its derivative,
+    m (eta^3 - eta + 2 eta sum gamma eta^2). The stage-2 reading that put
+    the pair terms outside m and gave every phase its own coefficient was
+    wrong; docs/DESIGN_STAGE4_INTERFACE.md records the evidence.
 
-    :return: A tuple of the emitted term expressions and their partials.
+    The inner terms are emitted WITHOUT m, accumulated into one inner
+    barrier and then multiplied by m once (and the partials likewise), so
+    the emitted arithmetic matches the bracket.
+
+    :return: A tuple of the inner term expressions and their partials.
     """
     eta_x = sp.Symbol('cg_eta_x', real=True)
     eta_y = sp.Symbol('cg_eta_y', real=True)
-    coeff = sp.Symbol('cg_coeff', real=True)
     interaction = sp.Symbol('cg_interaction', real=True)
 
-    single = coeff * (eta_x**4 * 0.25 - eta_x**2 * 0.5)
+    single = eta_x**4 * 0.25 - eta_x**2 * 0.5
     single_d = sp.simplify(sp.diff(single, eta_x))
     pair = interaction * eta_x**2 * eta_y**2
     pair_dx = sp.simplify(sp.diff(pair, eta_x))
     pair_dy = sp.simplify(sp.diff(pair, eta_y))
-    _require(sp.simplify(single_d - coeff * (eta_x**3 - eta_x)) == 0,
+    _require(sp.simplify(single_d - (eta_x**3 - eta_x)) == 0,
              'the barrier single-term derivative is not what the algebra says')
     _require(sp.simplify(pair_dx - 2 * interaction * eta_x * eta_y**2) == 0,
              'the barrier pair derivative is not what the algebra says')
+    # The source's own derivative form, checked as a whole: the partial of
+    # the two-field barrier is eta_x^3 - eta_x + 2 eta_x gamma eta_y^2.
+    barrier_two = (single + 0.25
+                   + interaction * eta_x**2 * eta_y**2
+                   + eta_y**4 * 0.25 - eta_y**2 * 0.5)
+    _require(sp.simplify(sp.diff(barrier_two, eta_x)
+                         - (eta_x**3 - eta_x
+                            + 2 * interaction * eta_x * eta_y**2)) == 0,
+             'the barrier partial is not the source derivative form')
     return (sp.expand_power_base(single, force=True),
             sp.expand_power_base(single_d, force=True),
             sp.expand_power_base(pair, force=True),
@@ -246,7 +263,7 @@ def check_fixed_mu_identity():
     """
     expressions, symbols = thermodynamics.species_expressions()
     phases = sp.symbols('cg_e0 cg_e1 cg_e2', real=True)
-    barrier_coeff = sp.symbols('cg_m0 cg_m1 cg_m2', real=True)
+    barrier_coeff = sp.Symbol('cg_m', positive=True)
     interaction = sp.symbols('cg_g01 cg_g02 cg_g12', real=True)
     va = sp.Symbol('cg_va', positive=True)
     c_gas = sp.Symbol('cg_c_gas', real=True)
@@ -258,12 +275,12 @@ def check_fixed_mu_identity():
 
     q = phases[0]**2 + phases[1]**2 + phases[2]**2
     h = phases[0]**2 / q
-    barrier = (sp.Rational(1, 4)
-               + sum(barrier_coeff[i] * (phases[i]**4 / 4 - phases[i]**2 / 2)
-                     for i in range(3))
-               + interaction[0] * phases[0]**2 * phases[1]**2
-               + interaction[1] * phases[0]**2 * phases[2]**2
-               + interaction[2] * phases[1]**2 * phases[2]**2)
+    barrier = barrier_coeff * (
+        sp.Rational(1, 4)
+        + sum(phases[i]**4 / 4 - phases[i]**2 / 2 for i in range(3))
+        + interaction[0] * phases[0]**2 * phases[1]**2
+        + interaction[1] * phases[0]**2 * phases[2]**2
+        + interaction[2] * phases[1]**2 * phases[2]**2)
 
     def species(c):
         """Return the stage-1 quantities of one species at the state."""
@@ -380,7 +397,6 @@ def generate():
         'cg_q': 'q',
         'cg_eta_x': 'eta[i]',
         'cg_eta_y': 'eta[j]',
-        'cg_coeff': 'barrier_coeff[i]',
         'cg_interaction': 'interaction',
         'cg_barrier_partial': 'dbarrier_deta[k]',
         'cg_switching_partial': 'h_eta[k]',
@@ -414,10 +430,10 @@ INTERPOLATION_BODY = r'''  if (count < 2)
     if (!std::isfinite(eta[i]))
       throw std::invalid_argument(
           "fission-gas interpolation: non-finite order parameter");
-    if (!std::isfinite(barrier_coeff[i]))
-      throw std::invalid_argument(
-          "fission-gas interpolation: non-finite barrier coefficient");
   }
+  if (!std::isfinite(barrier_coeff))
+    throw std::invalid_argument(
+        "fission-gas interpolation: non-finite barrier coefficient");
   for (std::size_t i = 0; i < count; ++i) {
     if (!std::isfinite(gamma[i * count + i]))
       throw std::invalid_argument(
@@ -448,20 +464,29 @@ INTERPOLATION_BODY = r'''  if (count < 2)
   state.h = @H@;
   for (std::size_t k = 0; k < count; ++k)
     h_eta[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
-  double barrier = kBarrierConstant;
+  // The bracket of Eq. (1): the inner barrier with no m in it. The single
+  // and pair terms are accumulated here, then multiplied by the scalar m
+  // ONCE, so the emitted arithmetic matches the printed bracket. The
+  // single-term pass ASSIGNS dbarrier_deta, so a caller may hand over
+  // uninitialised storage: the pair pass then accumulates on written
+  // values. (The stage-2 defect was exactly an accumulating single pass
+  // over an uninitialised buffer; the stage-2 gate's NaN prefill pins it.)
+  double barrier_inner = kBarrierConstant;
   for (std::size_t i = 0; i < count; ++i) {
-    barrier += @SINGLE@;
+    barrier_inner += @SINGLE@;
     dbarrier_deta[i] = @SINGLE_D@;
   }
   for (std::size_t i = 0; i < count; ++i) {
     for (std::size_t j = i + 1; j < count; ++j) {
       const double interaction = gamma[i * count + j];
-      barrier += @PAIR@;
+      barrier_inner += @PAIR@;
       dbarrier_deta[i] += @PAIR_DX@;
       dbarrier_deta[j] += @PAIR_DY@;
     }
   }
-  state.barrier = barrier;
+  state.barrier = barrier_coeff * barrier_inner;
+  for (std::size_t k = 0; k < count; ++k)
+    dbarrier_deta[k] *= barrier_coeff;
   if (!std::isfinite(state.h) || !std::isfinite(state.barrier))
     throw std::overflow_error(
         "fission-gas interpolation: non-finite result");
@@ -536,12 +561,19 @@ HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The barrier is
  *
- *   B = sum_i m_i (eta_i^4/4 - eta_i^2/2) + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4
+ *   B = m [ sum_i (eta_i^4/4 - eta_i^2/2)
+ *           + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4 ]
  *
- * with a barrier coefficient PER PHASE and an interaction coefficient per
- * pair. The plan's earlier "m g" folded the pair terms into the
- * multiplication; both sources put the barrier coefficient on the
- * single-term sum only.
+ * with ONE scalar barrier coefficient m [J/m^3] and a dimensionless
+ * interaction coefficient per pair. This is the sources' bracket: the
+ * 2019 Eq. (1) opens '[' after m and closes it after the 1/4, Kim's
+ * Eq. (7) is the same object, and the 2019 Eq. (23) differentiates it as
+ * m (eta^3 - eta + 2 eta sum gamma eta^2). The stage-2 revision that put
+ * the pair terms outside m and gave each phase its own coefficient was a
+ * misreading; docs/DESIGN_STAGE4_INTERFACE.md has the page-level evidence.
+ *
+ * Because m multiplies the 1/4 too, the barrier is EXACTLY zero at every
+ * pure phase, for any interaction table: B(pure) = m (1/4 - 1/2 + 1/4) = 0.
  */
 #pragma once
 #include "fission_gas_thermodynamics.h"
@@ -557,15 +589,13 @@ namespace alouette::fission_gas {
 inline constexpr std::size_t kBubbleIndex = 0;
 
 /**
- * \brief The additive constant of the barrier, Kim's Eq. (7).
+ * \brief The additive constant INSIDE the barrier bracket, Eq. (1).
  *
- * It is a convention, not physics: it drops out of every barrier derivative
- * and it shifts the barrier as a whole. It is NOT the value that makes the
- * barrier vanish at a pure phase: with a PER-PHASE barrier coefficient the
- * pure-phase barrier is 1/4 - m_i/4, which is not zero and differs from
- * phase to phase. The constant cancels the well minimum only in the
- * shared-coefficient construction, and the per-phase offset it leaves
- * behind is a real energy offset that stage 4 has to carry.
+ * It is m/4, not 1/4: the 2019 Eq. (1) and Kim's Eq. (7) put it inside the
+ * bracket that m multiplies, and the 2020 paper's prose says so ("the third
+ * term (m/4) is added to make the homogeneous free energy density equal to
+ * 0 within grain interiors"). It is what makes the barrier vanish at every
+ * pure phase; it drops out of every barrier derivative.
  */
 inline constexpr double kBarrierConstant = 0.25;
 
@@ -581,7 +611,7 @@ inline constexpr double kBarrierConstant = 0.25;
 struct InterpolationState {
   double q; ///< Sum of the squared order parameters.
   double h; ///< Bubble switching weight, in [0,1] by construction.
-  double barrier; ///< The barrier B, with the per-phase and per-pair weights.
+  double barrier; ///< The barrier B, with the scalar m and the pair weights.
 };
 
 /**
@@ -631,7 +661,7 @@ struct CompositeState {
  * \param count The number of order parameters, at least two.
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
- * \param barrier_coeff The barrier coefficient of each phase.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
  * \param h_eta Output: the partial derivative dh/deta_k, count entries.
  * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
  *        entries.
@@ -642,7 +672,7 @@ struct CompositeState {
  */
 inline InterpolationState evaluate_interpolation(
     const double* eta, std::size_t count, const double* gamma,
-    const double* barrier_coeff, double* h_eta, double* dbarrier_deta) {
+    double barrier_coeff, double* h_eta, double* dbarrier_deta) {
 @INTERPOLATION@
 }
 
@@ -658,7 +688,7 @@ inline InterpolationState evaluate_interpolation(
  * \param count The number of order parameters, at least two.
  * \param gamma The interaction table, count x count, row major, symmetric
  *        with a zero diagonal.
- * \param barrier_coeff The barrier coefficient of each phase.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
  * \param gas The parameters of the gas species.
  * \param vacancy The parameters of the vacancy species.
  * \param c_gas The gas site fraction.
@@ -675,7 +705,7 @@ inline InterpolationState evaluate_interpolation(
  */
 inline CompositeState evaluate_composite(
     const double* eta, std::size_t count, const double* gamma,
-    const double* barrier_coeff, const SpeciesParameters& gas,
+    double barrier_coeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
 @COMPOSITE@

@@ -262,7 +262,11 @@ inside the 2019 paper itself, the c-form versus mu-form equivalence (which
 has no gate, because at a frozen uniform switching weight the two forms are
 the same equation by construction), the production's dealiasing, and the
 grain-grain `gamma` factor-2 question. Those are stage-4 and stage-6
-items, and the council's own residual-risk list says so.
+items, and the council's own residual-risk list says so. (Stage 4 settled
+all four: Eq. (23) IS Eq. (1)'s derivative, the c/mu equivalence is a stage-3
+recorded limitation, the dealiasing is still recorded open, and the
+factor-2 question dissolved into a text-extraction artefact. See
+`docs/DESIGN_STAGE4_INTERFACE.md`.)
 
 ## Review outcome (2026-10-19)
 
@@ -420,7 +424,7 @@ STILL OPEN IN STAGE 3:
 * The SPATIAL part of the eta equation has no analytic reference in the
   gate. The assembly gate (G7) pins the model's force, density, symbols and
   gradient coefficients against the kernel, on a non-uniform state with
-  unequal per-phase coefficients; what it does not pin is the eta
+  unequal interaction entries; what it does not pin is the eta
   equation's interaction with the Laplacian, which is the framework
   integrator's business (gated elsewhere) rather than the model's.
 * The manufactured gate uses a spatially UNIFORM switching weight, because
@@ -441,13 +445,40 @@ STILL OPEN IN STAGE 3:
 THE NEXT STAGES' GATE LISTS, recorded now rather than improvised later.
 Stage 4 (planar interface, interface energies, the bubble on a grain
 boundary, the dihedral convention, the width convergence, the third phase)
-needs: the planar interface's energy against the 2019's Eq. (15) relation
-`sigma_ij = g(m_ij) sqrt(2 kappa)`, the per-phase barrier offset
-`1/4 - m_i/4` carried explicitly, the bubble-on-a-boundary geometry, and
-the grain-grain `gamma` factor-2 question settled against the source. Stage
+was implemented after a source re-read that corrected this note's own
+premises: Eq. (15) is `sigma_ij = g(gamma_ij) sqrt(kappa m)` (not
+`sqrt(2 kappa)`), the barrier has ONE scalar `m` multiplying the whole
+bracket (there is no per-phase offset; the pure-phase barrier is zero), and
+the grain-grain `gamma` is 1.5 in both papers (there is no factor 2). The
+design, the gates and the measured numbers are
+`docs/DESIGN_STAGE4_INTERFACE.md`. Stage
 5 (3D and MPI) needs: the CLI and Python registration, the checkpoint and
 restart coverage for a many-field hand-written model (nothing pins that
 today: the `name()` and the per-field datasets should work generically, but
 that is UNVERIFIED), the one-plane local slabs, and the output path. Stage 6
 needs: the 2019's own parameter set (recorded in the plan), the Eq. (1)
 versus Eq. (23) discrepancy, and the coverage and saturation cases.
+
+## Stage-4 outcome (2026-10-19)
+
+The stage-4 design is `docs/DESIGN_STAGE4_INTERFACE.md`, and it starts from
+a source re-read that corrected the stage-2 barrier reading (one scalar
+`m`, the pair terms inside it, one scalar `kappa`, no pure-phase offset)
+and dissolved the grain-grain factor-2 question. The two new gates are in
+the default suite:
+
+* `fission_gas.interface` (`tests/test_fission_gas_interface.cxx`, 6.6 s):
+  the exact `gamma = 3/2` planar interface (force against `kappa eta''`,
+  `lyapunov()/2 = 1.5 J/m^2` exactly, one step stationary to 7.7e-12), the
+  general-gamma energies 1.167055 (0.922), 2.202796 (11.2) against the
+  independently solved geodesic, the third-phase indexing, and the width
+  convergence (5.8e-5, 6.2e-11, 1.5e-16, 4.4e-16 at 128/256/512/1024).
+* `fission_gas.bubble_gb` (`tests/test_fission_gas_bubble.cxx`, 39.5 s):
+  a 2D bubble on a grain boundary, relaxed under the Gibbs-Thomson closure
+  (a `mu = 0` bubble collapses before the lens forms, which the design note
+  records), the circle-fit semi-dihedral angle 51.06 and 51.70 degrees at
+  two sizes against Young's 50.01.
+
+The suite is 152 entries. The stage-3 dissipation numbers were re-measured
+and are unchanged: that gate runs at `m = 1`, where the two barrier
+readings coincide.

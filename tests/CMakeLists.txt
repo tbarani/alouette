@@ -550,6 +550,30 @@ add_dependencies(test_fission_gas_interpolation alouette_core)
 add_test(NAME fission_gas.interpolation COMMAND test_fission_gas_interpolation)
 set_tests_properties(fission_gas.interpolation PROPERTIES TIMEOUT 60)
 
+# --- the fission-gas stage-4 gates: the interface ---------------------------
+# The planar interface energy against the 2019 Eq. (15), the exact gamma =
+# 3/2 anchor, the general-gamma references (computed independently by
+# tools/fission_gas_interface_reference.py), the third phase and the width
+# convergence. The gate runs in SI with Kim's parameters, because the
+# numbers it checks (sigma_mm = 1.5 J/m^2, sigma_mb = 1.167 J/m^2) are the
+# material's. See docs/DESIGN_STAGE4_INTERFACE.md.
+add_executable(test_fission_gas_interface
+               test_fission_gas_interface.cxx)
+target_link_libraries(test_fission_gas_interface PRIVATE alouette_core)
+add_dependencies(test_fission_gas_interface alouette_core)
+add_test(NAME fission_gas.interface COMMAND test_fission_gas_interface)
+set_tests_properties(fission_gas.interface PROPERTIES TIMEOUT 300)
+
+# The stage-4 bubble on a grain boundary: the dihedral angle against Young's
+# relation, with the interface energies the model itself produces. It runs
+# in SI with Kim's constants and relaxes a deliberately wrong (90 degree)
+# circular cap toward the lens. See docs/DESIGN_STAGE4_INTERFACE.md.
+add_executable(test_fission_gas_bubble test_fission_gas_bubble.cxx)
+target_link_libraries(test_fission_gas_bubble PRIVATE alouette_core)
+add_dependencies(test_fission_gas_bubble alouette_core)
+add_test(NAME fission_gas.bubble_gb COMMAND test_fission_gas_bubble)
+set_tests_properties(fission_gas.bubble_gb PROPERTIES TIMEOUT 600)
+
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
 # np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently

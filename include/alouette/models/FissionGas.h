@@ -11,7 +11,7 @@
  * UO2 nuclear fuel", in the equation form summarized by Kim et al.,
  * Materials Theory 6:7 (2022):
  *
- *   d_t eta_i = L kappa_i lap eta_i - L [ dB/deta_i + h_eta_i (omega_b - omega_m) ]
+ *   d_t eta_i = L kappa lap eta_i - L [ dB/deta_i + h_eta_i (omega_b - omega_m) ]
  *   d_t c_s   = div( Va D_s chi_s grad mu_s ) + Va s_s0 (1 - h)
  *
  * with the order parameters `eta` (the bubble at index 0, then the grains),
@@ -121,10 +121,29 @@ struct FissionGasSpecies {
  * docs/DESIGN_AAGESEN_UO2.md for stage 6.
  */
 struct FissionGasParams {
-  /// The barrier coefficient of each phase [J/m^3], the bubble first.
-  std::vector<double> barrier_coeff;
-  /// The gradient coefficient of each phase [J/m], the bubble first.
-  std::vector<double> kappa;
+  /**
+   * \brief The number of order parameters: the bubble and the grains.
+   *
+   * The bubble is index 0 and the grains follow (the sources' convention).
+   * The interaction table is `phases x phases`. This used to be inferred
+   * from the length of `barrier_coeff`; the sources have a SINGLE scalar
+   * barrier coefficient (2019 Eq. (1), Kim Eq. (7)), so the count is
+   * explicit.
+   */
+  std::size_t phases{2};
+  /**
+   * \brief The scalar barrier coefficient m [J/m^3].
+   *
+   * The 2019 Eq. (1) and Kim's Eq. (7) print ONE m multiplying the whole
+   * bracket: the single-term sum, the pair sum and the 1/4. It is "a
+   * constant free energy barrier coefficient" (2019, p. 36). The stage-2
+   * per-phase reading was a misreading; docs/DESIGN_STAGE4_INTERFACE.md
+   * records the evidence.
+   */
+  double barrier_coeff{1.875e7};
+  /// The scalar gradient coefficient kappa [J/m], one for every order
+  /// parameter (2019 Eq. (1), Kim Eq. (12c)).
+  double kappa{5.4e-7};
   /// The interaction table, count x count, row major, symmetric, zero
   /// diagonal: the bubble-grain and the grain-grain interaction.
   std::vector<double> interaction;
@@ -192,11 +211,12 @@ class FissionGas : public Model {
    * \brief Construct the model.
    *
    * \param params The model parameters. The number of order parameters is
-   *        the size of `barrier_coeff`.
+   *        `params.phases`.
    * \throws std::invalid_argument If the configuration is malformed: fewer
-   *         than two order parameters, a missing gradient coefficient, a
-   *         malformed interaction table, a non-positive atomic volume, a
-   *         negative mobility or diffusivity, or a non-finite parameter.
+   *         than two order parameters, more than the compile-time cap, a
+   *         malformed interaction table, a negative barrier or gradient
+   *         coefficient, a non-positive atomic volume, a negative mobility
+   *         or diffusivity, or a non-finite parameter.
    */
   explicit FissionGas(FissionGasParams params);
 
@@ -300,10 +320,13 @@ class FissionGas : public Model {
    * \brief Kim et al.'s (2022) coefficients, for a given number of grains.
    *
    * The number of order parameters is the number of grains plus one (the
-   * bubble). The interaction table carries Kim's bubble-grain and
-   * grain-grain coefficients, and the barrier coefficient and the gradient
-   * coefficient are Kim's `m = (6 sigma_GB)/l` and `kappa = (3/4) sigma_GB
-   * l` with `sigma_GB = 1.5 J/m^2` and `l = 480 nm`.
+   * bubble). The interaction table carries Kim's bubble-grain (0.922) and
+   * grain-grain (1.5) coefficients, and the barrier and gradient
+   * coefficients are Kim's `m = (6 sigma_GB)/l = 1.875e7 J/m^3` and
+   * `kappa = (3/4) sigma_GB l = 5.4e-7 J/m` with `sigma_GB = 1.5 J/m^2`
+   * and `l = 480 nm`. Those two invert 2019 Eqs. (16)-(17): the
+   * grain-grain interface energy is `(sqrt(2)/3) sqrt(kappa m) = 1.5
+   * J/m^2` exactly.
    *
    * \param grains The number of grains; at least one.
    * \return The parameter set.

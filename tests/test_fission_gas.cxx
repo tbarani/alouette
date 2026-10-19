@@ -73,8 +73,9 @@ constexpr double kGrainInteraction = 1.5;
 alouette::FissionGasParams make_params(const Config& config,
                                         std::size_t phases) {
   alouette::FissionGasParams params;
-  params.barrier_coeff.assign(phases, config.barrier);
-  params.kappa.assign(phases, config.kappa);
+  params.phases = phases;
+  params.barrier_coeff = config.barrier;
+  params.kappa = config.kappa;
   params.interaction.assign(phases * phases, 0.0);
   for (std::size_t i = 0; i < phases; ++i) {
     for (std::size_t j = i + 1; j < phases; ++j) {
@@ -522,19 +523,19 @@ int run() {
     // carried the previous cell's derivative for every run with a
     // non-zero mobility.)
     //
-    // The state is deliberately NON-UNIFORM, with UNEQUAL per-phase
-    // coefficients: a uniform state cannot tell a shared barrier
-    // coefficient from a per-phase one, and the pure-phase barrier
-    // 1/4 - m_i/4 differs from phase to phase.
+    // The state is deliberately NON-UNIFORM and the interaction table's
+    // three entries are all DIFFERENT: a uniform state or a uniform table
+    // cannot tell a correct pair wiring from a transposed one, and a
+    // uniform state also cannot tell one scalar m from another. The barrier
+    // and gradient coefficients are scalars (a single m and kappa, as the
+    // sources print them); the teeth are the state and the table.
     {
       Config config;
       config.mobility = 1.0;
       config.stabilization = 0.25;
       alouette::FissionGasParams params = make_params(config, 3);
-      // Distinct per-phase values: the barrier coefficient, the gradient
-      // coefficient and the interaction table.
-      params.barrier_coeff = {1.0, 2.0, 3.5};
-      params.kappa = {0.4, 0.9, 1.3};
+      params.barrier_coeff = 2.0;
+      params.kappa = 0.9;
       params.interaction = {0.0, 0.11, 0.22, 0.11, 0.0, 0.33, 0.22, 0.33, 0.0};
       alouette::FissionGas model(params);
 
@@ -588,7 +589,7 @@ int run() {
           double dbarrier[3] = {};
           double force[3] = {};
           const auto composite = alouette::fission_gas::evaluate_composite(
-              eta, 3, params.interaction.data(), params.barrier_coeff.data(),
+              eta, 3, params.interaction.data(), params.barrier_coeff,
               alouette::fission_gas::SpeciesParameters{
                   config.curvature_matrix, config.curvature_bubble,
                   config.equilibrium_matrix, config.equilibrium_bubble},
@@ -625,7 +626,7 @@ int run() {
           double dbarrier[3] = {};
           double force[3] = {};
           const auto composite = alouette::fission_gas::evaluate_composite(
-              eta, 3, params.interaction.data(), params.barrier_coeff.data(),
+              eta, 3, params.interaction.data(), params.barrier_coeff,
               alouette::fission_gas::SpeciesParameters{
                   config.curvature_matrix, config.curvature_bubble,
                   config.equilibrium_matrix, config.equilibrium_bubble},
@@ -651,7 +652,7 @@ int run() {
             const double k2 = grid.ksq(i, j, 0);
             double expected = 0.0;
             if (a < 3) {
-              expected = -config.mobility * params.kappa[static_cast<std::size_t>(a)] * k2;
+              expected = -config.mobility * params.kappa * k2;
             } else {
               expected = -config.reference * k2;
             }
@@ -661,12 +662,13 @@ int run() {
           }
         }
       }
-      // The per-phase gradient coefficients, and zero for the inventory
-      // fields: the framework's lyapunov() assembles the functional from
-      // them, and a wrong one would silently change the dissipation.
+      // The gradient coefficient (one scalar for every order parameter),
+      // and zero for the inventory fields: the framework's lyapunov()
+      // assembles the functional from them, and a wrong one would silently
+      // change the dissipation.
       for (int a = 0; a < 5; ++a) {
         const double expected =
-            a < 3 ? params.kappa[static_cast<std::size_t>(a)] : 0.0;
+            a < 3 ? params.kappa : 0.0;
         require(model.gradient_coeff(a) == expected, "G7 the gradient coefficient");
       }
       // The stabilization: the order parameters' nonlinear term, and none

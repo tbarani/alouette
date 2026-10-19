@@ -82,8 +82,9 @@ FissionGasParams FissionGas::kim_parameters(std::size_t grains) {
   }
   const std::size_t phases = grains + 1;  // the grains and the bubble
   FissionGasParams params;
-  params.barrier_coeff.assign(phases, kKimBarrierCoefficient);
-  params.kappa.assign(phases, kKimGradientCoefficient);
+  params.phases = phases;
+  params.barrier_coeff = kKimBarrierCoefficient;
+  params.kappa = kKimGradientCoefficient;
   params.interaction.assign(phases * phases, 0.0);
   for (std::size_t i = 0; i < phases; ++i) {
     for (std::size_t j = i + 1; j < phases; ++j) {
@@ -97,7 +98,7 @@ FissionGasParams FissionGas::kim_parameters(std::size_t grains) {
 }
 
 FissionGas::FissionGas(FissionGasParams params) : p_(std::move(params)) {
-  phases_ = p_.barrier_coeff.size();
+  phases_ = p_.phases;
   if (phases_ < 2) {
     throw std::invalid_argument(
         "FissionGas: at least two order parameters are required (the bubble "
@@ -107,11 +108,6 @@ FissionGas::FissionGas(FissionGasParams params) : p_(std::move(params)) {
     throw std::invalid_argument(
         "FissionGas: the number of order parameters exceeds the model's "
         "compile-time cap");
-  }
-  if (p_.kappa.size() != phases_) {
-    throw std::invalid_argument(
-        "FissionGas: one gradient coefficient per order parameter is "
-        "required");
   }
   if (p_.interaction.size() != phases_ * phases_) {
     throw std::invalid_argument(
@@ -139,19 +135,15 @@ FissionGas::FissionGas(FissionGasParams params) : p_(std::move(params)) {
       !std::isfinite(p_.reference_diffusivity_vacancy)) {
     throw std::invalid_argument("FissionGas: a parameter is not finite");
   }
-  for (const double value : p_.barrier_coeff) {
-    if (!std::isfinite(value) || value < 0.0) {
-      throw std::invalid_argument(
-          "FissionGas: the barrier coefficients must be non-negative and "
-          "finite");
-    }
+  if (!std::isfinite(p_.barrier_coeff) || p_.barrier_coeff < 0.0) {
+    throw std::invalid_argument(
+        "FissionGas: the barrier coefficient must be non-negative and "
+        "finite");
   }
-  for (const double value : p_.kappa) {
-    if (!std::isfinite(value) || value < 0.0) {
-      throw std::invalid_argument(
-          "FissionGas: the gradient coefficients must be non-negative and "
-          "finite");
-    }
+  if (!std::isfinite(p_.kappa) || p_.kappa < 0.0) {
+    throw std::invalid_argument(
+        "FissionGas: the gradient coefficient must be non-negative and "
+        "finite");
   }
   for (const double value : p_.interaction) {
     if (!std::isfinite(value)) {
@@ -198,8 +190,8 @@ void FissionGas::linear_symbol(int field, const SpectralGrid2D& grid,
                          const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
                          double s = 0.0;
                          if (field < n_eta) {
-                           // The order parameter: L kappa_i lap eta_i.
-                           s = -p_.mobility * p_.kappa[static_cast<std::size_t>(field)] * k2;
+                           // The order parameter: L kappa lap eta_i.
+                           s = -p_.mobility * p_.kappa * k2;
                          } else if (field == n_eta) {
                            // The gas inventory: the reference diffusion.
                            s = -p_.reference_diffusivity_gas * k2;
@@ -234,9 +226,7 @@ double FissionGas::gradient_coeff(int field) const {
   // The inventory fields carry no gradient energy: their transport is a
   // diffusion of the species, and the interface energy belongs to the
   // order parameters.
-  return field < n_nonconserved()
-             ? p_.kappa[static_cast<std::size_t>(field)]
-             : 0.0;
+  return field < n_nonconserved() ? p_.kappa : 0.0;
 }
 
 bool FissionGas::conserves_mass(int field) const {
@@ -297,7 +287,7 @@ void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
           u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
       const auto composite = alouette::fission_gas::evaluate_composite(
           eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-          p_.barrier_coeff.data(), gas, vacancy, c_gas, c_vacancy,
+          p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
           p_.atomic_volume, h_eta, dbarrier, force);
       // The order parameter: the barrier's partial plus the switching
       // derivative times the grand-potential gap, at FIXED chemical potential.
@@ -354,7 +344,7 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
         u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
     const auto state = alouette::fission_gas::evaluate_interpolation(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-        p_.barrier_coeff.data(), h_eta, dbarrier);
+        p_.barrier_coeff, h_eta, dbarrier);
     const auto gas_state = alouette::fission_gas::evaluate_species(
         state.h, c_gas, p_.atomic_volume, gas.k_matrix, gas.k_bubble,
         gas.c_matrix_eq, gas.c_bubble_eq);
@@ -423,7 +413,7 @@ void FissionGas::bulk_density(const ConstFields& u, Field<double>& out) const {
         u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
     const auto composite = alouette::fission_gas::evaluate_composite(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-        p_.barrier_coeff.data(), gas, vacancy, c_gas, c_vacancy,
+        p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
         p_.atomic_volume, h_eta, dbarrier, force);
     (void)force;  // the composite computes it; the density does not use it
     // The HELMHOLTZ density, not the grand potential: the grand potential
@@ -469,7 +459,7 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
         u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
     const auto composite = alouette::fission_gas::evaluate_composite(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-        p_.barrier_coeff.data(), gas, vacancy, c_gas, c_vacancy,
+        p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
         p_.atomic_volume, h_eta, dbarrier, force);
     (void)force;  // the composite computes it; the derived fields do not use it
     double value = 0.0;

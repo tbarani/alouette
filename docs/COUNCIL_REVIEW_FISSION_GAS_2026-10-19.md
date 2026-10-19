@@ -1,5 +1,17 @@
 # Council review: fission gas, stages 1 to 3 (2026-10-19)
 
+> **ERRATUM (2026-10-19, stage 4).** Two of the findings this review
+> accepted as sound were WRONG, and the seats were not at fault: they
+> reviewed against the branch's own recorded equations. The source re-read
+> of stage 4 (`docs/DESIGN_STAGE4_INTERFACE.md`) shows that the barrier is
+> ONE scalar `m` multiplying the whole bracket (pair terms and the 1/4
+> included), that `kappa` is a scalar, and that the grain-grain `gamma` is
+> 1.5 in both papers (no factor 2). Statements below that describe a
+> per-phase barrier, a pure-phase offset `1/4 - m_i/4`, or an open
+> factor-2 question are superseded by that note. The seat reports are kept
+> verbatim as the historical record of what was reviewed, not as the
+> current contract.
+
 Base: `tbarani/alouette`, branch `aagesen-uo2`. Preset: `code-review`
 (bugs, design, perf, spec, free), the five seats dispatched in parallel on
 the models the preset names, then a synthesis over the persisted reports.

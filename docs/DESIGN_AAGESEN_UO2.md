@@ -102,12 +102,15 @@ What the 2019 original confirms, and what it changes:
   ORDERED double sum with a 1/2, and the plan's unordered-once form is
   equivalent to it for a symmetric table, with the plan's `gamma_ij`
   corresponding to the 2019's `m_ij`.
-* The barrier coefficient is PER PHASE in the 2019 original, not shared.
-  Eq. (1) carries `m_i` for each grain and `m_0` for the bubble, and
-  Eq. (23) differentiates it as `m_i (3 phi_i^2 - phi_i)/2`. Kim's single
-  `m` is a simplification of the same model. The kernel therefore takes a
-  PER-PHASE barrier coefficient vector, and Kim's uniform `m` is the case
-  where every entry is equal. This is the oracle's third must-pin, answered.
+* **(Corrected 2026-10-19, stage 4 — the sentence that stood here was
+  wrong.)** The barrier coefficient is a SINGLE SCALAR `m`, not per phase.
+  Eq. (1) prints one `m` outside the whole bracket, pair terms and `1/4`
+  included, and Eq. (23) differentiates exactly that bracket:
+  `m (eta^3 - eta + 2 eta sum gamma eta^2)`. Kim's Eq. (7) has the same
+  single "scalar weight". The typeset pages, read at 450 dpi, settle it;
+  `docs/DESIGN_STAGE4_INTERFACE.md` has the evidence and the three
+  independent checks (Eq. (23), the exact `gamma = 3/2` interface solution,
+  and the Table-1 angle correspondence). `kappa` is a single scalar too.
 * The order-parameter equation of Eq. (23) REDUCES EXACTLY to the plan's
   form, and the reduction is worth recording because it is not obvious. The
   2019's h-term is the general `sum_alpha h_alpha d omega_alpha / d phi_i`
@@ -172,55 +175,60 @@ The 2019's numbers are recorded here so that stage 6 can run the original's
 own configuration, and so that the difference is never mistaken for a
 transcription error.
 
-One coefficient does not transfer cleanly and stays open for stage 4: the
-grain-grain interaction. The 2019's Table 1 lists `m_ij/2 = 1.5` and its
-Eq. (15) evaluates the function `g` at the argument `m_ij/2 = 1.5`, while
-Kim's Eq. (12a) puts `gamma_ij = 1.5` in the SAME `(gamma_ij/2)` slot. If
-the two tables mean the same quantity, Kim's grain-pair value is half the
-2019's. The bubble-grain value agrees exactly (0.922 in both). The kernel
-takes the table at runtime, so nothing is baked in; the question is a
-stage-4 interface-energy question, and it is recorded rather than guessed.
+**The grain-grain factor-2 question is settled: there is none.**
+(Corrected 2026-10-19, stage 4.) The 2019's Table 1 lists
+`gamma_mimj = 1.5`, not `m_ij/2 = 1.5`: the row above it is
+`theta/2 = 50, 60, 70`, and the `/2` that text extraction attached to the
+gamma row belongs to that next row's semi-dihedral angle. Kim's Eq. (12a)
+gives the same `gamma_ij = 1.5`, and the bubble-grain value 0.922 agrees in
+both. The stage-4 interface gate confirms the correspondence numerically:
+with `gamma = 0.922, 1.5, 11.2` the model's interface energies give
+semi-dihedral angles 50.01, 60.00 and 70.09 degrees against the table's
+50, 60 and 70. Evidence: `docs/DESIGN_STAGE4_INTERFACE.md`.
 
-### One correction to this plan's transcription of the barrier
+### The barrier form: this plan's original transcription was RIGHT
 
-This plan wrote the barrier as `g = sum_i (eta_i^4/4 - eta_i^2/2) + sum_{i<j}
-gamma_ij eta_i^2 eta_j^2 + 1/4` and then used `m g`, that is, it multiplied
-the WHOLE of `g`, pair terms included, by the single barrier coefficient `m`.
-Both sources say otherwise. Kim's Eq. (7) and the 2019's Eq. (1) put the
-barrier coefficient on the SINGLE-TERM sum only, and give the pair terms
-their own coefficients:
+(Corrected 2026-10-19, stage 4. The section that stood here said the plan's
+`m g` was wrong and replaced it with a per-phase coefficient on the
+single-term sum. THAT REPLACEMENT WAS A MISREADING of both sources, and the
+code, the stage-2 gate and the stage-3 assembly gate carried it until
+stage 4. The plan's original transcription was right.)
 
-    B = sum_i m_i (eta_i^4/4 - eta_i^2/2) + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4
+The 2019 Eq. (1) and Kim Eq. (7) both print
 
-So the plan's `m g` is the uniform-`m_i` case of `B` only if the pair terms
-are excluded from the multiplication, and the plan's `m g_eta_i` is really
-the partial derivative `dB/deta_i`. Two consequences:
+    B = m [ sum_i (eta_i^4/4 - eta_i^2/2)
+            + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4 ]
 
-* the kernel returns the barrier `B` itself and its partials
-  `dB/deta_k = m_k (eta_k^3 - eta_k) + 2 eta_k sum_{j != k} gamma_kj
-  eta_j^2`, and the plan's "m g" and "m g_eta_i" are read as `B` and
-  `dB/deta_i` with the per-phase weights included;
-* the pair term keeps its own coefficient, so the G3 pair-counting anchor
-  pins `gamma_ij` and NOT `m gamma_ij`.
+with ONE scalar `m` [J/m^3] multiplying the whole bracket, pair terms and
+the `1/4` included, and a dimensionless `gamma`. The 2019 Eq. (23) is its
+derivative:
 
-(Corrected 2026-10-19. The partial was written here as `m_k (3 eta_k^2 -
-eta_k)/2`, which is the form this plan transcribed from the 2019's Eq. (23).
-It is NOT the derivative of the barrier this plan writes: the derivative of
-`m_k (eta_k^4/4 - eta_k^2/2)` is `m_k (eta_k^3 - eta_k)`, and the two
-expressions differ everywhere except at their isolated intersections. The
-KERNEL implements the derivative of the barrier (the 2019's own Eq. (1) and
-Kim's Eq. (7) agree on that form), and the stage-2 gate's hand-transcribed
-reference agrees with it. So the CODE was right and this line was wrong. The
-residual question, which stage 6 must settle, is whether the 2019's printed
-Eq. (23) really carries `(3 phi_i^2 - phi_i)/2` -- in which case the 2019's
-Eq. (1) and Eq. (23) are inconsistent with each other -- or whether the
-extraction misread it.)
+    dB/deta_k = m ( eta_k^3 - eta_k + 2 eta_k sum_{j != k} gamma_kj eta_j^2 ).
 
-The stage-2 force is therefore
-`eta_force_k = dB/deta_k + h_eta_k (omega_b - omega_m)`, and the plan's
-`m g_eta_i` is to be read as `dB/deta_i`. This is the only equation in the
-plan that the 2019 original actually contradicts, and it is a factor `m` on
-the pair term.
+Three independent facts make this certain beyond the bracket glyphs:
+
+* Eq. (23) as printed is Eq. (1) as printed differentiated. The branch's
+  former form does not reproduce it.
+* With `m` outside the pair terms the pure phases are SADDLES in the
+  physical regime: the transverse Hessian at a pure phase is `2 gamma - m`,
+  which is `2 gamma - 1.875e7 < 0`. No interface then exists to have an
+  energy, and the interface gates could not pass.
+* With the source form, the `gamma = 3/2` two-order-parameter
+  Euler-Lagrange system has the exact solution `eta_1 + eta_2 = 1` with a
+  logistic profile and energy `(sqrt(2)/3) sqrt(kappa m)`, which is Eq.
+  (15); and the independently solved `g(gamma)` reproduces Table 1's three
+  semi-dihedral angles (50.01, 60.00, 70.09 against 50, 60, 70).
+
+Consequences, all implemented in stage 4: the barrier is zero at every
+pure phase for any interaction table (`m` multiplies the `1/4` too); the
+pair term carries `m gamma`; `kappa` is a single scalar; and the kernel's
+signature takes `double barrier_coeff`, not a vector. The stage-2 gate's
+pure-phase pin is `B = 0` exactly, its G3 anchor is the `m gamma` product,
+and the stage-3 dissipation gate runs at `m = 1`, where the two readings
+coincide, so its recorded numbers stand (re-measured: unchanged).
+
+The stage-2 force is `eta_force_k = dB/deta_k + h_eta_k (omega_b - omega_m)`
+with that `dB/deta_k`.
 
 ### The source terms, and what they cost stage 3
 
@@ -284,15 +292,16 @@ Q=0 collectively. Do not hide it with undocumented denominator regularization.
 
 Kim Eq. (7), counting unordered pairs ONCE:
 
-    B=sum_i m_i*(eta_i^4/4-eta_i^2/2)+sum_(i<j)gamma_ij*eta_i^2*eta_j^2+1/4
-    Omega=int[B+sum_i(kappa_i/2)|grad eta_i|^2+(1-h)*omega_m+h*omega_b]dV
-    eta_dot_i=L*kappa_i*lap eta_i-L*[dB/deta_i+h_eta_i*(omega_b-omega_m)]
+    B=m*[sum_i(eta_i^4/4-eta_i^2/2)+sum_(i<j)gamma_ij*eta_i^2*eta_j^2+1/4]
+    Omega=int[B+(kappa/2)*sum_i|grad eta_i|^2+(1-h)*omega_m+h*omega_b]dV
+    eta_dot_i=L*kappa*lap eta_i-L*[dB/deta_i+h_eta_i*(omega_b-omega_m)]
 
-  (Corrected 2026-10-19 against the 2019 original. The earlier transcription
-  read "m g" with the pair terms inside g, which put a factor m on the pair
-  contribution; both sources put the barrier coefficient on the single-term
-  sum only, and per phase. The plan's "m g" is to be read as B and its
-  "m g_eta_i" as dB/deta_i. See the source verification section.)
+  (Corrected 2026-10-19, stage 4. The plan's original "m g" was RIGHT: one
+  scalar m multiplies the whole bracket, pair terms and 1/4 included, and
+  kappa is one scalar. The stage-2 "correction" that moved the pair terms
+  outside m and made them per-phase was a misreading; see the section "The
+  barrier form: this plan's original transcription was RIGHT" above and
+  docs/DESIGN_STAGE4_INTERFACE.md.)
 omega_p sums both species. The eta variation is at FIXED mu; differentiating
 recovered omega(eta,c) at fixed c would give a different, incorrect force.
 Cross-check against the fixed-c Helmholtz variation.
@@ -310,7 +319,7 @@ Existing Model hooks suffice for the proposed constant-kappa/mobility eta case:
 * needs_gradients=true; has_flux enabled for both conserved fields.
 * flux_density(c_s)=Va*D_s*chi_s*grad mu_s-Dref_s*grad c_s.
 * The flux divergence is added AFTER the density multiplier by the integrator.
-* bulk_density=F_bulk+B; gradient_coeff(eta)=kappa_i (per phase, per the
+* bulk_density=F_bulk+B; gradient_coeff(eta)=kappa (one scalar, per the
   2019); gradient_coeff(c_s)=0.
 * derived_field: mu_g, mu_v, chi_g, chi_v, h, rho_g, rho_v.
 
@@ -466,11 +475,11 @@ callable that mirrors a kernel is not a test of the kernel.
 * G2, pure phases: `h == 1` or `0` exactly, and `eta_force == 0` exactly
   even though `omega_b - omega_m` is generally nonzero. Gating the FORCE is
   what catches a force that drops the `h_eta` factor or uses a wrong delta
-  index. The BARRIER at a pure phase is `1/4 - m_i/4`, NOT zero: the
-  additive `1/4` cancels the well minimum only in the shared-coefficient
-  construction, and with a per-phase coefficient it leaves a real energy
-  offset that differs from phase to phase. Stage 4's interface-energy
-  analysis has to carry that offset.
+  index. The BARRIER at a pure phase is ZERO, exactly, for every interaction
+  table: with the source's single `m`, `m` multiplies the `1/4` too, and
+  `1/4 + (1/4 - 1/2) = 0`. (Corrected 2026-10-19, stage 4: the section that
+  stood here claimed `1/4 - m_i/4` and a per-phase offset. There is no
+  per-phase coefficient and no offset; the stage-2 gate now pins `B = 0`.)
 * G3, the pair-counting anchor: at `eta = (1,1,1)` with three DIFFERENT
   `gamma` values, the exact `g` and `g_eta`. Pure phases cannot do this job,
   because a pair needs two nonzero etas: the all-equal-nonzero state is the
@@ -507,19 +516,19 @@ oracle compiled. The answers, with the part of this plan each one changes:
 2. The index set of Eq. (8)'s sum: the denominator covers ALL order
    parameters, bubble included, and `h_m = 1 - h_b` holds identically. The
    oracle's reading is confirmed.
-3. One shared `m` versus per-phase: PER PHASE in the 2019 original. The
-   kernel takes a per-phase barrier coefficient vector; Kim's uniform `m` is
-   the equal-entry case, and Kim's coefficients are what this branch uses.
-4. One shared `kappa` versus per-pair: PER PHASE in the 2019 original
-   (Eq. (1) carries `kappa_i`). It does not touch the stage-2 local algebra,
-   but stage 3's `gradient_coeff` wiring has to carry it per field.
+3. One shared `m` versus per-phase: ONE SCALAR `m`, "a constant free
+   energy barrier coefficient" (2019 p. 36), "a scalar weight" (Kim).
+   (Corrected 2026-10-19, stage 4; the earlier answer above was wrong.)
+4. One shared `kappa` versus per-pair: ONE SCALAR `kappa`, as Eq. (1) prints
+   it. (Corrected 2026-10-19, stage 4.)
 5. The exact pair-interaction form and the `+1/4`: CONFIRMED, the ordered
    double sum with a 1/2 over unordered pairs once, and the `+1/4` is in
    Eq. (1) as written.
 6. The `gamma` symmetry convention and the parameter values: the table is
    symmetric in the 2019 original, and the values used here are Kim's, per
-   the direction above. The grain-grain coefficient has a factor-2 question
-   between the two papers, left open for stage 4.
+   the direction above. The grain-grain value is 1.5 in BOTH papers; the
+   "factor-2 question" was a text-extraction artefact (the `/2` belongs to
+   the next table row, `theta/2`), settled in stage 4.
 7. The species set: exactly two (gas atoms and uranium vacancies) in the
    2019 original.
 8. That the 2019 eta variation is at fixed `mu`: CONFIRMED. Eq. (23) is
@@ -528,13 +537,13 @@ oracle compiled. The answers, with the part of this plan each one changes:
 
 Still open after the 2019 reading:
 
-* The grain-grain interaction coefficient (the factor-2 question above), a
-  stage-4 interface-energy item.
-* The `h_m`-weighted source terms, a stage-3 contract item: the house's
-  `Model::source` takes space and time only, and the 2019's production is
-  switched by the matrix weight.
-* The per-phase `kappa` wiring, a stage-3 item.
+* The `h_m`-weighted source terms, a stage-3 contract item (RESOLVED in
+  stage 3: the production sits in the density path).
 * The 2019's own parameter set, a stage-6 item: this branch runs Kim's.
+
+(The grain-grain interaction and the per-phase `kappa` were listed here as
+open; both are settled: `gamma_mimj = 1.5` in both papers, and `kappa` is a
+single scalar. Corrected 2026-10-19, stage 4.)
 
 ## Reproduce stages 1 and 2
 

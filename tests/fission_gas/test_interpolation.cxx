@@ -63,27 +63,34 @@ double reference_h_eta(const std::vector<double>& eta, std::size_t index) {
   return -2.0 * eta[0] * eta[0] * eta[index] / (q * q);
 }
 
-/// The reference barrier, transcribed from Kim's Eq. (7) as the 2019
-/// original writes it: the barrier coefficient multiplies the single-term
-/// sum only, and the pair terms carry their own interaction coefficient.
+/// The reference barrier, transcribed from the 2019 original's Eq. (1) as
+/// Kim's Eq. (7) reproduces it:
+///
+///   B = m [ sum_i (eta_i^4/4 - eta_i^2/2)
+///           + sum_{i<j} gamma_ij eta_i^2 eta_j^2 + 1/4 ].
+///
+/// ONE scalar m multiplies the WHOLE bracket, pair terms and 1/4 included.
+/// The stage-2 revision that moved the pair terms outside m and gave every
+/// phase its own coefficient was a misreading of both papers; the evidence
+/// is docs/DESIGN_STAGE4_INTERFACE.md.
 double reference_barrier(const std::vector<double>& eta,
                          const std::vector<double>& gamma,
-                         const std::vector<double>& barrier_coeff) {
+                         double barrier_coeff) {
   const std::size_t count = eta.size();
-  double value = 0.25;
+  double inner = 0.25;
   for (std::size_t i = 0; i < count; ++i)
-    value += barrier_coeff[i] *
-             (std::pow(eta[i], 4) * 0.25 - std::pow(eta[i], 2) * 0.5);
+    inner += std::pow(eta[i], 4) * 0.25 - std::pow(eta[i], 2) * 0.5;
   for (std::size_t i = 0; i < count; ++i)
     for (std::size_t j = i + 1; j < count; ++j)
-      value += gamma[i * count + j] * eta[i] * eta[i] * eta[j] * eta[j];
-  return value;
+      inner += gamma[i * count + j] * eta[i] * eta[i] * eta[j] * eta[j];
+  return barrier_coeff * inner;
 }
 
-/// The reference barrier derivative, transcribed from the same equation.
+/// The reference barrier derivative, from the 2019 Eq. (23) as printed:
+/// dB/deta_k = m (eta_k^3 - eta_k + 2 eta_k sum_{j != k} gamma_kj eta_j^2).
 double reference_dbarrier_deta(const std::vector<double>& eta,
                                const std::vector<double>& gamma,
-                               const std::vector<double>& barrier_coeff,
+                               double barrier_coeff,
                                std::size_t index) {
   const std::size_t count = eta.size();
   double sum = 0.0;
@@ -91,8 +98,8 @@ double reference_dbarrier_deta(const std::vector<double>& eta,
     if (j == index) continue;
     sum += gamma[index * count + j] * eta[j] * eta[j];
   }
-  return barrier_coeff[index] * (std::pow(eta[index], 3) - eta[index]) +
-         2.0 * eta[index] * sum;
+  return barrier_coeff *
+         (std::pow(eta[index], 3) - eta[index] + 2.0 * eta[index] * sum);
 }
 
 /// Kim's coefficients, the ones this branch uses.
@@ -144,7 +151,7 @@ std::vector<double> interaction_table(std::size_t count,
 /// and two copies are two chances to disagree.)
 double reference_energy(const std::vector<double>& eta,
                         const std::vector<double>& gamma,
-                        const std::vector<double>& barrier_coeff,
+                        double barrier_coeff,
                         double c_gas, double c_vacancy) {
   const double h = reference_h(eta);
   const auto gas = alouette::fission_gas::evaluate_species(
@@ -179,26 +186,26 @@ struct CompositePoint {
 
 PointState evaluate(const std::vector<double>& eta,
                     const std::vector<double>& gamma,
-                    const std::vector<double>& barrier_coeff) {
+                    double barrier_coeff) {
   PointState out;
   out.h_eta.assign(eta.size(), 0.0);
   out.dbarrier_deta.assign(eta.size(), 0.0);
   out.state = alouette::fission_gas::evaluate_interpolation(
-      eta.data(), eta.size(), gamma.data(), barrier_coeff.data(),
+      eta.data(), eta.size(), gamma.data(), barrier_coeff,
       out.h_eta.data(), out.dbarrier_deta.data());
   return out;
 }
 
 CompositePoint evaluate(const std::vector<double>& eta,
                         const std::vector<double>& gamma,
-                        const std::vector<double>& barrier_coeff,
+                        double barrier_coeff,
                         double c_gas, double c_vacancy) {
   CompositePoint out;
   out.h_eta.assign(eta.size(), 0.0);
   out.dbarrier_deta.assign(eta.size(), 0.0);
   out.eta_force.assign(eta.size(), 0.0);
   out.state = alouette::fission_gas::evaluate_composite(
-      eta.data(), eta.size(), gamma.data(), barrier_coeff.data(),
+      eta.data(), eta.size(), gamma.data(), barrier_coeff,
       gas_parameters(), vacancy_parameters(), c_gas, c_vacancy, kVa,
       out.h_eta.data(), out.dbarrier_deta.data(), out.eta_force.data());
   return out;
@@ -216,26 +223,26 @@ int main() {
   using alouette::fission_gas::evaluate_species;
   try {
     // ---- G1: exact rational fixtures ----------------------------------
-    // Fixture A: two phases, eta = (1/2, 1/3), gamma_01 = 3/10, and
-    // DISTINCT per-phase barrier coefficients m = (2, 5), so a kernel that
-    // used one shared coefficient would fail here.
+    // Fixture A: two phases, eta = (1/2, 1/3), gamma_01 = 3/10, and ONE
+    // scalar barrier coefficient m = 2. The pair term carries m too, so a
+    // kernel that moved it outside m would fail here.
     //   Q = 13/36, h = 9/13, h_eta = (144/169, -216/169),
-    //   B = 1/4 + 2(1/64 - 1/8) + 5(1/324 - 1/18) + (3/10)(1/4)(1/9)
-    //     = -2887/12960,
-    //   dB/deta_0 = 2(1/8 - 1/2) + 2(1/2)(3/10)(1/9) = -43/60,
-    //   dB/deta_1 = 5(1/27 - 1/3) + 2(1/3)(3/10)(1/4) = -773/540.
+    //   B = 2 [ 1/4 + (1/64 - 1/8) + (1/324 - 1/18) + (3/10)(1/4)(1/9) ]
+    //     = 2501/12960,
+    //   dB/deta_0 = 2 (1/8 - 1/2 + 2(1/2)(3/10)(1/9)) = -41/60,
+    //   dB/deta_1 = 2 (1/27 - 1/3 + 2(1/3)(3/10)(1/4)) = -133/270.
     {
       const std::vector<double> eta{0.5, 1.0 / 3.0};
       const std::vector<double> gamma{0.0, 0.3, 0.3, 0.0};
-      const std::vector<double> coeff{2.0, 5.0};
+      const double coeff = 2.0;
       const auto point = evaluate(eta, gamma, coeff);
       close(point.state.q, 13.0 / 36.0, 2e-14, "G1.a q");
       close(point.state.h, 9.0 / 13.0, 2e-14, "G1.a h");
       close(point.h_eta[0], 144.0 / 169.0, 2e-14, "G1.a h_eta_0");
       close(point.h_eta[1], -216.0 / 169.0, 2e-14, "G1.a h_eta_1");
-      close(point.state.barrier, -2887.0 / 12960.0, 2e-14, "G1.a barrier");
-      close(point.dbarrier_deta[0], -43.0 / 60.0, 2e-14, "G1.a dB_0");
-      close(point.dbarrier_deta[1], -773.0 / 540.0, 2e-14, "G1.a dB_1");
+      close(point.state.barrier, 2501.0 / 12960.0, 2e-14, "G1.a barrier");
+      close(point.dbarrier_deta[0], -41.0 / 60.0, 2e-14, "G1.a dB_0");
+      close(point.dbarrier_deta[1], -133.0 / 270.0, 2e-14, "G1.a dB_1");
       // The same quantities against the hand-transcribed reference, which is
       // the callable-versus-kernel comparison the plan asks for.
       close(point.state.h, reference_h(eta), 1e-15,
@@ -253,25 +260,28 @@ int main() {
                 << " reference=" << 9.0 / 13.0 << '\n';
     }
     // Fixture B: three phases, eta = (1/2, 1/4, 1/4), gamma = (1/10, 1/5,
-    // 1/2), m = (1, 2, 3).
+    // 1/2), and the same scalar m = 2.
     //   Q = 3/8, h = 2/3, h_eta = (8/9, -8/9, -8/9),
-    //   B = -21/5120,
-    //   dB/deta = (-57/160, -141/320, -53/80).
+    //   B = 2 [ 1/4 + (1/64 - 1/8) + 2(1/1024 - 1/32)
+    //           + 1/640 + 1/320 + 1/512 ] = 111/640,
+    //   dB/deta = 2 (-57/160, -33/160, -31/160); the table is asymmetric
+    //   (gamma_01 = 1/10, gamma_02 = 1/5), so the two grains' derivatives
+    //   differ.
     {
       const std::vector<double> eta{0.5, 0.25, 0.25};
       const std::vector<double> gamma{0.0, 0.1, 0.2, 0.1, 0.0, 0.5, 0.2, 0.5,
                                        0.0};
-      const std::vector<double> coeff{1.0, 2.0, 3.0};
+      const double coeff = 2.0;
       const auto point = evaluate(eta, gamma, coeff);
       close(point.state.q, 3.0 / 8.0, 2e-14, "G1.b q");
       close(point.state.h, 2.0 / 3.0, 2e-14, "G1.b h");
       close(point.h_eta[0], 8.0 / 9.0, 2e-14, "G1.b h_eta_0");
       close(point.h_eta[1], -8.0 / 9.0, 2e-14, "G1.b h_eta_1");
       close(point.h_eta[2], -8.0 / 9.0, 2e-14, "G1.b h_eta_2");
-      close(point.state.barrier, -21.0 / 5120.0, 2e-14, "G1.b barrier");
-      close(point.dbarrier_deta[0], -57.0 / 160.0, 2e-14, "G1.b dB_0");
-      close(point.dbarrier_deta[1], -141.0 / 320.0, 2e-14, "G1.b dB_1");
-      close(point.dbarrier_deta[2], -53.0 / 80.0, 2e-14, "G1.b dB_2");
+      close(point.state.barrier, 111.0 / 640.0, 2e-14, "G1.b barrier");
+      close(point.dbarrier_deta[0], -57.0 / 80.0, 2e-14, "G1.b dB_0");
+      close(point.dbarrier_deta[1], -33.0 / 80.0, 2e-14, "G1.b dB_1");
+      close(point.dbarrier_deta[2], -31.0 / 80.0, 2e-14, "G1.b dB_2");
     }
 
     // ---- G1b: the derivative buffers are WRITTEN, not accumulated -------
@@ -285,18 +295,18 @@ int main() {
     {
       const std::vector<double> eta{0.5, 1.0 / 3.0};
       const std::vector<double> gamma{0.0, 0.3, 0.3, 0.0};
-      const std::vector<double> coeff{2.0, 5.0};
+      const double coeff = 2.0;
       const double nan = std::numeric_limits<double>::quiet_NaN();
       std::vector<double> h_eta(2, nan);
       std::vector<double> dbarrier(2, nan);
       const auto state = evaluate_interpolation(eta.data(), eta.size(),
-                                                 gamma.data(), coeff.data(),
+                                                 gamma.data(), coeff,
                                                  h_eta.data(), dbarrier.data());
       close(h_eta[0], 144.0 / 169.0, 2e-14, "G1b h_eta_0 written");
       close(h_eta[1], -216.0 / 169.0, 2e-14, "G1b h_eta_1 written");
-      close(dbarrier[0], -43.0 / 60.0, 2e-14, "G1b dB_0 written");
-      close(dbarrier[1], -773.0 / 540.0, 2e-14, "G1b dB_1 written");
-      close(state.barrier, -2887.0 / 12960.0, 2e-14, "G1b barrier");
+      close(dbarrier[0], -41.0 / 60.0, 2e-14, "G1b dB_0 written");
+      close(dbarrier[1], -133.0 / 270.0, 2e-14, "G1b dB_1 written");
+      close(state.barrier, 2501.0 / 12960.0, 2e-14, "G1b barrier");
     }
 
     // ---- G2: the pure phases -------------------------------------------
@@ -304,13 +314,18 @@ int main() {
     // h = 0 in a grain, no switching derivative, and no barrier derivative.
     // The FORCE vanishes there too, although the grand-potential gap does
     // not: that is what catches a force that drops the h_eta factor.
+    //
+    // The BARRIER is zero as well, and that is a SOURCE pin: with the
+    // scalar m of Eq. (1), m multiplies the 1/4 too, so the bracket at a
+    // pure phase is 1/4 + (1/4 - 1/2) = 0 for EVERY interaction table.
+    // The stage-2 revision read m as per-phase and the 1/4 as outside m,
+    // which left 1/4 - m_i/4; that is wrong, and these assertions are its
+    // replacement.
     {
       const std::vector<double> gamma = interaction_table(2, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff{kBarrierCoefficient,
-                                      kBarrierCoefficient};
       const auto bubble = evaluate(std::vector<double>{1.0, 0.0}, gamma,
-                                   coeff, 0.2, 0.3);
+                                   kBarrierCoefficient, 0.2, 0.3);
       close(bubble.state.h, 1.0, 0.0, "G2 bubble h");
       close(bubble.h_eta[0], 0.0, 0.0, "G2 bubble h_eta_0");
       close(bubble.h_eta[1], 0.0, 0.0, "G2 bubble h_eta_1");
@@ -318,29 +333,15 @@ int main() {
       close(bubble.dbarrier_deta[1], 0.0, 0.0, "G2 bubble dB_1");
       close(bubble.eta_force[0], 0.0, 0.0, "G2 bubble force_0");
       close(bubble.eta_force[1], 0.0, 0.0, "G2 bubble force_1");
-      const double expected_barrier =
-          0.25 + kBarrierCoefficient * (0.25 - 0.5);
-      close(bubble.state.barrier, expected_barrier, 2e-15, "G2 bubble barrier");
+      close(bubble.state.barrier, 0.0, 0.0, "G2 bubble barrier is zero");
       const auto grain = evaluate(std::vector<double>{0.0, 1.0}, gamma,
-                                  coeff, 0.2, 0.3);
+                                  kBarrierCoefficient, 0.2, 0.3);
       close(grain.state.h, 0.0, 0.0, "G2 grain h");
+      close(grain.dbarrier_deta[0], 0.0, 0.0, "G2 grain dB_0");
+      close(grain.dbarrier_deta[1], 0.0, 0.0, "G2 grain dB_1");
       close(grain.eta_force[0], 0.0, 0.0, "G2 grain force_0");
       close(grain.eta_force[1], 0.0, 0.0, "G2 grain force_1");
-      // The pure GRAIN with a DISTINCT barrier coefficient. The pure-phase
-      // barrier is 1/4 - m_i/4, so it is NOT zero and it differs from
-      // phase to phase: with a per-phase coefficient the additive constant
-      // no longer cancels the well minimum, and that offset is a real
-      // energy offset that stage 4's interface energies have to carry. The
-      // uniform fixture above cannot see it.
-      const std::vector<double> distinct{3.0, 7.0};
-      const auto grain_distinct =
-          evaluate(std::vector<double>{0.0, 1.0}, gamma, distinct, 0.2, 0.3);
-      close(grain_distinct.state.barrier, 0.25 + 7.0 * (0.25 - 0.5), 2e-15,
-            "G2 pure grain barrier with a distinct coefficient");
-      const auto bubble_distinct =
-          evaluate(std::vector<double>{1.0, 0.0}, gamma, distinct, 0.2, 0.3);
-      close(bubble_distinct.state.barrier, 0.25 + 3.0 * (0.25 - 0.5), 2e-15,
-            "G2 pure bubble barrier with a distinct coefficient");
+      close(grain.state.barrier, 0.0, 0.0, "G2 grain barrier is zero");
     }
 
     // ---- G3: the pair-counting anchor ----------------------------------
@@ -352,7 +353,7 @@ int main() {
       const std::vector<double> eta{1.0, 1.0, 1.0};
       const std::vector<double> gamma{0.0, 0.1, 0.2, 0.1, 0.0, 0.3, 0.2, 0.3,
                                        0.0};
-      const std::vector<double> coeff{1.0, 1.0, 1.0};
+      const double coeff = 1.0;
       const auto point = evaluate(eta, gamma, coeff);
       close(point.state.barrier, 0.1, 2e-14, "G3 barrier");
       close(point.dbarrier_deta[0], 0.6, 2e-14, "G3 dB_0");
@@ -367,7 +368,7 @@ int main() {
       const std::vector<double> eta{0.5, 0.3, 0.7, -0.2};
       const std::vector<double> gamma = interaction_table(4, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff(4, kBarrierCoefficient);
+      const double coeff = kBarrierCoefficient;
       const auto point = evaluate(eta, gamma, coeff);
       double weighted = 0.0;
       double scale = 0.0;
@@ -416,7 +417,7 @@ int main() {
       const std::vector<double> eta{0.45, 0.6, 0.35};
       const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff(3, kBarrierCoefficient);
+      const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
       const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
@@ -451,7 +452,7 @@ int main() {
       const std::vector<double> eta{0.45, 0.6, 0.35};
       const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff(3, kBarrierCoefficient);
+      const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
       const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
@@ -510,7 +511,7 @@ int main() {
       const std::vector<double> eta{0.45, 0.6, 0.35};
       const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff(3, kBarrierCoefficient);
+      const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
       const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
@@ -543,7 +544,7 @@ int main() {
       const std::vector<double> eta{0.45, 0.6, 0.35};
       const std::vector<double> gamma = interaction_table(3, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff(3, kBarrierCoefficient);
+      const double coeff = kBarrierCoefficient;
       const double c_gas = 0.12;
       const double c_vacancy = 0.21;
       const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
@@ -594,8 +595,16 @@ int main() {
                        zero_mu.state.omega_matrix) <=
                   4.0 * std::max(gap_scale, 1e-280),
               "G8 mu = 0 gap");
+      // The force equals the barrier derivative at mu = 0, but the state
+      // is on the mu = 0 manifold only to the canary's condition number:
+      // the residual is h_eta (omega_b - omega_m) at the roundoff-level mu
+      // the two lines above allow, and with m multiplying the pair term the
+      // old 1e-14 relative bound sits below that arithmetic floor. The
+      // bound below is the canary's own accuracy, not a slack: a force that
+      // dropped the h_eta factor or used a wrong gap would miss it by many
+      // orders.
       for (std::size_t k = 0; k < eta.size(); ++k)
-        close(zero_mu.eta_force[k], zero_mu.dbarrier_deta[k], 1e-14,
+        close(zero_mu.eta_force[k], zero_mu.dbarrier_deta[k], 1e-10,
               "G8 mu = 0 force");
     }
 
@@ -603,7 +612,7 @@ int main() {
     {
       const std::vector<double> gamma = interaction_table(2, kGrainInteraction,
                                                           kBubbleInteraction);
-      const std::vector<double> coeff(2, kBarrierCoefficient);
+      const double coeff = kBarrierCoefficient;
       bool refused = false;
       try {
         (void)evaluate(std::vector<double>{0.0, 0.0}, gamma, coeff);
