@@ -606,3 +606,30 @@ route is excluded by a wide margin rather than by a hair.
   the kernel refuses a perfectly finite state. The emitted form is the
   factorised one, (2 eta_b/Q)(1 - h) and -(2 eta_k/Q) h, and the generator
   PROVES the two forms identical rather than assuming it.
+
+## Reproduce stage 3
+
+The model is in the MAIN tree (the integration stage): the generated headers
+come from the main build's codegen commands, the model is
+`models/FissionGas`, and the gate is a ctest entry.
+
+    cmake --build build -j8
+    ctest --test-dir build -R fission_gas --output-on-failure
+
+`fission_gas.gates` runs the stage-3 gate: the frozen-order-parameter
+diffusion rate against the scheme's own discrete amplification, the gas and
+vacancy inventory budgets, the manufactured solution with its source in the
+mu form, the reference-split sweep, and the source-free dissipation. The
+design, the review outcome and the measured numbers are in
+`docs/DESIGN_FISSION_GAS_PDE.md`; the gate runs NONDIMENSIONAL, with the
+scales stated in its header.
+
+EXECUTED 2026-10-19: the gate passes (34 checks), the build is
+diagnostic-free, and Doxygen is warning-clean.
+
+WHAT STAGE 3 DOES NOT CLOSE, recorded rather than glossed: the coupled
+dissipation RATE against the continuum's analytic rate, the spatially
+varying manufactured source (the gate's source uses a uniform switching
+weight, and the reason is recorded), the mesh-convergence axis (the method
+is spectral, so the axis is ill-posed and is dropped with that reason), and
+the model's registration in the CLI and the Python binding.
