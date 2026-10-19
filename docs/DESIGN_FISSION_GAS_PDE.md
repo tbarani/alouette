@@ -212,6 +212,56 @@ switching weight the initial condition carries.
    2019's equations require, given that the framework hands the model the
    gradients of the band-limited fields and not of the raw ones?
 
+## The council review of stages 1-3 (2026-10-19)
+
+Five seats (bugs, design, perf, spec, free) reviewed the branch before
+stage 4 could open, and the verdict was unanimous: ACCEPT-WITH-FIXES. The
+verdict's substance:
+
+**One critical defect, found independently by all five seats** (three of
+them with machine-level measurements, before the fix was in the tree): the
+generated kernel ACCUMULATED into a buffer its own documentation called an
+OUTPUT, and the model passed it an uninitialized stack array, so the
+order-parameter force carried the previous cell's derivative. The
+measurements agreed: -0.2346 correct against -1327 at cell 4096 on a
+uniform state; -591.872 against -0.1445 at -O0/-O1, and a correct value at
+-O2 only by compiler accident. The five seats disagreed on the SHAPE of the
+fix (the generator assigns, or the kernel zeroes on entry) and on the
+deadline for the collective wiring (before stage 4, or before stage 5); the
+chair took the generator fix, because it makes the emitted code match its
+documented contract, and stage 4 for the wiring, because stage 4 sits
+directly on the affected paths.
+
+**Why every gate missed it** is the part worth keeping. Five of the six
+stage-3 gates freeze the order parameters, so the one contaminated quantity
+is multiplied by zero in every gate that has a reference; the sixth was a
+one-sided net inequality, which a one-cell-lagged force still passes; the
+stage-2 gate that does exercise the kernel pre-zeroes its buffers, so the
+kernel was pinned under a precondition the production caller did not hold;
+and the gate that would have caught it, the coupled dissipation rate
+against the continuum, is the item this note records as STILL OPEN. At -O2
+the compiler hid the defect entirely. This is the house's own pattern one
+level up: a callable that mirrors a kernel is not a test of the kernel until
+something compares them, and here the mirror's test held a precondition the
+model broke.
+
+**What the council established as sound**, and what stage 4 leans on: the
+physics (re-derived at equation level by three seats, including the sign
+structure and the Helmholtz-versus-grand-potential argument), the source
+verification, the generator's self-proofs as real algebra rather than
+tautologies, the hand-transcribed references, the conservation argument (the
+frozen-eta collapse `Va D chi mu_c = D` and the discrete amplification
+pinned to 1e-11 across five `D_ref` values including anti-diffusive ones),
+the reference split's default as the drag-only flux, and the wired half of
+the collective pattern.
+
+**What the council did not settle**: the Eq. (1) versus Eq. (23) tension
+inside the 2019 paper itself, the c-form versus mu-form equivalence (which
+has no gate, because at a frozen uniform switching weight the two forms are
+the same equation by construction), the production's dealiasing, and the
+grain-grain `gamma` factor-2 question. Those are stage-4 and stage-6
+items, and the council's own residual-risk list says so.
+
 ## Review outcome (2026-10-19)
 
 The design went through an oracle review before the implementation, and the
