@@ -32,12 +32,13 @@ microstructure input (the Mérope path, pre-M5) is implemented, gated and bound 
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 146/146 in the default
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 150/150 in the default
 tree (the two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18
-audit-fix gates; the MGIS entries do not exist under `ALOUETTE_WITH_MGIS=OFF`) and 152/152
-under `ALOUETTE_WITH_MGIS=ON` (a separate `build-mgis/` tree, the six MGIS gates and the
-six M6 gates included), zero warnings under `-Wall -Wextra`, Doxygen warning-clean in both
-trees.
+audit-fix gates + the four fission-gas gates of the `aagesen-uo2` branch; the MGIS entries
+do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a
+separate `build-mgis/`) was 152/152 at the M6 close and has NOT been re-configured or re-run
+on the fission-gas branch: rebuild it and expect 156 before quoting a number for it. Zero
+warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -228,7 +229,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 146 tests, ~14 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 150 tests, ~14 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -241,8 +242,9 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
 
 - **The MGIS variant (M5, `ALOUETTE_WITH_MGIS`)**: a SEPARATE tree —
   `cmake -S . -B build-mgis -DCMAKE_BUILD_TYPE=Release -DALOUETTE_WITH_MGIS=ON && cmake --build build-mgis -j8` —
-  then the same two-phase suite there (152 entries: the six MGIS gates plus the rest,
-  the four behaviours compiled at build time). The default tree stays OFF (146; OFF means
+  then the same two-phase suite there (152 entries at the M6 close; the fission-gas work
+  adds four, so a fresh configure gives 156: the six MGIS gates plus the rest, the four
+  behaviours compiled at build time). The default tree stays OFF (150; OFF means
   nothing — no materials/, no behaviours, no MGIS ctest entries).
   `./scripts/report_m5.sh [build-dir]` writes `m5_results.json` for either tree.
 
@@ -1140,6 +1142,63 @@ rank/size slicing is proven by `voxel.python_rank_invariance_{1,2,4}`.
 - **Exception mapping in Python**: value-shaped refusals (enums, shapes, non-physical
   values) → ValueError; index-shaped (a bad axis/field index) → IndexError;
   `std::out_of_range` → IndexError naming the id.
+
+## Fission gas (`aagesen-uo2`, a branch; NOT in `main`'s history)
+
+Stages 1-3 of the Aagesen et al. (2019) UO2 fission-gas model. The contract
+is `docs/DESIGN_AAGESEN_UO2.md` (its "Source verification" section has the
+equations and says which of Kim et al. 2022 and the 2019 original each one
+came from); the stage-3 design and its open list are
+`docs/DESIGN_FISSION_GAS_PDE.md`; the five-seat review is
+`docs/COUNCIL_REVIEW_FISSION_GAS_2026-10-19.md`. Read the review before
+stage 4: it found a live bug that five gates missed, and says why.
+
+- The THERMODYNAMICS are a SECOND codegen path, not the JSON free-energy
+  one: `tools/codegen_fission_gas_thermodynamics.py` (the species parabolas)
+  and `tools/codegen_fission_gas_interpolation.py` (the switching weight,
+  the barrier and the pointwise force) emit headers into
+  `build/src/generated/` via `src/CMakeLists.txt`. The model is
+  hand-written (`include/alouette/models/FissionGas.h` +
+  `src/models/FissionGas.cxx`): a new KIND of PDE is a class, not a JSON.
+  It is NOT in the free-energy registry and is not exposed from the CLI or
+  the Python binding.
+- The gates are `fission_gas.{thermodynamics,interpolation,gates,codegen_baseline}`
+  (`ctest -R fission_gas`). Stage 4 (planar interface and its energy, the
+  bubble on a grain boundary, the dihedral convention, the width
+  convergence, the third phase) is NOT implemented.
+  `scripts/check_fission_gas_baseline.sh` pins the two generated headers by
+  sha256; an intended codegen change re-records it with `--update` and says
+  why in the commit, as the free-energy baseline does.
+- **The two lessons that cost the most.** (a) The generated kernel once
+  ACCUMULATED into a buffer its own documentation called an output, while
+  the model passed it an uninitialised stack array, so the
+  order-parameter force carried the previous cell's derivative. Five gates
+  missed it: five of the six stage-3 gates freeze the order parameters
+  (`mobility = 0` multiplies the garbage by zero) and the sixth was
+  one-sided, while the gate that does call the kernel pre-zeroed the very
+  buffer the model did not. The kernel now WRITES its outputs,
+  `fission_gas.interpolation` pins that with a NaN-prefill case, and
+  `fission_gas.gates` compares the model's assembly against the kernel on a
+  NON-UNIFORM state with UNEQUAL per-phase coefficients. When a gate
+  freezes a path, the path is untested: assert the assembly, not just the
+  frozen limit. (b) The model's cell loops are Kokkos `parallel_for`, so
+  the per-cell scratch is a stack array (no shared buffers, no
+  `std::vector` per cell) and no exception may leave the parallel region:
+  the per-cell refusals (`Q = 0`, a non-finite value) go through ONE
+  `guarded_cells` helper that catches inside the loop and reduces through
+  `core::collective_failure` BEFORE the next collective. All four cell
+  loops use it; a refusal on one rank alone is the measured F07 hang.
+- SI versus nondimensional: the model carries SI values (stage 4's interface
+  energies are dimensional, and `kim_parameters()` is the single factory for
+  Kim et al.'s coefficient set -- do not let a 2019 twin grow beside it
+  silently). The gates run a nondimensional O(1) configuration with the
+  scales stated in their own header.
+- The per-phase barrier offset `1/4 - m_i/4` is REAL: the additive constant
+  cancels the well minimum only with a SHARED coefficient, so with per-phase
+  coefficients the pure-phase barrier is not zero and differs from phase to
+  phase. Stage 4's interface energies must carry it. The grain-grain
+  interaction's factor-2 question between the two papers is open and is a
+  stage-4/6 item.
 
 ## Benchmarks (`benchmarks/`, separate from the gates in `tests/`)
 
