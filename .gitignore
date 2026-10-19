@@ -2,6 +2,9 @@
 build/
 out/
 
+# the (now retired) standalone fission-gas stage tree
+build-fission-gas/
+
 # spack
 .spack-env/
 spack.lock

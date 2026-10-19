@@ -1,3 +1,0 @@
-fission_gas.thermodynamics 4 0.000744245
-fission_gas.interpolation 4 0.000545034
----
