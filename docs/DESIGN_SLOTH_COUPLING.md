@@ -1,6 +1,10 @@
 # The SLOTH / alouette double-scale interface
 
-Status: **design for approval**. No coupling code exists yet. This note is the contract for the
+Status: **design reviewed and amended** -- a two-round council
+(`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`; round 1 could read only the alouette tree,
+round 2 read both) returned a unanimous approve-with-changes for S0, and its amendments are
+folded into this note. S0 is approved to start under the amended contract; **the C ABI is NOT
+frozen until S0's exit criteria (section 6) are green**. No coupling code exists yet. This note is the contract for the
 coupling; `docs/DESIGN_M4_HOMOGENIZATION.md`, `docs/DESIGN_M6_PIPELINE.md` and
 `docs/DESIGN_AAGESEN_UO2.md` remain authoritative for the solvers themselves, and SLOTH's own
 `tests/Studies/fissiongas/IMPLEMENTATION.md` and `test1/VERIFICATION.md` remain authoritative for
@@ -54,8 +58,17 @@ the M1 model), with phase conductivities `lambda_1`, `lambda_2`. At every materi
    problem `div(lambda(x)(grad theta + E)) = 0`;
 2. the M4 solver returns the `d x d` effective conductivity `lambda*` and the mean current;
 3. the macro assembly uses `lambda*` (v1: its isotropic projection; see 4.3);
-4. between macro steps the micro phase field is advanced by the macro clock, so `lambda*` evolves
-   with the coarsening morphology and feeds back into the macro temperature.
+4. between macro steps the micro phase field is advanced by the macro clock, so `lambda*`
+   evolves with the coarsening morphology and feeds back into the macro temperature.
+
+Stated honestly (the council's correction, both rounds): by linearity the cell problem's
+`lambda*` does not depend on `E` -- the macro gradient matters for the flux query
+`<J> = lambda* . E`, not for the tensor. The v1 spinodal is isothermal
+(`free_energies/spinodal_ch.json` has no temperature input), so Lane T is an
+**evolving-morphology demonstration** -- the micro sees only the clock -- and not a
+microstructure driven by the macro thermal history; the temperature-dependent micro is the
+recorded v2 extension (section 4.6). The micro clock is nondimensional, so the config carries a
+named time-scale factor (section 3.2); without it, "advanced by the macro clock" is undefined.
 
 This is the **online** counterpart of the M6 pipeline. M6 already computes `lambda*(t)` from a
 phase-field microstructure post hoc (`PhaseFieldMap` + `scalar_property` + `ThermalCell`); the
@@ -93,10 +106,18 @@ bubbles; the net gas absorbed (or released) and the swelling are returned to the
 equations as a volumetric source. v1 is one-way (macro to micro, micro source back) with the
 consistency checks of section 5.6; the two-way fixed point is stage F2.
 
-The scale separation is explicit: the macro `test1` cell is 240-600 nm across, the micro RVE is a
-grain interior (the example's 1200 x 1120 nm periodic cell, or a smaller grain RVE), the interface
-width is 30 nm in both, and the micro cell is chosen to be statistically representative of the
-intragranular bubble population.
+The scale separation was INVERTED in the first draft and is corrected here (the council's
+finding, round 2 unanimous, with test1's own numbers): the macro `test1` domain is
+**600 x 1120 nm at dx = 5 nm** (~27,000 Q1 elements; the ctest shape is 600 x 224 nm), while the
+example's 1200 x 1120 nm cell is the periodic mirror of that same problem -- two GB planes, ten
+GB bubbles, larger than the macro domain -- and is NOT a grain-interior RVE: it duplicates the
+intergranular physics the macro resolves. Lane F v1 therefore requires a **re-scoped micro
+cell** (section 5.2): a GB-free, sub-grain periodic RVE with an INTRAGRANULAR bubble population
+(a new initial condition with its own gates; Aagesen's model provides no calibrated intragranular
+population), and a macro domain genuinely larger than the RVE (a multi-grain cell) -- or, failing
+that, a clearly-labelled mechanism-only prototype with no FE² claim. The example remains the
+parameter and codegen source, never the geometry; the placement options (one RVE per grain, a
+cluster map) and the AMR policy are recorded in section 5.
 
 ---
 
@@ -127,19 +148,40 @@ consequences are marked.
   implements an `mfem::Coefficient` whose `Eval(T, ip)` evaluates a SLOTH coefficient; it gives
   the element and the integration point to the *wrapping* code, not to a SLOTH coefficient. It is
   the opposite of the direction the coupling needs.
-- **The property mechanism is a candidate but not a free one.** `Property/PropertyBase.hpp:70-85`
-  computes properties from input vectors to output vectors; `Property/InterDiffusionCoefficient.hpp`
-  is the worked example, used through `PB_PROPERTY` (`Sloth/tests.hpp:129`) and coupled as a
-  problem (`tests/Diffusion/2D/test4/main.cpp:183-205`). The property outputs are `mfem::Vector`
-  data, and the FE spaces the kernel uses are H1 (the search found `H1_FECollection` only; no L2
-  collection in `kernel/include` or the tests examined). **Consequence: the lambda* field is
-  representable as a nodal H1 field, with smoothing at element boundaries; it is not an element-wise
-  L2 field today.** This is why the plan's target is the small explicit hook (R2), not the
-  property route (R1) alone.
-- **The macro thermal machinery exists.** `Integrators/FourierNLFormIntegrator.hpp` and
-  `HeatTimeNLFormIntegrator` are the RHS/LHS pair used by `tests/HeatTransfer/2D/test1/main.cpp`
-  (constant `rho`, `cp`, `cond`; Dirichlet/Neumann boundaries; `TransientOPE` + `TransientPB` +
-  `Coupling` + `TimeDiscretization`). The conductivity is a `Coefficient(Glossary::Conductivity, ...)`.
+- **The property mechanism is a candidate, and it is the manager's home (round 2's finding).**
+  `Property/PropertyBase.hpp:70-85` computes properties from input vectors to output vectors;
+  `Property/InterDiffusionCoefficient.hpp` is the worked example, used through `PB_PROPERTY`
+  (`Sloth/tests.hpp:129`) and coupled as a **coupling member**
+  (`tests/Diffusion/2D/test4/main.cpp:183-205`). The property outputs are `mfem::Vector` data, and
+  the primary-variable FE spaces are H1 (corrected by the council: `L2_FECollection` DOES exist
+  in the kernel, at `kernel/src/AMR/SlothErrorEstimators.cpp:80,96`, but only for AMR flux
+  estimators, never solution spaces -- the load-bearing statement is "no L2 primary-variable
+  space"). **Consequences: (i) the lambda* field is representable as a nodal H1 field, with
+  smoothing at element boundaries; (ii) a property-shaped problem declared FIRST in a `Coupling`
+  runs once per macro step before the transport/thermal problems -- the pre-step manager's
+  interposition point, with no kernel edit (section 3.5).** This is why the coefficient target
+  is the small explicit hook (R2), with the property route carrying the manager.
+- **The macro thermal machinery exists, and the hook chain is now traced end to end (round 2).**
+  `Integrators/FourierNLFormIntegrator.hpp` derives from `DiffusionNLFormIntegrator` and overrides
+  ONLY `get_coefficients()` (pulling `Glossary::Conductivity`), so both the thermal residual
+  (`DiffusionNLFormIntegrator.tpp:156-167`) and its Jacobian (`:230-247`) flow through the base's
+  two conductivity call sites, where `Tr` and `ip` are in scope and `gradU` is already computed:
+  the R2 hook location is confirmed (all six round-2 seats). `HeatTimeNLFormIntegrator` is the
+  LHS pair; `tests/HeatTransfer/2D/test1` uses `{"Fourier"}` + `"HeatTimeDerivative"` with the
+  camembert GMSH mesh, so the rectangle demo geometry is new. Two constraints the first draft
+  missed: **(a) `Coefficients` stores `std::vector<Coefficient>` BY VALUE**
+  (`Coefficients.hpp:43-64`) and `compute_coefficient` copies again, so a
+  `SlothBaseCoefficient` subclass is SLICED -- the multiscale state must live in a
+  `FunctionCoefficient` subclass behind the surviving `shared_ptr` (section 3.6). **(b) the base
+  is shared with `Fick`** (Lane F's own mu transport), so the hook branch must leave every
+  existing Fick/Fourier test bit-identical, gated. The Jacobian's coefficient-derivative term
+  (`grad_diffu`) is zero for a frozen `lambda*`, so the staggered tangent is exactly the existing
+  one -- pin it in the branch. `test1`'s macro parameters (round 2, read from `TestParameters`):
+  lx = 600 nm, ly = 224 nm per bubble x nb, dx = 5 nm, AMR attached to the order-parameter
+  problem (error 1e-4, level 3), and the post-processing saves the switching functions under
+  SWAPPED names (`SwitchingFunctionBubble` as `h_g1`, `SwitchingFunctionGrain1` as `h_b`,
+  `test1/main.cpp:339-344`) -- the Lane F adapter reads the field definitions, never the labels
+  (section 5.4). The conductivity is a `Coefficient(Glossary::Conductivity, ...)`.
 - **The intergranular reference exists.** `tests/Studies/fissiongas/test1/main.cpp` is the
   three-problem staggered coupling (`OrderParameters`, `MuVac`, `MuGas`), 2D, `mpirun -np 2` in its
   ctest; `IMPLEMENTATION.md` records how the Aagesen model maps onto SLOTH (the conservative
@@ -157,13 +199,29 @@ consequences are marked.
   what it owns, and `finalize` tears down only what it initialized. The Python binding's mpi4py
   path is the precedent. **Consequence: SLOTH can own MPI and Kokkos can be initialized once
   inside the SLOTH process; no MPI init/final conflict.**
-- **The micro solvers.** `homogenization/thermal/ThermalCell.h` is the M4 steady cell solver:
+- **The micro solvers, and the communicator truth (the council's headline correction).**
+  `homogenization/thermal/ThermalCell.h` is the M4 steady cell solver:
   `div(lambda(x)(grad theta + E)) = 0`, WillotFD Green operator, harmonic face rule, Anderson
   acceleration, `lambda*(i,j)` per unit load, `mean_current`, `gradient`. **v1 accepts unit loads
   only** (`set_applied_gradient` throws otherwise); the caller sweeps the `d` loads and owns the
-  tensor. **Consequence: the FE² micro solve for an arbitrary macro gradient is `d` unit-load
-  solves and a matrix-vector application, exact by linearity; no M4 API change is required for
-  v1.** The solver also takes the MPI communicator as an opaque `void*`.
+  tensor, so the FE² micro solve for an arbitrary macro gradient is `d` unit-load solves and a
+  matrix-vector application, exact by linearity -- no M4 API change is required FOR THE LOAD.
+  `ThermalCell` (and `PhaseFieldMap`) take the MPI communicator as an opaque `void*`; but
+  **`StabilizedSemiImplicit` and `FissionGas::guarded_cells` DO NOT**: they hardwire
+  `Runtime::mpi_comm()`, which is unconditionally `MPI_COMM_WORLD`
+  (`StabilizedSemiImplicit.cxx:90-91,527,598,614`; `FissionGas.cxx:66-70`;
+  `Runtime.cxx:154-158`). The first draft's "micro handles on MPI_COMM_SELF, no cross-rank
+  collective" claim was therefore **FALSE for the evolving micro** (Lane T's CH advance, all of
+  Lane F): at macro np > 1 the micro FFTs would pencil-decompose over the whole world and the
+  guards' reductions would mismatch across ranks -- the F07 hang, invisible at np = 1 and
+  passable on a symmetric demo. **The communicator plumb is a budgeted, default-preserving
+  alouette task in S0** (section 6): an optional communicator on `StabilizedSemiImplicit`
+  (inherited by ABM, which overrides only `apply_update`), plumbed to the backend, `lyapunov` and
+  both checkpoint paths, plus a comm path for the FissionGas guards, defaulting to today's world
+  behaviour so every pinned number stays byte-identical. The `Model` interface carries no
+  communicator today, so the FissionGas path is a per-handle setter or a model plumb, decided in
+  S0; the manager additionally coordinates micro failures across the macro communicator
+  (section 3.2).
 - **The offline analogue.** M6 (`homogenization/composite`, `PhaseFieldMap`, `scalar_property`,
   `LaminateLaw`, `m6.*`) is the post-hoc phase-field -> property pipeline; `examples/14_effective_properties`
   is its workflow. The coupling is the online version of the same computation.
@@ -174,10 +232,12 @@ consequences are marked.
 - **The embedding precedent.** The M8 Python module is a leaf that links the core and never the
   reverse; the C++ embedding path (Runtime, Model registry, SpectralGrid, Solver, OutputSeries) is
   exercised by the binding and by every test.
-- **MPI API surface.** The library uses MPI-3 collectives only (`MPI_Allreduce`, `MPI_Allgather`,
-  `MPI_Bcast`, `MPI_Gatherv`, `MPI_Barrier`, `MPI_Comm_rank/size`, `MPI_Init/Finalize/Initialized/Finalized`,
-  `MPI_Comm_split`); no MPI-1 deprecated calls. **Consequence: OpenMPI 5.0.10 is compatible at the
-  API level; the coupling build is a rebuild against it, not a port.**
+- **MPI API surface.** The library uses MPI-3 collectives only (`MPI_Allreduce`,
+  `MPI_Allgather`, `MPI_Bcast`, `MPI_Barrier`, `MPI_Gatherv`, `MPI_Send/Recv/Sendrecv`, the init
+  and finalize probes); no MPI-1 deprecated calls (corrected by the council: the first draft
+  listed `MPI_Comm_split`, which appears in comments only, and omitted the point-to-point
+  calls). **Consequence: OpenMPI 5.0.10 is compatible at the API level; the coupling build is a
+  rebuild against it, not a port.**
 - **The measured stack.** OpenMPI 4.1.8 (the current alouette view), heFFTe 2.4.1 with FFTW 3.3.10,
   Kokkos 4.7, HDF5 1.14.6, pybind11 3.0.4, gcc 13.3.
 
@@ -220,11 +280,17 @@ concretization was dry-run with the SLOTH spack (`1.3.0.dev0`, gcc 13.3):
 
 | spec | concretized |
 |---|---|
-| `heffte@2.4.1 +fftw ~cuda ~mkl ^openmpi@5.0.10` | heffte + fftw@3.3.11 (spack default) + cmake 3.31.12 + openmpi 5.0.10, gcc 13.3 |
-| `fftw@3.3.10 +mpi +openmp ^openmpi@5.0.10` | fftw 3.3.10 + gcc-runtime 13.3 |
-| `kokkos@4 +openmp ~cuda ~rocm ^openmpi@5.0.10` | kokkos 4.7.04 +openmp, cxxstd 17, gcc 13.3 |
+| `heffte@2.4.1 +fftw ~cuda ~mkl ^openmpi@5.0.10` | heffte + cmake 3.31.12 + openmpi 5.0.10, gcc 13.3 |
+| `fftw@3.3.10 +mpi +openmp ^openmpi@5.0.10` | fftw **3.3.10 PINNED**: the native tree's anchors were recorded under 3.3.10, and the dry run defaulted to 3.3.11, which would shift roundoff and the pinned gold numbers silently |
+| `kokkos@4 +openmp ~cuda ~rocm ^openmpi@5.0.10` | kokkos 4.7.04 +openmp (the dry run shows cxxstd 17 -- state the standard explicitly in the environment) |
 | `hdf5@1.14 +mpi ~cxx ~fortran ^openmpi@5.0.10` | hdf5 1.14.6 +mpi, gcc 13.3 |
 | `nlohmann-json` | 3.12.0 |
+| `py-sympy@1.14.0` | **PINNED to the native tree's version** (the council's round-1 catch: the build-time codegen needs sympy even with `ALOUETTE_BUILD_PYTHON=OFF`, and a different sympy can shift the sha-pinned codegen baselines spuriously); the interpreter is the SLOTH spack's python (`ALOUETTE_CODEGEN_PYTHON`), or the configure-time smoke check fires on the wrong interpreter |
+
+Two toolchain discrepancies the council found and S0 must reconcile: `SLOTH/spack.yaml:3` pins
+`%gcc@14` while the existing build cache uses `/usr/bin/g++` (13.3) -- the environment is the
+record, not the YAML -- and the SLOTH workspace's `CLAUDE.md` still says C++17 where
+`SLOTH/CMakeLists.txt:8` sets C++20 (the stale doc is to be fixed on the SLOTH side).
 
 The dry run is not an install; stage S0 measures the install and the suite. **The fallback if the
 install or the suite fails is the out-of-process coupling** (section 3.10), which needs no shared
@@ -236,11 +302,18 @@ alouette is GPL-3.0-or-later (FFTW is GPLv2+ and is the default heFFTe CPU backe
 licensing section records that GPL is the only available family while FFTW is used). SLOTH is
 LGPLv3. LGPLv3 section 4 permits conveying a Combined Work under terms of your choice that allow
 modification of the Library and reverse engineering for debugging, which GPLv3 does. **A linked
-SLOTH + alouette binary is therefore permitted, and the combined work is GPL-3.0-or-later.** The
-SLOTH-side patch stays LGPLv3 in the SLOTH repository; the coupling glue in alouette is
-GPL-3.0-or-later. If the SLOTH binary must remain distributable under LGPLv3 alone, the in-process
-link is not available and the process-level coupling (3.10) is the design; this is a decision
-request (section 11).
+SLOTH + alouette binary is therefore permitted, and the combined work is GPL-3.0-or-later.**
+The council's refinements (both rounds): the section 4 permission is **CONDITIONAL** -- the
+notices, the licence, the modification and reverse-engineering rights, and the source/relink or
+suitable-shared-library means -- so the alouette coupling build is a **SHARED library** and the
+distribution obligations are recorded in both repositories; a C ABI does not change the linked
+work's licence. **The decision (adopted 2026-10-21 with the council's answers): in-process for
+the research prototype; any conveyed coupled binary is GPL-3.0-or-later with the section 4
+obligations met; the process-level fallback (3.10) stays designed -- the C ABI is already
+protocol-shaped -- and the SLOTH-side adapter stays optional in SLOTH's build so standalone
+SLOTH remains distributable LGPLv3 alone.** One recorded dissent: the deepseek seat preferred
+process-level by default; noted, not adopted. The SLOTH-side patch stays LGPLv3 in the SLOTH
+repository; the coupling glue in alouette is GPL-3.0-or-later.
 
 ---
 
@@ -279,26 +352,55 @@ typedef struct {
   const char* model;      /* the free-energy registry name, or NULL for a hand-written model */
   const double* parameters; int n_parameters;   /* model-specific, e.g. lambda_1, lambda_2 */
   int    phases;          /* the FissionGas lane: number of phases */
+  double coexistence[2];  /* the phase-field well pair (c1, c2) for the property map. REQUIRED:
+                             the spinodal pair is (-1, +1) and a raw-field reading is the
+                             M3-kernel bug class, so a missing pair is a LOUD REFUSAL, never a
+                             silent default */
+  double clock_scale;     /* micro time per macro second; the CH models are nondimensional, so
+                             "advance by the macro clock" is undefined without it (REQUIRED > 0) */
+  unsigned long long seed;/* the material-point identity: the microstate is seeded from it, so
+                             the response is deterministic and np-independent (a GLOBAL identity,
+                             never the rank-local iteration order) */
+  int    n_sub;           /* micro substeps per advance() (the stability budget, declared) */
 } alouette_micro_config;
 
 typedef struct {
-  double gradient[3];        /* the macroscopic gradient E (or grad T), dimensionless/consistent */
+  double gradient[3];        /* the macroscopic gradient E (or grad T) */
   double temperature;        /* K, for a temperature-dependent property; 0 if unused */
-  double chemical_potential[2]; /* AL_MICRO_PHASE_FIELD: the matrix mu_g, mu_v */
-  double time, dt;           /* s: the micro clock advance */
+  double chemical_potential[2]; /* AL_MICRO_PHASE_FIELD: the matrix mu_g, mu_v, MAPPED (3.8) */
+  double time, dt;          /* the macro clock (s) and the macro step; the micro advance is
+                               dt * clock_scale / n_sub per substep -- the dt is stated ONCE
+                               (the first draft duplicated it across state and advance) */
 } alouette_macro_state;
 
-alouette_micro* alouette_micro_create(const alouette_micro_config*, char* err, int err_len);
-int  alouette_micro_set_microstructure(alouette_micro*, const double* field, const int* dims);
+/* The lifecycle is EXPLICIT and ordered (3.9): the host initializes MPI (MFEM) FIRST, then
+   alouette_micro_init (Kokkos up; nothing the host owns is taken over), and every handle is
+   destroyed and alouette_micro_finalize called BEFORE the host's MPI_Finalize. MFEM is built
+   WITHOUT exceptions: mfem::Mpi::Init ABORTS if MPI is already up, so the order is a gate. */
+int  alouette_micro_init(void);
+int  alouette_micro_finalize(void);
+
+alouette_micro* alouette_micro_create(const alouette_micro_config*, void* mpi_comm,
+                                      char* err, int err_len);
+int  alouette_micro_set_microstructure(alouette_micro*, const double* field, int n_dims,
+                                       const int* dims);  /* v1 semantics: REBUILD the cell (the
+                                       face precompute and the FFT backend are construction-time;
+                                       the in-place set_lambda-style update is the recorded
+                                       optimization, implemented only if the measured rebuild
+                                       cost forces it) */
 int  alouette_micro_set_macro_state(alouette_micro*, const alouette_macro_state*);
-int  alouette_micro_advance(alouette_micro*, double dt);          /* the micro evolution */
-int  alouette_micro_solve(alouette_micro*);                       /* the steady cell problem */
+int  alouette_micro_advance(alouette_micro*);               /* n_sub substeps of the micro clock */
+int  alouette_micro_solve(alouette_micro*);                  /* the steady cell problem */
 int  alouette_micro_effective(alouette_micro*, double* lambda_star);  /* d*d, row major */
-int  alouette_micro_flux(alouette_micro*, double* flux);          /* d, the mean current */
-int  alouette_micro_exchange(alouette_micro*, double* exchange);  /* Lane F: the species exchange */
+int  alouette_micro_flux(alouette_micro*, double* flux);     /* d, the mean current */
+int  alouette_micro_exchange(alouette_micro*, double* exchange);  /* Lane F: the transfer OUT of
+                                       the micro cell, per species [2]; the macro carries it with
+                                       the OPPOSITE sign in its inventory equation,
+                                       volume-weighted (5.3) */
 int  alouette_micro_field(alouette_micro*, const char* name, double* data, int* dims);
 int  alouette_micro_save(alouette_micro*, const char* path);
 int  alouette_micro_load(alouette_micro*, const char* path);
+int  alouette_micro_last_error(alouette_micro*, char* err, int err_len);
 void alouette_micro_destroy(alouette_micro*);
 const char* alouette_micro_version(void);
 ```
@@ -308,14 +410,24 @@ Contract points:
 - **Errors.** Every call returns 0 on success and a nonzero code on refusal; the message goes to
   the caller's `err` buffer. No exception crosses the ABI. A refusal must leave the handle usable
   or terminally destroyed, never half-updated (the checkpoint's transactional rule, reused).
-- **Collective discipline.** A micro handle is created on `MPI_COMM_SELF` and its calls are
-  rank-local: the macro rank owns its material points, and no micro call is a cross-rank
-  collective. The macro driver calls the API on every rank that owns cells, with its own handle
-  list. This is the same SPMD shape as the rest of alouette, with a serial communicator.
-- **Lifecycle.** One handle per material point (or a reused handle per rank, re-initialized
-  between material points; the `set_microstructure` path exists for that reuse, and the M4 face
-  precompute is the part to make re-initializable). The plan requires the reuse path because the
-  micro solve is the dominant cost.
+- **Collective discipline (corrected by the council).** A micro handle takes an explicit
+  communicator (the adapter passes `MPI_COMM_SELF`), and "its calls are rank-local" holds ONLY
+  after the S0 communicator plumb (section 2.2): today the phase-field solver and the FissionGas
+  guards hardwire `MPI_COMM_WORLD`, and a micro handle on a macro np > 1 run would mismatch
+  collectives across ranks -- the F07 hang one level up. The plumb, its default-preserving gate,
+  and an asymmetric negative control (two ranks, deliberately different cell counts and call
+  sequences, per-cell responses compared by persistent cell identity) are S0 exit criteria. Even
+  after the plumb, a micro FAILURE is rank-local while the macro's next step is collective: the
+  manager reduces the failure flags across the macro communicator and every rank aborts the macro
+  step BEFORE the next macro collective (the coordinated-refusal gate, `t.coordinated_refusal`).
+- **Lifecycle.** One handle per material point. `set_microstructure` in v1 REBUILDS the cell --
+  the M4 face precompute, halo and FFT backend are construction-time, and M6 already rebuilds per
+  snapshot for exactly that reason (`DESIGN_M6_PIPELINE.md` R14c): at the demo schedule that is
+  ~4e4 backend constructions, and the rebuild cost is a MEASURED S2 number, not a promise. The
+  `set_lambda`-style in-place update (re-running the face precompute over a reused backend) is
+  the recorded optimization, implemented only if the measurement forces it; "reuse of the FFT
+  plans" is not an existing lever and is not claimed. The warm start (seeding the M4 iterate from
+  the previous macro step's `gradient(axis)`) is the other cost lever, also measured in S2.
 - **Versioning.** `alouette_micro_version` and an ABI integer in the header; the SLOTH adapter
   refuses a mismatch at construction, not at the first solve.
 
@@ -327,7 +439,9 @@ The macro state is everything the micro cell needs from the macro mesh at a mate
   micro transport is driven by them, otherwise zero and the chemical potentials are the drivers);
 - the temperature (for a temperature-dependent micro property; the v1 models are isothermal);
 - the chemical potentials (Lane F);
-- the clock and the macro step (`t`, `dt`), which is the micro clock advance.
+- the clock and the macro step (`t`, `dt`), which the config's `clock_scale` maps onto the
+  micro's nondimensional clock (`dt_micro = dt * clock_scale / n_sub`; a declared parameter, or
+  "the same physical time" is undefined -- the council's catch).
 
 The micro state is the cell's own fields (the phase field, the composition, the chemical
 potentials), the solver state, and the material-point identity/parameters. The macro never reads
@@ -353,31 +467,47 @@ output). This is the "declared queries, no field peeking" contract of M6's `Phas
 ### 3.5 Where the micro solve is called: the pre-step manager
 
 The micro advance and the `lambda*` update happen **once per macro step**, in a material-point
-manager owned by the coupling driver, before the macro assembly:
+manager that runs as a **coupling member declared FIRST in the `Coupling`** -- the verified
+kernel-free interposition point (round 2's finding): a SLOTH application does not drive the
+time loop (`TimeDiscretization::solve()` owns it, `Time.tpp:404-451`, with no per-step
+callback), but `Coupling::execute` staggers its members in declaration order
+(`Coupling.tpp:270-297`), and a property-shaped problem is a legitimate member that runs once
+per step BEFORE the thermal/transport problems (the `PB_PROPERTY` precedent,
+`tests/Diffusion/2D/test4/main.cpp:183-196`). The manager is that member. The alternatives are
+recorded and not chosen: a lazy first-eval trigger inside the R2 coefficient (rejected: a hidden
+side effect inside the assembly), a driver-owned loop re-implementing the dt ramp and the saves
+(rejected: test1 needs them), an additive pre-step callback in `TimeDiscretization` (the
+kernel-edit alternative if the coupling-member route ever fails).
+
+The per-step ordering is the LAGGED scheme, and the pseudocode now says so (the first draft
+advanced the micro and computed `lambda*` before the assembly -- a different scheme than the
+text declared; the council caught the contradiction):
 
 ```
-for each macro step n:
-    manager.gather_macro_state(T^n, mu^n)         # element loop, qp sampling
+at construction: the map, the handles, the initial microstates, lambda*(t^0) computed once
+for each macro step n:                      # the manager runs FIRST in the Coupling
     for each active material point:
-        micro.set_macro_state(E, T, mu, t, dt)
-        micro.advance(dt)                         # optional; Lane T micro clock
-        micro.solve()                             # M4: d unit loads
-        lambda_star[p] = micro.effective()
-    macro.assemble(lambda_star)                   # the R2 coefficient / R1 field
-    macro.solve_step()
+        state = gather(T^n, mu^n)            # element loop, qp sampling
+        micro.set_macro_state(state)         # the macro state at t^n
+        lambda_star[p] = micro.response()    # FROZEN for this macro step (solve or cached)
+    macro.assemble_and_solve_step()          # uses lambda*(t^n)
+    for each active material point:
+        micro.advance()                      # n_sub substeps toward t^{n+1}, from the t^n state
 ```
 
-The reasons, stated rather than implied:
+The response used by step n is the one computed from the micro state at `t^n` (or cached from
+it); the advance to `t^{n+1}` happens AFTER the macro step, so both halves are the declared
+first-order lagged split. The reasons, stated rather than implied:
 
-1. **The assembly is not a step.** It is called per Newton iteration and per form; calling a micro
-   solve there multiplies the cost by an unbounded factor and makes the result depend on the
-   solver's iteration count.
-2. **The staggered FE² is the declared scheme.** The macro sees `lambda*` at `t^n`; the micro
+1. **The assembly is not a step.** It is called per Newton iteration and per form; calling a
+   micro solve there multiplies the cost by an unbounded factor and makes the result depend on
+   the solver's iteration count.
+2. **The staggered FE² is the declared scheme.** The macro sees `lambda*(t^n)`; the micro
    advances to `t^{n+1}`; both are first order in `dt`. The fixed-point iteration over the
    macro/micro within a step is a declared extension (section 3.7), not a hidden behaviour.
-3. **The micro cells are independent.** The manager's loop is embarrassingly parallel across the
-   material points (and the macro ranks); no cross-cell communication, no global solve on the
-   micro side.
+3. **The micro cells are independent.** The manager's loop is embarrassingly parallel across
+   the material points (and the macro ranks); no cross-cell communication, no global solve on
+   the micro side.
 
 The macro gradient sampling is a standard MFEM element loop: for each local element, for each
 quadrature point of the chosen rule, `Tr.SetIntPoint(&ip)`, `T.GetGradient(Tr, grad)` (the
@@ -393,20 +523,28 @@ The coefficient callback cannot see the element or the quadrature point (2.1). T
   point through the existing aux mechanism (`MfemCoefficient::Eval` shows the `GetValue(T, ip)`
   path). No SLOTH kernel change. The cost is nodal smoothing of an element-wise quantity; the
   field is H1 unless SLOTH gains an L2 path.
-- **R2, the small additive hook (target).** A new `MultiscaleCoefficient` type (a
-  `SlothBaseCoefficient` subclass or a sibling) whose virtual `eval_at(Tr, ip, values, aux,
-  grad_u)` is called by the diffusion integrator when the coefficient is of that type. The
-  integrator change is a type branch around the existing `compute_coefficient` call and the flux
-  multiply (`DiffusionNLFormIntegrator.tpp:156-167`), plus the Jacobian branch
-  (`:230-247`). The coefficient returns the material point's `lambda*` (v1 scalar, the isotropic
-  projection; v2 the full tensor and the flux vector). The micro solve is **not** inside
-  `eval_at`: the manager has already computed `lambda*`, and `eval_at` is a lookup by element
-  index. The Jacobian keeps `lambda*` frozen, so the assembly's tangent is the existing one (the
-  staggered tangent is exact for a frozen coefficient).
-- **Decision.** R2 is the target because it is exact, cheap at assembly time, and gives the
-  quadrature-point semantics of the request. R1 is the first runnable fallback and the
-  no-kernel-change option for a SLOTH fork policy that forbids kernel edits. Both share the same
-  manager and the same C ABI; switching is a local change.
+- **R2, the context-aware provider (target; the council's redesign).** The first draft proposed
+  a `SlothBaseCoefficient` subclass; that is NOT implementable: `Coefficients` stores
+  `std::vector<Coefficient>` BY VALUE (`Coefficients.hpp:43-64`) and the copies slice a derived
+  virtual. The multiscale state therefore lives in a **`FunctionCoefficient` subclass** held by
+  the surviving `shared_ptr` inside the base, a small non-virtual predicate on the base exposes
+  it, and the two call sites in `DiffusionNLFormIntegrator.tpp` (`:158` residual, `:230` Jacobian
+  -- where `Tr` and `ip` are in scope and `gradU` is already computed) branch to its
+  `eval_at(Tr, ip, ...)`: a lookup by element index into the manager's frozen table. The
+  Jacobian's `grad_diffu` term is ZERO for a frozen `lambda*` -- pin it in the branch, or the
+  Newton matrix carries a stale derivative of a quantity that is not a function of the macro
+  unknown; with it pinned, the staggered tangent is exactly the existing one. The base is SHARED
+  WITH `FICK` (Lane F's own mu transport), so the branch must leave every existing Fick/Fourier
+  test bit-identical, gated. The coefficient returns the material point's `lambda*` (v1 scalar,
+  the isotropic projection; the tensor/flux-vector branch is the explicitly-promoted option of
+  4.1). The micro solve is **not** inside `eval_at`: the manager has already computed
+  `lambda*`, and `eval_at` is a lookup.
+- **Decision (adopted 2026-10-21).** R2 is the target -- the round-2 council is unanimous (round
+  1 was 5-1, the free seat preferring R1-first; it moved to R2 once the coupling-member manager
+  made the kernel-free path orthogonal to the coefficient choice). R1 -- the nodal H1 field fed
+  by the same manager -- remains the no-kernel-edit fallback; the zai seat's variant (R1 as the
+  first S0/S1 runnable, R2 landing in S2) is recorded. Both share the same manager and the same
+  C ABI; switching is a local change.
 
 The v2 tensor path: the diffusion integrator's scalar `gradU *= diffu` becomes `flux = lambda* .
 gradU` for a tensor coefficient. That is a second, still additive branch, and it is what makes an
@@ -415,15 +553,16 @@ projection (section 4.3).
 
 ### 3.7 The time split and the consistency conditions
 
-- The macro time step is SLOTH's; the micro clock is the same physical time. Between two macro
+- The macro time step is SLOTH's; the micro clock is the same physical time MAPPED through the
+  config's `clock_scale` (the CH micro is nondimensional -- the council's catch). Between two macro
   steps the micro advances by the macro `dt`, either in one micro step (if the micro scheme is
   stable there) or in `n_sub` substeps of `dt/n_sub`. The substep count is a declared parameter,
   and the convergence gate is a `dt`-halving check on the macro response, not on the micro fields.
 - The exchange is staggered: the macro uses the micro response at `t^n`, the micro uses the macro
   state at `t^n`. Both are first order in `dt`; the split error is measured, not assumed.
 - The optional Picard loop (stage T3/F2): within a macro step, alternate the micro update and the
-  macro solve until the `lambda*` (or the exchange) change is below a tolerance. The macro heat
-  problem is linear, so the loop is cheap; it is off by default and gated by its own convergence
+  macro solve until the `lambda*` (or the exchange) change is below a tolerance. The macro problem is linear in T at a frozen `lambda*`, so the loop is cheap while the
+  coefficient is frozen; it is off by default and gated by its own convergence
   test, because it changes the time-integration semantics and must not appear silently.
 - The **conservation contract**: Lane T's heat balance (the macro energy change equals the boundary
   flux plus the source, to the solver tolerance) is a gate at every stage; Lane F's gas balance
@@ -436,26 +575,41 @@ projection (section 4.3).
 - Lane T: SI (W/(m K), J/(m^3 K), K, s). The M4 cell is scale-free in `lambda` (linear), so the
   micro `lambda(x)` and the macro `lambda*` are the same units; the cell length only enters
   through the (dimensionless) contrast problem.
-- Lane F: SI for the dimensional quantities (the `test1` and `examples/15_fission_gas` mix is
-  documented in the example README: Kim's thermodynamics with the 2019 interface, transport and
-  production). The nondimensional gates of the fission-gas model stay as they are; the coupling's
-  Lane F gates state their scales in their own headers.
-- The interface does not convert units. The adapter states the units in the config; a mismatch is
-  a refusal at construction (the G0 factory rule: a wrong parameter set is a named refusal, not a
-  silent default).
+- Lane F: the two sides are NOT in one unit system (the council's round-2 catch): the macro
+  `test1` is NONDIMENSIONAL (lengths in nm, times in 0.1 s, energy densities in 64e9 J/m3,
+  `test1/main.cpp:24-27`) while the alouette example is SI, and the example README forbids a
+  per-parameter conversion table (its nondimensionalization is not one coherent system; map the
+  quantities instead: the interface width, the decay length, sqrt(kappa m), L kappa, D, the
+  production). The **quantity mapping is an S4 design deliverable** with its own gate
+  (`f.quantity_mapping`, pinned both ways) before any exchange number is computed.
+- The interface does not convert units; the ADAPTER carries the mapping. The adapter states
+  the units in the config; a mismatch is a refusal at construction (the G0 factory rule: a wrong
+  parameter set is a named refusal, not a silent default).
 
 ### 3.9 MPI, Kokkos, threading
 
 - **One MPI runtime per process**: alouette is rebuilt against SLOTH's OpenMPI 5.0.10 (2.4), in a
   separate `build-sloth` tree. The native alouette tree (OpenMPI 4.1.8) is untouched and remains
   the development/test tree.
-- **`Runtime::init` in the SLOTH process**: SLOTH initializes MPI; alouette's `Runtime` detects it
-  and does not re-initialize or finalize it. Kokkos is initialized once by alouette on first use
-  and finalized by the adapter at exit (or left to the process, with the ownership rules of
-  `Runtime`). The exact init/teardown sequence is an S0 gate.
-- **The micro communicator is `MPI_COMM_SELF`** (one handle per macro rank, serial micro solves).
-  No heFFTe collective crosses ranks; the micro FFT is serial. This is the natural SPMD layout and
-  the only one that needs no sub-communicator allocator. The multi-rank-per-micro option
+- **`Runtime::init` in the SLOTH process, and the ORDER (the council's round-2 catch).** The
+  SLOTH spack's MFEM is built WITHOUT exceptions and WITHOUT OpenMP (`config/_config.hpp`), so
+  `mfem::Mpi::Init`'s `MFEM_VERIFY(!IsInitialized())` ABORTS -- it does not throw -- if MPI is
+  already up: the coupled main calls `mfem::Mpi::Init` FIRST, then `alouette_micro_init`. Kokkos
+  initialization is explicit and terminal (4.7 refuses re-init after an owned teardown), so the
+  teardown order is: destroy every handle, `alouette_micro_finalize`, then the host's
+  `MPI_Finalize` -- and no handle may outlive MFEM's `Mpi` singleton, which finalizes from a
+  static destructor. `MFEM_USE_OPENMP = NO` and no Kokkos anywhere in SLOTH's link line RETIRE the
+  dual-runtime risk for this build (record the `ldd` of the coupled binary in S0 anyway; the
+  AGENTS libgomp note stands). MFEM's `default_thread_required` value is not in the installed
+  headers, so S0 prints `MPI_Query_thread`'s provided level; alouette's collectives are all
+  main-thread (verified at every call site by the council), so SINGLE and FUNNELED both work --
+  and "no MPI call from a Kokkos worker thread" is an S0 gate.
+- **The micro communicator is `MPI_COMM_SELF`** (one handle per macro rank, serial micro
+  solves), CONDITIONAL on the S0 communicator plumb (section 2.2): today the phase-field solver
+  and the FissionGas guards hardwire `MPI_COMM_WORLD`, so the first draft's "no heFFTe
+  collective crosses ranks" was false for the evolving micro -- invisible at np = 1, passable on
+  a symmetric demo, and a mismatched-collective hang otherwise. After the plumb the contract is
+  true, and the asymmetric negative-control gate proves it. The multi-rank-per-micro option
   (sub-communicators) is a scaling extension, not v1.
 - **Threads.** Kokkos' OpenMP backend and MFEM's assembly both want threads; the coupling runs
   with `OMP_NUM_THREADS=1` for the macro assembly initially (the existing ctest convention) and a
@@ -470,7 +624,11 @@ Two build trees, no change to the native ones:
    of 2.4 (heFFTe, FFTW, Kokkos, HDF5, nlohmann-json) over `openmpi@5.0.10`, gcc 13.3. The
    environment's view is the `CMAKE_PREFIX_PATH` for the alouette coupling build.
 2. **`build-sloth/`** in alouette: `cmake -S . -B build-sloth -DALOUETTE_BUILD_PYTHON=OFF
-   -DCMAKE_BUILD_TYPE=Release` with that view; the full non-Python suite is the S0 gate. (The
+   -DCMAKE_BUILD_TYPE=Release` with that view (the codegen interpreter set to the SLOTH spack's
+   python, `py-sympy` pinned per 2.4), building alouette as a **SHARED library** (the LGPLv3
+   section 4(e) means for any conveyed combined work). The S0 gate is the non-Python suite
+   INCLUDING the MPI-labelled entries: heFFTe 2.4.1 over OpenMPI 5.0.10 (2025) is an experiment
+   until those pass, and a failure there is likely a hang or wrong data, not a build error. (The
    Python module is not part of the coupled executable; the native tree keeps it.)
 3. **The SLOTH coupling branch** `alouette-multiscale`: the R2 hook (if approved), the manager,
    the test applications, and the SLOTH-side ctest entries. Its build tree is a second SLOTH build
@@ -497,10 +655,20 @@ records that a distributed coupled binary is GPL-3.0-or-later and asks whether t
 A 2D transient heat-conduction problem on a rectangle (v1), Q1 elements, `rho`, `cp` constant, a
 Dirichlet temperature on one side and a Neumann flux (or a second Dirichlet) on the other, and
 optionally a volumetric source. The mesh is coarse by FE² standards (the material points are
-macro elements), e.g. 20 x 20 elements. The first gate is the **1D layered analytic** case: a
-macro strip with a layered micro structure whose exact effective conductivity is the harmonic
-mean in the layer direction; the coupled solver must reproduce the analytic steady profile and
-the exact transient response of the homogenized strip to the discretisation error.
+macro elements), e.g. 20 x 20 elements. The first analytic gate is the **1D layered case, REDEFINED (the council)**: a laminate is
+maximally anisotropic -- harmonic across the layers, arithmetic along them; at the demo's own
+2/40 contrast that is 3.81 vs 21, while the v1 scalar projection `trace/d` is 12.4, matching
+NEITHER -- so the first draft's layered gate could not pass under the projection it also
+declared (a 3.3x error; four round-1 seats, all six in round 2). The adopted repair keeps the
+scalar v1 and anchors it honestly: (i) the macro layered gate layers HOMOGENEOUS cells (each
+material point's cell is a uniform-lambda microstructure whose `lambda*` is exact), so the gate
+tests the macro assembly and the coupling plumbing against the exact series/parallel composite
+response; (ii) the micro laminate tensor stays pinned where it is already exact
+(`m4.laminate_2d`, 8.7e-12), re-checked through the coupling by `t.micro_laminate`; (iii) the
+steady layered profile is lambda-blind (a source-free strip is linear regardless of `lambda`),
+so the gate anchors on the FLUX and a conductivity-sensitive transient, never on the steady
+profile alone; (iv) if the anisotropic macro anchor is wanted, the tensor branch (3.6) is
+promoted EXPLICITLY, with its own gate -- a named decision, not a drift.
 
 The macro assembly is SLOTH's `Fourier` + `HeatTimeDerivative`; the only new ingredient is the
 conductivity coefficient, R2 (or R1). The heat test `tests/HeatTransfer/2D/test1` is the template.
@@ -508,11 +676,17 @@ conductivity coefficient, R2 (or R1). The heat test `tests/HeatTransfer/2D/test1
 ### 4.2 The micro cell
 
 A periodic `L x L` cell, `N x N` voxels (64 or 128), initialized with a spinodal seed and evolved
-with the `spinodal_ch` model. The conductivity map is the M6 `HInterpolation`
-(`lambda = lambda_1 + h(phi)(lambda_2 - lambda_1)`) or the sharp `Threshold`; the choice is a
-declared parameter, and the two are compared in the design note's gate (the M6 map ranking is the
-precedent, not an assumption). The M4 solver returns `lambda*` (2 x 2) from the two unit loads;
-the mean current is available for the flux check.
+with the `spinodal_ch` model. The conductivity map is the M6 `HInterpolation` **through the lever-rule fraction** -- the
+coexistence pair `(c1, c2) = (-1, +1)` of the spinodal wells, the fraction
+`f_2 = (phi - c1)/(c2 - c1)`, and `lambda = (1 - h(f_2)) lambda_1 + h(f_2) lambda_2` with the
+Moelans quintic -- or the sharp `Threshold` on the same fraction (cut at `phi = 0`).
+**Never `h(phi)` on the raw field**: the wells are at +/-1, the raw reading is the M3-kernel bug
+class (the exact error M6's R1 records), and the first draft printed it -- the council caught it;
+the pair is REQUIRED in the ABI config and a missing pair is a loud refusal (3.2). The two maps
+are compared in a gate (the M6 map ranking is the precedent, not an assumption). The M4 solver
+returns `lambda*` (2 x 2) from the two unit loads; the mean current is available for the flux
+check; and the solve is WARM-STARTABLE from the previous macro step's iterate (`gradient(axis)`
+is public for exactly that) -- the biggest single cost lever, measured in S2.
 
 The cell size is the RVE: the spinodal wavelength is set by the CH parameters, and the gate is the
 cell-size convergence (a cell of 2 x 2, 4 x 4 spinodal periods must give the same `lambda*` within
@@ -522,13 +696,14 @@ imported from the macro in v1 (the macro load is the gradient `E`).
 ### 4.3 The macro gradient and the isotropic projection
 
 M4 v1 accepts unit loads only; the FE² load is an arbitrary `E`. By linearity, the two unit-load
-solves give the full `lambda*`, and the mean flux for `E` is `lambda* . E`. The macro coefficient
-in v1 is the **isotropic projection** `lambda_iso = trace(lambda*)/d`, because SLOTH's diffusion
-integrator multiplies a scalar. The gate records the anisotropy
-`max |lambda* - lambda_iso I| / lambda_iso` per cell and the macro response's sensitivity to it;
-the anisotropic microstructures (a strongly aligned spinodal) are the v2 case with the tensor
-branch (3.6). A statistically isotropic spinodal is the v1 demo, and the anisotropy is measured
-rather than assumed.
+solves give the full `lambda*`, and the mean flux for `E` is `lambda* . E`. The macro coefficient in v1 is the **isotropic projection** `lambda_iso = trace(lambda*)/d`,
+because SLOTH's diffusion integrator multiplies a scalar (`DiffusionNLFormIntegrator.tpp:166`).
+The anisotropy `max |lambda* - lambda_iso I| / lambda_iso` is measured per cell against a
+PRE-REGISTERED acceptance bound (the council: "measured and gated" is not a pass criterion; the
+bound is stated before the run), and the macro response's sensitivity to it is part of `t.cost`.
+The anisotropic microstructures (a strongly aligned spinodal, a laminate) are the tensor-branch
+case (3.6), promoted explicitly per 4.1(iv) if wanted. A statistically isotropic spinodal is
+the v1 demo, and its anisotropy is measured, not assumed.
 
 ### 4.4 The coupling loop and the demo
 
@@ -547,13 +722,15 @@ this 4-core box", stated as a measurement, not a promise.
 |---|---|---|
 | `t.abi` | the C ABI round trip, the error protocol, the lifecycle, the version refusal | the contract in 3.2 |
 | `t.thermal_cell` | the micro cell through the ABI matches the native M4 result | bit-identical (the same code path) |
-| `t.layered_steady` | the coupled steady profile equals the 1D series solution | the analytic harmonic-mean `lambda*`, discretisation error stated |
-| `t.layered_transient` | the coupled transient matches the homogenized 1D solution | the analytic/one-dimensional reference, `dt` convergence |
+| `t.layered_macro` | the macro assembly + coupling reproduce the exact series/parallel response of a strip of HOMOGENEOUS layered cells | the analytic 1D composite solution; the steady profile alone is lambda-blind, so the anchor is the FLUX and a conductivity-sensitive transient |
+| `t.micro_laminate` | the micro laminate's tensor stays pinned through the coupling | `m4.laminate_2d` (harmonic 8.7e-12); the anisotropic anchor stays on the micro side |
+| `t.communicator_isolation` | two macro ranks with deliberately different cell counts and call sequences give per-cell-identical micro responses | the persistent cell identity, bit-exact; the asymmetric negative control |
+| `t.coordinated_refusal` | a micro refusal on one rank aborts the macro step on ALL ranks, no hang | the F07 pattern one level up |
 | `t.homogeneous` | a homogeneous micro cell reproduces SLOTH's standalone constant-conductivity test | the SLOTH test's own reference, solver tolerance |
-| `t.rank_invariance` | np = 1, 2, 4 give the same macro fields and micro responses | bit-exact on the macro fields (fixed schedule); the micro serial |
+| `t.rank_invariance` | np = 1, 2, 4 (the PRRTE 4-slot limit; np = 8 needs oversubscribe) give the same micro responses and macro fields | the MICRO responses bit-exact per persistent cell identity; the MACRO fields at a stated tolerance -- a parallel FEM solve is not bit-exact across np, and the first draft's bit-exact macro claim was rejected by the council |
 | `t.monotone_micro` | the CH micro Helmholtz decreases per micro step | the stage-3 CH gate's rule |
 | `t.rve` | the cell-size convergence of `lambda*` | 2x2 and 4x4 periods, stated tolerance |
-| `t.cost` | the per-step cost model | measured, recorded in the results JSON |
+| `t.cost` | the per-step cost AND memory model (the handle footprint, not only the wall time) | measured, recorded in the results JSON |
 | `t.checkpoint` | the macro + micro restart is bit-identical | HDF5, the checkpoint rule |
 
 ### 4.6 The deferred micro alternative
@@ -579,21 +756,42 @@ ctest. The macro provides, at a material point inside a grain, the matrix chemic
 
 ### 5.2 The micro grain RVE
 
-alouette's `FissionGas` model on a periodic grain cell: the matrix plus intragranular bubbles,
-with the same numerical configuration as `examples/15_fission_gas` (the two GB planes of the
-periodic cell are kept in v1, so the RVE is a grain interior with its boundaries; the
-intragranular bubbles are the new population). The SI parameter mix of the example is the
-starting point, with the caveat recorded there (Kim's thermodynamics; the 2019 interface,
-transport and production) and the temperature mix documented.
+**Re-scoped by the council (round 2, unanimous).** The v1 micro cell is a **GB-free, sub-grain
+periodic RVE**: the matrix plus an INTRAGRANULAR bubble population -- a NEW initial condition
+with its own gates, because Aagesen's model provides no calibrated intragranular population, so
+the representativeness argument is part of the design -- sized well below a macro grain and well
+above the 30 nm interface. The `examples/15_fission_gas` cell is NOT the RVE (it is the periodic
+mirror of the macro problem itself: two GB planes, GB bubbles, 1200 x 1120 nm, LARGER than the
+macro domain); it remains the parameter and codegen source only. The macro side must then be a
+MULTI-GRAIN domain genuinely larger than the RVE -- or Lane F v1 is a MECHANISM-ONLY prototype,
+labelled as such with no FE² claim. The recorded placement options: one RVE per grain (the qwen
+seat), a cluster map with an explicit scale-separation ratio (the free seat), and mistral's
+domain-decomposition alternative. The AMR policy and the `f.test1` non-regression gate are part
+of the re-scope (5.4); the SI parameter mix of the example remains the starting point, with the
+caveat recorded there (Kim's thermodynamics; the 2019 interface, transport and production) and
+the temperature mix documented.
 
 ### 5.3 The exchange
 
-The macro matrix is a reservoir at `(mu_g, mu_v)`. The micro cell holds a pointwise exchange term
-in the matrix phase, `s_ex = -k (mu_micro - mu_macro) h_m`, which drives the cell toward the macro
-potential and measures the gas absorbed. The exchange is the volume integral of `s_ex`, returned by
-`alouette_micro_exchange`; the macro transport equations receive `+ exchange` as a volumetric
-source (the macro loses what the micro gains). The swelling (the micro's volume change) is
-returned as a diagonal eigenstrain contribution (Lane F v2; v1 records it).
+The macro matrix is a reservoir at `(mu_g, mu_v)` -- MAPPED into the micro's unit system (3.8:
+the macro is nondimensional, the micro is SI). The micro cell holds a pointwise exchange term in
+the matrix phase, `s_ex = -k (mu_micro - mu_macro) h_m`, which drives the cell toward the macro
+potential and measures the gas absorbed. **The sign convention is fixed (the council caught the
+first draft adding the same signed source to both systems, which does not conserve)**:
+`alouette_micro_exchange` reports the transfer **OUT of the micro cell, per species**; the micro
+inventory equation carries `- exchange` and the macro carries `+ exchange`, volume-weighted by
+the RVE-to-material-point volume ratio -- so the macro loses what the micro gains, production is
+counted EXACTLY ONCE (the micro's own production term is separated from the exchange in the
+conservation bookkeeping, one equation over named terms), and the macro's source enters through
+the same MassSource/explicit-density functional its own production uses (`FgDensityGas`,
+telescoping conservation), or the conservation gate measures noise. The reservoir term is NEW
+MODEL CODE in `FissionGas` (a state-dependent density-path source, exactly where production
+lives; today `explicit_rhs` carries production only) -- with the branch's own gates: the
+assembled model's exchange against an independent closed form on a NON-UNIFORM state, and the
+NaN-prefill of the buffers the kernel writes. The stiffness `k` carries a MEASURED stability
+bound (a k-vs-dt gate; the example README's mobility-ceiling lesson: predict nothing). The
+swelling (the micro's volume change) is returned as a diagonal eigenstrain contribution
+(Lane F v2; v1 records it).
 
 The v1 formulation is deliberately the **reservoir** rather than a Dirichlet boundary value: the
 micro cell is periodic, the matrix phase is part of the RVE, and the macro potential is a
@@ -606,9 +804,15 @@ steady exchange.
 
 The macro order parameters define the active set: a material point is a grain interior iff
 `h_m(centre) >= h_min` (a named constant). The GB and bubble-phase points are macro-only. The
-active set is stored in the material-point map, and it changes only when the macro microstructure
-changes (a re-mapping policy is an S5 item; v1 fixes the active set at `t = 0` and records the
-limitation).
+active set is stored in the material-point map, and it changes only when the macro
+microstructure changes (a re-mapping policy is an S5 item; v1 fixes the active set at `t = 0`
+and records the limitation). Two adapter landmines the council found in `test1`: its AMR
+(attached to the order-parameter problem, error 1e-4, level 3) makes a fixed
+`element -> cell` map STALE under refinement -- v1 disables AMR on the coupled prototype or
+defines the state transfer; and its post-processing saves the switching functions under SWAPPED
+names (`SwitchingFunctionBubble` as `h_g1`, `SwitchingFunctionGrain1` as `h_b`,
+`test1/main.cpp:339-344`) -- the adapter reads `h_m` from the field definitions, never from the
+output labels.
 
 ### 5.5 The non-periodic question
 
@@ -626,7 +830,8 @@ recorded as an open item, not smuggled into v1.
 |---|---|---|
 | `f.equilibrium` | a micro cell at the macro potential has zero net exchange | the equilibrium condition, a stated tolerance |
 | `f.reservoir_k` | the steady exchange is independent of the reservoir stiffness `k` | a `k` sweep, the plateau |
-| `f.conservation` | production = macro inventory + micro inventory + exchange | the coupled bookkeeping |
+| `f.quantity_mapping` | the macro-nondimensional / micro-SI conversion is pinned both ways | the mapped quantities (the width, the decay, sqrt(kappa m), L kappa, D, the production), BEFORE any exchange number is computed |
+| `f.conservation` | production = macro inventory + micro inventory + exchange, production counted once | ONE equation over named terms; the micro production separated from the exchange; the MassSource functional |
 | `f.mu_continuity` | the micro matrix potential converges to the macro potential | the reservoir driving check |
 | `f.test1` | the macro-only run (no active micro points) reproduces SLOTH's `test1` | the existing SLOTH ctest reference |
 | `f.oneway` | the one-way coupled run is stable and conserves | the accumulation, the exchange sign |
@@ -643,29 +848,41 @@ in the results JSON.
 
 - write this note, create the alouette branch `sloth-coupling` and the SLOTH branch
   `alouette-multiscale`;
-- install the coupling spack environment over OpenMPI 5.0.10, configure `build-sloth`, run the
-  non-Python alouette suite; record the install time and the suite count;
-- freeze the C ABI header and implement the handle lifecycle with a stub micro (thermal cell
-  wired, model returned), the error protocol, and the version query;
-- the SLOTH-side skeleton: the material-point manager, the R1 or R2 coefficient (the decision of
-  section 11), a homogeneous-micro heat test reproducing SLOTH's standalone test;
-- **exit**: the non-Python alouette suite green in `build-sloth`; the null-micro SLOTH test green
-  and identical to the standalone; the ABI contract test green; the versions and the build recipe
-  recorded.
+- install the coupling spack environment over OpenMPI 5.0.10 (the pins of 2.4: `py-sympy`
+  pinned, fftw 3.3.10 pinned, the compiler reconciled against the build cache, the codegen
+  interpreter set), configure `build-sloth` (alouette as a shared library), run the non-Python
+  alouette suite INCLUDING the MPI-labelled entries; record the install time, the suite count,
+  the `ldd` of a test binary, and the `MPI_Query_thread` provided level;
+- the alouette-side **communicator plumb** (2.2): the optional communicator on
+  `StabilizedSemiImplicit`/ABM and the FissionGas guard path, defaulting to the world behaviour
+  so the native suite stays byte-identical; its own gate is the asymmetric negative control;
+- freeze the C ABI header -- NOT before the contract decisions above -- and implement the
+  handle lifecycle with a stub micro (thermal cell wired, model returned), the explicit
+  init/finalize, the error protocol with the macro-level coordination, and the version query;
+- the SLOTH-side skeleton: the material-point manager as a first Coupling member, the R2
+  provider (or the R1 field), a homogeneous-micro heat test reproducing SLOTH's standalone test
+  **through the real `Coupling`/`TimeDiscretization` loop**, with the Fick/Fourier legacy tests
+  bit-identical;
+- **exit**: the non-Python suite green in `build-sloth` (the MPI entries included); the
+  communicator-isolation and coordinated-refusal gates green; the null-micro SLOTH test green
+  and identical to the standalone through the real loop; the ABI contract test green; the
+  MFEM-first init order verified (the abort path exercised once); the versions, the thread
+  level, the `ldd`, and the build recipe recorded.
 
 ### S1: offline thermal FE² (sequential)
 
 - the SLOTH dumper (element, qp, x, grad T, T, t) at each macro step; the alouette batch that
   reads it, runs the micro cells, writes `lambda*(t)`; the SLOTH re-run with the table;
-- **exit**: the offline and the constant-`lambda*` runs agree where they must; the 1D layered
-  analytic steady and transient gates green; the data format documented.
+- **exit**: the offline and the constant-`lambda*` runs agree where they must; the redefined layered macro gate (4.1) green; the data format documented.
 
 ### S2: in-process thermal FE², static microstructure
 
-- the R2 hook (or the R1 field) and the manager; the 400 material points; the M4 micro; the
-  isotropic projection; the MPI layout;
-- **exit**: the in-process run reproduces S1; the homogeneous-micro run reproduces the standalone;
-  the layered analytic gates green; the rank invariance and the cost measurements recorded.
+- the R2 provider (or the R1 field) and the coupling-member manager; the material points (the
+  first end-to-end run at 4-16, the 400-point demo measured here); the M4 micro; the isotropic
+  projection with its pre-registered anisotropy bound; the MPI layout;
+- **exit**: the in-process run reproduces S1; the homogeneous-micro run reproduces the
+  standalone; the redefined layered gate green; the split rank-invariance gate green; the cost
+  AND memory measurements recorded.
 
 ### S3: evolving thermal microstructure
 
@@ -676,10 +893,13 @@ in the results JSON.
 
 ### S4: the fission-gas lane, one-way
 
-- the FissionGas micro cell; the reservoir exchange; the phase-selective active set; the macro
-  source; the Lane F gates;
-- **exit**: the equilibrium, reservoir-`k`, conservation, `mu`-continuity and `test1`-non-regression
-  gates green.
+- BLOCKED until the re-scope lands (1.2, 5.2-5.4): the GB-free sub-grain RVE with its
+  intragranular population and representativeness gate, the multi-grain macro (or the labelled
+  mechanism-only prototype), the quantity mapping, the signed inventory equations, and the AMR
+  policy; then: the reservoir exchange as new model code with its own gates (5.3); the
+  phase-selective active set; the macro source through the MassSource functional;
+- **exit**: the quantity-mapping, equilibrium, reservoir-`k`, conservation, `mu`-continuity and
+  `test1`-non-regression gates green.
 
 ### S5: hardening, performance, outputs, docs
 
@@ -709,14 +929,19 @@ in the results JSON.
 
 ## 8. Cost model and performance
 
-The dominant cost is the micro solve: `n_points x d` M4 solves per `lambda*` update (d = 2 in 2D),
-plus the micro evolution (Lane T: the CH step; Lane F: the FissionGas step). The first demo's
-budget is measured in S2 and recorded; the plan does not claim a production envelope. The levers,
-in order: the material-point count (one RVE per element), the micro grid (64 vs 128), the update
+The dominant cost is the micro solve: `n_points x d` M4 solves per `lambda*` update (d = 2 in
+2D), plus the micro evolution. The first demo's budget is MEASURED in S2 -- wall time AND memory
+(hundreds of live handles at 128^2 are GB-scale, and the rebuild-per-update semantics mean
+~4e4 backend constructions at the demo schedule, so the construction cost and the handle
+footprint are measured numbers, not promises); the plan does not claim a production envelope.
+The levers, in order: the WARM START (seed the M4 iterate from the previous macro step's
+`gradient(axis)` -- the biggest single win when the morphology moves slowly between macro
+steps), the material-point count (one RVE per element), the micro grid (64 vs 128), the update
 cadence (every step vs every N), the M4 Anderson acceleration (already gated at 6.78x), the
-reuse of the FFT plans across material points (`set_microstructure`), and the SPMD spread across
-the macro ranks. The first budget target is "a 400-point, 64^2, 20-step demo in minutes on this
-box", which the S2 measurement will confirm or refute.
+`set_lambda`-style in-place update (a RECORDED OPTIMIZATION, not an existing API -- "reuse of
+the FFT plans" was the first draft's phantom lever, corrected by the council), and the SPMD
+spread across the macro ranks. The first end-to-end run is 4-16 points; the "400-point, 64^2,
+20-step demo in minutes" is the S2 measurement, confirmed or refuted there.
 
 ---
 
@@ -724,15 +949,20 @@ box", which the S2 measurement will confirm or refute.
 
 | risk | mitigation / fallback |
 |---|---|
-| the coupling spack install or the alouette suite fails on OpenMPI 5.0.10 | the out-of-process coupling (3.10); the dry-run is already green |
-| SLOTH's kernel hook is not acceptable upstream | R1 (kernel-free, nodal smoothing), same ABI and manager |
-| the per-qp/per-element micro cost is too high | the element clustering, the update cadence, the plan reuse, the micro grid; the driver-level R1 |
-| the tensor `lambda*` vs the scalar assembly | the isotropic projection with the anisotropy gated (v1); the tensor branch (v2) |
-| the non-periodic grain boundary in Lane F | the reservoir formulation v1; the extension is a separate design |
-| the restart consistency of two codes | the checkpoint contract in S3, HDF5, bit-identical gate |
-| the licence (GPL-3 combined work) | recorded; the process-level fallback for a non-GPL distribution |
-| the time-split error | the staggered scheme declared; the `dt`-halving gate; the Picard option |
-| the SLOTH fork divergence | the kernel change is additive and behind the new coefficient type; the branch is rebased |
+| the coupling spack install or the alouette suite fails on OpenMPI 5.0.10 | the out-of-process coupling (3.10); the dry run is green but the install is the S0 experiment, and the MPI-labelled entries are the gate (a heFFTe/OpenMPI-5 failure is likely a hang, not a build error) |
+| the micro collectives on the macro communicator (the F07 class) | the S0 communicator plumb, default-preserving, with the asymmetric negative-control and coordinated-refusal gates |
+| SLOTH's kernel hook is not acceptable upstream | R1 (kernel-free, nodal smoothing), same ABI and manager; the coupling-member manager is kernel-free either way |
+| the per-qp/per-element micro cost is too high | the warm start, the element clustering, the update cadence, the `set_lambda` optimization (measured first), the micro grid |
+| the tensor `lambda*` vs the scalar assembly | the scalar v1 with repaired gates (4.1); the tensor promotion is a named explicit decision |
+| the non-periodic grain boundary in Lane F | the reservoir formulation; the extension is a separate design |
+| AMR stales the element-to-cell map | AMR disabled on the first prototype, or a state-transfer design (5.4) |
+| the swapped switching-function output labels | the adapter reads the field definitions, not the labels (5.4) |
+| the restart consistency of two codes | the checkpoint contract in S3 (one file per macro rank, aggregated -- 400 per-point files inherit the per-rank-file bottleneck), HDF5, bit-identical gate; SLOTH's own restart path inventoried in S0 |
+| the licence (GPL-3 combined work) | adopted in-process for the prototype; the shared-library build and the section 4 obligations recorded; the process-level fallback for a non-GPL distribution |
+| the time-split error | the lagged scheme declared with fixed indices (3.5); the `dt`-halving gate; the Picard option |
+| the toolchain drift (`spack.yaml` gcc@14 vs the cache's g++ 13.3) | the environment is the record; reconciled in S0 |
+| the load imbalance across macro ranks | the active sets are rank-local; the straggler cost is a measured S2 number |
+| the SLOTH fork divergence | the kernel change is additive and behind the provider predicate; the branch is rebased |
 
 ---
 
@@ -744,29 +974,43 @@ box", which the S2 measurement will confirm or refute.
 - No change to the native alouette or SLOTH build trees; the coupling lives in separate trees.
 - No claim that the spinodal thermal demo is a fuel property; it is a gated numerical
   demonstration of the double scale, and the porosity variant is the physical follow-up.
+- No claim that the v1 Lane T micro is thermally driven: it is an autonomous-coarsening
+  morphology (one-way, the clock only); the temperature-dependent micro is the recorded v2.
+- No claim that Lane F v1 is a validated FE²: it is blocked on the re-scope (1.2, 5.2) and, if
+  run before that, it is a labelled mechanism-only prototype.
+- No claim of bit-exact macro fields across np: the micro responses are bit-exact per persistent
+  cell identity, and the macro fields are tolerance-compared.
 
 ---
 
-## 11. Open questions for the reviewer (the decision requested)
+## 11. The eight decisions (the council's answers, adopted 2026-10-21)
 
-1. **Lane T micro physics.** Spinodal CH first (recommended: it reuses the gated M6 pipeline and
-   needs no new model) or bubble porosity first (more fuel-relevant, needs Lane F's model and the
-   temperature-dependent parameters)?
-2. **The SLOTH-side hook.** R2 (a small additive kernel hook; exact, recommended) or R1
-   (kernel-free, nodal smoothing)? If the SLOTH fork policy forbids kernel edits, R1 is the
-   design.
-3. **The SLOTH branch base.** `alouette-multiscale` off `fissiongas-uo2` (it carries `test1`;
-   recommended for Lane F) or off `master` (clean, Lane T only)?
-4. **The licence.** Is a GPL-3.0-or-later combined binary acceptable for the SLOTH side, or must
-   the coupling be process-level to keep the SLOTH binary LGPLv3?
-5. **The first demo.** The 2D thermal slab + spinodal (recommended) or straight to the fission-gas
-   lane?
-6. **Lane F v1.** Is the periodic reservoir formulation acceptable, with the true non-periodic
-   grain cut deferred to its own design?
-7. **The target envelope.** How many macro material points and micro cells should the interface be
-   designed for (demo vs a target problem size)? This sets the caching and the MPI layout.
-8. **The macro geometry.** A rectangle for the analytic gates (recommended) or the
-   `HeatTransfer/2D/test1` camembert geometry from the start?
+The two-round council (`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) answered these; the
+user adopted its answers.
+
+1. **Lane T micro physics: spinodal CH** (unanimous, both rounds) -- through the lever-rule map
+   with the (-1, +1) pair and a declared clock scale, labelled an evolving-morphology
+   demonstration. Bubble porosity is the recorded follow-up (4.6).
+2. **The SLOTH-side hook: R2** (round 2 unanimous; round 1 was 5-1) -- the context-aware
+   provider of 3.6, with the Fick/Fourier bit-identity regressions; R1 stays the no-kernel-edit
+   fallback, and the zai seat's R1-first-runnable variant is recorded.
+3. **The SLOTH branch base: `fissiongas-uo2`** (unanimous) -- it carries `test1`; the coupling
+   commits stay additive and upstreamable.
+4. **The licence: in-process for the prototype** -- the combined binary is GPL-3.0-or-later;
+   the alouette coupling build is a shared library; the LGPLv3 section 4 obligations recorded in
+   both repos; the process-level fallback stays designed. (Recorded dissent: the deepseek seat
+   preferred process-level by default.)
+5. **The first demo: the 2D thermal slab** (unanimous) -- the rectangle, the repaired analytic
+   gates.
+6. **Lane F v1: the periodic reservoir, conditionally** -- only after the re-scope (5.2), the
+   quantity mapping (3.8) and the signed inventory equations (5.3); the non-periodic grain cut
+   stays deferred.
+7. **The envelope: no ABI cap; demo-measured** -- the first end-to-end run at 4-16 material
+   points, the 400 x 64^2 demo measured at S2, np <= 4 (the PRRTE slot limit); the production
+   envelope waits for the measurement (the seats' 10^3-10^4 suggestions are recorded, not
+   adopted as targets).
+8. **The macro geometry: the rectangle** (unanimous) -- the camembert is a later integration
+   regression against the standalone test.
 
 ---
 
@@ -780,3 +1024,5 @@ box", which the S2 measurement will confirm or refute.
 - The coupling spack environment: a new environment over the SLOTH spack's OpenMPI 5.0.10; the
   exact `spack.yaml` and the installed hashes are recorded in S0, in this note.
 - The alouette native tree and SLOTH's native build tree are untouched by the coupling build.
+- The council record: `docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md` -- the two rounds'
+  seat reports verbatim, both syntheses, the resolution log, and the errata.
