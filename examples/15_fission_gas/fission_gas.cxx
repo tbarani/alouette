@@ -344,6 +344,11 @@ int main(int argc, char** argv) {
                   model.params().mobility, mobility_factor,
                   model.params().diffusivity_gas, diffusivity_factor,
                   model.params().production_gas, source_factor);
+      std::printf("  bubbles: %d per boundary, %d total (the periodic "
+                  "mirror of the SLOTH half-grain: 1200 nm = the full "
+                  "grain, so twice its area and twice its count; the areal "
+                  "density and the per-bubble matrix supply match)\n",
+                  kBubbles, 2 * kBubbles);
       std::printf("  derived arrays: h mu_g mu_v chi_g chi_v rho_g rho_v\n");
     }
 

@@ -148,6 +148,10 @@ def main(argv):
                                PARAMETERS["mobility"],
                                PARAMETERS["diffusivity_gas"],
                                PARAMETERS["production_gas"]))
+        print("  bubbles: {0} per boundary, {1} total (the periodic mirror "
+              "of the SLOTH half-grain: 1200 nm = the full grain, so twice "
+              "its area and twice its count; the areal density and the "
+              "per-bubble matrix supply match)".format(BUBBLES, 2 * BUBBLES))
 
     model = alouette.FissionGas(**PARAMETERS)
     grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)

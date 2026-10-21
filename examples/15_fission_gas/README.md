@@ -52,6 +52,23 @@ with the two boundaries as copies (5 bubbles each, same reproducible jitter).
 The x = 600 nm split of the bubble integral is therefore a symmetry canary:
 the two halves must agree to the printed digits (they do).
 
+**Why ten bubbles and not five.** A periodic cell with two grains must contain
+an even number of grain boundaries: a single interface would have to jump back
+to the other grain somewhere, and that place is a second interface. The
+reference avoids the pair by simulating a HALF-grain, with symmetry planes at
+x = 0 and x = 600 nm and the boundary in the middle; its periodic continuation
+is the full grain, 1200 nm wide, with boundaries at 300 and 900 nm. The
+example therefore has 5 bubbles on each of the two boundaries: 10 total, in
+twice the area. The quantities that matter are unchanged: the areal density is
+7.4405e-6 bubbles/nm2 in both cells (5/672,000 = 10/1,344,000 nm2), the
+per-bubble diffuse area is 6661.9 nm2 here against the reference's -nb 1
+6664.7 (0.04%, the discrete tanh on this grid), and each bubble sees the same
+600 nm of matrix across the grain (300 nm on each side of its boundary). A
+600 nm periodic cell with 5 bubbles would have 300 nm grains, double the
+grain-boundary density and half the gas supply per bubble; that is a
+different microstructure, and the review that caught it is why this cell is
+1200 nm.
+
 * 240 x 224 cells, dx = 5 nm, `Lx = 1200 nm`, `Ly = 1120 nm`;
 * bubble radius 44 nm, interface 30 nm, `eta_b = 0.5 - 0.5 tanh(2(r-R)/30)`
   (this IS the model's `gamma = 3/2` kink: both have central slope 1/30 per
@@ -144,6 +161,14 @@ Per step (rank 0 prints; every reduction is global):
 * the model's Helmholtz functional, labelled as such.
 
 ## The reference comparison: read the CSVs carefully
+
+To reproduce the reference's ctest-shaped cell, set `kBubbles = 1`
+(Python: `BUBBLES = 1`), `kLy = 224e-9` and `kNy = 45` (the reference's
+`round(224/5)` cells per period): the cell is then 1200 x 224 nm with one
+bubble on each of the two boundaries, the periodic mirror of their `-nb 1`
+half-cell, and the bubble integral starts at 2 x 6664.7 nm2. Leaving the
+domain at 1120 nm and only reducing the count is a different spacing, not the
+reference's cell.
 
 The SLOTH `ref/*.csv` files label their columns `Time[s]` and
 `Density[J.m-3]`, but the VALUES are nondimensional: the ctest's `t = 100`
