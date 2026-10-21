@@ -34,7 +34,7 @@ the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic h
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
 `docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 153/153 in the default
 tree (the two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18
-audit-fix gates + the seven fission-gas gates of the `aagesen-uo2` branch; the MGIS entries
+audit-fix gates + the seven fission-gas gates (merged from `aagesen-uo2`); the MGIS entries
 do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a
 separate `build-mgis/`) was 152/152 at the M6 close and has NOT been re-configured or re-run
 on the fission-gas branch: rebuild it and expect 159 before quoting a number for it. Zero
@@ -1143,7 +1143,7 @@ rank/size slicing is proven by `voxel.python_rank_invariance_{1,2,4}`.
   values) → ValueError; index-shaped (a bad axis/field index) → IndexError;
   `std::out_of_range` → IndexError naming the id.
 
-## Fission gas (`aagesen-uo2`, a branch; NOT in `main`'s history)
+## Fission gas (merged from `aagesen-uo2`)
 
 Stages 1-4 of the Aagesen et al. (2019) UO2 fission-gas model. The contract
 is `docs/DESIGN_AAGESEN_UO2.md` (its "Source verification" section has the
