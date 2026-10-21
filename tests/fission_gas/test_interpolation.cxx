@@ -307,6 +307,35 @@ int main() {
       close(dbarrier[0], -41.0 / 60.0, 2e-14, "G1b dB_0 written");
       close(dbarrier[1], -133.0 / 270.0, 2e-14, "G1b dB_1 written");
       close(state.barrier, 2501.0 / 12960.0, 2e-14, "G1b barrier");
+      // The COMPOSITE kernel's outputs too. Every other call site in this
+      // gate goes through helpers that PRE-ZERO their buffers, so an
+      // accumulate regression in the composite's force would pass this gate
+      // and surface only in the stage-3 assembly check, a different binary.
+      // The NaN prefill turns it into a same-gate failure.
+      {
+        std::vector<double> h_nan(2, nan);
+        std::vector<double> db_nan(2, nan);
+        std::vector<double> force_nan(2, nan);
+        evaluate_composite(eta.data(), eta.size(), gamma.data(), coeff,
+                           gas_parameters(), vacancy_parameters(), 0.2, 0.3,
+                           kVa, h_nan.data(), db_nan.data(),
+                           force_nan.data());
+        std::vector<double> h_zero(2, 0.0);
+        std::vector<double> db_zero(2, 0.0);
+        std::vector<double> force_zero(2, 0.0);
+        evaluate_composite(eta.data(), eta.size(), gamma.data(), coeff,
+                           gas_parameters(), vacancy_parameters(), 0.2, 0.3,
+                           kVa, h_zero.data(), db_zero.data(),
+                           force_zero.data());
+        for (std::size_t k = 0; k < 2; ++k) {
+          require(std::isfinite(h_nan[k]) && std::isfinite(db_nan[k]) &&
+                      std::isfinite(force_nan[k]),
+                  "G1b the composite writes its outputs (NaN prefill)");
+          require(h_nan[k] == h_zero[k] && db_nan[k] == db_zero[k] &&
+                      force_nan[k] == force_zero[k],
+                  "G1b the NaN-prefilled composite equals the zeroed one");
+        }
+      }
     }
 
     // ---- G2: the pure phases -------------------------------------------

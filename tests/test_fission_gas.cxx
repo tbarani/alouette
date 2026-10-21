@@ -519,7 +519,11 @@ int run() {
       // no halving existed, which is the kind of claim this house does not
       // make.
       require(std::isfinite(worst), "G3 manufactured error is finite");
-      require(worst < 5e-3, "G3 manufactured solution reproduced");
+      // The measured error is 1.06e-4; the bound keeps a 5x margin. The
+      // old 5e-3 was 47x the measurement -- loose enough to hide a
+      // few-percent regression in the source application while the ORDER
+      // ratio (scale-invariant) stayed clean.
+      require(worst < 5e-4, "G3 manufactured solution reproduced");
       // The order: the same final time at half the dt, so twice the steps.
       const double half_error =
           mms_error(mms_params, grid, dt * 0.5, 2 * steps, amplitude, k_wave,
@@ -736,6 +740,142 @@ int run() {
         require(model.stabilization(a) == expected,
                 "G7 the stabilization");
       }
+
+      // ---- G7b: the flux assembly against the kernel ------------------
+      // The drag term mu_h * grad h is the branch's least-pinned physics
+      // path: every analytic gate freezes the order parameters (grad h = 0
+      // and the term is dead), the inventory budget is sign-blind by
+      // construction (any flux divergence conserves the total), and the
+      // stage-4 gates run at D = 0. A sign flip there plausibly passed the
+      // whole suite. This compares the model's flux_density against the
+      // kernel's own quantities on the SAME non-uniform state, cell by
+      // cell, with the ANALYTIC gradients of the fixture's profiles -- the
+      // pattern the force comparison above uses.
+      {
+        const int dim = 2;
+        std::vector<alouette::Field<double>> grad_fields;
+        for (int index = 0; index < 5 * dim; ++index)
+          grad_fields.emplace_back("grad" + std::to_string(index), nx, ny);
+        for (int a = 0; a < 5; ++a) {
+          for (int c = 0; c < dim; ++c) {
+            for (int j = 0; j < ny; ++j) {
+              const double y = grid.dy * (grid.oy0 + j);
+              for (int i = 0; i < nx; ++i) {
+                const double x = grid.dx * (grid.ox0 + i);
+                double value = 0.0;
+                if (a == 0) value = c == 0 ? -0.2 * std::sin(x)
+                                          : 0.1 * std::cos(y);
+                if (a == 1) value = c == 0 ? 0.15 * std::sin(x) : 0.0;
+                if (a == 2) value = c == 0 ? 0.0 : -0.1 * std::cos(y);
+                if (a == 3) value = c == 0 ? -0.04 * std::sin(x) : 0.0;
+                if (a == 4) value = c == 0 ? 0.0 : -0.03 * std::cos(y);
+                grad_fields[static_cast<std::size_t>(a * dim + c)]
+                    .host(i, j) = value;
+              }
+            }
+          }
+        }
+        alouette::FieldDerivatives flux_derivatives;
+        flux_derivatives.n_fields = 5;
+        flux_derivatives.dim = dim;
+        flux_derivatives.grad.reserve(static_cast<std::size_t>(5 * dim));
+        for (int index = 0; index < 5 * dim; ++index)
+          flux_derivatives.grad.emplace_back(
+              std::cref(grad_fields[static_cast<std::size_t>(index)]));
+        std::vector<alouette::Field<double>> flux_fields;
+        for (int index = 0; index < 5 * dim; ++index)
+          flux_fields.emplace_back("flux" + std::to_string(index), nx, ny);
+        alouette::Fields j_out;
+        for (int index = 0; index < 5 * dim; ++index)
+          j_out.emplace_back(
+              std::ref(flux_fields[static_cast<std::size_t>(index)]));
+        model.flux_density(u, flux_derivatives, j_out);
+        double worst_flux = 0.0;
+        for (int i = 0; i < nx; ++i) {
+          for (int j = 0; j < ny; ++j) {
+            double eta[3] = {fields[0].host(i, j), fields[1].host(i, j),
+                            fields[2].host(i, j)};
+            double h_eta[3] = {};
+            double dbarrier[3] = {};
+            const auto state = alouette::fission_gas::evaluate_interpolation(
+                eta, 3, params.interaction.data(), params.barrier_coeff,
+                h_eta, dbarrier);
+            const auto gas_state = alouette::fission_gas::evaluate_species(
+                state.h, fields[3].host(i, j), config.atomic_volume,
+                config.curvature_matrix, config.curvature_bubble,
+                config.equilibrium_matrix, config.equilibrium_bubble);
+            const auto vacancy_state =
+                alouette::fission_gas::evaluate_species(
+                    state.h, fields[4].host(i, j), config.atomic_volume,
+                    config.curvature_matrix, config.curvature_bubble,
+                    config.equilibrium_matrix, config.equilibrium_bubble);
+            double grad_h[2] = {0.0, 0.0};
+            for (int c = 0; c < dim; ++c) {
+              double sum = 0.0;
+              for (int p = 0; p < 3; ++p)
+                sum += h_eta[p] * grad_fields[static_cast<std::size_t>(
+                                            p * dim + c)].host(i, j);
+              grad_h[c] = sum;
+            }
+            for (int which = 0; which < 2; ++which) {
+              const auto& species =
+                  which == 0 ? gas_state : vacancy_state;
+              for (int c = 0; c < dim; ++c) {
+                const double grad_c = grad_fields[static_cast<std::size_t>(
+                                          (3 + which) * dim + c)]
+                                          .host(i, j);
+                const double grad_mu =
+                    species.mu_c * grad_c + species.mu_h * grad_h[c];
+                const double expected =
+                    config.atomic_volume * config.diffusivity *
+                    species.chi * grad_mu - config.reference * grad_c;
+                const double computed =
+                    flux_fields[static_cast<std::size_t>((3 + which) * dim +
+                                                         c)]
+                        .host(i, j);
+                worst_flux =
+                    std::max(worst_flux, std::abs(expected - computed));
+              }
+            }
+          }
+        }
+        require(worst_flux < 1e-12,
+                "G7b the flux assembly against the kernel (the drag term)");
+        std::cout << "GOLD fission_gas.flux_assembly worst=" << worst_flux
+                  << std::endl;
+      }
+    }
+
+    // ---- G8: the guarded_cells refusal path ----------------------------
+    // The model's four cell loops refuse per cell through ONE helper that
+    // catches inside the Kokkos region and reduces through
+    // core::collective_failure BEFORE the next collective (the measured F07
+    // hang). No other gate exercises the refusal: every fixture keeps Q > 0
+    // and finite, so the anti-hang wiring has only ever run its happy path,
+    // and a regression in it would pass the entire suite and surface in
+    // production as a hang. This runs the refusal and checks the message.
+    {
+      Config config;
+      alouette::FissionGas model(make_params(config, 2));
+      alouette::StabilizedSemiImplicit solver(grid, model, 0.01);
+      for (int i = 0; i < n_grid; ++i) {
+        for (int j = 0; j < m_grid; ++j) {
+          solver.field(0).host(i, j) = 0.0;  // Q = 0 everywhere: the refusal
+          solver.field(1).host(i, j) = 0.0;
+          solver.field(2).host(i, j) = 0.1;
+          solver.field(3).host(i, j) = 0.1;
+        }
+      }
+      bool refused = false;
+      try {
+        solver.step();
+      } catch (const std::runtime_error& error) {
+        refused = std::string(error.what()).find(
+                      "a cell was refused by the pointwise kernel") !=
+                  std::string::npos;
+      }
+      require(refused,
+              "G8 the Q = 0 refusal fires through the collective path");
     }
 
     // ---- G6: the source-free dissipation --------------------------------

@@ -252,16 +252,26 @@ defensible gold reference rather than a measured one.
    J/m^2` to `1e-6` relative; the measured agreement is 9.4e-10 relative,
    and the gold records both. The Young semi-dihedral angle 50.0108
    degrees is checked to `1e-3`; the measured 50.010795 matches it to
-   5e-6. The gate also checks that the Helmholtz decreases
-   monotonically and that the final force residual is below `1e-6 m`.
+   5e-6. The gate also checks that the Helmholtz decreases at EVERY
+   relaxation step (a relaxation that climbs the functional is a sign or
+   scaling error in the force) and that the state is stationary: the stop
+   is the largest per-step eta change falling below `1e-14` (measured
+   9.8e-15 at 188 steps).
 3. **The third-phase indexing.** With `P = 3` (the bubble and two grains),
    the bubble interacts with grain 1 and with grain 2 through the same
    `gamma_0i = 0.922`, and the grain-grain interface keeps `sigma_GB`. The
    gate measures the bubble-grain energy for BOTH grains, requires them
-   EQUAL to each other to `1e-12` relative as well as to the reference (an
-   asymmetric table typo must not average out), and measures the
-   grain-grain energy with a nonzero third field far away. (The stage-2 G3
-   anchors the pair counting locally; this is its stage-4 counterpart.)
+   EQUAL to each other to `1e-12` relative (they are bit-identical: the
+   second relaxation is the same problem with the two grain fields
+   swapped, and both runs are deterministic) and EACH against the
+   reference `g(0.922) sqrt(kappa m)` (an asymmetric table typo must not
+   average out). The third-phase contamination of a grain-grain interface
+   is pinned at the algebra level by the stage-2 G3 anchor (three distinct
+   pair values at a fully-mixed state) and by these two equal energies;
+   the gate does not repeat the grain-grain measurement with a distant
+   nonzero third field, because a constant third field breaks the
+   pure-phase barrier zero and the check would need its own analytic
+   correction for what it adds.
 4. **Width convergence.** The exact interface at four resolutions
    (128, 256, 512, 1024 points over the same `Lx = 40 l`). Each error
    against `sigma_GB` must be no larger than the previous one OR below the
@@ -399,8 +409,8 @@ gate runs at `gamma = 0.922` only).
 
     python3 tools/fission_gas_interface_reference.py
 
-(the SYSTEM python3: the tool needs numpy and scipy, which the spack-env
-python does not ship; it refuses with a message rather than a traceback).
+(the SYSTEM python3: the tool needs numpy and scipy; the spack-env python
+ships numpy but not scipy ship; it refuses with a message rather than a traceback).
 It prints the `g(gamma)` table, the exact `gamma = 3/2` anchor and the Young
 angles. The BVP is solved on `[-15, 15]` in units of `sqrt(kappa/m)` with
 1201 nodes and `tol = 1e-10`; the tool also runs the direct relaxation on a

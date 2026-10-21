@@ -161,10 +161,17 @@ model, and the differences are large:
 | `k_gb = k_vb` | 9.0e10 J/m^3 | 9.0e10 J/m^3 | the same |
 | `c_gb,eq` / `c_vb,eq` | 0.454 / 0.546 | 0.454 / 0.546 | the same |
 | `m` (barrier) | 3.00e8 J/m^3 | `6 sigma_GB / l` | |
-| `kappa` | 3.38e8 J/m | `(3/4) sigma_GB l` | |
+| `kappa` | 3.38e-8 J/m | `(3/4) sigma_GB l` | |
 | interface width | 30 nm | 480 nm | |
 | `Dg = Dv` | 0.1 nm^2/s | 0.0064 nm^2/s (1000 K) | |
-| `L` | 1.56e11 m^3/(J s) | 1.254e-16 m^3/(J s) (1000 K) | |
+| `L` | 1.56e-11 m^3/(J s) | 1.254e-16 m^3/(J s) (1000 K) | |
+
+(The two entries above once read `3.38e8` and `1.56e11`: the superscript
+MINUS SIGNS were lost to the pdftotext extraction, the same class as the
+Eq. (22) leading minus this branch already documented. The anchors that
+set them: the paper's own Eqs. (16)-(17) with `l_int = 30 nm` give
+`kappa = 3.375e-8`, and the reference implementation's nondimensional
+conversion gives `L = 1.5625e-11`; the printed values are those rounded.)
 
 Direction for this branch: use KIM's coefficients, as this plan already did
 and as the stage-1 fixtures already do (`Va = 4.09e-29 m^3`,

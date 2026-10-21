@@ -257,6 +257,61 @@ class FissionGasBindingTest(unittest.TestCase):
         default = None
         explicit = None
 
+    def test_the_factory_dict_marshals_kims_table(self):
+        """kim_parameters(2) must marshal Kim's Table 1 exactly.
+
+        The C++ G0 gate pins the FACTORY against the table; this pins the
+        DICT COPY the binding hands to Python. A copy-paste bug in the
+        marshaling (kappa receiving barrier_coeff, the gas and vacancy
+        bubble equilibria swapped) constructs fine and runs a different
+        model, and one step of it is too slow a physics amplification to
+        see -- so every key is compared EXACTLY, and the constructed
+        models' derived fields are compared byte for byte, which is the leg
+        that proves the dict constructs the model it appears to.
+        """
+        expected = dict(
+            phases=3, barrier_coeff=1.875e7, kappa=5.4e-7,
+            interaction=[[0.0, 0.922, 0.922],
+                         [0.922, 0.0, 1.5],
+                         [0.922, 1.5, 0.0]],
+            mobility=1.254e-16, stabilization=0.0,
+            atomic_volume=4.09e-29,
+            gas_curvature_matrix=2.57e9, gas_curvature_bubble=9.0e10,
+            gas_equilibrium_matrix=0.0, gas_equilibrium_bubble=0.454,
+            vacancy_curvature_matrix=2.57e9,
+            vacancy_curvature_bubble=9.0e10,
+            vacancy_equilibrium_matrix=0.0,
+            vacancy_equilibrium_bubble=0.546,
+            diffusivity_gas=6.4e-21, diffusivity_vacancy=6.4e-21,
+            reference_diffusivity_gas=None,
+            reference_diffusivity_vacancy=None,
+            production_gas=0.0, production_vacancy=0.0)
+        kwargs = alouette.FissionGas.kim_parameters(2)
+        self.assertEqual(sorted(kwargs), sorted(expected),
+                         "the marshaled keys differ")
+        for key in expected:
+            self.assertEqual(
+                kwargs[key], expected[key],
+                "kim_parameters marshals {0} wrongly".format(key))
+        from_dict = alouette.FissionGas(**kwargs)
+        from_literals = alouette.FissionGas(**expected)
+        s_dict = alouette.Solver(self.grid, from_dict, dt=DT)
+        s_literals = alouette.Solver(self.grid, from_literals, dt=DT)
+        for a in range(FIELDS):
+            s_dict.set_field(a, np.array(self.ic[a], copy=True))
+            s_literals.set_field(a, np.array(self.ic[a], copy=True))
+        for name in ("h", "chi_g", "chi_v", "mu_g", "mu_v"):
+            left = np.asarray(from_dict.derived_field(name, s_dict))
+            right = np.asarray(from_literals.derived_field(name, s_literals))
+            self.assertEqual(
+                left.tobytes(), right.tobytes(),
+                "{0} differs between the factory dict and the "
+                "literals".format(name))
+        s_dict = None
+        s_literals = None
+        from_dict = None
+        from_literals = None
+
     def test_the_refusals_map_to_python_exceptions(self):
         """ValueError for a bad configuration; IndexError for a bad index."""
         with self.assertRaises(ValueError):

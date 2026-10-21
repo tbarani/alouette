@@ -422,25 +422,32 @@ STILL OPEN IN STAGE 3:
   the inventory budget) is exact. The inventory gate is a budget gate, not a
   pointwise one, and the question is recorded rather than answered.
 * The SPATIAL part of the eta equation has no analytic reference in the
-  gate. The assembly gate (G7) pins the model's force, density, symbols and
-  gradient coefficients against the kernel, on a non-uniform state with
-  unequal interaction entries; what it does not pin is the eta
-  equation's interaction with the Laplacian, which is the framework
-  integrator's business (gated elsewhere) rather than the model's.
+  gate. The assembly gate (G7) pins the model's force, density, symbols,
+  gradient coefficients and FLUX against the kernel, on a non-uniform state
+  with unequal interaction entries and the ANALYTIC gradients of the
+  fixture's profiles; what it does not pin is the eta equation's
+  interaction with the Laplacian, which is the framework integrator's
+  business (gated elsewhere) rather than the model's. The flux comparison
+  (G7b) is the one that sees a SIGN: the drag term `mu_h grad h` was the
+  branch's least-pinned physics path, because every analytic gate froze the
+  order parameters (`grad h = 0`), the inventory budget is sign-blind by
+  construction, and the stage-4 gates run at `D = 0`.
 * The manufactured gate uses a spatially UNIFORM switching weight, because
   the manufactured source of a spatially varying one needs the analytic
   derivatives of a rational function of the order parameters. The spatially
   varying coupling therefore has no analytic reference of its own; it is
-  covered by the inventory gate and by the dissipation gate, and that is
-  recorded rather than glossed.
+  covered by the G7b flux comparison (the only one of the three that can see
+  a sign), by the inventory gate (the budget) and by the dissipation gate,
+  and that is recorded rather than glossed.
 * The mesh-convergence axis. The method is spectral, so a band-limited
   prescribed field has roundoff-level error at every mesh size, and a
   non-band-limited one decays exponentially: the axis is ill-posed as a
   convergence measurement, and the dt axis is the meaningful one. It is
   dropped with that reason, not silently.
 * The model is not in the JSON registry (it is not a free-energy
-  declaration) and is not exposed from the CLI or the Python binding. The
-  stage-2 oracle's question about registration stands open.
+  declaration) and is not exposed from the CLI. The Python registration
+  and its gate landed early (the stage-5 landing record in
+  docs/DESIGN_STAGE5_MULTID.md); the CLI remains a stage-5 item.
 
 THE NEXT STAGES' GATE LISTS, recorded now rather than improvised later.
 Stage 4 (planar interface, interface energies, the bubble on a grain

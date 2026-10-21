@@ -27,10 +27,14 @@ parameters are the SLOTH test1 mix: Kim's thermodynamics (curvatures 2.57e9 /
 production (s_g0 = 2.35e18, s_v0 = 10 s_g0). The README explains what the
 short window shows and does not.
 
-SPMD: every rank runs every call. set_field is not collective but is called on
-every rank with the same global array; gather, write and the solver's step are
-collective. The production budget's reductions happen on the gathered arrays
-on rank 0. The script takes the step count as argv[1] (the smoke test passes a
+SERIAL ONLY (np = 1): the mirror refuses alouette.size() > 1 up front, with
+the reason. The c fields are built from the model's derived h, which the
+binding returns as THIS RANK's slab, while set_field demands the same GLOBAL
+array on every rank; making that work at np > 1 needs the stage-5 binding
+coverage (the model's rank-invariance gates are stage-5 work,
+docs/DESIGN_STAGE5_MULTID.md). The C++ driver IS correct under mpirun (every
+one of its diagnostics is a global reduction): run that one for the parallel
+path. The script takes the step count as argv[1] (the smoke test passes a
 small one).
 
 Run from the repository root:
@@ -138,6 +142,15 @@ def main(argv):
     """
     steps = int(argv[1]) if len(argv) > 1 else 20
     alouette.init()
+    if alouette.size() > 1:
+        if alouette.rank() == 0:
+            print("fission_gas.py: this mirror is SERIAL-ONLY until the "
+                  "stage-5 binding coverage lands (the model's np > 1 gates "
+                  "are stage-5 work, docs/DESIGN_STAGE5_MULTID.md). Run the "
+                  "C++ driver under mpirun for the parallel path.",
+                  file=sys.stderr)
+        alouette.finalize()
+        return 2
     if alouette.rank() == 0:
         print("fission_gas (Python mirror): {0}x{1} cells, dx = {2:.3g} nm, "
               "dt = {3:.3g} s, {4} steps".format(NX, NY, DX * 1e9, DT, steps))

@@ -235,9 +235,22 @@ int main(int argc, char** argv) {
       auto next = [&](const char* name) -> double {
         if (k + 1 >= argc) {
           std::fprintf(stderr, "missing value for %s\n", name);
+          alouette::Runtime::finalize();
           std::exit(2);
         }
-        return std::atof(argv[++k]);
+        const std::string token = argv[++k];
+        char* end = nullptr;
+        const double value = std::strtod(token.c_str(), &end);
+        // A garbage token that std::atof would silently read as 0 would
+        // freeze the order parameters or switch the production off, and
+        // the run would still look plausible: refuse it instead.
+        if (end == token.c_str() || *end != '\0') {
+          std::fprintf(stderr, "the value of %s is not a number: %s\n",
+                        name, token.c_str());
+          alouette::Runtime::finalize();
+          std::exit(2);
+        }
+        return value;
       };
       if (arg == "--mobility-factor") {
         mobility_factor = next("--mobility-factor");
@@ -257,9 +270,13 @@ int main(int argc, char** argv) {
       } else if (positional == 1) {
         steps = std::atoi(arg.c_str());
         ++positional;
-      } else {
+      } else if (positional == 2) {
         snapshot_every = std::atoi(arg.c_str());
         ++positional;
+      } else {
+        std::fprintf(stderr, "unexpected extra argument %s\n", arg.c_str());
+        alouette::Runtime::finalize();
+        return 2;
       }
     }
     if (steps <= 0 || snapshot_every <= 0 || dt <= 0.0) {
@@ -359,7 +376,11 @@ int main(int argc, char** argv) {
     // production budget (whose own total is ~1e-11 of the inventory in this
     // window) would mistake for a scheme residual. Measured: the plain sum
     // read 8e-6 relative; the compensated one reads ~1e-8 (the Python
-    // mirror's pairwise sum agrees to its own roundoff).
+    // mirror's pairwise sum agrees to its own roundoff). The result is then
+    // REDUCED over the full grid (AGENTS.md rule 8: a per-rank sum printed
+    // as a global is the classic distributed-diagnostic bug, wrong by a
+    // factor of np with nothing complaining). Every call site runs on ALL
+    // ranks in lockstep, so the reduction is safe as called.
     auto integral = [&](const alouette::Field<double>& f) {
       double sum = 0.0;
       double compensation = 0.0;
@@ -373,7 +394,10 @@ int main(int argc, char** argv) {
           sum = next;
         }
       }
-      return sum * cell_area;
+      double global = 0.0;
+      MPI_Allreduce(&sum, &global, 1, MPI_DOUBLE, MPI_SUM,
+                    MPI_COMM_WORLD);
+      return global * cell_area;
     };
     double produced_gas = 0.0;
     double produced_vacancy = 0.0;
@@ -467,18 +491,29 @@ int main(int argc, char** argv) {
 
     const double final_gas = integral(solver.field(3));
     const double final_vacancy = integral(solver.field(4));
+    // The production was accumulated per rank (every rank over its own
+    // slab); reduce once before printing. A per-slab inventory delta is
+    // NOT production-only -- the flux crosses slab boundaries -- so without
+    // this reduction the budget residual blows up by the flux through the
+    // slab faces (measured: 17 at np = 4 against 3e-8 at np = 1).
+    double total_produced_gas = 0.0;
+    double total_produced_vacancy = 0.0;
+    MPI_Allreduce(&produced_gas, &total_produced_gas, 1, MPI_DOUBLE, MPI_SUM,
+                  MPI_COMM_WORLD);
+    MPI_Allreduce(&produced_vacancy, &total_produced_vacancy, 1, MPI_DOUBLE,
+                  MPI_SUM, MPI_COMM_WORLD);
     if (alouette_examples::is_rank0()) {
       std::printf("  gas inventory    : delta = %.9e, production = %.9e, "
                   "budget residual = %.3e (relative)\n",
-                  final_gas - initial_gas, produced_gas,
-                  std::abs((final_gas - initial_gas) - produced_gas) /
-                      std::max(std::abs(produced_gas), 1e-300));
+                  final_gas - initial_gas, total_produced_gas,
+                  std::abs((final_gas - initial_gas) - total_produced_gas) /
+                      std::max(std::abs(total_produced_gas), 1e-300));
       std::printf("  vacancy inventory: delta = %.9e, production = %.9e, "
                   "budget residual = %.3e (relative)\n",
-                  final_vacancy - initial_vacancy, produced_vacancy,
+                  final_vacancy - initial_vacancy, total_produced_vacancy,
                   std::abs((final_vacancy - initial_vacancy) -
-                           produced_vacancy) /
-                      std::max(std::abs(produced_vacancy), 1e-300));
+                           total_produced_vacancy) /
+                      std::max(std::abs(total_produced_vacancy), 1e-300));
       std::printf("  output           = %s\n",
                   series.collector_path().c_str());
       std::printf("  note: the energy is the model's HELMHOLTZ functional, "

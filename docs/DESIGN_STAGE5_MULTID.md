@@ -23,7 +23,7 @@ compares a serial Python run byte for byte, pins the explicit
 NOT covered until the rank-invariance gate below lands. The suite is 153
 entries. The remaining stage-5 entries are `fission_gas.three_d`,
 `fission_gas.rank_invariance_{1,2,4}`, `fission_gas.checkpoint` and
-`fission_gas.cli`: seven new entries, 160 in all.
+`fission_gas.cli`: six new entries, 159 in all.
 
 ## What stages 3 and 4 did not cover
 
@@ -234,8 +234,9 @@ final means to a straight 10-step run).
 | `fission_gas.python` | the binding's transfer: byte-identical against the C++ anchor; the refusals | 1 |
 | `fission_gas.cli` | the command's 2D and 3D frames through the real reader, the derived names, the restart | 1 |
 
-The suite becomes 160 entries (152 + 8: three_d, the two MPI compares, the
-anchor, checkpoint, python, cli).
+The suite becomes 159 entries (153 + 6: three_d, the rank_invariance
+trio, checkpoint, cli -- the python gate and the anchor landed early with
+the binding, and the 153 already counts them).
 
 ## What this stage does not claim
 

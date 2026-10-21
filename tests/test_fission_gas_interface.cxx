@@ -198,6 +198,7 @@ struct Relaxed {
   double energy{0.0};
   double step_change{0.0};
   int steps{0};
+  bool monotone{true};
 };
 
 /// The interface energy of a planar boundary between the bubble and one
@@ -229,11 +230,22 @@ Relaxed relaxed_bubble_grain(const alouette::SpectralGrid& grid,
   project_species(solver, params, 3);
   std::vector<double> before(static_cast<std::size_t>(grid.Nx));
   Relaxed result;
+  // The Helmholtz must decrease at EVERY relaxation step (a relaxation that
+  // climbs the functional is a sign or scaling error in the force that the
+  // stationarity stop would otherwise converge to a wrong fixed point). The
+  // slack is roundoff: the energies here are O(1) J and the reduction is an
+  // MPI_Allreduce.
+  double previous = solver.lyapunov();
   for (int s = 0; s < max_steps; ++s) {
     for (int i = 0; i < grid.Nx; ++i) before[static_cast<std::size_t>(i)] =
         solver.field(0).host(i, 0);
     solver.step();
     project_species(solver, params, 3);
+    const double now = solver.lyapunov();
+    if (now > previous + 1e-12 * std::abs(previous)) {
+      result.monotone = false;
+    }
+    previous = now;
     result.step_change = 0.0;
     for (int i = 0; i < grid.Nx; ++i)
       result.step_change = std::max(
@@ -355,6 +367,8 @@ int run() {
                 << " reference=50.0108" << '\n';
       require(relaxed.step_change <= 1e-12,
               "G2 the relaxation must be stationary");
+      require(relaxed.monotone,
+              "G2 the Helmholtz must decrease at every relaxation step");
       std::cout << "GOLD fission_gas.relax_step computed="
                 << relaxed.step_change << " reference=0 steps="
                 << relaxed.steps << '\n';
@@ -377,9 +391,21 @@ int run() {
       const Relaxed other =
           relaxed_bubble_grain(grid, 0.922, 6000, 1e-8, 1e-14, 2);
       const double second = other.energy;
-      close(second, first, 1e-3, "G3 both bubble-grain energies agree");
+      // The two relaxations are bit-identical by construction (the same
+      // problem with the two grain fields swapped, both deterministic), so
+      // the agreement is a 1e-12 pin, not a tolerance. Each is ALSO checked
+      // directly against the geodesic reference: comparing the second only
+      // to the first would let a wrong table average out.
+      close(second, first, 1e-12,
+            "G3 both bubble-grain energies agree (bit-identical)");
+      const double reference = kGReference922 *
+          std::sqrt(params.kappa * params.barrier_coeff);
+      close(second, reference, 1e-6,
+            "G3 the second grain against the reference");
+      require(other.monotone, "G3 the second relaxation is monotone");
       std::cout << "GOLD fission_gas.third_phase computed=" << second
-                << " reference=" << first << " steps=" << other.steps << '\n';
+                << " reference=" << reference << " steps=" << other.steps
+                << '\n';
     }
 
     // ---- G4: the width convergence --------------------------------------
@@ -433,6 +459,7 @@ int run() {
       std::cout << "GOLD fission_gas.sigma_g112 computed=" << energy
                 << " reference=" << expected << " steps=" << relaxed.steps
                 << '\n';
+      require(relaxed.monotone, "G5 the gamma = 11.2 relaxation is monotone");
     }
 
     std::cout << "GOLD fission_gas.interface_checks=" << checks << '\n';

@@ -214,10 +214,16 @@ PYTHONPATH=$PWD/build/python python examples/15_fission_gas/fission_gas.py 5
 The Python mirror reproduces the same configuration through
 `alouette.FissionGas`, passing every constructor keyword EXPLICITLY (the
 binding's defaults are Kim's 480 nm set), and writes
-`out_fission_gas_py/`. The two drivers print the same diagnostics; they are
-not bit-identical (the mirror rebuilds the IC with numpy, whose vectorized
-arithmetic can differ in the last bit; the byte-exact binding gate is
-`fission_gas.python`, not this example).
+`out_fission_gas_py/`. The mirror is SERIAL ONLY (np = 1): the binding
+returns the model's derived fields as the LOCAL slab, so the mirror's
+c construction cannot feed `set_field` at np > 1 until the stage-5 binding
+coverage lands, and it refuses `alouette.size() > 1` up front with that
+reason. The C++ driver IS correct under `mpirun` (every diagnostic is a
+global reduction, and the writer picks the `.pvti` mosaic by itself) -- run
+that one for the parallel path. At np = 1 the two drivers print the same
+diagnostics; they are not bit-identical (the mirror rebuilds the IC with
+numpy, whose vectorized arithmetic can differ in the last bit; the
+byte-exact binding gate is `fission_gas.python`, not this example).
 
 There is deliberately NO `--checkpoint` option. The five-field
 checkpoint/restart is not gated yet (`docs/DESIGN_STAGE5_MULTID.md`), and an

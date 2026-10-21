@@ -73,6 +73,17 @@
  * does not need.
  *
  * ---------------------------------------------------------------------------
+ * THE FOUR CELL-LOOP HOOKS ARE COLLECTIVE
+ * ---------------------------------------------------------------------------
+ * `explicit_rhs`, `flux_density`, `bulk_density` and `derived_field` each
+ * reduce through `core::collective_failure` on EVERY call: the per-cell
+ * refusals (Q = 0, a non-finite value) must not unwind one rank while its
+ * peers walk into the next FFT collective. Every rank must therefore call
+ * them -- INCLUDING `derived_field`, which is unlike the generated
+ * models' -- and branch only around the USE of the result. A rank-0-only
+ * call is the measured F07 hang.
+ *
+ * ---------------------------------------------------------------------------
  * WHAT THIS MODEL DOES NOT CLAIM
  * ---------------------------------------------------------------------------
  * No nucleation (the 2019 initialises the bubbles), no grain tracking, no
@@ -145,7 +156,10 @@ struct FissionGasParams {
   /// parameter (2019 Eq. (1), Kim Eq. (12c)).
   double kappa{5.4e-7};
   /// The interaction table, count x count, row major, symmetric, zero
-  /// diagonal: the bubble-grain and the grain-grain interaction.
+  /// diagonal: the bubble-grain and the grain-grain interaction. There is
+  /// deliberately no default: an empty table is refused by the constructor
+  /// (which requires `phases x phases` entries), loudly rather than as a
+  /// silent zero interaction.
   std::vector<double> interaction;
   /// The order-parameter mobility L [m^3/(J s)].
   double mobility{1.254e-16};
@@ -187,6 +201,12 @@ struct FissionGasParams {
    * The callback returns false when it does not provide the requested
    * field, and the value through the last argument otherwise. The value is
    * the field's time-derivative contribution, in the field's own units.
+   *
+   * The callback MUST NOT THROW: it is evaluated inside a Kokkos parallel
+   * region, where an exception terminates the process at any rank count.
+   * This is the one cell loop without the `guarded_cells` wrapper, because
+   * the callback is test surface (the MMS gate) and its refusals are not
+   * per-cell state refusals.
    */
   std::function<bool(int, double, double, double, double, double&)>
       manufactured_source;

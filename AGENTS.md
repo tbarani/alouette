@@ -37,7 +37,7 @@ tree (the two-phase default: the 135 base entries + the six M6 gates + the five 
 audit-fix gates + the seven fission-gas gates of the `aagesen-uo2` branch; the MGIS entries
 do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a
 separate `build-mgis/`) was 152/152 at the M6 close and has NOT been re-configured or re-run
-on the fission-gas branch: rebuild it and expect 158 before quoting a number for it. Zero
+on the fission-gas branch: rebuild it and expect 159 before quoting a number for it. Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
@@ -1161,8 +1161,8 @@ the review: it found a live bug that five gates missed, and says why.
   `build/src/generated/` via `src/CMakeLists.txt`. The model is
   hand-written (`include/alouette/models/FissionGas.h` +
   `src/models/FissionGas.cxx`): a new KIND of PDE is a class, not a JSON.
-  It is NOT in the free-energy registry and is not exposed from the CLI or
-  the Python binding.
+  It is NOT in the free-energy registry and is not exposed from the CLI (the
+  Python binding exists; see the gates bullet below).
 - The gates are `fission_gas.{thermodynamics,interpolation,gates,interface,bubble_gb,python,codegen_baseline}`
   (`ctest -R fission_gas`). Stage 4 is implemented (the planar interface
   energy, the third phase, the width convergence, and the 2D bubble on a
@@ -1171,7 +1171,10 @@ the review: it found a live bug that five gates missed, and says why.
   (the constructor's defaults ARE `kim_parameters(1)`, pinned by the C++
   factory gate G0); `fission_gas.python` compares a serial Python run BYTE
   for byte against `tests/test_fission_gas_anchor.cxx`. The CLI does not
-  run it yet (stage 5).
+  run it yet (stage 5). The model's `derived_field` is COLLECTIVE (it
+  reduces through the `guarded_cells` helper on every call, unlike the
+  generated models'): call it on every rank and branch only around the USE
+  of the result, or the job hangs the F07 way.
   `scripts/check_fission_gas_baseline.sh` pins the two generated headers by
   sha256; an intended codegen change re-records it with `--update` and says
   why in the commit, as the free-energy baseline does.
