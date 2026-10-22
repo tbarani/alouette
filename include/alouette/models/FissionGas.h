@@ -83,6 +83,12 @@
  * models' -- and branch only around the USE of the result. A rank-0-only
  * call is the measured F07 hang.
  *
+ * THE COMMUNICATOR OF THOSE REDUCTIONS. They reduce over the model's
+ * `set_mpi_comm` communicator, resolved at call time: `nullptr` (never set)
+ * means `Runtime::mpi_comm()`, so an un-set model is byte-identical to the
+ * pre-plumb behaviour, while a serial micro handle sets MPI_COMM_SELF and the
+ * reductions stay rank-local (docs/DESIGN_SLOTH_COUPLING.md 2.2, 3.9).
+ *
  * ---------------------------------------------------------------------------
  * WHAT THIS MODEL DOES NOT CLAIM
  * ---------------------------------------------------------------------------
@@ -341,6 +347,21 @@ class FissionGas : public Model {
   std::string name() const override;
 
   /**
+   * \brief Set the communicator the collective cell-loop guards reduce over.
+   *
+   * FissionGas is one of the models whose kernels perform collective refusals
+   * (the `guarded_cells` wrapper), so it overrides the `Model` no-op hook. A
+   * serial micro handle passes MPI_COMM_SELF; `nullptr` restores the default,
+   * which is `Runtime::mpi_comm()` resolved AT CALL TIME and therefore exactly
+   * the historical behaviour for a model that was never set
+   * (docs/DESIGN_SLOTH_COUPLING.md 2.2, 3.9).
+   *
+   * \param mpi_comm The communicator, as the house's opaque `void*`;
+   *                 `nullptr` means Runtime::mpi_comm().
+   */
+  void set_mpi_comm(void* mpi_comm) override;
+
+  /**
    * \brief Kim et al.'s (2022) coefficients, for a given number of grains.
    *
    * The number of order parameters is the number of grains plus one (the
@@ -373,10 +394,25 @@ class FissionGas : public Model {
   const FissionGasParams& params() const { return p_; }
 
  private:
+  /**
+   * \brief The communicator the cell-loop guards reduce over: the set one, or
+   *        Runtime::mpi_comm() when none was set.
+   *
+   * Resolved AT CALL TIME, not at construction, so an un-set model uses the
+   * same Runtime::mpi_comm() value at the same points as before the hook
+   * existed (byte-identical default path).
+   *
+   * \return The communicator as an opaque `void*`.
+   */
+  void* guard_comm() const;
+
   /// Model parameters.
   FissionGasParams p_;
   /// The number of order parameters, the bubble included.
   std::size_t phases_{0};
+  /// Communicator for the collective refusal reductions; `nullptr` means
+  /// Runtime::mpi_comm(), resolved at call time (see guard_comm()).
+  void* mpi_comm_{nullptr};
 };
 
 }  // namespace alouette

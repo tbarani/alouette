@@ -448,6 +448,39 @@ class Model {
   }
 
   /**
+   * \brief Tell a model which communicator its own COLLECTIVE kernels must
+   *        reduce over. Default: a no-op.
+   *
+   * Why it exists. A model's kernels can refuse per cell, and a refusal on one
+   * rank only would unwind that rank while its peers walk into the next FFT
+   * collective -- the measured F07 hang. Such models therefore reduce the
+   * refusal through core::collective_failure on every call (FissionGas does),
+   * which makes those calls collective. Historically they took the
+   * communicator from Runtime::mpi_comm(), i.e. MPI_COMM_WORLD. That is wrong
+   * for a solver used as a serial micro cell (MPI_COMM_SELF, one handle per
+   * macro rank): ranks owning different numbers of cells would meet in the
+   * reduction a different number of times. The solver plumbs its own
+   * communicator to the model through THIS hook, so a model whose kernels
+   * perform collective refusals overrides it and stores the pointer.
+   *
+   * The default is deliberately a NO-OP on the interface rather than a
+   * downcast in the solver (the recorded S0 decision,
+   * docs/DESIGN_SLOTH_COUPLING.md 2.2): every generated model, which has no
+   * collective kernel, stays source-identical and pays nothing, and the solver
+   * never needs to know a concrete model type. A model that does not override
+   * this MUST behave exactly as before the hook existed.
+   *
+   * The communicator crosses the interface as the house's opaque `void*`
+   * (Runtime::mpi_comm / ThermalCell precedent), so mpi.h stays out of this
+   * header. A model resolves `nullptr` to Runtime::mpi_comm() AT CALL TIME,
+   * so an un-set model reproduces the historical world behaviour exactly.
+   *
+   * \param mpi_comm The communicator to use, as an opaque `void*`; `nullptr`
+   *                 means "Runtime::mpi_comm()", the default.
+   */
+  virtual void set_mpi_comm(void* mpi_comm) { (void)mpi_comm; }
+
+  /**
    * \brief The model name.
    * \return The name the generated subclass was declared with; it is matched
    *         against the name recorded in a checkpoint on restart.

@@ -74,8 +74,9 @@ void check_order(int order, const char* what) {
 }  // namespace
 
 AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
-                                             const Model& model, double dt)
-    : StabilizedSemiImplicit(grid, model, dt) {
+                                             const Model& model, double dt,
+                                             void* mpi_comm)
+    : StabilizedSemiImplicit(grid, model, dt, mpi_comm) {
   // One history slot per field per past step we can need.
   hist_.reserve(static_cast<std::size_t>(n_fields()));
   for (int a = 0; a < n_fields(); ++a) {

@@ -24,6 +24,16 @@
  * thread through ksq, the source term and the dealiasing; the integrator works
  * on a COPY of the grid, so the caller's SpectralGrid is never updated; and
  * lyapunov() is a global reduction that EVERY rank must call.
+ *
+ * The optional constructor communicator is resolved once to `mpi_comm_`
+ * (nullptr -> Runtime::mpi_comm()) and is the ONLY communicator used by the
+ * FFT backend, lyapunov() and the two checkpoint calls. That is what makes a
+ * serial micro handle possible: with MPI_COMM_SELF the cell decomposes over
+ * itself and reduces over itself, so ranks owning different numbers of cells
+ * never meet in a mismatched collective (docs/DESIGN_SLOTH_COUPLING.md 2.2,
+ * 3.9). The default resolution is the same Runtime::mpi_comm() value at the
+ * same points as before the parameter existed, which is why every pinned
+ * number is byte-identical.
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -53,8 +63,17 @@ int signed_mode(int n, int N) { return (n < (N + 1) / 2) ? n : n - N; }
 }  // namespace
 
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
-                                               const Model& model, double dt)
+                                               const Model& model, double dt,
+                                               void* mpi_comm)
     : grid_(grid), model_(&model), dt_(dt) {
+  // Resolve the communicator ONCE. nullptr is the documented default and means
+  // "today's world behaviour", so every existing caller is byte-identical: the
+  // same Runtime::mpi_comm() value is used, at the same points, as before this
+  // parameter existed. A serial micro handle passes MPI_COMM_SELF instead
+  // (docs/DESIGN_SLOTH_COUPLING.md 2.2, 3.9), and every collective below --
+  // the FFT backend, lyapunov()'s reductions and both checkpoint paths --
+  // follows this member rather than re-reading the world communicator.
+  mpi_comm_ = (mpi_comm != nullptr) ? mpi_comm : Runtime::mpi_comm();
   // `dt <= 0` alone accepts +inf, and `!(dt > 0)` alone accepts NaN (all NaN
   // comparisons are false); either degenerates every update silently, so
   // finiteness is checked explicitly (audit "Additional concerns" 1).
@@ -86,9 +105,11 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // The FFT backend owns the pencil decomposition. Its LOCAL box is the only
   // authority on how much data this rank holds; the grid is told where that
   // box sits in the global index space so that wavenumbers and dealiasing use
-  // GLOBAL modes (a rank holding local j owns global mode oy0 + j).
-  fft_ = make_heffte_backend_c2c(grid_.Nx, grid_.Ny, grid_.Nz,
-                                 Runtime::mpi_comm());
+  // GLOBAL modes (a rank holding local j owns global mode oy0 + j). The
+  // communicator is the solver's own: on the default path it is exactly
+  // Runtime::mpi_comm(), so the decomposition is unchanged; a micro handle
+  // passes MPI_COMM_SELF and the cell decomposes over itself (one rank).
+  fft_ = make_heffte_backend_c2c(grid_.Nx, grid_.Ny, grid_.Nz, mpi_comm_);
   const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
   const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
   const int nz = fft_->inbox_high()[2] - fft_->inbox_low()[2] + 1;
@@ -521,10 +542,13 @@ double StabilizedSemiImplicit::lyapunov() const {
   // wrap-around seam; this has neither, and it needs no global gather.
   //
   // Everything is a GLOBAL reduction over the local slabs, so the value does
-  // not depend on the decomposition (AGENTS.md rule 8).
+  // not depend on the decomposition (AGENTS.md rule 8). The communicator is
+  // the solver's: the default path resolves to exactly Runtime::mpi_comm(),
+  // while a serial micro handle (MPI_COMM_SELF) reduces over itself and never
+  // touches the macro communicator.
   ensure_lyapunov_scratch();
 
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(Runtime::mpi_comm());
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
   const int nx = lnx();
   const int ny = lny();
   const int nz = lnz();
@@ -595,7 +619,7 @@ void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
     fields.push_back({"u" + std::to_string(a), &u_[a]});
   }
   write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
-                   Runtime::mpi_comm());
+                   mpi_comm_);
 }
 
 void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
@@ -611,7 +635,7 @@ void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
   // call is unchanged.
   const CheckpointInfo info =
       read_checkpoint(path, output_grid(grid_), fields, model_->name(),
-                      Runtime::mpi_comm());
+                      mpi_comm_);
   time_ = info.time;
 }
 

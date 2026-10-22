@@ -107,11 +107,16 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * \param grid  Global box, copied by the base constructor (use grid()).
    * \param model Model to integrate. Must outlive the solver.
    * \param dt    Initial time step.
+   * \param mpi_comm Communicator for every collective (the FFT backend,
+   *         lyapunov(), both checkpoint paths), inherited from the base
+   *         constructor and used nowhere else here: this scheme overrides only
+   *         apply_update. `nullptr`, the default, means Runtime::mpi_comm()
+   *         and is byte-identical to the pre-parameter behaviour.
    * \throws std::invalid_argument Propagated from the base constructor: dt
    *         <= 0, or a model with no fields.
    */
   AdamsBashforthMoulton(const SpectralGrid2D& grid, const Model& model,
-                        double dt);
+                        double dt, void* mpi_comm = nullptr);
 
   /**
    * \brief Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.

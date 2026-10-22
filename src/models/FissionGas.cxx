@@ -50,11 +50,16 @@ constexpr double kKimBubbleInteraction = 0.922;
  * \param ny The local extent along the second axis.
  * \param nz The local extent along the third axis.
  * \param what What the loop was doing, for the refusal message.
+ * \param mpi_comm The communicator the refusal is reduced over: the model's
+ *        set communicator (MPI_COMM_SELF for a serial micro handle) or, when
+ *        unset, Runtime::mpi_comm(). Resolved by the caller AT CALL TIME so
+ *        the default path is exactly the historical world behaviour.
  * \param body The cell body, called with the cell index.
  * \throws std::runtime_error If any rank's loop refused a cell.
  */
 template <typename Body>
-void guarded_cells(int nx, int ny, int nz, const char* what, Body&& body) {
+void guarded_cells(int nx, int ny, int nz, const char* what, void* mpi_comm,
+                   Body&& body) {
   std::atomic<int> failures{0};
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
     try {
@@ -67,13 +72,21 @@ void guarded_cells(int nx, int ny, int nz, const char* what, Body&& body) {
       failures.load(std::memory_order_relaxed) == 0,
       std::string("fission-gas: a cell was refused by the pointwise kernel (") +
           what + ")",
-      Runtime::mpi_comm());
+      mpi_comm);
   if (!refusal.empty()) {
     throw std::runtime_error(refusal);
   }
 }
 
 }  // namespace
+
+void* FissionGas::guard_comm() const {
+  // At CALL TIME, on purpose: an un-set model must resolve exactly what the
+  // pre-plumb code read, at the same point, so the default path is unchanged.
+  return (mpi_comm_ != nullptr) ? mpi_comm_ : Runtime::mpi_comm();
+}
+
+void FissionGas::set_mpi_comm(void* mpi_comm) { mpi_comm_ = mpi_comm; }
 
 FissionGasParams FissionGas::kim_parameters(std::size_t grains) {
   if (grains == 0) {
@@ -275,7 +288,8 @@ void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
   // caught INSIDE the cell loop (an exception must not leave a Kokkos
   // parallel region), counted atomically, and reduced BEFORE the next
   // collective, so every rank throws the same message.
-  guarded_cells(nx, ny, nz, "the order-parameter force", [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "the order-parameter force", guard_comm(),
+                [&](Index3D ijk) {
     {
       const int i = ijk.i;
       const int j = ijk.j;
@@ -337,7 +351,8 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
   const int nx = J[0].get().extent(0);
   const int ny = J[0].get().extent(1);
   const int nz = J[0].get().extent(2);
-  guarded_cells(nx, ny, nz, "the inventory flux", [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "the inventory flux", guard_comm(),
+                [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -405,7 +420,8 @@ void FissionGas::bulk_density(const ConstFields& u, Field<double>& out) const {
   const alouette::fission_gas::SpeciesParameters vacancy{
       p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
       p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-  guarded_cells(nx, ny, nz, "the Helmholtz density", [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "the Helmholtz density", guard_comm(),
+                [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
@@ -451,7 +467,8 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
   const alouette::fission_gas::SpeciesParameters vacancy{
       p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
       p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-  guarded_cells(nx, ny, nz, "a derived field", [&](Index3D ijk) {
+  guarded_cells(nx, ny, nz, "a derived field", guard_comm(),
+                [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;

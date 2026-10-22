@@ -1175,3 +1175,26 @@ add_test(NAME voxel.png_thermal_cell COMMAND test_voxel_png png_thermal_cell
   ${CMAKE_CURRENT_SOURCE_DIR}/reference/png)
 set_tests_properties(voxel.png_read voxel.png_thermal_cell
   PROPERTIES TIMEOUT 300)
+
+# --- the S0 communicator-plumb gates (docs/DESIGN_SLOTH_COUPLING.md) -------
+# Both entries run at np = 2 because the ASYMMETRY is the tooth: one rank's
+# SELF-communicator work must not reach the other rank's collectives.
+add_executable(test_communicator_isolation test_communicator_isolation.cxx)
+target_link_libraries(test_communicator_isolation PRIVATE alouette_core)
+add_dependencies(test_communicator_isolation alouette_core)
+target_include_directories(test_communicator_isolation PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME t.communicator_isolation
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_communicator_isolation>)
+set_tests_properties(t.communicator_isolation
+  PROPERTIES TIMEOUT 120 LABELS mpi)
+
+add_executable(test_coordinated_refusal test_coordinated_refusal.cxx)
+target_link_libraries(test_coordinated_refusal PRIVATE alouette_core)
+add_dependencies(test_coordinated_refusal alouette_core)
+target_include_directories(test_coordinated_refusal PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME t.coordinated_refusal
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_coordinated_refusal>)
+set_tests_properties(t.coordinated_refusal
+  PROPERTIES TIMEOUT 120 LABELS mpi)
