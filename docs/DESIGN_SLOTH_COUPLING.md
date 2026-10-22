@@ -10,6 +10,16 @@ coupling; `docs/DESIGN_M4_HOMOGENIZATION.md`, `docs/DESIGN_M6_PIPELINE.md` and
 `tests/Studies/fissiongas/IMPLEMENTATION.md` and `test1/VERIFICATION.md` remain authoritative for
 its side.
 
+Amendment (2026-10-22): `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` extends Lane T with the
+temperature-dependent cases -- T-lambda (the phase conductivities follow a declared `lambda_i(T)`
+law) and T-feedback (an Arrhenius effective clock `d_tau/dt = clock_scale * r(T_q)`). For those
+cases it supersedes the temperature-independence of sections 1.1, 3.2-3.3, 3.5, 3.7 and 4, and
+the corresponding stage/exit requirements of section 6; every other requirement of this note
+remains in force. The temperature-independent T0 stays the mandatory regression baseline; S0-S2,
+the ABI-freeze discipline, the communicator plumb and Lane F's blockers are unchanged. The
+amendment has NOT been council-reviewed, its implementation and its nine proposed gates are
+UNEXECUTED, and no deviations from this note are recorded with it.
+
 Base: alouette `main` at `619cb3d`; branch `sloth-coupling`. SLOTH checkout
 `Collab4Sloth/SLOTH`, branch `fissiongas-uo2` at `ec1d973` (v2.1.0 plus the local fission-gas
 work); the coupling branch is `alouette-multiscale`, to be created from it.
@@ -64,10 +74,13 @@ the M1 model), with phase conductivities `lambda_1`, `lambda_2`. At every materi
 Stated honestly (the council's correction, both rounds): by linearity the cell problem's
 `lambda*` does not depend on `E` -- the macro gradient matters for the flux query
 `<J> = lambda* . E`, not for the tensor. The v1 spinodal is isothermal
-(`free_energies/spinodal_ch.json` has no temperature input), so Lane T is an
+(`free_energies/spinodal_ch.json` has no temperature input), so Lane T's T0 case is an
 **evolving-morphology demonstration** -- the micro sees only the clock -- and not a
-microstructure driven by the macro thermal history; the temperature-dependent micro is the
-recorded v2 extension (section 4.6). The micro clock is nondimensional, so the config carries a
+microstructure driven by the macro thermal history; the temperature-dependent cases are the
+2026-10-22 amendment (`docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md`: T-lambda makes the phase
+conductivities follow a declared `lambda_i(T)` law, T-feedback rescales the effective clock by
+an Arrhenius `r(T)`; T0 stays the mandatory regression baseline, and the amendment is NOT
+council-reviewed). The micro clock is nondimensional, so the config carries a
 named time-scale factor (section 3.2); without it, "advanced by the macro clock" is undefined.
 
 This is the **online** counterpart of the M6 pipeline. M6 already computes `lambda*(t)` from a
@@ -430,6 +443,12 @@ Contract points:
   the previous macro step's `gradient(axis)`) is the other cost lever, also measured in S2.
 - **Versioning.** `alouette_micro_version` and an ABI integer in the header; the SLOTH adapter
   refuses a mismatch at construction, not at the first solve.
+- **Thermal configuration (the 2026-10-22 amendment).** The temperature-dependent cases are
+  selected at construction (T0 / T-lambda / T-feedback); the case selector, the law identifiers
+  and named parameters, the kelvin/SI conventions, the validity interval, the map identifier and
+  the coexistence pair, `clock_scale`, `A`, `T_ref` and the effective-substep cap are the
+  handle's OWNED configuration (`DESIGN_SLOTH_COUPLING_TEMPERATURE.md` section 7), documented
+  BEFORE the ABI freezes. The frozen-coefficient tangent is unchanged.
 
 ### 3.3 The macro state and the micro state
 
@@ -437,7 +456,10 @@ The macro state is everything the micro cell needs from the macro mesh at a mate
 
 - the macroscopic gradient `E` (Lane T: `grad T`; Lane F: the macro potential gradients if the
   micro transport is driven by them, otherwise zero and the chemical potentials are the drivers);
-- the temperature (for a temperature-dependent micro property; the v1 models are isothermal);
+- the temperature (the amendment's T-lambda/T-feedback cases make this field load-bearing: the
+  conductivity law `lambda_i(T)` and the Arrhenius clock factor `r(T)` are part of the handle's
+  OWNED configuration, with a declared validity interval; an out-of-range `T` is a coordinated
+  refusal, never a clamp. T0 ignores it -- the T0 models are isothermal);
 - the chemical potentials (Lane F);
 - the clock and the macro step (`t`, `dt`), which the config's `clock_scale` maps onto the
   micro's nondimensional clock (`dt_micro = dt * clock_scale / n_sub`; a declared parameter, or
@@ -743,6 +765,25 @@ Lane F model) and the production/transport parameters, so it is stage T4/F3, aft
 v1. The plan records it now so the interface's `kind` and the parameter set are designed to admit
 it (the `phases` field, the `exchange` query).
 
+### 4.7 The temperature-dependent cases (the 2026-10-22 amendment)
+
+The temperature-dependent extension of this lane is designed and recorded in
+`docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md`; for its cases it supersedes the
+temperature-independence of sections 1.1, 3.2-3.3, 3.5, 3.7 and 4 above, and T0 remains the
+mandatory regression baseline. Its two cases: **T-lambda** -- the phase conductivities follow a
+declared `lambda_i(T)` law evaluated by the adapter at the material-point temperature, frozen
+and uniform over the RVE (never the unit-load fluctuation fed back into the law -- that would
+break the linear superposition the cell sweep rests on), through the same M6 lever-rule map; and
+**T-feedback** -- an Arrhenius effective clock `d_tau/dt = clock_scale * r(T_q)` multiplying the
+WHOLE source-free CH right-hand side (`A = 0` recovers T0; `set_dt` + `set_substeps` + `step()`,
+never a naked `advance()`; both clocks retained and validated separately; ABM refused until a
+variable-step contract exists). The frozen-coefficient tangent is unchanged even though
+`d_lambda/dT != 0`. A thermal-HISTORY claim additionally requires the amendment's physical
+scale-separation check (the RVE temperature variation and its induced `lambda`/`r` variation
+against pre-registered tolerances), or the run is labelled a mechanism-only prototype. The
+amendment's nine proposed gates and its S3a/S3b staging are UNEXECUTED and are NOT covered by
+the 2026-10-21 council review.
+
 ---
 
 ## 5. Lane F: intragranular fission gas
@@ -884,12 +925,21 @@ in the results JSON.
   standalone; the redefined layered gate green; the split rank-invariance gate green; the cost
   AND memory measurements recorded.
 
-### S3: evolving thermal microstructure
+### S3: evolving thermal microstructure (extended by the 2026-10-22 amendment)
 
 - the micro clock and the sub-cycling; `lambda*(t)` feedback; the update cadence; the RVE and
   `dt` convergence; the checkpoint/restart of the macro + micro state;
-- **exit**: the micro energy monotone; the macro energy balance; the `dt`-halving convergence; the
-  RVE convergence; the restart bit-identical.
+- **exit (T0, unchanged)**: the micro energy monotone; the macro energy balance; the
+  `dt`-halving convergence; the RVE convergence; the restart bit-identical;
+- **S3a / T-lambda** (after T0 is green): the temperature-law, common-scaling, laminate and
+  macro-anchor gates (`t.temperature_law`, `t.temperature_scaling`, `t.temperature_laminate`,
+  `t.temperature_macro_anchor`);
+- **S3b / T-feedback** (after S3a): the effective-clock, feedback-attribution, convergence,
+  restart and asymmetric-parallel gates (`t.mobility_clock`, `t.temperature_feedback`,
+  `t.temperature_convergence`, `t.temperature_restart`, `t.temperature_parallel`);
+- both amendment stages' gates are UNEXECUTED and specified in
+  `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` section 8; their tolerances are pre-registered
+  from the residual budget, never chosen after the run.
 
 ### S4: the fission-gas lane, one-way
 
@@ -974,8 +1024,11 @@ spread across the macro ranks. The first end-to-end run is 4-16 points; the "400
 - No change to the native alouette or SLOTH build trees; the coupling lives in separate trees.
 - No claim that the spinodal thermal demo is a fuel property; it is a gated numerical
   demonstration of the double scale, and the porosity variant is the physical follow-up.
-- No claim that the v1 Lane T micro is thermally driven: it is an autonomous-coarsening
-  morphology (one-way, the clock only); the temperature-dependent micro is the recorded v2.
+- No claim that the T0 Lane T micro is thermally driven: it is an autonomous-coarsening
+  morphology (one-way, the clock only). The temperature-dependent cases are the 2026-10-22
+  amendment -- design only, UNEXECUTED, not council-reviewed -- and any thermal-history claim
+  additionally requires its scale-separation check, or the run is labelled a mechanism-only
+  prototype.
 - No claim that Lane F v1 is a validated FE²: it is blocked on the re-scope (1.2, 5.2) and, if
   run before that, it is a labelled mechanism-only prototype.
 - No claim of bit-exact macro fields across np: the micro responses are bit-exact per persistent
@@ -1026,3 +1079,7 @@ user adopted its answers.
 - The alouette native tree and SLOTH's native build tree are untouched by the coupling build.
 - The council record: `docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md` -- the two rounds'
   seat reports verbatim, both syntheses, the resolution log, and the errata.
+- The Lane T temperature amendment: `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` (2026-10-22,
+  commit `e25253b`) -- the T-lambda and T-feedback cases, the nine proposed gates and the
+  S3a/S3b staging; design only (not council-reviewed, nothing executed), T0 remains the
+  mandatory baseline.
