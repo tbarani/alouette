@@ -309,6 +309,29 @@ The dry run is not an install; stage S0 measures the install and the suite. **Th
 install or the suite fails is the out-of-process coupling** (section 3.10), which needs no shared
 MPI at all.
 
+**The measured record (S0, 2026-10-22; the install is DONE and green, 0 errors -- the log at
+`.spack-coupling/install.log`).** Installed: heffte `evtvyt5` 2.4.1 (1m35s), fftw `yakdzjk`
+**3.3.10** (13m45s, the pin held), kokkos `rtykl2g` 4.7.04 (40s), hdf5 `tacyivh` 1.14.6 (3m46s),
+nlohmann-json 3.12.0, py-sympy 1.14.0 (the pin held -- proven by BOTH sha-pinned codegen baseline
+gates passing), cmake 3.31.12 (reused from the SLOTH store, 0s); the compiler is GNU 13.3.0
+throughout (the reconciliation: SLOTH's `spack.yaml` `%gcc@14` is stale and unregistered; the
+`spack.lock` pins the concrete compiler). Python 3.14.5 was REUSED (SLOTH's own install).
+
+**The OpenMPI finding, corrected twice.** The concretizer REBUILT openmpi@5.0.10 as `5yylz57`
+(8m38s) instead of reusing SLOTH's `yxirjn`: the concretized variants differ (`+internal-hwloc
++internal-pmix` against yxirjn's `~internal-*` external-system set), so the hash could not match.
+First correction: the rebuild is accepted, not undone. Second correction (the gate-1 review's F4,
+verified against the verbatim specs): BOTH installs are `~romio` -- the earlier "`+romio` required
+because `~romio` means no MPI-IO" was a paraphrase error -- and the spack `romio` variant
+demonstrably does NOT remove the MPI-IO the parallel-HDF5 checkpoint needs: `test_checkpoint`
+(np=1/4, byte-equal restarts) is GREEN over 5yyl's libmpi. The verbatim 5yyl spec:
+`openmpi@5.0.10+atomics~cuda~debug+fortran~gpfs+internal-hwloc~internal-libevent+internal-pmix~ipv6~java~lustre~memchecker~openshmem~rocm~romio+rsh~static~two_level_namespace+vt+wrapper-rpath build_system=autotools fabrics:=none patches:=646eb1a,caecbd6 romio-filesystem:=none schedulers:=none`.
+What stands: TWO OpenMPI 5.0.10 installs exist in the store -- SLOTH's yxirjn (what SLOTH's own
+build links, CMakeCache-verified) and the coupling env's 5yyl (what build-sloth links,
+ldd-verified) -- and the coupled binary must bind ONE of them: the one-runtime link contract
+(3.10, item 4). Whether yxirjn would also serve alouette is untested and now moot -- re-pointing
+the env at yxirjn would reopen settled, suite-proven evidence for no functional gain.
+
 ### 2.5 Licensing
 
 alouette is GPL-3.0-or-later (FFTW is GPLv2+ and is the default heFFTe CPU backend; the AGENTS
@@ -620,9 +643,9 @@ projection (section 4.3).
   initialization is explicit and terminal (4.7 refuses re-init after an owned teardown), so the
   teardown order is: destroy every handle, `alouette_micro_finalize`, then the host's
   `MPI_Finalize` -- and no handle may outlive MFEM's `Mpi` singleton, which finalizes from a
-  static destructor. `MFEM_USE_OPENMP = NO` and no Kokkos anywhere in SLOTH's link line RETIRE the
-  dual-runtime risk for this build (record the `ldd` of the coupled binary in S0 anyway; the
-  AGENTS libgomp note stands). MFEM's `default_thread_required` value is not in the installed
+  static destructor. `MFEM_USE_OPENMP = NO` and no Kokkos anywhere in SLOTH's link line RETIRE the dual-runtime risk for this build (record the `ldd` of the coupled binary in S0 anyway;
+the AGENTS libgomp note stands). The coupled binary's ldd is item (ii) of the one-runtime link
+contract's mandatory VERIFY list (section 3.10, item 4). MFEM's `default_thread_required` value is not in the installed
   headers, so S0 prints `MPI_Query_thread`'s provided level; alouette's collectives are all
   main-thread (verified at every call site by the council), so SINGLE and FUNNELED both work --
   and "no MPI call from a Kokkos worker thread" is an S0 gate.
@@ -651,10 +674,53 @@ Two build trees, no change to the native ones:
    section 4(e) means for any conveyed combined work). The S0 gate is the non-Python suite
    INCLUDING the MPI-labelled entries: heFFTe 2.4.1 over OpenMPI 5.0.10 (2025) is an experiment
    until those pass, and a failure there is likely a hang or wrong data, not a build error. (The
-   Python module is not part of the coupled executable; the native tree keeps it.)
+   Python module is not part of the coupled executable; the native tree keeps it.) **Measured
+   (S0, 2026-10-22):** the recipe as run -- `cmake -S . -B build-sloth -DCMAKE_BUILD_TYPE=Release
+   -DALOUETTE_BUILD_PYTHON=OFF -DBUILD_SHARED_LIBS=ON
+   -DALOUETTE_CODEGEN_PYTHON=<coupling-view>/bin/python3` with `CMAKE_PREFIX_PATH` = the view.
+   Green: heffte 2.4.1 (the "SHARED FFTW" modules), hdf5 1.14.6, kokkos OPENMP;
+   `libalouette_core.so` built (the LGPLv3 4(e) means); **0 build warnings** (the ~40
+   configure-time libgomp rpath warnings are the AGENTS' documented benign case: the view's
+   gcc-runtime 13.3.0 matches the compiler); the non-Python suite **138/138** (101 serial + 37
+   MPI, including `m2.strong_scale`, the np=1/4 checkpoint byte-equality, both plumb gates and
+   both codegen baselines) -- **the heFFTe-2.4.1-over-OpenMPI-5.0.10 experiment is CONFIRMED**,
+   under the coupling view's own mpirun, up to np=8 oversubscribed. The count reconciles BY NAME:
+   the 17 absent entries are exactly the python-dependent ones (the m8 family x11,
+   `examples.python_smoke`, `fission_gas.python`, `voxel.python_binding`,
+   `voxel.python_rank_invariance` x3); every m2/m3/m4/m5/m6/voxel/thermal/codegen/docs entry
+   ran. What this does NOT establish: the coupled binary, the PRRTE cross under SLOTH's mpirun,
+   and the MFEM-first init order -- all phase-4 items (item 4 below).
 3. **The SLOTH coupling branch** `alouette-multiscale`: the R2 hook (if approved), the manager,
    the test applications, and the SLOTH-side ctest entries. Its build tree is a second SLOTH build
    (or the existing one reconfigured against the coupling environment, decided in S0).
+4. **The one-runtime link contract** (measured 2026-10-22; the store holds TWO OpenMPI 5.0.10
+   installs -- SLOTH's `yxirjn` and the coupling env's `5yyl` -- and the coupled binary must bind
+   exactly ONE, 5yyl's closure). The mechanism: glibc maps the executable's direct `DT_NEEDED`
+   breadth-first and a soname already loaded is REUSED for every later `DT_NEEDED` of the same
+   name -- so an explicit executable-level libmpi link makes 5yyl win for the whole closure,
+   including `libHYPRE.so`'s own `libmpi.so.40` (the exe's `DT_RUNPATH` is NOT transitive; it
+   resolves only the exe's own `DT_NEEDED` entries). The static half (`libSloth.a`, `libmfem.a`)
+   merges its MPI references into the exe; MFEM was built against yxirjn's headers but both are
+   5.0.10 (ABI-compatible). The executable links
+   `-Wl,--no-as-needed -lmpi -Wl,--as-needed` from the coupling view, rpath view-first -- the
+   `--no-as-needed` guard is mandatory: `--as-needed` would DROP `libmpi.so.40` from the exe's
+   `DT_NEEDED` when no exe-level object references an MPI symbol, collapsing the guarantee to
+   "first second-level resolver wins" (yxirjn, if `libHYPRE.so` precedes us). The VERIFY list,
+   all mandatory at phase 4:
+   (i) `readelf -d` on the coupled exe: `DT_NEEDED` contains `libmpi.so.40`;
+   (ii) `ldd` in the RUN environment: every MPI soname (`libmpi.so.40`, `libopen-pal.so.80`,
+        `libpmix.so.2`, `libhwloc.so.15`, `libprrte.so.3`, libevent as loaded) resolves from
+        exactly one tree, 5yyl's closure, and NONE from yxirjn's prefix and NONE from `/usr/lib`
+        (yxirjn's external-system hwloc/pmix make `/usr/lib` a live wrong answer; the sonames
+        collide). The run env must not put SLOTH's view on `LD_LIBRARY_PATH` (it is searched
+        BEFORE `DT_RUNPATH`);
+   (iii) the coupled `t.checkpoint` gate is the functional backstop: a wholesale wrong runtime
+        leaves `MPI_File_*` undefined, failing loudly at load or at the first parallel-HDF5 call;
+   (iv) the PRRTE cross: the coupled binary runs under SLOTH's mpirun (yxirjn's prted, per
+        SLOTH's CMakeCache `MPIEXEC_EXECUTABLE`) with app procs loading 5yyl's libmpi -- same
+        5.0.10, PMIx wire-compatible in principle, UNVERIFIED in fact: gate the null-micro test
+        under SLOTH's `mpirun -np 2`, record which mpirun launched it, keep the coupling view's
+        mpirun as the controlled comparison.
 
 The process-level fallback, if the in-process link is refused (licence, MPI, or fork policy): the
 same C ABI behind a file/pipe/socket protocol, with the manager running as a separate alouette
@@ -1074,8 +1140,11 @@ user adopted its answers.
 - SLOTH: branch `alouette-multiscale` (to be created) off `fissiongas-uo2` at `ec1d973`; the
   R2 hook (if approved), the manager, the test applications; nothing is pushed until the user
   decides the fork/remote policy (the existing fork remote is `fork` -> `tbarani/SLOTH`).
-- The coupling spack environment: a new environment over the SLOTH spack's OpenMPI 5.0.10; the
-  exact `spack.yaml` and the installed hashes are recorded in S0, in this note.
+- The coupling spack environment: `.spack-coupling/` over the SLOTH spack; INSTALLED AND
+  SUITE-PROVEN (S0, 2026-10-22): the hashes and times in 2.4, the build-sloth recipe and the
+  138/138 record in 3.10 item 2, the two-OpenMPI-install finding in 2.4 and the one-runtime link
+  contract in 3.10 item 4. `spack.lock` is the reproducibility record (it pins the concrete
+  compiler).
 - The alouette native tree and SLOTH's native build tree are untouched by the coupling build.
 - The council record: `docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md` -- the two rounds'
   seat reports verbatim, both syntheses, the resolution log, and the errata.
