@@ -73,6 +73,7 @@
 
 #include <mpi.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -691,6 +692,14 @@ alouette_micro* alouette_micro_create(const alouette_micro_config* config,
         "alouette_micro_create: the runtime is not initialized; call "
         "alouette_micro_init after the host's MPI_Init (and never after "
         "alouette_micro_finalize)");
+  }
+  if (!alouette::Runtime::usable()) {
+    // The host may have finalised MPI (or the backend) behind the ABI's back.
+    // Without this guard MPI_Comm_size below would be a use-after-finalize
+    // instead of a refusal; every other mutating entry point already checks.
+    return fail(
+        "alouette_micro_create: the runtime is not usable (was MPI or the "
+        "backend torn down behind the ABI?)");
   }
   const std::string invalid = validate_config(*config);
   if (!invalid.empty()) {

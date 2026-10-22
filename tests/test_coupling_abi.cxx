@@ -44,6 +44,12 @@
  * The test is serial on purpose (it runs without mpirun): the S0 handles are
  * one-per-process, and the multi-rank aspect is test_coupling_abi_guard_pairing
  * .cxx's job.
+ *
+ * WHAT IS NOT COVERED, RECORDED RATHER THAN ASSUMED. The
+ * terminal-after-failed-SOLVE branch has no deterministic trigger through this
+ * surface: `set_microstructure` refuses a non-positive conductivity before a
+ * solve could fail, and a converged uniform cell cannot exhaust the
+ * fixed-point iteration budget. That branch is UNTESTED, for that reason.
  */
 #include "alouette/coupling/alouette_micro.h"
 
@@ -654,6 +660,26 @@ int main(int argc, char** argv) {
   run_thermal_block();
   run_create_refusals();
   run_phase_field_block(checkpoint_path);
+
+  // The live-handle finalize refusal: while one handle exists, finalize must
+  // tear NOTHING down (it returns AL_MICRO_ESTATE), and the runtime must stay
+  // usable. The tail's successful finalize below is the second half of the
+  // pin: refusing here did not poison the state machine.
+  {
+    char err[512] = {0};
+    alouette_micro_config config = thermal_config();
+    alouette_micro* live =
+        alouette_micro_create(&config, self_comm(), err, sizeof err);
+    check(live != nullptr,
+          std::string("the live-handle create failed: ") + err);
+    if (live != nullptr) {
+      check(alouette_micro_finalize() == AL_MICRO_ESTATE,
+            "finalize tore the runtime down with a live handle");
+      check(alouette_micro_init() == AL_MICRO_OK,
+            "a refused finalize left the runtime unusable");
+      alouette_micro_destroy(live);
+    }
+  }
 
   // The lifecycle tail: every handle is gone, so finalize succeeds; it is
   // idempotent; and after an owned teardown init is refused WITHOUT touching

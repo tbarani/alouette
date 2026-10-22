@@ -285,6 +285,20 @@ bool run_healthy(alouette_micro* handle, int rank) {
         "(mean=" +
             std::to_string(mean) + ")",
         rank);
+
+  // The derived-field path through guarded_cells on the SELF communicator: a
+  // SUCCESSFUL query, not only the Q = 0 refusal the refused rank takes.
+  // FissionGas's derived_field is collective on the MODEL's communicator, so
+  // this exercises the other half of the plumb the healthy rank must survive.
+  std::vector<double> mu_g(cells, 0.0);
+  check(alouette_micro_field(handle, "mu_g", mu_g.data(), scratch_dims) ==
+            AL_MICRO_OK,
+        "the derived mu_g query was refused: " + last_error_of(handle), rank);
+  bool mu_finite = true;
+  for (double value : mu_g) {
+    mu_finite = mu_finite && std::isfinite(value);
+  }
+  check(mu_finite, "the derived mu_g query produced a non-finite field", rank);
   return g_failures == before;
 }
 
@@ -472,8 +486,19 @@ int main(int argc, char** argv) {
   MPI_Allreduce(&g_failures, &rc, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
 
   const int finalize_rc = (np == 2) ? alouette_micro_finalize() : AL_MICRO_OK;
+  // This process called Runtime::init itself, so the runtime OWNS MPI and the
+  // ABI finalize must really tear it down. MPI_Finalized is one of the few
+  // calls legal after MPI_Finalize, so the probe pins the owned teardown
+  // positively instead of inferring it from the exit status.
+  int mpi_done = 0;
+  if (np == 2) {
+    MPI_Finalized(&mpi_done);
+  }
+  const bool owned_teardown = (np != 2) || (mpi_done != 0);
+  check(owned_teardown,
+        "alouette_micro_finalize left the runtime-owned MPI up", rank);
   alouette::Runtime::finalize();
-  if (finalize_rc != AL_MICRO_OK) {
+  if (finalize_rc != AL_MICRO_OK || !owned_teardown) {
     std::fprintf(stderr, "[rank %d] FAIL: alouette_micro_finalize returned %d\n",
                  rank, finalize_rc);
     rc = 1;

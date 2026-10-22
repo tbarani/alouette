@@ -33,10 +33,18 @@
  * Kokkos 4.7 cannot be re-initialized after an owned teardown. There is no
  * silent first-use initialization anywhere in this surface.
  *
+ * THE THREAD CONTRACT. The surface is single-threaded by contract: every call
+ * is made by one thread, and ONE handle per thread. Nothing in this ABI
+ * serializes concurrent callers; the thread-safety gate (and the mapping of
+ * macro threads onto handles) is design section 3.9's.
+ *
  * THE HANDLE OWNS ITS CONFIGURATION. The model name and the parameter array
  * are COPIED at creation, never borrowed from caller storage; the caller may
  * free them as soon as alouette_micro_create returns. The handle also owns
- * the communicator it was given and every object built from it.
+ * every object it builds. IT HOLDS, BUT DOES NOT OWN, THE COMMUNICATOR: the
+ * opaque `void*` is stored for the handle's lifetime and passed to the objects
+ * built from it, and with the documented MPI_COMM_SELF there is nothing to
+ * free. The host owns the communicator's lifetime; the handle never frees it.
  *
  * THE CALLER PLUMBS THE COMMUNICATOR THROUGH BOTH PATHS. A phase-field
  * handle passes its communicator to BOTH the spectral solver constructor AND
@@ -129,8 +137,12 @@ extern "C" {
  */
 #define AL_MICRO_EINVAL 1
 /**
- * \brief The handle's state does not permit the call (wrong kind, missing
- *        macro state, no completed solve, or a terminal handle).
+ * \brief The handle's state does not permit the call: the wrong kind, a
+ *        missing macro state, no completed solve, a terminal handle, or one of
+ *        the NAMED SCOPE refusals this surface maps here -- the S2 response
+ *        queries (`solve`/`effective`/`flux`) on the phase-field kind, the
+ *        T-lambda/T-feedback thermal laws selected by a non-zero macro
+ *        temperature, and the S4/Lane-F `exchange`.
  */
 #define AL_MICRO_ESTATE 2
 /**
@@ -295,10 +307,13 @@ alouette_micro* alouette_micro_create(const alouette_micro_config* config,
  *
  * \param h      The handle.
  * \param field  The values; must not be NULL. Copied.
- * \param n_dims 2 for dims = {ny, nx} (one plane), 3 for dims = {nz, ny, nx}.
- *               Must equal the config's dim.
- * \param dims   The shape, in the same (Nz, Ny, Nx) convention as the Python
- *               binding's arrays. Must not be NULL.
+ * \param n_dims The number of entries in `dims`: 2 for `{ny, nx}` (one
+ *               plane), 3 for `{nz, ny, nx}`. Must equal the config's dim.
+ * \param dims   The shape, `n_dims` entries: `{ny, nx}` for dim 2 and
+ *               `{nz, ny, nx}` for dim 3, in the (Nz, Ny, Nx) axis order
+ *               (z slowest, x fastest), the Python binding's convention.
+ *               Note the asymmetry with alouette_micro_field's OUTPUT `dims`,
+ *               which is always the three `{nz, ny, nx}`. Must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code with the message in
  *         alouette_micro_last_error. A validated refusal leaves the previous
  *         state intact and the handle usable.
@@ -365,6 +380,9 @@ int alouette_micro_effective(alouette_micro* h, double* lambda_star);
  * AL_MICRO_THERMAL only, after a successful solve() and a macro state with a
  * gradient. This is the cell's positive-conductivity-times-load convention;
  * the physical Fourier flux carries the opposite sign (see the file header).
+ * The first `d` components of `alouette_macro_state::gradient` are used; a
+ * non-zero third component is validated for finiteness at set_macro_state and
+ * then IGNORED on a 2D handle.
  *
  * \param h    The handle.
  * \param flux Output: d values, must not be NULL.
@@ -377,6 +395,13 @@ int alouette_micro_flux(alouette_micro* h, double* flux);
  *
  * Lane F scope. S0 implements no reservoir term, so this is a named refusal
  * on every kind; it never returns a fabricated zero.
+ *
+ * THE SIGN CONVENTION (design section 5.3), recorded before the freeze so it
+ * never costs an ABI bump: this function reports the transfer OUT of the micro
+ * RVE. The micro's inventory balance carries MINUS this quantity, and the
+ * macro's inventory equation carries PLUS it, volume-weighted by the
+ * RVE-to-material-point volume ratio. The two sides conserve the inventory
+ * only as a pair, which is why the sign lives on the contract.
  *
  * \param h        The handle.
  * \param exchange Output: 2 values, must not be NULL.
@@ -448,7 +473,8 @@ int alouette_micro_last_error(alouette_micro* h, char* err, int err_len);
  * \brief Destroy a handle. NULL is a no-op.
  *
  * Must be called before alouette_micro_finalize; the handle owns its model,
- * solver/cell, communicator and copied configuration.
+ * solver/cell and copied configuration. It HOLDS, but does not own, the
+ * host's communicator (see the file header): nothing is freed for it.
  *
  * \param h The handle to destroy.
  */
