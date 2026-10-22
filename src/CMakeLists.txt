@@ -24,6 +24,7 @@ add_library(alouette_core
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
   models/ThermalPhaseField.cxx
+  coupling/alouette_micro.cxx
 )
 
 target_link_libraries(alouette_core

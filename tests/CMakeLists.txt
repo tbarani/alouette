@@ -1198,3 +1198,28 @@ add_test(NAME t.coordinated_refusal
   COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_coordinated_refusal>)
 set_tests_properties(t.coordinated_refusal
   PROPERTIES TIMEOUT 120 LABELS mpi)
+
+# --- the S0 C ABI gates (include/alouette/coupling/alouette_micro.h) ------
+# The serial contract gate drives the whole surface in the host lifecycle
+# (MPI_Init first, then alouette_micro_init). The pairing gate is the np = 2
+# asymmetry: a SELF-communicator handle on world rank 1 must refuse through the
+# MODEL's SELF communicator while world rank 0's healthy run completes.
+add_executable(test_coupling_abi test_coupling_abi.cxx)
+target_link_libraries(test_coupling_abi PRIVATE alouette_core)
+add_dependencies(test_coupling_abi alouette_core)
+target_include_directories(test_coupling_abi PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME t.abi COMMAND test_coupling_abi
+  ${CMAKE_CURRENT_BINARY_DIR}/coupling_abi_roundtrip.h5)
+set_tests_properties(t.abi PROPERTIES TIMEOUT 120)
+
+add_executable(test_coupling_abi_guard_pairing test_coupling_abi_guard_pairing.cxx)
+target_link_libraries(test_coupling_abi_guard_pairing PRIVATE alouette_core)
+add_dependencies(test_coupling_abi_guard_pairing alouette_core)
+target_include_directories(test_coupling_abi_guard_pairing PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME t.abi_guard_pairing
+  COMMAND ${ALOUETTE_MPIRUN} -np 2
+          $<TARGET_FILE:test_coupling_abi_guard_pairing>)
+set_tests_properties(t.abi_guard_pairing
+  PROPERTIES TIMEOUT 120 LABELS mpi)
