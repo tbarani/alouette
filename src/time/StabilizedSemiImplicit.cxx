@@ -548,6 +548,7 @@ double StabilizedSemiImplicit::lyapunov() const {
   // touches the macro communicator.
   ensure_lyapunov_scratch();
 
+  // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
   const int nx = lnx();
   const int ny = lny();

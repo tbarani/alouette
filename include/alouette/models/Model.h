@@ -459,9 +459,15 @@ class Model {
    * communicator from Runtime::mpi_comm(), i.e. MPI_COMM_WORLD. That is wrong
    * for a solver used as a serial micro cell (MPI_COMM_SELF, one handle per
    * macro rank): ranks owning different numbers of cells would meet in the
-   * reduction a different number of times. The solver plumbs its own
-   * communicator to the model through THIS hook, so a model whose kernels
-   * perform collective refusals overrides it and stores the pointer.
+   * reduction a different number of times. The CALLER plumbs the
+   * communicator to the model through THIS hook -- the solver borrows the
+   * model as `const Model*` and cannot call this non-const setter -- so the
+   * owner of a serial micro handle passes its communicator BOTH to the
+   * solver constructor AND here; a model whose kernels perform collective
+   * refusals overrides it and stores the pointer. A handle that plumbs only
+   * the solver leaves the guards reducing over MPI_COMM_WORLD inside a
+   * SELF-comm solver: the exact F07 mismatch, invisible to a symmetric demo
+   * and to both S0 gates.
    *
    * The default is deliberately a NO-OP on the interface rather than a
    * downcast in the solver (the recorded S0 decision,
