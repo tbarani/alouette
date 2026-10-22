@@ -1137,6 +1137,12 @@ user adopted its answers.
 
 - alouette: branch `sloth-coupling` from `main` at `619cb3d`; this note; the coupling module
   (`src/coupling/`, `include/alouette/coupling/`) and the C ABI header are the first code, in S0.
+- The C ABI is **FROZEN** at `ALOUETTE_MICRO_ABI_VERSION 1` (the
+  `include/alouette/coupling/alouette_micro.h` contract: commits `62eb523` + the freeze-gate
+  remediation `750c34d`, 2026-10-22; the gate-3 review approved the contract and its remediation
+  landed pre-freeze). From here, any change to a field, an enum value, a signature or a documented
+  semantic bumps the integer; the thermal configuration fields (the amendment's section 7
+  reservation) join at S3a the same way.
 - SLOTH: branch `alouette-multiscale` (to be created) off `fissiongas-uo2` at `ec1d973`; the
   R2 hook (if approved), the manager, the test applications; nothing is pushed until the user
   decides the fork/remote policy (the existing fork remote is `fork` -> `tbarani/SLOTH`).
