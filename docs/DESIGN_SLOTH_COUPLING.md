@@ -3,7 +3,8 @@
 Status: **S0 EXECUTED AND CLOSED** (2026-10-23; the exit record with all the evidence is in
 section 6). The two-round council (`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) approved
 the amended contract, and S0 then delivered it: the coupling spack environment installed over
-SLOTH's OpenMPI 5.0.10, `build-sloth` (the shared-library build, the non-Python suite green),
+SLOTH's OpenMPI 5.0.10 (two 5.0.10 installs exist in the store -- SLOTH's own and the coupling
+env's; 2.4 records the finding), `build-sloth` (the shared-library build, the non-Python suite green),
 the default-preserving communicator plumb with the asymmetric gates, the **C ABI FROZEN at
 `ALOUETTE_MICRO_ABI_VERSION 1`** (any surface change from here bumps the integer), and the
 SLOTH-side skeleton on branch `alouette-multiscale` (the R2 provider, the manager as a first
@@ -25,7 +26,7 @@ UNEXECUTED, and no deviations from this note are recorded with it.
 
 Base: alouette `main` at `619cb3d`; branch `sloth-coupling`. SLOTH checkout
 `Collab4Sloth/SLOTH`, branch `fissiongas-uo2` at `ec1d973` (v2.1.0 plus the local fission-gas
-work); the coupling branch is `alouette-multiscale`, to be created from it.
+work); the coupling branch is `alouette-multiscale`, created from it.
 
 ---
 
@@ -691,8 +692,14 @@ Two build trees, no change to the native ones:
    the 17 absent entries are exactly the python-dependent ones (the m8 family x11,
    `examples.python_smoke`, `fission_gas.python`, `voxel.python_binding`,
    `voxel.python_rank_invariance` x3); every m2/m3/m4/m5/m6/voxel/thermal/codegen/docs entry
-   ran. What this does NOT establish: the coupled binary, the PRRTE cross under SLOTH's mpirun,
-   and the MFEM-first init order -- all phase-4 items (item 4 below).
+   ran. What this does NOT establish: the coupled binary, the PRRTE cross under SLOTH's mpirun, and
+   the MFEM-first init order -- all phase-4 items (item 4 below). Re-measured at the S0-final
+   HEAD after the ABI gates landed: **140/140** (102 serial + 38 MPI; section 6's exit record).
+   A build-sloth test binary's `ldd`: every MPI soname (`libmpi.so.40`, `libopen-pal.so.80`,
+   `libpmix.so.2`, `libhwloc.so.15`, `libevent_core/pthreads-2.1.so.7`) resolves from 5yyl's
+   closure, the view's heffte/kokkos/fftw3/hdf5 beside it, `libprrte` launcher-only, none from
+   yxirjn's prefix and none from `/usr/lib` -- the suite's binaries bind 5yyl. Operational: run
+   the two trees in isolated shells, one env each (the rule, section 6).
 3. **The SLOTH coupling branch** `alouette-multiscale`: the R2 hook, the manager, the test
    applications, and the SLOTH-side ctest entries. Its build tree is a second SLOTH build
    (or the existing one reconfigured against the coupling environment, decided in S0).
@@ -1031,7 +1038,8 @@ in the results JSON.
   combination of the coupling hook with the other in-flight task's unstaged work in the shared
   SLOTH tree; if that work lands non-inert changes to these families, the comparison must be
   re-run.
-- **The operational rule** (measured, twice): ONE ENV PER SHELL -- the native env and the
+- **The operational rule** (measured: the close-out-chain incident, confirmed by the clean-shell
+re-run): ONE ENV PER SHELL -- the native env and the
   coupling env must never be sourced into the same shell that then runs a suite. The native
   env's residue poisons the 5yyl launcher's PMIx wiring and every proc reports as rank 0 (the
   singleton-worlds signature: m3.io_pa's diagnostics doubled at np=2, tripled at np=3). The
