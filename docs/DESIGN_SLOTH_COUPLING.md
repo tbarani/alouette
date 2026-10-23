@@ -1,14 +1,17 @@
 # The SLOTH / alouette double-scale interface
 
-Status: **design reviewed and amended** -- a two-round council
-(`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`; round 1 could read only the alouette tree,
-round 2 read both) returned a unanimous approve-with-changes for S0, and its amendments are
-folded into this note. S0 is approved to start under the amended contract; **the C ABI is NOT
-frozen until S0's exit criteria (section 6) are green**. No coupling code exists yet. This note is the contract for the
-coupling; `docs/DESIGN_M4_HOMOGENIZATION.md`, `docs/DESIGN_M6_PIPELINE.md` and
-`docs/DESIGN_AAGESEN_UO2.md` remain authoritative for the solvers themselves, and SLOTH's own
-`tests/Studies/fissiongas/IMPLEMENTATION.md` and `test1/VERIFICATION.md` remain authoritative for
-its side.
+Status: **S0 EXECUTED AND CLOSED** (2026-10-23; the exit record with all the evidence is in
+section 6). The two-round council (`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) approved
+the amended contract, and S0 then delivered it: the coupling spack environment installed over
+SLOTH's OpenMPI 5.0.10, `build-sloth` (the shared-library build, the non-Python suite green),
+the default-preserving communicator plumb with the asymmetric gates, the **C ABI FROZEN at
+`ALOUETTE_MICRO_ABI_VERSION 1`** (any surface change from here bumps the integer), and the
+SLOTH-side skeleton on branch `alouette-multiscale` (the R2 provider, the manager as a first
+Coupling member, the null-micro test byte-identical to the standalone through the real loop).
+This note is the contract for the coupling; `docs/DESIGN_M4_HOMOGENIZATION.md`,
+`docs/DESIGN_M6_PIPELINE.md` and `docs/DESIGN_AAGESEN_UO2.md` remain authoritative for the
+solvers themselves, and SLOTH's own `tests/Studies/fissiongas/IMPLEMENTATION.md` and
+`test1/VERIFICATION.md` remain authoritative for its side.
 
 Amendment (2026-10-22): `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` extends Lane T with the
 temperature-dependent cases -- T-lambda (the phase conductivities follow a declared `lambda_i(T)`
@@ -690,9 +693,20 @@ Two build trees, no change to the native ones:
    `voxel.python_rank_invariance` x3); every m2/m3/m4/m5/m6/voxel/thermal/codegen/docs entry
    ran. What this does NOT establish: the coupled binary, the PRRTE cross under SLOTH's mpirun,
    and the MFEM-first init order -- all phase-4 items (item 4 below).
-3. **The SLOTH coupling branch** `alouette-multiscale`: the R2 hook (if approved), the manager,
-   the test applications, and the SLOTH-side ctest entries. Its build tree is a second SLOTH build
+3. **The SLOTH coupling branch** `alouette-multiscale`: the R2 hook, the manager, the test
+   applications, and the SLOTH-side ctest entries. Its build tree is a second SLOTH build
    (or the existing one reconfigured against the coupling environment, decided in S0).
+   **Decided in S0: a SECOND build tree, `SLOTH/build-alouette/` -- never a reconfigure of the
+   native `SLOTH/build`.** The measured recipe (2026-10-23): the coupling view first on
+   `CMAKE_PREFIX_PATH`; `MFEM_DIR`/`HYPRE_DIR`/`METIS_DIR`/`SuiteSparse_DIR` from the SLOTH
+   spack store; `-DSLOTH_BUILD_ALOUETTE_TESTS=ON` plus the four explicit path flags
+   (`ALOUETTE_COUPLING_INCLUDE_DIR`, `ALOUETTE_COUPLING_LIBRARY`, `ALOUETTE_MPI_LIBRARY_DIR`,
+   `ALOUETTE_MPI_CLOSURE_LIBRARY_DIRS`) -- the family is an OPT-IN, default OFF, with empty
+   path defaults (the auto-enable would have leaked the coupling view's MPI into the native
+   tree, and machine-local absolute paths do not belong in an upstreamable branch); plain
+   `make` (the workspace's LTO jobserver rule). The branch carries three additive commits on
+   `fissiongas-uo2` at `ec1d973`: `084df22` the kernel provider, `75910ee` the manager + the
+   coupled app, `dfa72af` the opt-in gating.
 4. **The one-runtime link contract** (measured 2026-10-22; the store holds TWO OpenMPI 5.0.10
    installs -- SLOTH's `yxirjn` and the coupling env's `5yyl` -- and the coupled binary must bind
    exactly ONE, 5yyl's closure). The mechanism: glibc maps the executable's direct `DT_NEEDED`
@@ -976,6 +990,64 @@ in the results JSON.
   MFEM-first init order verified (the abort path exercised once); the versions, the thread
   level, the `ldd`, and the build recipe recorded.
 
+**S0 exit record (2026-10-23): CLOSED.** Every exit criterion is met, with the evidence:
+
+- **The suites.** The native tree: 157/157 (111 serial + 46 MPI, including both t.abi gates) at
+  the S0-final HEAD -- the plumb's default-preservation is byte-identity-proven.
+  `build-sloth`: 140/140 (102 + 38) -- the heFFTe-2.4.1-over-OpenMPI-5.0.10 experiment
+  CONFIRMED, both codegen baseline gates green (the sympy-1.14.0 pin proven by its own gates).
+  The MGIS tree, re-run on the branch after the fission-gas merge (the house obligation): 163/163
+  (117 + 46) -- the expected 159 plus the four new gates (the plumb pair, the ABI pair).
+- **The communicator gates**: `t.communicator_isolation` (the asymmetric np=2 negative control
+  with analytic anchors, the SELF checkpoint round trip) and `t.coordinated_refusal` (the F07
+  pattern one level up) green (commit 058bc08; the gate-2 remediation bbaf86f).
+- **The ABI**: frozen at `ALOUETTE_MICRO_ABI_VERSION 1` (62eb523 + the freeze-gate remediation
+  750c34d); `t.abi` and `t.abi_guard_pairing` green (the SELF-comm FissionGas np=2 pairing the
+  phase-2 gate mandated).
+- **The null-micro identity**: the coupled app is byte-identical to the standalone through the
+  real `Coupling`/`TimeDiscretization` loop (sha256, 23 files), byte-for-byte under a common
+  zlib: the coupled binary resolves the coupling view's zlib-ng through its rpath by the link
+  contract, the standalone resolves the system zlib; with `LD_PRELOAD` of the view's `libz` the
+  bytes are identical, and the decompressed payloads are identical either way. The provider was
+  visited on 3594/3594 elements (411030 calls), the value the exact constant.
+- **The MFEM-first order**: verified; the abort path exercised once (`--wrong-order`: the
+  inverted order aborts at `mfem::Mpi::Init`'s `MFEM_VERIFY(!IsInitialized())`, exit 1, captured).
+- **The thread level**: requested = provided = `MPI_THREAD_SINGLE` (np=1 and np=2, both
+  launchers) -- SINGLE is what MFEM 4.9 requests here, and alouette's collectives are all
+  main-thread, so the design's SINGLE/FUNNELED statement holds.
+- **The one-runtime link contract**: all four VERIFY items green -- `readelf` `DT_NEEDED
+  libmpi.so.40` (the `--no-as-needed` link), the ldd (every MPI soname from the 5yyl closure,
+  none from yxirjn's prefix, none from `/usr/lib`, `libprrte` launcher-only), item (iii)
+  delivered as the build-sloth checkpoint gate over the 5yyl closure (the np=1/4 byte-equal
+  restarts; the coupled-binary `t.checkpoint` form is S3 scope per the staging), and the PRRTE
+  cross (yxirjn's and the coupling view's mpirun at np=1/2, all green, every launch by absolute
+  path; the bare `/usr/bin/mpirun` 4.1.6 trap noted).
+- **The Fick/Fourier identity, scoped**: the compared set is the complete intersection of BUILT
+  binaries in the two trees -- 14 `diff -r` comparisons, all empty; the call-site coverage is 5
+  tests / 13 trees (Fourier x3: transient Newton, sweep, staggered coupling; Fick x2: steady,
+  SDIRK33), plus `Diffusion2Dtest5` as a same-kernel regression (MassFlux); the remaining
+  families' pre-change binaries do not exist in the native tree, and producing them would
+  rebuild it, which the two-build-trees constraint forbids. The comparison covers the
+  combination of the coupling hook with the other in-flight task's unstaged work in the shared
+  SLOTH tree; if that work lands non-inert changes to these families, the comparison must be
+  re-run.
+- **The operational rule** (measured, twice): ONE ENV PER SHELL -- the native env and the
+  coupling env must never be sourced into the same shell that then runs a suite. The native
+  env's residue poisons the 5yyl launcher's PMIx wiring and every proc reports as rank 0 (the
+  singleton-worlds signature: m3.io_pa's diagnostics doubled at np=2, tripled at np=3). The
+  close-out suites ran in isolated shells, one env each.
+- **The records**: the versions, hashes and install times (2.4), the build-sloth recipe
+  (3.10 item 2), the build-alouette recipe (3.10 item 3, updated), the SLOTH branch state (12).
+  The test form is a deliberate deviation from "the SLOTH-side ctest entries": a manual target
+  whose link line is part of what the test establishes, with the PRRTE cross run by hand and the
+  launcher recorded.
+
+S0's transfer obligations to the later stages (recorded, not blocking): at S2 the manager's
+`fold()` must be replaced by the element-to-dof scatter WITH a gate that a heterogeneous table
+publishes a non-constant field (or heterogeneous tables refused until then -- the current probe
+cannot detect a folded heterogeneous table); and the SLOTH-side ABI version comparison lands
+with the S2 adapter wrapper (the S0 main prints but compares nothing -- no construction site).
+
 ### S1: offline thermal FE² (sequential)
 
 - the SLOTH dumper (element, qp, x, grad T, T, t) at each macro step; the alouette batch that
@@ -1143,9 +1215,11 @@ user adopted its answers.
   landed pre-freeze). From here, any change to a field, an enum value, a signature or a documented
   semantic bumps the integer; the thermal configuration fields (the amendment's section 7
   reservation) join at S3a the same way.
-- SLOTH: branch `alouette-multiscale` (to be created) off `fissiongas-uo2` at `ec1d973`; the
-  R2 hook (if approved), the manager, the test applications; nothing is pushed until the user
-  decides the fork/remote policy (the existing fork remote is `fork` -> `tbarani/SLOTH`).
+- SLOTH: branch `alouette-multiscale` CREATED, three additive commits on `fissiongas-uo2` at
+  `ec1d973` (`084df22` the kernel provider, `75910ee` the manager + the coupled app, `dfa72af`
+  the opt-in gating); the second build tree `build-alouette/` per 3.10 item 3; nothing is
+  pushed until the user decides the fork/remote policy (the existing fork remote is `fork` ->
+  `tbarani/SLOTH`).
 - The coupling spack environment: `.spack-coupling/` over the SLOTH spack; INSTALLED AND
   SUITE-PROVEN (S0, 2026-10-22): the hashes and times in 2.4, the build-sloth recipe and the
   138/138 record in 3.10 item 2, the two-OpenMPI-install finding in 2.4 and the one-runtime link

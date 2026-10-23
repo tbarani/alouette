@@ -1266,3 +1266,21 @@ python3 benchmarks/02_ostwald_ripening/compare_2a.py alouette_2a.csv
 - **Plapp 2011 / KKS 1999**: grand-potential formulation. **µSpectre**, **MFEM-MGIS**,
   **Cast3M**: cross-validation targets.
 - This project is standalone.
+## The SLOTH coupling (S0 closed)
+
+`docs/DESIGN_SLOTH_COUPLING.md` is the contract (the two-round council
+`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`, the temperature amendment
+`docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md`). S0 is EXECUTED AND CLOSED (2026-10-23): the
+coupling spack env `.spack-coupling/` over the SLOTH spack's OpenMPI 5.0.10 (two installs exist
+in the store -- SLOTH's own and the coupling env's; the one-runtime link contract and its
+VERIFY list are in the note's 3.10 item 4), the shared-library build `build-sloth/` (the
+non-Python suite 140/140; the native tree 157/157, the MGIS tree 163/163 at the S0-final HEAD),
+the default-preserving communicator plumb (`t.communicator_isolation`,
+`t.coordinated_refusal`), the C ABI FROZEN at `ALOUETTE_MICRO_ABI_VERSION 1`
+(`include/alouette/coupling/alouette_micro.h` -- any surface change bumps the integer), and the
+SLOTH-side skeleton on branch `alouette-multiscale` (the R2 provider behind the predicate, the
+manager as a first Coupling member, the null-micro test byte-identical to the standalone, the
+family behind `SLOTH_BUILD_ALOUETTE_TESTS`, default OFF). OPERATIONAL RULE: ONE ENV PER SHELL
+-- the native env (envAlouette.sh) and the coupling env must never be sourced into the same
+shell that runs a suite; the residue poisons the launcher's PMIx wiring (the singleton-worlds
+signature: every proc reports as rank 0).
