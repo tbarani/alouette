@@ -1223,3 +1223,16 @@ add_test(NAME t.abi_guard_pairing
           $<TARGET_FILE:test_coupling_abi_guard_pairing>)
 set_tests_properties(t.abi_guard_pairing
   PROPERTIES TIMEOUT 120 LABELS mpi)
+
+# --- the S1 offline batch (docs/DESIGN_SLOTH_COUPLING.md 3.10 and 6) ------
+# The gate drives the batch as a SEPARATE PROCESS, exactly as S1 runs it: the
+# exchange format is the interface, so the round trip and every refusal are
+# what it pins. It never calls the C ABI itself (t.abi owns that), which is why
+# it is a plain serial entry.
+add_executable(test_offline_batch test_offline_batch.cxx)
+target_include_directories(test_offline_batch PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_dependencies(test_offline_batch alouette_offline_batch)
+add_test(NAME t.offline_batch
+  COMMAND test_offline_batch $<TARGET_FILE:alouette_offline_batch>)
+set_tests_properties(t.offline_batch PROPERTIES TIMEOUT 300)

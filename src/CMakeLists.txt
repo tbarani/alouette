@@ -161,3 +161,12 @@ target_link_libraries(alouette PRIVATE alouette_core)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.
 add_dependencies(alouette alouette_core)
+
+# The S1 offline batch (docs/DESIGN_SLOTH_COUPLING.md 3.10 and 6): reads a
+# macro dump, solves one M4 cell per material point through the FROZEN C ABI,
+# and writes the lambda*(t) response table. It links the library for the ABI's
+# implementation only -- no CLI, no Python, no coupling view: the offline
+# variant's whole point is that the two sides exchange text, not a runtime.
+add_executable(alouette_offline_batch offline/batch.cxx)
+target_link_libraries(alouette_offline_batch PRIVATE alouette_core)
+add_dependencies(alouette_offline_batch alouette_core)

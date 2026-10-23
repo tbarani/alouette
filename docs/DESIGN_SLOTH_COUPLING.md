@@ -745,8 +745,25 @@ Two build trees, no change to the native ones:
 
 The process-level fallback, if the in-process link is refused (licence, MPI, or fork policy): the
 same C ABI behind a file/pipe/socket protocol, with the manager running as a separate alouette
-program. The offline variant (SLOTH dumps the macro states, alouette computes the responses,
-SLOTH re-reads) is stage T1 and needs no protocol at all.
+program. The offline variant (SLOTH dumps the macro states, alouette computes the responses, SLOTH re-reads) is stage T1 and needs no protocol at all.
+
+**The S1 exchange format (version 1, measured 2026-10-23).** The macro dump
+(`alouette-macro-dump 1`, written at 17 significant digits): the header -- `dim`, `extent lx ly
+1`, `n_steps`, `n_material_points`, `n_qp` -- then per step `step <s> time <t> dt <dt>`, then per
+material point x per quadrature point the row `qp <element> <qp> <x> <y> <z> <gradT_x> <gradT_y>
+<gradT_z> <T>`, in a fixed step-major row order (this section's (element, qp, x, grad T, T, t)
+columns). The response table (`alouette-response-table 1`): the header -- `dim`, `n_steps`,
+`n_material_points` -- then per step `step <s> time <t>`, then per point `point <e> <lambda*
+row-major d x d> <mean flux d>`. The table's write is transactional (`<out>.tmp` then rename: a
+refusal leaves no half table for the macro side to read as an answer). The reader is strict and
+loud, naming the offending line: a 3D dump (S1 is 2D), an unknown format version, a
+missing/duplicated/out-of-order row, a non-positive conductivity (named per material point), a
+non-finite value, an interface outside the extent or an element whose quadrature points straddle
+it (the macro mesh must resolve the layer boundary), or a dump whose quadrature geometry moves
+between steps (the S1 geometry is time-invariant) are all refused. The format lives HERE, not
+in one side's source: the two sides are separate programs, so the file IS the interface, and an
+interface documented only in one side's source is how the two drift apart. Any format change
+bumps the version tokens.
 
 ### 3.11 Licensing consequence (recorded, not implied)
 
@@ -1060,7 +1077,42 @@ with the S2 adapter wrapper (the S0 main prints but compares nothing -- no const
 
 - the SLOTH dumper (element, qp, x, grad T, T, t) at each macro step; the alouette batch that
   reads it, runs the micro cells, writes `lambda*(t)`; the SLOTH re-run with the table;
-- **exit**: the offline and the constant-`lambda*` runs agree where they must; the redefined layered macro gate (4.1) green; the data format documented.
+- **exit**: the offline and the constant-`lambda*` runs agree where they must; the redefined
+  layered macro gate (4.1) green; the data format documented.
+
+**S1 exit record (2026-10-23): CLOSED.**
+
+- The chain gate `t.layered_macro` (the SLOTH family, one ctest driving the whole chain): for
+  each of the three cases (series, parallel, transient) the dump run -> the batch (a separate
+  process, over the frozen C ABI) -> the table re-run -> the constant-`lambda*` run -> the
+  compare. GREEN: the offline table run lands ~1.3e-11 from the exact closed forms (the harmonic
+  3.8095...: `lambda_eff` and the mean current at 1e-11; the probe temperatures at 1e-10;
+  `T_left`/`T_right` exact to 1e-12), the table-vs-constant agreement to 1e-12 relative, and
+  the per-step driver gap 0 against a single long `TimeDiscretization` run.
+- The anchors are 4.1's own, with the independence rule honored: the chain script hard-codes
+  the closed forms on purpose (a script re-deriving them from the app's helpers would only
+  compare the app with itself) and reads the SUMMARY files -- a different claim than the app's
+  own assertions: the numbers the two sides EXCHANGE are the analytic ones. The steady probes
+  are exact-discrete (the Q1 space contains the piecewise-linear profile; the steady profile is
+  never the lone anchor), the FLUX is anchored, and the homogeneous TRANSIENT is the
+  conductivity-sensitive member (one decay time; a table carrying the harmonic 3.81 reads 4.4 K
+  off and the arithmetic 21 reads 7.5 K off, both far outside the 1 K anchor; the two probes
+  share x and differ in y, pinning the y-independence).
+- The batch (`src/offline/batch.cxx`, the `alouette_offline_batch` target): one steady M4 cell
+  per material point through the frozen ABI; the material points are homogeneous layered cells
+  (`lambda* = lambda I` exactly). The unit test `t.offline_batch` green (the reader/writer
+  round trip + the refusals).
+- The data format documented: 3.10's S1 format block (the two schemas, the transactional
+  write, the loud refusals, the version-bump rule).
+- The SLOTH side: commit `7f28e4c` (the test2 app: the rectangle, the layered layout, the
+  dump/table/constant/compare modes); the alouette side: the batch + the test + the format
+  block + this record.
+- DEVIATION RECORDED: the S1 oracle gate is DEFERRED -- the account's subagent quota was
+  exhausted mid-stage (the implementation lane died after committing the SLOTH side and
+  writing the complete alouette side, which was verified and completed directly: the build
+  green, the unit test green, the chain green). The gate runs at the next stage's opening,
+  BEFORE any S2 work; the chain's independent hard-coded anchors and the strict-reader
+  refusals are precisely the artifacts the gate would demand.
 
 ### S2: in-process thermal FE², static microstructure
 

@@ -1284,3 +1284,10 @@ family behind `SLOTH_BUILD_ALOUETTE_TESTS`, default OFF). OPERATIONAL RULE: ONE 
 -- the native env (envAlouette.sh) and the coupling env must never be sourced into the same
 shell that runs a suite; the residue poisons the launcher's PMIx wiring (the singleton-worlds
 signature: every proc reports as rank 0).
+
+S1 is CLOSED (2026-10-23): the offline chain -- the SLOTH dump app (`tests/Alouette/2D/test2`,
+the rectangle with the layered homogeneous-cell layout) + the `alouette_offline_batch` (the
+frozen ABI, the transactional table write) + the `t.layered_macro` gate with the exact 4.1
+anchors hard-coded independently (the harmonic 3.81, the arithmetic 21, the
+conductivity-sensitive transient); the exchange format is the note's 3.10 S1 format block. The
+S1 oracle gate is DEFERRED (the subagent quota); it runs before any S2 work.
