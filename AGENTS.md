@@ -1325,6 +1325,30 @@ mpiruns -- no concurrent MPI jobs, no `ctest -j` for the family. S3 is next (the
 microstructure; the temperature amendment design-only; the bound's meaning for evolving cells --
 which pass through the critical composition -- is the first S3 design question).
 
+S3 (T0) is CLOSED (2026-10-24): the evolving thermal microstructure -- all SLOTH-side code (seven
+commits on `alouette-multiscale`, LOCAL ONLY per the standing rule; the alouette side carries ONE
+tests-only commit, `5f8bd64`, `t.monotone_schedule`, and NO source change: the ABI v1 was frozen
+throughout and nothing needed to move). The fixture is FROZEN before any gate existed
+(`tests/Alouette/2D/test4/fixture_freeze.json`: candidate E -- `spinodal_ch`, the THRESHOLD map, mean
+0.70, band [3,5] on the 12.0-long 64^2 cell, clock_scale 1/128, n_sub 4, cadence 4, contrast 2/40,
+the fixed 8-seed set; worst trajectory anisotropy 4.233e-2, 2.36x margin; the three windows --
+staleness 1.63664, RVE 2.58523, dt-ratio [1.7, 2.3] -- derived IN the artifact). The monotone chain
+is closed with no unpinned link: the alouette test's per-advance Lyapunov is non-increasing (20 GOLD
+lines, F 15.2109514714 -> 11.1669572011) and its trajectory is ARCHIVED (ALOUETTE-MONO-1, FNV
+0x4170ce4ef95557a7), and `t.monotone_micro` memcmps the manager's every per-step field against it
+(327 680 values, 0 mismatches). The family is 11/11 (258.98 s): the four T0 gates add
+`t.monotone_micro`, `t.rve` (gap 0.40832 inside 2.58523, every sample under 0.10),
+`t.checkpoint` (bit-identical restarts at a cadence boundary, mid-cadence, np 1 and 4, and across a
+rank count, with three transactional refusals) and `t.evolving` (balance 1.081e-1 <= 1.5e-1,
+conserved 5.7e-15, dt ratio 2.086 in [1.7, 2.3], staleness 0.1879 <= 1.6366 with the served-table
+deviation 0.4277 recorded, and a served lambda* bit-identical to an independent map+solve). The
+convergence gate's FIRST CATCH was a real bug: `HeatSlab::step()` integrated its own default dt, so
+three "dt levels" were three final times and the ratio read 0.48 order -- the pre-registered band
+refused it; fixed, 1.06 order. The P4 measurements: the k-scan at the frozen 400-point demo scale runs 1145.4 / 583.4 / 302.6 s at k = 1/2/4 (the advance 3.17 ms per point-advance, 8.4 percent of the step at k = 4 and 2.2 percent at k = 1; a resolve 0.139 s per point-resolve against the S2 anchor's 0.37, 2.7x conservative), BOTH staleness halves inside their pre-registered bounds (the k = 4 probe error 1.910e-1 against 1.636641, 11.7 percent of it; the served-table deviation 0.6209234, 1.669 percent relative), the demo 302.6 s and 1.37 GB peak RSS for 400 points (+2838.2 kB per point for BOTH handle kinds, +2694.5 the S2 one-kind figure), the served lambda*(t) 33.44696227577705 -> 36.58917667310354. The ABI decision: NO BUMP -- condition (a) is FALSE (the every-step resolve measures 1145.4 s <= the 1800 s "in minutes" reading) and (b) is FALSE (the k = 4 staleness 0.1909514 is 11.7 percent of its 1.636641 bound), so neither pre-registered condition holds and the cadence lever (3.79x) suffices at the frozen scale. The
+authority is the S3 exit record in the note's sec 6 (the full evidence, the ten-item quoting list,
+the deferred surface). Operational: the family runs serially, no concurrent MPI jobs, ONE ENV PER
+SHELL; a script edit needs the re-configure (`configure_file` COPYONLY) and a `cmp` of the copy.
+
 ## Session handoff (the `handoff` agent)
 
 When a session ENDS (the user says so, or asks for the handoff), the orchestrator dispatches
