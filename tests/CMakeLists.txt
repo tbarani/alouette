@@ -1224,6 +1224,26 @@ add_test(NAME t.abi_guard_pairing
 set_tests_properties(t.abi_guard_pairing
   PROPERTIES TIMEOUT 120 LABELS mpi)
 
+# --- the S3/T0 monotone-schedule archive (docs/DESIGN_SLOTH_COUPLING.md) ----
+# The coupled schedule's micro-energy monotonicity, measured on a DIRECT solver:
+# the spectral Lyapunov functional exists only on this side (the frozen C ABI
+# exposes fields, the clock and the checkpoint, not the energy), so the stage's
+# "micro energy monotone" claim is carried to the macro manager by an ARCHIVED
+# trajectory: this test writes it and proves it reproducible, and the SLOTH-side
+# `t.monotone_micro` memcmps the manager's per-step fields against it.
+#
+# It runs at np = 1 (the T0 scope) and writes its archive into the build tree;
+# the committed copy is the SLOTH-side fixture
+# tests/Alouette/2D/test4/fixtures/monotone_trajectory.bin.
+add_executable(test_monotone_schedule test_monotone_schedule.cxx)
+target_link_libraries(test_monotone_schedule PRIVATE alouette_core)
+add_dependencies(test_monotone_schedule alouette_core)
+target_include_directories(test_monotone_schedule PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME t.monotone_schedule COMMAND test_monotone_schedule
+  ${CMAKE_CURRENT_BINARY_DIR}/monotone_trajectory.bin)
+set_tests_properties(t.monotone_schedule PROPERTIES TIMEOUT 300)
+
 # --- the S1 offline batch (docs/DESIGN_SLOTH_COUPLING.md 3.10 and 6) ------
 # The gate drives the batch as a SEPARATE PROCESS, exactly as S1 runs it: the
 # exchange format is the interface, so the round trip and every refusal are
