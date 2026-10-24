@@ -1299,6 +1299,32 @@ STANDS; three LOW findings (the unpinned moving-geometry refusal, now a green
 `t.offline_batch` case, and two wording imprecisions) fixed in the closing commit; S2 may
 proceed.
 
+S2 is CLOSED (2026-10-24): the in-process thermal FE² chain, static microstructure -- all
+SLOTH-side code (the commits `a7aab34`, `7469d1c`, `398d33f` on `alouette-multiscale`, LOCAL
+ONLY, never pushed per the standing rule; the alouette side carries NO S2 code, the ABI v1
+frozen throughout). The adapter wrapper compares the ABI version at construction and coordinates
+every refusal across the macro comm; the manager serves the per-element lambda* table through the
+R2 provider (the fold refuses heterogeneous tables PERMANENTLY -- the I1 obligation -- and the
+served value is the isotropic projection `trace(lambda*)/d` under the PRE-REGISTERED 0.10
+anisotropy bound); the persistent cell identity is GEOMETRIC (MFEM's global element number is
+partition order, measured; the code refuses a non-lattice mesh loudly). The gates:
+`t.layered_macro_inprocess` (the in-process run reproduces S1 -- the per-element lambda*
+bit-identical to the offline tables, the anchors to 17 digits), `t.homogeneous` (four real cells'
+lambda*, compared bitwise with the constant, reproduce the standalone byte-identically),
+`t.rank_invariance` (np 1/2/4: the micro bit-exact per identity, the macro at 1e-11 with the
+measured rationale; the zero-element path exercised at np=41), `t.cost` (the measured cost AND
+memory model: the construction free, the solve 99.99 percent of the step, the update cadence the
+single lever, the warm start ABI-blocked -- no iterate seed in v1; +2695 kB per handle; the
+400-point 64² demo ~26 min, the budget CONFIRMED in the loose reading). Two load-bearing measured
+findings: a 50/50 spinodal at 20x contrast and 64² FAILS the 0.10 anisotropy bound (the
+percolation-threshold heavy tail) -- the demo's morphology is off-critical, the bound never
+moved; and the note's sec 8 cost emphasis INVERTS (the solve dominates, not the backend
+constructions). The authority: the S2 exit record in the note's sec 6 (the full evidence, the
+deferred surface, the rotation-dependence note). Operational: `t.rank_invariance` launches 9
+mpiruns -- no concurrent MPI jobs, no `ctest -j` for the family. S3 is next (the evolving
+microstructure; the temperature amendment design-only; the bound's meaning for evolving cells --
+which pass through the critical composition -- is the first S3 design question).
+
 ## Session handoff (the `handoff` agent)
 
 When a session ENDS (the user says so, or asks for the handoff), the orchestrator dispatches

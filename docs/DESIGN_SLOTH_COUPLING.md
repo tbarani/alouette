@@ -832,6 +832,14 @@ The anisotropic microstructures (a strongly aligned spinodal, a laminate) are th
 case (3.6), promoted explicitly per 4.1(iv) if wanted. A statistically isotropic spinodal is
 the v1 demo, and its anisotropy is measured, not assumed.
 
+**The S2 measurement (2026-10-24) put two limits on this definition, recorded in the S2 exit
+record (section 6):** the acceptance rule above is DIAGONAL-only, so a rotated anisotropic tensor
+reads isotropic (the off-diagonal is measured and reported per cell but does not gate; the
+matrix-norm form or the tensor branch is the follow-up); and a 50/50 spinodal at 20x contrast and
+64^2 does NOT meet a 10 percent bound per sample -- the percolation-threshold anisotropy is
+heavy-tailed -- so the bound is a claim about morphologies away from the threshold, and the S2
+demo's morphology is off-critical (the high-conductivity matrix with ~10 percent low inclusions).
+
 ### 4.4 The coupling loop and the demo
 
 The demo: a 2D slab, 20 x 20 Q1 macro elements, 400 static material points, each with a 64 x 64
@@ -842,6 +850,13 @@ updated every macro step in v1 (the update cadence is a later optimization). The
 measured in S2: the M4 cost per cell, the number of cells, the wall time per macro step, and the
 fraction of the step spent in the micro solver. The first budget is "the demo runs in minutes on
 this 4-core box", stated as a measurement, not a promise.
+
+**Measured at S2 (2026-10-24):** the demo runs in ~26 minutes on this box (the budget CONFIRMED in
+the loose reading; the tight five-minute reading needs the update-cadence lever, which is the
+single dominant one), at +2695 kB per handle (1.11 GB for 400 cells); the demo's morphology is
+off-critical (see 4.3's note), and the cells are STATIC in S2 -- the micro evolution by the macro
+clock is S3, so `lambda*(t)` here is the static morphology's constant response. The numbers and
+their attribution: the S2 exit record (section 6).
 
 ### 4.5 The Lane T gates
 
@@ -1074,6 +1089,13 @@ publishes a non-constant field (or heterogeneous tables refused until then -- th
 cannot detect a folded heterogeneous table); and the SLOTH-side ABI version comparison lands
 with the S2 adapter wrapper (the S0 main prints but compares nothing -- no construction site).
 
+**Discharged at S2 (2026-10-24, the gate-1 ruling):** the fold-channel refusal is the PERMANENT
+form (the S0 identity path must stay exact anyway), the heterogeneous table publishes through the
+R2 per-element channel -- which is not a nodal field and needs no scatter -- and the scatter stays
+owed only for R1-with-heterogeneous-tables and the parallel dump's global element numbering. The
+version comparison landed with the adapter wrapper (`AlouetteMicro.hpp`, compared at construction,
+gated by `t.alouette_adapter`). See the S2 exit record (section 6).
+
 ### S1: offline thermal FE² (sequential)
 
 - the SLOTH dumper (element, qp, x, grad T, T, t) at each macro step; the alouette batch that
@@ -1142,6 +1164,99 @@ with the S2 adapter wrapper (the S0 main prints but compares nothing -- no const
   standalone; the redefined layered gate green; the split rank-invariance gate green; the cost
   AND memory measurements recorded.
 
+**S2 exit record (2026-10-24): CLOSED.** Every exit item is delivered, gated, and was re-verified
+live by the final phase gate (the family re-run 6/6; the bitwise regressions re-proven against the
+P2/P3 baselines artifact by artifact). The implementation was the SLOTH side alone -- three
+commits, LOCAL ONLY, never pushed (the standing user rule of 2026-10-24): `a7aab34` (the adapter
+wrapper, the in-process manager, the layered reproduction of S1), `7469d1c` (the homogeneous gate,
+the parallel form, the rank-invariance gate), `398d33f` (the projection, the pre-registered bound,
+the cost gate). The alouette side carries NO S2 code (the repo clean at `47e3af4`; the ABI v1
+frozen throughout).
+
+- **The five exit items, with their evidence.** (1) The in-process run reproduces S1:
+  `t.layered_macro_inprocess` -- the per-element lambda* BIT-IDENTICAL to the offline batch's
+  tables (40 points x series/parallel/transient), the summaries matching the S1 anchors to all 17
+  digits, the S1 offline chain gate still green. (2) The homogeneous-micro run reproduces the
+  standalone: `t.homogeneous` -- four real cells whose lambda* is compared BITWISE with the
+  constant, the Saves tree byte-identical to the standalone's (23 files, sha256 + `diff -r`), the
+  S0 null-micro identity preserved. (3) The redefined layered gate green: `t.layered_macro`
+  throughout. (4) The split rank-invariance gate green: `t.rank_invariance` at np 1/2/4 -- the micro
+  responses bit-exact per the PERSISTENT cell identity, the macro summaries at 1e-11 (measured worst
+  5.40e-13 at np=2, the bound 18.5x above); the zero-local-element path exercised by the phase gate
+  at np=41 (oversubscribed; the reassembled table bit-identical to np=1). (5) The cost AND memory
+  measurements recorded: `t.cost` + the 400-point JSON artifact (the numbers below).
+- **The S0 transfer obligations, discharged and annotated.** The manager's fold REFUSES a
+  heterogeneous table PERMANENTLY (the S0 identity path must stay exact anyway); heterogeneous
+  tables route through the R2 per-element channel, which needs NO scatter (an element-index lookup
+  is not a nodal field); the element-to-dof scatter is owed only for R1-with-heterogeneous-tables
+  and the parallel dump's global element numbering. The SLOTH-side ABI version comparison landed
+  with the adapter wrapper (compared at construction, gated by `t.alouette_adapter`).
+- **The deferred surface, stated rather than hidden.** `t.micro_laminate` and `t.thermal_cell` as
+  named ctest entries do not exist: their anchors are pinned through the coupling by the cost
+  gate's teeth (the within-cell laminate: the harmonic 80/21 to 4.8e-14, the arithmetic 21 exact;
+  the homogeneous lambda* = lambda*I bitwise) -- recorded as their discharge unless separately
+  registered. `t.monotone_micro`, `t.rve` and the coupled-binary `t.checkpoint` are S3 (the S0
+  record's staging). The SPMD spread across macro ranks is recorded, not measured (the demo is
+  serial by design; the rank-invariance gate is a plumbing gate, not a scaling gate). The
+  temperature amendment's nine gates are design-only (S3a/S3b, not council-reviewed). Lane F stays
+  blocked on the re-scope. The tensor branch is a named decision, not taken. The WARM START is
+  ABI-blocked: `alouette_micro_solve` exposes no iterate seed in v1, so the warm re-solve reuses the
+  FFT backend and the face precompute but not the iterate, and the measured saving is ~1 percent --
+  not sec 8's hypothesised "biggest single win"; exposing it needs an ABI bump.
+- **The uniform-lattice identity limit.** The persistent cell identity is GEOMETRY-derived (the
+  element centre on the uniform lattice, round-tripped and checked); MFEM's global element number
+  is partition order (measured: at np=2 rank 0's local element 0 reports global 0 while its centre
+  is at serial element 10) and is NOT the identity. The code refuses a non-lattice mesh loudly;
+  every planned stage uses a uniform Cartesian lattice. AMR would break the derivation -- the
+  contract already disables it on the prototype.
+- **The percolation-threshold morphology finding -- the pre-registration discipline working.** The
+  acceptance bound `kAnisotropyAcceptance = 0.10` was written into the code BEFORE any P4
+  anisotropy was measured (the council's rule: the bound is stated before the run), and it never
+  moved. It REFUSED the design's own demo morphology: at the 50/50 critical composition a 2D
+  two-phase cell at 20x contrast and 64^2 sits at the percolation threshold, where the effective
+  tensor is controlled by rare spanning channels and the sample anisotropy is heavy-tailed --
+  measured over 400 cells: band |k| in [8,16] gives median 3.58e-2, max 1.68e-1, 22 above the
+  bound; band |k| in [4,8] gives max 2.99e-1, 115 above; a twelve-vector ring at |k| = 5 gives max
+  3.12e-1 (the discrete directions act as a lattice); the first six-wave generator was refused at
+  material point 9 (anisotropy 0.1031). The S2 demo therefore uses an OFF-CRITICAL morphology (the
+  high-conductivity phase as the matrix, ~10 percent low inclusions, threshold at the 10 percent
+  quantile), chosen on its measured character through the report-only anisotropy diagnostic:
+  median 6.36e-3, max 3.25e-2, ZERO of 400 above the bound. Consequence, stated rather than hidden:
+  the scalar v1 projection with the 0.10 bound is a claim about morphologies AWAY FROM the
+  percolation threshold; sec 4.4's demo morphology as written cannot meet sec 4.3's bound; and S3's
+  evolving microstructure PASSES THROUGH the critical composition during coarsening, so the
+  bound's meaning for evolving cells is an S3 design question.
+- **The sec 8 cost model, measured (the inversion).** The construction is FREE and the solve is
+  everything: rebuild 0.1844 s/cell vs warm re-solve 0.1858 s/cell at 400 points (0.75-3.1 percent
+  across runs, inside run-to-run noise) -- against sec 8's "~4e4 backend constructions" emphasis.
+  The solve is 99.99 percent of the per-step schedule (1486.44 of 1486.57 s); the update CADENCE is
+  the single lever (re-solving every fifth step gives ~5.5 min for the whole demo). The cold build
+  is 75.51 s (0.1888 s/cell); the one-shot schedule 6.18 ms/step; the memory +2694.5 kB per handle
+  (33.05 MB -> 1,110.8 MB for 400, peak RSS 1.269 GB, the DURING samples linear). The served
+  lambda* spread is 29.14-32.84 (median 30.91), lambda_eff 30.92. The budget verdict: the measured
+  demo (cold build + 20 per-step steps) is 1562 s ~ 26 minutes -- "minutes on this 4-core box"
+  CONFIRMED (<= 1800 s); the tight five-minute reading is NOT met, and the artifact records both.
+  Run-to-run 0.7 percent (1551.7 / 1562.1 s). Per-run attribution (gate-3 F1): the per-step mean is
+  the final run's; the max step and the DURING deltas quoted in the phase record are the first
+  run's.
+- **The rotation-dependence of sec 4.3's anisotropy, recorded and not widened.** The acceptance rule
+  evaluates the DIAGONAL form only, so a 45-degree-rotated anisotropic tensor reads isotropic
+  (eigenvalues (6,12) at 45 degrees give xx = yy = 9). The off-diagonal ratio is MEASURED and
+  reported per cell (max 2.49e-2 on the 400-point demo) but does not gate. A tilted or strongly
+  anisotropic microstructure needs the matrix-norm form (max over all entries) or the tensor branch
+  (3.6 / 4.1(iv)) -- S3 scope.
+- **The macro-sensitivity scoping.** Sec 4.3's "the macro response's sensitivity to it is part of
+  `t.cost`" is discharged as BOUNDED, not measured: the per-cell anisotropy distribution is
+  recorded and bounded by the pre-registered bound, and the teeth quantify what the bound prevents
+  (the laminate's 69 percent projection error, "matches neither direction"). A macro-level A/B of
+  the projection (serving xx vs trace/2 through the macro) belongs to the tensor branch.
+- **The operational constraints.** np <= 4 (the PRRTE slot ceiling; np=41 was a one-off
+  oversubscribed exercise of the zero-element path); `t.rank_invariance` launches 9 mpiruns and must
+  not run concurrently with another MPI job (no `ctest -j` for the family); every launch by absolute
+  path under the one-runtime link contract; ONE ENV PER SHELL.
+- **The ABI discipline.** v1 FROZEN throughout S2; any future iterate-seed exposure bumps
+  `ALOUETTE_MICRO_ABI_VERSION`.
+
 ### S3: evolving thermal microstructure (extended by the 2026-10-22 amendment)
 
 - the micro clock and the sub-cycling; `lambda*(t)` feedback; the update cadence; the RVE and
@@ -1209,6 +1324,16 @@ cadence (every step vs every N), the M4 Anderson acceleration (already gated at 
 the FFT plans" was the first draft's phantom lever, corrected by the council), and the SPMD
 spread across the macro ranks. The first end-to-end run is 4-16 points; the "400-point, 64^2,
 20-step demo in minutes" is the S2 measurement, confirmed or refuted there.
+
+**Measured at S2 (2026-10-24; the S2 exit record carries the numbers).** The emphasis above
+INVERTS: the construction is FREE against the solve (rebuild 0.1844 vs warm re-solve 0.1858 s per
+cell at 400 points, inside run-to-run noise -- not ~4e4 costly backend constructions), the solve
+is 99.99 percent of the per-step schedule, the update CADENCE is the single dominant lever
+(re-solving every fifth step gives ~5.5 min for the whole 400-point demo), and the WARM START is
+ABI-BLOCKED (no iterate seed in v1 -- the "biggest single win" above is a hypothesis the frozen
+surface cannot test; exposing it needs an ABI bump). The budget: 1562 s ~ 26 min CONFIRMED (the
+tight five-minute reading is not met); the memory: +2695 kB per handle, 1.11 GB for 400, peak RSS
+1.27 GB.
 
 ---
 
@@ -1294,11 +1419,13 @@ user adopted its answers.
   landed pre-freeze). From here, any change to a field, an enum value, a signature or a documented
   semantic bumps the integer; the thermal configuration fields (the amendment's section 7
   reservation) join at S3a the same way.
-- SLOTH: branch `alouette-multiscale` CREATED, three additive commits on `fissiongas-uo2` at
-  `ec1d973` (`084df22` the kernel provider, `75910ee` the manager + the coupled app, `dfa72af`
-  the opt-in gating); the second build tree `build-alouette/` per 3.10 item 3; nothing is
-  pushed until the user decides the fork/remote policy (the existing fork remote is `fork` ->
-  `tbarani/SLOTH`).
+- SLOTH: branch `alouette-multiscale` on `fissiongas-uo2` at `ec1d973` -- the S0 skeleton
+  (`084df22` the kernel provider, `75910ee` the manager + the coupled app, `dfa72af` the opt-in
+  gating), the S1 offline chain (`7f28e4c`, pushed to the fork `tbarani/SLOTH`), and the S2
+  in-process chain (`a7aab34`, `7469d1c`, `398d33f`, LOCAL ONLY); the second build tree
+  `build-alouette/` per 3.10 item 3. STANDING USER RULE (2026-10-24): NEVER push from the SLOTH
+  repo -- no remote, no branch, ever; the fork remote (`fork` -> `tbarani/SLOTH`) stays as the
+  S1 record left it.
 - The coupling spack environment: `.spack-coupling/` over the SLOTH spack; INSTALLED AND
   SUITE-PROVEN (S0, 2026-10-22): the hashes and times in 2.4, the build-sloth recipe and the
   138/138 record in 3.10 item 2, the two-OpenMPI-install finding in 2.4 and the one-runtime link
