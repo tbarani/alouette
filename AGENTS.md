@@ -1294,7 +1294,10 @@ the rectangle with the layered homogeneous-cell layout) + the `alouette_offline_
 frozen ABI, the transactional table write) + the `t.layered_macro` gate with the exact 4.1
 anchors hard-coded independently (the harmonic 3.81, the arithmetic 21, the
 conductivity-sensitive transient); the exchange format is the note's 3.10 S1 format block. The
-S1 oracle gate is DEFERRED (the subagent quota); it runs before any S2 work.
+S1 oracle gate is CLOSED (2026-10-24): the exit record verified claim by claim, verdict
+STANDS; three LOW findings (the unpinned moving-geometry refusal, now a green
+`t.offline_batch` case, and two wording imprecisions) fixed in the closing commit; S2 may
+proceed.
 
 ## Session handoff (the `handoff` agent)
 

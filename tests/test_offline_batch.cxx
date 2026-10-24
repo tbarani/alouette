@@ -31,9 +31,10 @@
  *
  * 3. THE REFUSALS ARE LOUD AND LEAVE NO TABLE. A wrong format version, a
  *    missing row, an out-of-order row, a 3D dump, a non-positive conductivity,
- *    an interface outside the extent, a straddling element, a NaN gradient, a
- *    z layer axis and trailing content are each refused with a non-zero exit
- *    AND no output file. The last half is the load-bearing one: a refusal that
+ *    an interface outside the extent, a straddling element, a quadrature
+ *    geometry that moves between steps, a NaN gradient, a z layer axis and
+ *    trailing content are each refused with a non-zero exit AND no output
+ *    file. The last half is the load-bearing one: a refusal that
  *    leaves a half table is indistinguishable, to the macro side, from a
  *    successful run with a short table.
  *
@@ -425,6 +426,23 @@ int main(int argc, char** argv) {
     lines[8] = "qp 0 1 0.75 0.75 0 0.5 0 0 300";
     lines[13] = "qp 0 1 0.75 0.75 0 0.7 0 0 300";
     refusal_case(binary, "straddling material point", lines,
+                 base_args(dump, table));
+  }
+  {
+    // The refusal the straddling case above deliberately steers around: the
+    // S1 geometry is time-invariant, so a quadrature point that moves between
+    // steps is refused rather than resolved by picking one step's reading.
+    // The move is element 0's first point from x = 0.25 to x = 0.30 in step 1
+    // ONLY: still below the interface and inside the extent, so the exclusivity
+    // is the point -- nothing but the time-invariance check can reject this
+    // dump, and a case that also straddled would pass for the wrong reason.
+    // Added because the S1 oracle-gate review (2026-10-24) found this refusal
+    // documented (docs/DESIGN_SLOTH_COUPLING.md, the S1 exchange format's
+    // loud-refusal list) and implemented, but unpinned: a documented refusal
+    // no gate exercises is an untested path.
+    std::vector<std::string> lines = canonical_dump();
+    lines[12] = "qp 0 0 0.3 0.25 0 0.5 0 0 300";
+    refusal_case(binary, "moving quadrature geometry between steps", lines,
                  base_args(dump, table));
   }
   {

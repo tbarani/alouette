@@ -757,11 +757,12 @@ columns). The response table (`alouette-response-table 1`): the header -- `dim`,
 row-major d x d> <mean flux d>`. The table's write is transactional (`<out>.tmp` then rename: a
 refusal leaves no half table for the macro side to read as an answer). The reader is strict and
 loud, naming the offending line: a 3D dump (S1 is 2D), an unknown format version, a
-missing/duplicated/out-of-order row, a non-positive conductivity (named per material point), a
-non-finite value, an interface outside the extent or an element whose quadrature points straddle
-it (the macro mesh must resolve the layer boundary), or a dump whose quadrature geometry moves
-between steps (the S1 geometry is time-invariant) are all refused. The format lives HERE, not
-in one side's source: the two sides are separate programs, so the file IS the interface, and an
+missing/duplicated/out-of-order row, a non-positive conductivity (the command-line gate names
+the offending values; the per-material-point naming lives in the ABI path the command line
+makes unreachable), a non-finite value, an interface outside the extent or an element whose
+quadrature points straddle it (the macro mesh must resolve the layer boundary), or a dump whose
+quadrature geometry moves between steps (the S1 geometry is time-invariant) are all refused.
+The format lives HERE, not in one side's source: the two sides are separate programs, so the file IS the interface, and an
 interface documented only in one side's source is how the two drift apart. Any format change
 bumps the version tokens.
 
@@ -1086,9 +1087,13 @@ with the S2 adapter wrapper (the S0 main prints but compares nothing -- no const
   each of the three cases (series, parallel, transient) the dump run -> the batch (a separate
   process, over the frozen C ABI) -> the table re-run -> the constant-`lambda*` run -> the
   compare. GREEN: the offline table run lands ~1.3e-11 from the exact closed forms (the harmonic
-  3.8095...: `lambda_eff` and the mean current at 1e-11; the probe temperatures at 1e-10;
-  `T_left`/`T_right` exact to 1e-12), the table-vs-constant agreement to 1e-12 relative, and
-  the per-step driver gap 0 against a single long `TimeDiscretization` run.
+  3.8095...: `lambda_eff` and the mean current at 1e-11; the probe temperatures at 7e-10 --
+  1.3e-10 series, 6.6e-10 parallel; `T_left`/`T_right` echoed exactly: the summary's boundary
+  temperatures are the case's own inputs, so the script's 1e-12 check is that echo's round
+  trip, not a field measurement -- the FIELD boundary attainment is the app's own
+  `kBoundaryTolerance` assertion at 1e-6), the table-vs-constant agreement to 1e-12 relative
+  (measured 0: the three summary pairs are bit-identical), and the per-step driver gap 0
+  against a single long `TimeDiscretization` run.
 - The anchors are 4.1's own, with the independence rule honored: the chain script hard-codes
   the closed forms on purpose (a script re-deriving them from the app's helpers would only
   compare the app with itself) and reads the SUMMARY files -- a different claim than the app's
@@ -1107,12 +1112,26 @@ with the S2 adapter wrapper (the S0 main prints but compares nothing -- no const
 - The SLOTH side: commit `7f28e4c` (the test2 app: the rectangle, the layered layout, the
   dump/table/constant/compare modes); the alouette side: the batch + the test + the format
   block + this record.
-- DEVIATION RECORDED: the S1 oracle gate is DEFERRED -- the account's subagent quota was
-  exhausted mid-stage (the implementation lane died after committing the SLOTH side and
+- DEVIATION CLOSED (2026-10-24): the oracle gate was DEFERRED -- the account's subagent quota
+  was exhausted mid-stage (the implementation lane died after committing the SLOTH side and
   writing the complete alouette side, which was verified and completed directly: the build
-  green, the unit test green, the chain green). The gate runs at the next stage's opening,
-  BEFORE any S2 work; the chain's independent hard-coded anchors and the strict-reader
-  refusals are precisely the artifacts the gate would demand.
+  green, the unit test green, the chain green) -- and it has now RUN, before any S2 work, as
+  recorded: an independent read-only review of this exit record against every artifact (the
+  chain registration and its ctest log, the 15 workdir evidence files, the script's literals
+  recomputed from the closed forms -- the transient anchor bit-exact -- the batch's ABI-only
+  call surface, the transactional write, the unit test's refusals, both commits). VERDICT:
+  THE RECORD STANDS. Three LOW findings, closed in the same commit: (1) the moving-geometry
+  refusal was documented and implemented but UNPINNED -- the one documented refusal no gate
+  exercised, on the file interface S2 builds on; `t.offline_batch` now carries the case
+  (green: one qp moved between steps is refused with a named message and no table, while the
+  same coordinate in both steps is accepted, so the refusal fires on the change, not the
+  value); (2) the 3.10 non-positive-conductivity wording named the per-material-point ABI
+  path the command line makes unreachable instead of the command-line gate that fires --
+  reworded; (3) this record's probe-temperature figure was series-only (1.3e-10) where the
+  parallel worst case is 6.6e-10, and `T_left`/`T_right` at 1e-12 was an input echo, not a
+  field measurement -- the GREEN paragraph now states the honest worst case and names the
+  echo for what it is (the field boundary attainment is the app's own `kBoundaryTolerance`
+  assertion at 1e-6).
 
 ### S2: in-process thermal FE², static microstructure
 
