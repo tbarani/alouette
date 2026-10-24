@@ -1291,3 +1291,14 @@ frozen ABI, the transactional table write) + the `t.layered_macro` gate with the
 anchors hard-coded independently (the harmonic 3.81, the arithmetic 21, the
 conductivity-sensitive transient); the exchange format is the note's 3.10 S1 format block. The
 S1 oracle gate is DEFERRED (the subagent quota); it runs before any S2 work.
+
+## Session handoff (the `handoff` agent)
+
+When a session ENDS (the user says so, or asks for the handoff), the orchestrator dispatches
+the `handoff` agent in WRITE mode with an inlined summary of the session's work; it writes
+`.opencode/HANDOFF.md` (gitignored session state, never committed). When a session STARTS (a
+fresh session, or the user asks to resume), the orchestrator dispatches it in READ mode and
+uses its briefing before planning any work. The handoff structure: the objective and
+acceptance criteria; the current state (branches, trees, what is not ours); the decisions and
+their rationale; the tests and their exact results; the failed approaches; the remaining work
+and the NEXT CONCRETE STEP; the verified facts marked apart from the assumptions.

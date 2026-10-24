@@ -42,3 +42,4 @@ build-mgis/
 .spack-coupling/
 build-sloth/
 Testing/
+.opencode/HANDOFF.md
