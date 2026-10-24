@@ -1277,13 +1277,14 @@ frozen throughout).
 **S3 exit record (2026-10-24): CLOSED.** Every T0 exit item is delivered, gated, and was
 re-verified live by the final phase gate (the family re-run 11/11; the frozen artifacts untouched
 and their regeneration byte-identical). The implementation is the SLOTH side plus one alouette-side
-TEST: seven SLOTH commits on `alouette-multiscale`, LOCAL ONLY, never pushed (the standing user rule
-of 2026-10-24) -- `8c5adf7` (the fixture pre-run and the freeze), `ef2ed55` (the archived
-direct-solver trajectory), `89add3d` (the map identifier in the gate artifact), `e0a7c20` (the
-P3-S family slim-down: one app harness, one gate scaffold), `b9c3f97` (the four T0 acceptance
-gates), `a487976` (the G3 remediations), `7bb2cbd` (P4: the pre-registered k-scan, the frozen demo
-measurement, the k-scan analysis) -- and one alouette tests-only commit `5f8bd64`
-(`t.monotone_schedule`) plus this record's own `4f92674` (docs + AGENTS.md), the ABI v1 frozen
+TEST: eight SLOTH commits on `alouette-multiscale`, LOCAL ONLY, never pushed (the standing user rule
+of 2026-10-24) -- `38ab8cf` (the micro clock through the evolving manager, P2), `8c5adf7` (the
+fixture pre-run and the freeze), `ef2ed55` (the archived direct-solver trajectory), `89add3d` (the
+map identifier in the gate artifact), `e0a7c20` (the P3-S family slim-down: one app harness, one
+gate scaffold), `b9c3f97` (the four T0 acceptance gates), `a487976` (the G3 remediations),
+`7bb2cbd` (P4: the pre-registered k-scan, the frozen demo measurement, the k-scan analysis) -- and
+one alouette tests-only commit `5f8bd64` (`t.monotone_schedule`) plus this record's own commit
+(docs + AGENTS.md only; the alouette tree otherwise clean at `5f8bd64`), the ABI v1 frozen
 throughout: no ABI change was needed, so none was made.
 
 - **The five T0 exit items, with their evidence.** (1) *The micro energy monotone*:
@@ -1300,7 +1301,9 @@ throughout: no ABI change was needed, so none was made.
   (2) *The macro energy balance*: `t.evolving` -- `dU = sum dt Q(t^{n+1})` with Q from the FROZEN
   SERVED table and the FE gradient: residual 1.081e-1 relative on the smooth-transient run against
   the pre-registered 1.5e-1 (the Q1 boundary flux's O(h) at h = 1/4; see the quoting list), the
-  frozen-IC run's 1.434e-1 recorded beside it. (3) *The dt-halving convergence*: `t.evolving` --
+  frozen-IC run's 1.434e-1 recorded beside it; the conserved micro mean 5.662e-15 <= 1e-12 (the
+  tolerance pinned by the script, not self-declared by the app). (3) *The dt-halving
+  convergence*: `t.evolving` --
   three levels at the SAME final time (dt, dt/2, dt/4; steps x1, x2, x4), the micro substep held
   fixed (n_sub doubles as dt halves, so the ratio measures the macro scheme), the adjacent-level
   (Richardson) ratio 2.086 inside the pre-registered [1.7, 2.3] (p = 1.06); the finest-reference
@@ -1347,14 +1350,19 @@ throughout: no ABI change was needed, so none was made.
   (`t.monotone_micro`, and the freeze's own `--archive` verification, which the artifact records
   as `archive.archived = 1`, 20 steps, 327 680 values). The G1 must-fix 1 chain is therefore
   closed: manager == archived-trajectory-whose-energy-is-decreasing, not a second ABI drive.
-- **The gate list (the family, 11 ctest entries, LABELS "2D ALOUETTE").** The seven S0-S2 gates
+- **The gate list (the family, 11 ctest entries, LABELS "2D ALOUETTE").** The six S0-S2 gates
   unchanged (`t.alouette_adapter`, `t.homogeneous`, `t.layered_macro`,
-  `t.layered_macro_inprocess`, `t.rank_invariance`, `t.cost`, `t.micro_clock`) plus the four T0
-  gates (`t.monotone_micro`, `t.rve`, `t.checkpoint`, `t.evolving`), all green with every anchor
-  self-asserted. The family's runtime 258.98 s (t.cost 60.71, t.evolving 155.37, t.checkpoint
-  15.02, t.rve 7.50, t.monotone_micro 4.10, t.micro_clock 4.40). Two harness files carry the
-  family's plumbing (`tests/Alouette/CouplingApp.hpp`, `tests/Alouette/gate_common.sh`) and the
-  gates read EVERY tolerance from the freeze artifact at run time.
+  `t.layered_macro_inprocess`, `t.rank_invariance`, `t.cost`), plus `t.micro_clock` (P2), plus the
+  four T0 gates (`t.monotone_micro`, `t.rve`, `t.checkpoint`, `t.evolving`), all green with every
+  anchor self-asserted. The WHOLE suites re-ran to close G3 must-fix 5: native **159/159**,
+  `build-sloth` **142/142** (815.1 s), `build-mgis` **165/165** (849.8 s) -- the house MGIS
+  obligation's letter. The family's runtime on the final commit (`7bb2cbd`): 262.3 s of test time
+  (t.cost 59.62, t.evolving 159.68, t.checkpoint 15.05, t.rve 7.72, t.monotone_micro 4.39,
+  t.micro_clock 4.39). Two harness files carry the family's plumbing
+  (`tests/Alouette/CouplingApp.hpp`, `tests/Alouette/gate_common.sh`); the gates read their
+  FIXTURE parameters and WINDOWS from the freeze artifact at run time, while the balance's 1.5e-1
+  and the conserved mean's 1e-12 are the gates' OWN pre-registered constants, PINNED by the
+  scripts rather than read from it.
 - **The P4 measurements.** The k-scan (the pre-registered design in
   `tests/Alouette/2D/test5/k_scan_preregistration.json`, committed BEFORE any run; the driver is
   test5's `--mode kscan`, the analysis `analyse_k_scan.py`, which re-derives every bound from the
@@ -1370,14 +1378,15 @@ throughout: no ABI change was needed, so none was made.
   | 4 | 302.6 | 277.2 | 25.3 | 0.1 | 1.909514e-1 vs 1.636641e0 (11.7 %) | 6.209234e-1 (1.669e-2 relative) | 5 |
 
   BOTH halves of the artifact's named functional are inside their bounds at every k, so the k-scan
-  has no finding. The per-operation costs are FLAT across k: the advance is 25.4 s for 8000 point
-  advances = 3.17 ms per point-advance (8000 in every run, so the advance's share FALLS from 8.4
-  percent at k = 4 to 2.2 percent at k = 1); a resolve is 0.1386-0.1394 s per point-resolve
-  against the S2 anchor's 0.37 (2.7x conservative). The cadence lever is 3.79x (1145.4 / 302.6
-  s). The k = 4 member IS the frozen demo run: 302.6 s of steps + 6.8 s build = 309.5 s process
-  wall; the RSS 20.1 MB -> 1 155.4 MB at the two-handle construction (+2838.2 kB per point for
-  BOTH kinds, against the S2 one-kind +2694.5 kB) -> 1 404.8 MB peak (1.37 GB) with the DURING
-  samples rising 1 289.6 -> 1 404.8 MB across the five resolves (the cold rebuild churn); the
+  has no finding. The per-operation costs are FLAT across k: the advance is 25.3-25.7 s for 8000
+  point advances = 3.16-3.21 ms per point-advance (8000 in every run, so the advance's share FALLS
+  from 8.4 percent at k = 4 to 2.2 percent at k = 1); a resolve is 0.1386-0.1400 s per
+  point-resolve against the S2 anchor's 0.37 (2.7x conservative). The cadence lever is 3.79x
+  (1145.4 / 302.6 s). The k = 4 member IS the frozen demo run: 302.6 s of steps + 6.8 s build, 309.5 s process
+  wall (the artifact's run+build sum is 309.34 s); the RSS 20.1 MB -> 1 155.4 MB at the
+  two-handle construction (+2838.2 kB per point for BOTH kinds, against the S2 one-kind
+  +2694.5 kB) -> 1 404.8 MB peak (1.37 GB) with the DURING samples rising 1 289.6 -> 1 404.8 MB
+  across the five resolves (the cold rebuild churn); the
   served lambda*(t) 33.44696227577705 -> 36.58917667310354 (mean over the 400 points) with
   [31.692798, 39.81893] at the final step; the probes 704.590592 / 718.052991 / 750.112787 and
   mean_current_x 3646.52379. The pre-registered budgets (740/1480/2960 s at the anchor) are beaten
@@ -1385,10 +1394,11 @@ throughout: no ABI change was needed, so none was made.
   CONFIRMED, with the every-step 1145.4 s ALSO inside the reading (19.1 minutes). The path
   evidence: created 800 (two handles x 400), advanced 8000 (400 x 20), resolves 5/10/20, rebuilt
   2400/4400/8400, solved 2000/4000/8000, micro time 0.15625 in every run.
-- **The ABI-bump decision: NO BUMP.** condition (a), the every-step resolve unaffordable at the frozen demo
-  scale, is FALSE: k = 1 measures 1145.4 s of steps (1152.8 s the process) against the 1800 s
-  "in minutes" reading -- 15.7 percent of margin under it, and 2.58x under its pre-registered 2960
-  s expectation. Condition (b), the affordable cadence's staleness error exceeding its
+- **The ABI-bump decision: NO BUMP.** condition (a), the every-step resolve unaffordable at the
+  frozen demo scale, is FALSE: k = 1 measures 1145.4 s of steps (1152.8 s the process wall; the artifact's
+  run+build sum is 1152.65 s) against the 1800 s "in minutes" reading -- 36.0 percent of margin
+  under it on the process wall (36.4 percent on the steps), and 2.58x under its pre-registered
+  2960 s expectation. Condition (b), the affordable cadence's staleness error exceeding its
   pre-registered bound, is FALSE: at k = 4 the probe error is 0.1909514 against 1.636641 (11.7
   percent of the bound) and the served-table deviation 0.6209234 (1.669 percent relative). The
   bump requires BOTH; neither holds. NO BUMP: the cadence lever suffices at the frozen scale
@@ -1413,8 +1423,10 @@ throughout: no ABI change was needed, so none was made.
   factor-2 wrong lambda gives ~0.5, a sign error 2.0, a missing boundary face ~0.5. The gate
   asserts the smooth-transient balance; the frozen-IC residual 1.434e-1 is recorded, not asserted.
   A one-resolve-stale table in the flux (~0.5 percent of the flux) would pass the balance -- that
-  bug class is gated elsewhere: the cadence staleness (0.1879 <= 1.6366), the served-table
-  bit-identity against an independent map + solve, and `t.micro_clock`'s cache rule. (iii) *The
+  bug class is gated elsewhere: the cadence staleness (the probe error 0.1879 <= 1.6366 WITH the
+  served-table deviation 0.4277172611830409, 1.186e-2 relative, recorded -- both halves of the
+  named functional), the served-table bit-identity against an independent map + solve, and
+  `t.micro_clock`'s cache rule. (iii) *The
   dissolution physics.* The frozen fixture's microstructure DISSOLVES over the window (the
   measured minority 7.74e-2 -> 3.42e-2, lambda* 33.859 -> 37.139 toward the pure matrix): an
   off-critical CH quench from a diffuse initial state is metastable, the uniform state at mean
@@ -1426,9 +1438,11 @@ throughout: no ABI change was needed, so none was made.
   window) is the CADENCE-1 sweep's own measurement, recorded at freeze time. The exit record
   quotes the gate's number for the claim and the sweep's for the pre-run. (v) *The selection
   rule's statement location*: the app's `run_freeze` doc block
-  (`tests/Alouette/2D/test4/main.cpp`), applied mechanically by that function; the artifact
-  carries the candidates, the eligibility tests and the ratio, and the sweep artifact carries
-  every rejected candidate's trajectory. (vi) *The suite-count deviation (+1).* The plan expected
+  (`tests/Alouette/2D/test4/main.cpp`), applied mechanically by that function; the eligibility
+  tests and the ratio are stated there, the FREEZE artifact carries the SELECTED candidate and its
+  parameters, and the SWEEP artifact (`tests/Alouette/2D/test4/fixture_sweep.json`) carries all
+  eight candidates' per-size records, accepted or refused, with their trajectories. (vi) *The
+  suite-count deviation (+1).* The plan expected
   native 158 / build-sloth 141 / MGIS 164 after the P3 test; the measured baseline was one higher
   in each tree (the S1 lane's `t.offline_batch`, commit `aa5a8d0`, which the plan's S0-era
   baseline predates), so the trees measure 159 / 142 / 165 -- each exactly +1 from this stage's
@@ -1446,9 +1460,10 @@ throughout: no ABI change was needed, so none was made.
   partitioned solve is not bit-identical to a serial one; the design's risk table records "one
   file per macro rank"). (x) *The 1e-13 SPMD spread, recorded not claimed.* At np = 4 the micro
   side is bit-identical to np = 1 (the per-identity hashes agree) and the macro's mean current
-  differs at 1.3e-13 relative (3619.752809448671 against 3619.7528094486706) -- the parallel
-  reduction order; the evolving rank-invariance extension (np 1/2/4 with the micro bit-exact per
-  persistent identity) is DEFERRED and recorded, not measured, as S2 recorded its SPMD spread.
+  differs at 1.3e-16 relative -- one ULP, 3619.752809448671 against 3619.7528094486706, the
+  parallel reduction order, with the three macro probes bit-identical across np; the evolving
+  rank-invariance extension (np 1/2/4 with the micro bit-exact per persistent identity) is
+  DEFERRED and recorded, not measured, as S2 recorded its SPMD spread.
 - **The deferred and limitation surface, stated rather than hidden.** The evolving rank-invariance
   extension is DEFERRED (recorded above). The macro state's cross-np restart is same-rank-count
   (recorded). The T0 scope is temperature 0 with r(T) identically 1: the ABI REFUSES a non-zero
