@@ -127,7 +127,7 @@ The v1 shared-clock equalities do not survive heterogeneous per-point clocks: no
 
 Archive conductivity tensors with the actual morphology version and sampled temperature. Keep physical Fourier flux q = -Lambda*grad T distinct from the thermal cell's positive conductivity-times-load current convention. No cached response may be reused for a different temperature or morphology.
 
-## 8. New gates (proposed names; all UNEXECUTED)
+## 8. New gates (the four S3a gates are EXECUTED and green per the S3a exit record, `DESIGN_SLOTH_COUPLING.md` section 6, 2026-10-26; the five S3b gates remain UNEXECUTED)
 
 Numerical tolerances are derived in committed fixture-freeze artifacts and gate scripts BEFORE the acceptance runs, and each one names its BINDING error term (council must-fix 9, following grok): cell checks use the cell residual and the relevant discretisation error; the macro balance uses the MACRO discretisation budget -- T0's macro balance measured 1.081e-1 against its 1.5e-1 bound while the Newton floor was 1e-8, because the Q1 flux term binds, not the cell residual, so a cell-residual-only prescription is wrong; clock and attribution comparisons use their independently established numerical uncertainty; the analytic antiderivative and laminate anchors are independently hard-coded in the gates. Tolerances are never chosen after seeing the outcome, and existing tolerances are not weakened: the closed T0 pins (conserved mean <= 1e-12, the archive memcmp, the dt-ratio band [1.7, 2.3]) stand, and the old RVE window `2.5852297633677024` is NOT inherited after the map change.
 

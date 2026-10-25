@@ -1673,7 +1673,9 @@ gate was converted into a claimed pass.
 - **The whole-suite re-runs (the house close-out obligation): each tree in its own shell, one
   env per shell, no concurrent MPI, the two-phase `run-ctest` runner.** The counts are
   MEASURED, never taken from arithmetic -- the plan-era baselines (153/140/159) predate the
-  S0-S3 coupling gates and would have mis-predicted all three trees. Native `build/`:
+  coupling gates (all seven for native and MGIS; for build-sloth the S1/S3/S3a three, its 140
+  being the S0-close count that already contains the four S0 gates) and would have
+  mis-predicted all three trees. Native `build/`:
   **160/160** (114 serial + 46 MPI; 490.67 + 262.33 s) -- the S3-close 159 plus `t.abi_v2`, no
   other change. `build-sloth` (the coupling env, the non-Python suite): **143/143** (105 + 38;
   458.96 + 253.86 s) -- the S3-close 142 plus `t.abi_v2`. `build-mgis`: RE-CONFIGURED and
