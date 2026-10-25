@@ -21,8 +21,10 @@ cases it supersedes the temperature-independence of sections 1.1, 3.2-3.3, 3.5, 
 the corresponding stage/exit requirements of section 6; every other requirement of this note
 remains in force. The temperature-independent T0 stays the mandatory regression baseline; S0-S2,
 the ABI-freeze discipline, the communicator plumb and Lane F's blockers are unchanged. The
-amendment has NOT been council-reviewed, its implementation and its nine proposed gates are
-UNEXECUTED, and no deviations from this note are recorded with it.
+amendment was council-reviewed on 2026-10-25 (five seats, unanimous APPROVE WITH MUST-FIXES;
+the record `docs/COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`) and its nine must-fixes
+are folded into it; its implementation and its nine gates are UNEXECUTED, and no deviations
+from this note are recorded with it.
 
 Base: alouette `main` at `619cb3d`; branch `sloth-coupling`. SLOTH checkout
 `Collab4Sloth/SLOTH`, branch `fissiongas-uo2` at `ec1d973` (v2.1.0 plus the local fission-gas
@@ -901,8 +903,10 @@ variable-step contract exists). The frozen-coefficient tangent is unchanged even
 `d_lambda/dT != 0`. A thermal-HISTORY claim additionally requires the amendment's physical
 scale-separation check (the RVE temperature variation and its induced `lambda`/`r` variation
 against pre-registered tolerances), or the run is labelled a mechanism-only prototype. The
-amendment's nine proposed gates and its S3a/S3b staging are UNEXECUTED and are NOT covered by
-the 2026-10-21 council review.
+amendment's nine proposed gates and its S3a/S3b staging are UNEXECUTED; they are not covered
+by the 2026-10-21 council review -- their contract is the 2026-10-25 review
+(`docs/COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`), whose must-fixes are folded into
+the amendment.
 
 ---
 
@@ -1198,7 +1202,8 @@ frozen throughout).
   registered. `t.monotone_micro`, `t.rve` and the coupled-binary `t.checkpoint` are S3 (the S0
   record's staging). The SPMD spread across macro ranks is recorded, not measured (the demo is
   serial by design; the rank-invariance gate is a plumbing gate, not a scaling gate). The
-  temperature amendment's nine gates are design-only (S3a/S3b, not council-reviewed). Lane F stays
+  temperature amendment's nine gates are design-only (S3a/S3b; council-reviewed 2026-10-25
+  with the must-fixes folded, nothing executed). Lane F stays
   blocked on the re-scope. The tensor branch is a named decision, not taken. The WARM START is
   ABI-blocked: `alouette_micro_solve` exposes no iterate seed in v1, so the warm re-solve reuses the
   FFT backend and the face precompute but not the iterate, and the measured saving is ~1 percent --
@@ -1270,8 +1275,9 @@ frozen throughout).
   restart and asymmetric-parallel gates (`t.mobility_clock`, `t.temperature_feedback`,
   `t.temperature_convergence`, `t.temperature_restart`, `t.temperature_parallel`);
 - both amendment stages' gates are UNEXECUTED and specified in
-  `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` section 8; their tolerances are pre-registered
-  from the residual budget, never chosen after the run.
+  `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` section 8; their tolerances are derived in
+  committed fixture-freeze artifacts before the runs, each naming its binding error term,
+  never chosen after the run.
 
 
 **S3 exit record (2026-10-24): CLOSED.** Every T0 exit item is delivered, gated, and was
@@ -1571,7 +1577,8 @@ tight five-minute reading is not met); the memory: +2695 kB per handle, 1.11 GB 
   demonstration of the double scale, and the porosity variant is the physical follow-up.
 - No claim that the T0 Lane T micro is thermally driven: it is an autonomous-coarsening
   morphology (one-way, the clock only). The temperature-dependent cases are the 2026-10-22
-  amendment -- design only, UNEXECUTED, not council-reviewed -- and any thermal-history claim
+  amendment, council-reviewed and must-fix-folded on 2026-10-25 but still design only and
+  UNEXECUTED -- and any thermal-history claim
   additionally requires its scale-separation check, or the run is labelled a mechanism-only
   prototype.
 - No claim that Lane F v1 is a validated FE²: it is blocked on the re-scope (1.2, 5.2) and, if
@@ -1638,6 +1645,7 @@ user adopted its answers.
 - The council record: `docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md` -- the two rounds'
   seat reports verbatim, both syntheses, the resolution log, and the errata.
 - The Lane T temperature amendment: `docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md` (2026-10-22,
-  commit `e25253b`) -- the T-lambda and T-feedback cases, the nine proposed gates and the
-  S3a/S3b staging; design only (not council-reviewed, nothing executed), T0 remains the
-  mandatory baseline.
+  commit `e25253b`; council-reviewed and must-fix-folded 2026-10-25, the record
+  `docs/COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`) -- the T-lambda and T-feedback
+  cases, the ABI v2 case matrix, the nine proposed gates and the S3a/S3b staging; design only
+  (nothing executed), T0 remains the mandatory baseline.
