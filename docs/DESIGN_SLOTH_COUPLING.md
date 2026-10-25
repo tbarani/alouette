@@ -1729,7 +1729,9 @@ at gate time.
   schema-3 freeze), `3e4279a` (the amendment), `d18ef4b` (P2, the manager mode), `883dcb8`
   (the demo's flag flip + the checkpoint/restart pair), `12c3714` (the demo's showcase
   window), `8833ab0` (P3, the five gates), and the demo series `0f5c5cd`/`9f683d7`/`94007fa`
-  (the user-requested applicative demo, its re-tune and its OpenMP+MPI readiness).
+  (the user-requested applicative demo, its re-tune and its OpenMP+MPI readiness), plus
+  `c8e0642` (the comment-only close-out folds that discharged G2 NOTE 1 and G3 NOTEs 2/4 in
+  the tree itself).
 - **P1 -- the pre-registration.** The seven alouette-side case-3 pins closed the recon's test
   gaps with no ABI defect found: the accepted `n_sub_effective > n_sub` advance pinned by a
   paired-handle bit-comparison with a one-substep teeth witness; the non-representable-ceiling
@@ -1741,8 +1743,9 @@ at gate time.
   adjacent ratios 2.007931/2.003957/2.001926 -- first order, **NO PLATEAU**, stated in the
   freeze in those words: the pin is a cost/accuracy budget choice, there is no converged
   ceiling. **The pin: `h_tau_max = Delta_tau(700)/32 = 8.6464597286872822e-04`** (n_sub_eff
-  32/19/9 at 700/600/500 K -- the dyadic clock scale makes every ceiling ratio an exact
-  integer), **`n_sub_max = 64`** (never binding in ordinary operation; the gate crafts the
+  32/19/9 at 700/600/500 K -- the pin's own ceiling ratio and the study's divisor levels are
+  exact dyadic integers; the 600/500 K ladder ratios are 18.07 and 8.12, whose ceilings give
+  19/9), **`n_sub_max = 64`** (never binding in ordinary operation; the gate crafts the
   triggering step). S = 2.0 recorded from the source (the model JSON, the codegen, the ABI's
   solver construction -- a READ value) with the contract's note verbatim. The freeze
   (`fixture_freeze.json`, schema `alouette-sloth-fixture-freeze 3`) was COMPUTED by the app,
@@ -1843,8 +1846,10 @@ at gate time.
   convergence order's first draft used the finest-reference ratio form (2^p+1 -- the wrong
   estimator for the freeze's adjacent-level band); fixed BEFORE the acceptance run with the
   convention documented. The macro heat balance needed the contract's own smooth compatible
-  initial data (the frozen uniform start is discontinuous at the walls). All six findings are
-  in the lane's record and the G3 review; none moved a tolerance.
+  initial data (the frozen uniform start is discontinuous at the walls). The three findings
+  with load-bearing effect (the leg-A bug, the order's first-draft form, the smooth IC) are
+  verified in the G3 review; the lane's session record enumerates all six; none moved a
+  tolerance.
 - **The applicative demo (the user's standing request, twice stated).**
   `tests/Alouette/2D/demo_multiscale` is the SHOWCASE the other SLOTH tests' pattern asks for:
   a readable FE2 heat slab (16x8 Q1 elements, 128 material points, one 64^2 Cahn-Hilliard RVE
@@ -1856,9 +1861,9 @@ at gate time.
   MPI ready** (np 1/2/4, threaded, and the 2x2 hybrid -- honestly measured: at 64^2 cells the
   intra-handle threading does not pay, np2xOMP2 at 90.2 s slightly SLOWER than np2xOMP1 at
   87.5 s, while pure MPI scales 1.68x/2.39x), and the `t_feedback` case demonstrates the
-  milestone itself: the per-point heterogeneous clock (corr(T,tau) = +0.98) with the hot end's
-  morphology forming while the cold end's lags 3.0x behind at the scaled window (the freeze's
-  clock formula evaluated at the run's dt, the 9/19/32 ladder invariant). The demo also
+  milestone itself: the per-point heterogeneous clock (corr(T,tau) = +0.9987 at the scaled
+  window) with the hot end's morphology forming while the cold end's lags 3.0x behind (the
+  freeze's clock formula evaluated at the run's dt, the 9/19/32 ladder invariant). The demo also
   carries a minimal --checkpoint/--restart pair exercising the manager's save/load. The
   hand-rolled .vti writer records WHY (the ABI v2 exposes no output -- a vti export would be
   an ABI v3 bump; alouette's C++ writers take Kokkos-backed Field types -- cross-including
