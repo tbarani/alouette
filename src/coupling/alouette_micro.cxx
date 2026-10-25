@@ -44,6 +44,17 @@
  *    nothing and leaves the handle usable, the transactional rule the
  *    M4/M5 cells already follow.
  *
+ * 5. THE CASE SELECTOR IS A HARD GATE, NOT A FLAG (ABI v2). Each temperature
+ *    case's inputs are validated where they arrive: the law and its WHOLE
+ *    declared interval at create (a parameter set that only fails part-way
+ *    through a macro run is a refusal far too late), the temperature, the
+ *    effective increment and the resource cap transactionally in
+ *    `set_macro_state` before any mutation, and the effective clock in
+ *    `advance` (defensively, since the same count was already accepted). A T0
+ *    handle reads NONE of the new fields, so its v1 arithmetic is untouched:
+ *    the archived trajectory and the manager's per-step memcmps depend on it
+ *    byte for byte.
+ *
  * THE PHASE-FIELD SEED. `create` seeds the state deterministically from
  * `config.seed` and the GLOBAL cell index, using splitmix64 over
  * (seed, cell, field). The order parameters start at zero; the conserved
@@ -64,6 +75,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/homogenization/thermal/ThermalCell.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/models/Model.h"
@@ -79,6 +91,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -119,6 +132,15 @@ constexpr double kSeedAmplitudeFraction = 0.05;
 constexpr double kInitialPhaseFieldDt = 1.0;
 /// 2^53, the divisor that maps 53 random bits onto [0, 1).
 constexpr double kTwoPow53 = 9007199254740992.0;
+
+/// The full-interval law check's temperature set: {t_min, t_ref, t_max}.
+constexpr int kLawIntervalPoints = 3;
+/// The r(T) endpoint set: {t_min, t_max}. r is a smooth exponential with no
+/// interior extremum, so its ends bound the interval (the amendment's rule).
+constexpr int kFeedbackIntervalPoints = 2;
+/// The property-map ids' inclusive range, in the ABI's own constants.
+constexpr int kMapIdMin = AL_MICRO_MAP_THRESHOLD;
+constexpr int kMapIdMax = AL_MICRO_MAP_VOIGT_MIXTURE;
 
 /// The runtime has never been initialised through this surface.
 constexpr int kStateNever = 0;
@@ -169,6 +191,12 @@ struct alouette_micro {
   std::unique_ptr<alouette::StabilizedSemiImplicit> solver;
   /// The thermal cell.
   std::unique_ptr<alouette::homogenization::thermal::ThermalCell> cell;
+  /// The M6 property map, owned. Constructed LAZILY at the FIRST
+  /// alouette_micro_property_field call: a T0 handle never pays for a second
+  /// FFT backend, and the map's construction is the query's precondition, not
+  /// the handle's.
+  std::unique_ptr<alouette::homogenization::composite::PhaseFieldMap>
+      property_map;
   /// The thermal cell's dimensionality: 2 for a 2D cell, 3 for a 3D one.
   int d{0};
   /// True after a completed solve sweep; `effective`/`flux` require it.
@@ -208,6 +236,262 @@ std::string format_double(double value) {
   char buffer[64];
   std::snprintf(buffer, sizeof(buffer), "%.17g", value);
   return std::string(buffer);
+}
+
+/**
+ * \brief True for the two temperature cases (T-lambda and T-feedback).
+ *
+ * The single predicate the case gates are written against: T0 must read none of
+ * the new fields, so "is this a temperature case" is asked in one place.
+ *
+ * \param case_id The AL_MICRO_CASE_* value.
+ * \return True for AL_MICRO_CASE_T_LAMBDA and AL_MICRO_CASE_T_FEEDBACK.
+ */
+bool is_temperature_case(int case_id) {
+  return case_id == AL_MICRO_CASE_T_LAMBDA ||
+         case_id == AL_MICRO_CASE_T_FEEDBACK;
+}
+
+/**
+ * \brief The selector's enumerator name, for a refusal message.
+ * \param case_id The AL_MICRO_CASE_* value.
+ * \return The name; the unset selector is named as such.
+ */
+std::string case_name(int case_id) {
+  switch (case_id) {
+    case AL_MICRO_CASE_T0:
+      return "AL_MICRO_CASE_T0";
+    case AL_MICRO_CASE_T_LAMBDA:
+      return "AL_MICRO_CASE_T_LAMBDA";
+    case AL_MICRO_CASE_T_FEEDBACK:
+      return "AL_MICRO_CASE_T_FEEDBACK";
+    default:
+      return "AL_MICRO_CASE_UNSET";
+  }
+}
+
+/**
+ * \brief The phase conductivity law
+ *        `lambda_i(T) = lambda_i_ref * exp[-b_i (T - t_ref) / t_ref]`.
+ *
+ * ONE implementation, used by the create-time interval check, by the
+ * set_macro_state / advance arithmetic and by the property query. A callable
+ * that mirrors a kernel is not the kernel (AGENTS.md): the ABI has exactly one
+ * law, and the test compares against its own transcription, never against a
+ * second copy inside the library.
+ *
+ * \param reference   The phase's conductivity at `t_ref` (W/(m K)).
+ * \param b           The exponential coefficient.
+ * \param t_ref       The reference temperature (K, > 0).
+ * \param temperature The temperature (K).
+ * \return The conductivity; finiteness and positivity are the caller's
+ *         validation.
+ */
+double law_value(double reference, double b, double t_ref,
+                 double temperature) {
+  return reference * std::exp(-b * (temperature - t_ref) / t_ref);
+}
+
+/**
+ * \brief The effective-clock law `r(T) = exp[-A (1/T - 1/t_ref)]`.
+ * \param arrhenius_a A = Q/R in kelvin (finite, >= 0).
+ * \param t_ref       The reference temperature (K, > 0).
+ * \param temperature The macro temperature (K, > 0).
+ * \return The rate; finiteness and positivity are the caller's validation.
+ */
+double clock_rate(double arrhenius_a, double t_ref, double temperature) {
+  return std::exp(-arrhenius_a * (1.0 / temperature - 1.0 / t_ref));
+}
+
+/**
+ * \brief The T-feedback substep count:
+ *        `max(n_sub, ceil(Delta_tau / h_tau_max))`.
+ *
+ * The amendment's policy (section 4): the configured n_sub is the floor, and a
+ * large effective increment raises it so the update size stays at or below the
+ * declared cap. Called ONLY for T-feedback, the one case whose `h_tau_max` is
+ * validated positive.
+ *
+ * \param config    The configuration (n_sub >= 1, h_tau_max > 0).
+ * \param delta_tau The effective increment (validated positive and finite by
+ *                  the caller).
+ * \return The count, or 0 when the ceiling is not representable as a
+ *         `long long` (an overflow the caller reports as a refusal, never a
+ *         silently wrapped count).
+ */
+long long effective_substeps(const alouette_micro_config& config,
+                             double delta_tau) {
+  const double ceiling = std::ceil(delta_tau / config.h_tau_max);
+  const double limit =
+      static_cast<double>(std::numeric_limits<long long>::max());
+  if (!std::isfinite(ceiling) || !(ceiling >= 0.0) || ceiling >= limit) {
+    return 0;
+  }
+  const long long needed = static_cast<long long>(ceiling);
+  const long long configured = static_cast<long long>(config.n_sub);
+  return (needed > configured) ? needed : configured;
+}
+
+/**
+ * \brief Validate the temperature case's own fields (T_LAMBDA / T_FEEDBACK).
+ *
+ * T0 returns immediately and reads NOTHING: its contract is that the
+ * temperature-only fields are neutral and unused, so a zero-initialized tail is
+ * valid under T0 and the v1 behavior is untouched. Refusing a stray non-zero
+ * value under T0 would be inventing a rule the matrix does not have; reading
+ * one would be worse.
+ *
+ * The law's FULL declared interval is validated at create, as the amendment
+ * requires ("validate the full declared law interval before starting"): both
+ * laws are smooth exponentials with no interior extremum, so the endpoints
+ * bound the interval. A parameter set that only fails part-way through a macro
+ * run is a refusal far too late.
+ *
+ * \param config The configuration (the general fields are already validated).
+ * \return The refusal message, or `""` when the case's fields are acceptable.
+ */
+std::string validate_case_config(const alouette_micro_config& config) {
+  const int case_id = config.case_selector;
+  if (!is_temperature_case(case_id)) {
+    return std::string();
+  }
+  const std::string prefix = "case " + case_name(case_id) + ": ";
+  if (config.kind != AL_MICRO_PHASE_FIELD) {
+    return prefix +
+           "the temperature cases are phase-field laws: the configuration must "
+           "be AL_MICRO_PHASE_FIELD (got kind " +
+           std::to_string(config.kind) + ")";
+  }
+  const std::string model = (config.model != nullptr) ? config.model : "";
+  if (model != "spinodal_ch") {
+    return prefix +
+           "the temperature cases are implemented only for the `spinodal_ch` "
+           "model (got '" +
+           model +
+           "'); every other model, `fission_gas` included, keeps its "
+           "isothermal behavior";
+  }
+  if (!std::isfinite(config.lambda_1_ref) || !(config.lambda_1_ref > 0.0)) {
+    return prefix + "lambda_1_ref must be finite and positive (got " +
+           format_double(config.lambda_1_ref) + ")";
+  }
+  if (!std::isfinite(config.lambda_2_ref) || !(config.lambda_2_ref > 0.0)) {
+    return prefix + "lambda_2_ref must be finite and positive (got " +
+           format_double(config.lambda_2_ref) + ")";
+  }
+  if (!std::isfinite(config.b_1)) {
+    return prefix + "b_1 must be finite (got " + format_double(config.b_1) + ")";
+  }
+  if (!std::isfinite(config.b_2)) {
+    return prefix + "b_2 must be finite (got " + format_double(config.b_2) + ")";
+  }
+  if (!std::isfinite(config.t_min) || !(config.t_min > 0.0)) {
+    return prefix + "t_min must be finite and positive (got " +
+           format_double(config.t_min) + ")";
+  }
+  if (!std::isfinite(config.t_max)) {
+    return prefix + "t_max must be finite (got " +
+           format_double(config.t_max) + ")";
+  }
+  if (!(config.t_min < config.t_max)) {
+    return prefix + "t_min must be < t_max (got " +
+           format_double(config.t_min) + ", " + format_double(config.t_max) +
+           ")";
+  }
+  if (!std::isfinite(config.t_ref)) {
+    return prefix + "t_ref must be finite (got " +
+           format_double(config.t_ref) + ")";
+  }
+  if (!(config.t_min < config.t_ref) || !(config.t_ref < config.t_max)) {
+    return prefix +
+           "t_ref must be strictly inside the declared interval (t_min, t_max) "
+           "(got t_min = " +
+           format_double(config.t_min) +
+           ", t_ref = " + format_double(config.t_ref) +
+           ", t_max = " + format_double(config.t_max) + ")";
+  }
+  if (config.map_id < kMapIdMin || config.map_id > kMapIdMax) {
+    return prefix + "map_id must be one of AL_MICRO_MAP_* (" +
+           std::to_string(kMapIdMin) + ".." + std::to_string(kMapIdMax) +
+           ") (got " + std::to_string(config.map_id) + ")";
+  }
+  if (case_id == AL_MICRO_CASE_T_LAMBDA) {
+    if (config.arrhenius_a != 0.0) {
+      return prefix +
+             "arrhenius_a is a T_FEEDBACK field: it must be 0 for "
+             "AL_MICRO_CASE_T_LAMBDA (temperature never moves the micro clock) "
+             "(got " +
+             format_double(config.arrhenius_a) + ")";
+    }
+    if (config.h_tau_max != 0.0) {
+      return prefix +
+             "h_tau_max is a T_FEEDBACK field: it is not applied by "
+             "AL_MICRO_CASE_T_LAMBDA and must be 0 (got " +
+             format_double(config.h_tau_max) + ")";
+    }
+    if (config.n_sub_max != 0) {
+      return prefix +
+             "n_sub_max is a T_FEEDBACK field: it is not applied by "
+             "AL_MICRO_CASE_T_LAMBDA and must be 0 (got " +
+             std::to_string(config.n_sub_max) + ")";
+    }
+  } else {
+    if (!std::isfinite(config.arrhenius_a) || config.arrhenius_a < 0.0) {
+      return prefix + "arrhenius_a must be finite and >= 0 for "
+             "AL_MICRO_CASE_T_FEEDBACK (got " +
+             format_double(config.arrhenius_a) + ")";
+    }
+    if (!std::isfinite(config.h_tau_max) || !(config.h_tau_max > 0.0)) {
+      return prefix + "h_tau_max must be finite and positive for "
+             "AL_MICRO_CASE_T_FEEDBACK (got " +
+             format_double(config.h_tau_max) + ")";
+    }
+    if (config.n_sub_max < 1) {
+      return prefix +
+             "n_sub_max is the resource cap and must be >= 1 for "
+             "AL_MICRO_CASE_T_FEEDBACK (got " +
+             std::to_string(config.n_sub_max) + ")";
+    }
+  }
+
+  const double interval[kLawIntervalPoints] = {config.t_min, config.t_ref,
+                                              config.t_max};
+  for (const double temperature : interval) {
+    const double lambda_1 =
+        law_value(config.lambda_1_ref, config.b_1, config.t_ref, temperature);
+    if (!std::isfinite(lambda_1) || !(lambda_1 > 0.0)) {
+      return prefix +
+             "lambda_1(T) is not finite and positive over the declared "
+             "interval (at T = " +
+             format_double(temperature) + " it is " + format_double(lambda_1) +
+             ")";
+    }
+    const double lambda_2 =
+        law_value(config.lambda_2_ref, config.b_2, config.t_ref, temperature);
+    if (!std::isfinite(lambda_2) || !(lambda_2 > 0.0)) {
+      return prefix +
+             "lambda_2(T) is not finite and positive over the declared "
+             "interval (at T = " +
+             format_double(temperature) + " it is " + format_double(lambda_2) +
+             ")";
+    }
+  }
+  if (case_id == AL_MICRO_CASE_T_FEEDBACK) {
+    const double endpoints[kFeedbackIntervalPoints] = {config.t_min,
+                                                      config.t_max};
+    for (const double temperature : endpoints) {
+      const double rate =
+          clock_rate(config.arrhenius_a, config.t_ref, temperature);
+      if (!std::isfinite(rate) || !(rate > 0.0)) {
+        return prefix +
+               "r(T) is not finite and positive over the declared interval (at "
+               "T = " +
+               format_double(temperature) + " it is " + format_double(rate) +
+               ")";
+      }
+    }
+  }
+  return std::string();
 }
 
 /**
@@ -379,6 +663,17 @@ void export_c_order(const alouette::Field<double>& field, double* out,
  * \return The refusal message, or `""` when the configuration is acceptable.
  */
 std::string validate_config(const alouette_micro_config& config) {
+  if (config.case_selector != AL_MICRO_CASE_T0 &&
+      !is_temperature_case(config.case_selector)) {
+    if (config.case_selector == AL_MICRO_CASE_UNSET) {
+      return "the case selector is AL_MICRO_CASE_UNSET (0): a v2 configuration "
+             "must select its case explicitly -- AL_MICRO_CASE_T0 (1) preserves "
+             "the v1 behavior, AL_MICRO_CASE_T_LAMBDA (2) and "
+             "AL_MICRO_CASE_T_FEEDBACK (3) select the temperature laws";
+    }
+    return "the case selector must be one of AL_MICRO_CASE_* (got " +
+           std::to_string(config.case_selector) + ")";
+  }
   if (config.kind != AL_MICRO_THERMAL && config.kind != AL_MICRO_PHASE_FIELD) {
     return "kind must be AL_MICRO_THERMAL or AL_MICRO_PHASE_FIELD (got " +
            std::to_string(config.kind) + ")";
@@ -464,7 +759,7 @@ std::string validate_config(const alouette_micro_config& config) {
       }
     }
   }
-  return std::string();
+  return validate_case_config(config);
 }
 
 /**
@@ -891,15 +1186,71 @@ int alouette_micro_set_macro_state(alouette_micro* handle,
                   "finite (got " +
                       format_double(state->dt) + ")");
   }
-  if (state->temperature != 0.0) {
-    // The named S3a refusal: a non-zero temperature selects the
-    // T-lambda/T-feedback cases, which S0 does not implement. Ignoring it
-    // would be a wrong answer that looks plausible.
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_set_macro_state: a non-zero macro "
-                  "temperature selects the T-lambda/T-feedback cases, which S0 "
-                  "refuses by design (T0 only; "
-                  "docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md sections 4 and 7)");
+  if (handle->config.case_selector == AL_MICRO_CASE_T0) {
+    if (state->temperature != 0.0) {
+      // The v1 refusal, unchanged: a non-zero temperature asks for the
+      // T-lambda/T-feedback cases, which a T0 handle does not implement.
+      // Ignoring it would be a wrong answer that looks plausible.
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_set_macro_state: a non-zero macro "
+                    "temperature selects the T-lambda/T-feedback cases, which S0 "
+                    "refuses by design (T0 only; "
+                    "docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md sections 4 and 7)");
+    }
+  } else {
+    const alouette_micro_config& config = handle->config;
+    if (state->temperature == 0.0) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_macro_state: macro temperature is "
+                    "unset (zero); " +
+                        case_name(config.case_selector) +
+                        " requires a value inside the declared interval [" +
+                        format_double(config.t_min) + ", " +
+                        format_double(config.t_max) + "] K");
+    }
+    if (state->temperature < config.t_min ||
+        state->temperature > config.t_max) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_macro_state: the macro temperature " +
+                        format_double(state->temperature) +
+                        " K is outside the declared interval [" +
+                        format_double(config.t_min) + ", " +
+                        format_double(config.t_max) + "] K of " +
+                        case_name(config.case_selector) +
+                        "; there is no clamping and no extrapolation");
+    }
+    if (config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
+      const double rate =
+          clock_rate(config.arrhenius_a, config.t_ref, state->temperature);
+      const double delta_tau = config.clock_scale * rate * state->dt;
+      if (!std::isfinite(delta_tau) || !(delta_tau > 0.0)) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_set_macro_state: the effective increment "
+                      "clock_scale * r(T) * dt is not positive and finite (got " +
+                          format_double(delta_tau) +
+                          "); an underflow to zero is refused, never silently "
+                          "accepted");
+      }
+      const long long substeps = effective_substeps(config, delta_tau);
+      if (substeps <= 0) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_set_macro_state: the effective substep "
+                      "ceiling ceil(Delta_tau / h_tau_max) is not representable "
+                      "(Delta_tau = " +
+                          format_double(delta_tau) + ", h_tau_max = " +
+                          format_double(config.h_tau_max) + ")");
+      }
+      if (substeps > static_cast<long long>(config.n_sub_max)) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_set_macro_state: the effective substep "
+                      "count " +
+                          std::to_string(substeps) + " exceeds n_sub_max = " +
+                          std::to_string(config.n_sub_max) +
+                          " for Delta_tau = " + format_double(delta_tau) +
+                          "; request a smaller macro step (the resource cap is "
+                          "refused, never silently weakened)");
+      }
+    }
   }
   handle->macro = *state;
   handle->has_macro = true;
@@ -929,21 +1280,60 @@ int alouette_micro_advance(alouette_micro* handle) {
                   "alouette_micro_advance: the runtime is not usable (was MPI "
                   "or the backend torn down behind the handle?)");
   }
-  const double delta_tau =
+  // The T0/T-lambda effective increment: the v1 expression, UNCHANGED. The
+  // archived T0 trajectory (FNV 0x4170ce4ef95557a7) and the manager's
+  // per-step memcmps depend on it, and the T-lambda matrix row requires that
+  // temperature never touches the clock or the substep schedule.
+  double delta_tau =
       handle->config.clock_scale * handle->macro.dt;
+  if (handle->config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
+    // T-feedback: the effective clock rides on r(T) at the ACCEPTED macro
+    // temperature (the lagged, old-temperature coupling). The reference
+    // model's mobility is NOT scaled again: r multiplies the whole increment.
+    const double rate = clock_rate(handle->config.arrhenius_a,
+                                   handle->config.t_ref,
+                                   handle->macro.temperature);
+    delta_tau = handle->config.clock_scale * rate * handle->macro.dt;
+  }
   if (!std::isfinite(delta_tau) || !(delta_tau > 0.0)) {
     return refuse(handle, AL_MICRO_EINVAL,
                   "alouette_micro_advance: clock_scale * dt is not positive "
                   "and finite (got " +
                       format_double(delta_tau) + ")");
   }
+  int substeps = handle->config.n_sub;
+  if (handle->config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
+    // The substep policy follows the effective step. set_macro_state already
+    // validated the same count transactionally; the checks stay here so a
+    // cap violation can never reach the solver even if that contract drifts.
+    const long long needed = effective_substeps(handle->config, delta_tau);
+    if (needed <= 0) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_advance: the effective substep ceiling "
+                    "ceil(Delta_tau / h_tau_max) is not representable "
+                    "(Delta_tau = " +
+                        format_double(delta_tau) + ", h_tau_max = " +
+                        format_double(handle->config.h_tau_max) + ")");
+    }
+    if (needed > static_cast<long long>(handle->config.n_sub_max)) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_advance: the effective substep count " +
+                        std::to_string(needed) + " exceeds n_sub_max = " +
+                        std::to_string(handle->config.n_sub_max) +
+                        " for Delta_tau = " + format_double(delta_tau) +
+                        "; request a smaller macro step (the resource cap is "
+                        "refused, never silently weakened)");
+    }
+    // needed <= n_sub_max and n_sub_max is an int: the cast cannot truncate.
+    substeps = static_cast<int>(needed);
+  }
   try {
-    // The T0 effective increment, then the declared substep budget: one
-    // step() of dt = Delta_tau performs n_sub updates of Delta_tau/n_sub and
-    // advances the micro clock by Delta_tau. A naked advance() would bypass
-    // the clock and the substep policy.
+    // The case's effective increment, then the declared substep budget: one
+    // step() of dt = Delta_tau performs `substeps` updates of
+    // Delta_tau/substeps and advances the micro clock by Delta_tau. A naked
+    // advance() would bypass the clock and the substep policy.
     handle->solver->set_dt(delta_tau);
-    handle->solver->set_substeps(handle->config.n_sub);
+    handle->solver->set_substeps(substeps);
     handle->solver->step();
   } catch (const std::exception& error) {
     // A model refusal (the FissionGas Q = 0 guard, for example) arrives with
@@ -956,6 +1346,35 @@ int alouette_micro_advance(alouette_micro* handle) {
         handle,
         "alouette_micro_advance: a non-standard exception crossed the step");
   }
+  return AL_MICRO_OK;
+}
+
+int alouette_micro_tau(alouette_micro* handle, double* tau) {
+  if (handle == nullptr) {
+    return AL_MICRO_EINVAL;
+  }
+  if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
+    return refuse(handle, AL_MICRO_ESTATE,
+                  "alouette_micro_tau: only AL_MICRO_PHASE_FIELD has a micro "
+                  "clock; the thermal kind is solved, not integrated, so it "
+                  "has no tau");
+  }
+  if (handle->terminal) {
+    return AL_MICRO_ESTATE;
+  }
+  if (tau == nullptr) {
+    return refuse(handle, AL_MICRO_EINVAL,
+                  "alouette_micro_tau: the output must not be NULL");
+  }
+  if (!alouette::Runtime::usable()) {
+    return refuse(handle, AL_MICRO_ERUNTIME,
+                  "alouette_micro_tau: the runtime is not usable (was MPI or "
+                  "the backend torn down behind the handle?)");
+  }
+  // The ACTUAL solver clock: the readback the restart and the manager's
+  // per-point clock compare against, never a commanded accumulation. Once
+  // r(T) varies the two differ, which is why this export exists.
+  *tau = handle->solver->time();
   return AL_MICRO_OK;
 }
 
@@ -1156,6 +1575,137 @@ int alouette_micro_field(alouette_micro* handle, const char* name, double* data,
                       "no derived field by that name");
   }
   export_c_order(derived, data, dims);
+  return AL_MICRO_OK;
+}
+
+int alouette_micro_property_field(alouette_micro* handle, double* data,
+                                  int* dims, long long* band_voxels,
+                                  long long* fallback_voxels) {
+  if (handle == nullptr) {
+    return AL_MICRO_EINVAL;
+  }
+  const int case_id = handle->config.case_selector;
+  if (!is_temperature_case(case_id)) {
+    // A T0 or Lane F handle keeps its own threshold mechanism: this query does
+    // not replace it, and serving one here would silently move that
+    // fingerprint.
+    return refuse(handle, AL_MICRO_ESTATE,
+                  "alouette_micro_property_field: the property query is the "
+                  "temperature cases' surface; this handle is " +
+                      case_name(case_id) +
+                      " and keeps its own threshold map (the T0 fingerprint "
+                      "does not move)");
+  }
+  if (handle->terminal) {
+    return AL_MICRO_ESTATE;
+  }
+  if (data == nullptr || dims == nullptr || band_voxels == nullptr ||
+      fallback_voxels == nullptr) {
+    return refuse(handle, AL_MICRO_EINVAL,
+                  "alouette_micro_property_field: data, dims, band_voxels and "
+                  "fallback_voxels must not be NULL");
+  }
+  if (!alouette::Runtime::usable()) {
+    return refuse(handle, AL_MICRO_ERUNTIME,
+                  "alouette_micro_property_field: the runtime is not usable "
+                  "(was MPI or the backend torn down behind the handle?)");
+  }
+  if (!handle->has_macro) {
+    return refuse(handle, AL_MICRO_ESTATE,
+                  "alouette_micro_property_field: no macro state; call "
+                  "alouette_micro_set_macro_state first (its accepted "
+                  "temperature is the law's only input)");
+  }
+  const alouette_micro_config& config = handle->config;
+  // The phase values come from THIS handle's law at the ACCEPTED macro
+  // temperature. The caller never supplies them: a second transcription of the
+  // law on the caller's side is the mirror bug class this query exists to
+  // avoid.
+  const double temperature = handle->macro.temperature;
+  const double lambda_1 =
+      law_value(config.lambda_1_ref, config.b_1, config.t_ref, temperature);
+  const double lambda_2 =
+      law_value(config.lambda_2_ref, config.b_2, config.t_ref, temperature);
+  if (!std::isfinite(lambda_1) || !(lambda_1 > 0.0) ||
+      !std::isfinite(lambda_2) || !(lambda_2 > 0.0)) {
+    // set_macro_state validated the full declared interval, so reaching this
+    // is a library defect, not a caller error: name it as one and stop.
+    return refuse_internal(
+        handle,
+        "alouette_micro_property_field: the phase conductivities at T = " +
+            format_double(temperature) +
+            " are not finite and positive (" + format_double(lambda_1) + ", " +
+            format_double(lambda_2) +
+            "); set_macro_state validated the declared interval, so this is an "
+            "internal defect");
+  }
+  if (!handle->property_map) {
+    // LAZY: a T0 handle never builds a second FFT backend. The pair was
+    // validated at create (c2 > c1), so a construction throw is an internal
+    // defect, not a caller refusal.
+    try {
+      handle->property_map = std::make_unique<
+          alouette::homogenization::composite::PhaseFieldMap>(
+          handle->solver->grid(), handle->mpi_comm, config.coexistence[0],
+          config.coexistence[1]);
+    } catch (const std::exception& error) {
+      return refuse_internal(
+          handle,
+          std::string("alouette_micro_property_field: the property map "
+                      "construction failed: ") +
+              error.what());
+    } catch (...) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_property_field: a non-standard exception crossed the "
+          "property map construction");
+    }
+  }
+  // `spinodal_ch`'s field 0 IS the conserved phi (no non-conserved fields),
+  // and the temperature cases are validated to that model at create.
+  std::unique_ptr<alouette::Field<double>> property;
+  try {
+    const alouette::homogenization::composite::InterfaceGeometry geometry =
+        handle->property_map->compute(handle->solver->field(0));
+    const alouette::homogenization::composite::ScalarMap map =
+        static_cast<alouette::homogenization::composite::ScalarMap>(
+            config.map_id);
+    property = std::make_unique<alouette::Field<double>>(
+        handle->property_map->scalar_property(geometry, map, lambda_1,
+                                              lambda_2));
+    // The M6 monitors are GLOBAL (the map reduces them): transfer them as they
+    // are, never recomputed here.
+    *band_voxels = static_cast<long long>(geometry.band_voxels);
+    *fallback_voxels = static_cast<long long>(geometry.fallback_voxels);
+  } catch (const std::exception& error) {
+    // The evolved field failed the map's own coordinated validations. Mirror
+    // the advance model-exception path: the caller-supplied state produced it,
+    // and the handle may now hold a state the query cannot serve.
+    handle->last_error =
+        std::string("alouette_micro_property_field: the property map refused "
+                    "the evolved field: ") +
+        error.what();
+    handle->terminal = true;
+    return AL_MICRO_ESTATE;
+  } catch (...) {
+    return refuse_internal(
+        handle,
+        "alouette_micro_property_field: a non-standard exception crossed the "
+        "property map");
+  }
+  try {
+    export_c_order(*property, data, dims);
+  } catch (const std::exception& error) {
+    return refuse_internal(
+        handle, std::string("alouette_micro_property_field: exporting the "
+                            "local slab failed: ") +
+                    error.what());
+  } catch (...) {
+    return refuse_internal(
+        handle,
+        "alouette_micro_property_field: a non-standard exception crossed the "
+        "slab export");
+  }
   return AL_MICRO_OK;
 }
 

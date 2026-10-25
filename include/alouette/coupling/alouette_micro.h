@@ -78,32 +78,45 @@
  *     exchange is S4 scope. A stored chemical potential therefore drives
  *     nothing in S0, and the header says so rather than leaving it implied.
  *
- * THE THERMAL CONFIGURATION RESERVATION (design amendment
- * docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md sections 4 and 7). The
- * temperature-dependent cases are selected at construction by a case
- * selector (T0 / T-lambda / T-feedback) and configured by a set of OWNED
- * values that are DOCUMENTED here but deliberately NOT fields of this
- * struct: the case selector; the law identifiers and named parameters
- * (lambda_i_ref, b_i, T_ref, A = Q/R in kelvin); the kelvin/SI conventions
- * and the declared validity interval (the fixture uses [500, 700] K); the
- * property-map identifier (the M6 coexistence-normalized map, VoigtMixture
- * first) together with the coexistence pair that is ALREADY in this struct;
- * `clock_scale`, also already here; the effective-substep cap h_tau_max; the
- * substep policy; and the scheme (the stabilized one-step scheme only; ABM
- * needs a separately verified variable-step contract and is refused).
+ * THE THERMAL CASES (design amendment
+ * docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md sections 2.1, 3 and 4; ABI v2).
+ * The case is chosen at construction by `case_selector` and configured by the
+ * owned law/interval/map/policy fields at the tail of the configuration
+ * struct. The four rows, in the amendment's own terms:
+ *   * AL_MICRO_CASE_T0 preserves the v1 behavior exactly: the advance path,
+ *     the threshold map, `Delta_tau = clock_scale * dt` and the configured
+ *     `n_sub`. `h_tau_max` is not applied, and a non-zero macro temperature
+ *     is REFUSED. Every temperature-only field below is neutral (zero) and
+ *     is not read.
+ *   * AL_MICRO_CASE_T_LAMBDA requires the declared law, interval and map on
+ *     `spinodal_ch`. Temperature changes the phase conductivities, never the
+ *     micro clock or the substep schedule. A non-zero `arrhenius_a` and the
+ *     feedback-only cap fields are refused.
+ *   * AL_MICRO_CASE_T_FEEDBACK requires everything T-lambda requires, plus a
+ *     finite `arrhenius_a >= 0` (0 is valid and recovers a
+ *     temperature-independent mobility), a positive `h_tau_max`, the substep
+ *     policy and the explicit resource cap `n_sub_max`.
+ *   * A Lane F handle (the `fission_gas` model) keeps its isothermal behavior
+ *     and refusals: it acquires neither temperature acceptance nor the
+ *     effective clock, so it selects T0.
+ * AL_MICRO_CASE_UNSET (0), which is what a zero-initialized struct carries, is
+ * REFUSED: a case is a decision the caller makes, never a silent default.
  *
- * S0 implements T0 ONLY. It adds no speculative field for the reservation:
- * a non-zero macro temperature is REFUSED by
- * alouette_micro_set_macro_state rather than silently ignored, because a
- * silently ignored temperature is a wrong answer that looks plausible. The
- * reservation becomes fields when S3a implements the laws, and that is an
- * ABI BUMP.
+ * S0 implemented T0 only and said the reservation would become fields with an
+ * ABI bump. This is that bump: v2 adds the case fields and the two exports
+ * that observe them (the micro-clock readback and the property-field query).
+ * The stabilized one-step scheme remains the only one; ABM needs a separately
+ * verified variable-step contract and stays out of the surface.
  *
  * THE DUAL CLOCKS. The macro clock is seconds and is what
  * `alouette_macro_state::time`/`dt` carry. The micro clock is the solver's
- * own `tau`, stored in the solver, and in S0 `Delta_tau = clock_scale * dt`
- * (the amendment's r(T) is identically 1 for T0). The two are validated
- * separately and must not be inferred from one another once r varies.
+ * own `tau`, stored in the solver. For T0 and T-lambda
+ * `Delta_tau = clock_scale * dt`; for T-feedback
+ * `Delta_tau = clock_scale * r(T) * dt`, with
+ * `r(T) = exp[-A (1/T - 1/T_ref)]`, and r is identically 1 for T0. The two
+ * clocks are validated separately and must not be inferred from one another
+ * once r varies: read the ACTUAL tau with alouette_micro_tau, never a
+ * commanded accumulation.
  *
  * THE FLUX SIGN. `alouette_micro_flux` returns the cell's mean current
  * `<J> = lambda* . E` in the M4 positive-conductivity-times-load convention.
@@ -126,7 +139,7 @@ extern "C" {
  * \brief The ABI integer. Bump it on ANY change to this surface after the
  *        S0 freeze; the adapter compares it at construction.
  */
-#define ALOUETTE_MICRO_ABI_VERSION 1
+#define ALOUETTE_MICRO_ABI_VERSION 2
 
 /**
  * \brief The success code returned by every int-returning function.
@@ -140,9 +153,9 @@ extern "C" {
  * \brief The handle's state does not permit the call: the wrong kind, a
  *        missing macro state, no completed solve, a terminal handle, or one of
  *        the NAMED SCOPE refusals this surface maps here -- the S2 response
- *        queries (`solve`/`effective`/`flux`) on the phase-field kind, the
- *        T-lambda/T-feedback thermal laws selected by a non-zero macro
- *        temperature, and the S4/Lane-F `exchange`.
+ *        queries (`solve`/`effective`/`flux`) on the phase-field kind, the T0
+ *        case's refusal of a non-zero macro temperature, the property-field
+ *        query on a non-temperature handle, and the S4/Lane-F `exchange`.
  */
 #define AL_MICRO_ESTATE 2
 /**
@@ -165,6 +178,48 @@ extern "C" {
  *        the micro clock.
  */
 #define AL_MICRO_PHASE_FIELD 2
+
+/**
+ * \brief The case selector is unset: a zero-initialized configuration.
+ *        REFUSED at create; there is no implicit T0.
+ */
+#define AL_MICRO_CASE_UNSET 0
+/**
+ * \brief The isothermal v1 behavior, explicit: the v1 advance path, the
+ *        threshold map and `Delta_tau = clock_scale * dt`. Applies to both
+ *        kinds and any model.
+ */
+#define AL_MICRO_CASE_T0 1
+/**
+ * \brief Phase conductivities from the accepted macro temperature; the micro
+ *        clock and the substep schedule do not move. Phase-field
+ *        `spinodal_ch` only.
+ */
+#define AL_MICRO_CASE_T_LAMBDA 2
+/**
+ * \brief T-lambda plus the temperature-dependent effective clock
+ *        `Delta_tau = clock_scale * r(T) * dt`. Phase-field `spinodal_ch`
+ *        only.
+ */
+#define AL_MICRO_CASE_T_FEEDBACK 3
+
+/**
+ * \brief The scalar property-map ids, deliberately EQUAL to the M6
+ *        `ScalarMap` enumerators: the threshold map.
+ */
+#define AL_MICRO_MAP_THRESHOLD 0
+/**
+ * \brief The M6 Moelans-quintic interpolation map.
+ */
+#define AL_MICRO_MAP_H_INTERPOLATION 1
+/**
+ * \brief The M6 Reuss (series-biased) mixture map.
+ */
+#define AL_MICRO_MAP_REUSS_MIXTURE 2
+/**
+ * \brief The M6 Voigt (parallel-biased) mixture map.
+ */
+#define AL_MICRO_MAP_VOIGT_MIXTURE 3
 
 /**
  * \brief The opaque micro handle. One handle per material point.
@@ -223,6 +278,49 @@ typedef struct {
                             independent of the decomposition. */
   int n_sub;           /**< Micro substeps per advance() (the declared
                             stability budget). Must be >= 1. */
+  int case_selector;   /**< AL_MICRO_CASE_*: the thermal case. REQUIRED;
+                            AL_MICRO_CASE_UNSET (0), what a zero-initialized
+                            struct carries, is refused. T0 applies none of the
+                            fields below; T-lambda/T-feedback require the
+                            phase-field kind and the `spinodal_ch` model. */
+  double lambda_1_ref; /**< W/(m K). The phase-1 conductivity at `t_ref`, in
+                            `lambda_1(T) = lambda_1_ref * exp[-b_1 (T - t_ref)
+                            / t_ref]`. T-lambda/T-feedback: finite and > 0, and
+                            the law must stay finite and positive over the whole
+                            declared interval. T0: not read. */
+  double lambda_2_ref; /**< W/(m K). The phase-2 conductivity at `t_ref`, same
+                            rules. */
+  double b_1;          /**< The phase-1 exponential coefficient. The
+                            temperature cases: finite (any sign), with the
+                            interval rule above. T0: not read. */
+  double b_2;          /**< The phase-2 exponential coefficient, same rules. */
+  double t_ref;        /**< K. The law reference temperature. The temperature
+                            cases: finite and strictly inside
+                            (t_min, t_max). T0: not read. */
+  double t_min;        /**< K. The declared interval's lower end, INCLUSIVE.
+                            The temperature cases: finite and > 0. */
+  double t_max;        /**< K. The declared interval's upper end, INCLUSIVE,
+                            finite, with t_min < t_ref < t_max. */
+  double arrhenius_a;  /**< K. A = Q/R in
+                            `r(T) = exp[-A (1/T - 1/t_ref)]`. T-feedback:
+                            finite and >= 0 (0 is valid and recovers a
+                            temperature-independent mobility). T-lambda: must
+                            be 0 (the clock does not move). T0: not read. */
+  double h_tau_max;    /**< The maximum effective substep, in micro time:
+                            `n_sub_effective = max(n_sub, ceil(Delta_tau /
+                            h_tau_max))`. T-feedback: finite and > 0. T0: not
+                            applied; T-lambda refuses a non-zero value, so
+                            neutral (zero) is the only accepted one. */
+  int map_id;          /**< AL_MICRO_MAP_*: the M6 property map the
+                            alouette_micro_property_field query applies.
+                            T-lambda/T-feedback: 0..3. T0: not read (the
+                            caller's threshold path is its mechanism). */
+  int n_sub_max;       /**< The resource cap on the effective substep count.
+                            T-feedback: >= 1; a step whose
+                            `max(n_sub, ceil(Delta_tau / h_tau_max))` exceeds
+                            it is REFUSED at set_macro_state, with a request
+                            for a smaller macro step. T0: not applied;
+                            T-lambda refuses a non-zero value. */
 } alouette_micro_config;
 
 /**
@@ -232,10 +330,12 @@ typedef struct {
 typedef struct {
   double gradient[3];  /**< The macroscopic gradient E (Lane T: grad T), in the
                             cell's units. Must be finite. */
-  double temperature;  /**< K. 0 means "unused" (S0 implements T0 only). A
-                            non-zero value asks for the T-lambda/T-feedback
-                            cases and is REFUSED by set_macro_state (the S3a
-                            reservation), never silently ignored. */
+  double temperature;  /**< K. 0 means "unused". Under AL_MICRO_CASE_T0 a
+                            non-zero value is REFUSED, never silently ignored.
+                            The temperature cases require a value inside the
+                            declared [t_min, t_max] (BOTH ends inclusive) and
+                            apply it to the phase laws and, for T-feedback, to
+                            the effective clock. */
   double chemical_potential[2]; /**< AL_MICRO_PHASE_FIELD: the matrix mu_g,
                             mu_v, mapped by the adapter (design 3.8). Stored
                             and validated; the reservoir exchange that would
@@ -327,6 +427,15 @@ int alouette_micro_set_microstructure(alouette_micro* h, const double* field,
  * Validated here, used by the next advance/flux. A refusal stores nothing
  * (the transactional rule), so the previous state remains in force.
  *
+ * AL_MICRO_CASE_T0 keeps the v1 rule: a non-zero temperature is REFUSED
+ * (AL_MICRO_ESTATE), because a silently ignored temperature is a wrong answer
+ * that looks plausible. The temperature cases require a temperature inside the
+ * declared [t_min, t_max] (both ends inclusive), and T-feedback additionally
+ * validates the effective increment `clock_scale * r(T) * dt` and the resource
+ * cap `max(n_sub, ceil(Delta_tau / h_tau_max)) <= n_sub_max` HERE, before any
+ * mutation: a step that exceeds the cap is refused with a request for a
+ * smaller macro step rather than allowed to fail later in advance().
+ *
  * \param h     The handle.
  * \param state The state to copy; must not be NULL.
  * \return AL_MICRO_OK, or a nonzero refusal code.
@@ -337,11 +446,14 @@ int alouette_micro_set_macro_state(alouette_micro* h,
 /**
  * \brief Advance the micro state by the macro interval.
  *
- * AL_MICRO_PHASE_FIELD only. Computes the T0 effective increment
- * `Delta_tau = clock_scale * dt` from the stored macro state, then performs
- * n_sub substeps through the solver's `set_dt` + `set_substeps` + `step`.
- * A failed advance marks the handle TERMINAL: the state may be half-updated,
- * so it is never silently reused.
+ * AL_MICRO_PHASE_FIELD only. Computes the case's effective increment from the
+ * stored macro state -- `Delta_tau = clock_scale * dt` for T0 and T-lambda (the
+ * v1 expression, unchanged), `Delta_tau = clock_scale * r(T) * dt` for
+ * T-feedback -- then performs the effective substeps through the solver's
+ * `set_dt` + `set_substeps` + `step` (n_sub for T0/T-lambda, the T-feedback
+ * policy's `max(n_sub, ceil(Delta_tau / h_tau_max))` otherwise). A failed
+ * advance marks the handle TERMINAL: the state may be half-updated, so it is
+ * never silently reused.
  *
  * \param h The handle.
  * \return AL_MICRO_OK, or a nonzero refusal code. A model refusal (for
@@ -349,6 +461,26 @@ int alouette_micro_set_macro_state(alouette_micro* h,
  *         AL_MICRO_ESTATE with the model's own message.
  */
 int alouette_micro_advance(alouette_micro* h);
+
+/**
+ * \brief Read the micro clock: the solver's ACTUAL tau, never a commanded
+ *        accumulation.
+ *
+ * AL_MICRO_PHASE_FIELD only, on every case (a T0 handle included: reading the
+ * plain solver clock is not the effective clock and acquires nothing). The
+ * value changes at alouette_micro_advance and alouette_micro_load and is reset
+ * to 0 by alouette_micro_set_microstructure. Once r(T) varies, this readback
+ * is the authority: inferring tau from clock_scale times elapsed macro time is
+ * then wrong.
+ *
+ * Non-collective: it reads one handle's own clock.
+ *
+ * \param h   The handle.
+ * \param tau Output: the micro time; must not be NULL.
+ * \return AL_MICRO_OK, or a nonzero refusal code (AL_MICRO_ESTATE for the
+ *         thermal kind, which is solved and has no micro clock).
+ */
+int alouette_micro_tau(alouette_micro* h, double* tau);
 
 /**
  * \brief Solve the steady cell problem (AL_MICRO_THERMAL only).
@@ -430,6 +562,43 @@ int alouette_micro_field(alouette_micro* h, const char* name, double* data,
                          int* dims);
 
 /**
+ * \brief Evaluate the M6 property field at the handle's accepted macro
+ *        temperature (the temperature cases only).
+ *
+ * AL_MICRO_CASE_T_LAMBDA and AL_MICRO_CASE_T_FEEDBACK on `spinodal_ch` only; a
+ * T0 or Lane F handle REFUSES (its threshold map stays the caller's mechanism
+ * and its fingerprint does not move). The phase conductivities are evaluated
+ * from THIS handle's declared law at the temperature stored by
+ * alouette_micro_set_macro_state -- the caller never supplies phase values, so
+ * the law has one implementation. The evolved conserved field is mapped
+ * through `alouette::homogenization::composite::PhaseFieldMap` (the M6
+ * coexistence-normalized map, never a raw [0, 1] reading of the field), and the
+ * map's own GLOBAL band and sub-floor-fallback counts are returned with the
+ * field.
+ *
+ * COLLECTIVE on the handle's communicator (the map's precompute is: one FFT
+ * pass plus the global count reductions), exactly like the model's own
+ * contract; with the S0 serial handle that is MPI_COMM_SELF. A macro state
+ * must have been accepted first: its temperature is the query's only input.
+ *
+ * Ownership and lifetime are alouette_micro_field's: `data` is caller-owned,
+ * nz*ny*nx doubles in C order with x fastest, and a successful call writes
+ * every value.
+ *
+ * \param h               The handle.
+ * \param data            Output: nz*ny*nx doubles; must not be NULL.
+ * \param dims            Output: three ints, {nz, ny, nx}; must not be NULL.
+ * \param band_voxels     Output: the GLOBAL band voxel count; must not be
+ *                        NULL.
+ * \param fallback_voxels Output: the GLOBAL sub-floor fallback count; must not
+ *                        be NULL.
+ * \return AL_MICRO_OK, or a nonzero refusal code.
+ */
+int alouette_micro_property_field(alouette_micro* h, double* data, int* dims,
+                                  long long* band_voxels,
+                                  long long* fallback_voxels);
+
+/**
  * \brief Save the handle's state to an HDF5 checkpoint.
  *
  * AL_MICRO_PHASE_FIELD only (the solver's checkpoint path). Collective on the
@@ -483,7 +652,7 @@ void alouette_micro_destroy(alouette_micro* h);
 /**
  * \brief The runtime ABI version string.
  *
- * Returns `alouette-micro/1` for ABI integer 1. The adapter compares it with
+ * Returns `alouette-micro/2` for ABI integer 2. The adapter compares it with
  * `ALOUETTE_MICRO_ABI_VERSION` at construction and refuses a mismatch there.
  *
  * \return A static NUL-terminated string; never NULL.

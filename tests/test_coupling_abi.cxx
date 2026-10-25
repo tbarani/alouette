@@ -142,6 +142,8 @@ alouette_micro_config thermal_config() {
   config.clock_scale = 1.0;
   config.seed = 42;
   config.n_sub = 1;
+  // v2 requires the case to be explicit; the S0 pin is the isothermal one.
+  config.case_selector = AL_MICRO_CASE_T0;
   return config;
 }
 
@@ -164,6 +166,8 @@ alouette_micro_config phase_field_config() {
   config.clock_scale = 1.0;
   config.seed = 7;
   config.n_sub = 2;
+  // v2 requires the case to be explicit; this gate pins the T0 clock.
+  config.case_selector = AL_MICRO_CASE_T0;
   return config;
 }
 
@@ -646,9 +650,9 @@ int main(int argc, char** argv) {
   const char* checkpoint_path =
       (argc > 1) ? argv[1] : "coupling_abi_roundtrip.h5";
 
-  static_assert(ALOUETTE_MICRO_ABI_VERSION == 1,
-                "this gate pins ABI version 1; a bump needs a new gate");
-  check(std::string(alouette_micro_version()) == "alouette-micro/1",
+  static_assert(ALOUETTE_MICRO_ABI_VERSION == 2,
+                "this gate pins ABI version 2; a bump needs a new gate");
+  check(std::string(alouette_micro_version()) == "alouette-micro/2",
         std::string("the version string is not the ABI integer's: ") +
             alouette_micro_version());
 

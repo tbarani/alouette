@@ -15,11 +15,14 @@
  *
  * IT CONSUMES THE FROZEN ABI, IT DOES NOT EXTEND IT. Every micro operation goes
  * through include/alouette/coupling/alouette_micro.h at
- * ALOUETTE_MICRO_ABI_VERSION 1: one thermal handle per material point, the
+ * ALOUETTE_MICRO_ABI_VERSION 2: one thermal handle per material point, the
  * uniform layer conductivity through set_microstructure, one solve, then per
  * macro step the element-averaged gradient through set_macro_state and the
- * response through effective/flux. A batch that needed a new ABI entry point
- * would be an ABI bump, and S1 would stop there rather than bump it.
+ * response through effective/flux. It selects AL_MICRO_CASE_T0 EXPLICITLY: the
+ * S1 batch is the isothermal case, and v2 refuses a configuration that leaves
+ * the selector unset rather than defaulting it. A batch that needed a new ABI
+ * entry point would be an ABI bump, and S1 would stop there rather than bump
+ * it.
  *
  * WHY ONE SOLVE AND NOT ONE PER STEP. The cell problem is linear and the
  * microstructure is time-constant in S1, so lambda* depends on neither the
@@ -800,6 +803,9 @@ HandlePtr make_handle(const BatchOptions& options, double lambda,
   config.clock_scale = kClockScale;
   config.seed = static_cast<unsigned long long>(element);
   config.n_sub = kSubsteps;
+  // S1 is the isothermal case, and v2 refuses an unset selector rather than
+  // defaulting it: the batch states T0 explicitly.
+  config.case_selector = AL_MICRO_CASE_T0;
   char error[kErrorBuffer] = {0};
   alouette_micro* raw =
       alouette_micro_create(&config, nullptr, error, sizeof(error));

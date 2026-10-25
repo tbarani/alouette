@@ -179,6 +179,9 @@ alouette_micro_config micro_config() {
   config.clock_scale = kClockScale;
   config.seed = kSeed;
   config.n_sub = 1;
+  // The FissionGas lane stays isothermal (the amendment's Lane F row): T0 is
+  // its explicit case, and it acquires no temperature acceptance.
+  config.case_selector = AL_MICRO_CASE_T0;
   return config;
 }
 

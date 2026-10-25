@@ -1213,6 +1213,18 @@ add_test(NAME t.abi COMMAND test_coupling_abi
   ${CMAKE_CURRENT_BINARY_DIR}/coupling_abi_roundtrip.h5)
 set_tests_properties(t.abi PROPERTIES TIMEOUT 120)
 
+# The ABI v2 gate: the case matrix and its create-time refusals, the
+# transactional set_macro_state contract, the micro-clock readback and the M6
+# property query (the anti-mirror memcmp pin). Serial: the handles are one rank
+# per process, and the test links alouette_core so it can call M6 directly.
+add_executable(test_coupling_abi_v2 test_coupling_abi_v2.cxx)
+target_link_libraries(test_coupling_abi_v2 PRIVATE alouette_core)
+add_dependencies(test_coupling_abi_v2 alouette_core)
+target_include_directories(test_coupling_abi_v2 PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME t.abi_v2 COMMAND test_coupling_abi_v2)
+set_tests_properties(t.abi_v2 PROPERTIES TIMEOUT 120)
+
 add_executable(test_coupling_abi_guard_pairing test_coupling_abi_guard_pairing.cxx)
 target_link_libraries(test_coupling_abi_guard_pairing PRIVATE alouette_core)
 add_dependencies(test_coupling_abi_guard_pairing alouette_core)
