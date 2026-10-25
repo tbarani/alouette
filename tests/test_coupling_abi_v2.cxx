@@ -3,8 +3,9 @@
 /**
  * \file test_coupling_abi_v2.cxx
  * \brief The ABI v2 gate: the case matrix, the law/interval refusals, the
- *        transactional macro-state contract, the micro-clock readback and the
- *        M6 property query (the anti-mirror pin).
+ *        transactional macro-state contract, the micro-clock readback, the M6
+ *        property query (the anti-mirror pin) and the case-3 substep/clock
+ *        hardening pins.
  * \author Tommaso Barani
  *
  * WHY THIS GATE EXISTS. `alouette-micro/2` (docs/DESIGN_SLOTH_COUPLING_
@@ -49,6 +50,22 @@
  *    second query at a different in-interval temperature pins the rescaling,
  *    which is the half the ABI owns.
  *
+ * 6. THE CASE-3 HARDENING PINS (S3b P1). The accepted advance's substep count
+ *    is pinned by a PAIRED-HANDLE BIT COMPARISON: one handle reaches
+ *    `n_sub_effective = 5` through `ceil(Delta_tau / h_tau_max)`, the other
+ *    through its `n_sub` floor, and a third takes ONE substep as the teeth
+ *    witness, so a regression that passed `config.n_sub` to `set_substeps`
+ *    fails visibly instead of hiding behind a two-sided agreement. The two
+ *    remaining `set_macro_state` refusals (a non-representable substep ceiling,
+ *    a +inf effective increment) are pinned WITH the no-mutation contract: the
+ *    refused call stores no state, and the next advance is the v1 "no macro
+ *    state" refusal. The property query is pinned CASE-INVARIANT (the S3b
+ *    manager resolves lambda* through exactly this query on a case-3 handle,
+ *    and the clock configuration must not leak into the map), the checkpoint
+ *    is pinned to carry the micro clock across a save/load, and T-lambda's
+ *    clock is pinned to ignore the temperature (today only the SLOTH-side
+ *    gates assert it).
+ *
  * The gate is serial (the S0 handles are one rank per process), so it runs
  * without mpirun; the multi-rank aspects belong to
  * test_coupling_abi_guard_pairing.cxx.
@@ -60,6 +77,9 @@
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 
 #include <mpi.h>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cmath>
 #include <cstdio>
@@ -127,6 +147,51 @@ constexpr double kFeedbackDt = 0.4;
 /// 1e-400 rounds to 0, so the underflow refusal is deterministic.
 constexpr double kUnderflowClockScale = 1e-200;
 constexpr double kUnderflowDt = 1e-200;
+
+/// The effective-substep fixture (pin 1). The capped handle's floor is 1 and
+/// its cap splits the increment into 4.5 substeps, so its effective count is
+/// 5; the floored handle reaches the same 5 through its configured n_sub. The
+/// ratio is deliberately NON-integer: an exact integer ratio can land one ulp
+/// above its integer and ceil one count too high, which would make the
+/// expected count ambiguous.
+constexpr double kSubstepRatio = 4.5;
+constexpr int kSubstepFloor = 1;
+constexpr int kSubstepEquivalent = 5;
+/// A cap so large that ceil(Delta_tau / h_tau_max) is 1: it cannot bind.
+constexpr double kUnbindingHtauMax = 1e30;
+
+/// The non-representable-ceiling fixture (pin 2): a FINITE POSITIVE cap so
+/// small that a 2 s macro step's ceiling (~3.5e299) exceeds LLONG_MAX. The
+/// state accepted after the refusal cannot be dt = 0.1 s: any cap that makes
+/// the 2 s ceiling unrepresentable makes the 0.1 s ceiling ~1.7e298 too, so
+/// this fixture's valid state is a step whose
+/// `Delta_tau <= h_tau_max * n_sub_max = 1e-297` (dt = 1e-297 gives 174
+/// substeps).
+constexpr double kTinyHtauMax = 1e-300;
+constexpr double kTinyAcceptedDt = 1e-297;
+
+/// The +inf-increment fixture (pin 3). The overflow needs
+/// clock_scale * r(550) > 1 before DBL_MAX; 0.25 * 0.695 is far below 1, so
+/// the scale is lifted to 4 (2.78 * 1e308 overflows). dt itself is finite and
+/// positive, so it passes the common validation and only the effective
+/// increment overflows, which is the branch under test.
+constexpr double kOverflowClockScale = 4.0;
+constexpr double kOverflowDt = 1e308;
+constexpr double kPostOverflowDt = 1.0;
+
+/// The case-invariance fixture's macro step (pin 4).
+constexpr double kPropertyDt = 1.0;
+/// The T-lambda clock-invariance fixture's second temperature (pin 7),
+/// strictly inside the declared [500, 700] K interval.
+constexpr double kWarmTemperature = 650.0;
+
+/// The number of accepted advances the checkpoint round trip accumulates
+/// (pin 5).
+constexpr int kFeedbackAdvances = 3;
+/// The scratch root for the checkpoint round trip: the session's writable
+/// temp directory. The pid is appended to the file name so a parallel ctest
+/// launch cannot collide on it.
+constexpr const char* kScratchDirectory = "/tmp/opencode";
 
 /// The property map this gate drives: VoigtMixture, the production map of the
 /// first new fixture (design section 3, stated there and not re-decided here).
@@ -231,6 +296,97 @@ void expect_create_refused(const char* label,
   check(contains(message, needle),
         std::string("the create refusal for '") + label + "' lacks '" + needle +
             "': " + message);
+}
+
+/**
+ * \brief Create a handle on the SELF communicator, reporting a refusal.
+ * \param config The configuration (create copies every pointer member).
+ * \param label  What the create is for, for the failure message.
+ * \return The handle, or NULL when create refused (already reported).
+ */
+alouette_micro* create_handle(const alouette_micro_config& config,
+                              const char* label) {
+  char err[1024] = {0};
+  alouette_micro* handle =
+      alouette_micro_create(&config, self_comm(), err, sizeof err);
+  check(handle != nullptr, std::string(label) + ": " + err);
+  return handle;
+}
+
+/**
+ * \brief Accept one macro state, asserting AL_MICRO_OK.
+ * \param handle      The handle.
+ * \param temperature The macro temperature (K).
+ * \param time        The macro clock (s).
+ * \param dt          The macro step (s).
+ */
+void accept_state(alouette_micro* handle, double temperature, double time,
+                  double dt) {
+  alouette_macro_state macro{};
+  macro.temperature = temperature;
+  macro.time = time;
+  macro.dt = dt;
+  expect("macro state accepted", alouette_micro_set_macro_state(handle, &macro),
+         AL_MICRO_OK, handle, nullptr);
+}
+
+/**
+ * \brief The v1 no-mutation assertion: a refused set_macro_state stored
+ *        nothing, so the advance is the "no macro state" refusal.
+ * \param handle The handle.
+ * \param label  What the check means, for the failure message.
+ */
+void expect_no_macro_state(alouette_micro* handle, const char* label) {
+  expect(label, alouette_micro_advance(handle), AL_MICRO_ESTATE, handle,
+         "no macro state");
+}
+
+/**
+ * \brief Read the evolved field `u0` into a caller buffer.
+ * \param handle The phase-field handle.
+ * \param out    The destination, nz*ny*nx doubles, x fastest.
+ * \param dims   Output: {nz, ny, nx}.
+ */
+void read_u0(alouette_micro* handle, double* out, int* dims) {
+  expect("field(u0)", alouette_micro_field(handle, "u0", out, dims),
+         AL_MICRO_OK, handle, nullptr);
+}
+
+/**
+ * \brief Read the handle's micro clock.
+ * \param handle The phase-field handle.
+ * \return The clock (micro time), or -1 when the readback was refused.
+ */
+double read_tau(alouette_micro* handle) {
+  double tau = -1.0;
+  expect("tau readback", alouette_micro_tau(handle, &tau), AL_MICRO_OK, handle,
+         nullptr);
+  return tau;
+}
+
+/**
+ * \brief The T-feedback clock law, transcribed independently of the ABI:
+ *        `Delta_tau = clock_scale * exp[-A (1/T - 1/T_ref)] * dt`.
+ * \param temperature The accepted macro temperature (K).
+ * \param dt          The macro step (s).
+ * \param clock_scale The handle's clock scale.
+ * \return The effective micro increment.
+ */
+double feedback_increment(double temperature, double dt, double clock_scale) {
+  const double rate =
+      std::exp(-kArrhenius * (1.0 / temperature - 1.0 / kTRef));
+  return clock_scale * rate * dt;
+}
+
+/**
+ * \brief Build the checkpoint scratch path: the session's temp root plus this
+ *        process's pid, so a parallel ctest launch cannot collide on the name.
+ * \param buffer The destination.
+ * \param size   Its capacity in bytes.
+ */
+void scratch_checkpoint_path(char* buffer, std::size_t size) {
+  std::snprintf(buffer, size, "%s/alouette_coupling_abi_v2_%ld.h5",
+                kScratchDirectory, static_cast<long>(::getpid()));
 }
 
 /// The T0 thermal fixture: a 16 x 16 cell of uniform lambda.
@@ -706,6 +862,10 @@ void run_macro_state_matrix() {
     check(contains(last_error_of(handle), "smaller macro step"),
           "the resource-cap refusal does not request a smaller macro step: " +
               last_error_of(handle));
+    // Pin 6: the refused call stored NOTHING. The v1 pattern is the proof: the
+    // advance must be the "no macro state" refusal, not a run on a partially
+    // written or previously stored state.
+    expect_no_macro_state(handle, "advance after the resource-cap refusal");
     macro.dt = kHtauMax;
     expect("T-feedback valid state after the cap refusal",
            alouette_micro_set_macro_state(handle, &macro), AL_MICRO_OK, handle,
@@ -1017,6 +1177,439 @@ void run_property_pin() {
   }
 }
 
+/**
+ * \brief PIN 1: an ACCEPTED advance takes the EFFECTIVE substep count,
+ *        `max(n_sub, ceil(Delta_tau / h_tau_max))`.
+ *
+ * The pair differs only in HOW the count of 5 is reached: the capped handle
+ * has `n_sub = 1` and an `h_tau_max` that splits `Delta_tau` into 4.5
+ * substeps (ceil -> 5), the floored handle has `n_sub = 5` and a cap that
+ * cannot bind (the floor -> 5). Same installed state, same accepted macro
+ * state, one advance each: the fields must be BIT-IDENTICAL and both clocks
+ * exactly `Delta_tau`. A regression that passed `config.n_sub` to
+ * `set_substeps` would make the capped handle take ONE substep of
+ * `Delta_tau`, and the stabilized update is first order in the substep, so
+ * the two fields would differ.
+ *
+ * The single-substep handle is the TEETH WITNESS: `n_sub = 1` and an
+ * unbinding cap, so it takes its one substep. Bit-identity alone would also
+ * hold for a pair that both ignored the cap; the capped handle must DIFFER
+ * from the single-substep one, and that is asserted.
+ */
+void run_effective_substeps() {
+  const double delta_tau = feedback_increment(
+      kRescaleTemperature, kMacroDt, kClockScale);
+
+  alouette_micro_config capped = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  capped.n_sub = kSubstepFloor;
+  capped.h_tau_max = delta_tau / kSubstepRatio;
+  capped.n_sub_max = kSubMaxLoose;
+
+  alouette_micro_config floored = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  floored.n_sub = kSubstepEquivalent;
+  floored.h_tau_max = kUnbindingHtauMax;
+  floored.n_sub_max = kSubMaxLoose;
+
+  alouette_micro_config single = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  single.n_sub = kSubstepFloor;
+  single.h_tau_max = kUnbindingHtauMax;
+  single.n_sub_max = kSubMaxLoose;
+
+  alouette_micro* capped_handle =
+      create_handle(capped, "the capped-substep create failed");
+  alouette_micro* floored_handle =
+      create_handle(floored, "the floored-substep create failed");
+  alouette_micro* single_handle =
+      create_handle(single, "the single-substep create failed");
+  if (capped_handle == nullptr || floored_handle == nullptr ||
+      single_handle == nullptr) {
+    alouette_micro_destroy(capped_handle);
+    alouette_micro_destroy(floored_handle);
+    alouette_micro_destroy(single_handle);
+    return;
+  }
+
+  const std::size_t cells = static_cast<std::size_t>(kN) * kN;
+  const std::vector<double> initial = planted_field();
+  expect("capped install", install_state(capped_handle, initial), AL_MICRO_OK,
+         capped_handle, nullptr);
+  expect("floored install", install_state(floored_handle, initial),
+         AL_MICRO_OK, floored_handle, nullptr);
+  expect("single install", install_state(single_handle, initial), AL_MICRO_OK,
+         single_handle, nullptr);
+
+  // The precondition of the comparison: the two handles START identical.
+  int capped_dims[3] = {0, 0, 0};
+  int floored_dims[3] = {0, 0, 0};
+  int single_dims[3] = {0, 0, 0};
+  std::vector<double> capped_field(cells, 0.0);
+  std::vector<double> floored_field(cells, 0.0);
+  std::vector<double> single_field(cells, 0.0);
+  read_u0(capped_handle, capped_field.data(), capped_dims);
+  read_u0(floored_handle, floored_field.data(), floored_dims);
+  check(std::memcmp(capped_field.data(), floored_field.data(),
+                    cells * sizeof(double)) == 0,
+        "the two substep fixtures did not start from the same state");
+
+  const double temperature = kRescaleTemperature;
+  accept_state(capped_handle, temperature, 0.0, kMacroDt);
+  accept_state(floored_handle, temperature, 0.0, kMacroDt);
+  accept_state(single_handle, temperature, 0.0, kMacroDt);
+  expect("capped advance", alouette_micro_advance(capped_handle), AL_MICRO_OK,
+         capped_handle, nullptr);
+  expect("floored advance", alouette_micro_advance(floored_handle),
+         AL_MICRO_OK, floored_handle, nullptr);
+  expect("single advance", alouette_micro_advance(single_handle), AL_MICRO_OK,
+         single_handle, nullptr);
+
+  read_u0(capped_handle, capped_field.data(), capped_dims);
+  read_u0(floored_handle, floored_field.data(), floored_dims);
+  read_u0(single_handle, single_field.data(), single_dims);
+  check(std::memcmp(capped_field.data(), floored_field.data(),
+                    cells * sizeof(double)) == 0,
+        "the advance differs between n_sub_effective = 5 reached by ceil and "
+        "by the n_sub floor: the advance is not using the effective substep "
+        "count");
+  check(std::memcmp(capped_field.data(), single_field.data(),
+                    cells * sizeof(double)) != 0,
+        "a one-substep advance produced the five-substep field: the fixture "
+        "cannot see the substep count (no teeth)");
+  check(capped_dims[0] == 1 && capped_dims[1] == kN && capped_dims[2] == kN,
+        "field(u0) reported a shape other than {nz, ny, nx}");
+
+  const double capped_tau = read_tau(capped_handle);
+  const double floored_tau = read_tau(floored_handle);
+  check(capped_tau == floored_tau,
+        "the two handles' clocks differ after the same effective advance: " +
+            std::to_string(capped_tau) + " vs " + std::to_string(floored_tau));
+  check(capped_tau == delta_tau,
+        "the micro clock is not clock_scale * r(T) * dt: got " +
+            std::to_string(capped_tau) + ", expected " +
+            std::to_string(delta_tau));
+  gold::record("coupling_abi_v2.tau_effective_substeps", capped_tau);
+
+  alouette_micro_destroy(capped_handle);
+  alouette_micro_destroy(floored_handle);
+  alouette_micro_destroy(single_handle);
+}
+
+/**
+ * \brief PIN 2: a non-representable substep ceiling is refused at
+ *        set_macro_state, transactionally.
+ *
+ * `h_tau_max = 1e-300` is finite and positive, so create accepts it; a 2 s
+ * macro step then gives `Delta_tau ~ 0.35` and a ceiling of ~3.5e299, above
+ * LLONG_MAX. `effective_substeps` returns 0 and the call must refuse naming
+ * what is not representable. The refusal stores NO state: the next advance is
+ * the v1 "no macro state" refusal, and the handle stays usable.
+ *
+ * The state accepted afterwards is `dt = 1e-297` s, not a 0.1 s step. A cap
+ * small enough to make the 2 s ceiling unrepresentable makes the 0.1 s ceiling
+ * ~1.7e298, which is unrepresentable as well, so this handle can only ever
+ * accept `Delta_tau <= h_tau_max * n_sub_max = 1e-297`. The transactionality
+ * is the pin, not the particular valid step.
+ */
+void run_substep_overflow_refusal() {
+  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  config.h_tau_max = kTinyHtauMax;
+  config.n_sub_max = kSubMaxLoose;
+  alouette_micro* handle =
+      create_handle(config, "the non-representable-ceiling create failed");
+  if (handle == nullptr) {
+    return;
+  }
+
+  alouette_macro_state macro{};
+  macro.temperature = kRescaleTemperature;
+  macro.dt = kMacroDt;
+  expect("non-representable substep ceiling",
+         alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL, handle,
+         "representable");
+  expect_no_macro_state(handle, "advance after the ceiling refusal");
+
+  // The transaction is complete: a state this configuration CAN accept is
+  // accepted and advances (see the doc comment for why not 0.1 s).
+  accept_state(handle, kRescaleTemperature, 0.0, kTinyAcceptedDt);
+  expect("advance after the accepted tiny step", alouette_micro_advance(handle),
+         AL_MICRO_OK, handle, nullptr);
+  const double expected =
+      feedback_increment(kRescaleTemperature, kTinyAcceptedDt, kClockScale);
+  const double tau = read_tau(handle);
+  check(tau == expected,
+        "the tiny-step clock is not clock_scale * r(T) * dt: got " +
+            std::to_string(tau) + ", expected " + std::to_string(expected));
+  alouette_micro_destroy(handle);
+}
+
+/**
+ * \brief PIN 3: an effective increment that overflows to +inf is refused at
+ *        set_macro_state, transactionally.
+ *
+ * `dt = 1e308` is finite and positive, so it passes the common validation;
+ * with `clock_scale = 4` and `r(550) = 0.695` the increment
+ * `4 * 0.695 * 1e308` is +inf, and the call must refuse with the increment's
+ * "not positive and finite" message. (clock_scale 0.25 cannot overflow with
+ * ANY finite dt: its largest product is `0.4448 * DBL_MAX`. Lifting the scale
+ * is what makes the branch reachable, and it changes nothing else about the
+ * fixture.) The refusal stores no state, and the handle stays usable.
+ */
+void run_infinite_increment_refusal() {
+  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  config.clock_scale = kOverflowClockScale;
+  config.n_sub_max = kSubMaxLoose;
+  alouette_micro* handle =
+      create_handle(config, "the +inf-increment create failed");
+  if (handle == nullptr) {
+    return;
+  }
+
+  alouette_macro_state macro{};
+  macro.temperature = kRescaleTemperature;
+  macro.dt = kOverflowDt;
+  expect("+inf effective increment",
+         alouette_micro_set_macro_state(handle, &macro), AL_MICRO_EINVAL, handle,
+         "not positive and finite");
+  expect_no_macro_state(handle, "advance after the +inf refusal");
+
+  accept_state(handle, kRescaleTemperature, 0.0, kPostOverflowDt);
+  expect("advance after the +inf refusal", alouette_micro_advance(handle),
+         AL_MICRO_OK, handle, nullptr);
+  const double expected =
+      feedback_increment(kRescaleTemperature, kPostOverflowDt,
+                         kOverflowClockScale);
+  const double tau = read_tau(handle);
+  check(tau == expected,
+        "the post-refusal clock is not clock_scale * r(T) * dt: got " +
+            std::to_string(tau) + ", expected " + std::to_string(expected));
+  alouette_micro_destroy(handle);
+}
+
+/**
+ * \brief PIN 4: the T-feedback and T-lambda property queries are the SAME map.
+ *
+ * The S3b manager resolves lambda* through exactly this query on a case-3
+ * handle, so the clock configuration (A, h_tau_max, n_sub_max) must not leak
+ * into the property map. Two handles with the same law tail, map and installed
+ * state, one per case, accept the same macro state: the returned fields and
+ * the band/fallback counts must be bit-identical.
+ */
+void run_property_case_invariance() {
+  const std::vector<double> phi = planted_field();
+  const std::size_t cells = static_cast<std::size_t>(kN) * kN;
+
+  alouette_micro* feedback_handle = create_handle(
+      temperature_config(AL_MICRO_CASE_T_FEEDBACK),
+      "the case-invariance T-feedback create failed");
+  alouette_micro* lambda_handle =
+      create_handle(temperature_config(AL_MICRO_CASE_T_LAMBDA),
+                    "the case-invariance T-lambda create failed");
+  if (feedback_handle == nullptr || lambda_handle == nullptr) {
+    alouette_micro_destroy(feedback_handle);
+    alouette_micro_destroy(lambda_handle);
+    return;
+  }
+
+  expect("case-invariance feedback install",
+         install_state(feedback_handle, phi), AL_MICRO_OK, feedback_handle,
+         nullptr);
+  expect("case-invariance T-lambda install", install_state(lambda_handle, phi),
+         AL_MICRO_OK, lambda_handle, nullptr);
+  accept_state(feedback_handle, kAnchorTemperature, 0.0, kPropertyDt);
+  accept_state(lambda_handle, kAnchorTemperature, 0.0, kPropertyDt);
+
+  std::vector<double> feedback_data(
+      cells, std::numeric_limits<double>::quiet_NaN());
+  std::vector<double> lambda_data(
+      cells, std::numeric_limits<double>::quiet_NaN());
+  int feedback_dims[3] = {0, 0, 0};
+  int lambda_dims[3] = {0, 0, 0};
+  long long feedback_band = 0;
+  long long feedback_fallback = 0;
+  long long lambda_band = 0;
+  long long lambda_fallback = 0;
+  expect("case-invariance feedback query",
+         alouette_micro_property_field(feedback_handle, feedback_data.data(),
+                                       feedback_dims, &feedback_band,
+                                       &feedback_fallback),
+         AL_MICRO_OK, feedback_handle, nullptr);
+  expect("case-invariance T-lambda query",
+         alouette_micro_property_field(lambda_handle, lambda_data.data(),
+                                       lambda_dims, &lambda_band,
+                                       &lambda_fallback),
+         AL_MICRO_OK, lambda_handle, nullptr);
+
+  check(feedback_band > 0,
+        "the case-invariance fixture has no band voxel: the comparison is "
+        "vacuous");
+  bool all_finite = true;
+  for (const double value : feedback_data) {
+    if (!std::isfinite(value)) {
+      all_finite = false;
+    }
+  }
+  for (const double value : lambda_data) {
+    if (!std::isfinite(value)) {
+      all_finite = false;
+    }
+  }
+  check(all_finite,
+        "a case-invariance query left a non-finite value in its output");
+  check(feedback_dims[0] == lambda_dims[0] &&
+            feedback_dims[1] == lambda_dims[1] &&
+            feedback_dims[2] == lambda_dims[2],
+        "the two cases reported different property-field shapes");
+  check(std::memcmp(feedback_data.data(), lambda_data.data(),
+                    cells * sizeof(double)) == 0,
+        "the T-feedback and T-lambda property fields differ: the clock "
+        "configuration leaked into the property map");
+  check(feedback_band == lambda_band,
+        "the band count moved between the two cases: " +
+            std::to_string(feedback_band) + " vs " +
+            std::to_string(lambda_band));
+  check(feedback_fallback == lambda_fallback,
+        "the fallback count moved between the two cases: " +
+            std::to_string(feedback_fallback) + " vs " +
+            std::to_string(lambda_fallback));
+  gold::record("coupling_abi_v2.property_case_band",
+               static_cast<double>(feedback_band));
+
+  alouette_micro_destroy(feedback_handle);
+  alouette_micro_destroy(lambda_handle);
+}
+
+/**
+ * \brief PIN 5: the checkpoint carries the micro clock, round trip exact.
+ *
+ * Three accepted T-feedback advances from micro time 0 accumulate
+ * `3 * Delta_tau`; the save/load pair must restore the ACTUAL clock and the
+ * state byte for byte. `alouette_micro_tau` returns the solver's stored time,
+ * and the solver checkpoint carries it, so a loader that reset the clock (or
+ * a checkpoint that dropped it) is exactly the defect this pins.
+ */
+void run_checkpoint_tau_round_trip() {
+  alouette_micro_config config = temperature_config(AL_MICRO_CASE_T_FEEDBACK);
+  config.n_sub_max = kSubMaxLoose;
+  alouette_micro* handle =
+      create_handle(config, "the tau round-trip create failed");
+  if (handle == nullptr) {
+    return;
+  }
+  const std::vector<double> initial = planted_field();
+  expect("tau round-trip install", install_state(handle, initial), AL_MICRO_OK,
+         handle, nullptr);
+
+  const double increment =
+      feedback_increment(kRescaleTemperature, kMacroDt, kClockScale);
+  for (int step = 0; step < kFeedbackAdvances; ++step) {
+    // The macro clock advances with the step (0, 2, 4 s); the micro clock is
+    // the one under test.
+    accept_state(handle, kRescaleTemperature,
+                 static_cast<double>(step) * kMacroDt, kMacroDt);
+    expect("tau round-trip advance", alouette_micro_advance(handle),
+           AL_MICRO_OK, handle, nullptr);
+    const double tau = read_tau(handle);
+    const double expected = static_cast<double>(step + 1) * increment;
+    check(tau == expected,
+          "the clock after advance " + std::to_string(step + 1) +
+              " is not the accumulated Delta_tau: got " + std::to_string(tau) +
+              ", expected " + std::to_string(expected));
+  }
+  const double pre_save_tau = read_tau(handle);
+
+  const std::size_t cells = static_cast<std::size_t>(kN) * kN;
+  std::vector<double> pre_save(cells, 0.0);
+  int pre_save_dims[3] = {0, 0, 0};
+  read_u0(handle, pre_save.data(), pre_save_dims);
+  check(std::memcmp(pre_save.data(), initial.data(), cells * sizeof(double)) !=
+            0,
+        "the three advances left the state unchanged: the checkpoint round "
+        "trip would be vacuous");
+
+  // /tmp/opencode is the session's writable temp root; mkdir is defensive for
+  // a clean machine (the expected EEXIST is deliberately ignored).
+  ::mkdir(kScratchDirectory, 0700);
+  char path[256] = {0};
+  scratch_checkpoint_path(path, sizeof path);
+  expect("tau round-trip save", alouette_micro_save(handle, path), AL_MICRO_OK,
+         handle, nullptr);
+
+  alouette_micro* restored =
+      create_handle(config, "the tau round-trip restore create failed");
+  if (restored != nullptr) {
+    expect("tau round-trip load", alouette_micro_load(restored, path),
+           AL_MICRO_OK, restored, nullptr);
+    const double restored_tau = read_tau(restored);
+    check(restored_tau == pre_save_tau,
+          "the checkpoint round trip changed the micro clock: got " +
+              std::to_string(restored_tau) + ", expected " +
+              std::to_string(pre_save_tau));
+    std::vector<double> restored_field(cells, 0.0);
+    int restored_dims[3] = {0, 0, 0};
+    read_u0(restored, restored_field.data(), restored_dims);
+    check(std::memcmp(restored_field.data(), pre_save.data(),
+                      cells * sizeof(double)) == 0,
+          "the checkpoint round trip changed the state");
+    check(restored_dims[0] == pre_save_dims[0] &&
+              restored_dims[1] == pre_save_dims[1] &&
+              restored_dims[2] == pre_save_dims[2],
+          "the checkpoint round trip changed the field shape");
+    alouette_micro_destroy(restored);
+  }
+
+  const int removed = std::remove(path);
+  check(removed == 0, "the scratch checkpoint was not removed: " +
+                          std::string(path));
+  gold::record("coupling_abi_v2.tau_three_feedback_advances", pre_save_tau);
+  alouette_micro_destroy(handle);
+}
+
+/**
+ * \brief PIN 7: the T-lambda clock ignores the temperature.
+ *
+ * Two accepted advances of the same `dt` at two different temperatures must
+ * add the SAME increment: case 2 applies `T` to the phase laws only, and the
+ * v1 expression `Delta_tau = clock_scale * dt` is unchanged. The SLOTH-side
+ * gates assert this through the manager; this is the ALOUETTE-side pin.
+ */
+void run_t_lambda_clock_invariance() {
+  alouette_micro* handle =
+      create_handle(temperature_config(AL_MICRO_CASE_T_LAMBDA),
+                    "the T-lambda clock create failed");
+  if (handle == nullptr) {
+    return;
+  }
+  const std::vector<double> initial = planted_field();
+  expect("T-lambda clock install", install_state(handle, initial), AL_MICRO_OK,
+         handle, nullptr);
+
+  const double expected_step = kClockScale * kMacroDt;
+  accept_state(handle, kRescaleTemperature, 0.0, kMacroDt);
+  expect("T-lambda cold advance", alouette_micro_advance(handle), AL_MICRO_OK,
+         handle, nullptr);
+  const double cold_tau = read_tau(handle);
+  check(cold_tau == expected_step,
+        "the T-lambda clock after one advance is not clock_scale * dt: got " +
+            std::to_string(cold_tau) + ", expected " +
+            std::to_string(expected_step));
+
+  accept_state(handle, kWarmTemperature, kMacroDt, kMacroDt);
+  expect("T-lambda warm advance", alouette_micro_advance(handle), AL_MICRO_OK,
+         handle, nullptr);
+  const double warm_tau = read_tau(handle);
+  check(warm_tau - cold_tau == expected_step,
+        "the per-advance increment moved with the temperature: case 2 must "
+        "ignore T for the clock (cold " +
+            std::to_string(cold_tau) + ", warm " + std::to_string(warm_tau) +
+            ")");
+  check(warm_tau == 2.0 * expected_step,
+        "the two T-lambda advances did not accumulate 2 * clock_scale * dt: "
+        "got " +
+            std::to_string(warm_tau) + ", expected " +
+            std::to_string(2.0 * expected_step));
+  gold::record("coupling_abi_v2.tau_lambda_step", cold_tau);
+  alouette_micro_destroy(handle);
+}
+
 }  // namespace
 
 /**
@@ -1042,6 +1635,12 @@ int main() {
   run_macro_state_matrix();
   run_tau_readback();
   run_property_pin();
+  run_effective_substeps();
+  run_substep_overflow_refusal();
+  run_infinite_increment_refusal();
+  run_property_case_invariance();
+  run_checkpoint_tau_round_trip();
+  run_t_lambda_clock_invariance();
 
   check(alouette_micro_finalize() == AL_MICRO_OK,
         "finalize with no live handles failed");
@@ -1050,7 +1649,8 @@ int main() {
   if (g_failures == 0) {
     std::printf(
         "PASS: the ABI v2 contract (case matrix, law/interval refusals, "
-        "macro-state gating, tau readback, the anti-mirror property pin)\n");
+        "macro-state gating, tau readback, the anti-mirror property pin, the "
+        "case-3 substep/clock hardening pins)\n");
     return 0;
   }
   std::fprintf(stderr, "FAIL: the ABI v2 contract (%d checks)\n", g_failures);
