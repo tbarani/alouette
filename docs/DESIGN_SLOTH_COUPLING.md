@@ -1705,6 +1705,216 @@ gate was converted into a claimed pass.
   morphology terms, both windows re-derived in a NEW committed artifact, and the cache
   prohibition amended explicitly). The manager's refusal-matrix asymmetry is the named future
   hardening; the recon's [A] ny=1 item is avoided by design (the anchor uses ny=2).
+  (Written at the S3a close and true then; superseded 2026-10-25: S3b is executed and closed -- see the S3b exit record below.)
+
+**S3b exit record (2026-10-25): CLOSED.** S3b (T-feedback) delivered the temperature-dependent
+effective clock under the amended contract (`DESIGN_SLOTH_COUPLING_TEMPERATURE.md`, the same
+council-reviewed text S3a opened under): P1 the pre-registration (the ABI test hardening, the
+adapter plumb, the refinement study, the pin, the schema-3 freeze, and one pre-gate amendment
+of the attribution rehearsal's control leg), P2 the manager's heterogeneous-clock mode, P3 the
+five acceptance gates. Every gate named below is EXECUTED and green, and every headline number
+was independently recomputed by the phase-gate oracles from the on-disk artifacts (G1, G2 and
+G3: each attempt 1 of 3, NO material findings; the NOTEs are discharged or folded below). No
+proposed gate was converted into a claimed pass without execution, and no tolerance was tuned
+at gate time.
+
+- **The implementation split.** The alouette side carries ONE commit, `d57c56c` (tests only:
+  the seven case-3 hardening pins in `tests/test_coupling_abi_v2.cxx`, +603/-3), and ZERO
+  source change: the ABI v2's case-3 surface was already complete (the P0 recon's finding,
+  G1-verified item by item — the fields, the sec 4 refusal matrix, the effective-clock advance
+  inside the ABI, the live tau readback), so **no ABI bump was taken or needed**; the version
+  stamp stays `ALOUETTE_MICRO_ABI_VERSION 2` throughout. The SLOTH side (branch
+  `alouette-multiscale`, LOCAL ONLY, never pushed per the standing rule): `78bcbff` (the
+  adapter's case-3 tail + test7's refine/clock modes + the h_tau study), `caf6b74` (the
+  schema-3 freeze), `3e4279a` (the amendment), `d18ef4b` (P2, the manager mode), `883dcb8`
+  (the demo's flag flip + the checkpoint/restart pair), `12c3714` (the demo's showcase
+  window), `8833ab0` (P3, the five gates), and the demo series `0f5c5cd`/`9f683d7`/`94007fa`
+  (the user-requested applicative demo, its re-tune and its OpenMP+MPI readiness).
+- **P1 -- the pre-registration.** The seven alouette-side case-3 pins closed the recon's test
+  gaps with no ABI defect found: the accepted `n_sub_effective > n_sub` advance pinned by a
+  paired-handle bit-comparison with a one-substep teeth witness; the non-representable-ceiling
+  and +inf-increment refusals with the no-mutation contract; `property_field` pinned
+  case-invariant; the `T_FEEDBACK`+save/load tau round-trip; T-lambda's clock pinned
+  temperature-invariant. The h_tau study at the maximum r (fixed 700 K, `exp(4/7)`): the
+  deviation law `dev(n) = C(1/n - 1/n_ref)` with **C = 1.5707627846752479e-02** (the 128-leg
+  confirmation moved the committed C by 0.023%, far inside the pre-registered 5% STOP),
+  adjacent ratios 2.007931/2.003957/2.001926 -- first order, **NO PLATEAU**, stated in the
+  freeze in those words: the pin is a cost/accuracy budget choice, there is no converged
+  ceiling. **The pin: `h_tau_max = Delta_tau(700)/32 = 8.6464597286872822e-04`** (n_sub_eff
+  32/19/9 at 700/600/500 K -- the dyadic clock scale makes every ceiling ratio an exact
+  integer), **`n_sub_max = 64`** (never binding in ordinary operation; the gate crafts the
+  triggering step). S = 2.0 recorded from the source (the model JSON, the codegen, the ABI's
+  solver construction -- a READ value) with the contract's note verbatim. The freeze
+  (`fixture_freeze.json`, schema `alouette-sloth-fixture-freeze 3`) was COMPUTED by the app,
+  byte-reproducible, committed with ZERO `add_test` (G1 and G3 verified at the hashes), and
+  pre-registers everything the five gates consume: the fixture (candidate H carried, the
+  Voigt non-universality numbers restated), the clock fields, the no-plateau budget statement,
+  the attribution protocol, the convergence bands, the restart/parallel contracts, the carried
+  screen, and the deferred cadence-extension conditions verbatim.
+- **The pre-G1 amendment -- the rehearsal's control leg, measured and corrected.** The freeze
+  lane's own honest read found the structural flaw: the rehearsal's leg B (the T_LAMBDA
+  control) cannot carry `h_tau_max` under the ABI v2 case matrix, so the original protocol ran
+  it at the fixture's `n_sub = 4` at BOTH refinement levels, putting the B-side 4-vs-32
+  substep truncation inside D where U = max(|D32-D64|, SE) could not see it (U refined only the
+  A side). The amendment (decided and recorded BEFORE any gate consumed the artifact): leg B
+  at a FIXED `n_sub = 32` (matched to the pin's hot-end maximum, finer than leg A everywhere
+  else on the schedule), the B-side refinement measured (B at 64), and the original flaw
+  measured, not estimated: **|B(4)-B(32)| = 2.000e-3/7.031e-4/3.672e-4 at t=20/40/60 = 46/48/59
+  percent of the amended D32 and 2.9-6.1x its own U** -- the original criterion genuinely rode
+  on the control's truncation. The bookkeeping identity `D_old - D_new = -taint` holds with
+  residual exactly 0.0; the artifact records the amendment with the original numbers preserved
+  bit-exact, nothing silently rewritten. G1 judged the amendment legitimate (the operative
+  question: did any acceptance run consume the original? none did).
+- **P2 -- the manager's heterogeneous-clock mode.** The manager CARRIES the case instead of
+  refusing it, and stops pretending the clocks are shared: `temperature_case()` widened; the
+  S3b guard replaced by a FIELD arm mirroring the ABI's own rules (finite A >= 0, finite
+  h_tau_max > 0, n_sub_max >= 1, the shared law/interval/map arm, k = 1 naming both
+  temperature cases; NO law re-implementation -- the interval sweep and the r endpoints stay
+  the ABI's create-time business); the shared `micro_time_` accumulation CASE-SCOPED (T0 and
+  T_LAMBDA keep the v1 expression the S3a pins depend on; T_FEEDBACK accumulates nothing) with
+  `micro_time()` REFUSING under T_FEEDBACK and a new live `point_tau(point)` readback -- the
+  authority, no mirror (G2's grep: no exp, no clock_rate, no 1/T anywhere in the manager); the
+  fingerprint's tail widened with the clock fields appended only under T_FEEDBACK (T0/T_LAMBDA
+  byte-identical -- the recon's case=3-with-no-law silent-load hole closed); the sidecar moved
+  to TAG 3 for all cases with the EXACT-KEY contract (a missing required key a loud MISMATCH,
+  never an implicit default -- the contract's must-fix 8 closed; v1/v2 sidecars refused;
+  `load_all` comparing case/map/law/clock in a read-only pre-pass). The family 17/17 at the
+  P2 close, the T0 archive FNV `0x4170ce4ef95557a7` chain intact (327680 values), the four S3a
+  gates' numbers unchanged, and the checkpoint cycle under T_FEEDBACK byte-identical. TWO
+  forced deviations, both endorsed on exact arithmetic: the demo's t_feedback case runs the
+  FREEZE's complete clock block (the demo's 3/2 t_lambda clock at the pin's ceiling needs 3072
+  substeps = 48x the cap -- the ceiling and the clock are ONE policy, and the freeze is the
+  authority; G2 recomputed 3072.0 exactly), and test6's refusal case (c) repinned to the
+  incomplete case-3 clock-policy refusal (the old assertion pinned the removed blanket guard,
+  unsatisfiable by design; G2 verified the repin exercises a real refusal path through the
+  unchanged machinery).
+- **P3 -- the five gates, EXECUTED (every tolerance traced to the freeze or a named pre-gate
+  precedent; every criterion independently re-evaluated by the scripts).** The SLOTH family
+  is **22/22** (LABELS "2D ALOUETTE", 1024.41 s serial at the committed tree, G3-verified from
+  the on-disk log): the 17 entries (the 15 gates + the two demo smokes) plus the five new.
+  `t.mobility_clock` (5.5 s): r(T) against two independent transcriptions (2.508e-16); the
+  constant-T legs at both endpoints and the midpoint (2.006e-16); the live readback against
+  the transcribed clock law integrated over the prescribed history (0.0 per step); the
+  T-lambda and A=0 clocks bit-identical to T0; **the phi-invariance field comparison (the S3a
+  G1 NOTE 5 obligation): a T_LAMBDA leg and a matched T0-clock leg, 4096 values, 0 mismatches,
+  rel-L2 = 0.0 -- with a POSITIVE CONTROL (a genuinely different clock moves the same field by
+  1.041e-2), so the zero is not vacuous**; the pin's study levels re-run bit-for-bit; the
+  substep ratio 2.0009 in [1.8, 2.2]; **the resource refusal DELIBERATELY TRIGGERED** (a
+  crafted 3 s step at 700 K derives 96 > 64; the ABI's message verbatim; transactional at both
+  levels); the mass conserved at 3.886e-15. `t.temperature_feedback` (358.5 s): the coupled run
+  at the freeze's configuration (60 steps x 16 points, inside the anisotropy bound, worst
+  5.396e-03, fallbacks 0); leg A bit-consistent with the coupled run's served tables and
+  clocks (976/976 entries, 960/960 tau, 0 mismatches); the legs' clocks differ (ratio 1.0114)
+  and their morphologies differ (probe rel-L2 5.545e-2) -- the independent evidence; the paired
+  same-seed coupled run recorded BESIDE as context, never the experiment.
+  `t.temperature_convergence` (181.4 s): the macro order **0.97434331241428107** in [0.8, 1.25]
+  at the SAME final time (the S3 0.48-order trap closed structurally), the substep ratio
+  2.000926 in [1.8, 2.2], the spatial levels 8/16/32 recorded with the Q1 O(h^2) note, the
+  conserved composition 4.774e-15 <= 1e-12, the macro heat balance 2.771e-02 <= 1.5e-1 (the
+  binding term the Q1 flux). `t.temperature_restart` (75.7 s): the same-rank fingerprints and
+  stitched per-step hashes identical at np 1 and 4; the cross-rank FILE crossing bit-identical
+  both ways; the continuations within 1e-13 (worst ~1.9e-16 -- the macro's summation order
+  enters the served law and then the clock at ~1e-15, exactly what the freeze's
+  identical-inputs rule anticipated: the bit claims where the inputs are identical, the
+  tolerance where the partition enters); the three crafted mismatches (a clock-config
+  mismatch naming both fingerprints, a v2-tagged sidecar, a missing h_tau_max key) each a loud
+  coordinated MISMATCH. `t.temperature_parallel` (65.7 s): np 1/2/4 with 18 prescribed entries
+  bit-identical, the macro fields within 1e-13 (worst 8.788e-15), the per-rank diversity
+  exercised (4/4/4/4 points, per-rank T ranges, 19 distinct substep counts inside the frozen
+  9-32 ladder), and the one-rank bad-temperature refusal coordinated (identical message on
+  every rank, under the timeout).
+- **THE ATTRIBUTION VERDICT -- the conditional deliverable resolves as a CLAIM.** By the
+  criterion pre-registered in the freeze ("a claimed morphology contribution requires |D(t)| >
+  U at the comparison points; otherwise the signal is weak or absent and is recorded
+  honestly"), the clock-policy's morphology contribution exceeds the measured uncertainty at
+  **3/3 comparison points: |D_32|/U = 1.133306 / 1.620271 / 1.642729 at t = 20/40/60** (the
+  window max |mean D| = 9.279e-3 at t = 14; the script independently re-evaluates the criterion
+  and fails on any disagreement). The t = 20 margin is THIN (13 percent, and U is
+  SE-dominated -- the cross-point standard error, not the level sensitivity, carries U at all
+  three points) and is recorded as such at full precision in the gate's output; the claim is
+  the clock-policy's effect on the morphology measured above the honest uncertainty, and the
+  direct lambda_i(T) response is never attributed to microstructural feedback. The
+  pre-registered honest-weak branch was equally wired and was not needed.
+- **The gate-time findings, recorded rather than tuned.** The gate's own leg-A
+  bit-consistency check CAUGHT A REAL BUG on its first run: the post-window resolve ran on the
+  previous step's temperature table (16/976 mismatches at index 60 -- which is the t=60
+  comparison point); fixed by handing the sampled table to the manager as one action, the
+  acceptance run post-fix at 0/0 mismatches, and no claim was made from the buggy numbers. The
+  convergence order's first draft used the finest-reference ratio form (2^p+1 -- the wrong
+  estimator for the freeze's adjacent-level band); fixed BEFORE the acceptance run with the
+  convention documented. The macro heat balance needed the contract's own smooth compatible
+  initial data (the frozen uniform start is discontinuous at the walls). All six findings are
+  in the lane's record and the G3 review; none moved a tolerance.
+- **The applicative demo (the user's standing request, twice stated).**
+  `tests/Alouette/2D/demo_multiscale` is the SHOWCASE the other SLOTH tests' pattern asks for:
+  a readable FE2 heat slab (16x8 Q1 elements, 128 material points, one 64^2 Cahn-Hilliard RVE
+  per element) whose per-element conductivity is each RVE's served lambda* at the accepted
+  temperature -- the forming/coarsening microstructure (the in-spinodal mean 0.30, 65/35
+  off-critical), a genuinely 2D temperature field (a 50 K Gaussian patch IC), printed
+  narration, macro VTU + hand-written micro .vti frames verified with the real VTK reader and
+  alouette's own `scripts/verify_vti.sh`, and a README -- no gate machinery. It is **OpenMP +
+  MPI ready** (np 1/2/4, threaded, and the 2x2 hybrid -- honestly measured: at 64^2 cells the
+  intra-handle threading does not pay, np2xOMP2 at 90.2 s slightly SLOWER than np2xOMP1 at
+  87.5 s, while pure MPI scales 1.68x/2.39x), and the `t_feedback` case demonstrates the
+  milestone itself: the per-point heterogeneous clock (corr(T,tau) = +0.98) with the hot end's
+  morphology forming while the cold end's lags 3.0x behind at the scaled window (the freeze's
+  clock formula evaluated at the run's dt, the 9/19/32 ladder invariant). The demo also
+  carries a minimal --checkpoint/--restart pair exercising the manager's save/load. The
+  hand-rolled .vti writer records WHY (the ABI v2 exposes no output -- a vti export would be
+  an ABI v3 bump; alouette's C++ writers take Kokkos-backed Field types -- cross-including
+  them would couple the two codes at the C++ ABI the S0 seam decision forbids). The demo is
+  decoupled from the frozen fixture by design; two smoke entries (`t.demo_multiscale`,
+  `t.demo_multiscale_np2`) keep it from rot.
+- **The claim-to-gate matrix (must-fix 7), the five S3b rows now EXECUTED.** The clock is the
+  declared law and only the declared law -> `t.mobility_clock` (the readback vs the
+  transcribed law; T-lambda phi invariance BIT-EXACT with the positive control). Feedback
+  attribution is measured, not paired -> `t.temperature_feedback` (the replay legs,
+  bit-consistent with the coupled run; the claim at 3/3 with the thin margin on record). The
+  coupled solution converges in dt, substep and space -> `t.temperature_convergence` (the same
+  final time). Restart preserves heterogeneous per-point clocks -> `t.temperature_restart`
+  (the per-point ACTUAL tau, the exact-key sidecar, the cross-rank coverage). The parallel
+  response is exact where the inputs are and honest where the partition enters ->
+  `t.temperature_parallel` (the identical-inputs rule). The refusal discipline is transactional
+  and collective -> every gate's refusal cases (including the deliberately triggered resource
+  cap).
+- **T0/T-LAMBDA/ABI preservation, verified three ways.** Structurally (the G1-G3 diffs: the
+  T0 advance path and its clock expression untouched; the v1/v2 readers byte-untouched; the
+  ABI header and source untouched alouette-side), behaviourally (the T0 archive FNV
+  `0x4170ce4ef95557a7` chain intact; the four S3a gates' numbers unchanged, the anchor's
+  settled through-flux -8037.251559923845 matching the record; the 17-entry family green at
+  every close), and by the oracles' independent recomputation (G2's T0-sidecar-exactly-v2-keyset
+  check; G3's freeze-reproduces-value-for-value check with exactly one leaf -- the recorded
+  command line -- differing).
+- **The whole-suite re-runs (the house close-out obligation): one env per shell, sequential,
+  no concurrent MPI.** MEASURED, each its S3a-close count UNCHANGED, as expected for the
+  tests-only alouette-side change (`d57c56c` extends an existing test file in place; no new
+  `add_test`): the native `build/` **160/160** (114 serial in 478.14 s + 46 MPI in 264.27 s);
+  the coupling-env `build-sloth` **143/143** (105 in 470.15 s + 38 in 264.83 s); `build-mgis`
+  **166/166** (120 in 491.22 s + 46 in 274.19 s). The seven alouette-side coupling gates are
+  green in every tree (`t.communicator_isolation`, `t.coordinated_refusal`, `t.abi`,
+  `t.abi_v2`, `t.abi_guard_pairing`, `t.monotone_schedule`, `t.offline_batch`). The SLOTH
+  family at the P3 close: **22/22**, 1024.41 s (G3-verified from the on-disk log); the
+  build-alouette tree's total count is 159 (154 after the two demo smokes plus the five
+  gates).
+- **The deferred surface, carried forward.** A k > 1 cadence extension remains a NEW decision
+  with the amendment sec 5's three pre-registered conditions (the staleness bound re-derived
+  including the direct d lambda*/dT dT/dt and temperature-accelerated morphology terms; both
+  windows re-derived in a NEW committed artifact; the cache prohibition amended explicitly).
+  The manager's refusal-matrix asymmetry (an explicit T0 selector with a non-neutral tail
+  accepted) remains the S3a record's "named future hardening", now extended by the same class
+  for a stray clock tail under T0. Lane F (S4) remains blocked on its re-scope. The
+  temperature-dependent thermodynamics and the thermodynamically closed micro/macro heat
+  exchange remain separately scoped future work.
+- **The reviews.** G1 (the pin, the freeze, the amendment, the pre-registration discipline),
+  G2 (the manager mode's semantics, refusals and preservation), G3 (the gates' conformity, the
+  attribution's honesty, the STOP discipline): all attempt 1 of 3, verdicts "can close", NO
+  material findings. The NOTEs are discharged in this record or folded: G1 NOTE 5 (the
+  phi-invariance machinery) discharged at `t.mobility_clock` with the positive control; G1
+  NOTE 8 (the screen's carry) held -- the gates ran the frozen coupled configuration
+  unchanged; G2 NOTE 1 and G3 NOTEs 1-5 are wording-level and folded here (the |D|/U ratios
+  quoted beside the claim; the balance budget 0.15 cited to the contract's sec 8 and the FEM
+  tolerance 1e-13 to the spec's named class -- the freeze delegates both by name; the positive
+  control's pin is positivity, its recorded 1.041e-2 five orders above roundoff).
 
 ### S4: the fission-gas lane, one-way
 

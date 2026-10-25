@@ -1394,6 +1394,36 @@ S3a exit record in the note's sec 6 (verified claim by claim at G4). S3b (T-feed
 behind S3a green: the five gates, the effective clock `r(T)` with A = 2400 K, `h_tau_max` at
 exp(4/7) @ 700 K, the replay-legs attribution, the heterogeneous-clock checkpoint metadata.
 
+S3b (T-feedback) is CLOSED (2026-10-25): the temperature-dependent effective clock delivered
+end to end behind the amended contract. The alouette side carries ONE tests-only commit
+(d57c56c, the seven case-3 ABI pins) and ZERO source change -- NO ABI bump; the v2 case-3
+surface was already complete. P1 the pre-registration: the h_tau refinement study
+first-order with NO plateau (C = 1.5707627846752479e-02, the 128-leg confirmation at a
+0.023 percent move); the pin h_tau_max = Delta_tau(700)/32 = 8.6464597286872822e-04 (a stated
+BUDGET choice), n_sub_max = 64; S = 2.0 recorded from the source; the schema-3 freeze COMPUTED
+and byte-reproducible with ZERO add_test; the pre-G1 amendment measuring the rehearsal
+control's taint (the original leg B at n_sub = 4 carried 46-59 percent of the signal; the
+amended protocol: leg B at a fixed 32, the B-side refinement measured, the original numbers
+preserved). P2 the manager mode: the case CARRIED never recomputed (the live point_tau
+readback the authority, no mirror); the shared micro_time_ case-scoped with micro_time()
+refusing under T_FEEDBACK; the fingerprint's clock tail (T0/T-lambda byte-identical); the
+sidecar TAG 3 with the exact-key contract (a missing key a loud MISMATCH -- must-fix 8
+closed). P3 the five gates: the family 22/22 (1024.41 s); THE ATTRIBUTION CLAIMS at 3/3
+comparison points (|D|/U = 1.133/1.620/1.643 at t = 20/40/60, the thin t=20 margin
+SE-dominated and on record); the phi-invariance bit-exact WITH a positive control; the
+resource cap deliberately triggered (96 > 64, transactional); the convergence order 0.974 at
+the same final time; the restart cross-rank per the identical-inputs rule (the file crossing
+bit-exact, the continuation at 1e-13); the parallel bit-exact at np 1/2/4 with the per-rank
+diversity. The applicative demo (the user's standing request): tests/Alouette/2D/demo_multiscale
+-- the 128-point FE2 showcase (the in-spinodal mean 0.30, the 2D patch IC, the .vti frames
+reader-verified), OpenMP+MPI ready (the hybrid honestly measured: no threading benefit at
+64^2), the t_feedback case at the scaled window (the hot end forms while the cold end lags
+3.0x behind -- the freeze's clock formula evaluated at the run's dt, the 9/19/32 ladder
+invariant), the --checkpoint/--restart pair, two smoke entries. G1/G2/G3 all attempt 1, no
+material findings; the suites at close unchanged (native 160/160, build-sloth 143/143,
+build-mgis 166/166), the SLOTH family 22/22. The authority is the S3b exit record in
+docs/DESIGN_SLOTH_COUPLING.md sec 6; S4 (Lane F) remains blocked on its re-scope.
+
 ## Session handoff (the `handoff` agent)
 
 When a session ENDS (the user says so, or asks for the handoff), the orchestrator dispatches

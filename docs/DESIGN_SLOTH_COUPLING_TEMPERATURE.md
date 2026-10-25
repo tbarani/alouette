@@ -1,6 +1,6 @@
 # Lane T amendment: temperature-dependent conductivity and spinodal kinetics
 
-Date: 2026-10-22; council-reviewed 2026-10-25. Status: amended design contract. The five-seat council review (unanimous APPROVE WITH MUST-FIXES; the record is `COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`, the house pattern of `COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) returned nine must-fixes; this revision folds all nine, and S3a opens under this contract, not under the 2026-10-22 text. S3a (T-lambda) is implemented and its four gates are EXECUTED and green -- the S3a exit record is `DESIGN_SLOTH_COUPLING.md` section 6 (2026-10-26). S3b (T-feedback) remains UNEXECUTED.
+Date: 2026-10-22; council-reviewed 2026-10-25. Status: amended design contract. The five-seat council review (unanimous APPROVE WITH MUST-FIXES; the record is `COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`, the house pattern of `COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) returned nine must-fixes; this revision folds all nine, and S3a opens under this contract, not under the 2026-10-22 text. S3a (T-lambda) and S3b (T-feedback) are implemented and their gates are EXECUTED and green -- the exit records are in `DESIGN_SLOTH_COUPLING.md` section 6 (S3a 2026-10-26, S3b 2026-10-25).
 
 ## 1. Authority and scope
 
@@ -127,7 +127,7 @@ The v1 shared-clock equalities do not survive heterogeneous per-point clocks: no
 
 Archive conductivity tensors with the actual morphology version and sampled temperature. Keep physical Fourier flux q = -Lambda*grad T distinct from the thermal cell's positive conductivity-times-load current convention. No cached response may be reused for a different temperature or morphology.
 
-## 8. New gates (the four S3a gates are EXECUTED and green per the S3a exit record, `DESIGN_SLOTH_COUPLING.md` section 6, 2026-10-26; the five S3b gates remain UNEXECUTED)
+## 8. New gates (EXECUTED: the four S3a gates and the five S3b gates are green per the exit records in `DESIGN_SLOTH_COUPLING.md` section 6 -- S3a 2026-10-26, S3b 2026-10-25)
 
 Numerical tolerances are derived in committed fixture-freeze artifacts and gate scripts BEFORE the acceptance runs, and each one names its BINDING error term (council must-fix 9, following grok): cell checks use the cell residual and the relevant discretisation error; the macro balance uses the MACRO discretisation budget -- T0's macro balance measured 1.081e-1 against its 1.5e-1 bound while the Newton floor was 1e-8, because the Q1 flux term binds, not the cell residual, so a cell-residual-only prescription is wrong; clock and attribution comparisons use their independently established numerical uncertainty; the analytic antiderivative and laminate anchors are independently hard-coded in the gates. Tolerances are never chosen after seeing the outcome, and existing tolerances are not weakened: the closed T0 pins (conserved mean <= 1e-12, the archive memcmp, the dt-ratio band [1.7, 2.3]) stand, and the old RVE window `2.5852297633677024` is NOT inherited after the map change.
 
