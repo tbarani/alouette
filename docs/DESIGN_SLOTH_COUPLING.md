@@ -1480,7 +1480,229 @@ throughout: no ABI change was needed, so none was made.
   v1 projection's claim is scoped to morphologies away from the percolation threshold, with the
   bound at 0.10 unmoved. The ALouette-side micro surface stays v1; the warm-start iterate seed
   remains ABI-blocked (it is the FIRST candidate bump, and P4's decision below is NO BUMP). Lane F
-  stays blocked on its re-scope; Lane T's S3a/S3b are the continuation.
+  stays blocked on its re-scope; Lane T's S3a/S3b are the continuation. (Written at the S3 close
+  and true then; superseded 2026-10-25/26: the amendment was council-reviewed and folded, and S3a
+  is executed and closed -- see the S3a exit record below.)
+
+**S3a exit record (2026-10-26): CLOSED.** S3a (T-lambda) delivered the temperature-dependent
+phase conductivities under the amended contract (`DESIGN_SLOTH_COUPLING_TEMPERATURE.md`,
+council-reviewed 2026-10-25, its nine must-fixes folded): P1 the ABI v1->v2 bump, P2 the genuinely
+new fixture freeze and the scale-separation screen, P3 the manager's T-lambda mode and the four
+temperature gates. The implementation splits: one alouette-side commit `c0d33f0` (the ABI v2,
+tests included) and four SLOTH-side commits on `alouette-multiscale`, LOCAL ONLY, never pushed
+(the standing rule of 2026-10-24) -- `3efdc88` (P2a: the test6 protocol app and the
+`AlouetteMicro.hpp` law tail and wrappers), `1ad2f31` (P2b: the four committed artifacts),
+`cbbddf8` (the G2 remediation) and `5aeb59b` (P3: the manager's T-lambda mode and the four
+gates, 10 files, +3842/-120). The ABI v2 is frozen from P1 on (`ALOUETTE_MICRO_ABI_VERSION 2`,
+the live stamp, never a literal); no further bump was taken or needed. Every gate named below
+is EXECUTED, and every headline number was independently reproduced by the phase-gate oracles
+from their own runs (G1 and G2: attempt 1, one MATERIAL each, remediated before the next phase
+opened; G3: attempt 1, NO MATERIAL, three NOTEs -- all discharged in this record); no proposed
+gate was converted into a claimed pass.
+
+- **P1 -- the ABI v1->v2 bump (`c0d33f0`; SLOTH `cb9387c` + the stamp remediation `f3d33a1`).**
+  The case matrix of the amendment sec 2.1: both the integer and the version string moved to
+  `alouette-micro/2`; `parameters[]`/`n_parameters` are NOT reinterpreted and `exchange` stays
+  refused; the NEW property-field query (the array shape, ownership and lifetime, the collective
+  behaviour, and M6's band/fallback counts transferred); the per-point tau readback; the
+  stabilized-scheme-only policy (ABM refused); the zero-selector refusal (a zero-initialized v2
+  configuration REFUSED; the T0 callers edited to select T0 explicitly). The T0 path stayed
+  byte-identical: the archive FNV `0x4170ce4ef95557a7` intact and the closed 11/11 T0 family
+  re-run green under v2. The G1 MATERIAL (the freeze writer stamping a version LITERAL instead of
+  the live macro -- "version literals are mirrors") was remediated in `f3d33a1`; the stale-binary
+  trap (`AlouetteAdapterProbe` is a SEPARATE make target, so the family needs all its targets
+  built) was found and cleared at P1c.
+- **P2 -- the fixture and the screen (`3efdc88` + `1ad2f31`; the four artifacts in
+  `tests/Alouette/2D/test6/`, byte-reproducible: G2's full protocol re-run measured ZERO value
+  differences).** The law: `lambda_i(T) = lambda_i_ref*exp[-b_i(T-T_ref)/T_ref]` with
+  `lambda_1_ref` 2, `lambda_2_ref` 40, `b_1` 0.5, `b_2` 1.0, `T_ref` 600 K, the declared interval
+  [500, 700] K with BOTH endpoints valid (contrast 21.738081 at 500 K, 18.400888 at 700 K; the
+  common-b exact rescaling does NOT apply). The schedule `T(n) = 600 + 100 sin(2 pi n/20)` hits
+  700 K exactly at n = 5 and 500 K exactly at n = 15, in-interval at every step (20/20 range
+  checks). The map: `VoigtMixture`, recorded as a per-fixture decision with the
+  non-universality numbers (HInterpolation 13.99 vs Voigt 4.69 at 64^2; Voigt 8.50 vs HInterp
+  7.78 at 128^2; Reuss 0.705 at 64^2), never a silent default; the lever rule over the
+  coexistence pair (-1,+1), never the raw [0,1] reading. Cadence k = 1 everywhere; the protocol
+  runs TWO resolves per sweep step (the operational one at T(n) plus a fixed-`T_ref` one
+  isolating the morphology signal from the law); the ranking adapted for k = 1 (the
+  drift-to-lag ratio is identically 0 at cadence 1, so the pinned signal-to-noise is
+  |fixed-T drift|/sigma with test4's tie-breaks verbatim). The FREEZE (`fixture_freeze.json`,
+  schema `alouette-sloth-fixture-freeze 2`) was committed BEFORE any acceptance gate existed
+  (test6's CMakeLists had no `add_test` at freeze time): candidate H, mean target 0.60 (measured
+  0.59999982750221781), the seeded band [4, 7] cells on the 12.0-long 64^2 cell, clock_scale
+  1/64, n_sub 4, cadence 1, the fixed 8-seed set {0..7}; SNR 4.3223144357445848; the worst
+  anisotropy over the RETAINED sizes 9.003988e-03 (margin 11.11x against the unmoved 0.10
+  bound; all 24 candidate x size cells accepted, no size fallback); the RVE window RE-DERIVED
+  0.617649615118606 (the T0 window 2.5852297633677024 NOT inherited after the map change; the
+  measured gap 0.0245209 at 4.0 percent of the window); the tau readback 0.3125 = 20 x (1/64) x 1
+  read from the ACTUAL `alouette_micro_tau`; the counts tripwire 4096 band / 0 fallback voxels
+  per seed; the field-mean drift 7.8e-16; the staleness window N/A at k = 1 BY CONSTRUCTION with
+  the T0 bound never reused; `dt_ratio` not carried (a T0 pin, no T-lambda consumer); the T0
+  monotone archive NOT consumed (it is the T0 chain's proof). The SCREEN (`scale_screen.json`,
+  committed with the freeze): PASS, mechanical -- the interval-maximum contrast bound 21.738081
+  carries the verdict, the measured energy-RMS 0.9988668 recorded beside it, the RVE temperature
+  variation 0.24 K amplified to 5.217139 K, the induced relative variations lambda_1 4.3476e-3
+  and lambda_2 8.6952e-3 against the PRE-REGISTERED 0.05 tolerance, and the S3b clock line
+  A/T^2 = 6.6667e-3/K -> induced r 3.478e-2 recorded. The COST (`tlambda_cost.json`): the
+  resolve 46.02 ms per point-step INCLUDING the property query at 1.00 ms (2.17 percent), the
+  advance 3.17 ms, the 400-point k = 1 budget 393.459 s CONFIRMED against the 1800 s limit
+  (the T0 1145.4 s figure was the chain WITHOUT the M6 compute; this one includes it).
+- **The run-1 finding and the amendment -- the honest weak-morphology-signal record.** Protocol
+  run 1 FAILED as pre-registered: every one of the 8 candidates fell below the 5 percent
+  fixed-T drift floor inherited from T0 (the frozen-64^2 cut the selection reads: A 1.54, B
+  1.26, C 2.86, D 2.46, E 1.94, F 1.77, G 2.50, H 2.93 percent, range 1.26 to 2.93). The floor
+  was mis-scoped: it is T0's evolving-claims criterion, no T-lambda consumer needs it (k = 1:
+  staleness N/A, dt-ratio not carried, no k-scan), must-fix 5 has no drift item, and the
+  contract sec 6 anticipates the weak signal verbatim. The AMENDMENT (recorded BEFORE the
+  freeze was committed; design sec 11; accepted by G2 as a conformance correction on the
+  scoping evidence) removed the floor from ELIGIBILITY only, kept every other rule verbatim,
+  and ADDED recording obligations (`fixed_t_drift`, `signal_to_noise`, the
+  `morphology_signal_note`); no tolerance was re-leveled and no contract pin touched. The
+  physics, recorded rather than argued: T0's 9.7 percent was the THRESHOLD map's sharp-reading
+  sensitivity to the shrinking minority; the Voigt band's graded mixtures dilute the same
+  coarsening to 1.26-2.93 percent at this window, so the fixture's lambda*(t) motion is
+  dominated by the temperature law's direct response with the morphology contribution weak --
+  recorded, never attributed as microstructural feedback (the contract's close-out rule; the
+  S3b attribution question owns it from here). The G2 MATERIAL (the 16^2-column drifts
+  transcribed as "the" per-candidate drifts into the committed note) was remediated in
+  `cbbddf8`: the note is now COMPUTED from the in-memory records, the same lesson as "version
+  literals are mirrors" applied to prose. The selection is robust: candidate H is the SNR
+  winner at 16^2, 32^2 AND 64^2; the tie-breaks never bind.
+- **P3 -- the manager's T-lambda mode (`5aeb59b`).** The adapter's 4-argument `set_macro_state`
+  carries temperature, the 3-argument form delegates 0.0, and every existing call site is
+  byte-unchanged (G2 NOTE 1, promoted). `Options::cell.case_selector` is the authority; the
+  constructor keeps two case copies; the phase handle is `T_LAMBDA` beside the explicit T0
+  thermal copy; a loud k = 1 refusal and an S3b refusal guard the schedule;
+  `set_macro_temperatures` validates the WHOLE vector and refuses coordinatedly BEFORE
+  mutation (the F07 rule one level up, must-fix 4); the resolve goes through the ABI
+  `property_field` with NO `read_field` and NO SLOTH-side map on the T path (the anti-mirror
+  one level up, must-fix 2); the fingerprint appends `case=/law=/map_id=` (T0's `map=threshold`
+  verbatim); the sidecar tag 2 carries the per-point ACTUAL tau under `T_LAMBDA` (must-fix 8's
+  readback discipline; the ABI save/load selector non-persistence is thereby carried). The v2
+  freeze reader is a SEPARATE `gate_read_fixture_v2` (the v1 reader byte-untouched; both
+  schema-confusion refusals and the smoke-artifact refusal pinned). `HeatSlab` gained the
+  cold/hot constructor parameters (700/800 defaults, the T0 family unchanged) and
+  `element_mean`. The sec 2.1 correction of record: selector 0 is refused only when the law
+  tail is non-neutral (a temperature case that forgot its selector); a neutral 0 is the legacy
+  T0, which the T0 family's call sites legitimately carry. G2's seven NOTEs are dispositioned:
+  1 PROMOTED (the 4-arg overload), 2 EXTENDED (`gate_read_fixture_v2` + `ABI_VERSION`), 3
+  DECLINED (the `selected_candidate` index-vs-letter cosmetic: the committed artifacts'
+  byte-reproducibility outweighs it, and the freeze carries the letter), 4 HONORED (the
+  property refusal terminal, fail-stop, no fix-and-retry), 5 PINNED (the sidecar v2
+  case/law/map_id), 6 EXERCISED (the screen-FAIL control prints "mechanism-only prototype" at
+  a 100x input), 7 MOOT for P3 with the per-machine lesson recorded.
+- **The four gates, EXECUTED (every claim independently re-derived by the G3 oracle from its
+  own run; every tolerance names its BINDING error term and every script PINS the app's
+  tolerances).** `t.temperature_law`: the pure-phase endpoints worst field 0.0 (<= 1e-13, the
+  law + eta) and worst tensor 6.721e-14 (<= 1e-10); the diffuse-interface map check with the
+  NaN-prefill complete, 2484 raw-[0,1]-differs voxels and the band 4096 / fallback 0 (must-fix
+  2's actual-field comparison, not a helper callable); the served table BIT-EQUAL to the
+  app-direct chain (8 points x 4 tensor entries, memcmp); the counts tripwire 4096/0 x 8
+  against the freeze; the five-case refusal matrix with the interval case carrying
+  names_point/table_unchanged/fail_stopped; the screen-FAIL control at 100x printing
+  "mechanism-only prototype" (induced 0.8695 > 0.05). `t.temperature_scaling`: g(600) = 1
+  exact; the worst tensor entry 2.329e-15 (<= 1e-10, the residual); the changing-contrast
+  negative control 8.545198e-2 / 7.862285e-2 ASSERTED ABOVE the tolerance (the common-b
+  rescaling never applied to this fixture); the unit-load flux J == (lambda*_xx, lambda*_yx)
+  exactly with the Fourier sign stated. `t.temperature_laminate`: the 20^2 declared-sharp
+  6/20 = 0.3 voxel-aligned field (0.3 x 64 = 19.2 is not a voxel count; 6/20 is exact); along
+  1.5e-15 and cross 4.2e-14 against the transcribed arithmetic/harmonic components (<= 1e-10,
+  the voxel-alignment exactness); the homogeneous phases <= 6.3e-15.
+  `t.temperature_macro_anchor`: the coupled manager+slab march with the settle 1e-6 (219
+  steps); the settled through-flux -8037.2515599238 against the independently transcribed
+  antiderivative -8037.0885114008 (l2(500) = 47.2544165146258, l2(700) = 33.8592689956246,
+  K-diff = (T_ref/b_2)(l2(700)-l2(500)) with L = 1 -- matching the app's own analytic to 10
+  digits), rel 2.03e-5 <= the pre-registered 1e-3; the NET boundary flux -0.418 (the LEFT-face
+  through-flux is the functional: the net is zero at steady state by construction); the level
+  rels 4.913e-5/6.015e-6/2.029e-5 and the dt = 0.5 variant 2.463e-5 RECORDED not gated; the
+  frozen-assembly recording shim (must-fix 7: TESTED, not assumed): 168192 queries over 219
+  steps (768 min/step), every one bitwise equal to the resolved table snapshot; the interval
+  refusal variant transactional (4/4 proof flags); the 1e-3 defensive projection window with 0
+  projections in the final run and the 499 K refusal outside it.
+- **The anchor's error budget: quadrature + settle tail (G3 NOTE 1, discharged here).** The
+  measured finest-level error is settle-tail-DOMINATED, not quadrature-dominated. The
+  quadrature part: the G3 oracle solved the exact discrete steady state of the Q1
+  element-constant-lambda chain self-consistently -- nx = 8/16/32 -> 7.30e-5/1.83e-5/4.56e-6,
+  clean O(h^2) (the design's derived estimate "~1.1e-5" was imprecise: the formula's own
+  arithmetic at dT_e = 6.25 K gives (b dT_e/T_ref)^2/24 = 4.5e-6, matching the independent
+  solve). The settle-tail part: the settle criterion bounds the PER-STEP change (1e-6), but
+  the remaining distance to the fixed point is amplified by r/(1-r) ~ 25 (the slowest mode's
+  decay exp(-dt lambda pi^2/(rho c L^2)) = 0.962 per dt = 1 step), so the tail is bounded by
+  ~2.5e-5 -- and the measured excess at nx = 32 (2.03e-5 - 4.6e-6 = 1.6e-5) sits exactly in
+  that band. The measured 2.03e-5 and the pre-registered 1e-3 stand, at ~50x margin; the level
+  differences are tail-dominated and non-monotone, so RECORDED-not-gated is right for a
+  STRONGER reason than the design's stated one (a stopping-criterion tail is not a
+  discretisation error -- the T0 0.48-order lesson in its true form; a ratio gate would be
+  meaningless).
+- **The refusal-matrix asymmetry (G3 NOTE 2, recorded as a hardening consideration).** The
+  manager's refusal matrix is asymmetric: an EXPLICIT T0 selector with a non-neutral law tail
+  is accepted; only UNSET + tail is refused. The tail is inert under T0 (the ABI reads none of
+  it; the T0 path uses `options_.lambda_1/lambda_2`; the fingerprint is unaffected), the
+  contract's T0 row puts "define neutral values" on the caller, and no contract consumer is
+  harmed. A symmetric refusal closes the hole in a future pass; it is recorded here, not
+  taken.
+- **T0 preservation under v2, verified both ways.** Structural (the diff read: the 3-argument
+  delegation, the T0 constructor copy producing the identical CellConfig the old single case
+  copy produced, the `micro_time_` accumulation unchanged, the HeatSlab defaults 700/800 at
+  every value site, the v1 reader byte-untouched, test4/test5 and InProcessMicroManager zero
+  diff, and NO law evaluation anywhere in the production coupling headers -- no `exp`/law
+  mirror) and behavioural (the 11 T0 gates green under the P3 machinery, including
+  `t.monotone_micro`'s archive memcmp -- the FNV `0x4170ce4ef95557a7` chain intact, the energy
+  sequence 15.2109514714 -> 11.1669572011 -- and `t.checkpoint`'s sidecar v2 cycle).
+- **The claim-to-gate matrix (must-fix 7), the S3a rows covered by the four executed gates.**
+  The law evaluates where it is consumed, never in a mirror -> `t.temperature_law` (the
+  actual field, the served tensor end to end, the NaN-prefill). Common-b scaling is exact and
+  never applied to changing contrast -> `t.temperature_scaling`. Pure-phase/endpoint physics
+  stays anchored -> `t.temperature_laminate`. The served coefficient is the frozen
+  accepted-temperature one -> `t.temperature_macro_anchor` (the frozen-assembly shim). The
+  macro sees the micro response end to end -> `t.temperature_law` (the served tensor) +
+  `t.temperature_macro_anchor` (the flux anchor). The refusal discipline is transactional and
+  collective -> every gate's refusal cases. The five S3b rows (the clock, the attribution, the
+  convergence, the restart, the parallel) are S3b's per the staging sec 9: UNEXECUTED and
+  never claimed here.
+- **The family and the budgets (G3 NOTE 3: the per-machine quoting).** The SLOTH family is 15
+  ctest entries (LABELS "2D ALOUETTE"): the 11 T0 gates plus the four temperature gates
+  (`t.temperature_law` 1.69 s, `t.temperature_scaling` 0.69 s, `t.temperature_laminate` 0.12 s,
+  `t.temperature_macro_anchor` 29.76 s), all green in TWO independent runs -- the committed
+  258.47 s and the G3 oracle's own re-run 297.03 s under load. The k = 1 budget: the committed
+  artifact's 393.459 s CONFIRMED against the 1800 s limit, with the per-machine range quoted --
+  326.0 s (run 3's committed artifact) to 393.5 s (the committed run 4) on this box, and 472.3 s
+  under the G2 oracle's concurrent load (3.8x headroom at the slowest); the verdict is robust
+  to the machine's load. The warm-start iterate seed stays unexposed (T0's NO BUMP decision
+  stands; the ABI v2 bump was the amendment's own pre-registered one).
+- **The whole-suite re-runs (the house close-out obligation): each tree in its own shell, one
+  env per shell, no concurrent MPI, the two-phase `run-ctest` runner.** The counts are
+  MEASURED, never taken from arithmetic -- the plan-era baselines (153/140/159) predate the
+  S0-S3 coupling gates and would have mis-predicted all three trees. Native `build/`:
+  **160/160** (114 serial + 46 MPI; 490.67 + 262.33 s) -- the S3-close 159 plus `t.abi_v2`, no
+  other change. `build-sloth` (the coupling env, the non-Python suite): **143/143** (105 + 38;
+  458.96 + 253.86 s) -- the S3-close 142 plus `t.abi_v2`. `build-mgis`: RE-CONFIGURED and
+  rebuilt from scratch (the first full rebuild since the fission-gas branch; zero compile
+  warnings), then **166/166** (120 + 46; 574.26 + 277.65 s) -- the S3-close 165 plus
+  `t.abi_v2`. The alouette-side coupling gates are green in every tree:
+  `t.communicator_isolation`, `t.coordinated_refusal`, `t.abi`, `t.abi_v2`,
+  `t.abi_guard_pairing`, `t.monotone_schedule`, `t.offline_batch`.
+- **The deferred surface: S3b (T-feedback) opens only behind S3a green at G4.** Its five gates
+  (`t.mobility_clock`, `t.temperature_feedback`, `t.temperature_convergence`,
+  `t.temperature_restart`, `t.temperature_parallel`) are UNEXECUTED and specified in the
+  amendment sec 8. The effective clock `r(T) = exp[-A(1/T - 1/T_ref)]` with A = 2400 K on the
+  synthetic fixture; `h_tau_max` pinned by refinement at the MAXIMUM r (`exp(4/7)` at 700 K, the
+  fastest-diffusing end) with the resource refusal DELIBERATELY triggered (the ordinary fixture
+  increments [0.00351, 0.01384] will not exercise a reasonable cap -- the fission-gas
+  frozen-path lesson: an unexercised refusal is an untested refusal). The attribution is by
+  prescribed-history REPLAY legs (paired same-seed runs are NOT a controlled experiment: their
+  temperature histories diverge), and the S3b deliverable is CONDITIONAL on measured
+  attribution with its claim criterion pre-registered BEFORE the run -- the P2 weak-signal
+  record is the early hint, never a licence to attribute the direct lambda_i(T) response to
+  microstructural feedback. The checkpoint metadata must carry heterogeneous per-point clocks
+  (each point's ACTUAL tau; the ABI save/load selector non-persistence is carried by the
+  manager's sidecar v2; under k = 1 a mid-cadence restart is not applicable, and it becomes
+  mandatory the moment a cadence extension is admitted). A k > 1 cadence extension is a NEW
+  decision with its three pre-registered conditions (amendment sec 5: the staleness bound
+  re-derived including the direct `d lambda*/dT . dT/dt` and the temperature-accelerated
+  morphology terms, both windows re-derived in a NEW committed artifact, and the cache
+  prohibition amended explicitly). The manager's refusal-matrix asymmetry is the named future
+  hardening; the recon's [A] ny=1 item is avoided by design (the anchor uses ny=2).
 
 ### S4: the fission-gas lane, one-way
 

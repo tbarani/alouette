@@ -1,6 +1,6 @@
 # Lane T amendment: temperature-dependent conductivity and spinodal kinetics
 
-Date: 2026-10-22; council-reviewed 2026-10-25. Status: amended design contract. The five-seat council review (unanimous APPROVE WITH MUST-FIXES; the record is `COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`, the house pattern of `COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) returned nine must-fixes; this revision folds all nine, and S3a opens under this contract, not under the 2026-10-22 text. Implementation and all new gates remain UNEXECUTED.
+Date: 2026-10-22; council-reviewed 2026-10-25. Status: amended design contract. The five-seat council review (unanimous APPROVE WITH MUST-FIXES; the record is `COUNCIL_REVIEW_TEMPERATURE_AMENDMENT_2026-10-25.md`, the house pattern of `COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`) returned nine must-fixes; this revision folds all nine, and S3a opens under this contract, not under the 2026-10-22 text. S3a (T-lambda) is implemented and its four gates are EXECUTED and green -- the S3a exit record is `DESIGN_SLOTH_COUPLING.md` section 6 (2026-10-26). S3b (T-feedback) remains UNEXECUTED.
 
 ## 1. Authority and scope
 
