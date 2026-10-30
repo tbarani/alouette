@@ -29,6 +29,18 @@
  * The class owns its FFT backend (RAII) and copies of the state fields.
  * Nothing here is Kokkos-facing: all elementwise work goes through
  * Field<T>::host and Runtime::for_each_3d.
+ *
+ * THE COMMUNICATOR. The constructor takes an optional communicator, resolved
+ * ONCE and used by every collective the solver performs: the FFT backend
+ * construction, the lyapunov() reductions and both checkpoint paths. The
+ * default (nullptr) resolves to Runtime::mpi_comm(), i.e. today's world
+ * behaviour, so every existing caller compiles and runs EXACTLY as before --
+ * the parameter only adds a choice where there was none. It exists because a
+ * solver used as a serial micro cell (MPI_COMM_SELF, one handle per macro
+ * rank; docs/DESIGN_SLOTH_COUPLING.md sections 2.2 and 3.9) must not
+ * pencil-decompose over, or reduce across, the macro communicator. The
+ * communicator crosses this interface as the house's opaque `void*` (the
+ * ThermalCell / FftBackend precedent), so mpi.h stays out of this header.
  */
 #pragma once
 
@@ -99,6 +111,14 @@ class StabilizedSemiImplicit {
    *              modified; ask grid() for the layout in use.
    * \param model Model to integrate. Must outlive the solver.
    * \param dt    Initial time step.
+   * \param mpi_comm Communicator for every collective this solver performs
+   *              (the FFT backend, lyapunov(), both checkpoint paths), as the
+   *              house's opaque `void*`. `nullptr`, the default, resolves to
+   *              Runtime::mpi_comm() -- today's world behaviour -- so an
+   *              existing caller is unchanged. A serial micro handle passes
+   *              MPI_COMM_SELF (docs/DESIGN_SLOTH_COUPLING.md section 3.9).
+   *              Resolved ONCE here; a later change of the world communicator
+   *              cannot retarget a live solver.
    * \throws std::invalid_argument If dt is not positive and finite (NaN and
    *         +inf are refused -- a bare `dt <= 0` test lets both through), if
    *         the model declares no fields, or if a field declares has_flux()
@@ -106,7 +126,7 @@ class StabilizedSemiImplicit {
    *         derivative view; docs/DESIGN_THERMAL_FLUX_TRANSPORT.md D2).
    */
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
-                         double dt);
+                         double dt, void* mpi_comm = nullptr);
   /// Virtual destructor: the class is a polymorphic base.
   virtual ~StabilizedSemiImplicit();
 
@@ -448,6 +468,14 @@ class StabilizedSemiImplicit {
   double time_{0.0};
   /// Whether the 2/3-rule dealiasing of the nonlinear terms is active.
   bool dealias_{true};
+
+  /// Communicator used by EVERY collective this solver performs -- the FFT
+  /// backend, lyapunov() and both checkpoint paths. Resolved ONCE in the
+  /// constructor: `nullptr` there means Runtime::mpi_comm(), so the default
+  /// path is the pinned world behaviour. A micro handle passes MPI_COMM_SELF
+  /// (docs/DESIGN_SLOTH_COUPLING.md section 3.9); the opaque `void*` keeps
+  /// mpi.h out of this header.
+  void* mpi_comm_{nullptr};
 
   /**
    * \brief The transform.

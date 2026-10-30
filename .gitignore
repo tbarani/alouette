@@ -38,3 +38,8 @@ benchmarks/**/*.csv
 # The ALOUETTE_WITH_MGIS=ON tree (the D10 exit gate runs both; scripts/report_m5.sh
 # takes the build dir as its argument).
 build-mgis/
+.slim/deepwork/
+.spack-coupling/
+build-sloth/
+Testing/
+.opencode/HANDOFF.md

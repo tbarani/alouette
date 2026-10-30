@@ -32,12 +32,15 @@ microstructure input (the Mérope path, pre-M5) is implemented, gated and bound 
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 153/153 in the default
-tree (the two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18
-audit-fix gates + the seven fission-gas gates (merged from `aagesen-uo2`); the MGIS entries
-do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a
-separate `build-mgis/`) was 152/152 at the M6 close and has NOT been re-configured or re-run
-on the fission-gas branch: rebuild it and expect 159 before quoting a number for it. Zero
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 160/160 in the default tree (the
+two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18 audit-fix
+gates + the seven fission-gas gates (merged from `aagesen-uo2`) + the seven SLOTH-coupling
+gates -- the S0 plumb pair `t.communicator_isolation`/`t.coordinated_refusal`, the S0 ABI pair
+`t.abi`/`t.abi_guard_pairing`, the S1 `t.offline_batch`, the S3 `t.monotone_schedule`, the
+S3a `t.abi_v2`; the MGIS entries do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree
+(`ALOUETTE_WITH_MGIS=ON`, a separate `build-mgis/`) was re-configured, rebuilt and re-run at
+the S3a close: 166/166 (the S3-close 165 plus `t.abi_v2`; the `build-sloth` coupling-env
+non-Python suite is 143/143). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
@@ -1266,3 +1269,168 @@ python3 benchmarks/02_ostwald_ripening/compare_2a.py alouette_2a.csv
 - **Plapp 2011 / KKS 1999**: grand-potential formulation. **µSpectre**, **MFEM-MGIS**,
   **Cast3M**: cross-validation targets.
 - This project is standalone.
+## The SLOTH coupling (S0 closed)
+
+`docs/DESIGN_SLOTH_COUPLING.md` is the contract (the two-round council
+`docs/COUNCIL_REVIEW_SLOTH_COUPLING_2026-10-21.md`, the temperature amendment
+`docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md`). S0 is EXECUTED AND CLOSED (2026-10-23): the
+coupling spack env `.spack-coupling/` over the SLOTH spack's OpenMPI 5.0.10 (two installs exist
+in the store -- SLOTH's own and the coupling env's; the one-runtime link contract and its
+VERIFY list are in the note's 3.10 item 4), the shared-library build `build-sloth/` (the
+non-Python suite 140/140; the native tree 157/157, the MGIS tree 163/163 at the S0-final HEAD),
+the default-preserving communicator plumb (`t.communicator_isolation`,
+`t.coordinated_refusal`), the C ABI FROZEN at `ALOUETTE_MICRO_ABI_VERSION 1`
+(`include/alouette/coupling/alouette_micro.h` -- any surface change bumps the integer), and the
+SLOTH-side skeleton on branch `alouette-multiscale` (the R2 provider behind the predicate, the
+manager as a first Coupling member, the null-micro test byte-identical to the standalone, the
+family behind `SLOTH_BUILD_ALOUETTE_TESTS`, default OFF). OPERATIONAL RULE: ONE ENV PER SHELL
+-- the native env (envAlouette.sh) and the coupling env must never be sourced into the same
+shell that runs a suite; the residue poisons the launcher's PMIx wiring (the singleton-worlds
+signature: every proc reports as rank 0). OPERATIONAL RULE (standing, user, 2026-10-24):
+NEVER PUSH FROM THE SLOTH REPO -- no `git push` to any remote (`origin` Collab4Sloth/SLOTH,
+the fork `tbarani/SLOTH`), on any branch, ever. The SLOTH side commits LOCALLY only; its
+remotes are the user's alone. The alouette side keeps its weaker standing rule: ask before
+pushing.
+
+S1 is CLOSED (2026-10-23): the offline chain -- the SLOTH dump app (`tests/Alouette/2D/test2`,
+the rectangle with the layered homogeneous-cell layout) + the `alouette_offline_batch` (the
+frozen ABI, the transactional table write) + the `t.layered_macro` gate with the exact 4.1
+anchors hard-coded independently (the harmonic 3.81, the arithmetic 21, the
+conductivity-sensitive transient); the exchange format is the note's 3.10 S1 format block. The
+S1 oracle gate is CLOSED (2026-10-24): the exit record verified claim by claim, verdict
+STANDS; three LOW findings (the unpinned moving-geometry refusal, now a green
+`t.offline_batch` case, and two wording imprecisions) fixed in the closing commit; S2 may
+proceed.
+
+S2 is CLOSED (2026-10-24): the in-process thermal FE² chain, static microstructure -- all
+SLOTH-side code (the commits `a7aab34`, `7469d1c`, `398d33f` on `alouette-multiscale`, LOCAL
+ONLY, never pushed per the standing rule; the alouette side carries NO S2 code, the ABI v1
+frozen throughout). The adapter wrapper compares the ABI version at construction and coordinates
+every refusal across the macro comm; the manager serves the per-element lambda* table through the
+R2 provider (the fold refuses heterogeneous tables PERMANENTLY -- the I1 obligation -- and the
+served value is the isotropic projection `trace(lambda*)/d` under the PRE-REGISTERED 0.10
+anisotropy bound); the persistent cell identity is GEOMETRIC (MFEM's global element number is
+partition order, measured; the code refuses a non-lattice mesh loudly). The gates:
+`t.layered_macro_inprocess` (the in-process run reproduces S1 -- the per-element lambda*
+bit-identical to the offline tables, the anchors to 17 digits), `t.homogeneous` (four real cells'
+lambda*, compared bitwise with the constant, reproduce the standalone byte-identically),
+`t.rank_invariance` (np 1/2/4: the micro bit-exact per identity, the macro at 1e-11 with the
+measured rationale; the zero-element path exercised at np=41), `t.cost` (the measured cost AND
+memory model: the construction free, the solve 99.99 percent of the step, the update cadence the
+single lever, the warm start ABI-blocked -- no iterate seed in v1; +2695 kB per handle; the
+400-point 64² demo ~26 min, the budget CONFIRMED in the loose reading). Two load-bearing measured
+findings: a 50/50 spinodal at 20x contrast and 64² FAILS the 0.10 anisotropy bound (the
+percolation-threshold heavy tail) -- the demo's morphology is off-critical, the bound never
+moved; and the note's sec 8 cost emphasis INVERTS (the solve dominates, not the backend
+constructions). The authority: the S2 exit record in the note's sec 6 (the full evidence, the
+deferred surface, the rotation-dependence note). Operational: `t.rank_invariance` launches 9
+mpiruns -- no concurrent MPI jobs, no `ctest -j` for the family. S3 is next (the evolving
+microstructure; the temperature amendment design-only; the bound's meaning for evolving cells --
+which pass through the critical composition -- is the first S3 design question).
+
+S3 (T0) is CLOSED (2026-10-24): the evolving thermal microstructure -- all SLOTH-side code (eight
+commits on `alouette-multiscale`, LOCAL ONLY per the standing rule; the alouette side carries ONE
+tests-only commit, `5f8bd64`, `t.monotone_schedule`, and NO source change: the ABI v1 was frozen
+throughout and nothing needed to move). The fixture is FROZEN before any gate existed
+(`tests/Alouette/2D/test4/fixture_freeze.json`: candidate E -- `spinodal_ch`, the THRESHOLD map,
+mean 0.70, band [3,5] on the 12.0-long 64^2 cell, clock_scale 1/128, n_sub 4, cadence 4, contrast
+2/40, the fixed 8-seed set; worst trajectory anisotropy 4.233e-2, 2.36x margin; the three windows
+-- staleness 1.63664, RVE 2.58523, dt-ratio [1.7, 2.3] -- derived IN the artifact). The monotone
+chain is closed with no unpinned link: the alouette test's per-advance Lyapunov is non-increasing
+(20 GOLD lines, F 15.2109514714 -> 11.1669572011) and its trajectory is ARCHIVED (ALOUETTE-MONO-1,
+FNV 0x4170ce4ef95557a7), and `t.monotone_micro` memcmps the manager's every per-step field against
+it (327 680 values, 0 mismatches). The family is 11/11 (258.98 s at the G3-remediation commit;
+262.3 s on the final `7bb2cbd`): the four T0 gates add `t.monotone_micro`, `t.rve` (gap 0.40832
+inside 2.58523, every sample under 0.10), `t.checkpoint` (bit-identical restarts at a cadence
+boundary, mid-cadence, np 1 and 4, and across a rank count, with three transactional refusals) and
+`t.evolving` (balance 1.081e-1 <= 1.5e-1, conserved 5.7e-15, dt ratio 2.086 in [1.7, 2.3],
+staleness 0.1879 <= 1.6366 with the served-table deviation 0.4277 recorded, and a served lambda*
+bit-identical to an independent map+solve). The convergence gate's FIRST CATCH was a real bug:
+`HeatSlab::step()` integrated its own default dt, so three "dt levels" were three final times and
+the ratio read 0.48 order -- the pre-registered band refused it; fixed, 1.06 order. The P4
+measurements: the k-scan at the frozen 400-point demo scale runs 1145.4 / 583.4 / 302.6 s at k =
+1/2/4 (the advance 3.17 ms per point-advance, 8.4 percent of the step at k = 4 and 2.2 percent at
+k = 1; a resolve 0.139 s per point-resolve against the S2 anchor's 0.37, 2.7x conservative), BOTH
+staleness halves inside their pre-registered bounds (the k = 4 probe error 1.910e-1 against
+1.636641, 11.7 percent of it; the served-table deviation 0.6209234, 1.669 percent relative), the
+demo 302.6 s and 1.37 GB peak RSS for 400 points (+2838.2 kB per point for BOTH handle kinds,
++2694.5 the S2 one-kind figure), the served lambda*(t) 33.44696227577705 -> 36.58917667310354. The
+ABI decision: NO BUMP -- condition (a) is FALSE (the every-step resolve measures 1145.4 s <= the
+1800 s "in minutes" reading) and (b) is FALSE (the k = 4 staleness 0.1909514 is 11.7 percent of
+its 1.636641 bound), so neither pre-registered condition holds and the cadence lever (3.79x)
+suffices at the frozen scale. The authority is the S3 exit record in the note's sec 6 (the full
+evidence, the ten-item quoting list, the deferred surface). Operational: the family runs serially,
+no concurrent MPI jobs, ONE ENV PER SHELL; a script edit needs the re-configure (`configure_file`
+COPYONLY) and a `cmp` of the copy.
+
+S3a (T-lambda) is CLOSED (2026-10-26): the temperature-dependent phase conductivities under
+the amended contract (`docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md`, council-reviewed 2026-10-25,
+its nine must-fixes folded). P1 the ABI v1->v2 bump (`alouette-micro/2`, alouette `c0d33f0`;
+SLOTH `cb9387c` + the stamp remediation `f3d33a1`): the case matrix, the property-field query
+with M6's band/fallback counts transferred, the per-point tau readback, the zero-selector
+refusal, ABM refused, T0 byte-identical (the archive FNV intact, the 11/11 family green under
+v2). P2 the genuinely new fixture freeze + the named scale-separation screen, committed BEFORE
+any acceptance gate existed (candidate H: mean 0.60, band [4,7] at 64^2, k = 1, seeds 0-7,
+VoigtMixture recorded with its non-universality numbers; the screen PASS at induced
+4.35e-3/8.70e-3 vs the pre-registered 0.05; the k = 1 budget 393.5 s CONFIRMED vs the 1800 s
+limit, quoted per-machine). Run 1 FAILED as pre-registered (all 8 candidates under T0's
+inherited 5% drift floor) and the amendment removing the mis-scoped floor was reasoned and
+recorded BEFORE the freeze was committed -- the honest weak-signal record: the Voigt map
+dilutes T0's threshold sensitivity to 1.26-2.93%, and the weak signal is recorded, never
+attributed as microstructural feedback. P3 the manager's T-lambda mode (SLOTH `5aeb59b`,
+local only): the case-branched resolve through the ABI property query (no `read_field`, no
+SLOTH-side map), the coordinated whole-vector temperature refusal before mutation, the
+fingerprint/sidecar v2 pinning case/law/map and the per-point ACTUAL tau, the separate
+`gate_read_fixture_v2`, and the four gates `t.temperature_law/scaling/laminate/macro_anchor`
+-- all EXECUTED and independently reproduced at G3 (the anchor's through-flux
+-8037.2515599238 against the transcribed antiderivative -8037.0885114008, rel 2.03e-5 <= 1e-3,
+the error budget stated as quadrature + settle tail with the r/(1-r) ~ 25 amplification; the
+frozen-assembly shim 168192 bitwise queries; the served table bit-equal to the app-direct
+chain). The family is 15/15 (the 11 T0 gates + the four temperature gates, LABELS
+"2D ALOUETTE"; 258.47 s committed, 297.03 s under the oracle's load). The whole suites re-ran
+at close: native 160/160, `build-sloth` 143/143 (the coupling env), `build-mgis`
+re-configured/rebuilt 166/166 -- each the S3-close count +1 (`t.abi_v2`). The authority is the
+S3a exit record in the note's sec 6 (verified claim by claim at G4). S3b (T-feedback) opens
+behind S3a green: the five gates, the effective clock `r(T)` with A = 2400 K, `h_tau_max` at
+exp(4/7) @ 700 K, the replay-legs attribution, the heterogeneous-clock checkpoint metadata.
+
+S3b (T-feedback) is CLOSED (2026-10-25): the temperature-dependent effective clock delivered
+end to end behind the amended contract. The alouette side carries ONE tests-only commit
+(d57c56c, the seven case-3 ABI pins) and ZERO source change -- NO ABI bump; the v2 case-3
+surface was already complete. P1 the pre-registration: the h_tau refinement study
+first-order with NO plateau (C = 1.5707627846752479e-02, the 128-leg confirmation at a
+0.023 percent move); the pin h_tau_max = Delta_tau(700)/32 = 8.6464597286872822e-04 (a stated
+BUDGET choice), n_sub_max = 64; S = 2.0 recorded from the source; the schema-3 freeze COMPUTED
+and byte-reproducible with ZERO add_test; the pre-G1 amendment measuring the rehearsal
+control's taint (the original leg B at n_sub = 4 carried 46-59 percent of the signal; the
+amended protocol: leg B at a fixed 32, the B-side refinement measured, the original numbers
+preserved). P2 the manager mode: the case CARRIED never recomputed (the live point_tau
+readback the authority, no mirror); the shared micro_time_ case-scoped with micro_time()
+refusing under T_FEEDBACK; the fingerprint's clock tail (T0/T-lambda byte-identical); the
+sidecar TAG 3 with the exact-key contract (a missing key a loud MISMATCH -- must-fix 8
+closed). P3 the five gates: the family 22/22 (1024.41 s); THE ATTRIBUTION CLAIMS at 3/3
+comparison points (|D|/U = 1.133/1.620/1.643 at t = 20/40/60, the thin t=20 margin
+SE-dominated and on record); the phi-invariance bit-exact WITH a positive control; the
+resource cap deliberately triggered (96 > 64, transactional); the convergence order 0.974 at
+the same final time; the restart cross-rank per the identical-inputs rule (the file crossing
+bit-exact, the continuation at 1e-13); the parallel bit-exact at np 1/2/4 with the per-rank
+diversity. The applicative demo (the user's standing request): tests/Alouette/2D/demo_multiscale
+-- the 128-point FE2 showcase (the in-spinodal mean 0.30, the 2D patch IC, the .vti frames
+reader-verified), OpenMP+MPI ready (the hybrid honestly measured: no threading benefit at
+64^2), the t_feedback case at the scaled window (the hot end forms while the cold end lags
+3.0x behind -- the freeze's clock formula evaluated at the run's dt, the 9/19/32 ladder
+invariant), the --checkpoint/--restart pair, two smoke entries. G1/G2/G3 all attempt 1, no
+material findings; the suites at close unchanged (native 160/160, build-sloth 143/143,
+build-mgis 166/166), the SLOTH family 22/22. The authority is the S3b exit record in
+docs/DESIGN_SLOTH_COUPLING.md sec 6; S4 (Lane F) remains blocked on its re-scope.
+
+## Session handoff (the `handoff` agent)
+
+When a session ENDS (the user says so, or asks for the handoff), the orchestrator dispatches
+the `handoff` agent in WRITE mode with an inlined summary of the session's work; it writes
+`.opencode/HANDOFF.md` (gitignored session state, never committed). When a session STARTS (a
+fresh session, or the user asks to resume), the orchestrator dispatches it in READ mode and
+uses its briefing before planning any work. The handoff structure: the objective and
+acceptance criteria; the current state (branches, trees, what is not ours); the decisions and
+their rationale; the tests and their exact results; the failed approaches; the remaining work
+and the NEXT CONCRETE STEP; the verified facts marked apart from the assumptions.
