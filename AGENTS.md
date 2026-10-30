@@ -40,8 +40,8 @@ gates -- the S0 plumb pair `t.communicator_isolation`/`t.coordinated_refusal`, t
 S3a `t.abi_v2` -- plus the six fission-gas stage-5 gates `three_d` /
 `rank_invariance_{1,2,4}` / `checkpoint` / `cli`; the MGIS entries do not exist under
 `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a separate
-`build-mgis/`) re-run at the 2026-10-30 merges: expect 172 (the 166 plus the six MGIS
-gates). Zero
+`build-mgis/`) was re-configured, rebuilt and re-run at the 2026-10-30 merges:
+**172/172** (123 serial + 49 mpi; the 166 plus the six MGIS gates). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
 - **The SLOTH multiscale coupling IS on this branch now**: merged from
