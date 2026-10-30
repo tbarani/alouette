@@ -38,8 +38,9 @@ audit-fix gates + the seven fission-gas gates (merged from `aagesen-uo2`) + the 
 fission-gas stage-5 gates `three_d` / `rank_invariance_{1,2,4}` / `checkpoint` / `cli`
 (`fission_gas.python` was already in the 153); the MGIS entries
 do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a
-separate `build-mgis/`) was 152/152 at the M6 close and has NOT been re-configured or re-run
-since: rebuild it and expect 165 before quoting a number for it. Zero
+separate `build-mgis/`) was re-configured, rebuilt and re-run at the stage-5 close
+(2026-10-30, against the env reinstalled under `school_milano/spack`): **165/165**
+(119 serial + 46 mpi; the 159 plus the six MGIS gates). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
