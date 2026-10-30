@@ -43,6 +43,13 @@ separate `build-mgis/`) was re-configured, rebuilt and re-run at the stage-5 clo
 (119 serial + 46 mpi; the 159 plus the six MGIS gates). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
+- **The SLOTH multiscale coupling is NOT on this branch.** It lives on branch
+  `sloth-coupling` (its design docs, the frozen C ABI
+  `include/alouette/coupling/alouette_micro.h`, and its `t.*` gates — nothing of it is
+  on `main`), and since 2026-10-29 the coupling layer itself is owned by the separate
+  `guepier` repo (`/home/tommy/projects/guepier`); remaining multiscale work (Lane F,
+  S5) is tracked in guepier's handoff, not here.
+
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
 - **M2.** heFFTe pencil decomposition. `np ∈ {1,2,4,8}` reproduce the M1 serial anchors
@@ -223,9 +230,8 @@ recipe below remains the record of what it does, and the fallback:
 
 ```bash
 # One-time per shell: write the env-activation script.
-SPACK=/home/tommy/project_bis/spack/bin/spack
-# The `-e -d <dir> env activate --sh` form errors on spack 1.0.1; the working form
-# is `env activate -d <dir> --sh` (notice the flag order).
+SPACK=/home/tommy/school_milano/spack/bin/spack   # 1.1.0; was project_bis until 2026-10-29
+# The working form is `env activate -d <dir> --sh` (notice the flag order).
 $SPACK env activate -d /home/tommy/projects/alouette --sh > /tmp/alouette_env.sh
 
 # In each build/test shell, source it AND export CMAKE_PREFIX_PATH to the env view.
@@ -236,7 +242,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 153 tests, ~15 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 159 tests, ~12 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -249,9 +255,9 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
 
 - **The MGIS variant (M5, `ALOUETTE_WITH_MGIS`)**: a SEPARATE tree —
   `cmake -S . -B build-mgis -DCMAKE_BUILD_TYPE=Release -DALOUETTE_WITH_MGIS=ON && cmake --build build-mgis -j8` —
-  then the same two-phase suite there (152 entries at the M6 close; the fission-gas work
-  adds seven, so a fresh configure gives 159: the six MGIS gates plus the rest, the four
-  behaviours compiled at build time). The default tree stays OFF (153; OFF means
+  then the same two-phase suite there (165 entries: the 159 of the default tree plus
+  the six MGIS gates; the four behaviours compile at build time; measured 165/165 at
+  the stage-5 close, 2026-10-30). The default tree stays OFF (OFF means
   nothing — no materials/, no behaviours, no MGIS ctest entries).
   `./scripts/report_m5.sh [build-dir]` writes `m5_results.json` for either tree.
 
@@ -691,7 +697,10 @@ Run the demo *outside* the spack env (or from the project root) so output lands 
 `./out_spinodal`; under ctest it lands in `build/tests/`. The CLI (built at
 `build/src/alouette`) does the same with
 `./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json --steps 2000 --dt 0.05
---snapshot-every 50 --out out`.
+--snapshot-every 50 --out out`. The hand-written fission-gas model has its own command
+(stage 5, `src/cli/fission_gas_run.cxx`):
+`./build/src/alouette fission_gas_run --params <json> --steps N --dt dt --out out`
+(gate `fission_gas.cli`).
 
 A grand-potential run also writes `mu` into the same frames, so the recovered chemical
 potential is visible in ParaView rather than only in the terminal:
