@@ -36,3 +36,5 @@ spack:
   - py-numpy
   - py-mpi4py
   view: true
+  config:
+    connect_timeout: 60

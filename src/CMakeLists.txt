@@ -155,7 +155,10 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
                                      "${ALOUETTE_FISSION_INTERP_H}")
 
 # Executable ---------------------------------------------------------------
-add_executable(alouette cli/main.cxx)
+# fission_gas_run.cxx is the stage-5 fission-gas command's own TU
+# (docs/DESIGN_STAGE5_MULTID.md); main.cxx dispatches to it before its own
+# Runtime::init.
+add_executable(alouette cli/main.cxx cli/fission_gas_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.

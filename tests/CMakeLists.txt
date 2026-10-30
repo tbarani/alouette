@@ -574,6 +574,52 @@ add_dependencies(test_fission_gas_bubble alouette_core)
 add_test(NAME fission_gas.bubble_gb COMMAND test_fission_gas_bubble)
 set_tests_properties(fission_gas.bubble_gb PROPERTIES TIMEOUT 600)
 
+# --- stage 5 (docs/DESIGN_STAGE5_MULTID.md) -------------------------------
+# three_d: the 3D MMS and the exact 3D planar interface, np = 1.
+add_executable(test_fission_gas_three_d test_fission_gas_three_d.cxx)
+target_link_libraries(test_fission_gas_three_d PRIVATE alouette_core)
+add_dependencies(test_fission_gas_three_d alouette_core)
+add_test(NAME fission_gas.three_d COMMAND test_fission_gas_three_d)
+set_tests_properties(fission_gas.three_d PROPERTIES TIMEOUT 600)
+
+# The rank-invariance trio: the np=1 anchor writes anchor.h5 + the hexfloat
+# report (FIXTURES_SETUP); the np=2/4 entries load the anchor as the gather
+# and memcmp their local slabs against it (FIXTURES_REQUIRED, RUN_SERIAL
+# because they read the same directory -- the m4.rank_invariance pattern).
+add_executable(test_fission_gas_rank_invariance
+               test_fission_gas_rank_invariance.cxx)
+target_link_libraries(test_fission_gas_rank_invariance PRIVATE alouette_core)
+add_dependencies(test_fission_gas_rank_invariance alouette_core)
+add_test(NAME fission_gas.rank_invariance_1
+  COMMAND test_fission_gas_rank_invariance
+          ${CMAKE_CURRENT_BINARY_DIR}/fission_gas_rank --anchor)
+set_tests_properties(fission_gas.rank_invariance_1 PROPERTIES
+  FIXTURES_SETUP fission_gas_rank_anchor TIMEOUT 300 LABELS mpi)
+foreach(np 2 4)
+  add_test(NAME fission_gas.rank_invariance_${np}
+    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+            $<TARGET_FILE:test_fission_gas_rank_invariance>
+            ${CMAKE_CURRENT_BINARY_DIR}/fission_gas_rank)
+  set_tests_properties(fission_gas.rank_invariance_${np} PROPERTIES
+    FIXTURES_REQUIRED fission_gas_rank_anchor RUN_SERIAL TRUE
+    TIMEOUT 600 LABELS mpi)
+endforeach()
+
+# checkpoint: the five-field restart, 2D and 3D, bit-identical, np = 1.
+add_executable(test_fission_gas_checkpoint test_fission_gas_checkpoint.cxx)
+target_link_libraries(test_fission_gas_checkpoint PRIVATE alouette_core)
+add_dependencies(test_fission_gas_checkpoint alouette_core)
+add_test(NAME fission_gas.checkpoint COMMAND test_fission_gas_checkpoint)
+set_tests_properties(fission_gas.checkpoint PROPERTIES TIMEOUT 600)
+
+# cli: the fission_gas_run command's 2D and 3D frames through the real VTK
+# reader, the seven derived arrays, the bit-exact restart leg and the
+# config refusal.
+add_test(NAME fission_gas.cli
+  COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_fission_gas_cli.sh
+          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(fission_gas.cli PROPERTIES TIMEOUT 600)
+
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
 # np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently
