@@ -272,7 +272,10 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
   `out_*` directories land there (gitignored). Every example has a Python mirror
   (`<name>.py`, same directory); those run as
   `PYTHONPATH=$PWD/build/python python examples/NN_*/<name>.py` from the repo
-  root, and the single `examples.python_smoke` ctest rot-checks them.
+  root, and the single `examples.python_smoke` ctest rot-checks them (it runs each
+  mirror with its CWD in `build/tests/examples_smoke_scratch/<name>/`, so the smoke
+  never litters the repo root with `out_*`; run a mirror by hand from the root for
+  the documented `./out_*` location).
 - **Python (M8)**: the binding builds by default (`ALOUETTE_BUILD_PYTHON=ON`;
   a hard error when pybind11 is missing, a clean skip when the option is OFF).
   Its tests are the `m8.*` ctest entries plus `examples.python_smoke`; run a
