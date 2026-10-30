@@ -32,16 +32,26 @@ microstructure input (the Mérope path, pre-M5) is implemented, gated and bound 
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 160/160 in the default tree (the
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 166/166 in the default tree (the
 two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18 audit-fix
 gates + the seven fission-gas gates (merged from `aagesen-uo2`) + the seven SLOTH-coupling
 gates -- the S0 plumb pair `t.communicator_isolation`/`t.coordinated_refusal`, the S0 ABI pair
 `t.abi`/`t.abi_guard_pairing`, the S1 `t.offline_batch`, the S3 `t.monotone_schedule`, the
-S3a `t.abi_v2`; the MGIS entries do not exist under `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree
-(`ALOUETTE_WITH_MGIS=ON`, a separate `build-mgis/`) was re-configured, rebuilt and re-run at
-the S3a close: 166/166 (the S3-close 165 plus `t.abi_v2`; the `build-sloth` coupling-env
-non-Python suite is 143/143). Zero
+S3a `t.abi_v2` -- plus the six fission-gas stage-5 gates `three_d` /
+`rank_invariance_{1,2,4}` / `checkpoint` / `cli`; the MGIS entries do not exist under
+`ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a separate
+`build-mgis/`) re-run at the 2026-10-30 merges: expect 172 (the 166 plus the six MGIS
+gates). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
+
+- **The SLOTH multiscale coupling IS on this branch now**: merged from
+  `sloth-coupling` on 2026-10-30 (`a82a077`) -- the frozen C ABI
+  `include/alouette/coupling/alouette_micro.h` (v2), its `t.*` gates, and the design
+  docs. The FE² driver app is NOT here: since 2026-10-29 it lives in the separate
+  `guepier` repo (`/home/tommy/projects/guepier`), which pins alouette `d6a8790` /
+  ABI v2 and builds `alouette_core` with `-DALOUETTE_BUILD_PYTHON=OFF
+  -DBUILD_SHARED_LIBS=ON` -- keep the ABI header byte-stable and that build working.
+  Remaining multiscale work (Lane F, S5) is tracked in guepier's handoff.
 
 - **M1.** 2D serial CH + multi-OP AC, stabilized semi-implicit, codegen free energies. All
   six gates closed, including the PFHub BM1(a) regression (`docs/DEVELOPMENT_PLAN.md` §9).
@@ -165,7 +175,11 @@ this reason.
 
 - `libfftw3-dev` is absent and `sudo` needs a password. spack is the dependency manager; never
   plan on apt.
-- spack 1.0.1 lives at `/home/tommy/project_bis/spack` (not on PATH). Envs are created under
+- spack lives at `/home/tommy/school_milano/spack` (1.1.0, not on PATH; set
+  `ALOUETTE_SPACK_ROOT` or rely on `envAlouette.sh`'s fallback). The old
+  `/home/tommy/project_bis/spack` was deleted on 2026-10-29 and the alouette env was
+  reinstalled under `school_milano/spack` the same day; the old `.spack-env/view`
+  symlinks pointed into the deleted store and were regenerated. Envs are created under
   `spack/var/spack/environments/`.
 - **spack 1.0 YAML gotchas**, both of which cost time: a trailing colon makes a spec
   `{'cmake@3.28': None}` and fails schema validation. Write `- cmake@3.28`, no colon. Package
@@ -219,9 +233,8 @@ recipe below remains the record of what it does, and the fallback:
 
 ```bash
 # One-time per shell: write the env-activation script.
-SPACK=/home/tommy/project_bis/spack/bin/spack
-# The `-e -d <dir> env activate --sh` form errors on spack 1.0.1; the working form
-# is `env activate -d <dir> --sh` (notice the flag order).
+SPACK=/home/tommy/school_milano/spack/bin/spack   # 1.1.0; was project_bis until 2026-10-29
+# The working form is `env activate -d <dir> --sh` (notice the flag order).
 $SPACK env activate -d /home/tommy/projects/alouette --sh > /tmp/alouette_env.sh
 
 # In each build/test shell, source it AND export CMAKE_PREFIX_PATH to the env view.
@@ -232,7 +245,7 @@ export CMAKE_PREFIX_PATH=/home/tommy/projects/alouette/.spack-env/view:$CMAKE_PR
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # rm -rf build only if stale
 cmake --build build -j8
-cmake --build build --target run-ctest           # the DEFAULT suite run: 153 tests, ~15 min
+cmake --build build --target run-ctest           # the DEFAULT suite run: 159 tests, ~12 min
 ```
 
 `run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
@@ -245,9 +258,9 @@ entries run sequentially — concurrent `mpirun` launches exhaust OpenMPI's slot
 
 - **The MGIS variant (M5, `ALOUETTE_WITH_MGIS`)**: a SEPARATE tree —
   `cmake -S . -B build-mgis -DCMAKE_BUILD_TYPE=Release -DALOUETTE_WITH_MGIS=ON && cmake --build build-mgis -j8` —
-  then the same two-phase suite there (152 entries at the M6 close; the fission-gas work
-  adds seven, so a fresh configure gives 159: the six MGIS gates plus the rest, the four
-  behaviours compiled at build time). The default tree stays OFF (153; OFF means
+  then the same two-phase suite there (165 entries: the 159 of the default tree plus
+  the six MGIS gates; the four behaviours compile at build time; measured 165/165 at
+  the stage-5 close, 2026-10-30). The default tree stays OFF (OFF means
   nothing — no materials/, no behaviours, no MGIS ctest entries).
   `./scripts/report_m5.sh [build-dir]` writes `m5_results.json` for either tree.
 
@@ -687,7 +700,10 @@ Run the demo *outside* the spack env (or from the project root) so output lands 
 `./out_spinodal`; under ctest it lands in `build/tests/`. The CLI (built at
 `build/src/alouette`) does the same with
 `./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json --steps 2000 --dt 0.05
---snapshot-every 50 --out out`.
+--snapshot-every 50 --out out`. The hand-written fission-gas model has its own command
+(stage 5, `src/cli/fission_gas_run.cxx`):
+`./build/src/alouette fission_gas_run --params <json> --steps N --dt dt --out out`
+(gate `fission_gas.cli`).
 
 A grand-potential run also writes `mu` into the same frames, so the recovered chemical
 potential is visible in ParaView rather than only in the terminal:
@@ -1164,17 +1180,26 @@ the review: it found a live bug that five gates missed, and says why.
   `build/src/generated/` via `src/CMakeLists.txt`. The model is
   hand-written (`include/alouette/models/FissionGas.h` +
   `src/models/FissionGas.cxx`): a new KIND of PDE is a class, not a JSON.
-  It is NOT in the free-energy registry and is not exposed from the CLI (the
-  Python binding exists; see the gates bullet below).
+  It is NOT in the free-energy registry; it is exposed from the CLI by its
+  own `fission_gas_run` command and from Python (see the gates bullet below).
 - The gates are `fission_gas.{thermodynamics,interpolation,gates,interface,bubble_gb,python,codegen_baseline}`
-  (`ctest -R fission_gas`). Stage 4 is implemented (the planar interface
-  energy, the third phase, the width convergence, and the 2D bubble on a
-  grain boundary); `docs/DESIGN_STAGE4_INTERFACE.md` has the measured
-  numbers and the open list. The model is bound as `alouette.FissionGas`
-  (the constructor's defaults ARE `kim_parameters(1)`, pinned by the C++
-  factory gate G0); `fission_gas.python` compares a serial Python run BYTE
-  for byte against `tests/test_fission_gas_anchor.cxx`. The CLI does not
-  run it yet (stage 5). The model's `derived_field` is COLLECTIVE (it
+  (`ctest -R fission_gas`). Stages 4 AND 5 are implemented: stage 4 (the
+  planar interface energy, the third phase, the width convergence, and the
+  2D bubble on a grain boundary; `docs/DESIGN_STAGE4_INTERFACE.md` has the
+  measured numbers and the open list) and stage 5 (2026-10-30,
+  `docs/DESIGN_STAGE5_MULTID.md`): `fission_gas.three_d` (the 3D MMS and the
+  exact 3D planar interface), `fission_gas.rank_invariance_{1,2,4}` (the
+  pinned 32x32x4 problem, fields bit-exact against the np=1 checkpoint
+  anchor, lyapunov to 1e-12, the local z extent asserted 1 at np=4),
+  `fission_gas.checkpoint` (the five-field restart bit-identical, 2D and
+  3D), and `fission_gas.cli` (the `alouette fission_gas_run --params <json>`
+  command in its own TU, `src/cli/fission_gas_run.cxx`: 2D and 3D frames
+  through the real VTK reader, the seven derived arrays, the bit-exact
+  restart leg, the unknown-key refusal). The model is bound as
+  `alouette.FissionGas` (the constructor's defaults ARE
+  `kim_parameters(1)`, pinned by the C++ factory gate G0);
+  `fission_gas.python` compares a serial Python run BYTE for byte against
+  `tests/test_fission_gas_anchor.cxx`. The model's `derived_field` is COLLECTIVE (it
   reduces through the `guarded_cells` helper on every call, unlike the
   generated models'): call it on every rank and branch only around the USE
   of the result, or the job hangs the F07 way.
@@ -1423,6 +1448,14 @@ invariant), the --checkpoint/--restart pair, two smoke entries. G1/G2/G3 all att
 material findings; the suites at close unchanged (native 160/160, build-sloth 143/143,
 build-mgis 166/166), the SLOTH family 22/22. The authority is the S3b exit record in
 docs/DESIGN_SLOTH_COUPLING.md sec 6; S4 (Lane F) remains blocked on its re-scope.
+
+2026-10-29/30 addendum: the SLOTH-side branch `alouette-multiscale` was deleted
+(local and fork) after archiving (tag + 60 MB bundle, kept in the guepier repo), and
+the coupling layer moved into the standalone `guepier` app
+(`/home/tommy/projects/guepier`), which pins alouette `d6a8790` / ABI v2. On
+2026-10-30 the alouette side of the coupling (ABI header, `t.*` gates, docs) was
+merged into `main` from `sloth-coupling`; the remaining Lane F / S5 work is tracked
+in guepier's handoff, not here.
 
 ## Session handoff (the `handoff` agent)
 

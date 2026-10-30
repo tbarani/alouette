@@ -187,6 +187,13 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
 
 }  // namespace
 
+// The fission-gas driver is its own command in its own translation unit
+// (cli/fission_gas_run.cxx, docs/DESIGN_STAGE5_MULTID.md): it shares no code
+// with phase_field_run, so the M8 cli_reproduction gate's bit-for-bit
+// comparison of the free-energy driver is not at risk. It owns its own
+// Runtime init/finalize, so it is dispatched BEFORE this file's init.
+int fission_gas_run_main(int argc, char** argv);
+
 /**
  * \brief CLI entry point: parse the subcommand and arguments, then run.
  * \param argc Argument count, forwarded to alouette::Runtime::init.
@@ -195,6 +202,9 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
  *         reported on stderr rather than by throwing out of main.
  */
 int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]) == "fission_gas_run") {
+    return fission_gas_run_main(argc, argv);
+  }
   alouette::Runtime::init(argc, argv);
 
   int rc = 0;

@@ -27,7 +27,9 @@
 #   source envAlouette.sh build-mgis       # the ALOUETTE_WITH_MGIS=ON tree
 #
 #   spack is located as: $ALOUETTE_SPACK_ROOT/bin/spack (if set), else
-#   `spack` on PATH, else a checkout at $HOME/project_bis/spack.
+#   `spack` on PATH, else a checkout at $HOME/school_milano/spack, else the
+#   historical $HOME/project_bis/spack (deleted 2026-10-29; the alouette env
+#   was reinstalled under school_milano/spack the same day).
 #
 # WHAT IT DOES NOT DO. It does not install spack, concretize/install the
 # environment, or configure the build tree -- it prints soft hints when the
@@ -58,6 +60,8 @@ if [ -n "${ALOUETTE_SPACK_ROOT:-}" ] && [ -x "${ALOUETTE_SPACK_ROOT}/bin/spack" 
   _ALOUETTE_SPACK_BIN="${ALOUETTE_SPACK_ROOT}/bin/spack"
 elif command -v spack >/dev/null 2>&1; then
   _ALOUETTE_SPACK_BIN="$(command -v spack)"
+elif [ -x "${HOME}/school_milano/spack/bin/spack" ]; then
+  _ALOUETTE_SPACK_BIN="${HOME}/school_milano/spack/bin/spack"
 elif [ -x "${HOME}/project_bis/spack/bin/spack" ]; then
   _ALOUETTE_SPACK_BIN="${HOME}/project_bis/spack/bin/spack"
 else

@@ -1,7 +1,8 @@
 # Fission gas stage 5: 3D, MPI, registration, restart and output
 
 Base: tbarani/alouette, branch `aagesen-uo2`. Date: 2026-10-19. Status:
-design, before implementation.
+**implemented and gated (2026-10-30, branch `fission-gas-stage5`)**; the
+landing record is at the end of this note.
 
 The contract is `docs/DESIGN_AAGESEN_UO2.md`, whose stage 5 is "3D/MPI
 decomposition equivalence, one-plane local slabs, restart/output", and
@@ -259,3 +260,39 @@ and it is not a stage-5 gate.
 * Stage 6: the 2019's own parameter set, the coverage and saturation
   cases, and the Eq. (1) vs Eq. (23) question (resolved in stage 4: Eq.
   (23) is Eq. (1)'s derivative).
+
+## Landing record (2026-10-30)
+
+All six stage-5 entries are implemented and green on branch
+`fission-gas-stage5`; the suite is 159/159 in the default tree (153 + 6).
+
+- `fission_gas.three_d` (`tests/test_fission_gas_three_d.cxx`, np = 1): the
+  3D MMS with the mode (1,1,1) on L = (2 pi)^3, source built in the mu form
+  and converted exactly as the 2D gate (S_c = Va chi S_mu), 40 steps at dt
+  and dt/2, worst error and first-order ratio in [1.6, 2.5]; and the exact
+  gamma = 3/2 two-kink state on a 2048x4x4 grid (the same x resolution as
+  the 2D G1 gate, dx = xi/12.8): force against kappa eta'' cell by cell at
+  1e-10 relative, lyapunov/(2 Ly Lz) against (sqrt(2)/3) sqrt(kappa m) at
+  1e-9, one step stationary at 1e-10.
+- `fission_gas.rank_invariance_{1,2,4}`
+  (`tests/test_fission_gas_rank_invariance.cxx`): the pinned 32x32x4 problem
+  (the nondimensional set, phases 3 so five fields, the IC a function of the
+  GLOBAL index), 20 steps at dt = 1e-2. The np = 1 entry writes
+  `anchor.h5` plus a hexfloat report (FIXTURES_SETUP); the np = 2/4 entries
+  load the anchor into a second solver and memcmp the local slabs (bit-exact
+  passed on the first run), assert the local z extent is 1 at np = 4, and
+  compare lyapunov to 1e-12 relative. One fix during landing: the anchor's
+  hexfloat was parsed with stream extraction, which read 0 -- now strtod,
+  which parses C99 hexfloats.
+- `fission_gas.checkpoint` (`tests/test_fission_gas_checkpoint.cxx`, np = 1):
+  10 steps + save against 20 straight and 10+load+10, memcmp bit-identical,
+  on the 2D grid and on the 32x32x4 grid, clock and Lyapunov included.
+- `fission_gas.cli` (`scripts/check_fission_gas_cli.sh` driving
+  `alouette fission_gas_run`, `src/cli/fission_gas_run.cxx`, dispatched from
+  `main.cxx` before its Runtime::init so the free-energy driver is
+  untouched): 2D and 3D runs with the `bubble_gb` IC, frames verified with
+  the real VTK reader, all five fields plus the seven derived arrays present
+  in every frame, the restart leg (5 + checkpoint + 5 vs straight 10)
+  compared exactly on the hexfloat report, and an unknown params key refused
+  with exit 2. The params JSON defaults to `kim_parameters(grains)` with
+  named overrides; unknown keys are refused at every level.

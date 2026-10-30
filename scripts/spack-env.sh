@@ -22,7 +22,8 @@
 # so the M0 build works while the long-pole tfel/mgis build is still running.
 set -euo pipefail
 
-export SPACK_ROOT="${SPACK_ROOT:-/home/tommy/project_bis/spack}"
+# school_milano since 2026-10-29 (project_bis was deleted); the env was reinstalled there.
+export SPACK_ROOT="${SPACK_ROOT:-/home/tommy/school_milano/spack}"
 # shellcheck source=/dev/null
 source "$SPACK_ROOT/share/spack/setup-env.sh" >/dev/null 2>&1
 
