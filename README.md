@@ -1,5 +1,9 @@
 # Alouette
 
+<p align="center">
+  <img src="assets/alouette-logo-ocean.png" alt="Alouette — a lark with phase-field domains in Ocean colors" width="420">
+</p>
+
 Alouette is a Fourier-spectral solver for phase-field microstructure evolution and FFT-based
 homogenization, with MFront/MGIS constitutive behaviours.
 
