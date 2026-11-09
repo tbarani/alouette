@@ -2,73 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_coupling_abi_v2.cxx
- * \brief The ABI v2 gate: the case matrix, the law/interval refusals, the
+ * \brief The ABI v2 check: the case matrix, the law/interval refusals, the
  *        transactional macro-state contract, the micro-clock readback, the M6
  *        property query (the anti-mirror pin) and the case-3 substep/clock
  *        hardening pins.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. `alouette-micro/2` (docs/DESIGN_SLOTH_COUPLING_
- * TEMPERATURE.md sections 2.1, 3 and 4) adds a case selector, a set of law
- * fields, two exports and a case-gated macro-state contract. Every one of them
- * is a place where a plausible-looking wrong answer can hide:
- *
- * 1. THE SELECTOR IS REFUSED WHEN UNSET. A zero-initialized configuration is
- *    invalid (there is no implicit T0), and the temperature cases are refused
- *    on the thermal kind and on every model other than `spinodal_ch`. The
- *    message must name the selector, because a caller reading it has to know
- *    which integer to set.
- *
- * 2. THE WHOLE DECLARED LAW INTERVAL IS VALIDATED AT CREATE. The laws are
- *    smooth exponentials, so the endpoints bound the interval; a parameter set
- *    that only fails part-way through a macro run would be a refusal far too
- *    late. Each refusal is checked for its CODE and a distinguishing substring,
- *    and (case 4 onward) for the TRANSACTIONAL property: a refused call must
- *    leave the handle usable.
- *
- * 3. THE TAIL OF `set_macro_state` IS CASE-GATED. T0 keeps the v1 non-zero
- *    temperature refusal (ESTATE, "non-zero macro temperature"); the
- *    temperature cases accept an INCLUDING interval and refuse everything else;
- *    T-feedback additionally refuses an underflowed effective increment and a
- *    resource-cap violation HERE, before any mutation, with a request for a
- *    smaller macro step.
- *
- * 4. THE TAU READBACK IS THE ACTUAL SOLVER CLOCK. It is compared with an
- *    INDEPENDENT transcription of the clock law, and it must reset on
- *    set_microstructure: a commanded accumulation would pass a T0-only test and
- *    fail the moment r(T) varies.
- *
- * 5. THE ANTI-MIRROR PIN. The property query's field is compared BYTE FOR BYTE
- *    (memcmp) with a DIRECT in-test `PhaseFieldMap` + `compute` +
- *    `scalar_property` call. The test links `alouette_core`, so it calls M6
- *    itself: the pin is that the ABI went THROUGH M6, not around it. A
- *    re-implemented lever rule or a raw [0, 1] reading of the field is this
- *    repository's most expensive historical bug class (the M3 kernels), and a
- *    scaling-only check cannot catch it. The byte pin runs at T = T_ref, where
- *    both laws are exactly their reference values (exp(0) = 1), so the
- *    comparison pins the MAP rather than the exponential's last bit; the
- *    second query at a different in-interval temperature pins the rescaling,
- *    which is the half the ABI owns.
- *
- * 6. THE CASE-3 HARDENING PINS (S3b P1). The accepted advance's substep count
- *    is pinned by a PAIRED-HANDLE BIT COMPARISON: one handle reaches
- *    `n_sub_effective = 5` through `ceil(Delta_tau / h_tau_max)`, the other
- *    through its `n_sub` floor, and a third takes ONE substep as the teeth
- *    witness, so a regression that passed `config.n_sub` to `set_substeps`
- *    fails visibly instead of hiding behind a two-sided agreement. The two
- *    remaining `set_macro_state` refusals (a non-representable substep ceiling,
- *    a +inf effective increment) are pinned WITH the no-mutation contract: the
- *    refused call stores no state, and the next advance is the v1 "no macro
- *    state" refusal. The property query is pinned CASE-INVARIANT (the S3b
- *    manager resolves lambda* through exactly this query on a case-3 handle,
- *    and the clock configuration must not leak into the map), the checkpoint
- *    is pinned to carry the micro clock across a save/load, and T-lambda's
- *    clock is pinned to ignore the temperature (today only the SLOTH-side
- *    gates assert it).
- *
- * The gate is serial (the S0 handles are one rank per process), so it runs
- * without mpirun; the multi-rank aspects belong to
- * test_coupling_abi_guard_pairing.cxx.
  */
 #include "alouette/coupling/alouette_micro.h"
 
@@ -193,7 +131,7 @@ constexpr int kFeedbackAdvances = 3;
 /// launch cannot collide on it.
 constexpr const char* kScratchDirectory = "/tmp/opencode";
 
-/// The property map this gate drives: VoigtMixture, the production map of the
+/// The property map this check drives: VoigtMixture, the production map of the
 /// first new fixture (design section 3, stated there and not re-decided here).
 constexpr int kMapId = AL_MICRO_MAP_VOIGT_MIXTURE;
 /// The coexistence pair both the handle and the direct M6 call use.
@@ -775,7 +713,7 @@ void run_zero_arrhenius() {
 }
 
 /**
- * \brief The case-gated set_macro_state contract, including the transactional
+ * \brief The per-case set_macro_state contract, including the transactional
  *        property of every refusal.
  */
 void run_macro_state_matrix() {
@@ -1569,7 +1507,7 @@ void run_checkpoint_tau_round_trip() {
  * Two accepted advances of the same `dt` at two different temperatures must
  * add the SAME increment: case 2 applies `T` to the phase laws only, and the
  * v1 expression `Delta_tau = clock_scale * dt` is unchanged. The SLOTH-side
- * gates assert this through the manager; this is the ALOUETTE-side pin.
+ * checks assert this through the manager; this is the ALOUETTE-side pin.
  */
 void run_t_lambda_clock_invariance() {
   alouette_micro* handle =
@@ -1621,7 +1559,7 @@ int main() {
   MPI_Init(nullptr, nullptr);
 
   static_assert(ALOUETTE_MICRO_ABI_VERSION == 2,
-                "this gate pins ABI version 2; a bump needs a new gate");
+                "this check pins ABI version 2; a bump needs a new check");
   check(std::string(alouette_micro_version()) == "alouette-micro/2",
         std::string("the version string is not the ABI integer's: ") +
             alouette_micro_version());
@@ -1649,7 +1587,7 @@ int main() {
   if (g_failures == 0) {
     std::printf(
         "PASS: the ABI v2 contract (case matrix, law/interval refusals, "
-        "macro-state gating, tau readback, the anti-mirror property pin, the "
+        "macro-state checking, tau readback, the anti-mirror property pin, the "
         "case-3 substep/clock hardening pins)\n");
     return 0;
   }

@@ -4,37 +4,6 @@
  * \file test_m3_interface.cxx
  * \brief Test F: the equilibrium interface, at analytic values.
  * \author Tommaso Barani
- *
- * Gate 1's remaining half (docs/DEVELOPMENT_PLAN.md): two-phase coexistence with
- * a UNIFORM mu and an interface profile that matches the analytic one.
- *
- * The analytic values for free_energies/kks_two_phase.json. With
- * g(phi) = phi^2 (1-phi)^2, kappa = 2 and W = 1:
- *
- *   profile   the kink of  W g'(phi) = kappa phi''  is the LOGISTIC
- *                 phi(x) = 1 / (1 + exp(-(x - x0)/w)),   w = sqrt(kappa/2W) = 1
- *             (not a tanh: the tanh belongs to the (phi^2-1)^2 well)
- *   energy    sigma = sqrt(2 kappa W) * int_0^1 sqrt(g) dphi = sqrt(2 kappa W)/6
- *                 = sqrt(4)/6 = 1/3
- *
- * The energy is measured through the FIRST INTEGRAL rather than by
- * differentiating the profile: at equilibrium (kappa/2)(phi')^2 = W g(phi), so
- *
- *   sigma = int [ (kappa/2)(phi')^2 + W g ] dx = int 2 W g dx
- *
- * which needs only g(phi) and a quadrature -- no numerical derivative, so the
- * measurement does not inherit a differentiation error.
- *
- * Two configurations:
- *   A  the EXACT equilibrium profile. The solver must PRESERVE it: mu uniform at
- *      mu*, sigma at 1/3, profile unchanged. A sign error, a wrong kappa/W
- *      calibration, or a broken coupling all make it drift.
- *   B  a profile of the WRONG width. It must RELAX TOWARDS the analytic one, and
- *      sigma must approach 1/3. This is the test that the dynamics, not just the
- *      initial condition, are right.
- *
- * Periodic domain with TWO interfaces, so the configuration is genuinely
- * periodic and the periodic spectral operators are exercised honestly.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -235,7 +204,7 @@ int run() {
     std::printf("  max |mu - mu*| = %.6e   phi(x1) = %.12g\n", a.mu_dev,
                 a.phi_at_x1);
   }
-  // GATED: the things that are TRUE and must stay true.
+  // CHECKED: the things that are TRUE and must stay true.
   check("sigma at t=0 (the profile IS the kink) matches sqrt(2 kW)/6", a0.sigma,
         kSigma, 1e-4);
   check("sigma stays within a loose band of sqrt(2 kappa W)/6", a.sigma, kSigma,
@@ -243,7 +212,7 @@ int run() {
   check_true("mass (c) conserved to machine precision while it evolves",
              std::abs(a.c_mean - a.c_mean0) < 1e-12);
 
-  // The local-equilibrium property, now GATED. It used to fail badly -- mu
+  // The local-equilibrium property, now CHECKED. It used to fail badly -- mu
   // drifted by 0.4 -- because the generated c_eq(phi) was missing a
   // parenthesis, so mu was recovered 0.4 away from its true value. One bug, and
   // it also broke the transport test's coupled case. See finding O9.
@@ -271,9 +240,9 @@ int run() {
              std::abs(b1.sigma - kSigma) < std::abs(b0.sigma - kSigma));
   check_true("and gets close to it", std::abs(b1.sigma - kSigma) < 3e-2);
   // While a wrong-width profile RELAXES the system is not at equilibrium, so mu
-  // is not required to be uniform -- it must merely stay bounded. The gate is
+  // is not required to be uniform -- it must merely stay bounded. The check is
   // therefore on the order of the perturbation, not on machine precision. (The
-  // equilibrium case above IS gated tightly; this one is not the same claim.)
+  // equilibrium case above IS checked tightly; this one is not the same claim.)
   if (rank == 0) {
     std::printf("  max |mu - mu*| during relaxation = %.6e\n", b1.mu_dev);
   }

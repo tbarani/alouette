@@ -7,141 +7,8 @@
  *        optionally with the same solve driven by an MFront/MGIS behaviour
  *        (`--mgis <lib>:<behaviour>`).
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * M5 is not a time integrator either. `alouette::homogenization::mechanics::
- * MechanicsCell` solves the STEADY periodic tensor cell problem
- *
- * \verbatim
- *   div( C(x) : eps(x) ) = 0 ,   <eps> = E ,
- *   C*_{ij,kl} = < sigma_ij >   for the applied unit strain load E = e_kl ,
- * \endverbatim
- *
- * on the same c2c pencil-decomposed grid as the rest of the code (2D is
- * Nz = 1, with the generalized-plane-strain component set: all six TFEL
- * components are carried, eps_zz is pinned to zero, and at kz = 0 the
- * in-plane {xx, yy, xy} and anti-plane {xz, yz} blocks decouple), by the
- * direct Lippmann-Schwinger fixed point in STRAIN form
- *
- * \verbatim
- *   sigma^k   = C(x) : eps^k                    (the local law, pointwise)
- *   tau^k     = sigma^k - C0 : eps^k            (the polarisation)
- *   eps^{k+1} = E - G'0 * tau^k                 (one FFT pair)
- * \endverbatim
- *
- * accelerated by core::Anderson AA(5) on the fixed-point residual. The Green
- * operator is Willot's HEX1 (the exact inverse of the 7-point scheme, so the
- * fixed point IS the discrete network); the reference C0 is the
- * per-component midpoint of the voxel extremes (design note D4); the
- * stopping monitor is the SPECTRAL stress divergence (physical units,
- * kind-independent). There is no dealiasing: the fixed point IS the
- * definition of the discrete problem (D5).
- *
- * The seven-step skeleton of examples/README.md is kept where it applies and
- * says so where it does not:
- *
- *   1. model    N/A in the JSON sense -- the "model" here is the stiffness
- *               field C(x). The built-in path takes per-voxel (lambda, mu)
- *               fields; the `--mgis` path takes a LocalLaw implementation
- *               (materials::MgisLaw) that evaluates the stress per voxel
- *               from a compiled MFront behaviour. Neither is a codegen free
- *               energy and no JSON is involved.
- *   2. grid     the GLOBAL box, SpectralGrid2D(64, 64, 64, 64), h = 1.
- *   3. solver   MechanicsCell(grid, comm, lambda, mu): WillotHEX1 operator,
- *               midpoint reference, Anderson on. It owns its own FFT backend
- *               (as the integrator and the M4 ThermalCell do) and does NOT
- *               touch time/.
- *   4. initial state  set_applied_strain(E) resets the iterate to eps = E; a
- *               deterministic zero-mean perturbation then puts it OFF the
- *               answer, so the iteration has to FIND the solution (the
- *               noisy-iterate discipline every m5 gate uses).
- *   5. output   N/A: this example prints and writes no files. There is no
- *               time axis to write frames along, and the interesting object
- *               is the 6x6 table, which ParaView cannot show.
- *   6. time loop  N/A -- solve(max_iter, eta_tol) runs the fixed-point
- *               iteration until the monitor reaches eta_tol.
- *   7. final report  the 6x6 C*, the per-load convergence evidence, and --
- *               under `--mgis` -- the two tables side by side with their
- *               entry-wise differences and worst deviation.
- *
- * THE FIXTURE
- * -----------
- * A two-phase disk on 64x64 cells, the m5 characterization fixture: radius
- * `64 sqrt(0.25/pi)` cells centred (32, 32), the cell-CENTRE raster rule, and
- * the Willot phase table (lambda, mu) = (0.4, 0.4) / (4, 4) -- nu = 0.25 on
- * both phases, contrast 10. The raster realises 1020/4096 inclusion voxels,
- * which the example MEASURES (a global reduction) and prints rather than
- * claiming the nominal 25 % (the reference must come from the same
- * bookkeeping as the thing measured). The five unit loads are the 2D
- * generalized plane-strain set {xx, yy, xy, xz, yz}; the zz load is refused
- * by the driver (eps_zz == 0 is a constraint, not an unknown).
- *
- * THE `--mgis` PATH
- * -----------------
- * The same fixture is solved a second time through
- * `alouette::materials::MgisLaw`: one MFront behaviour library, one MGIS
- * manager whose integration points ARE the slab's voxels (1:1, borrowed
- * buffers), driven through the LocalLaw seam. The (lambda, mu) phases are
- * converted per voxel to the Elasticity behaviour's material properties,
- * `YoungModulus` and `PoissonRatio` (`young = mu (3 lambda + 2 mu)/(lambda +
- * mu)`, `nu = lambda/(2 (lambda + mu))` -- both phases have nu = 0.25), and
- * the solve runs under the Tridimensional hypothesis, which on a 2D slab is
- * the generalized-plane-strain carrier the cell uses (the anti-plane loads
- * stay expressible; MGIS's PlaneStrain conjecture cannot carry them and is
- * refused by the adapter). The pseudo-time step is 1 (the behaviour is
- * rate-independent) and the Temperature external state variable is a
- * constant 293.15 K (MFront declares it on every behaviour; MGIS throws at
- * the first integration without it).
- *
- * C0 is EXPLICIT on the law path and pinned to the same midpoint the direct
- * path derives automatically (a law has no voxel moduli to read one from,
- * design note D4): with both paths on the same reference, the two tables
- * differ by floating-point only, and the example prints their entry-wise
- * difference with its worst value. Both paths run the SAME fixture and the
- * SAME deterministic perturbation, so the comparison is a test of the law,
- * not of the starting point.
- *
- * UNDER `ALOUETTE_WITH_MGIS=OFF`
- * -----------------------------
- * `--mgis` is REFUSED with a message naming the flag and the build option,
- * the built-in path runs unchanged, and the process exits 0: the refusal is
- * informative, not an error (design note D10/D14 -- the frontend exists in
- * both builds, the behaviour path only in the ON one). A MALFORMED
- * `<lib>:<behaviour>` value is a usage error in EITHER build and exits 2.
- *
- * SPMD SAFETY AT ANY np
- * ---------------------
- * The cell builds its own FFT backend internally, so where this rank's slab
- * is cannot be asked before construction. The factory below is the one the
- * cell itself uses, and for fixed (extents, communicator) it is
- * deterministic (`choose_proc_grid` + `split_world`), so a probe of the same
- * kind returns the decomposition the cell will build; the direct path's
- * constructor compares the fields' local extents with its own backend's box
- * and throws on a mismatch, so a drift is loud, never a silently misindexed
- * solve. Every value written into the slabs is a function of the GLOBAL
- * index (`low + local`), the perturbation is a function of the global index,
- * and the reduction (the inclusion count) is one MPI_Allreduce over the full
- * grid -- house rule 8. The 2D ceiling is np <= min(Nx, Ny) = 64.
- *
- * RUN IT
- * ------
- * \verbatim
- *   ./build/examples/mechanics_cell
- *   ./build/examples/mechanics_cell --mgis \
- *       $PWD/build/behaviours/Elasticity/src/libBehaviour.so:Elasticity
- *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/mechanics_cell
- * \endverbatim
- * The behaviour name is the one declared inside the library (Elasticity),
- * and the library path is whatever mfront wrote -- the build tree's
- * `build/behaviours/<Name>/src/` (design note D11, the absolute-path
- * discovery). If the loader cannot find the MFront/MGIS shared objects,
- * prefix `LD_LIBRARY_PATH=$PWD/.spack-env/view/lib` (same D11 note).
- *
- * The gated versions of the same solves are `tests/test_m5_*.cxx` (ctest
- * entries `m5.*`, plus `m5.mgis_elastic` under ALOUETTE_WITH_MGIS=ON): this
- * example prints, the tests assert.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -216,11 +83,11 @@ constexpr double kPi = 3.14159265358979323846;
 /// 2 pi; same reason.
 constexpr double kTwoPi = 6.283185307179586;
 
-/// Convergence tolerance on the monitor eta (the m5 disk gates'
+/// Convergence tolerance on the monitor eta (the m5 disk checks'
 /// pre-registered value; the monitor is 1/length-dimensional and h = 1
 /// here, so tolerances are quoted as h = 1 numbers).
 constexpr double kEtaTol = 1e-8;
-/// Outer-iteration budget per solve (the m5 gates' value; the disk fixture
+/// Outer-iteration budget per solve (the m5 checks' value; the disk fixture
 /// converges far below it).
 constexpr int kMaxIter = 20000;
 
@@ -553,7 +420,7 @@ double lame_to_poisson(double lambda, double mu) {
  * measured entry -- 6 stress rows x 5 load columns -- beside its
  * counterpart, then the worst absolute deviation and the deviation
  * normalised by the table's own scale (the dedicated-scheme dimensioning
- * the m5.symmetry gate uses: an absolute bound alone is meaningless when
+ * the m5.symmetry check uses: an absolute bound alone is meaningless when
  * the entries span orders of magnitude, and a pure relative bound is
  * ill-posed on the structural zeros). Rank-0 only (the caller guards).
  *

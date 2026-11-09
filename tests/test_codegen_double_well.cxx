@@ -2,19 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_codegen_double_well.cxx
- * \brief M0 gate (codegen), updated to the M1 multi-field Model API: the generated
+ * \brief M0 check (codegen), updated to the M1 multi-field Model API: the generated
  *         `FreeEnergy_double_well_ch` Model produces the correct bulk derivative and
  * \author Tommaso Barani
- *
- * linear/nonlinear spectral symbols.
- *
- * The M0 substance is preserved: the generated d(f)/d(phi) matches the
- * closed form phi^3 - phi to machine precision. Because the field is
- * conserved (Cahn-Hilliard), Model::explicit_rhs returns the *local* density
- * df/dphi and the Laplacian is carried by nonlinear_symbol(-k^2); the
- * deriv/linear-symbol pair is checked here.
- *
- * backend-agnostic.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

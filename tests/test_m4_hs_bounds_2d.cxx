@@ -2,73 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_hs_bounds_2d.cxx
- * \brief M4 gate `m4.hs_bounds_2d`: the 2D disk inclusion at contrasts
+ * \brief M4 check `m4.hs_bounds_2d`: the 2D disk inclusion at contrasts
  *        10 / 100 / 10^4 stays inside the 2D Hashin--Shtrikman bounds, for
  *        both applied loads, and the bound evaluator itself carries the
  *        `d = 1` / `d -> infinity` unit asserts.
  * \author Tommaso Barani
- *
- * Fixture (Willot's disk; design note section 6): 2D, Nx = Ny = 64, Nz = 1,
- * Lx = Ly = 64 (h = 1); a disk inclusion of nominal 25 % AREA fraction,
- * centred at the voxel (32, 32), lam2 inside and lam1 = 1.0 outside. The
- * nominal area fraction fixes the radius,
- *
- * \verbatim
- * pi r^2 / L^2 = 0.25   ->   r = 64 sqrt(0.25 / pi) ~ 18.0541
- * \endverbatim
- *
- * and the rasterisation criterion is `(i - 32)^2 + (j - 32)^2 <= r^2`.
- *
- * THE BOUNDS USE THE MEASURED FRACTION, NOT THE NOMINAL 0.25. The discrete
- * solution is bounded by the bounds of the RASTERISED microstructure, whose
- * voxel fraction is what the voxel network actually realises -- here 1033 of
- * 4096 voxels, f2 = 0.252197265625 -- so the test counts the inclusion voxels
- * and evaluates the bounds at that count. The nominal 0.25 would test the
- * solve against a microstructure the grid does not have.
- *
- * THE DIMENSION TRAP (design note section 3(e)). The bounds widen with the
- * dimension d, so a 2D fixture MUST be compared against the `d = 2` formulae:
- * the `d = 3` forms would admit values the 2D problem cannot produce. The test
- * takes `d` from the solver itself (`cell.d()`), asserts it is 2, and the
- * evaluator carries two families of unit asserts that pin its d-dependence:
- * at `d = 1` both bounds collapse to the harmonic mean (true 1D has only the
- * series topology); as `d` grows they widen monotonically towards the
- * arithmetic mean, which they reach in the limit. Every one of them is
- * printed with its value.
- *
- * The widening makes the second family's `d` choice load-bearing: the
- * finite-d formula sits a distance
- *
- * \verbatim
- * O( f1 f2 (lam2 - lam1)^2 / (d lam1 A) )       (A = the arithmetic mean)
- * \endverbatim
- *
- * from the arithmetic mean, which at `d = 1000` is still of order 1e-3
- * relative for the mixture below (measured: 4.6e-3 on the lower bound). A
- * 1e-12 equality check at `d = 1000` could therefore never pass -- the house
- * rule that a tolerance below the floor is a gate that can never pass
- * (design note section 8, risks). So `d = 1000` carries the printed WIDENING
- * check (both bounds strictly inside the harmonic-to-arithmetic interval),
- * and the 1e-12 limit equality is asserted at `kAsymptoticDim = 1e18`, where
- * the residual is at the 1e-15 relative level even for the sharpest fixture
- * contrast. Both are unit asserts on the evaluator, not on the solution:
- * the family exists because an evaluator is only tested once something
- * compares it against a known limit (AGENTS.md: a callable that mirrors a
- * kernel is not a test of the kernel until something compares them).
- *
- * Every solve starts from the same NOISY iterate as `test_m4_laminate_2d`
- * (`A sin(2 pi i / Nx) cos(2 pi j / Ny)`, periodic, zero mean), so the
- * iteration must FIND the fixed point of the face network rather than start
- * on it. The solve controls are this gate's pre-registered ones:
- * `eta_tol = 1e-8`, `max_iter = 20000`; the bounds check is the design note's
- * `lam_HS- (1 - 1e-9) <= lambda* <= lam_HS+ (1 + 1e-9)`, printed at full
- * precision with the margin to each bound -- a bounds check is the one place
- * where "inside by 3e-3" and "inside by 1e-14" are both a pass and only the
- * printout tells them apart.
- *
- * Registered serial (np = 1), like the laminate gate: the fixture is filled
- * and counted over local indices, which at np > 1 would be one rank's slab
- * and not the grid.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -123,11 +61,11 @@ constexpr double kLam1 = 1.0;
 constexpr int kContrastCount = 3;
 constexpr double kLam2[kContrastCount] = {10.0, 100.0, 10000.0};
 
-/// Convergence tolerance on the monitor eta (pre-registered for this gate).
+/// Convergence tolerance on the monitor eta (pre-registered for this check).
 constexpr double kEtaTol = 1e-8;
-/// Outer-iteration budget per solve (pre-registered for this gate).
+/// Outer-iteration budget per solve (pre-registered for this check).
 constexpr int kMaxIter = 20000;
-/// Relative slack on each bound in the gate's check:
+/// Relative slack on each bound in this check:
 /// `lam_HS- (1 - slack) <= lambda* <= lam_HS+ (1 + slack)`.
 constexpr double kBoundsSlack = 1e-9;
 
@@ -146,7 +84,7 @@ constexpr double kAsymptoticDim = 1e18;
 constexpr double kUnitTol = 1e-12;
 
 /// Amplitude of the deterministic noisy initial condition (identical to the
-/// laminate gate's, so both gates exercise the same non-vacuous start).
+/// laminate check's, so both checks exercise the same non-vacuous start).
 constexpr double kNoiseAmplitude = 0.3;
 
 /**
@@ -181,7 +119,7 @@ struct HsBounds {
  * \param lam2 The inclusion conductivity (the larger of the two).
  * \param f1   The matrix volume fraction.
  * \param f2   The inclusion volume fraction (`f1 + f2 = 1`).
- * \param d    The DIMENSION the fixture lives in: 2 for this gate. The bounds
+ * \param d    The DIMENSION the fixture lives in: 2 for this check. The bounds
  *             widen with `d`, so passing 3 for a 2D grid would be the trap.
  * \return The `(minus, plus)` interval, with `minus <= plus`.
  */
@@ -194,7 +132,7 @@ static HsBounds hs_bounds(double lam1, double lam2, double f1, double f2,
 }
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * The same helper shape as `test_m4_laminate_2d.cxx`: it carries only the
  * conditions with no reference value (e.g. "the solve converged"); every
@@ -213,7 +151,7 @@ static int check(bool ok, const char* what) {
 }
 
 /**
- * \brief The gate's two-sided bound check, in the `gold::check_le` style.
+ * \brief The test's two-sided bound check, in the `gold::check_le` style.
  *
  * Prints the computed value, BOTH bounds and the margin to each at full
  * precision, and fails when the value leaves the slack-widened interval
@@ -250,7 +188,7 @@ static int check_bounds(const char* name, double value, double lo, double hi,
  *
  * `lam2` where `(i - kCenterX)^2 + (j - kCenterY)^2 <= kRadiusSquared`,
  * `kLam1` elsewhere. The count is returned because the MEASURED fraction,
- * not the nominal one, is what the gate's bounds must use.
+ * not the nominal one, is what the check's bounds must use.
  *
  * \param f    The voxel conductivity field (2D, kNx x kNy).
  * \param lam2 The inclusion conductivity (the matrix is always kLam1).
@@ -311,7 +249,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * \brief Apply a unit load, perturb the iterate, and solve to tolerance.
  *
  * Order matters: `set_applied_gradient` resets eps to E and clears the
- * Anderson history, so the noise must follow it (the laminate gate's rule).
+ * Anderson history, so the noise must follow it (the laminate check's rule).
  *
  * \param cell  The solver (constructed; the load's column is written here).
  * \param E     The applied unit load.
@@ -339,14 +277,14 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Unit asserts on the bound evaluator itself (design note section 3(e)).
  *
- * Pins the evaluator's dimension dependence, which is the trap the gate
+ * Pins the evaluator's dimension dependence, which is the trap the check
  * exists to avoid. The mixture is the first fixture contrast (`lam2 = 10`)
  * with the MEASURED fractions, for three reasons: the identities hold for
  * any mixture, contrast 10 keeps the `d = 1` plus-bound's cancellation (it
  * computes `lam2` plus a quotient of opposite sign, cancelling about four
  * significant digits) far from the 1e-12 tolerance -- at contrast 10^4 the
  * same expression's roundoff reaches ~7e-13 relative and would sit at the
- * edge of it -- and it is a mixture the gate actually uses.
+ * edge of it -- and it is a mixture the check actually uses.
  *
  * \param f1 The measured matrix fraction.
  * \param f2 The measured inclusion fraction.
@@ -468,7 +406,7 @@ static int run() {
 
     // The rasterised disk is symmetric under i <-> j, so the discrete
     // network's response is too and the x/y spread is a solve-tolerance
-    // readout. Recorded, not gated (m4.symmetry is the gate for that).
+    // readout. Recorded, not checked (m4.symmetry is the check for that).
     gold::record((std::string(tag) + ".xx_yy_spread").c_str(),
                  std::fabs(lam_xx - lam_yy));
   }

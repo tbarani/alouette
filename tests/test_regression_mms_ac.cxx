@@ -2,18 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_regression_mms_ac.cxx
- * \brief M1 gate 6b (regression anchor): MMS Allen-Cahn. The manufactured solution
+ * \brief M1 check 6b (regression anchor): MMS Allen-Cahn. The manufactured solution
  *         phi*(x,y,t) = exp(-t) sin(x) sin(y) is imposed by a source term emitted by
  * \author Tommaso Barani
- *
- * the free-energy codegen (free_energies/mms_ac.json "source"). The numerical
- * solution is checked against phi* at sample times.
- *
- * For this phi*, with f = (phi^2-1)^2/4, kappa = M = 1:
- *   d_t phi* = -phi*,  Lap phi* = -2 phi*,  f'(phi*) = phi*^3 - phi*
- * so the MMS source is d_t phi* + M (f'(phi*) - kappa Lap phi*) = phi*^3.
- *
- * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 6, §9 (PFHub BM7 MMS).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

@@ -4,23 +4,7 @@
 # \file report_m6.sh
 # \brief Produce the machine-readable M6 verification results (the M3/M5 pattern).
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/report_m6.sh [build-dir]        (default: build)
-#
-# Writes <build>/m6_results.json -- a JSON object with a `_meta` block and a
-# `results` array -- and prints the same thing as a table. The records come
-# from the wired ctest entries (the argv modes, the fixtures and the wiring
-# live in tests/CMakeLists.txt, so this script cannot drift from how the
-# suite actually runs them). Works for EITHER tree (the m6 gates are
-# MGIS-free: they run under ALOUETTE_WITH_MGIS=OFF and ON alike).
-#
-# STATUSES ARE HONEST, the M3 rule: a gate that did not run is `untested`
-# with its reason, never `pass`. The not-implemented surface (docs/
-# DESIGN_M6_PIPELINE.md sec 9 and the results paragraph in sec 6) is
-# recorded explicitly: the voxel-centered thermal variant, the sub-voxel
-# image compositing, BM4 (appendix A), the nonlinear composites, the MGIS
-# property path for lambda(phi), and the multi-rank mirrors.
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -68,7 +52,7 @@ echo "collecting M6 verification results into $BUILD/m6_results.json"
 echo "  (build tree: $BUILD, ALOUETTE_WITH_MGIS=$WITH_MGIS)"
 echo
 
-# --- the M6 gates (both configurations) ------------------------------------
+# --- the M6 checks (both configurations) ------------------------------------
 for name in \
     m6.laminate_rule m6.normal_spectral m6.scalar_maps \
     m6.pipeline_endtoend m6.composite_vs_threshold \
@@ -79,7 +63,7 @@ done
 # --- the not-implemented surface: stated, never silently omitted -----------
 # docs/DESIGN_M6_PIPELINE.md sec 9 + the sec 6 results paragraph.
 record_static m6.thermal_tensor_input untested \
-  "the voxel-centered thermal variant (note D5's v2): a tensor voxel has no expression in M4's face/bond network -- a NEW scheme with its own gates, not a tweak; v1's scalar rules carry the measured benefit"
+  "the voxel-centered thermal variant (note D5's v2): a tensor voxel has no expression in M4's face/bond network -- a NEW scheme with its own checks, not a tweak; v1's scalar rules carry the measured benefit"
 record_static m6.subvoxel_image_compositing untested \
   "the DAN/Mirtich sub-voxel machinery for the binary label-image input (note sec 9): the composite rides the PHASE-FIELD input; the image path keeps its existing pure-phase semantics"
 record_static m6.bm4_elastic_precipitate untested \
@@ -89,7 +73,7 @@ record_static m6.nonlinear_composites untested \
 record_static m6.mgis_property_lambda untested \
   "the MGIS property path for lambda(phi) (the D12 shape): the optional extension; the direct scalar rules are the core (note sec 9)"
 record_static m6.multirank_mirrors untested \
-  "the multi-rank mpirun mirrors of the m6 gates: the 2D-first discipline; the SPMD pass is validated at the implementation level (the precompute's global band/fallback counts invariant at np=1/2/4) but no mpirun ctest entry exists yet"
+  "the multi-rank mpirun mirrors of the m6 checks: the 2D-first discipline; the SPMD pass is validated at the implementation level (the precompute's global band/fallback counts invariant at np=1/2/4) but no mpirun ctest entry exists yet"
 
 # --- the report --------------------------------------------------------------
 echo
@@ -127,7 +111,7 @@ printf '%d passed, %d failed (see the untested rows in the JSON)\n' \
 
 echo "wrote $BUILD/m6_results.json ($(wc -l <"$BUILD/m6_results.json") lines)"
 if [ "$fail" -ne 0 ]; then
-  echo "FAIL: $fail gate(s) failed"
+  echo "FAIL: $fail check(s) failed"
   exit 1
 fi
 echo "PASS: M6 verification report generated (the M3 pattern)"

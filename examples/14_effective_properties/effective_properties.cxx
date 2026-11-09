@@ -5,138 +5,8 @@
  * \brief Example 14: the M6 post-hoc pipeline -- a Cahn-Hilliard spinodal
  *        drives a per-snapshot thermal homogenization, and lambda*(t) prints.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * M6 is not a new solver. It is a **pipeline**: the phase-field machinery of
- * M1 evolves a microstructure, and at every snapshot the evolved field is
- * turned into a material-property field which the UNCHANGED M4 cell solver
- * homogenizes. Three properties pin the post-hoc contract, and each is visible
- * in the output:
- *
- *   1. the CH evolution is unchanged (the `spinodal_ch` free energy, the
- *      stabilized semi-implicit integrator, the same FFT layer);
- *   2. the coupling is ONE-DIRECTIONAL -- the property field never feeds back
- *      into the evolution;
- *   3. the cell solver is unchanged -- "the composite voxel is only a material
- *      property modification", so everything M6 adds lives in the property
- *      field's construction and in the driver that sequences the two solvers.
- *
- * THE COMPOSITE PRECOMPUTE (design note D2, `PhaseFieldMap`)
- * ---------------------------------------------------------
- * The field is NEVER read on a presumed `[0, 1]` scale. The models this
- * milestone exercises do not have wells at 0 and 1 (`spinodal_ch` has them at
- * +-1), so a `[0, 1]` reading would build a smooth, self-consistent,
- * PLAUSIBLE-LOOKING WRONG composite -- the M3-kernel failure class. Instead
- * the precompute is parameterized by the **coexistence pair** `(c1, c2)`, the
- * two binodal compositions:
- *
- * \verbatim
- *   band   = { x : c1 < phi(x) < c2 }          (strictly; pure voxels need no normal)
- *   f_2(x) = (phi(x) - c1) / (c2 - c1)         (the lever rule; exact for the symmetric
- *                                               double well, whose wells ARE the binodal
- *                                               compositions -- the stated assumption)
- *   n(x)   = grad(phi) / |grad(phi)|           (the SPECTRAL gradient: exact, periodic,
- *                                               no halo; in 2D the z component is exactly 0)
- * \endverbatim
- *
- * For `spinodal_ch`, `(c1, c2) = (-1, +1)`, and the initial state sits at
- * `phi ~ 0`, i.e. INSIDE the band: at `t = 0` the lever fraction is ~0.5 and
- * every voxel is an interface voxel. That is correct, and it is why the `t = 0`
- * anchor below is `map(f = 0.5)` plus O(noise^2).
- *
- * THE FOUR SCALAR MAPS (design note D3)
- * -------------------------------------
- * `ScalarMap` names four rules -- threshold, the Moelans quintic
- * interpolation, the Reuss (series) mixture and the Voigt (parallel) mixture.
- * They differ only inside the band: outside it every map returns the phase's
- * exact property. The DEFAULT here is **Reuss**: the literature's scalar-
- * laminate rationale is a thermal flux crossing the layers, where the series
- * response is the normal-resistance limit (P5). This is the example's default,
- * NOT a ranking: the choice is the user's (`--map`), and the measured ranking
- * lives in the `m6.scalar_maps` gate on its controlled fixture. On the
- * spinodal the ranking is MEASURED, never pre-asserted (design note R10/R4).
- *
- * THE DRIVER (design note D6)
- * ---------------------------
- * Two workflows, both implemented here:
- *
- *   * the IN-PROCESS form (the default): the solver and the cell live in one
- *     run; at each snapshot the driver takes the solver's own `phi` slab, runs
- *     the precompute, builds `lambda(x)`, and sweeps the two unit loads of the
- *     unchanged `ThermalCell`. `ThermalCell` takes its conductivity at
- *     construction and has no field-update path, so the cell is REBUILT every
- *     snapshot -- correct, wasteful, and the recorded v1 form (R14c); a
- *     `set_lambda`-style API is the recorded optimization, not smuggled in here.
- *
- *   * the TWO-RUN form (`--checkpoint-every`, then `--from-checkpoint`): run 1
- *     writes HDF5 checkpoints at the snapshot steps; run 2 loads ONE checkpoint,
- *     maps its `phi`, solves the same cell and prints the same row. The
- *     round-trip rides the CHECKPOINT, not the `.vti` frames: the repo writes
- *     `.vti` but has no `.vti` reader, and the validated read path is the
- *     solver's np-portable HDF5 checkpoint (the D6 amendment). **The `.vti`
- *     frames are the VISUALIZATION output, not the pipeline's data interface;
- *     the checkpoint is.** The two forms' lambda* agree bit-exactly, because
- *     the checkpoint restores the same field and every step of the pipeline
- *     (the precompute, the map, the deterministic initial iterate of the cell)
- *     is a pure function of it.
- *
- * THE SLAB-ALIGNMENT CHECK (design note D6/R14b)
- * ----------------------------------------------
- * The cell and the precompute build their own FFT backends internally, so the
- * driver cannot ask them where this rank's slab is before construction. The
- * backend factory is deterministic for fixed `(extents, communicator)`
- * (`choose_proc_grid` + `split_world`), so a PROBE of the same factory returns
- * the decomposition they will build. At startup this example compares the
- * probe's box OFFSETS against the solver's exposed
- * `local_x0()/local_y0()/local_z0()` and its box EXTENTS against the solver
- * field's -- offsets, not just extents, because the cell's own constructor
- * already checks extents and a drift confined to the offsets would silently
- * misindex every value written into a slab. A mismatch is a loud refusal with
- * both triples in the message. That is the example-12 convention ("a CHECKED
- * convention, not an assumed one") extended to the offsets; hoisting the probe
- * into a shared helper is the design note's recorded follow-up.
- *
- * THE SEVEN-STEP SKELETON OF examples/README.md
- * ---------------------------------------------
- *   1. model    `generated::FreeEnergy_spinodal_ch`, the codegen'd CH model
- *               from free_energies/spinodal_ch.json (kappa = 0.125, M = 1).
- *   2. grid     `SpectralGrid2D(128, 128, 64, 64)`: the GLOBAL box, h = 0.5.
- *   3. solver   `StabilizedSemiImplicit` for the evolution; a fresh
- *               `ThermalCell` per snapshot for the homogenization.
- *   4. initial state  small deterministic noise around phi = 0 (support.h:
- *               a function of the GLOBAL index), inside the spinodal.
- *   5. output   `OutputSeries` frames of `phi`, `lambda` and the lever
- *               fraction `f2`; this is the ParaView view, NOT the data
- *               interface (the checkpoint is).
- *   6. time loop  step(); at every snapshot: precompute -> map -> two cell
- *               solves -> one table row; optionally a checkpoint.
- *   7. final report  the lambda*(t) table, the lever-fraction invariant, the
- *               band decay, the fallbacks, F and the mean phi drift.
- *
- * RUN IT
- * ------
- * \verbatim
- *   # the in-process pipeline (prints; no frames, no checkpoints)
- *   ./build/examples/effective_properties
- *
- *   # a shorter run under a different map, with ParaView frames
- *   ./build/examples/effective_properties --map voigt --steps 200 \
- *       --snapshot-every 25 --out out_effective
- *
- *   # the two-run checkpoint workflow: half 1 writes the checkpoints,
- *   # half 2 loads one and prints the SAME row (choose the same --map/--lambdas)
- *   ./build/examples/effective_properties --steps 200 --snapshot-every 50 \
- *       --checkpoint-every 50 --out out_effective
- *   ./build/examples/effective_properties --from-checkpoint \
- *       out_effective/effective_properties_000100.h5
- * \endverbatim
- *
- * The gated version of the same pipeline is ctest `m6.pipeline_endtoend`
- * (tests/test_m6_pipeline.cxx, the in-process, determinism-first form); the
- * controlled ranking is `m6.scalar_maps`. This example prints, the gates
- * assert.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -202,7 +72,7 @@ constexpr double kNoiseAmplitude = 0.05;
 constexpr unsigned kSeed = 20261018u;
 
 /// Convergence tolerance on the cell monitor eta: the trade-off value the M4
-/// structure path uses. The example needs legibility, not gate-class margins.
+/// structure path uses. The example needs legibility, not check-class margins.
 constexpr double kEtaTol = 1e-8;
 /// Outer-iteration budget per cell solve; every solve converges far below it.
 constexpr int kMaxIter = 20000;
@@ -534,7 +404,7 @@ SlabBox probe_slab(int nx, int ny, int nz) {
  * line alone.
  *
  * Hoisting this probe into a shared helper is the design note's recorded
- * follow-up (R14b); until then the example and the gate carry their own copy,
+ * follow-up (R14b); until then the example and the check carry their own copy,
  * deliberately (no second layout convention enters the library).
  *
  * \param solver The constructed CH solver (its `grid()` is authoritative).
@@ -632,8 +502,8 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell,
  *
  * Used only for the `t = 0` anchor print, where the field is a near-uniform
  * state and the expected `lambda*` is the map's value at the measured lever
- * fraction. It is deliberately NOT a gate of the kernel: the kernel is
- * `PhaseFieldMap::scalar_property`, and its gate is `m6.scalar_maps`. The
+ * fraction. It is deliberately NOT a check of the kernel: the kernel is
+ * `PhaseFieldMap::scalar_property`, and its check is `m6.scalar_maps`. The
  * formulas are restated here (rather than reaching into the private kernel)
  * exactly as the design note defines them.
  *

@@ -9,7 +9,7 @@ sympy, so new analytical free energies never require hand-coding derivatives.
 This is the implementation contract. Read `AGENTS.md` first for environment constraints.
 
 The structure is a protected core (M0–M2: verified 2D→3D MPI phase-field solver) plus
-research extensions (M3+). Every milestone is gated; do not treat M0–M8 as one push.
+research extensions (M3+). Every milestone is checked; do not treat M0–M8 as one push.
 
 ## 1. Locked decisions
 
@@ -32,8 +32,8 @@ research extensions (M3+). Every milestone is gated; do not treat M0–M8 as one
 | Output | **ParaView**: `.vti` / `.pvti` / `.pvd` from M0; scalable I/O path for thousands of cores |
 | Prereqs | **Managed by spack to the maximum extent** |
 | License | **GPL-3.0-or-later** (enacted: `LICENSE` + SPDX headers). FFTW3 (GPLv2+) forces GPL; Kokkos (Apache-2.0) is GPLv3-compatible but not GPLv2, which pins the version |
-| Dimensions | 2D gated before 3D at every milestone |
-| Python | **M8, pulled forward to the next active milestone** (amended 2026-10): pybind11 bindings over the closed M0–M3 core; spack `py-pybind11@3` + `py-numpy`, spack-env interpreter. heFFTe `+python` stays an unused hook: we wrap our own interface, not heFFTe's |
+| Dimensions | 2D checked before 3D at every milestone |
+| Python | **M8: pulled forward to the next active milestone** (amended 2026-10): pybind11 bindings over the closed M0–M3 core; spack `py-pybind11@3` + `py-numpy`, spack-env interpreter. heFFTe `+python` stays an unused hook: we wrap our own interface, not heFFTe's |
 
 ## 2. Verified environment constraints
 
@@ -42,7 +42,7 @@ research extensions (M3+). Every milestone is gated; do not treat M0–M8 as one
 - MKL exists and its single-node FFTW3 API works, but exports **zero `fftw_mpi_*`**
   symbols. With heFFTe + spack FFTW3 as the FFT stack, **MKL is not needed for FFT**
   (optional heFFTe backend only).
-- **No GPU** of any kind; M7's GPU gate stays open until hardware exists.
+- **No GPU** of any kind; M7's GPU check stays open until hardware exists.
 - **This box has 8 cores**; the thousands-of-cores target can only be validated on HPC.
 - spack 1.0.1 at `/home/tommy/project_bis/spack`; builtin repo has `kokkos`, `heffte`,
   `fftw`, `mgis`, `tfel`, `py-sympy`, `openmpi`. **Not in spack: `kokkos-fft`,
@@ -146,7 +146,7 @@ tests/         ctest, one named test per gate
 ```
 
 > **Amendment (2026-10-17, by user direction):** the cell-solver modules moved under a
-> `homogenization/` umbrella with the physics subfolders kept — both modules are one
+> `homogenization/` umbrella with the physics subfolders kept, both modules are one
 > method family, and a flat form would collide the two `GreenOperator` classes and the
 > two public `GreenOperatorKind` enums. The `mgis_adapter` entry moves to the planned
 > `materials/` sibling (the MFront/MGIS constitutive interface, shared by both cell
@@ -183,7 +183,7 @@ struct Model {
   `ω(μ,φ)=f(c,φ)−μc`, `c=−∂ω/∂μ`, `μ=∂f/∂c`. Phase field: `∂φ/∂t=−M_φ(∂ω/∂φ−κ∇²φ)`;
   conserved: `∂c/∂t=∇·(M_c∇μ)` with susceptibility `∂c/∂μ=1/f_cc`. Decreasing functional:
   **NOT the grand potential Ω**. In a closed system it is the **Helmholtz F** (or a
-  specific Lyapunov `L`). The model declares which; the gate uses that.
+  specific Lyapunov `L`). The model declares which; the check uses that.
 
 ### Stabilized semi-implicit update (per component)
 
@@ -220,22 +220,22 @@ pick `S` at/above the empirically measured minimum with modest margin.
   day after the §6 benchmark bar in `docs/DESIGN_R2C.md` cleared (c2c one flag away).
 - Normalize every inverse by `1/(Nx·Ny·Nz)`. **2/3-rule dealiasing** on nonlinear terms.
 
-## 6. Milestones and gates
+## 6. Milestones and checks
 
-**Do not proceed past a red gate. Report gate numbers at each milestone.**
+**Do not proceed past a red check. Report check numbers at each milestone.**
 
 ### M0. Toolchain, skeleton, and codegen pipeline
 - spack env (§3) building; CMake ≥ 3.22; ctest; git initialized; CI stub.
 - `Field`/`SpectralGrid` (Kokkos), heFFTe `FftBackend`, `.vti`/`.pvd` writer.
 - **sympy codegen pipeline working**: one JSON → compiled C++ → `Model`.
 - MFront/MGIS spack build running in background.
-- **Gate:** FFT round-trip + Parseval < 1e-13; spectral `∂x` exact to machine precision;
+- **Check:** FFT round-trip + Parseval < 1e-13; spectral `∂x` exact to machine precision;
   a generated double-well `Model` produces derivatives matching a hand check; a `.vti`
   opens in ParaView.
 
 ### M1. 2D phase field (serial): CH + multi-OP AC, stabilized semi-implicit
 - Binary CH and multi-OP grain growth via codegen free energies; 2/3 dealiasing.
-- **Gate (all must pass):**
+- **Check (all must pass):**
   1. CH conserves mass < 1e-12 relative over 10k steps.
   2. Declared Lyapunov functional **non-increasing every step** (S adequate).
   3. CH early spinodal growth matches analytic `σ(k)=−Mk²(f''(φ₀)+κk²)`; peak within 2%.
@@ -245,16 +245,16 @@ pick `S` at/above the empirically measured minimum with modest margin.
 
 ### M2. MPI pencils and 3D (heFFTe)
 - heFFTe pencil decomposition; 3D CH/AC; parallel `.pvti`; checkpoint/restart.
-- **Gate:**
+- **Check:**
   1. `np=1` matches M1 serial (short horizon) < 1e-12.
   2. `np ∈ {1,2,4,8}`: short fixed-horizon pointwise < 1e-10 **and** long-run statistical
      match (structure factor, energy, mean), **not** long-run pointwise (coarsening is
      chaotic).
-  3. Strong scaling 1→8 cores here. **Thousands-of-cores weak-scaling gate (≥ 70% at
+  3. Strong scaling 1→8 cores here. **Thousands-of-cores weak-scaling check (≥ 70% at
      1024 ranks, 1024³) deferred to HPC: cannot be verified here; do not claim it.**
   4. Parallel `.pvti` tiles without seams.
 
-- **Status: gates 1, 2, 3, 4 achieved.** Evidence, per gate:
+- **Status: checks 1, 2, 3, 4 achieved.** Evidence, per check:
   1. `m2.np_match_serial_{1,2,4,8}` (`tests/test_m2_np_invariance.cxx`). The check is
      against **fixed anchors measured from the M1 serial path**, not against a second
      solver. An earlier revision compared two distributed solvers and passed on a
@@ -263,10 +263,10 @@ pick `S` at/above the empirically measured minimum with modest margin.
      makes every anchor fail.
   2. Same test: np ∈ {1,2,4,8} reproduce the anchors **bit-for-bit** (mean to 1e-14, L2 to
      1e-13, Lyapunov to 1e-9) at both a 40-step horizon and 2000 steps. Long-run pointwise
-     agreement is *not* gated (coarsening is chaotic), per the gate's own wording.
+     agreement is *not* checked (coarsening is chaotic), per the check's own wording.
   3. `m2.strong_scale` (`tests/test_m2_strong_scale.cxx`): 256², 200 steps: 1.84× at 2
      ranks, 2.90× at 4, 1.47× at 8. **This box has 4 physical cores (8 hyperthreads)**, so
-     the 8-rank point is hyperthread contention; the ≥1024-rank gate remains unmeasured
+     the 8-rank point is hyperthread contention; the ≥1024-rank check remains unmeasured
      and unclaimed.
   4. `m2.pvti_mosaic_{1,3,4}` (`tests/test_m2_pvti.cxx`). Note the measured VTK
      convention: adjacent `.pvti` pieces must **share one point layer** (a disjoint
@@ -308,7 +308,7 @@ measured bounds, residual gaps. Pinned by `tests/test_heffte_rank_ceiling.cxx`
 one-layer halo assumes a single split axis, so the writer refuses rather than emit a mosaic
 with a hole), and 2D remains capped at `min(Nx, Ny)`.
 
-**Consequence for the ≥1024-rank weak-scaling gate:** it stays open for the hardware reason
+**Consequence for the ≥1024-rank weak-scaling check:** it stays open for the hardware reason
 alone, and still must not be claimed. This box has 4 physical cores.
 
 ### M3. Grand-potential (KKS/Plapp), 2D then 3D
@@ -317,20 +317,20 @@ alone, and still must not be claimed. This box has 4 physical cores.
 - **Restriction (decided):** the two phases have **equal susceptibility** (`χ_α = χ_β`). This
   is what makes the μ operator exactly diagonal in Fourier space and removes the per-point
   root find, and it is what mature implementations ship (MOOSE's `GrandPotentialPFM` uses
-  equal-curvature parabolas with unequal offsets). **M3 gates on this case only**; the general
+  equal-curvature parabolas with unequal offsets). **M3 checks on this case only**; the general
   case is M3b, below, so that M3 cannot close green while the variable-coefficient operator
   has never been exercised.
 - **Units (decided):** `f` and `kappa` are **non-dimensional by convention**; the user
   supplies a consistent set, as the existing nine declarations implicitly assume. Real units
   (J/m², m²/s) are a prerequisite for any real-material application layer, which is not
   currently a milestone. Introducing them is a schema-wide change and must be planned as one.
-- **Gate:**
+- **Check:**
   1. Equilibrium: two-phase coexistence recovers the common-tangent compositions and a
      uniform `μ`; interface profile matches the 1D analytic/numerical reference.
      For matched parabolas with unequal offsets the exact equilibrium is
-     `μ* = (K_α − K_β)/(c_α − c_β)`, a non-trivial constant: gate on that, not on `μ = 0`.
+     `μ* = (K_α − K_β)/(c_α − c_β)`, a non-trivial constant: check on that, not on `μ = 0`.
   2. Closed-system Helmholtz F non-increasing; Ω explicitly **not** required to decrease
-     (document, don't gate on it). Ω is the wrong functional here because it describes an
+     (document, don't check on it). Ω is the wrong functional here because it describes an
      open system; see Zhang, Warren & Voorhees, *PRE* 111, L022104 (2025).
   3. Quantitative check: solute-trapping-free growth at a chosen interface width vs a
      thin-interface benchmark (or published KKS/Plapp reference). **Requires a second method
@@ -377,10 +377,10 @@ alone, and still must not be claimed. This box has 4 physical cores.
 > **Still here:** non-parabolic `f` (needing a runtime root find), which is unaffected by
 > any of the above.
 >
-> **Gate:** unchanged. The M3 δ-independence test still passes (`m3.grand_potential`,
+> **Check:** unchanged. The M3 δ-independence test still passes (`m3.grand_potential`,
 > `m3.reference_split`).
 
-- **Named so it cannot be forgotten.** M3 gates on matched χ, which means it can close green
+- **Named so it cannot be forgotten.** M3 is checked on matched χ, which means it can close green
   without ever exercising a variable-coefficient μ operator; this milestone exists to make
   that debt explicit rather than implied.
 - ~~The μ equation becomes `(1/χ̄) ∇·(M∇μ)` with `χ̄ = Σ_α h_α χ_α` varying across the
@@ -390,20 +390,20 @@ alone, and still must not be claimed. This box has 4 physical cores.
   splitting vs a real-space correction for `∇χ̄·∇μ`. Each has a different error signature;
   measure before choosing.~~ **superseded**: none of the three is needed.
 - Non-parabolic `f` (needing a runtime root find) lands here too, for the same reason.
-- **Gate:** the M3 δ-independence test still passes, and the study's predicted error scaling
+- **Check:** the M3 δ-independence test still passes, and the study's predicted error scaling
   is reproduced.
 
 ### M4. Scalar steady thermal homogenization (Green-operator pilot)
 - `∇·(λ(x)(∇θ+E))=0`; effective `λ*_{ij}=⟨λ(∇θ_j+e_j)⟩_i`. FD Green operator default;
   classical behind a switch; Anderson on `div`(flux) with **global** reductions.
-- **Gate:** laminate series/parallel exact; Hashin–Shtrikman respected; Anderson ≥ 3×
+- **Check:** laminate series/parallel exact; Hashin–Shtrikman respected; Anderson ≥ 3×
   fewer iterations at contrast 100; **no degradation at contrast 10⁴** with the FD
   operator (document the classical operator failing).
 
 ### M5. Tensor elasticity homogenization + MGIS behaviours
 - Tensor Lippmann–Schwinger (Willot HEX1; TETRA2 stretch). Linear, then **nonlinear via
   MGIS** (`MaterialDataManager` over local voxels, borrow buffers, no copying).
-- **Gate:** Eshelby inclusion matches analytic (no checkerboarding); moduli inside
+- **Check:** Eshelby inclusion matches analytic (no checkerboarding); moduli inside
   Hashin–Shtrikman and agree with µSpectre/Cast3M; MFront elastic reproduces linear
   result; Norton/J2 matches MFEM-MGIS or literature; tangent `K` gives quadratic Newton.
 
@@ -411,12 +411,12 @@ alone, and still must not be claimed. This box has 4 physical cores.
 - Post-hoc coupling: `λ(φ)`/`C(φ)` from the phase field → homogenized properties.
   **Composite voxels** for interface-crossing cells (removes spurious interface
   resistance; may need a scoped halo).
-- **Gate:** end-to-end CH spinodal → snapshots → thermal homogenization → effective
+- **Check:** end-to-end CH spinodal → snapshots → thermal homogenization → effective
   conductivity vs time; composite voxels measurably improve convergence vs thresholding.
 
 ### M7. GPU path (heFFTe backends), blocked on hardware
 - heFFTe `+cuda`/`+rocm`; Kokkos CUDA/HIP for elementwise ops; audit host-pointer escapes.
-- **Gate (open until hardware):** CPU Kokkos backend reproduces M2; with hardware, GPU
+- **Check (open until hardware):** CPU Kokkos backend reproduces M2; with hardware, GPU
   matches CPU < 1e-10, speedup reported. **Never claim GPU support before this runs.**
 
 ### M8. Python interface, **pulled forward to the next active milestone** (amended 2026-10)
@@ -428,7 +428,7 @@ alone, and still must not be claimed. This box has 4 physical cores.
 >    interfaces; the binding does not change when they land, it grows with them.
 > 2. Its historical prerequisite is already closed: `Runtime::init/finalize` are
 >    idempotent and **ownership-tracked** exactly for the embedded case
->    (`CODE_AUDIT.md` §2.3, pinned by `runtime.init_contract`). A Python process
+>    (the code audit §2.3, pinned by `runtime.init_contract`). A Python process
 >    that already has MPI up (mpi4py) is the scenario that guard was built for.
 > 3. It is independent of both blocked tracks, M7 (no GPU here) and M4–M6 (not
 >    started), so no blocked work is reordered.
@@ -441,35 +441,35 @@ alone, and still must not be claimed. This box has 4 physical cores.
 > what the audit findings and the historical documents already say, and the house
 > precedent (M3b) is to name things, not renumber them.
 
-**Status: executed; all seven gates green** (2026-10-13). Evidence: the `m8.*` ctest
+**Status: executed; all seven checks green** (2026-10-13). Evidence: the `m8.*` ctest
 entries (binding contract, serial equivalence, CLI reproduction, np-invariance 1/2/4,
 io 1/4, checkpoint, embedding) plus `examples.python_smoke` for the example mirrors;
 suite 90/90 with the option ON and green with it OFF; a Python script reproduces the CLI
-run (gate 3). Two additive core changes (`Runtime::init()` no-arg overload,
+run (check 3). Two additive core changes (`Runtime::init()` no-arg overload,
 `Field::host_data()`), one behavioural guard (`Runtime::init` refuses a re-init after an
-OWNED finalize — Kokkos 4.7 cannot re-initialise), and one binding addition beyond the
+OWNED finalize, Kokkos 4.7 cannot re-initialise), and one binding addition beyond the
 listed surface (`ThermalPhaseField(**params)`, needed by the example-04 mirror). The
-executed outcome, the §4.4 amendment and the four defects the gates caught before
+executed outcome, the §4.4 amendment and the four defects the checks caught before
 release: `DESIGN_M8_PYTHON.md` §8.
 
-**Status: executed; the gate table green** (2026-10-15; amended 2026-10-16). All
+**Status: executed; the check table green** (2026-10-15; amended 2026-10-16). All
 fourteen `m4.*` ctest
 entries pass: the laminate limits are EXACT (8.7e-12), Anderson is measured 6.78×
-(gate ≥3×), contrast 1e4 holds the pre-registered ≤3× budget at 2.32 (modest headroom,
+(check ≥3×), contrast 1e4 holds the pre-registered ≤3× budget at 2.32 (modest headroom,
 flagged), the classical negative control DIVERGES where the FD operator converges in
 297 iterations, rank invariance is bit-exact on the plain scheme, and the 3D np=2 run
 genuinely exercises the first halo. The measured table, the six review catches and the
 pinning: `docs/DESIGN_M4_HOMOGENIZATION.md` §10. Infrastructure that landed with the
 close-out: the two-phase default suite run (`run-ctest`, ctest labels `mpi`), measured
 ~2× here. The 2026-10-16 amendment: the pixel-unit η₁ monitor was a latent bug on
-anisotropic grids (stalled at the exact fixed point; every gate ran isotropic h = 1),
-fixed to the physical backward symbols and gated by `m4.anisotropic_monitor`
+anisotropic grids (stalled at the exact fixed point; every check ran isotropic h = 1),
+fixed to the physical backward symbols and checked by `m4.anisotropic_monitor`
 (the M4 note's §10 postscript has the story and the numbers).
 
 **Voxelized microstructure input** (2026-10-16, by user direction, pre-M5):
 Mérope voxelizations (`Zone.vtk` + `Coeffs.txt`, the AMITEX thermal workflow)
-load into the cell solver — `read_structure` → `PhaseMap` → `fill_local` →
-`ThermalCell` — from C++ and from Python (`alouette.ThermalCell` bound, with
+load into the cell solver, `read_structure` → `PhaseMap` → `fill_local` →
+`ThermalCell`, from C++ and from Python (`alouette.ThermalCell` bound, with
 `voxel.python_rank_invariance_{1,2,4}` as the binding's slice proof). The format
 is specified byte-by-byte from Mérope's source in `docs/DESIGN_VOXEL_INPUT.md`
 (the design authority; §11 has the executed outcome), fourteen new ctest entries
@@ -526,7 +526,7 @@ alouette.finalize()            # finalises only what init() actually started
      refusal `host()` applies to non-host-accessible storage. Never hand Python
      a device pointer. Pinned by extending `tests/test_field_contract.cxx`.
   3. Nothing else.
-- **Object lifetime is a named gate, not an accident.** The `Model`, and the
+- **Object lifetime is a named check, not an accident.** The `Model`, and the
   fields handed to `OutputSeries`, are borrowed in C++ and must outlive their
   users; the binding must enforce that with `keep_alive` policies so a numpy view
   cannot outlive the solver and a solver cannot outlive its model. Tested by
@@ -540,7 +540,7 @@ alouette.finalize()            # finalises only what init() actually started
   storage, and the M7 `Field` host-mirror rewrite will revisit the zero-copy
   story. No new C++ physics; thermal/mechanics extend the module when they land.
 
-#### Phasing (serial gated before parallel, like 2D before 3D)
+#### Phasing (serial checked before parallel, like 2D before 3D)
 
 - **M8.0: environment + build wiring (measure first).** Add `py-pybind11@3`,
   `py-numpy`, `py-mpi4py` to the spack env; concretize; build and import a
@@ -553,14 +553,14 @@ alouette.finalize()            # finalises only what init() actually started
   "silently skipped" can never masquerade as "passed". Module sources in
   `src/python/` and test scripts in `tests/python/`, under the house file rules
   (Doxygen headers, `.cxx` not `.cpp`, `m8.*` ctest names).
-  **Gate:** the hello-world module imports and round-trips a numpy array under
+  **Check:** the hello-world module imports and round-trips a numpy array under
   the env Python, AND the full C++ suite is green with the option OFF and with
   pybind11 absent.
 - **M8.1: serial bindings.** init/finalize, rank/size, model registry, Grid,
   Solver (the default stabilized scheme; ABM is one line once the hierarchy is
   exposed, so include it or defer it explicitly and do not leave it ambiguous), live
   field views, set_field/gather, step/advance, dt/substeps, lyapunov, derived
-  fields. **Gates:**
+  fields. **Checks:**
   1. `m8.binding_contract`: import; `model_names()` matches `free_energies/`; an
      unknown model name raises and lists the available ones; the view is genuinely
      zero-copy (writing through it changes the solver state) with the right
@@ -573,14 +573,14 @@ alouette.finalize()            # finalises only what init() actually started
      adds no arithmetic, so anything looser than bit-exact hides a transfer bug.
      Mirrors the `m2.np_match_serial` anchor pattern, position-sensitive moment
      included.
-  3. `m8.cli_reproduction`: the original M8 gate, made concrete. A Python script
+  3. `m8.cli_reproduction`: the original M8 check, made concrete. A Python script
      reproduces a `phase_field_run` (same declaration with a deterministic uniform
      `initial_condition`, same grid/dt/steps) and matches the CLI's final
      Lyapunov and field means. The energy curve is recorded as CSV and checked
      against the same gold values at sampled points; matplotlib stays an optional
-     demo, not a gate dependency.
+     demo, not a check dependency.
 - **M8.2: parallel and persistence.** SPMD under mpirun; `OutputSeries`;
-  checkpoints. **Gates:**
+  checkpoints. **Checks:**
   4. `m8.rank_invariance_{2,4}`: the M8.1 script under `${ALOUETTE_MPIRUN}`
      (`OMP_NUM_THREADS=1`, the house rule; Kokkos' OpenMP threads otherwise
      multiply inside every rank): `gather()` at np>1 equals the np=1 global field
@@ -607,14 +607,14 @@ alouette.finalize()            # finalises only what init() actually started
   Python and the CLI share one initial-condition path. None of these block M8
   closure; M8 closes green without them and records them as follow-ups rather
   than silently absorbing them.
-- **Exit gate:** all of `m8.*` green with the option ON; the full pre-M8 suite
+- **Exit check:** all of `m8.*` green with the option ON; the full pre-M8 suite
   green with the option OFF **and** ON; Doxygen warning-clean with the new files
   (enforced by the existing `docs.doxygen_clean`); a Python script reproduces one
-  C++ CLI run (gate 3).
+  C++ CLI run (check 3).
 - Design note (the embedding/shutdown contract, the transfer layer, the type
-  surface, the per-gate references): [`DESIGN_M8_PYTHON.md`](DESIGN_M8_PYTHON.md),
+  surface, the per-check references): [`DESIGN_M8_PYTHON.md`](DESIGN_M8_PYTHON.md),
   **proposed**; its §6 decisions 3–6 refine this milestone without changing its
-  gates.
+  checks.
 
 ## 7. Cross-cutting
 
@@ -622,7 +622,7 @@ alouette.finalize()            # finalises only what init() actually started
   aggregated path (parallel HDF5/XDMF or ADIOS2 via spack); put I/O behind an interface
   now. Checkpoint/restart shares it.
 - **Units:** phase field nondimensional (state the convention once); mechanics/thermal SI.
-- **Testing:** ctest, one test per gate, single-rank runnable; MPI via `mpirun -np 4`.
+- **Testing:** ctest, one test per check, single-rank runnable; MPI via `mpirun -np 4`.
   Raise the time cap only for the M2 scaling test.
 - **Reproducibility:** `--reproduce` fixes RNG seeds. Point-in-time signals only.
 - **Input:** runtime config = JSON (nlohmann-json); free energies = JSON → codegen (§4).
@@ -632,13 +632,13 @@ alouette.finalize()            # finalises only what init() actually started
 
 | Risk | Sev | Mitigation |
 |---|---|---|
-| No GPU; 1000s-of-cores untestable here | High | M7 + large-scale gates explicitly open; never claim them |
-| Stabilization `S` mis-set → dissipation or instability | Med | Curvature bound in JSON; sympy emits `f″`; gate on Lyapunov decay |
-| Grand-potential energy bookkeeping (Ω not monotone) | Med | Gate on the declared Lyapunov/Helmholtz functional, not Ω |
+| No GPU; 1000s-of-cores untestable here | High | M7 + large-scale checks explicitly open; never claim them |
+| Stabilization `S` mis-set → dissipation or instability | Med | Curvature bound in JSON; sympy emits `f″`; check on Lyapunov decay |
+| Grand-potential energy bookkeeping (Ω not monotone) | Med | Check on the declared Lyapunov/Helmholtz functional, not Ω |
 | codegen adds a Python/sympy build dependency | Med | spack `py-sympy`; cache generated files; codegen is a small isolated tool |
-| Anderson conditioning / MPI reductions | Med | Global Allreduce specified; basic+CG first; Anderson additive and gated |
+| Anderson conditioning / MPI reductions | Med | Global Allreduce specified; basic+CG first; Anderson additive and checked |
 | Scalable I/O at 1000s of ranks | Med | I/O behind interface; aggregated path planned |
-| heFFTe API drift / r2c layout asymmetry | Med | Pin spack version; verify layout in M0 gate |
+| heFFTe API drift / r2c layout asymmetry | Med | Pin spack version; verify layout in M0 check |
 | MGIS/TFEL spack build long / fragile | Med | M0 background workstream; not on critical path until M5 |
 | Composite voxels hard; large-`p` memory | Low | M6 stretch + smooth fallback; note reduced-OP methods as future work |
 | pybind11 / numpy / Python ABI drift (env Python 3.14 needs pybind11 3.x) | Med | spack pins the versions; M8.0 builds and imports a hello-world module before any binding work |
@@ -650,7 +650,7 @@ alouette.finalize()            # finalises only what init() actually started
 
 Phase-field code comparison needs *published* baselines, not just our own analytic
 checks. The following suites are the canonical references; pull from them when
-filling the milestone gates and as long-term regression tests.
+filling the milestone checks and as long-term regression tests.
 
 - **PFHub** (`https://pages.nist.gov/pfhub/`), the community benchmark suite:
   - **BM1 / BM2: solute diffusion and conserved + non-conserved dynamics**
@@ -692,7 +692,7 @@ Three structural gotchas about BM1(a) that any implementer must handle:
    (0.105, 0.11, 0.13, 0.087, 0.025, 0.15, 0.07, 0.02) are not integer multiples
    of 2π/200, so c(0,y) ≠ c(200,y). Any periodic gradient (spectral or
    central-difference) picks up a wrap-around "seam" whose contribution grows
-   as 1/dx and does not converge. Gate the *bulk* integral tightly (via a κ=0
+   as 1/dx and does not converge. Check the *bulk* integral tightly (via a κ=0
    model) and the total F₀ only with a band that documents the seam.
 2. **"High" texture:** the IC is anisotropic (different x and y wavenumbers),
    so an isotropic-dynamics bug can hide. Cross-check σ(k) separately.
@@ -704,7 +704,7 @@ Three structural gotchas about BM1(a) that any implementer must handle:
 
 ## 10. Suggested build order
 
-1. M0 spack env + CMake + Kokkos + heFFTe + `.vti` + codegen pipeline. Prove FFT + codegen gates.
+1. M0 spack env + CMake + Kokkos + heFFTe + `.vti` + codegen pipeline. Prove FFT + codegen checks.
 2. M1 2D CH/AC (stabilized semi-implicit). Prove mass / Lyapunov / dispersion / shrinkage / dt-order.
 3. M2 heFFTe pencils + 3D + parallel I/O + checkpoint. Prove np-equivalence + scaling.
 4. M3 grand-potential (2D→3D). Prove coexistence / Helmholtz decay / quantitative growth.
@@ -715,4 +715,4 @@ Three structural gotchas about BM1(a) that any implementer must handle:
 8. M6 microstructure → effective-properties pipeline.
 9. M7 GPU (blocked on hardware).
 
-Stop at each gate and report the numbers. A skipped gate silently corrupts everything above it.
+Stop at each check and report the numbers. A skipped check silently corrupts everything above it.

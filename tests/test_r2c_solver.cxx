@@ -2,49 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_r2c_solver.cxx
- * \brief Lane B r2c gates (docs/DESIGN_R2C.md section 6): the SOLVER through
+ * \brief Lane B r2c checks (docs/DESIGN_R2C.md section 6): the SOLVER through
  *        the Hermitian half spectrum.
  * \author Tommaso Barani
- *
- * One binary, five gates selected by argv[1]:
- *
- *   * `equivalence`  (r2c.solver_equivalence): a CH spinodal run on 64x64 with
- *     a Nyquist-bearing initial condition, integrated twice from the same IC --
- *     FftKind::C2C and FftKind::R2C -- and compared. The final field and
- *     lyapunov() must agree to 1e-10, and so must the INITIAL lyapunov: the
- *     alternating mode decays under Cahn-Hilliard, so the weight rule of the
- *     half spectrum (docs/DESIGN_R2C.md A4) is pinned where the Nyquist energy
- *     actually lives, not only after it has decayed away.
- *   * `np`           (m2.r2c_np_invariance_{1,2,4}): the r2c solver over the
- *     world communicator against an in-process MPI_COMM_SELF reference on the
- *     same grid and IC. It also runs the c2c-vs-r2c short cross-backend check
- *     at np=1.
- *   * `three_d`      (m2.r2c_three_d_{1,4}): the same comparison on a 3D grid.
- *   * `multiaxis`    (m2.r2c_multiaxis_np8): a thin-z 3D grid at np=8, which
- *     forces the make_procgrid2d fallback, plus a per-rank OUTBOX shape assert
- *     through an independently constructed r2c backend.
- *   * `checkpoint`   (r2c.checkpoint): save/load round trip of the r2c solver,
- *     bit-identical by memcmp.
- *
- * WHY THE REFERENCE IS MPI_COMM_SELF. test_m2_np_invariance records the trap:
- * comparing a distributed solver against a "serial" solver that actually ran
- * over MPI_COMM_WORLD lets both sides share any decomposition bug. A solver
- * constructed over MPI_COMM_SELF is a genuinely different decomposition (one
- * rank, its own communicator), so the comparison has teeth. Both sides use
- * FftKind::R2C; the c2c-vs-r2c comparison is the separate cross-backend leg.
- *
- * TOLERANCES. The transforms are bit-exact across np on this stack (pinned by
- * m8.rank_invariance and the fission-gas rank gates), but this lane cannot
- * measure an anchor before the gates exist, so the within-r2c field bounds are
- * 1e-12 -- a decomposition/layout bug is O(initial condition), orders of
- * magnitude above it, while the measured roundoff is far below. Cross-backend
- * differences are roundoff in the transform (lane A's fft.r2c_vs_c2c), stated
- * by the design as 1e-10 after a short run. lyapunov() is a single
- * MPI_Allreduce whose summation order changes with np (the one documented
- * non-bit comparison), hence 1e-10.
- *
- * All reductions are global (AGENTS.md rule 8); the IC is a function of the
- * GLOBAL index, so every layout and every np fills the same physical field.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -115,7 +75,7 @@ constexpr double kLyapunovTol = 1e-10;      ///< one Allreduce, order varies.
 constexpr double kThinTol = 1e-10;          ///< the design's np>1 3D bound.
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
-// index, in [-1, 1). The same hash as the M2/M8 gates.
+// index, in [-1, 1). The same hash as the M2/M8 checks.
 double noise_at(int i, int j, int k) {
   std::uint32_t h = 0x9E3779B9u;
   h ^= static_cast<std::uint32_t>(i) * 0x85EBCA6Bu;
@@ -227,7 +187,7 @@ int check(int rank, const char* what, double got, double want, double tol) {
 // MPI_COMM_SELF as the house's opaque `void*`.
 void* self_comm() { return reinterpret_cast<void*>(MPI_COMM_SELF); }
 
-// ---- gate: r2c.solver_equivalence ----------------------------------------
+// ---- check: r2c.solver_equivalence ----------------------------------------
 int run_equivalence() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -268,7 +228,7 @@ int run_equivalence() {
   return failures;
 }
 
-// ---- gate: m2.r2c_np_invariance_{1,2,4} ----------------------------------
+// ---- check: m2.r2c_np_invariance_{1,2,4} ----------------------------------
 int run_np_invariance() {
   int rank = 0;
   int np = 1;
@@ -330,7 +290,7 @@ int run_np_invariance() {
   return failures;
 }
 
-// ---- gate: m2.r2c_three_d_{1,4} ------------------------------------------
+// ---- check: m2.r2c_three_d_{1,4} ------------------------------------------
 int run_three_d() {
   int rank = 0;
   int np = 1;
@@ -377,7 +337,7 @@ int run_three_d() {
   return failures;
 }
 
-// ---- gate: m2.r2c_multiaxis_np8 ------------------------------------------
+// ---- check: m2.r2c_multiaxis_np8 ------------------------------------------
 int run_multiaxis() {
   int rank = 0;
   int np = 1;
@@ -385,11 +345,11 @@ int run_multiaxis() {
   MPI_Comm_size(MPI_COMM_WORLD, &np);
 
   // np <= Nz would be reachable with the single-axis z-split, which is not
-  // what this gate exists for. The registered entry launches np=8 > Nz=4.
+  // what this check exists for. The registered entry launches np=8 > Nz=4.
   if (np <= kThinNz) {
     if (rank == 0) {
       std::printf("SKIP: np=%d <= Nz=%d, the two-axis fallback is not "
-                  "exercised (the gate is registered at np=8)\n",
+                  "exercised (the check is registered at np=8)\n",
                   np, kThinNz);
     }
     return 0;
@@ -494,7 +454,7 @@ int run_multiaxis() {
   return failures;
 }
 
-// ---- gate: r2c.checkpoint ------------------------------------------------
+// ---- check: r2c.checkpoint ------------------------------------------------
 int run_checkpoint() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -572,7 +532,7 @@ void usage() {
 
 /**
  * \brief Test entry point: dispatch on argv[1].
- * \param argc Argument count; argv[1] selects the gate.
+ * \param argc Argument count; argv[1] selects the check.
  * \param argv Argument vector, forwarded to alouette::Runtime::init.
  * \return 0 on success (or a documented skip), non-zero on a failed check or
  *         a usage error.

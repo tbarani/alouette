@@ -4,34 +4,6 @@
  * \file test_m2_multiaxis.cxx
  * \brief M2 (amended): the two-axis decomposition, i.e. the 3D rank ceiling lifted.
  * \author Tommaso Barani
- *
- * WHAT CHANGED AND WHY. The backend used to split exactly one axis -- y for 2D,
- * z for 3D -- and refused any np larger than that axis' extent, because the
- * alternative was an EMPTY pencil and heFFTe segfaults on one. That guard was
- * mistaken about the real constraint. heFFTe's pencils algorithm reshapes the
- * data before each of the three 1-D transforms so that every rank holds whole
- * lines along the current axis, so a reshape to axis a must distribute the other
- * two axes among np ranks:
- *
- *     np <= min(Ny*Nz, Nx*Nz, Nx*Ny)
- *
- * (measured; see the commit message for the probe matrix). For 3D this is far
- * weaker than np <= Nz, and it is reachable by splitting a SECOND axis when z is
- * too short. Measured on 64x64x4: np <= 4 before, np <= 256 now.
- *
- * For 2D (Nz == 1) the same expression reduces to min(Nx, Ny), i.e. exactly the
- * old guard -- a single plane offers only Ny lines to distribute, so there is no
- * 2D gain and none is possible. This test is therefore 3D-only.
- *
- * HOW THIS IS VERIFIED. As in test_m2_np_invariance: the reference is a set of
- * FIXED anchors measured from the np=1 (serial) path, not a second solver built
- * from the same code -- otherwise both sides would share any layout bug. The
- * position-sensitive MOMENT is what actually catches a transposed or mis-offset
- * slab; mean and L2 alone would not.
- *
- * The grid is deliberately THIN IN Z (Nz=4) so that np=16 is impossible for the
- * single-axis split and must go through the two-axis fallback. The test asserts
- * that it did, so it cannot silently stop exercising the new path.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

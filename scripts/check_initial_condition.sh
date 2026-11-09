@@ -4,21 +4,7 @@
 # \file check_initial_condition.sh
 # \brief The CLI must honour a declaration's `initial_condition`, and REFUSE a bad one.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_initial_condition.sh <alouette-binary>
-#
-# Why this exists. The CLI's generic default fills EVERY field with noise, so a
-# grand-potential run started at c ~ 0 when the physical composition is ~0.75:
-# it ran, converged, and looked plausible while simulating nothing. Nothing
-# failed -- the result was simply wrong. The initial condition is physics, so it
-# now lives in the free-energy JSON, and this checks both halves:
-#
-#   * a declaration that declares one gets it (the field means match);
-#   * a declaration that declares a BAD one is refused with a clear reason,
-#     rather than silently falling back to noise;
-#   * a declaration that declares NOTHING keeps the old behaviour, so existing
-#     declarations are unaffected.
+
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

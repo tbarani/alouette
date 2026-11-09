@@ -5,38 +5,6 @@
  * \brief The physics-free plumbing shared by the cell solvers (the M4
  *        scalar ThermalCell and the M5 tensor MechanicsCell).
  * \author Tommaso Barani
- *
- * The two drivers deliberately mirror each other (M4's D1: siblings that
- * never import each other), and their shared skeleton -- the applied-mean
- * mode injection, the global reductions, the unit-load validation -- was
- * first duplicated, then extracted HERE by user direction (2026-10-16), the
- * same day the tensor driver was started. This is the Anderson precedent
- * applied one level up: a physics-free piece that proved shared moves into
- * `core/`.
- *
- * The former `embed_real` helper is gone: `FftBackend::forward` now takes the
- * real field directly (the c2c backend embeds internally, the r2c backend
- * transforms the reals as they are), so no driver stages a complex copy
- * anymore (docs/DESIGN_R2C.md D3).
- *
- * THE BIT-IDENTITY CONTRACT (load-bearing): `thermal/` is closed and
- * pinned; the refactor that introduced these helpers replaced the inline
- * patterns in `src/thermal/ThermalCell.cxx` with calls to them, and every
- * m4 gold sample had to reproduce to the printed digit afterwards
- * (`/tmp/opencode/m4_before.txt` was the pre-refactor baseline). The
- * helpers therefore reproduce the original operations EXACTLY: the serial
- * accumulation order (k, then j, then i), one MPI_Allreduce per quantity,
- * the same comparisons. Do not "optimize" the loops here without re-running
- * the m4 gates and diffing the printed values.
- *
- * The communicator is the house's opaque `void*` (the sanctioned
- * MPI_Comm boundary: `mpi.h` stays out of public headers), so this
- * header keeps `core/` free of FFT types too -- the one datum the mean
- * injection needs from the backend is its inbox low corner, passed as a
- * plain array by the caller. House rule 8 applies throughout: every
- * reduction is global (`MPI_Allreduce`), never per-rank; the local sums
- * are plain serial loops, never accumulations inside a Kokkos parallel
- * loop.
  */
 #pragma once
 
@@ -60,7 +28,7 @@ namespace cell {
  * Under the house transform pair (unnormalised forward, global 1/N inverse --
  * pinned by `fft.roundtrip`) the DC value of the real field is
  * `hat(0)/ntot`, so this is exactly `<eps> = E` (the `m4.mean_gradient`
- * and `m5.mean_strain` gates). MUST be called AFTER the Green operator
+ * and `m5.mean_strain` checks). MUST be called AFTER the Green operator
  * application: the operator zeroes k = 0 first, and that ordering is what
  * makes the mean exact.
  *
@@ -125,9 +93,9 @@ std::array<double, 2> global_minmax(const Field<double>& f, void* mpi_comm);
  * \brief Validate a unit load and return its component index.
  *
  * v1 cell semantics: exactly one component equal to 1.0, every other
- * component exactly 0.0. Both drivers apply unit loads only (the gates
+ * component exactly 0.0. Both drivers apply unit loads only (the checks
  * pin unit columns; a general load needs the apparent moduli, which is
- * not what the gates pin).
+ * not what the checks pin).
  *
  * \param E    The load components.
  * \param n    The component count.

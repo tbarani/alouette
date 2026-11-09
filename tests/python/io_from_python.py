@@ -3,7 +3,7 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file io_from_python.py
-\brief M8 gate 5 (`m8.io_from_python_{1,4}`): ParaView frames written from
+\brief M8 check 5 (`m8.io_from_python_{1,4}`): ParaView frames written from
        Python, checked against the FILES and by the REAL VTK reader.
 \author Tommaso Barani
 
@@ -12,7 +12,7 @@ The chain that must hold, and why each link has teeth:
   * gp_fixture (phi, c) on a 64x64 / 2*pi grid, dt = 0.01, uniform IC
     (phi = 0.4, c = 0.6), three frames: t = 0, +25 steps, +25 steps. phi
     relaxes away from the uniform state, so the frames are NOT three copies
-    of one state -- a gate on three identical frames could not tell a stale
+    of one state -- a check on three identical frames could not tell a stale
     buffer from physics.
   * `OutputSeries` registers `u0`, `u1` (solver fields), `mu` (the model's
     derived field, mirroring tests/test_io_derived_field.cxx) and `tau`, a
@@ -37,7 +37,7 @@ The chain that must hold, and why each link has teeth:
     The writer emits `%.17g`, which round-trips a double exactly, so the
     ASCII parse is lossless.
   * The independent reader is `scripts/verify_vti.sh` -- the REAL VTK reader
-    (system Python + VTK, not the spack env), a script that is itself gated
+    (system Python + VTK, not the spack env), a script that is itself checked
     by `io.verify_vti_script`. Marker/regex checks have shipped two writer
     bugs before; a real reader is the only acceptable reference.
 

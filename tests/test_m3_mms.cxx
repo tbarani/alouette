@@ -4,52 +4,6 @@
  * \file test_m3_mms.cxx
  * \brief Spec §8 TI-02: the fully coupled manufactured solution.
  * \author Tommaso Barani
- *
- * The strongest single test in the specification, because it is the only one
- * that exercises phi and c TOGETHER against a known answer: the phase
- * transformation drives mu, mu drives the transport, and the transport moves c,
- * which moves mu again. A sign error anywhere in that loop shows up here.
- *
- * THE MANUFACTURED SOLUTION (spec TI-02), on a 2 pi periodic domain:
- *
- *   phi_*(x,t) = 0.5 + a sin(x) cos(nu t)          (k = 1 <=> L = 2 pi)
- *   mu_*(x,t)  = mu_eq + b cos(x) sin(nu t)
- *   c_*(x,t)   = c(phi_*, mu_*) = c_eq(phi_*) + chi(phi_*)(mu_* - mu_eq)
- *
- * THE FORCING (spec TI-02):
- *
- *   `S_phi = d_t phi_* - RHS_phi(phi_*, mu_*)`
- *   `S_c   = d_t c_*   - div( M grad mu_* )`
- *
- * ---------------------------------------------------------------------------
- * THE FORCING IS DERIVED TWICE, ON PURPOSE
- * ---------------------------------------------------------------------------
- * The specification forbids generating the reference forcing by calling the
- * production RHS under test. So:
- *
- *   * `free_energies/gp_mms.json` carries the source as sympy expressions
- *     derived from the specification's own fixture -- see that file's comment
- *     for the derivation;
- *   * this file transcribes the SAME forcing a second time, in closed form,
- *     directly from its definition above (NOT from the expanded sympy output);
- *   * CASE A compares the two. A derivation error, an expansion error, or a
- *     sign error in the emitter shows up as a disagreement.
- *
- * ---------------------------------------------------------------------------
- * MASS
- * ---------------------------------------------------------------------------
- * The specification says: "Treat source-driven mass changes through the source
- * budget, not a closed-system conservation assertion."
- *
- * For THIS solution the budget happens to be exactly zero, and it is worth
- * saying why rather than hiding it behind a tolerance. h''(1/2) = 0, so
- *
- *   mean(c_eq(phi_*)) = c_eq(1/2) = 0.45     for EVERY t,
- *
- * and mean(chi(phi_*) cos x) = 0 identically, so mean(c_*) = 0.45 for all t and
- * mean(S_c) = 0. The test therefore checks the BUDGET -- integrating mean(S_c) from the
- * independently transcribed forcing -- and it comes out zero because the
- * solution conserves the mean, not because a tolerance was set wide.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

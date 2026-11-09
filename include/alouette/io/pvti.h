@@ -4,21 +4,6 @@
  * \file pvti.h
  * \brief pvti: hand-written ParaView parallel ImageData (.pvti) mosaic.
  * \author Tommaso Barani
- *
- * A .pvti names one .vti piece per rank and states the global WholeExtent plus
- * each piece's extent. ParaView stitches the pieces together, so their union
- * must be exactly the global grid.
- *
- * IMPORTANT VTK CONVENTION (measured, not assumed): adjacent pieces must SHARE
- * one point layer. A disjoint partition such as [0..15], [16..31] makes
- * vtkXMLPImageDataReader fail with "No available piece provides data for the
- * following extents"; the overlapping form [0..15], [15..31] loads and yields
- * the correct field. So a piece for a slab ending at index i has to also carry
- * index i+1 -- the first layer of the next rank -- which is a one-layer halo
- * exchange. write_pvti_mosaic does that for you, along whichever axis the
- * decomposition splits (y for a 2D grid, z for 3D).
- *
- * Prefer io/Output.h (OutputSeries) over calling this directly.
  */
 #pragma once
 

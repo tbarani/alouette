@@ -5,17 +5,6 @@
  * \brief Runtime: the single, backend-agnostic entry point for process initialisation
  *         and elementwise kernels (3D; a 2D problem is Nz == 1).
  * \author Tommaso Barani
- *
- * Design (M0):
- *   * Tests and public code never include the backend headers. They call
- *     Runtime::init(argc, argv) instead of MPI_Init + backend::initialize,
- *     and Runtime::for_each_3d instead of a raw backend parallel loop.
- *   * The backend and MPI dependencies live entirely in Runtime.cxx.
- *
- * Ordering note: MPI is initialised first, then the backend. The backend may
- * consume the MPI communicator when built with an MPI-enabled backend, and
- * OpenMPI must be up before the backend's initialisation probes the
- * environment.
  */
 #pragma once
 
@@ -122,8 +111,8 @@ class Runtime {
    * foreign MPI plus our Kokkos, torn down by us) the backend cannot come
    * back, because Kokkos 4.7 refuses re-initialisation. Callers use this
    * to refuse with a clear error instead of entering MPI or Kokkos in a
-   * dead runtime (the M8 `require_init` guard; F11 of
-   * docs/CODE_AUDIT_2026-10-18.md).
+   * dead runtime (the M8 `require_init` guard; F11 of the 2026-10-18
+   * audit).
    *
    * \return True when `MPI_Initialized && !MPI_Finalized && Kokkos
    *         initialised`.

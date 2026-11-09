@@ -5,35 +5,6 @@
  * \brief The Green-operator symbol assembler for the steady scalar cell
  *        problem (M4).
  * \author Tommaso Barani
- *
- * The operator is precomputed as a dense d x d grid of LOCAL-slab complex
- * Fields, one pair (i, j) per mode. The same pattern the integrator uses
- * for `Lhat_` and `Phat_` (StabilizedSemiImplicit). Each entry is built from
- * the GLOBAL wave numbers on the slab, so the M2 offset rule ("a rank
- * holding local j owns global mode oy0 + j") is respected -- a local-only
- * symbol collapses the operator to k = 0 at np = Ny.
- *
- * The two operators supported are
- *
- *   WillotFD  -- the discrete Green operator of Willot 2014, the exact
- *                inverse of the 5-point (2D) / 7-point (3D) FD scheme:
- *                G_ij(q) = (k_i k_j*) / (lambda0 ksq(q)) ,
- *                k_i = 2i sin(q_i h/2)/h * exp(+i q_i h/2) (forward diff),
- *                k_j* = -2i sin(q_j h/2)/h * exp(-i q_j h/2) (backward),
- *                ksq(q) = sum_m 4 sin^2(q_m h/2)/h_m^2.
- *                PHYSICAL units (the 1/h is kept so eps is a physical
- *                gradient and lambda* comes out in physical units -- D6).
- *
- *   Classical -- the Moulinec-Suquet continuous operator:
- *                G_ij(q) = q_i q_j / (lambda0 |q|^2) (real, symmetric).
- *                KEPT BEHIND A SWITCH as the documented negative control.
- *
- * The residual monitor (the backward divergence of J, evaluated with the
- * SAME physical backward symbols as the operator) is INDEPENDENT of the
- * operator choice -- the convergence test is the discrete equilibrium, not
- * the choice of solver -- so the negative control flips only the Green
- * operator symbols, not the monitor. That is what makes the contrast-1e4
- * gate a real test of the operator.
  */
 #pragma once
 
@@ -53,7 +24,7 @@ namespace thermal {
  * WillotFD is the default (the exact inverse of the 5/7-point scheme, so
  * the fixed point IS the discrete network); Classical is the
  * Moulinec-Suquet continuous operator, retained behind the switch as the
- * documented negative control (its contrast-1e4 pathology is a gate).
+ * documented negative control (its contrast-1e4 pathology is checked).
  */
 enum class GreenOperatorKind { WillotFD, Classical };
 

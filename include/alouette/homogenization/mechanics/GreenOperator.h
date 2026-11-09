@@ -5,64 +5,6 @@
  * \brief The tensor Green-operator symbol evaluator for the M5 steady
  *        elastic cell problem.
  * \author Tommaso Barani
- *
- * The operator is the tensor continuation of M4's scalar one
- * (thermal/GreenOperator.h): Willot 2015's general modified operator —
- * with ONE RECORDED DEVIATION from the printed eq. (24). The operator that
- * inverts the discrete scheme (his eq. 19) is
- *
- *   G'_ij,kl(q) = { k_i [ k*_m C0_mj,kn k_n ]^{-1} k*_l }_sym ,
- *
- * with the BACKWARD symbol on the stress slot and the forward one on the
- * displacement slot, exactly as eq. (19) assigns them (k* on sigma, k on u).
- * The paper prints the bracket as [k_m C0_mj,kn k*_n] -- the TRANSPOSE of
- * the acoustic tensor the discrete equilibrium produces (they coincide at
- * lambda0 == mu0, at real-symbol modes, and on 1D-support fields; the
- * paper's own nu = 0.25 3D fixtures have lambda == mu exactly, so its 3D
- * measurements are blind to the difference -- oracle-verified 2026-10-17,
- * with the equilibrium residual as the referee: the corrected assembly
- * 4.9e-16, the printed one 8.3e-2). The implemented acoustic tensor is
- * A_ik = k*_j C0_ij,kl k_l (Hermitian, NOT symmetric for complex k).
- * The kinds differ ONLY in the symbol table (note D2):
- *
- *   WillotHEX1 -- the forward-and-backward scheme, k_i = e^{i q_i h} - 1
- *                 (Willot's W scheme, his eq. 21): the exact inverse of
- *                 the discrete scheme, the direct continuation of the
- *                 gated M4 scalar operator (note section 3(a)). Its
- *                 symbol is REAL at q_i = pi, so no Nyquist convention
- *                 is needed (Willot's eq. 27).
- *   Continuum  -- the classical Moulinec-Suquet operator, k_i = i q_i
- *                 (his eq. 8), the NEGATIVE CONTROL. Per his eqs. (13)-(14)
- *                 it carries a declared Nyquist convention: at any mode
- *                 with a q_i = pi component (even global N), the operator
- *                 is replaced by the reference compliance (C0)^{-1} -- his
- *                 own measured choice, with the symmetrisation (eq. 15)
- *                 recorded as measured-inferior (note section 3(c)). A
- *                 control with an undeclared convention is not a control.
- *                 The compliance is the STORED-CONVENTION inverse of the
- *                 6x6 reference stiffness (the normal block lambda0, the
- *                 SHEAR DIAGONAL 2*mu0, the true-component storage), and
- *                 every convention (the 1/(2 mu0) shear entries included)
- *                 carries by construction. It is computed per application
- *                 on the affected modes (the frozen private surface carries
- *                 no cache; the cost is confined to the control's Nyquist
- *                 modes and the value is deterministic).
- *
- * PHYSICAL units throughout (M4's D6 amendment): the 1/h is kept in the
- * symbols so eps is a physical strain and C* comes out in physical units.
- *
- * The symbols are computed ON THE FLY at each application (note section
- * 3(h)): a stored 6x6 complex table would be ~9.7 GB at 256^3, while the
- * per-mode assembly is a 3x3 inverse plus a fixed contraction -- noise
- * against the transforms. This also removes M4's precompute entirely;
- * under the voxel-centered constitutive sampling (note section 3(b), v3)
- * the tensor path needs no face precompute and no halo exchange at all.
- *
- * The k = 0 mode maps to zero (the driver injects the applied mean strain
- * there; `<eps> = E` holds by construction, note section 2). The global-mode
- * rule of M2 applies: a rank holding local index li owns global mode
- * grid.ox0 + li -- a local-only symbol collapses the operator to k = 0 at
- * np = N, the single most dangerous M2 bug class.
  */
 #pragma once
 
@@ -82,7 +24,7 @@ namespace mechanics {
  * WillotHEX1 is the default (the exact inverse of the discrete scheme, so
  * the fixed point IS the discrete problem); Continuum is the classical
  * Moulinec-Suquet operator, retained behind the switch as the documented
- * negative control (its ringing and contrast-1e4 pathology are gates).
+ * negative control (its ringing and contrast-1e4 pathology are checked).
  */
 enum class GreenOperatorKind { WillotHEX1, Continuum };
 
@@ -209,7 +151,7 @@ class GreenOperator {
    *        FORCE ROWS always (the x3 row IS the anti-plane equilibrium,
    *        live in 2D generalized plane strain; omitting it made the
    *        anti-plane loads converge vacuously — found by the
-   *        m5.antiplane_reduction gate, 2026-10-17), j over the axes.
+   *        m5.antiplane_reduction check, 2026-10-17), j over the axes.
    *        THE SYMBOLS ARE ALWAYS THE
    *        HEX1 BACKWARD PHYSICAL SYMBOLS (willot_kstar), INDEPENDENT OF
    *        THE OPERATOR KIND -- exactly as M4 fills its sym_res_

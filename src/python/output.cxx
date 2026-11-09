@@ -4,27 +4,6 @@
  * \file output.cxx
  * \brief The `alouette.OutputSeries` binding: ParaView snapshots from Python.
  * \author Tommaso Barani
- *
- * Design (docs/DESIGN_M8_PYTHON.md sec 4.2): the binding derives the
- * OutputGrid from the SOLVER's grid and the communicator from
- * Runtime::mpi_comm(), so the user cannot pass the wrong grid (the C++
- * header's own warning, made unexpressable). `add` takes a field INDEX
- * rather than a field reference because a numpy view cannot be turned
- * back into the `Field&` it wraps -- the one deliberate surface
- * difference from the C++ API, and it is structural, not stylistic.
- *
- * The Python-callable form of add_derived maps one-to-one onto the C++
- * FieldProvider: the callable receives a zero-copy numpy view of the
- * series-owned buffer and returns bool. v1 holds the GIL through
- * write() (design sec 4.5), so the provider is invoked with the GIL
- * held -- safe by construction. The callable is stored in the
- * std::function; destroying the series destroys it under the GIL in
- * normal interpreter shutdown.
- *
- * Frame semantics are unchanged from C++: writing several labelled
- * arrays into ONE frame, one .pvd collector, .vti vs .pvti chosen by
- * the writer, and derived fields refreshed by write() itself (a frame
- * can never carry a stale array).
  */
 #include "alouette/io/Output.h"
 

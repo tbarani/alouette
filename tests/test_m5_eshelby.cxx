@@ -9,172 +9,6 @@
  *        `f2 ~ 20 %`; the v1 band index's pre-registration is recorded and
  *        REFUTED below, and the v2 is the ruling that replaced it).
  * \author Tommaso Barani
- *
- * ONE binary, TWO modes, selected by `argv[1]` -- the two ctest entries wired
- * in `tests/CMakeLists.txt` (`test_m5_eshelby dilute` / `test_m5_eshelby
- * checkerboard`, both TIMEOUT 600). Both modes run 2D first (the milestone
- * rule) and print computed AND reference on every gated number.
- *
- * MODE `dilute`. The only analytic finite-contrast reference available here:
- * the dilute-inclusion formula
- * \verbatim
- *   C*_dilute = C_m + phi (C_i - C_m) : A,
- *   A = [ I + S : C_m^{-1} : (C_i - C_m) ]^{-1},                       (1)
- * \endverbatim
- * built IN THE TEST from the textbook Eshelby tensor `S(nu_m)`, dimension
- * dispatched (docs/DESIGN_M5_ELASTICITY.md section 3e) -- a sphere reference
- * on a cylinder fixture is the dimension trap in other clothes. The gate
- * FIRST runs and PRINTS the two reference-math self-checks
- * (`m5ref::check_eshelby_reference_math`, `m5ref::check_hs_reference_math`):
- * if the reference itself is broken, the gate must say so instead of
- * comparing against it. The phase pair is `kWillotPhases` (contrast 10,
- * `lambda == mu`, the paper's `nu = 0.25` convention), the inclusion raster
- * is `fill_disk` / `fill_sphere` at `phi <= 2 %`, and the reference takes the
- * MEASURED fraction, never the nominal (the m4 discipline). Every solve
- * starts from the m5ref noisy iterate, so a solve must FIND the answer.
- * Both resolutions' fields are compared against the formula at their OWN
- * measured `f2`, and the printed pair also reports the observed order of the
- * periodic finite-size bias (section 3e: measured, not assumed at an order).
- *
- * MODE `checkerboard`. The local-field index of the two operator kinds on the
- * DISK at `f2 ~ 20 %`, in TWO acts: the v1 pre-registration, REFUTED by its
- * first measurement, and the v2 the ruling produced. Both stay recorded here
- * (the M4 pixel-unit-monitor precedent): a refuted pre-registration with its
- * evidence is a result.
- *
- * THE V1, RECORDED AND REFUTED (do not resurrect it without reading this).
- * The index was
- * \verbatim
- *   X_c = || eps_c - S(eps_c) ||_2 / || eps_c ||_2
- * \endverbatim
- * on the INTERFACE BAND (`S` the four in-plane axis neighbours' mean), on the
- * chi = 10 disk at `f2 ~ 2 %`, with the ratio criterion `X_continuum /
- * X_hex1 >= 3`. Measured: 0.984531 (xx), 0.984531 (yy), 0.929289 (xy),
- * 0.912597 (xz, yz) -- INVERTED, not thin. The refutation is an
- * INDEX-VALIDITY finding, not a thin-ratio one (design note section 3(i)):
- * the v1 index measured the PHYSICAL jump -- `X ~ jump / (2 ||eps||) ~
- * 0.43-0.45` for BOTH schemes (the measured 0.4475 reproduced by the oracle's
- * model to 6 %), so the scheme difference was a few-percent perturbation
- * under an O(1) physical floor. Willot 2015 section 5.1, re-fetched: its
- * oscillations are documented at `chi = 10^3` at a singular square CORNER
- * (not the chi = 10 disk), and they SURVIVE local averaging -- the v1's `S`
- * operator is precisely that averaging. The direction: the Continuum kind's
- * spectral-collocation fixed point IS the smoother object (the implemented
- * Nyquist convention `G = (C0)^{-1}` is Willot's own measured-smoother
- * choice, his eq. 14 vs 15), and its band 2h deficit is its ERROR -- under
- * the kind-independent HEX1-symbol monitor it settles with an eta floor of
- * 1.581688e-1 at chi = 10 on this fixture (the v1 note's 4.6e-2 was the
- * `f2 ~ 2 %` raster), a discrete-equilibrium violation the continuum's own
- * bookkeeping cannot see. The lesson: the reference must share the
- * bookkeeping of the thing measured; the v1 reference (a 2h-smoothed field)
- * shared its bookkeeping with the jump, so the index rewarded the
- * continuum's diffused wrongness.
- *
- * THE V2 (the ruling; every number below is measured by this gate). The
- * index
- * \verbatim
- *   X_c = || eps_c - <eps_c>_mask ||_2 / ||E||
- * \endverbatim
- * on the inclusion-INTERIOR mask -- the inclusion voxels whose Chebyshev-2
- * ball lies fully inside the phase (`kCheckerMaskMargin`: every strain
- * stencil plus one bond of margin) -- under the paper's own eq. (42) PURE
- * IN-PLANE SHEAR (`eps_12 = 1`), measuring the channels xx, yy, xy. WHAT IT
- * MEASURES: the deviation of the interior from EXACT UNIFORMITY. For a
- * circular inhomogeneity the exact interior strain `eps_int = A:E` is
- * uniform at ANY contrast (the classical circular-inhomogeneity result); the
- * physical jump lives only at the interface, and the mask excludes every
- * voxel whose stencil can see it -- so the index has ZERO physical content
- * BY CONSTRUCTION and every measured bit is numerical (the paper's own
- * inside-the-inclusion observation, sections 5.1/5.2, made quantitative).
- * Under the shear load the exact interior is `eps_xy` uniform and
- * `eps_xx = eps_yy = 0`; the index subtracts each channel's own mask mean,
- * so the uniform part is removed whatever the discrete problem makes of it,
- * and the fluctuation is all that remains. `||E|| = 1` (the unit load's
- * magnitude): for the zero-interior channels the pre-registration's
- * `||E_c||` would divide by zero, and the load amplitude is the only
- * normalisation that keeps them defined -- recorded, not silently
- * substituted.
- *
- * The fixture is the DISK at `f2 ~ 20 %` (r ~ 16.1 voxels, a 580-voxel
- * mask): the dilute-`phi` requirement belongs to `m5.eshelby`, not here (the
- * two gates' fixtures are deliberately decoupled), and the v1 raster -- 80
- * inclusion voxels at `f2 ~ 2 %` -- cannot carry an interior statistic. NOT
- * the square: its corner's singular field is the physical contamination the
- * v1 died of.
- *
- * The contrast is scanned {10, 30, 100, 300, 1000} (`kCheckerContrasts`)
- * with the STAGNATION CONTRACT applied to BOTH kinds -- a 100-iteration
- * continuation must move the field by <= `kStagnationBound` -- and the
- * criterion is pinned at the HIGHEST stagnating contrast. Measured: all five
- * stagnate, so the pin is `chi = 1000`. THE CONTRACT'S BOUND IS A PIN, NOT A
- * PRE-REGISTRATION: the pre-registered 1e-15 sits inside the roundoff floor
- * of a max over 6 x 4096 values (a few ULPs; the measured settled deltas
- * span 2.0e-15..3.810e-13, the largest the Continuum's at the pinned
- * contrast, still descending when its chunk crossed the bound), and is
- * pinned at 1e-12 -- the v1 stagnation pin -- with the measured worst
- * margins printed by every verdict. One measured fact the contract exposes:
- * the house tolerance stop (eta = 1e-10) bounds the RESIDUAL, not the
- * iterate's MOVEMENT -- HEX1 needs +200..+300 iterations past the stop
- * before its 100-chunk movement is under the bound (its first continuation
- * chunk moves by ~2.8e-10..5.6e-10). That is what "both solves STAGNATE"
- * means here.
- *
- * The Continuum's stopping criterion is STAGNATION, never the discrete eta:
- * under the kind-independent monitor (always the HEX1 backward symbols) its
- * settled eta is a FLOOR, recorded as a gate output per scan point --
- * 1.581688e-1 (chi = 10), 2.726899e-1 (30), 5.233133e-1 (100),
- * 9.282187e-1 (300), 1.565897 (1000). It is the DISCRETE-EQUILIBRIUM
- * VIOLATION of the continuum fixed point, the free datum the negative
- * control cannot provide.
- *
- * THE PINNED CRITERION (kept at the pre-registration because it is MET):
- * `X_continuum / X_hex1 >= 3` per criterion component at the pinned
- * contrast, measured 9.4069 (xx), 9.4069 (yy), 9.4975 (xy) -- the oracle's
- * pre-registered expectation (R ~ 3-10 at chi = 100..10^3) reproduced, with
- * 3.1x headroom; the ratio rises with the contrast (1.1041/1.2302 at 10,
- * 1.6455/1.7200 at 30, 3.0091/3.0555 at 100, 5.3357/5.4857 at 300), which
- * is why the pin goes to the TOP stagnating contrast. HEX1's own index is
- * bounded at `kHex1InteriorBound = 1e-2` (measured worst 2.941579e-3 at the
- * pin, 3.4x headroom) -- the ratio's sanity floor, so an exploding HEX1 side
- * cannot pass it trivially. The three UNLOADED channels (zz, xz, yz: `eps =
- * 0` exactly in the shear problem's interior) are excluded by an executable
- * check against `kExcludedChannelFloor = 1e-12` (measured worst 8.366e-14,
- * the Continuum's xz at the pin), never by silence.
- *
- * The pinned-contrast evidence (all printed by the gate): HEX1 solves to the
- * house tolerance in 800 iterations (eta = 9.502e-11) and stagnates +300
- * later (delta 2.661e-13); the Continuum settles in 4900 iterations (delta
- * 3.810e-13). The scan's caps are pinned from that measurement (Continuum
- * `kContinuumCap = 8000`, HEX1 solve `kMaxIter`, settle `kHex1SettleCap =
- * 600`). The anti-plane loads are NOT run -- the note's row pins the load
- * set to the single eq. (42) shear, and the criterion's channels are its
- * xx/yy/xy -- recorded here rather than silently dropped.
- *
- * THE PINS (the M4 section 8 discipline: pre-register, then record where the
- * first measured run landed; every constant below carries its measured value
- * at its site).
- *
- * - `m5.eshelby` 2D, structural entries: worst RELATIVE miss 1.798387e-3
- *   (N = 64, the xz shear entry) and 1.125916e-3 (N = 128, the same entry)
- *   -- the observed order is p = 0.676, printed by the gate. The tolerance
- *   is `kDiluteRelTol2d = 3e-3` (1.67x the coarse-resolution worst).
- * - `m5.eshelby` 2D, structural zeros: worst ABSOLUTE residue 6.921913e-4
- *   (N = 64) and 3.623977e-4 (N = 128) against a reference matrix of order
- *   1.23; the floor is `kDiluteZeroTol2d = 1.5e-3` (2.2x the worst).
- * - `m5.eshelby` 3D: worst relative 2.387365e-3 and worst zero 7.514997e-4
- *   (N = 32); `kDiluteRelTol3d = 4e-3` (1.68x) and
- *   `kDiluteZeroTol3d = 1.5e-3` (2.0x).
- * - `m5.checkerboard` (the v2): the pinned contrast chi = 1000 (all five scan
- *   points stagnate); X_hex1 = 2.792211e-3 (xx, yy) / 2.941579e-3 (xy),
- *   pinned at `kHex1InteriorBound = 1e-2` (3.4x); ratios 9.4069 / 9.4069 /
- *   9.4975 against the pre-registered `kPreRegisteredRatio = 3` (3.1x
- *   headroom); the stagnation bound `kStagnationBound = 1e-12` -- a PIN, the
- *   pre-registered 1e-15 sits inside the roundoff floor -- against the
- *   measured worst settled delta 3.810e-13 (Continuum) and 2.661e-13 (HEX1);
- *   the Continuum's eta floor at the pin recorded 1.565897 (the
- *   discrete-equilibrium violation, 1.581688e-1 at chi = 10); the
- *   excluded-channel floor `kExcludedChannelFloor = 1e-12` against the
- *   measured worst 8.366e-14.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -214,7 +48,7 @@ constexpr double kPhiTarget = 0.02;
 constexpr double kPi = 0.5 * m5ref::kTwoPi;
 
 // ---------------------------------------------------------------------------
-// The dilute-mode pins (first measured run of this gate; see the file header)
+// The dilute-mode pins (first measured run of this check; see the file header)
 // ---------------------------------------------------------------------------
 
 /// The 2D resolutions: the coarse one drives the pin, the pair prints the
@@ -224,7 +58,7 @@ constexpr int kN2dCoarse = 64;
 constexpr int kN2dFine = 128;
 /// The 3D resolution: 32^3 keeps the 2 % sphere at 672 voxels while the
 /// six-load sweep stays cheap (the design note's 64^3 sizing is for the
-/// sphere gates that need a converged high-contrast solve; the dilute 3D
+/// sphere checks that need a converged high-contrast solve; the dilute 3D
 /// solve converges in ~50 iterations at every load).
 constexpr int kN3d = 32;
 
@@ -257,7 +91,7 @@ constexpr double kDiluteZeroTol3d = 1.5e-3;
 /// disk 64 x 64).
 constexpr int kNCheck = 64;
 /// The v2 fixture's nominal inclusion fraction. DECOUPLED from the dilute
-/// gate's `kPhiTarget = 2 %` on purpose: the v2 needs an interior mask with a
+/// check's `kPhiTarget = 2 %` on purpose: the v2 needs an interior mask with a
 /// statistic (measured 580 voxels at the 16.1-voxel radius), and the
 /// dilute-phi requirement belongs to `m5.eshelby` alone.
 constexpr double kCheckerPhi = 0.20;
@@ -291,7 +125,7 @@ constexpr int kHex1SettleCap = 600;
 /// component (design note section 6). KEPT at its pre-registered value -- v2
 /// is the ruling that makes it MET (measured 9.4069 / 9.4069 / 9.4975 at the
 /// pinned contrast, 3.1x headroom); a ratio pinned to the measured value
-/// would gate nothing.
+/// would check nothing.
 constexpr double kPreRegisteredRatio = 3.0;
 /// HEX1's own absolute interior bound at the pinned contrast (the ratio's
 /// sanity floor, so an exploding HEX1 side cannot pass it trivially).
@@ -322,7 +156,7 @@ constexpr std::array<int, 3> kExcludedChannels = {2, 4, 5};
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check goes through gold::check / gold::check_abs /
  * gold::check_le (computed AND reference printed); this helper carries only
@@ -350,7 +184,7 @@ static int check(bool ok, const char* what) {
  * comparison (no tolerance, no epsilon: a third value cannot occur by
  * construction of `fill_disk`). The v2 mode uses this as the DISJOINTNESS
  * partner of its interior mask (`build_mask`): the mask must not touch the
- * band, and the gate asserts it executably.
+ * band, and the check asserts it executably.
  *
  * \param lambda The per-voxel first Lame coefficient (this rank's slab).
  * \param nx     The slab extent along x.
@@ -787,12 +621,12 @@ static int run_dilute() {
   int failures = 0;
 
   // The reference is validated BEFORE it is used: a broken reference must be
-  // reported as a reference-math failure, not as a gate mismatch against it.
+  // reported as a reference-math failure, not as a check mismatch against it.
   std::printf("== reference math (before any solve) ==\n");
   try {
     const m5ref::EshelbyCheckReport rep = m5ref::check_eshelby_reference_math();
     std::printf("   m5ref::check_eshelby_reference_math(): %d checks, worst "
-                "%.4g (units of its own gating tolerance; 1.0 would be a "
+                "%.4g (units of its own checking tolerance; 1.0 would be a "
                 "violation)\n",
                 rep.checks, rep.worst_rel);
   } catch (const std::exception& e) {
@@ -987,7 +821,7 @@ static int run_checkerboard() {
 
     // The Continuum's stopping criterion is STAGNATION, never the discrete
     // eta: under the kind-independent monitor its settled eta is a FLOOR, and
-    // it is recorded as the gate's own output (the discrete-equilibrium
+    // it is recorded as the check's own output (the discrete-equilibrium
     // violation).
     const double cont_eta = cont.residual();
 

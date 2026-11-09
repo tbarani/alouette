@@ -5,59 +5,8 @@
  * \brief Example 04: coupled thermal / phase-field -- enthalpy + order
  *        parameter, phase-dependent conductivity, derived T and alpha.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The same seven steps with the one model in the library that is NOT generated
- * from a free-energy declaration: `alouette::ThermalPhaseField`, hand-written
- * because it is a different KIND of PDE (a diffusion coupled to a gradient
- * flow), not a different free energy. Two things to take away:
- *
- *   * the evolved fields are (phi, H): the order parameter and the ENTHALPY.
- *     Temperature is recovered pointwise, and so is the conductivity -- both
- *     go into the frames as derived arrays;
- *   * the conserved quantity is H, not F. `lyapunov()` returns the phi-only
- *     functional and is NOT this system's Lyapunov (the heat equation is a
- *     diffusion, not a gradient flow of the free energy), so the gate is the
- *     enthalpy: mean H must not move.
- *
- * THE MODEL
- * ---------
- *   dphi/dt = L_phi [ kappa lap phi - df/dphi|_T ]
- *   dH/dt   = div( alpha(phi) grad T ),   T = (H + S_L h(phi)) / c_p
- *   alpha(phi) = h(phi) alpha_alpha + [1 - h(phi)] alpha_beta
- *   h(phi) = phi^2 (3 - 2 phi)
- *
- * with a 3x conductivity contrast (solid 3.0, liquid 1.0) and latent heat
- * S_L = 0.4. A solid seed (phi = 1, radius 0.3 L) sits in an undercooled
- * liquid (T = T_m - 0.5 by default): the seed grows and the released latent
- * heat warms the interface -- look at `T` in ParaView.
- *
- * A SEED GROWS ONLY ABOVE THE CRITICAL RADIUS, and the MEASURED transition for
- * this seed (radius 0.3 L = 2.4, effective ~2.6) sits between dT = 0.15 (MELTS)
- * and dT = 0.20 (grows, slowly); dT = 0.3 and 0.5 grow clearly. The
- * sharp-interface Gibbs-Thomson estimate,
- *
- *   R_c = Gamma / dT,   Gamma = sigma T_m / S_L ~ 0.59,  sigma ~ 0.24,
- *
- * puts the transition at ~0.23, i.e. ~25% HIGH: for this DIFFUSE interface the
- * interface energy at T < T_m is below its T = T_m value. Measure the
- * threshold; do not trust the closed form to the last digit. The undercooling
- * is an optional third argument precisely so you can watch both regimes --
- * `mean phi` switching the sign of its trend is the cheapest way to see it.
- *
- * A CEILING YOU MUST KNOW ABOUT. This coupled model has a MOBILITY CEILING: it
- * is stable at L_phi = 3, NaN at L_phi >= 10, and NO dt and no stabilization
- * reaches it -- it is a property of the model's at-fixed-enthalpy feedback, not
- * of the scheme. This example uses L_phi = 1.0. See
- * docs/DESIGN_MOBILITY_CEILING.md before raising it.
- *
- * RUN IT
- * ------
- *   ./build/examples/coupled_thermal [out_dir] [steps] [undercooling]
- *   # defaults: out_coupled_thermal, 2000 steps of dt = 1e-3, dT = 0.5
- *   paraview out_coupled_thermal/coupled_thermal.pvd
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -220,7 +169,7 @@ int main(int argc, char** argv) {
                                                      solver.grid());
     if (alouette_examples::is_rank0()) {
       std::printf("  mean H drift = %.3g  (conserved to roundoff; this is the\n"
-                  "                   gate for this model -- NOT lyapunov())\n",
+                  "                   check for this model -- NOT lyapunov())\n",
                   H1 - H0);
       std::printf("  wrote %d frames + %s  (each frame carries phi, H, T AND "
                   "alpha)\n",

@@ -2,51 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m3_varcoeff.cxx
- * \brief Spec SP-03: a VARIABLE-COEFFICIENT operator, with an analytic gate.
+ * \brief Spec SP-03: a VARIABLE-COEFFICIENT operator, with an analytic check.
  * \author Tommaso Barani
- *
- * THE PROBLEM. The framework's split is `du_a/dt = L_a(k) uhat_a +
- * P_a(k) FT(n_a(u))` -- diagonal symbols only. A variable-coefficient operator
- * is therefore NOT expressible:
- *
- *   div( a(u) grad v )  =  a lap v + grad a . grad v
- *
- * is a product of two DERIVATIVES, and in Fourier space a product of
- * derivatives is a convolution, which no diagonal symbol can be. No
- * rearrangement escapes this. It is the reason spec SP-03 (variable mobility)
- * was the one remaining gap in the grand-potential suite, and it is the reason a
- * phase-dependent thermal conductivity -- the realistic case, and the one
- * Moelans' interpolation function exists to provide -- could not be modelled at
- * all.
- *
- * THE FIX. The right-hand side IS pointwise in the fields AND their
- * derivatives. So the framework now computes `grad u_a` and `lap u_a` once per
- * stage, spectrally and exactly, for a model that declares
- * `needs_gradients()`. The model then writes the operator as a pointwise
- * density with `P_a = 1`.
- *
- * This is the scheme the literature uses. Zhu, Chen, Shen & Tikare (PRE 60,
- * 3564, 1999) split the variable coefficient into a constant reference `A` and
- * a correction `a - A`, treat `A` implicitly and the correction explicitly,
- * with `A = (max a + min a)/2` -- the same reference split this project derived
- * independently for M3b, and which `m3.reference_split` already pins.
- *
- * WHAT THIS TEST DOES. It runs ONE explicit step of
- *
- *   d_t T = div( alpha(phi) grad T ),   alpha(phi) = h(phi) a_a + (1-h) a_b
- *
- * with phi frozen and the model's `L` and `S` zero, so the update is exactly
- * `T^1 = T^0 + dt * n_T` and `(T^1 - T^0)/dt` IS the operator. That value is
- * compared against an INDEPENDENTLY transcribed closed form of
- * `alpha lap T + grad alpha . grad T`, and the framework's own derivatives are
- * compared against the analytic ones separately -- so a bug in `compute_derivs`
- * cannot hide behind a correct model.
- *
- * The manufactured fields are chosen so that EVERY mode of the product is below
- * the 2/3-rule cut (the highest is 6, the cut is at 10 for N = 32). The
- * dealiasing is therefore a no-op and the comparison is exact to roundoff, not
- * "close". That matters: a test that tolerates dealiasing error cannot tell a
- * wrong operator from a filtered one.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -133,7 +90,7 @@ double div_alpha_grad_T(double x, double y) {
 //
 // This is the smallest thing that exercises the extension. It is NOT a free
 // energy model -- there is no Lyapunov functional -- and it is deliberately not
-// generated: the extension is a framework capability, so its gate should not
+// generated: the extension is a framework capability, so its check should not
 // depend on the code generator.
 // ---------------------------------------------------------------------------
 class VarCoeffModel : public alouette::Model {

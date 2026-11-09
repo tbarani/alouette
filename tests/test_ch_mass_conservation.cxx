@@ -2,14 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_ch_mass_conservation.cxx
- * \brief M1 gate 1: the binary Cahn-Hilliard model conserves mass to < 1e-12
+ * \brief M1 check 1: the binary Cahn-Hilliard model conserves mass to < 1e-12
  *         (relative) over 10k stabilized semi-implicit steps.
  * \author Tommaso Barani
- *
- * The conserved operator has L(0) = 0 and nonlinear_symbol(0) = 0, so the
- * k = 0 mode is preserved exactly by construction; this test guards against
- * regressions in that (e.g. a stray non-zero mode-0 factor, or a wrong
- * normalisation). Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 1.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

@@ -2,15 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_pf_lyapunov.cxx
- * \brief M1 gate 2: the declared Lyapunov functional F = int [f + sum (k/2)|grad|^2]
+ * \brief M1 check 2: the declared Lyapunov functional F = int [f + sum (k/2)|grad|^2]
  *         is monotonically non-increasing, every step, for both the conserved
  * \author Tommaso Barani
- *
- * Cahn-Hilliard model and the non-conserved multi-phase Allen-Cahn model.
- *
- * This is the stress test for the stabilization constant S: a mis-set S is
- * the most likely failure mode of the stabilized semi-implicit scheme.
- * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 2.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

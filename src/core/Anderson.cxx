@@ -4,41 +4,6 @@
  * \file Anderson.cxx
  * \brief Anderson acceleration: the implementation.
  * \author Tommaso Barani
- *
- * See Anderson.h for the contract. Two pieces carry the design.
- *
- * THE KKT SOLVE. The constrained least squares
- *
- *   min_alpha  || sum_j alpha_j f_j ||^2   s.t.   sum_j alpha_j = 1
- *
- * is the dense (k+1) x (k+1) system [G e; e^T 0] [alpha; lambda] = [0; 1],
- * solved by Gaussian elimination with partial pivoting on an assembled copy
- * (solve_in_place). A normal-equations solve would square the condition number
- * of an already ill-conditioned Gram matrix; for k <= 10 the dense solve is far
- * from the conditioning danger zone. A singular system falls back to
- * alpha = (1, 0, ..., 0), i.e. the newest g(x) alone -- always a legal
- * fixed-point step, and never worse than not mixing.
- *
- * THE REDUCTION BUDGET. Every history slot is a full local slab, so what costs
- * is the collectives, not the algebra. step() performs exactly ONE
- * MPI_Allreduce (the residual norm) and mix() exactly one more: the k x k Gram
- * partial sums are accumulated LOCALLY into one packed contiguous buffer,
- * reduced in a single call, and unpacked. The previous revision reduced once
- * per Gram entry (k^2 collectives per step) and once per slot to probe liveness
- * (m more); at 10^3+ ranks that latency dwarfs the FFT the accelerator exists
- * to amortize. Liveness is the header's `live_` counter, which also retires the
- * zeroed-buffer convention: slots above `live_` are stale but never read, and
- * the FIFO shift overwrites them before mix() can reach them.
- *
- * The local sums are SERIAL on purpose, and must stay so: they accumulate into
- * a single double, which a Kokkos parallel_for over an OpenMP host space would
- * race on (the same reasoning as StabilizedSemiImplicit::lyapunov()).
- *
- * STAGNATION (the new residual did not decrease) drops the history to
- * live_ = 1 -- slot 0, the newest entry, alone -- so a direction that stopped
- * making progress is not mixed back in. The previous revision zeroed slots
- * 0..m-1 on that path right after storing the newest g into slot 0, destroying
- * the one entry a restart must keep.
  */
 #include "alouette/core/Anderson.h"
 

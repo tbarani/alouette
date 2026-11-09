@@ -1,45 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file checkpoint_restart.py
-\brief Example 06 (Python mirror): checkpoint and restart -- stop a run and
-       continue the SAME trajectory.
-\author Tommaso Barani
-
-The same workflow as `checkpoint_restart.cxx` through the binding: run A is
-the uninterrupted reference (400 steps by default), and run B stops at half
-the steps, saves, DESTROYS its solver, and a fresh solver loads the file and
-finishes the remaining steps. The comparison is the point: the two final
-fields must be bit-for-bit identical -- a restart that is merely close would
-make a long run depend on where it was interrupted.
-
-The physics is `free_energies/spinodal_ch.json` (the same binary CH spinodal
-as example 01), on 64^2 over [0, 32)^2, dt = 0.05. Nothing here is new
-physics; the run is deliberately short.
-
-Two translations, both stated where they happen:
-
-  * `save_checkpoint()` / `load_checkpoint()` are COLLECTIVE (every rank
-    calls them), and the file is decomposition-independent -- running this
-    script under `mpirun` writes and reads the same global layout. The
-    cross-np restart (write on 4 ranks, read on 1) is gated in
-    tests/test_checkpoint.cxx.
-  * the C++ example destroys the first-half solver with a scope brace; in
-    Python the same thing is a function boundary -- `first_half()` returns
-    and its local solver is released, so the state then exists only in the
-    file. The script prints that line rather than leaving it implicit.
-
-Rank-safe by construction: every collective (step, save/load_checkpoint,
-lyapunov, gather) is called by every rank; only the `printf`s are rank-0
-guarded.
-
-Usage, from the repository root, spack-env Python with the env activated:
-    python examples/06_checkpoint_restart/checkpoint_restart.py [steps]
-    # defaults: 400 steps; the file lands in out_checkpoint/state.h5
-    mpirun -x OMP_NUM_THREADS=1 -np 2 python \
-        examples/06_checkpoint_restart/checkpoint_restart.py
-"""
+# \file checkpoint_restart.py
+# \brief Example 06 (Python mirror): checkpoint and restart -- stop a run and
+#       continue the SAME trajectory.
+# \author Tommaso Barani
 
 import os
 import sys

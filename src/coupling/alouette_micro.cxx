@@ -6,69 +6,6 @@
  *        opaque handle per material point, no C++ type and no exception across
  *        the seam.
  * \author Tommaso Barani
- *
- * WHY THE IMPLEMENTATION IS SHAPED THIS WAY. The header is the contract; this
- * file exists to make every one of its promises true with as little machinery
- * as possible. Four decisions carry the weight.
- *
- * 1. THE ERROR PROTOCOL IS FLAT. Every int-returning function catches every
- *    exception before returning, records the message on the handle and maps
- *    the failure onto one of the five documented codes. A caller therefore
- *    never sees a C++ exception, and the adapter never has to know which part
- *    of alouette threw. The mapping is deliberate: EINVAL for a caller-shaped
- *    value/shape/name, ESTATE for a state/kind/terminal refusal (including
- *    every named S0 scope refusal), ERUNTIME for a dead runtime or a solver
- *    failure, EINTERNAL for a failure that crossed the ABI unexpectedly.
- *
- * 2. THE HANDLE OWNS EVERYTHING IT NEEDS. The model name and parameter array
- *    are copied at creation, the communicator is resolved once, and the
- *    phase-field handle owns BOTH its model and its solver. The model is
- *    declared before the solver so it outlives it: the solver borrows the
- *    model as a `const Model*`.
- *
- * 3. BOTH COMMUNICATOR PLUMBS HAPPEN HERE, ONCE. The phase-field handle
- *    passes its communicator to `Model::set_mpi_comm` AND to the solver
- *    constructor. The FissionGas refusal guards are collectives on the
- *    MODEL's communicator, separate from the solver's FFT and reduction
- *    collectives; plumbing only the solver would leave the guards reducing
- *    over MPI_COMM_WORLD inside a SELF-comm solver (docs/DESIGN_SLOTH_COUPLING.md
- *    2.2 and the phase-2 gate record). The adapter cannot forget half the
- *    plumb because the handle performs both.
- *
- * 4. THE STATE MACHINE IS EXPLICIT. A handle that failed a mutating operation
- *    is TERMINAL: `advance`/`solve` may have half-updated the state, so the
- *    handle refuses further use rather than serving a mixture. The FIRST
- *    failure's message is preserved verbatim (a later call returns ESTATE
- *    without clobbering it), because the root cause is what the adapter needs
- *    to report. A *validated* refusal (bad shape, bad macro state) stores
- *    nothing and leaves the handle usable, the transactional rule the
- *    M4/M5 cells already follow.
- *
- * 5. THE CASE SELECTOR IS A HARD GATE, NOT A FLAG (ABI v2). Each temperature
- *    case's inputs are validated where they arrive: the law and its WHOLE
- *    declared interval at create (a parameter set that only fails part-way
- *    through a macro run is a refusal far too late), the temperature, the
- *    effective increment and the resource cap transactionally in
- *    `set_macro_state` before any mutation, and the effective clock in
- *    `advance` (defensively, since the same count was already accepted). A T0
- *    handle reads NONE of the new fields, so its v1 arithmetic is untouched:
- *    the archived trajectory and the manager's per-step memcmps depend on it
- *    byte for byte.
- *
- * THE PHASE-FIELD SEED. `create` seeds the state deterministically from
- * `config.seed` and the GLOBAL cell index, using splitmix64 over
- * (seed, cell, field). The order parameters start at zero; the conserved
- * fields start at the coexistence mean with a 5 %-of-half-range perturbation.
- * The global index (rather than a rank-local iteration order) is what makes
- * the same material point reproduce the same microstate whatever the
- * decomposition, and it is also the state the FissionGas Q = 0 refusal needs.
- *
- * THE THERMAL REBUILD. `set_microstructure` constructs a NEW ThermalCell and
- * swaps it in only on success. The M4 cell's face precompute and FFT backend
- * are construction-time, so an in-place update is the recorded S2 optimization
- * and not an S0 API promise. The cached lambda* and the "solved" flag are
- * invalidated by every rebuild: a stale response would be a wrong answer that
- * looks plausible.
  */
 #include "alouette/coupling/alouette_micro.h"
 
@@ -102,7 +39,7 @@ namespace {
 /**
  * \brief The thermal cell solve's iteration budget.
  *
- * The M4 gates measure convergence in a few hundred iterations at contrast
+ * The M4 checks measure convergence in a few hundred iterations at contrast
  * 1e4 (297 for the recorded case); 2000 is the same headroom the m4 entries
  * use. A cell that exhausts it is reported as a failed solve, never as a
  * converged one.
@@ -111,7 +48,7 @@ constexpr int kThermalSolveMaxIter = 2000;
 /**
  * \brief The thermal cell solve's convergence tolerance on Willot's eta_1.
  *
- * The M4 gates' tolerance. The stopping monitor is dimensionless, so the value
+ * The M4 checks' tolerance. The stopping monitor is dimensionless, so the value
  * does not depend on the conductivity's units.
  */
 constexpr double kThermalSolveEtaTol = 1e-10;
@@ -241,8 +178,9 @@ std::string format_double(double value) {
 /**
  * \brief True for the two temperature cases (T-lambda and T-feedback).
  *
- * The single predicate the case gates are written against: T0 must read none of
- * the new fields, so "is this a temperature case" is asked in one place.
+ * The single predicate the case checks are written against: T0 must read
+ * none of the new fields, so "is this a temperature case" is asked in one
+ * place.
  *
  * \param case_id The AL_MICRO_CASE_* value.
  * \return True for AL_MICRO_CASE_T_LAMBDA and AL_MICRO_CASE_T_FEEDBACK.
@@ -868,7 +806,7 @@ void build_phase_field(alouette_micro& handle) {
   }
   model->set_mpi_comm(handle.mpi_comm);
   // Pinned to c2c on purpose: the frozen C ABI v2 serves byte-stable T0
-  // trajectories (the ALOUETTE-MONO-1 archive and the t.* gates), so the
+  // trajectories (the ALOUETTE-MONO-1 archive and the t.* checks), so the
   // coupling must NOT follow the r2c default flip (docs/DESIGN_R2C.md D9).
   handle.solver = std::make_unique<alouette::StabilizedSemiImplicit>(
       make_grid(config), *model, kInitialPhaseFieldDt, handle.mpi_comm,

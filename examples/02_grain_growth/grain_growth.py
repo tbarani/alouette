@@ -1,45 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file grain_growth.py
-\brief Example 02 in Python: multi-phase grain growth -- four non-conserved
-       fields and a tanh initial condition through the alouette binding.
-\author Tommaso Barani
-
-Python mirror of grain_growth.cxx: same model (grain_growth, four
-non-conserved fields), grid (128^2 on [0, 64)^2), dt (0.1), frame cadence
-(every 30 steps), the same four circular tanh grains at the quadrant
-centres, and the same printed diagnostics (F before/after, per-frame F,
-where the frames are). It PRINTS rather than gates -- the C++ example is
-the reference.
-
-Run it from the REPOSITORY ROOT (so out_grain_growth/ lands there; out_*
-is gitignored) with the spack-env Python -- the system Python has no
-numpy and no alouette module:
-
-    source /tmp/alouette_env.sh
-    export PYTHONPATH=$PWD/build/python
-    OMP_NUM_THREADS=1 python examples/02_grain_growth/grain_growth.py [steps]
-
-argv[1] overrides the C++ example's 600-step default (the smoke gate uses
-that). The output directory is out_grain_growth, as in C++.
-
-RANK SAFETY. step(), lyapunov() and write() are collective and are called
-on EVERY rank; only the prints sit behind `alouette.rank() == 0`. The
-initial condition is built in numpy on the GLOBAL grid and scattered with
-set_field (which takes the same global array on every rank), so there is
-no local-index trap and the run does not change with np:
-`mpirun -x OMP_NUM_THREADS=1 -np 2 python ...` is correct as written.
-
-Two deliberate differences from C++. (1) The derived field `sumsq` is
-registered as a Python-callable provider: it receives this rank's slab
-view, sums the four fields' squares pointwise in numpy and returns True --
-the binding's one-to-one map of the C++ FieldProvider. (2) The binding
-does not expose the model's stabilization coefficient, so the header line
-omits the C++ example's trailing `, S=...` (the value is the
-declaration's, free_energies/grain_growth.json).
-"""
+# \file grain_growth.py
+# \brief Example 02 in Python: multi-phase grain growth -- four non-conserved
+#       fields and a tanh initial condition through the alouette binding.
+# \author Tommaso Barani
 
 import math
 import sys

@@ -9,7 +9,7 @@ completion).
 values; the model is selectable and runs end-to-end; composition conservation is now resolved
 (finding O1: exact to machine precision for well-resolved states, with the state-dependent
 degradation mechanism identified and measured); the variable-mobility path is implemented and
-gated (finding O2, below); output/restart is resolved (O4). What remains open is test coverage
+checked (finding O2, below); output/restart is resolved (O4). What remains open is test coverage
 (O3) and the residual diagnostics (O5).
 
 **Baseline at the time of the audit:** 53/53 ctest (~300 s), zero build warnings, Doxygen
@@ -95,7 +95,7 @@ check that `c_p(mu) = -d omega_p/dmu`, and the susceptibility.
 
 ### 1.6 Diagnostics (spec §9), partial
 Helmholtz `F` is reconstructed by the framework's spectral Lyapunov and **decreases
-monotonically** in the run above (11.8463462 → 11.8435484). Ω is not gated on, and the code
+monotonically** in the run above (11.8463462 → 11.8435484). Ω is not checked on, and the code
 says why: it is the functional of an *open* system (Zhang, Warren & Voorhees, *PRE* 111,
 L022104 (2025)).
 
@@ -146,7 +146,7 @@ measurement is the argument for it.
 
 We also verified the decay rate: `rate(dt) -> D k^2` with an error ratio of 0.547 when
 `dt` halves, i.e. first order as expected. Gating on an absolute closeness to the analytic
-rate would have failed a correct first-order scheme; the gate is on the convergence ratio.
+rate would have failed a correct first-order scheme; the check is on the convergence ratio.
 
 ### O9: The generated `c_eq(phi)` was missing a parenthesis. **FIXED.**
 
@@ -169,7 +169,7 @@ UNIFORM state, because there `c_eq` is constant and a constant offset in `c_eq` 
 uniformly, which is still a uniform `mu`. Only a NON-uniform configuration exposed it. That
 is the argument for test F in one sentence.
 
-### O2: Variable mobility. **RESOLVED: implemented, gated, and reported.**
+### O2: Variable mobility. **RESOLVED: implemented, checked, and reported.**
 
 The transport is emitted on TWO paths, chosen by the declaration itself:
 
@@ -190,13 +190,13 @@ The transport is emitted on TWO paths, chosen by the declaration itself:
 The design is `docs/DESIGN_M3_VARIABLE_MOBILITY.md`, including why the two paths are
 NOT unified: they agree exactly in the continuum but only to the DISCRETISATION level on
 the grid (`mu(phi, c)` is not band-limited), so unifying would move every pinned M3
-number and force re-deriving closed results. The gate is `m3.varmob`
+number and force re-deriving closed results. The check is `m3.varmob`
 (`tests/test_m3_varmob.cxx`); the specification's test D is its core: the kernel's
 `n_c` against an INDEPENDENTLY TRANSCRIBED `div(M(phi) grad mu) - Dref lap c`, on a
 non-uniform `(phi, c)` state with the fixture's unequal susceptibilities, to roundoff
 (measured 1.1e-16 on a scale of 0.13).
 
-Three things the gate pins, and each is worth recording:
+Three things the check pins, and each is worth recording:
 
   * the chi-partials in the chain rule are the exact shape of the constant-chi bug this
     suite already paid for. Dropping them changes the answer by 1.0e-1 here, against a
@@ -207,7 +207,7 @@ Three things the gate pins, and each is worth recording:
     of the density scale), against 2.4e-2 for the wrong (constant-M) operator. The
     one-step identity `mean(c)^1 - mean(c)^0 = dt * mean(n_c)` holds to the roundoff of
     the mean, and it is what caught a wrong hand-transcribed `lap c` (3.7e-6) that the
-    pointwise comparison could not see -- both sides consumed the same derivative input;
+    pointwise comparison could not see, both sides consumed the same derivative input;
   * the declaration used to be DECORATIVE. `main()` read `gp.get("mobility", ...)` from
     the DERIVED dict, which does not carry the key, so it always fell through to
     `params["M"]`. The variable path reads it from the spec; the fixture
@@ -389,7 +389,7 @@ At each output time, compute
 
 - (a) the latent term `S_L d mean(h(phi))/dt` (its SIGN follows the H
   convention: `H = c_p T - S_L h`, so the term enters with the sign shown here
-  only in the corrected model -- see docs/DESIGN_THERMAL_LATENT_SIGN.md), and
+  only in the corrected model, see docs/DESIGN_THERMAL_LATENT_SIGN.md), and
 - (b) the conductive flux `int alpha(phi) d_n T ds` across the band boundary,
 
 and check `(a) - (b)` against `v_interface * latent heat` as the similarity
@@ -405,10 +405,10 @@ It partitions the failure modes, which is why it is worth pre-registering:
 That is exactly the partition between the two open caveats, decided by data rather
 than by guessing which to attack first.
 
-**The linearisation now has a regression gate.** The `A11` sign error moved an
+**The linearisation now has a regression check.** The `A11` sign error moved an
 eigenvalue from `-0.38` to `+0.34`: a stability flip, not a drift. That makes the
 linearisation load-bearing for every stability conclusion drawn from it, and it
-had no gate; three review rounds were spent finding it. `thermal.phase_field`
+had no check; three review rounds were spent finding it. `thermal.phase_field`
 now asserts the independently computed `Re lambda_max`, `trace(J)` and `det(J)`,
 plus the `trace = sum` / `det = product` invariants, against hard-coded documented
 values. It also asserts that the margin is thin (`|Re lambda| < 0.05`), so the
@@ -520,7 +520,7 @@ St = 1.00 -> REFUSED (hypercooling)
   scan-state relaxation eigenvalue (`-0.02445671`, a relaxation time of ~41) does
   NOT transfer. A Stefan interface has a larger driving force. The criterion is
   the local relaxation rate at the *initial* Stefan state, from the same
-  linearisation the eigenvalue gate protects.
+  linearisation the eigenvalue check protects.
 
 ### 5.4 Pre-registered diagnostics
 
@@ -559,7 +559,7 @@ exposes (`temperature`, `conductivity`, `interpolation`), so it is cheap. It is
 - **D3 and D5 both close** -> the model passes its first physical validation;
   record the prefactor error with its resolution scaling and close the Stefan item.
 
-### 5.6 Exclusions and sequencing gate
+### 5.6 Exclusions and sequencing check
 
 **Excluded, deliberately.** Recorded so they are not quietly added later:
 
@@ -569,7 +569,7 @@ exposes (`temperature`, `conductivity`, `interpolation`), so it is cheap. It is
   parameters. If the comparison fails the diagnosis route is the partition above,
   **never parameter fiddling**.
 
-**Sequencing gate.** Case 1 (1D, one-phase) **must close D5 before case 2**
+**Sequencing check.** Case 1 (1D, one-phase) **must close D5 before case 2**
 (two-interface parallel cell, the orientation-dependence measurement) is attempted.
 If case 1 surfaces a machinery bug, case 2 would be measuring the bug. That is the
 same principle as holding the whole Stefan run until the dt scan closed, one level down.
@@ -580,9 +580,9 @@ Executed: `tests/test_stefan.cxx` (ctest `stefan.validation`, 13/13), with
 `tests/test_stefan_probe.cxx` as the stability diagnostic that isolated the
 headline finding. All variants were run concurrently.
 
-#### What CLOSED (gated)
+#### What CLOSED (checked)
 
-| gate | result |
+| check | result |
 |---|---|
 | lambda by two independent routes (Stefan condition; integral energy balance) | agree to 7.8e-11 |
 | the mobility relation `v = 3 eps L_phi (S_L/T_m) dT` (CASE 1, controlled) | 0.090136 vs 0.090588, rel 4.98e-3 |
@@ -595,7 +595,7 @@ headline finding. All variants were run concurrently.
 The H <-> T machinery is CORRECT. That is what D5 was for, and it closes with
 three orders of margin.
 
-#### The headline finding: the MOBILITY CEILING -- RESOLVED, it was a sign error
+#### The headline finding: the MOBILITY CEILING was a sign error
 
 **RESOLUTION (latent-sign fix).** Everything below was measured correctly and
 diagnosed wrongly. The model's enthalpy carried the latent term as
@@ -604,13 +604,13 @@ diagnosed wrongly. The model's enthalpy carried the latent term as
 positive feedback the sections below chase as a model property. With the sign
 fixed (`docs/DESIGN_THERMAL_LATENT_SIGN.md`): the anti-damping entry becomes
 DAMPING, the probe runs `L_phi = 3, 10, 30, 100` all stable to `t = 12` (NaN at
-`t ~ 5.4-8.0` before), and `latent_stability` pins the corrected algebra -- the
+`t ~ 5.4-8.0` before), and `latent_stability` pins the corrected algebra. The
 trace is negative for every `k`, the determinant is unchanged. The
 pre-registered `L_phi = 100` is therefore REACHABLE, and the case was
 re-attempted at it: kinetics at the pre-registered <= 1% of `dT` and the front
 tracking the similarity velocity at first, but the interface band then thickens
-(11 -> 45 cells) and the front stalls at `t ~ 5.5`. That stall -- not the old
-"ceiling" -- is the case's open item, and it is why the shipped configuration
+(11 -> 45 cells) and the front stalls at `t ~ 5.5`. That stall, not the old
+"ceiling", is the case's open item, and it is why the shipped configuration
 remains `L_phi = 3` (machinery validation; physical comparisons recorded). The
 text below is kept as the record of what was measured and argued.
 
@@ -634,10 +634,10 @@ no dt reaches it.
 explicit latent-heat feedback loop with a gain scaling in `L_phi`. That reading
 is neither confirmed nor refuted: the saturation of the blow-up time at `t ~ 5.4`
 does NOT argue against it, because a two-leg loop gain saturates at the
-infinite-mobility limit -- an argument to the contrary in an earlier draft of the
+infinite-mobility limit, an argument to the contrary in an earlier draft of the
 design note has been WITHDRAWN. The two observations were separated and
 resolved: the `L_phi = 3` racing is the INITIAL CONDITION (a kinetically-consistent
-IC removes it entirely -- stable, proper 5-cell profile, overshoot 1e-6), and the
+IC removes it entirely, stable, proper 5-cell profile, overshoot 1e-6), and the
 NaN at `L_phi >= 10` is NOT (the same consistent IC still blows up, with a delay
 that scales with the seed and vanishes as the seed does, so the instability is
 seed-independent). Turning the 2/3 dealiasing OFF changes the blow-up time by
@@ -648,23 +648,23 @@ excludes aliasing. So the NaN IS an instability of the explicitly coupled system
 #### Why case 1 therefore CANNOT CLOSE with the committed model
 
 The Stefan regime needs the interface heat-flow-limited. The criterion is
-restated in 5.8 below -- the first version of it ("needs L_phi >= 63") was wrong
+restated in 5.8 below. The first version of it ("needs L_phi >= 63") was wrong
 as stated, in a way that matters. The scheme's stability ceiling is **~3**. At
 the largest stable mobility the run is KINETICS-DOMINATED and the recorded
 diagnostics measure the regime, not the model:
 
 - D4: the interface RACES (s = 13.3 at t_f vs target 3.0); the kinetic
   undercooling reaches 280% of dT (wanted <= 1%).
-- D3: the fitted exponent is 2.09 (target 0.5) -- a near-linear racing law,
+- D3: the fitted exponent is 2.09 (target 0.5), a near-linear racing law,
   not a sqrt(t) Stefan law.
-- D1: at the racing speed the profile sharpens to `~kappa/v = 0.008 < dx` --
+- D1: at the racing speed the profile sharpens to `~kappa/v = 0.008 < dx`,
   the band is physically unresolvable in this regime.
 
-Recorded, not gated, and never presented as passed. **Case 1 stays OPEN with
-this reason.** The case-2 sequencing gate (5.6) follows: case 2 is blocked
+Recorded, not checked, and never presented as passed. **Case 1 stays OPEN with
+this reason.** The case-2 sequencing check (5.6) follows: case 2 is blocked
 until case 1 closes D5 in the Stefan regime.
 
-#### 5.8 The L_phi criterion, restated -- and what the literature changes
+#### 5.8 The L_phi criterion restated, and what the literature changes
 
 The number first quoted ("the Stefan regime needs `L_phi >= 63`") was WRONG AS
 STATED in two ways. Both are recorded, because the second is the substantive one.
@@ -681,7 +681,7 @@ dT_kin/dT = 0.7094 / L_phi  at t = t_0 = 4.135   ->  L_phi >= 71 for 1%
 Same discipline as the dt scan: quote the time with the number.
 
 **2. It is the BARE criterion.** The relation `v = 3 eps L_phi dF` was measured
-with `alpha = 0` (CASE 1) -- no diffusion inside the interface. With diffusion
+with `alpha = 0` (CASE 1), no diffusion inside the interface. With diffusion
 ON, the thin-interface analysis of Karma & Rappel (PRE 53, R3017, 1996; PRE 57,
 4323, 1998) shows the interface kinetic coefficient is **RENORMALISED** by the
 diffusional resistance of the interface region:
@@ -690,7 +690,7 @@ diffusional resistance of the interface region:
 beta = a1 (tau / (lambda W)) [ 1 - a2 lambda W^2 / (tau D) ]
 ```
 
-and -- the point that matters here -- that renormalisation makes it possible "to
+and, the point that matters here, that renormalisation makes it possible "to
 make the kinetic undercooling of the interface arbitrarily small even for
 mesoscopic values of both the interface thickness and the phase-field relaxation
 time". There is a parameter COMBINATION giving a zero kinetic coefficient at ANY
@@ -702,11 +702,11 @@ the factor-20 conflict this section first implied: the published route to a
 diffusion-limited interface is to pick the combination that CANCELS the kinetic
 coefficient, not to outrun the feedback loop with a huge mobility.
 
-What that combination is FOR THIS MODEL is derived in 5.9 below -- and the answer
+What that combination is FOR THIS MODEL is derived in 5.9 below, and the answer
 is that it does NOT rescue the pre-registered parameter set.
 
 **The prefactor `3 eps` is the model-specific one and is MEASURED, not assumed.**
-The sharp-interface mobility is `v = M dF / int(phi'^2) dx` -- a pure number
+The sharp-interface mobility is `v = M dF / int(phi'^2) dx`, a pure number
 times the interface width, with the number set by the double-well normalisation
 (`3W/(2 sqrt 2)` for the `(1-phi^2)^2/2` convention, `3 eps` here for
 `phi^2 (1-phi)^2`). CASE 1 pins it in situ to 0.5%, which is why it is measured
@@ -750,7 +750,7 @@ measured stability ceiling         = ~3
 5.8's "the published route cancels the coefficient" is true as a statement about
 the model family and FALSE as a rescue for this parameter set.** And the effect
 is negligible where we can run: the bracket is 0.9937 / 0.9875 / 0.9749 / 0.9624
-at `L_phi = 0.5 / 1 / 2 / 3` -- a 0.6-3.8% correction. The 30% deviation seen in
+at `L_phi = 0.5 / 1 / 2 / 3`. A 0.6-3.8% correction. The 30% deviation seen in
 the racing run was the non-equilibrium profile, not this.
 
 **The lever, and why it is out of bounds.** `L_phi* = alpha T_m / (a2 S_L dT
@@ -762,12 +762,12 @@ kappa = 0.10 -> eps = 0.45  -> L_phi* = 16.0
 kappa = 0.50 -> eps = 1.00  -> L_phi* =  3.2
 ```
 
-So a wider interface WOULD bring the cancellation into reach -- but `eps = 1.0`
+So a wider interface WOULD bring the cancellation into reach, but `eps = 1.0`
 is 5x wider and no longer thin against the thermal length (`2 sqrt(alpha t_f) ~
 7-9`), which is the assumption the whole comparison rests on. `kappa` is
 pre-registered and must not be retuned to make the match work (5.6).
 
-**Robustness of the conclusion.** `a2` is O(1) and model-specific -- it is a
+**Robustness of the conclusion.** `a2` is O(1) and model-specific. It is a
 normalised moment of the interface profile for KR's potential and interpolation,
 not ours, and using it is a PROXY, flagged as such. The conclusion does not
 depend on its exact value: `L_phi*` scales as `1/a2`, so any O(1) `a2` leaves
@@ -777,7 +777,7 @@ number that is already decisive.
 
 **What this changes.** The requirement is computed and stands: `L_phi* ~ 80`, and
 no choice of the pre-registered parameters reaches the diffusion-limited regime at
-`L_phi ~ 3`. What does NOT follow is the remedy. E1 AND E2 RAN. `L_phi ~ 80` is NOT reachable -- but NOT because
+`L_phi ~ 3`. What does NOT follow is the remedy. E1 AND E2 RAN. `L_phi ~ 80` is NOT reachable, but NOT because
 of the scheme. The local linearisation at the interface (ctest `latent_stability`)
 puts the unstable eigenvalue in the SEMI-DISCRETE OPERATOR: the anti-damping
 `beta h'^2` cancels exactly from the determinant and appears only in the TRACE, so
@@ -792,7 +792,7 @@ nothing.
 (design note section 10). At fixed H, `phi = 1/2` is a MAXIMUM of the local free
 energy (`F'' = -5.5`), so the dynamics are BOUNDED: the flow leaves the barrier top
 and lands in a well. An explicit treatment amplifies the positive eigenvalue
-without bound -- which is what the runs measured -- while a LOCAL IMPLICIT or
+without bound, which is what the runs measured, while a LOCAL IMPLICIT or
 closed-form solve follows the flow. That is exactly what the solidification
 literature does: split off the local latent-heat coupling and solve it implicitly
 (crystal-growth operator splitting: "the third step, a nonlinear equation, is
@@ -801,13 +801,13 @@ phase fraction plus a converged inner iteration). The proposed next experiment w
 a probe with an implicit local `phi` relaxation at `L_phi = 10/30/100`. IT RAN
 AND IT WAS MIS-SPECIFIED (design note section 11): the fixed-H local relaxation
 is ill-posed for this model, because `f` carries `-(c_p/2T_m)(T-T_m)^2` and at
-fixed H the colder well always wins -- at the interface's own enthalpy the
+fixed H the colder well always wins, at the interface's own enthalpy the
 fixed-H minimum is `phi = 1`, so the split solidifies the whole domain and
 DESTROYS the interface (measured: `d2in = d2out = 0`, phi uniform). The correct
 version (fixed T) does not remove the anti-damping either, which comes from T's
 phi-dependence. Three routes are now closed and the remaining item is a MODEL
 thermodynamics change: the quadratic heat-capacity term, whose entropy is linear
-in T, against the exact `s ∝ ln T` -- the omission AGENTS.md already names. A usable
+in T, against the exact `s ∝ ln T`, the omission AGENTS.md already names. A usable
 by-product: `L_phi = 3` with a kinetically-consistent IC is stable with a proper
 interface, so a WEAK Stefan validation (a 14.6% quasi-steady kinetic correction in
 the target) is available now.
@@ -816,7 +816,7 @@ the target) is available now.
 
 Per the spec's own rule (5.8: no new model code; anything the run reveals goes
 through the audit first, then a separate change), the candidate is a
-semi-implicit treatment of the latent-heat feedback -- the loop is explicit end
+semi-implicit treatment of the latent-heat feedback. The loop is explicit end
 to end, and that is what the ceiling measures. Options include lagging the
 `h(phi)` source in the H symbol, or a predictor for the T-coupling in `dfdphi`.
 Design and review first; it is NOT in this commit.
@@ -827,7 +827,7 @@ Design and review first; it is NOT in this commit.
    is `phi = 1` and the conductivity assignment is `alpha_alpha = alpha_solid`.
    The first run grew the wrong phase, at the right speed.
 2. PERIODICITY. A periodic domain with a growing solid NECESSARILY has TWO
-   interfaces -- the liquid arc has two boundary points. The first IC ignored
+   interfaces. The liquid arc has two boundary points. The first IC ignored
    the second and put a STEP in phi and T at the wrap; the spectral Laplacian
    of a step is delta-like and the run went NaN. The IC now builds both
    interfaces with periodic-distance ramps, exactly periodic, and the T field
@@ -835,11 +835,11 @@ Design and review first; it is NOT in this commit.
    precision in the middle, so the max has no kink).
 3. The D5 measure. A per-frame relative residual blows up where the flux
    crosses zero; the peak-normalised absolute residual over the quasi-steady
-   window is the honest measure and is what is gated.
+   window is the honest measure and is what is checked.
 
 #### Disposition: PARKED as OPEN-with-reason
 
-Case 1 is parked (2026-10-12). The machinery is validated and gated; the physical
+Case 1 is parked (2026-10-12). The machinery is validated and checked; the physical
 validation cannot reach the diffusion-limited regime with the committed model, and
 the reason is derived, not guessed: the at-fixed-`H` thermodynamics of a quadratic
 free energy (`docs/DESIGN_MOBILITY_CEILING.md` sections 9-11). Four routes were
@@ -848,9 +848,9 @@ tested and closed: no-scheme-change (E1b), the coupled-block scheme (E2), resolu
 
 A WEAK validation is available and documented (`L_phi = 3`, kinetically-consistent
 IC, a 14.6% quasi-steady kinetic correction in the target) but was NOT wired into
-the gated test -- the consistent IC currently lives only in the probe. Taking it is
+the suite's test. The consistent IC currently lives only in the probe. Taking it is
 a self-contained piece of work, recorded here so it is not re-derived. Case 2
-remains blocked by the 5.6 sequencing gate. The only remaining route to the strong
+remains blocked by the 5.6 sequencing check. The only remaining route to the strong
 validation is the model thermodynamics change AGENTS.md already names
 (`s ∝ ln T`); it needs its own design and review, and its payoff is a hypothesis.
 
@@ -888,7 +888,7 @@ against the specification's inversion, to roundoff.
 
 1. ~~**O1**~~, ~~**O2**~~, ~~**O3**~~, ~~**O4 (restart)**~~: **done**. Spec CP-01/02/03/04,
    TI-01/02/03, EQ-01/02, TH-01..05, CO-02, IO-01/02, PA-01/02 all have evidence, and
-   SP-03 is implemented and gated by `m3.varmob`.
+   SP-03 is implemented and checked by `m3.varmob`.
 2. ~~**O2/SP-03**~~: **done**. Variable mobility is emitted on the pointwise path
    (`P_c = 1`, chain-rule partials of `mu(phi, c)`), additive to the pinned constant path;
    see O2 above and `docs/DESIGN_M3_VARIABLE_MOBILITY.md`.

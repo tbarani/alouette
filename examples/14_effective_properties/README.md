@@ -1,6 +1,6 @@
-# 14 — Effective properties from a phase-field run (M6 pipeline)
+# 14: Effective properties from a phase-field run (M6 pipeline)
 
-**Teaches:** M6 is not a new solver — it is a **pipeline**. A `spinodal_ch`
+**Teaches:** M6 is not a new solver, it is a **pipeline**. A `spinodal_ch`
 Cahn–Hilliard run (the M1 machinery, unchanged) evolves a microstructure, and at
 every snapshot the field is turned into a material-property field that the
 **unchanged** M4 `ThermalCell` homogenizes. The output is a $\lambda^\*(t)$
@@ -31,7 +31,7 @@ solver, the integrator, the FFT layer and the model are exactly example 01's.
 ### The composite precompute (design note D2)
 
 At a snapshot, `PhaseFieldMap` builds the interface geometry from the field and
-a **coexistence pair** $(c_1, c_2)$ — never from a presumed `[0, 1]` scale:
+a **coexistence pair** $(c_1, c_2)$, never from a presumed `[0, 1]` scale:
 
 ```
 band   = { x : c1 < phi(x) < c2 }        (strict; the pure voxels are the rest)
@@ -41,7 +41,7 @@ n(x)   = grad(phi) / |grad(phi)|         (the SPECTRAL gradient: exact, periodic
 ```
 
 For `spinodal_ch` the wells *are* the binodal compositions, so
-$(c_1, c_2) = (-1, +1)$ — stated as the assumption, and the reason a `[0, 1]`
+$(c_1, c_2) = (-1, +1)$, stated as the assumption, and the reason a `[0, 1]`
 reading would be the M3-kernel failure class: smooth, self-consistent,
 plausible-looking, and wrong. At $t = 0$ the state sits at $\phi \approx 0$,
 inside the band, so **every** voxel is an interface voxel: the band fraction is
@@ -68,7 +68,7 @@ The **default is `reuss`**, and that is a *choice*, not a ranking: the
 literature's scalar-laminate rationale is a thermal flux crossing the layers,
 where the series response is the normal-resistance limit (design note P5, the
 high-contrast coating: "from 100 % to 1 %"). The measured ranking lives in the
-`m6.scalar_maps` gate on its controlled fixture — see *Choosing the map*.
+`m6.scalar_maps` check on its controlled fixture, see *Choosing the map*.
 
 ### The cell solve is unchanged
 
@@ -81,7 +81,7 @@ $$\lambda^\*_{ij} = \big\langle \lambda\,(\nabla\theta_j + e_j)_i \big\rangle ,$
 
 solved by the direct Lippmann–Schwinger fixed point with the **WillotFD** Green
 operator, **harmonic** faces, the midpoint reference $\lambda^0$ and Anderson
-AA(5) — the `ThermalCell` defaults, untouched. Two unit loads ($e_x$, $e_y$)
+AA(5), the `ThermalCell` defaults, untouched. Two unit loads ($e_x$, $e_y$)
 give the diagonal entries printed here; the full matrix is available per
 snapshot (`effective(i, j)`), and the off-diagonal antisymmetry is the
 self-adjointness monitor. "The composite voxel is only a material property
@@ -101,7 +101,7 @@ workflows interchangeable: the same snapshot always produces the same row.
 | grid | 128 × 128 cells, $L_x = L_y = 64$, so $h = 0.5$ (`SpectralGrid2D(128, 128, 64, 64)`) |
 | model | `spinodal_ch`: $f = (\phi^2-1)^2/4$, $\kappa = 0.125$, $M = 1$, $S = 2$, wells $\pm1$ |
 | initial state | $\phi = 0$ + deterministic 0.05 noise, a function of the GLOBAL index |
-| coexistence pair | $(-1, +1)$ — the wells; never a $[0, 1]$ reading |
+| coexistence pair | $(-1, +1)$, the wells; never a $[0, 1]$ reading |
 | property pair | $(\lambda_1, \lambda_2) = (1, 10)$, contrast 10 (overridable: `--lambdas`) |
 | map | `reuss` by default (overridable: `--map`) |
 | time | $\Delta t = 0.05$, 1000 steps ($t = 50$), a snapshot every 100 |
@@ -109,7 +109,7 @@ workflows interchangeable: the same snapshot always produces the same row.
 | checkpoint | `effective_properties_<step:06d>.h5`, in `--out` when given, else the current directory |
 
 At $\kappa = 0.125$ the fastest spinodal mode is $k^\* = \sqrt{1/(2\kappa)} = 2$
-(wavelength $\pi$), so the box holds about 20 wavelengths — the M1 resolution.
+(wavelength $\pi$), so the box holds about 20 wavelengths, the M1 resolution.
 The run is **not asymptotic**: the series is still moving at $t = 50$, and no
 plateau is claimed.
 
@@ -118,23 +118,23 @@ plateau is claimed.
 The seven steps of `examples/README.md`, with the M6 additions in steps 3, 6 and
 7:
 
-1. **model** — `generated::FreeEnergy_spinodal_ch`, the codegen'd class from
+1. **model**: `generated::FreeEnergy_spinodal_ch`, the codegen'd class from
    `free_energies/spinodal_ch.json`.
-2. **grid** — `SpectralGrid2D(128, 128, 64, 64)`: the GLOBAL box. Every later
+2. **grid**: `SpectralGrid2D(128, 128, 64, 64)`: the GLOBAL box. Every later
    query goes through the solver, never through this object.
-3. **solver** — `StabilizedSemiImplicit` for the evolution; for the
+3. **solver**: `StabilizedSemiImplicit` for the evolution; for the
    homogenization, a **fresh `ThermalCell` per snapshot** built from the mapped
    field. `ThermalCell` takes its conductivity at construction and has no
    update path, so the rebuild is the recorded v1 form (design note R14c):
    correct, wasteful, and the reason a `set_lambda`-style API is a recorded
    optimization rather than something smuggled in here.
-4. **initial state** — the M1 noise recipe, on this rank's slab, from the
+4. **initial state**: the M1 noise recipe, on this rank's slab, from the
    GLOBAL index (`examples/support.h`).
-5. **output** — `OutputSeries` frames of `phi`, `lambda` and `f2`; this is the
+5. **output**: `OutputSeries` frames of `phi`, `lambda` and `f2`; this is the
    **ParaView view**, not the pipeline's data interface (the checkpoint is).
-6. **time loop** — `step()`; every snapshot: precompute → map → two unit loads
+6. **time loop**: `step()`; every snapshot: precompute → map → two unit loads
    → one table row; optionally a checkpoint.
-7. **final report** — the $\lambda^\*(t)$ table, the lever invariant, the band
+7. **final report**: the $\lambda^\*(t)$ table, the lever invariant, the band
    decay, the fallbacks, the self-adjointness line, $F$ and the mean-$\phi$
    drift.
 
@@ -161,7 +161,7 @@ cmake --build build --target effective_properties
 OMP_NUM_THREADS=1 ./build/examples/effective_properties
 ```
 
-Measured (np = 1, `OMP_NUM_THREADS=1`, about 7 s at 128² — the whole 1000-step
+Measured (np = 1, `OMP_NUM_THREADS=1`, about 7 s at 128², the whole 1000-step
 run, including eleven snapshot homogenizations, 22 cell solves):
 
 ```
@@ -219,7 +219,7 @@ rule's reading, the property pair and its contrast, the map, this rank's slab,
 the alignment verdict, and the schedule (or, in the checkpoint form, the loaded
 file and its restored clock).
 
-## What the numbers say — and what they do not
+## What the numbers say, and what they do not
 
 * **The $t = 0$ anchor.** At $t = 0$ nearly every voxel is in the band, so the
   state is a near-uniform mixture at the measured lever fraction; the cell's
@@ -228,8 +228,8 @@ file and its restored clock).
   `1.8185333 / 1.8185486` differ by `1.81e-04`, second order in the 0.05 noise.
   The anchor restates the map formula inside the example on purpose; it is a
   *print*, not a second kernel. The kernel is
-  `PhaseFieldMap::scalar_property`, and its gate is `m6.scalar_maps`.
-* **The lever fraction is the conserved invariant — at the composition.** The
+  `PhaseFieldMap::scalar_property`, and its check is `m6.scalar_maps`.
+* **The lever fraction is the conserved invariant, at the composition.** The
   definition to check is
   $f_2 = (\langle\phi\rangle - c_1)/(c_2 - c_1)$: CH conserves
   $\langle\phi\rangle$ (drift `7.4e-17`), so this fraction does not move. It is
@@ -237,29 +237,29 @@ file and its restored clock).
   is clamped to exactly 0 or 1, so its mean is the phase-2 **volume** fraction,
   which moves as the band shrinks. The two agree at $t = 0$ (all band) and
   differ by ~$10^{-4}$ late in the run. Averaging the clamped field would print
-  a real volume-fraction change as if it were the invariant's roundoff — the
+  a real volume-fraction change as if it were the invariant's roundoff, the
   AGENTS.md "same bookkeeping on both sides" trap. The table reports the
   composition lever.
-* **The band fraction decreases**: `1.000 -> 0.9317` over the run — coarsening
+* **The band fraction decreases**: `1.000 -> 0.9317` over the run, coarsening
   reduces the interface volume. The motion is statistical, not monotone per
-  snapshot (blips exist), which is why the gate checks a one-sided trend, not a
+  snapshot (blips exist), which is why the check tests a one-sided trend, not a
   strict inequality.
 * **The $\lambda^\*$ direction is map-dependent** (design note R13): under
-  Reuss this run's series increases from `1.8185` to `2.6618 / 2.5090` — Reuss
+  Reuss this run's series increases from `1.8185` to `2.6618 / 2.5090`; Reuss
   starts far below the two-phase HS bracket at $f = 0.5$
   ($[2.385, 4.194]$ in 2D), and the interface density falls as the structure
   coarsens. Under Voigt or `h` it starts near `5.5` and moves the other
   way. **No monotonicity is asserted for any map**; the defensible one-sided
   quantities are the band fraction and the energy, and the series' check in the
-  gate is the per-map envelope, not a slope.
-* **Self-adjointness**: `max |lambda*_xy - lambda*_yx| = 1.259e-10` — the
+  check is the per-map envelope, not a slope.
+* **Self-adjointness**: `max |lambda*_xy - lambda*_yx| = 1.259e-10`, the
   discrete problem is symmetric, and the residue is the solve tolerance.
 * **The CH invariants are intact**: $F$ decreased (`1027.889524 -> 393.583611`),
   the mean $\phi$ drifted `7.4e-17`, the lever fraction did not move.
 * **Iteration counts are recorded, not claimed.** They sit at ~40 per load and
   vary by a count or two between snapshots (Anderson's weights are global
   reductions; the cell is rebuilt each time). Composite voxels are not a
-  convergence-speed feature — the literature's measured claim is accuracy at
+  convergence-speed feature, the literature's measured claim is accuracy at
   fixed resolution, and M6 inherits that scope.
 * **No fallbacks**: `0` on every snapshot. The fallback path is exercised by a
   planted sub-floor fixture in `m6.normal_spectral`, not by this resolved field.
@@ -269,14 +269,14 @@ file and its restored clock).
 The four rules answer different physical questions, and the example refuses to
 rank them for you:
 
-* `reuss` — the **series** limit: heat flux normal to layered phases. The
+* `reuss`, the **series** limit: heat flux normal to layered phases. The
   example's default, for the coating rationale above.
-* `voigt` — the **parallel** limit: flux tangent to the layers.
-* `h` — a smooth interpolation between the phases; the naive phase-field
+* `voigt`, the **parallel** limit: flux tangent to the layers.
+* `h`, a smooth interpolation between the phases; the naive phase-field
   default, and the one the literature predicts will sit *between* the two
   mixtures depending on the load direction (the quintic re-weights the
   fraction).
-* `threshold` — the plan's baseline: a sharp staircase at $f = \tfrac12$. Its
+* `threshold`, the plan's baseline: a sharp staircase at $f = \tfrac12$. Its
   error is the one the composite exists to remove.
 
 The controlled ranking is **measured** in `m6.scalar_maps` on a periodic tilted
@@ -284,7 +284,7 @@ laminate, against the exact 1D reduction through the band: the Reuss map's
 series response is exact for the fixture, the Voigt map's tangential response is
 exact, the `h`-interpolation is biased in both directions, and the threshold is
 biased everywhere (the staircase). The order is *derived for that fixture*, and
-only **measured** — never pre-asserted — on the spinodal (design note R4/R10).
+only **measured**, never pre-asserted, on the spinodal (design note R4/R10).
 On this run the choice changes the numbers substantially (Reuss starts at
 `1.82`, Voigt at `5.5`), so `--map` is not cosmetic; the header prints the
 chosen map so two runs are self-documenting.
@@ -293,7 +293,7 @@ chosen map so two runs are self-documenting.
 
 The checkpoint is the pipeline's **data interface**; the `.vti` frames are the
 visualization output. (The repo writes `.vti` but has no `.vti` reader, so the
-disk round-trip rides the m2-validated, np-portable HDF5 checkpoint — design
+disk round-trip rides the m2-validated, np-portable HDF5 checkpoint, design
 note D6's amendment.)
 
 Half 1 writes the state at every snapshot step:
@@ -356,7 +356,7 @@ effective_properties: M6 post-hoc pipeline -- a CH spinodal drives a thermal cel
 
 **The agreement is bit-exact**, not "to tolerance". Compare every column at step
 200: `f2_lever 0.500012468`, `f_band 9.985e-01`, `band 16360`, `fallbk 0`,
-`iters 41/41`, `lambda*_xx 2.2510802`, `lambda*_yy 2.2486402` — the strings are
+`iters 41/41`, `lambda*_xx 2.2510802`, `lambda*_yy 2.2486402`, the strings are
 identical in the two logs. The reason is structural: the checkpoint restores
 the field bit-for-bit, and the whole analysis (the precompute, the map, the
 deterministic initial iterate and its perturbation) is a pure function of that
@@ -374,7 +374,7 @@ Three rules make the form safe:
   `--snapshot-every`.
 * **The checkpoint is collective** (every rank calls `load_checkpoint`), and its
   validation covers the model name, the extents, the field count and this
-  rank's slab shape — a mismatched restart is an error, never a silently wrong
+  rank's slab shape, a mismatched restart is an error, never a silently wrong
   run.
 
 ## Refusals (exit 2, one clean message)
@@ -405,42 +405,42 @@ non-positive/non-finite number names the flag and the token. The grammar is
 ## Parallel (`mpirun`)
 
 The driver is SPMD and branches on `np` nowhere. Every rank calls every
-collective — `step()`, `lyapunov()`, `save_checkpoint()`/`load_checkpoint()`,
-the precompute, the two cell solves and the monitor — and only the printing is
+collective; `step()`, `lyapunov()`, `save_checkpoint()`/`load_checkpoint()`,
+the precompute, the two cell solves and the monitor, and only the printing is
 rank-0-guarded. The alignment check runs on every rank and compares that rank's
 own slab, so a decomposition drift is loud before any value is written.
 
 The 2D rank ceiling is $\min(N_x, N_y) = 128$; with an `--out` directory the
 writer picks `.vti` (np = 1) or a `.pvti` mosaic + per-rank pieces (np > 1) by
-itself. The v1 M6 gate family is serial (the 2D-first discipline, the design
-note's §9); the multi-rank mirrors of these gates are recorded follow-ups. This
+itself. The v1 M6 check family is serial (the 2D-first discipline, the design
+note's §9); the multi-rank mirrors of these checks are recorded follow-ups. This
 example's probe/offset check is the part that makes the parallel path's layout
-assumption *checked* rather than assumed, and it is the same check the gate
+assumption *checked* rather than assumed, and it is the same check the test
 carries.
 
 ## Adapt it
 
-* **The property pair** — `--lambdas 1,50` charges the contrast; the anchor,
+* **The property pair**: `--lambdas 1,50` charges the contrast; the anchor,
   the envelopes and the table all follow. Non-positive or non-finite values are
   refused.
-* **The map** — `--map threshold|h|reuss|voigt`, and the header records it. If
+* **The map**: `--map threshold|h|reuss|voigt`, and the header records it. If
   you add a fifth rule, the enum and `PhaseFieldMap::scalar_property` change
-  (plus its `m6.scalar_maps` gate); the example's `uniform_property` restatement
+  (plus its `m6.scalar_maps` check); the example's `uniform_property` restatement
   is only the $t = 0$ anchor print and must be kept in step.
-* **The schedule** — `--steps`, `--dt`, `--snapshot-every`. The default
+* **The schedule**: `--steps`, `--dt`, `--snapshot-every`. The default
   `1000 × 0.05` reaches $t = 50$; a shorter run under `--map voigt` is a quick
   way to see the other direction of the series.
-* **Another model** — the constants at the top (`kNx`, `kLx`, `kC1`, `kC2`) and
+* **Another model**: the constants at the top (`kNx`, `kLx`, `kC1`, `kC2`) and
   the model include/construction. The coexistence pair is load-bearing:
   `pfhub_bm1`'s wells are $0.3/0.7$, so its pair is `(0.3, 0.7)`, not `(-1, 1)`.
   The rule the example teaches is *never read the field on a presumed scale*.
-* **Another property field** — replace the precompute + map with any rule for
+* **Another property field**: replace the precompute + map with any rule for
   $\lambda(x)$; the cell takes a field. The composite precompute is the M6
   bridge, not a requirement of the cell.
-* **The cost** — the cell is rebuilt per snapshot (R14c). That is the honest v1
+* **The cost**: the cell is rebuilt per snapshot (R14c). That is the honest v1
   cost; the recorded optimization is a `set_lambda`-style update API on the M4
   cell, which is a library-surface decision, not an example change.
-* **The elastic side** — `LaminateLaw` (design note D4) is the exact
+* **The elastic side**: `LaminateLaw` (design note D4) is the exact
   anisotropic tensor composite at the M5 `LocalLaw` seam; this example stays on
   the scalar thermal path, whose v1 scope is the D3 rules. The tensor thermal
   input is D5's recorded v2 (a new scheme, not a tweak), and example 13 is the
@@ -448,27 +448,27 @@ carries.
 
 ## Go deeper
 
-* `docs/DESIGN_M6_PIPELINE.md` — the authority: D2 (the coexistence-pair
+* `docs/DESIGN_M6_PIPELINE.md`, the authority: D2 (the coexistence-pair
   precompute and the band/lever/normal conventions), D3 (the four scalar rules
   as a named enum), D6 (the driver and the slab-alignment check), R13 (why no
   monotonicity is asserted), R14b (the probe follow-up) and R14c (the
-  per-snapshot cell rebuild); §6 is the gate table (`m6.scalar_maps`,
+  per-snapshot cell rebuild); §6 is the check table (`m6.scalar_maps`,
   `m6.pipeline_endtoend`, `m6.composite_vs_threshold`, `m6.normal_spectral`,
   ...), §9 what M6 does not do.
-* `include/alouette/homogenization/composite/PhaseFieldMap.h` — the precompute
+* `include/alouette/homogenization/composite/PhaseFieldMap.h`, the precompute
   API and the band/fallback/refusal contract;
-  `include/alouette/homogenization/thermal/ThermalCell.h` — the unchanged cell.
-* `examples/12_thermal_cell/` — the steady cell in isolation: the two exact
+  `include/alouette/homogenization/thermal/ThermalCell.h`, the unchanged cell.
+* `examples/12_thermal_cell/`, the steady cell in isolation: the two exact
   laminate limits, the Hashin–Shtrikman bounds, the operator and face-rule
   negative controls, `--structure` for Mérope/PNG microstructures.
-* `examples/01_spinodal_decomposition/` — the evolution this example reuses
-  unchanged; `examples/13_mechanics_cell/` — the tensor (elastic) sibling and
+* `examples/01_spinodal_decomposition/`, the evolution this example reuses
+  unchanged; `examples/13_mechanics_cell/`, the tensor (elastic) sibling and
   the `LocalLaw` seam.
-* The gated versions are the `m6.*` ctest entries (sources
+* The checked versions are the `m6.*` ctest entries (sources
   `tests/test_m6_*.cxx`): the controlled map ranking, the end-to-end pipeline
   with the $t = 0$ anchor and the per-map envelopes, the composite-vs-threshold
   comparison, and the spectral-normal/fallback teeth. This example prints; the
-  gates assert.
+  checks assert.
 
 ## The Python mirror is deliberately absent
 
@@ -477,8 +477,8 @@ scope statement rather than an omission. The M8 module binds the solver, the
 output series, the voxel path and `ThermalCell`; it does **not** bind
 `PhaseFieldMap` or `ScalarMap` today (there is no composite binding in
 `src/python/`), so a mirror could not run this pipeline without first adding a
-new binding surface — outside this example's task. The precedent is example
+new binding surface; outside this example's task. The precedent is example
 13's recorded Python deferral (design note D14 in
 `docs/DESIGN_M5_ELASTICITY.md`). The smoke entry `examples.python_smoke`
-enumerates `examples/*/*.py`, so an absent mirror is simply not enumerated —
+enumerates `examples/*/*.py`, so an absent mirror is simply not enumerated,
 never a failure.

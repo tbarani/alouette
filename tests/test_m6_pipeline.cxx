@@ -2,152 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m6_pipeline.cxx
- * \brief M6 gate `m6.pipeline_endtoend`: the post-hoc pipeline end to end --
+ * \brief M6 check `m6.pipeline_endtoend`: the post-hoc pipeline end to end --
  *        a deterministic CH spinodal drives a per-snapshot composite
  *        precompute and a per-snapshot thermal cell -- measured, enveloped,
  *        window-checked and round-tripped through the HDF5 checkpoint.
  * \author Tommaso Barani
- *
- * THE CONTRACT. The gate answers `docs/DESIGN_M6_PIPELINE.md` section 6's
- * `m6.pipeline_endtoend` row: the UNCHANGED M1 evolution, the UNCHANGED M4
- * cell solver, and the M6 construction between them, run as one pipeline on a
- * deterministic microstructure. Nothing here is a new solver; everything here
- * is the sequencing (D6) and the checks that make the sequencing auditable.
- *
- * THE DRIVER IS TEST-LOCAL, AND THAT IS RECORDED. This file carries its own
- * copy of the in-process pipeline driver -- the probe of the decompositon,
- * the slab-alignment check, the per-snapshot analyse/rebuild sequence. The
- * example (`examples/14_effective_properties/effective_properties.cxx`) and
- * the `m6.scalar_maps` gate carry theirs. v1 ACCEPTS the duplication
- * deliberately: hoisting the probe into a shared helper is the design note's
- * recorded follow-up (D6/R14b), and a shared helper introduced by a test
- * commit would quietly become a second library surface. When the helper is
- * hoisted, all three copies collapse; until then each driver's copy is the
- * authority for that file.
- *
- * THE DETERMINISTIC MICROSTRUCTURE. `spinodal_ch` (generated from
- * `free_energies/spinodal_ch.json`: kappa = 0.125, M = 1, wells at +-1) is
- * integrated at `dt = 0.05` by the stabilized semi-implicit scheme on a
- * `128 x 128` box with `L = 64` (h = 0.5). The IC is a DETERMINISTIC
- * isotropic ring: 32 plane waves at `|k| = 2 pi 20 / L`, angles jittered by
- * +-0.02 rad and phases drawn from a fixed LCG (seed 12345), linearly scaled
- * to rms 0.01 about `phi0 = 0.1`. No randomness at run time, no environment
- * dependence: every number this gate prints is a pure function of the binary
- * and the schedule, which is what makes the interval-halving and checkpoint
- * comparisons possible at `==` (bit-exact).
- *
- * At `t = 0` the state sits inside the coexistence band `(-1, +1)`: every
- * voxel is an interface voxel, the lever fraction is `(0.1 + 1)/2 = 0.55`,
- * and the threshold map returns the phase-2 property EVERYWHERE (0.55 > 0.5),
- * so the anchor `lambda*(0) = map(0.55) + O(noise^2)` is exact for the
- * threshold and at most 8.21e-4 for the mixtures (the anisotropy between
- * `lambda*_11` and `lambda*_22` at t = 0 is the leading O(noise^2) term).
- *
- * THE SLAB-ALIGNMENT CHECK (D6/R14b). The precompute and the cell each build
- * their own FFT backend from the same deterministic factory, so a probe built
- * the same way returns the decomposition they will build. This gate compares
- * the probe's box OFFSETS against `solver.local_x0()/local_y0()/local_z0()`
- * and its EXTENTS against the solver field's, and REFUSES loudly on any
- * mismatch. Offsets, not only extents: the cell's constructor already checks
- * extents, and a drift confined to the offsets would silently misindex every
- * slab value while every shape stayed valid -- the M2 bug class.
- *
- * THE PER-SNAPSHOT PIPELINE (D6/R14c). At every snapshot: `compute()` the
- * interface geometry (lever fraction + spectral normal), build the property
- * field for each of the four maps, and REBUILD a `ThermalCell` from that
- * field (the cell takes its conductivity at construction and has no
- * field-update path -- the recorded v1 form), then sweep the two unit loads
- * from the deterministic noisy start and read `effective(i, j)`. The rebuild
- * and solve costs are MEASURED per snapshot and printed: the rebuild is the
- * R14c cost the future `set_lambda` API would remove, and the gate reports it
- * rather than assuming it is small.
- *
- * THE ENVELOPES (R2), AND WHAT THEY ARE NOT. The snapshots are finite and
- * anisotropic, so the isotropic Hashin-Shtrikman bounds are NOT a Loewner
- * bound entry by entry: the voxel-aligned laminate at f = 1/2 and contrast 10
- * has `lambda* = diag(1.818, 5.5)` against HS = [2.385, 4.194] (`m6ref` pins
- * that counterexample). The gate therefore uses the bounds as an EMPIRICAL
- * envelope with measured teeth, and says so:
- *
- * - the THRESHOLD map (a two-phase medium at the thresholded voxel count
- *   fractions) is checked entrywise against `[HS-(f2_thr), HS+(f2_thr)]`;
- * - each MIXTURE map lies inside the wider bracket
- *   `[HS-(f2), HS+(min(1, f2 + fb))]` built from the MEASURED pure fractions
- *   `f1`, `f2` and the band fraction `fb` (every band voxel's value is between
- *   the two pure properties for all three mixtures, so the bracket is the
- *   two-phase envelope of the extreme assignment of the band mass).
- *
- * MEASURED margins (this box, np = 1): the tightest lower margin over the
- * whole run is `+0.785` (threshold, 64^2, t = 25) and the tightest upper
- * margin is `+0.398` (threshold, 64^2, t = 200); the mixture brackets stay
- * above 0.9. The two `t = 0` threshold entries are DEGENERATE point brackets
- * (the thresholded medium is pure phase 2 there), counted rather than floored.
- * The pin is `kEnvelopeMarginFloor = 0.15` -- a floor, not the observed
- * number, so a regression that moves `lambda*` toward an envelope boundary is
- * caught before it crosses. The TRACE average `(lambda*_11 + lambda*_22)/2` is
- * the defensible invariant for an anisotropic snapshot (it is inside the
- * isotropic bounds on every snapshot here, the laminate counterexample
- * included); the entrywise check is the stronger empirical statement.
- *
- * THE LEVER FRACTION IS THE INVARIANT. `f2_lever = (<phi> - c1)/(c2 - c1)` at
- * the CONSERVED mean composition: CH conserves `<phi>`, so this quantity is
- * constant to roundoff over the whole run and is recorded (not asserted
- * against a nominal 0.5). Do NOT use the mean of the per-voxel `geometry.f2`
- * for this: outside the band that field is clamped to exactly 0 or 1, so its
- * mean is the phase-2 volume fraction -- a different quantity that moves with
- * the band under coarsening (the example-14 comment records the same trap).
- *
- * THE PLATEAU, THE WINDOW AND THE CORRELATE (R5/R13). The spinodal coarsens
- * through the whole run, so "the plateau" is an APPROXIMATE statement and the
- * gate states its window: `[150, 200]` in physical time. Two conditions are
- * gated, plus one pre-registered correlate:
- *
- * - the diagonal-mean drift over the window,
- *   `lambda_diag(200)/lambda_diag(150) - 1`, is at most 5 % per map.
- *   MEASURED (128^2): threshold +2.615 %, h +1.540 %, reuss +3.521 %,
- *   voigt +0.806 %;
- * - the window's aggregate movement is smaller than the whole series':
- *   `sum_maps |lambda(200) - lambda(150)| < sum_maps |lambda(200) - lambda(25)|`.
- *   MEASURED: 0.3216 vs 1.1169 (ratio 3.47). This is a WEAK condition by
- *   construction (it holds whenever the window displacement has the total
- *   displacement's sign); it is kept because the design note records it, and
- *   the 5 % drift bound above is the primary existence statement;
- * - the pre-registered correlate: the deviation `lambda_diag(t) - plateau`
- *   over the eight frames `t = 25..200` tracks the band fraction `fb(t)` at
- *   `|Pearson r| >= 0.5` per map, with the SIGN left free (R13: the direction
- *   is map-dependent). MEASURED (128^2): h -0.534 (the tightest), reuss
- *   -0.995, voigt +0.799; the threshold map is recorded, not asserted (its
- *   property field is constant inside the band, so its trajectory is driven by
- *   the pure-fraction interface motion and the correlate is not claimed).
- *
- * The CROSS-RESOLUTION plateau: the same pipeline at 64^2 must reproduce the
- * 128^2 window mean. MEASURED relative differences: threshold 0.372 %, h
- * 2.248 %, reuss 7.179 %, voigt 3.648 %. The gate ASSERTS threshold and h at
- * 5 % and RECORDS reuss and voigt -- the reuss map's larger drift is the
- * measured finding that the serial mixture over-weights the band at coarse
- * resolution (it is the reason `m6.scalar_maps`' controlled ranking is the
- * authority, and this gate does not re-assert an ordering on the spinodal).
- *
- * THE INTERVAL-HALVING AND THE CHECKPOINT ROUND-TRIP (D6). The snapshot
- * analysis is a PURE function of the state (it reads the field; it never
- * writes the solver), so the analysis cadence cannot change the trajectory.
- * Two checks pin that: (a) two fresh 64^2 runs at 200 steps, analysed every
- * 25 vs every 50 steps, agree BIT-EXACTLY at the shared snapshots; (b) a
- * 128^2 run saves an HDF5 checkpoint at t = 25, a SECOND fresh solver loads
- * it, and both passes' `lambda*(t = 25)` agree bit-exactly (the D6 amended
- * form: the checkpoint is the pipeline's data interface -- there is no `.vti`
- * reader in the repo). The checkpoint file is removed at the end.
- *
- * THE FALLBACK TRIPWIRE. The sub-floor fallback count is printed per snapshot
- * and summed; on these resolved snapshots it must be exactly 0 (a nonzero
- * total means a snapshot asked for a normal the spectral gradient cannot
- * supply, which would change the physics silently). MEASURED: 0 everywhere.
- *
- * WHAT IS NOT HERE. The map ranking on a controlled fixture is
- * `m6.scalar_maps`; the resolution ladder's factor is
- * `m6.composite_vs_threshold`; the elastic composite is `m6.elastic_composite`.
- * This gate is the end-to-end thermal pipeline on the spinodal and its
- * invariants.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -249,7 +108,7 @@ constexpr double kCellEtaTol = 1.0e-8;
 /// margin against this pin.
 constexpr double kT0AnchorTol = 2.0e-3;
 /// The lever-invariant pin: `max |f2_lever(t) - f2_lever(0)|` over the run.
-/// MEASURED (this gate's own run): 4.44e-16 (main128) and 2.22e-16 (cross64)
+/// MEASURED (this check's own run): 4.44e-16 (main128) and 2.22e-16 (cross64)
 /// -- the conserved-mean reduction's roundoff, two ulp of the mean, nothing
 /// physical. Pinned at 1e-12: a summation reorder can move it freely within
 /// three decades, while any real drift of the lever rule is orders of
@@ -304,7 +163,7 @@ const ScalarMap kMaps[kMapCount] = {ScalarMap::Threshold,
                                     ScalarMap::VoigtMixture};
 
 /**
- * \brief One boolean gate: print on failure, count it in the caller.
+ * \brief One boolean check: print on failure, count it in the caller.
  *
  * Numeric checks go through `gold::check` / `gold::check_abs` / `gold::check_le`
  * (computed AND reference printed); this helper carries only the conditions
@@ -428,7 +287,7 @@ double hs_plus(double lam1, double lam2, double f2) {
  * The t = 0 anchor uses this: a near-uniform state makes `lambda*` the map's
  * value at the measured lever fraction. The formulas are restated here
  * exactly as the design note defines them; the KERNEL is
- * `PhaseFieldMap::scalar_property` and its gate is `m6.scalar_maps`.
+ * `PhaseFieldMap::scalar_property` and its check is `m6.scalar_maps`.
  *
  * \param map The rule.
  * \param f   The phase-2 fraction.
@@ -1486,7 +1345,7 @@ int run() {
   failures += check_envelopes(main_frames, kMainN, "main128");
   failures += check_envelopes(cross_frames, kCrossN, "cross64");
 
-  // The symmetry of the 2x2 block (recorded, gated at the measured pin).
+  // The symmetry of the 2x2 block (recorded, checked at the measured pin).
   double max_asymmetry = 0.0;
   for (const Frame& frame : main_frames) {
     for (int m = 0; m < kMapCount; ++m) {

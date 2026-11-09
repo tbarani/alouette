@@ -66,7 +66,7 @@ questions in §7:
   cross-check the NIST guide recommends (§6).
 
 **Zhang, Warren & Voorhees 2025 (*PRE* 111, L022104)** answers the Ω-vs-F question, now
-published. The reason Ω must not be gated on is not a subtlety, it is an **ensemble**:
+published. The reason Ω must not be checked on is not a subtlety, it is an **ensemble**:
 *"Minimizing the grand potential implies a different problem where a system can exchange
 mass with its surroundings at every point, leading to a condition of isochemical potential
 and invalidating mass conservation of the system."* A closed phase-field system is
@@ -218,7 +218,7 @@ inverse. It already refuses unknown symbols loudly, which is the right precedent
 ### 5.1 Schema v2: additive, not a rewrite
 
 Keep every existing key working unchanged (all nine current declarations must keep
-generating identical code, and that is a gate). Add a `grand_potential` block:
+generating identical code, and that is a check). Add a `grand_potential` block:
 
 ```json
 {
@@ -292,7 +292,7 @@ growing a virtual per diagnostic. It is also the natural place for the checkpoin
 `phi` is non-conserved (AC). `mu` is declared **non-conserved** as well: the integrator's
 classification only selects the `L`/`P` *shape*, and the model writes both symbols
 explicitly, so the classification is bookkeeping. `conserves_mass(mu) = false` is correct: μ
-is not conserved; `c` is, and `c` is not a field. The mass-conservation gate therefore runs
+is not conserved; `c` is, and `c` is not a field. The mass-conservation check therefore runs
 on `derived_field("c")`, which is precisely why §5.3 is required.
 
 ### 5.5 Deliberate non-goals
@@ -302,11 +302,11 @@ Out of scope for M3, each with its own reason:
 - **Unmatched susceptibilities** (`chi_alpha != chi_beta`) makes the μ operator
   variable-coefficient. Needs a numerical study (lagged coefficient vs operator splitting vs
   a real-space correction) *before* it is implemented, and that study is a milestone, not a
-  patch. **M3 gates on the matched case.**
+  patch. **M3 is checked only on the matched case.**
 - **Non-parabolic `f`** needs a runtime root find; blocked on the same study plus a
   performance budget.
 - **More than two phases, or more than one composition** (Aagesen 2018). The schema above is
-  shaped to admit them; the M3 gates do not require them.
+  shaped to admit them; the M3 checks do not require them.
 - **Vacancy transport and the gas source term** (Aagesen 2019). That is the *application*
   layer, and it needs the physics from §6 layer H to be validated first.
 
@@ -334,16 +334,16 @@ benchmark, or an independently recomputed number.
 |---|---|---|---|
 | A | Bulk thermodynamics (unit, no PDE) | `f_alpha'(c_alpha) = mu` and `omega_alpha(mu) = omega_beta(mu)` from sympy, checked at machine precision | Wrong Legendre transform; wrong branch |
 | B | **δ-independence of `k`** | `k` must be δ-independent and equal the common-tangent value | **The entire point of KKS** |
-| C | Equilibrium interface, 1D | Analytic `sigma = sqrt(2 kappa W) int_0^1 sqrt(g) dphi`. For the standard `g = phi^2 (1-phi)^2` this is **`sqrt(2 kappa W) / 6`** exactly (sympy-verified), a single number to gate on. Plus the analytic profile and **μ uniform** | Wrong κ/W calibration; a non-uniform μ breaks local equilibrium |
+| C | Equilibrium interface, 1D | Analytic `sigma = sqrt(2 kappa W) int_0^1 sqrt(g) dphi`. For the standard `g = phi^2 (1-phi)^2` this is **`sqrt(2 kappa W) / 6`** exactly (sympy-verified), a single number to check on. Plus the analytic profile and **μ uniform** | Wrong κ/W calibration; a non-uniform μ breaks local equilibrium |
 | D | Steady-state growth, 1D | The classical sharp-interface 1D solution, what KKS themselves validate against | Wrong mobility/kinetics; residual trapping |
 | E | Conservation and the right functional | Mass on `derived_field("c")` to machine precision; **Helmholtz `F` non-increasing** | Gating on Ω, see below |
 | F | Convergence | Spectral in space; first order in dt | Reuses `spectral_grid_convergence` / `pf_dt_halving` |
-| G | 3D reproduces 2D statistics | The contract's gate 4 | Reuses the np-invariance machinery |
+| G | 3D reproduces 2D statistics | The contract's check 4 | Reuses the np-invariance machinery |
 | H | Application anchor | GB bubble dihedral angle: `gamma_GB = 2 gamma_s cos(theta)`, a classic analytic result | Wrong GB/bubble energetics; spurious third phase |
 | I | Classical nucleation | The Recommended Practices guide gives exact numbers for a simple nucleus: driving force `Delta f = sqrt(2)/30`, interface energy `gamma = (1/3) sqrt(2)`, hence critical radius `r_c = gamma / Delta f = 10` in 2D (`2 gamma / Delta f = 20` in 3D). *"Ideally, the radius would remain constant with time."* | Interface-energy calibration; curvature-driven kinetics; a nucleus that shrinks or grows instead of holding |
 | J | Manufactured solutions | The project already has MMS for CH and AC; PFHub BM7 is the community's MMS-for-Allen–Cahn benchmark | Order of accuracy of the discretisation |
 
-Layer I is worth calling out because it is the cheapest *physically meaningful* gate in the
+Layer I is worth calling out because it is the cheapest *physically meaningful* check in the
 set: two exact constants (`Delta f`, `gamma`), one derived radius, and a property to hold
 (a nucleus at `r_c` stays put) rather than a value to match. It also tests the curvature
 term, which no other layer here exercises.
@@ -354,12 +354,12 @@ single-composition (WBM-style) variant as a *deliberately wrong* model and requi
 passes everything else silently. Same shape as the CH `S=0` negative control.
 
 **Layer E: Ω is the trap, and the contract is already right.** `DEVELOPMENT_PLAN.md` says
-"Ω explicitly **not** required to decrease (document, don't gate on it)". There is a 2024
+"Ω explicitly **not** required to decrease (document, don't check on it)". There is a 2024
 paper, *Nonequilibrium thermodynamic foundation of the grand-potential phase field model*
 (arXiv:2409.18864), arguing exactly this: the Helmholtz free energy (or the
 grand-potential *functional*) is the quantity that decreases, and treating Ω itself as the
-Lyapunov functional leads to substantive errors. **Read it before writing the gate.** E must
-print both and gate only on `F`.
+Lyapunov functional leads to substantive errors. **Read it before writing the check.** E must
+print both and check only on `F`.
 
 ## 7. Decisions taken
 
@@ -368,9 +368,9 @@ All five were approved as recommended. Recorded here and, where they bind the co
 
 | # | Decision | Consequence |
 |---|---|---|
-| 1 | **Matched susceptibilities for M3**; the unmatched case becomes the named milestone **M3b** | M3's μ operator is exactly diagonal and needs no root find. M3b is written into the contract with its own gate, so M3 cannot close green while the variable-coefficient operator has never been exercised |
+| 1 | **Matched susceptibilities for M3**; the unmatched case becomes the named milestone **M3b** | M3's μ operator is exactly diagonal and needs no root find. M3b is written into the contract with its own check, so M3 cannot close green while the variable-coefficient operator has never been exercised |
 | 2 | **`derived_field` approved** as the single interface addition | String-keyed, defaulted to `false`, so no existing model changes. Every validation layer gets `c`; so do the checkpoint and the writers |
-| 3 | **The `grand_potential` schema block approved** as proposed | Additive. **Gate: all nine existing declarations must keep generating byte-identical code** |
+| 3 | **The `grand_potential` schema block approved** as proposed | Additive. **Check: all nine existing declarations must keep generating byte-identical code** |
 | 4 | **Option B for the negative control**. Implement the KKS Newton route as a second method | More work than a deliberately-wrong variant, but it is the two-method cross-check the NIST guide recommends, it gives layer B something that can genuinely fail, and it quantifies what grand-potential buys in accuracy and cost |
 | 5 | **`f` and `kappa` are non-dimensional by convention**; units are a prerequisite for the application layer | Keeps M3 simple. Real units (J/m², m²/s) are a schema-wide change and must be planned as one. Recorded as a prerequisite, since the application layer is not currently a milestone |
 
@@ -388,15 +388,15 @@ contract.
   buys in accuracy and cost. Option B is more work but produces something reusable; Option A
   produces only a control. **If neither is built, layer B loses most of its value**: a
   δ-insensitivity test with nothing that fails it proves very little.
-- **Matched χ hides the hard case.** M3 will pass its gates without ever exercising a
+- **Matched χ hides the hard case.** M3 will pass its checks without ever exercising a
   variable-coefficient μ operator, so the general case must not be assumed to be "nearly
   done" once M3 closes.
 - **Layer D is the one most likely to be mis-specified.** The 1D sharp-interface solution
   needs a careful statement of what is being compared (interface velocity vs undercooling,
-  at fixed δ) before it can be gated; expect one iteration to get the comparison right.
+  at fixed δ) before it can be checked; expect one iteration to get the comparison right.
 - **Layer H has a convention trap.** `gamma_GB = 2 gamma_s cos(theta)` fixes the *magnitude*
   of the dihedral angle but not which side θ is measured on, and the lenticular bubble's
   aspect ratio depends on that choice. Pin the convention in the test (state which phase the
-  angle opens into) or the gate will be right by accident or wrong by sign.
+  angle opens into) or the check will be right by accident or wrong by sign.
 - **Nothing here is verifiable on a GPU or at ≥1024 ranks**, and no experimental data or
   BISON coupling exists. The note does not claim otherwise.

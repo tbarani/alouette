@@ -1,4 +1,4 @@
-# 02 — Multi-phase grain growth (four-field Allen–Cahn)
+# 02: Multi-phase grain growth (four-field Allen–Cahn)
 
 **Teaches:** a multi-field model; a `tanh` initial condition built from global
 coordinates; non-conserved (Allen–Cahn) dynamics; why the stabilization `S`
@@ -10,7 +10,7 @@ Each grain is one order parameter $\phi_a$, and the free energy
 
 $$f(\phi) = \sum_a \frac{(\phi_a^2-1)^2}{4} + \sum_{a<b} \phi_a^2 \phi_b^2$$
 
-has its minima at "exactly one $\phi_a = \pm1$, all others zero" — one grain per
+has its minima at "exactly one $\phi_a = \pm1$, all others zero", one grain per
 field. That is a **multi-well**, not a double well: a point belongs to grain $a$
 or to the matrix, never to two grains at once.
 
@@ -29,9 +29,9 @@ $\kappa = M = 1$, $S = 4$):
 
 | piece | value |
 |---|---|
-| linear symbol $L_a(k)$ (implicit) | $-M_a\kappa_a k^2$ — **not** $k^4$ |
+| linear symbol $L_a(k)$ (implicit) | $-M_a\kappa_a k^2$; **not** $k^4$ |
 | local density $n_a$ (explicit) | $-M_a\, g_a'(\phi)$ |
-| nonlinear symbol $P_a(k)$ | $1$ — no Laplacian, nothing conserved |
+| nonlinear symbol $P_a(k)$ | $1$, no Laplacian, nothing conserved |
 | stabilization $S_a$ | $4.0$ |
 
 ### About `S`
@@ -43,19 +43,19 @@ is `S = 0.10`; the declaration's `4.0` sits comfortably above it.
 
 ## The seven steps in `grain_growth.cxx`
 
-1. **model** — `FreeEnergy_grain_growth`: four non-conserved fields, `phi0..phi3`.
-2. **grid** — `128²` on `[0, 64)²`, so the interface width $\sqrt{2\kappa/W} =
+1. **model**: `FreeEnergy_grain_growth`: four non-conserved fields, `phi0..phi3`.
+2. **grid**: `128²` on `[0, 64)²`, so the interface width $\sqrt{2\kappa/W} =
    \sqrt2$ is ~3 cells.
-3. **solver** — `StabilizedSemiImplicit`; the Allen–Cahn symbols come from the
+3. **solver**: `StabilizedSemiImplicit`; the Allen–Cahn symbols come from the
    model.
-4. **initial state** — four circular grains (radius `0.18 L`) at the quadrant
+4. **initial state**: four circular grains (radius `0.18 L`) at the quadrant
    centres, each field a `tanh` profile, `0.5(1 − tanh((r−R)/w))`, evaluated at
    **global** coordinates.
-5. **output** — the four fields plus a derived `sumsq` $= \sum_a \phi_a^2$: about
+5. **output**: the four fields plus a derived `sumsq` $= \sum_a \phi_a^2$: about
    `1` inside any grain and `0` in the matrix, the cheapest "is there still a
    grain here" indicator.
-6. **time loop** — 600 steps of $\Delta t = 0.1$, a frame every 30.
-7. **final report** — $F$ before/after, and where the frames are.
+6. **time loop**: 600 steps of $\Delta t = 0.1$, a frame every 30.
+7. **final report**: $F$ before/after, and where the frames are.
 
 ## Run it
 
@@ -74,7 +74,7 @@ Measured (`... out_grain_growth 120`):
 
 ## Python mirror
 
-`grain_growth.py` reproduces this example through the Python binding — the
+`grain_growth.py` reproduces this example through the Python binding, the
 same circular `tanh` grains built in numpy over the global grid, same
 knobs, same `F`/frame diagnostics and the same `sumsq` array in the frames
 (`argv[1]` overrides the step count; the binding does not expose the
@@ -92,19 +92,19 @@ paraview out_grain_growth/grain_growth.pvd
 
 ## Adapt it
 
-* **A real polycrystal** — replace the four circles with a Voronoi tessellation
+* **A real polycrystal**: replace the four circles with a Voronoi tessellation
   or a read-in microstructure; the layout (one field per grain) is the same.
-* **More grains** — declare more fields in the JSON: the field count, the
+* **More grains**: declare more fields in the JSON: the field count, the
   registry and the driver follow the declaration (example 10).
-* **A different interface width** — `kappa` sets it
+* **A different interface width**: `kappa` sets it
   ($w = \sqrt{2\kappa/W}$); keep it above ~3 cells or the spectral derivatives
   under-resolve the profile.
 
 ## Go deeper
 
-* `tests/test_ac_grain_shrinkage.cxx` — the gated curvature-driven shrinkage
+* `tests/test_ac_grain_shrinkage.cxx`, the checked curvature-driven shrinkage
   ($R^2$ decreasing at the analytic rate).
-* `tests/test_regression_mms_ac.cxx` — the manufactured-solution gate for the
+* `tests/test_regression_mms_ac.cxx`, the manufactured-solution check for the
   Allen–Cahn path.
-* `tests/test_m2_3d_ac.cxx` — the same physics in 3D, before and after the
+* `tests/test_m2_3d_ac.cxx`, the same physics in 3D, before and after the
   MPI decomposition.

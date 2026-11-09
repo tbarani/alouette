@@ -5,41 +5,8 @@
  * \brief Example 06: checkpoint and restart -- stop a run and continue the SAME
  *        trajectory.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * A long run has to survive a wall-clock limit, so the checkpoint has to be
- * exact: a restarted run must continue the same trajectory, not a similar one.
- * The example proves it on itself, in one process:
- *
- *   run A: 400 steps, uninterrupted;
- *   run B: 200 steps, save, DESTROY the solver, build a fresh one, load,
- *          finish the remaining 200 steps;
- *   then compare the two final fields elementwise.
- *
- * The destroyed solver is the point: after the save, the state exists only in
- * the file. The two runs start from the same initial condition (same seed) and
- * the difference printed at the end must be exactly 0.
- *
- * WHAT IS (AND IS NOT) IN THE FILE
- * --------------------------------
- * The checkpoint stores the PHYSICAL state -- every field plus the clock -- in
- * a canonical, decomposition-independent layout (HDF5, written collectively
- * with parallel HDF5). It does NOT store a multistep integrator's
- * extrapolation history: that is a numerical artifact, not state, and the
- * default scheme here has none. A checkpoint written on 4 ranks restarts on 1
- * and vice versa. The header also records the model name, and a restart into a
- * DIFFERENT model is refused rather than silently run.
- *
- * Inspect a file with `h5dump -H <path>` (attributes: nx/ny/nz, lx/ly/lz,
- * time, model, n_fields; one dataset per field).
- *
- * RUN IT
- * ------
- *   ./build/examples/checkpoint_restart [out_dir] [steps]
- *   # defaults: out_checkpoint, 400 steps of dt = 0.05
- *   # the checkpoint file lands in <out_dir>/state.h5
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

@@ -5,66 +5,6 @@
  * \brief The latent-heat feedback's local linear analysis at the interface:
  *        RESOLVED -- the "negative interface dissipation" was a sign error.
  * \author Tommaso Barani
- *
- * This is E2 of docs/DESIGN_MOBILITY_CEILING.md, and it was written to decide
- * whether a coupled-block time scheme could lift the mobility ceiling. The
- * answer is different from the one the note expected: there was no model
- * instability to lift. The enthalpy carried the latent term as
- * `H = c_p T + S_L h(phi)` where the internal energy requires
- * `H = c_p T - S_L h(phi)`, so freezing COOLED the system and closed a positive
- * feedback. The sign fix (docs/DESIGN_THERMAL_LATENT_SIGN.md) removes it.
- *
- * THE LINEARISATION. At the interface (phi = 1/2, T = T_m, so g'' = -1 and
- * h' = 1.5), linearising
- *
- *   d_t phi = L_phi [ kappa lap phi - df/dphi|_T ]
- *   d_t H   = div( alpha(phi) grad T ),   T = (H + S_L h(phi))/c_p
- *
- * in (dphi, dH) on modes `e^{ikx}` gives the 2x2
- *
- *   `M11 = -L_phi (kappa k^2 + W g'' + beta h'^2)`,  `beta = S_L^2/(T_m c_p)`
- *   `M12 = -L_phi (S_L/(T_m c_p)) h'`
- *   `M21 = -(alpha S_L h'/c_p) k^2`
- *   `M22 = -(alpha/c_p) k^2`
- *
- * Note the TWO signs against the pre-fix version: `M11`'s coupling is now
- * `+beta h'^2`, a DAMPING entry (it subtracts from the driving force: at fixed
- * H a rise in phi now RAISES T, which opposes the further growth of phi), and
- * `M21` flips with it.
- *
- * TWO EXACT CONSEQUENCES, which are what this gate pins:
- *
- * 1. THE DETERMINANT IS UNCHANGED BY THE FLIP.
- *    `det(M) = L_phi (alpha/c_p) k^2 (kappa k^2 + W g'')` -- the `beta h'^2`
- *    term CANCELS, before and after the fix. So det is the Allen-Cahn
- *    spinodal band `kappa k^2 < W |g''|`: the physical phase-separation
- *    instability of the double well, present with or without latent heat.
- *
- * 2. THE TRACE IS NEGATIVE EVERYWHERE ONCE THE COUPLING IS DAMPING.
- *    `tr(M) = -L_phi (kappa k^2 + W g'' + beta h'^2) - (alpha/c_p) k^2`, and
- *    with the pre-registered set `beta h'^2 = 2.25 > |W g''| = 1`, so
- *    `tr < 0` for every k and every L_phi. The pre-fix criterion
- *    (`tr > 0` for `k < k*`, `k* = 10.41` at `L_phi = 100`) created a band
- *    `7.07 < k < 10.41` BEYOND the physical Allen-Cahn edge: an interface-scale
- *    anti-damping band. It is gone, and that band is what blew up.
- *
- * THE MEASUREMENT (RECORDED here, made by tests/test_stefan_probe.cxx): with
- * the corrected model the probe runs `L_phi = 3, 10, 30, 100` to `t = 12`, all
- * STABLE; before the fix 10, 30 and 100 went NaN at `t ~ 5.4-8.0`. The
- * thin-interface cancellation of audit 5.9 wants `L_phi* ~ 79.78`, which is
- * therefore REACHABLE -- and the Stefan case was re-attempted at 100 (it runs,
- * with the kinetics at the pre-registered <= 1% of dT; it then stalls in the
- * band, which is the case's new and precisely-measured open item).
- *
- * RE-MEASURED after F02's flux-divergence conversion
- * (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md; the transport is now carried by
- * `ThermalPhaseField::flux_density` -- this file's stability criteria are
- * continuum algebra and form-invariant, so the probe is a re-run, not a
- * re-derivation). All four verdicts are UNCHANGED (STABLE to t = 12); the probe
- * numbers moved only at the aliasing level, the largest being `L_phi = 10`'s
- * end-to-end ratio `d2out/d2in = 0.72 -> 0.672` (pre/post). The `SplitModel`
- * variant consumed the parent's `explicit_rhs` contract and still does: it now
- * gets the `-A lap H` density half and inherits the flux for the transport.
  */
 #include "alouette/core/Runtime.h"
 

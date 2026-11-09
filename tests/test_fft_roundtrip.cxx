@@ -2,14 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fft_roundtrip.cxx
- * \brief M0 gate: round-trip identity < 1e-13 and Parseval's identity < 1e-13.
+ * \brief M0 check: round-trip identity < 1e-13 and Parseval's identity < 1e-13.
  * \author Tommaso Barani
- *
- * backend-agnostic: everything goes through alouette::Runtime / alouette::Field.
- * Single-rank; ctest runs this without mpirun.
- *
- * The test body lives in run(): all Field allocations are destroyed when it
- * returns, before Runtime::finalize().
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

@@ -4,30 +4,6 @@
  * \file Output.h
  * \brief Output: the user-facing post-processing API.
  * \author Tommaso Barani
- *
- * Tests (and the CLI) should describe WHAT to save, not HOW to lay out a
- * ParaView file. OutputSeries is that description:
- *
- *   alouette::OutputSeries out("out_spinodal", "spinodal",
- *                              alouette::output_grid(solver.grid()),
- *                              alouette::Runtime::mpi_comm());
- *   out.add("phi", solver.field(0));
- *   out.add("psi", solver.field(1));
- *   for (...) { solver.step(); out.write(solver.time()); }
- *
- * It takes care of everything that used to be copy-pasted per test:
- *
- *   * creating the output directory;
- *   * zero-padded, chronologically sortable frame names built from the label;
- *   * one .pvd time-series collector, appended to as frames are written;
- *   * the single-rank (.vti) vs MPI-pencil (.pvti mosaic + per-rank pieces)
- *     branch, including the one-row halo VTK needs;
- *   * the local slab origin, taken from the grid description rather than
- *     re-derived by the caller (getting this wrong silently writes the wrong
- *     rows -- see AGENTS.md, "M2 MPI / pencil gotchas").
- *
- * The labels are the array names that end up inside the .vti files, and the
- * series label is what names the files, so a run is self-describing.
  */
 #pragma once
 

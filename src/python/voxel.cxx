@@ -7,49 +7,6 @@
  *        Merope voxel input and the grayscale-PNG label images on the Python
  *        surface.
  * \author Tommaso Barani
- *
- * WHY THIS EXISTS. docs/DESIGN_VOXEL_INPUT.md section 10 (the user-directed
- * amendment) extends the M8 module with the whole Merope pipeline, so a
- * Python script can run `Zone.vtk` + `Coeffs.txt` -> lambda(x) -> ThermalCell
- * -> lambda*. The C++ contract is include/alouette/io/voxel.h; this TU is a
- * transfer layer over it and adds no format logic.
- *
- * The grayscale-PNG reader (design note section 12, the v1.3 amendment) is
- * bound by the same principle with even less surface: `read_png_gray` is ONE
- * function returning the same VoxelStructure, so every downstream binding
- * (`ids`, `to_lambda`, the ThermalCell slicing) applies to a PNG unchanged.
- * The format ends at the reader -- the binding knows nothing about pixels --
- * and the D2 refusal (an unmapped gray THROWS inside fill_local) is inherited
- * by construction, exactly as for a Merope id.
- *
- * Three decisions shape this TU, and each is a rule this house already paid
- * for:
- *
- * 1. `to_lambda` calls voxel::fill_local; it does NOT re-walk the payload.
- *    The D2 refusal (an unmapped id THROWS, on the production path) and the
- *    payload-invariant guard (payload length vs declared voxel count) live in
- *    fill_local, and a Python-side re-implementation would be a "callable
- *    that mirrors a kernel" with nothing comparing the two -- the exact shape
- *    of the two grand-potential bugs (AGENTS.md). The binding inherits both
- *    guards by construction, and so does every future caller.
- *
- * 2. `ids` / `values` / `to_lambda` return OWNED arrays (D10): a file read is
- *    DATA, not solver state, so mutating a returned array must not corrupt
- *    the structure -- the deliberate opposite of `Solver.field()`'s live
- *    view. The reshape to (Nz, Ny, Nx) is free: the payload order IS that C
- *    order (design note section 2.3), so each payload is one `memcpy` into a
- *    `py::array_t` of that shape.
- *
- * 3. VoxelStructure and PhaseMap are NOT counted by the live-object counter
- *    (D11): they hold no Kokkos/MPI/FFT state, so `finalize()` need not
- *    refuse while they are alive, and reading `s.ids` after `finalize()` is
- *    legal -- like a gathered numpy array. `to_lambda` is the one exception
- *    on this surface: it allocates a Field, so it calls `require_init`
- *    first (a Kokkos View cannot be created before the backend is up).
- *
- * The GIL is held throughout (docs/DESIGN_M8_PYTHON.md section 4.5): there is
- * no `gil_scoped_release` anywhere, in SPMD no second Python thread exists,
- * and releasing would let a user's background thread race the runtime.
  */
 #include "alouette/core/Field.h"
 #include "alouette/io/png.h"

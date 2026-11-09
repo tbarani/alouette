@@ -1,0 +1,127 @@
+# Implementation guide: architecture, build, and verification
+
+**Audience:** a new contributor who has read `AGENTS.md` and wants the map of
+*how the code is put together and how it is proven to work*. The contract is
+`DEVELOPMENT_PLAN.md`; the environment facts and gotchas are in `AGENTS.md`;
+this note is the orientation layer above both. **Status:** live.
+
+---
+
+## 1. Module map
+
+```
+core → fft → models | homogenization{thermal, mechanics, composite} | materials → time → io → cli
+```
+
+- `core/`: `Runtime` (MPI+Kokkos lifecycle, the guarded `usable()` surface),
+  `Field<T>` (Kokkos::View inside, backend-free interface, `host(i,j,k)` local
+  slab indexing, `host(i,j)` throws on 3D), `SpectralGrid` (extents, signed
+  wave-number tables, offsets), `Anderson` (AA(5), global reductions),
+  `Collective.h` (`collective_failure`: rank-local refusals are coordinated
+  before the next collective, never thrown locally; a local throw deadlocks).
+- `fft/`: `FftBackend` (backend-free interface: inbox/outbox boxes, real-in
+  `forward`, `inverse` with the global 1/N, `half_axis()`), `HeffteBackendC2C`
+  and `HeffteBackendR2C` (default; see `THEORY_FFT.md`). The plan object must be
+  destroyed before `MPI_Finalize`.
+- `models/`: generated models from `free_energies/*.json` via sympy
+  (`tools/codegen_free_energy.py`, output pinned by sha256 in
+  `tests/reference/codegen_baseline.txt`), plus hand-written `Model` subclasses
+  for new KINDS of PDE (`ThermalPhaseField`, `FissionGas`). Adding a free energy
+  is adding a JSON; adding a kind of PDE is a new class behind the interface.
+  Never touch the integrator or the FFT layer to add a model.
+- `homogenization/`: `thermal/` (M4), `mechanics/` (M5), `composite/` (M6,
+  depends on core+fft only). `materials/` (MGIS adapter) compiles only under
+  `ALOUETTE_WITH_MGIS=ON` (OFF means nothing; recorded so nobody flips it).
+- `time/`: `StabilizedSemiImplicit` (default; holds the FFT plumbing,
+  dealiasing, source, exact spectral Lyapunov; step driver
+  `forward_state → compute_nhat → apply_update → inverse_state` with
+  `apply_update` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
+  scheme, overrides only `apply_update`).
+- `io/`: hand-written ParaView `.vti`/`.pvti`/`.pvd` (ASCII only, measured
+  against the real VTK 9.2 reader; `.pvti` pieces share one point layer; a
+  two-axis decomposition is refused), HDF5 checkpoint/restart (one parallel
+  HDF5 file, global `(nz,ny,nx)` datasets, transactional validation on read),
+  voxel/PNG input. The user-facing post-processing API is `OutputSeries`
+  (`add`/`add_derived`: the series owns the buffer and refills it in `write()`,
+  so no stale arrays).
+- `cli/`, `python/` (M8: a leaf that links the whole core, never the reverse;
+  pybind11, no `pybind11.h` outside `src/python/`, no Heffte in the module),
+  `coupling/` (the frozen C ABI v2 for the SLOTH/guepier FE² coupling).
+
+3D is the general case; 2D is `Nz = 1` and stays bit-identical.
+
+## 2. File and license conventions (enforced before any commit)
+
+- SPDX `GPL-3.0-or-later` + copyright line on every tracked source file (FFTW is
+  GPLv2+, Kokkos Apache-2.0 is GPLv3-compatible, so GPL-3.0-or-later is the only
+  family that fits; never declare bare "GPL").
+- Every file opens with a **minimal** Doxygen header (`\file`, one-line `\brief`,
+  `\author`); the rationale lives in `docs/`, not in the file header (policy
+  change 2026-11: headers are bare minimum, theory in `docs/THEORY_*.md` etc.).
+  Function-level doc comments keep their full `\param` docs
+  (`WARN_NO_PARAMDOC=YES`; `./scripts/check_docs.sh` must print PASS).
+- Headers `.h`, sources `.cxx` (`.tpp` for header-only templates), public
+  headers under `include/alouette/...`, project includes with the
+  `alouette/...` prefix. `git ls-files '*.cpp' '*.hpp'` must be empty.
+- RAII for all resources; `const` correctness is a hard check; no
+  `using namespace` in headers; virtual destructors on polymorphic bases; no
+  C-style casts (except the sanctioned `MPI_Comm ↔ void*` boundary); no magic
+  numbers in production paths (named `constexpr`, checks included); errors via
+  exceptions or `Result<T>`, `assert` only for "cannot happen"; MPI code uses
+  global reductions; collective-safe refusals via `core::collective_failure`.
+- File-header blocks are minimal by policy since 2026-11-09; the long rationale
+  moved to the `docs/` notes (see `docs/README.md`).
+
+## 3. Build and test
+
+- One-time per shell: spack env activation (`envAlouette.sh [build-dir]` at the
+  repo root does spack activation + view-first `CMAKE_PREFIX_PATH` + `PYTHONPATH`
+  + `OMP_NUM_THREADS=1` default; `ALOUETTE_SPACK_ROOT` if spack is not on PATH).
+- `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8`,
+  then `cmake --build build --target run-ctest` (the two-phase default: serial
+  bulk 4-at-a-time, then `mpi`-labelled entries sequentially; adding an MPI
+  test means adding `LABELS mpi`). `OMP_NUM_THREADS=1` for the whole suite.
+- MGIS variant: separate tree `build-mgis` with `-DALOUETTE_WITH_MGIS=ON`.
+- Free-energy codegen runs at build time (py-sympy); output pinned by sha256
+  (`scripts/check_codegen_baseline.sh`; an intended change re-records with
+  `--update` and says why in the commit).
+- Examples live in `examples/` (built by default, not checks), each with a
+  Python mirror; `examples.python_smoke` rot-checks the mirrors.
+- Current counts (2026-11-09): default tree 188/188, MGIS tree 194/194.
+
+## 4. Verification philosophy (the checks)
+
+- A check that only prints PASS/FAIL hides *what* was computed: the significant
+  tests also sample quantities at defined points against stored references
+  (`GOLD ... computed= reference= rel= ok`, `tests/reference/gold.h`). The
+  reference must be defensible (analytic, independently recomputed, published),
+  never "what the code printed last time", and when it is, the comment says so
+  and the tolerance is tied to the discretisation error.
+- A callable that mirrors a kernel is not a test of the kernel until something
+  compares them (the M3 c_eq/χ bugs survived exactly that). When you add a
+  callable, add the comparison to the kernel in the same commit.
+- The reference must be derived from the same bookkeeping as the measurement
+  (same variables, units, functional, normalisation), the recurring review
+  catch. Compare like functionals.
+- Verify VTK output with the real reader (`scripts/verify_vti.sh`, itself
+  self-tested), voxel/PNG fixtures against the real VTK reader and PIL.
+- Never claim the ≥1024-rank check or GPU support (no GPU, 4 physical cores
+  here). Record untested surface as `untested` with its reason, never as passed.
+
+## 5. I/O, checkpoint, Python, coupling in one paragraph each
+
+ParaView output is hand-written ASCII `.vti` (+ `.pvti` mosaics sharing one
+point layer, + `.pvd` collectors) through `OutputSeries`; checkpoints are one
+parallel-HDF5 file with transactional validation on read (a rejected restart
+leaves the solver byte-identical); the Python binding is SPMD exactly like the
+C++ tests (`mpirun -np 4 python script.py`, collective calls on every rank,
+`(Nz,Ny,Nx)` arrays, strict `finalize()`); the SLOTH/guepier coupling is the
+frozen C ABI v2 (`include/alouette/coupling/alouette_micro.h`) with
+coordinated refusals, byte-stable T0 pinned to c2c.
+
+## 6. Where to read more
+
+`AGENTS.md` (environment facts, measured gotchas, enforced patterns),
+`DEVELOPMENT_PLAN.md` (milestones M0-M8 and exit checks), `docs/README.md` (the
+docs map), `THEORY_FFT.md` / `THEORY_PHASE_FIELD.md` / `THEORY_HOMOGENIZATION.md`
+(the theory), `PHILOSOPHY.md` (why the project is built this way).

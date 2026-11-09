@@ -2,84 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_voxel_thermal_cell.cxx
- * \brief Voxel gate `voxel.thermal_cell`: the WHOLE Mérope input pipeline's
+ * \brief Voxel check `voxel.thermal_cell`: the WHOLE Mérope input pipeline's
  *        values -- hand-authored file bytes -> read_structure -> PhaseMap ->
  *        fill_local -> ThermalCell -> the pinned analytic answers of the m4
- *        gates.
+ *        checks.
  * \author Tommaso Barani
- *
- * The authority is docs/DESIGN_VOXEL_INPUT.md; this file implements the
- * `voxel.thermal_cell` row of its section 5. Section 5's rule (b) shapes
- * everything here and is worth restating because it looks like a weakness and
- * is a deliberate boundary: THIS IS A VALUE/SEMANTICS GATE, NOT AN ASSEMBLY
- * GATE. The voxel-aligned laminate's exact answers are invariant under any
- * translation of its layers (and the fixture is y-invariant), so a slab-offset
- * bug in fill_local is INVISIBLE to this gate BY DESIGN -- the offset teeth
- * live entirely in the fill-level memcmp gates (`voxel.fill_local`,
- * `voxel.fill_local_mpi`). What is proved HERE is that the chain transmits the
- * VALUES: the file bytes, the reader's dims/spacing/payload decode, the
- * Coeffs.txt line-i-is-phase-i contract, the map-free real path, and the cell
- * solve's effective conductivity against references that are defensible
- * without the solver (the exact discrete laminate limits).
- *
- * NOISY-ITERATE DISCIPLINE, inherited from test_m4_laminate_2d.cxx (its
- * header, lines 29-33, and its `load_solve_noisy` helper): the parallel
- * laminate's exact solution is eps = E, so a clean start sits ON the answer
- * and that half of the gate would pass vacuously. The noise is written AFTER
- * set_applied_gradient, which resets the iterate to eps = E and clears the
- * Anderson history.
- *
- * FIXTURE PROVENANCE. Every file this gate reads is authored IN-TEST, to the
- * byte level, from the format specification of docs/DESIGN_VOXEL_INPUT.md
- * section 2, which was extracted from Mérope's source (GitHub MarcJos/Merope,
- * commit 6aaaa00):
- *   - header layout: VTKStream.cxx:13-21 (BINARY is hardwired by the writer),
- *     :15-19 (an arbitrary title line), :55 (DIMENSIONS are NODE counts,
- *     voxels + 1), :56 (ORIGIN literally "ORIGIN  0. 0. 0."), :57 (SPACING at
- *     the default ostream precision), :66 (CELL_DATA = the VOXEL count);
- *     VTK_adapter.ixx:14-25 (the dtype tokens "unsigned_short" / "double");
- *     LOOKUP_TABLE required, any table name accepted (VTKRead.cxx:128-132);
- *   - the 2D z-rule: the 2D printer delegates to the 3D one with nz = 0
- *     (VTKStream.cxx:47-50), so a 2D file carries DIMENSIONS nx+1 ny+1 1;
- *   - payload order: file position p -> (x = p mod nx, y = (p/nx) mod ny),
- *     x-fastest C order (section 2.3) -- exactly a Field's layout, so no
- *     transpose; BINARY payloads are BIG-ENDIAN (VTKStream.ixx:30-95) and
- *     start at the byte after the LOOKUP_TABLE line's newline
- *     (VTK_adapter.ixx:59-60);
- *   - Coeffs.txt: what `printCoeffs` writes (VTK_adapter.ixx:78-84), one
- *     number per line, line i (0-based) = the coefficient of phase i -- the
- *     AMITEX contract.
- *
- * CASES (all serial; the reader is MPI-free by design note D1 and this gate
- * is registered np = 1):
- *   1. the two-layer 50/50 laminate (the test_m4_laminate_2d.cxx fixture:
- *      kNx = kNy = 64, h = 1, split at i = 32, kLam1 = 1 with lam2 in
- *      {10, 1000}) through the FILE path, BOTH directions, against the SAME
- *      pinned analytic values and the SAME pre-registered 1e-8 margin:
- *      series (load normal to the layers) = the voxel harmonic mean
- *      2 lam1 lam2 / (lam1 + lam2); parallel = the arithmetic mean
- *      (lam1 + lam2) / 2.
- *   2. the test_m4_hs_bounds_2d.cxx disk raster (nominal 25 % AREA fraction,
- *      radius r = L sqrt(0.25/pi), raster (i-32)^2 + (j-32)^2 <= r^2) through
- *      the file path; lambda*_xx must lie inside the d = 2
- *      Hashin--Shtrikman bounds evaluated at the MEASURED voxel fraction
- *      counted from the payload (the m4 gate's rule: the nominal 0.25 is a
- *      microstructure the discrete grid does not have).
- *   3. the real-valued path: a small double-SCALARS file whose payload IS the
- *      conductivity field (what Mérope's apply_coefficients bakes per phase
- *      before printing), read and filled through the MAP-FREE overload; the
- *      same 50/50 laminate baked with SPACING 2, so the grid L = n*dx can
- *      only have come from the file, checked against the same analytic series
- *      limit.
- *
- * The negative control for an unmapped id through fill_local is deliberately
- * NOT duplicated here: it belongs to the fill gates (design note D2 and the
- * `voxel.phase_map` row), and a second copy would only be a second thing to
- * keep in sync.
- *
- * argv: `test_voxel_thermal_cell [out_dir]`, out_dir defaulting to
- * `out_voxel_thermal_cell` (gitignored: the `out_*` glob). The fixtures are
- * written there on every run; nothing is read from the source tree.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -107,9 +34,9 @@ namespace {
 
 // ----------------------------------------------------------- fixture values
 
-/// Cells along x of the two 64-grid fixtures (the m4 gates' kNx).
+/// Cells along x of the two 64-grid fixtures (the m4 checks' kNx).
 constexpr int kNx = 64;
-/// Cells along y of the two 64-grid fixtures (the m4 gates' kNy).
+/// Cells along y of the two 64-grid fixtures (the m4 checks' kNy).
 constexpr int kNy = 64;
 /// The m4 fixtures' domain length along x at h = 1 (the file's SPACING is 1).
 constexpr double kLx = 64.0;
@@ -125,14 +52,14 @@ constexpr double kLam1 = 1.0;
 constexpr int kTwoLayerCount = 2;
 constexpr double kTwoLayerLam2[kTwoLayerCount] = {10.0, 1000.0};
 
-/// The m4 laminate gate's pre-registered solve controls, inherited verbatim
+/// The m4 laminate check's pre-registered solve controls, inherited verbatim
 /// (docs/DESIGN_M4_HOMOGENIZATION.md section 6, the m4.laminate_2d row; the
 /// voxel.thermal_cell row inherits them: "same discrete answer, same solver").
 constexpr double kEtaTol = 1e-10;
 constexpr int kMaxIter = 2000;
 /// The pre-registered relative GOLD margin. The discrete laminate answer is
 /// exact once the faces carry the harmonic mean, so only the solve tolerance
-/// and the mean-current summation remain (the m4 gate's own justification).
+/// and the mean-current summation remain (the m4 check's own justification).
 constexpr double kRelTol = 1e-8;
 
 /// The m4.hs_bounds_2d pre-registered solve controls (its section 6 row).
@@ -160,7 +87,7 @@ constexpr double kRadiusSquared = kLx * kLx * kNominalFraction / kPi;
 /// the measured fraction, so without this pin a wrong raster would still
 /// "pass" the containment check.
 constexpr int kDiskInclusionCount = 1033;
-/// The disk file's inclusion conductivity (the m4 gate's first contrast).
+/// The disk file's inclusion conductivity (the m4 check's first contrast).
 constexpr double kHsLam2 = 10.0;
 
 /// CASE 3 (the real-valued path): a small laminate, 16 x 16 voxels, with
@@ -178,7 +105,7 @@ constexpr int kRealSplit = kRealNx / 2;
 constexpr double kRealLam2 = 10.0;
 
 /// Amplitude of the deterministic noisy initial condition (identical to the
-/// m4 gates', so the vacuous-start discipline is the same one).
+/// m4 checks', so the vacuous-start discipline is the same one).
 constexpr double kNoiseAmplitude = 0.3;
 /// 2 pi; a local constant because strict -std=c++20 has no M_PI.
 constexpr double kTwoPi = 6.283185307179586;
@@ -194,7 +121,7 @@ static_assert(kLx == static_cast<double>(kNx),
 // ---------------------------------------------------------------- helpers
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every NUMERIC check in this test goes through gold::check / check_le /
  * record (computed AND reference printed); this helper carries the exact
@@ -222,7 +149,7 @@ static int check(bool ok, const char* what) {
  * space count is fidelity, not contract), SPACING uses the default ostream
  * precision, and the payload boundary is the LOOKUP_TABLE line's newline. The
  * z pitch is 1: alouette's 2D convention is a single plane with Lz = 1, and
- * this gate asserts both on read.
+ * this check asserts both on read.
  *
  * \param title       The arbitrary title line (VTKStream.cxx:15-19).
  * \param nx          The structure's VOXEL count along x.
@@ -383,8 +310,8 @@ static int count_equal(const alouette::Field<double>& f, double value) {
  * \brief Add the deterministic noisy perturbation to every axis' iterate.
  *
  * `gradient(a).host(i,j) += A sin(2 pi i / Nx) cos(2 pi j / Ny)` with
- * A = kNoiseAmplitude and Nx/Ny the field's OWN extents (the m4 gates use
- * their compile-time constants; this gate has three fixture sizes, and the
+ * A = kNoiseAmplitude and Nx/Ny the field's OWN extents (the m4 checks use
+ * their compile-time constants; this check has three fixture sizes, and the
  * extents keep the perturbation periodic and zero-mean in each). Call AFTER
  * set_applied_gradient, which resets the iterate to eps = E and clears the
  * Anderson history.
@@ -448,7 +375,7 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
  *
  * Design note section 3: "the grid is built from the file", with the
  * reconstruction asserted. The 2D constructor's own convention is Nz = 1,
- * Lz = 1, so a file whose nz*dz is not 1 is not representable by it; the gate
+ * Lz = 1, so a file whose nz*dz is not 1 is not representable by it; the check
  * makes that loud here rather than solving on a silently wrong box.
  *
  * \param s     The structure (already read).
@@ -480,7 +407,7 @@ struct HsBounds {
  *        dimensions (design note section 3(e)).
  *
  * Transcribed verbatim from test_m4_hs_bounds_2d.cxx (its evaluator, lines
- * 188-194), which is the design note's formula. That gate carries the
+ * 188-194), which is the design note's formula. That check carries the
  * evaluator's own unit asserts (at d = 1 both bounds collapse to the harmonic
  * mean; as d grows they widen towards the arithmetic mean) -- they pin the
  * evaluator, and are deliberately not duplicated here.
@@ -594,7 +521,7 @@ static int run_laminate_case(const std::filesystem::path& dir) {
                    "CASE 1: Coeffs.txt must define phases 0 and 1");
 
     // Fill the full box: at np = 1 the field IS the structure's whole grid,
-    // which is how the m4 gates build their lambda field.
+    // which is how the m4 checks build their lambda field.
     alouette::Field<double> lambda("lambda_laminate", s.nx, s.ny);
     alouette::voxel::fill_local(s, map, 0, 0, 0, lambda);
 
@@ -646,10 +573,10 @@ static int run_laminate_case(const std::filesystem::path& dir) {
  *        Hashin--Shtrikman bounds at the MEASURED voxel fraction.
  *
  * The raster expression, nominal fraction and centre are
- * test_m4_hs_bounds_2d.cxx's, so the geometry is that gate's disk; the ids
+ * test_m4_hs_bounds_2d.cxx's, so the geometry is that check's disk; the ids
  * are opaque and the Coeffs.txt assigns the contrast. The bounds are evaluated
  * at the fraction COUNTED FROM THE PAYLOAD -- the nominal 0.25 would test the
- * solve against a microstructure the grid does not have (the m4 gate's rule).
+ * solve against a microstructure the grid does not have (the m4 check's rule).
  *
  * \param dir The output directory the fixtures are authored into.
  * \return Number of failed checks.
@@ -738,9 +665,9 @@ static int run_disk_case(const std::filesystem::path& dir) {
                             kHsMaxIter, kHsEtaTol);
   const double lam_xx = cell.effective(0, 0);
 
-  // Everything is printed FIRST, then the containment is gated one-sided:
+  // Everything is printed FIRST, then the containment is checked one-sided:
   // "inside by 3e-3" and "inside by 1e-14" are both a pass and only the
-  // margins tell them apart (the m4 hs gate's printout rule).
+  // margins tell them apart (the m4 hs check's printout rule).
   std::printf("  BOUND %-30s computed=%-19.17g lower=%-19.17g upper=%-19.17g "
               "margins=[%+.8e, %+.8e]\n",
               "voxel.hs.lamxx", lam_xx, bounds.minus, bounds.plus,
@@ -898,7 +825,7 @@ static int run(int argc, char** argv) {
 /**
  * \brief Test entry point.
  *
- * The exception wrapper is deliberate: every stage of this gate's pipeline
+ * The exception wrapper is deliberate: every stage of this check's pipeline
  * throws on malformed input (read_structure, from_coeffs, fill_local), and a
  * wrong hand-authored byte should read as a named test failure with the
  * reader's reason, not as an uncaught exception in the log.

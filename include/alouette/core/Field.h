@@ -5,31 +5,6 @@
  * \brief A named field of T (double or std::complex<double>) with a
  *        backend-free public surface.
  * \author Tommaso Barani
- *
- * The view that actually owns the memory lives behind a pimpl
- * (detail::FieldImpl, defined in Field.cxx), so no backend type name appears in
- * this header and tests never include the backend headers.
- *
- * Dimensionality: the storage is always 3D, with axis 0 contiguous
- * (offset = i + Nx*(j + Ny*k)). The 2-argument constructor leaves Nz = 1, so a
- * 2D field is a 3D field with a single plane -- the offset formula then
- * reduces to i + Nx*j, i.e. exactly the M0/M1 layout. That is deliberate: it
- * keeps the 2D results bit-identical while letting one integrator, one codegen
- * and one set of models serve both dimensionalities.
- *
- * HOST / DEVICE CONTRACT (accurate as of the audit -- the previous comment
- * claimed M7 would merely "make this device-aware", which understated it).
- *
- * On this CPU build the backing store is a host-accessible Kokkos view, so
- * `host(i, j, k)` returns a direct reference to it and sync_host/sync_device
- * are no-ops. `host()` computes its offset BY HAND as i + Nx*(j + Ny*k), which
- * is only valid while the view is host-accessible and LayoutLeft; and `data()`
- * hands out the view's raw pointer, which on a device build is a DEVICE
- * pointer. So a CUDA/HIP build is not a matter of switching a backend: it needs
- * a real host mirror (a separate host view plus deep copies in sync_host /
- * sync_device) before any physics kernel can run on the device. Until then,
- * `host()` on a non-host-accessible view is a programming error and is
- * reported as one rather than dereferencing device memory.
  */
 #pragma once
 
@@ -171,7 +146,7 @@ class Field {
    * \return Pointer to the first element, valid on the host.
    * \throws std::logic_error If the storage is not host-accessible.
    * \see tests/test_field_contract.cxx (ctest `field.access_contract`)
-   *      for the gate on this contract.
+   *      for the check on this contract.
    */
   T* host_data();
   /// \copydoc host_data()

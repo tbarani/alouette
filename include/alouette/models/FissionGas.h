@@ -4,98 +4,6 @@
  * \file FissionGas.h
  * \brief The fission-gas model: gas bubbles, vacancies and grains.
  * \author Tommaso Barani
- *
- * Solves, on a periodic domain, the model of Aagesen, Schwen, Tonks and
- * Zhang, Comput. Mater. Sci. 161 (2019) 35--45, "Phase-field modeling of
- * fission gas bubble growth on grain boundaries and triple junctions in
- * UO2 nuclear fuel", in the equation form summarized by Kim et al.,
- * Materials Theory 6:7 (2022):
- *
- *   d_t eta_i = L kappa lap eta_i - L [ dB/deta_i + h_eta_i (omega_b - omega_m) ]
- *   d_t c_s   = div( Va D_s chi_s grad mu_s ) + Va s_s0 (1 - h)
- *
- * with the order parameters `eta` (the bubble at index 0, then the grains),
- * the gas and vacancy site fractions `c_g` and `c_v`, the switching weight
- * `h = eta_b^2 / Q`, the barrier `B`, and the phase grand potentials
- * `omega_p`. The design is docs/DESIGN_FISSION_GAS_PDE.md; the contract is
- * docs/DESIGN_AAGESEN_UO2.md.
- *
- * ---------------------------------------------------------------------------
- * THE THERMODYNAMICS ARE GENERATED, THE MODEL IS HAND-WRITTEN
- * ---------------------------------------------------------------------------
- * The species thermodynamics (stage 1), the switching weight, the barrier
- * and the pointwise force (stage 2) come from SymPy-generated kernels, and
- * this class only assembles them into the framework's operator. That is the
- * house's split: adding a free energy is adding a JSON, adding a KIND of
- * PDE is a class behind the interface.
- *
- * The generated kernels take POINTERS and a count, and write their
- * derivatives into the caller's buffers. The reason is the innermost loop:
- * the model evaluates the kernel once per cell, and a std::vector member
- * would be a heap allocation per cell.
- *
- * ---------------------------------------------------------------------------
- * THE TRANSPORT IS A FLUX DIVERGENCE, NOT A POINTWISE DENSITY
- * ---------------------------------------------------------------------------
- * The inventory fields' transport is variable-coefficient, because `chi_s`
- * and `mu_h,s` depend on the switching weight:
- *
- *   div( Va D_s chi_s grad mu_s ) = Va D_s chi_s lap mu_s + grad(...) . grad mu_s
- *
- * and the right-hand side is a product of two derivatives, which no diagonal
- * spectral symbol can express. The transport is therefore declared as a
- * FLUX DIVERGENCE (`Model::has_flux` / `Model::flux_density`), whose k = 0
- * symbol vanishes identically, so the inventory cannot change its total on
- * any grid, whatever the aliasing in the flux samples. This is the same
- * conversion the thermal model got in audit finding F02.
- *
- * The reference split puts the constant part of the diffusivity in the
- * IMPLICIT symbol and the rest in the flux:
- *
- *   implicit:  -D_ref_s k^2
- *   flux:      J_s = Va D_s chi_s grad mu_s - D_ref_s grad c_s
- *
- * At the PDE level the two `-D_ref_s lap c_s` pieces cancel term by term, so
- * the continuum equation does not depend on `D_ref_s` at all. Discretely it
- * does, and it must: the split decides which part of the diffusion is
- * integrated implicitly. `D_ref_s` is a numerical choice, not a physical
- * parameter, exactly as in M3b.
- *
- * ---------------------------------------------------------------------------
- * THE PRODUCTION IS STATE-DEPENDENT, SO IT IS NOT A `source`
- * ---------------------------------------------------------------------------
- * The 2019 produces gas and vacancies in the fuel MATRIX: `s_g = s_g0 h_m`
- * with `h_m = 1 - h`. The switching function is a function of the STATE, and
- * the framework's `Model::source(field, grid, t, out)` receives space and
- * time only. The production therefore sits in the density path, which is
- * where a state-dependent source belongs. This is a deliberate choice: the
- * alternative would be a change to the `Model` interface, which this model
- * does not need.
- *
- * ---------------------------------------------------------------------------
- * THE FOUR CELL-LOOP HOOKS ARE COLLECTIVE
- * ---------------------------------------------------------------------------
- * `explicit_rhs`, `flux_density`, `bulk_density` and `derived_field` each
- * reduce through `core::collective_failure` on EVERY call: the per-cell
- * refusals (Q = 0, a non-finite value) must not unwind one rank while its
- * peers walk into the next FFT collective. Every rank must therefore call
- * them -- INCLUDING `derived_field`, which is unlike the generated
- * models' -- and branch only around the USE of the result. A rank-0-only
- * call is the measured F07 hang.
- *
- * THE COMMUNICATOR OF THOSE REDUCTIONS. They reduce over the model's
- * `set_mpi_comm` communicator, resolved at call time: `nullptr` (never set)
- * means `Runtime::mpi_comm()`, so an un-set model is byte-identical to the
- * pre-plumb behaviour, while a serial micro handle sets MPI_COMM_SELF and the
- * reductions stay rank-local (docs/DESIGN_SLOTH_COUPLING.md 2.2, 3.9).
- *
- * ---------------------------------------------------------------------------
- * WHAT THIS MODEL DOES NOT CLAIM
- * ---------------------------------------------------------------------------
- * No nucleation (the 2019 initialises the bubbles), no grain tracking, no
- * fission gas release through the periodic boundary (a periodic cell does
- * not release gas), and no elastic coupling. The bubble growth is driven by
- * whatever inventory and switching weight the initial condition carries.
  */
 #pragma once
 
@@ -211,7 +119,7 @@ struct FissionGasParams {
    * The callback MUST NOT THROW: it is evaluated inside a Kokkos parallel
    * region, where an exception terminates the process at any rank count.
    * This is the one cell loop without the `guarded_cells` wrapper, because
-   * the callback is test surface (the MMS gate) and its refusals are not
+   * the callback is test surface (the MMS check) and its refusals are not
    * per-cell state refusals.
    */
   std::function<bool(int, double, double, double, double, double&)>
@@ -376,7 +284,7 @@ class FissionGas : public Model {
    * The factory also sets the SPECIES parabolas, because a caller that
    * gets the struct defaults would otherwise run a vacancy bubble
    * equilibrium of 0.454 instead of 0.546 (a 10% error in the
-   * Gibbs-Thomson closure, invisible to the angle gates). The matrix
+   * Gibbs-Thomson closure, invisible to the angle checks). The matrix
    * equilibrium stays at the small-concentration stand-in 0; Kim's table
    * lists exp(-3 eV/kT), which needs a temperature and is stage 6's
    * parameter set.

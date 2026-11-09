@@ -2,98 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m6_rule.cxx
- * \brief The M6 rule gates: `m6.laminate_rule` (the laminate composite-voxel
+ * \brief The M6 rule checks: `m6.laminate_rule` (the laminate composite-voxel
  *        stiffness against the two independent reference forms) and
  *        `m6.normal_spectral` (the spectral interface normal, the lever-rule
  *        band and the counted sub-floor fallback).
  * \author Tommaso Barani
- *
- * One binary, two argv modes, the house pattern: `laminate` is the ctest entry
- * `m6.laminate_rule`, `normal` is `m6.normal_spectral`
- * (docs/DESIGN_M6_PIPELINE.md section 6, rows `m6.laminate_rule` and
- * `m6.normal_spectral`). The reference math and every fixture live in
- * `tests/reference/m6_reference.h`; this file is the GATE, so it measures the
- * production classes, never a mirror of them.
- *
- * THE LAW-VS-REFERENCE COMPARISON ROUTE (the decision this file records).
- * `LaminateLaw` assembles one 6x6 `C*` per voxel, and the reference builders
- * `m6ref::laminate_direct` / `m6ref::laminate_lambda` return the same object
- * as a 6x6. Three routes were possible; the one used is:
- *
- * - build a ONE-VOXEL `InterfaceGeometry` (f2, the unit normal, `band_voxels`
- *   = 1) per (phase pair, fraction, normal), so the law takes its BAND branch
- *   exactly once and the geometry is the only input;
- * - construct a fresh `LaminateLaw` and call `stress_and_tangent()` with a
- *   FIXED, non-axis strain `{0.37, -0.21, 0.13, 0.06, -0.04, 0.09}` (true
- *   shears), which exercises the public seam the cell solvers use;
- * - compare the returned `tangent[a*6+b]` ENTRY-WISE with the reference
- *   STORED matrices, scaled by the reference's own maximum absolute ROW sum
- *   (the scale of `C* eps`), and additionally assert `sigma == C* eps` from
- *   the SAME call, which pins the tangent as the constitutive matrix and not
- *   merely a matrix that happens to look right.
- *
- * The alternative route -- call the law's private assembly -- does not exist
- * (by design), and comparing only `stress()` at one strain would let a
- * transposed `C*` pass whenever the strain is symmetric between the affected
- * slots. The row-normalised entry-wise comparison is the strictest route the
- * public API admits, and it is the same functional the reference builders
- * produce (both return STORED, true-shear matrices; there is no weighting to
- * get wrong). The identical-phases pair additionally pins `C*` against the
- * isotropic stiffness the law claims to reproduce exactly.
- *
- * THE NORMAL MODE'S EVIDENCE HIERARCHY, stated because the fixture names
- * alone would mislead. The spectral derivative is EXACT for the field as
- * given, but the field as given is a set of samples, and the normal's
- * agreement with a CONTINUUM analytic normal is limited by the profile's
- * spectral content:
- *
- * - the STRONG anchors are the single-mode and two-mode analytic fields,
- *   where the sampled field is a Fourier mode and the spectral normal is
- *   exact to roundoff at every band voxel (measured worst 3.7e-14 and
- *   3.1e-13), plus the independent naive-DFT transform, which recomputes the
- *   same convention without the FFT backend (measured ~1e-13) and catches the
- *   M2-class offset/normalisation mistakes;
- * - the m6ref tanh and circle fixtures are then compared at RESOLVED widths,
- *   where the measured truncation is below the pins (`tanh` width 1.0 in `t`
- *   units = 64 voxels: 5.5e-8; width 0.5 = 32 voxels: 8.0e-5; the circle at
- *   width 2.0 voxels: 2.2e-4 over the geometric core);
- * - the fixtures' DEFAULT widths are 1-2 voxel interfaces, and their analytic
- *   normal error is O(1): measured componentwise over the strict band, tanh
- *   1.818 (vector norm 1.999) and circle 1.9997 (vector norm 2.000). That is
- *   NOT a defect in the implementation: the 2D spectral derivative of a
- *   sampled 1-voxel step is dominated by the aliased harmonics, and no
- *   spectral normal can recover the continuum direction there. Note the
- *   circle's analytic CORE reads only 0.118 at width 0.5, so the O(1) figure
- *   is the band's (it is aliasing at the ring, not merely the 32 zeroed
- *   fallbacks: the non-fallback band reads the same 1.9997). Those cases are
- *   RECORDED (band worst, band count, `nz == 0`, fallback count), never gated
- *   on the analytic normal, and this is the gate's first FINDING.
- *
- * THE GEOMETRIC CORE. Both fixtures' analytic gradient magnitude peaks on an
- * interface and falls to zero at the profile's extrema; a normal is a
- * direction and is ill-conditioned where the gradient is tiny. The analytic
- * comparisons therefore restrict to the core `sech^2 >= 1/2` of each profile
- * (the gradient within a factor two of the profile's local maximum), stated
- * per fixture in the loop comments. The restriction is analytic (from the
- * fixture's own formula), not a filter on the measured magnitude, so it
- * cannot hide a wrong normal in a region the gate chose after seeing the
- * result.
- *
- * THE SECOND FINDING: the m6ref circle's `band_count` at a RESOLVED width is
- * the whole box, because `phi` reaches a well EXACTLY only once `tanh`
- * underflows, and at width 2 that happens far outside the ring; the band
- * predicate is the design's strict well interval, which is correct for the
- * fraction rule but is NOT a geometric interface width. The normal comparison
- * is consequently restricted by the analytic core, not by `is_band`.
- *
- * THE THIRD FINDING: the design note writes the lever rule as
- * `(phi - 0.3)/0.4`, but the coexistence pair's SPAN is `0.7 - 0.3`, which is
- * one ulp below the literal `0.4`; the two expressions differ by 1-2 ulps on
- * 29 of the ramp's 32 band columns (measured 1856 of the 2048 band voxels).
- * Production divides by the span, and the reference builder's
- * `lever_fraction` does the same, so the gate pins the SPAN form bitwise and
- * RECORDS the literal form's disagreement (it cannot be pinned bitwise
- * without being false).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -137,7 +50,7 @@ constexpr double kTwoPi = 6.283185307179586476925286766559;
 
 // ---- the laminate sweep -------------------------------------------------
 
-/// The three phase pairs: the finite-contrast gate pair, a pair whose two
+/// The three phase pairs: the finite-contrast check pair, a pair whose two
 /// phases differ in BOTH Lame coefficients in opposite directions, and a
 /// high-contrast pair. Each pair is elliptic and finite-contrast (the
 /// reference self-check classifies the first as `finite`).
@@ -196,7 +109,7 @@ constexpr double kModeWorstTol = 2e-12;
 /// samples). MEASURED ~1e-13 over the band; the pin leaves two decades.
 constexpr double kDftRelTol = 1e-11;
 /// The floors of the sub-floor fallback (the production `kGradFloor`, stated
-/// here only to describe the fixtures' stationary sets; the gate compares
+/// here only to describe the fixtures' stationary sets; the check compares
 /// against the analytic gradient of the SAME field).
 constexpr double kGradFloor = 1e-10;
 
@@ -221,7 +134,7 @@ constexpr long kRampBand = 2048;
 constexpr long kScalarMapMismatches = 0;
 
 /**
- * \brief One boolean gate: print on failure, count it in the caller.
+ * \brief One boolean check: print on failure, count it in the caller.
  *
  * Numeric comparisons go through `gold::check*` (computed AND reference
  * printed); this helper carries the conditions that have no reference value
@@ -337,7 +250,7 @@ double row_scale(const m6ref::Stiffness6& c) {
  *
  * The guards are construction bugs (a non-elliptic phase, a fraction outside
  * `[0, 1]`, a band voxel with no direction), and the house rule is a loud
- * named refusal rather than a clamp, so the gate pins the TYPE and prints
+ * named refusal rather than a clamp, so the check pins the TYPE and prints
  * which guard fired.
  *
  * \param what The guard's description.
@@ -476,7 +389,7 @@ int run_laminate_sweep() {
  * whole rule, not another transcription of it. The sign trap is the design
  * note's `+NNNN` variant: the plus-sign projector is not idempotent and its
  * tensor must disagree with the direct rule by more than the reference's own
- * floor on EVERY normal -- the gate asserts the disagreement exists, which is
+ * floor on EVERY normal -- the check asserts the disagreement exists, which is
  * what makes a future "simplification" of the sign fail loudly.
  *
  * \return The number of failed checks.
@@ -611,7 +524,7 @@ int run_laminate_anchors() {
  *
  * The record is the design note section 3.5's degeneracy table: it classifies
  * a pair and NAMES the rule selection the literature makes, and nothing in
- * the production path switches on it. The gate prints every record and
+ * the production path switches on it. The check prints every record and
  * asserts the classification, then proves the finite-contrast law is still
  * built and its diagnostic agrees with the reference ratio -- the "recorded,
  * never applied" contract.
@@ -642,7 +555,7 @@ int run_contrast_and_guards() {
   show("scalar rigid (1,1e6)", rigid);
   failures += check(elastic.classification == m6ref::ContrastClass::Finite &&
                         elastic.rule == m6ref::RuleSelection::Laminate,
-                    "the elastic gate pair is not classified finite/laminate");
+                    "the elastic check pair is not classified finite/laminate");
   failures += check(void_like.classification == m6ref::ContrastClass::VoidLike &&
                         void_like.rule == m6ref::RuleSelection::Voigt,
                     "the void-like pair is not classified void/voigt");
@@ -829,7 +742,7 @@ int run_ramp(PhaseFieldMap& map, const m6ref::RampFixture& ramp,
           ++fraction_mismatch;
         }
         // The design note's literal `(phi - 0.3)/0.4`: the span `0.7 - 0.3`
-        // is one ulp below `0.4`, so this counts the divergence and the gate
+        // is one ulp below `0.4`, so this counts the divergence and the check
         // RECORDS it rather than pinning a false bitwise identity.
         if (fraction != (value - ramp.wells.c1) / 0.4) {
           ++literal_0p4_mismatch;
@@ -1167,7 +1080,7 @@ int run_dft_cross_check(PhaseFieldMap& map, const SpectralGrid& grid,
  * dozen voxels (circle) while the band is aliasing-dominated.
  *
  * A band-worst is printed for every fixture and recorded; only the resolved
- * widths gate on the core. The band set includes a fixture's sub-floor
+ * widths are checked against the core. The band set includes a fixture's sub-floor
  * fallback voxels, whose zeroed normal is itself an O(1) direction error, but
  * on the default circle the non-fallback band measures the same 1.9997, so
  * the finding does not rest on the zeros.
@@ -1259,7 +1172,7 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
       gold::record((label + "_band_worst").c_str(), band_worst);
       gold::record((label + "_band_active_worst").c_str(), active_worst);
       if (width == 0.03) {
-        // A 1.9-voxel interface: recorded, not gated (finding 1).
+        // A 1.9-voxel interface: recorded, not checked (finding 1).
         gold::record((label + "_core").c_str(), static_cast<double>(core));
       } else if (width == 0.5) {
         failures += gold::check_le((label + "_worst").c_str(), worst,
@@ -1365,7 +1278,7 @@ int run_closed_form_fixtures(PhaseFieldMap& map,
           kCircleRms);
       failures += check(core > 0, "the circle core is empty");
     } else {
-      // A 0.5-1 voxel ring: recorded, not gated (finding 2).
+      // A 0.5-1 voxel ring: recorded, not checked (finding 2).
       gold::record((label + "_core_worst").c_str(), worst);
       gold::record((label + "_core_rms").c_str(),
                    core > 0 ? std::sqrt(rms / static_cast<double>(core))

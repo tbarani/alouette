@@ -4,20 +4,6 @@
  * \file test_m2_3d_ac.cxx
  * \brief M2 3D Allen-Cahn: a spherical grain shrinks by curvature.
  * \author Tommaso Barani
- *
- * The 3D analogue of tests/test_ac_grain_shrinkage.cxx. For a non-conserved
- * order parameter the interface velocity is v = -M*kappa*K, where K is the
- * total (mean) curvature. For a sphere K = 2/R, so
- *
- *     dR/dt = -2*M*kappa/R   =>   R^2(t) = R0^2 - 4*M*kappa*t
- *
- * i.e. the 3D slope is TWICE the 2D circle slope (-2*M*kappa). That factor of
- * two is the whole point of this test: it distinguishes genuine 3D curvature
- * from a 2D solver with a third index bolted on.
- *
- * Resolution note: the interface width is W = sqrt(8*kappa/3) and the 3D grid
- * has to be small enough to run, so R0/W is lower here than in the 2D gate and
- * the slope tolerance is correspondingly looser. The measured value is printed.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -45,7 +31,7 @@ constexpr double kW = 1.632993161855452;  // sqrt(8 kappa / 3), kappa = 1
 constexpr double kDt = 0.01;
 // R^2 slope for a sphere: -4 M kappa (M = kappa = 1).
 constexpr double kExpectedSlope = -4.0;
-// The grid here is coarser than the 2D gate's (R0/W ~ 2.5 vs ~3.7), so the
+// The grid here is coarser than the 2D check's (R0/W ~ 2.5 vs ~3.7), so the
 // discretisation error on the slope is larger.
 constexpr double kSlopeTol = 0.15;
 

@@ -2,107 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m6_maps.cxx
- * \brief M6 gate `m6.scalar_maps`: the four scalar composite-voxel maps
+ * \brief M6 check `m6.scalar_maps`: the four scalar composite-voxel maps
  *        measured against the exact 1D reduction, in the TWO legs of
  *        docs/DESIGN_M6_PIPELINE.md section 6 (R10).
  * \author Tommaso Barani
- *
- * THE CONTRACT. The gate answers `docs/DESIGN_M6_PIPELINE.md` section 6's
- * `m6.scalar_maps` row, which is deliberately TWO legs because one alone proves
- * nothing:
- *
- * - **Leg (a), the SHARP VOXEL-ALIGNED LAMINATE** (the M4 D2 anchor). The
- *   phase field is pure at every voxel (the interface lies exactly on the
- *   voxel boundary), so the strict band `c1 < phi < c2` is EMPTY and the lever
- *   fraction is exactly 0 or 1 everywhere. All four maps must then degenerate
- *   to the same property field, and the M4 face network must reproduce the
- *   exact discrete series/parallel answers (the harmonic and arithmetic means
- *   of the voxel array -- the exactness `m4.laminate_2d` pins). This leg
- *   catches a map that disagrees at the pure-voxel closure, which no
- *   interface-resolved fixture can see.
- *
- * - **Leg (b), the PERIODIC TILTED LAMINATE** (the `m6_reference.h` fixture):
- *   `phi = c1 + (c2 - c1) f(t)` with the one-sided pinned profile
- *   `f(t) = 0.3 + 0.12 cos 2 pi t` on a rational-tilt stack `t =
- *   frac((p(i+1/2) + q(j+1/2))/n)` with `p + q` odd and `gcd(p, q, n) = 1`.
- *   That construction makes the volume mean of any function of `t` EXACTLY
- *   the `n`-point midpoint rule, so `m6ref::one_d_responses` at `points = n`
- *   is the fixture's exact reference -- the periodic quadrature, not an
- *   approximation of it. The band is resolved at three resolutions
- *   (`n = 32, 64, 128`).
- *
- * THE TWO DIRECTIONS. The scalar cell problem's effective tensor is filled
- * column-wise (`ThermalCell::effective(i, j)` writes ONE column per unit
- * axis load, `solve()` called per load, the M4 API). The v1 cell accepts UNIT
- * AXIS LOADS only, so the responses along the fixture's layer normal
- * `n = (1, 2, 0)/sqrt(5)` and along the layers
- * `t = (-2, 1, 0)/sqrt(5)` are the quadratic forms `n . lambda* . n` and
- * `t . lambda* . t` -- exactly the response to a unit applied gradient along
- * those directions, evaluated through the same tensor the axis loads filled.
- * The `lambda*_xy` vs `lambda*_yx` asymmetry is recorded per solve: the
- * fixture is symmetric about the layers, so the discrete tensor must be
- * symmetric up to the solve tolerance.
- *
- * THE DERIVED ORDER (the note's R10), and why the profile is ONE-SIDED. On
- * the pinned profile the exact 1D responses give, against the sharp
- * laminate's normal `1/<1/lam>` and tangential `<lam>`:
- *
- * \verbatim
- *   series (load along n):  Reuss 0.000 %   threshold 27.0 %   h 64.7 %   Voigt 158.3 %
- *   parallel (load along t): Voigt 0.000 %   h 29.0 %          Reuss 62.6 % threshold 73.0 %
- * \endverbatim
- *
- * The Reuss map's series response IS the sharp normal (the harmonic mean is
- * linear in the fraction) and the Voigt map's parallel response IS the sharp
- * arithmetic -- both are EXACT identities, asserted here at roundoff on the
- * 1D reduction. The h-interpolation lies BETWEEN the mixtures in both
- * directions (the quintic re-weights the fraction) and the threshold is
- * biased in both. **The load-direction dependence is the point**: the best
- * series map (Reuss) is 62.6 % wrong in parallel, the best parallel map
- * (Voigt) is 158.3 % wrong in series, so no single map dominates both
- * directions on this fixture. The numbers above are pinned as
- * `kReussParallelErr` etc., derived from the reference builder's own pinned
- * response values (`check_m6_reference_math` asserts those first).
- *
- * THE PROFILE CHOICE IS LOAD-BEARING. A SYMMETRIC profile (`mean = 0.5`)
- * makes the threshold map EXACT on the series response (the staircase's own
- * mean is `1/2`), which would make "the threshold is biased" vacuous; that
- * degeneracy is documented and measured in `m6_reference.h`. This gate uses
- * the pinned ONE-SIDED profile (`mean = 0.3`, `first = 0.12`, `f` in
- * `[0.18, 0.42]`), so the threshold sees only phase 1 and both its errors are
- * real.
- *
- * THE DISCRETISATION FLOOR, MEASURED AND PINNED. The 1D reduction is exact;
- * the CELL solve is not, because a tilted interface is not voxel-aligned. The
- * GOLD lines compare each cell value against the 1D reference at the SAME
- * resolution (`points = n`, the fixture's own quadrature), so the printed
- * relative deviation is the cell's discretisation error and nothing else.
- * MEASURED (worst over the three non-trivial maps, this box, np = 1):
- *
- * \verbatim
- *   n = 32:  series 8.2e-7   parallel 2.3e-3
- *   n = 64:  series 5.1e-8   parallel 5.7e-4
- *   n = 128: series 3.2e-9   parallel 1.4e-4
- * \endverbatim
- *
- * (the observed ladder is ~16x per doubling in the series direction and ~4x
- * in the parallel one). The pins `kCellSeriesFloor` / `kCellParallelFloor`
- * are those measurements with a ~12x margin, and the ladder is additionally
- * asserted strictly decreasing for the three non-constant maps. This floor
- * is three to five orders BELOW the smallest map bias (27 %), so the order
- * assertions are not confounded by it.
- *
- * THE SOLVES START NOISY. `set_applied_gradient` resets the iterate to
- * `eps = E`; the parallel laminate's exact solution IS `eps = E`, so a clean
- * start would sit on the answer and that half of leg (a) would pass
- * vacuously (the `m4.laminate_2d` precedent). The deterministic zero-mean
- * periodic noise is written AFTER the reset, so every solve must FIND the
- * solution.
- *
- * WHAT IS NOT HERE. The spinodal ranking is `m6.pipeline_endtoend` /
- * `m6.composite_vs_threshold`'s job; this gate is the CONTROLLED fixture that
- * derives the prior, never a pre-assertion on a morphology. The elastic
- * composite is `m6.elastic_composite`.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -130,13 +33,13 @@ using alouette::homogenization::composite::ScalarMap;
 using alouette::homogenization::thermal::ThermalCell;
 
 /// The coexistence pair of both legs: the `m6ref` KnownWells defaults (the
-/// BM1 pair, 0.3/0.7), named here so the gate's fixture and the reference
+/// BM1 pair, 0.3/0.7), named here so the check's fixture and the reference
 /// builder cannot drift apart.
 const m6ref::KnownWells kWells{};
 
 // ---- leg (a): the sharp voxel-aligned laminate ---------------------------
 
-/// The leg-(a) box side (`64 x 64`, 2D, `h = 1`): the M4 gate's geometry.
+/// The leg-(a) box side (`64 x 64`, 2D, `h = 1`): the M4 check's geometry.
 constexpr int kLegAN = 64;
 /// The leg-(a) phase-1 conductivity (the m6ref PhasePair's scalar mate).
 constexpr double kLegALam1 = 0.4;
@@ -174,7 +77,7 @@ constexpr int kTiltP = 1;
 constexpr int kTiltQ = 2;
 /// The reference-vs-continuum quadrature pin: the `n`-point midpoint rule and
 /// the 4096-point one agree to roundoff on the pinned analytic profile
-/// (MEASURED worst 6.3e-15 relative), so the gate's per-resolution reference
+/// (MEASURED worst 6.3e-15 relative), so the check's per-resolution reference
 /// IS the continuum 1D value as well as the fixture's exact quadrature.
 constexpr double kQuadratureRelTol = 1e-12;
 /// The absolute pin on `|lambda*_xy - lambda*_yx|`. The fixture's layers are
@@ -219,7 +122,7 @@ const ScalarMap kMaps[kMapCount] = {ScalarMap::Threshold,
                                     ScalarMap::VoigtMixture};
 
 /**
- * \brief One boolean gate: print on failure, count it in the caller.
+ * \brief One boolean check: print on failure, count it in the caller.
  *
  * Numeric checks go through `gold::check` / `gold::check_abs` (computed AND
  * reference printed); this helper carries only the conditions that have no
@@ -620,7 +523,7 @@ int run_r10_order() {
       kIdentityRelTol);
 
   // The pinned error fractions: the builder's own measured numbers, re-pinned
-  // here because the gate owns its margins (a change of the derived order is
+  // here because the check owns its margins (a change of the derived order is
   // a finding, not a drift).
   failures += gold::check("r10.reuss_parallel_error",
                           parallel_error[kReuss], kReussParallelErr,
@@ -818,7 +721,7 @@ int run_leg_b(void* comm) {
       series_error[m] = relative_error(response[m].series, sharp.normal);
       parallel_error[m] =
           relative_error(response[m].parallel, sharp.tangential);
-      // The two DIFFERENT errors the gate needs, kept apart deliberately: the
+      // The two DIFFERENT errors the check needs, kept apart deliberately: the
       // error against the SHARP laminate is the map's bias (the R10 order),
       // while the error against the 1D reference at the same resolution is
       // the CELL's discretisation floor (the ladder).

@@ -3,29 +3,8 @@
 /**
  * \file test_ch_dt_convergence.cxx
  * \brief Cahn-Hilliard temporal convergence (extends the MMS Allen-Cahn dt-halving
- *         gate to the conserved k^4 operator).
+ *         check to the conserved k^4 operator).
  * \author Tommaso Barani
- *
- * The manufactured solution phi*(x,y,t) = exp(-t) sin(x) sin(y) is imposed by
- * a source term emitted by the free-energy codegen (free_energies/mms_ch.json).
- * Derivation for f = (phi^2-1)^2/4, kappa = M = 1:
- *   d_t phi* = -phi*,   lap phi* = -2 phi*,   lap^2 phi* = 4 phi*,
- *   f'(phi*) = phi*^3 - phi*,
- * so the CH source is  d_t phi* + M kappa lap^2 phi* - M lap f'(phi*)
- *                     = phi* - lap(phi*^3).
- * With phi*^3 = exp(-3t) sin^3 x sin^3 y and
- *   d2/dx2(sin^3 x) = 6 sin x - 9 sin^3 x,
- * \verbatim
- * the emitted source is  exp(-t) sin x sin y
- *                        - exp(-3t)[ sin^3 y (6 sin x - 9 sin^3 x)
- *                                     + sin^3 x (6 sin y - 9 sin^3 y) ].
- * \endverbatim
- *
- * The stabilized semi-implicit scheme is first order in dt, so halving dt must
- * halve the L2 error: each successive ratio must be 2.0 +/- 0.1. Two halvings
- * are reported.
- *
- * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 5, §9 (PFHub BM7 MMS).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

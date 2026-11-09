@@ -4,68 +4,6 @@
  * \file test_m3_coupling.cxx
  * \brief Spec §7 CP-02/03/04 and the unequal-chi constitutive regression.
  * \author Tommaso Barani
- *
- * CP-02, CP-03 and CP-04 isolate the COUPLING by removing the spatial operator
- * one piece at a time: homogeneous (no gradients at all), zero mobility, and a
- * frozen order parameter. Together they are the sharpest test of the phase
- * transformation term, because everything that could hide an error behind a
- * Laplacian is switched off.
- *
- * CASE 0 is not from the specification: it is the regression for a real defect
- * this fixture exposed. See below.
- *
- * ---------------------------------------------------------------------------
- * CASE 0 -- the unequal-chi constitutive regression
- * ---------------------------------------------------------------------------
- * The generated kernels recovered the chemical potential as
- *
- *     mu = (c - c_eq(phi)) / chi_alpha
- *
- * with chi_alpha a CONSTANT. The constitutive inversion is
- *
- *     mu = mu_eq + (c - c_eq(phi)) / chi(phi) ,   chi(phi) = h chi_a + (1-h) chi_b
- *
- * so the kernel was right only when the susceptibilities MATCH. With the
- * specification's fixture (chi_a = 0.8, chi_b = 1.2) it was wrong by up to 20%
- * of the deviation, and the transport -- which is div(M grad mu) -- was driven
- * by the wrong chemical potential. The callable `chemical_potential(phi, c)`
- * used the correct pointwise chi, so the TH-04 round-trip test passed the whole
- * time: it exercised the callable, and the KERNEL is what runs.
- *
- * The specification chose unequal susceptibilities "to expose coupling
- * mistakes". This is the mistake it exposed. The regression pins that the
- * kernel and the callable agree, for both chi and the composition.
- *
- * ---------------------------------------------------------------------------
- * CP-02 -- homogeneous transformation at fixed composition
- * ---------------------------------------------------------------------------
- * Uniform phi = 0.3, c = 0.4: every gradient vanishes, so
- *
- *     dphi/dt = -L [ W g'(phi) + h'(phi)(omega_a(mu) - omega_b(mu)) ]
- *     dc/dt   = div( M grad mu ) = 0                                  EXACTLY
- *
- * with mu slaved to (phi, c) by the constitutive inversion. That is a SCALAR
- * ODE, integrated here with RK4 at dt/64 as an independent reference -- the
- * analytic thermodynamics below are transcribed from the specification's
- * fixture, not read out of the model.
- *
- * The production solution is compared against it at dt, dt/2, dt/4, dt/8 and
- * must converge at first order (spec TI-04: p_obs >= 0.85). Composition must
- * not drift AT ALL, because the transport is a divergence.
- *
- * ---------------------------------------------------------------------------
- * CP-03 -- zero mobility, and CP-04 -- frozen order parameter
- * ---------------------------------------------------------------------------
- * CP-03: M = 0 with phi free. Composition must be EXACTLY constant; mu must be
- * allowed to CHANGE (the specification is explicit: "Do not assert constant
- * mu") because mu is slaved to a moving phi.
- *
- * CP-04: L = 0 with the transport live. phi must be EXACTLY fixed, c must
- * evolve, and the constitutive relation must hold at every step.
- *
- * Both are run against a NON-UNIFORM state, so that the operator they disable
- * would actually do something: a uniform state would pass with M and L set to
- * anything.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

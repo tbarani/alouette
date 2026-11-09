@@ -5,37 +5,8 @@
  * \brief Example 01: binary Cahn-Hilliard spinodal decomposition -- the minimal
  *        complete workflow.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The seven steps every alouette driver is made of, in the order every other
- * example uses (see examples/README.md for the skeleton and the index):
- *
- *   1. model   2. grid   3. solver   4. initial state   5. output
- *   6. time loop   7. final report
- *
- * THE PHYSICS
- * -----------
- * A symmetric double well f(phi) = (phi^2 - 1)^2 / 4 with conserved dynamics
- *
- *   dphi/dt = M lap(df/dphi) = M lap(phi^3 - phi),
- *
- * declared in free_energies/spinodal_ch.json (kappa = 0.125, M = 1). The
- * initial state is small noise around phi = 0, which is inside the spinodal
- * (f''(0) = -1 < 0), so every mode below k = sqrt(1/(2 kappa)) grows; the
- * pattern then coarsens. Two invariants to watch: the Lyapunov F must
- * decrease, and the mean phi must not move at all.
- *
- * RUN IT
- * ------
- *   ./build/examples/spinodal_decomposition [out_dir] [steps]
- *   # defaults: out_spinodal, 1000 steps of dt = 0.05
- *   paraview out_spinodal/spinodal.pvd
- *
- * The GATED version of this run is ctest `demo.spinodal_vti`
- * (tests/test_spinodal_demo.cxx), which asserts on the output files. This
- * example is the same workflow written to be read and adapted.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

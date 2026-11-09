@@ -4,24 +4,6 @@
  * \file pvd.h
  * \brief pvd: hand-written ParaView Data (.pvd) time-series collector (M0).
  * \author Tommaso Barani
- *
- * A .pvd file lists .vti pieces (or .vts, .vtr, ...) with their time stamps.
- * ParaView loads the .pvd and offers a time scrubber.
- *
- * Format:
- *   \verbatim
- *   <VTKFile type="Collection" ...>
- *     <Collection>
- *       <DataSet timestep="0.0" file="phi_0.vti"/>
- *       <DataSet timestep="0.1" file="phi_1.vti"/>
- *     </Collection>
- *   </VTKFile>
- *   \endverbatim
- *
- * Written incrementally, from rank 0 only, through io/Output.h's OutputSeries
- * (the parallel case points at the .pvti mosaic that OutputSeries also writes).
- * The closing tags are re-written after every entry, so the file on disk is a
- * valid document at all times -- a killed run still leaves a readable series.
  */
 #pragma once
 

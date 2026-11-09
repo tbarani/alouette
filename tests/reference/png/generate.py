@@ -16,7 +16,7 @@ amendment). Two kinds of valid fixtures:
 
 The MALFORMED variants are byte-level edits of valid files (CRCs recomputed
 where a coherent file is required) so each refusal path sees a real-looking
-PNG. The gate recomputes the expected arrays from the formulas documented
+PNG. The check recomputes the expected arrays from the formulas documented
 per fixture; scripts/verify_png_gray.py re-reads the valid files with PIL
 for the independent cross-read. Run only to regenerate.
 

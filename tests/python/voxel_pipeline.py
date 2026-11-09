@@ -3,16 +3,16 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file voxel_pipeline.py
-\brief The voxel-input Python gates: `voxel.python_binding` (the whole bound
+\brief The voxel-input Python checks: `voxel.python_binding` (the whole bound
        contract) and `voxel.python_rank_invariance_{1,2,4}` (the binding's
        slice proof: np=1 anchor + np>1 comparison).
 \author Tommaso Barani
 
 THE AUTHORITY is docs/DESIGN_VOXEL_INPUT.md. Section 2 is the byte-level
 format spec (extracted from Merope's source at commit 6aaaa00), section 5 is
-the C++ gate table whose values the laminate pipeline re-uses, and section 10
+the C++ check table whose values the laminate pipeline re-uses, and section 10
 is the amendment that puts the voxel path into the Python surface (D9-D12)
-and pre-registers exactly the two gates this file implements:
+and pre-registers exactly the two checks this file implements:
 
   - `voxel.python_binding`: np=1, the shapes/dtypes of `ids`/`values`/
     `to_lambda`, the OWNED-COPY semantics (D10: mutating a returned array
@@ -28,11 +28,11 @@ and pre-registers exactly the two gates this file implements:
     test_m4_rank_invariance.cxx:153-159), the FULL pipeline re-run per rank
     from the same structure -- and lambda* compared against the np=1 anchor
     at the m4 tolerance: |computed - anchor| <= 1e-12 * scale with
-    `scale = max(1, max|anchor|)` (the m4 gate's own well-posed form: the
+    `scale = max(1, max|anchor|)` (the m4 check's own well-posed form: the
     structural zeros are cancellation residues whose np-dependence is
     absolute, not a fraction of their own value). The fields stay untouched
     here; the MPI_SUM order is the one documented non-bit comparison. This
-    gate is the binding's SLICE PROOF (D9): a wrong rank/size slicing in the
+    check is the binding's SLICE PROOF (D9): a wrong rank/size slicing in the
     binding is invisible at np=1 and must break lambda* at np=2/4.
 
 FIXTURE PROVENANCE. Every fixture is authored IN-SCRIPT, to the byte level of
@@ -68,7 +68,7 @@ SPMD (design section 10, docs/DESIGN_M8_PYTHON.md section 4.6): every rank
 runs the SAME flow. `solve()` is COLLECTIVE and is called unconditionally on
 all ranks; only the printing, the fixture AUTHORING DIRECTORIES (one per rank,
 `voxel_py/<mode>/np<np>_rank<r>/`, so no two processes race on a file) and the
-rank-0 anchor JSON write are rank-gated. `read_structure`/`to_lambda` are
+rank-0 anchor JSON write are rank-checked. `read_structure`/`to_lambda` are
 serial and replicated. No mpi4py: a rank that fails exits 1 at the end of
 main() and mpirun propagates the job's non-zero status; every rank still calls
 `finalize()` (it is collective), so no rank is torn down early.
@@ -76,7 +76,7 @@ main() and mpirun propagates the job's non-zero status; every rank still calls
 THE ANCHOR JSON (written by the `anchor` mode on rank 0, read by `compare`):
 
     {
-      "gate": "voxel.python_rank_invariance", "version": 1, "np": 1,
+      "check": "voxel.python_rank_invariance", "version": 1, "np": 1,
       "recipe": {"scheme": "plain", "use_anderson": false, "max_iter": 50,
                  "eta_tol": 0.0, "noise_amplitude": 0.3,
                  "nx": 64, "ny": 64, "nz": 1, "lam1": 1.0,
@@ -128,7 +128,7 @@ RANK_MAX_ITER = 50
 RANK_ETA_TOL = 0.0
 RANK_TOL = 1e-12
 
-# Amplitude of the deterministic noisy initial condition (the m4 gates'
+# Amplitude of the deterministic noisy initial condition (the m4 checks'
 # value): large enough that a clean start cannot be mistaken for a converged
 # solve. Written AFTER set_applied_gradient, which resets eps to E.
 NOISE_AMPLITUDE = 0.3
@@ -157,7 +157,7 @@ REAL_DY = 1.0
 REAL_DZ = 2.0
 
 # The np div-extent refusal probe: an 8 x 63 2D structure. 63 is odd, so
-# np in {2, 4, 8} does not divide it (the gate trio is 1, 2, 4 + the optional
+# np in {2, 4, 8} does not divide it (the check trio is 1, 2, 4 + the optional
 # 8); np in {1, 3, 7, 9, 21, 63} does, and the check skips there.
 ODD_NX = 8
 ODD_NY = 63
@@ -170,7 +170,7 @@ _rank = 0
 _np = 1
 _checks = 0
 _failures = []
-_gate = ""  # the gate label for the summary; set by the mode
+_check_label = ""  # the check label for the summary; set by the mode
 
 
 def say(message):
@@ -241,7 +241,7 @@ def check_rel(label, computed, reference, tol, scale=None):
     :param tol: The pre-registered relative bound.
     :param scale: Denominator for the relative error. Defaults to
         `max(|reference|, tiny)` (a pure relative comparison); the
-        rank-invariance gate passes the matrix's magnitude scale instead,
+        rank-invariance check passes the matrix's magnitude scale instead,
         because the structural zeros are not well-posed relatively.
     :return: True when rel <= tol.
     """
@@ -304,24 +304,24 @@ def expect_raises(exc_type, fn, label, msg_all=(), normalize=False,
     return None
 
 
-def finish(gate):
-    """Print the gate's summary and return this rank's exit code.
+def finish(check_label):
+    """Print the check's summary and return this rank's exit code.
 
-    :param gate: The gate's name for the summary line.
+    :param check_label: The check's name for the summary line.
     :return: 0 when no check failed on this rank, 1 otherwise.
     """
     if _failures:
         if _rank == 0:
             print("FAIL: {0} -- {1} of {2} checks failed:".format(
-                gate, len(_failures), _checks), flush=True)
+                check_label, len(_failures), _checks), flush=True)
             for label in _failures:
                 print("      - " + label, flush=True)
         else:
             print("FAIL: {0} -- {1} of {2} checks failed on rank {3}".format(
-                gate, len(_failures), _checks, _rank),
+                check_label, len(_failures), _checks, _rank),
                 file=sys.stderr, flush=True)
         return 1
-    say("PASS: {0} -- {1} checks".format(gate, _checks))
+    say("PASS: {0} -- {1} checks".format(check_label, _checks))
     return 0
 
 
@@ -459,7 +459,7 @@ def real_values():
 
 
 def author_contract_fixtures(directory):
-    """Author every fixture the contract gate reads, under `directory`.
+    """Author every fixture the contract check reads, under `directory`.
 
     :param directory: This rank's fixture directory.
     :return: A dict of paths: laminate, small, unmapped, real, and the
@@ -543,7 +543,7 @@ def fixture_dir(mode):
 def local_y0(ny_global):
     """This rank's first owned global row under the house 2D split.
 
-    The single-axis convention the m4 gates pin: a 2D structure splits y into
+    The single-axis convention the m4 checks pin: a 2D structure splits y into
     `np` equal contiguous blocks, so rank r owns rows [r*ny_local,
     (r+1)*ny_local). The binding's own slice must agree, and the np>1
     comparison is what proves it (D9).
@@ -555,7 +555,7 @@ def local_y0(ny_global):
 
 
 def perturbation(shape, nx, ny_global, y0):
-    """The m4 gates' deterministic noisy iterate, on a LOCAL slab.
+    """The m4 checks' deterministic noisy iterate, on a LOCAL slab.
 
     A * sin(2 pi i / Nx) * cos(2 pi (y0 + j) / Ny) with A = NOISE_AMPLITUDE,
     computed in GLOBAL index space (the row of the function at any np is the
@@ -617,7 +617,7 @@ def perturb_and_verify(cell, load_axis, d, nx, ny_global, y0, label):
 
 def load_noise_solve(cell, axis, d, nx, ny_global, y0, max_iter, eta_tol,
                      label, expect_converged):
-    """set_applied_gradient -> noise -> solve, with the gate's controls.
+    """set_applied_gradient -> noise -> solve, with the check's controls.
 
     :param cell: The ThermalCell.
     :param axis: The load axis (0 = series, 1 = parallel).
@@ -628,10 +628,10 @@ def load_noise_solve(cell, axis, d, nx, ny_global, y0, max_iter, eta_tol,
     :param max_iter: The pre-registered iteration budget.
     :param eta_tol: The pre-registered monitor tolerance.
     :param label: The case label.
-    :param expect_converged: True in the contract mode (gate the solve's
+    :param expect_converged: True in the contract mode (check the solve's
         return); False in the rank-invariance modes (the plain fixed schedule
         is expected NOT to converge early, and the iteration count is the
-        gate instead).
+        check instead).
     :return: True when this leg's own checks passed.
     """
     cell.set_applied_gradient(axis)
@@ -688,12 +688,12 @@ def matrix_scale(cases):
 
 
 def run_contract():
-    """The `voxel.python_binding` gate body (sets the summary label)."""
-    global _gate
-    _gate = "voxel.python_binding"
+    """The `voxel.python_binding` check body (sets the summary label)."""
+    global _check_label
+    _check_label = "voxel.python_binding"
     say("voxel.python_binding: the bound voxel contract (np={0})".format(_np))
     if NY % _np != 0:
-        # The gate is wired np=1 (and supports np=2/4); an np that does not
+        # The check is wired np=1 (and supports np=2/4); an np that does not
         # divide the fixture's y extent cannot construct the cell at all.
         check(False, "np={0} must divide the 64x64 fixture's y extent".format(
             _np))
@@ -771,10 +771,10 @@ def run_contract():
     # Design section 10's inline API comment says "unmapped id -> ValueError";
     # the reader throws std::out_of_range, whose M8 mapping (docs/
     # DESIGN_M8_PYTHON.md sec 4.5) is IndexError, and the landed binding says
-    # IndexError in its own docstring. The SUBSTANCE gated here is the refusal
+    # IndexError in its own docstring. The SUBSTANCE checked here is the refusal
     # itself naming the id -- never a silent default -- so both classes are
     # accepted; the class is the M8 mapping's business, and section 10's
-    # parenthetical is the text to reconcile (reported, not gated).
+    # parenthetical is the text to reconcile (reported, not checked).
     pm_partial = alouette.PhaseMap.from_coeffs(str(paths["partial_coeffs"]))
     s_unmapped = alouette.read_structure(str(paths["unmapped"]))
     expect_raises(ValueError,
@@ -909,7 +909,7 @@ def check_np_extent_refusal():
 
     Under mpirun the binding must refuse np that does not divide the split
     extent LOUDLY, before construction, rather than filling the wrong rows
-    (the m4 gates' own refusal). At np=1 every extent divides: the check is
+    (the m4 checks' own refusal). At np=1 every extent divides: the check is
     skipped and said so -- never silently weakened.
     """
     if ODD_NY % _np == 0:
@@ -996,15 +996,15 @@ def run_anchor(json_path):
 
     :param json_path: Where rank 0 writes the anchor JSON.
     """
-    global _gate
-    _gate = "voxel.python_rank_invariance (anchor, np=1)"
+    global _check_label
+    _check_label = "voxel.python_rank_invariance (anchor, np=1)"
     say("voxel.python_rank_invariance --anchor (np={0})".format(_np))
     if _np != 1:
         check(False, "--anchor must run at np=1 (it is the anchor)")
         return
     cases = run_rank_pipeline()
     payload = {
-        "gate": "voxel.python_rank_invariance",
+        "check": "voxel.python_rank_invariance",
         "version": 1,
         "np": _np,
         "recipe": recipe_dict(),
@@ -1029,8 +1029,8 @@ def run_compare(json_path):
 
     :param json_path: The anchor JSON written by the np=1 setup entry.
     """
-    global _gate
-    _gate = "voxel.python_rank_invariance (np={0})".format(_np)
+    global _check_label
+    _check_label = "voxel.python_rank_invariance (np={0})".format(_np)
     say("voxel.python_rank_invariance (np={0}): the binding's slice "
         "proof".format(_np))
     path = Path(json_path)
@@ -1084,7 +1084,7 @@ def main(argv):
     """
     global _rank, _np
     parser = argparse.ArgumentParser(
-        description="The voxel-input Python gates: voxel.python_binding "
+        description="The voxel-input Python checks: voxel.python_binding "
                     "(mode `contract`) and the voxel.python_rank_invariance "
                     "trio (modes `anchor` / `compare`).")
     parser.add_argument("mode", choices=("contract", "anchor", "compare"),
@@ -1111,15 +1111,15 @@ def main(argv):
         run_compare(args.json)
 
     # The mode's objects are gone with its frame; finalize is COLLECTIVE and
-    # must run on every rank, so it is not rank-gated. The summary runs after
-    # it, so the finalize verdict is part of the gate's outcome.
+    # must run on every rank, so it is not rank-checked. The summary runs after
+    # it, so the finalize verdict is part of the check's outcome.
     try:
         alouette.finalize()
         check(True, "finalize() succeeds once every live object is dropped")
     except Exception as exc:
         check(False, "finalize() succeeds once every live object is dropped",
               "raised {0}: {1}".format(type(exc).__name__, exc))
-    return finish(_gate)
+    return finish(_check_label)
 
 
 if __name__ == "__main__":

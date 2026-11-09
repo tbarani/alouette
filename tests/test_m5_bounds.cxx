@@ -11,168 +11,6 @@
  *        symmetry in the TRUE-component storage convention, plus the
  *        minor-symmetry pin) and `mean_strain` (the k = 0 bookkeeping).
  * \author Tommaso Barani
- *
- * The five ctest entries are wired in `tests/CMakeLists.txt`
- * (`m5.hs_bounds`, `m5.contrast_1e4`, `m5.classical_negative_control`,
- * `m5.symmetry`, `m5.mean_strain`); all five are SERIAL (np = 1) -- the
- * disk fixtures are the whole 64 x 64 grid, which is this rank's slab only
- * at np = 1, and the m5ref rasterizers are documented serial-frame
- * (`m5_fixtures.h`). Every load starts from the m5ref DETERMINISTIC NOISY
- * iterate, so a solve must FIND the fixed point rather than start on it.
- *
- * THE FIXTURE. A centred disk, Nx = Ny = 64, Lx = Ly = 64 (h = 1), centre
- * (32, 32) -- the geometric centre of the cell-centre lattice -- and radius
- * `64 sqrt(0.25/pi)`, the m4/Willot 25 % nominal area fraction. The MEASURED
- * fraction (1020/4096 = 0.2490234375) is what every envelope consumes.
- * Phases are `m5ref::kWillotPhases` scaled (lambda == mu, the Willot
- * convention) at contrasts 10 / 100 / 1e4, plus ONE opposite-sign pair,
- * (0.4, 0.4) / (4.0, 0.04): kappa = lambda + mu goes UP (0.8 -> 4.04) while
- * mu goes DOWN (0.4 -> 0.04). That pair is the case the scalar stability
- * heuristic genuinely cannot speak to (docs/DESIGN_M5_ELASTICITY.md section
- * 3(d)), and for it neither HS formula is a bound -- they CROSS -- so the
- * mode uses the [min, max] of the two role references, as pre-registered.
- *
- * THE STORAGE CONVENTION (a pin, not an accident; `m5.symmetry` gates it).
- * The measured 6x6 is the map from the TRUE-component strain vector to the
- * stress vector, `sigma_A = sum_B at(A,B) eps_B`. Contracting the 4th-order
- * tensor with a symmetric strain counts every off-diagonal pair TWICE, so
- *
- * \verbatim
- *   at(A, B) = nu_B * C_tensor(A, B),  nu_B = 2 for the shear slots
- *                                                  B in {3, 4, 5},
- *                                          nu_B = 1 for the normal slots,
- * \endverbatim
- *
- * and the tensor's major symmetry `C(A,B) = C(B,A)` becomes
- * `at(A,B)/nu_B == at(B,A)/nu_A` -- NOT `at(A,B) == at(B,A)`. Measured at
- * contrast 100: the corrected pair (`at(0,3)/2` vs `at(3,0)`) agrees to
- * 5.033e-12, while the RAW `|at(A,B) - at(B,A)|` on that pair is
- * 6.470837e-04 -- exactly the factor 2 of the convention applied to the
- * same tensor entry (shear-shear pairs carry no factor and agree to
- * ~1e-13). The naive raw spread therefore reads the storage convention,
- * not the physics: it is PRINTED as a recorded line in `m5.symmetry` and
- * deliberately not gated; gating it would gate a convention.
- *
- * THE ISOTROPY FINDING (measured, reported -- the re-scope `hs` documents).
- * The rasterised centred disk is p4m-symmetric, but p4m is NOT isotropic:
- * its effective tensor has two inequivalent in-plane shear constants,
- * `at(3,3)/2` (the eps_xy response) and `(at(0,0) - at(0,1))/2` (the
- * eps_xx = -eps_yy response), which coincide only for an isotropic
- * microstructure. Measured here: they differ by 9.07 % (contrast 10),
- * 12.39 % (100), 12.82 % (1e4) and 20.63 % (opposite-sign), so the two
- * extraction "identities" of the isotropic case CANNOT be gated on this
- * fixture, and no single in-plane extraction is inside the isotropic HS
- * envelope on all four fixtures: `at(3,3)/2` falls 3.51 / 4.44 / 4.52 %
- * BELOW `mu_HS-` on the three scaled ladders (it is inside the
- * opposite-sign envelope), while `(at(0,0)-at(0,1))/2` falls 8.21 %
- * ABOVE the opposite-sign envelope's upper end. This is not a solver
- * defect, and the mode proves it with an independent exact witness: the
- * x1-laminate (whose full 6x6 is
- * pinned by `m5.laminate_exact`) has `C1212 = 2 <1/mu>^{-1}` -- the
- * harmonic mean -- which at contrast 10 and f2 = 0.5 is 0.72727, BELOW
- * `mu_HS- = 0.85`. The isotropic shear bounds are optimal among ISOTROPIC
- * composites only, so a specific shear mode of an anisotropic composite may
- * legitimately lie outside them. `hs` therefore gates STRICTLY INSIDE the
- * envelope for the two quantities for which the bounds are universal --
- * the plane-strain bulk response `(C1111+C1122)/2` (the bulk HS bounds hold
- * for any geometry) and the anti-plane shear `C1313/2` (a scalar
- * conductivity problem; the scalar HS bounds are universal) -- and for the
- * in-plane shear it gates the measurable, defensible statements: the
- * candidate interval must INTERSECT the envelope, the candidate MIDPOINT
- * must be inside with a pinned margin, and the laminate witness above must
- * reproduce. Every extraction, candidate, envelope and margin is printed
- * and recorded, so the finding is visible in the log, not absorbed.
- *
- * THE OTHER MEASURED FINDING, REPORTED NOT GATED HERE: some p4m-FORBIDDEN
- * entries of the measured tensor are not at roundoff. Measured across the
- * four fixtures: the `{xx,yy} x {xy}` block (`at(0,3)`/`at(1,3)`) runs
- * 6.34e-04..4.27e-03, the zz row (`at(2,3)`) 3.17e-04..4.75e-03 and the
- * shear block (`at(4,5)` and its transposes) 1.62e-03..5.32e-03, all
- * EXCEEDING the 1e-6 finding threshold (see the FINDING lines in `hs`),
- * while the `{xx,yy} x {xz,yz}` block (`at(0,4)`, `at(1,4)`, `at(0,5)`,
- * `at(1,5)`) stays within at 1.3e-14..7.4e-11. A converged fixed point of
- * a mirror-covariant scheme on a mirror-symmetric fixture must produce
- * those entries at roundoff, so this is an OPEN question about the solver,
- * not about the bounds; `hs` prints and records every forbidden entry and
- * prints a FINDING line when one exceeds `kP4mForbiddenFloor`. It is
- * deliberately NOT gated in this mode, whose charter is the bounds; it is
- * reported to the orchestrator with numbers.
- *
- * THE CONTRAST STATISTIC (the refuted pre-registration, and the re-pin).
- * The first run gated `n(1e4) <= 3 n(100)`, a bound transferred from the
- * m4 SCALAR statistic (docs/DESIGN_M5_ELASTICITY.md section 6; the scalar
- * problem's measured ratio there was 2.32). The measurement REFUTED it:
- * n(100) = 233, n(1e4) = 962, r1 = n(1e4)/n(100) = 4.1287553648068673.
- * The refutation is kept verbatim in `kContrastRatioRefuted` and printed
- * by the mode; it is NOT the gate, and it is not absorbed by widening.
- * Why the scalar proxy does not transfer: the tensor's in-plane block is
- * conditioned by two elastic constants, not one, so its iteration count
- * at a given contrast is not the scalar count. The SUBSTANCE of Willot's
- * claim -- the DISCRETE operator's count stays FINITE and its growth
- * SATURATES -- was then measured directly by the 1e5/1e6 probe at the
- * same fixture and load (the pre-stated decision rule): n(1e5) = 1237
- * (eta 9.845e-09), n(1e6) = 1291 (eta 8.767e-09), both converging far
- * inside the `kProbeIterCap = 10000` cap, with
- * r2 = n(1e5)/n(1e4) = 1.2858627858627858 < r1 and
- * r3 = n(1e6)/n(1e5) = 1.0436540016168148 < r2 -- the increments are
- * collapsing toward a finite count, so the claim HOLDS at the measured
- * contrasts. The gate is therefore RE-PINNED at `kContrastRatioBound =
- * 4.5` (measured r1 4.1288, the next half-integer above it; headroom
- * 9.0 %, reported -- modest, but the counts are deterministic on this
- * fixture, so it is a regression pin), CONDITIONED on the same run's
- * saturation verdict (`r2 < r1 && r3 < r2`), which is gated too. Had the
- * ratios kept growing, or had any probe load hit the cap, the rule was
- * to report and leave the gate RED with no re-pin -- neither happened.
- *
- * THE PINS (pre-registered, then pinned from the measured runs; the M4
- * section 8 discipline). The pre-registration measurements this file was
- * drafted against, ALL REPRODUCED by the final runs: per-load iteration
- * counts 36..40 (contrast 10), 230..236 (100), 954..963 (1e4), 35..40
- * (opposite-sign); kappa envelope margins 1.09e-3 (c10), 4.4e-3 (c100),
- * 5.3e-3 (1e4), 3.2e-3 (opposite-sign, to its upper end); mu_anti margins
- * 5.0e-3, 9.4e-3, 1.01e-2, 5.0e-3; mu_in midpoint margins 1.3e-2 (c10)
- * .. 2.44e-2 (1e4). `kHsMarginFloor` is pinned at 2e-4, 5.4x below the
- * smallest measured margin (kappa at contrast 10: 1.0851e-3 -- modest
- * headroom, the `m4.contrast_1e4` precedent, reported rather than
- * widened). The exact pins are recorded in the SECTION PINS block below,
- * filled from the final run of the five modes; nothing here is loosened
- * to make a gate pass.
- *
- * SECTION PINS (the MEASURED worst value of the final full run, and the
- * constant it pinned):
- * - `hs`: `kHsMarginFloor = 2e-4` vs the smallest measured envelope margin
- *   1.0851e-3 (kappa, contrast 10; the mu_anti minimum is 5.0082e-3 at the
- *   opposite-sign fixture and the mu_in midpoint minimum 1.2832e-2 at
- *   contrast 10). `kP4mEqFloor = 1e-9` vs the worst allowed-equality error
- *   2.42e-10 (opposite-sign `at(0,0)` vs `at(1,1)`; 1.09e-10 on the c10
- *   disk) -- MODEST headroom, 4.1x, reported. The x1-laminate witness
- *   reproduces (0.727272727273 < 0.85).
- * - `hs` FINDINGS (printed and recorded, never gated here): the isotropy
- *   spreads ARE the measured anisotropy (kappa 4.81e-2..6.98e-2, mu_in
- *   9.07e-2..2.06e-1, mu_anti <= 8.2e-13); the p4m-forbidden families 0
- *   (`{xx,yy} x {xy}`), 2 (zz row) and 3 (`at(4,5)`) EXCEED the 1e-6
- *   threshold (up to 5.32e-3), family 1 (`{xx,yy} x {xz,yz}`) stays
- *   within (<= 7.4e-11).
- * - `contrast`: RE-PINNED after the probe. The refuted pre-registration
- *   (3, the m4 scalar bound transferred) and the measured r1 =
- *   4.1287553648068673 are kept in the record; the gate is now
- *   `kContrastRatioBound = 4.5` (headroom 9.0 %). Saturation evidence:
- *   n(1e5) = 1237 (eta 9.845e-09), n(1e6) = 1291 (eta 8.767e-09),
- *   r2 = 1.2858627858627858 < r1, r3 = 1.0436540016168148 < r2, both
- *   inside `kProbeIterCap = 10000`.
- * - `classical`: HEX1 yardstick re-measured in-process (962 iterations at
- *   contrast 1e4), budget 3x it (2886); the GATED plain Continuum run
- *   `status=ran` all 2886 iterations without converging (eta_final
- *   139.747365715), so the control PASSES. RECORDED: plain Continuum at
- *   contrast 100 stalls at eta 0.214019411577 after 20000; AA(5) does not
- *   rescue 1e4 (eta 1.99315935542 after 2886).
- * - `symmetry`: C = 10.0 pre-registered; the measured corrected worst is
- *   5.03338419122e-12 against the limit 1.149664370055173e-05, ratio
- *   4.37813358604e-06 (headroom ~2.3e6); the RAW worst is 6.470837e-04
- *   (exactly the convention factor 2, recorded); the minor residue is
- *   exactly 0.
- * - `mean_strain`: worst |⟨eps_c⟩ - E_c| over the five loads is
- *   2.77555756156e-15 (the xz component; zz exactly 0), floor 1e-12.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -208,7 +46,7 @@ constexpr double kLx = static_cast<double>(kNx);
 constexpr double kLy = static_cast<double>(kNy);
 
 /// Convergence tolerance on the monitor eta (pre-registered, the m4 value:
-/// the M5 gates run m4's controls, not the laminate gate's tighter pair).
+/// the M5 checks run m4's controls, not the laminate check's tighter pair).
 constexpr double kEtaTol = 1e-8;
 /// Outer-iteration budget per solve (pre-registered, the m4 value).
 constexpr int kMaxIter = 20000;
@@ -222,7 +60,7 @@ constexpr double kPi = 0.5 * m5ref::kTwoPi;
 
 /// Phase 1 of every disk fixture: `m5ref::kWillotPhases[0]` = (0.4, 0.4),
 /// nu = 0.25 (the Willot convention, kept deliberately as in the laminate
-/// gate).
+/// check).
 constexpr double kDiskLam1 = m5ref::kWillotPhases[0].lambda;
 /// Phase 1 shear modulus (`lambda == mu` on this table).
 constexpr double kDiskMu1 = m5ref::kWillotPhases[0].mu;
@@ -244,7 +82,7 @@ constexpr double kOppSignLam2 = 4.0;
 /// The opposite-sign pair's phase 2 shear modulus.
 constexpr double kOppSignMu2 = 0.04;
 
-/// The relative margin floor of the `hs` envelope gates: pinned at 2e-4,
+/// The relative margin floor of the `hs` envelope checks: pinned at 2e-4,
 /// 5.4x below the smallest measured margin (kappa at contrast 10:
 /// 1.0851e-3; the mu_anti minimum is 5.0082e-3 at the opposite-sign
 /// fixture and the mu_in midpoint minimum 1.2832e-2 at contrast 10).
@@ -268,7 +106,7 @@ constexpr double kP4mEqFloor = 1e-9;
 /// families). Measured: the `{xx,yy} x {xy}`, zz-row and `at(4,5)` blocks
 /// run 3.2e-04..5.3e-03 across the four fixtures -- well above this
 /// threshold -- so they are REPORTED as an open finding, printed and
-/// recorded, not gated in this mode (see the file header). The
+/// recorded, not checked in this mode (see the file header). The
 /// `{xx,yy} x {xz,yz}` block stays within (<= 7.4e-11).
 constexpr double kP4mForbiddenFloor = 1e-6;
 
@@ -294,7 +132,7 @@ constexpr double kMeanStrainFloor = 1e-12;
 /// The negative control's budget multiplier (pre-registered: 3x the
 /// measured HEX1 count at contrast 1e4).
 constexpr int kClassicalBudgetFactor = 3;
-/// The RECORDED (not gated) budget of the plain Continuum run at contrast
+/// The RECORDED (not checked) budget of the plain Continuum run at contrast
 /// 100 (the design note section 6 row).
 constexpr int kClassicalLowBudget = 20000;
 
@@ -307,7 +145,7 @@ constexpr const char* kComponentNames[alouette::homogenization::mechanics::kStra
 // ---------------------------------------------------------------------------
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check goes through the gold::* helpers (computed AND
  * reference printed); this helper carries only the conditions that have no
@@ -392,7 +230,7 @@ static double rel_spread(double a, double b) {
  *        smaller RELATIVE margin to the two ends.
  *
  * The margins are per side (`relative_margin`); the returned value is
- * NEGATIVE when the value lies outside the envelope, so the caller gates
+ * NEGATIVE when the value lies outside the envelope, so the caller checks
  * `margin >= kHsMarginFloor` and the printed numbers name the failure.
  *
  * \param name  The gold-style label of the entry.
@@ -412,10 +250,10 @@ static double print_envelope_margin(const char* name, double value,
 }
 
 /**
- * \brief Print a measured ANOMALY that this mode REPORTS rather than gates.
+ * \brief Print a measured ANOMALY that this mode REPORTS rather than checks.
  *
  * The finding is printed unconditionally with its numbers (visible in the
- * ctest log), and the threshold it exceeds is named; nothing is gated on
+ * ctest log), and the threshold it exceeds is named; nothing is checked on
  * it. Used for the p4m-forbidden entries and the isotropy spreads, which
  * are open questions about the solver/fixture rather than tolerance
  * questions (see the file header).
@@ -436,7 +274,7 @@ static void report_finding(const char* name, double value, double limit,
  *        caught and named.
  *
  * A thrown load (the LocalLaw seam refuses a non-finite strain loudly) must
- * fail THIS mode's gates rather than abort the binary: the classical mode
+ * fail THIS mode's checks rather than abort the binary: the classical mode
  * counts a throw as "not converged" (the design note expects the Continuum
  * iterate to run away), the bound modes count it as a failed check.
  */
@@ -502,7 +340,7 @@ static bool run_one_load_guarded(alouette::homogenization::mechanics::MechanicsC
  * \param tag The fixture label.
  * \param s   The matrix.
  * \param nu_corrected `true` prints the TRUE-tensor form `C(A,B)/nu_B`
- *        (the convention `m5.symmetry` gates on), `false` the raw stored
+ *        (the convention `m5.symmetry` checks on), `false` the raw stored
  *        matrix.
  */
 static void print_stiffness(const char* tag, const m5ref::Stiffness6& s,
@@ -584,7 +422,7 @@ static int run_hs_reference_math() {
     const m5ref::EshelbyCheckReport rep = m5ref::check_eshelby_reference_math();
     std::printf(
         "   REF m5ref::check_eshelby_reference_math: checks=%d worst_rel=%.3e "
-        "(in units of its own gating tolerance; 1.0 would be a violation)\n",
+        "(in units of its own checking tolerance; 1.0 would be a violation)\n",
         rep.checks, rep.worst_rel);
     gold::record("hs.ref.eshelby_checks", static_cast<double>(rep.checks));
     gold::record("hs.ref.eshelby_worst_rel", rep.worst_rel);
@@ -630,7 +468,7 @@ static int run_hs_witness() {
 }
 
 /**
- * \brief One disk fixture of the `hs` ladder: build, sweep, print and gate.
+ * \brief One disk fixture of the `hs` ladder: build, sweep, print and check.
  *
  * \param tag  The fixture label (`c10`, `c100`, `c1e4`, `oppsign`).
  * \param lam2 Phase 2 first Lame coefficient.
@@ -698,7 +536,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   print_stiffness(tag, s, true);
   print_stiffness(tag, s, false);
 
-  // ---- the p4m-allowed equalities (gated) --------------------------------
+  // ---- the p4m-allowed equalities (checked) --------------------------------
   for (int p = 0; p < 6; ++p) {
     const int i0 = kP4mAllowed[p][0];
     const int j0 = kP4mAllowed[p][1];
@@ -729,7 +567,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
     report_finding(lab, family_max, kP4mForbiddenFloor,
                    "p4m forces this block to zero; an exact mirror-covariant "
                    "scheme must show roundoff (open solver question, not "
-                   "gated in the bounds mode)");
+                   "checked in the bounds mode)");
     worst_forbidden = std::max(worst_forbidden, family_max);
   }
   {
@@ -738,7 +576,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
     gold::record(lab, worst_forbidden);
   }
 
-  // ---- the isotropy identities FIRST (measured, REPORTED, not gated) ------
+  // ---- the isotropy identities FIRST (measured, REPORTED, not checked) ------
   const double kappa_a = 0.5 * (s.at(0, 0) + s.at(0, 1));
   const double kappa_b = s.at(0, 1) + 0.5 * s.at(3, 3);
   const double mu_in_a = 0.5 * s.at(3, 3);
@@ -807,7 +645,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
       env_mu_anti.lo, env_mu_anti.hi);
 
   // (a) kappa = (C1111 + C1122)/2: the plane-strain bulk response. The bulk
-  //     HS bounds hold for ANY geometry, so this is a strict-inside gate.
+  //     HS bounds hold for ANY geometry, so this is a strict-inside check.
   {
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.kappa", tag);
@@ -830,7 +668,7 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   }
 
   // (b) mu_anti = C1313/2: a scalar conductivity problem, so the scalar
-  //     (anti-plane) envelope is universal too -- strict-inside gate.
+  //     (anti-plane) envelope is universal too -- strict-inside check.
   {
     char lab[96];
     std::snprintf(lab, sizeof(lab), "hs.%s.mu_anti", tag);
@@ -844,10 +682,10 @@ static int run_hs_fixture(const char* tag, double lam2, double mu2) {
   }
 
   // (c) mu_in: the two isotropic-only extractions bracket the physically
-  //     meaningful interval. Gated: (i) the candidate interval intersects the
+  //     meaningful interval. Checked: (i) the candidate interval intersects the
   //     envelope, (ii) the candidate MIDPOINT lies strictly inside with the
   //     pinned margin floor. The witness above shows why neither candidate
-  //     alone can be gated against the isotropic envelope.
+  //     alone can be checked against the isotropic envelope.
   {
     const double cand_lo = std::min(mu_in_a, mu_in_b);
     const double cand_hi = std::max(mu_in_a, mu_in_b);
@@ -913,16 +751,16 @@ static int run_hs() {
 // ---------------------------------------------------------------------------
 
 /// The REFUTED pre-registration, kept verbatim for the record: the first
-/// run gated `n(1e4) <= 3 * n(100)`, the bound transferred from the m4
+/// run checked `n(1e4) <= 3 * n(100)`, the bound transferred from the m4
 /// SCALAR statistic (docs/DESIGN_M5_ELASTICITY.md section 6; the scalar
 /// problem's own measured ratio there was 2.32). MEASURED on this tensor
 /// problem: n(100) = 233, n(1e4) = 962, ratio 4.1287553648068673 --
 /// REFUTED. The value is retained so the refutation stays in the record;
-/// it is NOT the gate (the scalar proxy does not transfer: the tensor's
+/// it is NOT the check (the scalar proxy does not transfer: the tensor's
 /// in-plane block is conditioned by two elastic constants, not one).
 constexpr double kContrastRatioRefuted = 3.0;
 
-/// The RE-PINNED gate bound: `n(1e4) <= 4.5 * n(100)`. Pinned from the
+/// The RE-PINNED check bound: `n(1e4) <= 4.5 * n(100)`. Pinned from the
 /// measured r1 = 4.1287553648068673 at the next half-integer above it
 /// (headroom 9.0 %, reported), CONDITIONED on the probe's saturation
 /// verdict measured in the same run: `r2 < r1` and `r3 < r2`, both probe
@@ -944,7 +782,7 @@ constexpr const char* kProbeTags[kProbeCount] = {"c1e5", "c1e6"};
 
 /// The probe's budget cap (the pre-stated decision rule): if a probe load
 /// does not converge within this, that is ITSELF the finding -- reported,
-/// the gate stays RED and there is NO re-pin. The probe stops at the
+/// the check stays RED and there is NO re-pin. The probe stops at the
 /// first cap hit.
 constexpr int kProbeIterCap = 10000;
 
@@ -1009,16 +847,16 @@ static double measured_disk_fraction() {
 /**
  * \brief Mode `contrast`: the single-load iteration-count statistic at
  *        contrast 100 / 1e4 / 1e5 / 1e6, the REFUTED scalar
- *        pre-registration kept in the record, and the re-pinned gate.
+ *        pre-registration kept in the record, and the re-pinned check.
  *
  * The first run REFUTED the pre-registration (the m4 scalar bound 3; the
  * measured ratio was 4.1288): the scalar proxy does not transfer, and the
  * value is kept verbatim in the log and the file header, never absorbed
- * by widening. The gate is then the re-pinned `kContrastRatioBound`,
+ * by widening. The check is then the re-pinned `kContrastRatioBound`,
  * CONDITIONED on the Willot substance measured directly: the 1e5/1e6
  * probe must DECELERATE (`r2 < r1` and `r3 < r2`), i.e. the discrete
  * operator's count growth saturates instead of growing geometrically. A
- * probe cap hit is the finding: reported, the gate stays RED, no re-pin
+ * probe cap hit is the finding: reported, the check stays RED, no re-pin
  * (the pre-stated decision rule).
  *
  * \return 0 on success, non-zero on any failed check.
@@ -1059,7 +897,7 @@ static int run_contrast() {
         "   REFUTED pre-registration: n(1e4) <= %g * n(100) = %g -- the m4 "
         "SCALAR statistic, transferred (docs/DESIGN_M5_ELASTICITY.md section "
         "6) -- measured ratio %.17g; kept verbatim in the record, NOT the "
-        "gate\n",
+        "check\n",
         kContrastRatioRefuted, refuted_limit, ratio);
     std::printf(
         "   STATISTIC n(100)=%d n(1e4)=%d ratio=%.17g bound n(1e4) <= %g * "
@@ -1225,7 +1063,7 @@ static ContinuumRun continuum_run(const char* tag, double scale,
 }
 
 /**
- * \brief Mode `classical`: the yardstick, the gated plain-Continuum control,
+ * \brief Mode `classical`: the yardstick, the checked plain-Continuum control,
  *        and the two recorded runs.
  *
  * Structure (the m4 precedent, tensorised): (1) the DEFAULT solver
@@ -1237,7 +1075,7 @@ static ContinuumRun continuum_run(const char* tag, double scale,
  * a constitutive throw all count as "not converged". RECORDED only: (3)
  * plain Continuum at contrast 100 with `kClassicalLowBudget`; (4) Continuum
  * + AA(5) at 1e4 with the same budget (if acceleration rescued it, that is
- * a finding to report, not a gate failure -- the pre-registered claim is
+ * a finding to report, not a check failure -- the pre-registered claim is
  * about the PLAIN scheme).
  *
  * \return 0 on success, non-zero on any failed check.
@@ -1270,24 +1108,24 @@ static int run_classical() {
               kClassicalBudgetFactor, budget);
 
   std::printf(
-      "   (2) GATED: plain Continuum (use_anderson = false) at contrast 1e4, "
+      "   (2) CHECKED: plain Continuum (use_anderson = false) at contrast 1e4, "
       "within the budget -- must NOT converge\n");
-  const ContinuumRun gated =
+  const ContinuumRun checked =
       continuum_run("continuum/plain/c1e4", kContrasts[2], false, budget,
                     kEtaTol);
   gold::record("m5.classical.gated_iters",
-               static_cast<double>(gated.iterations));
-  gold::record("m5.classical.gated_eta", gated.eta);
+               static_cast<double>(checked.iterations));
+  gold::record("m5.classical.gated_eta", checked.eta);
   gold::record("m5.classical.gated_converged",
-               gated.converged ? 1.0 : 0.0);
+               checked.converged ? 1.0 : 0.0);
   failures += check(
-      !gated.converged,
+      !checked.converged,
       "classical: the plain Continuum run must NOT reach the tolerance within "
       "the 3x-HEX1 budget (stall/divergence/non-finite/throw all pass, so a "
       "converged run is the finding)");
 
   std::printf(
-      "   (3) RECORDED (not gated): plain Continuum at contrast 100, "
+      "   (3) RECORDED (not checked): plain Continuum at contrast 100, "
       "max_iter=%d\n",
       kClassicalLowBudget);
   const ContinuumRun low = continuum_run("continuum/plain/c100", kContrasts[1],
@@ -1299,7 +1137,7 @@ static int run_classical() {
                low.converged ? 1.0 : 0.0);
 
   std::printf(
-      "   (4) RECORDED (not gated): Continuum + AA(5) at contrast 1e4, same "
+      "   (4) RECORDED (not checked): Continuum + AA(5) at contrast 1e4, same "
       "budget\n");
   const ContinuumRun accelerated =
       continuum_run("continuum/aa/c1e4", kContrasts[2], true, budget, kEtaTol);
@@ -1312,7 +1150,7 @@ static int run_classical() {
   if (failures != 0) {
     std::fprintf(stderr,
                  "FAIL: m5.classical_negative_control: %d check(s) failed "
-                 "(the gated plain-Continuum run converged: the negative "
+                 "(the checked plain-Continuum run converged: the negative "
                  "control failed to fail)\n",
                  failures);
     return 1;
@@ -1328,7 +1166,7 @@ static int run_classical() {
 // the minor-symmetry storage pin
 // ---------------------------------------------------------------------------
 
-/// The scale of the symmetry gate: the inclusion phase's constrained
+/// The scale of the symmetry check: the inclusion phase's constrained
 /// modulus `lambda2 + 2 mu2` at the c100 fixture (40 + 80 = 120). A FIXTURE
 /// constant, never a measured entry -- the `m4.symmetry` precedent scales its
 /// bound by the inclusion's own property (`C * eta_final * lambda2` there).
@@ -1385,11 +1223,11 @@ static double minor_residue(const m5ref::Stiffness6& s) {
  * pre-registered at 10 (the `m4.symmetry` value) and `scale` the inclusion's
  * constrained modulus (the `m4.symmetry` precedent's scale discipline); the
  * measured ratio is printed at full precision for the pinning record. The
- * RAW asymmetry is printed beside it and NOT gated: on a (normal, shear)
+ * RAW asymmetry is printed beside it and NOT checked: on a (normal, shear)
  * pair it reads exactly the convention factor 2 (measured: `at(0,3) =
  * 2 at(3,0)`), which is storage, not physics.
  * (ii) MINOR. The residue of `minor_residue()` is identically zero by
- * construction; it is gated at `kMinorFloor` as a storage-convention PIN,
+ * construction; it is checked at `kMinorFloor` as a storage-convention PIN,
  * not because a nonzero value were a tolerance question -- a nonzero value
  * would mean the pair map or the storage changed.
  *
@@ -1492,13 +1330,13 @@ static int run_symmetry() {
               "   (recorded for pinning C)\n",
               ratio);
   std::printf(
-      "     NOTE (recorded, NOT gated): the RAW worst |at(A,B) - at(B,A)| = "
+      "     NOTE (recorded, NOT checked): the RAW worst |at(A,B) - at(B,A)| = "
       "%.6e.\n"
       "     On a (normal, shear) pair the raw spread is exactly the "
       "convention factor\n"
       "     nu_B/nu_A = 2 applied to the same tensor entry -- measured "
       "at(0,3) = 2 * at(3,0)\n"
-      "     on this fixture -- so gating the raw form would gate the storage "
+      "     on this fixture -- so checking the raw form would check the storage "
       "convention.\n",
       worst_raw);
   failures += gold::check_le("m5.symmetry.major_le_C_eta_scale",
@@ -1553,7 +1391,7 @@ static int run_symmetry() {
  * injection-after-operator ordering). With `solve(1, 0.0)` the check
  * therefore exercises exactly one injection -- and it would pass VACUOUSLY
  * on a clean start (`eps = E` already), which is why the iterate is
- * perturbed first and the post-iteration monitor is gated `> 0`: the check
+ * perturbed first and the post-iteration monitor is checked `> 0`: the check
  * must run on a non-trivial state to have any content.
  *
  * \return 0 on success, non-zero on any failed check.

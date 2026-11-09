@@ -5,38 +5,8 @@
  * \brief Example 09: run ANY declared model from its JSON -- the registry, the
  *        spec-driven grid, and the spec-driven initial condition.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The pattern that makes "adding a free energy is only adding a JSON" pay off:
- * a driver that is configured entirely by the declaration file, exactly as the
- * shipped CLI (src/cli/main.cxx) is. It resolves the model through the
- * GENERATED registry, takes the grid from the spec's `grid` object, and seeds
- * the fields from the spec's `initial_condition` block. Nothing about a
- * particular model is compiled in.
- *
- *   ./build/examples/data_driven_run <model.json> [steps] [dt]
- *
- * Copy this file as the starting point for your own driver: it is the same
- * skeleton as examples 01-08, with steps 1, 2 and 4 made data-driven.
- *
- * THE INITIAL CONDITION IS PHYSICS, SO IT LIVES WITH THE PHYSICS. The generic
- * fallback (noise around 0) is only safe when zero is a sensible start. For a
- * grand-potential model whose physical composition is 0.75, starting at 0
- * runs, converges and simulates NOTHING -- which is why the declaration can
- * carry an `initial_condition` block (see free_energies/kks_two_phase.json)
- * and why this example honours it.
- *
- * RUN IT
- * ------
- *   # from the repository root:
- *   ./build/examples/data_driven_run free_energies/kks_two_phase.json 500
- *   ./build/examples/data_driven_run free_energies/spinodal_ch.json 500 0.05
- *   paraview out_kks_two_phase/kks_two_phase.pvd
- *
- * The first declares its initial condition (phi noise + c = 0.75 uniform); the
- * second has none, so the generic noise fallback applies.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

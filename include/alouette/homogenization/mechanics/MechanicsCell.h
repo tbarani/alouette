@@ -5,42 +5,6 @@
  * \brief The M5 solver: the steady tensor cell problem
  *        `div( C(x) : (eps) ) = 0`, `<eps> = E` on a periodic voxel grid.
  * \author Tommaso Barani
- *
- * The driver owns its own FFT backend (as the integrator and the M4
- * ThermalCell do); it does NOT subclass the integrator, it does NOT touch
- * the time layer, and it does NOT touch the codegen. The transform kind is
- * a trailing constructor argument (`FftKind::R2C` by default,
- * `FftKind::C2C` for the full complex spectrum,
- * docs/DESIGN_R2C.md A5); it changes the backend, the spectral buffer
- * sizing (outbox extents) and the monitor's mode weights only. The
- * iteration is the direct Lippmann-Schwinger fixed point in STRAIN form
- * (Willot 2015 eq. 9; docs/DESIGN_M5_ELASTICITY.md section 2):
- *
- *   sigma^k     = C(x) : eps^k                       (the law, pointwise)
- *   tau^k       = sigma^k - C0 : eps^k               (real, pointwise)
- *   eps_hat     = E-mode at k = 0 - G'0 * tau_hat    (6 FFT pairs)
- *   eps^{k+1}   = IFFT(eps_hat)                      (real)
- *
- * accelerated by core::Anderson (the accelerator M4 and M5 contractually
- * share) on the fixed-point residual, with the spectral stress-divergence
- * monitor (GreenOperator::residual_norm2_local, physical units, the M4
- * D6 amendment) reporting when to stop.
- *
- * The constitutive evaluation goes through the LocalLaw seam (D9): the
- * (lambda, mu) constructor wraps the built-in IsotropicLaw; the law
- * constructor takes any implementation -- materials::MgisLaw under
- * ALOUETTE_WITH_MGIS=ON, or a test-local law (the anti-plane reduction
- * gate's anisotropic stiffness). Under the voxel-centered sampling
- * (section 3(b), v3) there is NO face precompute and NO halo exchange
- * anywhere in this driver -- the first real-space-stencil machinery stays
- * in thermal/ where M4 needed it.
- *
- * 2D IS `Nz = 1` with the GENERALIZED plane-strain component set: all six
- * components are carried, eps_zz is pinned to zero, and at kz = 0 the
- * operator's zz row and column vanish, so the in-plane {11, 22, 12} and
- * anti-plane {13, 23} blocks decouple for free (section 2 -- the v2 draft
- * zeroed the anti-plane block, which would have left the
- * m5.antiplane_reduction gate with no home; the review caught it).
  */
 #pragma once
 
@@ -190,7 +154,7 @@ class MechanicsCell {
    * v2 Newton-Krylov composite driver, note section 9). With K constant
    * the per-mode 6x6 system (I + G_hat(k) (K - C0)) delta = -F_hat is
    * solved exactly, so the convergence is cleanly quadratic from a noisy
-   * start (the m5.newton_quadratic gate's measurable).
+   * start (the m5.newton_quadratic check's measurable).
    *
    * Requires law.supports_tangent(); the restart discipline is the law's
    * own s0 (every stress_and_tangent call re-integrates from it).
@@ -244,7 +208,7 @@ class MechanicsCell {
   /**
    * \brief The mean strain `<eps_component>` of the last solve (the k = 0
    *        bookkeeping evidence: it must equal the applied E to roundoff;
-   *        the m5.mean_strain gate).
+   *        the m5.mean_strain check).
    *
    * \param component The strain component (TFEL order, 0..5).
    * \return The globally-reduced mean.
@@ -255,7 +219,7 @@ class MechanicsCell {
    * \brief Non-const access to the iterate (one strain component), for
    *        initial conditions.
    *
-   * The gate fixtures deliberately start from a NOISY iterate so a solve
+   * The check fixtures deliberately start from a NOISY iterate so a solve
    * must CONVERGE to the answer rather than start on it (the m4
    * noisy-iterate discipline). Write the initial condition BEFORE
    * solve().

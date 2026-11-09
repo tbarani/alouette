@@ -3,29 +3,9 @@
 /**
  * \file test_abm_lyapunov.cxx
  * \brief Which scheme should be the default? The decisive property is whether the
- *         declared Lyapunov functional stays monotone -- that is the M1 gate, and it
+ *         declared Lyapunov functional stays monotone -- that is the M1 check, and it
  *         is
  * \author Tommaso Barani
- *
- * what the stabilized semi-implicit scheme's S constant buys.
- *
- * Same CH setup as test_pf_lyapunov (M1 gate 2): a deterministic multi-mode IC
- * on a 2pi-periodic 64x64 grid, run to t=3 at several dt. Both schemes are
- * checked, and the readouts are gated:
- *
- *   * neither scheme may let the functional rise (the gate itself);
- *   * ABM's large-dt accuracy is measured against the stabilized scheme's.
- *
- * The measurement is what settles the question, and it does NOT say ABM is
- * worse: it stays monotone to dt=2 and is in fact closer to the converged
- * energy at large dt, because the stabilized scheme carries an O(dt*S) error
- * that ABM (faithful to Marlin, which has no S) does not. The reasons the
- * default nevertheless stays with the stabilized scheme are structural, not
- * accuracy: it is self-starting and needs no history, whereas ABM is a
- * multistep extrapolation that needs history and falls back to AB1 whenever dt
- * changes. (Not "unconditionally stable" -- S damps only the nonlinear term and
- * weakens the linear damping; see AGENTS.md, numerics.) See the header of
- * time/AdamsBashforthMoulton.h.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -127,7 +107,7 @@ int main(int argc, char** argv) {
     std::printf("%-10.1e | %-11.8g %-12.3e | %-11.8g %-12.3e\n", dt, f1_si,
                 rise_si, f1_ab, rise_ab);
 
-    // The gate: neither scheme may let the declared functional rise.
+    // The check: neither scheme may let the declared functional rise.
     const std::string base = "scheme.dt_" + std::to_string(dt);
     rc |= gold::check_le((base + ".si_max_rise").c_str(), rise_si, 0.0);
     rc |= gold::check_le((base + ".abm_max_rise").c_str(), rise_ab, 0.0);

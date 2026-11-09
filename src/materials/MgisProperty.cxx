@@ -4,41 +4,6 @@
  * \file MgisProperty.cxx
  * \brief The MFront material-property evaluator: implementation.
  * \author Tommaso Barani
- *
- * MgisProperty.h carries the contract; this file carries the refusals, each
- * pinned to a measured fact against this tfel 5.2.0-dev / MGIS master pair
- * (2026-10-17, the ThermalConductivity demonstrator).
- *
- * THE TWO HARD RULES (both from the house's silent-wrong list):
- *  - the out-of-bounds policy is ALWAYS the STRICT one, and
- *  - the output status is checked on EVERY call, status 0 only.
- * Measured: evaluating the demonstrator at T = 400 -- outside its declared
- * [300, 350] -- under the STRICT policy returns status -1 with a NaN value
- * and the property's own message ('T is over its upper bound
- * (400.000000>350)'). Accepting that value would silently extrapolate a
- * temperature-dependent law outside the range its author declared, which is
- * exactly the error class D12 exists to refuse.
- *
- * THE NAME IS THE COMPOUND ONE. MGIS loads a MaterialLaw by
- * `<Material>_<Law>` (measured: 'Alouette_ThermalConductivity'); a name the
- * library does not contain fails the load with MGIS's own message, wrapped
- * here with both paths named.
- *
- * THE EVALUATION IS POINTWISE AND COLLECTIVE-FREE: each rank evaluates its
- * own slab into a new Field, one `fct` call per voxel, in the x-fastest
- * (k, j, i) order the argument Fields are stored in. This path has no
- * MaterialDataManager -- the C entry point takes a bare, ORDERED argument
- * array -- so the caller's map keys are the only thing that can order it
- * right; that is why a key the property does not declare is refused (MGIS
- * would read the array positionally and never see the mistake), and why a
- * declared input the caller did not supply is refused rather than skipped.
- *
- * THE OTHER REFUSALS: argument fields of disagreeing extents (the output's
- * shape is fixed by them; a broadcast or a truncation would produce a
- * plausible-looking wrong field), any output status other than 0 (status 1
- * is 'computed but outside its declared usage bounds' -- still refused, the
- * silent-extrapolation argument again), and a non-finite computed value (a
- * NaN in a conductivity field poisons the cell solve invisibly).
  */
 #include "alouette/materials/MgisProperty.h"
 
@@ -61,7 +26,7 @@ namespace {
 
 /// The one out-of-bounds policy this adapter uses: an argument outside the
 /// property's declared bounds is REFUSED, never extrapolated (D12). Pinned
-/// by the out-of-bounds case of the mgis_property gate.
+/// by the out-of-bounds case of the mgis_property check.
 constexpr mgis::material_property::OutOfBoundsPolicy kStrictPolicy =
     mgis::material_property::OutOfBoundsPolicy::
         MGIS_MATERIALPROPERTY_STRICT_POLICY;

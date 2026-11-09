@@ -5,14 +5,6 @@
  * \brief SpectralGrid: extent validation, FFT wave numbers, and the spectral
  *        first derivatives.
  * \author Tommaso Barani
- *
- * The wave numbers use the SIGNED mode ordering (n < (N+1)/2 ? n : n - N), so
- * a field indexed by a local mode i is at global mode ox0 + i. Every caller
- * must add its own offset; see the M2 gotcha in AGENTS.md -- a local-index-only
- * ksq silently collapses everything to k = 0 at np == Ny.
- *
- * The derivatives are evaluated in the spectral domain, so they are exact for a
- * periodic band-limited field (pinned by fft.spectral_derivative).
  */
 #include "alouette/core/SpectralGrid.h"
 

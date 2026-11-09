@@ -5,55 +5,6 @@
  * \brief StabilizedSemiImplicit: the default integrator and the base class for
  *        the others.
  * \author Tommaso Barani
- *
- * Holds the FFT plumbing, the 2/3-rule dealiasing, the source term and the
- * spectral Lyapunov, and its step driver is
- * forward_state -> compute_nhat -> apply_update -> inverse_state, with
- * apply_update the protected virtual hook that subclasses override.
- *
- * Since F02 the explicit term may also carry per-field FLUX-DIVERGENCE
- * components: compute_nhat evaluates Model::flux_density and adds
- * `sum_c i k_c FT(J_c)` after the density path, for the fields that opt in via
- * Model::has_flux. The divergence's k = 0 symbol vanishes, so such a transport
- * cannot change the total on any grid -- the structural conservation the
- * expanded pointwise form `a lap v + grad a . grad v` cannot have. The buffers
- * and transforms are allocated only when a field opts in.
- *
- * Three things here are easy to get wrong and are called out where they happen:
- * the GLOBAL index offset (ox0/oy0/oz0, read from the backend's OUTBOX) must
- * thread through ksq, the source term and the dealiasing; the integrator works
- * on a COPY of the grid, so the caller's SpectralGrid is never updated; and
- * lyapunov() is a global reduction that EVERY rank must call.
- *
- * The transform kind (FftKind::C2C or FftKind::R2C, docs/DESIGN_R2C.md) only
- * changes which spectral box is stored: the real fields stay inbox-sized, all
- * spectral buffers and loops use the OUTBOX extents (snx/sny/snz), and
- * lyapunov() applies the Hermitian weights of the half spectrum. The symbols,
- * the dealiasing rule and the functional are identical between the two kinds,
- * which agree at roundoff (r2c.solver_equivalence).
- *
- * FORWARD TRANSFORMS MAY BE HANDED LIVE STATE. `FftBackend::forward` is
- * declared read-only on its real input, and BOTH backends now guarantee it:
- * the c2c path embeds the reals into its own complex scratch, and the r2c path
- * copies them into an internal real scratch because heFFTe's FFTW r2c executor
- * WRITES ON THE REAL INPUT it is handed whenever no reshape stage intervenes
- * -- the single-pencil line case (np == 1 and Ny == Nz == 1), where a
- * 2048x1x1 plan rewrote all 2048 input elements (measured 2026-11-09, gated by
- * fft.r2c_input_preserved). That contract violation is why this solver once
- * staged live state by hand; the staging now lives in the backend, so
- * forward_state() and lyapunov() hand `u_[a]` to the transform directly. The
- * transforms whose real input is dead afterwards (nloc_, the flux slabs, src_)
- * do not care either way.
- *
- * The optional constructor communicator is resolved once to `mpi_comm_`
- * (nullptr -> Runtime::mpi_comm()) and is the ONLY communicator used by the
- * FFT backend, lyapunov() and the two checkpoint calls. That is what makes a
- * serial micro handle possible: with MPI_COMM_SELF the cell decomposes over
- * itself and reduces over itself, so ranks owning different numbers of cells
- * never meet in a mismatched collective (docs/DESIGN_SLOTH_COUPLING.md 2.2,
- * 3.9). The default resolution is the same Runtime::mpi_comm() value at the
- * same points as before the parameter existed, which is why every pinned
- * number is byte-identical.
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -194,7 +145,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // local box, so a decomposition that leaves ONE z-plane per rank would
   // otherwise allocate only x/y gradients while the spectral Laplacian kept the
   // z wavenumbers -- every z chain-rule term of a derivative-taking model
-  // silently dropped (audit F01, gated by thermal.phase_field_3d).
+  // silently dropped (audit F01, pinned by thermal.phase_field_3d).
   derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
   if (need_derivs_) {
     grad_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
@@ -363,7 +314,7 @@ void StabilizedSemiImplicit::forward_state() {
     // real input and both backends guarantee it (c2c embeds the reals into a
     // complex scratch; r2c copies them into an internal real scratch, because
     // FFTW's r2c executor otherwise rewrites the input it is handed on a
-    // single-pencil line -- gated by fft.r2c_input_preserved). This used to
+    // single-pencil line -- pinned by fft.r2c_input_preserved). This used to
     // stage through a solver-owned copy while that guarantee was missing.
     fft_->forward(u_[a].data(), uhat_[a].data());
   }

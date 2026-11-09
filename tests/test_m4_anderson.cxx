@@ -2,52 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_anderson.cxx
- * \brief M4 gate `m4.anderson`: AA(m = 5) on Willot's 2D disk fixture
+ * \brief M4 check `m4.anderson`: AA(m = 5) on Willot's 2D disk fixture
  *        (contrast 100) reaches the same effective conductivity as the plain
  *        direct scheme in at least 3x fewer iterations.
  * \author Tommaso Barani
- *
- * Fixture (serial, np = 1): 2D, Nx = Ny = 64, Nz = 1, Lx = Ly = 64 (h = 1), a
- * disk of radius `64 sqrt(0.25 / pi) ~ 18.0541` cells centred on grid index
- * (32, 32) -- the 25% area-fraction inclusion of Willot (2014) and the design
- * note's disk fixture. `lambda1 = 1` (matrix), `lambda2 = 100` (inclusion):
- * contrast 100. Series load `E = e_x`, a NOISY initial iterate,
- * `eta_tol = 1e-8` (Willot's own trade-off value), `max_iter = 20000`.
- *
- * Why TWO independent cells rather than one cell swept twice: `use_anderson`
- * is a CONSTRUCTION-time parameter, and `set_applied_gradient()` resets the
- * iterate AND clears the Anderson history, so a second solve on the same cell
- * can never be the plain scheme. The comparison is therefore two cells built
- * on the SAME lambda field with the SAME operator kind, face rule and
- * reference conductivity; the accelerator is the only difference. Both prints
- * lambda0 (the D4 midpoint 50.5), which is what makes the "same problem"
- * claim checkable instead of asserted.
- *
- * Why the disk at contrast 100 is a meaningful accelerator test: the plain
- * iteration's per-phase contraction factor is `|1 - lambda / lambda0|`, which
- * at the midpoint reference is `(lam_max - lam_min)/(lam_max + lam_min)`
- * = 0.9802 at contrast 100 (design note section 2). The plain scheme is
- * stable and converges -- the point of the gate is not stability but SPEED,
- * which is exactly what Anderson buys ("stability is free; speed is what
- * Anderson buys", section 2).
- *
- * The gate is the design note's section 6 `m4.anderson` row: the plan's own
- * pre-registered factor `iterations(AA) * 3 <= iterations(plain)`, both
- * solves agreeing on `lambda*(0, 0)`, and both counts printed as RECORDED
- * gold lines. The counts are recorded rather than gated against a stored
- * number: no independent reference for them exists (the literature's numbers
- * are other discretisations), and the pre-registered inequality IS the pin.
- * The `lambda*` agreement is gated at 1e-6: both runs stopped on the same
- * eta = 1e-8 monitor and the design row asks for agreement "to the solve
- * tolerance"; the measured agreement is printed at full precision, printed as
- * a GOLD line, and recorded for the close-out pinning.
- *
- * The noisy IC is the exemplar's (test_m4_laminate_2d.cxx): a zero-mean
- * periodic perturbation written AFTER `set_applied_gradient()`. For this
- * fixture it is not strictly load-bearing -- `eps = E` is NOT the disk's
- * solution, so a clean start would still iterate -- but it keeps the two
- * runs' starting point deterministic and OFF the answer, so the comparison
- * cannot depend on an accident of the fixture.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -112,7 +70,7 @@ double disk_radius() {
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check / gold::check_le /
  * gold::record (computed AND reference printed); this helper carries only the
@@ -289,7 +247,7 @@ static int run() {
   const int it_plain = cell_plain.iterations();
   const double speedup =
       static_cast<double>(it_plain) / static_cast<double>(it_aa);
-  std::printf("   speedup: plain / AA = %d / %d = %.4f (gate: >= %g)\n",
+  std::printf("   speedup: plain / AA = %d / %d = %.4f (check: >= %g)\n",
               it_plain, it_aa, speedup, kSpeedupFactor);
   gold::record("m4.anderson.iterations_AA", static_cast<double>(it_aa));
   gold::record("m4.anderson.iterations_plain", static_cast<double>(it_plain));
@@ -297,9 +255,9 @@ static int run() {
   gold::record("m4.anderson.eta_AA", cell_aa.residual());
   gold::record("m4.anderson.eta_plain", cell_plain.residual());
 
-  // The gate itself (design note section 6, the `m4.anderson` row). Printed
+  // The check itself (design note section 6, the `m4.anderson` row). Printed
   // with BOTH full counts, so a future count drift is visible in the log even
-  // though only the factor gates.
+  // though only the factor checks.
   failures += gold::check_le("m4.anderson.speedup_ge_3x",
                              kSpeedupFactor * static_cast<double>(it_aa),
                              static_cast<double>(it_plain));
@@ -310,7 +268,7 @@ static int run() {
   const double measured_rel =
       std::abs(lam_aa - lam_plain) / std::abs(lam_plain);
   std::printf("   lambda*(0,0): AA=%.17g plain=%.17g measured_rel=%.3e "
-              "(gate <= %.0e)\n",
+              "(check <= %.0e)\n",
               lam_aa, lam_plain, measured_rel, kRelTol);
   gold::record("m4.anderson.lambda_star_measured_rel", measured_rel);
   failures += gold::check("m4.anderson.lambda_star_agreement", lam_aa,

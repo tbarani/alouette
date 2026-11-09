@@ -1,7 +1,7 @@
 # Alouette
 
 <p align="center">
-  <img src="assets/alouette-logo-ocean.png" alt="Alouette — a lark with phase-field domains in Ocean colors" width="420">
+  <img src="assets/alouette-logo-ocean.png" alt="Alouette, a lark with phase-field domains in Ocean colors" width="420">
 </p>
 
 Alouette is a Fourier-spectral solver for phase-field microstructure evolution and FFT-based
@@ -141,10 +141,10 @@ python examples/11_python_bindings/run.py
 
 Twelve runnable, documented drivers live in `examples/`, one directory each with a
 `README.md` presenting the physics, the equations solved, and what to change. They print
-rather than assert, so they are deliberately not ctest gates; the gated versions of the
+rather than assert, so they are deliberately not ctest checks; the checked versions of the
 same workflows live in `tests/`. `examples/README.md` is the index and the seven-step
 skeleton they all share. Every example also has a Python mirror (`<name>.py` beside it)
-except `12_thermal_cell` — the cell solver is not exposed to Python.
+except `12_thermal_cell`. The cell solver is not exposed to Python.
 
 ```bash
 ./build/examples/spinodal_decomposition            # the minimal complete workflow
@@ -161,9 +161,9 @@ python examples/01_spinodal_decomposition/spinodal_decomposition.py
 ## Python interface
 
 The same solver is importable: `import alouette` from the spack-env Python (the only
-supported interpreter — the system Python has no numpy). Live, zero-copy numpy views of
+supported interpreter: the system Python has no numpy). Live, zero-copy numpy views of
 every field, initial conditions built in numpy, per-step analysis without touching disk
-or rebuilding. The binding adds no arithmetic: its equivalence gates are bit-identical
+or rebuilding. The binding adds no arithmetic: its equivalence checks are bit-identical
 against the C++ solver.
 
 ```python
@@ -190,13 +190,13 @@ scripts:
   only around the use of results, never around the calls.
 - **One array convention, `(Nz, Ny, Nx)`**, for `field()` views, `set_field`, `gather` and
   checkpoints; a 2D problem is `Nz = 1`.
-- **`finalize()` is strict** — it refuses while a solver or an output series is still alive.
-- The gated surface is `tests/python/` (ctest `m8.*`): bit-exact np-invariance, cross-np
+- **`finalize()` is strict**. It refuses while a solver or an output series is still alive.
+- The checked surface is `tests/python/` (ctest `m8.*`): bit-exact np-invariance, cross-np
   checkpoint restart, the real VTK reader on Python-written frames, the Python-vs-CLI
   comparison, and the embedding/shutdown contract.
 
-Python-defined free energies are deliberately out of scope — adding a free energy stays
-"drop a JSON in `free_energies/`, rebuild" — and so is pip packaging: run from the build
+Python-defined free energies are deliberately out of scope, adding a free energy stays
+"drop a JSON in `free_energies/`, rebuild", and so is pip packaging: run from the build
 tree.
 
 ---
@@ -255,7 +255,7 @@ core  ->  fft  ->  models | thermal | mechanics  ->  time  ->  io  ->  cli
   parallel-HDF5 checkpoints.
 - **`cli/`.** The `alouette` executable.
 - **`python/`** (M8). The pybind11 binding: a leaf that links the whole core and never the
-  reverse (no `pybind11.h` outside `src/python/`). It adds no arithmetic — the same C++
+  reverse (no `pybind11.h` outside `src/python/`). It adds no arithmetic: the same C++
   objects, driven from scripts.
 
 Adding a *kind* of PDE is a new class behind the interface. Never a change to the integrator or
@@ -265,7 +265,7 @@ the FFT layer.
 
 ## How correctness is established
 
-**Every physically significant test prints what it computed**, not just PASS/FAIL. A gate that
+**Every physically significant test prints what it computed**, not just PASS/FAIL. A check that
 only prints PASS hides a slow drift or a sign error behind a loose tolerance:
 
 ```
@@ -279,13 +279,13 @@ or a published benchmark. "What the code printed last time" is not a reference. 
 anyway, the comment says so and the tolerance is tied to the discretisation error that justifies
 it.
 
-**Negative controls.** A gate that cannot fail is not evidence. Where a property is claimed,
-something is made to fail it. The Lyapunov monotonicity gate is paired with an Allen–Cahn run
+**Negative controls.** A check that cannot fail is not evidence. Where a property is claimed,
+something is made to fail it. The Lyapunov monotonicity check is paired with an Allen–Cahn run
 at `S = 0` that *must* increase; the parallel decomposition is paired with a deliberately
 broken offset that *must* differ; the VTK verification script is paired with a corrupted
 mosaic that *must* be rejected.
 
-**Claims that can rot are gates.** `scripts/check_docs.sh` fails on any Doxygen warning.
+**Claims that can rot are checks.** `scripts/check_docs.sh` fails on any Doxygen warning.
 `scripts/check_codegen_baseline.sh` fails if the codegen output changes for existing
 declarations. `scripts/check_codegen_refusals.sh` fails if a refusal stops firing.
 
@@ -293,7 +293,7 @@ declarations. `scripts/check_codegen_refusals.sh` fails if a refusal stops firin
 
 ## Status
 
-**M0–M2 closed; M3, M8, M4 and the voxel input implemented and gated.** `ctest` is 119/119 (~5.5 min
+**M0–M2 closed; M3, M8, M4 and the voxel input implemented and checked.** `ctest` is 119/119 (~5.5 min
 via the two-phase default), warning-free under `-Wall -Wextra`.
 
 | | |
@@ -301,15 +301,15 @@ via the two-phase default), warning-free under `-Wall -Wextra`.
 | M0–M1 | 2D serial Cahn–Hilliard and multi-OP Allen–Cahn, free energies generated from JSON; PFHub BM1(a) regression |
 | M2 | heFFTe pencil decomposition, where `np ∈ {1,2,4,8}` reproduce the serial anchors **bit-for-bit**; 3D CH/AC; parallel `.pvti`; HDF5 checkpoint/restart |
 | M2 (amended) | two-axis 3D decomposition lifted the rank ceiling from `np ≤ Nz` to `np ≤ min(Ny·Nz, Nx·Nz, Nx·Ny)` |
-| M3 | grand-potential, gated 2D first, audited against an external test-suite specification; what is established and what remains (CLI diagnostics, two conformance items, the spatial half of TI-04, the CI tiers) are recorded in `docs/M3_CONFORMANCE_AUDIT.md` |
-| Thermal / phase-field | coupled thermal/phase-field with latent heat and a phase-dependent conductivity, gated by its own tests; the 1D Stefan case closes as a machinery validation, its physical closing recorded as an open item |
+| M3 | grand-potential, checked 2D first, audited against an external test-suite specification; what is established and what remains (CLI diagnostics, two conformance items, the spatial half of TI-04, the CI tiers) are recorded in `docs/M3_CONFORMANCE_AUDIT.md` |
+| Thermal / phase-field | coupled thermal/phase-field with latent heat and a phase-dependent conductivity, checked by its own tests; the 1D Stefan case closes as a machinery validation, its physical closing recorded as an open item |
 | M8 | the Python interface: live zero-copy numpy views, SPMD collectives, bit-exact rank invariance, the real VTK reader on Python-written frames |
-| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; 14 gates incl. the classical-operator negative control (it diverges where the FD operator converges in 297 iterations) and the anisotropic-monitor cover |
-| Voxel input | Mérope voxelizations AND grayscale PNG label images load into the cell solver (`Zone.vtk` + `Coeffs.txt`, the AMITEX thermal workflow; `.png` for segmented microstructures): both formats specified from the real sources, the readers cross-validated against the real VTK reader and PIL, the pipeline gates landing on the pinned laminate physics, and the whole path also runs from Python with a per-phase characteristics summary |
+| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; 14 checks incl. the classical-operator negative control (it diverges where the FD operator converges in 297 iterations) and the anisotropic-monitor cover |
+| Voxel input | Mérope voxelizations AND grayscale PNG label images load into the cell solver (`Zone.vtk` + `Coeffs.txt`, the AMITEX thermal workflow; `.png` for segmented microstructures): both formats specified from the real sources, the readers cross-validated against the real VTK reader and PIL, the pipeline checks landing on the pinned laminate physics, and the whole path also runs from Python with a per-phase characteristics summary |
 | M5–M7 | elastic homogenization + MGIS, effective properties, GPU |
 
 **Explicitly not claimed.** There is no GPU on the development machine and only 4 physical
-cores, so the GPU path (M7) and the thousands-of-cores weak-scaling gate are **open and
+cores, so the GPU path (M7) and the thousands-of-cores weak-scaling check are **open and
 unclaimed**. Two further gaps are documented rather than hidden: a two-axis decomposition cannot
 yet be written to `.pvti`, and a 2D run is capped at `min(Nx, Ny)` ranks
 (`docs/HEFFTE_LIMITATION.md`).
@@ -324,16 +324,16 @@ drop FFTW.
 
 ## Benchmarks
 
-Cross-validation against **other codes** lives in `benchmarks/`, separate from the gates in
-`tests/`. These are not gates. The reference is another code's published output, which is
+Cross-validation against **other codes** lives in `benchmarks/`, separate from the checks in
+`tests/`. These are not checks. The reference is another code's published output, which is
 exactly what makes them worth having and also what makes them noisy.
 
 ```bash
-# 01a (gated): Marlin's 01_spinodal_decomposition, which is PFHub Benchmark 1a
+# 01a (checked): Marlin's 01_spinodal_decomposition, which is PFHub Benchmark 1a
 ./build/benchmarks/alouette_1a alouette_1a.csv 0.01 100
 python3 benchmarks/01_spinodal_decomposition/compare.py alouette_1a.csv
 
-# 02a (runnable, not gated): Ostwald ripening, where coarsening is chaotic
+# 02a (runnable, not checked): Ostwald ripening, where coarsening is chaotic
 ./build/benchmarks/alouette_2a alouette_2a.csv 0.005 10 abm
 python3 benchmarks/02_ostwald_ripening/compare_2a.py alouette_2a.csv
 ```
@@ -350,21 +350,19 @@ usually including the failure that motivated it. Build the API docs with:
 
 ```bash
 doxygen Doxyfile                          # -> build/doxygen/html/
-doxygen Doxyfile 2>&1 | grep -i warning   # the intent is zero; scripts/check_docs.sh gates it
+doxygen Doxyfile 2>&1 | grep -i warning   # the intent is zero; scripts/check_docs.sh checks it
 ```
 
 | Document | What it is |
 |---|---|
 | [`docs/README.md`](docs/README.md) | **The map.** Which document is authoritative for what, and which findings are open |
-| [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit gates |
+| [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit checks |
 | [`AGENTS.md`](AGENTS.md) | Orientation: environment facts, build/test commands, conventions, measured gotchas |
 | [`docs/DESIGN_M3_GRAND_POTENTIAL.md`](docs/DESIGN_M3_GRAND_POTENTIAL.md) | The M3 design note and validation strategy |
 | [`docs/M3_CONFORMANCE_AUDIT.md`](docs/M3_CONFORMANCE_AUDIT.md) | **The M3 authority.** What is and is not established, every open item with its reason |
 | [`docs/DESIGN_THERMAL_LATENT_SIGN.md`](docs/DESIGN_THERMAL_LATENT_SIGN.md) | The latent-heat sign: derivation, the "mobility ceiling" it explained, and the executed fix |
 | [`docs/HEFFTE_LIMITATION.md`](docs/HEFFTE_LIMITATION.md) | The rank ceiling, measured, with its residual gaps |
-| [`docs/CODE_AUDIT.md`](docs/CODE_AUDIT.md) | Code audit: findings and their current status |
 | [`docs/AUDIT_FFT_AND_PHYSICS.md`](docs/AUDIT_FFT_AND_PHYSICS.md) | Physics/FFT/deployment audit, with the reproduced baseline |
-| [`docs/PLAN_REVIEW.md`](docs/PLAN_REVIEW.md) | Historical review. Not a contract |
 
 ---
 

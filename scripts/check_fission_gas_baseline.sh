@@ -4,31 +4,7 @@
 # \file check_fission_gas_baseline.sh
 # \brief Prove the fission-gas generators still produce byte-identical output.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_fission_gas_baseline.sh            # verify
-#   ./scripts/check_fission_gas_baseline.sh --update   # re-record the baseline
-#
-# Why this exists. The free-energy codegen has its own baseline
-# (scripts/check_codegen_baseline.sh), and the fission-gas generators are a
-# SECOND codegen path with the same property and none of the protection: the
-# generated headers are where both of the house's costliest historical bugs
-# lived (the M3 grand-potential kernel's missing parenthesis and its wrong
-# susceptibility), and a silent change in what the generators emit is
-# exactly the kind of regression a hash catches and a review misses.
-#
-# The manifest is a sha256 of the two generated headers. It is committed
-# (tests/reference/fission_gas_baseline.txt) because the generated headers
-# are not: they land in the build directory and are regenerated on every
-# build.
-#
-# The generators are deterministic -- generating twice and diffing is how
-# that was checked -- and embed no paths, timestamps or version strings, so
-# the hashes are stable across machines and build directories.
-#
-# When a codegen change IS intended, re-record with --update and say why in
-# the commit. A baseline that gets refreshed without a reason is worse than
-# none: it converts a real regression into a green run.
+
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

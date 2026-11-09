@@ -2,14 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_spectral_derivative.cxx
- * \brief M0 gate: spectral ∂x of sin(x) matches the analytic cos(x) to machine
+ * \brief M0 check: spectral ∂x of sin(x) matches the analytic cos(x) to machine
  *         precision. The function is periodic on [0, 2π), so the test is exact.
  * \author Tommaso Barani
- *
- * backend-agnostic: everything goes through alouette::Runtime / alouette::Field.
- *
- * The test body lives in run(): all Field allocations are destroyed when it
- * returns, before Runtime::finalize().
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

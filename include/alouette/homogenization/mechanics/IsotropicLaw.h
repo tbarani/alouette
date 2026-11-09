@@ -4,19 +4,6 @@
  * \file IsotropicLaw.h
  * \brief The built-in isotropic local law of the M5 tensor cell solver.
  * \author Tommaso Barani
- *
- * The fast path every linear gate uses: sigma = C(x) : eps, pointwise at
- * VOXEL CENTRES, with C isotropic per voxel -- sigma_ij = lambda(x)
- * eps_mm delta_ij + 2 mu(x) eps_ij. The voxel-centered sampling IS the
- * design decision (docs/DESIGN_M5_ELASTICITY.md section 3(b), v3: the
- * structure under which the voxel-aligned laminate's full closed form is
- * exact with zero interface corrections; the M4-style face sampling is the
- * rejected alternative and lives only as the m5.laminate_teeth negative
- * control, in the test).
- *
- * No faces, no halos, no history: the law is stateless and O(n) per call.
- * The stress storage convention is TFEL's (xx, yy, zz, xy, xz, yz) with
- * TRUE tensor shear components -- sigma_xy = 2 mu eps_xy exactly.
  */
 #pragma once
 

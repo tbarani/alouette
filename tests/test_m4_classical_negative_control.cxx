@@ -2,54 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_classical_negative_control.cxx
- * \brief M4 gate `m4.classical_negative_control`: the PLAIN classical
+ * \brief M4 check `m4.classical_negative_control`: the PLAIN classical
  *        (Moulinec--Suquet) Green operator must NOT reach the convergence
  *        tolerance at contrast 10^4 within 3x the discrete Willot budget.
  * \author Tommaso Barani
- *
- * Fixture (serial, np = 1): Willot's 2D disk, Nx = Ny = 64, Nz = 1,
- * Lx = Ly = 64 (h = 1), disk centred at (32, 32) with radius
- * `64 sqrt(0.25 / pi)` (a 25 % area fraction, Willot's fixture), matrix
- * lam1 = 1, series load E = {1, 0, 0}, and the same deterministic noisy
- * initial iterate the laminate gate uses (the solve must FIND the fixed
- * point, not start on it).
- *
- * The controls are pre-registered by docs/DESIGN_M4_HOMOGENIZATION.md
- * section 6 (the `m4.classical_negative_control` row): eta_tol = 1e-8; the
- * budget is measured, not invented -- first the DEFAULT solver (WillotFD +
- * AA(5)) solves at contrast 10^4 with max_iter = 20000, and its iteration
- * count `n_fd` becomes the yardstick; the negative control then gets
- * `max_iter = 3 * n_fd` and must FAIL to reach eta_tol inside it.
- *
- * Why this gate exists: docs/DESIGN_M4_HOMOGENIZATION.md section 1, item 3
- * records Willot's measurement -- on this fixture family, at contrast
- * 2e3, the direct scheme needs 15 621 iterations with the CONTINUOUS
- * operator and 46 with the DISCRETE one (both with their optimal
- * reference). The classical operator is the whole point of the M4 design
- * note being read as "Willot HEX1, not Moulinec--Suquet"; a negative
- * control with teeth is how that preference stops being an opinion.
- *
- * What the criterion is, precisely: "fails to reach the tolerance within
- * the budget". STALL (the monitor floors above eta_tol) and DIVERGENCE
- * (the iterate runs away to inf / nan) both count as a pass -- the design
- * note's own risk item says so. The iterate going non-finite is EXPECTED
- * here and must not crash; solve() has no non-finite throw, it simply
- * cannot report `eta <= eta_tol`, so `solve(...) == false`.
- *
- * RECORDED, not gated (the design note's "classical operator's iteration
- * counts at every contrast" clause):
- *   (a) the plain classical scheme at contrast 100, max_iter = 20000;
- *   (b) classical + AA(5) at contrast 10^4, same `3 * n_fd` budget.
- * If accelerated classical DID converge there, that is a finding to
- * report beside the gate, not a gate failure: the pre-registered claim is
- * about the PLAIN scheme (`use_anderson = false`). Nothing in this test
- * gates any of the recorded numbers.
- *
- * The disk is filled by CELL-CENTRE distance: a voxel is inside when
- * `(i + 0.5 - 32)^2 + (j + 0.5 - 32)^2 <= r^2` (cell centres at i + 0.5,
- * centre at (32.0, 32.0)), which is mirror-symmetric about x = 32 and
- * y = 32. The measured area fraction is printed beside the nominal 25 %
- * so the discretised fixture is on the record.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -101,13 +57,13 @@ constexpr int kMaxIterClassicalLow = 20000;
 
 /// Matrix conductivity.
 constexpr double kLam1 = 1.0;
-/// The gated contrast 10^4 (inclusion / matrix).
+/// The checked contrast 10^4 (inclusion / matrix).
 constexpr double kLam2High = 10000.0;
 /// The recorded contrast 10^2.
 constexpr double kLam2Low = 100.0;
 
 /// Amplitude of the deterministic noisy initial condition (as in the
-/// laminate gate): large enough that a clean start cannot be mistaken for
+/// laminate check): large enough that a clean start cannot be mistaken for
 /// a converged solve.
 constexpr double kNoiseAmplitude = 0.3;
 /// 2 pi; a local constant because strict -std=c++20 has no M_PI.
@@ -116,7 +72,7 @@ constexpr double kTwoPi = 6.283185307179586;
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * The recorded observations never go through this helper -- only the two
  * pre-registered criteria (the FD solve converges; the classical plain
@@ -192,7 +148,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 /**
  * \brief Print one run's iterations, final eta and converged flag.
  *
- * Full precision (`%.17g`), because these numbers are the gate's evidence:
+ * Full precision (`%.17g`), because these numbers are the check's evidence:
  * a recorded observation that cannot be compared with the next measurement
  * digit for digit is not a record. The final eta's finiteness is printed
  * too -- the design note expects the classical iterate to stall or run
@@ -215,11 +171,11 @@ static void print_run(const alouette::homogenization::thermal::ThermalCell& cell
 
 /// Label of the yardstick run, used in messages and the summary block.
 constexpr const char* kFdLabel = "WillotFD+AA(5) 1e4";
-/// Label of the gated negative-control run (the summary block's key).
+/// Label of the checked negative-control run (the summary block's key).
 constexpr const char* kClassicalPlainLabel = "Classical plain 1e4";
-/// Label of the recorded (not gated) classical+AA run at contrast 1e4.
+/// Label of the recorded (not checked) classical+AA run at contrast 1e4.
 constexpr const char* kClassicalAaLabel = "Classical+AA(5) 1e4";
-/// Label of the recorded (not gated) contrast-100 classical run.
+/// Label of the recorded (not checked) contrast-100 classical run.
 constexpr const char* kClassicalLowLabel = "Classical plain 1e2";
 
 /**
@@ -292,7 +248,7 @@ static int run() {
       "(stall or divergence both count as a pass)");
 
   // ---- 3a. RECORDED: Classical + AA(5) at contrast 1e4, same budget -----
-  std::printf("\n[3a] RECORDED (not gated): Classical + AA(5), contrast %g, "
+  std::printf("\n[3a] RECORDED (not checked): Classical + AA(5), contrast %g, "
               "max_iter=3*n_fd=%d\n", kLam2High, classical_budget);
   alouette::homogenization::thermal::ThermalCell classical_aa(
       grid, comm, lambda_high,
@@ -304,13 +260,13 @@ static int run() {
   const bool classical_aa_ok = classical_aa.solve(classical_budget, kEtaTol);
   print_run(classical_aa, kClassicalAaLabel, classical_budget, classical_aa_ok);
   if (classical_aa_ok) {
-    std::printf("   FINDING (recorded, not a gate failure): accelerated "
-                "classical CONVERGED here; the gate's claim is about the "
+    std::printf("   FINDING (recorded, not a check failure): accelerated "
+                "classical CONVERGED here; the check's claim is about the "
                 "plain scheme only\n");
   }
 
   // ---- 3b. RECORDED: the plain classical scheme at contrast 1e2 ---------
-  std::printf("\n[3b] RECORDED (not gated): Classical plain, contrast %g, "
+  std::printf("\n[3b] RECORDED (not checked): Classical plain, contrast %g, "
               "max_iter=%d\n", kLam2Low, kMaxIterClassicalLow);
   alouette::homogenization::thermal::ThermalCell classical_low(
       grid, comm, lambda_low,

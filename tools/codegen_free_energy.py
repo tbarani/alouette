@@ -1,45 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-"""
-codegen_free_energy.py: generate a C++ `Model` implementation from a
-free-energy JSON declaration.
+# \file codegen_free_energy.py
+# \brief Generate a C++ `Model` implementation from a free-energy JSON declaration.
+# \author Tommaso Barani
 
-\file codegen_free_energy.py
-\brief Generate a C++ `Model` implementation from a free-energy JSON declaration.
-\author Tommaso Barani
-
-M1 schema (multi-field, mixed conserved / non-conserved):
-
-  {
-    "name": "double_well_ch",
-    "nonconserved": [],                       # Allen-Cahn order parameters
-    "conserved": ["phi"],                     # Cahn-Hilliard fields
-    "parameters": {"kappa": 1.0, "M": 1.0, "S": 4.0},
-    "helmholtz": "(phi**2 - 1)**2 / 4",        # bulk free-energy density f(u)
-    "gradient_coeff": {"phi": "kappa"},        # kappa_a
-    "mobility":       {"phi": "M"},            # M_a
-    "stabilization":  {"phi": "S"}             # S_a
-  }
-
-Field ordering is `nonconserved` first, then `conserved`, matching the
-`Model` interface (alouette/models/Model.h).
-
-Optional keys:
-
-  "bulk"    : alias for "helmholtz" (accepted for backward compatibility).
-  "source"  : {"<field>": "<expression in x, y, t>"} manufactured (MMS)
-              source term, emitted as the model's optional `source()`.
-
-The script sympy-parses f, differentiates it analytically, applies common
-subexpression elimination (CSE), and emits two files under <out_dir>:
-
-  free_energy_<name>.h
-  free_energy_<name>.cxx
-
-The generated class `FreeEnergy_<Name>` implements `alouette::Model`. The
-generated code is Kokkos-free (it reads/writes through `Field<T>::host`).
-"""
 import argparse
 import json
 import os
@@ -1569,7 +1534,9 @@ def main():
 
     \return 0 on success, 1 when the declaration is rejected.
     """
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(
+        description="Generate a C++ `Model` implementation from a free-energy "
+                    "JSON declaration.")
     p.add_argument("json_path", help="Input free-energy JSON")
     p.add_argument("out_dir", nargs="?",
                    help="Output directory for generated sources (omitted with "

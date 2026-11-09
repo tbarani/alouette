@@ -4,36 +4,6 @@
  * \file test_m3_grand_potential.cxx
  * \brief M3: the grand-potential model's local equilibrium, at exact values.
  * \author Tommaso Barani
- *
- * The first gate of M3 (docs/DEVELOPMENT_PLAN.md) is that two-phase coexistence
- * recovers the common-tangent compositions with a uniform mu. This test checks
- * the pieces that can be checked EXACTLY, before any time integration is
- * trusted, because a wrong Legendre transform or a wrong offset would otherwise
- * only show up as a subtly wrong growth rate much later.
- *
- * The declaration is free_energies/kks_two_phase.json: two parabolas with the
- * SAME curvature (chi = 0.5) and DIFFERENT offsets (Ka = 0, Kb = 0.3), so the
- * common-tangent equilibrium sits at
- *
- *     mu* = (Ka - Kb) / (ca - cb) = (0 - 0.3) / (0.2 - 0.8) = 1/2
- *
- * which is a non-trivial constant. mu* = 0 is the degenerate equal-offset case
- * and would never exercise the offset handling -- that is exactly why the
- * declaration does not use it.
- *
- * Every expected number below was derived independently with sympy, not read
- * off a run of this code:
- *
- *   mu*                = 1/2
- *   omega_a(mu*)       = omega_b(mu*) = -13/80
- *   h_a'(1/2)          = 15/8
- *   g'(1/2)            = 0
- *   c(1/2, mu*)        = 3/4
- *   bulk f(1/2, mu*)   = 11/40
- *
- * so at (phi, mu) = (1/2, 1/2) BOTH components of the explicit right-hand side
- * must vanish: the barrier slope is zero, the phase driving forces cancel, and
- * there is nothing to diffuse.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

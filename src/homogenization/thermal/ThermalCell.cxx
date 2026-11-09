@@ -4,63 +4,6 @@
  * \file ThermalCell.cxx
  * \brief The M4 steady scalar cell solver: the implementation.
  * \author Tommaso Barani
- *
- * The driver runs the direct (basic) Lippmann-Schwinger fixed point in the
- * GRADIENT form on the same pencil decomposition as the rest of the code
- * (2D is `Nz = 1`). The transform kind is a trailing constructor argument
- * (docs/DESIGN_R2C.md A5): `FftKind::C2C` (the default, the full spectrum)
- * or `FftKind::R2C` (the Hermitian half spectrum along x). Only the spectral
- * buffer sizing (the backend's outbox) and the residual monitor's mode
- * weights depend on it; the fixed point and the physics do not.
- *
- * \verbatim
- *   P^k_i    = (lambda_face_i - lambda0) * eps^k_i        (real, pointwise)
- *   eps_hat  = -G_op * P_hat + (Ntot * E at k = 0)        (one FFT pair)
- *   eps^k+1  = IFFT(eps_hat)                              (real)
- * \endverbatim
- *
- * Five pieces of bookkeeping are load-bearing, and each is called out at the
- * site that depends on it:
- *
- * - **The k = 0 mode carries the applied load.** The transform pair is the
- *   house real-input pair (both kinds share the convention: the forward
- *   transform is UNNORMALISED and the inverse applies the GLOBAL
- *   `1/(Nx*Ny*Nz)`, docs/DESIGN_R2C.md fact 4; pinned by `fft.roundtrip`
- *   and `fft.r2c_roundtrip`). The DC
- *   value of the real field is therefore `eps_hat(0)/Ntot`, so the unique rank
- *   that owns mode `(0,0,0)` pins that mode to `Ntot * E`. The Green operator
- *   zeroes `k = 0` first (its symbols divide by `|k|^2`), so the injection must
- *   come AFTER `apply_operator`; that ordering is what makes `<eps> = E` exact
- *   (the `m4.mean_gradient` gate).
- * - **The monitor and the update share one FFT pair.** At the top of every
- *   iteration `eps_hat_` is the transform of the CURRENT `eps_` (the
- *   constructor's `set_applied_gradient` establishes that invariant, the
- *   inverse re-establishes it for free, and the Anderson branch re-transforms
- *   the mixed iterate explicitly), so `residual_norm2_local(eps_hat_, P_hat_)`
- *   measures the residual of one and the same iterate.
- * - **Reductions are global, never per-rank** (house rule 8). Every min, max,
- *   norm and inner product here is a plain serial loop over the local slab
- *   followed by an `MPI_Allreduce`; nothing accumulates into a rank-local sum
- *   and nothing reduces inside a `Kokkos` parallel loop (which would race on
- *   the accumulator).
- * - **The split-axis halo is the codebase's first real-space stencil** (D9).
- *   The face-conductance precompute needs the conductivity one cell beyond the
- *   slab along the decomposition axis only; all other axes are fully local, so
- *   their faces wrap periodically within the slab. The exchange is two
- *   `MPI_Sendrecv` ring shifts, construction-time only (the conductivity is
- *   static; the residual monitor is spectral, so there are no per-iteration
- *   halos).
- * - **The voxel conductivity has no member in the frozen header.** The
- *   constructor seeds it into `lambda_face_[0]`, `exchange_halo()` exchanges
- *   that seed's ghost slices, and `compute_face_conductances()` consumes it
- *   through a local copy (writing `lambda_face_[0]` while reading it would
- *   corrupt the periodic wrap at the seam).
- *
- * The face rule is the HARMONIC mean of the two adjacent voxels (D2: it makes
- * the voxel-aligned laminate's series limit exact, not second order); the
- * arithmetic rule exists only as the `m4.laminate_teeth` negative control.
- * There is no dealiasing (D5): the fixed point IS the discrete problem's
- * definition, so the 2/3 rule would silently change which problem is solved.
  */
 #include "alouette/homogenization/thermal/ThermalCell.h"
 
@@ -476,7 +419,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
                       static_cast<double>(Nz_);
 
   // The iterate is writable through gradient(int): a caller that perturbed it
-  // (the gates' noisy initial condition) leaves eps_hat_ stale -- it is still
+  // (the checks' noisy initial condition) leaves eps_hat_ stale -- it is still
   // the transform of the PRE-perturbation iterate, and the first monitor
   // reading would then mix two different states. Re-establish the invariant
   // defensively (d forward transforms, once per solve): the monitor and the

@@ -5,74 +5,6 @@
  * \brief AdamsBashforthMoulton: the scheme Marlin calls `[TensorSolver] type =
  *         AdamsBashforthMoulton`, plus its convergence order.
  * \author Tommaso Barani
- *
- * WHAT THE SCHEME IS. The linear (stiff) term is treated IMPLICITLY with
- * backward Euler; the nonlinear term gets the multistep extrapolation. Per
- * substep, per field a:
- *
- *   uhat^*  = [ uhat^n + h * sum_{i=0}^{p-1} beta_i Nhat^{n-i} ] / (1 - h Lhat)
- *   uhat^{n+1} = [ uhat^n + h * sum_{i=0}^{q-1} alpha_i Nhat^{n+1-i} ] / (1 - h Lhat)
- *
- * WHAT THAT IMPLIES FOR THE ORDER, and why this test asserts what it does.
- * The nonlinear part is p-th order, but the linear part is backward Euler,
- * which is FIRST order. The global order is the worse of the two, so the
- * scheme is first order in dt whatever `predictor_order` is set to. Raising
- * the predictor order sharpens the nonlinear extrapolation but cannot lift the
- * global order while the linear term stays backward Euler.
- *
- * That is not a defect in this implementation: it is what Marlin's code does
- * (both its FFTSemiImplicit and its AdamsBashforthMoulton divide by
- * `1 - sub_dt*linear_reciprocal`), and it is exactly why Marlin runs these
- * cases with `substeps = 2000` -- the first-order accuracy has to be bought
- * with a small step.
- *
- * So this test pins:
- *   1. the dt-halving ratio is ~2 for AB1, AB2 and AB2+AM2 -- first order;
- *   2. the predictor order is actually wired up, i.e. AB2 and AB3 differ from
- *      AB1 (the history is really being used);
- *   3. AB1 reproduces the base stabilized scheme's error, as it must, since
- *      AB1 is the base scheme's update with S = 0.
- *
- * ---------------------------------------------------------------------------
- * THE AUDIT REGRESSIONS (docs/CODE_AUDIT_2026-10-18.md, F03/F04/F05/F06).
- * ---------------------------------------------------------------------------
- * The four defects below were invisible to the convergence and "history is
- * wired" checks above, because those tolerate an order-level error in the
- * coefficients. Each new check below is gated and each one FAILS on the
- * unfixed code; the numbers in THIS comment are the pre-fix measurements.
- *
- *  * F03 -- the predictor selected `row = min(dt_changed ? 0 : hist_len_,
- *    pred_order_)`: a request for ABk ran AB(k+1). Pinned by the independent
- *    recurrence (orders 1..5) and by the constant-forcing ladder. PRE-FIX
- *    recurrence deviations (worst |u_prod - u_ref| over 20 steps at h = 0.1):
- *    6.3113e-02 (req. 1), 1.8188e-02 (2), 9.5625e-04 (3), 2.5641e-01 (4),
- *    2.5641e-01 (5).
- *  * F04 -- the AB5 row's first weight was transcribed as 190/720 instead of
- *    1901/720, so the row summed to -991/720 and a constant forcing was
- *    integrated as -1.3764 h instead of +h. Pinned by the constant-forcing
- *    check at requested orders 4 and 5 (PRE-FIX per-step error 2.376389e-01 at
- *    h = 0.1 on both, i.e. the exact -991/720 row response); orders 1..3
- *    passed pre-fix, which is exactly why the ladder covers all five.
- *  * F05 -- a change of h fell back to AB1 for ONE update but KEPT the old
- *    history, so later steps mixed spacings under equal-spacing weights.
- *    Pinned by the step-change legs (dt change, substeps change, corrector
- *    active). PRE-FIX deviations: 2.6296e-01 (dt change), 4.7056e+00
- *    (substeps change), 3.1289e-04 (dt change with corrector).
- *  * F06 -- the corrector re-evaluated the source at `time_ + h` (the OUTER
- *    step start) instead of the stage end `t + h`, so every substage after the
- *    first used the wrong time, and a direct `advance(h, t != time_)` was
- *    inconsistent. PRE-FIX deviations: 1.8240e-01 (AM1 over 4 substages),
- *    9.1200e-02 (AM2), 3.61625 (the direct advance; got 0.080525 instead of
- *    3.696775).
- *
- * THE INSTRUMENT. A model whose explicit density is zero, L = 0, S = 0, P = 1
- * and whose manufactured source is f(t) (spatially uniform) makes ONE update
- * exactly u^{n+1} = u^n + h * (weights applied to samples of f): the only
- * thing under test is the integrator's coefficient bookkeeping. The reference
- * trajectory is reimplemented IN THE TEST from the scheme's specification, with
- * the AB/AM weights derived at runtime by Lagrange interpolation over the
- * equispaced samples (never copied from the production tables) and the history
- * policy applied explicitly.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -508,7 +440,7 @@ int main(int argc, char** argv) {
   //   [ u^n + h Nhat ] / (1 - h Lhat).
   // The S term contributes an O(h S) error, so the base scheme is less
   // accurate here -- it trades accuracy for stability. Recorded rather than
-  // gated, because the right value depends on the model's S.
+  // checked, because the right value depends on the model's S.
   {
     const double eb = base_error(dt0);
     alouette::generated::FreeEnergy_mms_ac probe;
@@ -788,7 +720,7 @@ int main(int argc, char** argv) {
   if (rc == 0) {
     std::printf("PASS: AdamsBashforthMoulton (first order as documented, AB "
                 "history wired, AB/AM rows, stage time and step changes "
-                "gated)\n");
+                "checked)\n");
   }
   return rc;
 }

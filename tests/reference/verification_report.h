@@ -66,7 +66,7 @@ struct Result {
   double constitutive_residual{std::nan("")};
   /// log2[E(dt)/E(dt/2)], where a convergence is measured.
   double observed_order{std::nan("")};
-  /// The tolerance the test gated on.
+  /// The tolerance the test checked against.
   double tolerance{std::nan("")};
   std::string note;                        ///< Free text: what, and why.
 };

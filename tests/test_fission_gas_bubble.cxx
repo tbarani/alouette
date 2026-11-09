@@ -2,62 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fission_gas_bubble.cxx
- * \brief The stage-4 bubble-on-a-grain-boundary gate: the dihedral angle.
+ * \brief The stage-4 bubble-on-a-grain-boundary check: the dihedral angle.
  * \author Tommaso Barani
- *
- * THE PHYSICS. An intergranular bubble is a lens. Its semi-dihedral angle
- * alpha (the 2019 Table's theta/2) is fixed by the balance of the three
- * surface tensions at the triple line,
- *
- *   sigma_mm = 2 sigma_mb cos(alpha),
- *
- * and the interface energies are the ones the model itself produces:
- * sigma_mm = 1.5 J/m^2 exactly (the gamma = 3/2 anchor) and
- * sigma_mb = g(0.922) sqrt(kappa m) = 1.167055 J/m^2 (the independent
- * geodesic reference gated by fission_gas.interface). For those two the
- * relation gives alpha = 50.01 degrees, which is the 2019 Table's 50.
- *
- * THE SETUP. A 2D periodic cell with a flat grain boundary along the
- * middle and a bubble on it. The bubble starts as a CIRCLE of radius R
- * centred on the boundary, so its surfaces meet the boundary at 90 degrees:
- * the wrong angle by construction. The order parameters relax; the species
- * fields are closed with the GIBBS-THOMSON chemical potential (below), so
- * the bubble is held while its shape relaxes, and the angle is measured at
- * two bubble sizes.
- *
- * WHY THE CHEMICAL POTENTIAL IS IMPOSED. At mu = 0 a curved bubble is not
- * in equilibrium: the Allen-Cahn curvature flow contracts it on the same
- * R^2/(L kappa) time scale as the shape relaxes, and a measured 90-degree
- * cap was gone before the lens formed. The closure is the model's own
- * Gibbs-Thomson condition, derived by multiplying the radial
- * Euler-Lagrange equation by eta' and integrating across the interface:
- *
- *   omega_b - omega_m = -sigma_mb / R_curv,
- *
- * (one principal curvature, 2D), which at small mu is
- * mu = sigma_mb Va / (R_curv sum_s (c_bs - c_ms)). The curvature is
- * measured from the lens (R_arc = (a^2 + b^2)/(2b)) every few steps, so the
- * closure follows the shape instead of pinning the unstable fixed-mu
- * equilibrium. The species fields are set to
- * c_s = c_eq(h) + mu H_s(h)/Va, which the stage-1 kernel inverts to
- * exactly that mu.
- *
- * THE ANGLE, TWO WAYS. (a) The circle fit is the primary measurement: the
- * upper surface away from the tip is an arc, and a least-squares circle
- * through its eta = 1/2 contour gives alpha = acos(|y_c|/R) directly, free
- * of the triple-line core. (b) The tip geometry: a is the half-length on
- * the boundary and b the maximum half-height, and alpha = 2 atan(b/a) is
- * exact for the two circular arcs of an isotropic lens (the sagitta
- * relation tan(alpha/2) = (1-cos alpha)/sin alpha = b/a). The tip reading
- * is recorded and loosely gated: the diffuse core biases it high by about
- * 2.8 degrees, which the gate states rather than hides.
- *
- * THE UNITS. SI throughout, with Kim's coefficients: kappa = 5.4e-7 J/m,
- * m = 1.875e7 J/m^3, and the interface width l = 480 nm whose logistic
- * decay length is xi = sqrt(kappa/(2m)) = l/4 = 120 nm. The cell is
- * 0.125 l = 0.5 xi: two points per decay length, the knee of the width
- * gate's convergence. The mobility is set to 1 for the relaxation only: it
- * is a time scale, not a thermodynamic parameter.
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
@@ -347,7 +293,7 @@ LensRun relax_lens(int nx, double domain_widths, double radius,
 }  // namespace
 
 /**
- * \brief The stage-4 bubble-on-a-grain-boundary gate.
+ * \brief The stage-4 bubble-on-a-grain-boundary check.
  * \return 0 when every check passed, 1 on the first failure.
  */
 int run() {
@@ -370,7 +316,7 @@ int run() {
     // The PRIMARY measurement is the circle fit: the upper arc away from
     // the tip is a circle, and the fit avoids the triple-line core. The
     // tolerance is 2 DEGREES, absolute. The tip-based readings are recorded
-    // and gated only loosely, because they are BIASED by that core: the
+    // and checked only loosely, because they are BIASED by that core: the
     // measured geometry (2 atan(b/a), using the tip and the top) runs ~2.8
     // degrees high, and the local normal at the tip ~8 degrees high. That is
     // a property of a diffuse triple junction, not of the model's surface

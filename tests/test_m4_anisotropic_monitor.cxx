@@ -2,75 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_anisotropic_monitor.cxx
- * \brief M4 gate `m4.anisotropic_monitor`: the convergence monitor must be the
+ * \brief M4 check `m4.anisotropic_monitor`: the convergence monitor must be the
  *        PHYSICAL divergence, so a solve on an anisotropic-pitch grid still
  *        reaches eta_tol -- while the old pixel-unit symbols stall AT the
  *        fixed point and burn the budget.
  * \author Tommaso Barani
- *
- * THE BUG THIS GATE COVERS. The monitor (Willot 2014's eta_1, L2 form) built
- * its per-axis residual symbols as `h_a * kb_a` -- each axis's
- * backward-difference symbol scaled by its OWN pitch. That combination is a
- * divergence only when every h is equal. The repro that motivated the fix
- * stalled at eta = 2.968e-2 AT the exact fixed point (the physical divergence
- * is 3.361e-16 there), so the solve burned its whole iteration budget and
- * reported `converged = no` while lambda* was correct. The fix is in
- * `src/thermal/GreenOperator.cxx`: the residual symbols are now the PHYSICAL
- * backward symbols `willot_kstar`, the same 1/h as the operator's own
- * symbols. At h = 1 the two forms are bit-identical (`x / 1.0 == x`), which is
- * exactly why the bug was latent: every other `m4.*` gate runs h = 1
- * isotropic. This gate is the missing cover.
- *
- * FIXTURE A -- the analytic anchors (the `m4.laminate_2d` fixture values):
- * 64 x 64, Nz = 1, with ANISOTROPIC pitches dx = 0.5, dy = 0.25 (Lx = 32,
- * Ly = 16), a two-layer voxel-aligned laminate split 50/50 at i = 32,
- * lam1 = 1, lam2 in {10, 1000}. The anchors are PITCH-INDEPENDENT because the
- * layers hold EQUAL VOXEL COUNTS. The series limit of the discrete network is
- * `N / Sum(1 / g_bond)` at a uniform bond pitch h, and the 32/32 counts make
- * the layer weights equal -- the physical thickness `32 h` cancels between
- * the two layers -- so the harmonic mean follows for any h; the parallel
- * limit weights the layers by their area, equally, so the arithmetic mean
- * follows for any h. Both references are recomputed IN THIS TEST from the
- * lambda array (same bookkeeping as the thing measured).
- *
- * FIXTURE B -- the regression teeth: the Willot disk of the m4 example
- * (`examples/12_thermal_cell`: radius `64 sqrt(0.25/pi)` at (32, 32),
- * lam1 = 1, lam2 = 100). A LAMINATE CANNOT CUT THIS REGRESSION, and that is
- * an analytic fact, not an observation. Under the series load the fixed point
- * has J_y = 0, so the monitor residual is one axis's symbol times one
- * spectral quantity and the old and new forms differ by the constant factor
- * h_x: both converge. Under the parallel load the fixed point is eps_y = 1,
- * so J_x = 0 and J_y carries no y dependence, i.e. its spectrum lives on
- * n_y = 0, where BOTH symbol forms vanish by construction. MEASURED (this
- * fixture, the fixed code): all four laminate solves converge well inside the
- * budget -- the slowest, the contrast-1000 series, needs a few hundred
- * iterations, and the records below print the exact counts -- and with the
- * old symbols they still converge. The disk's fixed point carries currents
- * in BOTH directions, where the old symbols have no reason to vanish:
- * MEASURED with the old form the disk solves stall at
- * eta = 9.40e-2 (E = e_x) and 4.75e-2 (E = e_y) after the full 2000-iteration
- * budget, while the physical form converges in ~350 and ~150 iterations. That
- * is the regression cover this gate exists for; a gate without it would pass
- * on the buggy code.
- *
- * The disk has no closed-form anchor, so it is gated on properties that are
- * defensible: convergence within the budget (the teeth), the Wiener bracket
- * `[voxel harmonic mean, voxel arithmetic mean]` recomputed from the same
- * array, and `<eps> = E` (the k = 0 bookkeeping under anisotropic pitches).
- * Its lambda* entries are printed by the bracket checks; nothing about them
- * is claimed beyond the bracket.
- *
- * Controls are pre-registered: eta_tol = 1e-10, max_iter = 2000 PER SOLVE
- * (deliberately half the repro's 20000, so the old form fails the BUDGET and
- * not merely the tolerance), relative GOLD margin 1e-8 on the laminate
- * anchors. Every solve uses the DEFAULT scheme (WillotFD, harmonic faces,
- * Anderson AA(5)) and starts from a NOISY iterate written AFTER
- * set_applied_gradient (the `m4.laminate_2d` discipline: the parallel
- * laminate's exact solution is eps = E, so a clean start passes vacuously).
- *
- * Serial (np = 1): the mean-gradient checks are local sums, which ARE the
- * global means only at one rank -- the same convention as
- * `m4.laminate_2d`, which is why that gate is registered serial too.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -158,7 +94,7 @@ static double disk_radius() {
 }
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check / check_abs /
  * check_le / record (computed AND reference printed); this helper carries
@@ -311,7 +247,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * point here too: a solve that never iterated would not exercise the monitor,
  * and the budget check below is what cuts the pixel-unit regression on the
  * disk. The eta and iteration count of the final state are RECORDED (not
- * gated) so a run logs what it actually did -- the old-form comparison reads
+ * checked) so a run logs what it actually did -- the old-form comparison reads
  * these lines.
  *
  * \param cell  The solver (constructed; the load column is written in place).
@@ -352,7 +288,7 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
  * The E-mode pin sets `eps_hat(0,0) = Ntot * E` after every operator
  * application, so `<eps_i> = E_i` holds to roundoff REGARDLESS of the pitch
  * (the DC value of a real field is `eps_hat(0,0) / Ntot`). At np = 1 the
- * local direct sum IS the global mean, which is why this gate is serial.
+ * local direct sum IS the global mean, which is why this check is serial.
  *
  * \param label      Case label for the GOLD names and the printed line.
  * \param cell       The solver, after its solve().
@@ -419,7 +355,7 @@ static int run() {
     failures += gold::check((tag + ".series_lamxx").c_str(),
                             cell.effective(0, 0), ref_harmonic, kRelTol);
 
-    // k = 0 bookkeeping under anisotropic pitches (the m4.mean_gradient gate
+    // k = 0 bookkeeping under anisotropic pitches (the m4.mean_gradient check
     // in miniature), after the first solve: the mean of eps_i is E_i to
     // roundoff. E = e_x here.
     if (c == 0) {

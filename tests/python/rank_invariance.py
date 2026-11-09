@@ -3,7 +3,7 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file rank_invariance.py
-\brief M8.2 gate 4 (`m8.rank_invariance_{1,2,4}`): the binding's transfer
+\brief M8.2 check 4 (`m8.rank_invariance_{1,2,4}`): the binding's transfer
        layer and collective path are invariant under the MPI rank count --
        fields BIT-EXACT, lyapunov to a documented rel <= 1e-12.
 \author Tommaso Barani
@@ -23,12 +23,12 @@ The default mode is the np=2 / np=4 entry (ctest FIXTURES_REQUIRED
 loads the SAME anchor files -- the replicated-global convention set_field
 rides on -- evolves the identical problem, and compares.
 
-Why the comparison is the gate (docs/DESIGN_M8_PYTHON.md sec 4.3, Fact 3).
+Why the comparison is the check (docs/DESIGN_M8_PYTHON.md sec 4.3, Fact 3).
 The binding adds no arithmetic: set_field is a memcpy of each rank's own box
 out of the replicated global array, gather is a point-to-point box assembly
 on rank 0. Therefore the np>1 global field must reproduce the np=1 anchor
 BIT-FOR-BIT, and the np=1 set_field -> gather identity must hold at every np.
-A tolerance here would hide exactly the bug this gate exists to catch, the
+A tolerance here would hide exactly the bug this check exists to catch, the
 `oy0` class: a gather that ignores slab origins cannot reproduce the np=1
 global field, so the comparison is its own negative control -- no
 deliberately broken variant is needed (design sec 4.3).
@@ -64,7 +64,7 @@ import alouette
 
 # ---- the pinned problem: identical in both modes --------------------------
 # spinodal_ch, 64x64, L = 2*pi, dt = 0.05, 100 steps. The point is the
-# comparison, not the physics: 100 steps keeps the gate cheap while still
+# comparison, not the physics: 100 steps keeps the check cheap while still
 # exercising the full FFT/step path at every np.
 MODEL_NAME = "spinodal_ch"
 NX = 64
@@ -84,7 +84,7 @@ SCALARS_FILE = ANCHOR_DIR / "scalars.txt"
 
 # The one non-bit comparison in M8: lyapunov() is an MPI_Allreduce, whose
 # summation order changes with the rank count. 1e-12 relative is the bound
-# fixed by the design (docs/DESIGN_M8_PYTHON.md sec 4.3, HANDOVER_M8.md gate
+# fixed by the design (docs/DESIGN_M8_PYTHON.md sec 4.3, HANDOVER_M8.md check
 # 4); the field comparisons are byte-for-byte and this bound does not touch
 # them.
 F_REL_TOL = 1e-12
@@ -163,7 +163,7 @@ def field_mismatch_message(computed, expected, what):
 def identity_failure(computed, expected, what):
     """np.array_equal AND byte equality of two fields; message or None.
 
-    The gate's identity checks are stated as "np.array_equal and byte
+    The check's identity checks are stated as "np.array_equal and byte
     equality". Byte equality is the stronger of the two (it also pins the
     sign of zero and NaN payloads), so it is what the failure message
     reports; np.array_equal is kept literally in the condition.
@@ -368,7 +368,7 @@ def main(argv):
     :return: The process exit code (0 pass, 1 failure).
     """
     parser = argparse.ArgumentParser(
-        description="M8.2 gate 4: rank invariance of the Python binding's "
+        description="M8.2 check 4: rank invariance of the Python binding's "
                     "transfer layer and collectives.")
     parser.add_argument(
         "--anchor", action="store_true",

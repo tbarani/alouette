@@ -1,4 +1,4 @@
-# Fission gas: the 2D PDE, the model integration and its gates
+# Fission gas: the 2D PDE, the model integration and its checks
 
 Base: tbarani/alouette, branch `aagesen-uo2`. Date: 2026-10-19. Status:
 design, before implementation.
@@ -7,7 +7,7 @@ The contract is `docs/DESIGN_AAGESEN_UO2.md`; this note is the stage-3
 design it asks for, and the record of what the integration into the
 Alouette core requires. Stage 1 (the species thermodynamics) and stage 2
 (the switching weight, the barrier and the pointwise force) are implemented
-and gated; this note starts from their generated kernels.
+and checked; this note starts from their generated kernels.
 
 ## What the model is
 
@@ -91,7 +91,7 @@ the continuum equation does not depend on `D_ref_s` at all. DISCRETELY it
 does, and it must: the split changes which part of the diffusion is
 integrated implicitly. The requirement is therefore that the SOLUTION
 converge to the `D_ref_s`-independent one as `dt` goes to zero, which is
-one of the stage-3 gates. The reference coefficient is a numerical choice,
+one of the stage-3 checks. The reference coefficient is a numerical choice,
 not a physical parameter, exactly as in M3b.
 
 The frozen-eta case is the sharpest check of the whole assembly. With the
@@ -103,7 +103,7 @@ order parameters frozen, `h` is constant, `chi_s = H_s/Va^2` is constant and
 and the transport collapses to a CONSTANT-coefficient diffusion with
 diffusivity exactly `D_s`. The site-fraction and the number-density
 conventions cancel, and the analytic decay rate of a mode is
-`exp(-D_s k^2 t)`. That is the first stage-3 gate, and it is also the
+`exp(-D_s k^2 t)`. That is the first stage-3 check, and it is also the
 check that the units are right end to end.
 
 ## Units, and the reference scales
@@ -115,24 +115,24 @@ dimensionless. Kim's coefficients are the ones this branch uses (the 2019's
 are recorded in the plan for stage 6).
 
 Those numbers are extreme for a time step: `D = 6.4e-21 m^2/s` and
-`L = 1.254e-16 m^3/(J s)`. The gates therefore run in a NONDIMENSIONAL
+`L = 1.254e-16 m^3/(J s)`. The checks therefore run in a NONDIMENSIONAL
 configuration with the scales stated explicitly, which is also what the
 plan asks for ("define explicit reference scales before production time
 integration"). The scales are the interface width `l` (length), the barrier
 energy density `E` (energy per volume) and the derived time `l^2 / D_s`
 (the DIFFUSION time: the reference split's `D_ref` is a numerical knob and
 must not define a physical scale). The mapping from the SI set is
-recorded in the gate's header, so the nondimensional numbers cannot be
-mistaken for physical ones, and the one gate that needs the atomic volume
+recorded in the check's header, so the nondimensional numbers cannot be
+mistaken for physical ones, and the one check that needs the atomic volume
 runs it at its physical value (the transport's `Va` cancels identically, so
 the production is the only path where it shows).
 
 ## The dissipation question, stated honestly
 
 The 2019's production is a SOURCE, so the system is not a gradient flow and
-no functional is monotone in general. The stage-3 gate is on the HELMHOLDTZ
+no functional is monotone in general. The stage-3 check is on the HELMHOLDTZ
 functional, never on the grand potential, for the same reason the thermal
-model's gate is on the enthalpy.
+model's check is on the enthalpy.
 
 Even without a source, the two parts of the system are gradient flows of
 the same Helmholtz ONLY under stated assumptions:
@@ -140,20 +140,20 @@ the same Helmholtz ONLY under stated assumptions:
 * the order-parameter part is a gradient flow of the Helmholtz at fixed
   site fraction, because the fixed-`mu` grand-potential force and the
   fixed-`c` Helmholtz force are EQUAL (the stage-2 identity, proved
-  symbolically in the generator and checked numerically in the gate);
+  symbolically in the generator and checked numerically in the check);
 * the inventory part is a gradient flow of the Helmholtz with respect to
   `c_s` ONLY while the diffusivity is constant, that is while the order
   parameters are frozen. The `mu_h,s grad h` term in the flux is the drag
   of the moving interface, and it has no sign.
 
-So the gate states its assumptions: with the order parameters frozen and no
-source, the Helmholtz must decrease, and the gate measures the DECREASE
+So the check states its assumptions: with the order parameters frozen and no
+source, the Helmholtz must decrease, and the check measures the DECREASE
 RATE against the analytic dissipation. With the order parameters moving,
-the Helmholtz is not guaranteed to be monotone and the gate does not claim
+the Helmholtz is not guaranteed to be monotone and the check does not claim
 it is; it measures the energy balance instead, with the interface-drag term
 identified.
 
-## The gate list
+## The check list
 
 All of them live in the main tree (this is the integration stage), with the
 `fission_gas.` name prefix, and the MPI-labelled ones added later, at
@@ -171,14 +171,14 @@ stage 5.
    parameters and the two site fractions follow prescribed functions, and
    the model is asked to reproduce them from the manufactured source. The
    source is a function of space, time AND the state, so it sits in the
-   density path; the gate must show that a state-dependent source in the
+   density path; the check must show that a state-dependent source in the
    density path is what the framework's `source` hook cannot express, and
    that the manufactured solution is recovered to the expected order.
 4. `fission_gas.convergence`: the mesh and time-step convergence, in the
    house's style (the error against a reference, the observed order, and
    the floor where the roundoff takes over).
 5. `fission_gas.reference_split`: the solution must not depend on
-   `D_ref_s` in the limit, and the gate shows the convergence of the
+   `D_ref_s` in the limit, and the check shows the convergence of the
    `D_ref_s`-dependent error with `dt`.
 6. `fission_gas.dissipation`: the source-free Helmholtz dissipation with
    the assumptions above stated, measured against the analytic rate.
@@ -204,7 +204,7 @@ switching weight the initial condition carries.
    while the order parameters' is also `k^2` but with a different
    coefficient and a different physical meaning. Is there a hidden
    assumption in the integrator about the two families?
-3. Is the dissipation gate stated the right way, given that the interface
+3. Is the dissipation check stated the right way, given that the interface
    drag term has no sign? Is the "frozen order parameters" restriction the
    honest minimum, or can the full coupled dissipation be shown to have a
    sign under the model's own assumptions?
@@ -216,8 +216,8 @@ switching weight the initial condition carries.
 
 Five seats (bugs, design, perf, spec, free) reviewed the branch before
 stage 4 could open, and the verdict was unanimous: ACCEPT-WITH-FIXES. The
-full record -- the synthesis, the resolution log, and the five seat reports
-verbatim -- is `docs/COUNCIL_REVIEW_FISSION_GAS_2026-10-19.md`; this section
+full record, the synthesis, the resolution log, and the five seat reports
+verbatim, comes from the 2026-10-19 fission-gas council review; this section
 is the summary that matters to the next stage. The verdict's substance:
 
 **One critical defect, found independently by all five seats** (three of
@@ -234,13 +234,13 @@ chair took the generator fix, because it makes the emitted code match its
 documented contract, and stage 4 for the wiring, because stage 4 sits
 directly on the affected paths.
 
-**Why every gate missed it** is the part worth keeping. Five of the six
-stage-3 gates freeze the order parameters, so the one contaminated quantity
-is multiplied by zero in every gate that has a reference; the sixth was a
+**Why every check missed it** is the part worth keeping. Five of the six
+stage-3 checks freeze the order parameters, so the one contaminated quantity
+is multiplied by zero in every check that has a reference; the sixth was a
 one-sided net inequality, which a one-cell-lagged force still passes; the
-stage-2 gate that does exercise the kernel pre-zeroes its buffers, so the
+stage-2 check that does exercise the kernel pre-zeroes its buffers, so the
 kernel was pinned under a precondition the production caller did not hold;
-and the gate that would have caught it, the coupled dissipation rate
+and the check that would have caught it, the coupled dissipation rate
 against the continuum, is the item this note records as STILL OPEN. At -O2
 the compiler hid the defect entirely. This is the house's own pattern one
 level up: a callable that mirrors a kernel is not a test of the kernel until
@@ -259,7 +259,7 @@ the collective pattern.
 
 **What the council did not settle**: the Eq. (1) versus Eq. (23) tension
 inside the 2019 paper itself, the c-form versus mu-form equivalence (which
-has no gate, because at a frozen uniform switching weight the two forms are
+has no check, because at a frozen uniform switching weight the two forms are
 the same equation by construction), the production's dealiasing, and the
 grain-grain `gamma` factor-2 question. Those are stage-4 and stage-6
 items, and the council's own residual-risk list says so. (Stage 4 settled
@@ -281,15 +281,15 @@ continuum's coupled, source-free dissipation is
 for ANY state, moving interfaces included: the `mu_h grad h` term has no
 sign, but the FUNCTIONAL's dissipation is a sum of squares. The earlier
 version of this note said the drag term has no sign and therefore restricted
-the gate to frozen order parameters; that conflated a term's sign with the
-functional's. The gate is stronger now (see below).
+the check to frozen order parameters; that conflated a term's sign with the
+functional's. The check is stronger now (see below).
 
 **The reference split is coarser than the algebra.** The identity
 `Va chi_s mu_c,s = 1` holds for ANY h, so the transport's constant-coefficient
 part is exactly `D_s` and can be carried implicitly and exactly. The
 split's default is therefore `D_ref = D_s` (the drag-only flux), which is
 also the unconditionally stable choice: with it the explicit part carries no
-Laplacian at all, so there is no forward-Euler ceiling. The gate keeps a
+Laplacian at all, so there is no forward-Euler ceiling. The check keeps a
 sweep over off-default values.
 
 **The MMS source is DATA, and the production is STATE.** The physical
@@ -320,16 +320,16 @@ uses `D_s`).
 
 IMPLEMENTED: the model (`include/alouette/models/FissionGas.h`,
 `src/models/FissionGas.cxx`), the two generators wired into the main build
-(`src/CMakeLists.txt`), and the gate (`tests/test_fission_gas.cxx`,
+(`src/CMakeLists.txt`), and the check (`tests/test_fission_gas.cxx`,
 registered as `fission_gas.gates`).
 
-The gate runs NONDIMENSIONAL, with the scales stated in its header, and it
+The check runs NONDIMENSIONAL, with the scales stated in its header, and it
 covers:
 
 * `G1` the frozen-order-parameter diffusion rate. The order parameters are
   frozen with `L = 0`, the switching weight is uniform, and the transport is
   then a constant-coefficient diffusion with diffusivity exactly `D`
-  (`Va D chi mu_c = D`). The gate pins the scheme's OWN discrete
+  (`Va D chi mu_c = D`). The check pins the scheme's OWN discrete
   amplification, `(1 + dt D k^2)^{-n}`, to 1e-11, and separately shows the
   measured rate approaching `D k^2` as dt falls (0.987705 at dt = 2.5e-2
   against the reference 1). A finite-dt comparison against the continuum's
@@ -346,10 +346,10 @@ covers:
   form, and the measured error after forty steps is 1.06e-4, the
   first-order scheme's error. The observed ORDER is measured too: the same
   final time at half the dt halves the error, and the measured ratio is
-  1.99227 against the first-order value 2 (the gate accepts 1.6 to 2.5).
-  WHAT THE GATE DOES NOT SHOW, stated plainly: at a frozen, uniform
+  1.99227 against the first-order value 2 (the check accepts 1.6 to 2.5).
+  WHAT THE CHECK DOES NOT SHOW, stated plainly: at a frozen, uniform
   switching weight the two forms are the SAME equation by construction
-  (`Va chi mu_c = 1` makes the conversion the identity), so the gate
+  (`Va chi mu_c = 1` makes the conversion the identity), so the check
   exercises the source's construction and the solution, not a non-trivial
   equivalence between the forms. The equivalence's non-trivial content is
   the mu form's coupling term `sum_i d rho_s/d phi_i d phi_i/dt`, which
@@ -373,20 +373,20 @@ and the model passed it an uninitialised stack array, so the
 order-parameter force carried the previous cell's derivative (three council
 seats found it independently, one with a machine-level probe). On the fixed
 kernel the coupled functional decreases at EVERY step at dt = 5e-3 (6.554
--> 4.877 over twenty steps) and at dt = 5e-4, and the gate now asserts the
+-> 4.877 over twenty steps) and at dt = 5e-4, and the check now asserts the
 per-step decrease rather than a net one. The continuum's dissipation has a
 sign (the oracle's derivation, re-derived here), and the discrete one
 follows it once the kernel is correct.
 
-The lesson is the house's own: five of the six stage-3 gates froze the order
+The lesson is the house's own: five of the six stage-3 checks froze the order
 parameters and the sixth was a one-sided inequality, so NOTHING pinned the
-eta assembly. The model-level assembly gate (G7) and the stage-2 regression
+eta assembly. The model-level assembly check (G7) and the stage-2 regression
 that pre-fills the derivative buffers with NaN now do.
 
 THE HOT PATH, MEASURED. A council performance seat measured the model at
 512^2 with five phases, 2D, np = 1, Release -O3: a full step is 1314.8 ms,
-of which the model's pointwise hooks are 282.1 ms (21%) -- the density path
-81.8 ms and the flux path 200.2 ms -- and the FFT plumbing owns the rest.
+of which the model's pointwise hooks are 282.1 ms (21%), the density path
+81.8 ms and the flux path 200.2 ms, and the FFT plumbing owns the rest.
 Three findings, in the order they are worth doing:
 
 * `grad h` is species-independent and was computed INSIDE the species loop,
@@ -413,31 +413,31 @@ of the kernel call) wants a hot variant with pre-validated parameters.
 STILL OPEN IN STAGE 3:
 
 * The coupled dissipation RATE against the continuum's analytic rate. The
-  continuum's rate needs the gradients of `mu`, and the gate's own
+  continuum's rate needs the gradients of `mu`, and the check's own
   independent evaluation of them would introduce its own truncation error;
   the sign is pinned (at every step), the rate is not.
 * The DEALIASING of the production. The production is `s0 (1 - h)`, and
   `1 - h` is a rational function of the order parameters, NOT a band-limited
   field: the 2/3 rule removes its high modes, so only its MEAN (and hence
-  the inventory budget) is exact. The inventory gate is a budget gate, not a
+  the inventory budget) is exact. The inventory check is a budget check, not a
   pointwise one, and the question is recorded rather than answered.
 * The SPATIAL part of the eta equation has no analytic reference in the
-  gate. The assembly gate (G7) pins the model's force, density, symbols,
+  check. The assembly check (G7) pins the model's force, density, symbols,
   gradient coefficients and FLUX against the kernel, on a non-uniform state
   with unequal interaction entries and the ANALYTIC gradients of the
   fixture's profiles; what it does not pin is the eta equation's
   interaction with the Laplacian, which is the framework integrator's
-  business (gated elsewhere) rather than the model's. The flux comparison
+  business (checked elsewhere) rather than the model's. The flux comparison
   (G7b) is the one that sees a SIGN: the drag term `mu_h grad h` was the
-  branch's least-pinned physics path, because every analytic gate froze the
+  branch's least-pinned physics path, because every analytic check froze the
   order parameters (`grad h = 0`), the inventory budget is sign-blind by
-  construction, and the stage-4 gates run at `D = 0`.
-* The manufactured gate uses a spatially UNIFORM switching weight, because
+  construction, and the stage-4 checks run at `D = 0`.
+* The manufactured check uses a spatially UNIFORM switching weight, because
   the manufactured source of a spatially varying one needs the analytic
   derivatives of a rational function of the order parameters. The spatially
   varying coupling therefore has no analytic reference of its own; it is
   covered by the G7b flux comparison (the only one of the three that can see
-  a sign), by the inventory gate (the budget) and by the dissipation gate,
+  a sign), by the inventory check (the budget) and by the dissipation check,
   and that is recorded rather than glossed.
 * The mesh-convergence axis. The method is spectral, so a band-limited
   prescribed field has roundoff-level error at every mesh size, and a
@@ -446,10 +446,10 @@ STILL OPEN IN STAGE 3:
   dropped with that reason, not silently.
 * The model is not in the JSON registry (it is not a free-energy
   declaration) and is not exposed from the CLI. The Python registration
-  and its gate landed early (the stage-5 landing record in
+  and its check landed early (the stage-5 landing record in
   docs/DESIGN_STAGE5_MULTID.md); the CLI remains a stage-5 item.
 
-THE NEXT STAGES' GATE LISTS, recorded now rather than improvised later.
+THE NEXT STAGES' CHECK LISTS, recorded now rather than improvised later.
 Stage 4 (planar interface, interface energies, the bubble on a grain
 boundary, the dihedral convention, the width convergence, the third phase)
 was implemented after a source re-read that corrected this note's own
@@ -457,7 +457,7 @@ premises: Eq. (15) is `sigma_ij = g(gamma_ij) sqrt(kappa m)` (not
 `sqrt(2 kappa)`), the barrier has ONE scalar `m` multiplying the whole
 bracket (there is no per-phase offset; the pure-phase barrier is zero), and
 the grain-grain `gamma` is 1.5 in both papers (there is no factor 2). The
-design, the gates and the measured numbers are
+design, the checks and the measured numbers are
 `docs/DESIGN_STAGE4_INTERFACE.md`. Stage
 5 (3D and MPI) needs: the CLI and Python registration, the checkpoint and
 restart coverage for a many-field hand-written model (nothing pins that
@@ -471,7 +471,7 @@ versus Eq. (23) discrepancy, and the coverage and saturation cases.
 The stage-4 design is `docs/DESIGN_STAGE4_INTERFACE.md`, and it starts from
 a source re-read that corrected the stage-2 barrier reading (one scalar
 `m`, the pair terms inside it, one scalar `kappa`, no pure-phase offset)
-and dissolved the grain-grain factor-2 question. The two new gates are in
+and dissolved the grain-grain factor-2 question. The two new checks are in
 the default suite:
 
 * `fission_gas.interface` (`tests/test_fission_gas_interface.cxx`, 6.6 s):
@@ -487,5 +487,5 @@ the default suite:
   two sizes against Young's 50.01.
 
 The suite is 152 entries. The stage-3 dissipation numbers were re-measured
-and are unchanged: that gate runs at `m = 1`, where the two barrier
+and are unchanged: that check runs at `m = 1`, where the two barrier
 readings coincide.

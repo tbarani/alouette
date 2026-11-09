@@ -1,45 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file fission_gas.py
-\brief The Python mirror of examples/15_fission_gas: the coupled
-       Allen-Cahn / grand-potential fission-gas model on two periodic grain
-       boundaries, through the M8 binding.
-\author Tommaso Barani
+# \file fission_gas.py
+# \brief The Python mirror of examples/15_fission_gas: the coupled
+#       Allen-Cahn / grand-potential fission-gas model on two periodic grain
+#       boundaries, through the M8 binding.
+# \author Tommaso Barani
 
-The C++ example (fission_gas.cxx) is the reference implementation; this
-mirror reproduces its configuration and its diagnostics through
-`alouette.FissionGas`. The duplicated constants are deliberate (the house's
-mirror idiom; `thermal_cell.py` does the same): the C++ file is the source of
-truth, and if one of them changes, change BOTH. Every constructor keyword is
-passed EXPLICITLY, because the binding's defaults are Kim's own parameter set
-(480 nm interface, 6.4e-21 diffusivities) and a silently missing argument
-would run a different, plausible-looking model.
-
-THE CONFIGURATION is the periodic mirror of the SLOTH reference's test1
-microstructure: 1200 nm x 1120 nm, dx = 5 nm, grain boundaries at x = 300 and
-900 nm with five 44 nm bubbles each (the SLOTH tanh IC, 30 nm width), and
-c_s = c_eq(h) at mu = 0 (each phase at its own equilibrium composition). The
-parameters are the SLOTH test1 mix: Kim's thermodynamics (curvatures 2.57e9 /
-9.0e10, c_gb = 0.454, c_vb = 0.546, matrix 2.507e-13 at 1200 K) with the
-2019 transport, interface (l = 30 nm, so m = 3e8 and kappa = 3.375e-8) and
-production (s_g0 = 2.35e18, s_v0 = 10 s_g0). The README explains what the
-short window shows and does not.
-
-SERIAL ONLY (np = 1): the mirror refuses alouette.size() > 1 up front, with
-the reason. The c fields are built from the model's derived h, which the
-binding returns as THIS RANK's slab, while set_field demands the same GLOBAL
-array on every rank; making that work at np > 1 needs the stage-5 binding
-coverage (the model's rank-invariance gates are stage-5 work,
-docs/DESIGN_STAGE5_MULTID.md). The C++ driver IS correct under mpirun (every
-one of its diagnostics is a global reduction): run that one for the parallel
-path. The script takes the step count as argv[1] (the smoke test passes a
-small one).
-
-Run from the repository root:
-    PYTHONPATH=$PWD/build/python python examples/15_fission_gas/fission_gas.py [steps]
-"""
 import math
 import sys
 
@@ -145,7 +112,7 @@ def main(argv):
     if alouette.size() > 1:
         if alouette.rank() == 0:
             print("fission_gas.py: this mirror is SERIAL-ONLY until the "
-                  "stage-5 binding coverage lands (the model's np > 1 gates "
+                  "stage-5 binding coverage lands (the model's np > 1 checks "
                   "are stage-5 work, docs/DESIGN_STAGE5_MULTID.md). Run the "
                   "C++ driver under mpirun for the parallel path.",
                   file=sys.stderr)

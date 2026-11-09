@@ -1,40 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-"""\file codegen_fission_gas_interpolation.py
-\brief Generate the fission-gas switching function, barrier and pointwise force.
-\author Tommaso Barani
+# \file codegen_fission_gas_interpolation.py
+# \brief Generate the fission-gas switching function, barrier and pointwise force.
+# \author Tommaso Barani
 
-Equations: Kim et al., Materials Theory 6:7 (2022), Eqs. (7) and (8), as
-verified against the original Aagesen, Schwen, Tonks and Zhang, Comput. Mater.
-Sci. 161 (2019) 35-45, Eqs. (1)-(4) and (23). No fitted material constant is
-embedded: every coefficient is a runtime argument, because the number of
-grains is a runtime property of a polycrystal.
-
-Every derivative in the emitted code comes from a SymPy derivation performed
-HERE, at generation time. Nothing is written by hand in this file or in the
-emitted header, and the generator PROVES its own algebra before it emits:
-
-* the switching derivatives are derived by TWO independent routes (the sum
-  rule and the chain rule) and the generator refuses to emit if the routes
-  disagree;
-* the switching weight is checked to be homogeneous of degree zero in the
-  order parameters;
-* the pure-phase values are checked (Q = 1, h = 1 or 0, no barrier);
-* the fixed-c HELMHOLDZ variation of the pointwise energy is checked to
-  EQUAL the fixed-mu grand-potential force.
-
-That last identity is the one the plan warns about, and it is easy to get
-backwards. The eta force is taken at fixed chemical potential, so the phase
-grand potentials enter the force without being differentiated. The
-independent route to the same force is to compose the chemical potential
-from the switching weight and the site fraction, and then differentiate the
-HELMHOLDZ density at fixed site fraction: the two routes are EQUAL, because
-the mu-coupling cancels through the mixture identity. The wrong force is a
-third thing, the fixed-c derivative of the composed GRAND potential, which
-carries a spurious term -(c_s/va) mu_h,s per species. The stage-2 gate
-compares the first two routes and quantifies the third.
-"""
 import argparse
 import os
 import sys
@@ -716,7 +686,9 @@ inline CompositeState evaluate_composite(
 
 def main():
     """Write the generated header to the explicitly requested build location."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Generate the fission-gas switching function, barrier and "
+                    "pointwise force.")
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)

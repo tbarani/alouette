@@ -5,44 +5,6 @@
  * \brief The `fission_gas_run` CLI command (stage 5,
  *        docs/DESIGN_STAGE5_MULTID.md).
  * \author Tommaso Barani
- *
- *   alouette fission_gas_run --params `<json>` [--steps N] [--dt dt]
- *       [--out dir] [--snapshot-every N]
- *       [--checkpoint f] [--restart f] [--checkpoint-every N]
- *
- * WHY A SEPARATE COMMAND. `phase_field_run`'s JSON is a free-energy
- * declaration and the M8 `cli_reproduction` gate compares its output bit for
- * bit; a branch inside that shared driver would put that gate at risk for no
- * physics. This command is its own translation unit, reuses only the generic
- * pieces (OutputSeries, Solver::save/load_checkpoint, Runtime), and shares
- * no code with the free-energy driver.
- *
- * THE PARAMS JSON. Every block is optional except the grid; unknown keys are
- * refused at every level (the house rule), and the physics pass-through
- * fields are never clamped or defaulted silently -- the defaults are
- * `kim_parameters(grains)`, and the JSON overrides what it names, so the SI
- * material and an O(1) nondimensional demo are the same code path:
- *
- *   {
- *     "grid": {"Nx": 64, "Ny": 64, "Nz": 1, "Lx": 12, "Ly": 12, "Lz": 1},
- *     "params": {"grains": 2, "barrier_coeff": 6.0, ...},
- *     "initial_condition": {"kind": "bubble_gb", "radius": 1.5},
- *     "output": {"label": "fission_gas"}
- *   }
- *
- * Two initial conditions: `uniform` ("values": [..] in the fixed field
- * order, the order parameters then c_g, c_v) and `bubble_gb` (a flat grain
- * boundary at the middle of the last physical axis, two grains, and a bubble
- * of radius `radius` in units of the interface width l = 4 sqrt(kappa/2m)
- * centred on the boundary, a circle in 2D and a sphere in 3D; the species
- * fields are set to the Gibbs-Thomson state of that radius, the same closure
- * the stage-4 bubble gate uses).
- *
- * The command writes the fields plus every derived field the model answers
- * (h, mu_g, mu_v, chi_g, chi_v, rho_g, rho_v) into one frame series, and
- * prints the time, the Lyapunov and the field means on rank 0 as C99
- * hexfloat, so the `fission_gas.cli` gate can compare the restart leg
- * exactly. The collectives stay outside the rank guard.
  */
 
 #include "alouette/core/Runtime.h"
@@ -453,7 +415,7 @@ int fission_gas_run_main(int argc, char** argv) {
       solver.save_checkpoint(checkpoint_path);
     }
 
-    // Rank-0 report. Hexfloat, so the gate's restart comparison is exact;
+    // Rank-0 report. Hexfloat, so the check's restart comparison is exact;
     // the collectives stay outside the guard.
     const double F = solver.lyapunov();
     if (rank == 0) {

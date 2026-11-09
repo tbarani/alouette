@@ -8,57 +8,6 @@
  *        scripts/verify_voxel_vtk.sh) and alouette::voxel::read_structure --
  *        with the FULL id array, the dims and the scalar name compared.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. The voxel fixtures cannot come from Merope itself
- * (it is not buildable here: MKL, voro++, numba, a CEA-internal procedure),
- * so they are hand-authored to the byte-level spec in
- * docs/DESIGN_VOXEL_INPUT.md section 2, which was extracted from Merope's
- * writer at commit 6aaaa00 with file+line citations (design note D7). A
- * fixture authored and read by the same understanding of the format proves
- * nothing -- the house pattern is explicit about it, "a callable that
- * mirrors a kernel is not a test of the kernel until something compares
- * them". Here the independent reader is VTK's own legacy reader, run OUT of
- * process by scripts/verify_voxel_vtk.sh, and the comparison is voxel by
- * voxel over the whole array, not a sample: a permutation of the payload
- * order or a one-voxel offset must not survive.
- *
- * CASE 2 (run_real): the same three-party comparison on the file the REAL
- * Merope wrote -- tests/reference/merope_zone64/Zone.vtk, checked in with
- * its provenance README and generation script. The hand-authored fixture
- * proves the reader against the SPEC; the real file proves it against the
- * WRITER: Merope's own header bytes (the +1 DIMENSIONS, the two-space
- * ORIGIN, CELL_DATA, the big-endian payload) on a 64^3 structure, read
- * back identically by VTK and by alouette, with the file's identity (the
- * 18121 sphere voxels) pinned.
- *
- * Two traps this file is written around, both of which cost review rounds:
- *
- *   1. LEGACY STRUCTURED-POINTS VOXEL DATA IS CELL DATA. The file's
- *      DIMENSIONS are NODE counts (voxels + 1), so the payload lives in
- *      GetCellData().GetScalars(). The verify_vti.sh precedent reads POINT
- *      data and must not be copied verbatim -- GetPointData() returns an
- *      EMPTY array here, which would look like "no scalars" rather than a
- *      wrong layer (design note review catch, section 8.3).
- *   2. THE FIXTURE IS ALSO THE ENDIANNESS ORACLE (D6). VTK legacy BINARY is
- *      big-endian; a payload authored little-endian is read back
- *      byte-swapped (ids 1/2/3 -> 256/512/768), so the negative control
- *      below authors exactly that file and requires the script's dump to
- *      DISAGREE with the file's intent or to fail. The ids are
- *      non-palindromic (1 and 2 are included): a swap changes them, while
- *      0 or 0x0101 would not.
- *
- * PATH CONVENTION. The test is its own driver and shells out with
- * std::system. The script path defaults to
- * `../../scripts/verify_voxel_vtk.sh`, i.e. relative to the ctest working
- * directory (the binary dir build/tests, two levels under the repo root --
- * the AGENTS.md default build layout; every io test writes its fixtures
- * relative to that same cwd). argv[1] overrides the path, so the binary can
- * also be run by hand from the repo root with `scripts/verify_voxel_vtk.sh`.
- * State of the art in the house: tests locates binaries via argv[0]
- * (test_checkpoint.cxx) and ctest passes script paths as CMake-expanded
- * absolutes (io.verify_vti_script); this gate has to locate a repo script
- * from inside the binary, so it makes the ctest cwd the contract and prints
- * the exact command it runs.
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/io/voxel.h"

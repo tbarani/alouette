@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file eshelby_dilute.h
- * \brief The dilute-inclusion (Eshelby) reference stiffness for the M5 gates:
+ * \brief The dilute-inclusion (Eshelby) reference stiffness for the M5 checks:
  *        the direct closed forms and the independent Eshelby-machinery
  *        assembly, for the 2D circular cylinder (generalized plane strain)
  *        and the 3D sphere, plus the self-check that pins their mutual
@@ -250,14 +250,14 @@ struct EshelbyDilute3d {
  * \brief The report of `check_eshelby_reference_math()`.
  *
  * The function throws on the first violation, so a returned report always
- * describes a clean run; `checks` and `worst_rel` are the evidence a gate
+ * describes a clean run; `checks` and `worst_rel` are the evidence a check
  * logs (never a pass/fail decision on their own).
  */
 struct EshelbyCheckReport {
   /// The number of comparisons run.
   int checks = 0;
   /// The largest deviation seen across all comparisons, IN UNITS OF THE
-  /// TOLERANCE THAT GATES IT: the scalar comparisons report the per-entry
+  /// TOLERANCE THAT CHECKS IT: the scalar comparisons report the per-entry
   /// relative deviation against `kEshelbySelfCheckRel`, the stiffness
   /// comparisons the norm-scaled, condition-amplified one (see that
   /// constant), so 1.0 would be a violation and the value is directly

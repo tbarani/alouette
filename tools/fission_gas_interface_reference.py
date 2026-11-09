@@ -1,44 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-"""\file fission_gas_interface_reference.py
-\brief The stage-4 interface-energy reference: g(gamma) and the angles.
-\author Tommaso Barani
+# \file fission_gas_interface_reference.py
+# \brief The stage-4 interface-energy reference: g(gamma) and the angles.
+# \author Tommaso Barani
 
-Computes the fission-gas interface energy of Aagesen et al. (2019), Eq. (15),
-
-    sigma(gamma) = g(gamma) * sqrt(kappa m),
-
-independently of the model, and the semi-dihedral angle that the same
-energy implies through Young's relation
-
-    sigma_mm = 2 sigma_mb cos(theta/2).
-
-Why this tool exists. The stage-4 gate compares the MODEL's measured
-interface energy against these numbers, so the numbers must not come from
-the model. They come from the Euler-Lagrange equations of the functional,
-solved two ways:
-
-* the two-order-parameter boundary-value problem with
-  scipy.integrate.solve_bvp, on a domain much longer than the interface;
-* a direct relaxation of the functional on a finite-difference grid.
-
-The gamma = 3/2 case has an exact solution, which the tool checks to
-roundoff: eta_1 + eta_2 = 1 with a logistic profile, and
-g(1.5) = sqrt(2)/3. That anchor is what makes the two numerical routes
-credible, and it is also Eq. (15) at the grain-grain interaction.
-
-The barrier convention is the sources': a SINGLE m multiplying the whole
-bracket, pair terms and 1/4 included. The 2019 Eq. (1) and Kim et al.
-(2022) Eq. (7) agree; Eq. (23) of the 2019 is its derivative. With any
-other reading the gamma = 1.5 exact solution does not exist.
-
-The printed table is what tests/test_fission_gas_interface.cxx embeds. The
-tool is development-only and is not wired into the build. It needs numpy and
-scipy, which the SYSTEM python3 on this box has and the spack-env python does
-NOT: run it as `python3 tools/fission_gas_interface_reference.py`, not with
-the view's interpreter.
-"""
 try:
     import numpy as np
     from scipy.integrate import solve_bvp
@@ -196,7 +162,7 @@ def main():
         print('  %6.3f      %.12f      %.9f      %8.4f          %.9f'
               % (gamma, energy, ratio, semi_dihedral_angle(ratio), relaxed))
     print()
-    print('The gate embeds the g(gamma) column; the angle column is Young\'s '
+    print('The check embeds the g(gamma) column; the angle column is Young\'s '
           'relation, and it reproduces the 2019 Table 1 (50, 60, 70) to 0.1 '
           'degrees.')
 

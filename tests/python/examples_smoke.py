@@ -10,11 +10,11 @@ WHY THIS EXISTS. The C++ examples cannot rot against the library because
 they are BUILD targets -- a broken API call fails the build. The Python
 mirrors have no build step, so they can rot silently (an import error, a
 renamed method, a changed convention) until someone runs one by hand.
-This gate runs every `examples/*/*.py` with a tiny step override and
+This check runs every `examples/*/*.py` with a tiny step override and
 checks the EXIT CODE only.
 
-What it is NOT: a physics gate, and not a substitute for the mirrors
-being correct. Mirrors print; the gated equivalents of their workflows
+What it is NOT: a physics check, and not a substitute for the mirrors
+being correct. Mirrors print; the checked equivalents of their workflows
 live in `tests/python/m8.*`. This one asserts "the script still runs",
 which is exactly the property a build target gives the C++ side for
 free.

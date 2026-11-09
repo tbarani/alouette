@@ -4,41 +4,6 @@
  * \file test_checkpoint.cxx
  * \brief M2 deliverable: checkpoint / restart.
  * \author Tommaso Barani
- *
- * WHAT IS BEING VERIFIED, and why each part matters:
- *
- *  1. EXACTNESS. Stopping a run, writing a checkpoint, throwing the solver
- *     away, and restarting must reproduce the uninterrupted trajectory. The
- *     default stabilized semi-implicit scheme is single-step, so its state IS
- *     (fields, time) and a restart is bit-for-bit. A "close enough" restart is
- *     not good enough: it would make every long run irreproducible.
- *  2. FRESH OBJECT. The restart constructs a NEW solver and loads into it, so
- *     nothing can leak through in-memory state that the file does not carry.
- *  3. NP-PORTABILITY. A checkpoint written on 4 ranks is read back on 1 rank.
- *     This is the property that makes the format worth having: the file holds
- *     the GLOBAL field in canonical order, and each rank computes its own
- *     slice. A per-rank dump would pass test 1 and fail this one.
- *  4. NEGATIVE CONTROL. A checkpoint that does not match the running grid must
- *     be REFUSED, not silently misread.
- *  5. TRANSACTIONAL REFUSAL (audit F09). A rejected restart must leave the
- *     solver exactly as it was. The model check runs on the file's metadata
- *     BEFORE any dataset is read, and datasets are staged in buffers the reader
- *     owns and only copied over the live fields after every read succeeded.
- *     The wrong-model case and the missing-dataset case both assert full-slab
- *     byte equality plus an unchanged clock after the refusal.
- *  6. MALFORMED FILES (audit F08). The attribute readers validate dataspace
- *     shape, element count and type class BEFORE H5Aread (a multi-element `nz`
- *     used to overrun the scalar destination), each field dataset is validated
- *     independently of the root attributes, and the metadata must be finite and
- *     bounded. The corrupted fixtures are crafted here with the HDF5 C API.
- *  7. BYTE EXACTNESS. Restart equality is verified by memcmp of every local
- *     slab, not only by the aggregate signatures (the audit's verification-gap
- *     observation).
- *
- * Structure: argv[1] == "worker" runs one scenario under mpirun; otherwise this
- * program is the driver, shells out to mpirun, and aggregates. The cross-np
- * test cannot be done inside one process -- an np=4 job has no np=1 solver to
- * compare against -- which is exactly the trap test_m2_np_invariance documents.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -172,7 +137,7 @@ void advance_from_ic(alouette::StabilizedSemiImplicit& s, int steps) {
 
 // ---- byte-exact state comparison -------------------------------------------
 //
-// The aggregate signatures are the historical gate; these give the audit's
+// The aggregate signatures are the historical check; these give the audit's
 // verification-gap observation teeth: restart equality is a BYTE comparison of
 // every local slab, not a tolerance on three reduced moments.
 
@@ -797,7 +762,7 @@ int main(int argc, char** argv) {
   ok &= run(1, "badattr_lx_inf", "ckpt_bad_lx.h5", false);
   ok &= run(1, "badattr_time_nan", "ckpt_bad_time.h5", false);
   ok &= run(1, "badmissing", "ckpt_bad_missing.h5", false);
-  // ABM restart fidelity: a measurement, not a gate (the deviation is expected
+  // ABM restart fidelity: a measurement, not a check (the deviation is expected
   // to be non-zero because the multistep history is not checkpointed).
   ok &= run(1, "abm", "ckpt_abm.h5", false);
 

@@ -4,22 +4,7 @@
 # \file check_gp_fixture.sh
 # \brief The specification's grand-potential fixture: valid, and refused for the right reason.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_gp_fixture.sh
-#
-# The test-suite specification's fixture uses UNEQUAL susceptibilities
-# (chi_alpha = 0.8, chi_beta = 1.2) deliberately, "to expose coupling mistakes":
-# with matched chi the interpolation chi(phi) = h chi_a + (1-h) chi_b is
-# invisible, so a bug in it cannot show.
-#
-# This test used to pin a BLOCKER: unequal chi was refused at emission because
-# the mu operator was thought to become variable-coefficient. It does not. The
-# framework applies a DIAGONAL symbol to a POINTWISE function, so
-#     L_c = -Dref k^2 ,  n_c = M*mu - Dref*c ,  P_c = -k^2
-# gives dc/dt = -k^2 FT(M mu) = div(M grad mu) EXACTLY, for any constant
-# per-phase chi, and independent of Dref. INVERTED, as the old version said it
-# should be: the emission must now SUCCEED.
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

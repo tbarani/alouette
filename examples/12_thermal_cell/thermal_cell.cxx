@@ -6,170 +6,8 @@
  *        and Willot's disk, each swept over both 2D unit loads, with the exact
  *        laminate references and the 2D Hashin-Shtrikman bounds.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * M4 is not a time integrator. `alouette::homogenization::thermal::ThermalCell` solves the
- * STEADY periodic cell problem
- *
- * \verbatim
- *   div( lambda(x) (grad theta + E) ) = 0 ,   <theta> = 0 ,
- *   lambda*_ij = < lambda (grad theta_j + e_j)_i > = < J_i^(j) > ,
- * \endverbatim
- *
- * on the same c2c pencil-decomposed grid as the rest of the code (2D is
- * Nz = 1), by the direct Lippmann-Schwinger fixed point in the GRADIENT form
- *
- * \verbatim
- *   P^k_i     = (lambda_face_i - lambda0) * eps^k_i        (pointwise)
- *   eps^{k+1} = E - G0 * P^k                              (one FFT pair)
- * \endverbatim
- *
- * accelerated by Anderson AA(5) on the fixed-point residual. The face
- * conductances are the HARMONIC mean of the two adjacent voxels, the rule that
- * makes a voxel-aligned laminate's series limit EXACT (the 1D bond-network
- * composition, design note section 3(b)); `lambda0` is the midpoint of the
- * field's extremes (Willot eq. 12); the stopping monitor is Willot 2014's
- * eta1 (current conservation), dimensionless and evaluated in the same FFT
- * pair as the operator application. There is no dealiasing: the fixed point
- * IS the definition of the discrete problem (design note section 3(f)).
- *
- * The seven-step skeleton of examples/README.md is kept where it applies and
- * says so where it does not:
- *
- *   1. model    N/A -- the "model" here is the conductivity field lambda(x):
- *               DATA built by the caller (a Field<double>), not a codegen
- *               free energy. No JSON is involved.
- *   2. grid     the GLOBAL box, SpectralGrid2D(64, 64, 64, 64), h = 1.
- *   3. solver   ThermalCell(grid, comm, lambda): WillotFD operator, harmonic
- *               faces, midpoint reference, Anderson on. It owns its own FFT
- *               backend (as the integrator does) and does NOT touch time/.
- *   4. initial state  set_applied_gradient(E) resets the iterate to eps = E;
- *               a deterministic zero-mean perturbation puts it OFF the answer,
- *               so the iteration has to FIND the solution (design note
- *               section 6: the parallel laminate's answer IS eps = E).
- *   5. output   ONE frame of the disk's lambda + converged gradient, written
- *               only when an output directory is passed on the command line.
- *   6. time loop  N/A -- solve(max_iter, eta_tol) runs the fixed-point
- *               iteration until the monitor reaches eta_tol.
- *   7. final report  the 2x2 lambda* of each fixture, the exact references,
- *               the Hashin-Shtrikman bounds and the iteration counts.
- *
- * THE TWO FIXTURES
- * ----------------
- *   * a two-layer laminate, 50/50 at i = 32, lam1 = 1, lam2 = 1000. The load
- *     normal to the layers (E = e_x) must reproduce the voxel-weighted
- *     HARMONIC mean of the conductivity array; the load tangent to them
- *     (E = e_y) the ARITHMETIC mean. Both are recomputed here from the
- *     decomposed voxel array, independently of the solver, exactly as the
- *     `m4.laminate_2d` gate does.
- *   * Willot's disk: radius `64 sqrt(0.25/pi)` centred (32, 32), lam1 = 1,
- *     lam2 = 100 (contrast 100). The 2x2 lambda* matrix is filled by sweeping
- *     both loads; the 2D Hashin-Shtrikman bounds (design note section 3(e))
- *     are evaluated with the MEASURED voxel fraction and printed around each
- *     diagonal entry; the asymmetry |lambda*_xy - lambda*_yx| is printed as
- *     the self-adjointness line (section 3(d)).
- *
- * THE STRUCTURE PATH (--structure)
- * --------------------------------
- * The optional flags read a Merope voxelization -- or a grayscale PNG --
- * instead of the analytic fixtures: the example's own stated extension
- * point. `--structure` is dispatched BY EXTENSION, case-insensitively: a
- * `.vtk` goes through `alouette::voxel::read_structure` (the Merope
- * VTK-legacy reader) and a `.png` through `alouette::voxel::read_png_gray`
- * (the grayscale label image whose GRAY VALUE IS the phase id, design note
- * section 12); any other extension is refused up front, naming both readers
- * and their formats. The two readers produce the same `VoxelStructure`, so
- * everything downstream -- the map, the probe, fill_local, the solve, the
- * frames -- is shared and format-blind. The ids go through `--coeffs
- * <Coeffs.txt>` (line i = phase i, the AMITEX convention), `--phase-map
- * <map.json>` (explicit id/lambda pairs, which is how a `removeUnusedPhase`
- * Coeffs.txt -- an id map, not coefficients -- must be consumed) or
- * `--lambdas 0=1.0,1=50.0` (inline pairs, no file at all). Right after the
- * map, BOTH integral paths print the characteristics summary: the
- * dimensions, the scalar name (the bit-depth descriptor Gray8/Gray16 for a
- * PNG), the phase count, and each phase's surface fraction in decreasing
- * order (ties by ascending id), with the mapped lambda beside each row. The
- * grid is built FROM the file: L = n*dx per axis, because SPACING is the
- * file's authority (design note section 3) -- the stated (1, 1, 1) for a
- * PNG -- and a d-load sweep (2 or 3, from the file's own shape) then runs on
- * the loaded lambda(x). That path is PARALLEL: a probe backend tells each
- * rank its own box, and each rank fills its own slab through
- * voxel::fill_local -- np that does not divide the split extent (y for a 2D
- * file, z for a 3D one) is refused loudly on every rank. The reader
- * contracts are include/alouette/io/voxel.h and include/alouette/io/png.h;
- * the design authority is docs/DESIGN_VOXEL_INPUT.md.
- *
- * THE CONDUCTIVITY PATH (--conductivity)
- * --------------------------------------
- * The optional flag replaces the fixtures' constant phases with a compiled
- * MFront material property evaluated per voxel:
- * `--conductivity <library.so>:<property>`, where `<property>` is the
- * property's MGIS COMPOUND `<Material>_<Law>` name (e.g.
- * `Alouette_ThermalConductivity`, measured -- see
- * include/alouette/materials/MgisProperty.h). The demonstrator checked into
- * `behaviours/` (ThermalConductivity.mfront, `@Material Alouette`) is linear
- * in T, `k = 0.4 + 0.072 (T - 300)`, with declared usage bounds
- * `[250:350]` K. The conductivity section maps T = 300 K onto the
- * `lambda = 0.4` phase and T = 350 K onto the `lambda = 4` phase, so the
- * property reproduces the m4 laminate anchors; each fixture (the laminate
- * and the disk, at THIS section's own 0.4/4.0 anchors) is then solved
- * TWICE -- once on the constants, once on the property-evaluated field --
- * and the two lambda* tables print side by side with the field's max
- * deviation and the tables' worst deviation. Both paths run the SAME
- * geometry and the SAME deterministic perturbation, so the comparison
- * tests the property, not the starting point. The adapter's policy is
- * STRICT: an argument outside the declared `@Bounds` is refused (its own
- * status checked on every call), never extrapolated. Under
- * `ALOUETTE_WITH_MGIS=OFF` the flag is REFUSED with a message naming the
- * flag and the build option, the analytic fixtures run unchanged, and the
- * process exits 0 -- the refusal is informative, not an error (the same
- * both-builds contract as example 13's `--mgis`). A malformed
- * `<library.so>:<property>` value is a usage error (exit 2) in EITHER
- * build: grammar first, feature second. The section writes no frames (it
- * is a two-path comparison), so combining the flag with `--structure` or
- * with an output directory is refused up front.
- *
- * SPMD SAFETY AT ANY np
- * ---------------------
- * The cell builds its own FFT backend internally, so where this rank's slab
- * is cannot be asked before construction. The factory below is the one the
- * cell itself uses, and for fixed (extents, communicator) it is deterministic
- * (`choose_proc_grid` + `split_world`), so a probe of the same kind returns
- * the decomposition the cell will build. This is a CHECKED convention, not an
- * assumed one: the constructor compares the lambda field's local extents with
- * its own backend's box and throws a descriptive error on a mismatch, so a
- * drift here is loud, never a silently misindexed solve. Every value written
- * into the slabs is a function of the GLOBAL index (`low + local`), and every
- * reduction (the references, the inclusion count, the property path's field
- * difference) is one MPI_Allreduce over the full grid -- house rule 8. The
- * 2D ceiling is np <= min(Nx, Ny) = 64. The property evaluation itself is
- * collective-free (each rank evaluates its own slab, the SPMD pattern of
- * MgisProperty.h).
- *
- * RUN IT
- * ------
- * \verbatim
- *   ./build/examples/thermal_cell                 # prints only
- *   ./build/examples/thermal_cell out_thermal_cell   # also writes one frame
- *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/thermal_cell out_np4
- *   ./build/examples/thermal_cell --structure Zone.vtk --coeffs Coeffs.txt
- *   ./build/examples/thermal_cell --structure Zone.vtk --phase-map map.json out_dir
- *   ./build/examples/thermal_cell --structure Zone.vtk --lambdas 0=1.0,1=50.0
- *   ./build/examples/thermal_cell --structure img.png --lambdas 0=1.0,255=10.0
- *       # gray = id: a grayscale label image, the same shared path
- *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/thermal_cell \
- *       --structure tests/reference/merope_zone64/Zone.vtk \
- *       --lambdas 0=1.0,1=50.0 out_merope_np4   # the real Merope file, parallel
- *   LD_LIBRARY_PATH=$PWD/.spack-env/view/lib \
- *   ./build/examples/thermal_cell --conductivity \
- *       $PWD/build/behaviours/ThermalConductivity/src/libGenericAlouette.so:Alouette_ThermalConductivity
- *       # ALOUETTE_WITH_MGIS=ON; the property name is the <Material>_<Law> compound
- * \endverbatim
- *
- * The gated versions of the same solves are tests/test_m4_*.cxx (ctest entries
- * `m4.*`): this example prints, the tests assert.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -251,11 +89,11 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kTwoPi = 6.283185307179586;
 
 /// Convergence tolerance on the monitor eta for the laminate (the
-/// `m4.laminate_2d` gate's pre-registered value; the laminate is exact, so
+/// `m4.laminate_2d` check's pre-registered value; the laminate is exact, so
 /// the tolerance only has to be tight enough to expose a wrong face rule).
 constexpr double kEtaTolLaminate = 1e-10;
 /// Convergence tolerance for the disk (Willot's own trade-off value, the one
-/// the `m4.anderson` gate uses).
+/// the `m4.anderson` check uses).
 constexpr double kEtaTolDisk = 1e-8;
 /// Convergence tolerance for the structure path: the same trade-off value as
 /// the disk, because an arbitrary microstructure has no analytic reference --
@@ -599,7 +437,7 @@ double global_max_abs_diff(const alouette::Field<double>& a,
  * iteration evidence through load_solve_noisy), then the two 2x2 tables
  * side by side, the worst |lambda*_property - lambda*_direct| and its ratio
  * to the tables' own scale. The scale-normalised form is the comparison
- * the m4.symmetry gate uses: an absolute bound alone is meaningless when
+ * the m4.symmetry check uses: an absolute bound alone is meaningless when
  * the entries span orders of magnitude, and a pure relative bound is
  * ill-posed on the structural zeros.
  *
@@ -1142,7 +980,7 @@ int run_conductivity(const Options& opt, const alouette::SpectralGrid& grid,
  * does not divide the split extent is refused LOUDLY on every rank (a
  * replicated quantity: a rank that threw alone inside the collective cell
  * constructor would deadlock the others). The Python binding's slice proof
- * (`voxel.python_rank_invariance_{1,2,4}`) gates the same arithmetic.
+ * (`voxel.python_rank_invariance_{1,2,4}`) checks the same arithmetic.
  *
  * The phase map has three sources: `--coeffs` (the AMITEX Coeffs.txt, line i
  * = phase i), `--phase-map` (JSON pairs) and `--lambdas` (inline `id=lambda`

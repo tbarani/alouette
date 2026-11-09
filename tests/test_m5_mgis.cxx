@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m5_mgis.cxx
- * \brief The M5 end-to-end MFront/MGIS gates: `m5.mgis_elastic` -- the
+ * \brief The M5 end-to-end MFront/MGIS checks: `m5.mgis_elastic` -- the
  *        MechanicsCell solved TWICE per fixture (the built-in Lame fields vs
  *        a `materials::MgisLaw` over per-voxel YoungModulus/PoissonRatio
  *        converted IN-TEST from the same Lame pair), C* compared
@@ -11,79 +11,6 @@
  *        laminate anchors, the graded-temperature field, and the STRICT
  *        bounds refusals.
  * \author Tommaso Barani
- *
- * ONE binary, TWO modes (`argv[1]`), the ctest entries wired in
- * `tests/CMakeLists.txt` under `ALOUETTE_WITH_MGIS=ON`. The four behaviour
- * library paths arrive as absolute argv after the mode (D11's runtime
- * discovery: `<mode> <Elasticity> <Norton> <J2> <ThermalConductivity>`);
- * each mode consumes what it needs.
- *
- * MODE `elastic`. Two fixtures -- the 2D DISK at 64^2 (radius
- * `N sqrt(0.25/pi)` at the centre, the m5.monitor_equilibrium fixture shape,
- * on the `m5ref::kWillotPhases` contrast-10 pair) and the 3D SPHERE at 32^3
- * (`r = N cbrt(3 phi / (4 pi))`, phi = 0.02, the eshelby-gate sizing
- * precedent). Each is solved twice through the SAME driver, same WillotHEX1
- * operator, same AA(5) accelerator, same deterministic noisy start
- * (`m5ref::sweep_stiffness`), same load set:
- *
- *  - cell A: the built-in constructor from the Lame fields (its C0 is the
- *    derived midpoint of the extremes, read back and asserted against the
- *    in-test midpoint);
- *  - cell B: a `MgisLaw` wrapping the Elasticity behaviour, with per-voxel
- *    `YoungModulus = mu (3 lambda + 2 mu)/(lambda + mu)` and
- *    `PoissonRatio = lambda / (2 (lambda + mu))` converted in-test, and C0
- *    PASSED AS cell A's own `lambda0()`/`mu0()` -- so the reference media
- *    are identical by construction and the only difference left is the
- *    constitutive evaluation path. Temperature is the adapter default
- *    (293.15); the Elasticity behaviour is rate-independent, so dt has no
- *    effect (the adapter gate pins the Norton dt scaling separately).
- *
- * The comparison is componentwise over every solved column, against the
- * BUILT-IN cell (the computed-vs-reference bookkeeping rule: the reference
- * is derived from the same driver). Entries above `kStructuralFraction x
- * max |C*_builtin|` are structural and get a RELATIVE gold check; the rest
- * are structural zeros and get an ABSOLUTE one (a pure relative bound near
- * zero is ill-posed -- the `m5.laminate_exact` precedent). Both tolerances
- * are pinned from the measured run (recorded in the numbers below).
- *
- * WHY THIS IS NOT CIRCULAR, stated because it looks it: the built-in
- * `IsotropicLaw` and MFront's Elasticity implement the SAME continuum law,
- * and both cells share the driver, the operator, the accelerator, the load
- * protocol and the noise. What the gate covers is exactly the seam that can
- * silently disagree: the Lame-to-(E, nu) conversion, the adapter's per-voxel
- * property placement (a property field transposed or broadcast would shift
- * the LOCAL stiffness and move C*), the Tridimensional component convention,
- * and the borrowed-buffer repack under a real solve. A transposed absorption
- * of the property fields would survive the adapter gate's uniform checks in
- * (a) only if every voxel were identical -- here they are not.
- *
- * MODE `conductivity`. Three stories, all through
- * `alouette::materials::evaluate_property` on the `Alouette_ThermalConductivity`
- * MaterialLaw (`k = 0.4 + 0.072 (T - 300)` on the declared [250, 350] K
- * bounds):
- *
- *  1. the TABLE case: the T field is 300 K for `i < 32` and 350 K after, so
- *     the evaluated k field is (0.4, 4.0) -- the m4 two-phase contrast-10
- *     laminate SCALED by 0.4. Every voxel is compared against the direct
- *     formula (identical to roundoff, the measured worst is printed), and
- *     the field is then handed to M4's `ThermalCell`: the series and
- *     parallel noisy-iterate solves must land on the `m4.laminate_2d`
- *     anchors -- the harmonic and arithmetic means recomputed from the
- *     voxel array, 1e-8 relative, the same 50/50 split at i = 32;
- *  2. the T0-VARYING case: a non-uniform T linear in x, strictly inside the
- *     declared bounds (`T_i = 300 + 50 (i + 0.5)/N in (300, 350)` -- kept
- *     positive so k stays physical), compared against the direct formula at
- *     every voxel;
- *  3. the REFUSALS, each named, caught and printed: T = 400 out of bounds
- *     (the STRICT policy, status -1 with the property's own upper-bound
- *     message), an undeclared input key, an empty argument map, an unknown
- *     property name, and a missing library.
- *
- * A NOTE ON VOLUME: the elastic mode's cell B re-evaluates the behaviour on
- * every fixed-point iteration (the seam's design -- the state is restarted
- * from s0 each call), so the sweeps are the wall-time driver. MEASURED on
- * the scratch runs (np = 1, this box): elastic 34.1 s, conductivity 0.22 s
- * -- 17.6x and >2700x headroom under the wired 600 s timeouts.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -124,7 +51,7 @@ constexpr double kLx2 = static_cast<double>(kNx2);
 /// Domain length along y (h = 1 with kNy2 = 64).
 constexpr double kLy2 = static_cast<double>(kNy2);
 
-/// Cells per axis of the 3D sphere fixture (the eshelby-gate precedent size).
+/// Cells per axis of the 3D sphere fixture (the eshelby-check precedent size).
 constexpr int kN3 = 32;
 /// Domain length per axis of the 3D fixture (h = 1).
 constexpr double kL3 = static_cast<double>(kN3);
@@ -214,7 +141,7 @@ constexpr double kOutOfBoundsT = 400.0;
 /// MEASURED on the scratch runs: exactly 0.000e+00 at every voxel of BOTH
 /// fields (4096 table + 4096 graded) -- MFront and this translation unit
 /// evaluate the same expression to the last bit. Pre-registered at 1e-14 so
-/// the gate still fires if a future compiler/optimisation inserts a last-ulp
+/// the check still fires if a future compiler/optimisation inserts a last-ulp
 /// difference (the margin is at the roundoff floor, ~14 orders below any
 /// real disagreement).
 constexpr double kPropertyTol = 1e-14;
@@ -235,7 +162,7 @@ constexpr const char* kComponentNames[mech::kStrainComponents] = {
 // ---------------------------------------------------------------------------
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check goes through gold::check / gold::check_abs /
  * gold::check_le (computed AND reference printed); this helper carries only
@@ -254,7 +181,7 @@ int check(bool ok, const std::string& what) {
 }
 
 /**
- * \brief Run a body that MUST throw, print the refusal, and gate its message.
+ * \brief Run a body that MUST throw, print the refusal, and check its message.
  *
  * \param what          The refusal's name (printed).
  * \param needle        A substring the message MUST carry (the measured
@@ -388,7 +315,7 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
 
   // Tridimensional: a 2D cell run is generalized plane strain, so the
   // behaviour integrates the 6-component world and the CELL pins eps_zz = 0
-  // (the adapter gate documents MGIS's own PlaneStrain alternative).
+  // (the adapter check documents MGIS's own PlaneStrain alternative).
   // Temperature is the adapter default (293.15); dt is free (elastic).
   alouette::materials::MgisLaw law(
       nx, ny, nz, elasticity_lib, "Elasticity",
@@ -472,7 +399,7 @@ int run_elastic_fixture(const alouette::SpectralGrid& grid, const char* tag,
  * \brief Mode `elastic`: the 2D disk and the 3D sphere, each solved by the
  *        built-in and the MgisLaw cell.
  *
- * THE PINS (measured on the scratch runs of this gate; the pre-registered
+ * THE PINS (measured on the scratch runs of this check; the pre-registered
  * margins above are keys, the numbers here are the record -- the M4 section
  * 8 discipline):
  *  - structural relative tolerance 1e-8 against the measured worst 4.694e-14
@@ -514,7 +441,7 @@ int run_elastic(const std::string& elasticity_lib) {
                                     &overall_worst_rel, &overall_worst_zero);
   }
 
-  // Fixture 2: the 3D sphere at 32^3 (the eshelby-gate dilute sizing).
+  // Fixture 2: the 3D sphere at 32^3 (the eshelby-check dilute sizing).
   {
     const alouette::SpectralGrid grid(kN3, kN3, kN3, kL3, kL3, kL3);
     const double radius =
@@ -623,7 +550,7 @@ void perturb_thermal_iterate(alouette::homogenization::thermal::ThermalCell& cel
 }
 
 /**
- * \brief One noisy-iterate series or parallel solve on the cell, gated.
+ * \brief One noisy-iterate series or parallel solve on the cell, checked.
  *
  * \param cell    The solver (constructed; the load column is written in
  *                place).
@@ -794,7 +721,7 @@ int run_conductivity(const std::string& conductivity_lib) {
       });
 
   // Derived from a path that exists (appending a suffix cannot name an
-  // existing file -- the adapter gate's rule for its missing-library case).
+  // existing file -- the adapter check's rule for its missing-library case).
   const std::string missing_lib = conductivity_lib + ".no_such_library";
   failures += expect_refusal("missing library", "could not be loaded", [&]() {
     static_cast<void>(alouette::materials::evaluate_property(

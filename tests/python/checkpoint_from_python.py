@@ -3,7 +3,7 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file checkpoint_from_python.py
-\brief M8.2 gate 6 (`m8.checkpoint_from_python`): save / continue / restart
+\brief M8.2 check 6 (`m8.checkpoint_from_python`): save / continue / restart
        through the Python binding -- bit-exact at np=1 and portable from
        np=4 back to np=1.
 \author Tommaso Barani
@@ -18,7 +18,7 @@ WHAT IS BEING VERIFIED (each property, and why each must be bit-exact):
      Lyapunov (at a fixed np the MPI_Allreduce inside lyapunov() has one,
      deterministic summation order). "Close enough" would make every long
      run irreproducible -- the argument of tests/test_checkpoint.cxx, whose
-     C++ leg this gate mirrors on the Python side.
+     C++ leg this check mirrors on the Python side.
   2. CROSS-NP PORTABILITY. A checkpoint written at np=4 (parallel HDF5,
      one hyperslab per rank) must read back at np=1 with the SAME doubles.
      The M2 measurement this rests on is m2.np_match_serial: fields are
@@ -51,13 +51,13 @@ because Python's mapping is a snapshot from interpreter start. A child
 `mpirun` inheriting them detects the enclosing MPI session and exits 1
 SILENTLY (no stdout, no stderr -- measured). Launching the child with
 `env=dict(os.environ)` restores the pre-init environment and the child
-launcher works. Removing that `env=` argument makes this gate fail with an
+launcher works. Removing that `env=` argument makes this check fail with an
 empty child output, not with a diagnosable error; do not "simplify" it
 away.
 
 Modes:
   - default (argv[1] = the mpirun executable, as ctest passes
-    ${MPIEXEC_EXECUTABLE}): run the whole gate at np=1.
+    ${MPIEXEC_EXECUTABLE}): run the whole check at np=1.
   - `--save-np4 <path>`: child mode, run under mpirun at np=4: evolve 20
     steps from the same IC and save the checkpoint, then exit 0.
 
@@ -115,7 +115,7 @@ def initial_condition():
 
     The value at global (i, j) depends only on (i, j), so every rank lays
     down the same global field through set_field -- there is no
-    decomposition-dependent state anywhere in the gate, at any np.
+    decomposition-dependent state anywhere in the check, at any np.
     """
     ix, iy = np.meshgrid(np.arange(NX), np.arange(NY), indexing="ij")
     u0 = (IC_MEAN
@@ -149,7 +149,7 @@ def field_bytes(solver, a=0):
 def check_bytes(what, got, ref):
     """Bit-exact byte comparison, with the first differing doubles shown.
 
-    The reference is the anchor state this gate captured; the comparison is
+    The reference is the anchor state this check captured; the comparison is
     equality of every double, never a tolerance (the binding adds no
     arithmetic -- design Fact 3).
     """
@@ -191,7 +191,7 @@ def expect_refusal(model_name, path, required, what):
 
     Asserts the mapped RuntimeError AND that its message contains every
     string in `required` -- a refusal for the wrong reason (unreadable
-    file, wrong grid) must not pass as the refusal this gate is about.
+    file, wrong grid) must not pass as the refusal this check is about.
     """
     grid, model, solver = make_solver(model_name)
     message = None
@@ -291,7 +291,7 @@ def leg_b(mpirun, ck_np4, bytes_after_20, time_after_20):
             "stdout:\n{3}\nstderr:\n{4}".format(
                 NP_CHILD, exc.returncode, " ".join(child_cmd), exc.stdout,
                 exc.stderr))
-    # Captured so mpirun's warnings never pollute this gate's stdout; the
+    # Captured so mpirun's warnings never pollute this check's stdout; the
     # child's output is printed only when it fails (above).
     print("GOLD checkpoint.np4_child exit 0 (np={0}, output captured)"
           .format(NP_CHILD))
@@ -335,7 +335,7 @@ def run_child(path):
 
 
 def run_gate(argv):
-    """The default mode: the whole gate, at np=1."""
+    """The default mode: the whole check, at np=1."""
     if len(argv) != 2:
         print("usage: {0} <path-to-mpirun>".format(argv[0]),
               file=sys.stderr)
@@ -356,7 +356,7 @@ def run_gate(argv):
         alouette.init()
         require(
             alouette.size() == 1,
-            "this gate drives the np=1 reference in-process and launches "
+            "this check drives the np=1 reference in-process and launches "
             "its own np=4 child under mpirun, so it must run at np=1 "
             "(ctest registers it without mpirun); got size() = {0}".format(
                 alouette.size()))
@@ -387,7 +387,7 @@ def run_gate(argv):
 
 
 def main(argv):
-    """Dispatch child mode or the full gate."""
+    """Dispatch child mode or the full check."""
     if len(argv) > 1 and argv[1] == "--save-np4":
         if len(argv) != 3:
             print("usage: {0} --save-np4 <checkpoint-path>".format(argv[0]),

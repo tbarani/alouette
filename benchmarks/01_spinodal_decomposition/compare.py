@@ -44,7 +44,7 @@ REF = os.path.join(HERE, "reference_pfhub_1a.json")
 EARLY = [0, 1, 5]
 ## Sample times once coarsening has started, compared against the spread.
 MID = [10, 20, 100, 200]
-## Sample times in the chaotic regime, reported but not gated.
+## Sample times in the chaotic regime, reported but not checked.
 LATE = [500, 1000, 2000, 3000, 10000]
 
 ## Relative tolerance against the reference median in the early window.
@@ -129,11 +129,11 @@ def covering(curves, t):
 def main():
     r"""Compare a benchmark 01a CSV against the PFHub reference curves.
 
-    The early window is gated at \ref EARLY_TOL against the reference median;
+    The early window is checked at \ref EARLY_TOL against the reference median;
     the mid and late windows are only reported, because there the reference
     codes themselves diverge.
 
-    \return 0 when the early-window gate passes, 1 otherwise.
+    \return 0 when the early-window check passes, 1 otherwise.
     """
     csv_path = sys.argv[1] if len(sys.argv) > 1 else "alouette_1a.csv"
     ts, F = load_alouette(csv_path)
@@ -165,7 +165,7 @@ def main():
                  "inside" if inside else "OUTSIDE"))
         return rel_med, inside
 
-    print("early window (linear regime; the codes agree, so this is gated at "
+    print("early window (linear regime; the codes agree, so this is checked at "
           "%.0f%%):" % (EARLY_TOL * 100))
     for t in EARLY:
         if t <= ts[-1]:

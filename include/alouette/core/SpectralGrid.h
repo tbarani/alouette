@@ -4,28 +4,6 @@
  * \file SpectralGrid.h
  * \brief SpectralGrid: extents + wavenumbers.
  * \author Tommaso Barani
- *
- * The grid is 3D; a 2D problem is Nz = 1 (a single plane), exactly as heFFTe
- * models it (`heffte::fft2d` is an alias of `heffte::fft3d`). For Nz = 1 the
- * kz component is identically zero and every expression below reduces to the
- * M0/M1 2D form, so the 2D results stay bit-identical.
- *
- * Wave numbers follow the standard c2c convention on [0, L) with periodic
- * boundary conditions:
- *
- *   k_i = 2π/L * n,  n = 0, 1, ..., N/2-1, -N/2, -N/2+1, ..., -1
- *
- * Layout: axis 0 is the fast/contiguous index, then 1, then 2.
- *
- * This header is backend-agnostic: the spectral buffer is a
- * Field<std::complex<double>> and the pointwise kernels go through
- * Runtime::for_each_3d.
- *
- * M2 adds `ox0` / `oy0` / `oz0`: the GLOBAL index of this rank's local (0,0,0)
- * entry. A caller holding a local index therefore has to ask for the
- * wavenumber at `ox0 + i` etc., which is exactly what `ksq(...)` and
- * `kx_at(...)` do. On a single rank the offsets are 0 and every expression
- * reduces to the serial form.
  */
 #pragma once
 

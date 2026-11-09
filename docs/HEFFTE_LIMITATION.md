@@ -58,7 +58,7 @@ runs on the real box but the y and z passes reshape the HALVED spectral box
 np <= min( Ny·Nz , (Nx/2+1)·Nz , (Nx/2+1)·Ny )
 ```
 
-which for 2D collapses to `min(Ny, Nx/2+1)` — tighter than c2c's `min(Nx, Ny)`
+which for 2D collapses to `min(Ny, Nx/2+1)`, tighter than c2c's `min(Nx, Ny)`
 whenever `Nx/2+1 < Ny`. The backend enforces it (with that formula in the
 refusal message) on BOTH the real and the spectral box lists, refuses
 `pgrid[0] != 1` (x is never split under r2c, so `outbox_low == inbox_low` and
@@ -120,7 +120,7 @@ layout.
   256. For a *thin* grid, the case that actually hurt, `512 × 512 × 32` now
   admits 16384 ranks instead of 32.
 * 2D gains nothing, and cannot: the bound is `min(Nx, Ny)`.
-* **The ≥1024-rank weak-scaling gate** remains open for the hardware reason
+* **The ≥1024-rank weak-scaling check** remains open for the hardware reason
   alone. It still must not be claimed: there is no machine here with that many
   cores, and this box has 4.
 

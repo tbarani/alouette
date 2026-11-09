@@ -4,91 +4,6 @@
  * \file MechanicsCell.cxx
  * \brief The M5 steady tensor cell solver: the implementation.
  * \author Tommaso Barani
- *
- * The driver runs the direct (basic) Lippmann-Schwinger fixed point in
- * STRAIN form (Willot 2015 eq. 9) on the same c2c pencil decomposition as
- * the rest of the code (2D is `Nz = 1`, generalized plane strain, all six
- * components carried):
- *
- * \verbatim
- *   sigma^k  = C(x) : eps^k                       (the law, pointwise)
- *   tau^k    = sigma^k - (C0 : eps^k)             (real, pointwise)
- *   eps_hat  = E-mode at k = 0 - G'0 * tau_hat    (six FFT pairs)
- *   eps^k+1  = IFFT(eps_hat)                      (real)
- * \endverbatim
- *
- * The structure deliberately mirrors M4's ThermalCell.cxx (the
- * sibling-mirroring discipline): backend first, the slab from the backend's
- * inbox (the only authority on it, the M2 rule), the operator's own
- * offset grid, the reference midpoint resolved before the operator consumes
- * it, the defensive re-transform at the top of solve(), the monitor BEFORE
- * the operator application, the operator's k = 0 zeroing followed by the
- * E-mode injection, and the Anderson branch that re-transforms the mixed
- * iterate. The physics-free shared plumbing (the real/complex embedding, the
- * mean-mode injection, the global reductions, the unit-load validation)
- * lives in core/CellSupport.h, extracted from M4 by user direction.
- *
- * Five pieces of bookkeeping are load-bearing, and each is called out at the
- * site that depends on it:
- *
- * - **The k = 0 mode carries the applied load.** The transform pair is the
- *   house real-input pair (both kinds share the convention: the forward
- *   transform is UNNORMALISED and the inverse applies the GLOBAL
- *   `1/(Nx*Ny*Nz)`, docs/DESIGN_R2C.md fact 4). The DC
- *   value of a real field is therefore `eps_hat(0)/Ntot`, so the unique rank
- *   that owns mode `(0,0,0)` pins each component to `Ntot * E`. The Green
- *   operator zeroes `k = 0` first (its symbols divide by |k|^2), so the
- *   injection must come AFTER `apply_operator`; that ordering is what makes
- *   `<eps> = E` exact (the `m5.mean_strain` gate).
- * - **The monitor and the update share one FFT pair.** At the top of every
- *   iteration `eps_hat_` is the transform of the CURRENT `eps_` (the
- *   constructor's `set_applied_strain` establishes that invariant, the plain
- *   inverse re-establishes it for free, and the Anderson branch re-transforms
- *   the mixed iterate explicitly), so
- *   `residual_norm2_local(eps_hat_, tau_hat_)` measures the residual of one
- *   and the same iterate.
- * - **There is NO real-space stencil anywhere in this driver.** Under the
- *   voxel-centered constitutive sampling (docs/DESIGN_M5_ELASTICITY.md
- *   section 3(b), v3 -- the laminate exactness theorem) the law is pointwise
- *   at voxel centres and the monitor is spectral, so no face precompute, no
- *   halo exchange and no multi-axis decomposition refusal appear here: M4's
- *   single-axis restriction was a halo limitation (its D9) and does not
- *   apply to the tensor path. A multi-axis decomposition is supported for
- *   free, because every spectral quantity already carries its global-mode
- *   offsets.
- * - **Reductions are global, never per-rank** (house rule 8): every mean is
- *   a serial loop over the local slab followed by one `MPI_Allreduce`, via
- *   `core::cell::global_mean` / `global_minmax`. Nothing accumulates inside
- *   a Kokkos parallel loop (which would race on the accumulator).
- * - **The forward transform takes the real field directly** (docs/
- *   DESIGN_R2C.md D3): `FftBackend::forward` is real-in/complex-out, so no
- *   embed staging slot is needed any more. The correction scratch
- *   `corr_hat_` is only the operator's spectral output.
- * - **The Newton driver's sign, resolved once (D13).** `apply_operator`
- *   returns MINUS the strain Green operator's action: the classical
- *   basic-scheme form is `eps = E - Gamma : tau`, and the header's
- *   fixed-point line `eps_hat = E-mode - G'0 tau_hat` names `G' = Gamma`,
- *   with the operator's own minus already inside `apply`. The Newton
- *   residual is therefore
- *   \verbatim
- *     F(eps) = eps - E + G' tau = eps - (apply(tau) + E-mode),
- *   \endverbatim
- *   and `symbol()` transcribes apply_operator's per-mode matrix, i.e.
- *   `S_hat = -G'hat`, so the per-mode Newton system is
- *   \verbatim
- *     (I - symbol (K - C0)) delta_hat = -F_hat.
- *   \endverbatim
- *   The sign is load-bearing and every flip of it still looks plausible on
- *   a uniform state: the scratch rehearsal measures the resolved form
- *   (one-step exactness on a homogeneous fixture) against the flipped one
- *   (a step that barely reduces the residual), which is why the resolution
- *   is recorded here, once, next to the driver that consumes it.
- *
- * There is no dealiasing (M5 D5, inherited from M4): the fixed point IS the
- * definition of the discrete problem, so the 2/3 rule would silently change
- * which problem is solved. The two constructors share one construction path;
- * because the frozen header declares no private init helper, that path lives
- * in the anonymous-namespace Skeleton/Workspace builders below.
  */
 #include "alouette/homogenization/mechanics/MechanicsCell.h"
 
@@ -862,7 +777,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
   const std::array<int, 3> low = fft_->outbox_low();
 
   // The same defensive re-transform as solve(): strain(int) is writable and
-  // the gate fixtures deliberately start from a noisy iterate, so eps_hat_
+  // the check fixtures deliberately start from a noisy iterate, so eps_hat_
   // (the monitor's strain input) must be re-established BEFORE the first law
   // evaluation, or the monitor and the polarisation would describe two
   // different iterates.
@@ -956,7 +871,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     // apply_operator just ran (GreenOperator.cxx's one source of truth), so
     // the Newton system cannot drift from the operator that defines the
     // fixed point. The six unit-vector probes make symbol() the dominant
-    // per-mode cost -- an accepted v1-homogeneous-scope cost (the gate
+    // per-mode cost -- an accepted v1-homogeneous-scope cost (the check
     // fixtures are small; per-mode assembly economics are the v2
     // Newton-Krylov's problem, note section 9).
     double d[36];
@@ -1049,7 +964,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
                       static_cast<double>(Nz_);
 
   // The iterate is writable through strain(int): a caller that perturbed it
-  // (the gates' noisy initial condition) leaves eps_hat_ stale -- it is still
+  // (the checks' noisy initial condition) leaves eps_hat_ stale -- it is still
   // the transform of the PRE-perturbation iterate, and the first monitor
   // reading would then mix two different states. Re-establish the invariant
   // defensively (six forward transforms, once per solve): the monitor and the
@@ -1159,7 +1074,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
 /**
  * \brief The iterate along one component, writable (initial conditions).
  *
- * The gate fixtures deliberately start from a NOISY iterate so a solve
+ * The check fixtures deliberately start from a NOISY iterate so a solve
  * must CONVERGE to the answer rather than start on it (the m4
  * noisy-iterate discipline, declared in MechanicsCell.h). Write the
  * initial condition BEFORE solve().
@@ -1205,7 +1120,7 @@ void MechanicsCell::assemble_polarisation() {
  *
  * `apply_operator` zeroes `k = 0` itself (the symbols divide by |k|^2), so
  * the injection comes AFTER it: that ordering is what makes `<eps> = E`
- * exact (the `m5.mean_strain` gate). `inject_mean_mode` lets the unique rank
+ * exact (the `m5.mean_strain` check). `inject_mean_mode` lets the unique rank
  * owning global mode (0,0,0) write `Ntot * E` into every component.
  */
 void MechanicsCell::apply_operator_with_E_mode() {
@@ -1247,7 +1162,7 @@ void MechanicsCell::run_fft_pair() {
  * Both are GLOBAL reductions (house rule 8). `mean_stress(a)` is the
  * effective-stiffness column entry `C*_{a,(kl)}` of the applied unit load,
  * and `mean_strain(a)` must equal `E_[a]` to roundoff at the fixed point
- * (the `m5.mean_strain` gate reads it).
+ * (the `m5.mean_strain` check reads it).
  */
 void MechanicsCell::compute_means() {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *

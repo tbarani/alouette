@@ -3,7 +3,7 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file binding_contract.py
-\brief M8 gate 1 (m8.binding_contract): the Python binding's contract --
+\brief M8 check 1 (m8.binding_contract): the Python binding's contract --
        the init-required guard, the exception mapping, the live zero-copy
        view, the byte-exact scatter/gather round trip, keep_alive, and the
        strict finalize().
@@ -25,7 +25,7 @@ C++ contract, not "what the code printed last time":
     ValueError / IndexError / RuntimeError, never as a silent truncation;
   - set_field refuses any NON-3-D input (0-D, 1-D, 2-D, 4-D) with a
     ValueError naming the actual rank, raised BEFORE any shape access, and
-    leaves the field unchanged (F10 of docs/CODE_AUDIT_2026-10-18.md: the
+    leaves the field unchanged (F10 of the 2026-10-18 audit: the
     binding used to read u.shape(0..2) first, so a 0-D/1-D/2-D input died
     inside the shape access and a 4-D input got a bogus 3-tuple message);
   - a valid but non-contiguous 3-D input is still accepted (the scatter
@@ -47,16 +47,16 @@ ThermalPhaseField surface, then dropping EVERY live object and the final
 finalize) must run last. unittest's alphabetical method ordering cannot
 express either, so this is an ordered program with a check() helper that
 prints one `ok`/`FAIL` verdict per line; the summary is the last line and a
-non-zero exit status is the verdict (HANDOVER_M8.md sec 5 gate 1).
+non-zero exit status is the verdict (HANDOVER_M8.md sec 5 check 1).
 
 ORDERING NOTE (the work order's): groups 12 (refusal), 13 and 14 all run
-BEFORE the final finalize(), so the whole gate needs exactly one
+BEFORE the final finalize(), so the whole check needs exactly one
 init/finalize cycle. There is no re-init path: Kokkos 4.7 refuses
 re-initialisation after finalize (measured: "Kokkos::initialize() has
 already been called", SIGABRT), so the script must never need a second one.
 
-SHUTDOWN SAFETY OF THE GATE ITSELF. If the strict finalize() does NOT
-refuse with live Solver objects -- the exact contract this gate checks --
+SHUTDOWN SAFETY OF THE CHECK ITSELF. If the strict finalize() does NOT
+refuse with live Solver objects -- the exact contract this check verifies --
 then the runtime is already down while objects that hold Kokkos views are
 still alive, and destroying them at interpreter teardown is
 Kokkos-view-after-finalize UB (measured: SIGABRT, exit 134). That crash
@@ -74,7 +74,7 @@ import numpy as np
 import alouette
 
 # The one configuration every check below uses: spinodal_ch on a 32x32,
-# L = 2*pi plane at dt = 0.01. Small enough to run in the gate's 120 s
+# L = 2*pi plane at dt = 0.01. Small enough to run in the check's 120 s
 # timeout many times over, large enough that the position-sensitive
 # scatter/gather round trip is not degenerate.
 NX = 32
@@ -148,7 +148,7 @@ def expect_raises(exc_type, fn, label, msg_all=()):
 
 
 def finish():
-    """Print the gate's summary and exit (0 on PASS, non-zero on FAIL)."""
+    """Print the check's summary and exit (0 on PASS, non-zero on FAIL)."""
     if _failures:
         print("FAIL: m8.binding_contract -- {0} of {1} checks failed:".format(
             len(_failures), _checks), flush=True)
@@ -204,7 +204,7 @@ except Exception as exc:
 
 rank = alouette.rank()
 check(rank == 0, "rank() == 0",
-      "rank() returned {0}; this gate is run without mpirun".format(rank))
+      "rank() returned {0}; this check is run without mpirun".format(rank))
 size = alouette.size()
 check(size == 1, "size() == 1",
       "size() returned {0}; the ctest entry runs without mpirun".format(size))
@@ -257,7 +257,7 @@ expect_raises(ValueError, lambda: solver.set_field(0, np.zeros((NX, NY, NZ))),
               msg_all=("(32, 32, 1)", "(Nz, Ny, Nx)"))
 
 # --- 7b. set_field refuses a non-3-D input BEFORE touching its shape --------
-# F10 (CODE_AUDIT_2026-10-18): the binding read u.shape(0..2) before checking
+# F10 (the 2026-10-18 audit): the binding read u.shape(0..2) before checking
 # u.ndim(), so a 0-D/1-D/2-D input died inside the shape access (a
 # deterministic IndexError on pybind11 3.x: "invalid axis: N (ndim = N)";
 # garbage or UB on older pybind11) instead of the documented ValueError, and

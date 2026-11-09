@@ -3,11 +3,11 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file env_pairing.py
-\brief M8.0 env_pairing gate: the stub module imports under the env Python
+\brief M8.0 env_pairing check: the stub module imports under the env Python
        and round-trips a numpy array. Catches ABI drift on env changes.
 \author Tommaso Barani
 
-This is the permanent, cheapest possible M8 gate. It pins the measured
+This is the permanent, cheapest possible M8 check. It pins the measured
 pairing (pybind11 3.0.4 x Python 3.14.5 x gcc 13.3, first probed in
 /tmp/opencode/m8probe/ and now built in-tree) so a spack env change that
 breaks it fails here instead of at the first real binding call. The real

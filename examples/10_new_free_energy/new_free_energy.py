@@ -1,52 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file new_free_energy.py
-\brief Example 10 through the Python binding: the CONSUMER side of a new
-       free-energy declaration -- the registry sees it, and the model runs.
-\author Tommaso Barani
+# \file new_free_energy.py
+# \brief Example 10 through the Python binding: the CONSUMER side of a new
+#       free-energy declaration -- the registry sees it, and the model runs.
+# \author Tommaso Barani
 
-WHAT THIS SHOWS
----------------
-`regular_solution_ch.json` declares the regular-solution (logarithmic)
-Cahn-Hilliard free energy of example 05. The C++ example demonstrates the
-PRODUCER side (validate with `--check`, copy the JSON into
-`free_energies/`, rebuild); this mirror demonstrates the CONSUMER side,
-which is all Python can be part of:
-
-    model_names() -- every name this build can construct, straight from
-    the generated registry -- and, when the declaration is present,
-    the same seven-step run through `alouette.Model(name)`.
-
-ADDING A NEW FREE ENERGY IS STILL A BUILD-TIME STEP
----------------------------------------------------
-Python cannot define a model. The declaration only becomes selectable
-after it is copied into `free_energies/` and the tree is rebuilt
-(src/CMakeLists.txt re-globs the directory and regenerates the registry).
-Python-defined models are M8b, deliberately out of scope. When the
-declaration is NOT in this build's registry, this script prints the two
-adoption steps and then exercises the SAME consumer path with a model
-this build does have, so the registry-driven run is still demonstrated;
-it exits 0 either way. That is a property of the BUILD, not of the run.
-
-A NOTE ON THE INITIAL CONDITION
--------------------------------
-The declaration carries NO `initial_condition` block. The data-driven
-example's generic fallback is noise around 0, and this free energy is
-defined on 0 < phi < 1 (log(phi)), so the fallback would walk onto the
-boundary. This mirror seeds phi = 0.5 +/- 0.05 explicitly, which is
-inside the spinodal (f''(1/2) = 4T - 2 Omega = -0.8 < 0); it is the
-difference the C++ example's README warns about -- the initial condition
-is physics and belongs with the physics.
-
-RUN IT (from the repository root, with the spack-env Python)
------------------------------------------------------------
-    export PYTHONPATH=$PWD/build/python
-    OMP_NUM_THREADS=1 python examples/10_new_free_energy/new_free_energy.py 500
-
-argv[1] is a step-count override (default 500, the C++ workflow's count).
-"""
 import json
 import sys
 

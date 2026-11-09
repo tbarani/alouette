@@ -2,63 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_symmetry.cxx
- * \brief M4 gate `m4.symmetry`: the computed effective-conductivity matrix
+ * \brief M4 check `m4.symmetry`: the computed effective-conductivity matrix
  *        is symmetric to the solve's own residual bound -- the asymmetry
  *        between the cross terms is a RESIDUAL effect, not a roundoff one.
  * \author Tommaso Barani
- *
- * Fixture (serial, np = 1): Willot's 2D disk inclusion at 25 % area
- * fraction. Nx = Ny = 64, Lx = Ly = 64 (h = 1), disk centred (32, 32) with
- * radius `64 sqrt(0.25/pi)`, matrix lambda1 = 1.0 and inclusion
- * lambda2 = 100.0 (contrast 100). Cells are centred at (i + 0.5, j + 0.5),
- * so the domain [0, 64] x [0, 64] has its geometric centre exactly at the
- * prescribed (32, 32). The solve controls are pre-registered by
- * docs/DESIGN_M4_HOMOGENIZATION.md section 6 (the `m4.symmetry` row):
- * eta_tol = 1e-8, max_iter = 20000, symmetry constant C = 10.
- *
- * Why symmetry, and why its tolerance is tied to eta: ThermalCell's face
- * network is a symmetric conductance matrix, so the EXACT discrete response
- * lambda* is symmetric (design note section 3(d), self-adjointness). The
- * fixed-point iteration converges TO that exact discrete fixed point, so the
- * asymmetry left in the computed lambda* is set by how far the last iterate
- * still is from the fixed point -- the residual monitor eta -- not by
- * floating-point roundoff. The gate is
- *
- * \verbatim
- *   |lam_yx - lam_xy| <= C * eta_final * lambda2 ,
- * \endverbatim
- *
- * with C = 10 pre-registered (the named constant kSymmetryC) and pinned
- * AFTER MEASUREMENT, as design note sections 6 and 8 require ("the symmetry
- * constant C is mine; the first measured run pins each, and the pinning is
- * recorded where the gate is defined"). This test prints the measured ratio
- * `|lam_yx - lam_xy| / (eta_final * lambda2)` at full precision beside the
- * gate limit, so that pinning can be recorded in this header after the first
- * run. Every reported quantity -- the four lambda* entries, the asymmetry,
- * eta_final, the ratio -- is printed with `%.17g`.
- *
- * The sweep is the documented protocol: solve() writes ONE column of the
- * lambda* matrix (the applied load's axis), so the 2x2 matrix is assembled
- * from two loads, E = e_x then E = e_y, each starting from a NOISY iterate
- * (the exemplar's helper, tests/test_m4_laminate_2d.cxx; the design note's
- * rule for every M4 gate is that the iteration must FIND the equilibrium
- * rather than start on it). eta_final is the LAST solve's residual(), which
- * is the one the gate consumes.
- *
- * RECORDED, not gated: the fixture's x/y anisotropy
- * `|lam_xx - lam_yy| / lam_xx`. The rasterised disk is not the continuum
- * disk, so its discrete effective tensor need not be isotropic; that number
- * is a property of the fixture's raster rule, not of the solver, and a
- * different raster rule is a different fixture -- hence record, never
- * compare. For THIS raster the radius test is symmetric when i and j are
- * swapped and the centre sits on the diagonal, so the exact discrete
- * response is transpose-symmetric and the printed number is a second,
- * independent read-out of the same convergence the gate above measures.
- *
- * Registered serial (np = 1), like the laminate gate: the fixture field is
- * the whole 64 x 64 voxel grid, which is this rank's slab only at np = 1; at
- * np > 1 the constructor refuses the shape loudly instead of misindexing
- * silently. Cross-rank behaviour is the `m4.rank_invariance_*` gates' job.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -116,7 +63,7 @@ constexpr double kPi = 3.141592653589793;
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through the gold::* helpers
  * (computed AND limit/reference printed); this helper carries only the
@@ -199,7 +146,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * Order matters: set_applied_gradient resets eps to E and clears the
  * Anderson history, so the noise must follow it. The noisy start is what
  * forces the iteration to FIND the solution rather than start on it (design
- * note section 6's rule for every M4 gate).
+ * note section 6's rule for every M4 check).
  *
  * \param cell  The solver (constructed; the load's matrix column is written
  *              in place by solve()).
@@ -226,7 +173,7 @@ static int load_solve_noisy(alouette::homogenization::thermal::ThermalCell& cell
 }
 
 /**
- * \brief Test body: fill the disk fixture, sweep the two unit loads, gate the
+ * \brief Test body: fill the disk fixture, sweep the two unit loads, check the
  *        cross-term asymmetry, record the fixture's anisotropy.
  * \return 0 on success, non-zero if any check failed.
  */
@@ -275,21 +222,21 @@ static int run() {
   std::printf("     lam_xy = %.17g   lam_yy = %.17g\n", lam_xy, lam_yy);
   std::printf("   |lam_yx - lam_xy| = %.17g\n", asymmetry);
   std::printf("   eta_final (last solve, E = e_y) = %.17g\n", eta_final);
-  std::printf("   lambda2 (the gate's scale) = %.17g\n", kLam2);
-  std::printf("   C (pre-registered) = %.17g   gate limit C*eta*lambda2 = "
+  std::printf("   lambda2 (the check's scale) = %.17g\n", kLam2);
+  std::printf("   C (pre-registered) = %.17g   check limit C*eta*lambda2 = "
               "%.17g\n",
               kSymmetryC, gate_limit);
   std::printf("   MEASURED RATIO |dlam| / (eta_final * lambda2) = %.17g   "
               "(recorded for pinning C)\n",
               ratio);
   std::printf("   anisotropy |lam_xx - lam_yy| / lam_xx = %.17g   (recorded, "
-              "not gated)\n",
+              "not checked)\n",
               anisotropy);
 
-  // THE GATE. Self-adjointness leaves the asymmetry residual-bounded
+  // THE CHECK. Self-adjointness leaves the asymmetry residual-bounded
   // (design note section 3(d)), so the bound is C * eta_final * lambda2;
   // check_le is the property shape (computed <= limit, one-sided). The other
-  // reported quantities are gold::record lines -- visible, not gated.
+  // reported quantities are gold::record lines -- visible, not checked.
   failures +=
       gold::check_le("m4.symmetry.asym_le_C_eta_lam2", asymmetry, gate_limit);
 

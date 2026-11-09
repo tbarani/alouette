@@ -5,17 +5,6 @@
  * \brief AdamsBashforthMoulton: Marlin's AB/AM scheme, available but NOT the
  *        default.
  * \author Tommaso Barani
- *
- * Derives from StabilizedSemiImplicit and overrides ONLY apply_update: the stiff
- * linear term stays implicit (/(1 - h*L)) and the nonlinear term gets the
- * standard AB/AM multistep weights. It is FIRST ORDER regardless of
- * predictor_order, because the backward-Euler linear term caps the order
- * (measured: AB1/AB2/AB3 dt-halving ratios all about 2.0) -- which is why Marlin
- * runs these cases with substeps = 2000.
- *
- * The extrapolation history is deliberately NOT checkpointed; a restart falls
- * back to AB1 (measured deviation 1.44e-04). The default single-step scheme
- * restarts bit-for-bit.
  */
 #include "alouette/time/AdamsBashforthMoulton.h"
 
@@ -38,7 +27,7 @@ namespace {
 // F04: the first AB5 weight is 1901/720. It was transcribed as 190/720, which
 // made the row sum to -991/720 instead of 1, so a constant forcing was
 // integrated as -1.3764*h. Every other entry of every row was checked against
-// the standard table. The constant-forcing and Lagrange-reference gates in
+// the standard table. The constant-forcing and Lagrange-reference checks in
 // tests/test_abm.cxx pin this for all five orders.
 constexpr double kBeta[AdamsBashforthMoulton::kMaxOrder]
                       [AdamsBashforthMoulton::kMaxOrder] = {

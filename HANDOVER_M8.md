@@ -12,7 +12,7 @@ Decisions already taken by the owner (do not re-litigate):
 1. **Phased execution with review stops.** M8.0 → user review → M8.1 → user review →
    M8.2 + close-out → user review. Do not start a phase before the previous one is
    reviewed.
-2. **Gate C fixture:** a `uniform` `initial_condition` block is added to
+2. **Check C fixture:** a `uniform` `initial_condition` block is added to
    `free_energies/mms_ch.json` (the manufactured source drives non-trivial, dt-sensitive
    dynamics from a uniform state, which a plain-CH uniform IC cannot).
 3. **You run the spack env mutation yourself** (exact commands below).
@@ -50,7 +50,7 @@ may have moved, but do not rebuild this knowledge from scratch.
   `*.py` is **not** parsed; still open every `.py` with the house header
   (`\file`, `\brief`, `\author Tommaso Barani` in a docstring, after the SPDX lines).
 - **`scripts/verify_vti.sh` is self-contained:** it uses `/usr/bin/python3` with the
-  system VTK, NOT the spack env. Gate E just shells out to it.
+  system VTK, NOT the spack env. Check E just shells out to it.
 - **The two C++ contract tests you extend exist:**
   `tests/test_runtime_contract.cxx` (ctest `runtime.init_contract`),
   `tests/test_field_contract.cxx` (ctest `field.access_contract`).
@@ -120,7 +120,7 @@ work around it** (design note §7).
 - `option(ALOUETTE_BUILD_PYTHON "Build the Python bindings" ON)`.
 - `find_package(Python3 COMPONENTS Interpreter Development.Module)` and
   `find_package(pybind11 CONFIG)`.
-- **Degrade semantics are the gate's point:** option default ON + pybind11 absent →
+- **Degrade semantics are the check's point:** option default ON + pybind11 absent →
   `STATUS` message + Python tests not registered (a C++-only checkout stays green);
   explicit `-DALOUETTE_BUILD_PYTHON=ON` + absent → `FATAL_ERROR`. "Silently skipped" can
   never masquerade as "passed". Verify BOTH branches: configure a second build dir with
@@ -238,7 +238,7 @@ no pytest** (numpy is already a module dependency and is fine).
   branch only around the use of return values, never around the calls* — the collective
   methods are named; and `OMP_NUM_THREADS=1` under `mpirun`.
 
-**Gates (design §5 gives each gate's defensible reference; A and B/C here, D–G in M8.2):**
+**Checks (design §5 gives each check's defensible reference; A and B/C here, D–G in M8.2):**
 
 1. **`m8.binding_contract`** — import; `model_names()` equals the `name` fields of
    `free_energies/*.json` (read the source dir); unknown model raises AND lists;
@@ -250,8 +250,8 @@ no pytest** (numpy is already a module dependency and is fine).
    (the base object keeps it alive); the init-required rule; `finalize()` refuses while
    objects are live, naming them; exception mapping behaves (ValueError/IndexError).
 2. **`m8.serial_equivalence`** — a purpose-built C++ anchor driver
-   (`tests/test_m8_anchor.cxx`, a normal target but NOT its own gate — the comparison is
-   the gate, and it lives in the Python test): spinodal_ch AND gp_fixture, 64×64, L = 2π,
+   (`tests/test_m8_anchor.cxx`, a normal target but NOT its own check — the comparison is
+   the check, and it lives in the Python test): spinodal_ch AND gp_fixture, 64×64, L = 2π,
    small dt, a fixed step count, **uniform IC written via `host(i,j)`**, printing final
    mean, L2, Lyapunov and a **position-sensitive moment** `m1 = Σ u·(i + j·Nx)` as `%a`
    hexfloat. The Python test subprocess-runs the anchor, drives the identical problem
@@ -270,8 +270,8 @@ no pytest** (numpy is already a module dependency and is fine).
    grid 64×64 / 2π, uniform 0.3 via `set_field`); compare the final Lyapunov and field
    means against the CLI's printed `%.12g` values **to print precision (rel ≤ 1e-11,
    no looser)**; record the Python energy curve at sampled steps as a CSV artifact (the
-   live CLI comparison is the gate; matplotlib stays an optional demo). Add a
-   **non-stationarity guard**: assert the state actually moved, so the gate cannot
+   live CLI comparison is the check; matplotlib stays an optional demo). Add a
+   **non-stationarity guard**: assert the state actually moved, so the check cannot
    silently degenerate to a stationary-IC vacuous pass.
 
 ctest wiring pattern for all Python tests (registered only when the option is ON and
@@ -280,7 +280,7 @@ ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/<script>.py`, with
 `WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}` when the script reads `free_energies/`. Tests
 write scratch via `tempfile` (keeps the tree clean). Timeouts like their C++ neighbours.
 
-**M8.1 exit (STOP for review):** gates 1–3 green at np=1; the full suite green with the
+**M8.1 exit (STOP for review):** checks 1–3 green at np=1; the full suite green with the
 option ON and OFF; Doxygen warning-clean; zero warnings; the two core-side changes merged
 earlier and pinned.
 
@@ -298,7 +298,7 @@ earlier and pinned.
   solver alive (it borrows the solver's fields) and any model registered via
   `add_derived(name, model)`.
 
-- **Gate 4 `m8.rank_invariance_{1,2,4}`** — ctest gives no ordering guarantee, so wire
+- **Check 4 `m8.rank_invariance_{1,2,4}`** — ctest gives no ordering guarantee, so wire
   the np=1 entry with `FIXTURES_SETUP(m8_np1_anchor)` (it writes the global field `.npy`
   + the anchor scalars under `build/tests/m8_np1/`), and the np=2/4 entries with
   `FIXTURES_REQUIRED(m8_np1_anchor)`, all through `${ALOUETTE_MPIRUN}`. In the np>1
@@ -311,14 +311,14 @@ earlier and pinned.
   Grid 64×64 at np=4 is legal (2D ceiling `min(Nx, Ny)`); `OMP_NUM_THREADS=1` comes
   inside `ALOUETTE_MPIRUN`.
 
-- **Gate 5 `m8.io_from_python`** — np=1 and np=4: gp_fixture, a series with the solver
+- **Check 5 `m8.io_from_python`** — np=1 and np=4: gp_fixture, a series with the solver
   fields plus `add_derived("mu", model)`, frames at sampled steps; assert the derived
   `mu` is **fresh in every frame** (frame 1's `mu` against frame 1's state — mirrors
   `io.derived_field`); then run `scripts/verify_vti.sh` on the output directory
   (subprocess; it brings its own system Python + VTK). np=4 writes the `.pvti` mosaic;
   the script picks the reader — that is precisely its tested job.
 
-- **Gate 6 `m8.checkpoint_from_python`** — np=1: save, continue, **identical continuation**
+- **Check 6 `m8.checkpoint_from_python`** — np=1: save, continue, **identical continuation**
   (hex); then the cross-np leg mirroring `tests/test_checkpoint.cxx`: the script
   subprocess-runs `${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 4 cmake -E env
   PYTHONPATH=... python <self> --save` (shelling out to mpirun is the established
@@ -326,7 +326,7 @@ earlier and pinned.
   reference. Refusals: a checkpoint holding a different model is refused — assert the
   mapped exception.
 
-- **Gate 7 `m8.embedding_contract`** — the four exit paths of design §4.4, each in a
+- **Check 7 `m8.embedding_contract`** — the four exit paths of design §4.4, each in a
   subprocess (`python -c` snippets) so exit behavior is observable: (a) mpi4py
   initialises MPI, then `alouette.init()` no-ops and a following `finalize()` tears down
   nothing it does not own; (b) interpreter exit with nothing live → clean (no hang, no
@@ -338,10 +338,10 @@ earlier and pinned.
 
 - `docs/DESIGN_M8_PYTHON.md`: flip the status line; add an **executed outcome** section
   (measured facts: the version pairing outcome from M8.0, any deviations — none
-  expected — and the gate results), matching the house convention of
+  expected — and the check results), matching the house convention of
   `DESIGN_THERMAL_LATENT_SIGN.md` §10.
 - `docs/DEVELOPMENT_PLAN.md` §M8: mark executed per the house convention (check how M3's
-  closure is recorded); exit gate checked.
+  closure is recorded); exit check confirmed.
 - `docs/README.md`: flip the `DESIGN_M8_PYTHON.md` row from *proposed* to its new status.
 - `README.md`: a Python section — what ships, the SPMD `mpirun` idiom, `PYTHONPATH=
   build/python`, env Python only, system Python unsupported, no pip.
@@ -352,7 +352,7 @@ earlier and pinned.
   IC via `set_field` → steps → `OutputSeries` with a derived field → finalize) + a
   `README.md` following the seven-step skeleton of `examples/README.md`, which gains the
   index row. **No CMake target** — it is a script example; say that in its README, and
-  keep the examples disclaimer (they print, they do not gate; the gated equivalents live
+  keep the examples disclaimer (they print, they do not check; the checked equivalents live
   in `tests/python/`). Every shipped example script must be rank-safe by construction
   (design §7): the copy-paste default must be correct.
 - `docs/M3_CONFORMANCE_AUDIT.md` is **untouched** — M8 is not in its surface. The
@@ -360,9 +360,9 @@ earlier and pinned.
   anywhere** (no binding-overhead claims either — design §5: that would measure the
   script, not the solver).
 
-**M8 exit gate (contract wording):** all `m8.*` green with the option ON; the full pre-M8
+**M8 exit check (contract wording):** all `m8.*` green with the option ON; the full pre-M8
 suite green with the option OFF **and** ON; Doxygen warning-clean via `docs.doxygen_clean`;
-a Python script reproduces one C++ CLI run (gate 3).
+a Python script reproduces one C++ CLI run (check 3).
 
 ## 7. Suggested commit sequence (one logical change each; review stops between phases)
 
@@ -395,7 +395,7 @@ a Python script reproduces one C++ CLI run (gate 3).
 - No magic numbers in the binding TUs (production paths): named `constexpr`.
 - Exceptions only; pybind maps them — verify, don't assume.
 - Zero warnings under `-Wall -Wextra`; Doxygen warning-clean.
-- **Never weaken a tolerance.** The M8 gates are bit-exact by design; the only non-bit
+- **Never weaken a tolerance.** The M8 checks are bit-exact by design; the only non-bit
   comparisons are the CLI-print comparison (12 significant digits — the print's own
   precision) and lyapunov-across-np (Allreduce ordering, documented in a comment).
 - Intended codegen changes re-record the baseline with `--update` **and say why**; for
@@ -433,7 +433,7 @@ unknown); M8.1 ≈ 1–2 sessions; M8.2 + close-out ≈ 1–2 sessions. Three re
 ## 11. Addendum (owner request, 2026-10-13): Python mirrors of the C++ examples
 
 **Task: give every C++ example in `examples/01_*` … `examples/10_*` a Python mirror.**
-The C++ examples are user-facing documentation that prints (not gates); the mirrors make
+The C++ examples are user-facing documentation that prints (not checks); the mirrors make
 the same workflows runnable through the binding, so the two front-ends stay in sight of
 each other. Example `11_python_bindings/` (already in the close-out list below) defines
 the Python example style; the mirrors follow it.
@@ -465,11 +465,11 @@ claims — mirrors print, they do not assert.
 | 09 | data-driven run | same declaration-driven run from Python |
 | 10 | new free energy | `model_names()` + a run of the declaration the example adds |
 
-**Anti-rot (this is the one new gate):** C++ examples cannot rot because they are
+**Anti-rot (this is the one new check):** C++ examples cannot rot because they are
 *build* targets; a Python script can rot silently. Add a single cheap ctest entry
 `examples.python_smoke` — registered only when `ALOUETTE_HAS_PYTHON`, working directory
 the repo root, running every mirror with its smallest knobs (short step counts, tiny
 grids via argv/env the mirrors already accept for their README examples) and asserting
-only exit codes. It is a rot alarm, not a physics gate; the mirrors keep printing rather
+only exit codes. It is a rot alarm, not a physics check; the mirrors keep printing rather
 than asserting. If a mirror cannot be made cheap, exclude it from the smoke and say so
 in a comment.

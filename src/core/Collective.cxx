@@ -2,29 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file Collective.cxx
- * \brief The F07 collective-safe validation gate: the implementation.
+ * \brief The F07 collective-safe validation check: the implementation.
  * \author Tommaso Barani
- *
- * The policy, the boundary and the contract live on the declaration in
- * Collective.h. This file owns the one thing the header must not have:
- * `mpi.h` (the communicator crosses the public surface as the house's opaque
- * `void*`, reinterpreted here at the sanctioned boundary -- the same
- * convention as `Runtime::mpi_comm()` and `FftBackend`'s factories).
- *
- * Three implementation decisions are load-bearing:
- *
- * - **Determinism.** The message carriers are chosen by a rank-MIN
- *   reduction, not by "whichever rank answers first": the same inputs must
- *   produce the same refusal on every run, or a test pinned on the message
- *   text flakes.
- * - **Two-step, not a fixed-size pack.** The message length is broadcast
- *   first, then the characters -- a reduction over a fixed buffer would
- *   either truncate or fail on a long message. The length is an `int`
- *   because `MPI_Bcast` counts are `int`; the messages here are refusal
- *   strings built a few `std::to_string`s long.
- * - **The payload buffer is ours.** The broadcast writes into a local
- *   `std::string` on every rank (the root included), never into the caller's
- *   `const` message, so no `const_cast` is needed anywhere.
  */
 #include "alouette/core/Collective.h"
 

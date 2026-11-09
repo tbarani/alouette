@@ -4,150 +4,6 @@
  * \file GreenOperator.cxx
  * \brief The tensor Green-operator symbol evaluator: the implementation.
  * \author Tommaso Barani
- *
- * The operator is Willot 2015's general modified operator (his eq. 24),
- * assembled PER LOCAL MODE from the difference symbols of the kind. This
- * file is where the physics of M5 lives, so the full derivation is
- * transcribed here, together with the traps that cost time elsewhere.
- *
- * THE SYMBOLS (physical units, M4's D6 amendment -- the per-axis 1/h is
- * kept so eps is a physical strain and C* comes out in physical units):
- *
- *   WillotHEX1  k_m = (e^{i q_m h_m} - 1) / h_m
- *                   = (2i/h_m) sin(q_m h_m / 2) e^{+i q_m h_m / 2},
- *               k*_m = conj(k_m) = (e^{-i q_m h_m} - 1) / h_m;
- *               with q_m h_m = 2 pi n_m / N_m this is exactly the gated M4
- *               scalar construction (same h_m = L_m/N_m bookkeeping, same
- *               complex assembly) -- the direct continuation of M4's
- *               WillotFD kind. (The frozen header's D2 bullet writes the
- *               pixel-unit shorthand k_i = e^{i q_i h} - 1; its D6
- *               paragraph -- and M4's gated form -- keep the 1/h, which is
- *               what is implemented here.)
- *   Continuum   k_m = i q_m, k*_m = -i q_m (the classical
- *               Moulinec-Suquet operator, the NEGATIVE CONTROL).
- *
- * THE REFERENCE ACOUSTIC TENSOR (C0 isotropic, lambda0/mu0):
- *
- *   A_ik = k*_j C0_ij,kl k_l
- *        = lambda0 k*_i k_k + mu0 (delta_ik |k|^2 + k_i k*_k),
- *   |k|^2 = k . k* = sum_m |k_m|^2 (Hermitian, real positive).
- *   The BACKWARD symbol sits on the STRESS slot and the forward one on
- *   the displacement slot -- the frozen header's ONE RECORDED DEVIATION
- *   from the printed pair: Willot 2015 eq. (24) prints the TRANSPOSE
- *   bracket [k_m C0_mj,kn k*_n], and the two coincide only at
- *   lambda0 == mu0, on real-symbol modes and on 1D-support fields (the
- *   paper's own nu = 0.25 3D fixtures have lambda == mu exactly, so its
- *   measurements are blind to the difference). The frozen header records
- *   the equilibrium residual as the referee: the implemented orientation
- *   4.9e-16, the printed one 8.3e-2. The implemented assembly is the
- *   equilibrium one.
- *
- * TRAP, measured-grade: A is NOT symmetric for the complex HEX1 symbols
- * (A_pn = conj(A_np) holds, A_pn = A_np does not: k_p conj(k_n) is not
- * conj(k_p) k_n). The 3x3 solve is therefore a GENERAL Gaussian
- * elimination with partial pivoting -- never a symmetric shortcut.
- *
- * THE OPERATOR (Willot 2015 eq. 24, and the EQUIVALENT structural route
- * the frozen header prescribes). The derivation's four-index form is
- *
- *   Gamma'_(ij),(pq) = 1/4 [ k_i Ainv(j,p) k*_q + k_i Ainv(j,q) k*_p +
- *                            k_j Ainv(i,p) k*_q + k_j Ainv(i,q) k*_p ]
- *   eps_corr = - Gamma' : tau,   the contraction running over the NINE
- *                                ORDERED tensor pairs (p, q),
- *
- * with (i,j) and (p,q) Cartesian pairs, TRUE tensor shears, and Ainv the
- * inverse of A above. This file implements the header's structural route
- * -- assemble through the displacement, no stored-contraction bookkeeping
- * to get wrong:
- *
- *   b_i = sum_j k*_j tau_ij   (the FULL symmetric tau: each stored shear
- *                             component contributes to BOTH of its rows)
- *   u   = - A^{-1} b
- *   eps_corr_(ij) = ( k_i u_j + k_j u_i ) / 2.
- *
- * TRAP, measured-grade: the derivation's 1/4 form is the operator ONLY
- * when the contraction runs over the nine ORDERED pairs, where each shear
- * pair (p, q) and its transpose (q, p) contribute twice. Folded onto the
- * SIX STORED components it needs the shear-column weight
- *
- *   w = (1, 1, 1, 2, 2, 2)   for   (xx, yy, zz, xy, xz, yz);
- *
- * with uniform 1/4 the six-component form is WRONG BY 2X ON EVERY SHEAR
- * COLUMN -- the frozen header records exactly this (its apply_operator
- * brief: "the naive stored form is WRONG BY 2X", residual 0.43 against
- * 4.9e-16 for the structural route). Measured on random symmetric tau
- * across four modes and both kinds: the structural route's discrete
- * equilibrium k*_j sigma_ij = 0 (sigma = C0:eps_corr + tau) holds at
- * 5.6e-16..3.1e-15 and EQUALS the nine-pair 1/4 contraction to
- * 1.3e-16..3.6e-16 relative, while uniform 1/4 over the six stored
- * components fails the identity at |k* sigma| = 1.45..4.90 -- O(1), an
- * operator that does not solve the problem it is named after. The
- * structural route needs none of that bookkeeping, which is why it is the
- * one implemented (the header's stated reason, verbatim).
- *
- * THE k = 0 MODE maps to ZERO, explicitly, guarded BEFORE any division
- * (|k|^2 == 0): the driver injects the applied mean strain AFTER
- * apply_operator(), and that ordering is what makes `<eps> = E` exact.
- *
- * SPECTRAL BUFFER SHAPE AND THE HERMITIAN WEIGHTS (docs/DESIGN_R2C.md
- * A3/A4). The configured (nx_, ny_, nz_) are the caller's SPECTRAL extents,
- * i.e. the backend's OUTBOX: the real box for c2c, `Nx/2+1` wide along x for
- * r2c. The per-mode loops iterate those extents and form the global mode as
- * `outbox low + local`; the wave-number tables stay full length. The
- * residual monitor's L2 sum multiplies each MODE by the Hermitian weight
- * (1 at `gx = 0` and at `gx = Nx/2` for even `Nx`, 2 otherwise when
- * `half_axis() == 0`; 1 for c2c), once per mode and not per component.
- *
- * THE CONTINUUM NYQUIST CONVENTION (the control's DECLARED identity,
- * design note section 3(c); Willot 2015 eqs. 13-14): at any mode whose
- * GLOBAL index along an even axis equals N_m/2 -- q_m = pi/h_m -- the
- * classical operator does not define a valid operator (its limit is
- * direction-dependent) and is replaced by the reference COMPLIANCE
- * S = (C0)^{-1}, built the way the frozen header specifies: the STORED
- * 6x6 reference stiffness (the normal block lambda0 / lambda0 + 2 mu0,
- * the SHEAR DIAGONAL 2 mu0, the true-component storage) is inverted, so
- * every convention -- the 1/(2 mu0) shear entries included -- carries by
- * construction rather than being hand-written. Willot's symmetrization
- * (his eq. 15) is recorded as his measured-inferior alternative and is
- * NOT implemented. A negative control with an undeclared convention is
- * not a control.
- * WillotHEX1 needs NO such convention: its symbol is REAL at q_m = pi
- * ((e^{i pi} - 1)/h = -2/h), so A and Gamma' stay Hermitian there -- which
- * is exactly why the discrete operator has no Nyquist pathology.
- *
- * ON THE FLY (design note section 3(h)): the symbols are evaluated at
- * every application, per mode -- a stored 6x6 complex table would be
- * ~9.7 GB at 256^3, while the per-mode assembly is a 3x3 inverse plus a
- * fixed contraction, noise against the transforms. The global-mode rule
- * of M2 applies verbatim: a rank holding local index li owns global mode
- * grid.ox0 + li; a local-only symbol collapses the operator at np = N, the
- * single most dangerous M2 bug class and a plausible-looking one.
- *
- * SELF-CHECKS of this assembly (true by construction; the gates pin them):
- *
- * (i)  Anti-plane: at k_z = 0 the (i3),(l3) block reduces to
- *      (1/2) k_i k*_l / (mu0 |k|^2) -- the block that makes the tensor
- *      problem reduce EXACTLY to the gated M4 scalar scheme in the
- *      gradient variables g_i = 2 eps_i3 (design note section 3(a)).
- *      The structural route shows it directly: A_3k = mu0 delta_3k |k|^2
- *      at k_z = 0 (the k_3 = k*_3 = 0 terms drop out), so
- *      u_3 = -b_3/(mu0 |k|^2) and eps_corr_(i3) = k_i u_3 / 2. Mapping to
- *      the gradient variables absorbs the 1/2 -- g_corr = 2 eps_corr =
- *      -G~ tau_l3 = -G~ (mu - mu0) g_l, the M4 scalar map verbatim -- so
- *      the fixed points and lambda* coincide to the solve tolerance
- *      (never the operator entries, never bit-identity).
- * (ii) Continuum: for k = i q, A is real symmetric and the route reduces
- *      to Willot 2015's closed forms (his eqs. 8/25/39).
- * (iii) Route equivalence: the structural route equals the derivation's
- *      nine-pair 1/4 contraction to 1.3e-16..3.6e-16 relative on the
- *      measured modes, with the same equilibrium residual -- the two are
- *      one operator, and only the structural one is implemented.
- *
- * At d = 2 nothing is special-cased: Nz = 1 gives kz = 0, so the k_3
- * symbols vanish naturally and the zz row/column follow; the anti-plane
- * components (13, 23) REMAIN LIVE (generalized plane strain) and are
- * carried through the same assembly. Nothing is zeroed by hand beyond
- * what the natural symbols do.
  */
 #include "alouette/homogenization/mechanics/GreenOperator.h"
 
@@ -251,7 +107,7 @@ double sin_pi_n_over_N(int n_signed, int N) {
 //       = (2i/h_m) sin(q_m h_m/2) e^{+i q_m h_m/2}
 //   real = -2 sin^2(pi n/N)/h, imag = +sin(2 pi n/N)/h.
 // q_m h_m = 2 pi n/N (h_m = L_m/N_m), so the signed mode index and h
-// carry the whole symbol -- exactly the gated M4 construction.
+// carry the whole symbol -- exactly the construction the M4 checks pin.
 std::complex<double> willot_k(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
   return {-2.0 * s * s / h, std::sin(2.0 * kPi * n_signed / N) / h};
@@ -438,7 +294,7 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
  * on the stress slot, and the symmetrized displacement gradient). The
  * sequence of operations reproduces the original fused apply_operator
  * loop statement by statement, so the fixed-point path stays bit-identical
- * (the m5 gates are pinned); `apply_operator` calls this per mode with the
+ * (the m5 checks pin it); `apply_operator` calls this per mode with the
  * polarisation and `symbol()` calls it six times with the unit vectors.
  *
  * \param ctx    The per-mode configuration (kind, references, dims, h).
@@ -750,7 +606,7 @@ double GreenOperator::residual_norm2_local(
   // generalized-plane-strain run the x3 row (k*_0 sigma_13 + k*_1
   // sigma_23 = 0) IS the anti-plane equilibrium — omitting it made the
   // anti-plane loads converge vacuously after one iteration (found by
-  // the m5.antiplane_reduction gate, 2026-10-17; the operator itself was
+  // the m5.antiplane_reduction check, 2026-10-17; the operator itself was
   // proven correct by forcing the iteration count). The divergence
   // COLUMNS run over the axes only (j = 0..d-1; at d = 2 the kz = 0
   // symbols vanish anyway). The C0:eps trace carries eps_zz even at

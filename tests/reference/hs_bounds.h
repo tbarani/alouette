@@ -112,7 +112,7 @@ inline constexpr double kHsFloor = 1e-300;
  * \brief The report of `check_hs_reference_math()`.
  *
  * The function throws on the first violation, so a returned report always
- * describes a clean run; `checks` and `worst_rel` are the evidence a gate
+ * describes a clean run; `checks` and `worst_rel` are the evidence a check
  * logs.
  */
 struct HsCheckReport {

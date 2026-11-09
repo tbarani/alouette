@@ -2,23 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fission_gas_checkpoint.cxx
- * \brief Stage 5, gate `fission_gas.checkpoint` (docs/DESIGN_STAGE5_MULTID.md):
+ * \brief Stage 5, check `fission_gas.checkpoint` (docs/DESIGN_STAGE5_MULTID.md):
  *        the checkpoint/restart of the FIVE-field hand-written model.
  * \author Tommaso Barani
- *
- * The generic checkpoint is field-count-agnostic and model-name-checked, but
- * nothing had exercised it with a five-field model before this gate. The
- * gate runs np = 1, on the 2D grid and on the rank-invariance 3D grid:
- *
- *   run 10 steps, save A; from the same IC run 20 steps; from the same IC
- *   load the 10-step state and run 10 more. The single-step scheme restarts
- *   exactly, so the restarted run must equal the straight 20-step run BIT
- *   FOR BIT (a memcmp of every field, not a tolerance).
- *
- * The write-np1/read-np>1 direction is the rank-invariance gate's anchor
- * (the anchor is written at np = 1 and loaded at np = 2 and 4 with all five
- * fields); the reverse direction is the same HDF5 hyperslab code with a
- * different count and is gated generically by `checkpoint.*`.
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
@@ -101,7 +87,7 @@ void init_ic(alouette::StabilizedSemiImplicit& solver, int nx, int ny, int nz) {
   }
 }
 
-/// The gate leg on one grid: 10 steps + save, against 20 straight and
+/// The check leg on one grid: 10 steps + save, against 20 straight and
 /// 10+load+10, bit for bit.
 void checkpoint_leg(const alouette::SpectralGrid& grid,
                     const std::filesystem::path& dir, const char* label) {
@@ -146,7 +132,7 @@ void checkpoint_leg(const alouette::SpectralGrid& grid,
 }  // namespace
 
 /**
- * \brief The stage-5 checkpoint gate, np = 1.
+ * \brief The stage-5 checkpoint check, np = 1.
  * \param argc Forwarded to alouette::Runtime::init.
  * \param argv Forwarded to alouette::Runtime::init.
  * \return 0 when every check passed; 1 on the first failure.

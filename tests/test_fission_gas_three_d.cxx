@@ -2,32 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fission_gas_three_d.cxx
- * \brief Stage 5, gate `fission_gas.three_d`: the 3D manufactured solution and
+ * \brief Stage 5, check `fission_gas.three_d`: the 3D manufactured solution and
  *        the exact 3D planar interface (docs/DESIGN_STAGE5_MULTID.md).
  * \author Tommaso Barani
- *
- * Stage 3 pinned the 2D model only; stage 4's gates are 1D and 2D. This gate
- * is the first to carry a genuine 3D state through the FissionGas model at
- * np = 1, and it pins the two things that can silently break in 3D:
- *
- *   1. the MMS with the mode c = c0 + A cos(kx x) cos(ky y) cos(kz z)
- *      exp(-lambda t), whose manufactured source exercises the y and z
- *      chain-rule terms of the flux (a model that dropped one axis, the F01
- *      class, fails it). The source is built in the mu form and converted to
- *      the c form exactly as the 2D stage-3 gate does (S_c = Va chi S_mu), with
- *      a uniform switching weight. 40 steps at dt and at dt/2, the maximum
- *      error below 5e-3 and the first-order ratio in [1.6, 2.5].
- *   2. the exact gamma = 3/2 planar state on a 3D grid, interfaces along x,
- *      uniform in y and z: the force against kappa eta'' cell by cell, the
- *      functional per interface against (sqrt(2)/3) sqrt(kappa m), and one
- *      step stationary. This pins the 3D dealiasing of the eta force and the
- *      3D gradient assembly of the functional at the one state whose value is
- *      analytic.
- *
- * THE CONFIGURATION. Nondimensional, the stage-3 gate's set: Va = 1, the
- * curvatures 1 and 4, the equilibria 0 and 1/2, D = 1, mobility 1 (frozen to
- * 0 where the gate needs it), kappa = 1, m = 1, the interaction table carrying
- * Kim's 0.922 (bubble-grain) and 1.5 (grain-grain).
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
@@ -152,7 +129,7 @@ double mms3d_error(const alouette::FissionGasParams& params,
 }  // namespace
 
 /**
- * \brief The stage-5 3D gate.
+ * \brief The stage-5 3D check.
  * \param argc Forwarded to alouette::Runtime::init.
  * \param argv Forwarded to alouette::Runtime::init.
  * \return 0 when every check passed; 1 on the first failure.
@@ -175,7 +152,7 @@ int main(int argc, char** argv) {
 
       alouette::FissionGasParams params = stage5_params(2, 0.0);
       // The manufactured source, in the mu form and converted to the c
-      // form exactly as the 2D stage-3 gate does. With the uniform switching
+      // form exactly as the 2D stage-3 check does. With the uniform switching
       // weight h = switching_weight(0.3, 0.7):
       //   H = (1-h)/k_m + h/k_b,  c_eq = (1-h) c_ms + h c_bs,
       //   mu = Va (c - c_eq)/H,   chi = H/Va^2,   S_c = Va chi S_mu.
@@ -217,7 +194,7 @@ int main(int argc, char** argv) {
     // 1D result exactly; the force, energy and stationarity checks below
     // pin the 3D dealiasing and the 3D gradient assembly.
     {
-      // The x resolution matches the 2D stage-4 G1 gate exactly (2048 cells
+      // The x resolution matches the 2D stage-4 G1 check exactly (2048 cells
       // over 40 interface widths, dx = xi/12.8), so its 1e-9 energy and
       // 1e-10 stationarity tolerances carry over. The transverse cells are
       // uniform, which is the point: the 3D transform must reproduce the 1D

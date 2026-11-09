@@ -4,50 +4,8 @@
  * \file alouette_2a.cxx
  * \brief Benchmark 02a: Ostwald ripening (coupled Cahn-Hilliard + 4 Allen-Cahn).
  * \author Tommaso Barani
- *
- * Same case as the Marlin benchmark of the same name:
- *
- *   benchmarks/02_ostwald_ripening/2a.i   (our copy; Marlin spells its own
- *   directory 02_oswald_ripening -- that URL is kept verbatim)
- *
- * Five coupled fields: a conserved concentration `c` and four non-conserved
- * grain order parameters `n1..n4`.
- *
- *   F      = int [ f(c, n) + sum_a (kappa/2)|grad a|^2 ]
- *   f      = fa (1 - h) + fb h + w g
- *   fa     = rho^2 (c - ca)^2          (rho = sqrt(2), ca = 0.3)
- *   fb     = rho^2 (cb - c)^2          (cb = 0.7)
- *   h      = sum_i n_i^3 (6 n_i^2 - 15 n_i + 10)      (grain interpolation)
- *   \verbatim
- *   g      = sum_i n_i^2 (1 - n_i)^2
- *            + alpha sum_{i<j} n_i^2 n_j^2            (alpha = 5)
- *   \endverbatim
- *   dc/dt  = div{ M grad( df/dc - kappa_c  lap c ) }
- *   dn_i/dt= -L ( df/dn_i - kappa_ni lap n_i )
- *
- * Marlin sets M = 5, L = 5, kappa*M = 15 and kappa*L = 15 (the
- * `ReciprocalLaplacianSquareFactor factor = -15` and
- * `ReciprocalLaplacianFactor factor = 15` entries), and the gradient factor
- * 1.5 = kappa/2, so kappa = 3 for every field. free_energies/ostwald_ripening
- * .json declares exactly that.
- *
- * IC (from 2a.i, `c` and the `nic` expression with idx = 1..4, epsilon = 0.1,
- * psi = 1.5):
- *
- *   \verbatim
- *   c     = 0.5 + 0.01 ( cos(0.105 x) cos(0.11 y)
- *                      + (cos(0.13 x) cos(0.087 y))^2
- *                      + cos(0.025 x - 0.15 y) cos(0.07 x - 0.02 y) )
- *   n_idx = [ epsilon ( cos(0.01 idx x - 4) cos((0.007 + 0.01 idx) y)
- *                     + cos((0.11 + 0.01 idx) x) cos((0.11 + 0.01 idx) y)
- *                     + psi cos((0.046 + 0.001 idx) x + (0.0405 + 0.001 idx) y)
- *                           cos((0.031 + 0.001 idx) x - (0.004 + 0.001 idx) y) ) ]^2
- *   \endverbatim
- *
- * Output: CSV with time,F (the same quantity Marlin's F postprocessor writes).
- *
- * Usage: ./build/benchmarks/alouette_2a out.csv [dt] [tmax]
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

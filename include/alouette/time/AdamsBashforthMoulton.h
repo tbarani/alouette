@@ -4,45 +4,6 @@
  * \file AdamsBashforthMoulton.h
  * \brief AdamsBashforthMoulton: semi-implicit Adams-Bashforth-Moulton time integrator.
  * \author Tommaso Barani
- *
- * This is the scheme Marlin calls `[TensorSolver] type = AdamsBashforthMoulton`
- * (and which its benchmarks 02a use). It is SEMI-IMPLICIT, not explicit: the
- * stiff linear term is still treated implicitly, and only the nonlinear term
- * gets the multistep extrapolation. Per substep, per field a:
- *
- *   predictor (Adams-Bashforth):
- *     uhat_a^* = [ uhat_a^n + h * sum_{i=0}^{p-1} beta_i * Nhat_a^{n-i} ]
- *                / [ 1 - h * Lhat_a(k) ]
- *
- *   corrector (Adams-Moulton, optional, `corrector_steps` times):
- *     uhat_a^{n+1} = [ uhat_a^n + h * sum_{i=0}^{q-1} alpha_i * Nhat_a^{n+1-i} ]
- *                    / [ 1 - h * Lhat_a(k) ]
- *
- * The coefficients are the standard AB/AM ones, identical to Marlin's:
- *
- *   beta  : AB1 {1}, AB2 {3/2, -1/2}, AB3 {23/12, -16/12, 5/12}, ...
- *   alpha : AM1 {1}, AM2 {1/2, 1/2}, AM3 {5/12, 8/12, -1/12}, ...
- *
- * Notes
- *   * There is NO stabilization constant S here -- Marlin's scheme has none.
- *     Stability comes from the implicit linear term plus substepping
- *     (`set_substeps`), which is why Marlin runs these cases with
- *     `substeps = 2000`.
- *   * Requested order k selects the ABk rule: the predictor sums k samples
- *     (the current one plus k - 1 past values), so the row index is k - 1 and
- *     the implemented order ramps 1, 2, ..., k as the history fills (audit F03
- *     fixed an off-by-one that ran AB(k+1) for a request of ABk).
- *   * A CHANGE OF STEP SIZE DISCARDS the history and ramps back up on
- *     new-spacing samples (audit F05). A one-update fallback that kept the old
- *     history would later run equal-spacing weights over mixed spacings; the
- *     changed update itself runs AB1 with its corrector capped at AM2 (the
- *     current interval's two samples are the only compatible ones).
- *   * The corrector evaluates the manufactured source at the stage END t + h,
- *     where t is the stage time handed to apply_update -- NOT at time_ + h,
- *     which during substeps is the outer step's start and coincides only at
- *     substep zero (audit F06).
- *   * Only `apply_update` differs from the base class, so the FFT plumbing,
- *     dealiasing, source term and Lyapunov gather are shared.
  */
 #pragma once
 

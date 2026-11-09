@@ -2,77 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_thermal_flux_conservation.cxx
- * \brief The F02 gate: the thermal transport is discretely conservative because
+ * \brief The F02 check: the thermal transport is discretely conservative because
  *        it is carried as a flux divergence.
  * \author Tommaso Barani
- *
- * WHAT THE FINDING WAS. Audit F02 (docs/CODE_AUDIT_2026-10-18.md) found that
- * `ThermalPhaseField` assembled its enthalpy transport as the EXPANDED pointwise
- * form
- *
- *   div( alpha(phi) grad T ) = alpha lap T + grad alpha . grad T
- *
- * with the 2/3-rule dealiasing applied AFTER the real-space product. Discretely
- * that is not a divergence: a pointwise product of sampled fields folds
- * harmonics beyond Nyquist back onto the resolved band, and a post-hoc spectral
- * truncation cannot remove content that has already folded. The implicit
- * reference Laplacian has `L(0) = 0`, so it cannot cancel a spurious explicit
- * DC either -- the total enthalpy drifts by the folded mean. The flux form,
- * `J = alpha(phi) grad T` with the divergence realized spectrally as
- * `sum_c i k_c FT(J_c)`, has a `k = 0` symbol of EXACTLY zero on every grid, so
- * the transport cannot move the total whatever the aliasing in `J` (the mode-0
- * rank contributes `0 * finite = 0` exactly in FP).
- *
- * WHAT THIS GATE PINS, PERMANENTLY. The expanded form was deleted from the model
- * (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md, stage 1), so "run the old code" is no
- * longer available: the gate carries the comparison itself -- the m4
- * negative-control pattern. The fixture is the audit's: `L = 2 pi`,
- * `phi = 1/2 + 0.2 cos 6x` with `L_phi = 0` (frozen, so the drift is not
- * convolved with an evolving `phi`), `H = cos 6x`, `c_p = 1`, `S_L = 0`,
- * `alpha_a = 2`, `alpha_b = 1`, `Nx in {24, 48, 96}` with `Ny = Nz = 1`
- * (serial: the 2D rank ceiling is 1 by design, like the Stefan case).
- *
- *   D-DEMO-1   the counterexample and the invariant.
- *     (a) the in-test expanded assembly's discrete mean at Nx = 24, pinned
- *         against the audit's 0.288. THE TIE IS EXACT, not coincidental: at
- *         Nx = 24 mode 24 is indistinguishable from DC
- *         (`cos(24 * 2 pi i/24) = 1` on every node), so the analytic
- *         expansion's discrete mean IS its mode-24 coefficient, 0.288.
- *     (b) the same assembly at Nx >= 48 at roundoff -- the folding is a
- *         marginal-grid phenomenon and the gate says so.
- *     (c) the solver's flux-form mean drift at roundoff over the same window.
- *   D-DEMO-1b  the operator leg. The mean alone would pass for a wrong alpha, a
- *     missing latent term or a sign error, so the in-test flux assembly is
- *     compared against the analytic `div(alpha grad T)` pointwise, and the FULL
- *     field after one fixed step is compared against the scheme's analytic
- *     trajectory `delta_i = dt sum_m m B_m cos(m x_i)/(1 + dt A m^2)` on the
- *     mode set the dealiasing retains.
- *   D-DEMO-3   the matched-conductivity invariance: the two assemblies agree at
- *     roundoff where the continuum forces them to, so the refactor cannot
- *     silently move the matched cases.
- *   D-DEMO-4   the interface refusals (D2, D8): `has_flux(a)` on a model that
- *     did not declare `needs_gradients()` is refused at construction, and a
- *     model that declares the hook without providing `flux_density` hits the
- *     throwing default on its first step -- the contract's two loud edges,
- *     pinned as behaviour rather than asserted in prose.
- *
- * PROVENANCE OF THE 0.288, three independent evaluations: the audit's NumPy
- * `0.28799999999999787`; a C++ in-test assembly measured during the F02 land at
- * `0.28800000000000492`; a fresh NumPy re-run on 2026-10-18 at
- * `0.2879999999999991`. The last digits are evaluation-path and version
- * dependent; the STRUCTURAL value is 0.288 exactly, by the mode-24-is-DC
- * argument above, and that is what the pin uses (absolute tolerance 1e-12, a
- * ~200x margin on the worst measured deviation).
- *
- * The latent heat is OFF in every pinned leg BY DESIGN: with `S_L = 0` the two
- * forms' agreement (matched alpha) or disagreement (unmatched) is the clean
- * statement of section 1.4 of the design note. With latent heat on, `gT` is a
- * pointwise product whose spectrum folds too, and the two forms then agree only
- * at the aliasing level -- recorded there, not roundoff-pinned. The latent
- * CONTENT of the flux is pinned where it belongs, in `thermal.phase_field`
- * CASE 2 (J_x/J_y against the latent-on analytic transcription, with a
- * non-vacuity check on `S_L h' grad phi`), so this gate pins the COMPOSITION
- * (the spectral divergence) and CASE 2 pins the flux algebra.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -294,7 +226,7 @@ double mean_H(const alouette::StabilizedSemiImplicit& solver) {
   return s / static_cast<double>(N);
 }
 
-/// A boolean refusal check, in the gold-line shape (the gate's other checks are
+/// A boolean refusal check, in the gold-line shape (the test's other checks are
 /// numeric, so `check_true` is not in gold.h).
 int check_true(const char* name, bool ok) {
   std::printf("  GOLD %-32s %s\n", name, ok ? "ok" : "MISMATCH");
@@ -383,7 +315,7 @@ static int run() {
   if (size != 1) {
     if (rank == 0) {
       std::printf(
-          "thermal.flux_conservation: SERIAL gate (Ny = 1 -> the 2D rank\n"
+          "thermal.flux_conservation: SERIAL check (Ny = 1 -> the 2D rank\n"
           "        ceiling is min(Nx, Ny) = 1). Run it with np = 1.\n");
     }
     return 2;

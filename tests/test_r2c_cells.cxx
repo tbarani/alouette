@@ -2,54 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_r2c_cells.cxx
- * \brief Lane C r2c cell gates: the M4 scalar cell, the M6 composite
+ * \brief Lane C r2c cell checks: the M4 scalar cell, the M6 composite
  *        precompute and the residual monitor through the Hermitian half
  *        spectrum.
  * \author Tommaso Barani
- *
- * docs/DESIGN_R2C.md section 6 registers the cell-side gates for the r2c
- * landing, and section 11 (A3/A5/A7) fixes the mechanics they check. One
- * binary, four argv modes (the `test_m6_rule` pattern), so one target serves
- * the four ctest entries:
- *
- *   - `m4.r2c_laminate` (mode `laminate`, serial). The voxel-aligned
- *     laminate fixtures of `m4.laminate_2d` solved through `FftKind::R2C`.
- *     The r2c effective conductivity reproduces the c2c solve to 1e-10 (the
- *     note's registered anchor) AND the exact discrete harmonic/arithmetic
- *     references to the exemplar's 1e-8: the second comparison is what makes
- *     the first one a cross-check rather than a shared-bug detector -- a
- *     defect that moved both backends in the same direction still fails
- *     against the exact bond-network answer.
- *   - `r2c.residual_parity` (mode `residual`, serial). The same cell state
- *     stepped through both backends with Anderson OFF and a FIXED iteration
- *     count. `ThermalCell::residual()` is the Willot eta_1 monitor assembled
- *     from `thermal::GreenOperator::residual_norm2_local`, whose Hermitian
- *     weights (weight 1 at `kx = 0` and `kx = Nx/2` for even `Nx`, 2
- *     elsewhere) are the object under test. The five-layer fixture's
- *     polarisation has no `kx = 0` energy (a divergence vanishes there), so
- *     a missing or doubled weight moves the monitor by O(1); the fixed count
- *     removes the convergence tolerance from the comparison, because both
- *     runs report the monitor of the SAME iteration.
- *   - `m4.r2c_mean_gradient_np4` (mode `mean_gradient`, mpi at np = 4). The
- *     `m4.mean_gradient` analogue through r2c at np greater than 1: the disk
- *     inclusion, both unit loads, the converged global mean of the iterate
- *     against E to 1e-12. This is the k = 0 injection pin -- the driver
- *     receives the backend's `outbox_low()` (A3), and at np greater than 1 a
- *     wrong global corner would pollute a NON-DC mode. The means are global
- *     reductions (house rule 8), unlike the serial exemplar's direct sum.
- *   - `m6.r2c_normal` (mode `normal`, serial). `PhaseFieldMap` through
- *     `FftKind::R2C` on the `m6.normal_spectral` fixtures. The lever
- *     fraction and the band are real-space functions of `phi` and must be
- *     BITWISE equal between backends; the spectral normal must agree to
- *     1e-12, and on the analytic single/two-mode fields the r2c normal is
- *     additionally anchored against the continuum normal, so the parity
- *     comparison cannot pass by two matching mistakes.
- *
- * Every fixture is copied from the gate it mirrors (`test_m4_laminate_2d`,
- * `test_m4_mean_gradient`, `test_m6_rule`) rather than shared: a gate owns
- * its fixture, and the tolerances here are pre-registered independently of
- * the c2c ones. The m6 fixtures come from `tests/reference/m6_reference.h`,
- * the same reference header the c2c normal gate consumes.
  */
 #include "alouette/core/CellSupport.h"
 #include "alouette/core/Field.h"
@@ -163,7 +119,7 @@ constexpr double kMeanEtaTol = 1e-8;
 constexpr int kMeanMaxIter = 20000;
 /// Bound on `|mean(eps_i) - E_i|`: the k = 0 injection is exact by
 /// construction, so only the global reduction's summation order remains (the
-/// c2c gate measured 3.44e-15).
+/// c2c check measured 3.44e-15).
 constexpr double kMeanGradientTol = 1e-12;
 
 /// The disk's area fraction (Willot's 25% fixture, copied from
@@ -187,11 +143,11 @@ constexpr double kNormalParityTol = 1e-12;
 /// The analytic-normal pin of `m6.normal_spectral` (`kModeWorstTol` there):
 /// the single-mode field is a Fourier mode and the spectral derivative is
 /// exact, so only roundoff remains. Measured 3.68e-14 (single) and 3.14e-13
-/// (two modes) on the c2c backend; the pin matches the c2c gate's.
+/// (two modes) on the c2c backend; the pin matches the c2c check's.
 constexpr double kNormalAnalyticTol = 2e-12;
 
 /**
- * \brief One boolean gate: print on failure and count it in the caller.
+ * \brief One boolean check: print on failure and count it in the caller.
  *
  * Numeric comparisons go through `gold::check*` (computed AND reference
  * printed); this helper carries only the conditions with no reference value,
@@ -210,7 +166,7 @@ static int check(bool ok, const char* what) {
 }
 
 /**
- * \brief Build a `ThermalCell` on the given transform kind with the gates'
+ * \brief Build a `ThermalCell` on the given transform kind with the checks'
  *        fixed operator controls.
  *
  * WillotFD (the derived operator), the harmonic face rule (the exact
@@ -408,7 +364,7 @@ static int load_solve_noisy(ThermalCell& cell,
  * Three statements per load: the r2c solve converged on the same fixture,
  * its `lambda*_{jj}` reproduces the c2c solve (the registered cross-backend
  * anchor), and it reproduces the exact discrete bond-network reference (the
- * independent answer the c2c gate itself pins).
+ * independent answer the c2c check itself pins).
  *
  * \param c2c   The c2c cell (load column written in place).
  * \param r2c   The r2c cell (load column written in place).
@@ -589,7 +545,7 @@ static int run_residual() {
  * \brief Mode `mean_gradient`: `<eps> = E` through the r2c backend.
  *
  * The disk fixture and both unit loads (the `m4.mean_gradient` fixtures) on
- * the r2c cell. Two things make this the distributed gate the note registers:
+ * the r2c cell. Two things make this the distributed check the note registers:
  * the fixture is built as ONE LOCAL SLAB PER RANK from the GLOBAL origin the
  * backend reports (a probe backend of the SAME kind -- A5 -- supplies the
  * inbox, then dies before the cell's plan exists), and the means are GLOBAL
@@ -599,7 +555,7 @@ static int run_residual() {
  *
  * Anderson is on (the default): at convergence the iterate is the last MIXED
  * one, whose mean equals E only if the mixing weights satisfy the affine
- * constraint, so the gate also carries the AA bookkeeping of the serial
+ * constraint, so the check also carries the AA bookkeeping of the serial
  * exemplar.
  *
  * \return The number of failed checks.
@@ -819,7 +775,7 @@ static double wave_number(const SpectralGrid& grid, int image) {
  * the spectral normal is exact to roundoff) and the default tilted tanh (a
  * 1-2 voxel interface, where the continuum normal is aliasing-dominated --
  * `m6.normal_spectral`'s first finding -- so only the backend parity and the
- * counted monitors are gated there).
+ * counted monitors are checked there).
  *
  * \return The number of failed checks.
  */

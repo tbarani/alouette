@@ -4,28 +4,6 @@
  * \file GreenOperator.cxx
  * \brief The Green-operator symbol assembler: the implementation.
  * \author Tommaso Barani
- *
- * The symbols are assembled once at construction, by reading the GLOBAL
- * wave numbers at every local mode index. The WillotFD case uses the
- * physical half-cell phases (the 1/h is kept so eps and lambda* are
- * physical); the residual monitor uses the same PHYSICAL backward
- * symbols (at h = 1 they are bit-identical to Willot 2014's pixel-unit
- * phases, so the isotropic literature comparison is unchanged -- but on
- * an anisotropic grid only the physical form is a divergence; the
- * pixel-unit form stalls at the exact fixed point, measured).
- *
- * A note on k = 0: the operator denominator is |k|^2, which is 0 at k = 0
- * (0/0). We set the symbol to 0 at k = 0 explicitly; the E-mode is
- * injected by the driver after apply_operator(). Same for the residual
- * monitor symbol (the backward divergence of a constant is 0).
- *
- * SPECTRAL BUFFER SHAPE (docs/DESIGN_R2C.md A3): the symbols are sized from
- * the caller's SPECTRAL extents -- the backend's outbox, `(Nx, Ny, Nz)` for
- * c2c and `(Nx/2+1, Ny, Nz)` for r2c -- and the grid carries the outbox's
- * global LOW corner. The loops iterate the buffer's own extents and read the
- * global mode as `low + local`, so the same code serves both transform
- * kinds; the wavenumber tables stay full length and the stored half is read
- * at its own global indices.
  */
 #include "alouette/homogenization/thermal/GreenOperator.h"
 
@@ -83,10 +61,10 @@ std::complex<double> willot_kstar(int n_signed, int N, double h) {
 // below is the PHYSICAL divergence's per-axis symbol: the pixel-unit form
 // (h_a * kb_a) is a divergence only when every h is equal, which is why the
 // monitor previously stalled on anisotropic grids AT the exact fixed point
-// (the m4.anisotropic_monitor gate's disk fixture floors at eta = 9.4e-2 /
+// (the m4.anisotropic_monitor check's disk fixture floors at eta = 9.4e-2 /
 // 4.8e-2 under the old form; the physical form is roundoff there and
 // converges in a few hundred iterations). At h = 1 the two forms are
-// bit-identical (x/1.0 == x), so every isotropic pin -- all the m4 gates
+// bit-identical (x/1.0 == x), so every isotropic pin -- all the m4 checks
 // -- is unchanged by this.
 
 }  // namespace

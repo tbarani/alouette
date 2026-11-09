@@ -1,65 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file parallel_output.py
-\brief Example 07 through the Python binding: the same parallel run, the
-       binding's transfer layer, and the `.pvti` mosaic.
-\author Tommaso Barani
+# \file parallel_output.py
+# \brief Example 07 through the Python binding: the same parallel run, the
+#       binding's transfer layer, and the `.pvti` mosaic.
+# \author Tommaso Barani
 
-This is the Python mirror of `parallel_output.cxx`: the same physics, the
-same parameters (128x128, L = 64, dt = 0.05, the deterministic two-mode
-wave), the same printed diagnostics. Read the two side by side.
-
-WHAT THE BINDING CHANGES, AND WHAT IT DOES NOT
-----------------------------------------------
-The C++ example's three parallel rules are still the rules. Two of them
-become structural in Python; one is unchanged and cannot be designed away:
-
-  1. THE INITIAL CONDITION IS A FUNCTION OF THE GLOBAL INDEX. In C++ that
-     is a loop over this rank's slab that evaluates the wave at
-     `(x0 + i) * dx`. The binding replaces the loop convention:
-     `set_field(a, u)` takes the GLOBAL array, shaped (Nz, Ny, Nx), and
-     scatters each rank's slab out of it -- the SAME array on every rank.
-     The IC below is built once, with numpy, on the global grid, so there
-     is no local index left to get wrong.
-
-  2. EVERY COLLECTIVE CALL IS CALLED BY EVERY RANK. `step()`,
-     `lyapunov()`, `write()` and `gather()` reduce or communicate across
-     ranks in Python too. A collective inside `if alouette.rank() == 0:`
-     deadlocks, and no binding can detect that. The shape used below is
-     the safe one: collectives first, prints inside the rank guard after.
-
-  3. THE WRITER PICKS .vti vs .pvti BY ITSELF. One rank writes one .vti
-     per frame; more ranks write the .pvti mosaic plus the per-rank piece
-     files. Nothing below branches on np for that. `OutputSeries` takes
-     the solver, so the grid description and the communicator come from
-     the solver and cannot be passed wrong.
-
-RUN IT (from the repository root, with the spack-env Python)
------------------------------------------------------------
-    export PYTHONPATH=$PWD/build/python
-    # the serial reference
-    OMP_NUM_THREADS=1 python examples/07_parallel_output/parallel_output.py 600
-    # the same run on 4 ranks (OMP_NUM_THREADS=1 is NOT optional)
-    OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
-        python examples/07_parallel_output/parallel_output.py 600
-    # the REAL VTK reader, not a text scan
-    ./scripts/verify_vti.sh out_parallel_np4
-
-argv[1] is a step-count override (default 600, the C++ example's count).
-The output directory is chosen by np -- `out_parallel_np1`,
-`out_parallel_np4` -- mirroring the two C++ command lines. The final F
-must agree between the two runs to roundoff: the decomposition is a
-numerical device, not physics. (The wave is the same formula evaluated
-with numpy rather than libm, so the Python state matches the C++ run only
-to floating-point; the across-np check is the one that must hold.)
-
-RANK CEILING: in 2D, np <= min(Nx, Ny) = 128 here. Beyond that the backend
-refuses (docs/HEFFTE_LIMITATION.md). `OMP_NUM_THREADS=1` on mpirun is not
-optional on a small box: Kokkos' OpenMP backend otherwise starts one
-thread per core in EVERY rank, and the run thrashes instead of scaling.
-"""
 import sys
 
 import numpy as np

@@ -6,58 +6,6 @@
  *        1:1 material data manager whose integration points ARE the local
  *        slab's voxels, driven through the LocalLaw seam.
  * \author Tommaso Barani
- *
- * docs/DESIGN_M5_ELASTICITY.md D1/D9/§3(g): the cell's fixed point is
- * agnostic of where sigma comes from, and this class is the MGIS side of
- * that seam. The plan's "integration points are voxels; borrow your
- * buffers, no copying" is taken literally: the manager is sized to the
- * LOCAL slab (each rank constructs its own law over its own extents -- the
- * adapter is collective-free, the SPMD pattern), one manager for all
- * voxels, 1:1, and phase differences enter through SPATIALLY VARYING
- * material properties written into the manager's own per-point property
- * storage. Per-phase managers (needed only when phases run different
- * behaviour libraries) are the recorded v2 extension, with their
- * compaction copy measured when they come (§3(g)-ii).
- *
- * THE BORROWED-BUFFER CONTRACT, ADAPTER-LOCAL (D9): the manager OWNS the
- * point-major storage (s0/s1 state spans, the K array); the repack between
- * the cell's per-component Fields and the manager's point-major spans
- * happens at THIS boundary (the measured permutation, §3(g)-vi) and writes
- * the manager's spans DIRECTLY -- no intermediate copy sits between the
- * repack and the integrate call, and the mgis.adapter_contract gate proves
- * it on this class's own memory through the read-only manager() accessor.
- *
- * THE MEASURED CONVENTIONS (§3(g)-iii, the 2026-10-16 smoke test against
- * tfel 5.2.0-dev / MGIS master, all pinned by mgis.adapter_contract):
- * gradients and thermodynamic forces are 6-component in the TFEL order
- * (xx, yy, zz, xy, xz, yz) with TRUE tensor shear components
- * (sigma_xy = 2 mu eps_xy, verified); K is the 36-entry 6x6 tangent with
- * sigma_a = K_ab eps_b on those components (K[21] = 2 mu); the strides are
- * 6/6/36 under Tridimensional; integrate returns 1 on success; MFront
- * declares Temperature as an external state variable on every behaviour
- * and it MUST be set or the first integration throws.
- *
- * THE RESTART DISCIPLINE (§3(g)-v): every stress()/stress_and_tangent()
- * call integrates FROM s0 -- within one cell solve the iterates are
- * candidate strains for the same step, so the internal state must not
- * accumulate across iterations. MGIS's update() promotes s0 <- s1 (verified
- * against the source; the master header comment claims the opposite
- * direction, an upstream documentation defect recorded in the note). THIS
- * class never calls update() implicitly: the pseudo-time driver promotes
- * between steps through commit().
- *
- * THE HYPOTHESIS MAP: a 2D cell run (Nz = 1) uses Tridimensional -- the
- * generalized-plane-strain constraint is the cell's (eps_zz pinned to
- * zero in the gradients it hands the law), and the anti-plane block stays
- * expressible. MGIS's PlaneStrain is exposed for the 4-component worlds
- * (order (xx, yy, zz, xy), eps_zz = 0): under it the anti-plane
- * components are NOT expressible -- a PERMANENT hypothesis limitation,
- * recorded in the note §9 -- and this class refuses them loudly rather
- * than silently dropping them.
- *
- * This header exists only under ALOUETTE_WITH_MGIS=ON (D10); it includes
- * the MGIS headers because its members need complete types (the
- * HeffteBackend.h precedent).
  */
 #pragma once
 
@@ -104,7 +52,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param hypothesis   The modelling hypothesis.
    * \param time_step    The pseudo-time step dt handed to integrate()
    *                     (rate-independent behaviours ignore it; the creep
-   *                     gates scale with it). Change it between pseudo-steps
+   *                     checks scale with it). Change it between pseudo-steps
    *                     through set_time_step().
    * \param material_properties  Per-voxel material properties by their
    *                             MGIS names (e.g. "YoungModulus"), the
@@ -143,9 +91,9 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
 
   /**
    * \brief Read-only access to the underlying manager -- the
-   *        mgis.adapter_contract gate's pointer-identity proof.
+   *        mgis.adapter_contract check's pointer-identity proof.
    *
-   * The gate checks, on THIS object's own memory, that the spans handed
+   * The check verifies, on THIS object's own memory, that the spans handed
    * to integrate() are the manager's storage (no copy between the repack
    * and the integration), that the strides are the measured 6/6/36, and
    * that the external state variables are set per point.
@@ -174,7 +122,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
               std::vector<Field<double>>& sigma) override;
 
   /**
-   * \brief The tangent gate for the Newton driver (note D13).
+   * \brief The tangent check for the Newton driver (note D13).
    * \return Always true: the MGIS consistent-tangent integration backs
    *         this law.
    */

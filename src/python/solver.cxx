@@ -5,42 +5,6 @@
  * \brief The `alouette.Solver` binding: wraps StabilizedSemiImplicit
  *        and exposes the full driver surface to Python.
  * \author Tommaso Barani
- *
- * Design decisions (docs/DESIGN_M8_PYTHON.md sec 4.2-4.5):
- *
- *   - ONE Python class over the two C++ schemes. The factory makes
- *     AdamsBashforthMoulton for scheme="abm" and StabilizedSemiImplicit
- *     for "stabilized" (the default). A base pointer is fully
- *     functional because ABM derives from StabilizedSemiImplicit and
- *     overrides only apply_update.
- *
- *   - Zero-copy field views: `solver.field(a)` returns a py::array_t
- *     of shape (nz, ny, nx) C-order, wrapped around host_data() with
- *     the solver as the base object (pybind11 keeps the solver alive
- *     while the view is held). The 2D-accessor hazard class is
- *     designed out: the view is always 3-shaped, even when Nz==1.
- *
- *   - Transfer layer (set_field/gather) uses MPI for the gather and
- *     memcpy for the set, mirroring the checkpoint's hyperslab
- *     pattern. set_field takes the SAME global array on every rank
- *     (replicated-global design; no rank branch in the common path).
- *     gather returns the global array on rank 0, None elsewhere.
- *
- *   - Live zero-copy: writing through the numpy view changes the
- *     solver state. The view is the solver's own storage, not a
- *     copy. The m8.binding_contract gate proves this by writing
- *     through the view, stepping, and checking via gather.
- *
- *   - GIL held throughout (design sec 4.5). In SPMD there is no
- *     second Python thread; releasing would let a background thread
- *     race the solver.
- *
- *   - keep_alive discipline (design sec 4.3): the Model is borrowed
- *     in C++ and must outlive the solver; the field view keeps the
- *     solver alive via the base object. The live-object counter
- *     (in bindings.h / module.cxx) is incremented in the ctor and
- *     decremented in the dtor so the strict finalize() in
- *     module.cxx can refuse while any solver is alive.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
@@ -215,11 +179,11 @@ py::object gather_field(PySolver& solver, int a) {
  * Shape checked on every rank; a mismatch refuses with both shapes
  * named. (The convention was (Nx, Ny, Nz) in the first revision and
  * was inconsistent with the view: a round trip through gather() could
- * not be passed back to set_field(). Caught by the gate-3 fixer before
- * any gate depended on it.)
+ * not be passed back to set_field(). Caught by the fixer for the third
+ * check before any test depended on it.)
  *
  * The ndim check is FIRST, before any shape component is read
- * (F10 of docs/CODE_AUDIT_2026-10-18.md): shape(0..2) on a 0-D/1-D/2-D
+ * (F10 of the 2026-10-18 audit): shape(0..2) on a 0-D/1-D/2-D
  * array accesses axes that do not exist (on pybind11 3.x a deterministic
  * IndexError, on older versions a garbage read), and a 4-D input whose
  * first three axes equal the grid used to slip past the shape check and
@@ -363,8 +327,8 @@ void register_py_solver(py::module_& m) {
            py::arg("fft") = std::string("r2c"),
            // 1 = self, 2 = grid, 3 = model: the solver keeps the MODEL
            // alive. (This was keep_alive<1, 2> -- it kept the grid, not
-           // the model; caught by the gate-3 fixer's review before any
-           // gate depended on it.)
+           // the model; caught in the review of the third check before any
+           // test depended on it.)
            py::keep_alive<1, 3>(),
            "Construct a solver. dt must be > 0. scheme is 'stabilized' "
            "(default) or 'abm'; fft is 'c2c' (default, full complex "

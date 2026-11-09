@@ -6,32 +6,6 @@
  *         c2c and the Hermitian r2c half along x) with an MPI pencil
  *         decomposition.
  * \author Tommaso Barani
- *
- * heFFTe 2.4.1 API:
- *   heffte::fft3d<backend_tag> fft(inbox, outbox, comm);   // fft2d is this with Nz=1
- *   fft.forward(in, out, workspace, heffte::scale::none);
- *   fft.backward(in, out, workspace, heffte::scale::full);   // full = 1/N
- *   heffte::fft3d_r2c<backend_tag> r2c(inbox, outbox, 0, comm);
- *   r2c.forward(const double*, complex*, workspace, scale::none);
- *   r2c.backward(const complex*, double*, workspace, scale::full);
- *
- * For c2c the inbox and outbox are identical in shape; the layout is
- * FFTW-style with axis 0 the fastest-varying (contiguous) index.
- *
- * For r2c the outbox is `world.r2c(0)` split with the SAME process grid, i.e.
- * `Nx/2+1` stored x-modes on every rank. Because x is never split, the low
- * corner is preserved and `outbox_low() == inbox_low()`. Both boxes are
- * validated for non-empty cells BEFORE the plan is built: heFFTe's
- * `split_world` does not validate and `compute_transform` segfaults on an
- * empty pencil (measured).
- *
- * The r2c FORWARD stages its real input through an internal scratch. heFFTe's
- * FFTW r2c executor writes into the real array it is handed when it performs
- * no reshape stage (the np == 1, Ny == Nz == 1 line case), which would break
- * `FftBackend::forward`'s read-only contract on the caller's state (measured
- * 2026-11-09; see HeffteBackendR2C::forward and the `fft.r2c_input_preserved`
- * gate). The c2c forward already embeds into a complex scratch and needs no
- * change; neither inverse path writes its input (measured).
  */
 
 #include "alouette/fft/HeffteBackend.h"

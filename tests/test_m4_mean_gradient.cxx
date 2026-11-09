@@ -2,53 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_mean_gradient.cxx
- * \brief M4 gate `m4.mean_gradient`: the mean of the iterate `eps` equals the
+ * \brief M4 check `m4.mean_gradient`: the mean of the iterate `eps` equals the
  *        applied load `E` to roundoff -- the k = 0 bookkeeping of the fixed
  *        point (docs/DESIGN_M4_HOMOGENIZATION.md section 2).
  * \author Tommaso Barani
- *
- * The claim, from the design note's section 2: the Green operator vanishes at
- * k = 0 (its symbols divide by |k|^2 and the operator zeroes the mode
- * explicitly), and the driver pins the DC mode of `eps` to the applied load
- * (the unique rank owning mode (0, 0, 0) sets it to `Ntot * E` under the
- * unnormalised forward transform). So `<eps> = E` EXACTLY at every iteration,
- * not merely at convergence, and section 6 registers the corresponding gate
- * as free: `|<eps> - E| = 0` to roundoff, the only remainder being the
- * summation order of the mean.
- *
- * This test is the serial (np = 1) measurement: a direct serial sum over the
- * slab IS the global mean. The exemplar, tests/test_m4_laminate_2d.cxx,
- * already checks a two-layer miniature of this after its first solve; here
- * the check runs on three fixture/load combinations:
- *
- *   1. Willot's 2D disk inclusion, 25% area fraction (radius
- *      `64 sqrt(f / pi)`, centre (32, 32); lam1 = 1 matrix, lam2 = 100
- *      inclusion), load E = e_x;
- *   2. the same disk, load E = e_y -- the pin must hold on the other axis,
- *      through a set_applied_gradient that overwrites the first solve's state;
- *   3. the exemplar's five-layer sharp-contrast laminate (widths
- *      8/16/8/16/16, lambdas 1/10/1/1000/1), load E = e_x -- a contrast-1000
- *      medium, so the bookkeeping cannot be an accident of a smooth field.
- *
- * Every solve starts from a NOISY iterate (the exemplar's deterministic
- * perturbation, written AFTER set_applied_gradient, which resets the iterate
- * to eps = E and clears the Anderson history): a clean start can sit ON the
- * answer, and the noise forces the iteration to FIND the state whose mean is
- * being checked.
- *
- * Why the per-update re-pin does not make the check vacuous: in the Anderson
- * branch (the default here) the iterate present at convergence is the LAST
- * MIXED iterate -- core/Anderson wrote it after the last operator update and
- * nothing re-pins k = 0 afterwards. Its mean is E only if the mixing weights
- * sum to 1. A violation of that affine constraint is a classic AA defect the
- * residual monitor cannot see (its backward-divergence symbols vanish at
- * k = 0), so this gate is where such a defect surfaces.
- *
- * No intermediate-state check is attempted: solve() runs to tolerance and
- * exposes no single-iteration entry point, so a check right after the noisy
- * perturbation would verify the perturbation helper's own zero mean and not
- * the solver. Fixture 3 is the load-bearing substitute -- the mean must not
- * depend on the medium.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -74,7 +31,7 @@ constexpr double kLx = 64.0;
 constexpr double kLy = 64.0;
 
 /// Convergence tolerance on the monitor eta (pre-registered by the design
-/// note's section 6 controls for this gate).
+/// note's section 6 controls for this check).
 constexpr double kEtaTol = 1e-8;
 /// Outer-iteration budget per solve (same pre-registration).
 constexpr int kMaxIter = 20000;
@@ -124,7 +81,7 @@ static_assert(kFiveLayerWidths[0] + kFiveLayerWidths[1] +
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check_abs (computed AND
  * reference printed); this helper carries only the conditions that have no
@@ -195,7 +152,7 @@ static void fill_disk(alouette::Field<double>& f, double lam_inside,
  * \brief Fill the five-layer sharp-contrast laminate from the tables.
  *
  * Copied from the exemplar (tests/test_m4_laminate_2d.cxx) so fixture 3 is
- * the same medium the laminate gate already validates.
+ * the same medium the laminate check already validates.
  *
  * \param f The voxel conductivity field (kNx x kNy).
  */
@@ -213,7 +170,7 @@ static void fill_five_layer(alouette::Field<double>& f) {
     // earlier ones from the left, and columns 16..63 are never written --
     // an uninitialized conductivity on 3/4 of the domain, which diverges
     // (eta = 8.56 after 20000 iterations). Caught by the orchestrator's
-    // isolation probe during the gate review; the fix is the exemplar's
+    // isolation probe during the check review; the fix is the exemplar's
     // line, restored verbatim.
     x0 = x1;
   }

@@ -5,50 +5,8 @@
  * \brief Example 07: running under mpirun -- decomposition-safe initial
  *        conditions, collective calls, and the .pvti mosaic.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The same seven steps as example 01, with the three rules that only bite
- * under mpirun:
- *
- *   1. THE INITIAL CONDITION IS A FUNCTION OF THE GLOBAL CELL INDEX. Each rank
- *      owns a different slab, so a local-index-only coordinate gives every
- *      rank the same wave and the run silently changes with np. Here the IC is
- *      an analytic wave evaluated at (x0 + i) * dx -- run np = 1 and np = 4 and
- *      the final F must agree.
- *
- *   2. EVERY COLLECTIVE CALL IS CALLED BY EVERY RANK. lyapunov(), write() and
- *      save_checkpoint() reduce or communicate across ranks; calling one
- *      inside `if (rank == 0)` deadlocks. In this file the collectives are
- *      called first and the printf is guarded afterwards -- that is the shape
- *      to copy.
- *
- *   3. THE WRITER PICKS .vti vs .pvti BY ITSELF. One rank -> one .vti per
- *      frame; more ranks -> a .pvti mosaic plus per-rank piece files. Nothing
- *      in this file branches on np for that.
- *
- * RUN IT
- * ------
- *   # serial reference
- *   ./build/examples/parallel_output out_parallel_np1 600
- *   # the same run on 4 ranks (OMP_NUM_THREADS=1: see below)
- *   OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/parallel_output out_parallel_np4 600
- *
- *   # check the output with the REAL VTK reader, not a text scan:
- *   ./scripts/verify_vti.sh out_parallel_np4
- *
- * The final F must be identical across np (to roundoff). If it is not, the
- * first suspect is the initial condition, not the FFT.
- *
- * RANK CEILING: in 2D the decomposition needs np <= min(Nx, Ny) = 128 here.
- * Beyond that the backend refuses (docs/HEFFTE_LIMITATION.md), and a run with
- * a TWO-axis decomposition cannot be written to .pvti yet (the writer throws
- * rather than emitting a mosaic with a hole).
- *
- * OMP_NUM_THREADS=1 is not optional on a small box: Kokkos' OpenMP backend
- * otherwise runs `nproc` threads in EVERY rank, so -np 4 puts 32 threads on 8
- * cores and the run thrashes instead of scaling.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

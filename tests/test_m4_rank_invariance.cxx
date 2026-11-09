@@ -2,105 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_rank_invariance.cxx
- * \brief M4 gate trio `m4.rank_invariance_{1,2,4}`: the steady scalar cell
+ * \brief M4 check trio `m4.rank_invariance_{1,2,4}`: the steady scalar cell
  *        solve is invariant under the MPI rank count -- the `eps` fields
  *        BIT-IDENTICAL across np, `lambda*` to the documented rel <= 1e-12.
  * \author Tommaso Barani
- *
- * One problem, two modes. `--anchor` is the np = 1 entry (ctest
- * FIXTURES_SETUP): it solves the pinned fixture and writes
- *
- * \verbatim
- *   <dir>/eps0.bin         the raw doubles of gradient(0), storage order
- *   <dir>/eps1.bin         the raw doubles of gradient(1), storage order
- *   <dir>/lambda_star.txt  the 3x3 effective() storage as C99 %a hexfloats
- * \endverbatim
- *
- * The default mode is the np = 2 / np = 4 entry (ctest FIXTURES_REQUIRED,
- * launched through `mpirun -x OMP_NUM_THREADS=1`): every rank runs the SAME
- * solve, writes its slab to `<dir>/slab0_<rank>.bin`, `slab1_<rank>.bin` and
- * its local y extent to `<dir>/info_<rank>.txt`; rank 0 then reassembles the
- * GLOBAL fields, verifies the reassembly's layout assumption before using it,
- * and compares. Only rank 0 decides; the verdict is broadcast so every rank
- * returns the same exit code (ctest needs one process status).
- *
- * THE PINNED PROBLEM (docs/DESIGN_M4_HOMOGENIZATION.md section 6, the
- * `m4.rank_invariance_{1,2,4}` row): Willot's 2D disk inclusion, Nx = Ny = 64,
- * Lx = Ly = 64 (h = 1), a disk of radius `64 sqrt(0.25 / pi) ~ 18.0541` cells
- * centred on grid index (32, 32), kLam1 = 1 (matrix), kLam2 = 100
- * (inclusion), unit load E = e_x, and a NOISY initial iterate (the
- * test_m4_laminate_2d helper, adapted to GLOBAL indices).
- *
- * WHY THE PLAIN SCHEME IS REQUIRED (`use_anderson = false`). Anderson's Gram
- * matrix is an MPI_SUM over ranks, so its summation order -- and therefore
- * the mixed iterate's last bits -- changes with np. Only the plain direct
- * scheme's per-cell arithmetic is rank-count-independent, which the M2
- * anchors established for this stack's transforms
- * (tests/test_m2_np_invariance.cxx: the transforms are bit-identical across
- * np). This test pins the one path whose bit-comparability is structural, not
- * incidental.
- *
- * WHY THE ITERATION COUNT IS DETERMINISTIC (the load-bearing trick). If both
- * solves could stop early, a rank-count-dependent monitor -- an MPI_Allreduce
- * -- could flip the STOPPING DECISION and the two modes would compare
- * different iterates. Solving with `eta_tol = 0.0` and `max_iter = 50
- * (kMaxIter)` removes the decision entirely: `solve()` returns true only when
- * `eta <= 0.0`, i.e. the residual is EXACTLY zero in every mode, which the
- * noisy contrast-100 solve does not reach. Every np therefore runs EXACTLY
- * kMaxIter plain iterations, and the final iterate is a deterministic
- * function of the fixture. Both modes assert `iterations() == kMaxIter`: had
- * the assumption broken, that fails loudly instead of silently comparing
- * different iterates. The per-iteration monitor's own Allreduce cannot flip a
- * decision that never happens -- and it does not feed the iterate (only the
- * stopping test and the reported `residual()`).
- *
- * WHY THE REASSEMBLY IS ENTITLED TO `memcmp`. The house 2D layout splits y in
- * contiguous blocks in rank order (`heffte::split_world(world, {1, np, 1})`:
- * rank r owns the global rows `[r Ny/np, (r+1) Ny/np)`), and a Field's
- * storage is axis-0-contiguous (`offset = i + Nx (j + Ny k)`). At np = 1 that
- * storage IS the global field, so concatenating the rank-ordered slabs
- * reproduces the anchor's bytes exactly -- if the layout is what this test
- * assumes. The assumption is checked BEFORE it is used: the reported local y
- * extents must sum to kNy and every slab file's byte count must equal
- * `kNx * rows * sizeof(double)`. A mismatch is reported and the comparison is
- * abandoned -- never a silently assembled, plausible-looking wrong field (the
- * M2 `oy0` lesson). The same reasoning makes a FAILED WRITE fatal: the dump
- * files are read back, and a stale leftover from an earlier run of this
- * deterministic fixture would be bit-identical, so it could impersonate this
- * run's evidence. Every rank's write result is all-reduced into rank 0's
- * verdict.
- *
- * THE ONE NON-BIT COMPARISON. `lambda*` comes from `<J_i>`, an MPI_Allreduce;
- * a floating-point sum depends on the summation order, which is a function of
- * the rank count -- exactly the `m8.rank_invariance` precedent. It is
- * compared with the tolerance kLambdaRelTol = 1e-12 fixed by the design
- * note's gate row, printed as hexfloats on both sides, and the bound is
- * measured against the MATRIX's magnitude scale (see the `lambda*` block in
- * compare_with_anchor). The FIELDS stay byte-for-byte; nothing here loosens
- * the field comparison.
- *
- * WHY lambda* NEEDS A SCALE, MEASURED. The storage's off-diagonal entry
- * `lambda*(1,0) = <J_1^(0)>` is a STRUCTURAL zero: under the x-load the disk
- * is mirror-symmetric about y = 32, so the exact discrete solution has
- * `J_1` odd in y and `<J_1> = 0`. The computed value is a cancellation
- * residue -- measured at np=1/2/4: `0x1.6e774p-50` / `-0x1p-51` / `0x1.2p-51`
- * (~1e-15). A RELATIVE comparison of that entry compares noise to noise (rel
- * ~ 0.6-1.4 > 1e-12) even though the rank dependence is a healthy
- * `~eps * scale`. The Allreduce-order effect is absolute, so the bound is
- * applied as `|computed - reference| <= kLambdaRelTol * scale` with
- * `scale = max(1, max |reference|)` (the matrix's own magnitude). For an O(1)
- * entry that IS the relative 1e-12 comparison of the design row; for the
- * structural zero it is the same bound at the problem's scale. This is the
- * house rule -- the reference must be measured in the same bookkeeping as the
- * thing compared -- not a loosened gate: the exactly-zero stale entries still
- * gate at `kLambdaRelTol * scale`, so a physical value leaking into a stale
- * column is caught.
- *
- * SPMD. Every rank constructs the fixture and runs the same `solve()` calls;
- * file I/O is the ONLY rank-gated work. `solve()` reduces over the
- * communicator every iteration (the monitor, the mean currents), so a rank
- * that skipped it would deadlock. Do not "optimize" this by branching a
- * collective onto rank 0.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -147,7 +52,7 @@ constexpr double kDiskRadiusSquared = kLx * kLy * kAreaFraction / kPi;
 constexpr double kLam1 = 1.0;
 /// Conductivity of the inclusion (inside the disk); contrast = kLam2 / kLam1.
 constexpr double kLam2 = 100.0;
-/// The applied unit load: E = e_x (the design note's gate row).
+/// The applied unit load: E = e_x (the design note's check row).
 constexpr std::array<double, 3> kLoad = {1.0, 0.0, 0.0};
 
 // ---- the solve controls ----------------------------------------------------
@@ -528,7 +433,7 @@ bool read_hex_floats(const std::filesystem::path& path, std::size_t expected,
 /**
  * \brief `memcmp` two byte images, decoding the first difference on failure.
  *
- * This IS the field comparison of the gate: byte-for-byte, so it also pins
+ * This IS the field comparison of the check: byte-for-byte, so it also pins
  * signed zeros and NaN payloads that a value comparison would let through
  * (the m8.rank_invariance precedent). The diagnostic decodes the first
  * differing byte into its double index and its (i, j), which turns "some byte
@@ -712,7 +617,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
   }
   // The magnitude the bound is measured against: the largest |value| in the
   // anchor's storage, floored at 1. For a physical entry (lambda*(0,0), the
-  // series response) this is the relative 1e-12 comparison of the gate row;
+  // series response) this is the relative 1e-12 comparison of the check row;
   // for a structural zero it is the same bound at the problem's scale -- the
   // only well-posed form there, since comparing the residue's own vanishing
   // value would compare noise (measured: lambda*(1,0) ~ 0x1.6e774p-50 at
@@ -967,7 +872,7 @@ int run(int argc, char** argv) {
     if (rank == 0) {
       std::fprintf(stderr,
                    "FAIL: np=%d does not divide kNy=%d, so the house uniform "
-                   "2D y-split this test models does not apply (the gate trio "
+                   "2D y-split this test models does not apply (the check trio "
                    "is wired for np in {1, 2, 4})\n",
                    np, kNy);
     }

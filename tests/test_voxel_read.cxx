@@ -2,46 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_voxel_read.cxx
- * \brief The voxel-reader gates: byte-level BINARY round-trip, the ASCII parser
+ * \brief The voxel-reader checks: byte-level BINARY round-trip, the ASCII parser
  *        compared against it, and the Mérope format's semantics and refusals.
  * \author Tommaso Barani
- *
- * The design authority is docs/DESIGN_VOXEL_INPUT.md. Its section 2 is the
- * byte-level format spec, extracted from Mérope's source at commit 6aaaa00
- * (VTKStream.cxx / VTK_adapter.ixx): a big-endian payload whose fastest axis is
- * x, DIMENSIONS one MORE than the voxel counts, CELL_DATA the voxel count, a
- * bare BINARY FORMAT token, and `ORIGIN  0. 0. 0.` with two spaces after the
- * keyword. Every fixture here is hand-authored to those bytes in this file
- * (reviewable hex and text, not a checked-in blob), because a fixture IS the
- * file and the file has to be readable where it is used.
- *
- * One binary, three modes dispatched on argv[1] -- one ctest entry per mode:
- *
- *   read_binary       the hand-authored BINARY uint16 fixture (8x6x4 voxels),
- *                     checked for EVERYTHING exact: voxel dims, spacing
- *                     (compared with ==; the text is authored here, so there is
- *                     no tolerance to justify), the scalar name, integral, the
- *                     FULL id array against the authored pattern (not samples),
- *                     the histogram, and probes. The fixture varies along x, y
- *                     AND z and carries ids on both sides of 256, so a wrong
- *                     offset, a transpose, a byte swap or a low-byte-only read
- *                     changes the array.
- *   read_ascii        the SAME structure as ASCII, read and then compared field
- *                     by field against the BINARY read -- a mirror is not a
- *                     test until something compares them. A second ASCII
- *                     fixture uses single spaces and CRLF line endings to pin
- *                     the TOKENIZER, not the layout.
- *   merope_semantics  the format's meaning, each as an exact check or an
- *                     expect-throw negative control: the +1 node/voxel trap,
- *                     the 2D z-rule, float and double payloads, CELL_DATA == 0,
- *                     LOOKUP_TABLE presence (and any table name), ORIGIN == 0,
- *                     finite SPACING, truncated and over-long payloads, an
- *                     unknown dtype token, and an empty title line.
- *
- * Refusals are verified as THROWN (the no-silent-fallthrough rule) and the
- * message must NAME the reason. A refusal with the wrong reason is a different
- * defect wearing the same crash, and a marker-only test hides it; every
- * attempt therefore prints the reader's own words.
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/io/voxel.h"
@@ -100,7 +63,7 @@ std::uint16_t expected_id(int x, int y, int z) {
 constexpr int kHistogram[7] = {27, 27, 28, 28, 27, 27, 28};
 
 // ---------------------------------------------------------------------------
-// Printing and gating helpers (the house gold-sample style: computed vs
+// Printing and checking helpers (the house gold-sample style: computed vs
 // reference in the same line, and the full-array result rather than a sample).
 // ---------------------------------------------------------------------------
 
@@ -163,7 +126,7 @@ ReadAttempt read_attempt(const std::string& path) {
   return a;
 }
 
-/// Gate a read that MUST succeed.
+/// Check a read that MUST succeed.
 /// \param a The attempt.
 /// \param what The check's name.
 /// \return true when the read succeeded.
@@ -176,7 +139,7 @@ bool require_read(const ReadAttempt& a, const char* what) {
   return a.ok;
 }
 
-/// Gate a read that MUST throw, with a message that names the reason.
+/// Check a read that MUST throw, with a message that names the reason.
 ///
 /// At least one of `reasons` must appear in the thrown message; the reader's
 /// own words are printed either way, so a refusal for the WRONG reason is
@@ -517,7 +480,7 @@ void check_ascending_ids(const char* label,
   }
 }
 
-/// Print and gate the ids' histogram against the derived reference.
+/// Print and check the ids' histogram against the derived reference.
 /// \param label Which read this is.
 /// \param ids The read payload.
 void check_histogram(const char* label,
@@ -558,7 +521,7 @@ void check_probe(const std::vector<std::uint16_t>& ids, int x, int y, int z) {
   check_int(what, got, static_cast<long long>(expected_id(x, y, z)));
 }
 
-/// Print and gate a real payload, value by value, EXACTLY.
+/// Print and check a real payload, value by value, EXACTLY.
 /// \param label Which read this is.
 /// \param got The read values.
 /// \param want The reference values.

@@ -4,31 +4,7 @@
 # \file verify_vti.sh
 # \brief Check a .vti / .pvti / .pvd time series with the REAL VTK reader.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/verify_vti.sh <dir-containing-pvd>
-#
-# Uses /usr/bin/python3 with the system VTK (NOT the spack env, whose
-# LD_LIBRARY_PATH breaks VTK's OpenSSL linkage).
-#
-# Why this exists: an earlier revision of the writer emitted a malformed
-# appended-binary block that ParaView refused to open while the project's own
-# marker-only test still passed. Always verify with a real reader.
-#
-# FIXED (this revision): the script used vtkXMLImageDataReader unconditionally,
-# which is the SINGLE-PIECE reader. On a parallel .pvti it returns 0 points, so
-# every np>1 frame was reported as "READ ERROR" while the mosaic was fine --
-# and three files name this script as the independent check for the parallel
-# path (tests/test_m2_pvti.cxx, tests/test_io_output_3d.cxx, AGENTS.md), so that
-# claim was never exercised. Now:
-#
-#   * the reader is chosen by extension (.pvti -> vtkXMLPImageDataReader);
-#   * the mosaic's own <Piece Extent=...> list is parsed and checked for
-#     NON-OVERLAPPING COVERAGE of the WholeExtent, for empty pieces, and for the
-#     one-layer overlap VTK requires -- which is the property that actually
-#     broke once before (a .pvti whose pieces did not overlap).
-#
-# The script is itself tested by scripts/verify_vti_selftest.sh.
+
 set -euo pipefail
 
 DIR="${1:?usage: scripts/verify_vti.sh <dir>}"

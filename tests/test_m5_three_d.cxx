@@ -2,174 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m5_three_d.cxx
- * \brief The M5 3D gates `m5.three_d` (np = 1) and `m5.three_d_2`
+ * \brief The M5 3D checks `m5.three_d` (np = 1) and `m5.three_d_2`
  *        (mpirun -np 2): the laminate exactness theorem on BOTH axes, the
  *        2 % sphere against the 3D Hashin-Shtrikman bounds and the 3D dilute
  *        reference, and the z-laminate decomposition edge case.
  * \author Tommaso Barani
- *
- * ONE binary, THREE sections, no argv modes. Both ctest entries run all
- * three: the np = 2 wiring passes the ctest working directory as `argv[1]`
- * and it is IGNORED (the house binary convention -- the parameter carries no
- * mode). Every section is SPMD: all ranks build the same fixture, run the
- * same collective solves and print the same GOLD lines; the failure count is
- * an MPI_Allreduce MAX (never a SUM: every rank evaluates the same checks, so
- * summing would multiply one failure by np).
- *
- * WHY THIS GATE EXISTS (docs/DESIGN_M5_ELASTICITY.md section 6, the
- * `m5.three_d` row). The milestone rule is 2D first, 3D repeats the analytic
- * ones. The 2D analogues are `m5.laminate_exact` (the full 6x6 continuum
- * laminate closed form), `m5.hs_bounds` / the dilute reference, and
- * `m5.rank_invariance_{1,2,4}` (the decomposition discipline). This gate
- * re-runs their criteria in 3D at 64^3 and at np = 2, where the decomposition
- * edge case lives: the fixtures are 64^3, the house single-axis 3D split is
- * `{1, 1, np}`, so at np = 2 rank r owns global z in `[32 r, 32 (r + 1))` and
- * the z-laminate's interface at k = 32 lands EXACTLY ON the slab boundary.
- * Under the v3 voxel-centered sampling the tensor path has NO halos and NO
- * face precompute (the constitutive law is pointwise, the operator is
- * spectral), so the decomposition TEETH are not a stencil exchange:
- *
- * - the k = 0-owner discipline: the unique rank owning global mode (0,0,0)
- *   pins `eps_hat(0) = Ntot E` after every operator application, which is
- *   what makes `<eps> = E` exact -- checked after the z-laminate sweep as the
- *   np = 2 evidence (the last sweep load is yz, so `mean_strain(5)` must be 1
- *   and the five others 0);
- * - the GLOBAL-INDEX discipline: every slab fill is a function of the GLOBAL
- *   cell (`fill_sphere` with `cz = 32 - z0`, the z-laminate raster by global
- *   k), and the operator's symbols must use GLOBAL wavenumbers (the M2 bug
- *   class). A local-index fill passes at np = 1 and fails here, because the
- *   fixture would not be the same medium; the closed-form comparisons are
- *   what expose it.
- *
- * SECTION 1 -- the x1-normal two-layer laminate, 64^3, contrast 10
- * (`m5ref::kWillotPhases`, the Willot nu = 0.25 pair). The section 3(b) v3
- * theorem -- the exact continuum solution sampled at voxel centres satisfies
- * the discrete scheme IDENTICALLY, so the discrete `C*` IS the continuum
- * laminate stiffness with ZERO interface corrections -- is
- * dimension-agnostic, so EVERY component of the six-load sweep is compared
- * against `m5ref::laminate_stiffness_x1` at the MEASURED fraction: a
- * relative GOLD check at `kExactTol` on the structural entries and an
- * absolute check at `kZeroFloor` on the closed form's structural zeros (a
- * pure relative bound on a residue near zero is ill-posed -- the
- * `m4.rank_invariance` precedent). The sweep starts from the m5ref noisy
- * iterate (a clean start on the series load would BE the answer, and that
- * half of the gate would pass vacuously).
- *
- * SECTION 2 -- the 2 % sphere at the box centre, radius
- * `64 cbrt(3 phi / 4 pi)` with phi = 0.02, contrast 10, six-load sweep:
- *
- * - ISOTROPY. The cell-centre raster at (32, 32, 32) on 64^3 is mirror
- *   symmetric under `i -> 63 - i` on all three axes (the voxel centres
- *   `i + 1/2` map onto each other), so the voxelised sphere has the full
- *   cubic point group: the exact effective tensor must satisfy
- *   `C_1111 = C_2222 = C_3333` and `C_1212 = C_1313 = C_2323`. The four
- *   comparisons are gated at `kIsotropyTol`; they are ALSO what legitimises
- *   the extraction below (the extraction formula assumes the cubic
- *   equalities, and nothing in the solver imposes them -- each entry is an
- *   independently solved load).
- * - EXTRACTION. `kappa* = (C_1111 + 2 C_1122)/3` (the hydrostatic response
- *   under the cubic equalities) and `mu* = C_1212/2` (one of the two cubic
- *   shear constants; the other is `(C_1111 - C_1122)/2`, their difference
- *   recorded -- the section 3(f) extraction, as the gate row prescribes).
- * - STRICTLY INSIDE THE 3D HS BOUNDS at the MEASURED volume fraction, both
- *   margins printed. The bounds are the d = 3 forms of `hs_bounds.h` on the
- *   3D bulk moduli `kappa = lambda + 2 mu/3`; running the 2D forms on a 3D
- *   fixture would be the dimension trap of section 3(f).
- * - THE 3D DILUTE PRINTED BESIDE, RECORDED, NEVER GATED. The dilute
- *   estimate is the TANGENT of `HS-` at `f2 = 0` and the bound is convex, so
- *   the dilute line lies STRICTLY BELOW `HS-` for every `0 < f2 < 1`
- *   (derived in `hs_bounds.h`; asserted there by its own ordering check).
- *   Only the SOLVER's measured value is asserted against the bounds; the
- *   dilute gaps are recorded evidence (`gold::record`), never a check.
- * - The two reference headers this section consumes -- `hs_bounds.h` and
- *   `eshelby_dilute.h` -- carry their own transcription self-checks; both
- *   run here (they throw on the first violation, so their silence is the
- *   reference-math proof) and their worst deviations are recorded.
- *
- * SECTION 3 -- the z-normal two-layer laminate (the decomposition edge
- * case), in BOTH entries. The reference is the SAME closed form
- * `laminate_stiffness_x1`, relabeled from an x1-laminate to a z-normal one
- * by the component PERMUTATION of the 90-degree rotation about y:
- *
- * \verbatim
- *   R : e_x -> e_z, e_z -> -e_x, e_y -> e_y     (det R = +1)
- *   swap = {2, 1, 0, 5, 4, 3}
- *   C'_{ij,kl} = C_{swap[ij], swap[kl]}
- * \endverbatim
- *
- * (xx <-> zz: 0 <-> 2; yy fixed: 1; xy <-> yz: 3 <-> 5; xz fixed: 4. The
- * rotation maps the laminate normal e_x onto e_z; the single minus sign in
- * the images e_z -> -e_x enters every shear component TWICE and cancels in
- * the stored symmetric-pair convention, so the relabeling is a pure
- * permutation of BOTH indices -- no sign table. The permutation is exact
- * physics, not a convenience: a z-laminate IS an x-laminate under this
- * rotation, and the closed form's arithmetic never saw the axis name. The
- * gate's 36 component comparisons are the referee: a wrong permutation
- * shows up as an O(1) miss on the structural entries, e.g. `C'zzzz = 1/A`
- * against `C*zzyy = B/A`.) At np = 2 the interface sits ON the slab
- * boundary (rank 1's first plane is global k = 32), which is the v3 edge
- * case: nothing is exchanged because nothing needs to be -- the law is
- * pointwise and the operator is spectral -- and the gate PROVES the
- * decomposition is only that: the same closed form must come back at both
- * np.
- *
- * THE SLAB CONVENTION, and its stated caveat. Rank r owns global z in
- * `[z0, z0 + nz)` with the heFFTe `split_world` remainder rule (the m4
- * test's `slab_z_range`); the ranges must tile the axis exactly once
- * (checked). The MechanicsCell constructor validates the slab SHAPE against
- * the backend's inbox, not which half of the axis a rank holds, and the
- * laminate fixtures are invariant under `z -> 63 - z`, so an offset SWAP
- * would not show in these numbers -- the convention is the one `split_world`
- * realises and the one the global-index fills assume. The sphere is NOT
- * offset-symmetric in the same easy way only because it is centred on the
- * domain; a wrong z0 there shows up as a wrong measured fraction and a
- * wrong fixture (the global-count reduction is what makes the fraction
- * honest).
- *
- * THE PINS (pre-registered, then pinned by the measured runs; the M4
- * section 8 discipline). Both entries run the same binary; where the two
- * np differ the numbers below quote the WORSE (usually np = 1):
- *
- * - structural relative miss: worst 1.07e-12 (np = 1, the x-laminate's
- *   shear entries C44/C55; the z-laminate is 5.0e-13 and np = 2 is
- *   5.2e-14 / 6.6e-14 -- the theorem says roundoff, and what is left is
- *   the sweep's own tolerance); `kExactTol = 1e-8` leaves ~9e3 headroom.
- * - structural zeros: worst 3.6e-26 absolute across both laminates and
- *   both entries (the closed form's zeros annihilate in the six global
- *   means), sixteen orders below the `kZeroFloor = 1e-9` the 2D
- *   `m5.laminate_exact` pinned against contrast-1e4 solve-level zeros.
- * - the k = 0 bookkeeping after the yz load: worst 2.11e-12 (np = 1;
- *   5.61e-13 at np = 2) against `kMeanStrainTol = 1e-10` -- ~47x headroom,
- *   the 64^3 Allreduce summation floor (the m4 `kMeanGradientTol`
- *   precedent).
- * - the sphere's cubic equalities: worst relative gap 7.8e-12 across both
- *   entries (the six independently solved loads agree far better than
- *   their `kSphereEtaTol = 1e-8` budgets); `kIsotropyTol = 1e-6` leaves
- *   ~1.3e5 headroom.
- * - the sphere's HS margins (identical at both np to 1e-12): `kappa*`
- *   +2.00e-4 above `HS-` (margin vs `HS+` 4.00e-2), `mu*` +2.98e-4 above
- *   `HS-` (vs +2.68e-2). Both strictly inside, with the LOWER margins
- *   where the section 3(e)/3(f) analysis puts them (the true curve sits
- *   just above the tangent-carrying lower bound at the measured
- *   f2 = 0.01995849609375).
- * - the dilute-beside gaps (recorded): `kappa* - kappa_dilute` +5.38e-4,
- *   `mu* - mu_dilute` +5.18e-4 -- both POSITIVE, i.e. the solver's value
- *   sits above the dilute line, which itself sits below `HS-` by 3.4e-4
- *   (kappa) and 2.2e-4 (mu): the section 3(e) ordering trap, measured
- *   rather than assumed (dilute < HS- < kappa* < HS+ on both
- *   extractions).
- * - timing (measured): sections 1/2/3 take 80.3/127.3/72.3 s at np = 1
- *   (total 279.9 s) and 43.4/81.4/46.4 s at np = 2 (total 171.2 s), so
- *   the wired 1800 s TIMEOUT leaves >6x headroom and the 64^3 sizing
- *   stands -- no resize.
- *
- * WHAT THIS GATE CANNOT REFEREE, stated: the laminate's 1D spectral support
- * makes both candidate operator assemblies coincide identically, so the
- * eq. (24) transposition class is invisible here (it needs the
- * `m5.monitor_equilibrium` disk/sphere fixture); and the fixture's phase
- * pair has `lambda == mu`, which is exactly the blind regime for the
- * `m5.laminate_teeth` `C*_1122` deviation (derived there). Neither is
- * claimed by this gate.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -258,7 +95,7 @@ constexpr double kExactTol = 1e-8;
 /// `m4.rank_invariance` precedent). Measured worst 3.6e-26 across both
 /// laminates and both entry points -- the zeros annihilate in the six
 /// global means -- so this floor only guards against a regression that
-/// breaks the cancellation; the 2D gate pinned the same value against
+/// breaks the cancellation; the 2D check pinned the same value against
 /// contrast-1e4 solve-level zeros.
 constexpr double kZeroFloor = 1e-9;
 
@@ -312,7 +149,7 @@ constexpr std::array<int, alouette::homogenization::mechanics::kStrainComponents
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check goes through gold::check / gold::check_abs (computed
  * AND reference printed) or the bound helper below; this carries only the
@@ -457,7 +294,7 @@ static m5ref::Stiffness6 permute_xz(const m5ref::Stiffness6& ref) {
  * \brief A STRICT two-sided interval check in the gold-print style.
  *
  * `gold.h` has `check_le` (one side) and the m4 `check_bound` (inclusive);
- * this gate's criterion is STRICTLY inside (the gate row: "strict inside"),
+ * this check's criterion is STRICTLY inside (the check row: "strict inside"),
  * so the shared helper is spelled with `>` and `<` and prints BOTH margins.
  *
  * \param name     Label printed in the GOLD line.
@@ -478,7 +315,7 @@ static int check_inside(const char* name, double computed, double lo_bound,
 }
 
 /**
- * \brief Print and gate the per-load evidence of a sweep.
+ * \brief Print and check the per-load evidence of a sweep.
  *
  * An unconverged column that silently enters a `C*` comparison is exactly
  * what the evidence exists to refuse (`m5_fixtures.h`), so every load must
@@ -515,7 +352,7 @@ static int check_sweep_evidence(const char* tag,
 }
 
 /**
- * \brief Gate EVERY component of a six-load sweep against a laminate closed
+ * \brief Check EVERY component of a six-load sweep against a laminate closed
  *        form at the measured fraction.
  *
  * The structural entries (a nonzero reference) get a RELATIVE gold check at
@@ -701,7 +538,7 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
   failures += gold::check("sph.iso_C1212_C1313", c1212, c1313, kIsotropyTol);
   failures += gold::check("sph.iso_C1212_C2323", c1212, c2323, kIsotropyTol);
   // The second cubic shear constant, (C_1111 - C_1122)/2, and its gap to
-  // C_1212/2: RECORDED, never gated -- the extraction formula is the gate
+  // C_1212/2: RECORDED, never checked -- the extraction formula is the check
   // row's, and the difference is a physical cubic-anisotropy number the row
   // does not bound.
   gold::record("sph.cubic_shear_gap",
@@ -730,14 +567,14 @@ static int run_sphere(const alouette::SpectralGrid& grid, int z0, int nz_local,
   failures += check_inside("sph.kappa_hs", kappa_star, kappa_lo, kappa_hi);
   failures += check_inside("sph.mu_hs", mu_star, mu_lo, mu_hi);
 
-  // The 3D dilute, PRINTED BESIDE and RECORDED, NEVER GATED: the dilute is
+  // The 3D dilute, PRINTED BESIDE and RECORDED, NEVER CHECKED: the dilute is
   // the tangent of HS- at f2 = 0 and lies strictly below it for every
   // 0 < f2 < 1 (the ordering trap derived in hs_bounds.h), so asserting it
   // inside the bounds would assert a falsehood. Only the solver's measured
   // value is asserted against the interval.
   const m5ref::EshelbyDilute3d dil =
       m5ref::eshelby_dilute_coefficients_3d(kLam1, kMu1, kLam2, kMu2, frac.f2);
-  std::printf("   dilute beside (recorded, NOT gated -- the section 3(e) "
+  std::printf("   dilute beside (recorded, NOT checked -- the section 3(e) "
               "ordering trap):\n");
   std::printf("     kappa*: computed=%.17g dilute=%.17g gap=%+.3e\n",
               kappa_star, dil.kappa, kappa_star - dil.kappa);

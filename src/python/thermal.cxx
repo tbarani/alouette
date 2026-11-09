@@ -5,25 +5,6 @@
  * \brief The `alouette.ThermalPhaseField` binding: the hand-written coupled
  *        thermal / phase-field model, constructible from Python.
  * \author Tommaso Barani
- *
- * WHY THIS EXISTS. `ThermalPhaseField` is the project's one HAND-WRITTEN
- * model (AGENTS.md: adding a free energy is a JSON; adding a KIND of PDE
- * is a class behind the interface). It is not in the JSON registry, so
- * `alouette.Model(name)` cannot reach it -- which also means the CLI
- * cannot run it. The example-04 Python mirror needs it, so this binding
- * exposes the constructor directly with the parameter struct's fields as
- * keyword arguments (defaults = the C++ struct's defaults).
- *
- * The model surface is the same as every other model: it derives from
- * `Model`, so `name()`, `n_fields()`, `derived_field(name, solver)` and
- * the Solver integration all work through the base-class bindings. Its
- * derived fields are `"T"` (the recovered temperature) and `"alpha"`
- * (the conductivity actually in force).
- *
- * `lyapunov()` on this model returns `int [W g(phi) + (kappa/2)|grad phi|^2]`,
- * which is NOT the system's Lyapunov functional (the temperature equation
- * is a diffusion, not a gradient flow) -- see the model's header. Scripts
- * showing it should say so; nothing here changes that.
  */
 #include "alouette/models/ThermalPhaseField.h"
 

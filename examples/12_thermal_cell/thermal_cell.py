@@ -1,121 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file thermal_cell.py
-\brief The Python mirror of examples/12_thermal_cell: the steady cell problem
-       on the two analytic fixtures and on a Merope voxelized structure
-       (--structure), through the M8 binding.
-\author Tommaso Barani
+# \file thermal_cell.py
+# \brief The Python mirror of examples/12_thermal_cell: the steady cell problem
+#       on the two analytic fixtures and on a Merope voxelized structure
+#       (--structure), through the M8 binding.
+# \author Tommaso Barani
 
-The C++ example (thermal_cell.cxx) runs the disk and the laminate fixtures,
-prints the effective-conductivity matrix with the Wiener bracket as the
-reference and the self-adjointness symmetry, and optionally writes ONE
-ParaView frame; its --structure path reads a Merope voxelization instead of
-the analytic fixtures. This mirror runs the SAME two fixtures through the
-bound alouette.ThermalCell (docs/DESIGN_VOXEL_INPUT.md section 10), prints
-the same quantities, and mirrors the structure path end to end:
-read_structure -> the phase map (--coeffs | --phase-map | --lambdas) ->
-to_lambda -> the cell -> the unit-load sweep.
-
-THE STRUCTURE PATH (--structure)
---------------------------------
-`--structure <file.vtk|file.png>` loads a voxelized structure instead of the
-analytic fixtures. The EXTENSION selects the reader, case-insensitively
-(mirroring the C++ example): `.vtk` goes through alouette.read_structure (the
-Mérope VTK-legacy format of docs/DESIGN_VOXEL_INPUT.md section 2) and `.png`
-through alouette.read_png_gray (a grayscale label image, section 12: the GRAY
-VALUE IS the phase id, directly -- 8-bit ids 0..255, 16-bit ids 0..65535).
-Anything else is refused, naming both readers. An INTEGRAL structure
-(unsigned_short ids) needs exactly ONE map source:
-
-    --coeffs <Coeffs.txt>     the AMITEX convention, line i (0-based) = phase i;
-    --phase-map <map.json>    explicit pairs, {"phases": [{"id": ..,
-                              "lambda": ..}, ...]};
-    --lambdas "0=1.0,1=50.0"  the inline id=lambda list (the no-file form).
-
-A REAL-VALUED structure (float/double SCALARS) fills 1:1 through to_lambda()
-and REFUSES every map source: the payload already IS the conductivity field
-(design note D4). The grid is built FROM the file -- SPACING is the authority,
-L = n*dx per axis -- and is 2D when the file's nz == 1, 3D otherwise; the
-unit-load sweep then covers d = 2 or 3 axes. The Wiener bracket is evaluated
-at the MEASURED fraction of the high-conductivity phase (the file's
-voxelization is the authority, not a nominal target), with the usual two-phase
-assumption that the array's min is the matrix and its max the inclusion
-(load_and_solve.py's convention).
-
-A GRAYSCALE PNG is a LABEL image, not an intensity image: a black/white
-segmentation is the two phases {0, 255} and the map assigns the physics
-(--lambdas 0=1.0,255=10.0); a 256-gray photo is not "smoothed" into phases --
-every unmapped gray refuses loudly through the ordinary D2 path (fill_local
-names the id) instead of being silently renumbered. The reader accepts
-non-interlaced 8- or 16-bit grayscale only (convert color/palette/alpha
-images first); the geometry is (nx, ny, 1) with spacing (1, 1, 1) (PNG
-carries no physical scale -- pHYs is a display hint, not inferred), and PNG
-row 0 is grid j = 0 (no flip). The checked-in fixture
-tests/reference/png/lam2d_8bit.png is 64x64, gray 0 for x < 32 else 255 --
-the m4 two-layer laminate geometry in gray levels -- so with
---lambdas 0=1.0,255=10.0 its anchors are the m4 laminate's own:
-series = 20/11 = 1.8181818181818181, parallel = 5.5:
-
-    PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py \
-        --structure tests/reference/png/lam2d_8bit.png --lambdas 0=1.0,255=10.0
-
-Right after reading -- on BOTH structure paths -- the mirror prints the
-characteristics summary of design note section 12: the dimensions, the scalar
-name (the bit depth's descriptor Gray8/Gray16 for a PNG), the phase count,
-and each phase's surface fraction in DECREASING order (voxels and percentage;
-ties by ascending id), with the mapped lambda beside each row when the map
-covers the id. More than 12 phases in use: the top 10 rows, then the omitted
-count and the lambda range over all of them.
-
-The real-Merope walkthrough -- the checked-in fixture, whose README
-(tests/reference/merope_zone64/README.md) records the expected values:
-64^3 voxels, 18121 of phase 1 (the spheres), Coeffs.txt phase 0 -> 1.0 and
-phase 1 -> 50.0, lambda* = diag(1.208, 1.218, 1.215):
-
-    PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py \
-        --structure tests/reference/merope_zone64/Zone.vtk \
-        --lambdas 0=1.0,1=50.0
-    # or with the fixture's own Coeffs.txt:
-    PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py \
-        --structure tests/reference/merope_zone64/Zone.vtk \
-        --coeffs tests/reference/merope_zone64/Coeffs.txt
-
-SPMD, at ANY np (like the C++ tests and tests/python/voxel_pipeline.py):
-every rank runs the SAME flow, and the cell constructor and solve() are
-COLLECTIVE, so they are called unconditionally on every rank -- only the
-PRINTING branches on alouette.rank() == 0. The binding slices the GLOBAL
-lambda array per rank (a 2D grid splits y, a 3D one splits z) and refuses
-loudly, on every rank, an np that does not divide the split extent (or an
-np > nz on 3D); the default fixtures are 64 x 64, so their y extent requires
-an np dividing 64.
-
-WHAT THE MIRROR DELIBERATELY DOES NOT DO: write a frame. The Python
-OutputSeries binds SOLVER fields (it is constructed from a Solver and takes
-field indices), and ThermalCell is not a Solver -- its lambda/eps fields are
-not reachable through that binding. The C++ example writes the frame with
-the grid+comm OutputSeries overload, which the Python surface does not
-expose. A frame-writing cell path from Python would need an
-OutputSeries(grid, fields...) binding; that is an M8b-style follow-up, not a
-mirror's job. The gated equivalents of this workflow live in
-tests/python/voxel_pipeline.py (voxel.python_binding,
-voxel.python_rank_invariance_{1,2,4}); this mirror is the rot alarm the
-examples.python_smoke gate runs.
-
-Usage (the env Python only; see AGENTS.md):
-    PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py [max_iter]
-    PYTHONPATH=build/python python examples/12_thermal_cell/thermal_cell.py \
-        --structure <file.vtk|file.png> (--coeffs <Coeffs.txt> |
-        --phase-map <map.json> | --lambdas "id=lambda,...")
-    OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 python \
-        examples/12_thermal_cell/thermal_cell.py [max_iter]
-
-argv[1] overrides the per-solve iteration budget (default 2000; the smoke
-gate passes 5, under which converged=False is EXPECTED -- a five-iteration
-fixed point has not converged, and the mirror prints rather than asserts
-exactly because of that).
-"""
 import argparse
 import math
 import sys
@@ -135,7 +26,7 @@ K_DISK_FRACTION = 0.25  # disk area fraction
 K_LAM1 = 1.0  # laminate layer 1
 K_LAM2 = 1000.0  # laminate layer 2
 K_SPLIT = 32  # first layer's voxel width (of 64)
-K_ETA_TOL = 1e-10  # the m4 gates' solve tolerance (both flows)
+K_ETA_TOL = 1e-10  # the m4 checks' solve tolerance (both flows)
 K_DEFAULT_MAX_ITER = 2000
 
 # The PhaseMap key type: a uint16 phase id (PhaseMap.define's C++ signature).
@@ -612,7 +503,7 @@ def run_structure(args: argparse.Namespace, max_iter: int) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """The command line: an optional positional budget plus the flags.
 
-    argv[1] stays the per-solve iteration budget (the smoke gate passes 5,
+    argv[1] stays the per-solve iteration budget (the smoke check passes 5,
     under which converged=False is EXPECTED); the flags select the structure
     path.
 
@@ -627,7 +518,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "max_iter", nargs="?", type=int, default=K_DEFAULT_MAX_ITER,
         help="per-solve iteration budget (default %(default)s; the smoke "
-             "gate passes 5, under which converged=False is expected).")
+             "check passes 5, under which converged=False is expected).")
     parser.add_argument(
         "--structure", metavar="file.vtk|file.png",
         help="read a voxelized structure instead of the analytic fixtures: "

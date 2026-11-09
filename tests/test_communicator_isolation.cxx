@@ -2,44 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_communicator_isolation.cxx
- * \brief S0 gate: a solver built on MPI_COMM_SELF is isolated from every other
+ * \brief S0 check: a solver built on MPI_COMM_SELF is isolated from every other
  *        rank, under a deliberately ASYMMETRIC workload.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. The SLOTH coupling runs one serial micro cell per
- * macro rank (docs/DESIGN_SLOTH_COUPLING.md sections 2.2 and 3.9), so the
- * micro solver takes its own communicator. Before the S0 plumb the phase-field
- * solver hardwired Runtime::mpi_comm() -- MPI_COMM_WORLD -- for its FFT
- * backend, its lyapunov reductions and both checkpoint paths.
- *
- * THE ASYMMETRY IS THE TEETH. Rank 0 owns THREE micro solvers on a 64^2 grid
- * and advances them 3000, 3000 and 1500 steps; rank 1 owns ONE solver on a
- * 48^2 grid and advances it 1800 steps, calling lyapunov() a different number
- * of times. A world-communicator solver cannot survive this: the 2-rank
- * heFFTe plan decomposes each cell over both ranks (the local slab is then
- * N x N/2, which assertion 1 below rejects), and each solver's reductions
- * interleave with the other rank's differently sized cells -- a mismatched
- * collective, the measured F07 hang class, or silently corrupted data. With
- * per-solver MPI_COMM_SELF every cell is one rank: the slab IS the cell and
- * every reduction is rank-local. Against pre-plumb code this gate therefore
- * deadlocks or fails; it cannot pass by symmetry.
- *
- * THE REFERENCE IS ANALYTIC, NOT A SECOND RUN OF THE SAME SOLVER. Each case
- * seeds ONE small-amplitude Fourier mode on a uniform background and the
- * measured growth is compared against the linear-theory rate
- *
- *   sigma(k) = -M k^2 (f''(phi0) + kappa k^2),   f''(0) = -1, M = 1,
- *
- * with L = 2*pi so the mode index m IS k: sigma = m^2 (1 - kappa m^2). That
- * is the same dispersion relation and the same 2% tolerance shape as
- * tests/test_ch_spinodal_decomposition.cxx (the peak, m = 2, is sigma = 2 --
- * the "spinodal.peak_rate_sigma ... reference=2" sample in AGENTS.md).
- *
- * The final block also round-trips a checkpoint on a SELF-comm solver:
- * save, perturb every field, load, and require the fields back byte for byte
- * and the clock restored. Both the write and the read are collectives over
- * the solver's own communicator, so this exercises the checkpoint half of the
- * plumb on a communicator that is not the world.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -62,15 +27,15 @@
 
 namespace {
 
-constexpr int kN0 = 64;    ///< Rank 0's cell (the m1 gate's resolution).
+constexpr int kN0 = 64;    ///< Rank 0's cell (the m1 check's resolution).
 constexpr int kN1 = 48;    ///< Rank 1's cell: a DIFFERENT size on purpose.
 constexpr double kPi = 3.14159265358979323846;
 /// The cell period. L = 2*pi makes the seeded mode index equal the wavenumber.
 constexpr double kL = 2.0 * kPi;
 constexpr double kEps = 1e-4;    ///< Small amplitude: the linear regime.
-constexpr double kDt = 1e-4;     ///< The m1 gate's step.
+constexpr double kDt = 1e-4;     ///< The m1 check's step.
 constexpr double kKappa = 0.125; ///< free_energies/spinodal_ch.json.
-/// The m1 gate's tolerance on a measured growth rate (2%).
+/// The m1 check's tolerance on a measured growth rate (2%).
 constexpr double kRateTol = 0.02;
 /// Rank 0: three solvers, three (mode, steps) pairs -- different lengths.
 constexpr int kModes0[3] = {1, 2, 2};
@@ -112,7 +77,7 @@ double analytic_rate(int mode) {
  * \brief The amplitude of the x-mode of a y-uniform field on the WHOLE cell.
  *
  * Valid here because a SELF-communicator solver holds the entire cell (the
- * assertion in run_case pins that). Same projection as the m1 gate.
+ * assertion in run_case pins that). Same projection as the m1 check.
  *
  * \param f    The field (local slab == whole cell).
  * \param n    Cell extent along both axes.
@@ -154,7 +119,7 @@ std::unique_ptr<alouette::StabilizedSemiImplicit> run_case(
   // THE PLUMB'S FIRST ASSERTION. A SELF-communicator solver must NOT decompose
   // the cell: it holds all n x n cells and one z-plane. With the historical
   // world communicator a 2-rank run would hand this rank n x n/2 here, so the
-  // gate fails loudly instead of relying on a later hang.
+  // check fails loudly instead of relying on a later hang.
   alouette::Field<double>& phi = solver->field(0);
   require(phi.extent(0) == n && phi.extent(1) == n && phi.extent(2) == 1,
           "a MPI_COMM_SELF solver was handed a decomposed slab");
@@ -343,7 +308,7 @@ int main(int argc, char** argv) {
   if (world_size() != 2) {
     if (world_rank() == 0) {
       std::fprintf(stderr,
-                   "FAIL: this gate needs exactly 2 ranks (got %d); the "
+                   "FAIL: this check needs exactly 2 ranks (got %d); the "
                    "asymmetry is the point\n",
                    world_size());
     }

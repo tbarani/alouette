@@ -2,122 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m5_rank.cxx
- * \brief M5 gate trio `m5.rank_invariance_{1,2,4}`: the steady tensor cell
+ * \brief M5 check trio `m5.rank_invariance_{1,2,4}`: the steady tensor cell
  *        solve is invariant under the MPI rank count -- the six strain
  *        components of all five 2D unit loads BIT-IDENTICAL across np, the
  *        mean-stress evidence (`C*`) to the documented rel <= 1e-12 x scale.
  * \author Tommaso Barani
- *
- * One problem, two modes. np = 1 is the anchor (ctest FIXTURES_SETUP): it
- * solves the pinned fixture load by load and writes
- *
- * \verbatim
- *   <dir>/strain_<load>_<comp>.bin  the raw doubles of that load's
- *                                   strain(comp), storage order (load and comp
- *                                   are TFEL component indices)
- *   <dir>/stress_<load>.txt         that load's six mean_stress entries as C99
- *                                   %a hexfloats (the C* column of the load)
- * \endverbatim
- *
- * The comparison mode is the np = 2 / np = 4 entry (ctest FIXTURES_REQUIRED,
- * launched through `mpirun -x OMP_NUM_THREADS=1`): every rank runs the SAME
- * five solves, writes its slab to `<dir>/slab_<load>_<comp>_<rank>.bin` and
- * its local y extent to `<dir>/info_<rank>.txt`; rank 0 then reassembles each
- * GLOBAL field, verifies the reassembly's layout assumption before using it,
- * and compares. Only rank 0 decides; the verdict is broadcast so every rank
- * returns the same exit code (ctest needs one process status).
- *
- * MODE DISPATCH. The ctest wiring of this trio passes only the output
- * directory -- unlike its m4 parent, the np = 1 entry carries no `--anchor`
- * argument -- so np = 1 IS the anchor mode. `--anchor` is still accepted for
- * the m4-style explicit invocation and must agree with np = 1.
- *
- * THE PINNED PROBLEM (docs/DESIGN_M5_ELASTICITY.md section 6, the
- * `m5.rank_invariance_{1,2,4}` row): the 2D disk, Nx = Ny = 64, Lx = Ly = 64
- * (h = 1), a disk of radius `64 sqrt(0.25 / pi) ~ 18.0541` cells centred on
- * the grid at (32, 32) (the m4 rank test's comparable geometry, rasterized
- * with m5ref::fill_disk's cell-centre rule), the Willot (0.4, 0.4) / (4, 4)
- * phase pair (contrast 10), the five generalized-plane-strain unit loads
- * {xx, yy, xy, xz, yz}, and a NOISY initial iterate (the m4 rank test's
- * choice; m5ref::perturb_iterate is the serial-frame form, so the GLOBAL-index
- * perturbation this test needs is its documented MPI-caller variant).
- *
- * WHY THE PLAIN SCHEME IS REQUIRED (`use_anderson = false`). Anderson's Gram
- * matrix is an MPI_SUM over ranks, so its summation order -- and therefore the
- * mixed iterate's last bits -- changes with np. Only the plain direct scheme's
- * per-cell arithmetic is rank-count-independent, which the M2 anchors
- * established for this stack's transforms (tests/test_m2_np_invariance.cxx:
- * the transforms are bit-identical across np). This test pins the one path
- * whose bit-comparability is structural, not incidental.
- *
- * WHY THE ITERATION COUNT IS DETERMINISTIC (the load-bearing trick). If any
- * solve could stop early, a rank-count-dependent monitor -- an MPI_Allreduce
- * -- could flip the STOPPING DECISION and the two modes would compare
- * different iterates. Solving every load with `eta_tol = 0.0` and
- * `max_iter = 50 (kMaxIter)` removes the decision entirely: `solve()` returns
- * true only when `eta <= 0.0`, i.e. the residual is EXACTLY zero in every
- * mode, which the noisy contrast-10 disk does not reach. Every np therefore
- * runs EXACTLY kMaxIter plain iterations per load, and the final iterate is a
- * deterministic function of the fixture. Every mode asserts
- * `iterations() == kMaxIter` for every load: had the assumption broken, that
- * fails loudly instead of silently comparing different iterates. The
- * per-iteration monitor's own Allreduce cannot flip a decision that never
- * happens -- and it does not feed the iterate (only the stopping test and the
- * reported `residual()`).
- *
- * WHY THIS GATE EXISTS FOR M5. Under the voxel-centered constitutive sampling
- * (note section 3(b), v3) the tensor path has NO halos and NO face precompute,
- * so the decomposition teeth are not a stencil exchange but:
- *
- * - the k = 0-owner discipline: the unique rank owning global mode (0,0,0)
- *   pins `eps_hat(0) = Ntot * E` after every operator application, which is
- *   what makes `<eps> = E` exact (checked here as the k = 0 bookkeeping);
- * - the GLOBAL-mode offsets: a rank holding local mode index li owns global
- *   mode `oy0 + li`, so the acoustic tensor must be evaluated from the global
- *   wave numbers -- a local-only symbol collapses the operator at np = Ny
- *   (the M2 bug class, docs/HEFFTE_LIMITATION.md);
- * - the C0 midpoint's global min/max reductions: lambda0/mu0 are the midpoint
- *   of the GLOBAL voxel extremes (MechanicsCell's constructor resolves them
- *   with core::cell::global_minmax), so a rank-local midpoint would make the
- *   operator differ from rank to rank and the solves would no longer describe
- *   one problem.
- *
- * WHY THE REASSEMBLY IS ENTITLED TO `memcmp`. The house 2D layout splits y in
- * contiguous blocks in rank order (`heffte::split_world(world, {1, np, 1})`:
- * rank r owns the global rows `[r Ny/np, (r+1) Ny/np)`), and a Field's
- * storage is axis-0-contiguous (`offset = i + Nx (j + Ny k)`). At np = 1 that
- * storage IS the global field, so concatenating the rank-ordered slabs
- * reproduces the anchor's bytes exactly -- if the layout is what this test
- * assumes. The assumption is checked BEFORE it is used: the reported local y
- * extents must sum to kNy and every slab file's byte count must equal
- * `kNx * rows * sizeof(double)`. A mismatch is reported and the comparison is
- * abandoned -- never a silently assembled, plausible-looking wrong field (the
- * M2 `oy0` lesson). The same reasoning makes a FAILED WRITE fatal: the dump
- * files are read back, and a stale leftover from an earlier run of this
- * deterministic fixture would be bit-identical, so it could impersonate this
- * run's evidence. Every rank's write result is all-reduced into rank 0's
- * verdict.
- *
- * THE ONE NON-BIT COMPARISON. The mean-stress evidence
- * (`mean_stress(ij) = C*_{ij,(kl)}`) comes from `<sigma>`, an MPI_Allreduce;
- * a floating-point sum depends on the summation order, which is a function of
- * the rank count -- exactly the `m8.rank_invariance` and `m4.rank_invariance`
- * precedent. It is compared with kCSRelTol = 1e-12 fixed by the design note's
- * gate row, printed as hexfloats on both sides, and the bound is measured
- * against the ANCHOR's magnitude scale (see the C* block in
- * compare_with_anchor): for a physical entry that IS the relative 1e-12
- * comparison of the design row; for a STRUCTURAL ZERO (the disk is
- * mirror-symmetric, so e.g. `<sigma_xz>` under the xx load is a cancellation
- * residue ~1e-15) it is the same bound at the problem's scale -- the only
- * well-posed form there, since a relative bound on the residue's own
- * vanishing value compares noise to noise (the m4 measured precedent). The
- * FIELDS stay byte-for-byte; nothing here loosens the field comparison.
- *
- * SPMD. Every rank constructs the fixture and runs the same `solve()` calls;
- * file I/O is the ONLY rank-gated work. `solve()` reduces over the
- * communicator every iteration (the monitor, the mean stresses), so a rank
- * that skipped it would deadlock. Do not "optimize" this by branching a
- * collective onto rank 0.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -312,7 +201,7 @@ std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> build_cell(
  * Ny)` with A = m5ref::kNoiseAmplitude: the m5ref::perturb_iterate pattern
  * with the row index taken GLOBAL, so the perturbation is the same function
  * of the global cell at any np (that helper's own header prescribes exactly
- * this for an MPI rank-invariance gate). Zero mean and periodic, so it moves
+ * this for an MPI rank-invariance check). Zero mean and periodic, so it moves
  * the iterate OFF the flat start without disturbing the k = 0 bookkeeping.
  * Call AFTER `set_applied_strain`, which resets the iterate to `eps = E` and
  * clears the Anderson history.
@@ -645,7 +534,7 @@ int check_local_state(alouette::homogenization::mechanics::MechanicsCell& cell,
 /**
  * \brief `memcmp` two byte images, decoding the first difference on failure.
  *
- * This IS the field comparison of the gate: byte-for-byte, so it also pins
+ * This IS the field comparison of the check: byte-for-byte, so it also pins
  * signed zeros and NaN payloads that a value comparison would let through
  * (the m8.rank_invariance precedent). The diagnostic decodes the first
  * differing byte into its double index and its (i, j), which turns "some byte
@@ -846,7 +735,7 @@ int compare_with_anchor(const std::filesystem::path& dir, int np,
   }
   // The magnitude the bound is measured against: the largest |value| in the
   // anchor's evidence, floored at 1. For a physical entry (e.g. C*_xx,xx of
-  // the xx load) this is the relative 1e-12 comparison of the gate row; for a
+  // the xx load) this is the relative 1e-12 comparison of the check row; for a
   // structural zero (the disk's mirror symmetry makes e.g. <sigma_xz> under
   // the xx load vanish; measured ~1e-15) it is the same bound at the
   // problem's scale -- the only well-posed form there, since comparing the
@@ -1132,7 +1021,7 @@ int run(int argc, char** argv) {
     if (rank == 0) {
       std::fprintf(stderr,
                    "FAIL: np=%d does not divide kNy=%d, so the house uniform "
-                   "2D y-split this test models does not apply (the gate trio "
+                   "2D y-split this test models does not apply (the check trio "
                    "is wired for np in {1, 2, 4})\n",
                    np, kNy);
     }

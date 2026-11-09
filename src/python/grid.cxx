@@ -5,18 +5,6 @@
  * \brief The `alouette.Grid` binding: a thin Python wrapper over the C++
  *        SpectralGrid.
  * \author Tommaso Barani
- *
- * Wraps the two `SpectralGrid` constructors (2D and 3D) and exposes
- * the extents/domain lengths as read-only properties. The C++
- * constructor already validates (positive extents, positive finite
- * lengths) and throws `std::invalid_argument`, which pybind11 maps to
- * `ValueError` -- so the Python surface inherits the C++ refusals with
- * no extra code.
- *
- * The binding is a value type: Python `Grid` instances are independent
- * of the C++ solver's grid. The solver takes a copy of the grid in its
- * constructor (see StabilizedSemiImplicit::grid()), so passing a Grid
- * to a solver is by value, not by reference.
  */
 #include "alouette/core/SpectralGrid.h"
 

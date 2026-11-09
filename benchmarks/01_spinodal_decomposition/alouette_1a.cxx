@@ -4,44 +4,8 @@
  * \file alouette_1a.cxx
  * \brief Benchmark 01a: spinodal decomposition (PFHub Benchmark 1a).
  * \author Tommaso Barani
- *
- * This is the same case as the Marlin benchmark of the same name:
- *
- *   benchmarks/01_spinodal_decomposition/1a.i
- *     https://github.com/idaholab/marlin/blob/devel/benchmarks/01_spinodal_decomposition/1a.i
- *
- * which is itself PFHub Benchmark 1a
- * (https://pages.nist.gov/pfhub/benchmarks/benchmark1.ipynb). The case is:
- *
- *   F      = int [ f(c) + (kappa/2)|grad c|^2 ]
- *   f(c)   = rho_s (c - c_alpha)^2 (c_beta - c)^2
- *   dc/dt  = div{ M grad( df/dc - kappa lap c ) }
- *
- *   rho_s = 5, c_alpha = 0.3, c_beta = 0.7, kappa = 2, M = 5
- *   domain 200 x 200, dx = 1, periodic
- *   \verbatim
- *   IC: c = 0.5 + 0.01 ( cos(0.105 x) cos(0.11 y)
- *                      + (cos(0.13 x) cos(0.087 y))^2
- *                      + cos(0.025 x - 0.15 y) cos(0.07 x - 0.02 y) )
- *   \endverbatim
- *
- * In Marlin the mobility enters as `ReciprocalLaplacianFactor factor = 5` and
- * the linear term as `ReciprocalLaplacianSquareFactor factor = -10 # -kappa*M`,
- * i.e. M = 5 and kappa*M = 10. The codegen model free_energies/pfhub_bm1.json
- * declares the same numbers, so this runner only has to supply the grid, the
- * IC and the time stepping.
- *
- * Time stepping mirrors Marlin's [Executioner]: IterationAdaptiveDT with
- * dt = 1, growth_factor = 1.1, dtmax = 300. The run stops at t >= kTmax, which
- * covers every time in the reference curves.
- *
- * Output: CSV with the same columns Marlin's postprocessors emit, so the
- * comparison script can treat both identically:
- *     time,F,min_c,max_c
- *
- * Build/run (see ../README.md for the full recipe):
- *   ./build/benchmarks/alouette_1a out_1a.csv
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

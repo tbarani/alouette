@@ -5,48 +5,6 @@
  * \brief Voxelized-microstructure input: read Mérope-style VTK-legacy
  *        structures and turn them into conductivity fields.
  * \author Tommaso Barani
- *
- * The design authority is docs/DESIGN_VOXEL_INPUT.md; this header is its
- * frozen API. The format facts cited below were extracted from Mérope's
- * source (GitHub MarcJos/Merope, commit 6aaaa00) and are on record with
- * file+line citations in the design note's section 2 -- they are repeated
- * here only where the contract depends on them.
- *
- * Why this file exists: every m4.* fixture builds its voxel field
- * analytically in the test, and the AGENTS.md claim that microstructure
- * input "reads VTK legacy" was stale -- nothing read anything. Mérope's
- * AMITEX workflow (Zone.vtk + Coeffs.txt -> thermal homogenization) is the
- * pipeline this enables, and M5 inherits the same reader for
- * orientation-indexed voxels.
- *
- * Three contracts worth restating, because each one is a decision rather
- * than a convenience (design note D1-D3):
- *
- * 1. The reader is SERIAL and MPI-free. Any rank may call read_structure();
- *    distribution is the caller's explicit job through fill_local() with a
- *    box origin, mirroring the m4 gates' rank/size arithmetic and the M8
- *    set_field convention (the same global array notion on every rank).
- *    io/ public headers carry no mpi.h, and the np=1 gates exercise the
- *    reader with no MPI at all.
- *
- * 2. An unmapped id THROWS, on the production path (inside fill_local,
- *    not only at PhaseMap::at()). A silent default conductivity would
- *    poison the cell solve invisibly: lambda = 0 makes the network
- *    singular, any other default shifts lambda* with no trace. Refuse up
- *    front (the OutputSeries name-refusal rule).
- *
- * 3. DIMENSIONS in the file are NODE counts (voxels + 1; Mérope's own
- *    "nbNodes" means voxels); CELL_DATA is the authoritative voxel count
- *    and must equal the product of the per-axis voxel counts -- a mismatch
- *    refuses the file. For 2D files (DIMENSIONS z = 1) the voxel z-count
- *    is max(DIMENSIONS_z - 1, 1), exactly Mérope's own reader's rule.
- *
- * The payload decode contract: file position p holds voxel
- * (x = p mod Nx, y = (p/Nx) mod Ny, z = p/(Nx*Ny)) -- x-fastest C order,
- * the same layout as Field storage, so no transpose. BINARY payloads are
- * big-endian (VTK legacy convention) and are byte-swapped at load; ASCII
- * payloads are whitespace-separated in the same order. All payload index
- * arithmetic is std::size_t.
  */
 #pragma once
 
@@ -207,7 +165,7 @@ class PhaseMap {
  * Guards (each an explicit throw, before any write): a non-positive field
  * shape; the box outside the structure; a payload id that the map does not
  * cover (D2 -- the refusal fires on the production path, and the negative
- * control gates it through this function, not only through at()).
+ * control checks it through this function, not only through at()).
  *
  * \param s  The structure (must be integral).
  * \param m  The phase map (must cover every id in the box).

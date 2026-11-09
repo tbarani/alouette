@@ -248,7 +248,7 @@ The script is broken. See finding 1.
 >
 > Two further stale numerical claims were found while fixing these and are also closed: the
 > `DEVELOPMENT_PLAN.md:22` "unconditionally stable" row, and §5's "minimum viable S is 4.0
-> for CH". See `CODE_AUDIT.md` §2.9.
+> for CH". See the code audit §2.9.
 
 ### F1: The documented independent output check cannot verify parallel output (**HIGH**, CLOSED)
 
@@ -373,7 +373,7 @@ with `grid.dx/dy/dz` to 1e-15 relative.
   `np <= min(Ny·Nz, Nx·Nz, Nx·Ny)`; the backend now splits two axes for 3D and the old
   `np <= Nz` figure is gone. Pinned by `tests/test_heffte_rank_ceiling.cxx` and
   `tests/test_m2_multiaxis.cxx`.
-* `docs/CODE_AUDIT.md` §2.9 states that `DEVELOPMENT_PLAN.md` §5 "still claims
+* The code audit §2.9 states that `DEVELOPMENT_PLAN.md` §5 "still claims
   unconditional stability". That is **wrong**: §5 (lines 176-188) already corrects it in
   detail. The residual inconsistency is only the locked-decisions table at
   `DEVELOPMENT_PLAN.md:22`, which still says "unconditionally stable". My earlier report
@@ -401,13 +401,13 @@ Comparing the four options:
 
 **Recommendation: retain**, and keep the existing `FftBackend` seam. The concrete CPU work
 is not a backend change at all; it is (a) plan/workspace reuse and removing per-frame
-allocations (§2.7 of `docs/CODE_AUDIT.md`), and (b) the `Field` host/device split (F3)
+allocations (§2.7 of the code audit), and (b) the `Field` host/device split (F3)
 before any GPU work. Any performance claim must come from the application-level benchmark
 in §8 of the brief, not from isolated FFT timings.
 
 One backend-adjacent item does need a decision: the **empty-pencil ceiling** (F-secondary).
 Options are a multi-axis split or a different backend; that is a design decision, not an
-audit finding, and it gates the scaling target.
+audit finding, and it constrains the scaling target.
 
 ## 8. Unresolved questions and ambiguities
 
@@ -441,14 +441,14 @@ governing equations.
 
 1. **Fix `scripts/verify_vti.sh` to pick the reader by extension, and wire it into ctest.**
    Restores the independent check that three files currently claim. (F1)
-2. **Correct `docs/CODE_AUDIT.md` §2.9** and the two stale `README.md` lines. My own
+2. **Correct the code audit §2.9** and the two stale `README.md` lines. My own
    report contains a wrong finding; that is worse than no report. (doc-only)
 3. **Add the 3D `host(i,j)` hazard test**, then decide the API fix (delete the overload or
    assert `Nz == 1`). (F2). *Public header; needs approval for the fix, not the test.*
 4. **Make `Runtime::init/finalize` idempotent.** (F4)
 5. **Write `Origin`/`Spacing` at full precision.** (F5)
 6. **Decide the `np` ceiling strategy** (`docs/HEFFTE_LIMITATION.md` §5) before M3 fills
-   the schedule; it gates the scaling target.
+   the schedule; it constrains the scaling target.
 7. **Plan the `Field` host/device split as an M7 prerequisite**, not as part of M7. (F3)
 8. Only then: CPU performance work (plan/workspace reuse, removing per-frame allocations),
    with an application-level benchmark harness per §8 of the brief.

@@ -3,7 +3,7 @@
 Cross-validation cases reproduced from other codes, so alouette can be
 compared against an independent reference rather than only against itself.
 
-These are **not** gates. The gates live in `tests/` and are pinned to
+These are **not** checks. The checks live in `tests/` and are pinned to
 analytically-derived or independently-recomputed values. A benchmark here is
 different. The reference is another code's published output, which is what
 makes it worth having and also what makes it noisy, since different codes
@@ -16,8 +16,8 @@ discretise differently.
 | 01 | Spinodal decomposition | Marlin `benchmarks/01_spinodal_decomposition` (= PFHub Benchmark 1a) | 15 independent codes' F(t), shipped in that folder |
 | 02 | Ostwald ripening | Marlin `benchmarks/02_oswald_ripening` (their spelling) | that folder's `results.2a.1.json` |
 
-Case 01 is gated: its reference codes agree to 0.3% through the linear regime.
-Case 02 is **not** gated, and its README explains why with measurements. Its
+Case 01 is checked: its reference codes agree to 0.3% through the linear regime.
+Case 02 is **not** checked, and its README explains why with measurements. Its
 published curves disagree by 63% at `F(0)`, where they should be identical, and
 Marlin's own run of it uses a different time integrator (Adams–Bashforth–Moulton,
 not the semi-implicit scheme). It is kept as a runnable coupled CH+AC case.
@@ -51,7 +51,7 @@ independent codes, and they agree **only while the linear spinodal regime
 lasts**. Once the morphology coarsens the codes diverge, by ~5% at t=10 and by
 more than 30% by t=1000, because coarsening is chaotic and
 resolution-dependent. That is also why `docs/DEVELOPMENT_PLAN.md` §6 M2 says
-long-run pointwise comparison is not a valid gate.
+long-run pointwise comparison is not a valid check.
 
 Each case is judged in two windows:
 

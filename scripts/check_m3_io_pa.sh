@@ -4,25 +4,7 @@
 # \file check_m3_io_pa.sh
 # \brief Spec §11 IO-01/IO-02 and PA-01/PA-02, on the grand-potential fixture.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_m3_io_pa.sh [alouette-binary]
-#
-# IO-01  checkpoint/reload the authoritative fields and the required parameters,
-#        and RECONSTRUCT THE DERIVED FIELD after the reload. The derived field
-#        is the whole point for this model: it evolves the composition, so mu is
-#        not stored -- it is recovered from (phi, c). If the recovery is wrong
-#        after a restart, the run continues with a different chemical potential
-#        than the one it stopped with, and nothing else would notice.
-# IO-02  restarted versus uninterrupted evolution.
-# PA-01  equivalent solution across MPI rank counts.
-# PA-02  correct uneven decomposition: np = 3 on a 64x64 grid does not divide.
-#
-# The specification asks for numerical tolerances rather than bitwise equality
-# "across different reductions/backends". Within ONE rank count the default
-# single-step scheme restarts bit-for-bit (the ABM history is deliberately not
-# stored), so np=1 is required to be EXACT; across rank counts the reduction
-# order differs, so a tolerance is used.
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

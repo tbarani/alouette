@@ -15,8 +15,8 @@ Stage 2 changed the barrier from the plan's original `m g` to a PER-PHASE
 barrier coefficient multiplying the single-term sum only, with the pair
 terms carrying their own `gamma` and a per-phase pure-phase offset
 `1/4 - m_i/4`. `docs/DESIGN_AAGESEN_UO2.md` records that as a correction of
-the plan's transcription, and the generated header, the stage-2 gate, the
-stage-3 assembly gate and `AGENTS.md` all carry it.
+the plan's transcription, and the generated header, the stage-2 check, the
+stage-3 assembly check and `AGENTS.md` all carry it.
 
 The 2019 original and Kim et al. (2022) say otherwise, and the pages are
 unambiguous at 450 dpi:
@@ -76,11 +76,11 @@ is a finding and not an interpretation:
    That correspondence cannot be a coincidence and it depends on the pair
    terms being inside `m`.
 
-What the branch's stage-2 gate pinned was therefore a self-consistent
+What the branch's stage-2 check pinned was therefore a self-consistent
 wrong algebra: a hand transcription of the same misreading. That is the
 house's own pattern ("the reference must be derived from the same
 bookkeeping as the thing measured") one level up, and it is why stage 4's
-gate is an ENERGY against the source's analytic value rather than another
+check is an ENERGY against the source's analytic value rather than another
 derivative check.
 
 ### Consequence for the earlier stages
@@ -89,17 +89,17 @@ The corrected barrier changes the homogeneous energy: with one `m`, the
 barrier is zero at every pure phase, `B(0,0) = m/4`, and along the
 `gamma = 3/2` minimal path the midpoint is `m(1+2 gamma)/32 = m/8` (the
 straight-path midpoint is `m(1+2 gamma)/32` for any `gamma`; it is the
-minimal path only at `gamma = 3/2`). The stage-3 TRANSPORT gates
+minimal path only at `gamma = 3/2`). The stage-3 TRANSPORT checks
 do not depend on the barrier and their numbers stand, because they freeze
 the order parameters (`mobility = 0`) and the transport is the species and
 flux path; the diffusion rate, the budgets, the MMS and the reference split
 are unaffected.
-The stage-3 dissipation gate's NUMBERS move, because the functional it
-measures contains the barrier; it must be re-measured, and the gate's
-assertion (per-step decrease) is unchanged. The stage-2 gate's barrier
+The stage-3 dissipation check's NUMBERS move, because the functional it
+measures contains the barrier; it must be re-measured, and the check's
+assertion (per-step decrease) is unchanged. The stage-2 check's barrier
 values, its pure-phase offset pin and its hand reference are replaced by
 the source's form. The stage-2 NaN-prefill regression and the model-level
-assembly gate are unaffected in structure and are kept.
+assembly check are unaffected in structure and are kept.
 
 ## The corrected barrier, and the API it forces
 
@@ -196,20 +196,20 @@ where `theta` is the FULL dihedral angle and `theta/2` is the 2019's
 "semi-dihedral angle". The 2020 paper (the same equations, a different
 material) states it explicitly: `sigma_mm = 1.0 J/m^2`,
 `sigma_mb = 1.7 J/m^2` gives `theta = 146` degrees, and
-`cos(146/2) = 1.0/(2*1.7)`. The relation is checked in the gate from the
+`cos(146/2) = 1.0/(2*1.7)`. The relation is checked from the
 model's own measured `sigma_mm` and `sigma_mb`, not assumed.
 
-## The gates
+## The checks
 
-Two new executables, in the default suite, in the house's style: each gate
+Two new executables, in the default suite, in the house's style: each check
 prints the computed and reference values, the references are analytic or
 independently recomputed with the method recorded, and nothing is loosened
-until it means nothing. Every tolerance below is stated with the gate and
+until it means nothing. Every tolerance below is stated with the check and
 is tied to a measured discretisation level, not to comfort.
 
 ### `fission_gas.interface` (`tests/test_fission_gas_interface.cxx`)
 
-The gate runs in SI with `kim_parameters`, because the point is the
+The check runs in SI with `kim_parameters`, because the point is the
 material's own interface energy: `kappa = 5.4e-7 J/m`,
 `m = 1.875e7 J/m^3`, `sqrt(kappa m) = 3.18198 J/m^2`. The `sigma_mm = 1.5`
 anchor is EXACT by construction: Eqs. (16)-(17) give
@@ -246,13 +246,13 @@ defensible gold reference rather than a measured one.
    eta change falls below `1e-14` (188 steps measured; the count moved by two
    when the factory's vacancy equilibrium was corrected, because the
    projected `c_v = fl(h*0.546)` leaves a roundoff residue that the
-   `omega` prefactors amplify by `c_b k_b ~ 5e10`; the gated energies are
+   `omega` prefactors amplify by `c_b k_b ~ 5e10`; the checked energies are
    bit-identical). The measured
    `sigma_mb` is compared with `g(0.922) sqrt(kappa m) = 1.1670549395
    J/m^2` to `1e-6` relative; the measured agreement is 9.4e-10 relative,
    and the gold records both. The Young semi-dihedral angle 50.0108
    degrees is checked to `1e-3`; the measured 50.010795 matches it to
-   5e-6. The gate also checks that the Helmholtz decreases at EVERY
+   5e-6. The check also verifies that the Helmholtz decreases at EVERY
    relaxation step (a relaxation that climbs the functional is a sign or
    scaling error in the force) and that the state is stationary: the stop
    is the largest per-step eta change falling below `1e-14` (measured
@@ -260,7 +260,7 @@ defensible gold reference rather than a measured one.
 3. **The third-phase indexing.** With `P = 3` (the bubble and two grains),
    the bubble interacts with grain 1 and with grain 2 through the same
    `gamma_0i = 0.922`, and the grain-grain interface keeps `sigma_GB`. The
-   gate measures the bubble-grain energy for BOTH grains, requires them
+   check measures the bubble-grain energy for BOTH grains, requires them
    EQUAL to each other to `1e-12` relative (they are bit-identical: the
    second relaxation is the same problem with the two grain fields
    swapped, and both runs are deterministic) and EACH against the
@@ -268,7 +268,7 @@ defensible gold reference rather than a measured one.
    average out). The third-phase contamination of a grain-grain interface
    is pinned at the algebra level by the stage-2 G3 anchor (three distinct
    pair values at a fully-mixed state) and by these two equal energies;
-   the gate does not repeat the grain-grain measurement with a distant
+   the check does not repeat the grain-grain measurement with a distant
    nonzero third field, because a constant third field breaks the
    pure-phase barrier zero and the check would need its own analytic
    correction for what it adds.
@@ -289,7 +289,7 @@ defensible gold reference rather than a measured one.
 
 A 2D periodic cell with a flat grain boundary along the middle and a bubble
 on it, in SI with Kim's constants. The cell is `0.125 l = 0.5 xi`, two
-points per logistic decay length, the knee of the width gate's convergence.
+points per logistic decay length, the knee of the width check's convergence.
 The bubble starts as a CIRCLE of radius `1.5 l` centred on the boundary, so
 its surfaces meet the boundary at 90 degrees: the wrong angle by
 construction. The order parameters relax and the angle is measured.
@@ -330,25 +330,25 @@ through the `eta_b = 1/2` contour of the upper surface away from the tip:
 
 Against Young's `acos(sigma_mm/(2 sigma_mb)) = 50.011` degrees from the
 model's own two interface energies. The two sizes agree within 0.63
-degrees, and the gate requires 2 degrees from Young: the measured
+degrees, and the check requires 2 degrees from Young: the measured
 systematic (about +1 degree for the circle fit) is the diffuse triple-line
 core, and the tip reading is biased a further +2.8 degrees by the same
 core, which is why it is cross-checked and not the primary. The relaxation
 budget is 900 steps at `dt = 4e-9 s` (the explicit nonlinear stability
-limit is about `8e-9 s`); the gate runs in about 40 seconds.
+limit is about `8e-9 s`); the check runs in about 40 seconds.
 
-### What the gates do not claim
+### What the checks do not claim
 
 No nucleation, no gas release, no elastic coupling, no reproduction of the
 2019's 3D polycrystal. The bubble is held at the Gibbs-Thomson chemical
-potential of its own curvature, not at a fixed gas content; the gate is
+potential of its own curvature, not at a fixed gas content; the check is
 about the interface energies and the angle. At the closure's `mu` the
 `h_eta (omega_b - omega_m)` coupling is a uniform curvature term, not zero,
-so the interface gates do not exercise the chemical coupling of a moving
+so the interface checks do not exercise the chemical coupling of a moving
 interface: that is pinned by the stage-2 G5/G8 and the stage-3 assembly
-gate instead. The 70.09-degree angle of the `gamma = 11.2` case is checked
+check instead. The 70.09-degree angle of the `gamma = 11.2` case is checked
 through the reference arithmetic, not through the model's own lens (the 2D
-gate runs at `gamma = 0.922` only).
+check runs at `gamma = 0.922` only).
 
 ## The corrections the branch needs, in order
 
@@ -368,11 +368,11 @@ gate runs at `gamma = 0.922` only).
    the interaction table and to the scalar `m` itself. They are rewritten,
    not mechanically translated.
 4. `tests/test_fission_gas.cxx`: the Config's scalar `m`/`kappa`, the
-   assembly gate's kernel call, and the assembly fixture rewritten: its
+   assembly check's kernel call, and the assembly fixture rewritten: its
    `barrier_coeff = {1, 2, 3.5}` and `kappa = {0.4, 0.9, 1.3}` no longer
    exist, so the teeth (non-uniform state, unequal interaction entries)
    stay and the per-phase part goes. The stage-3 DISSIPATION numbers are
-   re-measured in this same commit, not a later one: the gate's assertion
+   re-measured in this same commit, not a later one: the check's assertion
    (per-step decrease) does not change, but the functional it measures
    does, and the design note's quoted trace `6.554 -> 4.877` describes a
    functional that will no longer exist. A document quoting numbers the
@@ -391,7 +391,7 @@ gate runs at `gamma = 0.922` only).
 
 ## Open items carried past stage 4
 
-* The coupled dissipation RATE (the sign is gated) and the spatial
+* The coupled dissipation RATE (the sign is checked) and the spatial
   reference of the eta equation.
 * The production's dealiasing: `1 - h` is not band-limited, so only its
   mean is exact.

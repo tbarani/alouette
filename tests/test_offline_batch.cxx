@@ -2,51 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_offline_batch.cxx
- * \brief S1 gate: the offline batch's I/O round trip -- a macro dump in, an
+ * \brief S1 check: the offline batch's I/O round trip -- a macro dump in, an
  *        exact homogeneous-cell response table out, and every refusal loud.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. The offline variant (docs/DESIGN_SLOTH_COUPLING.md
- * 3.10 and 6) makes a TEXT FILE the interface between the macro solver and
- * alouette: SLOTH writes a dump, `alouette_offline_batch` writes a table, SLOTH
- * reads it back. A file interface is the one kind that fails silently -- a
- * misread row produces a plausible number, not a crash -- so the format needs
- * a gate on both halves of the trip and on the refusals.
- *
- * WHAT IT PINS.
- *
- * 1. THE HOMOGENEOUS RESPONSE IS EXACT. Each material point is a uniform
- *    layer, so the M4 cell's answer is `lambda* = lambda I` and
- *    `<J> = lambda* . E` (the ABI's positive-conductivity convention). The
- *    fixture carries two layers (40 below the interface, 2 above), a pure-x
- *    load on one point and a two-component load on the other, so a transposed
- *    tensor, a swapped layer assignment or a dropped gradient component all
- *    fail. The references are analytic, not recorded output.
- *
- * 2. THE TABLE IS STEP-INVARIANT IN lambda*. S1's microstructure is
- *    time-constant, and the SLOTH reader is specified to REFUSE a table whose
- *    lambda* moves. That contract is only worth having if the writer's output
- *    actually satisfies it, so the two steps are compared EXACTLY (the %.17g
- *    round trip is exact for IEEE doubles).
- *
- * 3. THE REFUSALS ARE LOUD AND LEAVE NO TABLE. A wrong format version, a
- *    missing row, an out-of-order row, a 3D dump, a non-positive conductivity,
- *    an interface outside the extent, a straddling element, a quadrature
- *    geometry that moves between steps, a NaN gradient, a z layer axis and
- *    trailing content are each refused with a non-zero exit AND no output
- *    file. The last half is the load-bearing one: a refusal that
- *    leaves a half table is indistinguishable, to the macro side, from a
- *    successful run with a short table.
- *
- * The batch is a SEPARATE PROCESS (`std::system`), exactly as S1 runs it. That
- * is deliberate: this test never calls the C ABI itself, so it cannot mask an
- * ABI/lifecycle bug behind a shared runtime. The batch's own lifecycle is the
- * ABI gates' (t.abi) job.
- *
- * WHAT IS NOT COVERED, RECORDED RATHER THAN ASSUMED. A genuinely 3D batch is
- * not exercised: S1 refuses it by design, and the refusal is what is gated. The
- * wall-time behaviour at 400 material points is S2's measurement, not this
- * gate's.
  */
 #include <cmath>
 #include <cstdio>
@@ -107,7 +65,7 @@ bool write_lines(const std::string& path,
 }
 
 /**
- * \brief The canonical macro dump the gate perturbs.
+ * \brief The canonical macro dump the check perturbs.
  *
  * Two steps, two material points, two quadrature points each, layers along x
  * with the interface at 0.5 and the element boundary ON the interface (the
@@ -366,7 +324,7 @@ void refusal_case(const std::string& binary, const std::string& what,
 }  // namespace
 
 /**
- * \brief The gate's entry point.
+ * \brief The check's entry point.
  * \param argc The argument count; `argv[1]` is the batch executable.
  * \param argv The arguments.
  * \return 0 on success, non-zero if any check failed.
@@ -436,10 +394,10 @@ int main(int argc, char** argv) {
     // ONLY: still below the interface and inside the extent, so the exclusivity
     // is the point -- nothing but the time-invariance check can reject this
     // dump, and a case that also straddled would pass for the wrong reason.
-    // Added because the S1 oracle-gate review (2026-10-24) found this refusal
+    // Added because the S1 oracle-check review (2026-10-24) found this refusal
     // documented (docs/DESIGN_SLOTH_COUPLING.md, the S1 exchange format's
     // loud-refusal list) and implemented, but unpinned: a documented refusal
-    // no gate exercises is an untested path.
+    // no check exercises is an untested path.
     std::vector<std::string> lines = canonical_dump();
     lines[12] = "qp 0 0 0.3 0.25 0 0.5 0 0 300";
     refusal_case(binary, "moving quadrature geometry between steps", lines,

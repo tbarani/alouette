@@ -6,7 +6,7 @@
  *         tests.
  * \author Tommaso Barani
  *
- * The gates in tests/ already fail loudly when something is wrong, but a bare
+ * The checks in tests/ already fail loudly when something is wrong, but a bare
  * PASS/FAIL does not tell you WHAT the solver computed, so a slow drift or a
  * sign error can hide behind a loose tolerance. Each physically significant
  * test therefore samples one or more quantities at a defined point and checks
@@ -80,13 +80,13 @@ inline int check_abs(const char* name, double computed, double reference,
  *
  * Never fails; it exists so the number is visible in the ctest log rather than
  * only in a report. Use it for a benchmark quantity whose reference is not
- * trustworthy enough to gate on.
+ * trustworthy enough to check against.
  *
  * \param name Label printed in the GOLD line.
  * \param value The value to record.
  */
 inline void record(const char* name, double value) {
-  std::printf("  GOLD %-32s computed=%-19.12g (recorded, not gated)\n", name,
+  std::printf("  GOLD %-32s computed=%-19.12g (recorded, not checked)\n", name,
               value);
 }
 

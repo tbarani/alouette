@@ -5,109 +5,8 @@
  * \brief Example 15: the coupled Allen-Cahn / grand-potential fission-gas
  *        model, SI units, bubbles on two periodic grain boundaries.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The hand-written `FissionGas` model solves, on a periodic cell, the
- * coupled system of Aagesen et al. (2019):
- *
- * \verbatim
- *   d_t eta_i = L kappa lap eta_i - L [ dB/deta_i + h_eta_i (w_b - w_m) ]
- *   d_t c_s   = div( Va D_s chi_s grad mu_s ) + Va s_s0 (1 - h)
- * \endverbatim
- *
- * with the order parameters eta_b (the bubble) and the grains, the conserved
- * gas and vacancy site fractions c_g, c_v, the switching weight
- * h = eta_b^2/Q, the barrier B = m [sum(eta^4/4 - eta^2/2) + sum gamma
- * eta^2 eta^2 + 1/4], and the species thermodynamics from the stage-1
- * kernel. Both terms of the second equation evolve: the transport is a flux
- * divergence (the `has_flux` hook) and the production is state-dependent and
- * sits in the density path, switched by the matrix weight (1 - h).
- *
- * THE CONFIGURATION: THE SLOTH TEST1 MICROSTRUCTURE
- * -------------------------------------------------
- * The geometry is the periodic mirror of the SLOTH reference's default
- * microstructure (test1 of tbarani/SLOTH, branch fissiongas-uo2): its x = 0
- * and x = lx faces are symmetry planes with the grain boundary between them,
- * so the periodic period is 1200 nm with grain boundaries at x = 300 and
- * x = 900 nm and a 600 nm grain between. Five bubbles of radius 44 nm sit on
- * EACH boundary, at the reference's reproducible jitter (the two copies are
- * a symmetry check, not a second experiment). Across the boundary the
- * domain spans 1120 = 5 x 224 nm, and the boundary-to-boundary spacing is
- * the reference's 600 nm. The initial condition is the reference's: a
- * diffuse tanh bubble profile of 30 nm width, eta_b = 0.5 - 0.5 tanh(2(r-R)/
- * width); the two grains as the periodic two-kink construction; and
- * c_s = c_eq(h) at mu = 0, i.e. each phase at its own equilibrium
- * composition. (The tanh IS the model's gamma = 3/2 kink: both have central
- * slope 1/30 per nm, so the initial profile is the equilibrium one and the
- * run shows the geometry and the chemistry, not a profile transient.)
- *
- * THE PARAMETERS, AND THEIR PROVENANCE (the mix is the reference's own)
- * ---------------------------------------------------------------------
- *   thermodynamics  Kim et al. (2022) Table 1: curvatures 2.57e9 (matrix)
- *                   and 9.0e10 (bubble) for both species, c_gb,eq = 0.454,
- *                   c_vb,eq = 0.546, and the matrix fractions
- *                   exp(-3 eV/kT) = 2.507e-13 at 1200 K. NOTE: Kim's
- *                   transport coefficients are quoted at 1000 K, the 2019
- *                   interface and production at 1200 K; this example follows
- *                   the SLOTH reference, which takes Kim's curvature with the
- *                   2019 transport and interface. It is NOT
- *                   `kim_parameters()` (that factory is Kim's 480 nm
- *                   interface, which cannot resolve a 44 nm bubble), and
- *                   the difference is deliberate.
- *   interface       2019: sigma_GB = 1.5 J/m^2, l = 30 nm, so
- *                   m = 6 sigma_GB/l = 3.0e8 J/m^3 and
- *                   kappa = (3/4) sigma_GB l = 3.375e-8 J/m. The interface
- *                   energies are sqrt(kappa m) = 3.182 J/m^2 with
- *                   sigma_mm = 1.5 and sigma_mb = 1.167 exactly (Eqs. 15-17
- *                   of the 2019 paper): they do not depend on the choice of
- *                   l.
- *   transport       2019: L = 1.5625e-11 m^3/(J s), D_g = D_v = 1e-19 m^2/s.
- *                   The reference diffusivity is D (the drag-only split), so
- *                   the diffusion is implicit with no explicit ceiling.
- *   production      2019: s_g0 = 2.35e18 1/(m^3 s), s_v0 = 10 s_g0.
- *   mobility        S = 0 on this SI set: the explicit nonlinear rate is
- *                   L m ~ 4.7e-3 1/s (a ~214 s ceiling) and SLOTH's own
- *                   staggered-coupling estimate is ~400 s at dx = 5 nm, both
- *                   far above dt = 0.5 s. The grain-growth S >= 0.10 is a
- *                   NONDIMENSIONAL recipe and does not apply here.
- *
- * WHAT THE DEFAULT WINDOW SHOWS, AND WHAT IT DOES NOT
- * ---------------------------------------------------
- * dt = 0.5 s and 20 steps are exactly the SLOTH ctest's schedule (t = 10 s),
- * but the ctest runs ONE bubble in 600 x 224 nm while this example runs the
- * paper's five-per-boundary microstructure in 1200 x 1120 nm; and the
- * reference numbers are its `-nb 1` CSVs. The comparison is qualitative.
- * At mu = 0 the curvature shrinks a bubble only on the Allen-Cahn timescale
- * R^2/(2 L kappa) = 1839 s, so over 10 s the bubble moves less than 0.2 nm;
- * what DOES move is the chemical potential (mu ~ 1e-27 J, some 1e-6 of the
- * Gibbs-Thomson scale 1.8e-21 J for this radius) and the inventories (the
- * production budget, ~1e-8 of a site fraction). The frames therefore show the
- * coupled fields and the equilibrium-like bubble shapes, not growth. Growth
- * needs t ~ 1e7 s at the reference production rate; the factor flags scale
- * L, D and the production for a demonstration, and the README says how to
- * use them (and that L is the delicate one: its stability and coupling
- * ceilings scale as 1/L).
- *
- * THE DIAGNOSTICS
- * ---------------
- * Per step: the integral of eta_b (the amount of bubble phase, the
- * reference's convention, no threshold), split between the two boundaries as
- * a roundoff-level symmetry canary; the gas and vacancy inventories against
- * the integrated production (the flux divergence's k = 0 vanishes, so the
- * budget is exact up to roundoff); mu_g and mu_v min/max/mean (the vacancy
- * rises ten times faster and carries the larger Gibbs-Thomson weight); and
- * the model's `lyapunov()`, which is the HELMHOLTZ functional. It is NOT the
- * SLOTH reference's grand-potential energy, and with production it is not
- * monotone; it is printed and labelled, not narrated as a decay.
- *
- * Usage: `fission_gas` `[out_dir]` `[steps]` `[snapshot_every]`
- *        `[--mobility-factor F] [--diffusivity-factor F] [--source-factor F]`
- *        `[--dt S]`
- * The default is out_fission_gas, 20 steps, a frame every 20 (two frames).
- * Run it from the repository root so the output lands there; verify with
- * `./scripts/verify_vti.sh out_fission_gas`.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -407,7 +306,7 @@ int main(int argc, char** argv) {
     // the STATE AT THE START of the step, so the accumulation below runs
     // before solver.step(). The flux divergence's k = 0 symbol vanishes
     // identically, so the inventory change is the production integral to
-    // roundoff (the same guarantee the stage-3 inventory gate uses).
+    // roundoff (the same guarantee the stage-3 inventory check uses).
     auto accumulate_production = [&]() {
       alouette::Field<double> h("h", lnx, lny, 1);
       model.derived_field("h", views, h);

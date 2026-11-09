@@ -1,7 +1,7 @@
-# 01 — Spinodal decomposition (binary Cahn–Hilliard)
+# 01: Spinodal decomposition (binary Cahn–Hilliard)
 
-**Teaches:** the minimal complete workflow — model → grid → solver → initial
-state → output → loop → report — and the two ways to put data in a frame.
+**Teaches:** the minimal complete workflow, model → grid → solver → initial
+state → output → loop → report, and the two ways to put data in a frame.
 
 ## The physics
 
@@ -39,24 +39,24 @@ $S = 2$) and the code generator turns that into
 |---|---|
 | linear symbol $L(k)$ (implicit) | $-M\kappa k^4$ |
 | local density $n(\phi)$ (explicit) | $f'(\phi) = \phi^3-\phi$ |
-| nonlinear symbol $P(k)$ (applied to $n$) | $-M k^2$ — the Laplacian |
+| nonlinear symbol $P(k)$ (applied to $n$) | $-M k^2$, the Laplacian |
 | stabilization $S$ | $2$ (CH needs none; the declaration sets it) |
 
 so that $L\hat\phi + P\hat n$ is exactly $M\nabla^2 f'(\phi)$ in Fourier space.
 
 ## The seven steps in `spinodal_decomposition.cxx`
 
-1. **model** — `alouette::generated::FreeEnergy_spinodal_ch`, the class the
+1. **model**: `alouette::generated::FreeEnergy_spinodal_ch`, the class the
    codegen builds from the JSON.
-2. **grid** — `SpectralGrid2D(128, 128, 64, 64)`: the global box. $\kappa=0.125$
+2. **grid**: `SpectralGrid2D(128, 128, 64, 64)`: the global box. $\kappa=0.125$
    gives a spinodal wavelength of $\pi$, so the box holds ~20 wavelengths.
-3. **solver** — `StabilizedSemiImplicit solver(grid, model, 0.05)`.
-4. **initial state** — $\phi = 0 + \text{noise}(0.05)$ over this rank's slab,
+3. **solver**: `StabilizedSemiImplicit solver(grid, model, 0.05)`.
+4. **initial state**: $\phi = 0 + \text{noise}(0.05)$ over this rank's slab,
    with the noise a function of the GLOBAL index (`examples/support.h`).
-5. **output** — one `OutputSeries` writing `phi`, plus a derived `f` (the local
+5. **output**: one `OutputSeries` writing `phi`, plus a derived `f` (the local
    free-energy density) computed by the model inside every `write()`.
-6. **time loop** — 1000 steps of $\Delta t = 0.05$, a frame every 50.
-7. **final report** — $F$, the mean $\phi$, the frame count, the `.pvd` path.
+6. **time loop**: 1000 steps of $\Delta t = 0.05$, a frame every 50.
+7. **final report**: $F$, the mean $\phi$, the frame count, the `.pvd` path.
 
 ## Run it
 
@@ -80,7 +80,7 @@ not the digits (they move with the step count).
 ## Python mirror
 
 `spinodal_decomposition.py` runs the same workflow through the Python
-binding — same model, grid, dt, 50-step frame cadence and printed
+binding: same model, grid, dt, 50-step frame cadence and printed
 diagnostics; `argv[1]` overrides the step count. It needs the spack-env
 Python (the system Python has no numpy or `alouette` module) and is
 rank-safe as written, so `mpirun` works on it too. Run from the repository
@@ -96,21 +96,21 @@ paraview out_spinodal/spinodal.pvd
 
 ## Adapt it
 
-* **Different physics parameters** — edit `free_energies/spinodal_ch.json` and
+* **Different physics parameters**: edit `free_energies/spinodal_ch.json` and
   rebuild; the class, the symbols and the registry all follow. See example 10.
-* **A different initial condition** — replace `fill_noise` (a smooth analytic
+* **A different initial condition**: replace `fill_noise` (a smooth analytic
   profile is what example 07 uses; a `tanh` interface is example 02).
-* **More diagnostics in the frames** — `add_derived` takes any callable
+* **More diagnostics in the frames**: `add_derived` takes any callable
   returning `bool(Field<double>&)`; the series owns the buffer and refills it at
   every write, so a frame cannot carry a stale array.
-* **Parallel** — run it under `mpirun` as-is: nothing here branches on `np`.
+* **Parallel**: run it under `mpirun` as-is: nothing here branches on `np`.
   Read example 07 first for the three rules that then apply.
 
 ## Go deeper
 
 * `tests/test_ch_spinodal_decomposition.cxx`, `tests/test_ch_linear_mode.cxx`,
-  `tests/test_pf_lyapunov.cxx` — the gated versions (growth rate vs the analytic
+  `tests/test_pf_lyapunov.cxx`, the checked versions (growth rate vs the analytic
   $\sigma(k)$, mass conservation, monotone $F$).
-* `benchmarks/01_spinodal_decomposition/` — the PFHub BM1(a) cross-validation.
-* `AGENTS.md` §"Numerics gotchas" — why CH needs no stabilization, and the
+* `benchmarks/01_spinodal_decomposition/`, the PFHub BM1(a) cross-validation.
+* `AGENTS.md` §"Numerics gotchas": why CH needs no stabilization, and the
   spectral Lyapunov.

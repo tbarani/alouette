@@ -5,33 +5,6 @@
  * \brief The built-in isotropic local law of the M5 tensor cell solver: the
  *        implementation.
  * \author Tommaso Barani
- *
- * VOXEL-CENTERED SAMPLING IS THE DESIGN DECISION, not an implementation
- * shortcut (docs/DESIGN_M5_ELASTICITY.md section 3(b), v3). Evaluating every
- * constitutive product at the voxel centre with the voxel's own phase
- * constants is the structure under which the voxel-aligned laminate's FULL
- * closed form is EXACT -- every component, every load, every contrast, zero
- * interface corrections (the section's exactness theorem). The M4-style
- * face/bond sampling was derived and REJECTED for the tensor path: it
- * reproduces the series/parallel scalars exactly but misses the coupling
- * stiffnesses at O(1/N) -- it survives only as the `m5.laminate_teeth`
- * negative control inside the test. That rejection is why this file has no
- * faces, no halos and no history: `sigma = C(x) : eps`, pointwise, stateless
- * and O(n) -- and it is also why the tensor driver needs no real-space
- * stencil anywhere.
- *
- * The storage convention is TFEL's (xx, yy, zz, xy, xz, yz) with TRUE
- * tensorial shear components (measured, note section 3(g)-iii):
- * `sigma_xy = 2 mu eps_xy` EXACTLY, written once, here. Nothing downstream
- * may re-introduce an engineering-shear factor.
- *
- * Validation is the seam's loud-refusal policy (LocalLaw.h): a non-positive
- * or non-finite Lame coefficient is refused at construction -- the failure
- * this kills is a NaN that propagates into a plausible-looking `C*` -- and a
- * non-finite strain is refused at evaluation, naming the first offending
- * voxel. Both checks run SERIALLY, deliberately: `for_each_3d` is a Kokkos
- * (OpenMP) parallel loop on this build and a throw out of a parallel region
- * is undefined behaviour, so every refusal completes before the kernel runs.
  */
 #include "alouette/homogenization/mechanics/IsotropicLaw.h"
 

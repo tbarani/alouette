@@ -2,63 +2,13 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_laminate_teeth.cxx
- * \brief M4 gate `m4.laminate_teeth`: the NEGATIVE CONTROL for the
+ * \brief M4 check `m4.laminate_teeth`: the NEGATIVE CONTROL for the
  *        face-conductance rule D2 -- the same voxel-aligned laminate solved
  *        TWICE, once with `FaceRule::HarmonicMean` (the shipped rule, which
  *        must hit the voxel harmonic mean) and once with
  *        `FaceRule::ArithmeticMean` (which must MISS it by a measurable
  *        margin and land on the 1D bond-network prediction instead).
  * \author Tommaso Barani
- *
- * Fixture (serial, np = 1): the exemplar's contrast-1000 two-layer laminate
- * (`tests/test_m4_laminate_2d.cxx`): 2D, Nx = Ny = 64, Nz = 1, Lx = Ly = 64
- * (h = 1), layers voxel-aligned along x, 50/50 split at i = 32, lam1 = 1,
- * lam2 = 1000, series load E = e_x, noisy initial eps. The solve controls
- * are pre-registered by docs/DESIGN_M4_HOMOGENIZATION.md section 6 (the
- * `m4.laminate_teeth` row): eta_tol = 1e-10, max_iter = 2000, relative GOLD
- * margin 1e-8. The two builds differ in exactly ONE constructor argument
- * (`FaceRule`), so any difference in the answer is attributable to the rule.
- *
- * The gate is a three-way statement, and all three legs are gated:
- *
- * 1. POSITIVE control -- harmonic faces. The 1D periodic bond network's
- *    exact effective conductivity is `N / Sum_bonds(1 / g_bond)`; forcing
- *    the voxel-aligned laminate to reproduce the continuum series
- *    composition `N / Sum_layers(n_alpha / lambda_alpha)` is exactly the
- *    requirement `1/g = (1/la + 1/lb)/2` (design note section 3(b)). With
- *    harmonic faces the computed `lambda*_xx` must therefore coincide with
- *    the voxel harmonic mean, recomputed in-test from the lambda array.
- * 2. THE TEETH -- arithmetic faces. The same network computation with
- *    `g = (la + lb)/2` gives a DIFFERENT closed form. With the two layers
- *    spanning n1 and n2 voxels, `(n1 - 1) + (n2 - 1)` bonds lie strictly
- *    inside a layer and 2 bonds straddle (one per cyclic boundary: the
- *    i = 31|32 interface and the periodic wrap at i = 63|0), each carrying
- *    the arithmetic conductance `g_arith = (lam1 + lam2)/2`, so
- *
- *    \verbatim
- *      lambda*_arith = N / ( (n1 - 1)/lam1 + (n2 - 1)/lam2 + 2/g_arith ) .
- *    \endverbatim
- *
- *    For this fixture the two rules are `1.998001998001998` (harmonic) and
- *    `2.062188117947864` (arithmetic) -- a `3.2125e-2` relative separation.
- *    The arithmetic build must (a) reproduce its own prediction to the GOLD
- *    margin and (b) miss the harmonic reference by more than
- *    `kRuleSeparationFloor`. That miss is precisely the amount by which the
- *    arithmetic rule would FAIL the `m4.laminate_2d` criterion: this gate
- *    pins the deviation's size, so a future regression that swaps the
- *    production rule is caught here with the margin already quantified.
- * 3. The separation of the two REFERENCES themselves exceeds
- *    `kRuleSeparationFloor` (1e-3): the fixture distinguishes the two
- *    rules, so leg 2's verdict is not a tolerance accident. Measured
- *    separation is 3.2e-2, a >30x margin over the floor.
- *
- * The solve runs from a NOISY initial iterate (exactly as the exemplar,
- * after `set_applied_gradient` resets eps to E): the noise forces the
- * iteration to FIND the fixed point of whichever rule is compiled in,
- * rather than starting on a clean candidate. Both references are
- * recomputed IN THIS TEST from the fixture, independently of the solver,
- * so a compensating pair of errors cannot cancel (the house rule that the
- * reference and the measurement must share their bookkeeping).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -124,7 +74,7 @@ static_assert(kN1 + kN2 == kNx, "the layers must tile the x extent exactly");
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check / check_le
  * (computed AND reference printed); this helper carries only the conditions
@@ -199,7 +149,7 @@ static double harmonic_mean(const alouette::Field<double>& lambda) {
  * For the design note's contrast-1000 fixture (n1 = n2 = 32, lam1 = 1,
  * lam2 = 1000) this is 2.062188117947864 -- 3.2125e-2 relative away from
  * the harmonic-face answer 1.998001998001998, which is the measurable miss
- * the `m4.laminate_teeth` gate exists to detect.
+ * the `m4.laminate_teeth` check exists to detect.
  *
  * \param lam1 Conductivity of the first layer.
  * \param lam2 Conductivity of the second layer.

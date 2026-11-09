@@ -5,51 +5,6 @@
  * \brief The `alouette.FissionGas` binding: the hand-written coupled
  *        Allen-Cahn / grand-potential fission-gas model.
  * \author Tommaso Barani
- *
- * WHY THIS EXISTS. `FissionGas` is the second HAND-WRITTEN model (after
- * `ThermalPhaseField`): AGENTS.md's rule is that adding a free energy is
- * adding a JSON, and adding a KIND of PDE is a class behind the interface.
- * It is not in the JSON registry, so `alouette.Model(name)` cannot reach it,
- * and the example-15 Python mirror needs it. The constructor is exposed
- * directly, with the parameter struct's fields as keyword arguments.
- *
- * THE FIELD LAYOUT (fixed by the model, non-conserved first):
- *
- *   index 0            eta_b, the bubble order parameter
- *   index 1 .. P-1     the grains
- *   index P            c_g, the gas site fraction (conserved)
- *   index P+1          c_v, the vacancy site fraction (conserved)
- *
- * `phases` is P, the order-parameter count, bubble included. The derived
- * fields are `h` (the bubble switching weight), `mu_g`, `mu_v` (the recovered
- * chemical potentials), `chi_g`, `chi_v` (the susceptibilities) and `rho_g`,
- * `rho_v` (the number densities, c/Va); read them with
- * `Model.derived_field(name, solver)`.
- *
- * THE INTERACTION TABLE is a `phases x phases` list of lists, row-major,
- * symmetric, with a zero diagonal (the model refuses anything else; the
- * refusal surfaces as ValueError). Kim et al.'s Table 1 gives 0.922 for a
- * bubble-grain pair and 1.5 for a grain-grain pair; the default below is the
- * two-phase case. There is deliberately ONE way to pass the table: a second,
- * two-coefficient shorthand would be a second transfer path. The model's
- * refusals catch an asymmetric or wrongly sized table; what they cannot catch
- * is a wrong-but-SYMMETRIC one, which the source's two distinct pair values
- * (0.922 and 1.5) make visible.
- *
- * THE REFERENCE DIFFUSIVITIES default to `None`, which means "follow the
- * physical diffusivity of the same species". The stage-3 design's default is
- * the drag-only split `D_ref = D_s` (no explicit Laplacian ceiling); passing
- * a different number is a numerical experiment, not a material choice, and
- * the None form makes the recommended value the easy one.
- *
- * THE MANUFACTURED SOURCE IS NOT EXPOSED. It is an MMS hook for the C++ gate
- * (`Model::source`), evaluated per cell inside a Kokkos parallel loop; a
- * Python callback cannot cross that boundary, and the gate that needs it runs
- * in C++ (`fission_gas.gates`). The omission is stated rather than hidden.
- *
- * The model's own refusals (`std::invalid_argument`) surface as ValueError;
- * an unknown derived-field name is ValueError from the base binding; a bad
- * field index is IndexError.
  */
 #include "alouette/models/FissionGas.h"
 
@@ -115,10 +70,10 @@ std::vector<double> flatten_interaction(
  */
 void bind_fission_gas(py::module_& m) {
   // The defaults ARE the factory: `alouette.FissionGas()` must be
-  // `FissionGas::kim_parameters(1)`, so the C++ factory gate (G0 in
+  // `FissionGas::kim_parameters(1)`, so the C++ factory check (G0 in
   // fission_gas.gates, which pins Kim's Table 1) also guards this surface.
   // A hand-typed copy of the constants here is exactly the twin that drifts
-  // silently, and no gate can see the drift because the test passes its own
+  // silently, and no check can see the drift because the test passes its own
   // values.
   const alouette::FissionGasParams kim =
       alouette::FissionGas::kim_parameters(1);
@@ -203,7 +158,7 @@ void bind_fission_gas(py::module_& m) {
            "`interaction` is the phases x phases symmetric, zero-diagonal "
            "table (0.922 bubble-grain, 1.5 grain-grain in the sources). "
            "The defaults ARE `FissionGas.kim_parameters(1)`, so the C++ "
-           "factory gate pins them. `reference_diffusivity_* = None` follows "
+           "factory check pins them. `reference_diffusivity_* = None` follows "
            "`diffusivity_*` (the drag-only split the design recommends); a "
            "number changes only the implicit/explicit split, not the "
            "continuum. The C++ constructor's refusals surface as ValueError.")
@@ -249,7 +204,7 @@ void bind_fission_gas(py::module_& m) {
           py::arg("grains") = 1,
           "Kim et al.'s (2022) Table 1 as constructor keyword arguments: "
           "FissionGas(**FissionGas.kim_parameters(3)) is the same parameter "
-          "set the C++ factory returns and the C++ gates pin.");
+          "set the C++ factory returns and the C++ checks pin.");
 }
 
 }  // namespace python

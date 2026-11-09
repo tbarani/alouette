@@ -37,7 +37,7 @@ The gates live in `tests/test_voxel_png.cxx` (`voxel.png_read`,
 `voxel.png_thermal_cell`); the independent cross-read is
 `scripts/verify_png_gray.py` (system Python + PIL — Pillow implements its own
 codec, it does not link libpng, so it is a genuinely different decoder; the
-script is self-tested by the gate, which requires it to reject
+script is self-tested by the check, which requires it to reject
 `corrupt_crc.png`). The semantics: **gray value = phase id**, directly — a
 label image stays a label image; an intensity image refuses loudly through
 the ordinary unmapped-id path.

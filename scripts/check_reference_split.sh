@@ -4,31 +4,7 @@
 # \file check_reference_split.sh
 # \brief Spec TI-03: the reference-operator split is exact, so Dref must not matter.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_reference_split.sh <alouette-binary>
-#
-# The transport is emitted as
-#
-#     L_c = -Dref k^2 ,   n_c = M*mu - Dref*c ,   P_c = -k^2
-#     =>  dc/dt = -Dref k^2 c_hat - k^2 FT(M mu - Dref c)
-#               = -k^2 FT(M mu) = div( M grad mu )
-#
-# which is EXACT for any Dref: the added and subtracted reference operators
-# cancel discretely, term by term, and the k = 0 mode is untouched by both.
-#
-# Dref therefore is NOT a physical parameter -- it is a numerical choice that
-# sets how much of the transport is treated implicitly. Spec TI-03 asks for
-# exactly this: "verify added and subtracted operators cancel discretely and the
-# unsplit RHS is independent of the reference coefficient. Finite-step solutions
-# may differ but must converge to the same solution under timestep refinement."
-#
-# gp_fixture and gp_fixture_dref are IDENTICAL except for Dref (0.0625 vs 0.5,
-# 8x). They must:
-#   * give the same answer at the SAME dt, to the splitting error; and
-#   * that difference must SHRINK under dt refinement.
-#
-# The k = 0 mode claim is checked directly: the composition mean must not move.
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

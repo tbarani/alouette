@@ -4,30 +4,7 @@
 # \file report_m5.sh
 # \brief Produce the machine-readable M5 verification results (the M3 pattern).
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/report_m5.sh [build-dir]        (default: build)
-#
-# Writes <build>/m5_results.json -- a JSON object with a `_meta` block and a
-# `results` array -- and prints the same thing as a table. The records come
-# from the wired ctest entries (the argv modes, the mpirun launches and the
-# behaviour-library paths live in the wiring, so this script cannot drift
-# from how the suite actually runs them).
-#
-# STATUSES ARE HONEST, the M3 rule:
-#   * a gate that did not run is `untested` (with its reason) or
-#     `not_configured` (the MGIS entries under ALOUETTE_WITH_MGIS=OFF),
-#     never `pass`;
-#   * the not-implemented surface (TETRA2, the centred and rotated schemes,
-#     PFHub BM4, the composite Newton--Krylov driver beyond D13, the
-#     mixed-behaviour per-phase managers, the external cross-codes, GPU, the
-#     >=1024-rank gate, anisotropic phases, the nonlinear thermal coupling)
-#     is recorded explicitly, from docs/DESIGN_M5_ELASTICITY.md sec 9.
-#
-# The MGIS entries exist only under ALOUETTE_WITH_MGIS=ON (D10): under OFF the
-# script records them `not_configured` with the reason rather than skipping
-# them silently, and passes only the base gates -- so an OFF run of this
-# report is itself evidence that OFF means NOTHING (the D10 contract).
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -53,7 +30,7 @@ declare -a ROWS=()
 # record_ctest <test_id> <ctest-name>
 # Runs one wired ctest entry and records its status. The wiring owns the
 # argv (the mode words, the behaviour-library paths), the mpirun form and
-# the working directory -- the report runs the gate exactly as the suite
+# the working directory -- the report runs the check exactly as the suite
 # does. The tree must be BUILT (this script does not build).
 record_ctest() {
   local id="$1" name="$2" rc=0 st
@@ -81,7 +58,7 @@ echo "collecting M5 verification results into $BUILD/m5_results.json"
 echo "  (build tree: $BUILD, ALOUETTE_WITH_MGIS=$WITH_MGIS)"
 echo
 
-# --- the base gates (both configurations) ----------------------------------
+# --- the base checks (both configurations) ----------------------------------
 for name in \
     m5.laminate_exact m5.laminate_teeth m5.antiplane_reduction \
     m5.monitor_equilibrium \
@@ -107,7 +84,7 @@ else
       m5.mgis_elastic m5.mgis_conductivity \
       m5.nonlinear_laminate m5.newton_quadratic m5.j2_uniaxial; do
     record_static "$name" "not_configured" \
-      "the ALOUETTE_WITH_MGIS=OFF build compiles no materials/, no behaviours and no MGIS-dependent ctest entry (design note D10: OFF means NOTHING); reconfigure with -DALOUETTE_WITH_MGIS=ON for this gate"
+      "the ALOUETTE_WITH_MGIS=OFF build compiles no materials/, no behaviours and no MGIS-dependent ctest entry (design note D10: OFF means NOTHING); reconfigure with -DALOUETTE_WITH_MGIS=ON for this check"
   done
 fi
 
@@ -128,9 +105,9 @@ record_static m5.cross_validation untested \
 record_static m5.pa03_gpu untested \
   "GPU (the plan's PA-03): there is no GPU in this environment and the device backend (milestone M7) is not implemented. Reported untested, NOT passed"
 record_static m5.weak_scaling_1024 untested \
-  "the >=1024-rank weak-scaling gate: this box has 4 physical cores and the decomposition is capped by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed"
+  "the >=1024-rank weak-scaling check: this box has 4 physical cores and the decomposition is capped by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed"
 record_static m5.anisotropic_phases untested \
-  "anisotropic phases: the v1 built-in law is isotropic; anisotropic C(x) rides the LocalLaw seam (the antiplane gate's test-local law proves the path) but no anisotropic MGIS behaviour is gated (note sec 9)"
+  "anisotropic phases: the v1 built-in law is isotropic; anisotropic C(x) rides the LocalLaw seam (the antiplane check's test-local law proves the path) but no anisotropic MGIS behaviour is checked (note sec 9)"
 record_static m5.nonlinear_thermal_coupling untested \
   "the nonlinear lambda(theta) outer iteration (the M4 note sec 11 amendment / note D12): needs the mechanics Newton machinery; the recorded follow-up, not smuggled into M4's closed surface"
 
@@ -178,7 +155,7 @@ printf '%d passed, %d failed, %d not_configured (see the untested rows in the JS
 
 echo "wrote $BUILD/m5_results.json ($(wc -l <"$BUILD/m5_results.json") lines)"
 if [ "$fail" -ne 0 ]; then
-  echo "FAIL: $fail gate(s) failed"
+  echo "FAIL: $fail check(s) failed"
   exit 1
 fi
 echo "PASS: M5 verification report generated (the M3 spec-section-13 pattern)"

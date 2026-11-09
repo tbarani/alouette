@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-"""\file codegen_fission_gas_thermodynamics.py
-\brief Generate the separable parabolic fission-gas thermodynamics kernel.
-\author Tommaso Barani
+# \file codegen_fission_gas_thermodynamics.py
+# \brief Generate the separable parabolic fission-gas thermodynamics kernel.
+# \author Tommaso Barani
 
-Equations: Kim et al., Materials Theory 6:7 (2022), Eqs. 8--11,
-summarizing Aagesen et al. (2019). No fitted material constants are embedded.
-This is a local thermodynamics kernel, not a phase-field Model.
-"""
 import argparse
 from pathlib import Path
 import sympy as sp
@@ -134,7 +130,9 @@ inline SpeciesState evaluate_species(double h, double c, double va, double km,
 
 def main():
     """Write the generated header to the explicitly requested build location."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Generate the separable parabolic fission-gas "
+                    "thermodynamics kernel.")
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)

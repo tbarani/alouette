@@ -4,13 +4,6 @@
  * \file main.cxx
  * \brief alouette CLI (M1).
  * \author Tommaso Barani
- *
- *   alouette phase_field_run --model `<json>` --steps N --dt dt --out out/
- *
- * Reads the free-energy JSON (for the model name and optional grid), builds
- * the matching generated Model, integrates it with the stabilized
- * semi-implicit scheme, prints diagnostics, and writes ParaView .vti
- * snapshots of every field.
  */
 
 #include "alouette/core/Field.h"
@@ -191,7 +184,7 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
 
 // The fission-gas driver is its own command in its own translation unit
 // (cli/fission_gas_run.cxx, docs/DESIGN_STAGE5_MULTID.md): it shares no code
-// with phase_field_run, so the M8 cli_reproduction gate's bit-for-bit
+// with phase_field_run, so the M8 cli_reproduction check's bit-for-bit
 // comparison of the free-energy driver is not at risk. It owns its own
 // Runtime init/finalize, so it is dispatched BEFORE this file's init.
 int fission_gas_run_main(int argc, char** argv);

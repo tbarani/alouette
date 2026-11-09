@@ -2,83 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_contrast_1e4.cxx
- * \brief M4 gate `m4.contrast_1e4`: Willot's contrast-to-infinity claim for
+ * \brief M4 check `m4.contrast_1e4`: Willot's contrast-to-infinity claim for
  *        the discrete Green operator, pinned as a RATIO between two solves
  *        of the same disk fixture -- contrast 100 versus contrast 10^4 --
  *        both to the same stopping tolerance.
  * \author Tommaso Barani
- *
- * Fixture: Willot's 2D disk inclusion, as pre-registered by
- * docs/DESIGN_M4_HOMOGENIZATION.md section 6 (the `m4.contrast_1e4` row).
- * The literature backing is section 1, items 3-4: on this exact fixture at
- * contrast 2*10^3 the *discrete* operator needs 46 iterations where the
- * *classical* one needs 15 621 (both with their optimal reference), and the
- * abstract's central claim is that with the discrete operator the iteration
- * count stays FINITE as the contrast goes to infinity. That claim is this
- * gate. 2D, Nx = Ny = 64, Nz = 1, Lx = Ly = 64 (h = 1). Voxel (i, j)
- * occupies [i, i+1] x [j, j+1], so its centre sits at (i + 1/2, j + 1/2);
- * the disk is centred at the domain centre (32, 32) with radius
- * R = 64 sqrt(0.25 / pi) ~= 18.0541, making the continuum area fraction
- * exactly 25 %. The voxelisation realizes 1020 of the 4096 voxels
- * (24.9023 %); the realized fraction is printed and recorded but NOT gated
- * (the fixture is the voxel disk, not the continuum one).
- *
- * Two solves, each on a FRESH cell, in the order the gate defines:
- *   1. lam2 = 100     (contrast 100)    -> n100
- *   2. lam2 = 10000   (contrast 10^4)   -> n1e4
- * Both use the DEFAULT solver -- GreenOperatorKind::WillotFD, the harmonic
- * face rule, the midpoint reference lambda0, AA(5) -- and the series load
- * E = e_x, from the same deterministic noisy initial iterate
- * (`perturb_iterate`, the m4.laminate_2d perturbation). The noise keeps the
- * fixture in the family's shape: the solve must FIND the fixed point rather
- * than start on it, and the two counts measure the iteration, not the luck
- * of the initial guess.
- *
- * The criterion is a RATIO, not an absolute count:
- *
- * \verbatim
- *   n1e4 <= 3 * n100
- * \endverbatim
- *
- * pre-registered by that row. A ratio compares two runs that share the
- * fixture, the scheme, the stopping tolerance and the machine, so it
- * isolates exactly the claim's variable -- the contrast. (Both counts are
- * recorded as GOLD too, so an absolute drift is visible even when the ratio
- * looks healthy.)
- *
- * Pinning status (the house pre-register-then-pin discipline; design note
- * section 8 says the margin is pinned after the first measured run and the
- * pinning recorded in this header). The <= 3x margin was pre-registered
- * before this test existed and is KEPT as the gate. Measured 2026-10-15 on
- * this box, np = 1, g++ 13.3.0 -O3:
- *
- * \verbatim
- *   n100 = 128    n1e4 = 297    ratio = 2.3203125
- * \endverbatim
- *
- * The ratio clears the margin, but with only modest headroom: it uses
- * ~77 % of the pre-registered budget, so this is NOT a comfortable pass,
- * and a change that grows the contrast-10^4 count by ~30 % would trip the
- * gate. That is the pre-registered claim doing its job; the correct
- * response to a trip is to diagnose, never to loosen the 3. The margin was
- * deliberately NOT tightened to the first measurement either: a single run
- * folds in the IC and the machine, and the gate's job is the
- * pre-registered claim.
- *
- * The two recorded effective entries at that measurement:
- * effective(0, 0) = 1.650720187908 at contrast 100 and 1.668548797126 at
- * contrast 10^4 (recorded, not gated; see above).
- *
- * The disk's effective conductivity has no closed form, so the two
- * `effective(0, 0)` values are RECORDED, not gated (gold::record). The
- * Hashin-Shtrikman gate (`m4.hs_bounds_2d`) owns the bounds comparison;
- * duplicating it here would blur which gate establishes what.
- *
- * Registered serial, like m4.laminate_2d: the deterministic perturbation is
- * defined on the global grid and written through the local slab (the cell
- * does not expose global offsets), so the fixture is pinned at np = 1. The
- * checks themselves are global reductions and do not depend on the rank
- * count.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -113,7 +41,7 @@ constexpr double kPi = 3.14159265358979323846;
 /// Matrix (low) conductivity.
 constexpr double kLam1 = 1.0;
 /// The tested inclusion (high) conductivities: contrasts 100 and 10^4, in
-/// the gate's order.
+/// the check's order.
 constexpr int kCaseCount = 2;
 constexpr double kCaseLam2[kCaseCount] = {100.0, 10000.0};
 /// Case labels for the printed lines and failure messages.
@@ -137,7 +65,7 @@ constexpr double kTwoPi = 6.283185307179586;
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check / check_le
  * (computed AND reference printed); this helper carries only the conditions
@@ -215,7 +143,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
 }
 
 /**
- * \brief One leg of the gate: fill a fresh disk, apply the series load,
+ * \brief One leg of the check: fill a fresh disk, apply the series load,
  *        perturb, solve, and print the count and the effective entry.
  *
  * Each leg owns its own voxel field and its own ThermalCell, so the
@@ -223,7 +151,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * Anderson history: the two counts are independent measurements of the same
  * fixture family.
  *
- * The constructor call passes NO optional arguments: the gate is defined
+ * The constructor call passes NO optional arguments: the check is defined
  * against the DEFAULTS (GreenOperatorKind::WillotFD, FaceRule::HarmonicMean,
  * lambda_ref = midpoint of the extremes, use_anderson = true, i.e. AA(5)
  * with the design note's m = 5).
@@ -300,7 +228,7 @@ static int run() {
     failures += run_case(grid, kCaseLam2[c], kCaseLabel[c], n[c], lamxx[c]);
   }
 
-  // The gate's criterion: the contrast-10^4 count against 3x the
+  // The check's criterion: the contrast-10^4 count against 3x the
   // contrast-100 count (pre-registered). n[0] cannot be 0: solve() only
   // returns after at least one iteration and the budget is 20000.
   const double ratio =

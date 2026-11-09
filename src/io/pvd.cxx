@@ -4,11 +4,6 @@
  * \file pvd.cxx
  * \brief PvdWriter: the .pvd collector, kept parseable at every moment.
  * \author Tommaso Barani
- *
- * The footer is written eagerly rather than only on close, so a run that is
- * killed mid-flight still leaves a file ParaView can open (it will simply list
- * the frames that were finished). An earlier revision wrote the footer only in
- * the destructor, which made every interrupted run's collector invalid.
  */
 #include "alouette/io/pvd.h"
 

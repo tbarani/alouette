@@ -2,53 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m8_anchor.cxx
- * \brief M8.1 gate 2 anchor: the C++ reference values the Python
- *        serial-equivalence gate is compared against.
+ * \brief M8.1 check 2 anchor: the C++ reference values the Python
+ *        serial-equivalence check is compared against.
  * \author Tommaso Barani
- *
- * This is a HELPER binary, not a ctest gate of its own. It drives the C++
- * solver through exactly the call sequence the Python binding exposes -- the
- * generated registry's make_model -> SpectralGrid -> StabilizedSemiImplicit ->
- * a uniform initial condition -> step() x N -> lyapunov() -- and prints the
- * final state's diagnostics as C99 hexfloat (`%a`, parsed on the Python side
- * with float.fromhex), plus the raw final fields as bare doubles in storage
- * order. The comparison lives in tests/python/serial_equivalence.py (ctest
- * m8.serial_equivalence); that comparison IS the gate.
- *
- * WHY THIS ANCHOR EXISTS. The binding adds no arithmetic: every double that
- * crosses the Python boundary is a memcpy (the zero-copy view, set_field's
- * scatter, the raw dump here). The solver, model and FFT layers are the same
- * C++ objects driven in the same sequence, so a serial Python run must agree
- * BIT-FOR-BIT, not merely closely (docs/DESIGN_M8_PYTHON.md Fact 3). A
- * tolerance would hide a transfer bug -- dtype, stride, offset, stale buffer
- * -- that is exactly what this gate must catch. The position-sensitive moment
- * m1 = sum u * flat index is the offset/transposition catcher, the
- * m2.np_match_serial anchor pattern deliberately reused.
- *
- * TWO CONFIGURATIONS, in this order:
- *   1. spinodal_ch -- 64x64x1 on L = 2*pi, dt = 0.005, 200 steps, phi = 0.3
- *      uniform.
- *   2. gp_fixture -- same grid and schedule, phi = 0.4 and c = 0.6 uniform.
- *
- * dt = 0.005 was measured to keep both runs finite for the full 200 steps
- * (t = 1.0) before it was pinned; the finiteness guard below fails loudly
- * rather than printing NaNs, and lowering dt is always the correct cure
- * (never raising it). Determinism and finiteness come first: a NaN anchor is
- * not a reference.
- *
- * Usage: test_m8_anchor [out_dir]   (default: ./out_m8_anchor)
- *
- * REDUCTION DEFINITIONS (normative; the Python side reproduces them with the
- * same loop order and plain float addition, never numpy's pairwise sum):
- *   F    = solver.lyapunov()
- *   mean = (sum u) / (Nx*Ny*Nz)
- *   l2   = sum u^2            (the raw sum of squares, not a normalised norm)
- *   m1   = sum u * (i + Nx*j + Nx*Ny*k)
- * accumulated for k, then j, then i (i fastest), over the LOCAL extents --
- * which at np=1 are the global extents, the only supported mode (guarded).
- * Each product rounds before the sum (rounded_product below), so the C++
- * sequence is two correctly-rounded operations per term, exactly like
- * Python's; FMA contraction would round once and is defeated deliberately.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -115,7 +71,7 @@ const Config kConfigs[] = {
  * A volatile temporary is the C++-standard way to force the rounding (the
  * assignment's side effect stores the rounded double; GCC ignores
  * `#pragma STDC FP_CONTRACT`). It costs one store/load per element on a
- * helper binary that runs twice per gate -- irrelevant next to the gate's
+ * helper binary that runs twice per check -- irrelevant next to the check's
  * bit-exactness.
  *
  * \param a Left factor.

@@ -5,49 +5,6 @@
  * \brief The coupled thermal / phase-field model with a phase-dependent
  *        conductivity.
  * \author Tommaso Barani
- *
- * Four things are checked, and the third is the one that would otherwise be
- * silently wrong:
- *
- * 1. CONSTANT-CONDUCTIVITY LIMIT. With alpha_a == alpha_b the correction
- *    vanishes identically, the operator reduces to alpha lap T, and the
- *    single-mode decay must match the SCHEME's own amplification factor
- *    `1/(1 + dt alpha k^2)` per step -- not the continuum e^{-alpha k^2 t}.
- *    Comparing against the continuum would be wrong by O(dt) and would hide an
- *    error of the same size.
- *
- * 2. THE FULL OPERATOR, in FLUX form since audit F02 (2026-10-18). The model
- *    carries `div( alpha(phi) grad T )` as: the density half `n_H = -A lap H`
- *    (the reference split's explicit half, pinned pointwise against `-A lapH`)
- *    and the flux `J_c = alpha(phi) gT_c` (pinned per component against the
- *    analytic gradients). The analytic bridge `d_x Jx + d_y Jy ==
- *    div( alpha(phi) grad T )` keeps every chain-rule term compared, at the
- *    same tolerance as before the conversion -- the h''|grad phi|^2 content
- *    now lives inside gT. Before the conversion the density itself carried the
- *    EXPANDED form `alpha lap T + grad alpha . grad T`, which is not
- *    discretely conservative: its mean folds unresolved harmonics onto DC and
- *    drifts the total enthalpy (that is the finding; the solver-level evidence
- *    is the gate `thermal.flux_conservation`). The implicit part supplied by
- *    linear_symbol is `A lap H` -- a diagonal symbol can only act on the
- *    field's OWN transform, and the field is H, not T -- and with the latent
- *    heat on, `A lap T` and `A lap H` are measurably different, which is why
- *    this case pins the difference rather than assuming it.
- *
- * 3. THE THERMODYNAMIC DERIVATIVE IS THE ISOTHERMAL ONE. The order parameter
- *    relaxes at fixed TEMPERATURE, so the driving force is df/dphi at fixed T.
- *    Differentiating the free energy as a function of the EVOLVED fields
- *    (phi, H) gives df/dphi at fixed ENTHALPY instead, and the difference is
- *    exactly -S_L df/dT. That is the adiabatic relaxation: it runs, it
- *    conserves, and it has the wrong interface kinetics. Both are computed here
- *    and shown to differ, so a model that got it wrong would be caught.
- *
- * 4. THE LATENT-HEAT BUDGET. mean(H) is conserved exactly (the enthalpy
- *    equation is a divergence), while mean(T) moves by -S_L mean(phi). That is
- *    an exact algebraic identity, not a tolerance.
- *
- * The manufactured fields keep every mode of the products below the 2/3-rule
- * cut (highest 6, cut at 10 for N = 32), so the dealiasing is a no-op and the
- * comparisons are exact to roundoff rather than "close".
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -310,7 +267,7 @@ static int run() {
     // Evaluate the model's pieces directly -- the two halves of the flux form,
     // exactly as the solver consumes them (`explicit_rhs` for the density,
     // `flux_density` for the flux). The composition with the spectral divergence
-    // is gated separately (`thermal.flux_conservation`); what is under test here
+    // is checked separately (`thermal.flux_conservation`); what is under test here
     // is the MODEL's algebra on one frozen state.
     alouette::Field<double> n0("n0", nx, ny, 1);
     alouette::Field<double> n1("n1", nx, ny, 1);
@@ -715,11 +672,11 @@ static int run() {
                 j21, j22);
     std::printf("  eigenvalues have real part %.6f -> %s\n", jre,
                 jre < 0.0 ? "STABLE node" : "UNSTABLE");
-    // THE REGRESSION GATE FOR THE LINEARISATION.
+    // THE REGRESSION CHECK FOR THE LINEARISATION.
     //
     // The A11 sign error moved an eigenvalue from -0.38 to +0.34 -- a STABILITY
     // FLIP, not a quantitative drift -- which makes this linearisation
-    // load-bearing for every stability conclusion drawn from it. It had no gate,
+    // load-bearing for every stability conclusion drawn from it. It had no check,
     // and it took three review rounds to find. These are INDEPENDENTLY computed
     // documented values, not re-derived here: hard-coding them is the point.
     //

@@ -1,53 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file run.py
-\brief Example 11: the Python binding itself -- a compact guided tour of
-       the `alouette` module, written as living documentation.
-\author Tommaso Barani
+# \file run.py
+# \brief Example 11: the Python binding itself -- a compact guided tour of
+#       the `alouette` module, written as living documentation.
+# \author Tommaso Barani
 
-WHAT THIS SHOWS
----------------
-The whole module surface a driver needs, in the order a driver uses it:
-
-    init() -> model_names() -> Grid / Model / Solver -> set_field ->
-    step -> lyapunov -> gather -> OutputSeries (with a derived mu) ->
-    finalize()
-
-Every examples/01-10 mirror is a variation of this script; this one is
-short on purpose and every line carries a comment, because it doubles as
-the reference for the binding's conventions.
-
-THE SPMD RULE -- THE ONE THING TO TAKE AWAY
--------------------------------------------
-The module is one interpreter per MPI rank. EVERY rank runs the SAME
-calls; a collective (`step()`, `lyapunov()`, `write()`, `gather()`,
-`save_checkpoint()`) called by a subset of ranks DEADLOCKS, and no
-binding can detect that. Branch only around the USE of a return value:
-
-    u = solver.gather(0)              # every rank calls this
-    if alouette.rank() == 0:          # the branch is around the print,
-        print(u.shape)                # not around the gathered call
-
-`set_field(a, u)` takes the GLOBAL array shaped (Nz, Ny, Nx), the SAME
-array on every rank; `solver.field(a)` is the opposite direction -- a
-LIVE zero-copy view of THIS rank's slab, which is (Nz, Ny, Nx) as well
-but a pencil, not the global box. Use `gather` when you need the whole
-grid on rank 0.
-
-RUN IT (from the repository root, with the spack-env Python)
------------------------------------------------------------
-    export PYTHONPATH=$PWD/build/python
-    OMP_NUM_THREADS=1 python examples/11_python_bindings/run.py
-    # the same tour on 4 ranks (OMP_NUM_THREADS=1 is NOT optional)
-    OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
-        python examples/11_python_bindings/run.py
-
-argv[1] is a step-count override (default 20: a few steps, so the tour
-stays quick). The module is built against the spack-env Python; the
-system Python will not import it.
-"""
 import sys
 
 import numpy as np

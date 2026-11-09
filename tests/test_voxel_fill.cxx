@@ -2,69 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_voxel_fill.cxx
- * \brief The voxel-input gates `voxel.phase_map`, `voxel.fill_local` and
+ * \brief The voxel-input checks `voxel.phase_map`, `voxel.fill_local` and
  *        `voxel.fill_local_mpi`: the PhaseMap contracts alone, the slab fill
  *        against the global payload order at np = 1, and the same fill under
  *        the single-axis MPI decomposition.
  * \author Tommaso Barani
- *
- * The design authority is docs/DESIGN_VOXEL_INPUT.md (the pre-registered gate
- * table is its section 5); the frozen API under test is
- * include/alouette/io/voxel.h. One binary, THREE argv modes:
- *
- * \verbatim
- *   test_voxel_fill phase_map        -> ctest voxel.phase_map       (serial)
- *   test_voxel_fill fill_local       -> ctest voxel.fill_local      (serial)
- *   test_voxel_fill fill_local_mpi   -> ctest voxel.fill_local_mpi  (mpirun)
- * \endverbatim
- *
- * `fill_local_mpi` is the only mode that must run under
- * `mpirun -x OMP_NUM_THREADS=1 -np 2|4`; the two serial modes refuse np != 1
- * loudly rather than silently repeating the work on every rank.
- *
- * WHY THE TWO FILL MODES EXIST AT ALL. `voxel.fill_local` isolates the
- * ASSEMBLY from the file PARSING: the fixture is a `VoxelStructure` built in
- * memory by hand, so no file is involved in either fill mode and a failure
- * here can only be the fill (the reader's own gates are the `voxel.read_*`
- * entries). The structure is constructed identically on every rank in the MPI
- * mode -- the reader is serial and MPI-free by design D1, and the distribution
- * is the explicit rank/size arithmetic this test pins.
- *
- * THE NON-DEGENERACY RULE (gate table rule (a)). Every fill/reassembly fixture
- * must vary along EVERY axis. A y-invariant fixture makes a y-split
- * reassembly vacuous: every slab is byte-identical, so a wrong offset still
- * passes. The pattern here is injective in the payload position p (stride 1 in
- * x, kNx in y, kNx*kNy in z), which check_nondegenerate VERIFIES pairwise on
- * every line along every axis instead of asserting it.
- *
- * THE D2 PRODUCTION PATH. An unmapped id must throw INSIDE `fill_local`, not
- * only at `PhaseMap::at()`: a silent default conductivity poisons the cell
- * solve invisibly. The negative control builds a structure containing an id
- * the map does not cover, calls the MAP overload, requires
- * `std::out_of_range`, and requires the message to NAME the id. Two positive
- * controls bound the rule: a box excluding the unmapped voxel fills, and a map
- * covering it makes the same call succeed -- so the refusal is about the ids
- * IN THE BOX, not about something else in the fixture.
- *
- * WHY THE EXTENTS CANNOT BE A GATED MISMATCH (design note review change 2).
- * `fill_local` takes the extents from `out.shape3()`, never from duplicated
- * arguments, so a field/extent disagreement cannot exist -- which is the point
- * of the signature: a disagreement would be unchecked pointer arithmetic in
- * `host(i, j, k)`, not an exception. The positive counterpart IS gated: a
- * sub-box field (whose extents differ from the structure's) is filled at the
- * requested origin, proving the FIELD's shape drives the walk.
- *
- * THE NON-PALINDROMIC IDS (design D6). The payload carries 0x0102 (258) and
- * 0x0201 (513), exact byte-swap partners of each other; a byte swap changes
- * every id in the fixture (ids 0 and 0x0101 are the palindromic exceptions),
- * which the fixture self-check reports.
- *
- * WHY memcmp. The full-box fill must equal the global payload order
- * byte-for-byte, and the y-split pair must reassemble to that same image. The
- * comparison is a full-array `memcmp` (never a sample), with the first
- * differing element decoded and both values printed; the per-voxel walks print
- * computed vs reference so the log says WHAT was compared, not only that it
- * was equal.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -341,11 +283,11 @@ std::string fmt(const T& v) {
 }
 
 /**
- * \brief Gate one exact equality, printing computed AND reference.
+ * \brief Check one exact equality, printing computed AND reference.
  *
  * These fixtures are built from binary-exact values, so the comparison is an
- * exact `==`: no tolerance is introduced anywhere in this gate (an id/fill
- * gate is an integer-equality gate; the design note's margins section says the
+ * exact `==`: no tolerance is introduced anywhere in this check (an id/fill
+ * check is an integer-equality check; the design note's margins section says the
  * same).
  *
  * \tparam T The compared type.
@@ -364,7 +306,7 @@ int expect_eq(const std::string& label, const T& computed,
 }
 
 /**
- * \brief Gate one boolean property, printing the verdict.
+ * \brief Check one boolean property, printing the verdict.
  * \param label The check's label.
  * \param ok The property's value.
  * \return 0 when true, 1 otherwise.
@@ -414,7 +356,7 @@ int expect_throw(const std::string& label, const char* expected_type, F&& fn) {
  * The D2 negative control requires the refusal to NAME the unmapped id (an
  * anonymous refusal sends the reader back to the file to find it). The
  * implementation is free to spell it decimal (`513`) or hex (`0x201`,
- * `0x0201`, either case), so every spelling is accepted -- the rule gated is
+ * `0x0201`, either case), so every spelling is accepted -- the rule being checked is
  * "the id is named", not a pinned wording.
  *
  * \param what The exception's `what()` text.
@@ -476,7 +418,7 @@ int expect_throw_naming_id(const std::string& label, F&& fn, std::uint16_t id) {
  * \brief `memcmp` two equally sized double arrays, decoding the first
  *        difference.
  *
- * This IS the field comparison of the gate: byte-for-byte, so it also pins
+ * This IS the field comparison of the check: byte-for-byte, so it also pins
  * signed zeros and NaN payloads that an element comparison would let through.
  * The first differing element is printed with both values; a byte difference
  * that no element inequality explains (a signed zero) is reported as such
@@ -550,7 +492,7 @@ int compare_field_to_payload(const std::string& label,
 // ---- fixture self-checks ---------------------------------------------------
 
 /**
- * \brief The gate-table rule (a): the fixture must vary along EVERY axis, and
+ * \brief The check-table rule (a): the fixture must vary along EVERY axis, and
  *        no id may be its own byte swap.
  *
  * For each axis, every line parallel to it is walked and all its ids are
@@ -999,7 +941,7 @@ int run_fill_local() {
   const vx::VoxelStructure sreal = make_real_structure();
   const std::vector<double> want = expected_mapped_payload();
 
-  // ---- the fixture self-check (gate-table rule (a) + design D6) ------------
+  // ---- the fixture self-check (check-table rule (a) + design D6) ------------
   int failures = check_nondegenerate();
 
   // ---- (a) the full box == the global payload order ------------------------
@@ -1074,12 +1016,12 @@ int run_fill_local() {
   }
 
   // ---- (e) the sub-box fill: the extents come from out.shape3() ------------
-  // There is deliberately NO extent-vs-field refusal to gate here: the
+  // There is deliberately NO extent-vs-field refusal to check here: the
   // signature takes no extent arguments, so a disagreement cannot be
   // expressed -- which is the reason for the signature (design note review
   // change 2: a passed shape could disagree with the field, and host(i, j, k)
   // is unchecked pointer arithmetic, so that disagreement would be UB, not an
-  // exception). The positive counterpart is gated instead: a field SMALLER
+  // exception). The positive counterpart is checked instead: a field SMALLER
   // than the structure is filled at the requested origin, so the FIELD's own
   // shape3() is what drove the walk.
   {
@@ -1252,7 +1194,7 @@ int run_fill_local() {
  * additionally memcmp'd plane by plane against the same process' np=1 full-box
  * image (the fill is serial and deterministic, so that image IS what an np=1
  * run of this fixture produces). Every rank runs the same code path; only
- * PRINTING is rank-gated, and the verdict is all-reduced then broadcast so
+ * PRINTING is limited to one rank, and the verdict is all-reduced then broadcast so
  * ctest sees one exit status.
  *
  * `np` not dividing kNy is refused loudly (print, then throw), the
@@ -1272,7 +1214,7 @@ int run_fill_local_mpi() {
                  "FAIL: voxel.fill_local_mpi: np=%d does not divide kNy=%d, so "
                  "the house uniform single-axis 2D y-split (rank r owns rows "
                  "[r*kNy/np, (r+1)*kNy/np)) does not apply. Refusing loudly "
-                 "instead of filling the wrong rows; the gate is wired for np "
+                 "instead of filling the wrong rows; the check is wired for np "
                  "in {1, 2, 4, 8}.\n",
                  np, kNy);
     throw std::runtime_error("np does not divide kNy");

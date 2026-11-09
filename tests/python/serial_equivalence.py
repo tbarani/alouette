@@ -3,7 +3,7 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file serial_equivalence.py
-\brief M8.1 gate 2: the Python binding reproduces the C++ serial solver
+\brief M8.1 check 2: the Python binding reproduces the C++ serial solver
        BIT-FOR-BIT on spinodal_ch and gp_fixture.
 \author Tommaso Barani
 
@@ -14,7 +14,7 @@ the same C++ objects driven in the same sequence, so a serial Python run must
 agree with the C++ anchor (tests/test_m8_anchor.cxx) HEX-IDENTICALLY, not
 merely closely. A tolerance here would not be caution, it would be a hole:
 anything looser hides a transfer bug (dtype, stride, offset, stale buffer),
-which is exactly what this gate exists to catch.
+which is exactly what this check exists to catch.
 
 What is compared, per configuration (spinodal_ch, gp_fixture):
   - the final Lyapunov F;
@@ -27,7 +27,7 @@ anchor's loop order (k, then j, then i fastest). numpy's pairwise summation
 rounds differently, so np.sum must NOT be used here. The accumulation order
 is load-bearing and is documented normatively in the anchor's file header.
 
-This script is a ctest gate (m8.serial_equivalence); argv[1] is the anchor
+This script is a ctest check (m8.serial_equivalence); argv[1] is the anchor
 binary. It exits non-zero on failure (unittest.main()). The atexit gap is
 documented and acceptable at M8.1 (M8.2 adds the hook): a failure mid-way
 leaves the solver alive at interpreter exit rather than masking the failure
@@ -243,7 +243,7 @@ class SerialEquivalenceTest(unittest.TestCase):
 
         # Drop the solver and the model so the strict alouette.finalize()
         # (which refuses while any Solver is alive) can run -- and so the
-        # deletion is part of the gate: keep_alive must not leak a live
+        # deletion is part of the check: keep_alive must not leak a live
         # object here.
         del solver
         del model

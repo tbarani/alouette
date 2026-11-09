@@ -2,16 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_ch_spinodal_decomposition.cxx
- * \brief M1 gate 3: early spinodal decomposition of the binary Cahn-Hilliard model
+ * \brief M1 check 3: early spinodal decomposition of the binary Cahn-Hilliard model
  *         matches the analytic growth-rate dispersion relation
  * \author Tommaso Barani
- *
- * sigma(k) = -M k^2 (f''(phi0) + kappa k^2) to within 2% on the peak
- * wavenumber and the peak rate.
- *
- * Setup: uniform background phi0 (where f'' = 3 phi0^2 - 1) plus a single
- * small Fourier mode; the k-mode evolves as exp(sigma(k) t) in the linear
- * regime. Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 3.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

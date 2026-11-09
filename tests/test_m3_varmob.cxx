@@ -4,87 +4,6 @@
  * \file test_m3_varmob.cxx
  * \brief Spec SP-03: VARIABLE mobility M(phi) in the grand-potential model.
  * \author Tommaso Barani
- *
- * THE PROBLEM. The grand-potential transport is `dc/dt = div( M grad mu )`.
- * With a CONSTANT M the generated model gets this exactly out of one diagonal
- * symbol: the framework applies a diagonal symbol to a POINTWISE function, so
- *
- *     L_c = -Dref k^2 ,  n_c = M mu - Dref c ,  P_c = -k^2
- *
- * reproduces `-k^2 FT(M mu) = lap(M mu) = div(M grad mu)` for ANY Dref (the
- * added and subtracted reference operators cancel term by term). With
- * `M = M(phi)` that identity is gone:
- *
- *     div( M(phi) grad mu ) = M lap mu + grad M . grad mu
- *
- * and the correction is a product of two GRADIENTS. In Fourier space a product
- * of derivatives is a convolution, which no diagonal symbol can be. Nor can it
- * be smuggled into the constant path's density: `P_c = -k^2` is applied to the
- * WHOLE density, so the expansion there would come out as `lap(grad M . grad
- * mu)`.
- *
- * THE FIX, and what this test gates (audit F02; the conversion followed
- * docs/DESIGN_THERMAL_FLUX_TRANSPORT.md section 5). The variable path declares
- * `needs_gradients()`, opts the CONSERVED composition into the flux hook
- * (`has_flux(1)` true) and writes the transport as its own divergence:
- *
- *     density:  n_c = - Dref lap c            (P_c = 1)
- *     flux:     J_c = M(phi) grad mu(phi, c)  (one component per axis)
- *
- * with `grad mu = mu_c grad c + mu_phi grad phi`, pointwise from the
- * framework's spectral first derivatives. The integrator assembles
- * `sum_c i k_c FT(J_c)` AFTER the P_c multiply and NOT subject to P_c, so the
- * k = 0 symbol of the transport is EXACTLY zero: the total composition cannot
- * move on ANY grid, whatever the aliasing in the flux samples. The density is
- * the reference split's subtraction half and cancels the implicit `-Dref k^2`
- * below the cut, so Dref stays a numerical choice.
- *
- * HISTORY (the pre-2026-10-18 state, kept as the record). The first
- * implementation assembled the EXPANDED pointwise density on the same P_c = 1
- * structure:
- *
- *     n_c = M(phi) lap mu + grad M . grad mu - Dref lap c
- *
- * algebraically exact, but conserved only up to the aliasing of the chain-rule
- * assembly: `P_c(0) = 1` consumed the density's k = 0 mean (~-4.2e-6 on this
- * state) as a residual of ~-4.2e-9 per step, not a structural zero. F02 names
- * the same defect on the thermal path. CASE 4 records that residual and
- * converts it into the structural gate.
- *
- * WHY THE CONSTANT PATH IS NOT TOUCHED. For constant M the pointwise form is
- * algebraically identical, but on the grid the two agree only to the
- * DISCRETISATION level: `mu(phi, c)` is a nonlinear function of band-limited
- * fields, so it is not band-limited, and one spectral Laplacian of the product
- * truncates its high modes differently from the chain-rule assembly. Unifying
- * the two paths would move every pinned M3 number. The constant path is closed
- * and pinned; the variable path is additive, selected by a declaration that
- * mentions the order parameter (docs/DESIGN_M3_VARIABLE_MOBILITY.md).
- *
- * WHAT IS COMPARED, AND WHY IT IS EXACT. The kernel's density `n_c` is pinned
- * against `-Dref lap c`, where both sides multiply the SAME transcribed
- * Laplacian by the same constant: that comparison is exact (tolerance 0). Each
- * flux component is pinned against an INDEPENDENTLY TRANSCRIBED closed form of
- * `M(phi) (mu_c d_c + mu_phi d_phi)` on a NON-UNIFORM state (a phi ramp crossed
- * with a c ramp, so that grad of BOTH fields is nonzero), with the fixture's
- * UNEQUAL susceptibilities -- which exist "to expose coupling mistakes", and the
- * chi-partials in the chain rule are exactly where that mistake would hide. That
- * comparison is exact to roundoff, not "close": the state is a finite Fourier
- * sum, so the spectral derivatives are the analytic ones, and only the
- * evaluation orders differ between the kernel's factored forms and the
- * transcriptions.
- *
- * The two costliest bugs in this project were both in these generated kernels
- * and both were invisible to uniform-state tests: a missing parenthesis in
- * `c_eq`, and a mu recovery with a CONSTANT chi. The chi-partials here are that
- * second bug's exact shape, and a non-vacuity check below shows that dropping
- * them would change the flux by far more than the tolerance.
- *
- * CONSERVATION IS BY CONSTRUCTION. The flux divergence's k = 0 coefficient is
- * exactly zero (`sum_c i k_c FT(J_c)`), and the density's own k = 0 is the
- * roundoff mean of a spectral Laplacian. One step must move the mean of c by 0
- * to 1e-14 (CASE 4). The pre-conversion residual, ~4.2e-9, is five orders above
- * that gate, so a silent fallback to the old density cannot pass; the constant
- * path's structural zero (`P_c(0) = 0`) is pinned separately (CASE 5).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -223,7 +142,7 @@ double omega(int phase, double mu) {
 // comparisons, not approximations. (Under the PRE-conversion expanded density
 // this same content made the k = 0 aliasing residual measurable, ~-4.2e-6;
 // under the flux form the k = 0 transport is identically zero and that residual
-// is HISTORY -- recorded, not gated, in CASE 4.)
+// is HISTORY -- recorded, not checked, in CASE 4.)
 double phi_of(double x, double y) {
   return 0.5 + 0.2 * std::cos(x) + 0.1 * std::sin(y) +
          0.05 * std::cos(8.0 * x);
@@ -254,7 +173,7 @@ double lapc_of(double x, double y) {
   // M(phi): a zero-mean error did not cancel in the mean. The flux form is
   // linear in lap c, so that incidental tie is gone (recorded in the F02
   // stage-2 report) and this transcription stands by inspection, cross-checked
-  // only where the framework's own derivative production is gated
+  // only where the framework's own derivative production is checked
   // (`m3.varcoeff`).
   return -0.75 * std::cos(2.0 * x) * std::sin(y) - 0.05 * std::cos(y) -
          3.2 * std::sin(8.0 * x);
@@ -356,7 +275,7 @@ struct Worst {
 /// written ANALYTICALLY here because the state is a finite Fourier sum: for a
 /// band-limited state the spectral derivatives are exactly these, so the
 /// kernel is exercised on the same numbers the integrator would supply.
-/// (The framework's own derivative production is gated by `m3.varcoeff`.)
+/// (The framework's own derivative production is pinned by `m3.varcoeff`.)
 ///
 /// NOTE: the kernel CONSUMES these fields, so the pins below compare the
 /// emitter against this transcription and cannot validate the transcription
@@ -658,7 +577,7 @@ static int run() {
     // ---- 3. the constant path is a DIFFERENT kernel on this state ----------
     // The conversion touched only the variable path: the constant path still
     // emits its M3b density `kM mu - kDref c` behind the diagonal P_c = -k^2
-    // (the generated diff is the proof, gated by codegen.baseline_identical).
+    // (the generated diff is the proof, pinned by codegen.baseline_identical).
     // This makes the distance explicit: a fallback to the constant-coefficient
     // kernel for a variable mobility would have failed the density pin above by
     // about this margin.
@@ -690,9 +609,9 @@ static int run() {
     // k = 0 is the mean of a spectral Laplacian (roundoff), and the flux
     // contributes EXACTLY zero there because the assembled symbol i k_c
     // vanishes at k = 0. The identity is therefore printed as the
-    // demonstration 0 = 0, and the conservation gate is its structural form:
+    // demonstration 0 = 0, and the conservation check is its structural form:
     // one step must not move the mean beyond the FFT round-trip floor. The
-    // pre-conversion residual sits five orders above that gate, so a silent
+    // pre-conversion residual sits five orders above that check, so a silent
     // fallback to the old density fails it.
     k0_residual = global_mean(n1, kN * kN);
     step_predicted = kDt * k0_residual;

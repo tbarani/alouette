@@ -1,49 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file grand_potential.py
-\brief Example 03 in Python: grand-potential (KKS/Plapp) two-phase model and
-       a derived chemical potential, through the alouette binding.
-\author Tommaso Barani
-
-Python mirror of grand_potential.cxx: same fixture (gp_fixture; chi_alpha
-= 0.8, chi_beta = 1.2, ca_eq = 0.7, cb_eq = 0.2), grid (128^2 on [0, 8)^2),
-dt (0.05), frame cadence (every 50 steps), same initial state (phi = 0.5 +
-noise(0.05), c = 0.45 uniform, the middle of the two-phase window [0.20,
-0.70]) and the same printed diagnostics (F, mean c, mean mu, frame count).
-It PRINTS rather than gates -- the C++ example is the reference.
-
-The point of the example is preserved: the chemical potential is NOT a
-field, so it cannot go in with add(); it is recovered pointwise from
-(phi, c) and registered in the frames with the model-aware form
-`out.add_derived("mu", model)`, so every frame carries phi, c AND mu.
-
-Run it from the REPOSITORY ROOT (so out_grand_potential/ lands there;
-out_* is gitignored) with the spack-env Python -- the system Python has no
-numpy and no alouette module:
-
-    source /tmp/alouette_env.sh
-    export PYTHONPATH=$PWD/build/python
-    OMP_NUM_THREADS=1 python examples/03_grand_potential/grand_potential.py [steps]
-
-argv[1] overrides the C++ example's 1000-step default (the smoke gate uses
-that). The output directory is out_grand_potential, as in C++.
-
-RANK SAFETY. step(), lyapunov(), gather() and write() are collective and
-are called on EVERY rank; only the prints sit behind `alouette.rank() ==
-0`. The initial condition is a function of the GLOBAL cell index (the
-`noise_at` port below is the hash examples/support.h uses) and is
-scattered with set_field, which takes the same global array on every rank.
-
-One surface difference to know about: Model.derived_field("mu", solver)
-returns this rank's slab, and the binding exposes no MPI reduction for
-arrays outside the solver's own fields (gather() covers solver fields
-only), so under mpirun the progress line's `mean mu` is the mean over
-rank 0's slab while the `mean c` beside it is grid-wide. At np=1 -- how
-the READMEs run it -- the two coincide. The FRAMES carry mu correctly at
-any np: the series recomputes it on every rank.
-"""
+# \file grand_potential.py
+# \brief Example 03 in Python: grand-potential (KKS/Plapp) two-phase model and
+#       a derived chemical potential, through the alouette binding.
+# \author Tommaso Barani
 
 import sys
 

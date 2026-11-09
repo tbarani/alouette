@@ -4,10 +4,10 @@ Runnable, documented examples of how to use `alouette`. Each directory holds one
 self-contained program that builds and runs, plus a `README.md` that presents the
 physics, the equations solved, and what to change to make it yours.
 
-These are **not gates**. They print rather than assert, they deliberately pick
+These are **not checks**. They print rather than assert, they deliberately pick
 small and sometimes slow configurations so the physics is visible, and they are
-not registered as ctest tests. The *gated* versions of the same workflows live in
-`tests/` — this directory's job is to be read and copied.
+not registered as ctest tests. The *checked* versions of the same workflows live in
+`tests/`, this directory's job is to be read and copied.
 
 ## The common skeleton
 
@@ -27,12 +27,12 @@ comments, so the differences between them are exactly the interesting parts:
 
 Three rules the examples exist to teach, and which bite only under `mpirun`:
 
-* **the initial condition is a function of the global cell index** — a
+* **the initial condition is a function of the global cell index**: a
   local-index-only coordinate gives every rank the same wave and the run silently
   changes with `np`;
-* **every collective call is called by every rank** — `lyapunov()`, `write()`,
+* **every collective call is called by every rank**: `lyapunov()`, `write()`,
   `save_checkpoint()`; put the `printf` in a rank-0 guard, never the collective;
-* **the writer picks `.vti` vs `.pvti` by itself** — nothing in a driver branches
+* **the writer picks `.vti` vs `.pvti` by itself**: nothing in a driver branches
   on `np` for that.
 
 `support.h` holds the three helpers those rules need (decomposition-safe noise,
@@ -51,10 +51,10 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 07 | [parallel_output](07_parallel_output/README.md) | `spinodal_ch` | `mpirun`, the `.pvti` mosaic, and the global-index IC | `parallel_output.py` |
 | 08 | [three_dimensional](08_three_dimensional/README.md) | `spinodal_ch` | 3D is the general case; `host(i,j,k)` and the 2D-accessor trap | `three_dimensional.py` |
 | 09 | [data_driven_run](09_data_driven_run/README.md) | any declared | a driver configured by the JSON alone (the CLI's pattern) | `data_driven_run.py` |
-| 10 | [new_free_energy](10_new_free_energy/README.md) | — (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
+| 10 | [new_free_energy](10_new_free_energy/README.md) | (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
 | 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary); `--conductivity` evaluates a compiled MFront property per voxel | `thermal_cell.py` |
-| 13 | [mechanics_cell](13_mechanics_cell/README.md) | — (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | — (deferred, D14 — see below) |
+| 13 | [mechanics_cell](13_mechanics_cell/README.md) | (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | (deferred, D14, see below) |
 | 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline: `lambda*(t)` and `C*` from the same snapshots, the composite-voxel laminate rule, and the two-run checkpoint form | `effective_properties.py` |
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget, the honest mapping to the SLOTH test1 reference | `fission_gas.py` |
 
@@ -93,14 +93,14 @@ written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
 ## Python mirrors
 
 Every C++ example has a Python mirror (`<name>.py` in the same directory) that
-reproduces the same workflow through the `alouette` module — same model, grid,
+reproduces the same workflow through the `alouette` module, same model, grid,
 dt and printed diagnostics. Two qualification notes. (`12_thermal_cell`'s
 mirror prints the physics but writes no frame: the Python `OutputSeries` binds
-Solver fields, and the cell is not a Solver — the mirror's header says why.
+Solver fields, and the cell is not a Solver, the mirror's header says why.
 `13_mechanics_cell` has no mirror yet: it is **deferred by design note D14**
-(the CLI and the Python binding are not in M5's exit gate, and the binding has
+(the CLI and the Python binding are not in M5's exit check, and the binding has
 no `LocalLaw`/`MgisLaw` analogue today). The smoke entry below enumerates
-`examples/*/*.py`, so an absent mirror is simply not enumerated — never a
+`examples/*/*.py`, so an absent mirror is simply not enumerated, never a
 failure.) They need the spack-env Python (the only supported interpreter) and
 the built module on `PYTHONPATH`:
 
@@ -114,10 +114,10 @@ OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
 They print rather than assert, exactly like the C++ suite, and take an optional
 step-count override as `argv[1]`. A script has no build step to rot it against
 the library, so the single ctest entry `examples.python_smoke` runs every
-mirror with a tiny step count and checks exit codes only — a rot alarm, not a
-physics gate. The same rules apply in Python (every rank runs the same calls;
+mirror with a tiny step count and checks exit codes only, a rot alarm, not a
+physics check. The same rules apply in Python (every rank runs the same calls;
 ICs live on the GLOBAL `(Nz, Ny, Nx)` grid). The API is documented in
-`AGENTS.md` ("Python interface (M8)") and gated in `tests/python/` (`m8.*`).
+`AGENTS.md` ("Python interface (M8)") and checked in `tests/python/` (`m8.*`).
 
 ## Conventions the examples assume
 
@@ -136,7 +136,7 @@ every number.
 
 ## Where to go next
 
-* `AGENTS.md` — the project's orientation: build, tests, traps, conventions.
-* `docs/README.md` — which document is authoritative for what.
-* `tests/` — the gated versions of these workflows, with the assertions and the
+* `AGENTS.md`, the project's orientation: build, tests, traps, conventions.
+* `docs/README.md`: which document is authoritative for what.
+* `tests/`, the checked versions of these workflows, with the assertions and the
   measured tolerances.

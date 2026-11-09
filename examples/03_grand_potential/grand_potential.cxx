@@ -5,57 +5,8 @@
  * \brief Example 03: grand-potential (KKS/Plapp) two-phase model -- the
  *        chemical potential is a DERIVED field, and why.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The same seven steps, with the model kind that has a genuinely different
- * post-processing story:
- *
- *   * the fields are (phi, c): a NON-CONSERVED order parameter and a CONSERVED
- *     composition. The chemical potential mu is NOT a field -- it is recovered
- *     pointwise from (phi, c), so `add()` cannot take it at all;
- *   * the series registers it with the model-aware form
- *     `add_derived("mu", model, us)`, and every frame then carries mu;
- *   * composition is conserved BY CONSTRUCTION (the model's equation is two
- *     constant-coefficient Laplacians), so the mean of c must not move.
- *
- * THE PHYSICS
- * -----------
- * The conformance fixture free_energies/gp_fixture.json: two parabolic phases
- * with UNEQUAL susceptibilities (chi_alpha = 0.8, chi_beta = 1.2 -- deliberately
- * unequal, "to expose coupling mistakes"), common-tangent offsets
- * ca_eq = 0.7 / cb_eq = 0.2, and a double-well barrier on phi. The interface
- * width is sqrt(2 kappa / W) = 0.2; the domain is 8 x 8, so the structure is
- * well resolved.
- *
- * THE MEAN COMPOSITION IS PHYSICS. At the common-tangent chemical potential
- * (mu* = mu_eq = 0.1 for this fixture) the two phases sit at
- *
- *   c_alpha = ca_eq + chi_alpha (mu* - mu_eq) = 0.70,
- *   c_beta  = cb_eq  + chi_beta  (mu* - mu_eq) = 0.20,
- *
- * so the TWO-PHASE WINDOW is 0.20 < c < 0.70. The example starts at c = 0.45,
- * the middle of that window (equal phase fractions), with phi = 0.5 + noise.
- * Starting at c = 0.75 instead -- outside the window -- makes the whole domain
- * the alpha phase: the run converges, F stops moving, and nothing is
- * simulated. That is why the initial condition belongs with the physics (see
- * the initial_condition block of free_energies/kks_two_phase.json) and why
- * this example sets it explicitly.
- *
- * WHAT TO LOOK AT IN PARAVIEW
- * ---------------------------
- *   * `c` -- the conserved composition;
- *   * `mu` -- the recovered chemical potential. It should be nearly UNIFORM at
- *     equilibrium: equal mu in both phases is the common-tangent condition
- *     this whole formulation exists to satisfy. If your run shows mu jumping
- *     across the interface at equilibrium, the coupling is wrong.
- *
- * RUN IT
- * ------
- *   ./build/examples/grand_potential [out_dir] [steps]
- *   # defaults: out_grand_potential, 1000 steps of dt = 0.05
- *   paraview out_grand_potential/grand_potential.pvd
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

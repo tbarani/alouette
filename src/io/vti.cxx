@@ -4,19 +4,6 @@
  * \file vti.cxx
  * \brief Hand-written .vti writer. ASCII only, and that is a MEASURED result.
  * \author Tommaso Barani
- *
- * Every appended form (raw and base64, with and without compression) was
- * implemented and tested against the real VTK reader, and all failed --
- * including vtkXMLImageDataWriter's OWN uncompressed appended output, which
- * VTK's own reader cannot read back on this stack. ASCII is the only form this
- * reader accepts. Full evidence is in include/alouette/io/vti.h.
- *
- * The payload is streamed and wrapped at 12 values per line (an earlier
- * revision built the whole file in an ostringstream and emitted one unbounded
- * line -- about 300 MB of text for a 256-cubed field), and both the values and
- * the GEOMETRY are written at full precision (setprecision(17)). The geometry
- * used to use the default 6 digits, which put ~3e-7 relative error into Spacing
- * while the field values stayed exact.
  */
 #include "alouette/io/vti.h"
 

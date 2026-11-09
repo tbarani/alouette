@@ -5,29 +5,6 @@
  * \brief The constitutive seam of the M5 tensor cell solver: strain in,
  *        stress out, per voxel -- with no MGIS type in sight.
  * \author Tommaso Barani
- *
- * docs/DESIGN_M5_ELASTICITY.md D9: the cell's fixed point is agnostic of
- * where sigma comes from. The built-in isotropic law (IsotropicLaw.h) is
- * the fast path every linear gate uses; materials::MgisLaw (built only
- * under ALOUETTE_WITH_MGIS=ON) implements the SAME seam over one MGIS
- * manager whose integration points are the voxels, 1:1 (the plan's
- * "integration points are voxels; borrow your buffers"). Because the seam
- * is C-agnostic, the anti-plane reduction gate rides it with a test-local
- * law for an anisotropic stiffness the built-in path does not carry (v1).
- *
- * The interface is BULK over the local slab's per-component Fields: both
- * implementations are vectorized over voxels, so per-point virtual calls
- * would be a cost with no benefit. The MGIS adapter owns its point-major
- * staging buffers internally and repacks at its own boundary (the
- * measured permutation, note section 3(g)-vi) -- the borrow contract's
- * pointer-identity proof is adapter-local.
- *
- * v1 shipped stress() only. The tangent joined the interface with the
- * Newton driver (note D13, phase two): supports_tangent() gates it, the
- * MGIS IntegrationType maps onto it (INTEGRATION_NO_TANGENT_OPERATOR on
- * the plain path, INTEGRATION_CONSISTENT_TANGENT_OPERATOR on the Newton
- * path), and the default implementation refuses loudly so a tangent-less
- * law can never silently serve a constant.
  */
 #pragma once
 

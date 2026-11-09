@@ -2,66 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_three_d.cxx
- * \brief M4 gate `m4.three_d`: the 3D analogues of the 2D references -- the
+ * \brief M4 check `m4.three_d`: the 3D analogues of the 2D references -- the
  *        z-aligned laminate against the exact voxel-weighted harmonic and
  *        arithmetic means, and a 25% sphere inclusion against the d = 3
  *        Hashin-Shtrikman bounds, SPMD-safe at any np.
  * \author Tommaso Barani
- *
- * Fixtures (docs/DESIGN_M4_HOMOGENIZATION.md section 6, the `m4.three_d` row):
- * `Nx = Ny = Nz = 64`, `Lx = Ly = Lz = 64` (h = 1). The gate is registered at
- * np = 1 and np = 2.
- *
- * 1. LAMINATE ALIGNED ALONG Z. Voxels with `kz < 32` carry lam1 = 1, the rest
- *    lam2 = 100. The z axis is the single-axis 3D decomposition axis, so an
- *    np = 2 run puts the laminate interface ON the slab boundary and
- *    genuinely exercises the construction-time halo exchange (D9): rank 0's
- *    top z-face is the bond between kz = 31 and kz = 32, and that bond exists
- *    only through the ghost slice. The series load {0,0,1} must reproduce the
- *    voxel-weighted harmonic mean `Ntot / sum(1 / lambda_voxel)` and the
- *    parallel load {1,0,0} the arithmetic mean -- BOTH recomputed in this
- *    test over all 64^3 voxels through global reductions (house rule 8: never
- *    a per-rank sum), with the phase fractions COUNTED from the array rather
- *    than assumed 50/50. Why these are exact is the 2D exemplar's argument
- *    (tests/test_m4_laminate_2d.cxx, design note section 3(b)): the harmonic
- *    face rule makes the series bond network the exact composition, and the
- *    parallel current paths are independent conductances.
- *
- * 2. SPHERE INCLUSION. Radius `64 cbrt(3 / (16 pi))`, i.e. `(4/3) pi R^3 =
- *    0.25 * 64^3` before the voxels are cut, centred at (32,32,32); lam2 =
- *    100 inside, lam1 = 1 outside. Loads {1,0,0} and {0,0,1}. The engineering
- *    answer is bracketed by the d = 3 Hashin-Shtrikman bounds (design note
- *    section 3(e)) evaluated with the MEASURED voxel fraction, and the
- *    evaluator carries the note's unit asserts: at d = 1 both bounds collapse
- *    to the harmonic mean, and as d grows they tend to the arithmetic mean.
- *    Passing d = 3 explicitly is what excludes the trap the note names -- the
- *    bounds widen with d, so 2D formulas on a 3D fixture would be a
- *    comparison-framing defect.
- *
- * SPMD AND THE SLAB CONVENTION. The conductivity field handed to the
- * ThermalCell constructor must be THIS RANK'S SLAB (the constructor validates
- * the shape and throws naming both). For the house single-axis 3D z-split,
- * rank r owns global z in `[r * Nz / np, (r + 1) * Nz / np)`: the test
- * derives that range from the MPI rank and size -- the documented house
- * convention -- and checks that the ranges tile the axis exactly once. Every
- * collective call is made by all ranks; the GOLD lines print from every rank
- * and must agree line for line. Caveat, stated because the fixtures are
- * symmetric: the constructor validates the slab SHAPE, not which half of the
- * axis a rank holds, and both fixtures are invariant under
- * `z -> Nz - 1 - z`, so an offset swap would not show in these numbers; the
- * convention is the one heFFTe's split_world realises for this split.
- *
- * The laminate also carries the k = 0 bookkeeping in its SPMD-correct form:
- * after a solve the GLOBAL mean of `eps_i` must equal `E_i` to roundoff. The
- * 2D exemplar measures a local sum, which equals E only at np = 1; here the
- * reduction is global (house rule 8).
- *
- * Solve controls: the laminate mirrors the 2D exemplar (eta_tol = 1e-10,
- * max_iter = 2000); the sphere uses the budget pre-registered for this gate
- * (eta_tol = 1e-8, max_iter = 20000 -- a cap, not an expected count). Every
- * laminate solve starts from a NOISY iterate, because the parallel laminate's
- * exact solution is `eps = E` and a clean start would pass that half
- * vacuously (design note section 6).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -119,7 +64,7 @@ constexpr double kRelTol = 1e-8;
 /// exact arithmetic; the floor is THIS TEST's own summation roundoff over
 /// 64^3 doubles. The running sum reaches ~1e5, so each addition rounds at an
 /// ~1.5e-11 ulp and the mean lands ~2e-12 off at np = 2 -- the same order as
-/// the 2D exemplar's 1e-12 over a 64x smaller grid, which is why the 3D gate
+/// the 2D exemplar's 1e-12 over a 64x smaller grid, which is why the 3D check
 /// cannot reuse that tolerance. 1e-10 sits an order of magnitude above the
 /// documented floor, while a k = 0 bookkeeping defect shifts the mean by O(1).
 constexpr double kMeanGradientTol = 1e-10;
@@ -152,7 +97,7 @@ const double kDiskRadius =
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check / gold::check_abs
  * (computed AND reference printed) or check_bound below; this helper carries
@@ -401,7 +346,7 @@ static void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell
  * Order matters: set_applied_gradient resets eps to E and clears the Anderson
  * history, so the noise must follow it. The noisy start is what forces the
  * iteration to FIND the solution -- a clean start on the parallel laminate
- * sits on eps = E and that half of the gate would pass vacuously (design note
+ * sits on eps = E and that half of the check would pass vacuously (design note
  * section 6).
  *
  * \param cell     The solver (constructed; the load column is written in place).
@@ -468,8 +413,8 @@ static void hs_bounds(double lam_lo, double lam_hi, double f_hi, double d,
  * \brief A two-sided Hashin-Shtrikman check in the gold-print style.
  *
  * gold.h has check_le for "computed <= limit" but no "computed >= bound", and
- * an HS gate needs both sides at once; this helper prints the computed value,
- * the interval and BOTH margins (the gate is registered to print them).
+ * an HS check needs both sides at once; this helper prints the computed value,
+ * the interval and BOTH margins (the check is registered to print them).
  *
  * \param name     Label printed in the GOLD line.
  * \param computed The value under test.
@@ -566,7 +511,7 @@ static int run() {
     failures += gold::check("lam3d.series_lamzz", cell.effective(2, 2),
                             ref_harmonic, kRelTol);
 
-    // k = 0 bookkeeping (the m4.mean_gradient gate in miniature), in its
+    // k = 0 bookkeeping (the m4.mean_gradient check in miniature), in its
     // SPMD-correct form: the GLOBAL mean of eps_i equals E_i to roundoff.
     // E = e_z here, so the three references are 0, 0 and 1.
     const double mean_x = global_mean_of(cell.gradient(0));
@@ -656,7 +601,7 @@ static int run() {
     failures += check_bound("disk3d.hs_xx", cell.effective(0, 0), hs_lo,
                             hs_hi);
     // Column 0's off-diagonals are fresh from this solve; for an isotropic
-    // (cubic) sphere they are zero. Recorded, not gated.
+    // (cubic) sphere they are zero. Recorded, not checked.
     gold::record("disk3d.lam_yx", cell.effective(1, 0));
     gold::record("disk3d.lam_zx", cell.effective(2, 0));
 

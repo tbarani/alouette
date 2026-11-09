@@ -3,12 +3,12 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file embedding_contract.py
-\brief M8 gate 7 (`m8.embedding_contract`): the embedding and shutdown
+\brief M8 check 7 (`m8.embedding_contract`): the embedding and shutdown
        contract of the Python binding -- the exit paths of
        docs/DESIGN_M8_PYTHON.md sec 4.4, one subprocess each.
 \author Tommaso Barani
 
-The hazard this gate exists for. A Kokkos View destructor that runs after
+The hazard this check exists for. A Kokkos View destructor that runs after
 Kokkos::finalize is undefined behaviour, and a Python interpreter tears
 module objects down AFTER the atexit hooks run. A binding that
 "finalizes at exit" unconditionally therefore ships a crash-on-exit that
@@ -85,7 +85,7 @@ a foreign-MPI teardown. And case (c) names the expected message
 explicitly (live count + Solver/OutputSeries + skipped), so a warning
 that says anything else still fails.
 
-Status (2026-10-13): this gate was red on (c) and (d) against the first
+Status (2026-10-13): this check was red on (c) and (d) against the first
 frozen module, for two real defects it is credited with finding. (c): the
 live-object counter lived in an anonymous namespace in
 src/python/bindings.h -- ONE COPY PER TRANSLATION UNIT once inlined, so
@@ -193,8 +193,8 @@ assert not MPI.Is_initialized()
 print("OK")
 """
 
-# (f) Liveness after an OWNED teardown (F11 of
-# docs/CODE_AUDIT_2026-10-18.md). Before the fix this snippet died with
+# (f) Liveness after an OWNED teardown (F11 of the
+# 2026-10-18 audit). Before the fix this snippet died with
 # "MPI_Comm_rank() ... was called after MPI_FINALIZE was invoked" -> MPI
 # abort, exit 1: the guard only probed MPI_Initialized. Both callers are
 # checked: rank() and the Solver constructor (require_init("Solver")).
@@ -392,7 +392,7 @@ def _dump(label, text):
 def print_failure(result):
     """Print every violated check and the full captured streams.
 
-    The streams are printed in full (not truncated): for this gate the
+    The streams are printed in full (not truncated): for this check the
     crash output IS the evidence, and ctest captures it for the log.
 
     :param result: The failed Result.

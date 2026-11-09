@@ -2,52 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_coupling_abi_guard_pairing.cxx
- * \brief S0 gate: an ABI handle's model guards reduce over the HANDLE's
+ * \brief S0 check: an ABI handle's model guards reduce over the HANDLE's
  *        communicator, not the world's, and the coupling layer can report the
  *        refusal on the world without touching a healthy peer.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. The phase-2 work added `Model::set_mpi_comm` and the
- * S0 handle performs BOTH plumb calls (the solver constructor AND the model
- * hook, see src/coupling/alouette_micro.cxx). The serial gate cannot see a
- * missing half: at one rank every communicator is the same one. This gate runs
- * the ABI at np = 2 and makes the asymmetry the tooth, exactly as
- * test_coordinated_refusal.cxx does one level below:
- *
- * 1. WORLD RANK 1 creates a SELF-communicator `fission_gas` handle, leaves the
- *    seeded state (every order parameter zero) in place and advances it. The
- *    generated kernel refuses Q = 0 per cell, `guarded_cells` reduces the
- *    refusal over the MODEL's communicator, and because that communicator is
- *    MPI_COMM_SELF the message names rank 0 EVEN ON WORLD RANK 1:
- *    "rank 0: fission-gas: a cell was refused ...". A handle that plumbed only
- *    the solver would leave the model on the world communicator, so that
- *    reduction would try to pair with rank 0's concurrently running healthy
- *    cell loop: the message (or the hang) surfaces on the wrong rank and the
- *    prefix check fails. That is the negative control this gate provides.
- * 2. WORLD RANK 0 creates the same SELF handle, installs a healthy state
- *    (both order parameters non-zero, Q > 0) through set_microstructure, and
- *    advances twice through the ABI clock. With the model correctly plumbed
- *    its SELF reductions are per-process, so the healthy run completes while
- *    rank 1 refuses.
- * 3. The coupling layer's own job is then performed here: every world rank
- *    reports its verdict through `core::collective_failure`, and the expected
- *    string is the SELF refusal wrapped by the world reduction,
- *    "rank 1: rank 0: fission-gas: ...". The nested prefixes are the point:
- *    the inner one is the SELF reduction, the outer one the world one. Both
- *    ranks must receive a BYTE-IDENTICAL string (broadcast and compared), and
- *    the world barrier afterwards must complete.
- *
- * THE REFUSAL IS ALSO THE TERMINAL CONTRACT. The first failed advance marks
- * the handle terminal; the second advance must return AL_MICRO_ESTATE and must
- * NOT clobber the root cause in last_error. The test pins both.
- *
- * THE FIXTURE is Kim's SI parameter set (`kim_parameters(1)`, the model's own
- * factory, pinned by the fission-gas gates) on a 16 x 16 periodic cell, with
- * clock_scale = 1e-6 and a macro dt of 1 s, so one advance is 1e-6 s of micro
- * time. That is tiny against the barrier's force scale (~2.4e-9 per unit time
- * times the mobility), so the healthy state's order-parameter mean is
- * conserved to far better than the 1e-9 checked below even though an
- * Allen-Cahn parameter is not a conserved field.
  */
 #include "alouette/coupling/alouette_micro.h"
 
@@ -221,7 +179,7 @@ alouette_macro_state macro_state() {
  *
  * The checks are deliberately about INVARIANTS the healthy path must preserve
  * (finite, near-initial mean) rather than a recorded trajectory: the point of
- * this gate is the communicator plumb, and the stage-3 gates pin the physics.
+ * this check is the communicator plumb, and the stage-3 checks pin the physics.
  *
  * \param handle The SELF-communicator FissionGas handle.
  * \param rank   The world rank (0), for the failure lines.
@@ -369,7 +327,7 @@ int main(int argc, char** argv) {
   if (np != 2) {
     if (rank == 0) {
       std::fprintf(stderr,
-                   "FAIL: this gate needs exactly 2 ranks (got %d); the "
+                   "FAIL: this check needs exactly 2 ranks (got %d); the "
                    "asymmetry is the tooth\n",
                    np);
     }
@@ -484,7 +442,7 @@ int main(int argc, char** argv) {
   // The exit code is global. This reduction must precede the ABI finalize:
   // this process called Runtime::init itself, so the runtime owns MPI and
   // alouette_micro_finalize tears it down (the test is the host here, the
-  // gateway to the serial gate's MPI_Init-first lifecycle).
+  // gateway to the serial check's MPI_Init-first lifecycle).
   int rc = 0;
   MPI_Allreduce(&g_failures, &rc, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
 

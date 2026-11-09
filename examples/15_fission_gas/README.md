@@ -188,7 +188,7 @@ one coherent system for every parameter); map the quantities instead: width
   at dx = 5 nm: the diffusive interface is barely resolved. The ENERGETICS
   are fine (the spectral method is exponentially accurate on an analytic
   profile), but the lens angle carries a diffuse-core bias of order a degree;
-  the gated angle lives in `fission_gas.bubble_gb`, not here.
+  the checked angle lives in `fission_gas.bubble_gb`, not here.
 * The `mu` extremes at the interfaces are physical (the moving interface
   changes the local equilibrium composition; with the transport off they
   remain), not a reference-split artifact: the split is the drag-only
@@ -223,12 +223,12 @@ global reduction, and the writer picks the `.pvti` mosaic by itself) -- run
 that one for the parallel path. At np = 1 the two drivers print the same
 diagnostics; they are not bit-identical (the mirror rebuilds the IC with
 numpy, whose vectorized arithmetic can differ in the last bit; the
-byte-exact binding gate is `fission_gas.python`, not this example).
+byte-exact binding check is `fission_gas.python`, not this example).
 
 There is deliberately NO `--checkpoint` option. The five-field
-checkpoint/restart is not gated yet (`docs/DESIGN_STAGE5_MULTID.md`), and an
+checkpoint/restart is not checked yet (`docs/DESIGN_STAGE5_MULTID.md`), and an
 example is user-facing documentation; `06_checkpoint_restart` teaches the
-pattern on a gated model.
+pattern on a checked model.
 
 ## What this is not
 

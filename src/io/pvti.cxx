@@ -5,19 +5,6 @@
  * \brief Parallel .pvti mosaic writer, including the one-point shared layer
  *        VTK requires.
  * \author Tommaso Barani
- *
- * vtkXMLPImageDataReader rejects a disjoint partition: adjacent pieces must
- * OVERLAP by one point layer, so a piece covering rows [y0, y1] must also carry
- * row y1 + 1. That layer is a one-row halo exchange, and the recorded Source
- * must be a bare filename because VTK resolves it relative to the .pvti.
- * Consequence: the piece files overlap, so anything that concatenates them
- * double-counts the shared row.
- *
- * The halo currently assumes a SINGLE split axis -- it walks a linear rank chain
- * and extends in one direction. A two-axis decomposition (see choose_proc_grid
- * in src/fft/HeffteBackend.cxx) would need the layer in BOTH directions plus the
- * corner element, so that case is REFUSED here rather than written as a mosaic
- * with a missing layer. See docs/HEFFTE_LIMITATION.md section 6.
  */
 #include "alouette/io/pvti.h"
 
@@ -233,9 +220,10 @@ void write_pvti_mosaic(const std::string& pvti_path,
   }
 
   // EVERY rank calls the exchange, with MPI_PROC_NULL standing in for a
-  // missing neighbour. Gating the call on "do I have a successor?" is wrong:
-  // the LAST rank still has to SEND its first layer to its predecessor, and if
-  // it skips the call its predecessor waits for a message that never comes.
+  // missing neighbour. Making the call conditional on "do I have a
+  // successor?" is wrong: the LAST rank still has to SEND its first layer
+  // to its predecessor, and if it skips the call its predecessor waits for
+  // a message that never comes.
   const bool has_next = (rank + 1 < np);
   const int prev = (rank > 0) ? rank - 1 : MPI_PROC_NULL;
   const int next = has_next ? rank + 1 : MPI_PROC_NULL;

@@ -4,47 +4,6 @@
  * \file vti.h
  * \brief vti: hand-written ParaView ImageData (.vti) writer.
  * \author Tommaso Barani
- *
- * ParaView XML ImageData format spec:
- *   \verbatim
- *   - VTKFile > ImageData
- *   - <ImageData WholeExtent="x0 x1 y0 y1 z0 z1" Origin="ox oy oz"
- *             Spacing="sx sy sz" Direction="...">
- *   - <Piece Extent="x0 x1 y0 y1 z0 z1">
- *   - <PointData Scalars="name">
- *   - <DataArray Name="..." type="Float64" format="ascii">
- *   \endverbatim
- *
- * The writer uses format="ascii", and that is now a MEASURED conclusion rather
- * than a precaution. The appended forms were implemented and tested against the
- * real vtkXMLImageDataReader (VTK 9.2) and all of them failed:
- *
- *   * encoding="raw" -- the reader's XML parser never switches to raw mode and
- *     dies on the first non-printable byte. This is not specific to this
- *     writer: vtkXMLImageDataWriter's OWN uncompressed appended output cannot
- *     be read back by VTK's own reader either (a 128x128 array returns 0
- *     points). Any block whose byte count has a leading 0x00 is affected.
- *   * encoding="base64" (VTK's own default transport, with and without zlib) --
- *     also fails to read back in this build.
- *   * Explicit inline ASCII -- reads back correctly.
- *
- * The payload is streamed value by value and wrapped (12 per line) so the file
- * is not materialised in memory and is diff-able; %.17g round-trips a double
- * exactly.
- *
- * The writer is 3D; a 2D problem is Nz = 1 (a single plane), which is exactly
- * how the rest of the code models it. For Nz = 1 the emitted Piece extent is
- * "x0 x1 y0 y1 0 0", i.e. byte-for-byte what the 2D writer produced.
- *
- * A snapshot may carry SEVERAL named arrays (that is the natural VTK shape and
- * what io/Output.h writes); each array's `name` is the label that ends up in
- * the file.
- *
- * M2 adds the slab-aware forms: with the MPI pencil decomposition each rank
- * owns a sub-box of the global grid, so the file has to carry the global
- * WholeExtent and the local Piece Extent.
- *
- * Backend-agnostic: takes Field<double>.
  */
 #pragma once
 

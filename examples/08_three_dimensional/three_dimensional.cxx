@@ -5,38 +5,8 @@
  * \brief Example 08: a genuine 3D run -- the 3D grid, host(i, j, k), and the
  *        2D-accessor trap.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * 3D is the general case in alouette; 2D is Nz = 1. One integrator, one
- * codegen and one FFT layer serve both, so the ONLY differences from example
- * 01 are:
- *
- *   * the grid constructor takes three extents and three lengths;
- *   * the initial condition loops over k as well, and uses host(i, j, k);
- *   * the frames are 3D .vti files (WholeExtent 0..Nx-1, 0..Ny-1, 0..Nz-1).
- *
- * THE TRAP THIS EXAMPLE EXISTS TO DEMONSTRATE
- * -------------------------------------------
- * `host(i, j)` is the 2D accessor and it is GUARDED: on a field with Nz > 1 it
- * THROWS instead of silently addressing the k = 0 plane. Silently returning
- * the wrong number was the old behaviour, and it survived because an `assert`
- * is compiled out in the Release build that is actually tested. The example
- * triggers the refusal once, so the failure mode is recognisable in your own
- * code. Use host(i, j, k) for anything 3D.
- *
- * RUN IT
- * ------
- *   ./build/examples/three_dimensional [out_dir] [steps]
- *   # defaults: out_3d, 400 steps of dt = 0.05
- *   paraview out_3d/three_dimensional.pvd
- *
- * PARALLEL
- * --------
- * The code is np-agnostic. `mpirun -np 4` on this grid takes the single-axis
- * z-split (np <= Nz = 48) and writes a 3D .pvti mosaic -- see example 07 for
- * the parallel rules and docs/HEFFTE_LIMITATION.md for the rank ceiling.
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

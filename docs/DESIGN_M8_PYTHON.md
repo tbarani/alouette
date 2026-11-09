@@ -1,7 +1,7 @@
 # M8 design note: the Python interface, and the embedding contract it needs
 
-**Status:** implemented and gated (2026-10-13). §8 records the executed outcome: the four
-defects the gates caught, the one measured amendment to §4.4, and the FMA fence the anchor
+**Status:** implemented and checked (2026-10-13). §8 records the executed outcome: the four
+defects the checks caught, the one measured amendment to §4.4, and the FMA fence the anchor
 forced. See §6 for the six decisions and their consequences. The milestone itself is already
 in the contract: `DEVELOPMENT_PLAN.md` §M8 was amended (2026-10) to pull the Python
 interface forward to the next active milestone.
@@ -49,8 +49,8 @@ mpi4py plays two specific roles here, neither of them "the way users do MPI":
 
 * it is the **embedding-ownership test case**: it initialises MPI *before* our `init()` runs,
   which is precisely the scenario `Runtime`'s ownership tracking was built for
-  (`CODE_AUDIT.md` §2.3, closed and pinned by `runtime.init_contract`), and M8 turns that C++
-  guard into an end-to-end Python gate (§5 G);
+  (the code audit §2.3, closed and pinned by `runtime.init_contract`), and M8 turns that C++
+  guard into an end-to-end Python check (§5 G);
 * it is the **documented escape hatch** for a user who needs MPI beyond alouette's surface,
   same `MPI_COMM_WORLD`, so mixing is legal and supported by the ownership rule.
 
@@ -66,7 +66,7 @@ minimum workable version is an M8.0 measurement, not an assumption. numpy is the
 
 ## 2. The decisive technical facts
 
-Four facts determine the design. Each is either measured already or is pinned by a gate.
+Four facts determine the design. Each is either measured already or is pinned by a check.
 
 **Fact 1: the version pairing is a constraint.** Env Python 3.14.5 → pybind11 3.x (above);
 numpy 2.x. M8.0's hello-world module build *is* the measurement, and it precedes any binding
@@ -82,7 +82,7 @@ binding is therefore written against a `host_data()`-style accessor and its refu
 against `data()` pointer arithmetic. At M7 the binding's failure mode is a clear error, not a
 wrong number.
 
-**Fact 3: the binding adds no arithmetic, so bit-for-bit is the gate.** Every double that
+**Fact 3: the binding adds no arithmetic, so bit-for-bit is the check.** Every double that
 crosses the Python boundary is a `memcpy` (view wrap, scatter, gather). The solver, model and
 FFT layers are the same C++ objects driven in the same sequence. Therefore: np=1 Python vs the
 same call sequence in C++ must agree **hex-identically**, and `gather()` at np>1 must reproduce
@@ -90,7 +90,7 @@ the np=1 global field exactly. A tolerance here is not caution, it is a hole: an
 hides a transfer bug (dtype, stride, offset, stale buffer). Same reasoning as
 `m2.np_match_serial` ("bit-for-bit, not merely close"), and the same reason this project's
 rule exists: *a callable that mirrors a kernel is not a test of the kernel until something
-compares them.* The comparison, not the mirror, is the gate (§5 B/D).
+compares them.* The comparison, not the mirror, is the check (§5 B/D).
 
 **Fact 4: the collective contract is inherited, not designed away.** `step()`,
 `lyapunov()`, `OutputSeries::write()`, `save_checkpoint()` are collective over the solver's
@@ -144,7 +144,7 @@ default, graceful STATUS + skip when pybind11 is absent (a C++-only checkout sta
 
 Two containment rules. `pybind11.h` appears in `src/python/` TUs **only**. No library
 target sees it, `alouette_core` is untouched, and the public C++ headers gain only the two
-additive items of §3. And the module never includes `HeffteBackend.h` (CODE_AUDIT §2.5): the
+additive items of §3. And the module never includes `HeffteBackend.h` (the code audit §2.5): the
 solver owns the backend behind `FftBackend`, so the heFFTe header leak stays confined to the
 one existing public header instead of reaching the Python surface.
 
@@ -199,12 +199,12 @@ stylistic.
   (origin and extent from the solver's grid); rank 0 places it. The box-copy pattern mirrors
   the checkpoint's hyperslab selection. It is a collective: every rank calls it.
   Returning on all ranks (a `Bcast`) was considered and rejected for v1: it multiplies memory
-  by `np` and adds a case with no gate needing it; the rank-0 idiom is the scalable default.
+  by `np` and adds a case with no check needing it; the rank-0 idiom is the scalable default.
   A user who calls `.mean()` on `None` gets an immediate `AttributeError`, loud rather than
   silent.
-- **The offset discipline is the gate's business.** Origins come from `solver.grid()`, never
+- **The offset discipline is the check's business.** Origins come from `solver.grid()`, never
   the caller's grid (§3, item 3). `m8.rank_invariance` compares against the np=1 anchor *with a
-  position-sensitive moment*, so an origin bug cannot pass the gate: at np=4, a gather that
+  position-sensitive moment*, so an origin bug cannot pass the check: at np=4, a gather that
   placed every slab at origin 0 cannot reproduce the np=1 global field, which means the
   comparison itself is the negative control; no deliberately-broken variant is needed.
 
@@ -216,7 +216,7 @@ beyond wrapping functions. The hazard: a Kokkos `View` destructor running after
 objects *after* `atexit` hooks run, so a naive "finalize at exit" module ships a
 crash-on-exit that only fires with a live solver.
 
-Three rules, all pinned by the embedding gate:
+Three rules, all pinned by the embedding check:
 
 1. **`alouette.finalize()` is strict.** It refuses while any `Solver` or `OutputSeries` is
    alive, naming what is still alive: mid-script teardown with live views is a real bug class
@@ -227,7 +227,7 @@ Three rules, all pinned by the embedding gate:
    and ordering-fragile; skipping costs at worst an OpenMPI "MPI_Finalize was not called"
    warning, which is benign, instead of UB.
 3. **Ownership does the heavy lifting.** If mpi4py or a launcher brought MPI up, alouette
-   owns nothing and finalises nothing (CODE_AUDIT §2.3). The counter itself is a plain static
+   owns nothing and finalises nothing (the code audit §2.3). The counter itself is a plain static
    incremented in constructors and destructors, single-threaded under the GIL, which v1
    documents rather than locks.
 
@@ -237,7 +237,7 @@ exit with live objects (warned, skipped); mpi4py-owned MPI (no-op). These are fo
 
 > **Amended 2026-10-13 (measured).** The cycling claim does not hold: Kokkos 4.7 refuses a
 > second `initialize()` ("Kokkos can be initialized at most once"), so the "clean cycle"
-> failed with a SIGABRT *inside Kokkos* — precisely the crash-instead-of-refusal the
+> failed with a SIGABRT *inside Kokkos*, precisely the crash-instead-of-refusal the
 > contract's philosophy rejects. `Runtime::init` now REFUSES a re-init after an OWNED
 > teardown with a clear `std::runtime_error` (never a Kokkos abort); cycling remains legal
 > only when the host owns the runtime and nothing was torn down. Pinned by the extended
@@ -256,7 +256,7 @@ exit with live objects (warned, skipped); mpi4py-owned MPI (no-op). These are fo
 - Free-threaded (3.14t) builds are **not supported and not claimed**; the spack env ships
   the standard GIL build.
 - Two solvers in one process: serialised by the GIL, untested, documented as such. This
-  also keeps CODE_AUDIT §2.4 (backend re-entrancy) exactly where it is: latent, not new.
+  also keeps the code audit §2.4 (backend re-entrancy) exactly where it is: latent, not new.
 
 ### 4.6 The error surface
 
@@ -289,7 +289,7 @@ physics), plus two this note makes explicit:
 
 ## 5. Validation strategy
 
-The contract names seven gates; this table gives each a **defensible reference** and what
+The contract names seven checks; this table gives each a **defensible reference** and what
 it catches, in the M3 note's format. The over principle is Fact 3: the binding adds no
 arithmetic, so the strongest available equivalence is also the correct one.
 
@@ -301,18 +301,18 @@ arithmetic, so the strongest available equivalence is also the correct one.
 | D | `m8.rank_invariance_{2,4}` | The np=1 Python result (itself anchored by B/C) | Scatter/gather origin bugs, the `oy0` class: a gather that ignores origins cannot match the np=1 global field, so the comparison is its own negative control; the collective path from Python |
 | E | `m8.io_from_python` | `scripts/verify_vti.sh`, the real VTK reader, and a verifier that is itself tested (`io.verify_vti_script`) | Writer regressions; a stale derived `mu` in a frame (frame 1's `mu` checked against frame 1's state, per `io.derived_field`) |
 | F | `m8.checkpoint_from_python` | `tests/test_checkpoint.cxx`'s cross-np pattern (the test shells out to mpirun) | np=4 Python save → np=1 Python load; continuation identity at np=1 |
-| G | `m8.embedding_contract` | `CODE_AUDIT.md` §2.3 + `runtime.init_contract`; the four exit paths of §4.4 | Double-init; tearing down foreign MPI; shutdown ordering (live objects at exit); init/finalize cycling |
+| G | `m8.embedding_contract` | the code audit §2.3 + `runtime.init_contract`; the four exit paths of §4.4 | Double-init; tearing down foreign MPI; shutdown ordering (live objects at exit); init/finalize cycling |
 
-All Python gates are single-rank runnable first; the mpirun entries reuse
+All Python checks are single-rank runnable first; the mpirun entries reuse
 `${ALOUETTE_MPIRUN}` with `OMP_NUM_THREADS=1`. The pre-M8 suite must stay green with the
-option OFF **and** ON (that is the contract's exit gate, not this note's addition). Doxygen
-applies to the new `.cxx` files through the existing `docs.doxygen_clean` gate, and the
+option OFF **and** ON (that is the contract's exit check, not this note's addition). Doxygen
+applies to the new `.cxx` files through the existing `docs.doxygen_clean` check, and the
 known trap travels with it: pybind11 docstrings containing formulas need the same
 `\verbatim` care as any other comment block.
 
-**What is deliberately *not* a gate:** performance. No binding-overhead or scaling claim is
+**What is deliberately *not* a check:** performance. No binding-overhead or scaling claim is
 made or tested beyond "multi-rank runs". Multi-rank *scaling* is mpirun's and the C++
-layer's business, already gated by `m2.strong_scale`, and re-measuring it through the binding
+layer's business, already checked by `m2.strong_scale`, and re-measuring it through the binding
 would measure the script, not the solver.
 
 ## 6. Decisions taken
@@ -327,7 +327,7 @@ such.
 | 2 | **pybind11 3.x + numpy 2.x, spack-env Python only** | One interpreter in the story (the codegen one); the system 3.12 is unsupported; M8.0's hello-world is the version measurement |
 | 3 | **One `Solver` class (validated scheme factory); live zero-copy views, always `(nz, ny, nx)`; `keep_alive` everywhere something is borrowed** | No C++ inheritance or `Field` type leaks to Python; the 2D-accessor hazard class cannot be expressed; ownership rules are enforced, not hoped for |
 | 4 | **`set_field` replicated-global; `gather` rank-0-or-None** | No rank branch in the common path; the scalable default; the wrong-idiom failure is a loud `AttributeError`, not a silent wrong array |
-| 5 | **The shutdown contract: strict explicit `finalize()`, best-effort `atexit`, ownership-based** | The four exit paths are all gated; no Kokkos-view-after-finalize UB; foreign MPI is never torn down |
+| 5 | **The shutdown contract: strict explicit `finalize()`, best-effort `atexit`, ownership-based** | The four exit paths are all checked; no Kokkos-view-after-finalize UB; foreign MPI is never torn down |
 | 6 | **Python-defined models, packaging, stubs, IC unification stay in M8b** | M8 closes green without them; the kernel-vs-callable rule is attached to trampoline models before anyone writes one |
 
 ## 7. Risks
@@ -343,14 +343,14 @@ such.
   (and the M7 milestone inherits a binding to revisit). The note does not claim GPU support.
 - **The live-object counter is GIL-protected, not lock-protected.** Correct under the
   supported (GIL) builds; free-threaded builds are unsupported and unclaimed (§4.5).
-- **Two solvers in one process** is serialised by the GIL and untested; CODE_AUDIT §2.4
+- **Two solvers in one process** is serialised by the GIL and untested; the code audit §2.4
   (backend re-entrancy) stays latent rather than becoming a new promise.
 - **Nothing here is verifiable on a GPU or at ≥1024 ranks**, and no performance claim is
   made. The note does not claim otherwise.
 
 ## 8. Executed outcome (2026-10-13)
 
-**Status: implemented and gated.** All contract gates are green: the `m8.*` ctest entries
+**Status: implemented and checked.** All contract checks are green: the `m8.*` ctest entries
 (binding contract, serial equivalence, CLI reproduction, np-invariance 1/2/4, io 1/4,
 checkpoint, embedding), plus `examples.python_smoke` for the example mirrors. The full
 suite is 90/90 with the option ON and stays green with `-DALOUETTE_BUILD_PYTHON=OFF`.
@@ -359,34 +359,34 @@ Measured facts:
 
 - **Version pairing**: pybind11 3.0.4 × Python 3.14.5 × gcc 13.3, first as a throwaway
   probe (`/tmp/opencode/m8probe/`), then in-tree. `py-pybind11@3`, `py-numpy` and
-  `py-mpi4py` were promoted from incidental `mgis` dependencies to root specs — a
+  `py-mpi4py` were promoted from incidental `mgis` dependencies to root specs. A
   re-concretization could otherwise have dropped the binding's toolchain silently.
-- **The gates caught four defects before release; none was physics:**
+- **The checks caught four defects before release; none was physics:**
   1. `keep_alive<1, 2>` on the Solver constructor kept the GRID alive, not the model
-     (the model is argument 3). Caught in gate 3's review; pinned by gate 1's
+     (the model is argument 3). Caught in check 3's review; pinned by check 1's
      drop-the-model case.
   2. `set_field` was written against an `(Nx, Ny, Nz)` axis order while `field()`,
-     `gather()` and checkpoint datasets use `(Nz, Ny, Nx)` — `set_field(a, gather(a))`
+     `gather()` and checkpoint datasets use `(Nz, Ny, Nx)`, `set_field(a, gather(a))`
      could not round-trip. The convention is now one everywhere.
   3. `add_derived(name, callable)` built the numpy view WITHOUT a base object, so
-     pybind11 made the array own its data — a silent COPY: every callable write was
-     discarded and the frames carried zeros. Gate 5's tau identity caught it by
+     pybind11 made the array own its data, a silent COPY: every callable write was
+     discarded and the frames carried zeros. Check 5's tau identity caught it by
      parsing the FILES.
-  4. the live-object counter was an anonymous-namespace variable in a shared header —
+  4. the live-object counter was an anonymous-namespace variable in a shared header,
      one copy per translation unit once inlined, so the strict `finalize()` and the
      atexit hook always saw zero; the hook then finalised Kokkos under a live solver
-     (the exact UB §4.4 forbids). Gate 7 caught it in a subprocess.
+     (the exact UB §4.4 forbids). Check 7 caught it in a subprocess.
 - **One amendment to §4.4** (in the section, above): init after an OWNED teardown
   refuses with a clear exception, because Kokkos 4.7 cannot re-initialise.
 - **One hardening the anchor forced**: at `-O3 -march=skylake` GCC contracts `sum += v*w`
-  into an FMA (one rounding) while Python rounds twice — a measured 1-ulp `m1` mismatch.
-  Gate 2's anchor routes every product through a volatile `rounded_product()` fence
+  into an FMA (one rounding) while Python rounds twice, a measured 1-ulp `m1` mismatch.
+  Check 2's anchor routes every product through a volatile `rounded_product()` fence
   (0 `vfmadd` in the object, measured); the full-field byte comparison remains the
   primary artifact and the scalar reductions are the second line.
 - **Mirrors**: all C++ examples have Python mirrors beside them (twelve since the
   voxel input landed), rot-checked by the one `examples.python_smoke` ctest. The
   only bindings added for them beyond the M8 surface are
-  `alouette.ThermalPhaseField(**params)` — the hand-written model is not in the
+  `alouette.ThermalPhaseField(**params)`. The hand-written model is not in the
   JSON registry, so it needed its own constructor binding.
 
 **Amendment (2026-10-16): the voxel input and `alouette.ThermalCell`.** By user
@@ -394,12 +394,12 @@ direction the module grew the Mérope pipeline: `read_structure`,
 `VoxelStructure` (owned `ids`/`values` arrays), `PhaseMap`, `to_lambda`, and
 `ThermalCell` itself (global-array constructor with internal single-axis
 slicing, live `gradient` views, counted by the live-object counter so the
-strict `finalize()` covers it) — and, later the same day, the grayscale-PNG
+strict `finalize()` covers it), and, later the same day, the grayscale-PNG
 reader `read_png_gray` (same `VoxelStructure` contract; gray value = phase
 id). The design authority for that surface is
 `docs/DESIGN_VOXEL_INPUT.md` §10 (decisions D9–D12) and §12 (the PNG
-amendment); its gates (`voxel.python_binding` — extended with the PNG case —
-and `voxel.python_rank_invariance_{1,2,4}` — the binding's slice proof) are
+amendment); its checks (`voxel.python_binding`, extended with the PNG case,
+and `voxel.python_rank_invariance_{1,2,4}`, the binding's slice proof) are
 recorded there (§11), not here. The finalize/atexit messages
 and this module's docstring were updated to name `ThermalCell` among the
 counted classes.

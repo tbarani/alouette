@@ -5,59 +5,6 @@
  * \brief The S1 offline batch: a macro dump in, a `lambda*(t)` response table
  *        out, through the frozen C ABI.
  * \author Tommaso Barani
- *
- * WHY THIS PROGRAM EXISTS. S1 is the offline variant of the coupling
- * (docs/DESIGN_SLOTH_COUPLING.md 3.10 and 6): SLOTH writes the macro states it
- * would have fed to the micro solver, this program computes the responses in a
- * separate process, and SLOTH re-reads the table. The separate process is the
- * point -- it needs no shared runtime, no MPI handshake and no link against
- * libalouette_core, because the two sides exchange text.
- *
- * IT CONSUMES THE FROZEN ABI, IT DOES NOT EXTEND IT. Every micro operation goes
- * through include/alouette/coupling/alouette_micro.h at
- * ALOUETTE_MICRO_ABI_VERSION 2: one thermal handle per material point, the
- * uniform layer conductivity through set_microstructure, one solve, then per
- * macro step the element-averaged gradient through set_macro_state and the
- * response through effective/flux. It selects AL_MICRO_CASE_T0 EXPLICITLY: the
- * S1 batch is the isothermal case, and v2 refuses a configuration that leaves
- * the selector unset rather than defaulting it. A batch that needed a new ABI
- * entry point would be an ABI bump, and S1 would stop there rather than bump
- * it.
- *
- * WHY ONE SOLVE AND NOT ONE PER STEP. The cell problem is linear and the
- * microstructure is time-constant in S1, so lambda* depends on neither the
- * macro gradient nor the clock. The solve therefore runs once per material
- * point and every step only re-applies the load. That is the whole S1
- * simplification, and it is why the table's lambda* columns are step-invariant
- * BY CONSTRUCTION. The SLOTH reader is expected to REFUSE a time-varying
- * table: accepting one would silently imply an evolving microstructure, which
- * is S3 scope and not what this program computed.
- *
- * THE WRITE IS TRANSACTIONAL. The table goes to `<out>.tmp` and is renamed only
- * after every row has been produced, so a refusal leaves no half table for the
- * macro side to read as if it were an answer.
- *
- * THE FORMAT IS DOCUMENTED IN THE DESIGN NOTE (3.10, the S1 format block), not
- * only here. The two sides are separate programs, so the file IS the
- * interface; an interface that lives only in one side's source is how the two
- * drift apart. This file's parser is deliberately strict about the parts the
- * note fixes -- the tag and version, the row order, the finiteness of every
- * number, the layer geometry -- and its refusals name the line they came from.
- *
- * WHAT IT REFUSES, AND WHY EACH REFUSAL IS LOUD. A 3D dump (S1 is 2D only); a
- * format version it does not know (a version it guessed at would be a silent
- * misread); a missing, duplicated or out-of-order row (a short table is a wrong
- * answer that still looks plausible); a non-positive conductivity (the ABI
- * refuses it too, but the dump-level message names the material point); a
- * number the stream cannot read, or a non-finite one on the command line
- * (`strtod` accepts `nan`/`inf`, so that guard is live there; the stream
- * refuses the spellings itself, which is why the dump-side guard is defensive);
- * an
- * interface outside the extent or an element whose quadrature points STRADDLE
- * it (the layer assignment would be ambiguous, so the macro mesh must resolve
- * the layer boundary -- the test app's mesh does); and a dump whose quadrature
- * geometry moves between steps (the S1 geometry is time-invariant, so a moving
- * one means the writer and this reader disagree about what a step is).
  */
 #include "alouette/coupling/alouette_micro.h"
 
@@ -932,7 +879,7 @@ void run(const BatchOptions& options) {
     for (int e = 0; e < dump.n_material_points; ++e) {
       // The element's mean gradient: the arithmetic mean over its quadrature
       // points, which is the load the macro side's own assembly would see for
-      // a Q1 field under equal weights. The S1 gate's mesh and rule are
+      // a Q1 field under equal weights. The S1 check's mesh and rule are
       // 2x2 Gauss, whose weights ARE equal.
       double mean[3] = {0.0, 0.0, 0.0};
       for (int q = 0; q < dump.n_qp; ++q) {

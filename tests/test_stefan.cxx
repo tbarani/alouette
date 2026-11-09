@@ -5,71 +5,6 @@
  * \brief Stefan validation, case 1: the coupled thermal / phase-field model
  *        against the one-phase Stefan similarity solution.
  * \author Tommaso Barani
- *
- * The problem formulation and its calibration are pre-registered in
- * `docs/M3_CONFORMANCE_AUDIT.md` section 5. This file is the execution. Read
- * section 5 before changing anything here.
- *
- * ---------------------------------------------------------------------------
- * THE TARGET, DERIVED RATHER THAN CITED
- * ---------------------------------------------------------------------------
- * One phase, interface at x = s(t), growing into an UNDERCOOLED phase held at
- * T_m and flat, so nothing diffuses in the growing phase and its diffusivity
- * never enters the target. With tau = the time since the virtual origin,
- *
- *   T(x,tau) = T_0 + (T_m - T_0) erfc(x/(2 sqrt(alpha_l tau))) / erfc(lam)
- *   s(tau)   = 2 lam sqrt(alpha_l tau),   sqrt(pi) lam erfc(lam) e^{lam^2} = St
- *
- * The LHS of the lambda equation is bounded by 1, so a solution exists IFF
- * St < 1 (the hypercooling limit). CASE 0 re-derives the same lam by a SECOND,
- * independent route -- the integral energy balance -- because every diagnostic
- * below is integral or global, and the reference must come from the same
- * bookkeeping as the thing measured.
- *
- * ---------------------------------------------------------------------------
- * THREE THINGS THE FIRST EXECUTIONS OF THIS FILE GOT WRONG, AND THEIR FIXES
- * ---------------------------------------------------------------------------
- * 1. PHASE IDENTITY. The free energy forces it: with T < T_m the coupling
- *    (S_L/T_m)(T-T_m) h(phi) is lower at phi = 1, so phi -> 1 below T_m and the
- *    SOLID is phi = 1. Assigning the phases the other way runs perfectly and
- *    grows the wrong phase.
- * 2. PERIODICITY. A periodic domain with a growing solid NECESSARILY has TWO
- *    interfaces: the liquid arc has two boundary points. An IC that ignores
- *    the second puts a STEP in phi and T at the wrap, and the spectral
- *    Laplacian of a step is delta-like -- the run went NaN with a growth that
- *    was L_phi-dependent and independent of dt. The IC below makes both
- *    interfaces real, smooth, and exactly periodic (periodic-distance ramps).
- * 3. THE MOBILITY CEILING -- RESOLVED, and what it actually was. The
- *    pre-registered calibration wanted L_phi = 100 (for a kinetic undercooling
- *    <= 1% of dT). The committed model could not run it: test_stefan_probe.cxx
- *    measured a blow-up at t ~ 5.4, recorded here as an explicit
- *    latent-heat-feedback instability of the MODEL. It was not. The enthalpy
- *    carried the latent term with the WRONG SIGN (H = c_p T + S_L h instead of
- *    c_p T - S_L h), which made freezing COOL the system and closed a POSITIVE
- *    feedback loop; the "ceiling" was that loop. The sign fix
- *    (docs/DESIGN_THERMAL_LATENT_SIGN.md) removes it: the probe now runs
- *    L_phi = 10, 30 and 100 to t = 12, all STABLE.
- *
- *    L_phi = 100 is therefore RUNNABLE -- but it still does not close Case 1:
- *    at 100 the interface band thickens from 11 to 45 cells and the front
- *    stalls at t ~ 5.5 (measured; the kinetics are then at the pre-registered
- *    <= 1% of dT, so the stall is NOT a kinetic limitation). The case still
- *    ships at L_phi = 3, where D4 measures the kinetic undercooling as
- *    ~11-14% of dT, and it closes as a MACHINERY validation: D5's conservation
- *    audit must close (it does, to ~4e-5), while the physical comparisons (D1,
- *    D3, D4, and the D5 integral against the target) are RECORDED -- at this
- *    mobility the interface lag dominates them by construction.
- *
- * ---------------------------------------------------------------------------
- * THE DIAGNOSTICS (pre-registered, docs/M3_CONFORMANCE_AUDIT.md 5.4)
- * ---------------------------------------------------------------------------
- * D1 RMS T error inside the band phi in [0.1,0.9] vs outside, vs time
- * D2 domain margin vs the thermal penetration (two-interface form)
- * D3 s(t) vs the similarity law: fitted exponent and prefactor
- * D4 early tracking AND the kinetic undercooling (the L_phi calibration)
- * D5 the integral Stefan energy audit, with the regression gate
- *
- * SERIAL on purpose: the grid is Ny = 1, so the 2D rank ceiling is 1.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -522,7 +457,7 @@ static int run() {
     const double a_pre = std::exp((sy - p_exp * sx) / n);
     std::printf("  D3  s(t) = A t^p over t in [%.4f, %.2f]\n", r.t.front(),
                 r.t.back());
-    std::printf("  D3  exponent p = %.4f  (target 0.5; RECORDED, not gated: see "
+    std::printf("  D3  exponent p = %.4f  (target 0.5; RECORDED, not checked: see "
                 "D4)\n", p_exp);
     std::printf("  D3  prefactor A = %.8f   (2 lambda sqrt(alpha_l) = %.8f)\n",
                 a_pre, 2.0 * kLambda * std::sqrt(kAlphaL));
@@ -533,7 +468,7 @@ static int run() {
       std::printf("        t=%-7.3f  inside=%.3e  outside=%.3e  cells=%d\n",
                   r.t[m], r.d1_in[m], r.d1_out[m], r.band_cells[m]);
     }
-    std::printf("  D1  band cells at mid-window = %d (RECORDED, not gated: at "
+    std::printf("  D1  band cells at mid-window = %d (RECORDED, not checked: at "
                 "the racing speed\n", r.band_cells[n / 2]);
     std::printf("       v ~ 2.4 the profile sharpens to ~kappa/v = 0.008 < dx, "
                 "so the band\n");
@@ -554,7 +489,7 @@ static int run() {
     }
     std::printf("  D4  FINDING: the run is KINETICS-DOMINATED at this "
                 "mobility, so D3/D4\n");
-    std::printf("       are RECORDED, not gated. L_phi = 100 (the "
+    std::printf("       are RECORDED, not checked. L_phi = 100 (the "
                 "pre-registered target) is\n");
     std::printf("       now RUNNABLE -- the latent-sign fix removed the "
                 "stability ceiling -- but\n");
@@ -590,7 +525,7 @@ static int run() {
                 worst_q, r.t[worst_qm]);
     check_le("D5  machinery closes (quasi-steady, peak-normalised)", worst_q,
              5e-2);
-    // The physical comparison: RECORDED, not gated (like D1/D3/D4). The window
+    // The physical comparison: RECORDED, not checked (like D1/D3/D4). The window
     // integral inherits the interface-position lag of this kinetics-dominated
     // mobility, so it cannot bracket the analytic state to a tight tolerance by
     // construction. The measured value is reported for every run; the SHARP

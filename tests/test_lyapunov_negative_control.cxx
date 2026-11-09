@@ -2,42 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_lyapunov_negative_control.cxx
- * \brief Negative control for the Lyapunov gate (M1 gate 2): prove the monotone-decay
+ * \brief Negative control for the Lyapunov check (M1 check 2): prove the monotone-decay
  *         check has teeth.
  * \author Tommaso Barani
- *
- * We run the same physical setup with a deliberately too-small stabilization S
- * and require the declared Lyapunov functional to *increase* at some step; if
- * it does not, the gate is toothless and this test FAILS. We then scan upward
- * for the smallest S that restores monotonicity, report it, and confirm the
- * reference S=4 is monotone.
- *
- * S is overridden without touching the public Model interface or the
- * free-energy JSONs: StabilizationOverride is a thin decorator that forwards
- * every Model method to a generated model but returns a caller-supplied S.
- *
- * ---------------------------------------------------------------------------
- * FINDING (please vet): in the implemented update
- *
- *   uhat^{n+1} = [(1 + S dt) uhat^n + dt Nhat^n] / [1 + dt (S - Lhat)]
- *
- * the S terms cancel from the *linear* amplification factor:
- *   G = (1 + dt(S + a)) / (1 + dt(S + b))  =>  G - 1 = dt (a - b) / den,
- * with a the explicit linear coefficient and b = -Lhat >= 0. So S does NOT act
- * as a hard stability switch; it only weakly damps. The measured separation is
- * clean for Allen-Cahn at a large dt (S=0 increases, S>=0.10 monotone). The
- * "unconditionally stable when S meets the curvature bound" statement in
- * docs/DEVELOPMENT_PLAN.md §5 does not hold for this update as coded.
- * ---------------------------------------------------------------------------
- *
- * UPDATE after the functional became spectrally exact. The Lyapunov is no
- * longer a periodic central difference (which carried a wrap-around seam that
- * moved as the state evolved); it is now an exact spectral gradient. With the
- * exact functional, CH is monotone at S=0 for every dt tested up to 1.0, so
- * the old CH "minimum viable S = 4.0" was the seam, not physics. Teeth now
- * come from Allen-Cahn only.
- *
- * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 2, §8 (S mis-set risk).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -225,10 +192,10 @@ int main(int argc, char** argv) {
               ac.min_viable_S);
 
   // Teeth: the AC case must break monotonicity at S=0. That is what makes the
-  // Lyapunov gate a real check rather than a tautology.
+  // Lyapunov test a real check rather than a tautology.
   if (!ac.zero_S_failed) {
     std::fprintf(stderr,
-                 "FAIL: AC with S=0 stayed monotone -- the Lyapunov gate has "
+                 "FAIL: AC with S=0 stayed monotone -- the Lyapunov check has "
                  "no teeth\n");
     rc = 1;
   }

@@ -1,7 +1,7 @@
-# 09 — A data-driven run (configured by the JSON alone)
+# 09: A data-driven run (configured by the JSON alone)
 
 **Teaches:** the pattern that makes "adding a free energy is only adding a JSON"
-pay off — a driver that resolves the model by name, and takes the grid **and the
+pay off: a driver that resolves the model by name, and takes the grid **and the
 initial condition** from the declaration. It is the skeleton the shipped CLI
 (`src/cli/main.cxx`) uses.
 
@@ -9,11 +9,11 @@ initial condition** from the declaration. It is the skeleton the shipped CLI
 
 Whatever the JSON declares. The example ships with two demonstrations:
 
-* `free_energies/kks_two_phase.json` — the grand-potential (KKS/Plapp) model of
+* `free_energies/kks_two_phase.json`, the grand-potential (KKS/Plapp) model of
   example 03, with a **declared** `initial_condition` block
-  ($\phi = 0.5 + \text{noise}$, $c = 0.75$ uniform — the common-tangent
+  ($\phi = 0.5 + \text{noise}$, $c = 0.75$ uniform, the common-tangent
   composition for *that* model's parameters);
-* `free_energies/spinodal_ch.json` — the Cahn–Hilliard model of example 01,
+* `free_energies/spinodal_ch.json`, the Cahn–Hilliard model of example 01,
   which declares no initial condition, so the generic noise fallback applies.
 
 ## The three things that are data-driven
@@ -21,7 +21,7 @@ Whatever the JSON declares. The example ships with two demonstrations:
 1. **the model, by name, through the generated registry.**
    `alouette::generated::make_model(name)` is regenerated from
    `free_energies/*.json` at build time, so a new declaration is selectable
-   *because it exists* — the old hand-written registry had drifted, and five of
+   *because it exists*, the old hand-written registry had drifted, and five of
    nine declarations were unreachable from the command line. An unknown name
    prints the available list.
 2. **the grid**, from the spec's `grid` object (`Nx`, `Ny`, `Lx`, `Ly`; defaults
@@ -42,7 +42,7 @@ Whatever the JSON declares. The example ships with two demonstrations:
 The generic fallback fills every field with noise around 0. For a
 grand-potential model whose physical composition is 0.75, starting at
 $c \approx 0$ **runs, converges and simulates nothing**. The initial condition is
-physics, so it belongs with the physics — see example 03's two-phase window.
+physics, so it belongs with the physics, see example 03's two-phase window.
 
 ## Run it
 
@@ -64,7 +64,7 @@ Measured (200 steps each):
 
 The output directory is `out_<name>`, derived from the declaration; the frame
 arrays are `u0..un` plus every derived name the model provides (`mu`, `c`, `T`,
-`alpha` are probed, and only the ones the model answers to are registered — a
+`alpha` are probed, and only the ones the model answers to are registered, a
 name it does not provide is skipped here, so it never becomes an empty array).
 
 ## Python mirror
@@ -85,7 +85,7 @@ block, IC from `initial_condition`), same output layout (`out_<name>`,
 `u0..un` plus derived). **Needs the spack-env Python** (source the env, then
 export `PYTHONPATH=$PWD/build/python`).
 
-What differs, and why — stated rather than hidden:
+What differs, and why, stated rather than hidden:
 
 * **argument order.** The mirrors keep one convention, `argv[1] = steps`
   (default 500, the C++ default), so this script is
@@ -118,17 +118,17 @@ level.
 
 ## Adapt it
 
-* **Your own driver** — copy this file: it is the same seven-step skeleton as
+* **Your own driver**: copy this file: it is the same seven-step skeleton as
   examples 01–08 with steps 1, 2 and 4 made data-driven.
-* **A new model to run** — declare it (`examples/10_new_free_energy/`) and it is
+* **A new model to run**: declare it (`examples/10_new_free_energy/`) and it is
   immediately selectable here by name, with no recompilation of the driver.
-* **CLI parity** — `--restart`, `--checkpoint-every` and the derived-field probes
+* **CLI parity**: `--restart`, `--checkpoint-every` and the derived-field probes
   in `src/cli/main.cxx` are the production version of these same choices.
 
 ## Go deeper
 
-* `tools/codegen_registry.py` — the generated registry, and the drift it exists
+* `tools/codegen_registry.py`, the generated registry, and the drift it exists
   to prevent.
-* `tests/test_io_derived_field.cxx` — the gated check that a frame's derived
+* `tests/test_io_derived_field.cxx`, the check that a frame's derived
   array matches the frame's state (a stale `mu` was a real bug class here).
-* `scripts/check_initial_condition.sh` — the gate on the declaration schema.
+* `scripts/check_initial_condition.sh`, the check on the declaration schema.

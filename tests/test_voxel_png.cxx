@@ -2,91 +2,12 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_voxel_png.cxx
- * \brief The PNG-input gates `voxel.png_read` and `voxel.png_thermal_cell`:
+ * \brief The PNG-input checks `voxel.png_read` and `voxel.png_thermal_cell`:
  *        the checked-in fixtures read EXACTLY against the generator's own
  *        formulas, an independent PIL re-read compared full-array out of
  *        process, every refusal expect-thrown with its reason named, and the
  *        gray=id semantics proved by a negative control.
  * \author Tommaso Barani
- *
- * The design authority is docs/DESIGN_VOXEL_INPUT.md section 12 (the v1.3
- * amendment, "grayscale PNG input"); the frozen API under test is
- * include/alouette/io/png.h. One binary, TWO argv modes -- one ctest entry
- * each -- plus `all` for a manual invocation:
- *
- * \verbatim
- *   test_voxel_png png_read         -> ctest voxel.png_read         (serial)
- *   test_voxel_png png_thermal_cell -> ctest voxel.png_thermal_cell (serial)
- * \endverbatim
- *
- * THE FIXTURES ARE CHECKED IN, AND THAT IS THE POINT. Every fixture lives in
- * tests/reference/png/ and is written by tests/reference/png/generate.py
- * (PIL 10.2.0, the system Python), which is both the provenance and a
- * genuinely independent filter ENCODER: the PIL-saved files come from a real
- * encoder, and the hand-authored ones implement the spec's FORWARD filters in
- * Python. This gate never regenerates them -- it recomputes the expected
- * arrays from the SAME formulas generate.py documents per fixture, so the
- * comparison is between two independent implementations of the same intent:
- *
- *   lam2d_8bit.png     64x64 8-bit, gray = 0 for x < 32 else 255 (the
- *                      m4.laminate_2d geometry in gray levels)
- *   pattern_16bit.png  16x8 16-bit, gray = LABELS[(x + 2y) % 5], LABELS =
- *                      {0x1234, 0x2345, 0x3456, 0x4567, 0x5678} -- nonzero
- *                      high AND low bytes, so a dropped high byte cannot read
- *                      it correctly; the only fixture with y-flip teeth (its
- *                      (x + 2y) % 5 form is non-symmetric under a flip)
- *   multi_idat.png     the byte-split twin of lam2d_8bit (three IDAT chunks,
- *                      the middle one zero-length): the IDAT concatenation
- *                      contract, and it must read IDENTICALLY to its twin
- *   ancillary.png      lam2d content + pHYs + tEXt: ancillary chunks are
- *                      skipped, never refused
- *   filters_planted.png  12x10 8-bit, hand-authored IDAT whose rows cycle
- *                      filters 0,1,2,3,4,0,1,2,3,4; gray = (3x + 5y) % 7
- *   filters_16bit.png  8x6 16-bit, hand-authored IDAT, every row Paeth with
- *                      bpp = 2 (the reach-back-one-SAMPLE teeth); gray =
- *                      0x0100 + (2x + y)
- *
- * THE FILTER COVERAGE IS A PRINTED TABLE, NOT AN OBSERVATION. The reader
- * cannot report which filter bytes it consumed, so this gate cannot assert
- * "filter 3 was exercised" from the read alone. What it does instead: it
- * carries generate.py's documented per-fixture filter mapping (the two
- * hand-authored fixtures plant 0..4 and Paeth-at-bpp=2 respectively; the
- * PIL-written ones use the encoder's adaptive choice, measured {1,2}), prints
- * the table, and asserts the UNION across the inventory is {0,1,2,3,4}. The
- * actual teeth are the full-array comparisons: a wrong predictor or a wrong
- * bpp changes the values everywhere, and every position is compared.
- *
- * THE INDEPENDENT READER (the two-readers precedent, test_voxel_cross_read.cxx
- * and scripts/verify_voxel_vtk.sh). The hand-written decoder under test is
- * compared full-array against PIL through scripts/verify_png_gray.py, run OUT
- * of process with the environment scrubbed (the script re-execs itself under
- * /usr/bin/python3 without LD_LIBRARY_PATH / PYTHONPATH / PYTHONHOME, because
- * the spack view's library path breaks the system C extensions). The script
- * is itself SELF-TESTED here: it must REJECT corrupt_crc.png -- a verifier
- * that cannot reject makes the cross-read vacuous, and one that cries wolf
- * gets ignored (scripts/verify_vti_selftest.sh).
- *
- * THE GRAY=ID NEGATIVE CONTROL (design note section 12, the semantics). The
- * gray value IS the phase id, with NO renumbering. That is gated by refusing,
- * not by asserting a renumbering happened: a PhaseMap covering only {0, 1} on
- * the 0/255 fixture must refuse through the ordinary D2 path (fill_local,
- * naming 255, as std::out_of_range) -- a renumbering decoder that mapped the
- * two distinct grays to 0 and 1 would fill it happily. A full map
- * (0 -> 1.0, 255 -> 10.0) bounds the rule from the other side: the same call
- * succeeds and places each value on exactly half the voxels.
- *
- * argv: `test_voxel_png <mode> [script] [fixture-dir]`. The ctest working
- * directory is build/tests, so the defaults are `../../scripts/
- * verify_png_gray.py` and `../../tests/reference/png`; the registered entries
- * pass CMake-expanded absolutes instead (the io.verify_vti_script /
- * voxel.vtk_cross_read convention). NOTHING is written by either mode: the
- * script's dump is captured through a pipe (popen), not through a temporary
- * file, and the fixtures are read-only inputs.
- *
- * Serial by design (design note section 12): the reader is MPI-free (voxel.h
- * contract D1) and fill_local is format-blind, so no PNG MPI gate exists; the
- * pipeline mode refuses np != 1 loudly rather than quietly repeating the work
- * on every rank.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -131,7 +52,7 @@ constexpr const char* kDefaultFixtureDir = "../../tests/reference/png";
 /// fixture correctly. Copied, not shared -- there is no C++ header for the
 /// generator's constants, and the full-array comparison is what ties them.
 constexpr std::uint16_t kLabels[5] = {0x1234, 0x2345, 0x3456, 0x4567, 0x5678};
-/// The two-layer laminate's split (the m4 gates' kNx/2).
+/// The two-layer laminate's split (the m4 checks' kNx/2).
 constexpr int kLamSplit = 32;
 /// The filter bitmask with all five spec filters: the coverage assertion's
 /// reference. The reader cannot report filters; this asserts the INVENTORY
@@ -185,7 +106,7 @@ struct PngFixture {
 
 /// The six valid fixtures, in generation order. `filter_mask` is 0 for the
 /// PIL-written files (its encoder picks adaptively -- measured {1,2} -- and
-/// that choice is not this gate's contract); the two hand-authored IDATs
+/// that choice is not this check's contract); the two hand-authored IDATs
 /// carry the planted filters the coverage assertion needs.
 const PngFixture kValidFixtures[] = {
     {"lam2d_8bit.png", 64, 64, "Gray8", lam_gray, 0u,
@@ -232,7 +153,7 @@ constexpr double kEtaTol = 1e-10;
 /// The outer-iteration budget per solve (pre-registered).
 constexpr int kMaxIter = 2000;
 /// The noise amplitude of the deterministic noisy initial condition (shared
-/// with the m4 gates, so the vacuous-start discipline is the same one).
+/// with the m4 checks, so the vacuous-start discipline is the same one).
 constexpr double kNoiseAmplitude = 0.3;
 /// 2 pi; a local constant because strict -std=c++20 has no M_PI.
 constexpr double kTwoPi = 6.283185307179586;
@@ -242,7 +163,7 @@ constexpr int kPngNx = 64;
 constexpr int kPngNy = 64;
 
 // ---------------------------------------------------------------------------
-// Printing and gating helpers (the house style: computed vs reference in the
+// Printing and checking helpers (the house style: computed vs reference in the
 // same line, full arrays, and every refusal's own words printed).
 // ---------------------------------------------------------------------------
 
@@ -301,7 +222,7 @@ ReadAttempt read_attempt(const std::string& path) {
   return a;
 }
 
-/// Gate a read that MUST succeed.
+/// Check a read that MUST succeed.
 /// \param a The attempt.
 /// \param what The check's name.
 /// \return 0 when the read succeeded, 1 otherwise.
@@ -336,7 +257,7 @@ void strip_path(std::string& message, const std::string& path) {
   }
 }
 
-/// Gate a read that MUST throw, with a message that names the reason.
+/// Check a read that MUST throw, with a message that names the reason.
 ///
 /// At least one of `reasons` must appear in the thrown message; the reader's
 /// own words are printed either way, so a refusal for the WRONG reason is
@@ -429,7 +350,7 @@ std::map<std::uint16_t, long long> histogram(
 }
 
 /// Compare the whole read id array against the fixture's formula, and print
-/// the histogram, gated value by value. A sample would let a single wrong
+/// the histogram, checked value by value. A sample would let a single wrong
 /// voxel through, and a wrong voxel is a wrong microstructure.
 /// \param fx The fixture (its formula and dims are the reference).
 /// \param ids The read payload.
@@ -500,7 +421,7 @@ int check_full_array_and_histogram(const PngFixture& fx,
   return fails;
 }
 
-/// Gate the full VoxelStructure the frozen header promises: (nx, ny, 1)
+/// Check the full VoxelStructure the frozen header promises: (nx, ny, 1)
 /// voxels, spacing (1, 1, 1) EXACT, the Gray8/Gray16 name, the integral
 /// payload populated and no real values.
 /// \param fx The fixture (the expectations).
@@ -538,7 +459,7 @@ int check_structure_contract(const PngFixture& fx,
   return fails;
 }
 
-/// Gate that two structures are IDENTICAL in every field (the two-paths
+/// Check that two structures are IDENTICAL in every field (the two-paths
 /// precedent: multi_idat must equal its single-IDAT twin, and the
 /// ancillary-chunk file must equal the plain one).
 /// \param label The comparison's name.
@@ -602,8 +523,8 @@ bool readable_file(const std::string& path) {
 
 /// Run `script file`, capturing stdout through a PIPE.
 ///
-/// A pipe rather than a temporary file: the gate writes nothing (the house
-/// rule for the read gates), and the script's canonical dump is small enough
+/// A pipe rather than a temporary file: the check writes nothing (the house
+/// rule for the read checks), and the script's canonical dump is small enough
 /// to hold in memory. stderr is left inherited, so a PIL warning stays visible
 /// in the log where it belongs instead of corrupting the dump. pclose's status
 /// is a wait status: only "0" and "non-zero" are interpreted (the
@@ -781,7 +702,7 @@ int check_cross_read(const PngFixture& fx, const PngDump& dump,
 // Mode `png_read`.
 // ---------------------------------------------------------------------------
 
-/// The filter-coverage table: print generate.py's per-fixture mapping and gate
+/// The filter-coverage table: print generate.py's per-fixture mapping and check
 /// the union against {0,1,2,3,4}.
 /// \return Number of failed checks.
 int check_filter_coverage() {
@@ -1061,7 +982,7 @@ alouette::SpectralGrid grid_from_structure(
 }
 
 /// Add the deterministic noisy perturbation to every axis' iterate (the m4
-/// gates' discipline: call AFTER set_applied_gradient, which resets the
+/// checks' discipline: call AFTER set_applied_gradient, which resets the
 /// iterate to eps = E and clears the Anderson history).
 /// \param cell The solver; its non-const gradient(axis) views are perturbed.
 void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell) {
@@ -1122,7 +1043,7 @@ bool run_png_thermal_cell(const std::string& dir) {
       std::fprintf(stderr,
                    "FAIL: voxel.png_thermal_cell is the np=1 mode; it is "
                    "wired without mpirun (np=%d). The reader is MPI-free and "
-                   "fill_local is format-blind, so there is no PNG MPI gate "
+                   "fill_local is format-blind, so there is no PNG MPI check "
                    "(design note section 12).\n",
                    np);
     }

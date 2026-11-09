@@ -2,25 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_dealiasing_ablation.cxx
- * \brief Dealiasing ablation (M1 gate 2/§5): prove the 2/3 rule is actually wired in.
+ * \brief Dealiasing ablation (M1 check 2/§5): prove the 2/3 rule is actually wired in.
  * \author Tommaso Barani
- *
- * The same Cahn-Hilliard setup is run twice: once with dealiasing on (the
- * default) and once with set_dealiasing(false). A cubic nonlinearity aliases
- * high modes back onto the resolved band, so a broad-spectrum initial
- * condition makes the two runs diverge measurably. We assert:
- *
- *   * the two final fields differ by more than kDiffTol (relative L2), and
- *   * the dealiased run keeps the Lyapunov functional monotone (bounded),
- *
- * while reporting the undealiased run's energy behaviour for comparison.
- *
- * A smooth single-mode IC would NOT show aliasing at this resolution (the
- * nonlinearity generates modes 3k, still below Nyquist); the deterministic
- * broad-spectrum IC below is chosen so the effect is real. Resolution N=64
- * with modes up to Nyquist: 3*Nyquist aliases back into the band.
- *
- * Reference: docs/DEVELOPMENT_PLAN.md §5 (2/3-rule dealiasing).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

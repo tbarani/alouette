@@ -5,31 +5,6 @@
  * \brief Stage 5, the rank-invariance trio (docs/DESIGN_STAGE5_MULTID.md):
  *        `fission_gas.rank_invariance_{1,2,4}`.
  * \author Tommaso Barani
- *
- * THE PINNED PROBLEM. A 3D 32 x 32 x 4 grid, L = (2 pi)^3, the nondimensional
- * stage-5 set (Va = 1, the curvatures 1 and 4, the equilibria 0 and 1/2,
- * D = 1, mobility L = 1, kappa = 1, m = 1, the interaction table 0.922
- * bubble-grain / 1.5 grain-grain, three phases so FIVE fields), a
- * deterministic IC that is a function of the GLOBAL index, 20 steps at
- * dt = 1e-2. Nz = 4 is deliberate: at np = 4 the backend's single-axis z-split
- * gives each rank ONE plane, the "one-plane local slab" the plan names, and
- * the test ASSERTS the local z extent is 1 at np = 4.
- *
- * THE MECHANISM. The np = 1 entry (--anchor) evolves the pinned problem and
- * writes `anchor.h5` (save_checkpoint, the canonical GLOBAL layout) plus the
- * Lyapunov and the field means as C99 hexfloat in `anchor.txt`. Each np > 1
- * entry evolves the SAME problem, then constructs a second solver with the
- * same model and grid, loads the np = 1 anchor into it, and compares the two
- * solvers' LOCAL slabs byte for byte: both solvers have the same
- * decomposition, so the comparison is a memcmp of their own storage, and the
- * checkpoint load is the gather. The one non-bit comparison is lyapunov(),
- * an MPI_Allreduce whose summation order changes with np, compared to a
- * relative 1e-12 against the anchor's hexfloat, exactly as m8.rank_invariance
- * and m4.rank_invariance do.
- *
- * Usage:
- *   test_fission_gas_rank_invariance `<dir>` --anchor   # np = 1, fixture setup
- *   test_fission_gas_rank_invariance `<dir>`            # np > 1, under mpirun
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
@@ -120,7 +95,7 @@ void init_ic(alouette::StabilizedSemiImplicit& solver) {
 }  // namespace
 
 /**
- * \brief The rank-invariance gate entry point.
+ * \brief The rank-invariance check entry point.
  * \param argc Argument count: `<dir>` and optionally `--anchor`.
  * \param argv `argv[1]` is the anchor directory, `argv[2]` optionally
  *             `--anchor`.

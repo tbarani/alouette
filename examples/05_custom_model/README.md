@@ -1,4 +1,4 @@
-# 05 — Writing your own model
+# 05: Writing your own model
 
 **Teaches:** the whole `Model` contract, implemented by hand for a physics the
 JSON schema is not meant to express. This is the file to copy when you bring your
@@ -6,7 +6,7 @@ own equations.
 
 ## When to hand-write a model
 
-Most models should be **declared** in JSON and code-generated (example 10) — that
+Most models should be **declared** in JSON and code-generated (example 10), that
 is the supported path, and it regenerates the derivatives, the symbols and the
 registry for you. Hand-write a `Model` when the declaration cannot express what
 you need: parameters that come from your code rather than a file, a linear
@@ -33,7 +33,7 @@ $$\sigma(k) = -Mk^2\left(f''(1/2) + \kappa k^2\right)$$
 is positive for $k < \sqrt{-f''/\kappa}$, fastest at
 $k^\* = \sqrt{-f''/(2\kappa)}$, giving $\lambda^\* = 2\pi/k^\* = 7.02$ and
 $\sigma^\* = M f''^2/(4\kappa) = 0.32$. The example prints those analytic values
-**before** running — derived from the parameters, not from the model, because a
+**before** running, derived from the parameters, not from the model, because a
 reference that shares an implementation with the thing it checks is not a
 reference.
 
@@ -46,15 +46,15 @@ $n_a$. For this model (one conserved field):
 
 | override | what it is here |
 |---|---|
-| `n_conserved()` / `n_nonconserved()` | `1` / `0` — the field layout |
+| `n_conserved()` / `n_nonconserved()` | `1` / `0`, the field layout |
 | `linear_symbol` | $L = -M\kappa k^4$ (conserved ⇒ $k^4$) |
-| `explicit_rhs` | $n = f'(\phi)$ — the density |
-| `nonlinear_symbol` | $P = -Mk^2$ — the Laplacian applied to $n$ |
+| `explicit_rhs` | $n = f'(\phi)$, the density |
+| `nonlinear_symbol` | $P = -Mk^2$, the Laplacian applied to $n$ |
 | `stabilization` | $S = 0$ (CH needs none) |
 | `bulk_density` | $f(\phi)$, for the Lyapunov functional |
 | `gradient_coeff` | $\kappa$ |
 | `conserves_mass` | `true` |
-| `derived_field("mu")` | $f'(\phi)$ — the chemical potential, as a diagnostic |
+| `derived_field("mu")` | $f'(\phi)$, the chemical potential, as a diagnostic |
 
 Two design points worth copying:
 
@@ -85,11 +85,11 @@ Measured (`... out_custom_model 300`), printed by the example itself:
 
 ## Python mirror
 
-[`custom_model.py`](custom_model.py) is the closest Python route — and it
+[`custom_model.py`](custom_model.py) is the closest Python route, and it
 states the limit plainly: **Python cannot hand-write a `Model`** (M8 ships no
 model trampolines, deliberately: a Python-defined model would be a kernel no
 reference is compared against, the failure mode `AGENTS.md` documents twice).
-The supported route to "your own model" is the same in both front-ends — a
+The supported route to "your own model" is the same in both front-ends, a
 JSON declaration plus build-time codegen, constructed by name from
 `alouette.model_names()`. Needs the **spack-env Python**, with the env
 activated, from the repo root:
@@ -109,32 +109,32 @@ prints the refusal for the C++ example's hand-written name
 (`alouette.Model("regular_solution_ch")` raises `ValueError` listing the
 declared names), and it says which diagnostic has no counterpart: generated
 Cahn–Hilliard models expose **no** derived fields, so there is no `mu` for the
-frames (only the grand-potential models emit `mu` — example 03). The
-regular-solution free energy itself *would* be declarable — the codegen runs
-sympy, logarithms included — what is missing is the file, which this example
+frames (only the grand-potential models emit `mu`, example 03). The
+regular-solution free energy itself *would* be declarable, the codegen runs
+sympy, logarithms included; what is missing is the file, which this example
 cannot add without changing the registry and the pinned codegen baseline. The
 one hand-written model Python *can* construct is `alouette.ThermalPhaseField`,
 because the binding exposes that constructor (example 04).
 
 ## Adapt it
 
-* **Your free energy** — replace `f_density()` and `dfdphi()`; **transcribe the
+* **Your free energy**: replace `f_density()` and `dfdphi()`; **transcribe the
   derivative by hand and add a finite-difference check** in your own driver (the
-  gated version of that discipline is `tests/test_thermal_phase_field.cxx`
+  checked version of that discipline is `tests/test_thermal_phase_field.cxx`
   CASE 2). A kernel and a callable that mirror each other are not a test until
   something compares them.
-* **Your parameters** — the `RegularSolutionParams` struct is filled by the
+* **Your parameters**: the `RegularSolutionParams` struct is filled by the
   caller; a hand-written model's parameters do not have to live in a JSON.
-* **A non-conserved field** — set `n_nonconserved() = 1`, `L = -M\kappa k^2`,
+* **A non-conserved field**: set `n_nonconserved() = 1`, `L = -M\kappa k^2`,
   `P = 1`, and flip the sign of the density (`n = -M f'`). That is Allen–Cahn.
-* **Derivatives of the fields** — a model with a variable coefficient wants
+* **Derivatives of the fields**: a model with a variable coefficient wants
   `needs_gradients()` and the derivative-taking `explicit_rhs`; see
   `src/models/ThermalPhaseField.cxx` for the pattern.
 
 ## Go deeper
 
-* `include/alouette/models/Model.h` — the interface with the split derived in
+* `include/alouette/models/Model.h`, the interface with the split derived in
   the header block; this is the contract's own documentation.
-* `tools/codegen_free_energy.py` — what the generated models do, i.e. what you
+* `tools/codegen_free_energy.py`: what the generated models do, i.e. what you
   are re-implementing by hand and should keep equivalent.
-* `AGENTS.md` §"Code patterns" — the rules every file here is held to.
+* `AGENTS.md` §"Code patterns", the rules every file here is held to.

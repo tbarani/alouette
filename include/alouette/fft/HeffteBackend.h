@@ -5,41 +5,6 @@
  * \brief HeffteBackend.h: heFFTe-backed FFT backends (full c2c and the
  *        Hermitian r2c half along x) with an MPI pencil decomposition.
  * \author Tommaso Barani
- *
- * M0 owned the FULL GLOBAL world box on every MPI rank. That is a replicated
- * transform: numerically correct at any np (which is why the M1 suite passes
- * unchanged at np>1) but every rank holds the whole grid, so it scales
- * nothing and silently assumes all ranks agree. M2 replaced it with a genuine
- * pencil decomposition.
- *
- * Decomposition (verified experimentally):
- *   * 2D (Nz == 1): the world is split along y into `np` pencils, each
- *     spanning the full x range;
- *   * 3D: the world is split along z into `np` pencils, each spanning the full
- *     x and y ranges (falling back to a y+z two-axis grid when z is too short);
- *   * x is NEVER split, for either transform kind. That invariant is what lets
- *     the r2c outbox be `[0, Nx/2]` on every rank, so `outbox_low()` equals
- *     `inbox_low()` and `SpectralGrid`'s existing `ox0/oy0/oz0` stay valid as
- *     spectral origins;
- *   * for c2c (`HeffteBackendC2C`) the outbox is the same box as the inbox, so
- *     the spectral buffer has the same shape and the same (low, high) extents
- *     as the real-space buffer;
- *   * for r2c (`HeffteBackendR2C`) the outbox is `world.r2c(0)` split with the
- *     same process grid, i.e. the real pencil's y/z range with the full x range
- *     `[0, Nx/2]`; the transform is real-in/complex-out along x;
- *   * the local layout is axis-0-contiguous, i.e. the row stride is the LOCAL
- *     nx, not the global Nx;
- *   * the global index of a local entry (i, j, k) is
- *         g = inbox.low + (i, j, k)
- *     and its FFT frequency is signed_mode(g, N);
- *   * heFFTe's `scale::full` normalises by the GLOBAL Nx*Ny*Nz of the REAL box
- *     (the half-spectrum count is NOT used), so the round trip and Parseval
- *     convention is unchanged between the two kinds.
- *
- * Deliberately NOT used: `heffte::make_pencils(...)`. `is_pencils()` is
- * already true for these splits, so `make_pencils` short-circuits to a plain
- * reorder and returns exactly `split_world`'s boxes -- the call is dead weight
- * and its `make_procgrid` argument is inert. We call `split_world` directly.
  */
 #pragma once
 
@@ -306,7 +271,7 @@ class HeffteBackendR2C final : public FftBackend {
    * FFTW only ever sees that scratch. This backend used to forward `in`
    * straight to FFTW, violating the `FftBackend::forward` contract; that is
    * what made a solver reading live state after a forward (the fission-gas
-   * interface gate, an exactly stationary two-kink profile on a 2048x1x1 line)
+   * interface check, an exactly stationary two-kink profile on a 2048x1x1 line)
    * diverge. The invariant is pinned by `fft.r2c_input_preserved`.
    *
    * `inverse()` needs no such staging: measured, backward never writes its

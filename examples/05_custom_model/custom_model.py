@@ -1,56 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file custom_model.py
-\brief Example 05 (Python mirror): the closest Python route to "writing your
-       own model" -- a JSON declaration, code-generated, run by name.
-\author Tommaso Barani
-
-WHAT THE C++ EXAMPLE DOES, AND WHAT PYTHON CANNOT. `custom_model.cxx`
-hand-writes a `Model` (Cahn-Hilliard with the regular-solution free energy)
-and walks through the whole interface contract. That mechanism does not exist
-in Python, and it is deliberately out of scope for M8 (no trampolines: a
-Python-defined model would be a kernel nobody compares a reference against --
-exactly the failure mode AGENTS.md documents twice). The SUPPORTED route to
-"your own model" is the same in both front-ends: declare the free energy in
-`free_energies/*.json`, let the build-time codegen turn it into a class, and
-construct it by name from the registry -- `alouette.model_names()` and
-`alouette.Model(name)`.
-
-This mirror therefore runs the declared one-field Cahn-Hilliard model closest
-to the example's physics, `spinodal_ch` (registered, one conserved field), and
-keeps the same SHAPE of diagnostics: an analytic reference derived from the
-declaration's parameters, `F(t)` from `lyapunov()`, the conserved mean and its
-drift, `max|phi - 1/2|`, and frames. ONE diagnostic has no counterpart and the
-script prints that rather than faking it: the C++ example's hand-written
-`derived_field("mu")`. The generated Cahn-Hilliard models expose NO derived
-fields (only the grand-potential ones emit `mu` -- example 03), because `mu`
-is a property of a KKS formulation, not of a double well.
-
-The script also exercises the refusal: `alouette.Model("regular_solution_ch")`
-(the C++ example's hand-written name) raises `ValueError` listing the declared
-names -- the registry is the menu, not the C++ source tree. The one
-hand-written model Python CAN construct is `alouette.ThermalPhaseField`,
-because the binding exposes that constructor directly (example 04).
-
-What is NOT parity, stated plainly: the free energy here is the declared
-double well, not the example's `T [phi ln phi + (1-phi) ln(1-phi)] +
-Omega phi(1-phi)`, and the analytic block is for the declared model. The
-hand-transcribed `f''` below is a transcription (risky by construction); a
-production driver would take it from the generator's derivative tables. The
-regular-solution declaration itself WOULD be expressible in the JSON schema
-(the codegen runs sympy, which handles the logarithms); what is missing is the
-file, which this example cannot add without changing the registry and the
-pinned codegen baseline.
-
-Rank-safe by construction: every collective (step, lyapunov, gather, write)
-is called by every rank; only the `printf`s are rank-0 guarded.
-
-Usage, from the repository root, spack-env Python with the env activated:
-    python examples/05_custom_model/custom_model.py [steps]
-    # defaults: 1000 steps of dt = 0.05 on 128^2 over [0, 32)^2
-"""
+# \file custom_model.py
+# \brief Example 05 (Python mirror): the closest Python route to "writing your
+#       own model" -- a JSON declaration, code-generated, run by name.
+# \author Tommaso Barani
 
 import json
 import sys

@@ -12,7 +12,7 @@ The binding adds no arithmetic: every double crossing the Python boundary is
 a memcpy, and the solver, model and FFT layers are the same C++ objects in the
 same sequence. So a serial Python run must agree with the C++ anchor
 (tests/test_fission_gas_anchor.cxx) BIT FOR BIT. A tolerance would hide the
-transfer bugs this gate exists for: the interaction TABLE's row-major layout
+transfer bugs this check exists for: the interaction TABLE's row-major layout
 and pair values, the two species' eight parabola parameters, and the
 None-means-follow-D reference diffusivity.
 
@@ -39,10 +39,10 @@ negative curvature and an unknown derived-field name map to ValueError; a bad
 field index maps to IndexError.
 
 SCOPE. np = 1 only. Until stage 5 lands, the fission-gas model has never run
-above np = 1 in any gate, and this one does not change that: the binding's
-transfer layer is model-independent and already np-gated by
+above np = 1 in any check, and this one does not change that: the binding's
+transfer layer is model-independent and already np-checked by
 m8.rank_invariance_{2,4}, and the model's np > 1 correctness is the future
-`fission_gas.rank_invariance_*` gate (docs/DESIGN_STAGE5_MULTID.md).
+`fission_gas.rank_invariance_*` check (docs/DESIGN_STAGE5_MULTID.md).
 
 Usage: fission_gas_equivalence.py `<anchor-binary>` (ctest `fission_gas.python`).
 """
@@ -260,7 +260,7 @@ class FissionGasBindingTest(unittest.TestCase):
     def test_the_factory_dict_marshals_kims_table(self):
         """kim_parameters(2) must marshal Kim's Table 1 exactly.
 
-        The C++ G0 gate pins the FACTORY against the table; this pins the
+        The C++ G0 check pins the FACTORY against the table; this pins the
         DICT COPY the binding hands to Python. A copy-paste bug in the
         marshaling (kappa receiving barrier_coeff, the gas and vacancy
         bubble equilibria swapped) constructs fine and runs a different

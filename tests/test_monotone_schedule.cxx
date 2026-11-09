@@ -2,88 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_monotone_schedule.cxx
- * \brief S3/T0 gate: the coupled schedule's micro-energy monotonicity, measured
+ * \brief S3/T0 check: the coupled schedule's micro-energy monotonicity, measured
  *        on a DIRECT StabilizedSemiImplicit and archived byte for byte as the
  *        reference the SLOTH-side evolving manager must reproduce.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS, AND WHY IT IS AN ALOUETTE-SIDE TEST. The S3 exit item
- * "the micro energy monotone" is a statement about the SPECTRAL Lyapunov
- * functional `F = int f(phi) + (kappa/2) int |grad phi|^2`, and that functional
- * exists only here: the frozen C ABI exposes fields, the clock and the
- * checkpoint, not the energy. So the claim is carried to the macro side by a
- * chain with no unpinned link:
- *
- * \verbatim
- *   this test:  a DIRECT solver on the coupled schedule, F measured after every
- *               advance and the per-step u0 bytes ARCHIVED
- *   t.monotone_micro (SLOTH side): the manager's per-step field("u0") outputs
- *               memcmp equal to that archive
- * \endverbatim
- *
- * The second half is a separate gate in the other repository; the archive this
- * test writes is its reference, so the two halves are one claim: manager ==
- * archived-trajectory-whose-energy-is-measured-decreasing. That is why the
- * P2 lockstep probe (manager == a second ABI drive) does NOT discharge it: two
- * ABI drives can both be wrong about the energy in the same way, and neither
- * observes it.
- *
- * THE SCHEDULE IS THE ABI's `advance`, COPIED NOT REINVENTED. Every
- * `alouette_micro_advance` performs, for one macro step:
- *
- * \verbatim
- *   solver.set_dt(clock_scale * macro_dt);
- *   solver.set_substeps(n_sub);
- *   solver.step();
- * \endverbatim
- *
- * and this test performs exactly that sequence, with the FROZEN fixture's
- * `clock_scale = 1/128`, `n_sub = 4` and `macro_dt = 1.0`, for 20 macro steps.
- * Nothing else touches the solver between the advances, so the trajectory is
- * the handle's trajectory.
- *
- * WHAT "MONOTONE" IS CHECKED OVER, STATED RATHER THAN IMPLIED. `step()` is
- * atomic: the substeps are internal and the Lyapunov is not observable between
- * them through the public driver, so the checkable monotonicity is
- * PER ADVANCE -- F after each `step()` no greater than F before it -- and that
- * is what is gated. Per-substep monotonicity is NOT claimed and cannot be
- * observed here.
- *
- * THE INITIAL CONDITION IS THE FROZEN FIXTURE'S, REPRODUCED FROM ITS RECORDED
- * PARAMETERS, AND THAT IS DELIBERATE. The frozen fixture
- * (`tests/Alouette/2D/test4/fixture_freeze.json`, SLOTH side) records the
- * generator's parameters rather than its bytes: 128 seeded plane waves over a
- * band of `[3, 5]` cycles on the 12.0-long 64^2 cell (so the physical band is
- * `[0.25, 1/2.4]` cycles per unit length), the fitted composition threshold
- * `theta = -1.3970928192138672`, the equilibrium interface width `xi = 0.5`,
- * and the seeds `{0, 1, 2, 3}`. The generator below is a line-for-line
- * transcription of `sloth_alouette::build_offcritical_state`
- * (`tests/Alouette/EvolvingMicroManager.hpp`); the SLOTH-side manager runs the
- * same parameters, and `--mode freeze --archive` verifies at freeze time that
- * the manager's per-step fields are byte-identical to this test's archive. The
- * transcription is therefore not a re-derivation with its own conventions: it
- * is the same arithmetic, and the cross-repository byte comparison is what
- * proves it.
- *
- * THE ARCHIVE FORMAT (ALOUETTE-MONO-1) is the one the SLOTH-side verifier
- * parses; its layout is documented at the writer below. It is raw little-endian
- * POD: a header, the seed list, then one record per macro step carrying the step
- * index, the micro clock, the Lyapunov and the four points' fields in x-fastest
- * order. 20 x 4 x 64^2 doubles = 2.6 MB.
- *
- * THE PINNED HASH AND WHAT DEFENDS IT. `kExpectedArchiveFnv1a` is the FNV-1a of
- * the whole archive and is checked, so a change in the solver, the model or the
- * generator cannot silently move the reference. It is not "what the code
- * printed last time": the SLOTH-side manager, an independent implementation
- * that reaches the solver through the frozen C ABI, reproduces these exact
- * bytes (the freeze records `archive.fnv1a64` and `archive.archived = 1` after
- * that verification). A drift in either implementation breaks the agreement
- * before it can break this test.
- *
- * RUN IT AS `test_monotone_schedule [output.bin]`. The default output path is
- * `monotone_trajectory.bin` in the working directory, which is the ctest
- * build directory: the committed copy of the reference is a SLOTH-side fixture,
- * not a build artifact.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -401,7 +323,7 @@ Trajectory run_schedule(const std::vector<InitialState>& states) {
     // MPI_COMM_SELF (the serial handle communicator).
     // Pinned to c2c on purpose: the archived trajectory (ALOUETTE-MONO-1) is
     // a c2c bit-exact contract shared with the SLOTH-side t.monotone_micro
-    // gate, so this test must NOT follow the r2c default flip.
+    // check, so this test must NOT follow the r2c default flip.
     solvers.push_back(std::make_unique<alouette::StabilizedSemiImplicit>(
         grid, *model, 1.0, reinterpret_cast<void*>(MPI_COMM_SELF),
         alouette::FftKind::C2C));

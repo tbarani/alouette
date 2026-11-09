@@ -2,65 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_thermal_phase_field_3d.cxx
- * \brief F01 regression (docs/CODE_AUDIT_2026-10-18.md): the derivative
+ * \brief F01 regression (the 2026-10-18 audit): the derivative
  *        dimensionality of a 3D run must come from the GLOBAL Nz, never from
  *        this rank's slab depth.
  * \author Tommaso Barani
- *
- * THE DEFECT. StabilizedSemiImplicit's constructor set
- * `derivs_.dim = (nz > 1) ? 3 : 2` with `nz` the LOCAL pencil depth. A 3D run
- * whose decomposition leaves ONE z-plane per rank therefore allocated only x/y
- * gradients, while a derivative-taking model (ThermalPhaseField) loops
- * `c < d.dim` and silently dropped every z-direction chain-rule term. The
- * spectral Laplacian still carried the z wavenumbers, so x/y transport stayed
- * right and only the z coupling vanished: a plausible-looking, wrong answer.
- * A 32x32x4 grid under np = 4 (the single-axis z split `{1,1,np}`, chosen
- * whenever np <= Nz) is exactly that case: the physics is 3D and each rank
- * holds nz = 1.
- *
- * WHY kNz = 4 AND NOT 2 (a measured correction to the first draft). The first
- * version of this test used 32x32x2 under np = 2, where the defect should have
- * been the most visible -- and the pre-fix run PASSED it to display precision.
- * The reason is a spectral degeneracy, not luck: with Nz = 2 the only non-DC
- * z-mode is the Nyquist mode, and the discrete FIRST derivative of a real
- * Nyquist mode vanishes identically at the samples (the inverse transform of
- * `i*pi*F_Nyquist` is purely imaginary). Every dim-dependent term of
- * ThermalPhaseField contains a first z-derivative, so on a 2-point z axis the
- * dropped terms are exactly zero and the gate is blind. Measured, not assumed:
- * the pre-fix np = 2 run of the Nz = 2 draft matched the fixed run to 1e-15.
- * With Nz = 4 the IC's z-content (cos(z + phase), i.e. modes +-1, not the
- * Nyquist mode) differentiates to nonzero, and the pre-fix run fails by ~1e-3.
- *
- * THE GATE. The same 3D problem -- deterministic IC with genuine z variation,
- * a 3x conductivity contrast and non-zero latent heat, parameters reused from
- * test_thermal_phase_field.cxx CASE 3 -- is run at np = 1 and np = 4. Both runs
- * are checked against GOLD values MEASURED from the FIXED code's np = 1 run
- * (they are measured numbers, not analytic ones; the tolerances are stated and
- * sized from the measured np = 1 / np = 4 spread, the m2-anchor style).
- * PRE-FIX this gate fails at np = 4 and passes at np = 1, which is the point:
- * the serial run was right and only the decomposed run dropped the z terms.
- *
- * THE PHYSICS. Fields (phi, H); T is recovered by the model. Total enthalpy is
- * the invariant: the heat equation is a divergence. The pointwise EXPANDED form
- * was NOT discretely conservative (audit F02: a folded DC drifted the total by
- * 2.90e-4 relative over these 40 steps at BOTH np); since F02's conversion
- * (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md) the transport is a flux divergence
- * whose k = 0 symbol is exactly zero, and the same measurement collapses to
- * roundoff: 1.11e-15 relative at np = 1, 1.39e-16 at np = 4. The one-sided bound
- * is therefore a PRECISION pin at 1e-12 (~900x the np = 1 measurement), with the
- * pre-F02 2.90e-4 as its teeth (~3e8x): it is no longer the loose sanity bound
- * (1e-3) the F02 note left behind.
- *
- * WHAT MOVED WITH F02, AND WHY THAT IS NOT A WEAKENING. The ten anchors below
- * were re-recorded from the F02 np = 1 run: removing the spurious DC moves the
- * whole trajectory at the 1e-5 .. 1e-3 relative level (the removed drift IS
- * 2.9e-4 of the H mean, which then feeds back through the coupled phi-H
- * dynamics). The anchor ROLE is unchanged -- they exist so the np = 4 run must
- * reproduce the np = 1 run at 1e-12, which is F01's tooth -- and the re-record
- * is the same "MEASURED from the fixed tree's np = 1 run" discipline as before.
- * `thermal3d.H_mean` is now 0.4 exactly: the IC's analytic mean, conserved to
- * roundoff, which is a stronger reference than the measured 0.4001... it had
- * while the expanded form was drifting the total.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -288,7 +233,7 @@ static int run() {
   // that 2.6e-15 worst case. PRE-FIX F01 the np = 4 run (nz = 1 locally,
   // derivs_.dim = 2) misses these by 4.4e-05 .. 7.1e-03 (measured: see the
   // pre-fix evidence in the audit log): the z coupling of grad(alpha).grad(T)
-  // is gone, which is what this gate is for.
+  // is gone, which is what this check is for.
   constexpr double kAnchorTol = 1e-12;
   struct Anchor {
     const char* name;

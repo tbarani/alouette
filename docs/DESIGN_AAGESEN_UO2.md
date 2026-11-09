@@ -6,11 +6,11 @@ Branch: aagesen-uo2. Date: 2026-10-18. Status: standalone kernel only.
 ## Source and scope
 
 Target: Aagesen, Schwen, Tonks and Zhang, Computational Materials Science 161
-(2019), 35--45, Phase-field modeling of fission gas bubble growth on grain
+(2019), 35–45, Phase-field modeling of fission gas bubble growth on grain
 boundaries and triple junctions in UO2 nuclear fuel.
 
 Verified equation source: Kim et al., Materials Theory 6:7 (2022),
-https://doi.org/10.1186/s41313-021-00030-8, pp. 6--9, Eqs. (6)--(12), which
+https://doi.org/10.1186/s41313-021-00030-8, pp. 6–9, Eqs. (6)–(12), which
 explicitly summarizes the Aagesen model. The original 2019 full article has not
 been retrieved; its exact equations and parameter table remain to be checked.
 Do not silently import Kim's Xolotl coupling or source assumptions into 2019.
@@ -18,7 +18,7 @@ Do not silently import Kim's Xolotl coupling or source assumptions into 2019.
 ## Source verification (2026-10-19, this branch)
 
 The Kim et al. (2022) PDF was retrieved (open access, 28 pp) and the equations
-this plan uses were read off the typeset pages 7--9, not from a secondary
+this plan uses were read off the typeset pages 7–9, not from a secondary
 summary. What the reading confirmed, and what it changed:
 
 * Eq. (7) writes the interaction term as a double sum over ORDERED pairs,
@@ -58,7 +58,7 @@ summary. What the reading confirmed, and what it changed:
   concentrations are recovered from them. This plan instead evolves the site
   fractions `c_g, c_v`. That is the same dynamics under a smooth change of
   variable, and it is the conservative one, so the plan's choice stands; the
-  equivalence is a stage-3 gate to state, not an assumption to inherit.
+  equivalence is a stage-3 check to state, not an assumption to inherit.
 * Table 1's parameters reproduce the stage-1 fixtures already in the tree:
   `Va = 0.0409 nm^3`, `k_UO2 = 2.57e9 J/m^3`, `k_b = 9.0e10 J/m^3`,
   `c_g,b,eq = 0.454`, `c_v,b,eq = 0.546`, while the matrix gas and vacancy
@@ -102,7 +102,7 @@ What the 2019 original confirms, and what it changes:
   ORDERED double sum with a 1/2, and the plan's unordered-once form is
   equivalent to it for a symmetric table, with the plan's `gamma_ij`
   corresponding to the 2019's `m_ij`.
-* **(Corrected 2026-10-19, stage 4 — the sentence that stood here was
+* **(Corrected 2026-10-19, stage 4, the sentence that stood here was
   wrong.)** The barrier coefficient is a SINGLE SCALAR `m`, not per phase.
   Eq. (1) prints one `m` outside the whole bracket, pair terms and `1/4`
   included, and Eq. (23) differentiates exactly that bracket:
@@ -188,7 +188,7 @@ transcription error.
 `theta/2 = 50, 60, 70`, and the `/2` that text extraction attached to the
 gamma row belongs to that next row's semi-dihedral angle. Kim's Eq. (12a)
 gives the same `gamma_ij = 1.5`, and the bubble-grain value 0.922 agrees in
-both. The stage-4 interface gate confirms the correspondence numerically:
+both. The stage-4 interface check confirms the correspondence numerically:
 with `gamma = 0.922, 1.5, 11.2` the model's interface energies give
 semi-dihedral angles 50.01, 60.00 and 70.09 degrees against the table's
 50, 60 and 70. Evidence: `docs/DESIGN_STAGE4_INTERFACE.md`.
@@ -198,7 +198,7 @@ semi-dihedral angles 50.01, 60.00 and 70.09 degrees against the table's
 (Corrected 2026-10-19, stage 4. The section that stood here said the plan's
 `m g` was wrong and replaced it with a per-phase coefficient on the
 single-term sum. THAT REPLACEMENT WAS A MISREADING of both sources, and the
-code, the stage-2 gate and the stage-3 assembly gate carried it until
+code, the stage-2 check and the stage-3 assembly check carried it until
 stage 4. The plan's original transcription was right.)
 
 The 2019 Eq. (1) and Kim Eq. (7) both print
@@ -219,7 +219,7 @@ Three independent facts make this certain beyond the bracket glyphs:
 * With `m` outside the pair terms the pure phases are SADDLES in the
   physical regime: the transverse Hessian at a pure phase is `2 gamma - m`,
   which is `2 gamma - 1.875e7 < 0`. No interface then exists to have an
-  energy, and the interface gates could not pass.
+  energy, and the interface checks could not pass.
 * With the source form, the `gamma = 3/2` two-order-parameter
   Euler-Lagrange system has the exact solution `eta_1 + eta_2 = 1` with a
   logistic profile and energy `(sqrt(2)/3) sqrt(kappa m)`, which is Eq.
@@ -229,9 +229,9 @@ Three independent facts make this certain beyond the bracket glyphs:
 Consequences, all implemented in stage 4: the barrier is zero at every
 pure phase for any interaction table (`m` multiplies the `1/4` too); the
 pair term carries `m gamma`; `kappa` is a single scalar; and the kernel's
-signature takes `double barrier_coeff`, not a vector. The stage-2 gate's
+signature takes `double barrier_coeff`, not a vector. The stage-2 check's
 pure-phase pin is `B = 0` exactly, its G3 anchor is the `m gamma` product,
-and the stage-3 dissipation gate runs at `m = 1`, where the two readings
+and the stage-3 dissipation check runs at `m = 1`, where the two readings
 coincide, so its recorded numbers stand (re-measured: unchanged).
 
 The stage-2 force is `eta_force_k = dB/deta_k + h_eta_k (omega_b - omega_m)`
@@ -246,7 +246,7 @@ grid, t, out)` receives space and time only, so it cannot express a source
 weighted by a state variable. Stage 3 has to either fold the `h_m`-weighted
 production into the density path, or extend the source contract to a
 state-dependent one. The choice must be recorded before the PDE is written,
-and the stage-3 gates must show the production going where the 2019 puts it.
+and the stage-3 checks must show the production going where the 2019 puts it.
 
 ### The 2019's initial conditions
 
@@ -335,7 +335,7 @@ converge away as dt decreases. Use flux divergence, not its pointwise expanded
 form, to preserve both zero modes. Prescribed space/time sources fit source();
 state-local reactions require explicit_rhs or a separately specified contract.
 
-## Gates and implementation sequence
+## Checks and implementation sequence
 
 1. Local kernel: exact nonzero fixture, equal/unequal curvature, inventory round
    trip, common mu, Legendre identity, chi, finite-difference step sweeps,
@@ -352,7 +352,7 @@ state-local reactions require explicit_rhs or a separately specified contract.
 5. 3D/MPI decomposition equivalence, one-plane local slabs, restart/output.
 6. Original 2019 equation/parameter verification and coverage/saturation cases.
 
-Do not pass a red gate. Later MPI CTest entries require LABELS mpi. No GPU,
+Do not pass a red check. Later MPI CTest entries require LABELS mpi. No GPU,
 HPC scaling, experimental validation or original-paper reproduction is claimed.
 Periodic connectivity does not itself release gas from a periodic cell.
 
@@ -416,7 +416,7 @@ is not.
   `h` is used structurally possible.
 * Each species is evaluated at its OWN `mu_s`. "Common `mu`" means common
   across the PHASES within one species, never shared between gas and vacancy.
-  Wiring `mu_g` into the vacancy evaluation is a real bug class, and the gate
+  Wiring `mu_g` into the vacancy evaluation is a real bug class, and the check
   list makes it detectable.
 * The `+1/4` in `g` is kept exactly as Kim writes it. It is an additive
   constant: it drops out of every `g_eta_k` and it shifts `m g` as a whole, so
@@ -452,7 +452,7 @@ rediscover it.
 
 ### Stage-2 scope, grown
 
-The stage-2 gate list needs the eta FORCE and the two energy densities, and
+The stage-2 check list needs the eta FORCE and the two energy densities, and
 both turned out to be local algebra, so they are built now rather than inside
 the PDE where a mistake would be hard to attribute:
 
@@ -464,10 +464,10 @@ the PDE where a mistake would be hard to attribute:
 * `helmholtz_density = m g + sum_s helmholtz_s`.
 
 Their Legendre identity `helmholtz_density - omega_density = (mu_g c_g +
-mu_v c_v)/va` is a free gate that catches sign and `Va` errors in the
+mu_v c_v)/va` is a free check that catches sign and `Va` errors in the
 assembly.
 
-### The stage-2 gate list
+### The stage-2 check list
 
 No published numbers exist at stage 2 (the 2019 parameter table is
 unretrieved), so every reference is analytic-exact or independently
@@ -486,7 +486,7 @@ callable that mirrors a kernel is not a test of the kernel.
   table: with the source's single `m`, `m` multiplies the `1/4` too, and
   `1/4 + (1/4 - 1/2) = 0`. (Corrected 2026-10-19, stage 4: the section that
   stood here claimed `1/4 - m_i/4` and a per-phase offset. There is no
-  per-phase coefficient and no offset; the stage-2 gate now pins `B = 0`.)
+  per-phase coefficient and no offset; the stage-2 check now pins `B = 0`.)
 * G3, the pair-counting anchor: at `eta = (1,1,1)` with three DIFFERENT
   `gamma` values, the exact `g` and `g_eta`. Pure phases cannot do this job,
   because a pair needs two nonzero etas: the all-equal-nonzero state is the
@@ -501,7 +501,7 @@ callable that mirrors a kernel is not a test of the kernel.
   variables, same functional.
 * G6, the negative control: the wrong route (route 3 above) differs from the
   kernel by the predicted spurious term on an asymmetric fixture, and the
-  difference is printed and gated above a margin.
+  difference is printed and checked above a margin.
 * G7, species structure: the kernel's `omega_b - omega_m` equals the sum of
   two independent stage-1 differences, and a swapped-`mu` wiring changes the
   force measurably.
@@ -554,7 +554,7 @@ single scalar. Corrected 2026-10-19, stage 4.)
 
 ## Reproduce stages 1 and 2
 
-Both gates are now in the MAIN tree. They used to live in a standalone
+Both checks are now in the MAIN tree. They used to live in a standalone
 CMake project, which put the only exact-value pins on the kernels the model
 runs OUTSIDE the default suite: a generator regression would have shipped
 unverified.
@@ -571,7 +571,7 @@ the fixture was corrected before acceptance. Retain the dimensional checks.
 
 EXECUTED 2026-10-19 in the project environment (CMake 3.28.6, g++ 13.3.0,
 Python 3.14.5 with SymPy 1.14.0 from the spack-env view): the configure, the
-build (no diagnostics under -Wall -Wextra -Wpedantic) and the gate all
+build (no diagnostics under -Wall -Wextra -Wpedantic) and the check all
 succeed. `fission_gas.thermodynamics` PASSES with 2180 checks, the gold line
 `GOLD fission_gas.mu computed=0.705882 reference=0.705882`, max inventory
 round-trip error 1.44329e-15 and max reported relative derivative error
@@ -582,8 +582,8 @@ Production Alouette, Doxygen, the full regression suite, MPI and restart have
 NOT been built/run for this slice. No existing source or model baseline is
 changed. Main-suite registration is deferred to integration.
 
-`fission_gas.thermodynamics` is the stage-1 gate and
-`fission_gas.interpolation` the stage-2 one. The stage-2 gate uses the generators
+`fission_gas.thermodynamics` is the stage-1 check and
+`fission_gas.interpolation` the stage-2 one. The stage-2 check uses the generators
 `tools/codegen_fission_gas_thermodynamics.py` (stage 1, unchanged in its
 OUTPUT: the refactor that exposed `species_expressions()` for reuse
 reproduces the stage-1 header byte for byte) and the new
@@ -605,7 +605,7 @@ What the stage-2 generator derives, and proves before it emits:
   tiny-order-parameter case work (see below).
 
 EXECUTED 2026-10-19 in the project environment: the configure, the build
-(no diagnostics under -Wall -Wextra -Wpedantic) and both gates succeed.
+(no diagnostics under -Wall -Wextra -Wpedantic) and both checks succeed.
 `fission_gas.interpolation` PASSES with 71 checks and the gold lines
 `GOLD fission_gas.h computed=0.692308 reference=0.692308` and
 `GOLD fission_gas.max_force_error=6.56751e-11 control_gap=5.25716e+08`.
@@ -615,11 +615,11 @@ route is excluded by a wide margin rather than by a hair.
 
 ### Two things the stage-2 implementation found, worth keeping
 
-* **A finite-difference gate must compare the SIGNED difference over a
+* **A finite-difference check must compare the SIGNED difference over a
   magnitude scale.** The first version of the derivative sweep compared
   `fd/scale` against 1, and every negative derivative read as a 100% error:
   the ratio of a negative quantity and a positive scale is -1, and |-1 - 1|
-  is 2. The gate was wrong, not the kernel. Any stage-3 gate of the same
+  is 2. The check was wrong, not the kernel. Any stage-3 check of the same
   shape has to compare `fd - value` over `|value|`.
 * **The switching derivative must not square Q.** The derived form
   2 eta_b (Q - eta_b^2) / Q^2 underflows for order parameters of 1e-150:
@@ -632,25 +632,25 @@ route is excluded by a wide margin rather than by a hair.
 
 The model is in the MAIN tree (the integration stage): the generated headers
 come from the main build's codegen commands, the model is
-`models/FissionGas`, and the gate is a ctest entry.
+`models/FissionGas`, and the check is a ctest entry.
 
     cmake --build build -j8
     ctest --test-dir build -R fission_gas --output-on-failure
 
-`fission_gas.gates` runs the stage-3 gate: the frozen-order-parameter
+`fission_gas.gates` runs the stage-3 check: the frozen-order-parameter
 diffusion rate against the scheme's own discrete amplification, the gas and
 vacancy inventory budgets, the manufactured solution with its source in the
 mu form, the reference-split sweep, and the source-free dissipation. The
 design, the review outcome and the measured numbers are in
-`docs/DESIGN_FISSION_GAS_PDE.md`; the gate runs NONDIMENSIONAL, with the
+`docs/DESIGN_FISSION_GAS_PDE.md`; the check runs NONDIMENSIONAL, with the
 scales stated in its header.
 
-EXECUTED 2026-10-19: the gate passes (34 checks), the build is
+EXECUTED 2026-10-19: the check passes (34 checks), the build is
 diagnostic-free, and Doxygen is warning-clean.
 
 WHAT STAGE 3 DOES NOT CLOSE, recorded rather than glossed: the coupled
 dissipation RATE against the continuum's analytic rate, the spatially
-varying manufactured source (the gate's source uses a uniform switching
+varying manufactured source (the check's source uses a uniform switching
 weight, and the reason is recorded), the mesh-convergence axis (the method
 is spectral, so the axis is ill-posed and is dropped with that reason), and
 the model's registration in the CLI and the Python binding.

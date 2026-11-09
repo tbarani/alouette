@@ -28,7 +28,7 @@
 # "libcrypto.so.3: version `OPENSSL_3.3.0' not found"), and the spack Python
 # has no PIL. verify_voxel_vtk.sh achieves the same by being a bash wrapper
 # around `exec env -u ... /usr/bin/python3 -`; this file is a .py (its shebang
-# is the entry point the C++ gate shells out to), so it re-execs instead of
+# is the entry point the C++ check shells out to), so it re-execs instead of
 # wrapping. A marker variable makes the re-exec happen at most once; if
 # /usr/bin/python3 cannot be executed at all, the script reports the PIL
 # failure it actually hit rather than masking it.

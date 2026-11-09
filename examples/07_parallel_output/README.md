@@ -1,4 +1,4 @@
-# 07 — Running under mpirun (and the `.pvti` mosaic)
+# 07: Running under mpirun (and the `.pvti` mosaic)
 
 **Teaches:** the three rules that only bite in parallel, and how to verify the
 output with a real VTK reader.
@@ -35,7 +35,7 @@ states, which makes the decomposition-safety check unambiguous.
    One rank → one `.vti` per frame; more ranks → a `.pvti` mosaic plus per-rank
    piece files. Nothing in a driver branches on `np` for that. The mosaic's
    pieces **share one point layer** (VTK's `vtkXMLPImageDataReader` rejects a
-   disjoint partition), so the piece files overlap — do not concatenate them.
+   disjoint partition), so the piece files overlap, do not concatenate them.
 
 ## Run it
 
@@ -70,11 +70,11 @@ The only difference between the two runs is in `mean phi` at the 1e-17 level
 (the reduction's summation order).
 
 **The check that matters:** the final `F` must be IDENTICAL across `np` (to
-roundoff) for the same total time — the decomposition is a numerical device, not
-physics. The M2 gates assert exactly that for `np ∈ {1,2,4,8}`. If it is not,
+roundoff) for the same total time, the decomposition is a numerical device, not
+physics. The M2 checks assert exactly that for `np ∈ {1,2,4,8}`. If it is not,
 the first suspect is the initial condition, not the FFT.
 
-Each rank also prints its own slab once — the one place where per-rank output is
+Each rank also prints its own slab once, the one place where per-rank output is
 the point:
 
 ```
@@ -108,7 +108,7 @@ can sit side by side. **Needs the spack-env Python** (source the env, then
 export `PYTHONPATH=$PWD/build/python`); the system Python will not import
 the module. `argv[1]` is the step count (default 600, the C++ default).
 
-Two structural differences, both in the same direction — the binding makes
+Two structural differences, both in the same direction, the binding makes
 the rules harder to break:
 
 * the IC is built once as a GLOBAL numpy array and scattered with
@@ -117,7 +117,7 @@ the rules harder to break:
 * `gather(0)` returns the global array on rank 0, where the mean is taken.
 
 Everything else is unchanged: the collectives are on every rank, and the
-writer still picks `.vti` vs `.pvti` itself — at np = 4 the frames are the
+writer still picks `.vti` vs `.pvti` itself; at np = 4 the frames are the
 `.pvti` mosaic plus the per-rank pieces (open `out_parallel_np4/parallel.pvd`
 in ParaView). Measured (this box, 600 steps):
 
@@ -128,7 +128,7 @@ in ParaView). Measured (this box, 600 steps):
 
 The C++ run prints `461.932452777` for the same 600 steps: numpy's `cos`
 and libm's `cos` round the IC differently at the last bit, and the pattern
-is chaotic, so the two front-ends agree to ~1e-12 relative — while each
+is chaotic, so the two front-ends agree to ~1e-12 relative, while each
 stays exact across `np`, which is the property this example checks.
 
 ## Limits to know
@@ -136,16 +136,16 @@ stays exact across `np`, which is the property this example checks.
 * **Rank ceiling (2D):** `np <= min(Nx, Ny)`. The empty-pencil case is worse:
   heFFTe segfaults on a pencil with 0 cells, which is why the decomposition never
   creates one (`docs/HEFFTE_LIMITATION.md`).
-* **Two-axis decompositions cannot be written to `.pvti` yet** — the writer
+* **Two-axis decompositions cannot be written to `.pvti` yet**: the writer
   throws rather than emitting a mosaic with a hole.
 * `-np 8` on this 4-physical-core box needs `--oversubscribe`, and any
   "8-core scaling" claim is really hyperthread contention.
 
 ## Go deeper
 
-* `docs/HEFFTE_LIMITATION.md` — the measured ceiling, the reproduction, and what
+* `docs/HEFFTE_LIMITATION.md`, the measured ceiling, the reproduction, and what
   is still open.
-* `tests/test_m2_np_invariance.cxx` — the np-invariance gate (with a negative
+* `tests/test_m2_np_invariance.cxx`, the np-invariance check (with a negative
   control that fails when the offset is broken).
-* `tests/test_m2_pvti.cxx`, `scripts/verify_vti_selftest.sh` — the writer and the
+* `tests/test_m2_pvti.cxx`, `scripts/verify_vti_selftest.sh`, the writer and the
   verifier, each tested including its refusal paths.

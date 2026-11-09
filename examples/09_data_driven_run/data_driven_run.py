@@ -1,55 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file data_driven_run.py
-\brief Example 09 through the Python binding: a run configured by the JSON
-       declaration alone -- the model by name, the grid from the spec's
-       `grid` block, the initial condition from its `initial_condition`.
-\author Tommaso Barani
+# \file data_driven_run.py
+# \brief Example 09 through the Python binding: a run configured by the JSON
+#       declaration alone -- the model by name, the grid from the spec's
+#       `grid` block, the initial condition from its `initial_condition`.
+# \author Tommaso Barani
 
-This is the Python mirror of `data_driven_run.cxx`: the same three things
-made data-driven (model, grid, initial condition), the same output layout
-(`out_<name>`, arrays `u0..un` plus every derived name the model answers
-to), and the same progress/final diagnostics.
-
-WHAT DIFFERS FROM THE C++ ROUTE, HONESTLY
------------------------------------------
-  * ARGUMENT ORDER. The C++ binary is `data_driven_run <model.json>
-    [steps] [dt]`. The mirrors keep one convention -- argv[1] is a
-    step-count override -- so this script is
-    `data_driven_run.py [steps] [model.json]`, and `dt` is fixed at the
-    C++ default of 0.05.
-  * THE MECHANISM. The C++ example is compiled against
-    `free_energy_registry.h` and calls `make_model(name)`. Python has no
-    compiled-in driver: it reads the SAME JSON with `json`, takes the
-    `name` from it, constructs `alouette.Model(name)` (which resolves
-    through the generated registry exactly the same way), and sets the
-    fields and knobs directly instead of going through a C++ helper.
-  * THE INITIAL CONDITION. The C++ helper fills this rank's slab with
-    `support.h`'s index-hash noise. Python builds the whole GLOBAL
-    (Nz, Ny, Nx) array once with numpy and scatters it with `set_field`
-    -- the same array on every rank, so it is np-independent by
-    construction. `noise` is uniform in [-amplitude, +amplitude] around
-    `mean` (the C++ hash's range); the values are not bit-identical.
-  * THE DERIVED PROBE. `Model::derived_field` returns bool in C++ and
-    raises ValueError in Python, so the probe below is a try/except.
-    A name the model does not provide is skipped, never registered as an
-    empty array for the whole run.
-
-RUN IT (from the repository root, with the spack-env Python)
------------------------------------------------------------
-    export PYTHONPATH=$PWD/build/python
-    OMP_NUM_THREADS=1 python examples/09_data_driven_run/data_driven_run.py 500
-    OMP_NUM_THREADS=1 python examples/09_data_driven_run/data_driven_run.py \
-        500 free_energies/spinodal_ch.json
-    paraview out_kks_two_phase/kks_two_phase.pvd
-
-The first runs the KKS/Plapp declaration that CARRIES an
-`initial_condition` block (phi = 0.5 + noise, c = 0.75 uniform); the
-second runs a declaration with none, so the generic noise fallback
-applies. argv[1] defaults to 500 steps (the C++ example's count).
-"""
 import json
 import os
 import sys

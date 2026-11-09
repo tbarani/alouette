@@ -4,24 +4,7 @@
 # \file check_codegen_refusals.sh
 # \brief The grand-potential codegen must REFUSE what it cannot verify.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_codegen_refusals.sh
-#
-# Why this exists. The interesting logic in the grand-potential schema is not
-# what it derives, it is what it REFUSES:
-#
-#   * f'(c) = mu must invert to a single closed form. A general free energy does
-#     not, and the generator must say so rather than emit a per-cell Newton solve
-#     into the inner loop.
-#   * The phases must have EQUAL susceptibility. Unequal chi makes the mu
-#     operator variable-coefficient, which is milestone M3b -- it must not be
-#     generated silently while M3 claims to be restricted to matched chi.
-#   * The interpolation must sum to 1, or the bulk contributions are double
-#     counted.
-#
-# Each refusal is a claim about behaviour, so each gets a case that must trip it.
-# A refusal nobody tests is a refusal that quietly stops firing.
+
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

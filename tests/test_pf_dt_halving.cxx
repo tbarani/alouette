@@ -2,13 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_pf_dt_halving.cxx
- * \brief M1 gate 5: the stabilized semi-implicit scheme is first order in dt.
+ * \brief M1 check 5: the stabilized semi-implicit scheme is first order in dt.
  * \author Tommaso Barani
- *
- * Halving dt halves the L2 error against a manufactured (MMS) Allen-Cahn
- * solution; the ratio must be 2.0 +/- 0.1.
- *
- * Reference: docs/DEVELOPMENT_PLAN.md §6 M1 gate 5.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

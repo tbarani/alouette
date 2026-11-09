@@ -1,53 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file coupled_thermal.py
-\brief Example 04 (Python mirror): coupled thermal / phase-field --
-       enthalpy + order parameter, phase-dependent conductivity, derived
-       T and alpha, through the Python binding.
-\author Tommaso Barani
-
-The same workflow as `coupled_thermal.cxx`: `alouette.ThermalPhaseField` (the
-library's ONE hand-written model -- not in the JSON registry, so the binding
-exposes its constructor directly), a 64^2 grid on [0, 8)^2, a solid seed in an
-undercooled liquid, and 2000 steps of dt = 1e-3. The seed grows only above the
-Gibbs-Thomson critical radius; the measured transition for this seed sits
-between dT = 0.15 (MELTS) and dT = 0.20 (grows), and the optional undercooling
-argument is here so you can watch both regimes.
-
-Three things the binding shapes, each stated where it happens:
-
-  * the evolved fields are (phi, H). The temperature is NOT a field: it is
-    recovered pointwise, and `model.derived_field("T", solver)` (resp.
-    "alpha") is how to read it. Both go into the frames as derived arrays.
-  * `H` is seeded from the model's own enthalpy formula, transcribed here as
-    H = c_p T - S_L h(phi). The binding does not expose `enthalpy()`, and
-    writing H = c_p T would silently drop the latent part of the initial
-    state -- the C++ example's own warning. NOTE the transcription risk: it
-    MIRRORS the kernel, it does not test it (AGENTS.md); the gated comparison
-    is tests/test_thermal_phase_field.cxx.
-  * the printed `T` range is a GLOBAL reduction, and the binding exposes no
-    reduction over an arbitrary array -- only `gather()`, which returns the
-    global field on rank 0. The range is therefore computed on rank 0 from
-    the two gathered fields, with the model's own recovery formula.
-
-`lyapunov()` is NOT this system's Lyapunov functional (the temperature
-equation is a diffusion, not a gradient flow of the free energy): the gate is
-the enthalpy, whose equation is a divergence, so the mean H is conserved to
-roundoff. The C++ example prints the same drift.
-
-Rank-safe by construction: every collective (step, gather, write, lyapunov)
-is called by every rank; only the `printf`s are rank-0 guarded. Run under
-`mpirun` with OMP_NUM_THREADS=1 (Kokkos would otherwise start one thread per
-core in EVERY rank).
-
-Usage, from the repository root, spack-env Python with the env activated:
-    python examples/04_coupled_thermal/coupled_thermal.py [steps] [undercooling]
-    # defaults: 2000 steps of dt = 1e-3, dT = 0.5
-    mpirun -x OMP_NUM_THREADS=1 -np 2 python \
-        examples/04_coupled_thermal/coupled_thermal.py 2000 0.5
-"""
+# \file coupled_thermal.py
+# \brief Example 04 (Python mirror): coupled thermal / phase-field --
+#       enthalpy + order parameter, phase-dependent conductivity, derived
+#       T and alpha, through the Python binding.
+# \author Tommaso Barani
 
 import sys
 
@@ -187,7 +145,7 @@ def run(steps, undercooling):
     if rank == 0:
         drift = float(h_g.mean()) - h0_mean
         print(f"  mean H drift = {drift:.3g}  (conserved to roundoff; this "
-              f"is the\n                   gate for this model -- NOT "
+              f"is the\n                   check for this model -- NOT "
               f"lyapunov())")
         print(f"  wrote {out.frame_count()} frames + {out.collector_path()}"
               f"  (each frame\n           carries phi, H, T AND alpha)")

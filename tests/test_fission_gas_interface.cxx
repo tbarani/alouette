@@ -2,64 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fission_gas_interface.cxx
- * \brief The stage-4 interface gates: the exact planar energy, the general
+ * \brief The stage-4 interface checks: the exact planar energy, the general
  *        interaction, the third phase and the width convergence.
  * \author Tommaso Barani
- *
- * THE PHYSICS. The 2019 original's Eq. (15) gives the interface energy of a
- * two-phase boundary as
- *
- *   sigma(gamma) = g(gamma) sqrt(kappa m),
- *
- * with g(1.5) = sqrt(2)/3 exactly, and Eqs. (16)-(17) tie kappa and m to the
- * grain-boundary energy and the interface width: kappa = (3/4) sigma_GB l,
- * m = 6 sigma_GB / l. This gate measures the MODEL's own functional against
- * that relation. The barrier is the sources' Eq. (1): ONE scalar m
- * multiplying the whole bracket, pair terms and the 1/4 included. The
- * branch's earlier per-phase reading is corrected in
- * docs/DESIGN_STAGE4_INTERFACE.md.
- *
- * THE EXACT ANCHOR. For gamma = 3/2 the two-order-parameter Euler-Lagrange
- * system has the exact solution
- *
- *   eta_1 + eta_2 = 1,
- *   eta_1(x) = 1/(1+exp(sqrt(2m/kappa)(x-x0))),
- *
- * whose energy is (sqrt(2)/3) sqrt(kappa m) = sigma_GB, identically, by
- * Eqs. (16)-(17). That is the primary gate: it is analytic, it is the
- * source's own normalisation, and it depends on the pair term being inside
- * m (outside m the pure phases are saddles and no such solution exists).
- *
- * THE GENERAL GAMMA. For gamma != 3/2 the minimal path leaves the straight
- * line and the energy is the geodesic integral. The reference values below
- * are computed independently of the model by
- * tools/fission_gas_interface_reference.py (scipy solve_bvp, cross-checked
- * by a direct relaxation of the functional) and embedded here with their
- * method:
- *
- *   g(0.922) = 0.366769983   (bubble-grain, Kim's Eq. (12b))
- *   g(1.500) = 0.471404521   (= sqrt(2)/3, the exact anchor)
- *   g(11.200) = 0.692272053  (the 2019 Table's 70-degree case)
- *
- * Through Young's relation sigma_mm = 2 sigma_mb cos(theta/2) those give
- * semi-dihedral angles 50.0108, 60.0000 and 70.0941 degrees against the
- * 2019 Table 1's 50, 60 and 70.
- *
- * THE PERIODIC CONSTRUCTION. A single kink is not periodic (its two ends
- * differ by one), so the spectral derivative would see a wrap-around jump.
- * Every gate here uses TWO interfaces, one up and one down, 20 l = 80 decay
- * lengths apart, so the tails do not interact and the measured functional
- * is twice one interface energy.
- *
- * THE MU = 0 BOOKKEEPING. The interface energy of Eq. (15) is the
- * grand-potential excess at coexistence, where the chemical energy does not
- * contribute. In this model that is mu = 0, reached by setting
- * c_s = c_eq(h) = (1-h) c_ms + h c_bs; then both phase grand potentials and
- * mu c/va vanish, the kernel's helmholtz reduces to the barrier, and
- * lyapunov() measures the barrier plus the gradient term. The relaxed gates
- * re-project c to that manifold after every step and set D = 0, so the
- * species fields cannot drift; the gate is about the interface energy, not
- * about the transport (which stage 3 gates).
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
@@ -83,7 +28,7 @@ constexpr double kDomainWidths = 40.0;
 /// The g(gamma) reference values, from
 /// tools/fission_gas_interface_reference.py (scipy solve_bvp, 1201 nodes,
 /// tol 1e-10, cross-checked by a grid relaxation). Embedded here because the
-/// gate must not compute its reference with the code it tests.
+/// check must not compute its reference with the code it tests.
 constexpr double kGReference922 = 0.366769983;
 constexpr double kGReference1500 = 0.471404521;  // sqrt(2)/3
 constexpr double kGReference1120 = 0.692272053;
@@ -173,7 +118,7 @@ double exact_eta1(const alouette::SpectralGrid& grid, int i, double x1,
   return kink(x, x1, xi) + (1.0 - kink(x, x2, xi));
 }
 
-/// Kim's parameters with the transport switched off: the gates are static.
+/// Kim's parameters with the transport switched off: the checks are static.
 alouette::FissionGasParams static_si_parameters() {
   alouette::FissionGasParams params = alouette::FissionGas::kim_parameters(2);
   params.diffusivity_gas = 0.0;
@@ -183,7 +128,7 @@ alouette::FissionGasParams static_si_parameters() {
   params.production_gas = 0.0;
   params.production_vacancy = 0.0;
   // The mobility is a TIME scale, not a thermodynamic one: the interface
-  // energy does not depend on it. The relaxation gates set it to 1 so the
+  // energy does not depend on it. The relaxation checks set it to 1 so the
   // SI relaxation is affordable; the equilibrium is unchanged.
   params.mobility = 1.0;
   params.stabilization = 2.0;
@@ -262,7 +207,7 @@ Relaxed relaxed_bubble_grain(const alouette::SpectralGrid& grid,
 }  // namespace
 
 /**
- * \brief The stage-4 interface gates.
+ * \brief The stage-4 interface checks.
  * \return 0 when every check passed, 1 on the first failure.
  */
 int run() {

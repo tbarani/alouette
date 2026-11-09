@@ -2,191 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m6_composite.cxx
- * \brief M6 gates `m6.composite_vs_threshold` and `m6.elastic_composite`: the
+ * \brief M6 checks `m6.composite_vs_threshold` and `m6.elastic_composite`: the
  *        composite-voxel rule against plain thresholding -- the thermal ladder
  *        on the CH spinodal (ratios, via a Richardson anchor) and the elastic
  *        laminate/circle legs -- in ONE argv-dispatched binary.
  * \author Tommaso Barani
- *
- * THE CONTRACT. This binary answers TWO rows of `docs/DESIGN_M6_PIPELINE.md`
- * section 6: `m6.composite_vs_threshold` (the plan claim: the composite map
- * beats the threshold map by a measurable factor) and `m6.elastic_composite`
- * (its elastic mirror: the R11 tilted-laminate primary, the symmetric-profile
- * control, the pure-phase m5 anchors and the circle robustness leg).
- * `argv[1]` selects the mode (`vs_threshold` / `elastic`); a missing or
- * unknown mode is a usage error with rc 2, so a mistyped ctest registration
- * cannot pass vacuously. BOTH modes run `m6ref::check_m6_reference_math()`
- * first: these gates compare against the reference builder, so the
- * builder's own identities must hold before anything else means anything.
- *
- * THE DRIVER IS TEST-LOCAL, AND THAT IS RECORDED. This file carries its own
- * copy of the small helpers it shares with its siblings (the ring IC, the
- * noisy-iterate perturbation, the stiffness printing, the reference
- * self-check). The example and the other M6 gates carry theirs. v1 ACCEPTS
- * the duplication deliberately: hoisting the drivers into a shared helper is
- * the design note's recorded follow-up (D6/R14b), and a shared helper
- * introduced by a test commit would quietly become a second library surface.
- *
- * SCOPE: np = 1. Both gates are registered serial (the note section 9's
- * multi-rank mirrors are the recorded follow-up). The elastic fixtures build
- * their payload over the GLOBAL box and `m6ref::fill_phi` refuses a slab that
- * is not the whole box, so an accidental `mpirun -np > 1` launch fails loudly
- * instead of silently mis-indexing -- never a wrong answer.
- *
- * ======================== MODE `vs_threshold` ==============================
- *
- * THE QUESTION. The plan's claim is that on a REAL microstructure the
- * composite map beats the threshold map by a MEASURABLE factor. The design row
- * pre-registers the floor (>= 2x) and the scope: the ABSOLUTE accuracy ladder
- * lives in `m6.scalar_maps`, whose periodic tilted laminate has an EXACT 1D
- * reduction; THIS gate makes RATIO claims only, because the spinodal has no
- * exact reference and its three resolutions see three DIFFERENT
- * microstructures.
- *
- * THE FIXTURE. The same deterministic CH spinodal as `m6.pipeline_endtoend`:
- * `spinodal_ch` (wells +-1, kappa = 0.125, M = 1) at `dt = 0.05` on an
- * isotropic-ring IC (32 modes at `|k| = 2 pi 20 / L`, angles and phases from a
- * fixed LCG seed 12345, rms 0.01 about `phi0 = 0.1`), L = 64 so h halves per
- * doubling, three resolutions (64/128/256), ONE epoch: t = 25 (500 steps).
- * The property pair is (1, 10) and all four maps are measured; the response
- * scalar is the diagonal mean `(l*_xx + l*_yy)/2` (the same functional the
- * pipeline gate uses; the anisotropy is visible in the ladder table).
- *
- * THE ANCHOR, AND WHAT IT IS NOT. A = lambda*(256) + (lambda*(256) -
- * lambda*(128))/3, the two-level Richardson extrapolation of an ASSUMED
- * O(h^2) spine. The gate does NOT claim p = 2: the measured ladder is
- * contaminated by trajectory divergence at the level that would make an order
- * fit meaningless (see below), so the anchor is BOOKKEEPING -- a single number
- * each map's error is measured against, so that the composite-vs-threshold
- * RATIO is a within-bookkeeping comparison -- and its own residual is bounded
- * OUT of the 64^2 ratios (assertion (a)). One arithmetic identity is worth
- * knowing: `err128 = 4 * anchor_res` EXACTLY (|l*(128) - A| = (4/3)|l*(256) -
- * l*(128)| and anchor_res = |l*(256) - l*(128)|/(3 A)), so the 128^2 error is
- * by construction four times the anchor's residual and the 128^2 factor is
- * the ratio of the two finest differences; the 64^2 comparison is where the
- * factor has full teeth and the gate asserts BOTH.
- *
- * MEASURED (this box, np = 1, t = 25; the numbers the gate pins its floors
- * against):
- *
- * \verbatim
- *   map     l*(64)        l*(128)       l*(256)       A             anchor_res  err64      err128     x64    x128
- *   thr     3.7042167148  3.8484239688  3.9299821765  3.9571682457  0.687 %     6.392 %    2.748 %    1.00   1.00
- *   h       4.2205708608  4.2249727322  4.2362056634  4.2399499738  0.0883 %    0.4571 %   0.3532 %   13.99  7.78
- *   reuss   2.5853366680  2.8110584361  2.8352474656  2.8433104754  0.284 %     9.073 %    1.134 %    0.705  2.42
- *   voigt   4.6271714822  4.5501809920  4.5612484576  4.5649376128  0.0808 %    1.3633 %   0.3232 %   4.69   8.50
- * \endverbatim
- *
- * READINGS, recorded rather than enforced: the best factor at 64^2 is the h
- * map (13.99) and at 128^2 the Voigt map (8.50) -- R4 is exactly why this row
- * names no winner in advance and the ASSERTION is on the maximum over the
- * mixture maps, never on a chosen one. The REUSS map's 64^2 factor is 0.705,
- * i.e. the serial mixture is WORSE than thresholding there -- a finding, not a
- * failure: the mixture's local contraction against lambda0 is not uniform, so
- * its error need not fall monotonically on this morphology. The threshold's
- * own factor is exactly 1 by construction (it is the numerator).
- *
- * THE TRAJECTORY CAVEAT, measured and load-bearing. At the epoch the band
- * fractions already differ across resolutions: fb = 0.89355 / 0.97229 /
- * 0.96956 (64/128/256). Coarsening is chaotic: the 2N box is NOT a refinement
- * of the N one, so the three lambda* values answer three different
- * microstructures and the anchor's O(h^2) premise is an assumption the gate
- * does not certify. That is why only RATIOS are claimed, why `m6.scalar_maps`
- * (whose fixture has an exact reference at every resolution) remains the
- * absolute-accuracy authority, and why the cross-resolution ladder values
- * above are recorded, not asserted.
- *
- * THE ASSERTIONS. (a) per map, `err64 >= 3 * anchor_res` -- the anchor's
- * residual bounded out of the 64^2 ratios; MEASURED minima 5.18 (h) up to
- * 31.99 (reuss), so the floor keeps a 1.7x margin against the tightest
- * observation. (b) the best MIXTURE map's factor >= 2 at BOTH 64^2 and 128^2
- * (the design row's pre-registered floor); MEASURED 13.99 and 8.50. (c) every
- * cell solve converged and no sub-floor fallback fired (a fallback would
- * silently change the map comparison). The iteration counts are RECORDED,
- * never asserted (R6: the mixture band lowers the local contrast against
- * lambda0 -- a known mechanism, a change is a finding to explain).
- *
- * ========================= MODE `elastic` =================================
- *
- * The elastic mirror of the same question, in the note's row 508 layout. The
- * phase pair is (lam, mu) = (0.4, 0.4) / (4.0, 4.0); every sweep runs the
- * M5 harness (`m5ref::sweep_stiffness`: five 2D unit loads {xx, yy, xy, xz,
- * yz}, one solve per column, the deterministic noisy start, budget 2000 /
- * tol 1e-10). The MechanicsCell reference medium is pinned at (2.2, 2.2) --
- * the midpoint of the phases' Lame values -- because the law constructor has
- * no voxel fields to read a midpoint from (M5 D4).
- *
- * THE zz COLUMN IS EXCLUDED FROM BOTH SIDES OF EVERY STIFFNESS COMPARISON.
- * A 2D sweep has no zz load, so the zz COLUMN of every measured C* is
- * structurally zero while the analytic reference has entries there; using the
- * reference's max-abs ENTRY (which can be a zz entry) as the scale pinned the
- * relative error at exactly 1.0 -- measured, and the reason `rel_dist_no_zz`
- * and `max_abs_no_zz` apply the same column exclusion to the difference and
- * to the scale.
- *
- * LEG A, THE R11 PRIMARY. The periodic tilted graded laminate (`p, q) = (1,
- * 2)`, the pinned one-sided profile `f = 0.3 + 0.12 cos 2 pi t`, mean_f = 0.3)
- * against `m6ref::laminate_direct` at the measured fraction with the fixture's
- * normal `(1, 2, 0)/sqrt(5)`. Three resolutions (64/128/256). MEASURED (the
- * band rel errors, the threshold's and the factors):
- *
- * \verbatim
- *   n    band rel     thr rel      factor
- *   64   1.030269e-04  6.290047e-01 6105.25
- *   128  2.578297e-05  6.290047e-01 24396.13
- *   256  6.447382e-06  6.290047e-01 97559.71
- * \endverbatim
- *
- * (the threshold's error is resolution-independent because on this one-sided
- * profile the thresholded medium is PURE PHASE 1 everywhere -- the staircase
- * sees only `f < 0.5` -- so its C* is exactly C_1 and the error is the fixed
- * distance |C_1 - C*|/scale). The assertion is the design row's: factor >= 2
- * at every resolution, recorded per resolution. Note this leg is the EASY
- * extreme of the claim -- the threshold is maximally wrong -- which is why the
- * next leg exists.
- *
- * LEG A2, THE SYMMETRIC-PROFILE CONTROL (the negative control of A). The same
- * graded laminate with the symmetric profile `f = 0.5 + 0.25 cos 2 pi t`: the
- * threshold now sees BOTH phases (half the voxels above 0.5), so it is NOT
- * saturated and the fixture is the HARD case for the factor claim. Two
- * resolutions (64/128). GATED: band rel <= 1e-3 and factor >= 10 per
- * resolution. MEASURED: band 2.377845e-04 / 5.952366e-05; threshold
- * 1.516509e-02 / 7.584120e-03; factor 63.78 / 127.41.
- *
- * LEG B, THE PURE-PHASE CLOSURE. The sharp voxel-aligned laminate (`phi`
- * halves at 0.3/0.7, wells 0.3/0.7, so the strict band is EMPTY and every
- * voxel is a pure phase exact stiffness): the composed field must reproduce
- * BOTH the m6 exact reference `laminate_direct(c1, c2, 0.5, e_x)` and the m5
- * anchor `m5ref::laminate_stiffness_x1` of `m5.laminate_exact`, at 1e-10.
- * MEASURED: the composite's relative distance is 2.18e-15 against EACH
- * builder (the two builders themselves agree to 2.18e-16 relative / 1.33e-15
- * absolute on this fixture -- measured by direct comparison -- so the closure
- * is dominated by the composite's own error, and the two gold lines printing
- * identical digits is that agreement, not a duplicated comparison). This is
- * the closure the composite rule degenerates to, and it is also the
- * cross-check between the two reference builders.
- *
- * LEG C, THE CIRCLE (the curved-normal robustness leg). The same physical
- * circle at 64/128/256 (centre, r0 = 12 and the width 0.5 all scale with
- * n/64), where the normals rotate through the band -- a genuinely different
- * exercise of the rule. The design row asks for the iteration counts
- * "asserted UNCHANGED" between composite and threshold. MEASURED HERE: they
- * are NOT unchanged -- the composite runs 54-56 iterations against the
- * threshold's 46-51 (ratio up to 1.191). The row is contradicted by
- * measurement; this gate RECORDS the contradiction and asserts the defensible
- * replacements instead: (i) the composite's per-load iteration count is
- * STABLE across resolution (max - min <= 3 across 64/128/256; MEASURED <= 1),
- * and (ii) comp/thr <= 1.5 per load at every resolution (MEASURED max 1.191).
- * The accuracy against the 256^2 composite SELF-anchor is RECORDED, never
- * asserted: it is MIXED -- at 64^2 the composite is closer on the normal
- * entries but the threshold wins single entries at 128^2 -- and a
- * self-anchor is the weakest reference in this repo.
- *
- * WHAT IS NOT HERE. The absolute thermal accuracy ladder (m6.scalar_maps, the
- * exact 1D reduction); the end-to-end pipeline invariants
- * (m6.pipeline_endtoend); the rule and normal builders (m6.laminate_rule,
- * m6.normal_spectral). This binary is the composite-vs-threshold comparison on
- * both physics, nothing else.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -244,7 +64,7 @@ const ScalarMap kMaps[kMapCount] = {ScalarMap::Threshold,
                                     ScalarMap::VoigtMixture};
 
 /**
- * \brief One boolean gate: print on failure, count it in the caller.
+ * \brief One boolean check: print on failure, count it in the caller.
  *
  * Numeric checks go through `gold::check` / `gold::check_abs` /
  * `gold::check_le` (computed AND reference printed); this helper carries only
@@ -690,7 +510,7 @@ int check_ladder(const LadderRow (&rows)[kResolutionCount]) {
   failures += gold::check_le("ladder.factor64.best", -best64, -kFactorFloor);
   failures += gold::check_le("ladder.factor128.best", -best128, -kFactorFloor);
 
-  // Recorded, not gated: every map's factor and the err128 = 4 anchor_res
+  // Recorded, not checked: every map's factor and the err128 = 4 anchor_res
   // bookkeeping identity.
   for (int m = 0; m < kMapCount; ++m) {
     char label[192];
@@ -775,7 +595,7 @@ constexpr double kLam2 = 4.0;
 constexpr double kMu2 = 4.0;
 /// The reference medium of every sweep: the midpoint of the phases' (lam, mu)
 /// box. The law constructor has no voxel fields to read a midpoint from (M5
-/// D4), so it is explicit here, as in the M5 law-based gates.
+/// D4), so it is explicit here, as in the M5 law-based checks.
 constexpr double kRef0 = 2.2;
 /// The sweep's outer-iteration budget (every solve converges far below).
 constexpr int kMaxIter = 2000;

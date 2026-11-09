@@ -5,21 +5,6 @@
 # \brief Worth-it benchmark for the r2c half spectrum (docs/DESIGN_R2C.md §6):
 #        wall time and peak RSS of the same runs under --fft c2c vs --fft r2c.
 # \author Tommaso Barani
-#
-# Usage (from the repo root, after `cmake --build build`):
-#   source envAlouette.sh build
-#   ./scripts/bench_r2c.sh build
-#
-# The CLI's phase_field_run is 2D and takes the grid from the model JSON's
-# "grid" object, so this script writes its own copy of spinodal_ch with a
-# large grid (512^2) into a temp dir and runs enough steps (1000) that the
-# FFT work dominates process startup. /usr/bin/time -v captures wall seconds
-# and max RSS for each (np, fft) pair at np=1 and np=4.
-#
-# The pre-registered bar in DESIGN_R2C.md §6 is read off these rows:
-# r2c wall <= 0.8x c2c AND r2c max_rss <= 0.75x c2c. The 3D heFFTe issue-#88
-# probe (per-call half-box allocation at 300^3) is NOT covered here; the CLI
-# path is 2D-only -- see DESIGN_R2C.md §2 fact 8 for the measured numbers.
 
 set -euo pipefail
 

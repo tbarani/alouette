@@ -2,43 +2,11 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fft_r2c.cxx
- * \brief Lane A gates for the Hermitian r2c half spectrum (docs/DESIGN_R2C.md):
+ * \brief Lane A checks for the Hermitian r2c half spectrum (docs/DESIGN_R2C.md):
  *        round trip, weighted Parseval, the Nyquist negative control, the
  *        c2c-vs-r2c agreement, the spectral derivative, odd Nx, and the
  *        distributed shape/Parseval invariants.
  * \author Tommaso Barani
- *
- * Run modes (argv[1]):
- *   * `roundtrip`   -- fft.r2c_roundtrip, np=1: 2D 64x64 and 3D 16x12x10,
- *                      round trip and weighted Parseval.
- *   * `nyquist`     -- fft.r2c_nyquist_control, np=1: the NEGATIVE control.
- *                      Doubling the Nyquist column must break Parseval by a
- *                      measurable amount, so the weight rule is load-bearing.
- *   * `vs_c2c`      -- fft.r2c_vs_c2c, np=1: the stored half spectrum equals
- *                      the truncated c2c spectrum, and both inverses agree.
- *   * `derivative`  -- fft.r2c_derivative, np=1: d/dx of sin(x) through the
- *                      r2c backend matches cos(x) to discretisation error.
- *   * `odd`         -- r2c.odd_nx_roundtrip, np=1: Nx=63 stores (Nx+1)/2=32
- *                      modes, no Nyquist column; round trip + weighted
- *                      Parseval.
- *   * `distributed` -- fft.r2c_np2 / fft.r2c_np4: per-rank outbox shape
- *                      (`Nx/2+1` on x, `outbox_low == inbox_low`, x low 0),
- *                      distributed round trip and distributed weighted
- *                      Parseval, on 2D 64x64 and 3D 32x12x4.
- *   * `input_preserved` -- fft.r2c_input_preserved, np=1: `forward` must not
- *                      modify the caller's real input. The r2c line grid
- *                      (Nx=2048, Ny=Nz=1) is the measured regression shape:
- *                      heFFTe's FFTW r2c executor rewrote all 2048 input
- *                      elements there, which the older gates could not see
- *                      because they compared against the array the transform
- *                      had already modified and none used Ny == Nz == 1. A
- *                      64x64 r2c case and the c2c line case guard the rest.
- *
- * The Parseval convention is the c2c one (pinned by fft.roundtrip): the
- * forward transform is unnormalised, the inverse carries the global
- * 1/(Nx*Ny*Nz), so `N * sum |x|^2 == sum_k w(k) |hat_k|^2` with weight 1 on
- * the self-conjugate set (kx = 0 and, for even Nx, kx = Nx/2) and weight 2
- * everywhere else. Never double the Nyquist column.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -58,14 +26,14 @@
 
 namespace {
 
-// Round trip: measured at machine epsilon for both FFTW plans; the gate leaves
+// Round trip: measured at machine epsilon for both FFTW plans; the check leaves
 // an order of magnitude of headroom for the plan's summation order.
 constexpr double kRoundTripTol = 1e-13;
 // Weighted Parseval, same convention as fft.roundtrip (1e-13 there; the r2c
 // half sum has strictly fewer terms, so the same headroom is ample).
 constexpr double kParsevalTol = 1e-12;
 // r2c stored spectrum vs the truncated c2c spectrum: measured ~1e-14
-// (docs/DESIGN_R2C.md fact 7), gated at 1e-12.
+// (docs/DESIGN_R2C.md fact 7), checked at 1e-12.
 constexpr double kSpectrumTol = 1e-12;
 // Inverse round trips of the same real field through both backends.
 constexpr double kBackendAgreementTol = 1e-13;
@@ -220,9 +188,9 @@ double max_abs(const alouette::Field<double>& f) {
   return total;
 }
 
-int report(int rank, const char* gate, bool ok, const char* detail) {
+int report(int rank, const char* check, bool ok, const char* detail) {
   if (!ok) {
-    std::fprintf(stderr, "FAIL: %s: %s\n", gate, detail);
+    std::fprintf(stderr, "FAIL: %s: %s\n", check, detail);
   } else if (rank == 0) {
     std::printf("  %-58s ok\n", detail);
   }
@@ -519,17 +487,17 @@ int run_distributed(int rank) {
 // fft.r2c_input_preserved (np=1): `forward` must not modify the caller's real
 // input.
 //
-// WHY THIS GATE EXISTS. heFFTe's FFTW r2c executor writes into the real input
+// WHY THIS CHECK EXISTS. heFFTe's FFTW r2c executor writes into the real input
 // buffer heFFTe hands it whenever no reshape stage intervenes -- exactly the
 // single-pencil line case (np == 1, Ny == Nz == 1). Measured 2026-11-09 on a
 // 2048x1x1 plan: all 2048 input elements were rewritten on every forward call,
-// while the transform itself stayed exact. The older r2c gates could not see
+// while the transform itself stayed exact. The older r2c checks could not see
 // it: they compared the round trip against the array the transform had already
 // rewritten, and none of them used a Ny == Nz == 1 grid. That contract
 // violation is what made a solver reading live state after a forward (the
-// fission-gas interface gate, an exactly stationary two-kink profile on a
+// fission-gas interface check, an exactly stationary two-kink profile on a
 // 2048x1x1 line) diverge. The backend now copies the reals into an internal
-// scratch, so this gate is the durable pin: the caller's bytes must survive,
+// scratch, so this check is the durable pin: the caller's bytes must survive,
 // AND the transform must be the transform of the ORIGINAL input (a clobbered
 // input would make the round trip agree with the wrong reference).
 //
@@ -551,7 +519,7 @@ std::size_t count_changed_doubles(const double* got, const double* want,
   return changed;
 }
 
-// One backend/grid leg of the input-preservation gate.
+// One backend/grid leg of the input-preservation check.
 int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
                          int rank, const char* label) {
   auto fft = alouette::make_heffte_backend(kind, Nx, Ny, Nz,
@@ -585,7 +553,7 @@ int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
 
   const std::size_t count = static_cast<std::size_t>(nx) * ny * nz;
   std::size_t changed_local = count_changed_doubles(in.data(), saved.data(), count);
-  // The contract is per rank, so a change on ANY rank fails the gate: reduce
+  // The contract is per rank, so a change on ANY rank fails the check: reduce
   // the worst count (house rule 8, one global reduction).
   unsigned long long changed_l = static_cast<unsigned long long>(changed_local);
   unsigned long long changed_g = 0;
@@ -642,7 +610,7 @@ int main(int argc, char** argv) {
 
   const std::string mode = (argc > 1) ? argv[1] : "roundtrip";
   if (rank == 0) {
-    std::printf("r2c gate `%s` (np=%d)\n", mode.c_str(), np);
+    std::printf("r2c check `%s` (np=%d)\n", mode.c_str(), np);
   }
 
   int failures = 0;

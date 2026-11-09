@@ -5,24 +5,6 @@
  * \brief Runtime::init / finalize must be idempotent, and must not tear down a
  *         runtime it does not own.
  * \author Tommaso Barani
- *
- * Why this exists. Both functions used to call MPI_Init / Kokkos::initialize
- * (and their finalizers) unconditionally. A second init is an MPI error, and --
- * worse -- a library that finalises MPI it did not initialise breaks the host
- * application. Both situations are normal for the intended deployments: a
- * pybind11 embedding (M8) and a scheduler-launched, possibly GPU-aware job
- * routinely have MPI up before our code runs.
- *
- * The no-arg overload -- M8's embedding case: a Python process has no argc/argv
- * to forward -- is gated here too, and it needs a process of its own. MPI
- * allows exactly ONE init per process: OpenMPI 4.1.8 aborts (it does not
- * error-return) on a second MPI_Init and on an MPI_Init after MPI_Finalize,
- * both measured. So "alouette brings MPI up itself" cannot share this process
- * with the host-owned scenario, whose first act is MPI_Init. The driver
- * therefore re-executes itself with a `noarg` argument and runs that scenario
- * on a genuinely clean child process -- the worker/driver split
- * tests/test_checkpoint.cxx established -- then continues with the host-owned
- * scenario here.
  */
 #include "alouette/core/Runtime.h"
 

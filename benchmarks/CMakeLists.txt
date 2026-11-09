@@ -3,7 +3,7 @@
 # Benchmark runners.
 #
 # These reproduce cases from other codes so alouette can be compared against an
-# independent reference. They are NOT gates: the gates live in tests/ and are
+# independent reference. They are NOT checks: the checks live in tests/ and are
 # pinned to analytically-derived or independently-recomputed values.
 #
 # Each case has:
@@ -26,7 +26,7 @@ add_dependencies(alouette_2a alouette_core)
 # --- ctest smoke coverage ----------------------------------------------------
 # Short runs so the drivers are built and exercised by CI. The scientific
 # comparison is run by hand (benchmarks/README.md) because it needs the
-# reference curves and is not a pass/fail gate for the solver.
+# reference curves and is not a pass/fail check for the solver.
 find_program(ALOUETTE_PYTHON NAMES python3)
 if(ALOUETTE_PYTHON)
   add_test(NAME benchmark.1a_smoke

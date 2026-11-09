@@ -4,34 +4,6 @@
  * \file test_m3_transport.cxx
  * \brief O1: does the grand-potential transport conserve composition?
  * \author Tommaso Barani
- *
- * The conformance audit (docs/M3_CONFORMANCE_AUDIT.md, finding O1) left
- * composition conservation UNESTABLISHED, because the only measurement
- * available was confounded: the CLI fills EVERY field with noise, mu included,
- * so comparing runs at different dt compared different trajectories rather than
- * different discretisations.
- *
- * This test replaces that with two controlled configurations.
- *
- * CASE 1 -- single-phase diffusion. phi = 0 uniformly, so h'(0) = 0 and the
- * coupling term c_phi*dphi/dt is identically zero. The mu equation reduces to
- *
- *     dmu/dt = (M/chi) lap mu
- *
- * with an exact solution exp(-D k^2 t), D = M/chi. Two things follow:
- *   * the transport is a divergence, so the composition integral must be
- *     conserved to MACHINE PRECISION -- not to a loose tolerance. If it is not,
- *     there is a bug in the transport itself.
- *   * the decay rate must converge to D k^2 as dt -> 0.
- *
- * CASE 2 -- coupled. phi = 1/2 uniformly and mu = mu* + A cos(kx), so the phase
- * driving force h'(phi)(omega_a - omega_b) is NON-zero and phi moves: the
- * coupling term c_phi*dphi/dt is active. This is the configuration the audit
- * could not measure. The composition integral is still a divergence, so it must
- * still be conserved -- and the residual, if any, is the coupling error.
- *
- * Both cases use a deterministic, decomposition-independent initial condition
- * built from the GLOBAL index, so the same test is meaningful at any rank count.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -267,8 +239,8 @@ int run() {
   check("mass drift, single phase, 100 steps", rel_mass_1, 0.0, 1e-13);
 
   // The amplitude must decay at D k^2. The scheme is FIRST ORDER, so an
-  // absolute tolerance against the analytic rate is the wrong gate -- the
-  // defensible claim is that halving dt halves the ERROR. Gating on an absolute
+  // absolute tolerance against the analytic rate is the wrong check -- the
+  // defensible claim is that halving dt halves the ERROR. Checking against an absolute
   // closeness would either be so loose it proves nothing or so tight it fails a
   // correct first-order scheme.
   const double t1 = steps1 * 0.05;
@@ -314,7 +286,7 @@ int run() {
     std::printf("  coupled mass drift (relative), dt=0.025 = %.6e\n", rel_mass_c2);
   }
   // Both are at machine precision (0.0 and 1.5e-16), so a RATIO test is
-  // meaningless -- dividing by a value that is rounding noise. Gate on an
+  // meaningless -- dividing by a value that is rounding noise. Check against an
   // absolute floor instead: this is the claim, and it is the strong one.
   check_true("coupled composition conserved to machine precision at both dt",
              rel_mass_c <= 1e-13 && rel_mass_c2 <= 1e-13);

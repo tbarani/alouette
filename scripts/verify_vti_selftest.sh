@@ -4,19 +4,7 @@
 # \file verify_vti_selftest.sh
 # \brief Exercise scripts/verify_vti.sh itself, including a negative control.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/verify_vti_selftest.sh <test_io_output-binary> <mpirun> <verify-script>
-#
-# Why: verify_vti.sh is named as the independent VTK check by several tests and
-# by AGENTS.md, but it was never itself tested -- and it turned out to use the
-# single-piece reader on parallel .pvti mosaics, so every np>1 frame was
-# reported as "READ ERROR" while the files were fine. A verification tool that
-# is not verified is worse than no tool: it cries wolf until people ignore it.
-#
-# This runs the script on a single-rank .vti series and on a parallel .pvti
-# mosaic, requires both to PASS, then corrupts a collector and requires the
-# script to FAIL -- so the check is known to have teeth.
+
 set -euo pipefail
 
 BIN="${1:?usage: verify_vti_selftest.sh <test_io_output> <mpirun> <verify_vti.sh>}"

@@ -7,39 +7,6 @@
  *        scalar property maps — the material-field construction the cell
  *        solvers consume.
  * \author Tommaso Barani
- *
- * docs/DESIGN_M6_PIPELINE.md D2/D3 (reviewed, R1/R7/R14 applied): the
- * composite voxel is -- the literature is unanimous -- ONLY a material
- * property modification: the solvers are unchanged, and everything M6 adds
- * lives in this construction. Three rules pin it:
- *
- * THE COEXISTENCE PAIR, NEVER THE RAW FIELD (R1, the oracle review's first
- * catch). The models this milestone gates do NOT have wells at 0 and 1
- * (`spinodal_ch` has wells at +-1, `pfhub_bm1` at 0.3/0.7), so a `[0,1]`
- * reading of the field would produce a smooth, self-consistent,
- * plausible-looking WRONG composite on exactly those models -- the M3-kernel
- * failure class. The pair `(c1, c2)` parameterizes everything: the band is
- * `{x : c1 < phi(x) < c2}` strictly, and the fraction is the LEVER RULE
- * `f_2 = (phi - c1)/(c2 - c1)` (exact for the symmetric double well, where
- * the wells are the binodal compositions -- stated as the assumption).
- *
- * THE SPECTRAL NORMAL, NO HALO (D2). The interface normal is
- * `n = grad(phi)/|grad(phi)|` computed with the SPECTRAL gradient: exact for
- * the field as given, periodic by construction, and AGENTS.md's "no ghost
- * layers for spectral operators" reservation stands unbroken (the one-ghost
- * real-space fallback is recorded in the note, not used). In 2D (Nz = 1) the
- * z-component vanishes identically (the house FFT fact), so
- * `n = (nx, ny, 0)` exactly. The naive centroid-to-centroid normal is
- * EXCLUDED on the literature's measured systematic bias (P11: it converges
- * to an incorrect result).
- *
- * THE SUB-FLOOR FALLBACK: LOUD AND COUNTED (R7, one rule stated once). A
- * band voxel whose `|grad(phi)|` falls below the pinned floor takes the
- * nearest-well phase's property (nearest well = `phi` vs `(c1+c2)/2`), the
- * fallback is COUNTED per compute, and the count is the results-JSON
- * monitor. The REFUSALS stay for construction bugs only (f outside [0,1]
- * after the lever rule, a non-unit normal above the floor, c1 >= c2) --
- * never a silent clamp (house rule).
  */
 #pragma once
 
@@ -58,7 +25,7 @@ namespace homogenization {
 namespace composite {
 
 /// The scalar property maps (docs/DESIGN_M6_PIPELINE.md D3). All four are in
-/// the gate so the ranking is MEASURED; the order prior is DERIVED on the
+/// the check so the ranking is MEASURED; the order prior is DERIVED on the
 /// controlled fixture only (the note's `m6.scalar_maps` row, R10) and never
 /// pre-asserted on the spinodal.
 enum class ScalarMap {

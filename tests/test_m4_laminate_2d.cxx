@@ -2,42 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m4_laminate_2d.cxx
- * \brief M4 gate `m4.laminate_2d`: the voxel-aligned two- and five-layer
+ * \brief M4 check `m4.laminate_2d`: the voxel-aligned two- and five-layer
  *        laminates hit the exact discrete answer -- the constructed face
  *        network -- as GOLD samples, starting from a NOISY initial iterate.
  * \author Tommaso Barani
- *
- * Fixture (serial, np = 1): 2D, Nx = Ny = 64, Nz = 1, Lx = Ly = 64 (h = 1),
- * layers voxel-aligned along x. The solve controls are pre-registered by
- * docs/DESIGN_M4_HOMOGENIZATION.md section 6 (the `m4.laminate_2d` row):
- * eta_tol = 1e-10, max_iter = 2000, relative GOLD margin 1e-8.
- *
- * Why this gate can be GOLD at roundoff rather than a tolerance: the
- * face-conductance rule decides the series limit. In the 1D periodic bond
- * network the exact effective conductivity is `N / Sum_bonds (1 / g_bond)`.
- * Matching that to the continuum series composition
- * `N / Sum_layers (n_alpha / lambda_alpha)` forces
- * `1/g(la, lb) = (1/la + 1/lb) / 2` -- the HARMONIC mean of the two adjacent
- * voxels. With harmonic faces the voxel-aligned laminate is therefore exact,
- * not second order (design note section 3(b)). The parallel load is the
- * arithmetic mean for the same reason: the current paths parallel to the
- * layers are independent conductances. Both references are recomputed IN THIS
- * TEST from the lambda array, independently of the solver, so the comparison
- * shares the problem's own bookkeeping and a compensating pair of errors
- * cannot cancel.
- *
- * Every solve starts from a NOISY iterate: the parallel laminate's exact
- * solution is eps = E, so a clean start sits ON the answer and that half of
- * the gate would pass vacuously (design note section 6). The noise is
- * written AFTER set_applied_gradient, which resets the iterate to eps = E
- * and the Anderson history.
- *
- * The k = 0 bookkeeping (the `m4.mean_gradient` gate in miniature) is checked
- * after the first solve: the mean of eps_i must equal the applied E_i to
- * roundoff, because the Green operator leaves the k = 0 mode alone and the
- * driver pins it to E. At np = 1 the local direct sum IS the global mean,
- * which is why this test is registered serial; at np > 1 the mean over one
- * slab is not E and the check fails loudly instead of drifting silently.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -103,7 +71,7 @@ static_assert(kFiveLayerWidths[0] + kFiveLayerWidths[1] +
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check in this test goes through gold::check / gold::check_abs
  * (computed AND reference printed); this helper carries only the conditions
@@ -307,7 +275,7 @@ static int run() {
     failures += gold::check((tag + ".series_lamxx").c_str(),
                             cell.effective(0, 0), ref_harmonic, kRelTol);
 
-    // k = 0 bookkeeping (the m4.mean_gradient gate in miniature), after the
+    // k = 0 bookkeeping (the m4.mean_gradient check in miniature), after the
     // first solve: the mean of eps_i equals E_i to roundoff. At np = 1 the
     // direct local sum IS the global mean. E = e_x here, so the two
     // references are 1 and 0.

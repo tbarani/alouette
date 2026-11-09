@@ -2,24 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_np_invariance.cxx
- * \brief M2 gates 1 and 2: the pencil decomposition is np-invariant.
+ * \brief M2 checks 1 and 2: the pencil decomposition is np-invariant.
  * \author Tommaso Barani
- *
- *   gate 1: np=1 reproduces the M1 serial result.
- *   gate 2: np in {1,2,4,8} reproduce the same fixed-horizon state pointwise
- *           (< 1e-10) and the same long-run statistics (mean, L2, Lyapunov).
- *
- * HOW THIS IS VERIFIED. The reference is a set of FIXED anchors measured from
- * the M1 serial (np=1) path, not a second solver built from the same code.
- * That distinction is load-bearing: an earlier revision of this test compared
- * the distributed solver against a "serial" solver that actually ran over
- * MPI_COMM_WORLD, so both sides shared any bug and the test passed on a
- * deliberately broken decomposition. Anchors cannot do that.
- *
- * The position-sensitive MOMENT anchor is what catches layout bugs (a
- * transposed or mis-offset pencil changes it, while mean/L2 alone would not).
- *
- * All quantities are global reductions (AGENTS.md rule 8).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -44,8 +28,8 @@ constexpr int kN = 128;
 constexpr double kL = 64.0;
 constexpr double kDt = 0.05;
 
-// Short fixed horizon for the pointwise/layout gate; long horizon for the
-// statistics (coarsening is chaotic, so only statistics are gated there).
+// Short fixed horizon for the pointwise/layout check; long horizon for the
+// statistics (coarsening is chaotic, so only statistics are checked there).
 constexpr int kShortSteps = 40;
 constexpr int kLongSteps = 2000;
 

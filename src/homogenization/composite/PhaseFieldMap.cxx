@@ -5,84 +5,6 @@
  * \brief The M6 composite precompute (band, lever fraction, spectral normal,
  *        scalar property maps): the implementation.
  * \author Tommaso Barani
- *
- * docs/DESIGN_M6_PIPELINE.md D2/D3. The pass is one snapshot's worth of work,
- * and six decisions in it are worth reading before the body:
- *
- * - **The band and the fraction come from the coexistence pair, never from a
- *   `[0,1]` reading of the field.** The gate's own models have wells at +-1
- *   (`spinodal_ch`) and 0.3/0.7 (`pfhub_bm1`); a `[0,1]` reading would produce
- *   a smooth, self-consistent, wrong composite on exactly those models. The
- *   band is `{x : c1 < phi(x) < c2}` STRICTLY, the fraction is the lever rule
- *   `f_2 = (phi - c1)/(c2 - c1)`, and outside the band the fraction is the
- *   exact double `0.0` or `1.0` so every downstream consumer sees a pure voxel
- *   (the laminate law's pure branch, the scalar maps' exact branch).
- *
- * - **The normal is the SPECTRAL gradient**, the convention
- *   `fft.spectral_derivative` pins: one forward transform, three `i*k_c`
- *   multiplies, three inverse transforms, with the PHYSICAL wave numbers
- *   `k_c = 2*pi*n/L_c` of the `SpectralGrid` and the GLOBAL mode index
- *   (`ox0 + i`, the M2 offset rule). One consistent convention on all three
- *   axes is load-bearing: the normal is a DIRECTION, so an overall scale
- *   cancels in the normalisation, but a per-axis scale choice (the pixel-unit
- *   `2*pi*n/N` symbols, or a mixed pair) rotates it. AGENTS.md records that
- *   exact failure on the M4 residual monitor. In 2D (`Nz = 1`) the `kz` table
- *   is identically zero, so the `z` transform of the spectrum is EXACTLY zero
- *   and `n = (nx, ny, 0)` holds bitwise (asserted by the gate, not assumed).
- *
- * - **The spectral context is member state, read directly.** The header holds
- *   the grid (`grid_`) and the opaque communicator (`mpi_comm_`): the physical
- *   wave numbers need the domain lengths at `compute()` time, and the counts
- *   need the communicator (house rule 8: a monitor is a GLOBAL quantity, a
- *   per-rank count would differ from rank to rank). The constructor stores the
- *   caller's GLOBAL extents and lengths and overwrites the offsets with THIS
- *   rank's global-mode ones, taken from the backend's OUTBOX low corner --
- *   the spectral buffers' origin, and the only authority on it (the M2 rule;
- *   x is never split, so it equals the inbox one on every rank, the
- *   docs/DESIGN_R2C.md A1/D2 invariant), exactly as `StabilizedSemiImplicit`
- *   fills its own `grid_`. A local-only mode index would collapse the symbols
- *   to k = 0 at np > 1, which is why the offsets are derived here rather than
- *   trusted from a caller that reasonably passes a serial grid. The transform
- *   kind is a trailing constructor argument (`FftKind::C2C` default,
- *   `FftKind::R2C` opt-in, docs/DESIGN_R2C.md A5): the spectral scratch is
- *   sized from the outbox, the real fields from the inbox.
- *
- * - **The sub-floor fallback is loud and counted** (R7). A band voxel whose
- *   `|grad(phi)|` falls below the pinned floor takes the NEAREST well's phase
- *   (exact `f = 0` or `f = 1`, so downstream still sees a pure voxel), the
- *   count is reported, and the count is the monitor. The floor is a NOISE
- *   floor, not a physics threshold: at a genuinely flat band voxel the spectral
- *   gradient is a cancellation of the transform's roundoff (measured ~1e-14 in
- *   the driver's Gaussian-crest fixture, see `kGradFloor`'s own comment), while
- *   a resolved interface carries `|grad phi| ~ (c2 - c1)/w` of order one. The
- *   nudge from the literature would be to "snap" such a voxel to a well
- *   silently; a silent value in a physical map is exactly what the house
- *   refuses.
- *
- * - **Every throw completes serially.** The detection pass is a serial triple
- *   loop, deliberately: `Runtime::for_each_3d` is a Kokkos parallel region on
- *   this build and a throw out of one is undefined behaviour (the
- *   `IsotropicLaw` precedent). The parallel kernels here cannot throw.
- *
- * - **The pre-collective refusals are COLLECTIVE-SAFE (F07,
- *   docs/CODE_AUDIT_2026-10-18.md).** The slab-shape check, the non-finite
- *   scan and the constructor's argument validations run on LOCAL data and can
- *   fail on one rank alone -- and they precede collectives (the first
- *   `fft_->forward`, the backend construction). A plain rank-local throw
- *   there strands the peers inside heFFTe (measured pre-fix: a 2-rank hang,
- *   exit 124 under `timeout`, for one NaN in one local slab). They are
- *   therefore collected into `core::collective_failure`, which reduces the
- *   local verdict first and hands EVERY rank the first failing rank's
- *   message, prefixed `"rank <N>: "`; all ranks then throw the same
- *   `std::invalid_argument` before the collective. Two refusals stay LOCAL,
- *   each for a stated reason: the moved-from check (an object-lifecycle bug
- *   outside the SPMD contract -- the peers need not be inside `compute()`),
- *   and the band-pass refusals below (a fraction outside `(0, 1)`, a
- *   non-unit normal). The band-pass ones fire only on construction bugs --
- *   the header expects them never to -- and sit AFTER the spectrum exists;
- *   they are deliberately not converted here (a second gate would run on
- *   every snapshot for a refusal that cannot fire) and are recorded as a
- *   residual of the audit lane rather than silently half-converted.
  */
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 
@@ -120,7 +42,7 @@ namespace {
  *   field of unit amplitude on a 64x64 grid -- consistent with
  *   `eps * |phi| * k_max` (about 1e-15 here).
  * - A resolved interface carries `|grad phi| ~ (c2 - c1)/w`, which for the
- *   gate's wells and widths is of order one (measured 0.3 to 6 on the
+ *   check's wells and widths is of order one (measured 0.3 to 6 on the
  *   fixtures).
  *
  * The floor sits four decades above the roundoff anchor and nine decades below
@@ -224,10 +146,10 @@ PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1
     // SPMD contract at the level of the collective mechanism itself.
     throw std::invalid_argument("PhaseFieldMap: mpi_comm must not be null");
   }
-  // F07 (docs/CODE_AUDIT_2026-10-18.md): the argument validations below are
-  // collected into ONE coordinated gate BEFORE the backend is constructed
+  // F07 (the 2026-10-18 audit): the argument validations below are
+  // collected into ONE coordinated check BEFORE the backend is constructed
   // (`make_heffte_backend_c2c` is a collective). Each is local: a rank can
-  // pass extents or a pair its peers did not. The gate reduces the local
+  // pass extents or a pair its peers did not. The check reduces the local
   // verdict first; every rank then throws the first failing rank's message.
   bool local_ok = true;
   std::string local_message;
@@ -326,13 +248,13 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
         "backend); recompute on the destination object instead");
   }
 
-  // F07 (docs/CODE_AUDIT_2026-10-18.md): the two PRE-collective validations
+  // F07 (the 2026-10-18 audit): the two PRE-collective validations
   // -- the slab-shape check and the non-finite scan -- are collected into ONE
-  // coordinated gate placed BEFORE the first `fft_->forward`. Each inspects
+  // coordinated check placed BEFORE the first `fft_->forward`. Each inspects
   // local data that can be bad on one rank alone (a NaN in one rank's slab --
   // the audit's concrete source -- or a wrong-shaped field a single caller
   // passed). Throwing rank-locally used to strand the peers inside heFFTe;
-  // the gate reduces the verdict first, so EVERY rank throws the first
+  // the check reduces the verdict first, so EVERY rank throws the first
   // failing rank's message below, before any collective is entered.
   bool local_ok = true;
   std::string local_message;
@@ -348,7 +270,7 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   }
 
   // The loud refusal of a non-finite snapshot (serial: collecting into the
-  // gate must not escape a parallel region), naming the first offending voxel
+  // check must not escape a parallel region), naming the first offending voxel
   // OF THIS RANK -- the message that reaches every rank is the first FAILING
   // rank's.
   for (int k = 0; k < nz_ && local_ok; ++k) {
@@ -492,7 +414,7 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
  *   The mixtures reproduce the pure value only to within an ulp (`1/(1/lam2)`
  *   is not `lam2` for every double), and the header's contract says the pure
  *   voxels get the phase's EXACT property and that all four maps agree there.
- *   The explicit branch is what makes that bit-exact, and it is why the gate's
+ *   The explicit branch is what makes that bit-exact, and it is why the
  *   pure-voxel-closure check passes exactly rather than to a tolerance.
  * - **The threshold map is `f > 1/2`, not `phi > (c1+c2)/2`.** The lever rule
  *   is affine and increasing in `phi`, so the two predicates are the same set;

@@ -65,7 +65,7 @@ effective dt of `outer/2000` in `5e-7 .. 5e-3`. Running 2e6 substeps of a
 200² five-field problem is out of reach here, so the runner takes the **same
 scheme** with a fixed effective dt inside that range (`0.005`).
 
-## Result and why this case is NOT gated
+## Result and why this case is NOT checked
 
 Measured with `dt = 0.005` to t=10:
 
@@ -99,7 +99,7 @@ finding, not a gap in the work. Three measured reasons:
    alouette (and Marlin's *01a*) use the semi-implicit update. Different
    schemes, different trajectories.
 
-`compare_2a.py` therefore reports the comparison and gates only on the run
+`compare_2a.py` therefore reports the comparison and checks only on the run
 being physical (finite, monotone energy decay). It prints the three reasons
 above so the limitation travels with the number.
 

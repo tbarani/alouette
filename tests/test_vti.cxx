@@ -2,16 +2,9 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_vti.cxx
- * \brief M0 gate (partial): write a .vti file and check it can be opened, is non-
+ * \brief M0 check (partial): write a .vti file and check it can be opened, is non-
  *         empty, and carries the expected ParaView markers. A real
  * \author Tommaso Barani
- *
- * "opens in ParaView" check is a manual gate.
- *
- * backend-agnostic.
- *
- * The test body lives in run(): all Field allocations are destroyed when it
- * returns, before Runtime::finalize().
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

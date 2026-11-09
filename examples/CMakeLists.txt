@@ -3,7 +3,7 @@
 #
 # The examples suite. Built by default so it cannot rot against the library,
 # but deliberately NOT registered as ctest tests: examples are user-facing
-# documentation that prints, not gates. The GATED versions of the same
+# documentation that prints, not checks. The CHECKED versions of the same
 # workflows live in tests/ -- see examples/README.md for the mapping.
 #
 # Layout: one numbered directory per example, each with a README.md; the

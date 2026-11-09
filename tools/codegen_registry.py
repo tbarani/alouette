@@ -1,26 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-codegen_registry.py: emit the model registry that maps a declared name to a
-generated `Model` subclass.
+# \file codegen_registry.py
+# \brief Emit the generated model registry.
+# \author Tommaso Barani
 
-    codegen_registry.py <out_dir> <free_energy.json> ...
+"""Usage: codegen_registry.py <out_dir> <free_energy.json> ..."""
 
-Why this exists. The CLI used to resolve a model name through a HAND-WRITTEN
-if-chain, and it drifted: five of the nine declarations were unreachable from
-the command line -- including the two cross-validation benchmarks, which are
-precisely the models someone would want to run. Nothing failed; the models
-simply could not be selected, and the only symptom was "unknown model name".
-
-Generating the registry from the declarations removes the class of bug: a new
-declaration is selectable because it exists, not because someone remembered to
-add a line.
-
-\file codegen_registry.py
-\brief Emit the generated model registry.
-\author Tommaso Barani
-"""
 import json
 import os
 import sys

@@ -1,8 +1,8 @@
-# 13 — Steady elastic cell (M5 homogenization)
+# 13: Steady elastic cell (M5 homogenization)
 
-**Teaches:** the M5 steady tensor solver — no `Model`, no `dt`, no time loop: a
+**Teaches:** the M5 steady tensor solver, no `Model`, no `dt`, no time loop: a
 stiffness field $C(x)$ (per-voxel $(\lambda,\mu)$) goes in, the effective
-stiffness $C^\*$ comes out, one column per applied unit strain — five of them in
+stiffness $C^\*$ comes out, one column per applied unit strain, five of them in
 2D. The fixture is the m5 characterization disk (64², contrast 10). The optional
 `--mgis` flag runs the **same** solve through a compiled MFront behaviour
 (`MgisLaw`) and prints the two $C^\*$ tables side by side with an entry-wise
@@ -22,12 +22,12 @@ $$C^\*_{ij,kl} = \big\langle \sigma_{ij}\big\rangle
 
 one solve per unit strain load. In **2D** the problem is the
 **generalized-plane-strain** set: the in-plane components $\{xx, yy, xy\}$ with
-$\varepsilon_{zz} \equiv 0$ as a *constraint* — $\sigma_{zz}$ is a reaction, not
-an unknown of the homogenization — plus the anti-plane block $\{xz, yz\}$. At
+$\varepsilon_{zz} \equiv 0$ as a *constraint*, $\sigma_{zz}$ is a reaction, not
+an unknown of the homogenization, plus the anti-plane block $\{xz, yz\}$. At
 $k_z = 0$ the two blocks decouple automatically (the reference acoustic tensor's
 third row is degenerate), so five components and five unit loads. The $zz$
 **column** of $C^\*$ has no 2D load and prints `--`; the $zz$ **row** is
-measured — it is the plane-strain reaction.
+measured, it is the plane-strain reaction.
 
 The solver is the direct Lippmann–Schwinger fixed point in the **strain** form
 (Willot 2015 eq. 9):
@@ -41,30 +41,30 @@ fixed-point residual (`core::Anderson`, the accelerator M4 and M5 contractually
 share). Four design decisions are load-bearing and each is visible in the
 printed numbers:
 
-* **The Green operator is Willot's HEX1** — the forward/backward discrete
+* **The Green operator is Willot's HEX1**: the forward/backward discrete
   symbol $k_i = e^{\mathrm{i}q_i} - 1$ (Willot 2015 eq. 21), the exact inverse
   of the 7-point scheme, so the fixed point **is** the discrete network. The
   continuum symbol ($k_i = \mathrm{i}q_i$) is kept as the documented negative
-  control (`GreenOperatorKind::Continuum`), gated by
+  control (`GreenOperatorKind::Continuum`), checked by
   `m5.classical_negative_control`: at moderate contrast it stalls at its own
   residual floor (measured $\eta \approx 0.158 \ldots 1.566$ across the
   contrast scan) while HEX1 converges.
 * **The constitutive product is sampled at voxel centres**, not on faces
   (Willot 2015 eq. 19). The M4-derived harmonic-face structure fails the tensor
-  *coupling* loads at $O(1/N)$ (`m5.laminate_teeth` — and its blindness
-  condition is itself measured and gated: the deviation vanishes identically
-  when both phases share a Poisson ratio, so the gate runs a mixed-$\nu$ leg);
+  *coupling* loads at $O(1/N)$ (`m5.laminate_teeth`, and its blindness
+  condition is itself measured and checked: the deviation vanishes identically
+  when both phases share a Poisson ratio, so the check runs a mixed-$\nu$ leg);
   full-laminate exactness forces the voxel-centered sampling, and the free
   entries a face structure would leave never exist (design note §3(b)).
   Consequence: no face precompute, no setup halo exchange, no stored symbol
-  table — the per-mode reference acoustic tensor is assembled on the fly.
+  table, the per-mode reference acoustic tensor is assembled on the fly.
 * **$C^0$ is the per-component midpoint of the voxel extremes** (design note
   D4): $(\lambda_0, \mu_0) = \tfrac12(\min + \max)$ per component, here
   $(2.2, 2.2)$. Willot's §6 measures this $\beta = 1/2$ choice as the direct
   scheme's optimum, operator-independently. (What does **not** transfer from
   M4 is its scalar stability proof: here the mode map is a 6×6 amplification,
   so stability is anchored by Willot's measurements and re-measured by the
-  gates — including an opposite-contrast-sign fixture the scalar heuristic
+  checks, including an opposite-contrast-sign fixture the scalar heuristic
   cannot speak to.)
 * **The stopping monitor is the spectral stress divergence**, in physical
   units and **kind-independent**: it always uses the HEX1 backward symbols, so
@@ -79,44 +79,44 @@ printed numbers:
 |---|---|
 | grid | 64 × 64 cells, $h = 1$ (`SpectralGrid2D(64, 64, 64, 64)`) |
 | geometry | disk, radius $64\sqrt{0.25/\pi} \approx 18.054067$ cells at $(32,32)$, **cell-centre raster** |
-| phases | matrix $(\lambda,\mu) = (0.4, 0.4)$; inclusion $(4,4)$ — $\nu = 0.25$ on both, contrast 10 |
-| realised fraction | $1020/4096 = 0.2490234375$ inclusion — the radius is not voxel-aligned, so the nominal 0.25 is *not* what is solved |
+| phases | matrix $(\lambda,\mu) = (0.4, 0.4)$; inclusion $(4,4)$, $\nu = 0.25$ on both, contrast 10 |
+| realised fraction | $1020/4096 = 0.2490234375$ inclusion; the radius is not voxel-aligned, so the nominal 0.25 is *not* what is solved |
 | loads | $e_{xx}, e_{yy}, e_{xy}$ (in-plane) and $e_{xz}, e_{yz}$ (anti-plane) |
 
-The realised fraction is **measured by the example itself** — a global
-`MPI_Allreduce` over the voxel slab (house rule 8) — not claimed from the
+The realised fraction is **measured by the example itself**, a global
+`MPI_Allreduce` over the voxel slab (house rule 8), not claimed from the
 nominal target: the reference must come from the same bookkeeping as the thing
 measured (the M4 lesson, applied here to a count). The raster is re-implemented
 inline (a `tests/` header is not includable from `examples/`) and reproduces
-the `m5` characterization fixture voxel-for-voxel; the gated copy lives in
+the `m5` characterization fixture voxel-for-voxel; the checked copy lives in
 `tests/reference/m5_fixtures.h`.
 
 ## The skeleton in `mechanics_cell.cxx`
 
-The seven steps of `examples/README.md`, adapted to a steady tensor solve — the
+The seven steps of `examples/README.md`, adapted to a steady tensor solve, the
 three that do not apply are marked and explained in the file header:
 
-1. **model** — *N/A* in the JSON sense: the “model” is the stiffness field
+1. **model**: *N/A* in the JSON sense: the "model" is the stiffness field
    $C(x)$. The built-in path takes per-voxel $(\lambda, \mu)$ fields; the
    `--mgis` path takes a `LocalLaw` implementation. Neither is a codegen free
    energy.
-2. **grid** — `SpectralGrid2D(64, 64, 64, 64)`: the global box, $h = 1$.
-3. **solver** — `MechanicsCell(grid, comm, lambda, mu)`: `WillotHEX1`
+2. **grid**: `SpectralGrid2D(64, 64, 64, 64)`: the global box, $h = 1$.
+3. **solver**: `MechanicsCell(grid, comm, lambda, mu)`: `WillotHEX1`
    operator, midpoint reference, Anderson on. It owns its own FFT backend (as
    the integrator and the M4 `ThermalCell` do) and does not touch `time/`.
-4. **initial state** — `set_applied_strain(E)` resets the iterate to
+4. **initial state**: `set_applied_strain(E)` resets the iterate to
    $\varepsilon = E$; a deterministic zero-mean perturbation (amplitude 0.3,
    the m5 fixtures' convention) then puts it **off** the answer, so the
    iteration has to *find* the solution. Same discipline as example 12, same
    reason: at contrast 10 a clean start is nearly the answer already.
-5. **output** — *N/A*: the example prints and writes no files. There is no
+5. **output**: *N/A*: the example prints and writes no files. There is no
    time axis to write frames along, and the interesting object is the 6×6
    table, which ParaView cannot show.
-6. **time loop** — *N/A*: `solve(max_iter, eta_tol)` runs the fixed-point
+6. **time loop**: *N/A*: `solve(max_iter, eta_tol)` runs the fixed-point
    iteration until the monitor reaches `eta_tol`. The iteration count is this
    example's clock.
-7. **final report** — the 6×6 $C^\*$, the per-load convergence evidence, and —
-   under `--mgis` — both tables with their entry-wise differences and the worst
+7. **final report**: the 6×6 $C^\*$, the per-load convergence evidence, and,
+   under `--mgis`, both tables with their entry-wise differences and the worst
    deviation.
 
 The loads are swept explicitly: for the applied unit load along component $kl$,
@@ -170,13 +170,13 @@ entries $C^\*_{xx,xx} = C^\*_{yy,yy} = 1.72408145$ are the disk's stiffer
 response to extension; $C^\*_{xz,xz} = C^\*_{yz,yz} = 1.21550911$ is the
 anti-plane shear; $C^\*_{zz,xx} = C^\*_{zz,yy} = 0.563435053$ is the
 plane-strain reaction; and the anti-plane/normal cross block sits at
-$10^{-11}$–$10^{-13}$ — the blocks have decoupled, as they must at $k_z = 0$.
+$10^{-11}$–$10^{-13}$, the blocks have decoupled, as they must at $k_z = 0$.
 
 ## The MFront/MGIS path (`--mgis`)
 
 The same fixture is solved a second time through `alouette::materials::MgisLaw`:
 one MFront behaviour library, one MGIS manager per rank whose **integration
-points are the slab's voxels** (1:1, borrowed buffers — no copies), driven
+points are the slab's voxels** (1:1, borrowed buffers, no copies), driven
 through the `LocalLaw` seam:
 
 ```bash
@@ -186,7 +186,7 @@ LD_LIBRARY_PATH=$PWD/.spack-env/view/lib \
 ```
 
 The behaviour name is the one **declared inside** the library (`Elasticity`);
-the path is whatever `mfront` wrote — the build tree's
+the path is whatever `mfront` wrote, the build tree's
 `build/behaviours/<Name>/src/libBehaviour.so` (design note D11). If the loader
 cannot find the MFront/MGIS shared objects, prefix
 `LD_LIBRARY_PATH=$PWD/.spack-env/view/lib` (same D11 note).
@@ -195,7 +195,7 @@ Four things about the path, and why each is pinned rather than conventional:
 
 * **The material properties come from the SAME $(\lambda,\mu)$ slab** the
   direct path solved: per voxel, $\text{YoungModulus} = \mu(3\lambda +
-  2\mu)/(\lambda+\mu)$ and $\text{PoissonRatio} = \lambda/(2(\lambda+\mu))$ —
+  2\mu)/(\lambda+\mu)$ and $\text{PoissonRatio} = \lambda/(2(\lambda+\mu))$,
   both phases give exactly $\nu = 0.25$, $E \in \{1, 10\}$ (the Willot table's
   own values). The two parameterisations describe the same isotropic medium
   exactly, so the comparison's left side is the reference's own bookkeeping.
@@ -203,14 +203,14 @@ Four things about the path, and why each is pinned rather than conventional:
   generalized-plane-strain carrier the cell uses: the anti-plane loads stay
   expressible. MGIS's `PlaneStrain` hypothesis carries the 4-component set
   $(xx, yy, zz, xy)$ and **cannot** express the anti-plane `13`/`23`
-  components — a permanent interface limitation, refused by the adapter
+  components, a permanent interface limitation, refused by the adapter
   (design note §9), not a deferral.
 * **The pseudo-time step is 1** (the Elasticity behaviour is
   rate-independent; the adapter refuses to default a time step, so the
   frontend states it) and **`Temperature` is a constant 293.15 K** on every
   voxel (MFront declares it as an external state variable on every behaviour;
   MGIS throws at the first integration without it).
-* **$C^0$ is explicit** on this path — $(2.2, 2.2)$ — and pinned to the same
+* **$C^0$ is explicit** on this path, $(2.2, 2.2)$, and pinned to the same
   midpoint the direct path derives automatically. A law has no voxel moduli to
   read one from (design note D4), so the constructor requires it; with both
   paths on the same reference, the tables differ by floating-point only.
@@ -274,22 +274,22 @@ The same run first prints **byte-identically** the direct output above, then:
 ```
 
 What this says: with mathematically identical laws and the same reference, the
-two tables agree **to the solve's own tolerance** — worst deviation
+two tables agree **to the solve's own tolerance**, worst deviation
 $6.7\times10^{-16}$ against a scale of $1.72$, i.e. $3.9\times10^{-16}$
 relative, more than seven orders of magnitude below `eta_tol = 1e-8`. The five
 iteration counts are
 **identical** (38/37/37/36/36): the law path converges on the same trajectory
 the built-in path does. The deviation normalisation is the dedicated-scheme
-dimensioning `m5.symmetry` uses — an absolute bound alone is meaningless when
+dimensioning `m5.symmetry` uses, an absolute bound alone is meaningless when
 the entries span orders of magnitude, and a pure relative bound is ill-posed on
-the structural zeros (the $\sim10^{-13}$ decoupled entries) — so the example
+the structural zeros (the $\sim10^{-13}$ decoupled entries), so the example
 prints the worst absolute deviation, the table's own scale, and their ratio
 beside the tolerance.
 
 ## The refusals (both builds)
 
-The flag's grammar is validated in **either** build — grammar first, feature
-second — so an OFF build diagnoses the same typo the ON build would. A
+The flag's grammar is validated in **either** build, grammar first, feature
+second, so an OFF build diagnoses the same typo the ON build would. A
 malformed value is a *usage* error (exit 2):
 
 ```
@@ -307,7 +307,7 @@ mechanics_cell: --mgis build/behaviours/Elasticity/src/libBehaviour.so:Elasticit
 The printed tables on that run are exactly the direct output above. Exit codes
 are the house split: **0** success (refusal included), **2** usage error, **1**
 runtime failure (a library that fails to load, a failed integration, a solve
-that throws — `main` catches and prints the message instead of
+that throws; `main` catches and prints the message instead of
 `std::terminate`).
 
 ## The storage convention (why the table is not literally symmetric)
@@ -322,31 +322,32 @@ $$C^\*_{\text{at}}(A,B) = \nu_B\, C^\*_{\text{tensor}}(A,B),\qquad
   \text{ otherwise},$$
 
 and the tensor's **major symmetry** $C(A,B) = C(B,A)$ reads
-$C^\*_{\text{at}}(A,B)/\nu_B = C^\*_{\text{at}}(B,A)/\nu_A$ — *not*
+$C^\*_{\text{at}}(A,B)/\nu_B = C^\*_{\text{at}}(B,A)/\nu_A$; *not*
 $C^\*_{\text{at}}(A,B) = C^\*_{\text{at}}(B,A)$. In this example's table,
 $C^\*_{xx,xy} = -2.5776\times10^{-3}$ is exactly twice $C^\*_{xy,xx} =
 -1.2888\times10^{-3}$ to the solve tolerance (corrected pair:
-$4.9\times10^{-11}$ apart here; the `m5.symmetry` gate pins the corrected form
+$4.9\times10^{-11}$ apart here; the `m5.symmetry` check pins the corrected form
 at $5.03\times10^{-12}$ on the contrast-100 fixture, where the **raw** spread of
-that pair measures $6.47\times10^{-4}$ — the factor 2 is the convention, not
+that pair measures $6.47\times10^{-4}$, the factor 2 is the convention, not
 physics). The naive raw asymmetry is printed in `m5.symmetry` as a recorded
-line and deliberately **not** gated: gating it would gate a convention.
+line and deliberately **not** checked: checking it would turn a convention into
+a check.
 
-## What the numbers say — and what they do not
+## What the numbers say, and what they do not
 
 * The disk is **p4m-symmetric, but p4m is not isotropic**. The equalities the
-  square's symmetry group forces hold — $C^\*_{xx,xx} = C^\*_{yy,yy}$,
+  square's symmetry group forces hold, $C^\*_{xx,xx} = C^\*_{yy,yy}$,
   $C^\*_{xx,yy} = C^\*_{yy,xx}$, and the anti-plane
-  $C^\*_{xz,xz} = C^\*_{yz,yz}$ — while the two *isotropic-case* in-plane shear
+  $C^\*_{xz,xz} = C^\*_{yz,yz}$, while the two *isotropic-case* in-plane shear
   extractions differ: $C^\*_{xy,xy}/2 = 0.543068352$ and
   $(C^\*_{xx,xx} - C^\*_{xx,yy})/2 = 0.597211342$ differ by **9.07 %**, exactly
   the spread `m5.hs_bounds` measures at contrast 10. The isotropic shear
   bounds are optimal among *isotropic* composites only, so neither extraction
-  can be gated against them on this fixture; the gate instead gates strictly
+  can be checked against them on this fixture; the check instead asserts strictly
   inside the envelope for the two universal quantities (the plane-strain bulk
   $(C^\*_{xx,xx}+C^\*_{xx,yy})/2 = 1.126870107$ and the anti-plane
   $C^\*_{xz,xz}/2 = 0.607754556$, a scalar conductivity problem) and pins the
-  in-plane statements to what is defensible — with an exact laminate witness
+  in-plane statements to what is defensible, with an exact laminate witness
   proving the bound genuinely does not apply to the anisotropic shear mode.
 * **Some p4m-forbidden entries are not at roundoff.** The table's
   $C^\*_{xx,xy}$/$C^\*_{yy,xy}$ block ($\approx -2.6\times10^{-3}$) and
@@ -358,22 +359,22 @@ line and deliberately **not** gated: gating it would gate a convention.
   $3.2\times10^{-4}$–$4.8\times10^{-3}$, the shear block
   $1.6\times10^{-3}$–$5.3\times10^{-3}$). This is
   an **open solver question with numbers attached**, reported rather than
-  absorbed — it is deliberately not gated in the bounds gate (whose charter is
+  absorbed; it is deliberately not checked in the bounds check (whose charter is
   the bounds), and the design note's executed outcome records it.
-* **The iteration counts are recorded, not gated.** This fixture converges in
+* **The iteration counts are recorded, not checked.** This fixture converges in
   36–38 iterations, far below the 20000 budget; the count is the printout's
-  evidence that the solve was real, and the gated versions of the same
+  evidence that the solve was real, and the checked versions of the same
   comparisons are `m5.rank_invariance_*`, `m5.symmetry`, `m5.mean_strain` and
   the MGIS entries.
-* **`<varepsilon> = E` is exact at every iteration** — the $k = 0$ mode carries
-  the mean constraint, and the gate `m5.mean_strain` pins it.
+* **`<varepsilon> = E` is exact at every iteration**: the $k = 0$ mode carries
+  the mean constraint, and the check `m5.mean_strain` pins it.
 
 ## Parallel (`mpirun`)
 
 The example is **SPMD-safe at any np** up to the 2D ceiling
 $\min(N_x, N_y) = 64$ (it was run at np = 1 and np = 4 while this README was
-written). The cell builds its own FFT backend internally, so — exactly as in
-example 12 — the driver builds a **probe** with the same factory the cell uses
+written). The cell builds its own FFT backend internally, so, exactly as in
+example 12, the driver builds a **probe** with the same factory the cell uses
 (`make_heffte_backend` with the cell's own transform kind, `FftKind::C2C`) and
 reads its inbox; the constructor compares
 the fields' local extents with its own backend's box and throws on a mismatch,
@@ -386,68 +387,68 @@ OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/mechanics_cell
 ```
 
 Measured at np = 4 (slab `64 x 16` per rank): the **same** iteration counts
-(38/37/37/36/36 — the disk is symmetric enough that the count did not move,
+(38/37/37/36/36, the disk is symmetric enough that the count did not move,
 and at this contrast Anderson's `MPI_Allreduce` mixing weights do not perturb
 it) and the same $C^\*$ at the printed precision. `OMP_NUM_THREADS=1` is not
 optional on a small box (see `examples/README.md`).
 
 ## Adapt it
 
-* **A different microstructure** — replace `fill_disk` with any rule for the
+* **A different microstructure**: replace `fill_disk` with any rule for the
   voxel fields $(\lambda, \mu)$. It is **data**, not a declaration: no JSON, no
   codegen. (The Mérope/PNG voxel input of example 12 is the M4 scalar path;
   building $C(\phi)$ from a phase field is M6's bridge, deliberately out of
   scope here.)
-* **The contrast** — the constants at the top (`kMatrixLambda`, `kInclusionLambda`,
-  `kMatrixMu`, `kInclusionMu`). The disk gates run the scaled ladder
+* **The contrast**: the constants at the top (`kMatrixLambda`, `kInclusionLambda`,
+  `kMatrixMu`, `kInclusionMu`). The disk checks run the scaled ladder
   10 / 100 / 10⁴ plus an opposite-sign fixture (`m5.hs_bounds`); leave
   `nu = 0.25` on both phases if you want the characterization fixture's
-  degeneracies to keep matching the gate references.
-* **The operator kind** — `GreenOperatorKind::Continuum` (M4's Classical
+  degeneracies to keep matching the check references.
+* **The operator kind**: `GreenOperatorKind::Continuum` (M4's Classical
   symbol) is the documented **negative control**: moderate contrast already
   exposes its discrete-equilibrium violation and at high contrast it stalls.
   `MechanicsCell` takes it as a constructor argument in place of `WillotHEX1`;
-  `m5.classical_negative_control` is the gated version.
-* **The reference `C0`** — the direct path derives the midpoint automatically;
+  `m5.classical_negative_control` is the checked version.
+* **The reference `C0`**: the direct path derives the midpoint automatically;
   the law path requires it explicitly (D4). Move it to a different value and
   both paths still converge, to a different iteration count.
-* **Other loads** — the 2D set is fixed by the constraint ($\varepsilon_{zz}
+* **Other loads**: the 2D set is fixed by the constraint ($\varepsilon_{zz}
   \equiv 0$); a *3D* run (`Nz > 1`) has the six loads and the general operator,
-  and the gated 3D extension is `m5.three_d`/`m5.three_d_2`.
-* **Tolerance and budget** — `kEtaTol` is the knob that trades iterations for
-  accuracy; the gated disk value is `1e-8` (Willot's own trade-off), the
-  laminate gates use `1e-10`. Do not ask for roundoff: the monitor floors out
+  and the checked 3D extension is `m5.three_d`/`m5.three_d_2`.
+* **Tolerance and budget**: `kEtaTol` is the knob that trades iterations for
+  accuracy; the checked disk value is `1e-8` (Willot's own trade-off), the
+  laminate checks use `1e-10`. Do not ask for roundoff: the monitor floors out
   in double precision.
-* **A different behaviour** — `--mgis` takes any library MFront compiled;
+* **A different behaviour**: `--mgis` takes any library MFront compiled;
   the spec is `<library.so>:<behaviour>`, split at the **last** colon (a path
   may contain one, a behaviour name cannot).
 
 ## Go deeper
 
-* The gated versions of this example's solves: `tests/test_m5_laminate.cxx`
+* The checked versions of this example's solves: `tests/test_m5_laminate.cxx`
   (`m5.laminate_exact`, `m5.laminate_teeth`, `m5.antiplane_reduction`,
   `m5.monitor_equilibrium`), `test_m5_bounds.cxx` (`m5.hs_bounds`,
   `m5.contrast_1e4`, `m5.classical_negative_control`, `m5.symmetry`,
   `m5.mean_strain`), `test_m5_eshelby.cxx` (`m5.eshelby`, `m5.checkerboard`),
-  `test_m5_three_d.cxx`, `test_m5_rank.cxx` (the rank-invariance entries) —
+  `test_m5_three_d.cxx`, `test_m5_rank.cxx` (the rank-invariance entries),
   and, under `ALOUETTE_WITH_MGIS=ON`, `tests/test_m5_mgis.cxx`
   (`mgis.adapter_contract`, `m5.mgis_elastic`, `m5.mgis_conductivity`,
   `m5.nonlinear_laminate`, `m5.newton_quadratic`, `m5.j2_uniaxial`). This
   example prints, the tests assert.
-* `docs/DESIGN_M5_ELASTICITY.md` — §2 the problem and the fixed point; §3(a)
+* `docs/DESIGN_M5_ELASTICITY.md`: §2 the problem and the fixed point; §3(a)
   the symbol tables (and the paper's eq. (24) transposition catch); §3(b) why
   voxel-centred, and the teeth's measured blindness condition; §3(c) the
   Nyquist convention and the kind-independent monitor; §3(d) the C0 midpoint
   and what does not transfer from the scalar stability proof; §3(e)–(f) the
   Eshelby and Hashin–Shtrikman references and the dimension trap; §3(g) the
   MGIS conventions (true tensor shear, the 6×6 tangent, `update`'s verified
-  direction); §5 decisions D1–D14; §6 the full gate table; §9 what M5
+  direction); §5 decisions D1–D14; §6 the full check table; §9 what M5
   explicitly does not do.
 * `include/alouette/homogenization/mechanics/MechanicsCell.h`,
-  `GreenOperator.h`, `LocalLaw.h` — the API and the seam; the MGIS side is
+  `GreenOperator.h`, `LocalLaw.h`, the API and the seam; the MGIS side is
   `include/alouette/materials/MgisLaw.h` (and `MgisProperty.h` for the M4
   thermal consumption, example 12's `--conductivity`).
-* `examples/12_thermal_cell/` — the scalar (M4) sibling: same skeleton, same
+* `examples/12_thermal_cell/`, the scalar (M4) sibling: same skeleton, same
   probe discipline, and the `--conductivity` flag that consumes an MFront
   **material property** where this example consumes a **behaviour**.
 
@@ -455,11 +456,11 @@ optional on a small box (see `examples/README.md`).
 
 Every other example has a Python mirror. This one does not, and that is the
 recorded decision, not an omission: design note **D14** puts the CLI and the
-Python binding *outside* M5's exit gate (the M4-D10 pattern — they follow once
+Python binding *outside* M5's exit check (the M4-D10 pattern, they follow once
 the C++ surface is green). The Python interface also has no analogue of the
 `LocalLaw` seam or `MgisLaw` today, so a mirror would be a different program
 wearing the same name. `examples/README.md`'s index marks the row accordingly;
 when the binding grows the elastic cell, the mirror lands with it (and the
-single `examples.python_smoke` entry will pick it up by glob — it enumerates
+single `examples.python_smoke` entry will pick it up by glob, it enumerates
 `examples/*/*.py`, so a missing mirror is simply not enumerated, never a
 failure).

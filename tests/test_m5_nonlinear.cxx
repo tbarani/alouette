@@ -2,121 +2,13 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m5_nonlinear.cxx
- * \brief The M5 nonlinear gates: `m5.nonlinear_laminate` (the Norton creep
+ * \brief The M5 nonlinear checks: `m5.nonlinear_laminate` (the Norton creep
  *        relaxation through the plain fixed point, against an in-test ODE),
  *        `m5.newton_quadratic` (D13's Newton driver: the quadratic slope, the
  *        linear one-step exactness, the measurable refusals) and
  *        `m5.j2_uniaxial` (the MGIS J2 brick against the closed-form uniaxial
  *        curve).
  * \author Tommaso Barani
- *
- * ONE binary, THREE modes, selected by `argv[1]` -- the three ctest entries
- * wired in `tests/CMakeLists.txt`. Every mode receives the built behaviour
- * library paths as absolute argv (D11's runtime-discovery pin), in the fixed
- * order `<mode> <Elasticity> <Norton> <J2> <ThermalConductivity>`; each mode
- * consumes what it needs (the Newton mode consumes NONE of them: its laws are
- * test-local on purpose, see below). The gate-table rows this file implements
- * are `m5.nonlinear_laminate`, `m5.newton_quadratic` and `m5.j2_uniaxial`
- * (docs/DESIGN_M5_ELASTICITY.md section 6).
- *
- * MODE `laminate`. The design's fixture is a two-layer Norton laminate under
- * the series (x1) unit load, with the transient compared against an in-test
- * ODE integration of the 1D system and the steady series rate analytic
- * (`f_1 A_1 sigma^n + f_2 A_2 sigma^n` at the measured late-time stress;
- * section 6, "stated, not analytic" applies to the transient). THREE MEASURED
- * PREMISES OF THAT FIXTURE ARE NOT EXPRESSIBLE THROUGH THE SHIPPED ADAPTER,
- * and each is recorded here rather than papered over (the runtime probes are
- * in the report; nothing below re-derives them):
- *
- * - **The Norton brick declares NO material properties** (`behaviour().mps`
- *   is empty): every parameter of the brick's form (`epsilon`, `YoungModulus`,
- *   `PoissonRatio`, `RelativeValueForTheEquivalentStressLowerBoundDefinition`,
- *   `K`, `E` (the exponent), `A`, `theta`, ...) became a PARAMETER of the
- *   generated brick, i.e. a value of the process-global TFEL
- *   `ParametersInitializer` -- not a per-point material property. Per-voxel
- *   Norton overrides therefore throw in `MgisLaw` ("declares no material
- *   property ..."), and per-phase `A` contrast is structurally impossible
- *   without per-phase managers (the recorded v2 extension, section 7/D1).
- * - **Parameters are PROCESS-GLOBAL**: `mgis::behaviour::setParameter` writes
- *   through `LibrariesManager` to the library's `<Behaviour>_setParameter`
- *   (verified in MGIS's `Behaviour.cxx`/`LibrariesManager.cxx`). Two `A`
- *   values for two phases cannot coexist in one process.
- * - **`set_applied_strain` is unit-load-only** (`core::cell::unit_load_index`):
- *   a strain RAMP is not expressible, so the held-strain relaxation is the only
- *   realizable history. The design row's "steady rate" is read accordingly: at
- *   the measured late-time equivalent stress, the rate must equal the analytic
- *   flow (the rate-balance gold line below).
- *
- * With the two phases forced to share `A`, the series rate degenerates to
- * `A sigma^n` -- the coefficients `f_1, f_2` still come from the RASTERISED
- * two-layer geometry (the MEASURED fractions discipline, `m5_fixtures.h`;
- * 32+32 voxels of a 64-wide grid) and enter the reference in the design's
- * f-weighted form, so lifting the F2 blocker only changes the two `A` values.
- *
- * `A` is overridden globally (the public `setParameter` API) to put the
- * relaxation time `tau_0 = 1/(3 mu A d_0^{n-1})` at exactly 0.25: the compiled
- * default `A` makes the creep instantaneous at this unit load (measured rate
- * ~4e24). The reference is DERIVED FROM THE BRICK'S OWN BOOKKEEPING (the
- * house rule): its flow is `vp = A (seq/K)^n` with the associated normal
- * `3 dev(s)/(2 seq)`, so for the held-strain triaxial state
- * `sigma = kappa I + diag(2/3, -1/3, -1/3) d`, `seq = d`, incompressible creep
- * gives `d' = -3 mu A (d/K)^n`, whose separable solution is the closed form
- * below. The in-test RK4 integrates the SAME ODE independently (STATED
- * numerical, not analytic) and gates the reference against the closed form.
- *
- * THE THETA = 0.5 START-UP, and the elastic pre-load. The generated brick
- * integrates with `sig = lambda tr(eel + theta deel) I + 2 mu (eel + theta
- * deel)`, and its measured default is `theta = 0.5` (a midpoint rule). On the
- * FIRST pseudo-step the committed state is zero stress, so the midpoint stress
- * is HALF the elastic predictor: the first increment comes out at `2^{-n}` of
- * the continuum one (measured `A mu^n dt` to 0.1 %, i.e. 4.333e-4 against the
- * 0.12742 a full-stress first step would give) and the whole trajectory
- * inherits a ~4.5e-2 relative offset that only decays slowly. The mode
- * therefore PRE-LOADS ELASTATICALLY: one solve with `dt = 1e-12`, committed
- * before the creep loop, puts the law's `s0` exactly on the ODE's initial
- * state (`p = 8.7e-15`, `sigma_11` matching `kappa + 2 mu` to roundoff) and
- * removes a start-up artifact that is a property of the SCHEME, not of the
- * physics being gated. Measured effect: worst trajectory deviation drops from
- * 4.499e-2 to 1.393e-3.
- *
- * MFEM-MGIS / literature cross-validation of this mode was NOT run and is
- * recorded `untested` (design section 9): the reference is the in-test ODE
- * pair above, nothing else.
- *
- * MODE `newton`. The D13 driver's v1 scope, quoted: "The v1 Newton is the
- * HOMOGENEOUS driver: the law's tangent must be constant over the slab ...
- * `m5.newton_quadratic` therefore runs a TEST-LOCAL nonlinear law with the
- * analytic tangent frozen at the reference state (a spatially-constant K with
- * a genuinely nonlinear stress) ... measured 2.36 and 1.94 from amplitude-0.3
- * noise (against the >= 1.9 criterion), with the linear one-step exactness at
- * 1.5e-16 beside it" (design D13 v1 implementability record). The three legs:
- * (i) the multi-step residual slopes of a cubic-in-trace law with the
- * reference-state tangent, gated at the PRE-REGISTERED >= 1.9 over the last
- * iterations above the roundoff floor; (ii) the linear one-step exactness with
- * the built-in `IsotropicLaw` on an off-midpoint reference (`K - C0 != 0`, so
- * the D13 sign bites); (iii) the three refusals -- no tangent (a law with only
- * `stress()` overridden, i.e. the DEFAULT `LocalLaw` tangent policy), a
- * two-region heterogeneous `IsotropicLaw`, and a strain-dependent tangent --
- * each caught and printed, never silently accepted. The converged `C*` of
- * both laws is printed gold-style.
- *
- * MODE `j2`. The MGIS `J2` brick at its compiled defaults (`E = 20000`,
- * `nu = 0.3`, `s0 = 200`, `H = 20000/9`), driven along a monotone uniaxial
- * strain path with the exact closed-form lateral strain
- * (`eyy = -nu sigma/E - p/2`, `p = eps - sigma/E`), every accepted step
- * GOLD-compared against the closed-form elasto-plastic curve
- * (`sigma = (s0 + H eps)/(1 + H/E)` past yield), plus the properties: `p == 0`
- * before yield, monotone stress and `p`, and lateral stresses zero to a
- * roundoff-relative pin (1e-12 of the stress scale; measured 5.05e-14 worst). The
- * strain is driven as the FULL tensor (`eps_xx = eps`, `eps_yy = eps_zz =
- * eyy`), exactly the `mgis.adapter_contract` item (f) protocol, so the two
- * gates compare the same functional.
- *
- * DETERMINISM: the fixtures are deterministic (no randomness, no clock), the
- * tolerances below were pinned from measurement with the margins quoted beside
- * them, and the modes run at np = 1 (the SPMD/rank-invariance discipline is
- * `m5.rank_invariance_*` and `mgis.adapter_contract`'s territory). A failing
- * gate is a finding to report, never to loosen.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -213,7 +105,7 @@ constexpr double kJ2H = 20000.0 / 9.0;
 /// ~20x at the last step, ~3e-4 relative at the first elastic one.
 constexpr double kJ2LateralRoundoff = 1e-12;
 /// A rate-independent behaviour ignores the pseudo-time step; 1.0 is the
-/// adapter gate's own choice and is kept so the two runs are the same run.
+/// adapter check's own choice and is kept so the two runs are the same run.
 constexpr double kJ2Dt = 1.0;
 /// The temperature every behaviour is integrated at (the house value).
 constexpr double kTemperature = 293.15;
@@ -225,11 +117,11 @@ constexpr std::array<double, 8> kJ2Strains = {0.004, 0.008, 0.010, 0.012,
                                               0.016, 0.020, 0.025, 0.030};
 
 /// The `m5.newton_quadratic` pre-registered residual-slope criterion (the
-/// design gate table): the Newton residual's slope must be at least this over
+/// design check table): the Newton residual's slope must be at least this over
 /// the last iterations.
 constexpr double kSlopeFloor = 1.9;
 /// The residual sequence's roundoff floor: slopes involving a residual below
-/// this are excluded from the slope gate (the D13 record's own exclusion).
+/// this are excluded from the slope check (the D13 record's own exclusion).
 constexpr double kRoundoffFloor = 1e-13;
 
 // ---------------------------------------------------------------------------
@@ -558,7 +450,7 @@ class NoTangentLaw final : public LocalLaw {
 // ---------------------------------------------------------------------------
 
 /**
- * \brief The Norton creep-relaxation gate (see the file header for the
+ * \brief The Norton creep-relaxation check (see the file header for the
  *        measured premise deviations F1/F2/F3, the theta = 0.5 discovery, and
  *        the elastic pre-load).
  *
@@ -712,7 +604,7 @@ int run_laminate(const std::string& norton_lib) {
 // ---------------------------------------------------------------------------
 
 /**
- * \brief The D13 Newton-driver gate: the quadratic slope, the linear one-step
+ * \brief The D13 Newton-driver check: the quadratic slope, the linear one-step
  *        exactness, the three refusals (see the file header).
  *
  * \return The number of failed checks.
@@ -756,7 +648,7 @@ int run_newton() {
     // The one-step exactness: from the noisy start the Newton step lands on
     // the exact solution, so the first ratio is a roundoff ratio (measured
     // 1.5e-16). The second step's ETA is at the double-precision floor and its
-    // ratio is not a contraction factor -- gated in ABSOLUTE terms instead
+    // ratio is not a contraction factor -- checked in ABSOLUTE terms instead
     // (a ratio of two roundoff numbers is meaningless; measured 2.9e-17).
     failures += gold::check_le("newton.linear_one_step_factor", eta[1] / eta[0],
                                1e-12);
@@ -819,9 +711,9 @@ int run_newton() {
         min_slope = std::min(min_slope, p);
       }
       std::printf("  [newton] slope n=%d r=%.3e p=%.4f%s\n", n, r[n], p,
-                  above_floor ? "" : "  (roundoff floor, not gated)");
+                  above_floor ? "" : "  (roundoff floor, not checked)");
     }
-    std::printf("  [newton] slope gate: min over the above-floor slopes = "
+    std::printf("  [newton] slope check: min over the above-floor slopes = "
                 "%.4f (pre-registered >= %.2f)\n", min_slope, kSlopeFloor);
     failures += gold::check_le("newton.quadratic_slope_margin",
                                kSlopeFloor - min_slope, 0.0);
@@ -889,7 +781,7 @@ int run_newton() {
 // ---------------------------------------------------------------------------
 
 /**
- * \brief The J2 uniaxial gate: the monotone strain path, every accepted step
+ * \brief The J2 uniaxial check: the monotone strain path, every accepted step
  *        against the closed-form elasto-plastic curve (see the file header).
  *
  * \param j2_lib The built J2 behaviour library path.

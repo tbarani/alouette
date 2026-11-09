@@ -4,26 +4,6 @@
  * \file Checkpoint.cxx
  * \brief Parallel-HDF5 checkpoint write and read.
  * \author Tommaso Barani
- *
- * One file, written with H5Pset_fapl_mpio: root attributes for the metadata
- * (nx/ny/nz, lx/ly/lz, time, model, n_fields, `field_name_<i>`), then one
- * dataset per field named u0, u1, ... with the GLOBAL shape (nz, ny, nx) in C
- * order -- the last axis is the field's own contiguous axis, so no transpose is
- * needed. Each rank selects its own hyperslab, which is what makes a checkpoint
- * written on one rank count readable on another.
- *
- * Every HDF5 identifier is owned by H5Id (RAII): a checkpoint path that throws
- * halfway through must not leak handles.
- *
- * Read validates the metadata, the model name, grid extents, domain lengths,
- * field count, slab shape and each dataset's own rank/shape, so a mismatched
- * restart is an error rather than a silently wrong run. The model check runs
- * BEFORE any dataset is read, and datasets are staged in buffers the reader
- * owns and copied over the caller's fields only after all reads succeeded: a
- * refused restart never mutates the solver's state (audit F09). Attributes are
- * shape- and type-checked before every H5Aread and datasets are validated
- * independently of the root attributes, so a malformed file is refused rather
- * than read past a scalar (audit F08).
  */
 #include "alouette/io/Checkpoint.h"
 
@@ -346,7 +326,7 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   // deterministic across the communicator: either every rank throws, or none
   // does, and no rank skips a collective H5Fcreate/H5Dwrite alone. This is the
   // write-side counterpart of `read_checkpoint`'s file-metadata decisions, and
-  // it is deliberately NOT converted to a coordinated gate: a caller that
+  // it is deliberately NOT converted to a coordinated check: a caller that
   // hands different grids or fields to different ranks has broken the SPMD
   // contract itself (the same boundary the read side records). The HDF5 calls
   // below are collective, so the validations above them must come first -- as
@@ -563,7 +543,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   // H5Dread, and it sits AFTER the structural checks on purpose: for a file
   // that is both the wrong model AND structurally incompatible (a different
   // field count), the structural defect is the more specific report, and the
-  // m8 checkpoint gate pins that ordering. An empty recorded name means the
+  // m8 checkpoint test pins that ordering. An empty recorded name means the
   // file predates this field and is accepted.
   if (!info.model.empty() && !expected_model.empty() &&
       info.model != expected_model) {

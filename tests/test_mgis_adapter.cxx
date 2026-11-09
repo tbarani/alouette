@@ -2,102 +2,12 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_mgis_adapter.cxx
- * \brief The M5 adapter-contract gate `mgis.adapter_contract`: the
+ * \brief The M5 adapter-contract check `mgis.adapter_contract`: the
  *        MFront/MGIS adapter (`materials::MgisLaw`, `materials::MgisProperty`)
  *        pinned against the checked-in behaviours -- the measured
  *        conventions, the borrowed-buffer facts, the s0/s1 discipline and
  *        every refusal, each named.
  * \author Tommaso Barani
- *
- * ONE binary, one gate; the four behaviour-library paths arrive as absolute
- * argv (D11's runtime discovery: `<Elasticity> <Norton> <J2>
- * <ThermalConductivity>`), wired in `tests/CMakeLists.txt` under
- * `ALOUETTE_WITH_MGIS=ON`. The section order follows
- * docs/DESIGN_M5_ELASTICITY.md section 6 (`mgis.adapter_contract`) and the
- * adapter smoke test it transcribes: the 2026-10-16 scratch run measured
- * every fact pinned below against tfel 5.2.0-dev (git ff0959ece) / MGIS
- * master, and this gate is that measurement's permanent cover.
- *
- * WHAT THE SLAB IS. A NON-CUBIC 4x3x2 = 24-point slab, deliberately: the
- * manager's spans are point-major in the Field's own x-fastest (k, j, i)
- * order, and with extent 3 != 2 != 4 a permuted traversal lands on a
- * different value, so the point-for-point repack check and the per-voxel
- * material fields have teeth (a phase split alone is blind to the j/k
- * order). The material property fields vary in ALL THREE indices
- * (`young = 150e9 + 1e9 i + 1e8 j + 1e7 k`, `nu = 0.25 + 0.02 i + 0.002 j +
- * 0.0002 k`), and the strain components carry a small per-voxel ramp on top
- * of their uniform base, for the same reason.
- *
- * THE PINNED CONVENTIONS (section (a)/(b), the two-phase fixture):
- *  - one manager, 1:1: `manager.n == 24` IS the slab size; the integration
- *    points ARE the voxels;
- *  - the Tridimensional strides are 6/6/36 (measured); `gradients.size() ==
- *    n*6`, `thermodynamic_forces.size() == n*6`, `K.size() == n*36`;
- *  - the spans are BORROWED storage: `gradients.data()`, `forces.data()` and
- *    `K.data()` are stable across calls (no reallocation, no copy between
- *    the repack and the integration), and `manager.s1.gradients` equals the
- *    strain Fields point-for-point;
- *  - `K` is LAZY: `manager.K.size() == 0` until the first
- *    consistent-tangent call allocates it (measured; the constructor's
- *    `update()` zeroes the tangent state without allocating the span);
- *  - the stress round trip matches hand `lambda, mu` on every voxel
- *    (worst relative deviation measured 1.4e-16 at 4x4x4 and
- *    `< 1e-15` here -- the pin `kRoundTripTol` keeps 100x headroom);
- *  - `sigma_xy = 2 mu eps_xy` on BOTH phases (TRUE tensor shear, never
- *    doubled) and `K[0] = lam + 2 mu`, `K[1] = lam`, `K[21] = 2 mu` on
- *    EVERY voxel;
- *  - `Temperature` is an external state variable the adapter must SET: the
- *    manager's `s1.external_state_variables["Temperature"]` holds exactly
- *    the configured value (measured: the scalar `FieldHolder`).
- *
- * SECTION (c)/(d)/(e) -- the RESTART DISCIPLINE. Every `stress()` call
- * integrates FROM s0 (within one cell solve the iterates are candidate
- * strains for the same step, so state must not accumulate): an A-B-A strain
- * sequence reproduces the stress and the internal state BITWISE.
- * `commit()` -- `mgis::behaviour::update`, whose VERIFIED direction s0 <- s1
- * contradicts the upstream header comment (an upstream documentation defect,
- * design note section 3(g)-v) -- advances the state strictly: the
- * equivalent viscoplastic strain grows and the stress relaxes only AFTER a
- * commit. The Norton creep increment scales with dt (ratio measured
- * 1.999696053 for dt -> 2 dt; the gate pins |ratio - 2| < 0.1, i.e. 5 %).
- *
- * SECTION (f) -- the hypothesis map, and one FINDING. Through the public
- * `MgisHypothesis` enum only Tridimensional and PlaneStrain are reachable,
- * and both load successfully on all three checked-in BEHAVIOUR libraries
- * (measured). The hypothesis-specific MGIS load failure -- a library that
- * does not export the symbol for a hypothesis, here `J2_PlaneStress` -- is
- * therefore NOT reachable through the adapter with the checked-in
- * libraries; the direct `mgis::behaviour::load(J2, PlaneStress)` probe
- * below pins the failure class itself (MGIS's own message, which
- * `load_behaviour_or_throw` wraps with both paths named). Reported as a
- * finding: the design row's "unsupported hypothesis refused" is covered by
- * the missing-library/missing-behaviour refusals below plus this direct
- * probe, not by a public-enum case.
- *
- * SECTIONS (g)/(h) -- the REFUSALS, each named, caught and printed: a
- * missing library, a missing behaviour, a MaterialLaw library passed as a
- * behaviour, an unknown material-property name, a property field whose
- * extents are not the slab's, a non-physical time step (constructor and
- * `set_time_step`), a non-finite strain, and the Elasticity boundary: the
- * behaviour declares YoungModulus/PoissonRatio WITHOUT defaults, so an
- * EMPTY property map constructs fine and the FIRST INTEGRATION throws
- * ("no variable named 'YoungModulus' declared") -- a documented upstream
- * boundary (MFront does not check at load), recorded rather than hidden.
- * Tridimensional/PlaneStrain are the Wald. The MgisProperty side adds the
- * STRICT out-of-bounds policy and the per-call status check the design row
- * assigns to this gate (a T outside the declared [250:350] is refused with
- * status -1 and the property's own bounds message; an undeclared input key
- * and an empty map are refused by name).
- *
- * SECTION (i) -- PlaneStrain, the 4-component world. Strides 4/4/16, order
- * (xx, yy, zz, xy); `eps_zz` is FREE inside MGIS (the law integrates
- * whatever it is handed -- `sigma_zz` responds through the trace AND through
- * 2 mu eps_zz; pinning `eps_zz = 0` is the CELL's generalized-plane-strain
- * job, design note section 2), the K block maps onto the (0..3)x(0..3)
- * corner and everything touching the anti-plane axes is zero, and a
- * NON-ZERO anti-plane strain (xz/yz) is refused loudly: MGIS's PlaneStrain
- * hypothesis cannot express those components -- a permanent hypothesis
- * limitation (design note section 9), not a bug.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -261,7 +171,7 @@ std::map<std::string, alouette::Field<double>> uniform_elastic_properties() {
 }
 
 /// The manager's internal-state-variable value `name` at point `point`
-/// (Norton/J2 gates: the equivalent viscoplastic/plastic strain).
+/// (Norton/J2 checks: the equivalent viscoplastic/plastic strain).
 /// \param law   The adapter (its manager is read).
 /// \param name  The ISV's MGIS name.
 /// \param point The integration point (voxel, x-fastest order).
@@ -308,7 +218,7 @@ double temperature_esv(const alouette::materials::MgisLaw& law) {
   return std::numeric_limits<double>::quiet_NaN();
 }
 
-/// A single boolean gate: print on failure, count it in the caller.
+/// A single boolean check: print on failure, count it in the caller.
 ///
 /// Every numeric check goes through gold::check / gold::check_abs (computed
 /// AND reference printed); this helper carries only the conditions that have
@@ -325,7 +235,7 @@ int check(bool ok, const std::string& what) {
   return 0;
 }
 
-/// Run a body that MUST throw, print the refusal, and gate its message.
+/// Run a body that MUST throw, print the refusal, and check its message.
 ///
 /// \param what   The refusal's name (printed).
 /// \param needle A substring the message MUST carry (the measured message
@@ -884,7 +794,7 @@ int run_refusals(const std::string& elasticity_lib,
 /**
  * \brief Section (h): the STRICT out-of-bounds policy and the per-call
  *        status check on MgisProperty (the design row assigns them to this
- *        gate; `m5.mgis_conductivity` exercises the same policy inside its
+ *        check; `m5.mgis_conductivity` exercises the same policy inside its
  *        matrix story).
  *
  * \param conductivity_lib The ThermalConductivity library path (argv).

@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_interpolation.cxx
- * \brief The stage-2 gate: exact fixtures, pure phases, pair counting, the
+ * \brief The stage-2 check: exact fixtures, pure phases, pair counting, the
  *        force against the energy it must descend, and the refusals.
  * \author Tommaso Barani
  *
@@ -145,7 +145,7 @@ std::vector<double> interaction_table(std::size_t count,
 
 /// The pointwise Helmholtz density, assembled independently of the STAGE-2
 /// kernel: the reference barrier is hand-written here, and the species
-/// Helmholtz densities come from the stage-1 kernel, which is gated
+/// Helmholtz densities come from the stage-1 kernel, which is checked
 /// separately against hand-written parabolas and the Legendre identity.
 /// (Re-transcribing the thermodynamics here would be a SECOND copy of it,
 /// and two copies are two chances to disagree.)
@@ -214,7 +214,7 @@ CompositePoint evaluate(const std::vector<double>& eta,
 }  // namespace
 
 /**
- * \brief The stage-2 gate: the switching weight, the barrier and the force.
+ * \brief The stage-2 check: the switching weight, the barrier and the force.
  * \return 0 when every check passed, 1 on the first failure.
  */
 int main() {
@@ -287,8 +287,8 @@ int main() {
     // ---- G1b: the derivative buffers are WRITTEN, not accumulated -------
     // The kernel once accumulated into dbarrier_deta, and the model passed
     // an UNINITIALIZED stack array, so the order-parameter force carried
-    // the previous cell's derivative. This gate missed it, because it
-    // pre-zeroed its buffers and the stage-3 gates freeze the order
+    // the previous cell's derivative. This check missed it, because it
+    // pre-zeroed its buffers and the stage-3 checks freeze the order
     // parameters. The regression pre-fills them with NaN: a kernel that
     // accumulates produces a non-finite result and refuses, a kernel that
     // writes produces the correct numbers.
@@ -308,10 +308,10 @@ int main() {
       close(dbarrier[1], -133.0 / 270.0, 2e-14, "G1b dB_1 written");
       close(state.barrier, 2501.0 / 12960.0, 2e-14, "G1b barrier");
       // The COMPOSITE kernel's outputs too. Every other call site in this
-      // gate goes through helpers that PRE-ZERO their buffers, so an
-      // accumulate regression in the composite's force would pass this gate
+      // check goes through helpers that PRE-ZERO their buffers, so an
+      // accumulate regression in the composite's force would pass this check
       // and surface only in the stage-3 assembly check, a different binary.
-      // The NaN prefill turns it into a same-gate failure.
+      // The NaN prefill turns it into a same-check failure.
       {
         std::vector<double> h_nan(2, nan);
         std::vector<double> db_nan(2, nan);
@@ -487,7 +487,7 @@ int main() {
       const auto point = evaluate(eta, gamma, coeff, c_gas, c_vacancy);
       // The spurious term is PREDICTED, not read from the kernel. The
       // kernel's own `mu_h` would make the comparison a tautology: `mu_h`
-      // cancels out of both sides, so a wrong `mu_h` would pass this gate.
+      // cancels out of both sides, so a wrong `mu_h` would pass this check.
       // The prediction differentiates the chemical potential in h at fixed
       // c -- the DEFINITION of mu_h, but through the mu assembly rather than
       // through the derivative machinery.

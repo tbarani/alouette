@@ -5,24 +5,6 @@
  * \brief Visualization demo: runs binary Cahn-Hilliard spinodal decomposition and
  *         writes a ParaView time series.
  * \author Tommaso Barani
- *
- * Writes out_spinodal/spinodal_f0.pvd + one frame per snapshot, covering
- * homogeneous noise -> spinodal amplification -> phase separation ->
- * coarsening. Run it, then:
- *
- *   paraview out_spinodal/spinodal_f0.pvd
- *
- * The post-processing goes through io/Output.h (OutputSeries): this file names
- * the label, the directory and the fields, and the writer handles the file
- * layout, the frame numbering and the collector.
- *
- * This is an output-producing test, not a numerical gate: it asserts that the
- * frames exist and that the payload round-trips to in-range values. An earlier
- * revision of the writer emitted a malformed appended-binary block that
- * ParaView refused to open while the then-existing marker-only test still
- * passed -- hence the value-level round-trip below.
- *
- * Reference: docs/DEVELOPMENT_PLAN.md §5 (stabilized semi-implicit), §9.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

@@ -5,11 +5,6 @@
  * \brief The fission-gas model: the assembly of the generated kernels into
  *        the framework's operator.
  * \author Tommaso Barani
- *
- * The thermodynamics are generated (tools/codegen_fission_gas_thermodynamics.py
- * and tools/codegen_fission_gas_interpolation.py); this file only wires them
- * into the interface of `Model`. The design is
- * docs/DESIGN_FISSION_GAS_PDE.md.
  */
 #include "alouette/models/FissionGas.h"
 

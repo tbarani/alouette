@@ -3,11 +3,11 @@
 # Copyright 2026 Tommaso Barani
 r"""
 \file cli_reproduction.py
-\brief M8.1 gate 3 (`m8.cli_reproduction`): a Python driver reproduces one
+\brief M8.1 check 3 (`m8.cli_reproduction`): a Python driver reproduces one
        C++ CLI run of the same declaration.
 \author Tommaso Barani
 
-The contract's M8 exit gate is "a Python script reproduces one C++ CLI run";
+The contract's M8 exit check is "a Python script reproduces one C++ CLI run";
 this test is that comparison. It runs the real CLI as a subprocess
 (`phase_field_run --model free_energies/mms_ch.json --steps 100 --dt 0.01`),
 parses the Lyapunov functional and the field-0 mean it prints, drives the
@@ -15,13 +15,13 @@ identical problem through the binding, and compares.
 
 Why `mms_ch` with a uniform 0.3. A uniform field is an EXACT steady state of
 plain Cahn-Hilliard (`grad mu == 0` identically), so a plain-CH uniform IC
-would make this gate pass vacuously however wrong the transfer layer was.
+would make this check pass vacuously however wrong the transfer layer was.
 `mms_ch` carries a manufactured source (`exp(-t) sin(x) sin(y)` plus its
 cubic companion term), which drives non-trivial, dt-sensitive dynamics from a
 uniform state. The declaration gains a CLI-consumed `initial_condition`
 block; like `_comment` in gp_fixture.json it never reaches codegen, and
 `scripts/check_codegen_baseline.sh` pins that. A non-stationarity guard
-asserts the state actually moved, so the gate cannot degenerate again.
+asserts the state actually moved, so the check cannot degenerate again.
 
 Why the relative 1e-11 tolerance. It is NOT physics and NOT a scheme
 comparison: both sides run the identical arithmetic in the same C++ core
@@ -33,9 +33,9 @@ non-identical arithmetic is the summation order of the reductions
 machine-epsilon relative, orders of magnitude below this bound.
 
 The energy curve is written to `<tmp>/energy.csv` as an artifact for
-inspection; it is NOT gated. The gate is the live CLI-vs-Python comparison.
+inspection; it is NOT checked. The check is the live CLI-vs-Python comparison.
 
-Serial gate: ctest registers it without mpirun, and the CLI subprocess must
+Serial check: ctest registers it without mpirun, and the CLI subprocess must
 start as a fresh 1-rank MPI singleton rather than join the caller's job, so
 the test skips at `size() > 1`. Parallel coverage is
 `m8.rank_invariance_{1,2,4}`.
@@ -79,7 +79,7 @@ SAMPLE_EVERY = 10    # energy-curve sampling interval, in steps
 # is still tighter than any scheme-level tolerance could be.
 REL_TOL = 1e-11
 
-# The gate must not be vacuous: the manufactured source has to move the
+# The check must not be vacuous: the manufactured source has to move the
 # state away from the uniform IC by a macroscopic amount.
 NONSTATIONARY_MIN = 1e-6
 
@@ -140,7 +140,7 @@ def drive_python_mirror(csv_path):
 
 
 class CliReproductionTest(unittest.TestCase):
-    """M8.1 gate 3: Python reproduces the C++ CLI run, end to end."""
+    """M8.1 check 3: Python reproduces the C++ CLI run, end to end."""
 
     def _parse_cli_value(self, stdout, pattern, what):
         """Parse one `%.12g` value out of the CLI's stdout, or fail loudly."""
@@ -152,7 +152,7 @@ class CliReproductionTest(unittest.TestCase):
         return float(m.group(1))
 
     def _assert_rel(self, what, computed, reference):
-        """Print computed vs reference (house style) and gate their relative
+        """Print computed vs reference (house style) and check their relative
         difference. Returns the relative difference."""
         rel = abs(computed - reference) / max(abs(reference),
                                               sys.float_info.min)
@@ -173,7 +173,7 @@ class CliReproductionTest(unittest.TestCase):
         if not cli.is_file():
             self.fail(f"CLI binary not found: {cli}")
 
-        # Pin the fixture assumptions this gate is defined on.
+        # Pin the fixture assumptions this check is defined on.
         spec = json.loads(MODEL_JSON.read_text(encoding="utf-8"))
         self.assertNotIn(
             "grid", spec,
@@ -183,7 +183,7 @@ class CliReproductionTest(unittest.TestCase):
             spec.get("initial_condition", {}).get("phi"),
             {"kind": "uniform", "value": PHI0},
             "the mms_ch fixture's uniform initial_condition changed; this "
-            f"gate is defined on phi = {PHI0}")
+            f"check is defined on phi = {PHI0}")
 
         # ---- the C++ side: the real CLI ----------------------------------
         # A scratch directory for --out: the CLI always constructs its
@@ -208,7 +208,7 @@ class CliReproductionTest(unittest.TestCase):
         if alouette.size() != 1:
             alouette.finalize()
             self.skipTest(
-                "m8.cli_reproduction is the serial gate (ctest registers it "
+                "m8.cli_reproduction is the serial check (ctest registers it "
                 "without mpirun); the CLI subprocess would join the caller's "
                 "MPI job. Parallel coverage: m8.rank_invariance_{1,2,4}")
         csv_path = tmp / "energy.csv"
@@ -224,7 +224,7 @@ class CliReproductionTest(unittest.TestCase):
             max_dev, NONSTATIONARY_MIN,
             f"the manufactured source did not move the state "
             f"(max|phi - {PHI0}| = {max_dev:.6e} <= {NONSTATIONARY_MIN:g}): "
-            "the gate would be vacuous -- fix the fixture/dt, do not weaken "
+            "the check would be vacuous -- fix the fixture/dt, do not weaken "
             "this guard")
         print(f"energy curve artifact: {csv_path} "
               f"({STEPS // SAMPLE_EVERY} rows: step,time,F)")

@@ -4,30 +4,6 @@
  * \file test_io_derived_field.cxx
  * \brief Derived fields in the frames: `mu` must be present, correct, and FRESH.
  * \author Tommaso Barani
- *
- * Spec decision D2. A grand-potential model evolves the COMPOSITION and
- * recovers the chemical potential from it, so `mu` is not a solver field:
- * `OutputSeries::add()` cannot take it, and before this it was simply absent
- * from every frame. The one quantity a grand-potential run most needs to look at
- * could not be seen in ParaView at all.
- *
- * Three things are checked, and the third is the one that matters:
- *
- *   1. the array is IN the file, under its own name, alongside the fields;
- *   2. its VALUES are right -- compared cell by cell against
- *      `Model::chemical_potential(phi, c)`, evaluated independently here;
- *   3. it is REFRESHED between frames. A derived field is computed, not stored,
- *      so the obvious implementation -- register a caller-owned buffer and let
- *      the caller remember to refill it -- writes a STALE array the moment
- *      anyone forgets. A stale array is indistinguishable from a physical one
- *      in ParaView. `OutputSeries` owns the buffer and refills it inside
- *      `write()`, and frame 1 is checked against frame 1's state, so a stale
- *      frame-0 buffer fails.
- *
- * The file is parsed as the ASCII payload it is. That is not the independent
- * check -- `scripts/verify_vti.sh` is, with the real VTK reader, and it now
- * checks that EVERY declared array comes back rather than only the active
- * scalars. This test checks the numbers.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

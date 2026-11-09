@@ -5,42 +5,6 @@
  * \brief FftBackend: abstract real-to-complex Fourier transform interface over
  *        a 3D box (full c2c spectrum or the Hermitian r2c half along x).
  * \author Tommaso Barani
- *
- * The interface is 3D; a 2D problem is Nz = 1 (a single plane), exactly as
- * heFFTe models it (`heffte::fft2d` is an alias of `heffte::fft3d`). The 2D
- * factories `make_heffte_backend_2d_c2c` and `make_heffte_backend_2d_r2c` are
- * kept and forward with Nz = 1.
- *
- * Two transform kinds exist behind the same box-based interface:
- *
- *   * C2C: the full complex spectrum, so the spectral box has the SAME shape
- *     as the real box (`outbox_low() == inbox_low()`,
- *     `size_outbox() == size_inbox()`). A real field is embedded as a complex
- *     one with zero imaginary part; the backend does that embedding internally
- *     (see forward()).
- *   * R2C: the Hermitian half spectrum along the fast axis x. The real input
- *     is `(Nx, Ny, Nz)` and the spectral output is `(Nx/2+1, Ny, Nz)` in
- *     GLOBAL index space: x is never split, so every rank owns the full
- *     outbox x-range and `outbox_low() == inbox_low()` still holds. The stored
- *     modes are `kx = 0 … floor(Nx/2)`; for even `Nx` the last one is the
- *     self-conjugate Nyquist column.
- *
- * The forward transform is UNNORMALISED and the inverse carries the full
- * 1/(Nx*Ny*Nz) normalisation of the REAL box, so the round trip is exact and
- * Parseval holds under that convention (pinned by fft.roundtrip and
- * fft.r2c_roundtrip).
- *
- * Parseval/spectral-L2 weights: for a c2c spectrum every mode is stored once
- * (weight 1 everywhere); for an r2c half spectrum the Hermitian pair
- * `U(-k) = conj(U(k))` is stored once, so a full-spectrum sum is the stored
- * sum with weight 1 on the self-conjugate set (`kx = 0`, and `kx = Nx/2` for
- * even `Nx`) and weight 2 on every other stored mode. Never double the Nyquist
- * column: it is stored and weighted once. `half_axis()` names which rule
- * applies.
- *
- * All methods take raw pointers because heFFTe (and FFTW) work with
- * contiguous buffers; callers pass `Field<T>::data()`. This header has no
- * backend dependency.
  */
 #pragma once
 

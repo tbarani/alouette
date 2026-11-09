@@ -5,32 +5,6 @@
  * \brief Anderson acceleration (AA(m)) for fixed-point iterations on
  *        distributed Fields, with the Gram matrix reduced globally.
  * \author Tommaso Barani
- *
- * The accelerator is PHYSICS-AGNOSTIC: it operates on a user-supplied list of
- * Field<double> (the iterate, one entry per axis) plus the same-shape residual
- * Field<double>. It owns the history buffers and the small least-squares
- * solve; the driver owns the per-iteration cost (the FFT, the pointwise
- * product, ...). This is the piece M4 and M5 contractually share (the plan
- * names Anderson for both M4's `div(flux)` and M5's `div τ`), so it lives in
- * core/, the module both siblings depend on; the dependency DAG stays
- * `core -> fft -> models|thermal|mechanics -> ...`.
- *
- * The Gram matrix <f_a, f_b> is a GLOBAL inner product over the full grid
- * (house rule 8: not per-rank). The driver calls step() each iteration, which
- * (a) copies the proposed iterate and the residual into the history, and
- * (b) when the history is full, solves the CONSTRAINED least squares
- *
- *   min_alpha  || sum_j alpha_j f_j ||^2  s.t.  sum_j alpha_j = 1
- *
- * over the most recent m residuals and writes the next iterate as the
- * corresponding combination of the stored g(x) values:
- *
- *   x^{k+1} = sum_j alpha_j g(x_j) .
- *
- * For m = 5 the (m+1) x (m+1) KKT system is solved by Gaussian elimination
- * in double; a 5 x 5 system is far from the conditioning danger zone. History
- * is restarted on stagnation (the supplied residual norm did not decrease)
- * and on demand via reset().
  */
 #pragma once
 

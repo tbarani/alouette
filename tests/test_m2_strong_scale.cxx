@@ -2,19 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_strong_scale.cxx
- * \brief M2 gate 3: strong scaling 1 -> 8 ranks on this machine.
+ * \brief M2 check 3: strong scaling 1 -> 8 ranks on this machine.
  * \author Tommaso Barani
- *
- * HONEST SCOPE. This box has 4 physical cores (8 hyperthreads), so "1 -> 8
- * cores" is really 1 -> 4 cores plus hyperthread contention. The test reports
- * the measured speedups and only gates the part that is physically meaningful
- * here (real speedup up to the physical core count). The plan's
- * thousands-of-cores weak-scaling gate cannot be measured on this hardware and
- * is explicitly NOT claimed.
- *
- * Structure: argv[1] == "worker" runs the timed workload under mpirun;
- * otherwise this program is the driver, shells out to mpirun for each rank
- * count, and reports the table.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -129,7 +118,7 @@ int main(int argc, char** argv) {
                 100.0 * sp / ranks[i]);
   }
 
-  // Gate: real speedup must exist up to the physical core count. Beyond that
+  // Check: real speedup must exist up to the physical core count. Beyond that
   // we are on hyperthreads and no claim is made.
   const double sp2 = times[0] / times[1];
   const double sp4 = times[0] / times[2];
@@ -147,7 +136,7 @@ int main(int argc, char** argv) {
   if (rc == 0) {
     std::printf(
         "PASS: M2 strong scaling has real speedup up to the physical core "
-        "count (this box: 4 cores / 8 hyperthreads; the >=1024-rank gate is "
+        "count (this box: 4 cores / 8 hyperthreads; the >=1024-rank check is "
         "not measurable here and is not claimed)\n");
   }
   return rc;

@@ -5,43 +5,6 @@
  * \brief The C++ anchor for `fission_gas.python`: the reference state the
  *        Python binding must reproduce byte for byte.
  * \author Tommaso Barani
- *
- * This is a HELPER binary, not a ctest gate of its own. It drives the
- * hand-written `FissionGas` model through exactly the call sequence the
- * Python binding exposes -- the same parameters, the same grid, the same
- * deterministic initial condition, 20 steps, the derived fields -- and writes
- * the initial and final states as bare doubles in the GLOBAL (Nz, Ny, Nx)
- * C order, plus the diagnostics as C99 hexfloat (`%a`, parsed on the Python
- * side with float.fromhex). The comparison lives in
- * tests/python/fission_gas_equivalence.py (ctest `fission_gas.python`); that
- * comparison IS the gate.
- *
- * WHY THIS ANCHOR EXISTS. The binding adds no arithmetic: every double that
- * crosses the Python boundary is a memcpy (the zero-copy view, set_field, the
- * raw dump), and the solver, model and FFT layers are the same C++ objects in
- * the same sequence. So a serial Python run must agree BIT FOR BIT, not
- * merely closely. The transfer risks the gate exists for are the constructor
- * surface this binding adds: the interaction TABLE (row-major, phases x
- * phases), the two species' eight parabola parameters, and the reference
- * diffusivity's None-means-follow-D default. A tolerance would hide exactly
- * those, so there is none.
- *
- * THE PINNED CONFIGURATION. The stage-3 gate's nondimensional set: phases 3
- * (the bubble and two grains), m = kappa = Va = 1, curvatures 1 and 4,
- * equilibria 0 and 1/2, D = D_ref = 1, L = 1, S = 0.25, the interaction
- * table 0.11 / 0.22 / 0.33 (three distinct PAIR values, so a mis-paired or
- * wrongly listed table changes the force; the model refuses an asymmetric
- * table, so a transpose is not the risk this fixture covers), a nonzero
- * production on both species (so the density path and the (1 - h) weighting
- * are exercised), 32x32 on L = 2 pi, dt = 0.01, 20 steps.
- *
- * REDUCTION DEFINITIONS (normative; the Python side reproduces them with the
- * same loop order and plain float addition, never numpy's pairwise sum):
- *   F    = solver.lyapunov()
- *   mean = (sum u) / (Nx*Ny*Nz), accumulated for k, then j, then i
- *          (i fastest), over the LOCAL extents -- np = 1 only, guarded.
- *
- * Usage: test_fission_gas_anchor `<out_dir>`
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -164,7 +127,7 @@ int main(int argc, char** argv) {
 
     // The IC, so Python does not have to reproduce the transcendental
     // functions bit for bit: the state is DATA, and the transfer is what the
-    // gate tests.
+    // check tests.
     {
       std::ofstream out(dir / "ic.bin", std::ios::binary);
       for (int a = 0; a < kFields; ++a) write_field(out, solver.field(a));

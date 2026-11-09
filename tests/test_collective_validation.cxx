@@ -2,49 +2,12 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_collective_validation.cxx
- * \brief F07 (docs/CODE_AUDIT_2026-10-18.md): rank-local pre-collective
+ * \brief F07 (the 2026-10-18 audit): rank-local pre-collective
  *        refusals become uniform, catchable ones -- pinned on
  *        `PhaseFieldMap::compute` and its constructor at np = 1 and np = 2,
  *        plus the F07b output-path conversions (`OutputSeries`' rank-0 mkdir
  *        and its per-rank derived-refresh Booleans).
  * \author Tommaso Barani
- *
- * THE TOOTH IS np = 2, and the shape of the tooth is a NaN on exactly ONE
- * rank. Pre-fix, the failing rank threw out of its local scan while its peer
- * walked into `fft_->forward` -- a collective: the peer blocks inside heFFTe
- * and the job hangs, or aborts with no rank naming the cause. The F07 gate
- * (`alouette::core::collective_failure`) reduces the local verdict BEFORE the
- * collective, so every rank receives the first failing rank's message and
- * throws its own `std::invalid_argument` in lockstep. The cases below plant
- * the fault on exactly one rank and require EVERY rank to catch it, with the
- * message naming the culprit.
- *
- * CASES 6 and 7 are the F07b micro-lane (the output path). Case 6 is the same
- * shape one path over: `OutputSeries`' constructor runs `create_directories`
- * on rank 0 ONLY, and its failure is filesystem-dependent (a bad `--out` at
- * np > 1 is a real, user-reachable hang) -- pre-fix rank 0 refused while its
- * peers blocked in the constructor's `MPI_Barrier`. Case 7 plants the
- * analogous fault inside `write()`: a derived-field provider returning false
- * on exactly ONE rank, where the peers would enter the .pvti writer's
- * collective exchange. Both must refuse cleanly on EVERY rank, naming the
- * failing rank, before any frame is written.
- *
- * THE `nan` MODE runs case 2 alone. It is the step-1 capture lane of the fix:
- * against the unfixed library it hangs (rank 0 refuses locally while rank 1
- * enters the FFT), and the caller brackets it with `timeout` -- the ctest
- * entries' TIMEOUT is the same backstop. Every line is printed rank-tagged
- * and FLUSHED, so a hang's capture shows exactly how far each rank got.
- *
- * THE FIXTURE (the defence of case 1's counts). `phi = 0.5 + 0.25 sin(2 pi x
- * / L)`, x-dependent only, so: it is a pure Fourier mode (the sampled
- * spectral gradient equals the analytic one exactly -- no aliasing), the band
- * `(c1, c2) = (0.3, 0.7)` is a proper subset of the 64x64 grid (the strict
- * predicate has teeth on both sides), the sub-floor fallback provably cannot
- * fire (the analytic minimum `|grad phi|` over the band is ~1.2e-3, seven
- * decades above the pinned 1e-10 floor -- recomputed here from the fixture's
- * own formula, asserted), and the band count is a genuine GLOBAL reduction:
- * at np = 2 each rank recovers HALF of it, so a per-rank monitor is caught by
- * the `band_voxels != local recount` check.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -73,11 +36,11 @@ using alouette::SpectralGrid;
 using alouette::homogenization::composite::InterfaceGeometry;
 using alouette::homogenization::composite::PhaseFieldMap;
 
-/// The global grid of every case (the M6 gates' 64x64, h = 1 box).
+/// The global grid of every case (the M6 checks' 64x64, h = 1 box).
 constexpr int kN = 64;
 /// The physical domain length (`L = N`, the m6ref convention).
 constexpr double kL = 64.0;
-/// The phase-1 coexistence composition (the `pfhub_bm1` wells the M6 gates
+/// The phase-1 coexistence composition (the `pfhub_bm1` wells the M6 checks
 /// use).
 constexpr double kC1 = 0.3;
 /// The phase-2 coexistence composition.
@@ -282,7 +245,7 @@ unsigned long long message_hash(const std::string& text) {
 /**
  * \brief Require the caught message to be identical on every rank.
  *
- * The gate broadcasts the first failing rank's message, so the refusal text
+ * The check broadcasts the first failing rank's message, so the refusal text
  * must be char-for-char the same everywhere; a per-rank reconstruction would
  * pass the substring checks on the culprit rank alone and fail here.
  *
@@ -370,7 +333,7 @@ int case_positive(int rank, int np, PhaseFieldMap& map, const Slab& slab) {
  *
  * All ranks call `compute` in the same order; the injecting rank's own voxel
  * `(1, 1, 0)` is a LOCAL index, so its peers' copies of that (different)
- * global voxel stay finite -- the asymmetric fault the F07 gate exists for.
+ * global voxel stay finite -- the asymmetric fault the F07 check exists for.
  * Every rank must catch, and the message must name the injecting rank and
  * that rank's local voxel.
  *
@@ -533,7 +496,7 @@ int case_output_dir(int rank, const SpectralGrid& grid, void* comm) {
  *
  * The providers registered with `add_derived` run per rank and return a
  * data-dependent Boolean, so pre-fix the refusing rank unwound while its
- * peers entered the .pvti writer's collective exchange (this gate runs at
+ * peers entered the .pvti writer's collective exchange (this check runs at
  * np = 2). Post-fix the verdict is collected BEFORE the writer is entered:
  * EVERY rank -- the ranks whose provider returned true included -- refuses
  * with the first failing rank's message, and no frame is written.
@@ -560,7 +523,7 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
   std::string frame0_path;
   {
     // The constructor itself is expected to PASS here (its own rank-0 mkdir
-    // gate is case 6's tooth). It is captured so that a regression fails this
+    // check is case 6's tooth). It is captured so that a regression fails this
     // check instead of terminating the whole test through an escaping
     // exception.
     std::optional<alouette::OutputSeries> series;

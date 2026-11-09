@@ -5,20 +5,6 @@
  * \brief Field<T> implementation: the pimpl, the host accessors, and the two
  *        guards that turn silent wrong answers into errors.
  * \author Tommaso Barani
- *
- * The backing store is dispatched on T by ViewFor, which is specialised for
- * `double` (Kokkos::View<double***>) and for `std::complex<double>`
- * (Kokkos::View<Kokkos::complex<double>***>, layout-compatible with
- * std::complex). The two specialisations are the only instantiations, so an
- * unsupported element type fails to link rather than at run time.
- *
- * `host()` computes its offset BY HAND as i + Nx*(j + Ny*k) -- see the
- * host/device contract in Field.h -- and refuses to do so when the storage is
- * not host-accessible.
- *
- * FieldImpl deliberately does NOT store Nx/Ny/Nz: an earlier revision did, the
- * values were written and never read, and they could only ever drift from the
- * Field's own extents.
  */
 #include "alouette/core/Field.h"
 

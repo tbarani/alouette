@@ -2,20 +2,20 @@
 # Copyright 2026 Tommaso Barani
 /**
  * \file DESIGN_THERMAL_LATENT_SIGN.md
- * \brief Design note: the thermal model's latent-heat sign -- the conserved
+ * \brief Design note: the thermal model's latent-heat sign, the conserved
  *        variable is not the internal energy, and the fix.
  * \author Tommaso Barani
  *
  * STATUS: REVIEWED, CORRECTED, EXECUTED. A second agent reviewed revision 1 and
  * confirmed the claim independently (by hand from the committed free energy, by
  * reproducing the adiabatic run, and by the jump condition). The review found
- * one error in this note itself -- section 3.1's counterfactual used mean phi
- * where the energy balance needs <h(phi)>, and dropped <W g> -- which is
+ * one error in this note itself, section 3.1's counterfactual used mean phi
+ * where the energy balance needs <h(phi)>, and dropped <W g>, which is
  * corrected here (T_f ~ 0.92, not 0.870), and it listed four blast-radius gaps
  * and one re-pinning trap (section 6), all patched. The fix then landed. See
  * section 10 for the executed outcome. No code is pending.
  *
- * Revision 2. Post-review: section 3.1 corrected (the review was right -- the
+ * Revision 2. Post-review: section 3.1 corrected (the review was right, the
  * first revision committed the note's own class of bookkeeping slip), section
  * 3.2's scope sentence added, section 6 gaps patched, section 10 added.
  *
@@ -40,7 +40,7 @@ own `internal_energy()`, with the textbook form its own header quotes, and with
 the physics of freezing. The consequence is not cosmetic: the heat equation
 conserves a quantity that is not the internal energy, so the latent-heat
 feedback runs the WRONG WAY. Freezing cools the system, which increases the
-driving force, which freezes more -- a positive feedback. That positive feedback
+driving force, which freezes more, a positive feedback. That positive feedback
 is the documented "mobility ceiling" (`docs/DESIGN_MOBILITY_CEILING.md`), and
 this note argues it is the sign, not a property of the model.
 
@@ -60,8 +60,8 @@ Three consequences, each textbook:
 
 1. **Melting point.** For T < T_m the coupling is negative and is lower at
    h = 1, so phi -> 1 below T_m: the SOLID is phi = 1. (This is forced by f,
-   asserted by `tests/test_thermal_phase_field.cxx` CASE 4 -- the
-   "T < T_m favours phi = 1" check -- and documented in `tests/test_stefan.cxx`'s
+   asserted by `tests/test_thermal_phase_field.cxx` CASE 4, the
+   "T < T_m favours phi = 1" check, and documented in `tests/test_stefan.cxx`'s
    header, "phase identity".)
 
 2. **Entropy of fusion.** s = -df/dT = -(S_L/T_m) h(phi) + c_p (T - T_m)/T_m.
@@ -88,8 +88,8 @@ e = W g - S_L h + ...         (latent term: - S_L h)
 ```
 
 The latent terms have OPPOSITE signs, so H != e + const and the heat equation
-conserves the wrong quantity. The sign that matches e -- and therefore the
-energy balance -- is the proposed one, H = c_p T - S_L h.
+conserves the wrong quantity. The sign that matches e, and therefore the
+energy balance, is the proposed one, H = c_p T - S_L h.
 
 **The same conclusion from the textbook form.** The model's own header quotes
 the standard Caginalp coupling,
@@ -124,7 +124,7 @@ T range:   [0.4825, 0.4993] -> [0.2200, 0.2298]
 So as the system freezes it cools from 0.5 to 0.225. That follows directly from
 the committed T = (H - S_L h)/c_p at constant H: more solid (h -> 1) means
 colder. The energy-conserving answer for the same initial state needs the
-domain averages of BOTH interpolation terms -- <h(phi)>, not mean phi, and the
+domain averages of BOTH interpolation terms, <h(phi)>, not mean phi, and the
 barrier <W g>, which is not negligible at this interface width:
 
 ```
@@ -138,12 +138,12 @@ all solid at T_f:  -0.4 + (T_f^2 - 1)/2 = -0.47274  ->  T_f = 0.924
    (excluding the barrier: T_f = 0.894)
 ```
 
-i.e. the system should WARM from 0.5 to ~0.92 -- the textbook result for a
+i.e. the system should WARM from 0.5 to ~0.92, the textbook result for a
 freezing undercooled liquid (the supercooled-water demonstration). The
 committed model gets the direction of the temperature change wrong.
 
 The FIRST revision of this paragraph got the counterfactual wrong in exactly
-the class of way the note is about -- mean phi (0.3668, and a t = 0.2 snapshot
+the class of way the note is about, mean phi (0.3668, and a t = 0.2 snapshot
 at that) where the balance needs <h> at t = 0, and <W g> waved off as "small".
 The correction is kept visible rather than folded in silently: the reference
 must come from the same bookkeeping as the thing measured, including here. The
@@ -170,8 +170,8 @@ simulate is the wrong sign.
 SCOPE, because section 3.1 grows a solid under the committed sign and a
 careless reading would call that a contradiction: what the committed sign
 forbids is the quasi-steady, DIFFUSION-LIMITED front. A kinetics-limited front
-(small L_phi) still advances under either sign -- the thermal field
-restructures until the interface is a net heat sink -- which is why the
+(small L_phi) still advances under either sign, the thermal field
+restructures until the interface is a net heat sink, which is why the
 committed model runs at all, and why stefan.validation's D4 ("the solid grows")
 does not discriminate. The discriminator is the quasi-steady regime, which is
 the regime the parked validation wanted.
@@ -193,7 +193,7 @@ so conservation of energy puts h(phi), NOT phi, in the conserved variable:
     H = c_p T + S_L h(phi)        (was: H = T + S_L phi)
 ```
 
-The derivation reaches `e = W g - S_L h + ...` -- the correct minus sign -- and
+The derivation reaches `e = W g - S_L h + ...`, the correct minus sign, and
 then the next line writes `H = c_p T + S_L h`. The fix was about WHICH FUNCTION
 (h rather than phi), and it was right about that; the sign was carried across
 flipped in the same line, and the review (correctly) focused on the function.
@@ -216,7 +216,7 @@ local increase of h at fixed H LOWERS T, which increases the driving force
 L_phi, which is why it saturates with L_phi (as measured) and why nothing about
 the time discretization helps. With the proposed sign the same loop is NEGATIVE:
 freezing raises T toward T_m, which reduces the driving force. The "mobility
-ceiling" should therefore move far up, or disappear -- it must be RE-MEASURED,
+ceiling" should therefore move far up, or disappear. It must be RE-MEASURED,
 not assumed (section 6.4).
 
 This also bears on the parked Stefan validation (`docs/M3_CONFORMANCE_AUDIT.md`
@@ -254,7 +254,7 @@ NOT changed, and this is the scope of the fix:
 * `free_energy()`, `internal_energy()`, `interpolation()`,
   `interpolation_prime()`, `interpolation_double_prime()`, `conductivity()`,
   `dfdphi` (the phi driving force comes from f, which is correct);
-* `reference_diffusivity()` -- A = (max alpha + min alpha) / (2 c_p) and its
+* `reference_diffusivity()`, A = (max alpha + min alpha) / (2 c_p) and its
   unconditional-stability margin depend on alpha/c_p only, not on the latent
   sign;
 * the scheme, the split, the interface, the declaration schema, the file
@@ -269,13 +269,13 @@ comments document the wrong sign.
 ## 6. Blast radius and the re-pinning plan
 
 The fix changes every number the thermal model has ever printed. The rule for
-each gate below is the project's gold rule: the new reference must be
+each check below is the project's gold rule: the new reference must be
 DEFENSIBLE (an analytic result, an independent recomputation, or the model's own
 energy balance), not "what the code printed after the change".
 
 ### 6.1 `tests/test_thermal_phase_field.cxx` (ctest `thermal.phase_field`)
 
-* CASE 1 (pure diffusion, latent-free): unaffected -- S_L = 0 there.
+* CASE 1 (pure diffusion, latent-free): unaffected, S_L = 0 there.
 * CASE 2 (unequal alpha + latent): the `A lap H + n_H vs analytic
   div(alpha grad T)` comparison and the `dfdphi` comparison must be
   re-transcribed with T = (H + S_L h)/c_p; the analytic side is independent of
@@ -295,21 +295,21 @@ energy balance), not "what the code printed after the change".
   J and re-pinned. This case is the one that measures the dt limit; the
   corrected sign should REDUCE the explicit coupling's amplitude error, so the
   scan must be re-run, not re-pinned by copying. The re-pin has a TRAP:
-  post-fix `j11 = -0.38` -- the very value the test's comment block
+  post-fix `j11 = -0.38`, the very value the test's comment block
   (~lines 542-544) condemns as "the error that made the continuum look stable
   with the wrong rate". That comment must be rewritten to say the MODEL changed,
   or the next reader will "fix" the now-correct -0.38 back. The re-pinned
   invariants move to trace ~= -2.38, det = 0.04 (unchanged, the beta
-  cancellation survives the flip) and Re lambda_max ~= -0.0169 -- re-derive
+  cancellation survives the flip) and Re lambda_max ~= -0.0169, re-derive
   them, do not copy.
 
 ### 6.2 `tests/test_latent_stability.cxx` (ctest `latent_stability`)
 
-This gate currently pins the coupled stability boundary (stable at L_phi = 3,
+This check currently pins the coupled stability boundary (stable at L_phi = 3,
 NaN above). With the fix the loop is negative, so the boundary must be
 RE-MEASURED first (`tests/test_stefan_probe.cxx` is the one-knob-at-a-time
-diagnostic that found it) and the gate re-written to pin the NEW boundary with
-its own justification. If the ceiling is gone, the gate's statement changes
+diagnostic that found it) and the check re-written to pin the NEW boundary with
+its own justification. If the ceiling is gone, the check's statement changes
 from "the model caps at 3" to "the model is stable at the pre-registered 100",
 which is a much stronger and much more useful statement.
 
@@ -325,7 +325,7 @@ which is a much stronger and much more useful statement.
   they matter because they set the initial enthalpy: the run IC (line ~271,
   `kCp * t_target + kSL * h_of(ph)`) and CASE 1's uniform-T IC (line ~446,
   `cp_big * T_uniform + kSL * h_of(ph)`). If the model flips and these do not,
-  the ICs silently initialize the WRONG T field -- self-consistent wrongness,
+  the ICs silently initialize the WRONG T field, self-consistent wrongness,
   the pattern this project has already paid for twice.
 * D1-D4 change with the corrected thermal field, and the parked physical
   validation (section 5.7 of the audit) should be RE-ATTEMPTED at the
@@ -334,7 +334,7 @@ which is a much stronger and much more useful statement.
 
 ### 6.4 Documentation
 
-* `AGENTS.md`, by SITE (not by bullet name -- a missed site leaves the docs
+* `AGENTS.md`, by SITE (not by bullet name, a missed site leaves the docs
   asserting the wrong sign after the code is right, the mirror of today's
   state): the equation block (`T = (H - S_L h(phi))/c_p`, ~line 614); the
   "latent part of H is h(phi)" bullet INCLUDING its lap-T chain-rule
@@ -353,7 +353,7 @@ which is a much stronger and much more useful statement.
   must be re-derived, not re-pinned.
 * `docs/README.md`: the map, if a new row is warranted.
 * `examples/04_coupled_thermal`: its header comment currently states "the seed
-  grows and the released latent heat warms the interface" -- which describes
+  grows and the released latent heat warms the interface", which describes
   the FIXED model, not the committed one (corroborating evidence for this
   note). The comment and the README (not yet written) must document the
   corrected equations; the "seed grows above the critical radius" demo is
@@ -364,7 +364,7 @@ which is a much stronger and much more useful statement.
 
 `H` is stored in the HDF5 checkpoint. A file written BEFORE the fix and
 reloaded after it silently means the other convention (the model name matches,
-so no validation catches it) -- the loaded fields then initialize a different
+so no validation catches it), the loaded fields then initialize a different
 T field than they did when written. There is no format version bump that would
 help; the practical statement is: checkpoints taken with the committed sign
 must be discarded (or loaded by a pre-fix build) when the fix lands. One
@@ -388,7 +388,7 @@ The `codegen_baseline.txt` manifest is unaffected (no declaration changes).
 * It does not touch the phi equation, the free energy, the conductivity
   interpolation, the interface, or the scheme. The thin-interface analysis and
   the Stefan calibration constants are not implicated by the sign itself.
-* It does not assert that the mobility ceiling disappears -- only that the
+* It does not assert that the mobility ceiling disappears, only that the
   mechanism the documents blame is removed by the sign, so the boundary must be
   re-measured before anything is claimed.
 
@@ -411,7 +411,7 @@ above:
    undercooled liquid.
 4. **By the strongest counter-argument.** If the committed convention were
    deliberate, then `internal_energy()`, the entropy of fusion, and the header's
-   own textbook form would all be the things that are wrong -- and the free
+   own textbook form would all be the things that are wrong, and the free
    energy's melting-point behaviour would have to flip with them. Check which
    of the two functions is consistent with f; that is the whole question.
 
@@ -436,7 +436,7 @@ The fix is in. What was measured after it, in this order:
    flips with the recovery, and CASE 5's Jacobian is re-derived and confirmed
    against the code: `J = [[-0.38, -0.60], [-1.20, -2.00]]` (j11 and j21 flip,
    j12 and j22 do not), `trace = -2.38`, `det = +0.04` (unchanged), and
-   `Re lambda_max = -0.016927112239` -- to the digit, independently
+   `Re lambda_max = -0.016927112239`, to the digit, independently
    hand-derived before the code was read. The old flags on that state are
    FALSE: with the corrected sign the damping entry dominates the double well's
    `g''` (`beta h'^2 = 2.25 > |W g''| = 1`), so the dt scan's "departure grows
@@ -446,7 +446,7 @@ The fix is in. What was measured after it, in this order:
 
 4. **The Stefan case, re-attempted at the pre-registered `L_phi = 100`.** It
    RUNS (kinetic undercooling 0.0-0.3% of `dT`, the front tracking the
-   similarity velocity 0.213 vs 0.213 at first) -- but it does not close: the
+   similarity velocity 0.213 vs 0.213 at first), but it does not close: the
    interface band thickens from 11 to 45 cells and the front stalls at
    `t ~ 5.5`, with the temperature field departing from the analytic profile by
    O(0.2). The stall is NOT the solid's conduction (measured: `alpha_s = 0` is
@@ -455,7 +455,7 @@ The fix is in. What was measured after it, in this order:
    validation (D5 conservation 3.95e-5) with the physical comparisons recorded.
    TWO further test defects were found and fixed while re-attempting it: the
    D5 reference built its phi term from the INITIAL profile (a hybrid reference
-   that only the committed sign could cancel against -- correcting it moved the
+   that only the committed sign could cancel against, correcting it moved the
    recorded integral from 39% to 8.4%), and the run/CASE-1 initial conditions
    hand-built the committed convention (now `model.enthalpy()`, which cannot
    drift).
@@ -464,7 +464,7 @@ The fix is in. What was measured after it, in this order:
    precisely-measured blocker. It is a different question from the one this
    note answers, and it is recorded in the test and in
    `docs/DESIGN_MOBILITY_CEILING.md` rather than papered over. The parked
-   physical validation thus remains parked -- but now for a reason that is a
+   physical validation thus remains parked, but now for a reason that is a
    measurement, not a mis-attributed model "property".
 
 

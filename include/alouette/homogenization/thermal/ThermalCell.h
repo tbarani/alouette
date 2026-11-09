@@ -5,34 +5,6 @@
  * \brief The M4 solver: the steady scalar cell problem
  *        `div( lambda(x) (grad theta + E) ) = 0` on a periodic voxel grid.
  * \author Tommaso Barani
- *
- * The driver owns its own FFT backend (as the integrator does); it does
- * NOT subclass the integrator, it does NOT touch the time layer, and it
- * does NOT touch the codegen. The transform kind is a trailing constructor
- * argument (`FftKind::R2C` by default, `FftKind::C2C` for the full complex
- * spectrum, docs/DESIGN_R2C.md A5): it changes the backend, the
- * spectral buffer sizing (outbox extents) and the residual monitor's mode
- * weights, and nothing else. It is the first real-space-stencil owner
- * in the codebase (the face-conductance precompute needs a 1-layer halo
- * along the split axis -- D9), scoped to single-axis decompositions at
- * v1.
- *
- * The iteration is the direct scheme in the GRADIENT form
- *
- *   P^k_i    = (lambda_face_i - lambda0) * eps^k_i          (real, pointwise)
- *   eps_hat  = -G_op * P_hat + E-mode at k = 0                (one FFT pair)
- *   eps^{k+1}= IFFT(eps_hat)                                  (real)
- *
- * accelerated by Anderson (core/Anderson.h) on the fixed-point residual
- * g(x) - x, with the convergence monitor (Willot 2014's eta1, L2 form,
- * physical backward symbols -- pixel-unit at the isotropic h = 1 of every
- * m4 gate) reporting when to stop.
- *
- * The face conductances are the HARMONIC mean of the two adjacent voxels
- * (D2, derived in the design note's section 3(b) as the rule that makes
- * the voxel-aligned laminate series limit EXACT). A second rule,
- * ArithmeticMean, is exposed for the m4.laminate_teeth gate; the
- * arithmetic build is a documented negative control.
  */
 #pragma once
 
@@ -129,8 +101,8 @@ class ThermalCell {
    *
    * \param E The applied gradient; a unit vector along one axis.
    * \throws std::invalid_argument If E is not a unit load (v1 scope: the
-   *         gates apply unit loads; a general E needs the apparent
-   *         conductivity, which is not what the gates pin).
+   *         checks apply unit loads; a general E needs the apparent
+   *         conductivity, which is not what the checks pin).
    */
   void set_applied_gradient(const std::array<double, 3>& E);
 
@@ -191,10 +163,10 @@ class ThermalCell {
    * \brief Non-const access to the iterate along one axis, for initial
    *        conditions.
    *
-   * The gate fixtures deliberately start from a NOISY iterate so a
+   * The check fixtures deliberately start from a NOISY iterate so a
    * solve must CONVERGE to the answer rather than start on it: the
    * parallel laminate's exact solution is eps = E, so a clean start
-   * sits on the answer and the gate would pass vacuously
+   * sits on the answer and the check would pass vacuously
    * (docs/DESIGN_M4_HOMOGENIZATION.md section 6, the laminate row).
    * Write the initial condition BEFORE solve().
    */
@@ -260,7 +232,7 @@ class ThermalCell {
   // NOT the convergence monitor -- that is the double `residual_` in the
   // post-solve state, returned by residual()). Renamed from `residual_`
   // after the name collided with the monitor's member (caught by the
-  // m4.laminate_2d gate fixer's syntax check before anything ever
+  // m4.laminate_2d fixer's syntax check before anything ever
   // compiled against this header).
   std::vector<Field<double>> fp_residual_;
 

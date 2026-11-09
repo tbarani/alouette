@@ -3,34 +3,8 @@
 /**
  * \file test_stefan_probe.cxx
  * \brief Implements the experiments of docs/DESIGN_MOBILITY_CEILING.md.
- *        DIAGNOSTIC, not a gate.
+ *        DIAGNOSTIC, not a check.
  * \author Tommaso Barani
- *
- * Two observations, which rev 1 of the design note conflated:
- *
- *   O1  L_phi=3 races (stable, kinetics-dominated) -- the model's own solution
- *       reached from an initial condition it cannot occupy.
- *   O2  L_phi>=10 goes NaN in ~1.3 time units -- cause OPEN. Three candidates:
- *       H1 explicit-coupling gain, H2 physical runaway destroying resolution,
- *       H3 representability/aliasing (the shared endpoint of all of them).
- *
- * The experiments:
- *   E1a  consistent IC at L_phi=3   -- tests H2 where its fuel is largest
- *   E1b  consistent IC at 10/30/100 -- ASYMMETRIC: stability kills H1; an
- *        unstable run is AMBIGUOUS (any seed amplifies if a gain exists)
- *   E1c  classify the approach to the NaN: is the growth localised in the
- *        interface band or global? Plus a dealiasing-off run.
- *
- * The classification metric is the discrete second difference |phi_{i+1} -
- * 2 phi_i + phi_{i-1}|, taken inside the band |phi-0.5| < 0.4 and outside it.
- * The IC is smooth, so d2 is interface-localised at t=0; if d2_out grows the
- * state is ringing globally (H3), and if only d2_in grows the failure is at the
- * interface (H1/H2).
- *
- * \verbatim
- * Usage: test_stefan_probe <a_solid> <a_liquid> <L_phi> <dt> <t_end>
- *                     [S_phi] [S_H] [S_L] [freeze_phi] [consistent_ic] [dealias]
- * \endverbatim
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

@@ -13,7 +13,7 @@ honestly be concluded.
 The 02a reference is much noisier than 01a's. The seven published curves do not
 agree even on F(0) -- they span 3698..6022, a 63% spread -- and the spread grows
 to ~100% by t >= 100. (01a's curves agreed to 0.3% at t=5.) So this case cannot
-support a tight quantitative gate; what it can support is "is alouette inside
+support a tight quantitative check; what it can support is "is alouette inside
 the envelope the published codes span?", reported at a few times, plus a check
 that the energy decays.
 
@@ -98,8 +98,8 @@ def local_curves(curves, t):
 def main():
     r"""Compare a benchmark 02a CSV against the published reference curves.
 
-    Unlike 01a this case is not gated against the curves: their F(0) spread is
-    63%, so they cannot pin a trajectory. The gate here is physical (the
+    Unlike 01a this case is not checked against the curves: their F(0) spread is
+    63%, so they cannot pin a trajectory. The check here is physical (the
     energy decays); the envelope comparison is reported for information.
 
     \return 0 when the run is physical, 1 otherwise.
@@ -142,12 +142,12 @@ def main():
     decreasing = all(F[i] <= F[i - 1] + 1e-9 for i in range(1, len(F)))
     print("  F non-increasing over the whole run: %s" % decreasing)
 
-    # The reference cannot gate. F(0) is scheme- and discretisation-independent
+    # The reference cannot serve as a check. F(0) is scheme- and discretisation-independent
     # (it is just an integral of the initial condition), so the 63% spread the
     # published curves show there means they are not solving the same problem
     # at the same resolution -- and Marlin's own 02a run uses
     # Adams-Bashforth-Moulton with 2000 substeps, not the semi-implicit scheme
-    # alouette uses. So this script reports the comparison and gates only on
+    # alouette uses. So this script reports the comparison and checks only on
     # the run being physical.
     ok = decreasing and len(F) >= 2
     print()
@@ -158,10 +158,10 @@ def main():
               "to be one.")
     print("VERDICT:", "PASS" if ok else "FAIL",
           "- physical run (energy decays); the published curves are reported "
-          "for information and cannot gate" if ok else "- the run itself is "
-          "not physical")
+          "for information and cannot check the run" if ok
+          else "- the run itself is not physical")
     print()
-    print("WHY THIS CASE IS NOT GATED, unlike 01a:")
+    print("WHY THIS CASE IS NOT CHECKED, unlike 01a:")
     print("  * the seven published curves disagree by 63% at F(0), where they")
     print("    should be identical -- so they are not the same problem at the")
     print("    same resolution;")

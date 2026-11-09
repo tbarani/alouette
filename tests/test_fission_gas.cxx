@@ -2,39 +2,14 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_fission_gas.cxx
- * \brief The stage-3 gates: the diffusion rate, the inventory budgets, the
+ * \brief The stage-3 checks: the diffusion rate, the inventory budgets, the
  *        manufactured solution, the reference split and the dissipation.
  * \author Tommaso Barani
- *
- * THE CONFIGURATION. The gates run NONDIMENSIONAL, with the scales stated:
- * the length scale is the interface width, the energy scale the barrier
- * height, and the time scale the diffusion time. The dimensionless
- * parameters are therefore O(1) and every tolerance below is a relative
- * one. The mapping to Kim et al.'s (2022) SI set is in
- * docs/DESIGN_FISSION_GAS_PDE.md; the model itself carries SI values, and
- * the gates check the ASSEMBLY, not the material.
- *
- * The dimensionless set used here: Va = 1, the matrix curvature 1, the
- * bubble curvature 4 (a FOUR-fold contrast; Kim's is 35-fold, so this is a
- * gentler one), the matrix equilibrium fraction 0, the bubble equilibrium
- * fraction 1/2, D = 1, L = 1, kappa = 1, the barrier coefficient 1, and
- * Kim's interaction coefficients (0.922 bubble-grain, 1.5 grain-grain). The
- * SI mapping is in docs/DESIGN_FISSION_GAS_PDE.md; the one gate that needs
- * the atomic volume runs it at the physical value.
- *
- * WHAT IS AND IS NOT COVERED. The manufactured gate uses a spatially
- * UNIFORM switching weight, because the manufactured source of a
- * spatially varying one needs the analytic derivatives of a rational
- * function of the order parameters, and a finite-difference evaluation of
- * them would put its own error into the source. The spatially varying
- * coupling is covered by the inventory gate (the production's switching) and
- * by the dissipation gate (the coupled case), but it has no analytic
- * reference of its own. That is recorded as a limitation, not glossed.
  */
 #include "alouette/models/FissionGas.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
-// The generated kernels, so the gate can compare the MODEL's assembly
+// The generated kernels, so the check can compare the MODEL's assembly
 // against the kernel it is supposed to be calling.
 #include "fission_gas_interpolation.h"
 #include "fission_gas_thermodynamics.h"
@@ -50,7 +25,7 @@ namespace {
 
 int checks = 0;
 
-/// The dimensionless parameter set the gates run on.
+/// The dimensionless parameter set the checks run on.
 struct Config {
   double atomic_volume{1.0};
   double curvature_matrix{1.0};
@@ -220,7 +195,7 @@ double mms_error(const alouette::FissionGasParams& params,
 }  // namespace
 
 /**
- * \brief The stage-3 gates.
+ * \brief The stage-3 checks.
  * \return 0 when every check passed, 1 on the first failure.
  */
 int run() {
@@ -237,7 +212,7 @@ int run() {
     // table for two stages: it set the barrier, kappa and the interaction
     // table but never the species parabolas, so the vacancy bubble
     // equilibrium was 0.454 instead of 0.546 (a 10% error in the
-    // Gibbs-Thomson closure that every gate missed because they either set
+    // Gibbs-Thomson closure that every check missed because they either set
     // their own species or read the ratio, which is delta_c-insensitive).
     // This pins the factory's whole surface, including the header's claim
     // that a default-constructed FissionGasParams is Kim's Table 1.
@@ -299,7 +274,7 @@ int run() {
     //   rho = [1 - dt (D - D_ref) k^2] / [1 + dt D_ref k^2],
     //
     // and with the default D_ref = D that is the backward-Euler map
-    // (1 + dt D k^2)^{-1}. The gate pins the DISCRETE amplification, not the
+    // (1 + dt D k^2)^{-1}. The check pins the DISCRETE amplification, not the
     // continuum's exp(-D k^2 t): the two differ at O(dt), and a finite-dt
     // comparison against the continuum either false-fails or gets loosened
     // into toothlessness.
@@ -360,7 +335,7 @@ int run() {
       Config config;
       config.mobility = 0.0;
       config.production = 0.3;
-      // A physical atomic volume: every other gate runs Va = 1, and the
+      // A physical atomic volume: every other check runs Va = 1, and the
       // transport's Va cancels identically, so the production is the only
       // place the atomic volume shows.
       config.atomic_volume = 4.09e-29;
@@ -401,7 +376,7 @@ int run() {
       // integral times the elapsed time.
       close(after - before, dt * steps * production_integral, 1e-9,
             "G2 production budget");
-      // The vacancy budget, and the ATOMIC VOLUME: every gate above runs
+      // The vacancy budget, and the ATOMIC VOLUME: every check above runs
       // Va = 1, and the transport's Va cancels identically through
       // Va chi mu_c = 1, so the production is the only path where the
       // atomic volume is visible. This case runs Va = 4.09e-29, the
@@ -440,7 +415,7 @@ int run() {
                   1e-12 * std::abs(quiet_before),
               "G2 conservation");
       // The same budget for the VACANCY inventory: the design names both,
-      // and a gate that only checked the gas would let a wiring that
+      // and a test that only checked the gas would let a wiring that
       // swapped the two fields pass. The totals are taken BEFORE and AFTER
       // the run: comparing a field with itself would never fail.
       const double quiet_vacancy_after = integral(quiet_solver.field(3), grid);
@@ -453,7 +428,7 @@ int run() {
     // The manufactured source is computed in the MU form (Kim's Eqs.
     // (6b,c), which is the 2019's own form), and handed to the model in
     // the c form. The two forms are the same dynamics under a change of
-    // variable, so the gate shows the equivalence as well as the solution.
+    // variable, so the check shows the equivalence as well as the solution.
     //
     // The order parameters are frozen, so the mu form's coupling term
     // (sum_i d rho_s/d phi_i d phi_i/dt) vanishes and the source is
@@ -539,7 +514,7 @@ int run() {
     // The reference diffusivity is a numerical choice, not a physical
     // parameter: the continuum equation does not depend on it at all, and
     // the discrete one must converge to the same answer as dt goes to zero.
-    // The gate pins the scheme's own discrete amplification for several
+    // The check pins the scheme's own discrete amplification for several
     // reference values, and the rate's convergence to D k^2.
     {
       const double k_wave = 1.0;
@@ -575,10 +550,10 @@ int run() {
     }
 
     // ---- G7: the model's ASSEMBLY against the kernel --------------------
-    // The kernel is pinned by the stage-2 gate and the model is pinned by
-    // the gates above, but NOTHING pinned the model's WIRING of the kernel:
+    // The kernel is pinned by the stage-2 check and the model is pinned by
+    // the checks above, but NOTHING pinned the model's WIRING of the kernel:
     // a model that fed the kernel the wrong buffers, the wrong sign or the
-    // wrong fields would pass every gate here, because five of the six
+    // wrong fields would pass every check here, because five of the six
     // freeze the order parameters and the sixth is a one-sided inequality.
     // (The council found exactly that hole: the kernel accumulated into a
     // buffer the model passed uninitialized, and the order-parameter force
@@ -743,10 +718,10 @@ int run() {
 
       // ---- G7b: the flux assembly against the kernel ------------------
       // The drag term mu_h * grad h is the branch's least-pinned physics
-      // path: every analytic gate freezes the order parameters (grad h = 0
+      // path: every analytic check freezes the order parameters (grad h = 0
       // and the term is dead), the inventory budget is sign-blind by
       // construction (any flux divergence conserves the total), and the
-      // stage-4 gates run at D = 0. A sign flip there plausibly passed the
+      // stage-4 checks run at D = 0. A sign flip there plausibly passed the
       // whole suite. This compares the model's flux_density against the
       // kernel's own quantities on the SAME non-uniform state, cell by
       // cell, with the ANALYTIC gradients of the fixture's profiles -- the
@@ -850,7 +825,7 @@ int run() {
     // The model's four cell loops refuse per cell through ONE helper that
     // catches inside the Kokkos region and reduces through
     // core::collective_failure BEFORE the next collective (the measured F07
-    // hang). No other gate exercises the refusal: every fixture keeps Q > 0
+    // hang). No other check exercises the refusal: every fixture keeps Q > 0
     // and finite, so the anti-hang wiring has only ever run its happy path,
     // and a regression in it would pass the entire suite and surface in
     // production as a hang. This runs the refusal and checks the message.
@@ -887,12 +862,12 @@ int run() {
     //   dF/dt = -L sum_k int (dF/d eta_k)^2
     //           - sum_s int D_s chi_s |grad mu_s|^2  <= 0.
     //
-    // The DISCRETE functional is not monotone in general, and the gate says
+    // The DISCRETE functional is not monotone in general, and the check says
     // why rather than pretending otherwise: the reference split's two
     // halves cancel only up to the discretisation's O(dt) error, and the
     // Allen-Cahn part at S = 0 is the house's measured case where the
     // functional can increase (the stabilization is what makes it
-    // monotone). The gate therefore has two parts: the frozen-order-
+    // monotone). The check therefore has two parts: the frozen-order-
     // parameter case, where the inventory is a pure diffusion and the
     // functional MUST decrease at every step, and the coupled case, where
     // the net change over the run must be a decrease.
@@ -926,7 +901,7 @@ int run() {
       }
       // (b) The coupled case: the net change must be a decrease, at a dt
       // at a dt where the discretisation's error is small. An earlier
-      // version of this gate recorded a "discretisation artefact" here: the
+      // version of this check recorded a "discretisation artefact" here: the
       // functional was not monotone at dt = 5e-3 and the turn-around was
       // blamed on the reference split. That measurement was taken with a
       // DEFECTIVE kernel live -- the generated kernel accumulated into an
@@ -934,7 +909,7 @@ int run() {
       // derivative -- and the attribution was an artefact of the defect. On
       // the fixed kernel the functional decreases at EVERY step at
       // dt = 5e-3 (6.554 -> 4.877 over twenty steps) and at dt = 5e-4, and
-      // the gate asserts the per-step decrease rather than a net one.
+      // the check asserts the per-step decrease rather than a net one.
       {
         Config config;
         config.mobility = 1.0;

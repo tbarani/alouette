@@ -1,36 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-"""
-gen_derivative_reference.py: emit a checked-in, sympy-computed reference table
-for the free-energy codegen cross-check (tests/test_codegen_sympy_crosscheck.cxx).
+# \file gen_derivative_reference.py
+# \brief Emit the sympy-computed reference table for the codegen cross-check.
+# \author Tommaso Barani
 
-\file gen_derivative_reference.py
-\brief Emit the sympy-computed reference table for the codegen cross-check.
-\author Tommaso Barani
-
-For every free_energies/*.json it evaluates the *declared* bulk free energy and
-its exact symbolic derivative d(f)/d(u_a) at a deterministic set of sample
-field tuples, applies the Model interface convention for the explicit density
-
-    n_a = -M_a * df/du_a   (non-conserved)   or   df/du_a   (conserved)
-
-and writes a C++ header with the resulting tables plus a `for_each_model`
-template that instantiates each generated Model. The C++ test never imports
-sympy: it only reads the generated header.
-
-This is deliberately an *independent* computation path from the codegen: it
-differentiates and evaluates directly with sympy (no CSE, no C++ rendering),
-so a bug in the codegen's expression rendering or CSE would show up as a
-mismatch.
-
-Usage:
-
-    python3 tools/gen_derivative_reference.py \
-        free_energies tests/reference/codegen_reference.h
-
-Regenerate whenever a free_energies/*.json is added or changed.
-"""
 import argparse
 import glob
 import json
@@ -256,7 +230,9 @@ def main():
 
     \return The exit code returned by \ref emit.
     """
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(
+        description="Emit the sympy-computed reference table for the codegen "
+                    "cross-check.")
     p.add_argument("free_energy_dir", help="directory of free-energy JSONs")
     p.add_argument("out_path", help="output C++ header")
     args = p.parse_args()

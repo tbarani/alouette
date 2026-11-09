@@ -4,28 +4,6 @@
  * \file bindings.h
  * \brief Shared internal helpers for the M8.1 binding TUs (non-MPI parts).
  * \author Tommaso Barani
- *
- * Internal header, NOT in include/alouette/ -- it is private to the
- * src/python/ TUs. It carries the pieces every binding TU needs:
- *
- *   - the live-object counter that the strict finalize() consults
- *     (docs/DESIGN_M8_PYTHON.md sec 4.4);
- *   - a single place to throw the right exception type for a bad
- *     model name (unknown names list the available ones, mirroring
- *     the CLI refusal so both front-ends fail the same way).
- *
- * The init-required guard (require_init) lives in module.cxx and
- * solver.cxx directly because it needs <mpi.h>, and <mpi.h> is
- * included only in the TUs that actually call MPI_Initialized.
- * Including <mpi.h> in a header that is included by every binding
- * TU can interact badly with the Python headers on some platforms
- * (both define int64_t etc.); the M8.0.3 stub kept it in the .cxx
- * for exactly this reason.
- *
- * The GIL is held through every binding call (design sec 4.5); the
- * counter is GIL-protected by construction because the only writers
- * are pybind11 type constructors and destructors, both running under
- * the GIL.
  */
 #pragma once
 

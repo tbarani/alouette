@@ -5,39 +5,6 @@
  * \brief The `alouette` Python module: the M8.1 Runtime surface and the
  *        model registry.
  * \author Tommaso Barani
- *
- * M8.1 expands the M8.0 stub (commit f7d5ac6) into the full Runtime
- * surface: init/finalize/rank/size and the model registry, plus the
- * strict finalize() that refuses while Solver/OutputSeries/ThermalCell
- * objects are
- * alive (docs/DESIGN_M8_PYTHON.md sec 4.4). The Grid, Model and Solver
- * classes are in their own TUs (grid.cxx, model.cxx, solver.cxx) and
- * bound via pybind11 cross-TU calls into the PYBIND11_MODULE block.
- *
- * The SPMD contract is inherited from the C++ side, not designed away:
- * the module docstring states it. `rank()`/`size()` are exposed so a
- * script can branch around the USE of return values, never around the
- * calls themselves -- a collective called on a subset of ranks
- * deadlocks, and no binding can detect that at a price worth paying
- * (docs/DESIGN_M8_PYTHON.md sec 4.6).
- *
- * `rank()`/`size()` refuse loudly (std::runtime_error -> RuntimeError)
- * when MPI is not initialised rather than reporting rank 0 of an
- * uninitialised world: "rank 0 of MPI_COMM_WORLD" and "no world at all"
- * are different states, and only one of them is usable. They also refuse
- * when the runtime is INITIALISED BUT DEAD: MPI_Initialized alone stays
- * true after MPI_Finalize (OpenMPI, measured) and stays true when a
- * foreign process owns MPI while our backend was torn down, so the guard
- * asks Runtime::usable() -- MPI up, MPI not finalised, backend alive.
- * Entering MPI after MPI_Finalize is an abort, not merely wrong
- * (measured: "MPI_Comm_rank() ... was called after MPI_FINALIZE" -> MPI
- * job abort). See F11 of docs/CODE_AUDIT_2026-10-18.md.
- *
- * This is the one TU where `mpi.h` enters the Python surface, via the
- * sanctioned void* <-> MPI_Comm boundary (`Runtime::mpi_comm`), exactly
- * as src/core/Runtime.cxx does. It is also the only place
- * <pybind11/...> enters this project (docs/DESIGN_M8_PYTHON.md sec
- * 4.1): alouette_core never sees it.
  */
 #include "alouette/core/Runtime.h"
 
@@ -78,7 +45,7 @@ void require_init(const char* what) {
   // backend may have been torn down while foreign MPI stayed up, or --
   // foreign MPI with alouette.init() never called -- the backend may not
   // exist yet. In every such state the next MPI/Kokkos call is UB or an
-  // abort, so refuse here (F11 of docs/CODE_AUDIT_2026-10-18.md). The
+  // abort, so refuse here (F11 of the 2026-10-18 audit). The
   // message must cover BOTH dead states truthfully: "was finalised" alone
   // would send a user who merely forgot alouette.init() to a fresh
   // process.

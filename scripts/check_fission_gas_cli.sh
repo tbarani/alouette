@@ -2,28 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file check_fission_gas_cli.sh
-# \brief The stage-5 `fission_gas.cli` gate (docs/DESIGN_STAGE5_MULTID.md):
+# \brief The stage-5 `fission_gas.cli` check (docs/DESIGN_STAGE5_MULTID.md):
 #        the `fission_gas_run` command end to end.
 # \author Tommaso Barani
-#
-# Usage (ctest passes these):
-#   check_fission_gas_cli.sh <alouette-cli-binary> <repo-root> <work-dir>
-#
-# What it pins:
-#   * the command runs on a small 2D grid and a small 3D grid;
-#   * the frames load in the REAL VTK reader (scripts/verify_vti.sh, which
-#     itself is tested) and every DECLARED array comes back -- in particular
-#     the seven derived fields h, mu_g, mu_v, chi_g, chi_v, rho_g, rho_v;
-#   * the restart leg: 5 steps + checkpoint, restart + 5 more, against a
-#     straight 10-step run, compared EXACTLY (the CLI prints hexfloat), not
-#     within a tolerance -- a same-np restart of the single-step scheme is
-#     bit-identical;
-#   * an unknown config key is refused with exit code 2.
-#
-# The configs are nondimensional O(1) (the scales are stated in
-# tests/test_fission_gas.cxx): Va = 1, curvatures 1/4, equilibria 0/1/2,
-# D = 0 (static and fast; the derived fields do not need the transport),
-# mobility 1, stabilization 2, kappa = m = 1, Kim's interaction coefficients.
+
 set -euo pipefail
 
 CLI="${1:?usage: check_fission_gas_cli.sh <cli> <repo-root> <work-dir>}"
@@ -90,7 +72,7 @@ done
     --out outB > runB.log 2>&1
 "$CLI" fission_gas_run --params cfg_2d.json --steps 10 --dt 0.01 \
     --out outC > runC.log 2>&1
-# The report lines the gate compares: time, F and the field means, all
+# The report lines the check compares: time, F and the field means, all
 # hexfloat. The header lines legitimately differ (B says "restarted from").
 grep -E '^(time|F|mean) ' runB.log > reportB.txt
 grep -E '^(time|F|mean) ' runC.log > reportC.txt

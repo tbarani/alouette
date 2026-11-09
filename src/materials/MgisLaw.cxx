@@ -4,59 +4,6 @@
  * \file MgisLaw.cxx
  * \brief The MFront/MGIS constitutive adapter: implementation.
  * \author Tommaso Barani
- *
- * MgisLaw.h carries the contract; this file carries the two things the
- * contract states only in outline -- the repack and the refusal list -- each
- * pinned to a measured fact against this tfel 5.2.0-dev / MGIS master pair.
- *
- * THE REPACK (design note section 3(g)-vi). The cell owns per-component
- * `Field`s whose storage is x-fastest (`offset = i + Nx*(j + Ny*k)`, the
- * Field.h contract); the manager owns POINT-MAJOR spans
- * (`point*gradients_stride + component`). The loops below traverse
- * (k, j, i) with a running point counter -- the exact order
- * `Field::host(i, j, k)` addresses -- so the counter *is* the storage
- * offset and no second, hand-rolled offset formula exists to drift. The
- * repack writes and reads the manager's spans DIRECTLY: there is no
- * intermediate buffer between the packing loop and the integrate call,
- * which is what makes the header's pointer-identity gate meaningful.
- *
- * THE s0/s1 DISCIPLINE. Every stress()/stress_and_tangent() call repacks
- * into s1's gradients, integrates FROM s0 (MGIS copies nothing into s0;
- * it only reads it), and reads back s1's thermodynamic forces. The
- * promotion `s0 <- s1` -- `mgis::behaviour::update`, verified against
- * `MaterialDataManager.cxx`; the upstream header comment claims the
- * opposite direction, an upstream documentation defect recorded in the
- * design note section 3(g)-v -- is called by commit() only, i.e. between
- * pseudo-steps, never inside a call. A sequence of calls with different
- * strains on the same law therefore never accumulates state.
- *
- * THE REFUSALS are the header's list, and each exists because its silent
- * alternative is a WRONG ANSWER and not a crash: a non-finite strain (NaN
- * flowing into a constitutive integration), a non-finite or non-positive
- * time step, a wrong buffer count or slab shape (a silently broadcast or
- * truncated field would poison the solve invisibly), an integration exit
- * status other than 1 (1 = reliable; 0 = computed-but-unreliable;
- * -1 = failed), and -- under MGIS's PlaneStrain hypothesis -- a non-zero
- * anti-plane strain component (xz/yz are outside the hypothesis's
- * 4-component world `(xx, yy, zz, xy)`; packing them would silently drop
- * the load, and the missing output slots are documented at their write
- * site below).
- *
- * A NOTE ON THE FROZEN HEADER, reported to the orchestrator rather than
- * worked around. MgisLaw.h declares the private common path
- * `integrate_now(mgis::behaviour::IntegrationType) const`, but MGIS's
- * entry point takes a MUTABLE `MaterialDataManager&` (measured: no const
- * overload exists in MGIS master, `MGIS/Behaviour/Integrate.hxx`). A const
- * member cannot bind its manager to that argument, and neither `mutable`
- * nor a `const_cast` (banned by the house rules) is available, so the
- * frozen header was not implementable as written. The integration call is
- * therefore made from the two NON-const public paths -- where the mutable
- * object actually is -- through the file-local `integrate_from_s0`. The
- * orchestrator's resolution (2026-10-17): the dead declaration was REMOVED
- * from the header rather than de-constened -- a declared-but-undefined
- * private method is a latent trap, and the helper is file-local by
- * design; the header's private-section comment records the measured
- * no-const-overload fact for the next reader.
  */
 #include "alouette/materials/MgisLaw.h"
 

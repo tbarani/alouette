@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m5_laminate.cxx
- * \brief The M5 laminate gate family: `m5.laminate_exact` (EVERY component of
+ * \brief The M5 laminate check family: `m5.laminate_exact` (EVERY component of
  *        the full 6x6 continuum closed form, from a noisy start),
  *        `m5.laminate_teeth` (the harmonic-face free-entry sampling must pass
  *        the scalars and FAIL the coupling loads -- all three on the
@@ -10,150 +10,6 @@
  *        proof, two codes one number) and `m5.monitor_equilibrium` (the
  *        discrete-equilibrium residual on the nu != 0.25 disk).
  * \author Tommaso Barani
- *
- * ONE binary, FOUR modes, selected by `argv[1]` -- the four ctest entries
- * wired in `tests/CMakeLists.txt`. They share one theme: the VOXEL-CENTERED
- * constitutive sampling (docs/DESIGN_M5_ELASTICITY.md section 3(b) v3) and
- * the discrete-equilibrium monitor that referees what the laminate gates
- * PROVABLY cannot.
- *
- * MODE `exact`. The exactness theorem: for a laminate with layers normal to
- * x1, the exact continuum solution -- per-layer constant `eps_11`, uniform
- * tractions `sigma_i1`, uniform transverse strains -- sampled at voxel
- * centres satisfies the voxel-centered scheme IDENTICALLY, so the discrete
- * `C*` IS the continuum laminate stiffness with ZERO interface corrections
- * (every component, every load, every contrast). The gate therefore
- * compares every MEASURED component of the 2D sweep against
- * `m5ref::laminate_stiffness_x1` at the MEASURED fraction: a RELATIVE gold
- * check at `kExactTol` on the structural (nonzero) entries, an ABSOLUTE
- * check at `kZeroFloor` on the closed form's structural zeros (a pure
- * relative bound on a residue near zero is ill-posed -- the
- * `m4.rank_invariance` precedent). Six fixtures: the two-layer and the
- * five-layer stack at contrasts 10, 100 and 1e4 (`kWillotPhases` scaled;
- * the table's `lambda == mu` coincidence is the Willot convention and is
- * deliberately kept). Every solve starts from the m5ref noisy iterate, so a
- * solve must FIND the answer rather than start on it (the m4 discipline).
- *
- * MODE `teeth`. The negative control for the interface-sampling decision:
- * a test-local law that keeps the normal SELF-terms voxel-sampled but takes
- * the LAME CROSS-COUPLING from the harmonic mean of `lambda` on the x1-face.
- * The full M4-style bond structure is not pointwise-expressible through the
- * LocalLaw seam, so this law isolates exactly the FREE-ENTRY sampling: the
- * cross terms at the interface bonds use a harmonic mean that
- * `harmonic(lam + 2 mu) != harmonic(lam) + 2 harmonic(mu)` cannot make
- * consistent (design note 3(b) v3). The scalars stay exact (they never see
- * a transverse strain in the exact solution); the detecting coupling
- * entries deviate at O(1/N). FOUR legs, one narrative -- WHICH entries
- * bite is a property of the PHASE PAIR, not of the load:
- *  - LEG 1: the four scalars, exact on every fixture.
- *  - LEG 2a/2b: on the nu = 0.25 `kWillotPhases` fixture, `C*_1122` is
- *    PROVABLY blind -- the closed form's `B/A` reduces to `1/<1/lam>`, the
- *    very value the face rule substitutes, so the two coincide IDENTICALLY
- *    (measured 9.16e-16; derived at the LEG 2a site) -- while `C*_2222` /
- *    `C*_3322` deviate (measured 2.51e-3 / 1.795e-2).
- *  - LEG 2c: on the nu = 0.3 `kOffNuPhases` pair, `C*_1122` is STILL blind:
- *    the teeth deviation on that entry vanishes identically whenever the
- *    two phases share a Poisson ratio (derived at the LEG 2c/2d helper),
- *    and this pair is an exact 10x scaling (nu = 0.3 in both phases).
- *    Measured 4.88e-16 -- so a nu != 0.25 fixture alone does NOT un-blind
- *    the entry; that is a measured refinement of the design note's
- *    "fails the coupling loads" row, not a tolerance.
- *  - LEG 2d: the mixed-nu pair (`kWillotPhases[0]` / `kOffNuPhases[1]`,
- *    nu = 0.25 vs 0.3) -- the FULL coupling bite: ALL THREE coupling
- *    entries deviate (measured C*_1122 3.51e-3, C*_2222 5.25e-3,
- *    C*_3322 2.22e-2), closing the design note's row for `C*_1122`.
- *
- * MODE `antiplane`. The M4 continuation: a test-local anti-plane law
- * (`sigma_13 = 2 mu_t eps_13`, `sigma_23 = 2 mu_t eps_23`, everything else
- * identically zero) on the contrast-10 shear pair, driven by the LAW-path
- * constructor. The anchors are the closed form's own entries:
- * `C*_1313 = 2 mu_series`, `C*_2323 = 2 <mu>`. The strong part is the
- * cross-check: M4's `ThermalCell` on the SAME mu field must return
- * `lambda*_11 = C*_1313 / 2` and `lambda*_22 = C*_2323 / 2` -- two codes,
- * one number. The block's `(1/2)` bookkeeping (design note 3(a): the strain
- * symmetrization's `1/2` cancels the `2` of `g = 2 eps_i3`) is PRINTED and
- * asserted, never "corrected".
- *
- * THIS MODE FOUND A DRIVER DEFECT AND NOW COVERS ITS FIX. As first shipped
- * it was RED by design: the 2D monitor (`GreenOperator::residual_norm2_local`)
- * checked only the equilibrium rows `i < d_` and omitted the third row --
- * the anti-plane equilibrium `k*_0 sigma_13 + k*_1 sigma_23` -- in a 2D
- * run. For this law the CHECKED rows were identically zero (sigma_11 =
- * sigma_12 = sigma_22 = 0), so the monitor read `eta = 1.057e-16` at
- * iteration 0 and the E13 solve stopped after ONE iteration on its initial
- * iterate, returning `2 <mu> = 6.6` where the series anchor is
- * `2 mu_series = 2.18181818`. (The E23 load returned 6.6 "correctly" only
- * because its parallel anchor IS `2 <mu>`, so the defect was invisible
- * there.) The anchors below are the TRUE ones and were kept at their TRUE
- * values through the red period -- this gate is the regression cover. A
- * forced-iteration scratch probe (`eta_tol = 0`, 400 iterations) had
- * already proven the OPERATOR correct (`C*_1313 = 2.1818181818180591`), so
- * the fix belonged in the monitor's row range, and the library now checks
- * all three force rows (found by `m5.antiplane_reduction`; the fix's
- * comment sits at the row loop in `src/mechanics/GreenOperator.cxx`).
- * Measured green: E13 iterations = 7 (`eta = 1.02e-14`), `C*_1313` at rel
- * 1.15e-13, cross zeros ~1e-18.
- *
- * MODE `monitor`. The gate the review proved necessary: the 2D disk at
- * `kOffNuPhases`, where `nu != 0.25` makes the derived reference
- * `lambda0 = 4.125 != mu0 = 2.75`. The `nu = 0.25` convention is BLIND to
- * the eq. (24) transposition error class (the printed and corrected
- * assemblies coincide at `lambda0 == mu0`, and on the laminate's 1D spectral
- * support they coincide identically -- which is why `m5.laminate_exact`
- * PROVABLY cannot referee it). `eta` IS the discrete-equilibrium residual:
- * every operator-assembly error class violates it at a measurable scale
- * (the shear-column factor 2: 0.43; the eq. (24) transposition: 8.3e-2).
- * The gate asserts every load converged within budget and every `eta_final`
- * below `kMonitorEtaFloor`.
- *
- * THE PINS (measured on the scratch runs of this gate; the teeth coupling
- * deviations and the antiplane numbers re-measured after the library's
- * monitor row-range fix, which turned `m5.antiplane_reduction` green -- the
- * numbers below are the post-fix values; the M4 section 8 discipline:
- * pre-register, then record where the run landed):
- *
- * - `m5.laminate_exact`: worst RELATIVE miss on the structural entries
- *   6.219e-10 (the five-layer contrast-1e4 fixture; 5.038e-15 at contrast
- *   10), so `kExactTol = 1e-8` keeps 16x headroom -- the 1e4 misses are the
- *   solve's own eta floor at a stress scale of 400, not the scheme. Worst
- *   ABSOLUTE residue on the structural zeros: 1.5596e-11 (same fixture;
- *   3.464e-18 at the two-layer 1e4). A `kZeroFloor = 1e-20` is UNREACHABLE
- *   at contrast 1e4 -- the zeros there are solve-level, not bit-level -- so
- *   the floor is pinned at 1e-9 (64x the worst measured; the contrast-10/100
- *   zeros are ~1e-22..1e-25 and pass trivially). Unchanged by the monitor
- *   fix (re-measured identical: only in-flight transients of the anti-plane
- *   rows moved, not this gate's converged numbers).
- * - `m5.laminate_teeth`: measured coupling deviations, per leg -- nu = 0.25:
- *   `C*_2222 2.51e-3`, `C*_3322 1.795e-2`; `kOffNuPhases` (nu = 0.3):
- *   `C*_2222 4.38e-3`, `C*_3322 1.68e-2`; mixed-nu: `C*_1122 3.51e-3`,
- *   `C*_2222 5.25e-3`, `C*_3322 2.22e-2`. The floor is pinned at
- *   `kTeethDeviationFloor = 1e-4` (>=25x below the smallest measured across
- *   all legs; the m4 teeth precedent pinned 1e-3 against 3.2e-2). `C*_1122`
- *   measured 9.16e-16 (nu = 0.25) and 4.88e-16 (`kOffNuPhases`) -- EXACT,
- *   not a near-miss: the teeth deviation on this entry vanishes identically
- *   whenever the two phases share a Poisson ratio (derived at the LEG 2c/2d
- *   helper), and BOTH fixtures do; the mixed-nu pair breaks the identity and
- *   is the leg where all three coupling entries are teeth-bearing. The
- *   design note's "the coupling loads fail" row is closed by the union of
- *   the legs.
- * - `m5.antiplane_reduction`: GREEN since the monitor fix. Measured:
- *   `C*_1313` tensor rel 1.15e-13, `C*_2323` rel 0.0, cross zeros 1.01e-18
- *   and 1.48e-18, `tensor/2` rel 3.11e-12 (E13) and 3.59e-14 (E23), the M4
- *   scalars rel 3.00e-12 / 3.59e-14; E13 7 iterations (`eta = 1.02e-14`),
- *   E23 7 (`eta = 3.84e-15`), the two M4 solves 19 / 15 iterations. The
- *   red-period history is at the mode site: E13 stopped at iteration 1
- *   (eta = 1.057e-16) returning `2 <mu> = 6.6` (rel 2.02 on the anchor),
- *   while the forced-iteration probe already gave
- *   `C*_1313 = 2.1818181818180591` -- operator correct, monitor blind. The
- *   cross zeros are gated at `kAntiplaneZeroFloor = 1e-12` (6 orders over
- *   the worst measured, 12 under any O(1) block leakage).
- * - `m5.monitor_equilibrium`: worst measured `eta_final` 9.831e-11 across
- *   the five loads (51 iterations); the floor is pinned at
- *   `kMonitorEtaFloor = 1e-9` (10x the worst measured, and still 8 orders
- *   below the 8.3e-2 the eq. (24) transposition error would show). With the
- *   solve's own `eta_tol = 1e-10` this floor line is a printed confirmation;
- *   the independent bite is `converged` -- a stalled monitor exhausts the
- *   budget (the m4 pixel-unit precedent stalled at 9.4e-2).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -326,7 +182,7 @@ constexpr double kAntiplaneZeroFloor = 1e-12;
 
 /// Nominal disk area fraction (the m4 disk precedent: radius
 /// `N sqrt(area/pi)` at the centre, so the cell-centre raster lands near
-/// 25 %; the gate uses the MEASURED fraction, never this).
+/// 25 %; the check uses the MEASURED fraction, never this).
 constexpr double kDiskAreaFraction = 0.25;
 /// pi, from the shared 2 pi (strict -std=c++20 has no M_PI).
 constexpr double kPi = 0.5 * m5ref::kTwoPi;
@@ -349,7 +205,7 @@ constexpr double kMonitorLambda0 =
 /// The monitor fixture's derived mu0 (`!= kMonitorLambda0`, see above).
 constexpr double kMonitorMu0 = 0.5 * (kOffNuMu1 + kOffNuMu2);
 
-/// The monitor gate's eta floor: pinned from the measured run (worst
+/// The monitor check's eta floor: pinned from the measured run (worst
 /// `eta_final` 9.831e-11 over the five loads, 51 iterations, re-measured
 /// with the fixed three-row monitor), so 1e-9 keeps 10x headroom and still
 /// sits 8 orders below the 8.3e-2 the eq. (24) transposition error shows.
@@ -366,7 +222,7 @@ constexpr const char* kComponentNames[alouette::homogenization::mechanics::kStra
 }  // namespace
 
 /**
- * \brief A single boolean gate: print on failure, count it in the caller.
+ * \brief A single boolean check: print on failure, count it in the caller.
  *
  * Every numeric check goes through gold::check / gold::check_abs /
  * gold::check_le (computed AND reference printed); this helper carries only
@@ -496,12 +352,12 @@ static void perturb_thermal_iterate(alouette::homogenization::thermal::ThermalCe
  * `harmonic(lam) + 2 harmonic(mu)`, and ANY face sampling of the cross terms
  * mismatches at the interface bonds. The normal self-terms keep the exact
  * voxel values, so the series/parallel scalars remain exact while the
- * coupling family fails at O(1/N) -- the two-legged verdict the gate pins.
+ * coupling family fails at O(1/N) -- the two-legged verdict the check pins.
  *
  * The face is the periodic x1-face `lam(x + e_1)`: the fixture is the
  * x1-laminate, so e_1 is the direction the interfaces cross. The law is
  * serial-frame by construction (a product of the field's own indices, the
- * m5ref frame note); the gate runs at np = 1.
+ * m5ref frame note); the check runs at np = 1.
  */
 class HarmonicFaceCrossLaw : public alouette::homogenization::mechanics::LocalLaw {
  public:
@@ -674,7 +530,7 @@ static int run_exact_fixture(const alouette::SpectralGrid& grid,
 
   // The reference takes the MEASURED fraction, never the nominal (the m4
   // discipline): the fixture is voxel-aligned so f2 is exactly 0.5 here,
-  // but the gate must not depend on that.
+  // but the check must not depend on that.
   const m5ref::Stiffness6 ref =
       m5ref::laminate_stiffness_x1(kLam1, kMu1, lam2, mu2, frac.f2);
 
@@ -1040,7 +896,7 @@ static int run_teeth() {
  * \brief Mode `antiplane`: the tensor anti-plane block, the M4 scalar path
  *        on the same field, and the (1/2) bookkeeping between them.
  *
- * GREEN SINCE THE MONITOR FIX THIS GATE FORCED. As first shipped the mode
+ * GREEN SINCE THE MONITOR FIX THIS CHECK FORCED. As first shipped the mode
  * was RED by design: the 2D monitor's row range omitted the anti-plane
  * equilibrium row, so the E13 solve stopped at iteration 1 and the tensor
  * anchor check failed (rel 2.02) -- the failure output named the defect
@@ -1210,7 +1066,7 @@ static int run_monitor() {
   // invisible, so the fixture MUST have lambda0 != mu0.
   failures += check(cell.lambda0() != cell.mu0(),
                     "monitor: the fixture must have lambda0 != mu0, or the "
-                    "gate is blind to the eq. (24) transposition class");
+                    "check is blind to the eq. (24) transposition class");
 
   const m5ref::LoadControls controls{kMaxIter, kEtaTol};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);

@@ -2,20 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_m2_pvti.cxx
- * \brief M2 gate 4: the parallel .pvti tiles the global grid without seams.
+ * \brief M2 check 4: the parallel .pvti tiles the global grid without seams.
  * \author Tommaso Barani
- *
- * Runs the M2 solver under `mpirun -np N` and writes a snapshot through the
- * user-facing OutputSeries API (io/Output.h) -- the test describes WHAT to
- * save and lets the writer handle the .vti/.pvti split, the halo and the
- * collector. Then verifies:
- *
- *   * the mosaic covers every global cell;
- *   * each piece declares the shared global WholeExtent;
- *   * the collector lists one entry pointing at the frame.
- *
- * The independent check with a real VTK reader is scripts/verify_vti.sh (the
- * project rule: never trust a hand-written writer without a real reader).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

@@ -6,41 +6,6 @@
  *        (e.g. a temperature-dependent conductivity) evaluated per voxel
  *        into a local-slab field.
  * \author Tommaso Barani
- *
- * docs/DESIGN_M5_ELASTICITY.md D12 (and the M4 note's §11 amendment, which
- * points here): the thermal cell already accepts a lambda_voxels field;
- * THIS is the path that produces it from constitutive data. The
- * consumption is a PRECOMPUTE -- the cell itself is untouched (M4's closed
- * surface stays closed), and the nonlinear lambda(theta) outer iteration
- * is the recorded follow-up (note §9), not smuggled in here.
- *
- * The evaluation is pointwise (collective-free, the SPMD pattern: each
- * rank evaluates its own slab) with two hard rules from the house's
- * silent-wrong refusal list:
- *  - the out-of-bounds policy is ALWAYS STRICT: an MFront `@Bounds` or
- *    `@PhysicalBounds` violation is reported by the property's own output
- *    status and REFUSED here, never extrapolated silently -- a
- *    T0-varying law evaluated outside its declared range is exactly the
- *    class of silent-wrong this refuses (D12);
- *  - the output status is checked on EVERY call: status 0 only is
- *    accepted (1 = computed-but-out-of-usage-bounds, negatives = the
- *    documented failure classes), anything else throws with the status
- *    code and the property named.
- *
- * The arguments are caller-given per-voxel local-slab fields keyed by the
- * property's declared INPUT NAMES (e.g. "Temperature") -- D12's v1
- * surface, which covers the per-phase constant table case (evaluate at
- * per-phase temperatures) and the within-phase-varying case (a
- * non-uniform temperature field) in one form.
- *
- * MEASURED (2026-10-17, the ThermalConductivity demonstrator against this
- * exact pair): MGIS loads a MaterialLaw by its COMPOUND name
- * `<Material>_<Law>` (e.g. "Alouette_ThermalConductivity"), and an
- * argument outside the declared `@Bounds` under the STRICT policy returns
- * status -1 with a NaN value -- refused here, never propagated.
- *
- * This header is MGIS-type-free (the handle lives in the .cxx); it exists
- * only under ALOUETTE_WITH_MGIS=ON (D10).
  */
 #pragma once
 

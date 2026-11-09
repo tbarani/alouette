@@ -2,46 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_coordinated_refusal.cxx
- * \brief S0 gate: a refusal raised on ONE rank inside `guarded_cells` becomes
+ * \brief S0 check: a refusal raised on ONE rank inside `guarded_cells` becomes
  *        ONE coordinated, byte-identical refusal on the world, and a healthy
  *        peer is never dragged into it.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. The S0 plumb gives a serial micro solver its own
- * communicator (docs/DESIGN_SLOTH_COUPLING.md 2.2 and 3.9). `FissionGas` is
- * the model whose cell loops refuse per cell (`Q = 0`, a non-finite value),
- * and it funnels every such refusal through `core::collective_failure` over
- * its own communicator (the F07 pattern, docs/CODE_AUDIT_2026-10-18.md).
- * Two things must hold at once, and this gate pins BOTH:
- *
- * 1. inside the micro handle the refusal is reduced over MPI_COMM_SELF, so
- *    the message names rank 0 (the only rank of that communicator), not the
- *    world rank;
- * 2. when the coupling layer reports that refusal on MPI_COMM_WORLD, every
- *    world rank receives the SAME string -- here
- *    "rank 1: rank 0: fission-gas: a cell was refused ..." -- and the world
- *    barrier after it completes. The nested "rank 1: rank 0:" is the point:
- *    the inner prefix is the SELF reduction, the outer one the world one.
- *
- * THE ASYMMETRY IS THE TEETH. Rank 0 runs a HEALTHY SELF-comm FissionGas
- * solver (two steps plus one Lyapunov evaluation) while rank 1 starts from
- * every order parameter at zero and refuses on its first step. Pre-plumb the
- * model's guards reduce over MPI_COMM_WORLD, so rank 1's failure would be
- * broadcast into rank 0's concurrently running cell loop: rank 0's healthy
- * run would throw and the "healthy" check below would fail. Post-plumb the
- * SELF reductions are per-process, rank 0's run completes untouched, and the
- * only crossing of the two ranks is the explicit `collective_failure` this
- * test performs -- which every rank reaches whether or not its own work
- * succeeded, so a failure is a clean FAIL rather than a hang.
- *
- * THE FIXTURE is the stage-3 gates' own nondimensional set (Va = 1, matrix
- * curvature 1, bubble curvature 4, matrix equilibrium 0, bubble equilibrium
- * 1/2, D = D_ref = 1, L = 1, kappa = 1, barrier 1, Kim's interaction
- * coefficients 0.922/1.5), on a 16^2 periodic cell with L = 2*pi and
- * dt = 1e-3. `Q = 0` is the documented per-cell refusal of the generated
- * interpolation kernel: it fires when every order parameter vanishes at a
- * cell, so a zero order-parameter state is the smallest state that carries
- * the refusal through the real step path.
  */
 #include "alouette/core/Collective.h"
 #include "alouette/core/Field.h"
@@ -64,15 +28,15 @@
 
 namespace {
 
-constexpr int kN = 16;  ///< The micro cell (small: the gate is about ranks).
+constexpr int kN = 16;  ///< The micro cell (small: the check is about ranks).
 /// 2 pi (strict C++20 has no M_PI).
 constexpr double kTwoPi = 6.283185307179586476925286766559;
-constexpr double kDt = 1e-3;          ///< The stage-3 gates' step.
+constexpr double kDt = 1e-3;          ///< The stage-3 checks' step.
 constexpr int kHealthySteps = 2;      ///< Rank 0's healthy run.
 constexpr double kBubblePhase = 0.3;  ///< The stage-3 fixture's order parameters.
 constexpr double kGrainPhase = 0.7;
 constexpr double kInventory = 0.2;    ///< The stage-3 fixture's site fractions.
-/// Kim's interaction coefficients (the stage-3 gates' set).
+/// Kim's interaction coefficients (the stage-3 checks' set).
 constexpr double kBubbleInteraction = 0.922;
 constexpr double kGrainInteraction = 1.5;
 
@@ -104,7 +68,7 @@ void require(bool value, const char* what) {
   }
 }
 
-/// One boolean assertion; prints rank-tagged on failure (the F07 gate's style).
+/// One boolean assertion; prints rank-tagged on failure (the F07 check's style).
 int check(bool ok, const std::string& what, int rank) {
   if (!ok) {
     std::fprintf(stderr, "[rank %d] FAIL: %s\n", rank, what.c_str());
@@ -126,7 +90,7 @@ bool starts_with(const std::string& text, const std::string& prefix) {
 }
 
 /**
- * \brief The stage-3 gates' nondimensional parameter set, phases = 2.
+ * \brief The stage-3 checks' nondimensional parameter set, phases = 2.
  *
  * \return The parameter set (the bubble and one grain).
  */
@@ -211,7 +175,7 @@ int main(int argc, char** argv) {
   if (np != 2) {
     if (rank == 0) {
       std::fprintf(stderr,
-                   "FAIL: this gate needs exactly 2 ranks (got %d); the "
+                   "FAIL: this check needs exactly 2 ranks (got %d); the "
                    "asymmetric refusal is the point\n",
                    np);
     }

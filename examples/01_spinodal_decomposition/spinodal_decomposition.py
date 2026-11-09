@@ -1,44 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
-r"""
-\file spinodal_decomposition.py
-\brief Example 01 in Python: binary Cahn-Hilliard spinodal decomposition --
-       the minimal complete workflow through the alouette binding.
-\author Tommaso Barani
-
-Python mirror of spinodal_decomposition.cxx: same model (spinodal_ch),
-grid (128^2 on [0, 64)^2), dt (0.05), frame cadence (every 50 steps) and
-the same printed diagnostics (F, mean phi, max|phi|, frame count). It
-PRINTS rather than gates -- the C++ example is the reference, this script
-keeps the two front-ends in sight of each other.
-
-Run it from the REPOSITORY ROOT (so out_spinodal/ lands there; out_* is
-gitignored) with the spack-env Python -- the system Python has no numpy
-and no alouette module:
-
-    source /tmp/alouette_env.sh
-    export PYTHONPATH=$PWD/build/python
-    OMP_NUM_THREADS=1 python examples/01_spinodal_decomposition/spinodal_decomposition.py [steps]
-
-argv[1] overrides the C++ example's 1000-step default (the smoke gate
-uses that). The output directory is out_spinodal, as in C++.
-
-RANK SAFETY. step(), lyapunov(), gather() and write() are collective and
-are called on EVERY rank; only the prints sit behind `alouette.rank() ==
-0`. The initial condition is a function of the GLOBAL cell index (the
-`noise_at` port below is the hash examples/support.h uses, so the field
-is the same, not merely similar), and the mean/max diagnostics go through
-solver.gather() -- i.e. they are grid-wide at any np. Nothing here
-branches on np, so `mpirun -x OMP_NUM_THREADS=1 -np 2 python ...` is
-correct as written.
-
-One deliberate difference from C++: the derived free-energy density `f`
-is registered as a Python-callable provider (add_derived(name, callable),
-the binding's one-to-one map of the C++ FieldProvider) computing the
-declaration's local density f(phi) = (phi^2 - 1)^2 / 4 in numpy, because
-the binding does not expose Model::bulk_density.
-"""
+# \file spinodal_decomposition.py
+# \brief Example 01 in Python: binary Cahn-Hilliard spinodal decomposition --
+#       the minimal complete workflow through the alouette binding.
+# \author Tommaso Barani
 
 import sys
 

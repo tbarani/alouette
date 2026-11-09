@@ -5,43 +5,8 @@
  * \brief Example 02: multi-phase grain growth -- four non-conserved fields,
  *        curvature-driven shrinkage, and why stabilization exists.
  * \author Tommaso Barani
- *
- * WHAT THIS SHOWS
- * ---------------
- * The same seven steps as example 01, with THREE differences that are the
- * whole point of this example:
- *
- *   * the model carries FOUR non-conserved fields instead of one conserved
- *     field. Non-conserved means Allen-Cahn dynamics: dphi_a/dt = -M_a df/dphi_a,
- *     i.e. the linear symbol is L_a = -M_a kappa_a k^2 (not k^4) and the
- *     nonlinear symbol is P_a = 1 (no Laplacian);
- *   * the initial condition is not noise but four circular grains with a tanh
- *     interface, built from the GLOBAL coordinates;
- *   * the model declares a stabilization S > 0, which exists because the
- *     Allen-Cahn nonlinear term is stiff enough to need it.
- *
- * THE PHYSICS
- * -----------
- * A multi-well free energy (free_energies/grain_growth.json)
- *
- *   f = sum_a (phi_a^2 - 1)^2 / 4 + sum_{a<b} phi_a^2 phi_b^2 ,
- *
- * whose minima are "one phi equals +-1, the others zero" -- one grain per
- * field. Interfaces move by curvature: small grains shrink and disappear, so
- * the mean grain area grows. F decreases monotonically.
- *
- * ABOUT S. The declared S = 4.0 damps the explicit nonlinear term. S is a
- * HEURISTIC, not a stability switch: it WEAKENS the implicit linear damping as
- * it grows, so "more S" is not "safer" (docs/DEVELOPMENT_PLAN.md section 5,
- * and the numerics section of AGENTS.md). The measured minimum for this model
- * is S = 0.10; 4.0 is comfortably above it.
- *
- * RUN IT
- * ------
- *   ./build/examples/grain_growth [out_dir] [steps]
- *   # defaults: out_grain_growth, 600 steps of dt = 0.1
- *   paraview out_grain_growth/grain_growth.pvd
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

@@ -5,53 +5,6 @@
  * \brief The `alouette.ThermalCell` binding: the M4 steady scalar cell
  *        solver (the last stage of the MEROPE pipeline) on the Python surface.
  * \author Tommaso Barani
- *
- * WHY THIS EXISTS. docs/DESIGN_VOXEL_INPUT.md section 10 (the user-directed
- * amendment) exposes the whole pipeline -- `Zone.vtk` -> lambda(x) ->
- * ThermalCell -> `lambda*` -- to Python. The C++ contract is
- * include/alouette/homogenization/thermal/ThermalCell.h; this TU is a transfer layer over
- * it and adds no numerics.
- *
- * Four decisions shape this TU, and each has a failure it prevents:
- *
- * 1. `lam` is the GLOBAL `(Nz, Ny, Nx)` array, the SAME on every rank (the
- *    `Solver.set_field` precedent; `VoxelStructure.to_lambda()` returns
- *    exactly it). The binding slices each rank's own slab with the house
- *    single-axis arithmetic the m4 gates pin -- y for a 2D grid (`Nz = 1`),
- *    z for 3D -- and refuses BEFORE construction what that arithmetic cannot
- *    express: `np > Nz` on 3D (the backend's two-axis y-z fallback, which
- *    ThermalCell v1 refuses) and an `np` that does not divide the split
- *    extent (a non-uniform block). The refusal MUST precede construction:
- *    the C++ constructor is COLLECTIVE (it reduces for lambda0 and for the
- *    split-axis detection), so a rank that threw inside it while the others
- *    entered it would deadlock. Every check here is a function of replicated
- *    quantities (the grid, np, the array shape), so all ranks refuse
- *    together. The rank-invariance gate is the proof that this arithmetic
- *    matches the backend's ACTUAL decomposition: a wrong slice is invisible
- *    at np = 1 and must fail at np = 2/4.
- *
- * 2. `gradient(axis)` is a LIVE zero-copy view (design note D10), the
- *    deliberate opposite of the voxel surface's owned arrays (voxel.cxx): it
- *    IS the cell's iterate, so writing through it perturbs the iteration --
- *    the m4 gates' noisy-initial-condition discipline, which the
- *    parallel-laminate case needs or it starts on its answer and passes
- *    vacuously. The view carries the cell as its base object, so it cannot
- *    outlive it.
- *
- * 3. PyThermalCell IS counted by the live-object counter (D11): it owns a
- *    Kokkos/MPI/FFT stack (the C++ cell owns its own FFT backend), so the
- *    strict `finalize()` must refuse while one is alive. VoxelStructure and
- *    PhaseMap are runtime-free data and are NOT counted (see voxel.cxx). The
- *    counter is a single increment in the constructor -- the LAST statement,
- *    after the C++ cell was built, so a throwing constructor cannot leak a
- *    count -- and a single decrement in the destructor; the wrapper is
- *    therefore non-copyable and non-movable.
- *
- * 4. The GIL is held throughout (docs/DESIGN_M8_PYTHON.md section 4.5); there
- *    is no `gil_scoped_release` anywhere.
- *
- * This TU includes mpi.h for the sanctioned `void*` <-> `MPI_Comm` boundary
- * (`Runtime::mpi_comm`), as solver.cxx and module.cxx do.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -260,9 +213,9 @@ class PyThermalCell {
           std::string(split_axis_name) + " extent " +
           std::to_string(split_extent) +
           " (a 2D grid splits y, a 3D grid splits z). The binding slices the "
-          "global lambda into uniform blocks along that axis (the m4 gates' "
+          "global lambda into uniform blocks along that axis (the m4 checks' "
           "own layout), so a non-uniform split would not match the backend's "
-          "slab -- the m4 gates refuse it for the same reason. Use an np that "
+          "slab -- the m4 checks refuse it for the same reason. Use an np that "
           "divides " +
           std::to_string(split_extent) + ".");
     }
@@ -436,7 +389,7 @@ class PyThermalCell {
  * The `Solver.field()` pattern: C-order `(Nz, Ny, Nx)` over the field's own
  * `(Nx, Ny, Nz)` storage (the same layout, so no copy), with the cell as the
  * base object so the view keeps it alive. Writing through the view writes
- * the cell's iterate -- the gate fixtures' noisy initial condition, written
+ * the cell's iterate -- the check fixtures' noisy initial condition, written
  * from Python before solve().
  *
  * \param cell The Python cell wrapper.
@@ -484,7 +437,7 @@ void bind_thermal_cell(py::module_& m) {
       "`lam` is the GLOBAL conductivity, shape (Nz, Ny, Nx) float64, the "
       "SAME array on every rank -- exactly what VoxelStructure.to_lambda() "
       "returns. Each rank slices its own slab internally, with the "
-      "single-axis decomposition the m4 gates pin: y for a 2D grid (Nz=1), "
+      "single-axis decomposition the m4 checks pin: y for a 2D grid (Nz=1), "
       "z for 3D. Refused (ValueError) BEFORE construction: an np that does "
       "not divide the split extent, or an np > Nz on a 3D grid (the backend "
       "would fall back to a two-axis split, which v1 refuses).\n"
@@ -520,7 +473,7 @@ void bind_thermal_cell(py::module_& m) {
            "\n"
            "kind: 'willot_fd' (default; the exact inverse of the 5/7-point "
            "scheme, so the fixed point IS the discrete network) or "
-           "'classical' (the Moulinec-Suquet operator, kept as the gated "
+           "'classical' (the Moulinec-Suquet operator, kept as the checked "
            "negative control: it diverges at high contrast).\n"
            "face_rule: 'harmonic' (default; makes the voxel-aligned "
            "laminate's series limit exact) or 'arithmetic' (the negative "
@@ -580,7 +533,7 @@ void bind_thermal_cell(py::module_& m) {
            py::keep_alive<0, 1>(),  // the view (return) keeps self alive
            "LIVE zero-copy view of this rank's iterate along `axis`, shape "
            "(Nz, Ny, Nx) C-order over the local slab: writing through it "
-           "perturbs the iteration (the m4 gates' noisy initial condition, "
+           "perturbs the iteration (the m4 checks' noisy initial condition, "
            "written from Python). The view cannot outlive the cell. Refuses "
            "(IndexError) an axis outside 0..2 and (ValueError) an axis "
            "outside this cell's dimension.");

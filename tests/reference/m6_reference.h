@@ -9,9 +9,9 @@
  * \author Tommaso Barani
  *
  * This header is REFERENCE MATH, the `m5_fixtures.h` / `laminate_stiffness.h`
- * pattern: it is the in-test counterpart of the `m6.*` gates, so its job is to
- * be UNAMBIGUOUS about every convention the gates compare against. The design
- * authority is `docs/DESIGN_M6_PIPELINE.md` section 3.1-3.2 and the gate table
+ * pattern: it is the in-test counterpart of the `m6.*` checks, so its job is to
+ * be UNAMBIGUOUS about every convention the checks compare against. The design
+ * authority is `docs/DESIGN_M6_PIPELINE.md` section 3.1-3.2 and the check table
  * (section 6, rows `m6.laminate_rule`, `m6.normal_spectral`, `m6.scalar_maps`).
  * Every formula below is that note's, transcribed once; where a transcription
  * needed a decision, the decision is recorded here rather than left implicit.
@@ -63,7 +63,7 @@
  * a caller never has to know which form produced the matrix.
  *
  * THE SCALAR DEGENERATION, AND THE FINDING ABOUT IT. The note's scalar result
- * is exact and is what the thermal gates use:
+ * is exact and is what the thermal checks use:
  *
  * \verbatim
  *   lam*(n) = [<1/lam>]^-1 (n (x) n) + <lam> (I - n (x) n)
@@ -88,7 +88,7 @@
  * EXACTLY the N-point midpoint rule on `[0, 1)` (with `gcd(p,q,N) = 1` and
  * `p+q` odd, `t` takes each value `(k+1/2)/N` exactly N times), so the volume
  * mean of any function of the fraction IS the midpoint rule at N points, and
- * N is a multiple of the gate's resolution. Through a band with fraction
+ * N is a multiple of the check's resolution. Through a band with fraction
  * profile `f(t)`, writing `lam(x) = rule(f(t))`:
  *
  * - series response (load along the normal, `R_series = 1/<1/lam>`):
@@ -123,7 +123,7 @@
  *   measured; the builder states the direction with every number.
  *
  * CONVENTIONS. Components are TFEL (`m5ref::kCompXX..kCompYZ`, true shear).
- * `f2` is the phase-2 LEVER fraction and is always the MEASURED one at a gate's
+ * `f2` is the phase-2 LEVER fraction and is always the MEASURED one at a check's
  * call site. Normals are unit. The scalar rules' semantics are the production
  * ones (`homogenization/composite/PhaseFieldMap.cxx`): pure voxels (`f = 0/1`)
  * are the exact phase, the threshold is `f > 0.5`, `h = f^3 (6f^2 - 15f +
@@ -133,7 +133,7 @@
  * resolving to phase 1 (the production decision, pinned by the planted-crest
  * fixture below).
  *
- * NOTHING HERE IS A GATE. The gates own their margins; this file only throws
+ * NOTHING HERE IS A CHECK. The checks own their margins; this file only throws
  * on a violated IDENTITY or a pinned fixture constant, so a returned
  * `M6CheckReport` always describes a clean run.
  */
@@ -184,7 +184,7 @@ inline constexpr double kSignTrapFloor = 1e-2;
 
 /// The sub-floor gradient magnitude of the band normal, the production value
 /// (`PhaseFieldMap.cxx`'s private `kGradFloor`): a band voxel below it takes
-/// the loud, counted nearest-well fallback. KEEP THE TWO IN SYNC; the gate
+/// the loud, counted nearest-well fallback. KEEP THE TWO IN SYNC; the check
 /// `m6.normal_spectral` measures the real count against this reference.
 inline constexpr double kGradFloor = 1e-10;
 
@@ -238,7 +238,7 @@ using Matrix6 = std::array<std::array<double, 6>, 6>;
  * `Minus` is the correct form (`P_ijkl` with `- N_i N_j N_k N_l`, the
  * projector). `Plus` exists ONLY so the sign trap can be exercised: it is the
  * transcription error the design note section 3.1 names, and the check asserts
- * it DISAGREES. Never use `Plus` in production or in a gate's reference.
+ * it DISAGREES. Never use `Plus` in production or in a check's reference.
  */
 enum class LaminateForm {
   /// The correct projector: `- N_i N_j N_k N_l`.
@@ -251,9 +251,9 @@ enum class LaminateForm {
  * \brief The isotropic phase pairs of the M6 fixtures, in the `m5ref` table
  *        convention.
  *
- * The default is a finite-contrast pair of the gates' own fixture class
+ * The default is a finite-contrast pair of the checks' own fixture class
  * (`(0.4, 0.6)` against `(4, 6)`, contrast 10). This is a convenience for the
- * check's sweep, not a fixture the gates must use.
+ * check's sweep, not a fixture the checks must use.
  */
 struct PhasePair {
   /// Phase 1 (matrix convention) first Lame coefficient.
@@ -981,7 +981,7 @@ inline Stiffness6 laminate_lambda(const Stiffness6& c1, const Stiffness6& c2,
  * stiffness: one multiplicity-1 eigenvalue `3 kappa`, five of `2 mu`). The
  * returned value is the mean of the four plus `offset`, nudged by
  * `kLambdaNudge` until it is at least `kLambdaSeparation` from zero and from
- * every eigenvalue -- deterministic, so a gate records one number.
+ * every eigenvalue -- deterministic, so a check records one number.
  *
  * \param lambda1 Phase 1 first Lame coefficient.
  * \param mu1     Phase 1 shear modulus.
@@ -1131,7 +1131,7 @@ inline Stiffness6 backus_x1(double lambda1, double mu1, double lambda2,
  *
  * `lam_h = 1/<1/lam>` (harmonic, across the interface) and
  * `lam_a = <lam>` (arithmetic, along it), the design note section 3.1's
- * formula. This is the thermal gate's reference.
+ * formula. This is the thermal check's reference.
  *
  * \param lambda1 Phase 1 conductivity.
  * \param lambda2 Phase 2 conductivity.
@@ -1381,7 +1381,7 @@ struct SharpScalarLaminate {
  *
  * \param lambda1 Phase 1 conductivity.
  * \param lambda2 Phase 2 conductivity.
- * \param f2      The phase-2 fraction (the profile's MEAN at a gate's call
+ * \param f2      The phase-2 fraction (the profile's MEAN at a check's call
  *                site).
  * \return The normal and tangential responses.
  * \throws std::invalid_argument On a bad fraction or non-positive
@@ -1420,7 +1420,7 @@ struct OneDResponses {
  * \param profile  The fraction profile.
  * \param lambda1  Phase 1 conductivity.
  * \param lambda2  Phase 2 conductivity.
- * \param points   The midpoint-rule point count (the gate's resolution, or a
+ * \param points   The midpoint-rule point count (the check's resolution, or a
  *                 multiple of it); at least 2.
  * \param offset   The profile's coordinate offset (default 0; a non-zero
  *                 value shifts the quadrature, which the exact identities are
@@ -1631,7 +1631,7 @@ struct SlabOffset {
 };
 
 /**
- * \brief A global-box fixture payload: the field a gate copies into its slab.
+ * \brief A global-box fixture payload: the field a check copies into its slab.
  *
  * Values are stored C-order over the GLOBAL box (`i + nx (j + ny k)`), the
  * same layout as `alouette::Field` storage, so `fill_phi` is a copy. Keeping
@@ -1738,7 +1738,7 @@ inline void fill_phi(alouette::Field<double>& phi, const FixtureField& source,
  * \brief The coexistence compositions of a two-phase fixture.
  *
  * The design note's R1: a fixture is parameterized by its WELLS, never by the
- * raw `[0, 1]` range, because the gate's own models have wells at +-1
+ * raw `[0, 1]` range, because the check's own models have wells at +-1
  * (`spinodal_ch.json`) and 0.3/0.7 (`pfhub_bm1.json`). The defaults are the
  * BM1 pair.
  */
@@ -1841,7 +1841,7 @@ struct RampSpec {
   int nx = 64;
   /// The global y extent.
   int ny = 64;
-  /// The global z extent (1 for the 2D gate).
+  /// The global z extent (1 for the 2D check).
   int nz = 1;
   /// The value at the left edge.
   double lo = 0.1;
@@ -1858,7 +1858,7 @@ struct RampSpec {
  * exactly the `(c1, c2)` voxels and the lever rule must hold at a swept set.
  * The ramp is NOT periodic along x, so it is a BAND/LEVER fixture only: it
  * carries no normal reference (the tanh and circle fixtures do), and that is
- * stated rather than left for a gate to discover.
+ * stated rather than left for a check to discover.
  */
 struct RampFixture {
   /// The global payload.
@@ -2512,14 +2512,14 @@ inline TiltedLaminateFixture make_tilted_laminate(
  * \brief The report of `check_m6_reference_math()`.
  *
  * The function throws on the first violation, so a returned report always
- * describes a clean run; `checks` and `worst_rel` are the evidence a gate
+ * describes a clean run; `checks` and `worst_rel` are the evidence a check
  * logs (never a pass/fail decision on their own).
  */
 struct M6CheckReport {
   /// The number of comparisons run.
   int checks = 0;
   /// The largest relative deviation seen across all comparisons, against the
-  /// MATRIX scale that gates it (a true relative, not a tolerance fraction),
+  /// MATRIX scale that checks it (a true relative, not a tolerance fraction),
   /// so `worst_rel <= kRoundoffRel` is the invariant of a clean run.
   double worst_rel = 0.0;
 };

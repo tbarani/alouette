@@ -4,29 +4,7 @@
 # \file check_codegen_baseline.sh
 # \brief Prove the free-energy codegen still produces byte-identical output.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/check_codegen_baseline.sh            # verify
-#   ./scripts/check_codegen_baseline.sh --update   # re-record the baseline
-#
-# Why this exists. The M3 schema change (docs/DESIGN_M3_GRAND_POTENTIAL.md §5.1)
-# adds a `grand_potential` block to the free-energy JSON. The claim that it is
-# ADDITIVE -- that the nine existing declarations generate exactly the same code
-# they did before -- is the kind of claim that rots: it is true when it is
-# written and silently false three commits later. So it is a gate, and this is
-# it.
-#
-# The manifest is a sha256 of every generated file. It is committed
-# (tests/reference/codegen_baseline.txt) because the generated sources are not:
-# they land in build/generated and are rebuilt every configure.
-#
-# The generator is deterministic -- verified by generating twice and diffing --
-# and embeds no paths, timestamps or version strings, so hashing is stable across
-# machines and build directories.
-#
-# When a codegen change IS intended, re-record with --update and say why in the
-# commit. A baseline that gets refreshed without a reason is worse than none:
-# it converts a real regression into a green run.
+
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

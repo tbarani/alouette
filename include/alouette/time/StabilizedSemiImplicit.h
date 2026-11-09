@@ -4,55 +4,6 @@
  * \file StabilizedSemiImplicit.h
  * \brief StabilizedSemiImplicit: spectral IMEX time integrator for phase-field models.
  * \author Tommaso Barani
- *
- * Update, per field a, in Fourier space (see docs/DEVELOPMENT_PLAN.md §5):
- *
- *   uhat_a^{n+1} = [ (1 + S_a dt) uhat_a^n + dt * Nhat_a^n ]
- *                  / [ 1 + dt (S_a - Lhat_a(k)) ]
- *
- * with Lhat_a the diagonal linear symbol (Model::linear_symbol) and Nhat_a
- * the transform of the explicit nonlinear term built from
- * Model::explicit_rhs (local density) and Model::nonlinear_symbol (the
- * spectral operator applied to it). The 2/3-rule dealiasing is applied both
- * to the band-limited state used to evaluate the nonlinearity and to the
- * transformed nonlinear term.
- *
- * This class is also the BASE for other spectral schemes (see
- * time/AdamsBashforthMoulton.h): the step driver is
- *
- *     forward_state() -> compute_nhat() -> apply_update() -> inverse_state()
- *
- * and a subclass only overrides `apply_update`, so the FFT plumbing, the
- * dealiasing, the source term and the Lyapunov gather are shared rather than
- * duplicated.
- *
- * The class owns its FFT backend (RAII) and copies of the state fields.
- * Nothing here is Kokkos-facing: all elementwise work goes through
- * Field<T>::host and Runtime::for_each_3d.
- *
- * THE COMMUNICATOR. The constructor takes an optional communicator, resolved
- * ONCE and used by every collective the solver performs: the FFT backend
- * construction, the lyapunov() reductions and both checkpoint paths. The
- * default (nullptr) resolves to Runtime::mpi_comm(), i.e. today's world
- * behaviour, so every existing caller compiles and runs EXACTLY as before --
- * the parameter only adds a choice where there was none. It exists because a
- * solver used as a serial micro cell (MPI_COMM_SELF, one handle per macro
- * rank; docs/DESIGN_SLOTH_COUPLING.md sections 2.2 and 3.9) must not
- * pencil-decompose over, or reduce across, the macro communicator. The
- * communicator crosses this interface as the house's opaque `void*` (the
- * ThermalCell / FftBackend precedent), so mpi.h stays out of this header.
- *
- * THE TRANSFORM KIND (docs/DESIGN_R2C.md D7/A5). The trailing constructor
- * parameter selects the backend: FftKind::R2C (the default, the Hermitian half
- * spectrum along x) or FftKind::C2C (the full complex spectrum). The kind is
- * explicit per solver -- there is no global switch -- and it changes only the
- * SPECTRAL buffers: the real fields stay inbox-sized, while uhat_/nhat_/
- * Lhat_/Phat_, both complex scratches, the ABM history and the Lyapunov
- * transform are sized from the backend's OUTBOX (Nx/2+1 stored modes along x
- * for r2c). Every spectral loop iterates those outbox extents (snx/sny/snz),
- * and lyapunov() applies the Hermitian weights of the half spectrum. The
- * numerics -- symbols, dealiasing, the functional -- are identical; the two
- * kinds agree at roundoff (gated by r2c.solver_equivalence).
  */
 #pragma once
 

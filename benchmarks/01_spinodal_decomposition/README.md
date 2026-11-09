@@ -127,6 +127,6 @@ and at t=5 the reference cluster is `{316.390, 316.416, 316.434, 316.450,
 316.43`, squarely inside that cluster.
 
 The discrepancy was a **time-indexing error**, not a mobility
-inconsistency, and no M = 1 reinterpretation is needed. The test's t=5 gate was
+inconsistency, and no M = 1 reinterpretation is needed. The test's t=5 check was
 loosened to accommodate a problem that does not exist; it should be retightened
 around the reference cluster.

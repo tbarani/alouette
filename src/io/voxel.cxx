@@ -4,43 +4,6 @@
  * \file voxel.cxx
  * \brief The VTK-legacy voxel reader and the phase map.
  * \author Tommaso Barani
- *
- * The format facts below are the design note's section 2
- * (docs/DESIGN_VOXEL_INPUT.md), extracted from Mérope's source at commit
- * 6aaaa00; they are restated here only where the code would look arbitrary
- * without them.
- *
- * 1. The header is TOKENIZED (whitespace-separated, `\r\n` tolerated), never
- *    byte-matched: the writer emits `ORIGIN  0. 0. 0.` with two spaces
- *    (VTKStream.cxx:56).
- * 2. DIMENSIONS are NODE counts (voxels + 1) and CELL_DATA is the
- *    authoritative voxel count; the two must agree through
- *    `Product(max(DIM_i - 1, 1))`. The max() is the 2D rule: Mérope's 2D
- *    printer delegates to the 3D one with `nz = 0` and emits
- *    `DIMENSIONS nx+1 ny+1 1`, so the z voxel count is `max(1 - 1, 1) = 1` --
- *    a 2D file becomes alouette's `Nz = 1`, exactly Mérope's own reader's
- *    rule (it decrements nz only when nz > 1).
- * 3. File position p holds voxel (x = p mod Nx, y = (p/Nx) mod Ny,
- *    z = p/(Nx*Ny)): x-fastest C order, the same layout as Field storage
- *    (offset = i + Nx*(j + Ny*k)), so the payload drops in with no transpose.
- *    All payload index arithmetic is std::size_t.
- * 4. BINARY payloads are BIG-ENDIAN (the VTK legacy convention); the swap to
- *    host order is guarded by std::endian so a big-endian host skips it.
- *    ASCII payloads are whitespace-separated values in the same order, and a
- *    `float` dtype parses as float and widens -- the ASCII mirror of a
- *    BINARY float payload then stays exact.
- * 5. The payload starts at the byte immediately after the LOOKUP_TABLE line's
- *    newline, which is why that line is REQUIRED here even though Mérope's
- *    own reader treats it as optional.
- *
- * Every malformed input throws with the file and the reason (the
- * no-silent-fallthrough rule), including a payload LONGER than CELL_DATA,
- * which Mérope's own reader silently ignores and we refuse because trailing
- * bytes mean the file contradicts its own header. fill_local's guards are
- * explicit throws because Field::host(i, j, k) is unchecked pointer
- * arithmetic: a disagreement between the box and the field would be undefined
- * behaviour, not an exception (design note review change 2). The reader is
- * serial and includes no MPI header (D1).
  */
 #include "alouette/io/voxel.h"
 

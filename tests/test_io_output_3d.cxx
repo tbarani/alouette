@@ -5,21 +5,6 @@
  * \brief 3D ParaView output: a 3D snapshot series writes correctly, single-rank and
  *         under the pencil decomposition.
  * \author Tommaso Barani
- *
- * This exercises the whole 3D I/O path end to end:
- *
- *   * OutputSeries picks the .vti / .pvti branch from the grid's dimensionality
- *     (a 3D grid is written as .pvti pieces even at np=1 when asked, and the
- *     mosaic splits along z);
- *   * the Piece extents tile the global grid (the VTK shared-layer convention);
- *   * the file declares a 3D WholeExtent and a matching Origin/Spacing;
- *   * the payload round-trips.
- *
- * The independent check with a real VTK reader is scripts/verify_vti.sh, and
- * the mosaic is additionally loaded with vtkXMLPImageDataReader in the commit
- * message / benchmarks workflow. A marker-only test is not enough: two writer
- * bugs shipped past marker-only tests already (a malformed appended block, and
- * a .pvti whose pieces did not overlap).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

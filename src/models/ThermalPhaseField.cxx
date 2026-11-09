@@ -5,18 +5,6 @@
  * \brief Coupled thermal / phase-field model with a phase-dependent
  *        conductivity.
  * \author Tommaso Barani
- *
- * See the header for the equations, why the enthalpy is the evolved variable,
- * why the transport is carried in flux form (audit F02), why the derivatives are
- * needed, and what the model does not claim. This file is the implementation.
- *
- * The one thing worth repeating here, because it is the mistake that produces a
- * model which runs, conserves and has the WRONG interface kinetics: the order
- * parameter relaxes at fixed TEMPERATURE, so the driving force is df/dphi at
- * fixed T. Differentiating the free energy as a function of the EVOLVED fields
- * (phi, H) gives df/dphi at fixed enthalpy instead, and the difference is
- * exactly -S_L df/dT. With S_L = L/c_p that is O(L^2/c_p) and not small. See
- * `dfdphi` and `explicit_rhs`.
  */
 #include "alouette/models/ThermalPhaseField.h"
 

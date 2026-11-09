@@ -5,47 +5,6 @@
  * \brief The physics-free cell-driver plumbing (the M4 scalar ThermalCell
  *        and the M5 tensor MechanicsCell): the implementation.
  * \author Tommaso Barani
- *
- * The contract and its rationale are in CellSupport.h. What matters at THIS
- * level is that these bodies are not new code: each one is the pre-refactor
- * `src/thermal/ThermalCell.cxx` pattern moved, operation for operation.
- *
- * - `global_mean_product` is `global_mean_currents`' per-axis body: the
- *   k, then j, then i accumulation order, the `a * b` product and the
- *   division by `ntot` as written, and ONE `MPI_Allreduce` per quantity.
- * - `global_minmax` is the constructor's lambda0 block: the +/-infinity
- *   seeds, the strict `<` / `>` comparisons, the `MPI_MIN` / `MPI_MAX`
- *   pair of reductions.
- * - `inject_mean_mode` is the E-mode injection tail of
- *   `apply_operator_with_E_mode`.
- * - `unit_load_index` is `set_applied_gradient`'s validation loop.
- *
- * The former `embed_real` helper was removed when `FftBackend::forward`
- * started taking the real buffer directly (docs/DESIGN_R2C.md D3): the
- * drivers no longer stage a complex copy, so there is nothing left to share
- * there.
- *
- * THE BIT-IDENTITY CONTRACT is why the shape is preserved so literally:
- * `thermal/` is closed and pinned by 14 green m4 gates with byte-cross-
- * validated gold values, and the refactor that introduced these helpers
- * had to reproduce every printed number (the pre-refactor baseline
- * `/tmp/opencode/m4_before.txt` was captured and diffed line by line).
- * A "harmless" fuse, reorder or early exit here is a different
- * floating-point sum and would show up in that diff -- deliberately.
- *
- * The communicator arrives as the house's opaque `void*` and is cast back
- * to `MPI_Comm` inside each reduction: the sanctioned
- * `MPI_Comm` <-> `void*` boundary (Runtime::mpi_comm, core::Anderson), so
- * `mpi.h` stays out of every public header. The helpers trust the caller's
- * communicator (they do not re-check for null): `ThermalCell` refuses a
- * null one at construction, where the context to name the failure exists.
- *
- * House rule 8 applies throughout: the local sums are plain serial loops
- * (a Kokkos parallel loop would race on the accumulator) and every
- * reduction is a single global `MPI_Allreduce`, never a per-rank sum. The
- * remaining purely pointwise operation (`inject_mean_mode`) keeps the
- * original site's `Runtime::for_each_3d`: every cell writes only itself, so
- * the parallel iteration order cannot change a value.
  */
 #include "alouette/core/CellSupport.h"
 
@@ -70,7 +29,7 @@ namespace cell {
  * Outside the ownership test this is a deliberate no-op: every rank calls
  * it (it sits on the per-iteration path), only one acts. The caller has
  * already applied the Green operator, whose k = 0 symbols are zero; this
- * ordering is what makes `<eps> = E` exact (the `m4.mean_gradient` gate).
+ * ordering is what makes `<eps> = E` exact (the `m4.mean_gradient` check).
  */
 void inject_mean_mode(const std::array<int, 3>& low,
                       std::vector<Field<std::complex<double>>>& hat,

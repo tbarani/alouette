@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_thermodynamics.cxx
- * \brief Independent exact-value, derivative, dimensional and refusal gates.
+ * \brief Independent exact-value, derivative, dimensional and refusal checks.
  * \author Tommaso Barani
  */
 #include "fission_gas_thermodynamics.h"
@@ -27,7 +27,7 @@ void require(bool value, const char* name) {
 }
 
 /**
- * \brief The stage-1 gate: the species thermodynamics, independently gated.
+ * \brief The stage-1 check: the species thermodynamics, independently checked.
  * \return 0 when every check passed, 1 on the first failure.
  */
 int main() {

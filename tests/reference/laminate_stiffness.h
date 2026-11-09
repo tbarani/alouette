@@ -4,10 +4,10 @@
  * \file laminate_stiffness.h
  * \brief The EXACT continuum stiffness of a two-phase laminate with layers
  *        normal to x1, in the true-component storage -- the reference of the
- *        `m5.laminate_exact` gate.
+ *        `m5.laminate_exact` check.
  * \author Tommaso Barani
  *
- * WHY THIS IS A GATE REFERENCE AND NOT AN ESTIMATE. The M5 solver samples the
+ * WHY THIS IS A CHECK REFERENCE AND NOT AN ESTIMATE. The M5 solver samples the
  * constitutive law at VOXEL CENTRES (the voxel-centered structure,
  * docs/DESIGN_M5_ELASTICITY.md section 3(b) v3). For a laminate with layers
  * normal to x1 the exact continuum solution -- per-layer constant `eps_11`,
@@ -17,7 +17,7 @@
  * construction, every equilibrium direction closes, and the means are the
  * volume-fraction-weighted closed form below EXACTLY -- every component,
  * every load, every contrast, ZERO interface corrections. So the discrete
- * `C*` IS this continuum laminate stiffness, and the gate's tolerance is the
+ * `C*` IS this continuum laminate stiffness, and the check's tolerance is the
  * SOLVE tolerance, not a discretization error (the derivation is recorded in
  * the design note; it is why the tensor scheme has no face rules at all).
  *
@@ -90,8 +90,8 @@
  * (`f2 = 0` and `f2 = 1` must reduce every entry to the single-phase
  * isotropic stiffness) and the major symmetry on the assembled entries.
  * They are `assert()` preconditions on the TRANSCRIPTION ("cannot happen"),
- * so they are stripped under `NDEBUG` -- which is the build the gate suite
- * runs -- and the always-on referee is the gate's own comparison of every
+ * so they are stripped under `NDEBUG` -- which is the build the check suite
+ * runs -- and the always-on referee is the check's own comparison of every
  * component against a fixture whose (lambda, mu) pair and measured f2 fix
  * this closed form. That belt-and-braces shape is deliberate: the house rule
  * that an `assert` in Release does not fire is exactly why the numeric
@@ -119,7 +119,7 @@ inline constexpr double kSelfCheckRel = 1e-12;
 inline constexpr double kSelfCheckFloor = 1e-300;
 
 /// The spec's name for the returned type: the shared 6x6 struct of
-/// `m5_fixtures.h`, so a gate can say `LaminateStiffness` where it wants the
+/// `m5_fixtures.h`, so a check can say `LaminateStiffness` where it wants the
 /// closed form's return type by name.
 using LaminateStiffness = Stiffness6;
 

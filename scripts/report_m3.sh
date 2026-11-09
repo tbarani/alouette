@@ -4,26 +4,7 @@
 # \file report_m3.sh
 # \brief Spec §13: produce the machine-readable verification results.
 # \author Tommaso Barani
-#
-# Usage:
-#   ./scripts/report_m3.sh [build-dir]        (default: build)
-#
-# Writes build/m3_results.json -- a JSON array of records in the schema §13 asks
-# for -- and prints the same thing as a table. Records come from two places:
-#
-#   * the C++ tests emit their OWN records through tests/reference/
-#     verification_report.h, with the numbers they measured. Nothing is scraped
-#     from printed text, because a parser rots silently when a printf changes;
-#   * the shell gates (which drive the CLI and mpirun) are recorded from their
-#     exit status plus whatever they print, and are labelled as such.
-#
-# The metadata the specification also asks for -- revision, configuration,
-# dependency versions, commands -- goes in a `_meta` object, and the record for
-# each shell gate carries the exact command that produced it.
-#
-# STATUSES ARE HONEST. A test that did not run is `skipped` or `untested` with a
-# reason, never `pass`. GPU (PA-03) is reported as `untested` for the reason the
-# hardware does not exist, and the >=1024-rank weak-scaling gate likewise.
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -37,7 +18,7 @@ fail=0
 declare -a ROWS=()
 
 # record_shell <test_id> <command...>
-# Runs a shell gate and records its status. The gate's own output is kept so a
+# Runs a shell check and records its status. The check's own output is kept so a
 # failure is diagnosable from the report alone.
 record_shell() {
   local id="$1"; shift
@@ -50,7 +31,7 @@ record_shell() {
     echo "  FAIL  $id" >&2
     echo "$out" | tail -8 >&2
   fi
-  printf '{"test_id":"%s","status":"%s","note":"shell gate: %s"}\n' \
+  printf '{"test_id":"%s","status":"%s","note":"shell check: %s"}\n' \
     "$id" "$st" "$*" >>"$RAW"
 }
 
@@ -81,7 +62,7 @@ for t in test_m3_thermodynamics test_m3_grand_potential test_m3_transport \
   record_bin "m3.${t#test_m3_}" "$BUILD/tests/$t"
 done
 
-# --- the shell gates --------------------------------------------------------
+# --- the shell checks --------------------------------------------------------
 record_shell m3.reference_split ./scripts/check_reference_split.sh "$BIN"
 record_shell m3.io_pa           ./scripts/check_m3_io_pa.sh "$BIN"
 record_shell m3.fixture         ./scripts/check_gp_fixture.sh
@@ -100,12 +81,12 @@ echo
 printf '%d passed, %d failed\n' "$pass" "$fail"
 
 # --- PA-03, and the rank ceiling: stated, never silently omitted -------------
-# SP-03 is NOT here any more: it is implemented and gated, and
+# SP-03 is NOT here any more: it is implemented and checked, and
 # test_m3_varmob emits its own record (m3.sp03_variable_mobility) with the
 # numbers it measured. A static entry would contradict it.
 cat >>"$RAW" <<'EOF'
 {"test_id":"m3.pa03_gpu","status":"untested","note":"spec PA-03: CPU/GPU agreement. There is no GPU in this environment and the GPU backend (milestone M7) is not implemented. Reported untested, NOT passed, per spec section 11."}
-{"test_id":"m3.weak_scaling_1024","status":"untested","note":"the >=1024-rank weak-scaling gate. This box has 4 physical cores, and the decomposition is capped at np <= min(Ny*Nz, Nx*Nz, Nx*Ny) by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed."}
+{"test_id":"m3.weak_scaling_1024","status":"untested","note":"the >=1024-rank weak-scaling check. This box has 4 physical cores, and the decomposition is capped at np <= min(Ny*Nz, Nx*Nz, Nx*Ny) by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed."}
 EOF
 
 # --- the artefact ------------------------------------------------------------
@@ -135,7 +116,7 @@ EOF
 
 echo "wrote $BUILD/m3_results.json ($(wc -l <"$BUILD/m3_results.json") lines)"
 if [ "$fail" -ne 0 ]; then
-  echo "FAIL: $fail gate(s) failed"
+  echo "FAIL: $fail check(s) failed"
   exit 1
 fi
 echo "PASS: M3 verification report generated (spec §13)"

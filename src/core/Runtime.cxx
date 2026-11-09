@@ -5,24 +5,6 @@
  * \brief Runtime lifecycle (MPI + Kokkos) and the type-erased 3D kernel
  *        dispatch.
  * \author Tommaso Barani
- *
- * `init`/`finalize` are idempotent and track OWNERSHIP: if a host application
- * already brought MPI up (a pybind11 embedding, a scheduler-launched job) we
- * must not tear it down on the way out. Tearing down someone else's runtime is
- * a hard failure that is very hard to attribute.
- *
- * `init` also refuses a process whose runtime is already DEAD: MPI that was
- * initialised and finalised externally to this library, or a backend that was
- * finalised, cannot be resurrected (Kokkos 4.7 refuses re-initialisation;
- * MPI_Initialized stays true after MPI_Finalize, so a re-init attempt would
- * look legal). A refused init throws before touching Kokkos, rather than
- * handing the caller a live-looking runtime that is dead (F11 of
- * docs/CODE_AUDIT_2026-10-18.md). `usable()` is the shared liveness probe
- * used by the M8 guards.
- *
- * `detail::run_3d` is the one place that knows about the Kokkos execution
- * space; a rank with an empty slab is a no-op rather than a zero-extent
- * MDRangePolicy.
  */
 #include "alouette/core/Runtime.h"
 

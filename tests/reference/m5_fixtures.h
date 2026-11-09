@@ -4,16 +4,16 @@
  * \file m5_fixtures.h
  * \brief M5 reference fixtures: the TFEL component conventions, the
  *        (lambda, mu) phase tables, the voxel rasterizers, the noisy-iterate
- *        perturber and the load-sweep harness shared by the `m5.*` gates.
+ *        perturber and the load-sweep harness shared by the `m5.*` checks.
  * \author Tommaso Barani
  *
- * This header is REFERENCE MATH, not a gate: it is the in-test counterpart of
+ * This header is REFERENCE MATH, not a check: it is the in-test counterpart of
  * `gold.h` (sampled values) and of the closed forms in `laminate_stiffness.h`.
- * The fixtures it builds are the media the M5 gates homogenize, and the
+ * The fixtures it builds are the media the M5 checks homogenize, and the
  * conventions it names are the ones every comparison below depends on, so a
- * silent error here would corrupt every gate that cites it. The derivations
+ * silent error here would corrupt every check that cites it. The derivations
  * and the numeric anchors that pin them live in `laminate_stiffness.h` and in
- * the gates themselves; this file only has to be unambiguous.
+ * the checks themselves; this file only has to be unambiguous.
  *
  * FOUR house disciplines are baked in, each the m4 precedent:
  *
@@ -28,11 +28,11 @@
  *   a voxel belongs to phase 2 when its centre `(i + 0.5, j + 0.5[, k + 0.5])`
  *   lies inside the inclusion. The domain `[0, N]^d` with `h = 1` then has its
  *   geometric centre exactly on a cell centre, so a centred disk/sphere is
- *   exactly mirror-symmetric -- which some `m5.*` gates rely on.
+ *   exactly mirror-symmetric -- which some `m5.*` checks rely on.
  * - **The NOISY iterate** (the m4 laminate discipline): the sweep starts from
  *   a deterministic, periodic, zero-mean perturbation of the strain iterate,
  *   so a solve must FIND the answer rather than start on it. A clean start on
- *   the series load is already the exact solution, and that half of the gate
+ *   the series load is already the exact solution, and that half of the check
  *   would pass vacuously.
  * - **One solve, one COLUMN.** `MechanicsCell::solve()` writes the effective
  *   stiffness column of the applied unit load into `mean_stress`; the sweep
@@ -186,7 +186,7 @@ struct PhaseModuli {
  * THE `lambda == mu` COINCIDENCE IS LOAD-BEARING AND BLINDING: at
  * `lambda0 == mu0` the paper's printed eq. (24) and its transpose coincide
  * (note section 3a), so a fixture built only on this table cannot referee the
- * transposition error class. The `m5.monitor_equilibrium` gate REQUIRES the
+ * transposition error class. The `m5.monitor_equilibrium` check REQUIRES the
  * off-nu table below for exactly that reason.
  */
 inline constexpr std::array<PhaseModuli, 2> kWillotPhases = {
@@ -516,7 +516,7 @@ inline VoxelFractions fill_layers_x1(alouette::Field<double>& lambda,
  * `solve()` -- the `run_one_load` harness below does exactly that. Call this
  * helper only on the serial frame: the noise is a function of the field's own
  * indices, so at np > 1 it is not a function of the global index (an MPI
- * rank-invariance gate builds its own global-index perturbation, the m4
+ * rank-invariance check builds its own global-index perturbation, the m4
  * rank-invariance precedent).
  *
  * \param cell      The solver; its six `strain(a)` views are perturbed.
@@ -554,11 +554,11 @@ inline void perturb_iterate(alouette::homogenization::mechanics::MechanicsCell& 
 /**
  * \brief The controls one load's solve runs under.
  *
- * `max_iter` and `eta_tol` are REQUIRED (no defaults): every `m5.*` gate
+ * `max_iter` and `eta_tol` are REQUIRED (no defaults): every `m5.*` check
  * PRE-REGISTERS its margins (docs/DESIGN_M5_ELASTICITY.md section 6), and a
- * silent harness default would let a gate run against a budget it never
+ * silent harness default would let a check run against a budget it never
  * chose. Only the noise has a defensible default (the house amplitude), and
- * `0.0` disables it for the gates that need a clean start.
+ * `0.0` disables it for the checks that need a clean start.
  */
 struct LoadControls {
   /// The outer-iteration budget of one load's solve.
@@ -597,7 +597,7 @@ struct LoadEvidence {
  *
  * The order is the load protocol: `set_applied_strain` (which resets
  * `eps = E` and clears the Anderson history), then the perturbation when
- * `controls.noise_amplitude != 0.0` (the gates must FIND the answer), then
+ * `controls.noise_amplitude != 0.0` (the checks must FIND the answer), then
  * `solve`. One solve writes one effective-stiffness column; sweep the loads
  * (`sweep_stiffness`) to fill the matrix.
  *

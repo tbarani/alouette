@@ -4,30 +4,6 @@
  * \file test_m3_thermodynamics.cxx
  * \brief Spec §5, TH-01..TH-05: the grand-potential thermodynamics.
  * \author Tommaso Barani
- *
- * These evaluate the model's CALLABLE thermodynamics directly against analytic
- * values. Inlined into the kernels they would be unreachable, which is why
- * `emit_grand_potential` now factors them out -- the verification suite needs to
- * ask the model what c_p(mu) is, not infer it from a kernel's output.
- *
- * The declaration under test is free_energies/kks_two_phase.json:
- *
- *   h(phi) = phi^3 (10 - 15 phi + 6 phi^2)        (declared)
- *   g(phi) = phi^2 (1 - phi)^2                    (declared barrier)
- *   alpha:  c = 0.2 + 0.5 mu,  omega = -0.25 mu^2 - 0.2 mu,  chi = 0.5
- *   beta:   c = 0.8 + 0.5 mu,  omega = 0.3 - 0.25 mu^2 - 0.8 mu,  chi = 0.5
- *
- * NOTE ON THE SPEC'S FIXTURE. The test-suite specification's fixture uses
- * UNEQUAL susceptibilities, deliberately, "to expose coupling mistakes". It
- * cannot be EMITTED yet -- unequal chi makes the mu operator
- * variable-coefficient, which is milestone M3b -- so this file runs on the
- * shipped matched-chi declaration. Everything below is written against the
- * DECLARED h and g and the model's own reported chi, so it transfers to the
- * fixture unchanged once M3b lands.
- *
- * Derivatives are checked against CENTRAL FINITE DIFFERENCES with a step sweep,
- * because a single step cannot distinguish truncation error from roundoff: the
- * best step and the error at it are both reported.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

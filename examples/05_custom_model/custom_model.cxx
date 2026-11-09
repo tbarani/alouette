@@ -6,56 +6,8 @@
  *        regular-solution free energy, with the whole interface contract
  *        spelled out.
  * \author Tommaso Barani
- *
- * WHEN TO HAND-WRITE A MODEL
- * --------------------------
- * Most models should be DECLARED in JSON and code-generated (example 10), and
- * that is the supported path. Hand-write a Model when the declaration cannot
- * express what you need: parameters that come from your code rather than a
- * file, a linear operator that is not a power of k, coupling to a state the
- * declaration has no way to name. `alouette::ThermalPhaseField` is the
- * library's own example of that decision.
- *
- * WHAT A MODEL MUST PROVIDE
- * -------------------------
- * The evolution PDE for a field u_a is du_a/dt = L_a u_a + P_a[n_a(u)], where
- * the integrator owns L_a and P_a as DIAGONAL spectral symbols and the model
- * owns the pointwise density n_a:
- *
- *   conserved (Cahn-Hilliard):     L_a = -M_a kappa_a k^4,  n_a = df/du_a,
- *                                  P_a = -M_a k^2   (the Laplacian)
- *   non-conserved (Allen-Cahn):    L_a = -M_a kappa_a k^2,  n_a = -M_a df/du_a,
- *                                  P_a = 1
- *
- * plus the local thermodynamics for the Lyapunov functional (bulk_density,
- * gradient_coeff), the layout (n_nonconserved/n_conserved, conserves_mass),
- * the stabilization S_a, and optionally derived fields. The class below
- * implements every one of them and nothing else: there is no hidden hook.
- *
- * THE PHYSICS
- * -----------
- * The regular-solution (logarithmic) free energy, defined on 0 < phi < 1:
- *
- *   f(phi)     = T [ phi ln phi + (1 - phi) ln(1 - phi) ] + Omega phi (1-phi)
- *   df/dphi    = T ln( phi / (1 - phi) ) + Omega (1 - 2 phi)
- *   d2f/dphi2  = T / phi + T / (1 - phi) - 2 Omega
- *
- * Its spinodal is d2f/dphi2 < 0, which at phi = 1/2 is T < Omega/2. The
- * example's parameters (T = 0.4, Omega = 1.2) put the state INSIDE the
- * spinodal and the analytic reference values are printed before the run --
- * derived from the parameters, not from the model, because a reference that
- * shares an implementation with the thing it checks is not a reference.
- *
- * Note the shape of the design: the two density callables (f and df/dphi) are
- * used by BOTH the evolution kernels and the derived field, so a frame's `mu`
- * and the dynamics cannot disagree -- one implementation, two consumers.
- *
- * RUN IT
- * ------
- *   ./build/examples/custom_model [out_dir] [steps]
- *   # defaults: out_custom_model, 1000 steps of dt = 0.05
- *   paraview out_custom_model/custom_model.pvd
  */
+
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"

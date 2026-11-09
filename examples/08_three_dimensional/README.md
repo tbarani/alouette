@@ -1,4 +1,4 @@
-# 08 — Three-dimensional runs
+# 08: Three-dimensional runs
 
 **Teaches:** 3D is the general case; `host(i, j, k)`; and the 2D-accessor trap
 that used to return a wrong answer.
@@ -21,7 +21,7 @@ FFT layer serve both dimensionalities.
 | | 2D | 3D |
 |---|---|---|
 | grid | `SpectralGrid2D(Nx, Ny, Lx, Ly)` | `SpectralGrid2D(Nx, Ny, Nz, Lx, Ly, Lz)` |
-| element access | `host(i, j)` | `host(i, j, k)` — **and only this** |
+| element access | `host(i, j)` | `host(i, j, k)`, **and only this** |
 | frame | one `.vti` plane | one `.vti` volume |
 | rank ceiling (`np`) | `min(Nx, Ny)` | `min(Ny·Nz, Nx·Nz, Nx·Ny)` |
 
@@ -78,14 +78,14 @@ OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
 
 Same grid, same noise amplitude (0.05 around 0) and same seed (48), same
 diagnostics; the IC is one global `(48, 48, 48)` numpy array scattered with
-`set_field` instead of the `support.h` index hash — the noise *values*
+`set_field` instead of the `support.h` index hash, the noise *values*
 differ from the C++ hash (this example prints, it does not compare), and
 the run is np-independent either way. **Needs the spack-env Python.**
 `argv[1]` is the step count (default 400, the C++ default).
 
 The `host(i, j)` trap cannot be reproduced from Python: the binding's views
-have no 2D accessor — `solver.field(a)` is always `(Nz, Ny, Nx)`, for a 3D
-field and for a 2D one (`(1, ny, nx)`) — so the mirror prints the view shape
+have no 2D accessor; `solver.field(a)` is always `(Nz, Ny, Nx)`, for a 3D
+field and for a 2D one (`(1, ny, nx)`), so the mirror prints the view shape
 where the C++ example catches the refusal. The trap is *designed out*
 rather than caught:
 
@@ -102,17 +102,17 @@ Measured (`... three_dimensional.py 80`):
 
 ## Adapt it
 
-* **Interface resolution** — keep at least ~3 cells across
+* **Interface resolution**: keep at least ~3 cells across
   $\sqrt{2\kappa/W}$, and remember that the spectral grid pays for resolution in
   all three axes at once.
-* **A 3D initial condition** — `fill_noise_3d` (in `examples/support.h`) loops
+* **A 3D initial condition**: `fill_noise_3d` (in `examples/support.h`) loops
   the local slab in `k, j, i` with GLOBAL coordinates on all three axes.
-* **Memory** — the solver holds ~8 scratch arrays per field at this rank's slab;
+* **Memory**: the solver holds ~8 scratch arrays per field at this rank's slab;
   at large `Nz` the z-split keeps them small per rank.
 
 ## Go deeper
 
-* `tests/test_m2_3d.cxx`, `tests/test_m2_3d_ac.cxx` — the gated 3D CH/AC runs,
+* `tests/test_m2_3d.cxx`, `tests/test_m2_3d_ac.cxx`, the checked 3D CH/AC runs,
   serial vs distributed.
-* `tests/test_io_output_3d.cxx` — the 3D writer, at np=1 and np=4.
-* `tests/test_field_contract.cxx` — the `host(i,j)`-on-3D refusal, pinned.
+* `tests/test_io_output_3d.cxx`, the 3D writer, at np=1 and np=4.
+* `tests/test_field_contract.cxx`, the `host(i,j)`-on-3D refusal, pinned.

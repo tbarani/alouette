@@ -4,26 +4,6 @@
  * \file Output.cxx
  * \brief OutputSeries: the user-facing snapshot API.
  * \author Tommaso Barani
- *
- * Describes WHAT to save; the writer decides the layout. It creates the
- * directory, names frames from the label with zero padding (so lexicographic
- * order is chronological), writes several labelled arrays into ONE frame, keeps
- * one .pvd collector, and picks .vti (np == 1) versus a .pvti mosaic (np > 1)
- * by itself.
- *
- * F07 (docs/CODE_AUDIT_2026-10-18.md): the constructor's rank-0-only
- * `create_directories` and `write()`'s per-rank derived-refresh verdicts are
- * PRE-collective validations whose failure can be rank-local (a bad `--out`
- * at np > 1 is a user-reachable hang: rank 0 refuses, its peers block in the
- * barrier/exchange). Both are collected into `core::collective_failure`
- * BEFORE the collective; every rank then throws the first failing rank's
- * message. The argument checks that precede the constructor's gate stay
- * LOCAL deliberately: a caller passing different arguments to different
- * ranks has broken the SPMD contract itself (the recorded boundary).
- *
- * `output_grid` is the only supported way to build the OutputGrid: it takes the
- * SOLVER's grid, not the caller's, because the integrator works on a copy and
- * the caller's SpectralGrid carries no decomposition information.
  */
 #include "alouette/io/Output.h"
 
@@ -45,9 +25,9 @@ namespace alouette {
 namespace {
 
 // The house's opaque-communicator convention: `nullptr` means a single-rank
-// run on MPI_COMM_WORLD. Recomputed wherever the F07 gate needs a communicator;
-// reinterpreting because this is the documented void* <-> MPI_Comm boundary
-// (keeps mpi.h out of the public headers).
+// run on MPI_COMM_WORLD. Recomputed wherever the F07 check needs a
+// communicator; reinterpreting because this is the documented void* <->
+// MPI_Comm boundary (keeps mpi.h out of the public headers).
 MPI_Comm as_comm(void* mpi_comm) {
   return (mpi_comm == nullptr) ? MPI_COMM_WORLD
                                : reinterpret_cast<MPI_Comm>(mpi_comm);
@@ -105,12 +85,12 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   // Rank 0 creates the directory, then everyone proceeds: a barrier keeps a
   // rank from trying to open its piece before the directory exists.
   //
-  // F07 (docs/CODE_AUDIT_2026-10-18.md): the mkdir is rank-0-ONLY and its
+  // F07 (the 2026-10-18 audit): the mkdir is rank-0-ONLY and its
   // failure is filesystem-dependent, so it used to be rank-local -- rank 0
   // threw while its peers walked straight into the barrier below and blocked
   // (a bad --out at np > 1 is a user-reachable hang). The verdict is
   // collected BEFORE the barrier: rank 0 records its message, every rank
-  // calls the same gate, and when anyone failed ALL of them throw the
+  // calls the same check, and when anyone failed ALL of them throw the
   // identical `std::runtime_error` carrying rank 0's `"rank 0: ..."` message.
   bool local_ok = true;
   std::string local_message;
@@ -249,7 +229,7 @@ void OutputSeries::write(double time) {
   // owns these buffers: a caller-owned one can go stale between writes, and a
   // stale array looks exactly like a physical one.
   //
-  // F07 (docs/CODE_AUDIT_2026-10-18.md): the providers run per rank and
+  // F07 (the 2026-10-18 audit): the providers run per rank and
   // return a data-dependent Boolean, so one rank's `false` used to unwind
   // while its peers walked into the writer's collective halo exchange. Each
   // entry's verdict is collected BEFORE the writer is entered: when any rank

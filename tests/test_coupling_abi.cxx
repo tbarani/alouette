@@ -2,54 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_coupling_abi.cxx
- * \brief S0 gate: the C ABI's serial contract -- the thermal cell's exact
+ * \brief S0 check: the C ABI's serial contract -- the thermal cell's exact
  *        uniform response, the phase-field clock and seed, the refusal
  *        protocol, and the ordered lifecycle.
  * \author Tommaso Barani
- *
- * WHY THIS GATE EXISTS. The S0 surface (include/alouette/coupling/
- * alouette_micro.h) is what SLOTH will link against once it is frozen, and a
- * contract that is only documented rots. This gate drives the whole surface
- * the way the adapter will, in the adapter's lifecycle order, and pins the
- * parts that are easy to get silently wrong:
- *
- * 1. THE HOST OWNS MPI. The test calls MPI_Init BEFORE alouette_micro_init
- *    (the ordered lifecycle of the header): init must bring up only what
- *    alouette owns, finalize must tear down only that, and the host's
- *    MPI_Finalize must still be legal afterwards. A finalize that tore the
- *    host's MPI down would abort here, and an init after an OWNED teardown is
- *    refused (Kokkos 4.7 cannot be re-initialised) -- the test pins that
- *    refusal and then stops, never exercising the forbidden init/finalize/init
- *    cycle for real.
- *
- * 2. THE THERMAL CELL IS A REAL CELL. A uniform conductivity has the exact
- *    homogenization answer lambda* = lambda I and `<J> = lambda* . E`. The gate
- *    pins the four entries of the 2x2 tensor and the mean current, so a
- *    transposed matrix, a stale cached response or a missing sweep fails
- *    loudly. A rebuild must invalidate the cached response and a refused
- *    rebuild must leave the previous one intact: the transactional rule.
- *
- * 3. THE REFUSALS ARE PART OF THE CONTRACT. A zero-initialized coexistence
- *    pair, a non-positive clock_scale, an unknown model, a non-zero macro
- *    temperature (the S3a reservation) and the S2/S4 named refusals must all
- *    be REFUSED, with the reason in last_error -- never silently defaulted.
- *    The messages are checked for their distinguishing substring, not for
- *    their full text, so the wording can improve without re-recording.
- *
- * 4. THE SEED IS DETERMINISTIC. Two handles with the same seed must hold
- *    bit-identical states (memcmp, not a tolerance) and must advance
- *    identically; two different seeds must not. The seed is the material-point
- *    identity, so this is what makes a macro run reproducible.
- *
- * The test is serial on purpose (it runs without mpirun): the S0 handles are
- * one-per-process, and the multi-rank aspect is test_coupling_abi_guard_pairing
- * .cxx's job.
- *
- * WHAT IS NOT COVERED, RECORDED RATHER THAN ASSUMED. The
- * terminal-after-failed-SOLVE branch has no deterministic trigger through this
- * surface: `set_microstructure` refuses a non-positive conductivity before a
- * solve could fail, and a converged uniform cell cannot exhaust the
- * fixed-point iteration budget. That branch is UNTESTED, for that reason.
  */
 #include "alouette/coupling/alouette_micro.h"
 
@@ -166,7 +122,7 @@ alouette_micro_config phase_field_config() {
   config.clock_scale = 1.0;
   config.seed = 7;
   config.n_sub = 2;
-  // v2 requires the case to be explicit; this gate pins the T0 clock.
+  // v2 requires the case to be explicit; this check pins the T0 clock.
   config.case_selector = AL_MICRO_CASE_T0;
   return config;
 }
@@ -651,7 +607,7 @@ int main(int argc, char** argv) {
       (argc > 1) ? argv[1] : "coupling_abi_roundtrip.h5";
 
   static_assert(ALOUETTE_MICRO_ABI_VERSION == 2,
-                "this gate pins ABI version 2; a bump needs a new gate");
+                "this check pins ABI version 2; a bump needs a new check");
   check(std::string(alouette_micro_version()) == "alouette-micro/2",
         std::string("the version string is not the ABI integer's: ") +
             alouette_micro_version());
