@@ -14,6 +14,7 @@
 #include <mpi.h>
 
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -192,12 +193,39 @@ OutputSeries& OutputSeries::add_derived(const std::string& name,
         "OutputSeries::add_derived: register at least one ordinary field with "
         "add() first, so the frame's extents are known");
   }
+  // The 2026-11-09 audit, A04: the model indexes `u` by its OWN field count.
+  // Handing it a shorter vector is undefined behaviour (measured: a GP model
+  // with a one-field vector read past the end and segfaulted), so the count
+  // is compared HERE, before the probe below calls into the model.
+  if (static_cast<int>(u.size()) != model.n_fields()) {
+    throw std::invalid_argument(
+        "OutputSeries::add_derived: the model '" + model.name() +
+        "' declares " + std::to_string(model.n_fields()) +
+        " field(s) but the supplied vector carries " +
+        std::to_string(u.size()) + " field(s)");
+  }
   // Probe with a REAL buffer of the frame's shape, before anything is
   // registered. Asking the model whether it answers to this name is the only
   // way to refuse now rather than discover it inside the first write() -- by
   // which point the run is already going and the frames carry an empty array,
   // which in ParaView looks like a field of zeros.
   const Field<double>& like = *fields_.front().data;
+  // A model kernel indexes every supplied field by this rank's local
+  // (i, j, k): a field with a different slab would be silently misindexed
+  // across ranks, so the extents must match the frame's too.
+  for (std::size_t a = 0; a < u.size(); ++a) {
+    const Field<double>& f = u[a].get();
+    if (f.extent(0) != like.extent(0) || f.extent(1) != like.extent(1) ||
+        f.extent(2) != like.extent(2)) {
+      throw std::invalid_argument(
+          "OutputSeries::add_derived: field " + std::to_string(a) +
+          " has local shape (" + std::to_string(f.extent(0)) + ", " +
+          std::to_string(f.extent(1)) + ", " + std::to_string(f.extent(2)) +
+          ") but the frame's shape is (" + std::to_string(like.extent(0)) +
+          ", " + std::to_string(like.extent(1)) + ", " +
+          std::to_string(like.extent(2)) + ")");
+    }
+  }
   Field<double> probe("probe", like.extent(0), like.extent(1), like.extent(2));
   if (!model.derived_field(name, u, probe)) {
     throw std::invalid_argument(
@@ -239,12 +267,25 @@ void OutputSeries::write(double time) {
   // not called on any rank (pre-fix, the failing rank alone skipped them).
   MPI_Comm comm = as_comm(mpi_comm_);
   for (const DerivedEntry& d : derived_) {
-    const bool local_ok = d.provider(*d.buf);
+    // The 2026-11-09 audit, A03: a provider that THROWS (a C++ callable, a
+    // Python callback raising, or a non-boolean return whose bool cast
+    // throws) used to unwind this rank alone while its peers entered the
+    // writer's collective halo exchange. The catch is INSIDE this per-entry
+    // loop so the message names the derived field, and the verdict is
+    // reduced exactly like the `false` return below (F07's mechanism).
+    bool local_ok = true;
     std::string local_message;
-    if (!local_ok) {
+    try {
+      local_ok = d.provider(*d.buf);
+      if (!local_ok) {
+        local_message = "OutputSeries::write: the derived field '" + d.name +
+                        "' is no longer provided; the model or the field "
+                        "layout changed under the series";
+      }
+    } catch (const std::exception& error) {
+      local_ok = false;
       local_message = "OutputSeries::write: the derived field '" + d.name +
-                      "' is no longer provided; the model or the field layout "
-                      "changed under the series";
+                      "' threw: " + error.what();
     }
     const std::string failure =
         core::collective_failure(local_ok, local_message,

@@ -13,6 +13,7 @@
 #include "alouette/homogenization/mechanics/IsotropicLaw.h"
 
 #include "alouette/core/CellSupport.h"
+#include "alouette/core/Collective.h"
 
 #include <mpi.h>
 
@@ -343,14 +344,17 @@ Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
  * \param nx     The backend slab extent along axis 0.
  * \param ny     The backend slab extent along axis 1.
  * \param nz     The backend slab extent along axis 2.
- * \throws std::invalid_argument On any extent mismatch.
+ * \throws std::invalid_argument On any extent mismatch. The CALLER runs this
+ *         through core::collective_guard: the mismatch is rank-local data, so
+ *         one rank's refusal must be reduced before the next collective or its
+ *         peers block (the 2026-11-09 audit, A03).
  */
 void check_field_slab(const Field<double>& voxels, const char* name, int nx,
                       int ny, int nz) {
   if (voxels.extent(0) != nx || voxels.extent(1) != ny ||
       voxels.extent(2) != nz) {
     throw std::invalid_argument(
-        std::string("MechanicsCell: ") + name + " has local shape (" +
+        std::string(name) + " has local shape (" +
         std::to_string(voxels.extent(0)) + ", " +
         std::to_string(voxels.extent(1)) + ", " +
         std::to_string(voxels.extent(2)) +
@@ -376,7 +380,10 @@ void check_field_slab(const Field<double>& voxels, const char* name, int nx,
  * \param ref_name   The reference's name, for both messages.
  * \return The resolved, validated reference.
  * \throws std::invalid_argument On a non-positive/non-finite explicit value,
- *         or a midpoint that is not positive and finite.
+ *         or a midpoint that is not positive and finite. The CALLER runs this
+ *         through core::collective_guard (the midpoint path is a global
+ *         reduction itself, and the reference refusal must not unwind one
+ *         rank before the next collective).
  */
 double resolve_reference(const Field<double>& voxels, double ref,
                          void* mpi_comm, const char* field_name,
@@ -387,13 +394,13 @@ double resolve_reference(const Field<double>& voxels, double ref,
     const double midpoint = 0.5 * (extremes[0] + extremes[1]);
     if (!(midpoint > 0.0) || !std::isfinite(midpoint)) {
       throw std::invalid_argument(
-          std::string("MechanicsCell: the midpoint of the ") + field_name +
+          std::string("the midpoint of the ") + field_name +
           " extremes is not positive and finite; pass an explicit " + ref_name);
     }
     return midpoint;
   }
   if (!(ref > 0.0) || !std::isfinite(ref)) {
-    throw std::invalid_argument(std::string("MechanicsCell: ") + ref_name +
+    throw std::invalid_argument(std::string(ref_name) +
                                 " must be positive and finite");
   }
   return ref;
@@ -572,17 +579,30 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
   my_rank_ = skel.my_rank;
   fft_ = std::move(skel.fft);
 
-  check_field_slab(lambda_voxels, "lambda_voxels", nx_, ny_, nz_);
-  check_field_slab(mu_voxels, "mu_voxels", nx_, ny_, nz_);
-  lambda0_ = resolve_reference(lambda_voxels, lambda_ref, mpi_comm_,
-                               "lambda_voxels", "lambda_ref");
-  mu0_ = resolve_reference(mu_voxels, mu_ref, mpi_comm_, "mu_voxels",
-                           "mu_ref");
+  // The 2026-11-09 audit, A03: every one of these checks reads THIS rank's
+  // voxel data, so a refusal must be reduced before the next collective
+  // (resolve_reference's global_minmax, then build_workspace). Each stage is
+  // its own guard so a failure in the first cannot leave a peer inside the
+  // second's reduction.
+  core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
+    check_field_slab(lambda_voxels, "lambda_voxels", nx_, ny_, nz_);
+    check_field_slab(mu_voxels, "mu_voxels", nx_, ny_, nz_);
+  });
+  core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
+    lambda0_ = resolve_reference(lambda_voxels, lambda_ref, mpi_comm_,
+                                 "lambda_voxels", "lambda_ref");
+    mu0_ = resolve_reference(mu_voxels, mu_ref, mpi_comm_, "mu_voxels",
+                             "mu_ref");
+  });
 
   // The built-in law is OWNED here (the header documents the ownership); its
   // constructor re-validates the voxel values (non-physical Lamé coefficients
-  // are a loud refusal, not a NaN that propagates into a plausible C*).
-  owned_law_ = std::make_unique<IsotropicLaw>(lambda_voxels, mu_voxels);
+  // are a loud refusal, not a NaN that propagates into a plausible C*). That
+  // refusal is rank-local data too, so it is coordinated before the operator
+  // is built.
+  core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
+    owned_law_ = std::make_unique<IsotropicLaw>(lambda_voxels, mu_voxels);
+  });
   law_ = owned_law_.get();
 
   // No halo code, no face code and no multi-axis decomposition refusal
@@ -805,10 +825,16 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     // The law AND its consistent tangent in ONE call: the tangent is the
     // law's own derivative at this iterate, and it is what the v1
     // homogeneous scope is checked on (a state-carrying law re-integrates
-    // from its s0 here -- the seam's restart discipline).
-    law_->stress_and_tangent(eps_, sigma_, tangent);
+    // from its s0 here: the seam's restart discipline). Coordinated: a
+    // rank-local bad strain must not unwind this rank while its peers enter
+    // the constancy check's reductions (the 2026-11-09 audit, A03).
+    core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
+      law_->stress_and_tangent(eps_, sigma_, tangent);
+    });
     double k[36];
-    check_tangent_constancy(tangent, mpi_comm_, k);
+    core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
+      check_tangent_constancy(tangent, mpi_comm_, k);
+    });
 
     // tau = sigma - C0:eps, from the SAME stress the law just returned: a
     // second law evaluation would be wasted work, and with a state-carrying
@@ -881,38 +907,47 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     // The per-mode scan runs over the SPECTRAL extents (the outbox,
     // docs/DESIGN_R2C.md A2/A3): every quantity it reads or writes --
     // tau_hat_, corr_hat_ -- is a spectral buffer, halved along x under r2c.
-    for (int kk = 0; kk < sz_; ++kk) {
-      for (int jj = 0; jj < sy_; ++jj) {
-        for (int ii = 0; ii < sx_; ++ii) {
-          // The GLOBAL mode index (M2 rule: the backend's low corner + the
-          // local index; a local-only index collapses to k = 0 at np = N).
-          std::complex<double> s_hat[36];
-          green_op_->symbol(low[0] + ii, low[1] + jj, low[2] + kk, s_hat);
-          std::complex<double> m[36];
-          for (int a = 0; a < kSymComponents; ++a) {
-            for (int b = 0; b < kSymComponents; ++b) {
-              std::complex<double> acc =
-                  (a == b) ? std::complex<double>(1.0, 0.0)
-                           : std::complex<double>(0.0, 0.0);
-              for (int c = 0; c < kSymComponents; ++c) {
-                acc -= s_hat[a * kSymComponents + c] *
-                       d[c * kSymComponents + b];
+    //
+    // The singular-pivot refusal inside solve_dense_6x6 is rank-local (each
+    // rank owns different modes), so the WHOLE scan is one coordinated
+    // region: the catch happens inside core::collective_guard, one reduction
+    // per Newton step, before the inverse FFTs below (the 2026-11-09 audit,
+    // A03). A per-call guard would add a collective per mode.
+    core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
+      for (int kk = 0; kk < sz_; ++kk) {
+        for (int jj = 0; jj < sy_; ++jj) {
+          for (int ii = 0; ii < sx_; ++ii) {
+            // The GLOBAL mode index (M2 rule: the backend's low corner + the
+            // local index; a local-only index collapses to k = 0 at np = N).
+            std::complex<double> s_hat[36];
+            green_op_->symbol(low[0] + ii, low[1] + jj, low[2] + kk, s_hat);
+            std::complex<double> m[36];
+            for (int a = 0; a < kSymComponents; ++a) {
+              for (int b = 0; b < kSymComponents; ++b) {
+                std::complex<double> acc =
+                    (a == b) ? std::complex<double>(1.0, 0.0)
+                             : std::complex<double>(0.0, 0.0);
+                for (int c = 0; c < kSymComponents; ++c) {
+                  acc -= s_hat[a * kSymComponents + c] *
+                         d[c * kSymComponents + b];
+                }
+                m[a * kSymComponents + b] = acc;
               }
-              m[a * kSymComponents + b] = acc;
             }
-          }
-          std::complex<double> rhs[6];
-          std::complex<double> delta[6];
-          for (int a = 0; a < kSymComponents; ++a) {
-            rhs[a] = -tau_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk);
-          }
-          solve_dense_6x6(m, rhs, delta);
-          for (int a = 0; a < kSymComponents; ++a) {
-            corr_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk) = delta[a];
+            std::complex<double> rhs[6];
+            std::complex<double> delta[6];
+            for (int a = 0; a < kSymComponents; ++a) {
+              rhs[a] = -tau_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk);
+            }
+            solve_dense_6x6(m, rhs, delta);
+            for (int a = 0; a < kSymComponents; ++a) {
+              corr_hat_[static_cast<std::size_t>(a)].host(ii, jj, kk) =
+                  delta[a];
+            }
           }
         }
       }
-    }
+    });
 
     // eps += IFFT(delta), then re-establish eps_hat = FFT(eps) for the next
     // step's monitor (the embed staging corr_hat_[0] is dead: its delta was
@@ -1110,7 +1145,12 @@ Field<double>& MechanicsCell::strain(int component) {
  * component is M4's shape.
  */
 void MechanicsCell::assemble_polarisation() {
-  law_->stress(eps_, sigma_);
+  // A law refuses per-voxel data (a non-finite strain is a rank-local bad
+  // datum), so the call is coordinated BEFORE the next collective: the
+  // forward FFT in run_fft_pair would otherwise strand this rank's peers
+  // (the 2026-11-09 audit, A03).
+  core::collective_guard(mpi_comm_, "MechanicsCell::assemble_polarisation",
+                         [&] { law_->stress(eps_, sigma_); });
   assemble_tau_from_sigma(nx_, ny_, nz_, lambda0_, mu0_, eps_, sigma_, tau_);
 }
 

@@ -29,7 +29,11 @@ C++ contract, not "what the code printed last time":
     binding used to read u.shape(0..2) first, so a 0-D/1-D/2-D input died
     inside the shape access and a 4-D input got a bogus 3-tuple message);
   - a valid but non-contiguous 3-D input is still accepted (the scatter
-    reads through unchecked<3>() and must honour strides).
+    reads through unchecked<3>() and must honour strides);
+  - A04 (the 2026-11-09 audit): `Model.derived_field` refuses a
+    model/solver field-count mismatch with ValueError BEFORE the model
+    kernel indexes the supplied vector: pre-fix it read past the end and
+    SIGSEGV'd the interpreter (so this case must run in-process).
 
 THE ZERO-COPY PROOF CARRIES ITS OWN NEGATIVE CONTROL. `v += 0.25` writes
 through the view and the companion assertion reads the SOLVER's state
@@ -352,6 +356,23 @@ try:
 except Exception as exc:
     check(False, "the view keeps its solver alive: sum()/write-through after "
                  "`del s2`", "raised {0}: {1}".format(type(exc).__name__, exc))
+
+# --- 11b. A04: a model/solver field-count mismatch is refused, not a crash --
+# The grand-potential model has two fields (phi, c) and its `mu` kernel
+# indexes u[0] and u[1]; handing it the one-field Cahn-Hilliard solver used
+# to read past the vector and SIGSEGV the interpreter (the 2026-11-09 audit,
+# A04). The check runs IN-PROCESS on purpose: a subprocess wrapper would pass
+# while the interpreter dies.
+_gp = alouette.Model("gp_fixture")
+check(_gp.n_fields() == 2 and model.n_fields() == 1,
+      "the A04 fixture is a 2-field GP model against the 1-field CH solver",
+      "gp n_fields={0}, ch n_fields={1}".format(_gp.n_fields(),
+                                                model.n_fields()))
+expect_raises(ValueError, lambda: _gp.derived_field("mu", solver),
+              "derived_field with a mismatched field count raises ValueError",
+              msg_all=("gp_fixture", "declares 2 field(s)",
+                       "carries 1 field(s)"))
+del _gp
 
 # --- 12a. strict finalize() refuses while objects are live ------------------
 refused = expect_raises(RuntimeError, alouette.finalize,

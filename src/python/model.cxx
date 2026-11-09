@@ -57,7 +57,9 @@ void bind_model(py::module_& m) {
           "the model does not provide that name (the C++ 'return false' "
           "contract, mapped to an exception here so Python callers see a "
           "clear error -- the CLI probes the same way but tolerates the "
-          "absence because it has a list of names to try).");
+          "absence because it has a list of names to try), or when the "
+          "model's field count differs from the solver's (before any field "
+          "is indexed).");
 }
 
 }  // namespace python

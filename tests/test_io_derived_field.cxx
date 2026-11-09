@@ -142,6 +142,50 @@ static int run() {
   check_true("add_derived before add() is refused", refused);
 
   out.add("phi", solver.field(0)).add("c", solver.field(1));
+
+  // A04 (the 2026-11-09 audit): the model form indexes the supplied vector by
+  // the MODEL's field count. A short vector used to read past the end and
+  // segfault; the count must be refused before the probe calls the model. The
+  // check runs in-process on purpose: a subprocess wrapper would pass while
+  // the interpreter dies.
+  alouette::ConstFields one_field{std::cref(solver.field(0))};
+  bool count_refused = false;
+  try {
+    out.add_derived("mu", model, one_field);
+  } catch (const std::invalid_argument&) {
+    count_refused = true;
+  }
+  check_true("a field-count mismatch is refused (no out-of-bounds index)",
+             count_refused);
+
+  // The extents must match the frame's too: a model kernel reads every field
+  // at this rank's (i, j, k), so a differently shaped slab would be silently
+  // misindexed across ranks.
+  alouette::Field<double> short_field("short", nx - 1, ny,
+                                      solver.field(0).extent(2));
+  alouette::ConstFields wrong_extent{std::cref(solver.field(0)),
+                                     std::cref(short_field)};
+  bool extent_refused = false;
+  try {
+    out.add_derived("mu", model, wrong_extent);
+  } catch (const std::invalid_argument&) {
+    extent_refused = true;
+  }
+  check_true("a field-extent mismatch is refused", extent_refused);
+
+  // Defence in depth: the generated model itself refuses the short vector at
+  // derived_field entry (the codegen emitter's check), so a caller that
+  // bypasses OutputSeries cannot reach the kernel's u[1] either.
+  alouette::Field<double> probe("probe", nx, ny, solver.field(0).extent(2));
+  bool kernel_refused = false;
+  try {
+    model.derived_field("mu", one_field, probe);
+  } catch (const std::invalid_argument&) {
+    kernel_refused = true;
+  }
+  check_true("the generated model refuses a short field vector at entry",
+             kernel_refused);
+
   out.add_derived("mu", model, us);
 
   // A name the model does not answer to must be refused NOW, not discovered

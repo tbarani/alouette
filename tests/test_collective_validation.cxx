@@ -6,7 +6,10 @@
  *        refusals become uniform, catchable ones -- pinned on
  *        `PhaseFieldMap::compute` and its constructor at np = 1 and np = 2,
  *        plus the F07b output-path conversions (`OutputSeries`' rank-0 mkdir
- *        and its per-rank derived-refresh Booleans).
+ *        and its per-rank derived-refresh Booleans). A03 (the 2026-11-09
+ *        audit) adds the constitutive and provider paths: a NaN strain or a
+ *        non-physical Lamé voxel on one rank, and a derived provider that
+ *        THROWS instead of returning false.
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
@@ -14,6 +17,8 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
+#include "alouette/homogenization/mechanics/IsotropicLaw.h"
+#include "alouette/homogenization/mechanics/MechanicsCell.h"
 #include "alouette/io/Output.h"
 
 #include <mpi.h>
@@ -28,6 +33,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -586,13 +592,252 @@ int case_derived(int rank, const SpectralGrid& grid, void* comm,
   return failures;
 }
 
+/**
+ * \brief Case 8 (A03): a NaN strain planted in rank 1's slab, then solve().
+ *
+ * The built-in `IsotropicLaw` refuses a non-finite strain where the bad datum
+ * is, i.e. on ONE rank. Pre-fix that rank unwound while its peer entered the
+ * forward FFT, then the monitor's `MPI_Allreduce`: a hang, not an error.
+ * Post-fix `assemble_polarisation` reduces the refusal before the FFT, so
+ * every rank throws the SAME message. `runtime.mechanics_nan_coordinated`
+ * runs this mode under a bounded ctest timeout: a deadlock is a FAIL.
+ *
+ * \param rank This rank.
+ * \param np   The rank count.
+ * \return The number of failed checks on this rank.
+ */
+int case_mechanics_nan(int rank, int np) {
+  int failures = 0;
+  if (np < 2) {
+    say(rank, "CASE 8 skipped: needs np >= 2 (the rank-local fault)");
+    return failures;
+  }
+  constexpr int kFailRank = 1;
+  const SpectralGrid grid(kN, kN, kL, kL);
+  void* const comm = alouette::Runtime::mpi_comm();
+  const Slab slab = local_slab(grid, comm);
+
+  Field<double> lambda("lambda", slab.nx, slab.ny, slab.nz);
+  Field<double> mu("mu", slab.nx, slab.ny, slab.nz);
+  for (int k = 0; k < slab.nz; ++k) {
+    for (int j = 0; j < slab.ny; ++j) {
+      for (int i = 0; i < slab.nx; ++i) {
+        lambda.host(i, j, k) = 2.0;
+        mu.host(i, j, k) = 1.0;
+      }
+    }
+  }
+
+  std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> cell;
+  const Refusal opened = capture([&] {
+    cell = std::make_unique<
+        alouette::homogenization::mechanics::MechanicsCell>(
+        grid, comm, lambda, mu,
+        alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1, 1.5,
+        0.5, false);
+  });
+  failures += check(!opened.threw,
+                    "CASE 8: constructing the mechanics cell refused: " +
+                        opened.message,
+                    rank);
+  if (opened.threw) {
+    return failures;
+  }
+
+  cell->set_applied_strain({1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+  if (rank == kFailRank) {
+    cell->strain(0).host(0, 0, 0) =
+        std::numeric_limits<double>::quiet_NaN();
+  }
+
+  // A deadlock here is the pre-fix signature: the peers never return from
+  // solve(). ctest's TIMEOUT on runtime.mechanics_nan_coordinated bounds it.
+  const Refusal outcome = capture([&] { cell->solve(10, 1e-12); });
+  failures += check(outcome.threw && !outcome.invalid,
+                    "CASE 8: a rank-1 NaN strain did not refuse on every rank",
+                    rank);
+  failures += check(
+      contains(outcome.message,
+               "rank 1: MechanicsCell::assemble_polarisation: IsotropicLaw"),
+      "CASE 8: the message does not name rank 1's constitutive refusal", rank);
+  failures += check(contains(outcome.message, "is not finite"),
+                    "CASE 8: the message is not the non-finite strain refusal",
+                    rank);
+  failures += ranks_disagree(outcome.message);
+  say(rank, "CASE 8 rank-1 NaN strain: " +
+                std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
+                outcome.message);
+  return failures;
+}
+
+/**
+ * \brief Case 9 (A03): a `mu = -1` voxel supplied on rank 1's slab.
+ *
+ * `IsotropicLaw`'s constructor refuses the non-physical Lamé value where the
+ * bad datum is; the `MechanicsCell` constructor must reduce that refusal
+ * before it builds the Green operator (whose construction is collective).
+ * Every rank throws rank 1's message.
+ *
+ * \param rank This rank.
+ * \param np   The rank count.
+ * \return The number of failed checks on this rank.
+ */
+int case_mechanics_property(int rank, int np) {
+  int failures = 0;
+  if (np < 2) {
+    say(rank, "CASE 9 skipped: needs np >= 2 (the rank-local fault)");
+    return failures;
+  }
+  constexpr int kFailRank = 1;
+  const SpectralGrid grid(kN, kN, kL, kL);
+  void* const comm = alouette::Runtime::mpi_comm();
+  const Slab slab = local_slab(grid, comm);
+
+  Field<double> lambda("lambda", slab.nx, slab.ny, slab.nz);
+  Field<double> mu("mu", slab.nx, slab.ny, slab.nz);
+  for (int k = 0; k < slab.nz; ++k) {
+    for (int j = 0; j < slab.ny; ++j) {
+      for (int i = 0; i < slab.nx; ++i) {
+        lambda.host(i, j, k) = 2.0;
+        mu.host(i, j, k) = 2.0;
+      }
+    }
+  }
+  if (rank == kFailRank) {
+    // One bad voxel among positive moduli: the auto midpoint is still
+    // positive (0.5), so the refusal comes from IsotropicLaw's per-voxel
+    // check, not from the midpoint resolution.
+    mu.host(0, 0, 0) = -1.0;
+  }
+
+  std::unique_ptr<alouette::homogenization::mechanics::MechanicsCell> cell;
+  const Refusal outcome = capture([&] {
+    cell = std::make_unique<
+        alouette::homogenization::mechanics::MechanicsCell>(
+        grid, comm, lambda, mu,
+        alouette::homogenization::mechanics::GreenOperatorKind::WillotHEX1,
+        alouette::homogenization::mechanics::kAutoMidpoint,
+        alouette::homogenization::mechanics::kAutoMidpoint, false);
+  });
+  failures += check(outcome.threw && !outcome.invalid,
+                    "CASE 9: a rank-1 mu = -1 did not refuse on every rank",
+                    rank);
+  failures += check(
+      contains(outcome.message,
+               "rank 1: MechanicsCell: IsotropicLaw: mu_voxels(0, 0, 0)"),
+      "CASE 9: the message does not name rank 1's non-physical voxel", rank);
+  failures += check(contains(outcome.message, "is not positive and finite"),
+                    "CASE 9: the message is not the Lamé-value refusal", rank);
+  failures += ranks_disagree(outcome.message);
+  say(rank, "CASE 9 rank-1 mu = -1: " +
+                std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
+                outcome.message);
+  return failures;
+}
+
+/**
+ * \brief Case 10 (A03): a C++ derived provider that THROWS on rank 1 only.
+ *
+ * `OutputSeries::write` used to coordinate only a provider's `false` return;
+ * a provider exception unwound the failing rank while its peers entered the
+ * writer's collective halo exchange. The catch is inside the per-entry loop,
+ * so the coordinated message names the derived field. No frame is written.
+ *
+ * \param rank This rank.
+ * \param np   The rank count.
+ * \param grid The global grid.
+ * \param comm The communicator.
+ * \param slab This rank's slab.
+ * \return The number of failed checks on this rank.
+ */
+int case_provider_throw(int rank, int np, const SpectralGrid& grid,
+                        void* comm, const Slab& slab) {
+  int failures = 0;
+  if (np < 2) {
+    say(rank, "CASE 10 skipped: needs np >= 2 (the rank-local fault)");
+    return failures;
+  }
+  constexpr int kFailRank = 1;
+  const std::string scratch = "out_collective_case10";
+  if (rank == 0) {
+    std::filesystem::remove_all(scratch);
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  std::string frame0_path;
+  {
+    std::optional<alouette::OutputSeries> series;
+    const Refusal opened = capture([&] {
+      series.emplace(scratch, "collective10", alouette::output_grid(grid), comm);
+    });
+    failures +=
+        check(!opened.threw,
+              "CASE 10: constructing the series refused unexpectedly: " +
+                  opened.message,
+              rank);
+    if (!opened.threw) {
+      Field<double> phi("phi", slab.nx, slab.ny, slab.nz);
+      fill_fixture(phi);
+      series->add("phi", phi);
+      series->add_derived("throwing", [rank](Field<double>& out) -> bool {
+        if (rank == kFailRank) {
+          throw std::runtime_error("provider exploded");
+        }
+        for (int k = 0; k < out.extent(2); ++k) {
+          for (int j = 0; j < out.extent(1); ++j) {
+            for (int i = 0; i < out.extent(0); ++i) {
+              out.host(i, j, k) = 1.0;
+            }
+          }
+        }
+        return true;
+      });
+      frame0_path = series->frame_path(0);
+
+      // A deadlock here is the pre-fix signature (peer in the halo
+      // exchange); ctest's TIMEOUT on runtime.output_provider_throw bounds it.
+      const Refusal outcome = capture([&] { series->write(0.0); });
+      failures += check(outcome.threw && !outcome.invalid,
+                        "CASE 10: a rank-1 provider throw did not refuse on "
+                        "every rank",
+                        rank);
+      failures += check(
+          contains(outcome.message,
+                   "rank 1: OutputSeries::write: the derived field 'throwing' "
+                   "threw: provider exploded"),
+          "CASE 10: the message does not name rank 1 and the derived field",
+          rank);
+      failures += ranks_disagree(outcome.message);
+      failures += check(series->frame_count() == 0,
+                        "CASE 10: the frame counter advanced despite the "
+                        "refusal (a frame was written)",
+                        rank);
+      failures +=
+          check(!std::filesystem::exists(frame0_path),
+                "CASE 10: a frame file exists despite the refusal", rank);
+      say(rank, "CASE 10 rank-1 provider throw: " +
+                    std::string(outcome.threw ? "caught: " : "DID NOT THROW: ") +
+                    outcome.message);
+    }
+  }
+
+  if (rank == 0) {
+    std::filesystem::remove_all(scratch);
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+  return failures;
+}
+
 }  // namespace
 
 /**
  * \brief Test entry point: `Runtime::init` first, then the cases.
  *
  * \param argc Forwarded to `Runtime::init`; `argv[1]` selects the mode
- *             (`full`, the default, or `nan` for the case-2 capture lane).
+ *             (`full`, the default; `nan` for the case-2 capture lane; or one
+ *             of the A03 focused modes `mechanics_nan_coordinated` /
+ *             `mechanics_property_coordinated` / `output_provider_throw`, each
+ *             registered as its own ctest entry with a bounded timeout).
  * \param argv The argument vector.
  * \return 0 when every rank's checks pass, 1 otherwise, 2 on a usage error.
  */
@@ -607,9 +852,13 @@ int main(int argc, char** argv) {
       (argc > 1) ? std::string(argv[1]) : std::string("full");
   say(rank, "test_collective_validation: np=" + std::to_string(np) +
                 ", mode=" + mode);
-  if (mode != "full" && mode != "nan") {
+  if (mode != "full" && mode != "nan" && mode != "mechanics_nan_coordinated" &&
+      mode != "mechanics_property_coordinated" &&
+      mode != "output_provider_throw") {
     if (rank == 0) {
-      std::fprintf(stderr, "usage: %s [full|nan]\n",
+      std::fprintf(stderr,
+                   "usage: %s [full|nan|mechanics_nan_coordinated|"
+                   "mechanics_property_coordinated|output_provider_throw]\n",
                    argc > 0 ? argv[0] : "test_collective_validation");
     }
     alouette::Runtime::finalize();
@@ -627,6 +876,12 @@ int main(int argc, char** argv) {
   if (mode == "nan") {
     PhaseFieldMap map(grid, comm, kC1, kC2);
     failures += case_nan(rank, 0, map, slab);
+  } else if (mode == "mechanics_nan_coordinated") {
+    failures += case_mechanics_nan(rank, np);
+  } else if (mode == "mechanics_property_coordinated") {
+    failures += case_mechanics_property(rank, np);
+  } else if (mode == "output_provider_throw") {
+    failures += case_provider_throw(rank, np, grid, comm, slab);
   } else {
     PhaseFieldMap map(grid, comm, kC1, kC2);
     failures += case_positive(rank, np, map, slab);
@@ -640,6 +895,9 @@ int main(int argc, char** argv) {
     failures += case_extent(rank, map, slab);
     failures += case_output_dir(rank, grid, comm);
     failures += case_derived(rank, grid, comm, slab);
+    failures += case_mechanics_nan(rank, np);
+    failures += case_mechanics_property(rank, np);
+    failures += case_provider_throw(rank, np, grid, comm, slab);
   }
 
   int total = 0;

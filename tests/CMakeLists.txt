@@ -666,6 +666,19 @@ add_test(NAME runtime.collective_validation_1
 set_tests_properties(runtime.collective_validation
   runtime.collective_validation_1 PROPERTIES TIMEOUT 120 LABELS mpi)
 
+# A03 (the 2026-11-09 audit): the constitutive and provider EXCEPTION paths.
+# Each is its own entry so a regression fails ONE named check inside a bounded
+# timeout (a deadlock is the pre-fix signature, and the timeout is what turns
+# it into a FAIL instead of a stalled suite). The binary asserts the
+# byte-identical message on EVERY rank inside each case.
+foreach(a03_case mechanics_nan_coordinated mechanics_property_coordinated
+        output_provider_throw)
+  add_test(NAME runtime.${a03_case}
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_collective_validation> ${a03_case})
+  set_tests_properties(runtime.${a03_case} PROPERTIES TIMEOUT 60 LABELS mpi)
+endforeach()
+
 # --- Stefan validation, case 1 ----------------------------------------------
 # The first PHYSICAL validation of the coupled model: a 1D one-phase Stefan
 # problem against the similarity solution, with the five diagnostics and the
@@ -791,6 +804,20 @@ if(ALOUETTE_HAS_PYTHON)
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np4)
   set_tests_properties(m8.io_from_python_4 PROPERTIES TIMEOUT 300
+    LABELS mpi)
+
+  # A03 (the 2026-11-09 audit): a Python derived provider that RAISES (or
+  # returns a non-boolean) on one rank is refused, collectively, on every
+  # rank. The C++ counterpart is runtime.output_provider_throw; this one also
+  # pins the py::error_already_set / py::cast_error translation in
+  # src/python/output.cxx. A deadlock fails the bounded TIMEOUT.
+  add_test(NAME m8.output_provider_throw
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/output_provider_throw.py)
+  set_tests_properties(m8.output_provider_throw PROPERTIES TIMEOUT 120
     LABELS mpi)
 
   # M8.2 gate 6: checkpoint/restart from Python, including the cross-np leg

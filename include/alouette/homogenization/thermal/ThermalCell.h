@@ -67,6 +67,11 @@ class ThermalCell {
    *                       the physics are identical.
    * \throws std::invalid_argument On non-positive extents, on a non-finite
    *         explicit lambda_ref, or on a multi-axis decomposition (v1).
+   * \throws std::runtime_error On a lambda_voxels slab mismatch: the check
+   *         reads THIS rank's extents, so the refusal is coordinated through
+   *         core::collective_failure before the first reduction: every rank
+   *         throws the first failing rank's message (house rule 9, the
+   *         2026-11-09 audit A03).
    */
   ThermalCell(const SpectralGrid& grid, void* mpi_comm,
               const Field<double>& lambda_voxels,

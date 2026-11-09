@@ -249,8 +249,11 @@ void set_field(PySolver& solver, int a, py::array_t<double> u) {
  * cheap (one field per call) and matches the "mu" / "c" use case:
  * the caller reads it, typically writes it to a frame, and discards.
  *
- * Raises ValueError when the model does not provide that name. The
- * C++ "return false" contract maps to an exception here so Python
+ * Raises ValueError when the model does not provide that name, or when the
+ * model's field count differs from the solver's (a model kernel indexes the
+ * supplied vector by its own count, so a mismatch is refused before the
+ * call: the 2026-11-09 audit, A04). The C++ "return false" contract maps
+ * to an exception here so Python
  * callers see a clear error -- the CLI probes the same way but
  * tolerates the absence because it has a list of names to try.
  *
@@ -269,6 +272,16 @@ py::array_t<double> derived_field(const alouette::Model& model,
   // Solver instance here (the .def() signature constrains the
   // argument at the Python level).
   auto& solver = solver_obj.cast<PySolver&>();
+  // The 2026-11-09 audit, A04: a model indexes `us` by its OWN field count,
+  // so a shorter vector is out-of-bounds (measured: a GP model reading u[1]
+  // past a one-element vector, then SIGSEGV in the interpreter). Refuse the
+  // mismatch here, where the vector is assembled, before the model is called.
+  if (solver.solver().n_fields() != model.n_fields()) {
+    throw std::invalid_argument(
+        "Model.derived_field: model '" + model.name() + "' declares " +
+        std::to_string(model.n_fields()) + " field(s) but the solver carries " +
+        std::to_string(solver.solver().n_fields()) + " field(s)");
+  }
   std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
   for (int a = 0; a < solver.solver().n_fields(); ++a) {
     us.push_back(std::cref(solver.solver().field(a)));

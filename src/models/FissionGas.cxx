@@ -452,6 +452,17 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
   if (!want_h && !want_gas && !want_vacancy) {
     return false;
   }
+  // The kernel below indexes u[p] for every phase and u[n_eta] /
+  // u[n_eta + 1] for the species; a shorter vector is out-of-bounds (the
+  // 2026-11-09 audit, A04). The caller validates this too; the model
+  // refuses it at entry as defence in depth. The check is identical on every
+  // rank (the solver's field count is global), so it cannot strand a peer.
+  if (u.size() != static_cast<std::size_t>(n_fields())) {
+    throw std::invalid_argument(
+        "FissionGas::derived_field: expected " +
+        std::to_string(n_fields()) + " field(s), got " +
+        std::to_string(u.size()));
+  }
   const int n_eta = n_nonconserved();
   const int nx = out.extent(0);
   const int ny = out.extent(1);

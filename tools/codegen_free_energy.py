@@ -1085,6 +1085,16 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
   if (name != "mu") {{
     return false;
   }}
+  // The kernel below indexes u[{phi_idx}] and u[{c_idx}]; a shorter vector is
+  // out of bounds (the 2026-11-09 audit, A04). The caller validates the count
+  // too (Model.derived_field / OutputSeries::add_derived); the generated
+  // model refuses it at entry as defence in depth.
+  if (u.size() != static_cast<std::size_t>(n_fields())) {{
+    throw std::invalid_argument(
+        "{cname}::derived_field: expected " +
+        std::to_string(n_fields()) + " field(s), got " +
+        std::to_string(u.size()));
+  }}
   const int Nx = out.extent(0);
   const int Ny = out.extent(1);
   const int Nz = out.extent(2);

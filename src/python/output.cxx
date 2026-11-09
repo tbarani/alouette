@@ -13,6 +13,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <exception>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -144,21 +145,34 @@ PyOutputSeries& add_derived_callable(PyOutputSeries& s,
   // it in place and returns True to accept, False to refuse (which
   // makes write() throw a clear error, mirroring the C++ contract).
   s.series().add_derived(name, [fn, self_ptr](alouette::Field<double>& f) -> bool {
-    const std::array<int, 3> shape3 = f.shape3();
-    // The base object is LOAD-BEARING: pybind11's numpy.h copies when
-    // no base is given (the array would have to own its data), which
-    // silently discarded every callable write -- frames carried tau=0
-    // until m8.io_from_python caught it. With a base, the array wraps
-    // the buffer without copying. The base also keeps the wrapper (and
-    // hence the refreshed buffer) alive for the view's lifetime; the
-    // callable must not retain the view beyond the call (documented in
-    // the method docstring).
-    py::array_t<double> view(
-        {static_cast<py::ssize_t>(shape3[2]), static_cast<py::ssize_t>(shape3[1]),
-         static_cast<py::ssize_t>(shape3[0])},
-        f.host_data(), py::handle(self_ptr));
-    py::object rv = fn(view);
-    return rv.cast<bool>();
+    // A03 (the 2026-11-09 audit): a Python callback that RAISES (or returns a
+    // non-boolean, which makes rv.cast<bool>() throw py::cast_error) must not
+    // unwind this rank alone. OutputSeries::write catches std::exception
+    // inside its per-entry loop and reduces the verdict through
+    // core::collective_failure; translating to std::runtime_error here keeps
+    // the Python exception's text in the coordinated message and clears the
+    // Python error indicator before the C++ core sees it.
+    try {
+      const std::array<int, 3> shape3 = f.shape3();
+      // The base object is LOAD-BEARING: pybind11's numpy.h copies when
+      // no base is given (the array would have to own its data), which
+      // silently discarded every callable write: frames carried tau=0
+      // until m8.io_from_python caught it. With a base, the array wraps
+      // the buffer without copying. The base also keeps the wrapper (and
+      // hence the refreshed buffer) alive for the view's lifetime; the
+      // callable must not retain the view beyond the call (documented in
+      // the method docstring).
+      py::array_t<double> view(
+          {static_cast<py::ssize_t>(shape3[2]),
+           static_cast<py::ssize_t>(shape3[1]),
+           static_cast<py::ssize_t>(shape3[0])},
+          f.host_data(), py::handle(self_ptr));
+      py::object rv = fn(view);
+      return rv.cast<bool>();
+    } catch (const std::exception& error) {
+      throw std::runtime_error("the Python provider raised " +
+                               std::string(error.what()));
+    }
   });
   return s;
 }

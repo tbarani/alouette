@@ -258,6 +258,15 @@ bool ThermalPhaseField::derived_field(const std::string& name,
   if (!want_T && !want_alpha) {
     return false;
   }
+  // The kernel below indexes u[0] and u[1]; a shorter vector is
+  // out-of-bounds (the 2026-11-09 audit, A04). The caller validates this
+  // too; the model refuses it at entry as defence in depth.
+  if (u.size() != static_cast<std::size_t>(n_fields())) {
+    throw std::invalid_argument(
+        "ThermalPhaseField::derived_field: expected " +
+        std::to_string(n_fields()) + " field(s), got " +
+        std::to_string(u.size()));
+  }
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
     const double phi = u[0].get().host(ijk.i, ijk.j, ijk.k);
     out.host(ijk.i, ijk.j, ijk.k) =

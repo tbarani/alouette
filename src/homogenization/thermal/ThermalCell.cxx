@@ -8,6 +8,7 @@
 #include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include "alouette/core/CellSupport.h"
+#include "alouette/core/Collective.h"
 
 #include <mpi.h>
 
@@ -214,17 +215,22 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   sz_ = s_high[2] - s_low[2] + 1;
 
   // The conductivity must be exactly this rank's slab: a field built on the
-  // global grid would be silently misindexed at np > 1.
-  if (lambda_voxels.extent(0) != nx_ || lambda_voxels.extent(1) != ny_ ||
-      lambda_voxels.extent(2) != nz_) {
-    throw std::invalid_argument(
-        "ThermalCell: lambda_voxels has local shape (" +
-        std::to_string(lambda_voxels.extent(0)) + ", " +
-        std::to_string(lambda_voxels.extent(1)) + ", " +
-        std::to_string(lambda_voxels.extent(2)) +
-        ") but this rank's backend slab is (" + std::to_string(nx_) + ", " +
-        std::to_string(ny_) + ", " + std::to_string(nz_) + ")");
-  }
+  // global grid would be silently misindexed at np > 1. The check reads THIS
+  // rank's extents, so a refusal is coordinated BEFORE the first reduction
+  // below (global_minmax): pre-fix, one rank threw while its peers walked
+  // into the reduction (the 2026-11-09 audit, A03).
+  core::collective_guard(mpi_comm_, "ThermalCell", [&] {
+    if (lambda_voxels.extent(0) != nx_ || lambda_voxels.extent(1) != ny_ ||
+        lambda_voxels.extent(2) != nz_) {
+      throw std::invalid_argument(
+          "lambda_voxels has local shape (" +
+          std::to_string(lambda_voxels.extent(0)) + ", " +
+          std::to_string(lambda_voxels.extent(1)) + ", " +
+          std::to_string(lambda_voxels.extent(2)) +
+          ") but this rank's backend slab is (" + std::to_string(nx_) + ", " +
+          std::to_string(ny_) + ", " + std::to_string(nz_) + ")");
+    }
+  });
 
   // The operator's own grid: the GLOBAL extents (physical wave numbers) plus
   // this rank's global-mode offsets. The Green operator reads global modes at

@@ -203,9 +203,13 @@ class OutputSeries {
    * \param u     The solver's fields, in the model's own layout.
    * \return `*this`, so registrations can be chained.
    * \throws std::invalid_argument If `name` is empty or already registered, no
-   *         ordinary field has been registered yet, or the model does not
+   *         ordinary field has been registered yet, the model does not
    *         provide `name` -- refusing here rather than silently writing an
-   *         empty array for the whole run.
+   *         empty array for the whole run: the supplied field count differs
+   *         from `model.n_fields()`, or a supplied field's extents differ from
+   *         the frame's. The count check is load-bearing: a model indexes `u`
+   *         by its own field count, so a short vector is out-of-bounds (the
+   *         2026-11-09 audit, A04).
    */
   OutputSeries& add_derived(const std::string& name, const Model& model,
                             const ConstFields& u);
@@ -219,11 +223,13 @@ class OutputSeries {
    *
    * \param time Time stamp recorded in the collector.
    * \throws std::runtime_error If no field was registered, or the underlying
-   *         writer fails; or a derived provider returned false. The provider
-   *         refusal is COLLECTIVE-SAFE (F07): it is collected before the writer
-   *         is entered, so EVERY rank throws the first failing rank's message
-   *         (prefixed `"rank <N>: "`), including ranks whose own provider
-   *         returned true, and no frame is written.
+   *         writer fails; or a derived provider refused: returned false
+   *         OR threw (a C++ callable, a Python callback raising, a
+   *         non-boolean return). The provider refusal is COLLECTIVE-SAFE
+   *         (F07): it is collected before the writer is entered, so EVERY
+   *         rank throws the first failing rank's message (prefixed
+   *         `"rank <N>: "`), including ranks whose own provider returned
+   *         true, and no frame is written.
    */
   void write(double time);
 

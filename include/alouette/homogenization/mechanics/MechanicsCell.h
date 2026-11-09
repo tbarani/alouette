@@ -61,9 +61,15 @@ class MechanicsCell {
    *                       or `FftKind::C2C` (the full complex spectrum).
    *                       It changes only the transform, the spectral buffer
    *                       sizing and the residual monitor's mode weights.
-   * \throws std::invalid_argument On non-positive extents, non-finite
-   *         explicit references, non-physical Lamé values, or a
-   *         multi-axis decomposition (v1, as M4).
+   * \throws std::invalid_argument On non-positive extents or a non-finite
+   *         explicit reference (caller arguments, decided identically on
+   *         every rank), or a multi-axis decomposition (v1, as M4).
+   * \throws std::runtime_error On a voxel-field slab mismatch, a reference
+   *         that is not positive and finite, or a non-physical Lamé value:
+   *         these read THIS rank's voxel data, so the refusal is coordinated
+   *         through core::collective_failure before the next collective
+   *         (house rule 9, the 2026-11-09 audit A03) and every rank throws
+   *         the first failing rank's message.
    */
   MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
                 const Field<double>& lambda_voxels,
@@ -139,6 +145,11 @@ class MechanicsCell {
    * \param eta_tol  Convergence tolerance on the monitor eta
    *                 (dimensionless).
    * \return true if the monitor reached eta_tol within max_iter.
+   * \throws std::runtime_error If the constitutive law refuses THIS rank's
+   *         strain data; the refusal is coordinated through
+   *         core::collective_failure before the next collective, so every
+   *         rank throws the first failing rank's message (house rule 9, the
+   *         2026-11-09 audit A03).
    */
   bool solve(int max_iter, double eta_tol);
 
@@ -163,7 +174,12 @@ class MechanicsCell {
    * \param eta_tol  Convergence tolerance on the same monitor as solve().
    * \return true if the monitor reached eta_tol within max_iter.
    * \throws std::runtime_error If the law supports no tangent, or its
-   *         tangent is not constant over the slab (the v1 scope).
+   *         tangent is not constant over the slab (the v1 scope), or a
+   *         constitutive/tangent/Newton-system call refuses THIS rank's data
+   *        : those refusals are coordinated through
+   *         core::collective_failure, so every rank throws the first failing
+   *         rank's message before the next collective (house rule 9, the
+   *         2026-11-09 audit A03).
    */
   bool solve_newton(int max_iter, double eta_tol);
 
