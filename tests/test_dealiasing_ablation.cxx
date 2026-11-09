@@ -4,6 +4,20 @@
  * \file test_dealiasing_ablation.cxx
  * \brief Dealiasing ablation (M1 check 2/§5): prove the 2/3 rule is actually wired in.
  * \author Tommaso Barani
+ *
+ * SCOPE OF THE 2/3 RULE (A08 of the 2026-11-09 audit). This ablation proves
+ * the filter is WIRED IN: it compares ON against OFF and checks the dealiased
+ * Lyapunov does not rise. Both hold while a cubic alias is present, so this
+ * test does not bound the filter's accuracy. The rule zeroes every stored
+ * mode with `3|m| > N`, which is exact for a QUADRATIC product (two retained
+ * modes reach `2N/3`, whose alias sits at `N/3`) and for the `a(u) grad v`
+ * flux products when `a` is linear. It is NOT exact Galerkin truncation for a
+ * cubic or non-polynomial nonlinearity: three retained modes reach `N`, and
+ * the sample-level alias folds back into the retained band, so a retained
+ * mode can gain cubic content no continuum term produces (`cos(21x)` samples
+ * as `cos(3x)` on `N = 24`). The alias's measured amplitude is pinned by
+ * `test_dealiasing_alias_pin`; the filter itself must not be moved, because
+ * `ALOUETTE-MONO-1` and the PFHub gold samples are recorded with it.
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"

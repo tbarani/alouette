@@ -93,6 +93,16 @@ set_tests_properties(test_lyapunov_negative_control PROPERTIES TIMEOUT 300)
 alouette_add_pf_test(test_dealiasing_ablation)
 set_tests_properties(test_dealiasing_ablation PROPERTIES TIMEOUT 300)
 
+# A08 (the 2026-11-09 audit): the 2/3 filter's ACTUAL scope on a cubic
+# nonlinearity. One step of cos(7x) on N = 24 leaves a mode-3 amplitude that is
+# a sample-level alias (cos(21x) samples as cos(3x)), not roundoff. The
+# amplitude is pinned to the closed form derived in the test header and
+# recorded on every run, so a filter change is a visible event. The filter
+# itself is NOT moved: ALOUETTE-MONO-1 and the PFHub gold samples are pinned
+# at the current cut.
+alouette_add_pf_test(test_dealiasing_alias_pin)
+set_tests_properties(test_dealiasing_alias_pin PROPERTIES TIMEOUT 300)
+
 alouette_add_pf_test(test_spectral_grid_convergence)
 set_tests_properties(test_spectral_grid_convergence PROPERTIES TIMEOUT 120)
 

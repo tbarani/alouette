@@ -114,6 +114,22 @@ diagonal `i k_c` symbols, so dealiasing each flux component before the
 which is what makes the flux-divergence form *structurally* conservative (the
 `k = 0` coefficient of a divergence is zero for any aliasing).
 
+**Scope of the rule** (A08 of the 2026-11-09 audit). The 2/3 rule is exact for
+a *quadratic* product: two retained modes reach at most `2N/3`, whose alias
+sits at `N/3`, outside the retained band. The `a(u) grad v` flux products are
+quadratic when `a` is linear, so they are covered exactly. The rule is **not**
+exact Galerkin truncation for a cubic or non-polynomial nonlinearity. Three
+retained modes reach `N`, and the sample-level alias folds back into the
+retained band: on `N = 24`, `u = cos(7x)` puts `(1/4) cos(21x)` into a cubic
+term, and `cos(21x)` samples as `cos(3x)` because `21 = -3 (mod 24)` and
+cosine is even. Mode 3 is retained, so the filter cannot remove it; that
+amplitude is a real discrete component, not roundoff. For non-polynomial terms
+the rule is a high-wavenumber damper, not a truncation.
+`test_dealiasing_alias_pin` pins the measured `N = 24` amplitude against the
+closed form `-(1/4) k^2 h / [1 + h(S + M kappa k^4)]`. The filter itself is
+pinned by `ALOUETTE-MONO-1` and the PFHub gold samples and must not be moved
+silently.
+
 ## 6. Where to read more
 
 - Gotchas with measurements: `AGENTS.md` (FFT gotchas, M2 MPI gotchas),

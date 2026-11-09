@@ -33,6 +33,19 @@ namespace alouette {
  * with the 2/3-rule dealiasing applied both to the band-limited state used to
  * evaluate the nonlinearity and to the transformed nonlinear term.
  *
+ * SCOPE OF THE 2/3 RULE (A08 of the 2026-11-09 audit). Zeroing every stored
+ * mode with `3|m| > N` is exact for a QUADRATIC product: two retained modes
+ * reach at most `2N/3`, whose alias sits at `N/3`, outside the retained band.
+ * The `a(u) grad v` flux products are quadratic when `a` is linear, so they
+ * are covered exactly. The rule is NOT exact Galerkin truncation for a cubic
+ * or non-polynomial nonlinearity: three retained modes reach `N`, and the
+ * sample-level alias folds straight back into the retained band. A retained
+ * mode can therefore acquire cubic content that no continuum term produces
+ * (on `N = 24`, `u = cos(7x)` gives `(1/4) cos(21x)`, and `cos(21x)` samples
+ * as `cos(3x)`); for non-polynomial terms the filter is a high-wavenumber
+ * damper, not a truncation. The measured amplitude is pinned by the
+ * `test_dealiasing_alias_pin` check.
+ *
  * The class is also the BASE of the other spectral schemes (see
  * time/AdamsBashforthMoulton.h): the step driver is
  *
@@ -400,6 +413,11 @@ class StabilizedSemiImplicit {
    * (grid_.ox0 + i, ...) because the rule is about global modes: a
    * local-index-only cut silently collapses everything onto k = 0 at
    * np = Ny. No-op when dealiasing is off.
+   *
+   * What the cut does and does not cover is stated on the class: it is exact
+   * for quadratic products (including the `a(u) grad v` flux products when
+   * `a` is linear) and a high-wavenumber damper, not exact truncation, for
+   * cubic and non-polynomial nonlinearities.
    *
    * \param f Spectral field to filter; modified in place.
    */
