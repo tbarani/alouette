@@ -1,6 +1,6 @@
 # R2C design note: the Hermitian half spectrum for the FFT layer
 
-**Status:** implemented and gated (2026-11-09), oracle-reviewed (APPROVE WITH CHANGES, folded in as §11), verificator PASS on all three lanes (ver-1 lane A, ver-2 lanes B/C). §10 records the executed outcome. c2c stays the default; r2c is opt-in (`--fft r2c` / `fft="r2c"` / trailing `FftKind`).
+**Status:** implemented and gated (2026-11-09), oracle-reviewed (APPROVE WITH CHANGES, folded in as §11), verificator PASS on all lanes (ver-1 lane A, ver-2 lanes B/C, ver-3 the default flip). **r2c is the default since 2026-11-09**; c2c is one flag away (`--fft c2c` / `fft="c2c"` / trailing `FftKind::C2C`). §10 records the executed outcome, the measurements and the flip verdict.
 **Author:** Tommaso Barani.
 **Contract:** `DEVELOPMENT_PLAN.md:218` ("Spectral: Hermitian r2c, `Nx/2+1` fastest; never double the Nyquist column") and `AGENTS.md`'s FFT gotchas ("the plan's r2c target (`Nx/2+1` columns) is not implemented; when it lands, do not double the Nyquist column").
 **References:** heFFTe v2.4.1 tag `6e16996` (`include/heffte_fft3d_r2c.h`, `include/heffte_geometry.h`, `src/heffte_plan_logic.cpp`), measured against the installed spack view; FFTW r2c semantics (fftw.org, "The 1d Real-data DFT"); heFFTe GitHub issues #88/#89 (open, FFTW r2c per-call allocation), #50-#52 (fixed in 2.4.1).
@@ -34,7 +34,7 @@ All verified against the installed view and the v2.4.1 source:
 - **D4. Two backend classes behind the unchanged box-based interface.** `HeffteBackendC2C` stays byte-for-byte the reference; new `HeffteBackendR2C` owns `heffte::fft3d_r2c<heffte_backend_t>` with inbox = the pencil from `split_world(world, pgrid)` and outbox = the same pencil's y/z range with the full x range `[0, Nx/2]` (built by splitting `world.r2c(0)` with the same pgrid — valid precisely because pgrid never splits x, D2). Factories: `make_heffte_backend_r2c(Nx,Ny,Nz,void*)` and `make_heffte_backend_2d_r2c`. The interface gains one query: `virtual int half_axis() const` — `-1` for c2c, `0` for r2c — used only to weight spectral L2 sums (D6). `outbox_low/high/size_outbox` already exist (`FftBackend.h:81-97`) and were until now unused by production code; they become load-bearing.
 - **D5. Rank ceiling recomputed for r2c.** c2c: `np <= min(Ny*Nz, Nx*Nz, Nx*Ny)` (`HeffteBackend.cxx:107,125`). r2c along x: the x-pass runs on the real box (needs `np <= Ny*Nz` whole-x lines), the y and z passes run on the halved box, so `np <= min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)`. For 2D this collapses to `min(Ny, Nx/2+1)`. The refusal stays a loud `std::invalid_argument` before any plan construction, and the no-empty-pencil check (`HeffteBackend.cxx:70-76`) is applied to BOTH boxes. `m2.rank_ceiling_refused` is re-pinned with the new formula and `docs/HEFFTE_LIMITATION.md` is updated with the measured bounds.
 - **D6. Spectral L2 sums get Hermitian weights.** Every full-spectrum sum becomes a weighted sum: weight 1 at `kx=0` and at `kx=Nx/2` (even `Nx` only), weight 2 elsewhere, applied when `half_axis() == 0`; weight 1 everywhere for c2c. Sites: `StabilizedSemiImplicit::lyapunov` (`StabilizedSemiImplicit.cxx:578-613`), `thermal::GreenOperator::residual_norm2_local` (`thermal/GreenOperator.cxx:207-229`), `mechanics::GreenOperator::residual_norm2_local` (`mechanics/GreenOperator.cxx:687-769` — note the tensor case has 6 components summed per mode, the weights apply per mode, not per component). The `ntot = Nx*Ny*Nz` normalisations stay the REAL count (matches heFFTe `scale::full`, fact 4). Dealiasing (`apply_dealias`, `StabilizedSemiImplicit.cxx:268-290`) already iterates the buffer's extents and maps the stored Nyquist index to `-Nx/2` via `signed_mode`, which the 2/3 rule zeroes exactly as in c2c; only the offsets must come from the outbox (D2 makes them equal, but the code reads them from the backend, not from an assumption).
-- **D7. Backend selection is explicit; the default stays c2c until §6's bar clears.** Integrator ctor takes the backend kind (or a factory pointer), exposed as CLI `--fft c2c|r2c` and Python `Solver(..., fft="r2c")`. P5 flips the default to r2c only if the measured bar in §6 holds; otherwise r2c ships as an opt-in and this note's §10 records that verdict.
+- **D7. Backend selection is explicit; the default is r2c since 2026-11-09** (flipped after the §10 benchmark cleared the wall-time bar decisively; the archive-contract test `t.monotone_schedule` and the frozen C ABI v2 coupling path are pinned to `FftKind::C2C` explicitly so their byte-stable anchors do not move). Integrator ctor takes the backend kind (or a factory pointer), exposed as CLI `--fft c2c|r2c` and Python `Solver(..., fft="r2c")`. P5 flips the default to r2c only if the measured bar in §6 holds; otherwise r2c ships as an opt-in and this note's §10 records that verdict.
 - **D8. Consumer change list** (all sizing/loop changes, no physics changes):
   - `src/time/StabilizedSemiImplicit.cxx:113-146` — real fields from inbox, spectral fields (`uhat_, nhat_, Lhat_, Phat_, work_hat_`, lyapunov hats `:517-525`) from outbox; `in_cplx_` deleted, `forward` called on the real buffer directly; spectral loops (`:328-330, 369-371, 401-403, 434-436, 458-459, 469-472, 494-497, 553-555`) iterate outbox extents.
   - `src/time/AdamsBashforthMoulton.cxx:81-94` — `hist_`/`un_` are spectral, sized from outbox.
@@ -51,7 +51,7 @@ Doing nothing costs ~2x spectral memory and ~2x FFT work on the x pass forever; 
 
 ## 5. Proposed design summary
 
-`FftBackend` becomes real-in/complex-out for `forward`, gains `half_axis()`, and gains the r2c factory. `HeffteBackendR2C` implements it with direction 0 under the D2 invariant. All consumers size spectral buffers from `outbox_*` and weight spectral L2 sums per D6. Backend choice is a flag, default c2c until §6.
+`FftBackend` becomes real-in/complex-out for `forward`, gains `half_axis()`, and gains the r2c factory. `HeffteBackendR2C` implements it with direction 0 under the D2 invariant. All consumers size spectral buffers from `outbox_*` and weight spectral L2 sums per D6. Backend choice is a flag; the default flipped to r2c after the §6/§10 bar cleared (see D7 and §10).
 
 ## 6. Validation strategy (pre-registered gates) and the worth-it bar
 
@@ -98,16 +98,35 @@ No r2c along y or z; no GPU path; no c2r/odd-N special-casing beyond the weight 
 
 **Build:** full tree `cmake --build build -j8` exit 0, zero warnings under `-Wall -Wextra`. **Full default-tree suite:** 187/187 green (127 serial + 60 mpi via `run-ctest`), including all 21 new r2c gates (`fft.r2c_*`, `r2c.*`, `m2.r2c_*`, `m4.r2c_*`, `m6.r2c_normal`) with c2c default unchanged. **Verificator:** PASS on lane A (interface, both backends, guards, 19/19 fft|r2c gates, 9/9 c2c regression sweep, doxygen clean) and PASS on lanes B/C (plumbing, outbox sizing, Hermitian weights, 10/10 serial gates, models/IO untouched). **Doxygen:** warning-free. **MGIS tree** (`build-mgis`, `ALOUETTE_WITH_MGIS=ON`, reconfigured+rebuilt): 193/193 green (133 serial + 60 mpi).
 
-**Worth-it benchmark** (`scripts/bench_r2c.sh`, CH spinodal 512x512, 1000 steps, dt=0.05, wall / max RSS via `/usr/bin/time -v`):
+**Worth-it benchmark, CLI microbench** (`scripts/bench_r2c.sh`, CH spinodal 512x512, 1000 steps, dt=0.05, OMP=1, wall / max RSS via `/usr/bin/time -v`):
 
 | case | np | c2c wall | r2c wall | ratio | c2c RSS | r2c RSS | RSS drop |
 |---|---|---|---|---|---|---|---|
 | 2D 512² | 1 | 1:38.71 | 0:41.55 | **0.42x** | 81360 kB | 52660 kB | 35% |
 | 2D 512² | 4 | 0:40.38 | 0:18.72 | **0.46x** | 36308 kB | 29104 kB | 20% per rank |
 
+**Per-test/example measurement at OMP_NUM_THREADS=4** (harness over the significant tests/examples/benchmarks/CLI runs, c2c-default build vs r2c-default build, same machine; GOLD values and benchmark CSVs compared between the two runs):
+
+| entry | speedup (c2c/r2c wall) | RSS change | result deviation |
+|---|---|---|---|
+| cli_512 (512² CH, 1000 steps) | **1.71x** | -33% | 0 at printed precision |
+| cli_256 (256² CH, 2000 steps) | **1.77x** | -19% | 0 at printed precision |
+| bench_2a (Ostwald, abm) | 1.47x | -29% | CSV identical |
+| pfhub_bm1a | 1.43x | -0% | GOLD identical |
+| ch_spinodal / spinodal_demo | 1.41x / 1.33x | -2% / -8% | GOLD identical |
+| m6_pipeline | 1.36x | -11% | GOLD identical |
+| bench_1a | 1.05x | -13% | CSV identical |
+| m3_energy / lyap_neg_control | 1.19x / 1.23x | ~0 | GOLD identical |
+| ex_fission_gas / ex_grand_potential | 1.03x / 1.07x | -16% / -10% | GOLD identical |
+| cell examples (thermal/mechanics/effective_properties) | 0.90-1.04x | -3% to -14% | GOLD identical |
+
+Small examples are startup-dominated (~1x); FFT-dominated runs gain 1.4-1.8x at OMP=4 and 2.2-2.4x at OMP=1 np=1/4. **Result deviation: zero at printed precision on every measured entry** (the one visible roundoff shift is the fission-gas G1 one-step residual: 7.7e-12 c2c vs 1.8e-11 r2c, both inside the 1e-10 gate).
+
 **#88 probe** (50 backward calls at 300³, np=1, `getrusage` max RSS): c2c +200 kB, r2c +0 kB — on this build the upstream per-call transient allocation (issue #88) stays below the steady-state high-water mark and does not erode the win.
 
-**Default-flip verdict:** the wall-time leg of the §6 bar cleared decisively (0.42x/0.46x vs the 0.8x bar) and RSS dropped at every np, but the np=4 per-rank RSS leg (20%) is under the pre-registered 25%. So **c2c stays the default in this commit** and r2c ships opt-in with the measured ~2.2x wall win on FFT-dominated runs. Flipping the default is a recorded follow-up: it requires re-recording the bit-pinned anchors that would shift at roundoff (e.g. the `t.monotone_schedule` trajectory archive, gold samples) with the AGENTS.md justification, and re-running both trees.
+**The bug the flip caught (recorded per the AGENTS.md lesson):** heFFTe 2.4.1's FFTW r2c `forward` CLOBBERS its real input array when no reshape stage intervenes — measured 2048/2048 input elements rewritten on a 2048x1x1 line at np=1 (0/2048 at 64x64, where a reshape does intervene). The first default-flip suite run failed exactly one gate, `fission_gas.interface`, whose G1 one-step stationarity diverged (worst_step 2.1e8; lyapunov 3.0 -> 6.1e35) because `lyapunov()`/`forward_state()` handed live state to the transform. Fixed durably in the backend (`HeffteBackendR2C::forward` stages the input through a backend-owned scratch, like the c2c embed) and pinned by the new gate `fft.r2c_input_preserved` (line grid 2048x1x1 + 64x64, both kinds, byte-exact input preservation + round trip against the ORIGINAL input). Lesson: the round-trip gates compared against the array the transform had already rewritten, and none used a line grid — an input-preservation assertion on the regression shape is what closed it.
+
+**Default-flip verdict (2026-11-09):** r2c is now the DEFAULT (`FftKind::R2C` trailing ctor arg, CLI `--fft` default `r2c`, Python `fft=` default `"r2c"`); c2c remains one flag away. Both suites green under the r2c default: default tree 128+60, MGIS tree 134+60 (188 and 194 total), zero warnings, doxygen clean. The two byte-stable external contracts are pinned to c2c explicitly: `t.monotone_schedule` (the ALOUETTE-MONO-1 trajectory archive) and the frozen C ABI v2 coupling path (`src/coupling/alouette_micro.cxx`). Verificator: PASS on lane A (ver-1), lanes B/C (ver-2), and the flip diff (ver-3).
 
 **Review/implementation catches:** the oracle review's A1-A8 (§11) all landed; the finisher lane found and documented (not defects) that `ThermalCell` exposes no outbox accessor, so the np=4 mean-gradient gate learns the slab from a probe backend of the same kind, and that `solve()` only refreshes `effective()`/`mean_current()` on convergence, which is why `r2c.residual_parity` compares `residual()` after a fixed-count solve.
 

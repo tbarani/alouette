@@ -213,10 +213,13 @@ using HeffteBackend2DC2C = HeffteBackendC2C;
  * the process grid never splits x (the constructor refuses otherwise), which
  * also makes `outbox_low() == inbox_low()` on every rank.
  *
- * `forward()` takes real data and writes the stored half spectrum;
- * `inverse()` expands the half spectrum and writes real data. Both are
- * collective and carry no extra normalisation: forward is unnormalised and
- * backward applies 1/(Nx*Ny*Nz) of the real box (heFFTe `scale::full`).
+ * `forward()` takes real data and writes the stored half spectrum, and it does
+ * NOT modify the caller's real input: the reals are first copied into an
+ * internal scratch, because heFFTe's FFTW r2c plan may overwrite the real input
+ * it is handed (see forward()'s documentation). `inverse()` expands the half
+ * spectrum and writes real data. Both are collective and carry no extra
+ * normalisation: forward is unnormalised and backward applies 1/(Nx*Ny*Nz) of
+ * the real box (heFFTe `scale::full`).
  */
 class HeffteBackendR2C final : public FftBackend {
  public:
@@ -288,9 +291,31 @@ class HeffteBackendR2C final : public FftBackend {
   /**
    * \brief Forward (real -> half spectrum) transform, unnormalised.
    *
+   * The caller's real input is READ-ONLY and is never modified: the reals are
+   * copied into an internal scratch first, and heFFTe is handed that scratch.
+   *
+   * WHY (measured 2026-11-09). heFFTe's FFTW r2c executor writes into the real
+   * input buffer it is given whenever heFFTe performs no reshape stage of its
+   * own. That is exactly the single-pencil line case (`np == 1`,
+   * `Ny == Nz == 1`): a 2048x1x1 plan rewrote all 2048 input elements on every
+   * forward call while the transform itself stayed exact (round trip against
+   * the ORIGINAL input 1.1e-15). With `Ny > 1` heFFTe reshapes through its own
+   * workspace and the input survives, which is why the line grid is the
+   * regression shape. The c2c backend (`HeffteBackendC2C::forward`) has never
+   * had the problem: it embeds the reals into a complex scratch anyway, so
+   * FFTW only ever sees that scratch. This backend used to forward `in`
+   * straight to FFTW, violating the `FftBackend::forward` contract; that is
+   * what made a solver reading live state after a forward (the fission-gas
+   * interface gate, an exactly stationary two-kink profile on a 2048x1x1 line)
+   * diverge. The invariant is pinned by `fft.r2c_input_preserved`.
+   *
+   * `inverse()` needs no such staging: measured, backward never writes its
+   * complex input.
+   *
    * Collective over the communicator: every rank must call it.
    *
-   * \param in  Contiguous real-space input of `size_inbox()` doubles.
+   * \param in  Contiguous real-space input of `size_inbox()` doubles. Not
+   *            modified.
    * \param out Contiguous spectral output of `size_outbox()` complex elements.
    */
   void forward(const double* in, std::complex<double>* out) override;
@@ -311,6 +336,9 @@ class HeffteBackendR2C final : public FftBackend {
   int Ny_{0};
   int Nz_{1};
   r2c_fft_t fft_;
+  // Forward staging: the real input, copied here so heFFTe/FFTW never sees (or
+  // rewrites) the caller's array. Size inbox().count(). See forward().
+  std::vector<double> real_in_scratch_;
   std::vector<std::complex<double>> workspace_;  // size fft_.size_workspace()
 };
 

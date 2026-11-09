@@ -9,8 +9,8 @@
  * The driver owns its own FFT backend (as the integrator does); it does
  * NOT subclass the integrator, it does NOT touch the time layer, and it
  * does NOT touch the codegen. The transform kind is a trailing constructor
- * argument (`FftKind::C2C` by default, `FftKind::R2C` for the Hermitian half
- * spectrum along x, docs/DESIGN_R2C.md A5): it changes the backend, the
+ * argument (`FftKind::R2C` by default, `FftKind::C2C` for the full complex
+ * spectrum, docs/DESIGN_R2C.md A5): it changes the backend, the
  * spectral buffer sizing (outbox extents) and the residual monitor's mode
  * weights, and nothing else. It is the first real-space-stencil owner
  * in the codebase (the face-conductance precompute needs a 1-layer halo
@@ -87,9 +87,9 @@ class ThermalCell {
    *                       midpoint of the field's extremes (Willot eq. 12).
    * \param use_anderson   Mix with AA(m) on the fixed-point residual.
    * \param fft_kind       Which FFT the backend implements (docs/DESIGN_R2C.md
-   *                       A5): `FftKind::C2C` (the default, the full complex
-   *                       spectrum) or `FftKind::R2C` (the Hermitian half
-   *                       spectrum along x, spectral buffers `Nx/2+1` wide).
+   *                       A5): `FftKind::R2C` (the default, the Hermitian half
+   *                       spectrum along x, spectral buffers `Nx/2+1` wide)
+   *                       or `FftKind::C2C` (the full complex spectrum).
    *                       It changes only the transform and the spectral
    *                       buffer sizing; the fixed point, the operator and
    *                       the physics are identical.
@@ -102,7 +102,7 @@ class ThermalCell {
               FaceRule face_rule = FaceRule::HarmonicMean,
               double lambda_ref = std::numeric_limits<double>::quiet_NaN(),
               bool use_anderson = true,
-              FftKind fft_kind = FftKind::C2C);
+              FftKind fft_kind = FftKind::R2C);
 
   /// The dimensionality (2 or 3).
   int d() const;

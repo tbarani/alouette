@@ -24,6 +24,14 @@
  * validated for non-empty cells BEFORE the plan is built: heFFTe's
  * `split_world` does not validate and `compute_transform` segfaults on an
  * empty pencil (measured).
+ *
+ * The r2c FORWARD stages its real input through an internal scratch. heFFTe's
+ * FFTW r2c executor writes into the real array it is handed when it performs
+ * no reshape stage (the np == 1, Ny == Nz == 1 line case), which would break
+ * `FftBackend::forward`'s read-only contract on the caller's state (measured
+ * 2026-11-09; see HeffteBackendR2C::forward and the `fft.r2c_input_preserved`
+ * gate). The c2c forward already embeds into a complex scratch and needs no
+ * change; neither inverse path writes its input (measured).
  */
 
 #include "alouette/fft/HeffteBackend.h"
@@ -323,6 +331,13 @@ HeffteBackendR2C::HeffteBackendR2C(int Nx, int Ny, int Nz, void* mpi_comm)
       Ny_(Ny),
       Nz_(Nz),
       fft_(make_pencil_r2c_fft(Nx, Ny, Nz, mpi_comm)) {
+  // Forward staging: heFFTe's FFTW r2c executor overwrites the real input it
+  // is handed when it performs no reshape of its own (the single-pencil line
+  // case, np == 1 and Ny == Nz == 1; measured 2026-11-09, 2048/2048 elements
+  // rewritten). The public contract is that `forward` reads its input, so it
+  // is given this copy instead of the caller's array. See forward().
+  const std::size_t local = static_cast<std::size_t>(size_inbox());
+  real_in_scratch_.assign(local, 0.0);
   workspace_.assign(fft_.size_workspace(), std::complex<double>(0.0, 0.0));
 }
 
@@ -349,9 +364,16 @@ int HeffteBackendR2C::size_outbox() const {
 }
 
 void HeffteBackendR2C::forward(const double* in, std::complex<double>* out) {
-  // Real in, complex half-spectrum out: no embedding, and the plan is
-  // unnormalised exactly like the c2c one.
-  fft_.forward(in, out, workspace_.data(), heffte::scale::none);
+  // Copy the reals into the backend-owned scratch BEFORE transforming: FFTW's
+  // r2c executor writes on the real input heFFTe hands it whenever no reshape
+  // stage intervenes -- the np == 1, Ny == Nz == 1 line case (measured
+  // 2026-11-09: 2048 of 2048 input elements rewritten). The caller's array is
+  // contractually read-only (FftBackend::forward), so it never reaches FFTW.
+  // Pinned by `fft.r2c_input_preserved`.
+  std::copy(in, in + real_in_scratch_.size(), real_in_scratch_.begin());
+  // Real in, complex half-spectrum out, unnormalised exactly like the c2c plan.
+  fft_.forward(real_in_scratch_.data(), out, workspace_.data(),
+               heffte::scale::none);
 }
 
 void HeffteBackendR2C::inverse(const std::complex<double>* in, double* out) {

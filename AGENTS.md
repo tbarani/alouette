@@ -524,9 +524,10 @@ open versus closed.
 
 ## FFT gotchas (these actually bite)
 
-- **Two transform kinds** (`docs/DESIGN_R2C.md`): c2c (`make_heffte_backend_c2c`, the default,
-  full complex spectrum) and r2c (`make_heffte_backend_r2c`, the Hermitian half spectrum
-  `(Nx/2+1, Ny, Nz)` along the fast x axis, `FftKind::R2C`). The r2c path keeps the structural
+- **Two transform kinds** (`docs/DESIGN_R2C.md`): r2c (`make_heffte_backend_r2c`, **the
+  default** since 2026-11-09, the Hermitian half spectrum `(Nx/2+1, Ny, Nz)` along the fast
+  x axis, `FftKind::R2C`) and c2c (`make_heffte_backend_c2c`, the full complex spectrum,
+  `FftKind::C2C`). The r2c path keeps the structural
   invariant that **x is never split** (the backend throws otherwise), so `outbox_low ==
   inbox_low` on every rank and `SpectralGrid`'s offsets stay valid for spectral indexing.
   Spectral L2 sums (Lyapunov, the cell monitors) weight each mode 1 at `kx=0` and at
@@ -534,7 +535,12 @@ open versus closed.
   column** (pinned by `fft.r2c_nyquist_control`'s negative control). The r2c rank ceiling is
   `np <= min(Ny·Nz, (Nx/2+1)·Nz, (Nx/2+1)·Ny)` (2D: `min(Ny, Nx/2+1)`), pinned by
   `fft.r2c_ceiling_2d_np4/_np40`. Select the kind via the solver/cell trailing `FftKind`
-  argument, CLI `--fft c2c|r2c`, or Python `fft="c2c"|"r2c"`.
+  argument, CLI `--fft c2c|r2c` (default r2c), or Python `fft="c2c"|"r2c"` (default r2c).
+- **heFFTe 2.4.1 r2c forward CLOBBERS its real input on line grids.** When no reshape
+  stage intervenes (np=1, `Ny==Nz==1`), the FFTW r2c executor writes the caller's array
+  (measured 2048/2048 elements on a 2048x1x1 plan; 0 on 64x64). The backends stage the
+  input internally so `FftBackend::forward`'s read-only-input contract holds; pinned by
+  `fft.r2c_input_preserved`. Never hand a live field to a raw heFFTe r2c `forward`.
 - Forward is **unnormalised**; the inverse applies heFFTe `scale::full` = global
   `1/(Nx·Ny·Nz)`. Both conventions are pinned by `fft.roundtrip` (round trip **and** Parseval <
   1e-13) and `fft.spectral_derivative` (analytic periodic function).

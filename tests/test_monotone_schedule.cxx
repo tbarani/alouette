@@ -399,8 +399,12 @@ Trajectory run_schedule(const std::vector<InitialState>& states) {
     const alouette::SpectralGrid grid(kGrid, kGrid, kCellLength, kCellLength);
     // The ABI's construction: the same grid, the model, the ABI's initial dt and
     // MPI_COMM_SELF (the serial handle communicator).
+    // Pinned to c2c on purpose: the archived trajectory (ALOUETTE-MONO-1) is
+    // a c2c bit-exact contract shared with the SLOTH-side t.monotone_micro
+    // gate, so this test must NOT follow the r2c default flip.
     solvers.push_back(std::make_unique<alouette::StabilizedSemiImplicit>(
-        grid, *model, 1.0, reinterpret_cast<void*>(MPI_COMM_SELF)));
+        grid, *model, 1.0, reinterpret_cast<void*>(MPI_COMM_SELF),
+        alouette::FftKind::C2C));
     alouette::Field<double>& phi = solvers.back()->field(0);
     for (int j = 0; j < kGrid; ++j) {
       for (int i = 0; i < kGrid; ++i) {

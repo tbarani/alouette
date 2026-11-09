@@ -25,6 +25,14 @@
  *                      (`Nx/2+1` on x, `outbox_low == inbox_low`, x low 0),
  *                      distributed round trip and distributed weighted
  *                      Parseval, on 2D 64x64 and 3D 32x12x4.
+ *   * `input_preserved` -- fft.r2c_input_preserved, np=1: `forward` must not
+ *                      modify the caller's real input. The r2c line grid
+ *                      (Nx=2048, Ny=Nz=1) is the measured regression shape:
+ *                      heFFTe's FFTW r2c executor rewrote all 2048 input
+ *                      elements there, which the older gates could not see
+ *                      because they compared against the array the transform
+ *                      had already modified and none used Ny == Nz == 1. A
+ *                      64x64 r2c case and the c2c line case guard the rest.
  *
  * The Parseval convention is the c2c one (pinned by fft.roundtrip): the
  * forward transform is unnormalised, the inverse carries the global
@@ -44,6 +52,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <string>
 
@@ -507,6 +516,115 @@ int run_distributed(int rank) {
   return failures;
 }
 
+// fft.r2c_input_preserved (np=1): `forward` must not modify the caller's real
+// input.
+//
+// WHY THIS GATE EXISTS. heFFTe's FFTW r2c executor writes into the real input
+// buffer heFFTe hands it whenever no reshape stage intervenes -- exactly the
+// single-pencil line case (np == 1, Ny == Nz == 1). Measured 2026-11-09 on a
+// 2048x1x1 plan: all 2048 input elements were rewritten on every forward call,
+// while the transform itself stayed exact. The older r2c gates could not see
+// it: they compared the round trip against the array the transform had already
+// rewritten, and none of them used a Ny == Nz == 1 grid. That contract
+// violation is what made a solver reading live state after a forward (the
+// fission-gas interface gate, an exactly stationary two-kink profile on a
+// 2048x1x1 line) diverge. The backend now copies the reals into an internal
+// scratch, so this gate is the durable pin: the caller's bytes must survive,
+// AND the transform must be the transform of the ORIGINAL input (a clobbered
+// input would make the round trip agree with the wrong reference).
+//
+// The c2c backend is checked on the same line grid as a guard: it has never
+// clobbered its input (it embeds the reals into a complex scratch anyway), and
+// this pins both kinds against the same contract.
+
+// Number of doubles whose BYTES changed between `got` and `want`. memcmp, not
+// `!=`: the contract is that forward reads its input, so even a signed zero
+// must survive.
+std::size_t count_changed_doubles(const double* got, const double* want,
+                                  std::size_t count) {
+  std::size_t changed = 0;
+  for (std::size_t n = 0; n < count; ++n) {
+    if (std::memcmp(got + n, want + n, sizeof(double)) != 0) {
+      ++changed;
+    }
+  }
+  return changed;
+}
+
+// One backend/grid leg of the input-preservation gate.
+int input_preserved_case(alouette::FftKind kind, int Nx, int Ny, int Nz,
+                         int rank, const char* label) {
+  auto fft = alouette::make_heffte_backend(kind, Nx, Ny, Nz,
+                                           alouette::Runtime::mpi_comm());
+  const std::array<int, 3> in_low = fft->inbox_low();
+  const std::array<int, 3> in_high = fft->inbox_high();
+  const int nx = in_high[0] - in_low[0] + 1;
+  const int ny = in_high[1] - in_low[1] + 1;
+  const int nz = in_high[2] - in_low[2] + 1;
+  const std::array<int, 3> out_low = fft->outbox_low();
+  const std::array<int, 3> out_high = fft->outbox_high();
+  const int sx = out_high[0] - out_low[0] + 1;
+  const int sy = out_high[1] - out_low[1] + 1;
+  const int sz = out_high[2] - out_low[2] + 1;
+
+  alouette::Field<double> in("in", nx, ny, nz);
+  fill_random(in, 0x9A11CEULL);
+  // The reference copy, taken BEFORE the transform. Comparing against `in`
+  // after the call is exactly the blind spot that hid the bug.
+  alouette::Field<double> saved("saved", nx, ny, nz);
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        saved.host(i, j, k) = in.host(i, j, k);
+      }
+    }
+  }
+
+  alouette::Field<std::complex<double>> hat("hat", sx, sy, sz);
+  fft->forward(in.data(), hat.data());
+
+  const std::size_t count = static_cast<std::size_t>(nx) * ny * nz;
+  std::size_t changed_local = count_changed_doubles(in.data(), saved.data(), count);
+  // The contract is per rank, so a change on ANY rank fails the gate: reduce
+  // the worst count (house rule 8, one global reduction).
+  unsigned long long changed_l = static_cast<unsigned long long>(changed_local);
+  unsigned long long changed_g = 0;
+  MPI_Allreduce(&changed_l, &changed_g, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX,
+                MPI_COMM_WORLD);
+
+  char detail[160];
+  std::snprintf(detail, sizeof(detail),
+                "%s: %llu of %zu real input doubles changed by forward", label,
+                changed_g, count);
+  int failures = report(rank, "r2c input preserved", changed_g == 0, detail);
+
+  // The transform must be the transform of the ORIGINAL input: invert and
+  // compare against the pre-forward copy. With a clobbered input this leg
+  // fails too, independently of the byte check above.
+  alouette::Field<double> back("back", nx, ny, nz);
+  fft->inverse(hat.data(), back.data());
+  const double err = max_abs_diff(saved, back) / std::max(max_abs(saved), 1.0);
+  std::snprintf(detail, sizeof(detail),
+                "%s: round trip against the ORIGINAL input rel err = %.3e",
+                label, err);
+  failures += report(rank, "r2c input preserved", err <= kRoundTripTol, detail);
+  return failures;
+}
+
+// fft.r2c_input_preserved: the line grid is the regression shape (Nx=2048,
+// Ny=Nz=1, np=1); 64x64 is the ordinary 2D case; the c2c line case guards the
+// other kind.
+int run_input_preserved(int rank) {
+  int failures = 0;
+  failures += input_preserved_case(alouette::FftKind::R2C, 2048, 1, 1, rank,
+                                   "r2c line 2048x1x1");
+  failures += input_preserved_case(alouette::FftKind::R2C, 64, 64, 1, rank,
+                                   "r2c 2D 64x64");
+  failures += input_preserved_case(alouette::FftKind::C2C, 2048, 1, 1, rank,
+                                   "c2c line 2048x1x1");
+  return failures;
+}
+
 }  // namespace
 
 /**
@@ -540,6 +658,8 @@ int main(int argc, char** argv) {
     failures = run_odd(rank);
   } else if (mode == "distributed") {
     failures = run_distributed(rank);
+  } else if (mode == "input_preserved") {
+    failures = run_input_preserved(rank);
   } else {
     if (rank == 0) {
       std::fprintf(stderr, "FAIL: unknown mode `%s`\n", mode.c_str());

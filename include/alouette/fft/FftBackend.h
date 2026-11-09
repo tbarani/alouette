@@ -68,9 +68,12 @@ enum class FftKind { C2C, R2C };
  * buffers; callers pass `Field<T>::data()`. This header has no backend
  * dependency.
  *
- * `forward` takes REAL data and writes complex spectral data; the c2c
- * backend embeds the reals internally, the r2c backend transforms them
- * directly. `inverse` takes complex data and writes real data. For a c2c
+ * `forward` takes REAL data and writes complex spectral data; both backends
+ * stage the input through a backend-owned scratch first (the c2c backend
+ * embeds the reals as complex internally, the r2c backend copies the reals),
+ * because heFFTe's FFTW r2c executor may overwrite its real input on shapes
+ * with no reshape (pinned by `fft.r2c_input_preserved`). `inverse` takes
+ * complex data and writes real data. For a c2c
  * backend the spectral box has the same shape as the real box; for an r2c
  * backend it is halved along x (`Nx/2+1` stored modes). The forward transform
  * is UNNORMALISED and the inverse carries the full 1/(Nx*Ny*Nz) normalisation
@@ -157,9 +160,10 @@ class FftBackend {
   /**
    * \brief Forward (real -> spectral) transform, unnormalised.
    *
-   * `in` is a REAL buffer of `size_inbox()` doubles: a c2c backend embeds it
-   * as a complex field with zero imaginary part internally, an r2c backend
-   * transforms it directly. The transform is unnormalised: the inverse applies
+   * `in` is a REAL buffer of `size_inbox()` doubles, read-only: backends stage
+   * it internally and never modify it (heFFTe's r2c forward can clobber its
+   * input on line grids; `fft.r2c_input_preserved` pins the contract). The
+   * transform is unnormalised: the inverse applies
    * the 1/N factor, so forward followed by inverse returns the input exactly.
    *
    * Collective over the communicator: every rank must call it.

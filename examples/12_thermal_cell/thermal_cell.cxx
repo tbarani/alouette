@@ -288,7 +288,7 @@ constexpr double kNoiseAmplitude = 0.3;
 /// against its own box (a mismatch throws loudly, never a silent reindex).
 /// Set this constant only together with an explicit `fft_kind` argument on
 /// every cell of the example.
-constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::C2C;
+constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::R2C;
 
 /**
  * \brief A usage error OF THE `--conductivity` FLAG: exit 2, distinct from a

@@ -152,11 +152,11 @@ alouette::homogenization::thermal::FaceRule parse_face_rule(const std::string& r
  *         accepted values so a typo is correctable.
  */
 alouette::FftKind parse_fft_kind(const std::string& fft) {
-  if (fft.empty() || fft == "c2c") {
-    return alouette::FftKind::C2C;
-  }
-  if (fft == "r2c") {
+  if (fft.empty() || fft == "r2c") {
     return alouette::FftKind::R2C;
+  }
+  if (fft == "c2c") {
+    return alouette::FftKind::C2C;
   }
   throw std::invalid_argument("ThermalCell: unknown fft '" + fft +
                               "' (expected 'c2c' or 'r2c')");
@@ -194,7 +194,7 @@ class PyThermalCell {
    *                      of the field's global extremes.
    * \param use_anderson  Mix with AA(5) on the fixed-point residual.
    * \param fft           The FFT kind: "c2c" or "r2c" (docs/DESIGN_R2C.md
-   *                      A5); an empty string means the "c2c" default.
+   *                      A5); an empty string means the "r2c" default.
    * \throws std::runtime_error If alouette.init() has not been called.
    * \throws std::invalid_argument On a wrong array rank/shape, an unknown
    *         kind/face_rule/fft, or a rank count the single-axis slice cannot
@@ -513,7 +513,7 @@ void bind_thermal_cell(py::module_& m) {
            py::arg("face_rule") = std::string("harmonic"),
            py::arg("lambda_ref") = py::none(),
            py::arg("use_anderson") = true,
-           py::arg("fft") = std::string("c2c"),
+           py::arg("fft") = std::string("r2c"),
            "Construct the cell solver. COLLECTIVE: every rank must call it "
            "with the same grid, the same global lambda array and the same "
            "options.\n"

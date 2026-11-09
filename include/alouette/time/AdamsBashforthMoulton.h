@@ -114,7 +114,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *         constructor and used nowhere else here: this scheme overrides only
    *         apply_update. `nullptr`, the default, means Runtime::mpi_comm()
    *         and is byte-identical to the pre-parameter behaviour.
-   * \param kind  Transform kind (FftKind::C2C default, FftKind::R2C half
+   * \param kind  Transform kind (FftKind::R2C default, FftKind::C2C full
    *         spectrum), forwarded to the base constructor (docs/DESIGN_R2C.md
    *         D7/A5).
    * \throws std::invalid_argument Propagated from the base constructor: dt
@@ -122,7 +122,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    */
   AdamsBashforthMoulton(const SpectralGrid2D& grid, const Model& model,
                         double dt, void* mpi_comm = nullptr,
-                        FftKind kind = FftKind::C2C);
+                        FftKind kind = FftKind::R2C);
 
   /**
    * \brief Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.

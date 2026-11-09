@@ -107,8 +107,8 @@ struct InterfaceGeometry {
  * across snapshots) and the coexistence pair. Each `compute()` is one full
  * pass: the spectral gradient of the snapshot field, the band detection,
  * the lever rule, the normal, the floor checks. The transform kind is a
- * trailing constructor argument (`FftKind::C2C` by default,
- * `FftKind::R2C` for the Hermitian half spectrum along x,
+ * trailing constructor argument (`FftKind::R2C` by default,
+ * `FftKind::C2C` for the full complex spectrum,
  * docs/DESIGN_R2C.md A5); the spectral scratch buffers are sized from the
  * backend's outbox either way.
  *
@@ -126,16 +126,16 @@ class PhaseFieldMap {
    * \param c1       The phase-1 coexistence composition (the well).
    * \param c2       The phase-2 coexistence composition (the well).
    * \param kind     Which FFT the backend implements (docs/DESIGN_R2C.md A5):
-   *                 `FftKind::C2C` (the default, the full complex spectrum) or
-   *                 `FftKind::R2C` (the Hermitian half spectrum along x, the
-   *                 spectral scratch buffers `Nx/2+1` wide). The spectral
+   *                 `FftKind::R2C` (the default, the Hermitian half spectrum
+   *                 along x, the spectral scratch buffers `Nx/2+1` wide) or
+   *                 `FftKind::C2C` (the full complex spectrum). The spectral
    *                 gradient is the same convention either way; only the
    *                 transform and the scratch sizing change.
    * \throws std::invalid_argument On non-positive extents or `c1 >= c2` (a
    *         construction bug, refused loudly — never a silent clamp).
    */
   PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1, double c2,
-                FftKind kind = FftKind::C2C);
+                FftKind kind = FftKind::R2C);
 
   /// Non-copyable (the owned backend); movable.
   PhaseFieldMap(const PhaseFieldMap&) = delete;

@@ -276,7 +276,7 @@ void usage() {
                "[--dt dt] [--out dir]\n"
                "  optional: --snapshot-every N  --checkpoint <ckpt>\n"
                "            --restart <ckpt>  --checkpoint-every N\n"
-               "            --fft c2c|r2c     (transform kind, default c2c)\n");
+               "            --fft c2c|r2c     (transform kind, default r2c)\n");
 }
 
 }  // namespace
@@ -300,7 +300,7 @@ int fission_gas_run_main(int argc, char** argv) {
     std::string restart_path;
     std::string checkpoint_path;
     long checkpoint_every = 0;
-    std::string fft_name = "c2c";
+    std::string fft_name = "r2c";
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -344,10 +344,10 @@ int fission_gas_run_main(int argc, char** argv) {
       return 2;
     }
 
-    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default c2c. An
+    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
     // unknown value is a usage error, refused before any grid or model is
     // built rather than silently falling back to the default.
-    alouette::FftKind fft_kind = alouette::FftKind::C2C;
+    alouette::FftKind fft_kind = alouette::FftKind::R2C;
     if (fft_name == "r2c") {
       fft_kind = alouette::FftKind::R2C;
     } else if (fft_name != "c2c") {

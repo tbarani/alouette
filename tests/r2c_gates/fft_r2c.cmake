@@ -3,7 +3,8 @@
 #
 # Lane A r2c gates (docs/DESIGN_R2C.md section 6): round trip, weighted
 # Parseval, the Nyquist negative control, c2c-vs-r2c agreement, the spectral
-# derivative, odd Nx, and the distributed shape/Parseval invariants. The
+# derivative, odd Nx, the distributed shape/Parseval invariants, and the
+# forward input-preservation pin (the FFTW r2c line-grid clobber). The
 # ceiling cases re-use tests/test_heffte_rank_ceiling.cxx at the rank counts
 # where the r2c bound and the c2c bound differ.
 #
@@ -18,12 +19,17 @@ add_test(NAME fft.r2c_nyquist_control COMMAND test_fft_r2c nyquist)
 add_test(NAME fft.r2c_vs_c2c COMMAND test_fft_r2c vs_c2c)
 add_test(NAME fft.r2c_derivative COMMAND test_fft_r2c derivative)
 add_test(NAME r2c.odd_nx_roundtrip COMMAND test_fft_r2c odd)
+# The forward input-preservation pin: heFFTe's FFTW r2c executor rewrote the
+# caller's real input on the single-pencil line grid (Nx=2048, Ny=Nz=1) until
+# the backend staged it through an internal scratch. Both kinds are checked.
+add_test(NAME fft.r2c_input_preserved COMMAND test_fft_r2c input_preserved)
 set_tests_properties(
   fft.r2c_roundtrip
   fft.r2c_nyquist_control
   fft.r2c_vs_c2c
   fft.r2c_derivative
   r2c.odd_nx_roundtrip
+  fft.r2c_input_preserved
   PROPERTIES TIMEOUT 120)
 
 # Distributed r2c: the mpirun pattern of the m2.np_match_serial_* entries, and

@@ -43,8 +43,8 @@
  * ThermalCell / FftBackend precedent), so mpi.h stays out of this header.
  *
  * THE TRANSFORM KIND (docs/DESIGN_R2C.md D7/A5). The trailing constructor
- * parameter selects the backend: FftKind::C2C (the default, the full complex
- * spectrum) or FftKind::R2C (the Hermitian half spectrum along x). The kind is
+ * parameter selects the backend: FftKind::R2C (the default, the Hermitian half
+ * spectrum along x) or FftKind::C2C (the full complex spectrum). The kind is
  * explicit per solver -- there is no global switch -- and it changes only the
  * SPECTRAL buffers: the real fields stay inbox-sized, while uhat_/nhat_/
  * Lhat_/Phat_, both complex scratches, the ABM history and the Lyapunov
@@ -131,8 +131,8 @@ class StabilizedSemiImplicit {
    *              MPI_COMM_SELF (docs/DESIGN_SLOTH_COUPLING.md section 3.9).
    *              Resolved ONCE here; a later change of the world communicator
    *              cannot retarget a live solver.
-   * \param kind  Transform kind: FftKind::C2C (the default, full complex
-   *              spectrum) or FftKind::R2C (Hermitian half spectrum along x,
+   * \param kind  Transform kind: FftKind::R2C (the default, Hermitian half
+   *              spectrum along x) or FftKind::C2C (full complex spectrum,
    *              docs/DESIGN_R2C.md). The spectral buffers are sized from the
    *              backend's outbox, so an r2c solver stores Nx/2+1 spectral
    *              modes per line; the real fields and every result are
@@ -147,7 +147,7 @@ class StabilizedSemiImplicit {
    */
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
                          double dt, void* mpi_comm = nullptr,
-                         FftKind kind = FftKind::C2C);
+                         FftKind kind = FftKind::R2C);
   /// Virtual destructor: the class is a polymorphic base.
   virtual ~StabilizedSemiImplicit();
 
@@ -398,6 +398,13 @@ class StabilizedSemiImplicit {
   // ---- shared spectral plumbing ------------------------------------------
   /**
    * \brief u_ -> uhat_ (forward transform of the state).
+   *
+   * Safe to hand the LIVE state to the transform: `FftBackend::forward` is
+   * read-only on its real input and both backends guarantee it. c2c embeds the
+   * reals into its own complex scratch; r2c copies them into an internal real
+   * scratch because heFFTe's FFTW r2c executor rewrites the real input it is
+   * given whenever no reshape stage intervenes (the np == 1, Ny == Nz == 1
+   * line). Pinned by `fft.r2c_input_preserved`.
    */
   void forward_state();
   /**

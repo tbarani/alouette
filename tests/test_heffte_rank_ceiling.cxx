@@ -69,11 +69,17 @@ constexpr int kNarrowBound = kNarrow * kNarrow;  // min(4, 32, 32) = 4
 constexpr int kWide = 4;
 constexpr int kWideZ = 16;
 
+// The C2C probe: the kind is EXPLICIT because the solver's default flipped to
+// FftKind::R2C (docs/DESIGN_R2C.md D7). Every check built on this helper is
+// labelled "by c2c" and compares against the c2c bound min(Ny*Nz, Nx*Nz, Nx*Ny)
+// -- with the default it would silently test the r2c backend and, at np=40 on
+// 64x64, fail the "accepted by c2c" leg the r2c ceiling is contrasted with.
 bool constructs(int Nx, int Ny, int Nz) {
   try {
     alouette::generated::FreeEnergy_double_well_ch model;
     alouette::SpectralGrid grid(Nx, Ny, Nz, 1.0, 1.0, 1.0);
-    alouette::StabilizedSemiImplicit solver(grid, model, 0.05);
+    alouette::StabilizedSemiImplicit solver(grid, model, 0.05, nullptr,
+                                            alouette::FftKind::C2C);
     (void)solver;
     return true;
   } catch (const std::exception&) {
@@ -85,7 +91,8 @@ std::string refusal_message(int Nx, int Ny, int Nz) {
   try {
     alouette::generated::FreeEnergy_double_well_ch model;
     alouette::SpectralGrid grid(Nx, Ny, Nz, 1.0, 1.0, 1.0);
-    alouette::StabilizedSemiImplicit solver(grid, model, 0.05);
+    alouette::StabilizedSemiImplicit solver(grid, model, 0.05, nullptr,
+                                            alouette::FftKind::C2C);
     (void)solver;
   } catch (const std::exception& e) {
     return e.what();

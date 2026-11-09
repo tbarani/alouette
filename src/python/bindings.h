@@ -210,9 +210,9 @@ class PySolver {
    *              solver via pybind11 keep_alive).
    * \param dt    Initial time step (must be > 0).
    * \param scheme Integration scheme: "stabilized" (default) or "abm".
-   * \param fft   Transform kind (docs/DESIGN_R2C.md D7/A5): "c2c" (default,
-   *              full complex spectrum) or "r2c" (Hermitian half spectrum
-   *              along x). Anything else is refused with a ValueError-shaped
+   * \param fft   Transform kind (docs/DESIGN_R2C.md D7/A5): "r2c" (default,
+   *              Hermitian half spectrum along x) or "c2c" (full complex
+   *              spectrum). Anything else is refused with a ValueError-shaped
    *              std::invalid_argument; there is no silent fallback.
    * \throws std::invalid_argument On dt <= 0, an unknown scheme or an
    *              unknown fft kind.
@@ -227,7 +227,7 @@ class PySolver {
     }
     // The transform kind is explicit per solver (no Runtime global); an
     // unknown value is a refused argument, not a fallback to the default.
-    alouette::FftKind kind = alouette::FftKind::C2C;
+    alouette::FftKind kind = alouette::FftKind::R2C;
     if (fft == "r2c") {
       kind = alouette::FftKind::R2C;
     } else if (fft != "c2c") {

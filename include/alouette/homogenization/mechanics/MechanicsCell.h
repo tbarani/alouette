@@ -9,8 +9,8 @@
  * The driver owns its own FFT backend (as the integrator and the M4
  * ThermalCell do); it does NOT subclass the integrator, it does NOT touch
  * the time layer, and it does NOT touch the codegen. The transform kind is
- * a trailing constructor argument (`FftKind::C2C` by default,
- * `FftKind::R2C` for the Hermitian half spectrum along x,
+ * a trailing constructor argument (`FftKind::R2C` by default,
+ * `FftKind::C2C` for the full complex spectrum,
  * docs/DESIGN_R2C.md A5); it changes the backend, the spectral buffer
  * sizing (outbox extents) and the monitor's mode weights only. The
  * iteration is the direct Lippmann-Schwinger fixed point in STRAIN form
@@ -92,9 +92,9 @@ class MechanicsCell {
    * \param mu_ref         The reference mu0; NaN for the midpoint.
    * \param use_anderson   Mix with AA(m) on the fixed-point residual.
    * \param fft_kind       Which FFT the backend implements (docs/DESIGN_R2C.md
-   *                       A5): `FftKind::C2C` (the default, the full complex
-   *                       spectrum) or `FftKind::R2C` (the Hermitian half
-   *                       spectrum along x, spectral buffers `Nx/2+1` wide).
+   *                       A5): `FftKind::R2C` (the default, the Hermitian half
+   *                       spectrum along x, spectral buffers `Nx/2+1` wide)
+   *                       or `FftKind::C2C` (the full complex spectrum).
    *                       It changes only the transform, the spectral buffer
    *                       sizing and the residual monitor's mode weights.
    * \throws std::invalid_argument On non-positive extents, non-finite
@@ -108,7 +108,7 @@ class MechanicsCell {
                 double lambda_ref = kAutoMidpoint,
                 double mu_ref = kAutoMidpoint,
                 bool use_anderson = true,
-                FftKind fft_kind = FftKind::C2C);
+                FftKind fft_kind = FftKind::R2C);
 
   /**
    * \brief Construct with an explicit local law (the MGIS path, or a
@@ -132,7 +132,7 @@ class MechanicsCell {
   MechanicsCell(const SpectralGrid& grid, void* mpi_comm, LocalLaw& law,
                 GreenOperatorKind kind, double lambda_ref, double mu_ref,
                 bool use_anderson = true,
-                FftKind fft_kind = FftKind::C2C);
+                FftKind fft_kind = FftKind::R2C);
 
   /// The dimensionality (2 or 3).
   int d() const;

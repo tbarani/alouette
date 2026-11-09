@@ -32,6 +32,19 @@
  * the dealiasing rule and the functional are identical between the two kinds,
  * which agree at roundoff (r2c.solver_equivalence).
  *
+ * FORWARD TRANSFORMS MAY BE HANDED LIVE STATE. `FftBackend::forward` is
+ * declared read-only on its real input, and BOTH backends now guarantee it:
+ * the c2c path embeds the reals into its own complex scratch, and the r2c path
+ * copies them into an internal real scratch because heFFTe's FFTW r2c executor
+ * WRITES ON THE REAL INPUT it is handed whenever no reshape stage intervenes
+ * -- the single-pencil line case (np == 1 and Ny == Nz == 1), where a
+ * 2048x1x1 plan rewrote all 2048 input elements (measured 2026-11-09, gated by
+ * fft.r2c_input_preserved). That contract violation is why this solver once
+ * staged live state by hand; the staging now lives in the backend, so
+ * forward_state() and lyapunov() hand `u_[a]` to the transform directly. The
+ * transforms whose real input is dead afterwards (nloc_, the flux slabs, src_)
+ * do not care either way.
+ *
  * The optional constructor communicator is resolved once to `mpi_comm_`
  * (nullptr -> Runtime::mpi_comm()) and is the ONLY communicator used by the
  * FFT backend, lyapunov() and the two checkpoint calls. That is what makes a
@@ -346,8 +359,12 @@ void StabilizedSemiImplicit::advance(double h, double t) {
 void StabilizedSemiImplicit::forward_state() {
   const int nf = n_fields();
   for (int a = 0; a < nf; ++a) {
-    // The real field goes in directly: the c2c backend embeds it into its own
-    // internal scratch, the r2c backend transforms the reals as they are.
+    // The LIVE state goes in directly: FftBackend::forward is read-only on its
+    // real input and both backends guarantee it (c2c embeds the reals into a
+    // complex scratch; r2c copies them into an internal real scratch, because
+    // FFTW's r2c executor otherwise rewrites the input it is handed on a
+    // single-pencil line -- gated by fft.r2c_input_preserved). This used to
+    // stage through a solver-owned copy while that guarantee was missing.
     fft_->forward(u_[a].data(), uhat_[a].data());
   }
 }
@@ -621,6 +638,9 @@ double StabilizedSemiImplicit::lyapunov() const {
     if (kappa == 0.0) {
       continue;  // nothing to add, and no need to transform
     }
+    // The LIVE state goes straight in: the backend guarantees its real input is
+    // read-only (see forward_state and fft.r2c_input_preserved), so this
+    // logically-const call cannot corrupt the state it measures.
     fft_->forward(u_[a].data(), lyap_hat_->data());
     for (int k = 0; k < snz; ++k) {
       for (int j = 0; j < sny; ++j) {

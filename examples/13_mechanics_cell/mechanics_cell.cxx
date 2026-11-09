@@ -240,7 +240,7 @@ constexpr double kNoisePhaseStep = kTwoPi / 12.0;
 /// slabs against its own box (a mismatch throws loudly, never a silent
 /// reindex). Set this constant only together with an explicit `fft_kind`
 /// argument on the cell.
-constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::C2C;
+constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::R2C;
 
 /// The five 2D generalized-plane-strain unit loads, in TFEL index order
 /// (xx = 0, yy = 1, xy = 3, xz = 4, yz = 5): the zz load (2) is refused by

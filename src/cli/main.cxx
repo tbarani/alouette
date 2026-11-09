@@ -55,7 +55,7 @@ void usage() {
                "            --checkpoint <ckpt>       (write a checkpoint)\n"
                "            --checkpoint-every N      (write every N steps)\n"
                "            --fft c2c|r2c             (transform kind, default "
-               "c2c)\n");
+               "r2c)\n");
 }
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
     std::string restart_path;
     std::string checkpoint_path;
     long checkpoint_every = 0;
-    std::string fft_name = "c2c";
+    std::string fft_name = "r2c";
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -263,10 +263,10 @@ int main(int argc, char** argv) {
       return command.empty() ? 0 : 2;
     }
 
-    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default c2c. An
+    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
     // unknown value is a usage error, refused before any grid or model is
     // built rather than silently falling back to the default.
-    alouette::FftKind fft_kind = alouette::FftKind::C2C;
+    alouette::FftKind fft_kind = alouette::FftKind::R2C;
     if (fft_name == "r2c") {
       fft_kind = alouette::FftKind::R2C;
     } else if (fft_name != "c2c") {

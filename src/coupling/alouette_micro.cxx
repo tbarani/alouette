@@ -867,8 +867,12 @@ void build_phase_field(alouette_micro& handle) {
     }
   }
   model->set_mpi_comm(handle.mpi_comm);
+  // Pinned to c2c on purpose: the frozen C ABI v2 serves byte-stable T0
+  // trajectories (the ALOUETTE-MONO-1 archive and the t.* gates), so the
+  // coupling must NOT follow the r2c default flip (docs/DESIGN_R2C.md D9).
   handle.solver = std::make_unique<alouette::StabilizedSemiImplicit>(
-      make_grid(config), *model, kInitialPhaseFieldDt, handle.mpi_comm);
+      make_grid(config), *model, kInitialPhaseFieldDt, handle.mpi_comm,
+      alouette::FftKind::C2C);
   handle.model = std::move(model);
   seed_phase_field(handle);
 }
