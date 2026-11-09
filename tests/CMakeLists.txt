@@ -1314,3 +1314,12 @@ add_dependencies(test_offline_batch alouette_offline_batch)
 add_test(NAME t.offline_batch
   COMMAND test_offline_batch $<TARGET_FILE:alouette_offline_batch>)
 set_tests_properties(t.offline_batch PROPERTIES TIMEOUT 300)
+
+# --- r2c gates (docs/DESIGN_R2C.md): each implementation lane drops its own
+# file in tests/r2c_gates/ and this glob picks it up, so parallel lanes never
+# edit this file. Re-run the configure step after adding a file. -------------
+file(GLOB ALOUETTE_R2C_GATES CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/r2c_gates/*.cmake)
+foreach(r2c_gate ${ALOUETTE_R2C_GATES})
+  include(${r2c_gate})
+endforeach()

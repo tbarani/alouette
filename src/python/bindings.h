@@ -210,20 +210,36 @@ class PySolver {
    *              solver via pybind11 keep_alive).
    * \param dt    Initial time step (must be > 0).
    * \param scheme Integration scheme: "stabilized" (default) or "abm".
+   * \param fft   Transform kind (docs/DESIGN_R2C.md D7/A5): "c2c" (default,
+   *              full complex spectrum) or "r2c" (Hermitian half spectrum
+   *              along x). Anything else is refused with a ValueError-shaped
+   *              std::invalid_argument; there is no silent fallback.
+   * \throws std::invalid_argument On dt <= 0, an unknown scheme or an
+   *              unknown fft kind.
    */
   PySolver(alouette::SpectralGrid grid, const alouette::Model& model,
-           double dt, const std::string& scheme)
+           double dt, const std::string& scheme,
+           const std::string& fft = "c2c")
       : grid_(grid), model_(&model) {
     alouette::python::require_init("Solver");
     if (!(dt > 0.0)) {
       throw std::invalid_argument("Solver: dt must be > 0");
     }
+    // The transform kind is explicit per solver (no Runtime global); an
+    // unknown value is a refused argument, not a fallback to the default.
+    alouette::FftKind kind = alouette::FftKind::C2C;
+    if (fft == "r2c") {
+      kind = alouette::FftKind::R2C;
+    } else if (fft != "c2c") {
+      throw std::invalid_argument("Solver: unknown fft '" + fft +
+                                  "' (expected 'c2c' or 'r2c')");
+    }
     if (scheme == "stabilized" || scheme.empty()) {
       solver_ = std::make_unique<alouette::StabilizedSemiImplicit>(
-          grid_, model, dt);
+          grid_, model, dt, nullptr, kind);
     } else if (scheme == "abm") {
       solver_ = std::make_unique<alouette::AdamsBashforthMoulton>(
-          grid_, model, dt);
+          grid_, model, dt, nullptr, kind);
     } else {
       throw std::invalid_argument(
           "Solver: unknown scheme '" + scheme +

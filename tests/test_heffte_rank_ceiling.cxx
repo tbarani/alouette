@@ -35,9 +35,17 @@
  * The empty-pencil segfault is still real and still the reason the backend never
  * creates an idle rank (see choose_proc_grid); it is simply no longer the reason
  * np is capped.
+ *
+ * Since the r2c work (docs/DESIGN_R2C.md D5/A6) the same file also pins the
+ * HERMITIAN half-spectrum ceiling `min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)`: the
+ * x pass runs on the real box and the y/z passes on the halved box, so the
+ * bound tightens on x. The registered extra invocations run this binary at
+ * np=4 (2D 64x2) and np=40 (2D 64x64, where c2c's 64 allows and r2c's 33
+ * refuses); at np=8 the narrow/wide pair is repeated through the r2c factory.
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/FftBackend.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -85,6 +93,30 @@ std::string refusal_message(int Nx, int Ny, int Nz) {
   return std::string();
 }
 
+// The r2c factory is checked directly: its own ceiling is the subject here,
+// not the solver's backend choice.
+bool r2c_constructs(int Nx, int Ny, int Nz) {
+  try {
+    auto backend = alouette::make_heffte_backend_r2c(
+        Nx, Ny, Nz, alouette::Runtime::mpi_comm());
+    (void)backend;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+std::string r2c_refusal_message(int Nx, int Ny, int Nz) {
+  try {
+    auto backend = alouette::make_heffte_backend_r2c(
+        Nx, Ny, Nz, alouette::Runtime::mpi_comm());
+    (void)backend;
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  return std::string();
+}
+
 }  // namespace
 
 /**
@@ -114,41 +146,92 @@ int main(int argc, char** argv) {
     std::printf("rank ceiling (np=%d)\n", np);
   }
 
-  if (np <= kNarrowBound) {
+  if (np != 8) {
     if (rank == 0) {
       std::printf(
-          "SKIP: np=%d does not exceed the line-count bound %d of the narrow "
-          "grid; run this under mpirun -np 8\n",
-          np, kNarrowBound);
+          "SKIP (c2c narrow/wide pair): it is designed for mpirun -np 8, "
+          "above the narrow bound %d (np=%d)\n",
+          kNarrowBound, np);
     }
-    alouette::Runtime::finalize();
-    return 0;
+  } else {
+    // ---- the narrow grid must be REFUSED, and say why ----------------------
+    const bool narrow_ok = constructs(kNarrow, kNarrow, kNarrowZ);
+    check(!narrow_ok,
+          "2x2x16 over np=8 is refused (line-count bound is 4, no empty box)");
+    if (!narrow_ok) {
+      const std::string msg = refusal_message(kNarrow, kNarrow, kNarrowZ);
+      check(msg.find("heFFTe") != std::string::npos ||
+                msg.find("Heffte") != std::string::npos,
+            "the refusal names heFFTe as the cause");
+      check(msg.find("min(Ny*Nz, Nx*Nz, Nx*Ny)") != std::string::npos,
+            "the refusal names the actual bound");
+    }
+
+    // ---- a grid that DOES admit np=8 must still be accepted ----------------
+    // Same rank count, same code path: proves the refusal is about the shape.
+    const bool wide_ok = constructs(kWide, kWide, kWideZ);
+    check(wide_ok, "4x4x16 over the same np IS accepted (bound is 16)");
   }
 
-  // ---- the narrow grid must be REFUSED, and say why ------------------------
-  const bool narrow_ok = constructs(kNarrow, kNarrow, kNarrowZ);
-  check(!narrow_ok,
-        "2x2x16 over np=8 is refused (line-count bound is 4, no empty box)");
-  if (!narrow_ok) {
-    const std::string msg = refusal_message(kNarrow, kNarrow, kNarrowZ);
-    check(msg.find("heFFTe") != std::string::npos ||
-              msg.find("Heffte") != std::string::npos,
-          "the refusal names heFFTe as the cause");
-    check(msg.find("min(Ny*Nz, Nx*Nz, Nx*Ny)") != std::string::npos,
-          "the refusal names the actual bound");
+  // ---- r2c rank ceiling (docs/DESIGN_R2C.md D5, amendment A6) -------------
+  // The r2c transform runs the x pass on the REAL box and the y/z passes on
+  // the HALVED box, so the ceiling tightens on x:
+  //
+  //     np <= min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)
+  //
+  // The two checks below are the cases where the r2c bound and the c2c bound
+  // DISAGREE, so a shared ceiling would be caught.
+  if (np == 4) {
+    // 2D 64x2: both refuse (c2c min(2,64,128)=2, r2c min(2,33,66)=2), and the
+    // r2c message must name its own bound.
+    check(!r2c_constructs(64, 2, 1), "2D 64x2 over np=4 is refused by r2c");
+    const std::string msg = r2c_refusal_message(64, 2, 1);
+    check(msg.find("min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)") !=
+              std::string::npos,
+          "the r2c refusal names the halved-axis bound");
+    check(msg.find("(Nx/2+1)") != std::string::npos,
+          "the r2c refusal names (Nx/2+1)");
+    // The c2c backend refuses the same plane (measured: no layout exists).
+    check(!constructs(64, 2, 1), "the same 2D 64x2 plane is refused by c2c");
   }
 
-  // ---- a grid that DOES admit np=8 must still be accepted ------------------
-  // Same rank count, same code path: proves the refusal is about the shape.
-  const bool wide_ok = constructs(kWide, kWide, kWideZ);
-  check(wide_ok, "4x4x16 over the same np=8 IS accepted (bound is 16)");
+  if (np == 40) {
+    // 2D 64x64: c2c ceiling min(64,64)=64 allows np=40; the r2c ceiling is
+    // min(64,33)=33 and refuses. This is D5's tightened 2D ceiling, measured.
+    check(constructs(64, 64, 1),
+          "2D 64x64 over np=40 IS accepted by c2c (ceiling 64)");
+    check(!r2c_constructs(64, 64, 1),
+          "the same 2D 64x64 is refused by r2c (ceiling min(64,33)=33)");
+    const std::string msg = r2c_refusal_message(64, 64, 1);
+    check(msg.find("min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)") !=
+              std::string::npos,
+          "the r2c refusal names the halved-axis bound");
+  }
+
+  if (np == 8) {
+    // The same narrow/wide pair as the c2c case, through the r2c factory:
+    // 2x2x16 has r2c bound min(32, 32, 4) = 4, 4x4x16 has min(64, 48, 48) = 48.
+    const bool narrow_r2c = r2c_constructs(kNarrow, kNarrow, kNarrowZ);
+    check(!narrow_r2c,
+          "2x2x16 over np=8 is refused by r2c (halved-bound 4)");
+    if (!narrow_r2c) {
+      const std::string msg =
+          r2c_refusal_message(kNarrow, kNarrow, kNarrowZ);
+      check(msg.find("min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)") !=
+                std::string::npos,
+            "the r2c refusal names the halved-axis bound");
+    }
+    check(r2c_constructs(kWide, kWide, kWideZ),
+          "4x4x16 over the same np=8 IS accepted by r2c (bound is 48)");
+  }
 
   int total = 0;
   MPI_Allreduce(&failures, &total, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   if (rank == 0 && total == 0) {
     std::printf(
         "PASS: np above the line-count bound is refused with the real reason, "
-        "and a shape that admits it still works\n");
+        "a shape that admits it still works, and the r2c halved-axis ceiling "
+        "refuses where the c2c bound allows\n");
   }
   alouette::Runtime::finalize();
   return total == 0 ? 0 : 1;

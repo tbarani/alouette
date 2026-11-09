@@ -244,7 +244,6 @@ FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
 
   std::unique_ptr<alouette::FftBackend> backend =
       alouette::make_heffte_backend_2d_c2c(N, 1, alouette::Runtime::mpi_comm());
-  alouette::Field<std::complex<double>> jc("jc", N, 1, 1);
   alouette::Field<std::complex<double>> jhat("jhat", N, 1, 1);
   alouette::Field<std::complex<double>> acc("acc", N, 1, 1);
   for (int i = 0; i < N; ++i) {
@@ -252,10 +251,7 @@ FluxSpectrum flux_of(const alouette::ThermalPhaseField& model, int N,
   }
   for (int c = 0; c < 2; ++c) {
     const alouette::Field<double>& jcd = Jf[static_cast<std::size_t>(2 + c)];
-    for (int i = 0; i < N; ++i) {
-      jc.host(i, 0) = std::complex<double>(jcd.host(i, 0), 0.0);
-    }
-    backend->forward(jc.data(), jhat.data());
+    backend->forward(jcd.data(), jhat.data());
     dealias_serial(jhat, N);
     if (c == 0) {
       grid.apply_dx(jhat);
@@ -586,14 +582,13 @@ static int run() {
     double worst_k = 0.0;
     double scale_k = 0.0;
     {
-      alouette::Field<std::complex<double>> ec("ec", N, 1, 1);
+      alouette::Field<double> e("e", N, 1, 1);
       alouette::Field<std::complex<double>> ehat("ehat", N, 1, 1);
       for (int i = 0; i < N; ++i) {
         const double x = static_cast<double>(i) * grid.dx;
-        ec.host(i, 0) =
-            std::complex<double>(expanded_assembly(matched, 0.0, x), 0.0);
+        e.host(i, 0) = expanded_assembly(matched, 0.0, x);
       }
-      backend->forward(ec.data(), ehat.data());
+      backend->forward(e.data(), ehat.data());
       dealias_serial(ehat, N);
       const FluxSpectrum fs = flux_of(matched, N, grid);
       for (int i = 0; i < N; ++i) {

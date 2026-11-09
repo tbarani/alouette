@@ -75,20 +75,29 @@ class GreenOperator {
    * (c2c: same shape). The grid carries the global offsets and the
    * physical wave-number tables; the symbols read them at every mode.
    *
-   * \param nx        Local slab extent along axis 0.
-   * \param ny        Local slab extent along axis 1.
-   * \param nz        Local slab extent along axis 2.
+   * \param nx        Local SPECTRAL buffer extent along axis 0 (the
+   *                  backend's outbox: `Nx` for c2c, `Nx/2+1` for r2c).
+   * \param ny        Local spectral buffer extent along axis 1.
+   * \param nz        Local spectral buffer extent along axis 2.
    * \param grid      The grid (carries Nx/Ny/Nz, Lx/Ly/Lz, kx/ky/kz, and
-   *                 the offsets ox0/oy0/oz0 set from the backend's inbox).
+   *                 the offsets ox0/oy0/oz0 set from the backend's OUTBOX
+   *                 low corner -- x is never split, so it equals the inbox
+   *                 one on every rank).
    * \param d         Number of axes (2 for 2D, 3 for 3D).
    * \param kind      Which operator to assemble.
    * \param lambda0   The reference conductivity.
+   * \param half_axis Which axis carries the Hermitian half spectrum
+   *                  (`FftBackend::half_axis()`: -1 for the full c2c
+   *                  spectrum, 0 for the r2c half along x). It selects the
+   *                  weights of the residual-monitor L2 sum only; the
+   *                  operator symbols are the same either way.
    * \throws std::invalid_argument On non-positive local extents, on
    *         d not in {2, 3}, on a grid with non-positive global extents,
-   *         or on lambda0 not positive and finite.
+   *         on half_axis not in {-1, 0}, or on lambda0 not positive and
+   *         finite.
    */
   GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid, int d,
-                GreenOperatorKind kind, double lambda0);
+                GreenOperatorKind kind, double lambda0, int half_axis = -1);
 
   /**
    * \brief The operator kind actually assembled.
@@ -152,6 +161,14 @@ class GreenOperator {
    * transform: Sum_x |r|^2 = (1/N) Sum_q |r_hat|^2). The caller does the
    * Allreduce over the local sum and the normalisation.
    *
+   * HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): when `half_axis()` is 0 the
+   * spectrum is the Hermitian half along x, so a full-spectrum sum is the
+   * stored sum with weight 1 on the self-conjugate modes (`gx = 0`, and
+   * `gx = Nx/2` for even `Nx`) and weight 2 on every other STORED mode --
+   * per MODE, applied once to `|r_hat|^2`. For c2c every weight is 1 and
+   * the sum is byte-identical to the pre-r2c form. The normalisation's
+   * `N_cells` stays the REAL `Nx*Ny*Nz`.
+   *
    * \param eps_hat  The d current-iterate spectral fields.
    * \param P_hat    The d polarisation spectral fields.
    * \return The local sum of |r_hat|^2 (double; needs MPI_Allreduce).
@@ -164,8 +181,17 @@ class GreenOperator {
   GreenOperatorKind kind_;
   double lambda0_;
   int d_;
-  // The operator: sym_op_[i][j] is a Field<complex> over the local slab,
-  // G_ij(q) at the local mode index, GLOBAL wave number.
+  /// The Hermitian half-spectrum axis from `FftBackend::half_axis()`
+  /// (-1 c2c, 0 r2c along x); selects the residual sum's mode weights.
+  int half_axis_;
+  /// The GLOBAL x index of the local spectral mode i = 0 (the outbox low
+  /// corner's x; 0 under the D2 invariant, read rather than assumed) and the
+  /// GLOBAL x extent (the Nyquist index `Nx/2`). Both only feed the residual
+  /// monitor's Hermitian weights.
+  int off_x_;
+  int nx_global_;
+  // The operator: sym_op_[i][j] is a Field<complex> over the local SPECTRAL
+  // buffer (outbox), G_ij(q) at the local mode index, GLOBAL wave number.
   std::vector<std::vector<Field<std::complex<double>>>> sym_op_;
   // The PHYSICAL backward-difference symbol per axis (residual monitor; the
   // same 1/h scaling as the operator's symbols, so the monitor is a true

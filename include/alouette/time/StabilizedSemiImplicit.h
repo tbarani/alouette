@@ -41,6 +41,18 @@
  * pencil-decompose over, or reduce across, the macro communicator. The
  * communicator crosses this interface as the house's opaque `void*` (the
  * ThermalCell / FftBackend precedent), so mpi.h stays out of this header.
+ *
+ * THE TRANSFORM KIND (docs/DESIGN_R2C.md D7/A5). The trailing constructor
+ * parameter selects the backend: FftKind::C2C (the default, the full complex
+ * spectrum) or FftKind::R2C (the Hermitian half spectrum along x). The kind is
+ * explicit per solver -- there is no global switch -- and it changes only the
+ * SPECTRAL buffers: the real fields stay inbox-sized, while uhat_/nhat_/
+ * Lhat_/Phat_, both complex scratches, the ABM history and the Lyapunov
+ * transform are sized from the backend's OUTBOX (Nx/2+1 stored modes along x
+ * for r2c). Every spectral loop iterates those outbox extents (snx/sny/snz),
+ * and lyapunov() applies the Hermitian weights of the half spectrum. The
+ * numerics -- symbols, dealiasing, the functional -- are identical; the two
+ * kinds agree at roundoff (gated by r2c.solver_equivalence).
  */
 #pragma once
 
@@ -119,14 +131,23 @@ class StabilizedSemiImplicit {
    *              MPI_COMM_SELF (docs/DESIGN_SLOTH_COUPLING.md section 3.9).
    *              Resolved ONCE here; a later change of the world communicator
    *              cannot retarget a live solver.
+   * \param kind  Transform kind: FftKind::C2C (the default, full complex
+   *              spectrum) or FftKind::R2C (Hermitian half spectrum along x,
+   *              docs/DESIGN_R2C.md). The spectral buffers are sized from the
+   *              backend's outbox, so an r2c solver stores Nx/2+1 spectral
+   *              modes per line; the real fields and every result are
+   *              unchanged.
    * \throws std::invalid_argument If dt is not positive and finite (NaN and
    *         +inf are refused -- a bare `dt <= 0` test lets both through), if
-   *         the model declares no fields, or if a field declares has_flux()
+   *         the model declares no fields, if a field declares has_flux()
    *         without the model declaring needs_gradients() (the flux needs the
-   *         derivative view; docs/DESIGN_THERMAL_FLUX_TRANSPORT.md D2).
+   *         derivative view; docs/DESIGN_THERMAL_FLUX_TRANSPORT.md D2), or if
+   *         the backend factory refuses the decomposition (the r2c rank
+   *         ceiling is min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)).
    */
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
-                         double dt, void* mpi_comm = nullptr);
+                         double dt, void* mpi_comm = nullptr,
+                         FftKind kind = FftKind::C2C);
   /// Virtual destructor: the class is a polymorphic base.
   virtual ~StabilizedSemiImplicit();
 
@@ -455,8 +476,34 @@ class StabilizedSemiImplicit {
    */
   int lnz() const { return u_.empty() ? 0 : u_.front().extent(2); }
 
-  /// Copy of the caller's grid, with ox0/oy0/oz0 set to this rank's pencil
-  /// origin -- the authoritative layout (see grid()).
+  // ---- spectral (outbox) extents -----------------------------------------
+  //
+  // Every SPECTRAL buffer is sized from the backend's outbox, not from the
+  // real-space pencil: under r2c the outbox stores only Nx/2+1 modes along x,
+  // so a spectral loop that iterated lnx() would read past the buffer (or,
+  // worse, silently transform a truncated spectrum). These helpers answer the
+  // spectral question; lnx()/lny()/lnz() answer the real-space one.
+
+  /**
+   * \brief Local extent of the SPECTRAL buffers along axis 0.
+   * \return nx of this rank's outbox (Nx for c2c, Nx/2+1 for r2c), or 0 if the
+   *         model has no fields.
+   */
+  int snx() const { return uhat_.empty() ? 0 : uhat_.front().extent(0); }
+  /**
+   * \brief Local extent of the SPECTRAL buffers along axis 1.
+   * \return ny of this rank's outbox, or 0 if the model has no fields.
+   */
+  int sny() const { return uhat_.empty() ? 0 : uhat_.front().extent(1); }
+  /**
+   * \brief Local extent of the SPECTRAL buffers along axis 2.
+   * \return nz of this rank's outbox, or 0 if the model has no fields.
+   */
+  int snz() const { return uhat_.empty() ? 0 : uhat_.front().extent(2); }
+
+  /// Copy of the caller's grid, with ox0/oy0/oz0 set to this rank's SPECTRAL
+  /// origin (the backend's outbox low corner, which equals the pencil origin
+  /// because x is never split) -- the authoritative layout (see grid()).
   SpectralGrid2D grid_;
   /// Model being integrated (non-owning; must outlive the solver).
   const Model* model_{nullptr};
@@ -506,20 +553,24 @@ class StabilizedSemiImplicit {
   FieldDerivatives derivs_;
   /// Manufactured source scratch.
   std::vector<Field<double>> src_;
-  /// Forward transform of u.
+  /// Forward transform of u. Spectral: sized from the backend's outbox.
   std::vector<Field<std::complex<double>>> uhat_;
-  /// Explicit term (spectral), built by compute_nhat().
+  /// Explicit term (spectral), built by compute_nhat(). Outbox-sized.
   std::vector<Field<std::complex<double>>> nhat_;
   /// Linear symbol Lhat_a(k), evaluated at this rank's GLOBAL modes.
+  /// Outbox-sized (the model writes it over the buffer's own extents).
   std::vector<Field<std::complex<double>>> Lhat_;
-  /// Nonlinear symbol P_a(k), applied to the transform of n_a.
+  /// Nonlinear symbol P_a(k), applied to the transform of n_a. Outbox-sized.
   std::vector<Field<std::complex<double>>> Phat_;
 
-  /// Scratch spectral buffers (owned; Field has no default constructor, so
-  /// these are heap-allocated after the grid is known).
+  /// Scratch spectral buffer (owned; Field has no default constructor, so
+  /// these are heap-allocated after the grid is known). Outbox-sized: holds
+  /// the band-limited spectrum, the transformed flux components and the
+  /// transformed manufactured source.
   std::unique_ptr<Field<std::complex<double>>> work_hat_;
-  /// Second scratch spectral buffer, used for the forward transform of the
-  /// manufactured source.
+  /// Second scratch spectral buffer: the inverse-transform input of
+  /// compute_derivs (laplacian and gradient symbols applied to src_hat before
+  /// the backward transform). Outbox-sized, because it is a spectral buffer.
   std::unique_ptr<Field<std::complex<double>>> in_cplx_;
   /// Per-field stabilization constant S_a (see Model::stabilization).
   std::vector<double> S_;
@@ -527,17 +578,18 @@ class StabilizedSemiImplicit {
  private:
   /**
    * \brief Lazily allocate the scratch for the spectral Lyapunov evaluation:
-   *        the bulk density and one transform buffer.
+   *        the bulk density (real, inbox-sized) and one transform buffer
+   *        (spectral, outbox-sized).
    *
    * Kept mutable because lyapunov() is logically const.
    */
   void ensure_lyapunov_scratch() const;
 
   /// Bulk density scratch for lyapunov() (mutable: logically const).
+  /// Real-space, so sized from the inbox.
   mutable std::unique_ptr<Field<double>> lyap_bulk_;
-  /// Complex scratch for the forward transform in lyapunov().
-  mutable std::unique_ptr<Field<std::complex<double>>> lyap_cplx_;
-  /// Spectral scratch for the gradient-energy sum in lyapunov().
+  /// Spectral scratch for the gradient-energy sum in lyapunov(): the forward
+  /// transform of each field, outbox-sized.
   mutable std::unique_ptr<Field<std::complex<double>>> lyap_hat_;
 };
 

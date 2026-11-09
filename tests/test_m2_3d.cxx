@@ -114,7 +114,7 @@ int check_fft(int rank) {
   const int y0 = fft->inbox_low()[1];
   const int z0 = fft->inbox_low()[2];
 
-  alouette::Field<std::complex<double>> in("in", lx, ly, lz);
+  alouette::Field<double> in("in", lx, ly, lz);
   alouette::Field<std::complex<double>> spec("spec", lx, ly, lz);
   for (int k = 0; k < lz; ++k) {
     for (int j = 0; j < ly; ++j) {
@@ -123,9 +123,7 @@ int check_fft(int rank) {
         const double y = 2.0 * M_PI * (y0 + j) / ny;
         const double z = 2.0 * M_PI * (z0 + k) / nz;
         in.host(i, j, k) =
-            std::complex<double>(0.3 * std::sin(x) * std::cos(y) * std::sin(z) -
-                                     0.2,
-                                 0.0);
+            0.3 * std::sin(x) * std::cos(y) * std::sin(z) - 0.2;
       }
     }
   }
@@ -139,9 +137,9 @@ int check_fft(int rank) {
   for (int k = 0; k < lz; ++k) {
     for (int j = 0; j < ly; ++j) {
       for (int i = 0; i < lx; ++i) {
-        lerr = std::max(lerr,
-                        std::abs(back.host(i, j, k) - in.host(i, j, k).real()));
-        lu2 += std::norm(in.host(i, j, k));
+        const double v = in.host(i, j, k);
+        lerr = std::max(lerr, std::abs(back.host(i, j, k) - v));
+        lu2 += v * v;
         lU2 += std::norm(spec.host(i, j, k));
       }
     }

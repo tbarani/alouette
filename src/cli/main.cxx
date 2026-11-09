@@ -53,7 +53,9 @@ void usage() {
                "  optional: --snapshot-every N  --seed K\n"
                "            --restart <ckpt>          (continue from a checkpoint)\n"
                "            --checkpoint <ckpt>       (write a checkpoint)\n"
-               "            --checkpoint-every N      (write every N steps)\n");
+               "            --checkpoint-every N      (write every N steps)\n"
+               "            --fft c2c|r2c             (transform kind, default "
+               "c2c)\n");
 }
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
@@ -219,6 +221,7 @@ int main(int argc, char** argv) {
     std::string restart_path;
     std::string checkpoint_path;
     long checkpoint_every = 0;
+    std::string fft_name = "c2c";
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -249,6 +252,8 @@ int main(int argc, char** argv) {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
         checkpoint_every = std::atol(next("--checkpoint-every").c_str());
+      } else if (arg == "--fft") {
+        fft_name = next("--fft");
       }
     }
 
@@ -256,6 +261,19 @@ int main(int argc, char** argv) {
       usage();
       alouette::Runtime::finalize();
       return command.empty() ? 0 : 2;
+    }
+
+    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default c2c. An
+    // unknown value is a usage error, refused before any grid or model is
+    // built rather than silently falling back to the default.
+    alouette::FftKind fft_kind = alouette::FftKind::C2C;
+    if (fft_name == "r2c") {
+      fft_kind = alouette::FftKind::R2C;
+    } else if (fft_name != "c2c") {
+      std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
+                   fft_name.c_str());
+      alouette::Runtime::finalize();
+      return 2;
     }
 
     std::ifstream in(model_json);
@@ -292,7 +310,7 @@ int main(int argc, char** argv) {
     }
     alouette::SpectralGrid2D grid(Nx, Ny, Lx, Ly);
 
-    alouette::StabilizedSemiImplicit solver(grid, *model, dt);
+    alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind);
     if (!restart_path.empty()) {
       // Continue an existing run: the checkpoint supplies the state, so the
       // initial condition must NOT be laid down on top of it.

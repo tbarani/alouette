@@ -275,7 +275,8 @@ void usage() {
                "usage: alouette fission_gas_run --params <json> [--steps N] "
                "[--dt dt] [--out dir]\n"
                "  optional: --snapshot-every N  --checkpoint <ckpt>\n"
-               "            --restart <ckpt>  --checkpoint-every N\n");
+               "            --restart <ckpt>  --checkpoint-every N\n"
+               "            --fft c2c|r2c     (transform kind, default c2c)\n");
 }
 
 }  // namespace
@@ -299,6 +300,7 @@ int fission_gas_run_main(int argc, char** argv) {
     std::string restart_path;
     std::string checkpoint_path;
     long checkpoint_every = 0;
+    std::string fft_name = "c2c";
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -327,6 +329,8 @@ int fission_gas_run_main(int argc, char** argv) {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
         checkpoint_every = std::atol(next("--checkpoint-every").c_str());
+      } else if (arg == "--fft") {
+        fft_name = next("--fft");
       } else {
         std::fprintf(stderr, "unknown argument %s\n", arg.c_str());
         usage();
@@ -336,6 +340,19 @@ int fission_gas_run_main(int argc, char** argv) {
     }
     if (params_json.empty()) {
       usage();
+      alouette::Runtime::finalize();
+      return 2;
+    }
+
+    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default c2c. An
+    // unknown value is a usage error, refused before any grid or model is
+    // built rather than silently falling back to the default.
+    alouette::FftKind fft_kind = alouette::FftKind::C2C;
+    if (fft_name == "r2c") {
+      fft_kind = alouette::FftKind::R2C;
+    } else if (fft_name != "c2c") {
+      std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
+                   fft_name.c_str());
       alouette::Runtime::finalize();
       return 2;
     }
@@ -378,7 +395,7 @@ int fission_gas_run_main(int argc, char** argv) {
                   "output");
     const std::string label = oj.value("label", "fission_gas");
 
-    alouette::StabilizedSemiImplicit solver(grid, model, dt);
+    alouette::StabilizedSemiImplicit solver(grid, model, dt, nullptr, fft_kind);
     if (!restart_path.empty()) {
       // The checkpoint supplies the state, so no IC is laid down on top.
       solver.load_checkpoint(restart_path);

@@ -216,6 +216,8 @@ pick `S` at/above the empirically measured minimum with modest margin.
 - **No ghost layers** for spectral operators. Halos become necessary **only** if a
   real-space stencil or neighbor-based composite voxel appears (M6). Scope it.
 - Spectral: Hermitian r2c, `Nx/2+1` fastest; **never double the Nyquist column**.
+  **Implemented 2026-11-09** as the opt-in `FftKind::R2C` backend (`docs/DESIGN_R2C.md`);
+  c2c stays the default until the §6 benchmark bar in that note clears.
 - Normalize every inverse by `1/(Nx·Ny·Nz)`. **2/3-rule dealiasing** on nonlinear terms.
 
 ## 6. Milestones and gates

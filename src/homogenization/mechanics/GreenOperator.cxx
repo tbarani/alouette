@@ -89,6 +89,15 @@
  * (|k|^2 == 0): the driver injects the applied mean strain AFTER
  * apply_operator(), and that ordering is what makes `<eps> = E` exact.
  *
+ * SPECTRAL BUFFER SHAPE AND THE HERMITIAN WEIGHTS (docs/DESIGN_R2C.md
+ * A3/A4). The configured (nx_, ny_, nz_) are the caller's SPECTRAL extents,
+ * i.e. the backend's OUTBOX: the real box for c2c, `Nx/2+1` wide along x for
+ * r2c. The per-mode loops iterate those extents and form the global mode as
+ * `outbox low + local`; the wave-number tables stay full length. The
+ * residual monitor's L2 sum multiplies each MODE by the Hermitian weight
+ * (1 at `gx = 0` and at `gx = Nx/2` for even `Nx`, 2 otherwise when
+ * `half_axis() == 0`; 1 for c2c), once per mode and not per component.
+ *
  * THE CONTINUUM NYQUIST CONVENTION (the control's DECLARED identity,
  * design note section 3(c); Willot 2015 eqs. 13-14): at any mode whose
  * GLOBAL index along an even axis equals N_m/2 -- q_m = pi/h_m -- the
@@ -184,6 +193,15 @@ constexpr int kMaxInvertSize = 6;
 // (2 mu0)^3 > 0. It exists so that a wrong configuration refuses loudly
 // instead of dividing by ~0.
 constexpr double kMinRelativePivot = 1e-12;
+
+// The Hermitian pair weight of a STORED half-spectrum mode that is not
+// self-conjugate: its partner U(-k) = conj(U(k)) is not stored, so a
+// full-spectrum sum counts such a mode twice (docs/DESIGN_R2C.md sections 2
+// and 6, the A4 amendment). The self-conjugate modes (gx = 0, and gx = Nx/2
+// for even Nx) are stored once and weigh 1. The weight is per MODE: it
+// multiplies all three force rows of that mode at once.
+constexpr double kHermitianPairWeight = 2.0;
+constexpr double kSelfConjugateWeight = 1.0;
 
 // Component -> Cartesian pair (TFEL order, true tensor shear components:
 // LocalLaw.h's kStrainComponents). The upper triangle is the stored set.
@@ -542,11 +560,12 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
 
 GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
                              int d, GreenOperatorKind kind, double lambda0,
-                             double mu0)
+                             double mu0, int half_axis)
     : kind_(kind),
       lambda0_(lambda0),
       mu0_(mu0),
       d_(d),
+      half_axis_(half_axis),
       nx_(nx),
       ny_(ny),
       nz_(nz),
@@ -557,6 +576,11 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
   }
   if (d_ != 2 && d_ != 3) {
     throw std::invalid_argument("GreenOperator: d must be 2 (2D) or 3 (3D)");
+  }
+  if (half_axis_ != -1 && half_axis_ != 0) {
+    throw std::invalid_argument(
+        "GreenOperator: half_axis must be -1 (c2c, full spectrum) or 0 (r2c "
+        "half spectrum along x)");
   }
   if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_) || !(mu0_ > 0.0) ||
       !std::isfinite(mu0_)) {
@@ -736,11 +760,30 @@ double GreenOperator::residual_norm2_local(
   // The local sum below is serial; the caller does the MPI_Allreduce and
   // the normalisation by the mean stress (Parseval under the unnormalised
   // forward transform, as in M4).
+  //
+  // HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): the stored spectrum is the
+  // full one for c2c (weight 1 everywhere) and the half along x for r2c. In
+  // the latter case every stored mode whose kx is neither 0 nor the Nyquist
+  // index Nx/2 stands for its un-stored conjugate partner and is counted
+  // twice; the self-conjugate ones once. The weight is per MODE and covers
+  // ALL THREE FORCE ROWS at once (the rows of one mode share the same
+  // mode), never per component.
+  const bool half_spectrum = (half_axis_ == 0);
+  const bool even_nx = (grid_.Nx % 2 == 0);
+  const int nyquist_x = grid_.Nx / 2;
   double acc = 0.0;
   for (int kk = 0; kk < nz_; ++kk) {
     for (int jj = 0; jj < ny_; ++jj) {
       for (int ii = 0; ii < nx_; ++ii) {
         const int global[3] = {off[0] + ii, off[1] + jj, off[2] + kk};
+
+        double weight = kSelfConjugateWeight;
+        if (half_spectrum) {
+          const int gx = global[0];
+          const bool self_conjugate =
+              (gx == 0) || (even_nx && gx == nyquist_x);
+          weight = self_conjugate ? kSelfConjugateWeight : kHermitianPairWeight;
+        }
 
         // Always the HEX1 backward symbols, whatever the kind.
         std::complex<double> ksm[3];
@@ -769,7 +812,7 @@ double GreenOperator::residual_norm2_local(
                 kIsotropicShearFactor * mu0_ * e[c] + t[c];
             r += ksm[j] * sigma;
           }
-          acc += std::norm(r);
+          acc += weight * std::norm(r);
         }
       }
     }

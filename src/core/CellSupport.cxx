@@ -16,12 +16,14 @@
  * - `global_minmax` is the constructor's lambda0 block: the +/-infinity
  *   seeds, the strict `<` / `>` comparisons, the `MPI_MIN` / `MPI_MAX`
  *   pair of reductions.
- * - `embed_real` is the real->complex embedding loop shared by the four
- *   ThermalCell sites (`set_applied_gradient`, `solve`'s defensive
- *   re-transform, the Anderson re-transform, `run_fft_pair`).
  * - `inject_mean_mode` is the E-mode injection tail of
  *   `apply_operator_with_E_mode`.
  * - `unit_load_index` is `set_applied_gradient`'s validation loop.
+ *
+ * The former `embed_real` helper was removed when `FftBackend::forward`
+ * started taking the real buffer directly (docs/DESIGN_R2C.md D3): the
+ * drivers no longer stage a complex copy, so there is nothing left to share
+ * there.
  *
  * THE BIT-IDENTITY CONTRACT is why the shape is preserved so literally:
  * `thermal/` is closed and pinned by 14 green m4 gates with byte-cross-
@@ -41,9 +43,9 @@
  * House rule 8 applies throughout: the local sums are plain serial loops
  * (a Kokkos parallel loop would race on the accumulator) and every
  * reduction is a single global `MPI_Allreduce`, never a per-rank sum. The
- * two purely pointwise operations (`embed_real`, `inject_mean_mode`) keep
- * the original sites' `Runtime::for_each_3d`: every cell writes only
- * itself, so the parallel iteration order cannot change a value.
+ * remaining purely pointwise operation (`inject_mean_mode`) keeps the
+ * original site's `Runtime::for_each_3d`: every cell writes only itself, so
+ * the parallel iteration order cannot change a value.
  */
 #include "alouette/core/CellSupport.h"
 
@@ -60,29 +62,6 @@
 namespace alouette {
 namespace core {
 namespace cell {
-
-/**
- * \brief Embed a real slab into complex storage (real part, zero imaginary
- *        part).
- *
- * The caller runs the forward transform afterwards; the backend therefore
- * stays at the call site and this module stays FFT-free
- * (CellSupport.h).
- */
-void embed_real(const Field<double>& src, Field<std::complex<double>>& dst) {
-  if (src.extent(0) != dst.extent(0) || src.extent(1) != dst.extent(1) ||
-      src.extent(2) != dst.extent(2)) {
-    throw std::invalid_argument(
-        "cell::embed_real: src and dst must have the same extents");
-  }
-  const int nx = src.extent(0);
-  const int ny = src.extent(1);
-  const int nz = src.extent(2);
-  Runtime::for_each_3d(nx, ny, nz, [&src, &dst](Index3D c) {
-    dst.host(c.i, c.j, c.k) =
-        std::complex<double>(src.host(c.i, c.j, c.k), 0.0);
-  });
-}
 
 /**
  * \brief Pin the applied-mean mode: the unique rank owning global mode

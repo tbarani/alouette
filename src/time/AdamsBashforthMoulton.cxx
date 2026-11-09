@@ -75,22 +75,23 @@ void check_order(int order, const char* what) {
 
 AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
                                              const Model& model, double dt,
-                                             void* mpi_comm)
-    : StabilizedSemiImplicit(grid, model, dt, mpi_comm) {
-  // One history slot per field per past step we can need.
+                                             void* mpi_comm, FftKind kind)
+    : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind) {
+  // One history slot per field per past step we can need. Every slot is
+  // SPECTRAL, so it is sized from the outbox (halved along x under r2c).
   hist_.reserve(static_cast<std::size_t>(n_fields()));
   for (int a = 0; a < n_fields(); ++a) {
     hist_.emplace_back();
     hist_.back().reserve(static_cast<std::size_t>(kMaxOrder - 1));
     for (int i = 0; i < kMaxOrder - 1; ++i) {
-      hist_.back().emplace_back("nhist", lnx(), lny(), lnz());
+      hist_.back().emplace_back("nhist", snx(), sny(), snz());
     }
   }
 
-  // u^n, kept for the corrector.
+  // u^n, kept for the corrector. Spectral as well.
   un_.reserve(static_cast<std::size_t>(n_fields()));
   for (int a = 0; a < n_fields(); ++a) {
-    un_.emplace_back("un", lnx(), lny(), lnz());
+    un_.emplace_back("un", snx(), sny(), snz());
   }
 }
 
@@ -122,9 +123,11 @@ void AdamsBashforthMoulton::load_checkpoint(const std::string& path) {
 
 void AdamsBashforthMoulton::apply_update(double h, double t) {
   const int nf = n_fields();
-  const int nx = lnx();
-  const int ny = lny();
-  const int nz = lnz();
+  // un_, hist_, uhat_, nhat_ and Lhat_ are all SPECTRAL: outbox extents
+  // (Nx/2+1 along x under r2c; identical to the real extents under c2c).
+  const int nx = snx();
+  const int ny = sny();
+  const int nz = snz();
 
   // A change of step size invalidates EVERY stored sample: the multistep
   // weights assume a constant spacing. Discard the history and ramp back up on

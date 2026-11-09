@@ -140,6 +140,29 @@ alouette::homogenization::thermal::FaceRule parse_face_rule(const std::string& r
 }
 
 /**
+ * \brief Parse the `fft` string into the transform kind.
+ *
+ * The `kind`/`face_rule` precedent: an empty string is accepted as the
+ * default, so an explicit `fft=""` cannot fall into the unknown-value branch
+ * and a caller forwarding an unset option keeps working.
+ *
+ * \param fft The Python string: "c2c" or "r2c".
+ * \return The matching `FftKind` (docs/DESIGN_R2C.md A5).
+ * \throws std::invalid_argument On any other string; the message lists the
+ *         accepted values so a typo is correctable.
+ */
+alouette::FftKind parse_fft_kind(const std::string& fft) {
+  if (fft.empty() || fft == "c2c") {
+    return alouette::FftKind::C2C;
+  }
+  if (fft == "r2c") {
+    return alouette::FftKind::R2C;
+  }
+  throw std::invalid_argument("ThermalCell: unknown fft '" + fft +
+                              "' (expected 'c2c' or 'r2c')");
+}
+
+/**
  * \brief The Python-visible ThermalCell wrapper.
  *
  * Owns the C++ cell (which owns its own FFT backend, Green operator and
@@ -170,18 +193,22 @@ class PyThermalCell {
    * \param lambda_ref    Reference conductivity; nullopt means the midpoint
    *                      of the field's global extremes.
    * \param use_anderson  Mix with AA(5) on the fixed-point residual.
+   * \param fft           The FFT kind: "c2c" or "r2c" (docs/DESIGN_R2C.md
+   *                      A5); an empty string means the "c2c" default.
    * \throws std::runtime_error If alouette.init() has not been called.
    * \throws std::invalid_argument On a wrong array rank/shape, an unknown
-   *         kind/face_rule, or a rank count the single-axis slice cannot
+   *         kind/face_rule/fft, or a rank count the single-axis slice cannot
    *         represent.
    */
   PyThermalCell(alouette::SpectralGrid grid, py::array_t<double> lambda,
                 const std::string& kind, const std::string& face_rule,
-                const std::optional<double>& lambda_ref, bool use_anderson)
+                const std::optional<double>& lambda_ref, bool use_anderson,
+                const std::string& fft)
       : grid_(std::move(grid)) {
     require_init("ThermalCell");
     const alouette::homogenization::thermal::GreenOperatorKind op = parse_kind(kind);
     const alouette::homogenization::thermal::FaceRule rule = parse_face_rule(face_rule);
+    const alouette::FftKind fft_kind = parse_fft_kind(fft);
 
     // ---- the array contract (the set_field convention) -------------------
     if (lambda.ndim() != kAxes) {
@@ -269,7 +296,7 @@ class PyThermalCell {
                            : std::numeric_limits<double>::quiet_NaN();
     cell_ = std::make_unique<alouette::homogenization::thermal::ThermalCell>(
         grid_, alouette::Runtime::mpi_comm(), lam_local, op, rule, ref,
-        use_anderson);
+        use_anderson, fft_kind);
     // LAST: the C++ cell is fully built, so the destructor that will
     // decrement is guaranteed to run -- a throw above must not leak a count.
     live_object_inc();
@@ -476,16 +503,17 @@ void bind_thermal_cell(py::module_& m) {
       .def(py::init([](alouette::SpectralGrid grid, py::array_t<double> lam,
                        const std::string& kind, const std::string& face_rule,
                        const std::optional<double>& lambda_ref,
-                       bool use_anderson) {
+                       bool use_anderson, const std::string& fft) {
              return std::make_unique<PyThermalCell>(
                  std::move(grid), std::move(lam), kind, face_rule, lambda_ref,
-                 use_anderson);
+                 use_anderson, fft);
            }),
            py::arg("grid"), py::arg("lam"),
            py::arg("kind") = std::string("willot_fd"),
            py::arg("face_rule") = std::string("harmonic"),
            py::arg("lambda_ref") = py::none(),
            py::arg("use_anderson") = true,
+           py::arg("fft") = std::string("c2c"),
            "Construct the cell solver. COLLECTIVE: every rank must call it "
            "with the same grid, the same global lambda array and the same "
            "options.\n"
@@ -503,9 +531,13 @@ void bind_thermal_cell(py::module_& m) {
            "design default; turn it OFF for the bit-exact rank-invariance "
            "recipe, where the Gram matrix's MPI_SUM order must not enter the "
            "iterates).\n"
+           "fft: the FFT kind, 'c2c' (default; the full complex spectrum) or "
+           "'r2c' (the Hermitian half spectrum along x: the spectral scratch "
+           "is Nx/2+1 wide and the residual monitor applies the Hermitian "
+           "mode weights; the fixed point and lambda* are the same).\n"
            "\n"
            "Refuses (ValueError) a lambda whose shape is not the grid's "
-           "(Nz, Ny, Nx), an unknown kind/face_rule, an np that does not "
+           "(Nz, Ny, Nx), an unknown kind/face_rule/fft, an np that does not "
            "divide the split extent, or an np > Nz on 3D. Requires "
            "alouette.init().")
       .def("set_applied_gradient", &PyThermalCell::set_applied_gradient,

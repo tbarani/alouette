@@ -7,12 +7,17 @@
  * \author Tommaso Barani
  *
  * The two drivers deliberately mirror each other (M4's D1: siblings that
- * never import each other), and their shared skeleton -- the real/complex
- * transform embedding, the applied-mean mode injection, the global
- * reductions, the unit-load validation -- was first duplicated, then
- * extracted HERE by user direction (2026-10-16), the same day the tensor
- * driver was started. This is the Anderson precedent applied one level
- * up: a physics-free piece that proved shared moves into `core/`.
+ * never import each other), and their shared skeleton -- the applied-mean
+ * mode injection, the global reductions, the unit-load validation -- was
+ * first duplicated, then extracted HERE by user direction (2026-10-16), the
+ * same day the tensor driver was started. This is the Anderson precedent
+ * applied one level up: a physics-free piece that proved shared moves into
+ * `core/`.
+ *
+ * The former `embed_real` helper is gone: `FftBackend::forward` now takes the
+ * real field directly (the c2c backend embeds internally, the r2c backend
+ * transforms the reals as they are), so no driver stages a complex copy
+ * anymore (docs/DESIGN_R2C.md D3).
  *
  * THE BIT-IDENTITY CONTRACT (load-bearing): `thermal/` is closed and
  * pinned; the refactor that introduced these helpers replaced the inline
@@ -48,34 +53,20 @@ namespace core {
 namespace cell {
 
 /**
- * \brief Embed a real slab field into complex storage (real part, zero
- *        imaginary part).
- *
- * The first half of the house transform pair: the driver then calls
- * `fft->forward(scratch.data(), dst.data())` itself -- the backend stays
- * at the call site, keeping this header FFT-free.
- *
- * \param src The real field (read-only).
- * \param dst OUT: the complex field, same extents (overwritten).
- * \throws std::invalid_argument On an extent mismatch.
- */
-void embed_real(const Field<double>& src,
-                Field<std::complex<double>>& dst);
-
-/**
  * \brief Pin the applied-mean mode: the unique rank whose box starts at
  *        the global origin sets the DC mode of each component to
  *        `ntot * means[a]`.
  *
- * Under the house c2c pair (unnormalised forward, global 1/N inverse --
+ * Under the house transform pair (unnormalised forward, global 1/N inverse --
  * pinned by `fft.roundtrip`) the DC value of the real field is
  * `hat(0)/ntot`, so this is exactly `<eps> = E` (the `m4.mean_gradient`
  * and `m5.mean_strain` gates). MUST be called AFTER the Green operator
  * application: the operator zeroes k = 0 first, and that ordering is what
  * makes the mean exact.
  *
- * \param low   The backend's inbox low corner (only the rank owning
- *              global mode (0,0,0) acts).
+ * \param low   The backend's outbox low corner (only the rank owning
+ *              global mode (0,0,0) acts; for both c2c and r2c this equals
+ *              the inbox low corner because x is never split).
  * \param hat   The per-component spectral fields (overwritten at mode 0).
  * \param means The applied mean per component (component count `n`).
  * \param n     The number of components.

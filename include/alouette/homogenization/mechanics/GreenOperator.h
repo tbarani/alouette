@@ -102,21 +102,30 @@ class GreenOperator {
   /**
    * \brief Configure the operator.
    *
-   * \param nx, ny, nz  The LOCAL slab extents (the backend's inbox shape;
-   *                   c2c: in and out shapes coincide).
+   * \param nx, ny, nz  The LOCAL SPECTRAL buffer extents (the backend's
+   *                   outbox: the real extents for c2c, `Nx/2+1` along x
+   *                   for r2c).
    * \param grid        The spectral grid (carries Nx/Ny/Nz, Lx/Ly/Lz, the
    *                   physical wave-number tables and the offsets
-   *                   ox0/oy0/oz0 set from the backend's inbox).
+   *                   ox0/oy0/oz0 set from the backend's OUTBOX low
+   *                   corner -- x is never split, so it equals the inbox
+   *                   one on every rank).
    * \param d           The dimensionality (2 or 3).
    * \param kind        Which operator.
    * \param lambda0     The reference first Lamé coefficient (C0 isotropic).
    * \param mu0         The reference shear modulus.
+   * \param half_axis   Which axis carries the Hermitian half spectrum
+   *                    (`FftBackend::half_axis()`: -1 for the full c2c
+   *                    spectrum, 0 for the r2c half along x). It selects
+   *                    the residual-monitor L2 sum's mode weights only.
    * \throws std::invalid_argument On non-positive local extents, on d not
-   *         in {2, 3}, on a grid with non-positive global extents, or on
-   *         non-positive/non-finite lambda0 or mu0.
+   *         in {2, 3}, on half_axis not in {-1, 0}, on a grid with
+   *         non-positive global extents, or on non-positive/non-finite
+   *         lambda0 or mu0.
    */
   GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid, int d,
-                GreenOperatorKind kind, double lambda0, double mu0);
+                GreenOperatorKind kind, double lambda0, double mu0,
+                int half_axis = -1);
 
   /**
    * \brief The operator kind.
@@ -216,6 +225,14 @@ class GreenOperator {
    * normalisation by the mean stress (Parseval under the unnormalised
    * forward transform, as in M4).
    *
+   * HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): when `half_axis()` is 0 the
+   * spectrum is the Hermitian half along x, so the full-spectrum sum is the
+   * stored sum with weight 1 on the self-conjugate modes (`gx = 0`, and
+   * `gx = Nx/2` for even `Nx`) and weight 2 on every other stored mode. The
+   * weight is per MODE and is applied to all three force rows of that mode
+   * at once -- not per component. For c2c every weight is 1 and the sum is
+   * byte-identical to the pre-r2c form.
+   *
    * \param eps_hat  The 6 current-iterate spectral strain fields.
    * \param tau_hat  The 6 polarisation spectral fields.
    * \return The local sum of |r_hat|^2 (needs MPI_Allreduce).
@@ -229,8 +246,12 @@ class GreenOperator {
   double lambda0_;
   double mu0_;
   int d_;
-  // The local slab shape and the grid (its physical wave-number tables and
-  // the global-mode offsets are read at every apply).
+  /// The Hermitian half-spectrum axis from `FftBackend::half_axis()`
+  /// (-1 c2c, 0 r2c along x); selects the residual sum's mode weights.
+  int half_axis_;
+  // The local SPECTRAL buffer shape (the backend's outbox) and the grid (its
+  // physical wave-number tables and the global-mode offsets are read at
+  // every apply).
   int nx_;
   int ny_;
   int nz_;

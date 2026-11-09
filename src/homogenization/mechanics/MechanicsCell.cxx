@@ -32,8 +32,9 @@
  * site that depends on it:
  *
  * - **The k = 0 mode carries the applied load.** The transform pair is the
- *   house c2c pair: the forward transform is UNNORMALISED and the inverse
- *   applies the GLOBAL `1/(Nx*Ny*Nz)` (pinned by `fft.roundtrip`). The DC
+ *   house real-input pair (both kinds share the convention: the forward
+ *   transform is UNNORMALISED and the inverse applies the GLOBAL
+ *   `1/(Nx*Ny*Nz)`, docs/DESIGN_R2C.md fact 4). The DC
  *   value of a real field is therefore `eps_hat(0)/Ntot`, so the unique rank
  *   that owns mode `(0,0,0)` pins each component to `Ntot * E`. The Green
  *   operator zeroes `k = 0` first (its symbols divide by |k|^2), so the
@@ -59,15 +60,10 @@
  *   a serial loop over the local slab followed by one `MPI_Allreduce`, via
  *   `core::cell::global_mean` / `global_minmax`. Nothing accumulates inside
  *   a Kokkos parallel loop (which would race on the accumulator).
- * - **The embed staging slot.** MechanicsCell.h (frozen) carries no
- *   dedicated real-to-complex scratch member -- M4's ThermalCell has
- *   `in_cplx_`, this header does not, and adding one is out of scope -- so
- *   the correction scratch `corr_hat_[0]` is reused as the `embed_real()`
- *   staging slot. That is safe by construction: `corr_hat_`'s contents are
- *   live only between `apply_operator()` and the copy into `eps_hat_`, and
- *   every embed site (set_applied_strain, solve()'s defensive re-transform,
- *   run_fft_pair, the Anderson re-transform, the Newton re-transform) lies
- *   outside that window.
+ * - **The forward transform takes the real field directly** (docs/
+ *   DESIGN_R2C.md D3): `FftBackend::forward` is real-in/complex-out, so no
+ *   embed staging slot is needed any more. The correction scratch
+ *   `corr_hat_` is only the operator's spectral output.
  * - **The Newton driver's sign, resolved once (D13).** `apply_operator`
  *   returns MINUS the strain Green operator's action: the classical
  *   basic-scheme form is `eps = E - Gamma : tau`, and the header's
@@ -359,24 +355,40 @@ void check_tangent_constancy(const std::vector<Field<double>>& tangent,
 struct Skeleton {
   std::unique_ptr<FftBackend> fft;
   std::array<int, 3> low{0, 0, 0};
+  /// The OUTBOX low corner (the spectral buffers' global origin; it equals
+  /// `low` on every rank under the D2 invariant, x is never split).
+  std::array<int, 3> out_low{0, 0, 0};
+  /// The REAL slab extents (the backend's inbox).
   int nx{0};
   int ny{0};
   int nz{0};
+  /// The SPECTRAL buffer extents (the backend's outbox; `Nx/2+1` along x
+  /// under an r2c transform).
+  int snx{0};
+  int sny{0};
+  int snz{0};
+  /// `FftBackend::half_axis()` (-1 c2c, 0 r2c along x): the residual
+  /// monitor's mode weights.
+  int half_axis{-1};
   int n_ranks{1};
   int my_rank{0};
 };
 
 /**
  * \brief Validate the global inputs, build the backend, and read the local
- *        slab off its inbox (the only authority on the slab, the M2 rule).
+ *        slab off its inbox (the only authority on the real slab, the M2
+ *        rule) and its spectral box off its outbox (docs/DESIGN_R2C.md A1).
  *
  * \param grid     The caller's grid (global extents and lengths).
  * \param mpi_comm The communicator (opaque `void*`).
- * \return The skeleton: the backend, the slab extents and the rank info.
+ * \param fft_kind Which transform the backend implements.
+ * \return The skeleton: the backend, the real and spectral extents, the
+ *         half-spectrum axis and the rank info.
  * \throws std::invalid_argument On a null communicator or non-positive
  *         global extents.
  */
-Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm) {
+Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
+                        FftKind fft_kind) {
   if (mpi_comm == nullptr) {
     throw std::invalid_argument("MechanicsCell: mpi_comm must not be null");
   }
@@ -389,12 +401,18 @@ Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm) {
   Skeleton s;
   MPI_Comm_rank(comm, &s.my_rank);
   MPI_Comm_size(comm, &s.n_ranks);
-  s.fft = make_heffte_backend_c2c(grid.Nx, grid.Ny, grid.Nz, mpi_comm);
+  s.fft = make_heffte_backend(fft_kind, grid.Nx, grid.Ny, grid.Nz, mpi_comm);
+  s.half_axis = s.fft->half_axis();
   s.low = s.fft->inbox_low();
   const std::array<int, 3> high = s.fft->inbox_high();
   s.nx = high[0] - s.low[0] + 1;
   s.ny = high[1] - s.low[1] + 1;
   s.nz = high[2] - s.low[2] + 1;
+  s.out_low = s.fft->outbox_low();
+  const std::array<int, 3> out_high = s.fft->outbox_high();
+  s.snx = out_high[0] - s.out_low[0] + 1;
+  s.sny = out_high[1] - s.out_low[1] + 1;
+  s.snz = out_high[2] - s.out_low[2] + 1;
   return s;
 }
 
@@ -483,12 +501,14 @@ struct Workspace {
 
 /**
  * \brief Build the Green operator and the per-component buffer set on the
- *        local slab.
+ *        local slab (real) and the backend's outbox (spectral).
  *
  * The operator's own grid carries the GLOBAL extents and physical wave
  * numbers plus this rank's global-mode offsets (the M2 rule: a
- * local-index-only symbol would collapse the operator at np = Ny). Every
- * buffer is the LOCAL slab, never the global grid.
+ * local-index-only symbol would collapse the operator at np = Ny), taken
+ * from the OUTBOX low corner (docs/DESIGN_R2C.md A1/A3). Every real buffer
+ * is the LOCAL slab, every spectral buffer the OUTBOX, never the global
+ * grid.
  *
  * \param grid      The caller's grid.
  * \param skeleton  The slab and backend facts from build_skeleton.
@@ -505,10 +525,16 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
                           double mu0, bool use_anderson, void* mpi_comm) {
   Workspace ws;
 
+  // The operator's grid: global extents and physical wave numbers plus this
+  // rank's global-mode offsets, taken from the OUTBOX low corner
+  // (docs/DESIGN_R2C.md A1/A3: the spectral buffers' origin; it equals the
+  // inbox one because x is never split).
   const SpectralGrid g(grid.Nx, grid.Ny, grid.Nz, grid.Lx, grid.Ly, grid.Lz,
-                       skeleton.low[0], skeleton.low[1], skeleton.low[2]);
+                       skeleton.out_low[0], skeleton.out_low[1],
+                       skeleton.out_low[2]);
   ws.green_op = std::make_unique<GreenOperator>(
-      skeleton.nx, skeleton.ny, skeleton.nz, g, d, kind, lambda0, mu0);
+      skeleton.snx, skeleton.sny, skeleton.snz, g, d, kind, lambda0, mu0,
+      skeleton.half_axis);
 
   ws.eps.reserve(static_cast<std::size_t>(kSymComponents));
   ws.sigma.reserve(static_cast<std::size_t>(kSymComponents));
@@ -523,12 +549,13 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
     ws.eps.emplace_back("eps_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
     ws.sigma.emplace_back("sigma_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
     ws.tau.emplace_back("tau_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
-    ws.eps_hat.emplace_back("eps_hat_" + tag, skeleton.nx, skeleton.ny,
-                            skeleton.nz);
-    ws.tau_hat.emplace_back("tau_hat_" + tag, skeleton.nx, skeleton.ny,
-                            skeleton.nz);
-    ws.corr_hat.emplace_back("corr_hat_" + tag, skeleton.nx, skeleton.ny,
-                             skeleton.nz);
+    // The spectral fields are sized from the OUTBOX (docs/DESIGN_R2C.md A2).
+    ws.eps_hat.emplace_back("eps_hat_" + tag, skeleton.snx, skeleton.sny,
+                            skeleton.snz);
+    ws.tau_hat.emplace_back("tau_hat_" + tag, skeleton.snx, skeleton.sny,
+                            skeleton.snz);
+    ws.corr_hat.emplace_back("corr_hat_" + tag, skeleton.snx, skeleton.sny,
+                             skeleton.snz);
     ws.g_eps.emplace_back("g_eps_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
     ws.fp_residual.emplace_back("fp_residual_" + tag, skeleton.nx, skeleton.ny,
                                 skeleton.nz);
@@ -541,7 +568,7 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
                          [&f](Index3D c) { f.host(c.i, c.j, c.k) = 0.0; });
   };
   const auto zero_cplx = [&](Field<std::complex<double>>& f) {
-    Runtime::for_each_3d(skeleton.nx, skeleton.ny, skeleton.nz,
+    Runtime::for_each_3d(skeleton.snx, skeleton.sny, skeleton.snz,
                          [&f](Index3D c) {
                            f.host(c.i, c.j, c.k) =
                                std::complex<double>(0.0, 0.0);
@@ -558,12 +585,9 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
     zero_cplx(ws.corr_hat[static_cast<std::size_t>(a)]);
   }
 
-  // corr_hat_ doubles as the real-to-complex staging slot for embed_real():
-  // the frozen MechanicsCell.h carries no dedicated scratch member (M4's
-  // ThermalCell has in_cplx_, this header does not). The reuse is safe by
-  // construction: corr_hat_'s contents are live only between
-  // apply_operator() and its copy into eps_hat_, and every embed site lies
-  // outside that window (see the file header).
+  // `FftBackend::forward` takes the real field directly (docs/DESIGN_R2C.md
+  // D3), so `corr_hat_` no longer doubles as an embed staging slot: it is
+  // only ever the operator's spectral output.
 
   if (use_anderson) {
     // The component count is kSymComponents (6), NOT d (2 or 3): the M5
@@ -601,7 +625,8 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
                              const Field<double>& lambda_voxels,
                              const Field<double>& mu_voxels,
                              GreenOperatorKind kind, double lambda_ref,
-                             double mu_ref, bool use_anderson)
+                             double mu_ref, bool use_anderson,
+                             FftKind fft_kind)
     : mpi_comm_(mpi_comm),
       d_((grid.Nz > 1) ? 3 : 2),
       kind_(kind),
@@ -612,16 +637,22 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       nx_(0),
       ny_(0),
       nz_(0),
+      sx_(0),
+      sy_(0),
+      sz_(0),
       Nx_(grid.Nx),
       Ny_(grid.Ny),
       Nz_(grid.Nz),
       n_ranks_(1),
       my_rank_(0),
       law_(nullptr) {
-  Skeleton skel = build_skeleton(grid, mpi_comm_);
+  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind);
   nx_ = skel.nx;
   ny_ = skel.ny;
   nz_ = skel.nz;
+  sx_ = skel.snx;
+  sy_ = skel.sny;
+  sz_ = skel.snz;
   n_ranks_ = skel.n_ranks;
   my_rank_ = skel.my_rank;
   fft_ = std::move(skel.fft);
@@ -677,7 +708,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
 MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
                              LocalLaw& law, GreenOperatorKind kind,
                              double lambda_ref, double mu_ref,
-                             bool use_anderson)
+                             bool use_anderson, FftKind fft_kind)
     : mpi_comm_(mpi_comm),
       d_((grid.Nz > 1) ? 3 : 2),
       kind_(kind),
@@ -688,16 +719,22 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       nx_(0),
       ny_(0),
       nz_(0),
+      sx_(0),
+      sy_(0),
+      sz_(0),
       Nx_(grid.Nx),
       Ny_(grid.Ny),
       Nz_(grid.Nz),
       n_ranks_(1),
       my_rank_(0),
       law_(&law) {
-  Skeleton skel = build_skeleton(grid, mpi_comm_);
+  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind);
   nx_ = skel.nx;
   ny_ = skel.ny;
   nz_ = skel.nz;
+  sx_ = skel.snx;
+  sy_ = skel.sny;
+  sz_ = skel.snz;
   n_ranks_ = skel.n_ranks;
   my_rank_ = skel.my_rank;
   fft_ = std::move(skel.fft);
@@ -765,17 +802,14 @@ void MechanicsCell::set_applied_strain(
 
   // Reset the iterate to eps = E, and re-establish the invariant
   // eps_hat = FFT(eps) with the six forward transforms: write the component
-  // first, then transform it. The embed staging is corr_hat_[0] (see the file
-  // header); it is dead here -- the operator's output has not been produced
-  // yet in this call.
+  // first, then transform it. The real field goes in directly (docs/
+  // DESIGN_R2C.md D3): no embed staging slot is needed.
   for (int a = 0; a < kSymComponents; ++a) {
     Field<double>& xa = eps_[static_cast<std::size_t>(a)];
     Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
       xa.host(c.i, c.j, c.k) = E_[static_cast<std::size_t>(a)];
     });
-    core::cell::embed_real(xa, corr_hat_[0]);
-    fft_->forward(corr_hat_[0].data(),
-                  eps_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(xa.data(), eps_hat_[static_cast<std::size_t>(a)].data());
   }
 
   // The mixed sequence is load-specific: a fresh load must not inherit the
@@ -822,7 +856,10 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
-  const std::array<int, 3> low = fft_->inbox_low();
+  // The OUTBOX low corner: the spectral buffers' global origin, and the only
+  // rank that owns global mode (0,0,0) starts here (docs/DESIGN_R2C.md
+  // A1/A3; x is never split, so it equals the inbox one).
+  const std::array<int, 3> low = fft_->outbox_low();
 
   // The same defensive re-transform as solve(): strain(int) is writable and
   // the gate fixtures deliberately start from a noisy iterate, so eps_hat_
@@ -830,8 +867,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
   // evaluation, or the monitor and the polarisation would describe two
   // different iterates.
   for (int a = 0; a < kSymComponents; ++a) {
-    core::cell::embed_real(eps_[static_cast<std::size_t>(a)], corr_hat_[0]);
-    fft_->forward(corr_hat_[0].data(),
+    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                   eps_hat_[static_cast<std::size_t>(a)].data());
   }
 
@@ -899,14 +935,15 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
 
     // F_hat = eps_hat - g_hat, staged in tau_hat_: the operator has consumed
     // it and the next iteration re-fills it in run_fft_pair, so the reuse is
-    // dead-buffer-safe (the same argument as the embed staging slot).
+    // dead-buffer-safe. Both operands are SPECTRAL, so the loop covers the
+    // outbox extents (docs/DESIGN_R2C.md A2), not the real slab.
     for (int a = 0; a < kSymComponents; ++a) {
       Field<std::complex<double>>& fa = tau_hat_[static_cast<std::size_t>(a)];
       const Field<std::complex<double>>& ea =
           eps_hat_[static_cast<std::size_t>(a)];
       const Field<std::complex<double>>& ga =
           corr_hat_[static_cast<std::size_t>(a)];
-      Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+      Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
         fa.host(c.i, c.j, c.k) =
             ea.host(c.i, c.j, c.k) - ga.host(c.i, c.j, c.k);
       });
@@ -926,9 +963,12 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     for (int c = 0; c < kTangentComponents; ++c) {
       d[c] = k[c] - c0[c];
     }
-    for (int kk = 0; kk < nz_; ++kk) {
-      for (int jj = 0; jj < ny_; ++jj) {
-        for (int ii = 0; ii < nx_; ++ii) {
+    // The per-mode scan runs over the SPECTRAL extents (the outbox,
+    // docs/DESIGN_R2C.md A2/A3): every quantity it reads or writes --
+    // tau_hat_, corr_hat_ -- is a spectral buffer, halved along x under r2c.
+    for (int kk = 0; kk < sz_; ++kk) {
+      for (int jj = 0; jj < sy_; ++jj) {
+        for (int ii = 0; ii < sx_; ++ii) {
           // The GLOBAL mode index (M2 rule: the backend's low corner + the
           // local index; a local-only index collapses to k = 0 at np = N).
           std::complex<double> s_hat[36];
@@ -975,8 +1015,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
       });
     }
     for (int a = 0; a < kSymComponents; ++a) {
-      core::cell::embed_real(eps_[static_cast<std::size_t>(a)], corr_hat_[0]);
-      fft_->forward(corr_hat_[0].data(),
+      fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                     eps_hat_[static_cast<std::size_t>(a)].data());
     }
   }
@@ -1016,8 +1055,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   // defensively (six forward transforms, once per solve): the monitor and the
   // polarisation must describe one and the same iterate.
   for (int a = 0; a < kSymComponents; ++a) {
-    core::cell::embed_real(eps_[static_cast<std::size_t>(a)], corr_hat_[0]);
-    fft_->forward(corr_hat_[0].data(),
+    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                   eps_hat_[static_cast<std::size_t>(a)].data());
   }
 
@@ -1098,13 +1136,9 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
       // with only one live history entry, it writes g(x_0) unchanged).
       anderson_->step(xs, gs, fs);
       // Re-establish the invariant: before the next monitor reads eps_hat_ it
-      // must be the transform of the new eps_. The embed staging is
-      // corr_hat_[0]; it is dead here -- its contents were consumed by the
-      // copy into eps_hat_ above.
+      // must be the transform of the new eps_.
       for (int a = 0; a < kSymComponents; ++a) {
-        core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
-                               corr_hat_[0]);
-        fft_->forward(corr_hat_[0].data(),
+        fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                       eps_hat_[static_cast<std::size_t>(a)].data());
       }
     } else {
@@ -1176,16 +1210,18 @@ void MechanicsCell::assemble_polarisation() {
  */
 void MechanicsCell::apply_operator_with_E_mode() {
   green_op_->apply_operator(tau_hat_, corr_hat_);
+  // Both buffers are SPECTRAL: the copy runs over the outbox extents
+  // (docs/DESIGN_R2C.md A2), not the real slab.
   for (int a = 0; a < kSymComponents; ++a) {
     const Field<std::complex<double>>& src = corr_hat_[static_cast<std::size_t>(a)];
     Field<std::complex<double>>& dst = eps_hat_[static_cast<std::size_t>(a)];
-    Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+    Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
       dst.host(c.i, c.j, c.k) = src.host(c.i, c.j, c.k);
     });
   }
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
-  core::cell::inject_mean_mode(fft_->inbox_low(), eps_hat_, E_.data(),
+  core::cell::inject_mean_mode(fft_->outbox_low(), eps_hat_, E_.data(),
                                kSymComponents, ntot);
 }
 
@@ -1195,15 +1231,12 @@ void MechanicsCell::apply_operator_with_E_mode() {
  *
  * The inverse half is driven by solve(), which chooses its destination (the
  * iterate directly, or the Anderson candidate `g`) and re-establishes the
- * eps/eps_hat invariant afterwards. The embed staging is `corr_hat_[0]` (see
- * the file header): at this point in the iteration the correction scratch is
- * dead -- its contents are consumed between `apply_operator()` and the copy
- * into `eps_hat_`, and both ran for the previous iteration.
+ * eps/eps_hat invariant afterwards. The real `tau_` fields go straight into
+ * `forward` (docs/DESIGN_R2C.md D3).
  */
 void MechanicsCell::run_fft_pair() {
   for (int a = 0; a < kSymComponents; ++a) {
-    core::cell::embed_real(tau_[static_cast<std::size_t>(a)], corr_hat_[0]);
-    fft_->forward(corr_hat_[0].data(),
+    fft_->forward(tau_[static_cast<std::size_t>(a)].data(),
                   tau_hat_[static_cast<std::size_t>(a)].data());
   }
 }

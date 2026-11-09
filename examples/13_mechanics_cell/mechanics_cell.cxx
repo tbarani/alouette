@@ -233,6 +233,15 @@ constexpr double kNoiseAmplitude = 0.3;
 /// single-mode patterns.
 constexpr double kNoisePhaseStep = kTwoPi / 12.0;
 
+/// The FFT kind of the probe backend. It MUST equal the kind the cell is
+/// constructed with -- the cell's own default, `FftKind::C2C`
+/// (docs/DESIGN_R2C.md A5) -- because the probe's inbox is what the example
+/// fills the modulus slabs from, and the cell's constructor checks those
+/// slabs against its own box (a mismatch throws loudly, never a silent
+/// reindex). Set this constant only together with an explicit `fft_kind`
+/// argument on the cell.
+constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::C2C;
+
 /// The five 2D generalized-plane-strain unit loads, in TFEL index order
 /// (xx = 0, yy = 1, xy = 3, xz = 4, yz = 5): the zz load (2) is refused by
 /// the driver, because eps_zz == 0 is the plane-strain constraint.
@@ -786,14 +795,15 @@ int run(const Options& opt) {
 
   // ---- where is this rank's slab? -----------------------------------------
   // The cell owns its FFT backend internally, so the caller cannot ask it
-  // where the slab is before constructing it. `make_heffte_backend_2d_c2c` is
-  // the factory the cell uses, and for fixed (extents, communicator) the
-  // decomposition is deterministic, so the probe's inbox is the slab the
-  // cell will build. The constructor CHECKS the fields' extents against its
-  // own box and throws on a mismatch: this convention is checked, not
-  // assumed.
-  auto probe = alouette::make_heffte_backend_2d_c2c(
-      kNx, kNy, alouette::Runtime::mpi_comm());
+  // where the slab is before constructing it.
+  // `make_heffte_backend(kProbeFftKind, ...)` is the factory the cell uses
+  // (MechanicsCell.cxx, with the cell's own `fft_kind`, whose default
+  // `kProbeFftKind` mirrors), and for fixed (extents, communicator) the
+  // decomposition is deterministic, so the probe's inbox is the slab the cell
+  // will build. The constructor CHECKS the fields' extents against its own
+  // box and throws on a mismatch: this convention is checked, not assumed.
+  auto probe = alouette::make_heffte_backend(
+      kProbeFftKind, kNx, kNy, 1, alouette::Runtime::mpi_comm());
   const std::array<int, 3> low = probe->inbox_low();
   const std::array<int, 3> high = probe->inbox_high();
   const int local_nx = high[0] - low[0] + 1;

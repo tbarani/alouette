@@ -344,7 +344,8 @@ void register_py_solver(py::module_& m) {
       m, "Solver",
       "A phase-field solver over a Grid, driven by a Model. One Python "
       "class over the two C++ schemes: scheme='stabilized' (default) or "
-      "scheme='abm'. Step / advance / lyapunov / save_checkpoint are "
+      "scheme='abm', and over the two transform kinds fft='c2c' (default) "
+      "or fft='r2c'. Step / advance / lyapunov / save_checkpoint are "
       "COLLECTIVE: every rank must call them.\n\n"
       "Field access: solver.field(a) returns a LIVE zero-copy numpy view "
       "of shape (Nz, Ny, Nx); writing through it changes the solver's "
@@ -354,18 +355,21 @@ void register_py_solver(py::module_& m) {
       "Refuses (RuntimeError) until alouette.init() has been called.")
       .def(py::init([](const alouette::SpectralGrid& grid,
                        const alouette::Model& model, double dt,
-                       const std::string& scheme) {
-             return std::make_unique<PySolver>(grid, model, dt, scheme);
+                       const std::string& scheme, const std::string& fft) {
+             return std::make_unique<PySolver>(grid, model, dt, scheme, fft);
            }),
            py::arg("grid"), py::arg("model"), py::arg("dt"),
            py::arg("scheme") = std::string("stabilized"),
+           py::arg("fft") = std::string("c2c"),
            // 1 = self, 2 = grid, 3 = model: the solver keeps the MODEL
            // alive. (This was keep_alive<1, 2> -- it kept the grid, not
            // the model; caught by the gate-3 fixer's review before any
            // gate depended on it.)
            py::keep_alive<1, 3>(),
-           "Construct a solver. dt must be > 0. The model must outlive "
-           "the solver (enforced by keep_alive).");
+           "Construct a solver. dt must be > 0. scheme is 'stabilized' "
+           "(default) or 'abm'; fft is 'c2c' (default, full complex "
+           "spectrum) or 'r2c' (Hermitian half spectrum along x). The model "
+           "must outlive the solver (enforced by keep_alive).");
 }
 
 /**

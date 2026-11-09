@@ -8,7 +8,11 @@
  *
  * The driver owns its own FFT backend (as the integrator does); it does
  * NOT subclass the integrator, it does NOT touch the time layer, and it
- * does NOT touch the codegen. It is the first real-space-stencil owner
+ * does NOT touch the codegen. The transform kind is a trailing constructor
+ * argument (`FftKind::C2C` by default, `FftKind::R2C` for the Hermitian half
+ * spectrum along x, docs/DESIGN_R2C.md A5): it changes the backend, the
+ * spectral buffer sizing (outbox extents) and the residual monitor's mode
+ * weights, and nothing else. It is the first real-space-stencil owner
  * in the codebase (the face-conductance precompute needs a 1-layer halo
  * along the split axis -- D9), scoped to single-axis decompositions at
  * v1.
@@ -82,6 +86,13 @@ class ThermalCell {
    * \param lambda_ref     The reference conductivity; pass NaN to use the
    *                       midpoint of the field's extremes (Willot eq. 12).
    * \param use_anderson   Mix with AA(m) on the fixed-point residual.
+   * \param fft_kind       Which FFT the backend implements (docs/DESIGN_R2C.md
+   *                       A5): `FftKind::C2C` (the default, the full complex
+   *                       spectrum) or `FftKind::R2C` (the Hermitian half
+   *                       spectrum along x, spectral buffers `Nx/2+1` wide).
+   *                       It changes only the transform and the spectral
+   *                       buffer sizing; the fixed point, the operator and
+   *                       the physics are identical.
    * \throws std::invalid_argument On non-positive extents, on a non-finite
    *         explicit lambda_ref, or on a multi-axis decomposition (v1).
    */
@@ -90,7 +101,8 @@ class ThermalCell {
               GreenOperatorKind kind = GreenOperatorKind::WillotFD,
               FaceRule face_rule = FaceRule::HarmonicMean,
               double lambda_ref = std::numeric_limits<double>::quiet_NaN(),
-              bool use_anderson = true);
+              bool use_anderson = true,
+              FftKind fft_kind = FftKind::C2C);
 
   /// The dimensionality (2 or 3).
   int d() const;
@@ -199,6 +211,10 @@ class ThermalCell {
   /// The axis of the applied unit load (-1 before set_applied_gradient).
   int applied_j_ = -1;
   int nx_, ny_, nz_;
+  /// The SPECTRAL buffer extents (the backend's outbox: equal to the real
+  /// extents for c2c, `Nx/2+1` along x for r2c). Every complex field is
+  /// sized from these, every real field from nx_/ny_/nz_.
+  int sx_, sy_, sz_;
   int Nx_, Ny_, Nz_;
   int n_ranks_;
   int my_rank_;
@@ -220,12 +236,14 @@ class ThermalCell {
   std::vector<Field<double>> eps_;
 
   // Persistent spectral state: eps_hat_ (one per axis), P_hat_ (one per axis).
+  // Sized from the backend's OUTBOX (docs/DESIGN_R2C.md A3): `Nx/2+1` wide
+  // under an r2c transform, the real extents under c2c.
   std::vector<Field<std::complex<double>>> eps_hat_;
   std::vector<Field<std::complex<double>>> P_hat_;
 
-  // Scratch: in_cplx_ (1 complex) for the forward embedding; the inverse
-  // writes its result into the iterate directly (real).
-  std::unique_ptr<Field<std::complex<double>>> in_cplx_;
+  // The inverse writes its result into the iterate directly (real); the
+  // former `in_cplx_` forward-embedding staging slot is gone with
+  // `FftBackend::forward(double*, complex*)` (docs/DESIGN_R2C.md D3).
 
   // Halo: the ghost row/plane along split_axis_ for the face precompute.
   // Two per axis (the +a and -a ghosts), each sized to the local slab

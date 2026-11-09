@@ -181,7 +181,8 @@ $\min(N_x, N_y) = 64$ (it was run at np = 1, 2 and 4 while this README was
 written). The cell builds its own FFT backend internally, so the
 caller cannot ask it where this rank's slab is before constructing it; the
 example therefore builds a **probe** with the same factory the cell uses
-(`make_heffte_backend_2d_c2c`) and reads its inbox. That is a *checked*
+(`make_heffte_backend` with the cell's own transform kind, `FftKind::C2C`)
+and reads its inbox. That is a *checked*
 convention, not an assumed one: the constructor compares the $\lambda$ field's
 local extents with its own backend's box and throws a descriptive error on a
 mismatch, so a decomposition drift is loud, never a silently misindexed solve.

@@ -42,21 +42,15 @@ static int run() {
     }
   }
 
-  alouette::Field<std::complex<double>> in_cplx("in_cplx", Nx, Ny);
   alouette::Field<std::complex<double>> phi_hat("phi_hat", Nx, Ny);
-  for (int j = 0; j < Ny; ++j) {
-    for (int i = 0; i < Nx; ++i) {
-      in_cplx.host(i, j) = std::complex<double>(phi.host(i, j), 0.0);
-    }
-  }
 
   auto fft = alouette::make_heffte_backend_2d_c2c(Nx, Ny,
                                                   alouette::Runtime::mpi_comm());
   assert(fft->size_inbox() == Nx * Ny);
   assert(fft->size_outbox() == Nx * Ny);
 
-  // Forward: real (embedded complex) -> spectral.
-  fft->forward(in_cplx.data(), phi_hat.data());
+  // Forward: real -> spectral (the c2c backend embeds the reals internally).
+  fft->forward(phi.data(), phi_hat.data());
 
   // Inverse: spectral -> real, with 1/N applied.
   alouette::Field<double> phi_back("phi_back", Nx, Ny);

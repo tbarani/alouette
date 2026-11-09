@@ -39,17 +39,11 @@ static int run() {
     }
   }
 
-  alouette::Field<std::complex<double>> in_cplx("in_cplx", Nx, Ny);
   alouette::Field<std::complex<double>> phi_hat("phi_hat", Nx, Ny);
-  for (int j = 0; j < Ny; ++j) {
-    for (int i = 0; i < Nx; ++i) {
-      in_cplx.host(i, j) = std::complex<double>(phi.host(i, j), 0.0);
-    }
-  }
 
   auto fft = alouette::make_heffte_backend_2d_c2c(Nx, Ny,
                                                   alouette::Runtime::mpi_comm());
-  fft->forward(in_cplx.data(), phi_hat.data());
+  fft->forward(phi.data(), phi_hat.data());
 
   alouette::SpectralGrid2D grid(Nx, Ny, L, L);
   grid.apply_dx(phi_hat);

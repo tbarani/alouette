@@ -281,6 +281,15 @@ constexpr std::size_t kSummaryTopRows = 10;
 /// enough that a clean start cannot be mistaken for a converged solve.
 constexpr double kNoiseAmplitude = 0.3;
 
+/// The FFT kind of the probe backends. It MUST equal the kind the cells are
+/// constructed with -- the cell's own default, `FftKind::C2C`
+/// (docs/DESIGN_R2C.md A5) -- because a probe's inbox is what the example
+/// fills the lambda slab from and the cell's constructor checks that slab
+/// against its own box (a mismatch throws loudly, never a silent reindex).
+/// Set this constant only together with an explicit `fft_kind` argument on
+/// every cell of the example.
+constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::C2C;
+
 /**
  * \brief A usage error OF THE `--conductivity` FLAG: exit 2, distinct from a
  *        runtime failure.
@@ -1280,8 +1289,9 @@ int run_structure(const Options& opt) {
   // The slab layout from a PROBE BACKEND: the backend's inbox is the only
   // authority on the decomposition, so the fill cannot disagree with the
   // solver about where this rank's box is.
-  auto probe = alouette::make_heffte_backend_c2c(
-      s.nx, s.ny, (d == 2) ? 1 : s.nz, alouette::Runtime::mpi_comm());
+  auto probe = alouette::make_heffte_backend(
+      kProbeFftKind, s.nx, s.ny, (d == 2) ? 1 : s.nz,
+      alouette::Runtime::mpi_comm());
   const std::array<int, 3> low = probe->inbox_low();
   const std::array<int, 3> high = probe->inbox_high();
   const int local_nx = high[0] - low[0] + 1;
@@ -1457,14 +1467,16 @@ int run(const Options& opt) {
 
   // ---- where is this rank's slab? -----------------------------------------
   // The cell owns its FFT backend internally, so the caller cannot ask it
-  // where the slab is before constructing it. `make_heffte_backend_2d_c2c` is
-  // the factory the cell uses (ThermalCell.cxx), and for fixed (extents,
-  // communicator) the decomposition is deterministic, so the probe's inbox is
-  // the slab the cell will build. The constructor CHECKS the lambda field's
-  // extents against its own box and throws on a mismatch: this convention is
-  // verbatim-checked, not assumed.
-  auto probe = alouette::make_heffte_backend_2d_c2c(
-      kNx, kNy, alouette::Runtime::mpi_comm());
+  // where the slab is before constructing it.
+  // `make_heffte_backend(kProbeFftKind, ...)` is the factory the cell uses
+  // (ThermalCell.cxx, with the cell's own `fft_kind`, whose default
+  // `kProbeFftKind` mirrors), and for fixed (extents, communicator) the
+  // decomposition is deterministic, so the probe's inbox is the slab the cell
+  // will build. The constructor CHECKS the lambda field's extents against its
+  // own box and throws on a mismatch: this convention is verbatim-checked,
+  // not assumed.
+  auto probe = alouette::make_heffte_backend(
+      kProbeFftKind, kNx, kNy, 1, alouette::Runtime::mpi_comm());
   const std::array<int, 3> low = probe->inbox_low();
   const std::array<int, 3> high = probe->inbox_high();
   const int local_nx = high[0] - low[0] + 1;

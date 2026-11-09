@@ -55,14 +55,8 @@ double grad_energy(int N) {
 
   auto fft = alouette::make_heffte_backend_2d_c2c(N, N,
                                                   alouette::Runtime::mpi_comm());
-  alouette::Field<std::complex<double>> in("in", N, N);
   alouette::Field<std::complex<double>> hat("hat", N, N);
-  for (int j = 0; j < N; ++j) {
-    for (int i = 0; i < N; ++i) {
-      in.host(i, j) = std::complex<double>(u.host(i, j), 0.0);
-    }
-  }
-  fft->forward(in.data(), hat.data());
+  fft->forward(u.data(), hat.data());
 
   alouette::Field<std::complex<double>> gx_hat("gx_hat", N, N);
   alouette::Field<std::complex<double>> gy_hat("gy_hat", N, N);

@@ -6,8 +6,12 @@
  * \author Tommaso Barani
  *
  * The driver runs the direct (basic) Lippmann-Schwinger fixed point in the
- * GRADIENT form on the same c2c pencil decomposition as the rest of the code
- * (2D is `Nz = 1`):
+ * GRADIENT form on the same pencil decomposition as the rest of the code
+ * (2D is `Nz = 1`). The transform kind is a trailing constructor argument
+ * (docs/DESIGN_R2C.md A5): `FftKind::C2C` (the default, the full spectrum)
+ * or `FftKind::R2C` (the Hermitian half spectrum along x). Only the spectral
+ * buffer sizing (the backend's outbox) and the residual monitor's mode
+ * weights depend on it; the fixed point and the physics do not.
  *
  * \verbatim
  *   P^k_i    = (lambda_face_i - lambda0) * eps^k_i        (real, pointwise)
@@ -19,8 +23,10 @@
  * site that depends on it:
  *
  * - **The k = 0 mode carries the applied load.** The transform pair is the
- *   house c2c pair: the forward transform is UNNORMALISED and the inverse
- *   applies the GLOBAL `1/(Nx*Ny*Nz)` (pinned by `fft.roundtrip`). The DC
+ *   house real-input pair (both kinds share the convention: the forward
+ *   transform is UNNORMALISED and the inverse applies the GLOBAL
+ *   `1/(Nx*Ny*Nz)`, docs/DESIGN_R2C.md fact 4; pinned by `fft.roundtrip`
+ *   and `fft.r2c_roundtrip`). The DC
  *   value of the real field is therefore `eps_hat(0)/Ntot`, so the unique rank
  *   that owns mode `(0,0,0)` pins that mode to `Ntot * E`. The Green operator
  *   zeroes `k = 0` first (its symbols divide by `|k|^2`), so the injection must
@@ -217,7 +223,8 @@ void unpack_ghost(const std::vector<double>& flat, Field<double>& ghost) {
 ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
                          const Field<double>& lambda_voxels,
                          GreenOperatorKind kind, FaceRule face_rule,
-                         double lambda_ref, bool use_anderson)
+                         double lambda_ref, bool use_anderson,
+                         FftKind fft_kind)
     : mpi_comm_(mpi_comm),
       d_((grid.Nz > 1) ? 3 : 2),
       kind_(kind),
@@ -227,6 +234,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
       nx_(0),
       ny_(0),
       nz_(0),
+      sx_(0),
+      sy_(0),
+      sz_(0),
       Nx_(grid.Nx),
       Ny_(grid.Ny),
       Nz_(grid.Nz),
@@ -244,14 +254,21 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   MPI_Comm_size(comm, &n_ranks_);
 
   // The backend owns the pencil decomposition; its inbox is the only authority
-  // on how much data this rank holds (the M2 rule). Build it first: the local
-  // extents below are its box.
-  fft_ = make_heffte_backend_c2c(Nx_, Ny_, Nz_, mpi_comm_);
+  // on how much REAL data this rank holds, its outbox on how much SPECTRAL
+  // data (docs/DESIGN_R2C.md A1/A2: under an r2c transform the spectral box
+  // is halved along x, and its low corner still equals the inbox one because
+  // x is never split). Build it first: every extent below is its box.
+  fft_ = make_heffte_backend(fft_kind, Nx_, Ny_, Nz_, mpi_comm_);
   const std::array<int, 3> low = fft_->inbox_low();
   const std::array<int, 3> high = fft_->inbox_high();
   nx_ = high[0] - low[0] + 1;
   ny_ = high[1] - low[1] + 1;
   nz_ = high[2] - low[2] + 1;
+  const std::array<int, 3> s_low = fft_->outbox_low();
+  const std::array<int, 3> s_high = fft_->outbox_high();
+  sx_ = s_high[0] - s_low[0] + 1;
+  sy_ = s_high[1] - s_low[1] + 1;
+  sz_ = s_high[2] - s_low[2] + 1;
 
   // The conductivity must be exactly this rank's slab: a field built on the
   // global grid would be silently misindexed at np > 1.
@@ -269,9 +286,11 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // The operator's own grid: the GLOBAL extents (physical wave numbers) plus
   // this rank's global-mode offsets. The Green operator reads global modes at
   // local indices (the M2 offset rule), so a local-index-only symbol would
-  // collapse the operator at np = Ny.
-  const SpectralGrid g(Nx_, Ny_, Nz_, grid.Lx, grid.Ly, grid.Lz, low[0],
-                       low[1], low[2]);
+  // collapse the operator at np = Ny. The offsets are the OUTBOX's low corner
+  // (docs/DESIGN_R2C.md A1/A3): x is never split, so ox0 is 0 either way, and
+  // the y/z offsets are the same as the inbox's.
+  const SpectralGrid g(Nx_, Ny_, Nz_, grid.Lx, grid.Ly, grid.Lz, s_low[0],
+                       s_low[1], s_low[2]);
 
   // lambda0: the midpoint of the field's extremes (D4, Willot eq. 12) unless
   // the caller pinned one. Both extents are GLOBAL reductions (in the
@@ -294,8 +313,8 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     lambda0_ = lambda_ref;
   }
 
-  green_op_ = std::make_unique<GreenOperator>(nx_, ny_, nz_, g, d_, kind_,
-                                              lambda0_);
+  green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
+                                              lambda0_, fft_->half_axis());
 
   // Split-axis detection (D9). The offsets above are THIS rank's; their
   // maximum over the communicator names the axes the decomposition spans.
@@ -320,7 +339,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
         "docs/DESIGN_M4_HOMOGENIZATION.md section 8, D9)");
   }
 
-  // Every buffer is the LOCAL slab, never the global grid.
+  // Every REAL buffer is the LOCAL slab, never the global grid; every
+  // SPECTRAL buffer is the backend's OUTBOX (the same box for c2c, halved
+  // along x for r2c -- docs/DESIGN_R2C.md A2/A3).
   lambda_face_.reserve(d_);
   P_.reserve(d_);
   eps_.reserve(d_);
@@ -333,13 +354,11 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     lambda_face_.emplace_back("lambda_face_" + tag, nx_, ny_, nz_);
     P_.emplace_back("P_" + tag, nx_, ny_, nz_);
     eps_.emplace_back("eps_" + tag, nx_, ny_, nz_);
-    eps_hat_.emplace_back("eps_hat_" + tag, nx_, ny_, nz_);
-    P_hat_.emplace_back("P_hat_" + tag, nx_, ny_, nz_);
+    eps_hat_.emplace_back("eps_hat_" + tag, sx_, sy_, sz_);
+    P_hat_.emplace_back("P_hat_" + tag, sx_, sy_, sz_);
     g_eps_.emplace_back("g_eps_" + tag, nx_, ny_, nz_);
     fp_residual_.emplace_back("fp_residual_" + tag, nx_, ny_, nz_);
   }
-  in_cplx_ =
-      std::make_unique<Field<std::complex<double>>>("in_cplx", nx_, ny_, nz_);
 
   // Ghost slices (D9): depth 1 along their own axis, the local slab extent
   // along the other two. Only the split axis's pair is ever read; the others
@@ -365,7 +384,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     });
   };
   const auto zero_cplx = [&](Field<std::complex<double>>& f) {
-    Runtime::for_each_3d(nx_, ny_, nz_, [&f](Index3D c) {
+    Runtime::for_each_3d(sx_, sy_, sz_, [&f](Index3D c) {
       f.host(c.i, c.j, c.k) = std::complex<double>(0.0, 0.0);
     });
   };
@@ -377,7 +396,6 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     zero_cplx(eps_hat_[static_cast<std::size_t>(a)]);
     zero_cplx(P_hat_[static_cast<std::size_t>(a)]);
   }
-  zero_cplx(*in_cplx_);
 
   // The face conductances (D2/D9). The frozen header gives the voxel field no
   // member, so it is seeded into lambda_face_[0]: exchange_halo() exchanges
@@ -428,9 +446,7 @@ void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
       eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) =
           E_[static_cast<std::size_t>(a)];
     });
-    alouette::core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
-                                     *in_cplx_);
-    fft_->forward(in_cplx_->data(),
+    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                   eps_hat_[static_cast<std::size_t>(a)].data());
   }
 
@@ -466,9 +482,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   // defensively (d forward transforms, once per solve): the monitor and the
   // polarisation must describe one and the same iterate.
   for (int a = 0; a < d_; ++a) {
-    alouette::core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
-                                     *in_cplx_);
-    fft_->forward(in_cplx_->data(),
+    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                   eps_hat_[static_cast<std::size_t>(a)].data());
   }
 
@@ -545,9 +559,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
       // Re-establish the invariant: before the next monitor reads eps_hat_ it
       // must be the transform of the new eps_.
       for (int a = 0; a < d_; ++a) {
-        alouette::core::cell::embed_real(eps_[static_cast<std::size_t>(a)],
-                                         *in_cplx_);
-        fft_->forward(in_cplx_->data(),
+        fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
                       eps_hat_[static_cast<std::size_t>(a)].data());
       }
     } else {
@@ -720,7 +732,10 @@ void ThermalCell::assemble_polarisation() {
 void ThermalCell::apply_operator_with_E_mode() {
   green_op_->apply_operator(P_hat_, eps_hat_);
 
-  const std::array<int, 3> low = fft_->inbox_low();
+  // The OUTBOX low corner: it is the low corner of the spectral buffers, and
+  // mode (0,0,0) lives in the box that starts at the global origin. It
+  // equals the inbox one under the D2 invariant (x is never split).
+  const std::array<int, 3> low = fft_->outbox_low();
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
   alouette::core::cell::inject_mean_mode(low, eps_hat_, E_.data(), d_, ntot);
@@ -736,9 +751,8 @@ void ThermalCell::apply_operator_with_E_mode() {
  */
 void ThermalCell::run_fft_pair() {
   for (int a = 0; a < d_; ++a) {
-    alouette::core::cell::embed_real(P_[static_cast<std::size_t>(a)],
-                                     *in_cplx_);
-    fft_->forward(in_cplx_->data(), P_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(P_[static_cast<std::size_t>(a)].data(),
+                  P_hat_[static_cast<std::size_t>(a)].data());
   }
 }
 

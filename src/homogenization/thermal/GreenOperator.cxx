@@ -18,6 +18,14 @@
  * (0/0). We set the symbol to 0 at k = 0 explicitly; the E-mode is
  * injected by the driver after apply_operator(). Same for the residual
  * monitor symbol (the backward divergence of a constant is 0).
+ *
+ * SPECTRAL BUFFER SHAPE (docs/DESIGN_R2C.md A3): the symbols are sized from
+ * the caller's SPECTRAL extents -- the backend's outbox, `(Nx, Ny, Nz)` for
+ * c2c and `(Nx/2+1, Ny, Nz)` for r2c -- and the grid carries the outbox's
+ * global LOW corner. The loops iterate the buffer's own extents and read the
+ * global mode as `low + local`, so the same code serves both transform
+ * kinds; the wavenumber tables stay full length and the stored half is read
+ * at its own global indices.
  */
 #include "alouette/homogenization/thermal/GreenOperator.h"
 
@@ -36,6 +44,14 @@ namespace {
 // (CMAKE_CXX_EXTENSIONS is OFF in this project), and a bare literal is
 // a magic number (house rule 6).
 constexpr double kPi = 3.141592653589793238462643383279502884;
+
+// The Hermitian pair weight of a STORED half-spectrum mode that is not
+// self-conjugate: the partner U(-k) = conj(U(k)) is not stored, so a
+// full-spectrum sum counts every such mode twice (docs/DESIGN_R2C.md
+// sections 2 and 6, and the A4 amendment). The self-conjugate modes
+// (gx = 0, and gx = Nx/2 for even Nx) are stored once and weigh 1.
+constexpr double kHermitianPairWeight = 2.0;
+constexpr double kSelfConjugateWeight = 1.0;
 
 // sin(pi * n_signed / N) for a signed mode index n (|n| <= N/2).
 double sin_pi_n_over_N(int n_signed, int N) {
@@ -76,14 +92,25 @@ std::complex<double> willot_kstar(int n_signed, int N, double h) {
 }  // namespace
 
 GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
-                             int d, GreenOperatorKind kind, double lambda0)
-    : kind_(kind), lambda0_(lambda0), d_(d) {
+                             int d, GreenOperatorKind kind, double lambda0,
+                             int half_axis)
+    : kind_(kind),
+      lambda0_(lambda0),
+      d_(d),
+      half_axis_(half_axis),
+      off_x_(grid.ox0),
+      nx_global_(grid.Nx) {
   if (nx <= 0 || ny <= 0 || nz <= 0) {
     throw std::invalid_argument(
         "GreenOperator: local extents (nx, ny, nz) must be positive");
   }
   if (d_ != 2 && d_ != 3) {
     throw std::invalid_argument("GreenOperator: d must be 2 (2D) or 3 (3D)");
+  }
+  if (half_axis_ != -1 && half_axis_ != 0) {
+    throw std::invalid_argument(
+        "GreenOperator: half_axis must be -1 (c2c, full spectrum) or 0 (r2c "
+        "half spectrum along x)");
   }
   if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
     throw std::invalid_argument(
@@ -210,6 +237,15 @@ double GreenOperator::residual_norm2_local(
   const int nx = sym_res_[0].extent(0);
   const int ny = sym_res_[0].extent(1);
   const int nz = sym_res_[0].extent(2);
+  // HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): the stored spectrum is the
+  // full one for c2c (weight 1 everywhere) and the half along x for r2c.
+  // In the latter case every stored mode whose kx is neither 0 nor the
+  // Nyquist index Nx/2 stands for its un-stored conjugate partner and must
+  // be counted twice; the self-conjugate ones are counted once. The weight
+  // is per MODE (one |r_hat|^2 per mode), never per axis.
+  const bool half_spectrum = (half_axis_ == 0);
+  const bool even_nx = (nx_global_ % 2 == 0);
+  const int nyquist_x = nx_global_ / 2;
   double local = 0.0;
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
@@ -221,7 +257,14 @@ double GreenOperator::residual_norm2_local(
               lambda0_ * eps_hat[a].host(i, j, k) + P_hat[a].host(i, j, k);
           r += Ra * Ja;
         }
-        local += r.real() * r.real() + r.imag() * r.imag();
+        double weight = kSelfConjugateWeight;
+        if (half_spectrum) {
+          const int gx = off_x_ + i;
+          const bool self_conjugate =
+              (gx == 0) || (even_nx && gx == nyquist_x);
+          weight = self_conjugate ? kSelfConjugateWeight : kHermitianPairWeight;
+        }
+        local += weight * (r.real() * r.real() + r.imag() * r.imag());
       }
     }
   }

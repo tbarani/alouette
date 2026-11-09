@@ -102,7 +102,9 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *
    * The history cannot be sized lazily -- Field has no default constructor --
    * so it is allocated here: kMaxOrder - 1 past Nhat values per field plus one
-   * uhat^n copy per field.
+   * uhat^n copy per field. All of them are SPECTRAL, so they are sized from
+   * the backend's outbox (snx/sny/snz): a half-spectrum solver must allocate
+   * Nx/2+1 modes per line, not Nx (docs/DESIGN_R2C.md A2).
    *
    * \param grid  Global box, copied by the base constructor (use grid()).
    * \param model Model to integrate. Must outlive the solver.
@@ -112,11 +114,15 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    *         constructor and used nowhere else here: this scheme overrides only
    *         apply_update. `nullptr`, the default, means Runtime::mpi_comm()
    *         and is byte-identical to the pre-parameter behaviour.
+   * \param kind  Transform kind (FftKind::C2C default, FftKind::R2C half
+   *         spectrum), forwarded to the base constructor (docs/DESIGN_R2C.md
+   *         D7/A5).
    * \throws std::invalid_argument Propagated from the base constructor: dt
-   *         <= 0, or a model with no fields.
+   *         <= 0, or a model with no fields, or a refused decomposition.
    */
   AdamsBashforthMoulton(const SpectralGrid2D& grid, const Model& model,
-                        double dt, void* mpi_comm = nullptr);
+                        double dt, void* mpi_comm = nullptr,
+                        FftKind kind = FftKind::C2C);
 
   /**
    * \brief Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.

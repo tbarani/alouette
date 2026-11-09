@@ -20,10 +20,17 @@
  * and transforms are allocated only when a field opts in.
  *
  * Three things here are easy to get wrong and are called out where they happen:
- * the GLOBAL index offset (ox0/oy0/oz0, read from the backend's inbox) must
+ * the GLOBAL index offset (ox0/oy0/oz0, read from the backend's OUTBOX) must
  * thread through ksq, the source term and the dealiasing; the integrator works
  * on a COPY of the grid, so the caller's SpectralGrid is never updated; and
  * lyapunov() is a global reduction that EVERY rank must call.
+ *
+ * The transform kind (FftKind::C2C or FftKind::R2C, docs/DESIGN_R2C.md) only
+ * changes which spectral box is stored: the real fields stay inbox-sized, all
+ * spectral buffers and loops use the OUTBOX extents (snx/sny/snz), and
+ * lyapunov() applies the Hermitian weights of the half spectrum. The symbols,
+ * the dealiasing rule and the functional are identical between the two kinds,
+ * which agree at roundoff (r2c.solver_equivalence).
  *
  * The optional constructor communicator is resolved once to `mpi_comm_`
  * (nullptr -> Runtime::mpi_comm()) and is the ONLY communicator used by the
@@ -42,6 +49,7 @@
 
 #include <mpi.h>
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -64,7 +72,7 @@ int signed_mode(int n, int N) { return (n < (N + 1) / 2) ? n : n - N; }
 
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt,
-                                               void* mpi_comm)
+                                               void* mpi_comm, FftKind kind)
     : grid_(grid), model_(&model), dt_(dt) {
   // Resolve the communicator ONCE. nullptr is the documented default and means
   // "today's world behaviour", so every existing caller is byte-identical: the
@@ -109,13 +117,30 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // communicator is the solver's own: on the default path it is exactly
   // Runtime::mpi_comm(), so the decomposition is unchanged; a micro handle
   // passes MPI_COMM_SELF and the cell decomposes over itself (one rank).
-  fft_ = make_heffte_backend_c2c(grid_.Nx, grid_.Ny, grid_.Nz, mpi_comm_);
+  //
+  // The kind is the caller's choice (docs/DESIGN_R2C.md D7/A5) and selects
+  // the transform, not the physics: for r2c the SPECTRAL box is halved along x
+  // (Nx/2+1 stored modes), so the two extents are read separately below.
+  fft_ = make_heffte_backend(kind, grid_.Nx, grid_.Ny, grid_.Nz, mpi_comm_);
   const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
   const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
   const int nz = fft_->inbox_high()[2] - fft_->inbox_low()[2] + 1;
-  grid_.ox0 = fft_->inbox_low()[0];
-  grid_.oy0 = fft_->inbox_low()[1];
-  grid_.oz0 = fft_->inbox_low()[2];
+  // The OUTBOX origin (docs/DESIGN_R2C.md D2/A1): x is never split, so under
+  // r2c outbox_low() == inbox_low() on every rank. Reading the spectral
+  // offsets from the OUTBOX makes that equality an assumption the backend
+  // checks (HeffteBackendR2C refuses a process grid that splits x), not
+  // something this code silently relies on. For c2c the two boxes coincide.
+  const std::array<int, 3> out_low = fft_->outbox_low();
+  grid_.ox0 = out_low[0];
+  grid_.oy0 = out_low[1];
+  grid_.oz0 = out_low[2];
+  // The SPECTRAL extents. For c2c these equal (nx, ny, nz); for r2c snx is
+  // Nx/2+1. Every spectral buffer and loop below uses these (amendment A2:
+  // iterating the REAL extents over a half-spectrum buffer is the likeliest
+  // implementation bug of the whole change).
+  const int snx = fft_->outbox_high()[0] - out_low[0] + 1;
+  const int sny = fft_->outbox_high()[1] - out_low[1] + 1;
+  const int snz = fft_->outbox_high()[2] - out_low[2] + 1;
 
   u_.reserve(static_cast<std::size_t>(nf));
   ubl_.reserve(static_cast<std::size_t>(nf));
@@ -128,22 +153,23 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 
   for (int a = 0; a < nf; ++a) {
     const std::string tag = std::to_string(a);
-    // Every buffer is the LOCAL pencil slab, not the global grid.
+    // The real buffers are the LOCAL pencil slab, not the global grid; the
+    // spectral buffers are the OUTBOX slab (halved along x under r2c).
     u_.emplace_back("u_" + tag, nx, ny, nz);
     ubl_.emplace_back("ubl_" + tag, nx, ny, nz);
     nloc_.emplace_back("nloc_" + tag, nx, ny, nz);
     src_.emplace_back("src_" + tag, nx, ny, nz);
-    uhat_.emplace_back("uhat_" + tag, nx, ny, nz);
-    nhat_.emplace_back("nhat_" + tag, nx, ny, nz);
-    Lhat_.emplace_back("Lhat_" + tag, nx, ny, nz);
-    Phat_.emplace_back("Phat_" + tag, nx, ny, nz);
+    uhat_.emplace_back("uhat_" + tag, snx, sny, snz);
+    nhat_.emplace_back("nhat_" + tag, snx, sny, snz);
+    Lhat_.emplace_back("Lhat_" + tag, snx, sny, snz);
+    Phat_.emplace_back("Phat_" + tag, snx, sny, snz);
     S_.push_back(model.stabilization(a));
   }
 
   work_hat_ =
-      std::make_unique<Field<std::complex<double>>>("work_hat", nx, ny, nz);
+      std::make_unique<Field<std::complex<double>>>("work_hat", snx, sny, snz);
   in_cplx_ =
-      std::make_unique<Field<std::complex<double>>>("in_cplx", nx, ny, nz);
+      std::make_unique<Field<std::complex<double>>>("in_cplx", snx, sny, snz);
 
   // Derivatives, allocated ONLY when the model asked for them: the cost is one
   // extra inverse transform per component per field per stage, and every
@@ -214,23 +240,27 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     }
   }
 
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+  Runtime::for_each_3d(snx, sny, snz, [&](Index3D ijk) {
     work_hat_->host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
     in_cplx_->host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
   });
   for (int a = 0; a < nf; ++a) {
+    // Real buffers over the inbox extents ...
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
       u_[a].host(ijk.i, ijk.j, ijk.k) = 0.0;
       ubl_[a].host(ijk.i, ijk.j, ijk.k) = 0.0;
       nloc_[a].host(ijk.i, ijk.j, ijk.k) = 0.0;
       src_[a].host(ijk.i, ijk.j, ijk.k) = 0.0;
+    });
+    // ... spectral buffers over the OUTBOX extents (halved along x under r2c).
+    Runtime::for_each_3d(snx, sny, snz, [&](Index3D ijk) {
       uhat_[a].host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
       nhat_[a].host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
       Lhat_[a].host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
       Phat_[a].host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
     });
-    // Both symbols are written by the model over the LOCAL extents and read
-    // wavenumbers at the GLOBAL index.
+    // Both symbols are written by the model over the buffer's own (outbox)
+    // extents and read wavenumbers at the GLOBAL index.
     model_->linear_symbol(a, grid_, Lhat_[a]);
     model_->nonlinear_symbol(a, grid_, Phat_[a]);
   }
@@ -273,10 +303,15 @@ void StabilizedSemiImplicit::apply_dealias(
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
-  // Dealiasing is a rule about GLOBAL modes, so the cut uses the offsets.
-  const int ox = grid_.ox0;
-  const int oy = grid_.oy0;
-  const int oz = grid_.oz0;
+  // Dealiasing is a rule about GLOBAL modes, so the cut uses the offsets -- of
+  // the OUTBOX, because this filter runs on spectral buffers. Under r2c x is
+  // never split and outbox_low() == inbox_low(), but the code reads the
+  // spectral box it is actually filtering rather than assuming the equality
+  // (docs/DESIGN_R2C.md D2).
+  const std::array<int, 3> low = fft_->outbox_low();
+  const int ox = low[0];
+  const int oy = low[1];
+  const int oz = low[2];
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
     const int mx = signed_mode(ox + ijk.i, grid_.Nx);
     const int my = signed_mode(oy + ijk.j, grid_.Ny);
@@ -310,24 +345,20 @@ void StabilizedSemiImplicit::advance(double h, double t) {
 
 void StabilizedSemiImplicit::forward_state() {
   const int nf = n_fields();
-  const int nx = lnx();
-  const int ny = lny();
-  const int nz = lnz();
   for (int a = 0; a < nf; ++a) {
-    const Field<double>& ua = u_[a];
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-      in_cplx_->host(ijk.i, ijk.j, ijk.k) =
-          std::complex<double>(ua.host(ijk.i, ijk.j, ijk.k), 0.0);
-    });
-    fft_->forward(in_cplx_->data(), uhat_[a].data());
+    // The real field goes in directly: the c2c backend embeds it into its own
+    // internal scratch, the r2c backend transforms the reals as they are.
+    fft_->forward(u_[a].data(), uhat_[a].data());
   }
 }
 
 void StabilizedSemiImplicit::compute_derivs(
     int a, const Field<std::complex<double>>& src_hat) {
-  const int nx = lnx();
-  const int ny = lny();
-  const int nz = lnz();
+  // SPECTRAL extents: src_hat and in_cplx_ are outbox buffers (halved along x
+  // under r2c), while the results lap_/grad_ are real and inbox-sized.
+  const int nx = snx();
+  const int ny = sny();
+  const int nz = snz();
   const int ox = grid_.ox0;
   const int oy = grid_.oy0;
   const int oz = grid_.oz0;
@@ -366,9 +397,13 @@ void StabilizedSemiImplicit::compute_derivs(
 
 void StabilizedSemiImplicit::compute_nhat(double t) {
   const int nf = n_fields();
-  const int nx = lnx();
-  const int ny = lny();
-  const int nz = lnz();
+  // Every buffer touched in this function is spectral except the inverse
+  // targets (ubl_, nloc_ are written by the backend / the model): the copy
+  // from uhat_, the dealiasing, the P_a multiply, the flux accumulation and
+  // the source all run over the OUTBOX extents (docs/DESIGN_R2C.md A2).
+  const int nx = snx();
+  const int ny = sny();
+  const int nz = snz();
 
   // Band-limited copies used to evaluate the nonlinear term.
   for (int a = 0; a < nf; ++a) {
@@ -399,12 +434,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 
   // Spectral explicit term Nhat_a = P_a . FFT(n_a).
   for (int a = 0; a < nf; ++a) {
-    const Field<double>& na = nloc_[a];
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-      in_cplx_->host(ijk.i, ijk.j, ijk.k) =
-          std::complex<double>(na.host(ijk.i, ijk.j, ijk.k), 0.0);
-    });
-    fft_->forward(in_cplx_->data(), nhat_[a].data());
+    fft_->forward(nloc_[a].data(), nhat_[a].data());
     apply_dealias(nhat_[a]);
     const Field<std::complex<double>>& pa = Phat_[a];
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
@@ -431,11 +461,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       for (int c = 0; c < derivs_.dim; ++c) {
         const Field<double>& jc =
             flux_[static_cast<std::size_t>(a) * derivs_.dim + c];
-        Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-          in_cplx_->host(ijk.i, ijk.j, ijk.k) =
-              std::complex<double>(jc.host(ijk.i, ijk.j, ijk.k), 0.0);
-        });
-        fft_->forward(in_cplx_->data(), work_hat_->data());
+        fft_->forward(jc.data(), work_hat_->data());
         // Per-component dealias BEFORE the i k_c multiply: the truncation mask
         // commutes with the diagonal i k_c symbol, so this is exactly
         // equivalent to dealiasing the assembled sum (D3) -- and it is the
@@ -465,12 +491,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   if (model_->has_source()) {
     for (int a = 0; a < nf; ++a) {
       model_->source(a, grid_, t, src_[a]);
-      const Field<double>& sa = src_[a];
-      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-        in_cplx_->host(ijk.i, ijk.j, ijk.k) =
-            std::complex<double>(sa.host(ijk.i, ijk.j, ijk.k), 0.0);
-      });
-      fft_->forward(in_cplx_->data(), work_hat_->data());
+      fft_->forward(src_[a].data(), work_hat_->data());
       const Field<std::complex<double>>& sh = *work_hat_;
       Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
         nhat_[a].host(ijk.i, ijk.j, ijk.k) += sh.host(ijk.i, ijk.j, ijk.k);
@@ -492,9 +513,10 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   // subclasses whose corrector evaluates the source at the stage END t + h
   // (audit F06). Named parameters live in the header.
   const int nf = n_fields();
-  const int nx = lnx();
-  const int ny = lny();
-  const int nz = lnz();
+  // uhat_, nhat_ and Lhat_ are all spectral: outbox extents.
+  const int nx = snx();
+  const int ny = sny();
+  const int nz = snz();
   for (int a = 0; a < nf; ++a) {
     const double S = S_[a];
     const double inv1 = 1.0 + S * h;
@@ -510,19 +532,20 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
 }
 
 void StabilizedSemiImplicit::ensure_lyapunov_scratch() const {
+  // The bulk density is REAL (inbox extents); the transform buffer is
+  // SPECTRAL (outbox extents -- halved along x under r2c).
   const int nx = lnx();
   const int ny = lny();
   const int nz = lnz();
+  const int snx = this->snx();
+  const int sny = this->sny();
+  const int snz = this->snz();
   if (!lyap_bulk_) {
     lyap_bulk_ = std::make_unique<Field<double>>("lyap_bulk", nx, ny, nz);
   }
-  if (!lyap_cplx_) {
-    lyap_cplx_ =
-        std::make_unique<Field<std::complex<double>>>("lyap_cplx", nx, ny, nz);
-  }
   if (!lyap_hat_) {
     lyap_hat_ =
-        std::make_unique<Field<std::complex<double>>>("lyap_hat", nx, ny, nz);
+        std::make_unique<Field<std::complex<double>>>("lyap_hat", snx, sny, snz);
   }
 }
 
@@ -553,6 +576,11 @@ double StabilizedSemiImplicit::lyapunov() const {
   const int nx = lnx();
   const int ny = lny();
   const int nz = lnz();
+  // The gradient sum runs over the SPECTRAL buffer, whose extents differ from
+  // the real ones under r2c (Nx/2+1 stored modes along x).
+  const int snx = this->snx();
+  const int sny = this->sny();
+  const int snz = this->snz();
   const int nf = n_fields();
 
   ConstFields v;
@@ -576,25 +604,39 @@ double StabilizedSemiImplicit::lyapunov() const {
   }
 
   // ---- gradient term: (kappa_a/2) int |grad u_a|^2 dV, spectral ----------
+  //
+  // HERMITIAN WEIGHTS (docs/DESIGN_R2C.md D6/A4). Under c2c every mode is
+  // stored once, so the plain sum over the buffer is the full-spectrum sum.
+  // Under r2c the half spectrum stores each Hermitian pair once: the stored
+  // sum with weight 1 on the self-conjugate set (kx = 0, and kx = Nx/2 for even
+  // Nx) and weight 2 elsewhere equals the full-spectrum sum (measured to
+  // 1.8e-16 in lane A's fft.r2c_roundtrip). NEVER double the Nyquist column:
+  // it is stored once and weighted once. The weights multiply per MODE, and
+  // the cells normalisation below stays the REAL Nx*Ny*Nz count (heFFTe's
+  // scale::full uses the real count).
+  const bool hermitian = (fft_->half_axis() == 0);
   double local_grad = 0.0;
   for (int a = 0; a < nf; ++a) {
     const double kappa = model_->gradient_coeff(a);
     if (kappa == 0.0) {
       continue;  // nothing to add, and no need to transform
     }
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-      lyap_cplx_->host(ijk.i, ijk.j, ijk.k) =
-          std::complex<double>(u_[a].host(ijk.i, ijk.j, ijk.k), 0.0);
-    });
-    fft_->forward(lyap_cplx_->data(), lyap_hat_->data());
-    for (int k = 0; k < nz; ++k) {
-      for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
+    fft_->forward(u_[a].data(), lyap_hat_->data());
+    for (int k = 0; k < snz; ++k) {
+      for (int j = 0; j < sny; ++j) {
+        for (int i = 0; i < snx; ++i) {
           // ksq uses the GLOBAL index (grid_.ox0 + i, ...), which is what makes
           // the sum decomposition-independent.
           const double k2 = grid_.ksq(i, j, k);
+          double weight = 1.0;
+          if (hermitian) {
+            const int gx = grid_.ox0 + i;  // stored half: x is never split
+            const bool self_conjugate =
+                (gx == 0) || (grid_.Nx % 2 == 0 && gx == grid_.Nx / 2);
+            weight = self_conjugate ? 1.0 : 2.0;
+          }
           const std::complex<double> h = lyap_hat_->host(i, j, k);
-          local_grad += 0.5 * kappa * k2 *
+          local_grad += weight * 0.5 * kappa * k2 *
                         (h.real() * h.real() + h.imag() * h.imag());
         }
       }

@@ -179,16 +179,10 @@ static int run() {
   // ---- the spectral Laplacian, the same convention lyapunov() uses --------
   auto fft = alouette::make_heffte_backend_2d_c2c(kN, kN,
                                                   alouette::Runtime::mpi_comm());
-  alouette::Field<std::complex<double>> cplx("cplx", kN, kN);
   alouette::Field<std::complex<double>> that("that", kN, kN);
   alouette::Field<double> lap("lap", kN, kN);
   auto laplacian_of = [&](const alouette::Field<double>& f) {
-    for (int j = 0; j < kN; ++j) {
-      for (int i = 0; i < kN; ++i) {
-        cplx.host(i, j) = std::complex<double>(f.host(i, j), 0.0);
-      }
-    }
-    fft->forward(cplx.data(), that.data());
+    fft->forward(f.data(), that.data());
     for (int j = 0; j < kN; ++j) {
       for (int i = 0; i < kN; ++i) {
         that.host(i, j) *= -grid.ksq(i, j);

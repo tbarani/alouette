@@ -45,6 +45,7 @@
 
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/FftBackend.h"
 
 #include <memory>
 
@@ -105,7 +106,11 @@ struct InterfaceGeometry {
  * Holds the spectral machinery (an FFT backend, constructed once and reused
  * across snapshots) and the coexistence pair. Each `compute()` is one full
  * pass: the spectral gradient of the snapshot field, the band detection,
- * the lever rule, the normal, the floor checks.
+ * the lever rule, the normal, the floor checks. The transform kind is a
+ * trailing constructor argument (`FftKind::C2C` by default,
+ * `FftKind::R2C` for the Hermitian half spectrum along x,
+ * docs/DESIGN_R2C.md A5); the spectral scratch buffers are sized from the
+ * backend's outbox either way.
  *
  * Dependencies (the note's D1, R14a): `core` + `fft` only — never the
  * solvers; the solvers consume the output as plain property fields.
@@ -120,10 +125,17 @@ class PhaseFieldMap {
    * \param mpi_comm The MPI communicator (opaque void*).
    * \param c1       The phase-1 coexistence composition (the well).
    * \param c2       The phase-2 coexistence composition (the well).
+   * \param kind     Which FFT the backend implements (docs/DESIGN_R2C.md A5):
+   *                 `FftKind::C2C` (the default, the full complex spectrum) or
+   *                 `FftKind::R2C` (the Hermitian half spectrum along x, the
+   *                 spectral scratch buffers `Nx/2+1` wide). The spectral
+   *                 gradient is the same convention either way; only the
+   *                 transform and the scratch sizing change.
    * \throws std::invalid_argument On non-positive extents or `c1 >= c2` (a
    *         construction bug, refused loudly — never a silent clamp).
    */
-  PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1, double c2);
+  PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1, double c2,
+                FftKind kind = FftKind::C2C);
 
   /// Non-copyable (the owned backend); movable.
   PhaseFieldMap(const PhaseFieldMap&) = delete;
@@ -188,8 +200,12 @@ class PhaseFieldMap {
   /// The MPI communicator (opaque void*), for the GLOBAL band/fallback counts
   /// (house rule 8: the monitors are global reductions, never per-rank).
   void* mpi_comm_;
-  /// The local slab extents (from the backend's box, the only authority).
+  /// The local REAL slab extents (from the backend's inbox, the only
+  /// authority on the real field layout).
   int nx_, ny_, nz_;
+  /// The local SPECTRAL buffer extents (the backend's outbox: the real
+  /// extents for c2c, `Nx/2+1` along x for r2c -- docs/DESIGN_R2C.md A2).
+  int sx_, sy_, sz_;
   /// The FFT backend (owned; the spectral gradient's transforms).
   std::unique_ptr<FftBackend> fft_;
 };

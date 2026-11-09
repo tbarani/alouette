@@ -36,11 +36,16 @@
  *   need the communicator (house rule 8: a monitor is a GLOBAL quantity, a
  *   per-rank count would differ from rank to rank). The constructor stores the
  *   caller's GLOBAL extents and lengths and overwrites the offsets with THIS
- *   rank's global-mode ones, taken from the backend's inbox -- the only
- *   authority on the slab (the M2 rule), exactly as `StabilizedSemiImplicit`
+ *   rank's global-mode ones, taken from the backend's OUTBOX low corner --
+ *   the spectral buffers' origin, and the only authority on it (the M2 rule;
+ *   x is never split, so it equals the inbox one on every rank, the
+ *   docs/DESIGN_R2C.md A1/D2 invariant), exactly as `StabilizedSemiImplicit`
  *   fills its own `grid_`. A local-only mode index would collapse the symbols
  *   to k = 0 at np > 1, which is why the offsets are derived here rather than
- *   trusted from a caller that reasonably passes a serial grid.
+ *   trusted from a caller that reasonably passes a serial grid. The transform
+ *   kind is a trailing constructor argument (`FftKind::C2C` default,
+ *   `FftKind::R2C` opt-in, docs/DESIGN_R2C.md A5): the spectral scratch is
+ *   sized from the outbox, the real fields from the inbox.
  *
  * - **The sub-floor fallback is loud and counted** (R7). A band voxel whose
  *   `|grad(phi)|` falls below the pinned floor takes the NEAREST well's phase
@@ -187,10 +192,11 @@ std::string shape_of(const Field<double>& f) {
  * repeating it here would create a second parameter section for the same
  * argument, which Doxygen reports as a warning. The construction order is
  * load-bearing: the backend is built FIRST because its inbox is the only
- * authority on how much data this rank holds (the M2 rule), and `grid_` is
- * then rewritten to the backend's extents and inbox low corner -- the
- * global-mode offsets of the M2 offset rule -- so the spectral derivative
- * cannot collapse to local indices at `np > 1`.
+ * authority on how much REAL data this rank holds and its outbox on the
+ * SPECTRAL scratch (the M2 rule), and `grid_` is then rewritten to the
+ * backend's extents and outbox low corner -- the global-mode offsets of the
+ * M2 offset rule -- so the spectral derivative cannot collapse to local
+ * indices at `np > 1`.
  *
  * \throws std::invalid_argument On a null communicator, non-positive extents,
  *         or a coexistence pair that does not satisfy `c1 < c2` (a NaN pair is
@@ -200,14 +206,17 @@ std::string shape_of(const Field<double>& f) {
  *         its arguments wrong cannot strand its peers inside heFFTe.
  */
 PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1,
-                             double c2)
+                             double c2, FftKind kind)
     : c1_(c1),
       c2_(c2),
       grid_(grid),
       mpi_comm_(mpi_comm),
       nx_(0),
       ny_(0),
-      nz_(0) {
+      nz_(0),
+      sx_(0),
+      sy_(0),
+      sz_(0) {
   if (mpi_comm == nullptr) {
     // The one deliberate local refusal in this constructor: a null
     // communicator leaves nothing to reduce over, and a caller that passes a
@@ -246,20 +255,27 @@ PhaseFieldMap::PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1
   }
 
   // The backend owns the pencil decomposition; its inbox is the only authority
-  // on the local slab (the M2 rule).
-  auto backend = make_heffte_backend_c2c(grid.Nx, grid.Ny, grid.Nz, mpi_comm);
+  // on the local real slab, its outbox on the spectral scratch (the same box
+  // for c2c, halved along x for r2c -- docs/DESIGN_R2C.md A1/A2).
+  auto backend = make_heffte_backend(kind, grid.Nx, grid.Ny, grid.Nz, mpi_comm);
   const std::array<int, 3> low = backend->inbox_low();
   const std::array<int, 3> high = backend->inbox_high();
   nx_ = high[0] - low[0] + 1;
   ny_ = high[1] - low[1] + 1;
   nz_ = high[2] - low[2] + 1;
+  const std::array<int, 3> s_low = backend->outbox_low();
+  const std::array<int, 3> s_high = backend->outbox_high();
+  sx_ = s_high[0] - s_low[0] + 1;
+  sy_ = s_high[1] - s_low[1] + 1;
+  sz_ = s_high[2] - s_low[2] + 1;
 
   // The gradient's grid: the GLOBAL extents and lengths (physical wave
-  // numbers) plus THIS rank's global-mode offsets. A local-extent grid here
-  // would make `ksq`/`apply_d*` index the wrong modes, and so would a
-  // zero-offset one at np > 1: the backend's inbox is the authority.
+  // numbers) plus THIS rank's global-mode offsets, taken from the OUTBOX low
+  // corner (docs/DESIGN_R2C.md A1/A3). A local-extent grid here would make
+  // `ksq`/`apply_d*` index the wrong modes, and so would a zero-offset one at
+  // np > 1: the backend's outbox is the authority.
   grid_ = SpectralGrid(grid.Nx, grid.Ny, grid.Nz, grid.Lx, grid.Ly, grid.Lz,
-                       low[0], low[1], low[2]);
+                       s_low[0], s_low[1], s_low[2]);
   fft_ = std::move(backend);
 }
 
@@ -360,21 +376,19 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
 
   // ---- the spectral gradient: one forward, three i*k multiplies, three
   // inverses (the house's needs_gradients pattern) -------------------------
-  Field<std::complex<double>> in_cplx("composite_in_cplx", nx_, ny_, nz_);
-  Field<std::complex<double>> phi_hat("composite_phi_hat", nx_, ny_, nz_);
-  Field<std::complex<double>> deriv_hat("composite_deriv_hat", nx_, ny_, nz_);
-  Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-    in_cplx.host(c.i, c.j, c.k) =
-        std::complex<double>(phi.host(c.i, c.j, c.k), 0.0);
-  });
-  fft_->forward(in_cplx.data(), phi_hat.data());
+  // The spectral scratch is OUTBOX-sized (docs/DESIGN_R2C.md A2/A3): the
+  // real-space gradient fields stay on the inbox slab.
+  Field<std::complex<double>> phi_hat("composite_phi_hat", sx_, sy_, sz_);
+  Field<std::complex<double>> deriv_hat("composite_deriv_hat", sx_, sy_, sz_);
+  // Real in, half/full spectrum out: the backend does any embedding.
+  fft_->forward(phi.data(), phi_hat.data());
 
   Field<double> grad_x("composite_grad_x", nx_, ny_, nz_);
   Field<double> grad_y("composite_grad_y", nx_, ny_, nz_);
   Field<double> grad_z("composite_grad_z", nx_, ny_, nz_);
   Field<double>* const grads[3] = {&grad_x, &grad_y, &grad_z};
   for (int axis = 0; axis < 3; ++axis) {
-    Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+    Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
       deriv_hat.host(c.i, c.j, c.k) = phi_hat.host(c.i, c.j, c.k);
     });
     if (axis == 0) {

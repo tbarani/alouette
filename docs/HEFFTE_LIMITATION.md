@@ -50,6 +50,23 @@ the historical single-axis z-split whenever `np <= Nz`, so every M2 measurement
 keeps its exact layout, and falls back to splitting y *and* z via heFFTe's own
 `make_procgrid2d()` otherwise.
 
+**r2c variant (2026-11-09, `docs/DESIGN_R2C.md`).** With `FftKind::R2C` the x pass
+runs on the real box but the y and z passes reshape the HALVED spectral box
+`(Nx/2+1, Ny, Nz)`, so the ceiling becomes
+
+```
+np <= min( Ny·Nz , (Nx/2+1)·Nz , (Nx/2+1)·Ny )
+```
+
+which for 2D collapses to `min(Ny, Nx/2+1)` — tighter than c2c's `min(Nx, Ny)`
+whenever `Nx/2+1 < Ny`. The backend enforces it (with that formula in the
+refusal message) on BOTH the real and the spectral box lists, refuses
+`pgrid[0] != 1` (x is never split under r2c, so `outbox_low == inbox_low` and
+the spectral origins stay valid), and refuses empty pencils on either list.
+Measured and pinned by `fft.r2c_ceiling_2d_np4` / `fft.r2c_ceiling_2d_np40`
+(`tests/test_heffte_rank_ceiling.cxx`): a `64×64` 2D grid accepts np=40 under
+c2c (ceiling 64) and refuses it under r2c (ceiling 33).
+
 ## 2. What the two-axis split does NOT change
 
 The offsets. `StabilizedSemiImplicit` reads `grid_.ox0/oy0/oz0` straight from

@@ -8,9 +8,13 @@
  *
  * The driver owns its own FFT backend (as the integrator and the M4
  * ThermalCell do); it does NOT subclass the integrator, it does NOT touch
- * the time layer, and it does NOT touch the codegen. The iteration is the
- * direct Lippmann-Schwinger fixed point in STRAIN form (Willot 2015
- * eq. 9; docs/DESIGN_M5_ELASTICITY.md section 2):
+ * the time layer, and it does NOT touch the codegen. The transform kind is
+ * a trailing constructor argument (`FftKind::C2C` by default,
+ * `FftKind::R2C` for the Hermitian half spectrum along x,
+ * docs/DESIGN_R2C.md A5); it changes the backend, the spectral buffer
+ * sizing (outbox extents) and the monitor's mode weights only. The
+ * iteration is the direct Lippmann-Schwinger fixed point in STRAIN form
+ * (Willot 2015 eq. 9; docs/DESIGN_M5_ELASTICITY.md section 2):
  *
  *   sigma^k     = C(x) : eps^k                       (the law, pointwise)
  *   tau^k       = sigma^k - C0 : eps^k               (real, pointwise)
@@ -87,6 +91,12 @@ class MechanicsCell {
    *                       the field's extremes (note D4).
    * \param mu_ref         The reference mu0; NaN for the midpoint.
    * \param use_anderson   Mix with AA(m) on the fixed-point residual.
+   * \param fft_kind       Which FFT the backend implements (docs/DESIGN_R2C.md
+   *                       A5): `FftKind::C2C` (the default, the full complex
+   *                       spectrum) or `FftKind::R2C` (the Hermitian half
+   *                       spectrum along x, spectral buffers `Nx/2+1` wide).
+   *                       It changes only the transform, the spectral buffer
+   *                       sizing and the residual monitor's mode weights.
    * \throws std::invalid_argument On non-positive extents, non-finite
    *         explicit references, non-physical Lamé values, or a
    *         multi-axis decomposition (v1, as M4).
@@ -97,7 +107,8 @@ class MechanicsCell {
                 GreenOperatorKind kind = GreenOperatorKind::WillotHEX1,
                 double lambda_ref = kAutoMidpoint,
                 double mu_ref = kAutoMidpoint,
-                bool use_anderson = true);
+                bool use_anderson = true,
+                FftKind fft_kind = FftKind::C2C);
 
   /**
    * \brief Construct with an explicit local law (the MGIS path, or a
@@ -114,11 +125,14 @@ class MechanicsCell {
    * \param lambda_ref The reference lambda0 (must be positive, finite).
    * \param mu_ref    The reference mu0 (must be positive, finite).
    * \param use_anderson Mix with AA(m).
+   * \param fft_kind  Which FFT the backend implements (default `C2C`; see the
+   *                  (lambda, mu) constructor).
    * \throws std::invalid_argument As above, and on non-positive references.
    */
   MechanicsCell(const SpectralGrid& grid, void* mpi_comm, LocalLaw& law,
                 GreenOperatorKind kind, double lambda_ref, double mu_ref,
-                bool use_anderson = true);
+                bool use_anderson = true,
+                FftKind fft_kind = FftKind::C2C);
 
   /// The dimensionality (2 or 3).
   int d() const;
@@ -260,6 +274,10 @@ class MechanicsCell {
   /// The component of the applied unit load (-1 before set_applied_strain).
   int load_component_ = -1;
   int nx_, ny_, nz_;
+  /// The SPECTRAL buffer extents (the backend's OUTBOX: the real extents for
+  /// c2c, `Nx/2+1` along x for r2c). Every complex field is sized from
+  /// these; every real field from nx_/ny_/nz_ (docs/DESIGN_R2C.md A2/A3).
+  int sx_, sy_, sz_;
   int Nx_, Ny_, Nz_;
   int n_ranks_;
   int my_rank_;
@@ -278,6 +296,7 @@ class MechanicsCell {
   std::vector<Field<double>> tau_;
 
   // Spectral state: eps_hat_ (6), tau_hat_ (6), the correction scratch (6).
+  // Sized from the backend's OUTBOX (docs/DESIGN_R2C.md A3).
   std::vector<Field<std::complex<double>>> eps_hat_;
   std::vector<Field<std::complex<double>>> tau_hat_;
   std::vector<Field<std::complex<double>>> corr_hat_;

@@ -374,7 +374,8 @@ The example is **SPMD-safe at any np** up to the 2D ceiling
 $\min(N_x, N_y) = 64$ (it was run at np = 1 and np = 4 while this README was
 written). The cell builds its own FFT backend internally, so — exactly as in
 example 12 — the driver builds a **probe** with the same factory the cell uses
-(`make_heffte_backend_2d_c2c`) and reads its inbox; the constructor compares
+(`make_heffte_backend` with the cell's own transform kind, `FftKind::C2C`) and
+reads its inbox; the constructor compares
 the fields' local extents with its own backend's box and throws on a mismatch,
 so a decomposition drift is loud, never a silently misindexed solve. Every
 value is a function of the **global** index, and the inclusion count is one

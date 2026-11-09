@@ -506,8 +506,14 @@ struct SlabBox {
  * \return The probe backend's inbox (the only authority on the slab layout).
  */
 SlabBox probe_slab(int nx, int ny, int nz) {
-  auto probe =
-      alouette::make_heffte_backend_c2c(nx, ny, nz, alouette::Runtime::mpi_comm());
+  // The probe must build the SAME transform kind as the solver it mirrors --
+  // the solver's own default, `FftKind::C2C` (docs/DESIGN_R2C.md A5) --
+  // because the slab comparison below is against the solver's real fields.
+  // A mismatched kind makes the comparison throw loudly rather than pass on
+  // two different decompositions.
+  constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::C2C;
+  auto probe = alouette::make_heffte_backend(kProbeFftKind, nx, ny, nz,
+                                             alouette::Runtime::mpi_comm());
   SlabBox box;
   box.low = probe->inbox_low();
   box.high = probe->inbox_high();

@@ -524,9 +524,17 @@ open versus closed.
 
 ## FFT gotchas (these actually bite)
 
-- **The transform is c2c** (`make_heffte_backend_c2c`). There is no Hermitian half spectrum
-  and therefore no Nyquist column to double *yet*. The plan's r2c target (`Nx/2+1` columns) is
-  not implemented; when it lands, do not double the Nyquist column.
+- **Two transform kinds** (`docs/DESIGN_R2C.md`): c2c (`make_heffte_backend_c2c`, the default,
+  full complex spectrum) and r2c (`make_heffte_backend_r2c`, the Hermitian half spectrum
+  `(Nx/2+1, Ny, Nz)` along the fast x axis, `FftKind::R2C`). The r2c path keeps the structural
+  invariant that **x is never split** (the backend throws otherwise), so `outbox_low ==
+  inbox_low` on every rank and `SpectralGrid`'s offsets stay valid for spectral indexing.
+  Spectral L2 sums (Lyapunov, the cell monitors) weight each mode 1 at `kx=0` and at
+  `kx=Nx/2` (even `Nx`) and 2 elsewhere when `half_axis()==0`; **never double the Nyquist
+  column** (pinned by `fft.r2c_nyquist_control`'s negative control). The r2c rank ceiling is
+  `np <= min(Ny·Nz, (Nx/2+1)·Nz, (Nx/2+1)·Ny)` (2D: `min(Ny, Nx/2+1)`), pinned by
+  `fft.r2c_ceiling_2d_np4/_np40`. Select the kind via the solver/cell trailing `FftKind`
+  argument, CLI `--fft c2c|r2c`, or Python `fft="c2c"|"r2c"`.
 - Forward is **unnormalised**; the inverse applies heFFTe `scale::full` = global
   `1/(Nx·Ny·Nz)`. Both conventions are pinned by `fft.roundtrip` (round trip **and** Parseval <
   1e-13) and `fft.spectral_derivative` (analytic periodic function).
