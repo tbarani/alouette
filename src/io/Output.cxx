@@ -137,7 +137,8 @@ OutputSeries& OutputSeries::add(const std::string& name,
                                   name + "'");
     }
     if (f.data->extent(0) != field.extent(0) ||
-        f.data->extent(1) != field.extent(1)) {
+        f.data->extent(1) != field.extent(1) ||
+        f.data->extent(2) != field.extent(2)) {
       throw std::invalid_argument(
           "OutputSeries::add: all fields must share the same extents");
     }

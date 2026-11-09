@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -62,6 +63,11 @@ void write_pvti_2d(const std::string& path,
   }
 
   std::ostringstream xml;
+  // A11 (the 2026-11-09 audit): full precision for the geometry, matching the
+  // .vti piece writer (vti.cxx). The default 6 significant digits put about
+  // 3e-7 relative error into Spacing, invisible until something reconstructs
+  // coordinates from the mosaic.
+  xml << std::setprecision(17);
   xml << "<?xml version=\"1.0\"?>\n";
   xml << "<VTKFile type=\"PImageData\" version=\"0.1\" "
          "byte_order=\"LittleEndian\">\n";
@@ -107,6 +113,9 @@ void write_pvti_3d(const std::string& path,
   }
 
   std::ostringstream xml;
+  // A11 (the 2026-11-09 audit): the same full-precision geometry as the .vti
+  // piece writer (vti.cxx).
+  xml << std::setprecision(17);
   xml << "<?xml version=\"1.0\"?>\n";
   xml << "<VTKFile type=\"PImageData\" version=\"0.1\" "
          "byte_order=\"LittleEndian\">\n";

@@ -28,8 +28,26 @@
 namespace {
 
 constexpr int kN = 64;
-constexpr double kL = 32.0;
+/// The domain length. 2 pi is deliberate: it makes the true spacing
+/// irrational-looking in decimal, so the A11 precision check can distinguish
+/// the collector's 6-digit geometry from the piece's 17-digit geometry.
+constexpr double kL = 6.283185307179586476925286766559;
 constexpr double kDt = 0.05;
+
+/// Extract the quoted value of the `Spacing="..."` attribute, or `""`.
+std::string spacing_attr(const std::string& body) {
+  const std::string key = "Spacing=\"";
+  const std::size_t at = body.find(key);
+  if (at == std::string::npos) {
+    return "";
+  }
+  const std::size_t open = at + key.size();
+  const std::size_t close = body.find('"', open);
+  if (close == std::string::npos) {
+    return "";
+  }
+  return body.substr(open, close - open);
+}
 
 // Parse `Extent="a b c d 0 0"` occurrences out of a VTK XML body.
 std::vector<std::array<int, 4>> parse_extents(const std::string& body,
@@ -160,6 +178,28 @@ static int run(const std::string& out_dir) {
                      piece.c_str());
         ++failures;
       }
+    }
+
+    // 4. A11 (the 2026-11-09 audit): the collector records the geometry at
+    //    the SAME precision as its pieces. With Lx = 2 pi the default
+    //    6-digit stream would print Spacing="0.0981748" here while the
+    //    _r0.vti piece prints 0.098174770424681035.
+    if (is_pvti) {
+      const std::string piece0 = dir + "/" + stem + "_r0.vti";
+      const std::string collector_spacing = spacing_attr(body);
+      const std::string piece_spacing = spacing_attr(slurp(piece0));
+      std::printf("  Spacing collector=\"%s\" piece_r0=\"%s\"\n",
+                  collector_spacing.c_str(), piece_spacing.c_str());
+      if (collector_spacing.empty() || collector_spacing != piece_spacing) {
+        std::fprintf(stderr,
+                     "FAIL: the .pvti Spacing (\"%s\") differs from its "
+                     "_r0.vti piece (\"%s\")\n",
+                     collector_spacing.c_str(), piece_spacing.c_str());
+        ++failures;
+      }
+    } else {
+      std::printf("  (np=1 writes a .vti only; the collector Spacing check "
+                  "needs a .pvti)\n");
     }
   }
 

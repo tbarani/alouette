@@ -630,6 +630,15 @@ add_test(NAME fission_gas.cli
           $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(fission_gas.cli PROPERTIES TIMEOUT 600)
 
+# A10 (the 2026-11-09 audit): phase_field_run refuses an unknown argument and
+# a value flag at end of argv, with exit 2 and the usage text on stderr, the
+# contract fission_gas_run already had. The script runs a valid one-step case
+# first as a positive control.
+add_test(NAME cli.phase_field_run
+  COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_phase_field_cli.sh
+          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(cli.phase_field_run PROPERTIES TIMEOUT 300)
+
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
 # np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently

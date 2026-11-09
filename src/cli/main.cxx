@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -193,8 +194,10 @@ int fission_gas_run_main(int argc, char** argv);
  * \brief CLI entry point: parse the subcommand and arguments, then run.
  * \param argc Argument count, forwarded to alouette::Runtime::init.
  * \param argv Argument vector, forwarded to alouette::Runtime::init.
- * \return 0 on success; non-zero on a usage error or a failed run. Errors are
- *         reported on stderr rather than by throwing out of main.
+ * \return 0 on success; 2 on a usage or configuration error (an unknown
+ *         argument, a value flag with no value, or a refused input); 1 on a
+ *         failed run. Errors are reported on stderr rather than by throwing
+ *         out of main.
  */
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "fission_gas_run") {
@@ -219,9 +222,12 @@ int main(int argc, char** argv) {
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
       auto next = [&](const char* name) -> std::string {
+        // A10 (the 2026-11-09 audit): a value flag at the end of argv used
+        // to be dropped silently. Throwing reaches the usage-error catch
+        // below, which prints the usage text and exits 2.
         if (k + 1 >= argc) {
-          std::fprintf(stderr, "missing value for %s\n", name);
-          std::exit(2);
+          throw std::invalid_argument(std::string("missing value for ") +
+                                      name);
         }
         return argv[++k];
       };
@@ -247,6 +253,12 @@ int main(int argc, char** argv) {
         checkpoint_every = std::atol(next("--checkpoint-every").c_str());
       } else if (arg == "--fft") {
         fft_name = next("--fft");
+      } else {
+        // A10 (the 2026-11-09 audit): an unmatched argument used to be
+        // skipped, so a typo silently changed the meaning of a run. The
+        // fission_gas_run command already refuses unknown arguments; the two
+        // front ends now share the contract.
+        throw std::invalid_argument("unknown argument '" + arg + "'");
       }
     }
 
@@ -454,6 +466,13 @@ int main(int argc, char** argv) {
         }
       }
     }
+  } catch (const std::invalid_argument& e) {
+    // A10 (the 2026-11-09 audit): a usage or configuration error is exit 2
+    // with the usage text, matching fission_gas_run's contract, rather than
+    // the generic failed-run exit 1.
+    std::fprintf(stderr, "alouette: %s\n", e.what());
+    usage();
+    rc = 2;
   } catch (const std::exception& e) {
     // Every failure path in alouette_core reports through exceptions (AGENTS.md
     // rule 7). Without this the CLI aborted with a std::terminate + MPI

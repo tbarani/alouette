@@ -69,6 +69,7 @@ static int run(const std::string& dir) {
 
   if (rank == 0) {
     std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(dir + "_extent");
   }
   MPI_Barrier(MPI_COMM_WORLD);
 
@@ -117,6 +118,53 @@ static int run(const std::string& dir) {
 
   const std::string frame = out.frame_path(0);
   int failures = 0;
+
+  // A12 (the 2026-11-09 audit): add() must compare the z extent as well. A
+  // 4x4x2 field registered on a 4x4x4 frame used to pass registration and be
+  // refused later by the writer, after the series was already producing
+  // frames. The probe is a separate 4x4x4 series with plain fields, so the
+  // refusal cannot disturb the frame written above, and the check does not
+  // depend on the decomposition.
+  {
+    const std::string probe_dir = dir + "_extent";
+    alouette::OutputGrid probe_grid;
+    probe_grid.global_nx = 4;
+    probe_grid.global_ny = 4;
+    probe_grid.global_nz = 4;
+    probe_grid.lx = 4.0;
+    probe_grid.ly = 4.0;
+    probe_grid.lz = 4.0;
+    alouette::OutputSeries probe(probe_dir, "extent", probe_grid,
+                                 alouette::Runtime::mpi_comm());
+    alouette::Field<double> full("full", 4, 4, 4);
+    alouette::Field<double> short_z("short_z", 4, 4, 2);
+    probe.add("full", full);
+    bool refused = false;
+    std::string message;
+    try {
+      probe.add("short_z", short_z);
+    } catch (const std::invalid_argument& error) {
+      refused = true;
+      message = error.what();
+    }
+    if (!refused) {
+      std::fprintf(stderr,
+                   "FAIL: add() accepted a field with a mismatched z extent\n");
+      ++failures;
+    } else if (message.find("OutputSeries::add") == std::string::npos) {
+      std::fprintf(stderr,
+                   "FAIL: the z-extent refusal did not come from add(): %s\n",
+                   message.c_str());
+      ++failures;
+    } else if (rank == 0) {
+      std::printf("  A12: add() refused a 4x4x2 field on a 4x4x4 series (%s)\n",
+                  message.c_str());
+    }
+  }
+  if (rank == 0) {
+    std::filesystem::remove_all(dir + "_extent");
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
 
   if (rank == 0) {
     const std::string body = slurp(frame);

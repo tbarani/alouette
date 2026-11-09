@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -125,6 +126,39 @@ double sig_diff(const Sig& a, const Sig& b) {
     worst = std::max(worst, d[i] / scale);
   }
   return worst;
+}
+
+/**
+ * \brief Refuse a save that did not land atomically at `path`.
+ *
+ * A09 of the 2026-11-09 audit: the writer creates `path + ".tmp"`, closes
+ * every handle, and renames the temporary over `path`. A successful save must
+ * therefore leave the destination in place and NO temporary behind. The
+ * filesystem is shared by the ranks, so every rank observes the same files.
+ *
+ * \param path  The checkpoint path that was just written.
+ * \param label The scenario, for the message.
+ * \return 0 when the destination exists and no `.tmp` remains, 1 otherwise.
+ */
+int check_atomic_artifacts(const std::string& path, const char* label) {
+  const std::string tmp = path + ".tmp";
+  bool ok = true;
+  if (!std::filesystem::exists(path)) {
+    std::fprintf(stderr, "FAIL: %s: %s was not written\n", label,
+                 path.c_str());
+    ok = false;
+  }
+  if (std::filesystem::exists(tmp)) {
+    std::fprintf(stderr, "FAIL: %s: the temporary %s was left behind\n",
+                 label, tmp.c_str());
+    ok = false;
+  }
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  if (ok && rank == 0) {
+    std::printf("  %s: %s exists, no .tmp remains\n", label, path.c_str());
+  }
+  return ok ? 0 : 1;
 }
 
 // Advance `s` from the deterministic IC by `steps` steps.
@@ -294,6 +328,11 @@ int worker_self(const std::string& path) {
     alouette::StabilizedSemiImplicit half(grid, model, kDt);
     advance_from_ic(half, kHalf);
     half.save_checkpoint(path);
+    // A09: the save lands at `path` and leaves no temporary behind.
+    const int atomic = check_atomic_artifacts(path, "self");
+    if (atomic != 0) {
+      return 1;
+    }
   }
   restarted.load_checkpoint(path);
   for (int n = 0; n < kSteps - kHalf; ++n) {
@@ -321,6 +360,56 @@ int worker_read(const std::string& path) {
   return report_restart_match(ref, restarted, "cross-np read",
                               "checkpoint.crossnp.maxdiff",
                               "checkpoint.crossnp.byte_equal");
+}
+
+// Scenario (A09 of the 2026-11-09 audit): save over an existing valid file.
+// The second save must replace the destination atomically (no .tmp left), and
+// loading it must reproduce the SECOND state, not the first.
+int worker_overwrite(const std::string& path) {
+  alouette::generated::FreeEnergy_double_well_ch model;
+  alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+  alouette::StabilizedSemiImplicit s(grid, model, kDt);
+  advance_from_ic(s, kHalf);
+  s.save_checkpoint(path);
+  const Sig first = measure(s);
+  int rc = check_atomic_artifacts(path, "first save");
+
+  for (int n = 0; n < kHalf; ++n) {
+    s.step();
+  }
+  s.save_checkpoint(path);
+  const Sig second = measure(s);
+  rc |= check_atomic_artifacts(path, "overwrite");
+
+  alouette::StabilizedSemiImplicit loaded(grid, model, kDt);
+  loaded.load_checkpoint(path);
+  const Sig reloaded = measure(loaded);
+  const double diff = sig_diff(second, reloaded);
+  const long long bad = slab_byte_diff(s, loaded);
+
+  int rc_all = 0;
+  MPI_Allreduce(&rc, &rc_all, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+  if (rank0() == 0) {
+    std::printf("  overwrite: t=%.17g (first) -> %.17g (second) -> %.17g "
+                "(reloaded), maxdiff=%.3e, bytes_differing=%lld\n",
+                first.time, second.time, reloaded.time, diff, bad);
+  }
+  int verdict = 0;
+  if (rank0() == 0) {
+    verdict |= gold::check("overwrite.second_time", second.time,
+                           static_cast<double>(2 * kHalf) * kDt, 1e-12);
+    verdict |= gold::check_abs("overwrite.reload_maxdiff", diff, 0.0, 1e-12);
+    verdict |= gold::check_abs("overwrite.reload_byte_equal",
+                               static_cast<double>(bad), 0.0, 0.0);
+    if (!(second.time > first.time)) {
+      std::fprintf(stderr,
+                   "FAIL: the second save did not advance the checkpoint\n");
+      verdict |= 1;
+    }
+  }
+  int verdict_all = 0;
+  MPI_Allreduce(&verdict, &verdict_all, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+  return rc_all | verdict_all;
 }
 
 // Scenario: write a checkpoint at the halfway point (used to feed worker_read
@@ -708,6 +797,8 @@ int main(int argc, char** argv) {
       rc = worker_read(path);
     } else if (mode == "write") {
       rc = worker_write(path);
+    } else if (mode == "overwrite") {
+      rc = worker_overwrite(path);
     } else if (mode == "badgrid") {
       rc = worker_badgrid(path);
     } else if (mode == "wrongmodel") {
@@ -730,6 +821,7 @@ int main(int argc, char** argv) {
   const std::string ckpt_self1 = "ckpt_self_np1.h5";
   const std::string ckpt_self4 = "ckpt_self_np4.h5";
   const std::string ckpt_w4 = "ckpt_written_np4.h5";
+  const std::string ckpt_overwrite = "ckpt_overwrite.h5";
 
   auto run = [&](int np, const std::string& mode, const std::string& path,
                  bool oversubscribe) {
@@ -751,6 +843,9 @@ int main(int argc, char** argv) {
   // Cross-np: write on 4 ranks, read on 1.
   ok &= run(4, "write", ckpt_w4, false);
   ok &= run(1, "read", ckpt_w4, false);
+  // A09: a save over an existing valid file replaces it atomically, and the
+  // reloaded state is the NEW one.
+  ok &= run(1, "overwrite", ckpt_overwrite, false);
   ok &= run(1, "badgrid", ckpt_w4, false);
   // Transactional refusals (audit F08/F09): each case corrupts, or mismatches,
   // a checkpoint and requires a clean refusal with the solver state byte-identical
@@ -768,8 +863,9 @@ int main(int argc, char** argv) {
 
   if (ok) {
     std::printf("PASS: checkpoint/restart (byte-exact at np=1 and np=4, "
-                "portable across rank counts, mismatched grids refused, "
-                "malformed files refused transactionally)\n");
+                "portable across rank counts, atomic writes with no .tmp "
+                "left behind, mismatched grids refused, malformed files "
+                "refused transactionally)\n");
   } else {
     std::fprintf(stderr, "FAIL: checkpoint/restart\n");
   }

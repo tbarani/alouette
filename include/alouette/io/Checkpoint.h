@@ -41,10 +41,16 @@ struct CheckpointInfo {
  * COLLECTIVE over `mpi_comm` (pass Runtime::mpi_comm(); nullptr means
  * MPI_COMM_WORLD): every rank must call it, including ranks that own no cells.
  *
+ * The write is ATOMIC at `path` (A09 of the 2026-11-09 audit): the file is
+ * created at `path + ".tmp"`, every handle is closed with a refusing close,
+ * and only after a barrier does rank 0 rename the temporary over `path`. An
+ * interrupted save therefore leaves the previous checkpoint intact, and a
+ * close or rename failure is refused on every rank.
+ *
  * `grid` describes the decomposition -- use output_grid(solver.grid()), never
  * a grid you built yourself (the integrator works on a copy).
  *
- * \param path     Destination file, created or truncated.
+ * \param path     Destination file, replaced atomically on success.
  * \param grid     The decomposition to record; see the note above.
  * \param fields   This rank's local slabs: at least one, all one shape.
  * \param time     Simulation time to store alongside the state.
@@ -53,7 +59,10 @@ struct CheckpointInfo {
  * \throws std::invalid_argument If `fields` is empty, a global extent is not
  *         positive, a field pointer is null, the fields do not share one slab
  *         shape, or the local slab does not fit the global grid.
- * \throws std::runtime_error If HDF5 fails (file, attribute or dataset).
+ * \throws std::runtime_error If HDF5 fails (file, attribute or dataset), a
+ *         handle close fails, or the final rename fails. The close and rename
+ *         refusals are coordinated: every rank throws the first failing
+ *         rank's message.
  */
 void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,

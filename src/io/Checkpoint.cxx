@@ -7,6 +7,7 @@
  */
 #include "alouette/io/Checkpoint.h"
 
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 
 #include <hdf5.h>
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -55,8 +57,8 @@ void check(herr_t status, const std::string& what) {
 // RAII for an HDF5 handle. The closer is supplied explicitly because HDF5 needs
 // a different one per kind (H5Fclose for files, H5Sclose for dataspaces,
 // H5Pclose for property lists, H5Aclose for attributes, H5Tclose for types,
-// H5Oclose for objects) -- a generic "close by id" silently does the wrong
-// thing for a file or a dataspace.
+// H5Oclose for objects): a generic "close by id" silently does the wrong thing
+// for a file or a dataspace.
 class H5Id {
  public:
   H5Id() = default;
@@ -79,6 +81,32 @@ class H5Id {
     return *this;
   }
   hid_t get() const { return id_; }
+
+  /**
+   * \brief Close the handle explicitly and refuse a FAILED close.
+   *
+   * A dataset or file close can fail while flushing (A09 of the 2026-11-09
+   * audit). The no-argument close used by the destructor cannot throw, so
+   * callers that must know about a failure call this one: the id is released
+   * BEFORE the closer runs, so the destructor cannot close it twice after a
+   * refusal.
+   *
+   * \param what The operation, for the refusal message.
+   * \throws std::runtime_error If the closer reports failure.
+   */
+  void close(const char* what) {
+    if (id_ >= 0 && closer_ != nullptr) {
+      const hid_t id = id_;
+      const auto closer = closer_;
+      id_ = -1;
+      closer_ = nullptr;
+      if (closer(id) < 0) {
+        fail(what);
+      }
+    }
+  }
+
+  /// The no-throw backstop for early-exit paths.
   void close() {
     if (id_ >= 0 && closer_ != nullptr) {
       closer_(id_);
@@ -318,6 +346,9 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
                       const std::string& model, void* mpi_comm) {
   MPI_Comm comm = as_comm(mpi_comm);
+  // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
+  // helpers take the house's opaque communicator, which must not be null.
+  void* const opaque_comm = reinterpret_cast<void*>(comm);
 
   // F07 INTERPLAY. Every refusal in this function is decided from the CALLER's
   // own fields and grid -- the empty-fields check, the null-field checks, the
@@ -367,9 +398,13 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
             H5Pclose);
   check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
         "enable parallel file access");
-  H5Id file(require(H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
+  // A09 (the 2026-11-09 audit): never truncate the destination in place. The
+  // previous recovery point survives an interrupted save because the new file
+  // is written to a sibling temporary and renamed over `path` at the end.
+  const std::string tmp = path + ".tmp";
+  H5Id file(require(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
                               fapl.get()),
-                    "create " + path),
+                    "create " + tmp),
             H5Fclose);
 
   // ---- metadata, as attributes on the root group ------------------------
@@ -420,6 +455,50 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
     check(H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                    dxpl.get(), buf),
           "write a dataset");
+    // A09 (the 2026-11-09 audit): close each dataset explicitly and refuse a
+    // failed flush. The guard reduces a one-rank failure BEFORE the next
+    // iteration's collective H5Dcreate2.
+    const std::string close_what =
+        "close dataset " + field_dataset(static_cast<int>(a));
+    core::collective_guard(opaque_comm, "write_checkpoint",
+                           [&] { dset.close(close_what.c_str()); });
+  }
+
+  // A09 (the 2026-11-09 audit): close the file explicitly and refuse a failed
+  // flush. H5Fclose on a collectively opened file is itself collective, so a
+  // one-rank failure is reduced here before anything else happens.
+  core::collective_guard(opaque_comm, "write_checkpoint",
+                         [&] { file.close("close the checkpoint file"); });
+
+  // Only after EVERY rank has closed the file may the temporary replace the
+  // destination.
+  MPI_Barrier(comm);
+
+  // Rank 0 renames, and the verdict is reduced so every rank throws the same
+  // refusal when the rename fails.
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  bool renamed = true;
+  std::string rename_error;
+  try {
+    if (rank == 0) {
+      std::error_code ec;
+      std::filesystem::rename(tmp, path, ec);
+      if (ec) {
+        renamed = false;
+        rename_error = "write_checkpoint: cannot rename " + tmp + " to " +
+                       path + ": " + ec.message();
+      }
+    }
+  } catch (const std::exception& error) {
+    renamed = false;
+    rename_error =
+        std::string("write_checkpoint: the rename failed: ") + error.what();
+  }
+  const std::string rename_failure =
+      core::collective_failure(renamed, rename_error, opaque_comm);
+  if (!rename_failure.empty()) {
+    throw std::runtime_error(rename_failure);
   }
 }
 
