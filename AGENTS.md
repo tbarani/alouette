@@ -32,17 +32,27 @@ microstructure input (the Mérope path, pre-M5) is implemented, gated and bound 
 the OPTIONAL MFront/MGIS interface) is implemented and gated (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and gated (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 166/166 in the default tree (the
+`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 188/188 in the default tree (the
 two-phase default: the 135 base entries + the six M6 gates + the five 2026-10-18 audit-fix
 gates + the seven fission-gas gates (merged from `aagesen-uo2`) + the seven SLOTH-coupling
 gates -- the S0 plumb pair `t.communicator_isolation`/`t.coordinated_refusal`, the S0 ABI pair
 `t.abi`/`t.abi_guard_pairing`, the S1 `t.offline_batch`, the S3 `t.monotone_schedule`, the
 S3a `t.abi_v2` -- plus the six fission-gas stage-5 gates `three_d` /
-`rank_invariance_{1,2,4}` / `checkpoint` / `cli`; the MGIS entries do not exist under
+`rank_invariance_{1,2,4}` / `checkpoint` / `cli` -- plus the 22 r2c gates from 2026-11-09,
+`docs/DESIGN_R2C.md`; the MGIS entries do not exist under
 `ALOUETTE_WITH_MGIS=OFF`). The MGIS tree (`ALOUETTE_WITH_MGIS=ON`, a separate
-`build-mgis/`) was re-configured, rebuilt and re-run at the 2026-10-30 merges:
-**172/172** (123 serial + 49 mpi; the 166 plus the six MGIS gates). Zero
+`build-mgis/`) was re-configured, rebuilt and re-run after the r2c default flip:
+**194/194** (134 serial + 60 mpi; the 188 plus the six MGIS gates). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
+
+- **2026-11-09: the FFT backend default is r2c** (the Hermitian half spectrum,
+  `docs/DESIGN_R2C.md`, commits `b88e7be` + `ba0291b`). `FftKind::R2C` halves the spectral
+  box along x (`Nx/2+1` stored modes); c2c is one flag away (`--fft c2c` / `fft="c2c"` /
+  trailing `FftKind::C2C`). Measured on FFT-dominated runs: 1.4-1.8x faster wall at OMP=4
+  and 2.2-2.4x at OMP=1 (np=1/4), RSS -10..-35%, results identical at printed precision.
+  The byte-stable contracts (`t.monotone_schedule`'s ALOUETTE-MONO-1 archive, the frozen
+  C ABI v2 coupling path) are pinned to c2c explicitly. See the FFT gotchas below for the
+  heFFTe r2c input-clobber warning.
 
 - **The SLOTH multiscale coupling IS on this branch now**: merged from
   `sloth-coupling` on 2026-10-30 (`a82a077`) -- the frozen C ABI
