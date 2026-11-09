@@ -66,7 +66,12 @@ class ThermalCell {
    *                       buffer sizing; the fixed point, the operator and
    *                       the physics are identical.
    * \throws std::invalid_argument On non-positive extents, on a non-finite
-   *         explicit lambda_ref, or on a multi-axis decomposition (v1).
+   *         explicit lambda_ref, on a lambda_voxels voxel that is not
+   *         positive and finite, or on a multi-axis decomposition (v1). The
+   *         voxel refusal (A05 of the 2026-11-09 audit) is decided from
+   *         THIS rank's data and coordinated through
+   *         core::collective_failure: every rank throws the first failing
+   *         rank's message. It applies with an explicit lambda_ref too.
    * \throws std::runtime_error On a lambda_voxels slab mismatch: the check
    *         reads THIS rank's extents, so the refusal is coordinated through
    *         core::collective_failure before the first reduction: every rank

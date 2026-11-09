@@ -298,6 +298,20 @@ void StabilizedSemiImplicit::step() {
 }
 
 void StabilizedSemiImplicit::advance(double h, double t) {
+  // A06 (the 2026-11-09 audit): the same predicate as the constructor and
+  // set_dt. `h <= 0` alone accepts +inf, and `!(h > 0)` alone accepts NaN
+  // (all NaN comparisons are false). `h` scales every update and `t` feeds
+  // the manufactured source, so one bad call silently corrupts every field.
+  // The clock is NOT touched here: advance is the low-level stage primitive,
+  // step() is the clock-advancing one.
+  if (!(h > 0.0) || !std::isfinite(h)) {
+    throw std::invalid_argument(
+        "StabilizedSemiImplicit::advance: h must be positive and finite");
+  }
+  if (!std::isfinite(t)) {
+    throw std::invalid_argument(
+        "StabilizedSemiImplicit::advance: t must be finite");
+  }
   forward_state();
   compute_nhat(t);
   // t is the stage START. apply_update also receives it so a corrector can

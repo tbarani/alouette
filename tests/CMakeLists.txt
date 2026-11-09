@@ -223,6 +223,16 @@ set_tests_properties(test_abm PROPERTIES TIMEOUT 300)
 alouette_add_pf_test(test_abm_lyapunov)
 set_tests_properties(test_abm_lyapunov PROPERTIES TIMEOUT 900)
 
+# A06 (the 2026-11-09 audit): the public stage primitive advance(h, t)
+# refuses NaN/zero/negative/infinite steps and a non-finite stage time, and a
+# refused call leaves the fields BIT-IDENTICAL; a valid call integrates
+# without moving the clock (step() owns the clock).
+add_executable(test_advance_contract test_advance_contract.cxx)
+target_link_libraries(test_advance_contract PRIVATE alouette_core)
+add_dependencies(test_advance_contract alouette_core)
+add_test(NAME advance.contract COMMAND test_advance_contract)
+set_tests_properties(advance.contract PROPERTIES TIMEOUT 60)
+
 # --- Checkpoint / restart (M2) ----------------------------------------------
 # The test is its own driver: it shells out to mpirun at np=1 and np=4, because
 # a cross-rank-count restart cannot be checked inside one MPI job (an np=4 job
@@ -991,6 +1001,28 @@ add_test(NAME m4.iterate_mean_guard COMMAND test_m4_iterate_guards mean)
 add_test(NAME m4.iterate_curl_guard COMMAND test_m4_iterate_guards curl)
 set_tests_properties(m4.iterate_mean_guard m4.iterate_curl_guard
   PROPERTIES TIMEOUT 300)
+
+# A05 (the 2026-11-09 audit): a non-physical conductivity voxel is refused at
+# construction, also when an explicit positive lambda_ref would have hidden it
+# from the midpoint test. `negative` and `zero` are uniform fields, `nan` is
+# one NaN voxel, and `nan-mpi` plants the NaN on rank 1 only: the scan is
+# rank-local data, so every rank must throw the byte-identical message before
+# the constructor's first reduction (LABELS mpi, bounded TIMEOUT turns a
+# missing coordination into a FAIL).
+add_executable(test_m4_lambda_refusals test_m4_lambda_refusals.cxx)
+target_link_libraries(test_m4_lambda_refusals PRIVATE alouette_core)
+add_dependencies(test_m4_lambda_refusals alouette_core)
+add_test(NAME m4.rejects_negative_lambda
+  COMMAND test_m4_lambda_refusals negative)
+add_test(NAME m4.rejects_zero_lambda COMMAND test_m4_lambda_refusals zero)
+add_test(NAME m4.rejects_nan_lambda COMMAND test_m4_lambda_refusals nan)
+add_test(NAME m4.rejects_nan_lambda_mpi
+  COMMAND ${ALOUETTE_MPIRUN} -np 2
+          $<TARGET_FILE:test_m4_lambda_refusals> nan-mpi)
+set_tests_properties(m4.rejects_negative_lambda m4.rejects_zero_lambda
+  m4.rejects_nan_lambda PROPERTIES TIMEOUT 60)
+set_tests_properties(m4.rejects_nan_lambda_mpi PROPERTIES TIMEOUT 60
+  LABELS mpi)
 
 # --- the M5 gates (docs/DESIGN_M5_ELASTICITY.md sec 6) ----------------------
 # The laminate family: the exact closed form (zero interface corrections,

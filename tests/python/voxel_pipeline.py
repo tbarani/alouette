@@ -868,6 +868,35 @@ def run_contract():
                   "a global array of the wrong shape is refused, naming both "
                   "shapes",
                   msg_all=("(1,64,32)", "(1,64,64)"), normalize=True)
+
+    # A05 (the 2026-11-09 audit): a non-physical voxel conductivity is
+    # refused at construction, also when an explicit positive lambda_ref
+    # would have hidden it from the midpoint test. The C++ scan is rank-local
+    # and coordinated, so the binding sees one ValueError naming the first
+    # bad voxel of the first failing rank. At np=1 the global (0,0,0) voxel
+    # is local (0,0,0).
+    negative = np.full((NZ, NY, NX), -2.0, dtype=np.float64)
+    expect_raises(ValueError,
+                  lambda: alouette.ThermalCell(grid, negative,
+                                               lambda_ref=2.0),
+                  "a uniform lambda = -2 is refused even with lambda_ref=2",
+                  msg_all=("lambda_voxels(0, 0, 0)",
+                           "not positive and finite"))
+    zero_lam = np.zeros((NZ, NY, NX), dtype=np.float64)
+    expect_raises(ValueError,
+                  lambda: alouette.ThermalCell(grid, zero_lam,
+                                               lambda_ref=2.0),
+                  "a uniform lambda = 0 is refused",
+                  msg_all=("lambda_voxels(0, 0, 0)",
+                           "not positive and finite"))
+    nan_lam = np.full((NZ, NY, NX), 2.0, dtype=np.float64)
+    nan_lam[0, 0, 0] = np.nan
+    expect_raises(ValueError,
+                  lambda: alouette.ThermalCell(grid, nan_lam,
+                                               lambda_ref=2.0),
+                  "a single NaN lambda voxel is refused",
+                  msg_all=("lambda_voxels(0, 0, 0)",
+                           "not positive and finite"))
     check_np_extent_refusal()
 
     # ---- 10. the laminate pipeline: both directions, both contrasts -------

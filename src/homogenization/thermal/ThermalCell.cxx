@@ -47,6 +47,41 @@ constexpr int kTagLastSlice = 101;
 constexpr int kTagFirstSlice = 102;
 
 /**
+ * \brief The first voxel of the local slab that is not positive and finite,
+ *        as a refusal message, or `""` when every voxel is physical.
+ *
+ * A05 (the 2026-11-09 audit): `global_minmax` cannot make this check. Every
+ * comparison against NaN is false, so a NaN voxel is silently excluded from
+ * the extents, and a mostly-negative field can still produce a positive
+ * midpoint. An explicit `lambda_ref` bypasses the midpoint test entirely.
+ * The scan is the `IsotropicLaw::check_positive_finite` standard, applied to
+ * the scalar cell.
+ *
+ * \param voxels The per-voxel conductivity (this rank's local slab).
+ * \return The refusal message naming the first bad voxel, or `""`.
+ */
+std::string first_non_physical_voxel(const Field<double>& voxels) {
+  for (int k = 0; k < voxels.extent(2); ++k) {
+    for (int j = 0; j < voxels.extent(1); ++j) {
+      for (int i = 0; i < voxels.extent(0); ++i) {
+        const double value = voxels.host(i, j, k);
+        // `!(value > 0.0)` catches NaN (every comparison is false), zero and
+        // negative values in one expression; `!isfinite` catches +inf, which
+        // is > 0.
+        if (!(value > 0.0) || !std::isfinite(value)) {
+          return "ThermalCell: lambda_voxels(" + std::to_string(i) + ", " +
+                 std::to_string(j) + ", " + std::to_string(k) + ") = " +
+                 std::to_string(value) +
+                 " is not positive and finite (a non-physical conductivity "
+                 "is a loud refusal, not a NaN that propagates into lambda*)";
+        }
+      }
+    }
+  }
+  return "";
+}
+
+/**
  * \brief The conductance of one bond: the face rule applied to the two voxels
  *        the bond joins.
  *
@@ -240,6 +275,20 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
           std::to_string(ny_) + ", " + std::to_string(nz_) + ")");
     }
   });
+
+  // A05 (the 2026-11-09 audit): refuse a non-physical conductivity voxel
+  // BEFORE the first reduction (global_minmax). The scan reads THIS rank's
+  // data, so the verdict is reduced through core::collective_failure and
+  // every rank throws the SAME std::invalid_argument. It runs
+  // unconditionally: an explicit positive lambda_ref does not make a
+  // negative, zero or NaN voxel physical.
+  const std::string local_bad_lambda =
+      first_non_physical_voxel(lambda_voxels);
+  const std::string lambda_refusal = core::collective_failure(
+      local_bad_lambda.empty(), local_bad_lambda, mpi_comm_);
+  if (!lambda_refusal.empty()) {
+    throw std::invalid_argument(lambda_refusal);
+  }
 
   // The operator's own grid: the GLOBAL extents (physical wave numbers) plus
   // this rank's global-mode offsets. The Green operator reads global modes at

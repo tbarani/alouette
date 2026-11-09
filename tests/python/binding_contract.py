@@ -33,7 +33,11 @@ C++ contract, not "what the code printed last time":
   - A04 (the 2026-11-09 audit): `Model.derived_field` refuses a
     model/solver field-count mismatch with ValueError BEFORE the model
     kernel indexes the supplied vector: pre-fix it read past the end and
-    SIGSEGV'd the interpreter (so this case must run in-process).
+    SIGSEGV'd the interpreter (so this case must run in-process);
+  - A06 (the 2026-11-09 audit): `advance(h, t)` refuses a non-positive,
+    NaN or infinite step and a non-finite stage time with ValueError, and a
+    refused call leaves the fields and the clock bit-identical (the same
+    predicate the constructor and set_dt use).
 
 THE ZERO-COPY PROOF CARRIES ITS OWN NEGATIVE CONTROL. `v += 0.25` writes
 through the view and the companion assertion reads the SOLVER's state
@@ -373,6 +377,30 @@ expect_raises(ValueError, lambda: _gp.derived_field("mu", solver),
               msg_all=("gp_fixture", "declares 2 field(s)",
                        "carries 1 field(s)"))
 del _gp
+
+# --- 11c. A06: advance() refuses an invalid stage step, state untouched -----
+# advance(h, t) is the public low-level stage primitive (bound here); h scales
+# every update and t feeds the manufactured source. NaN comparisons are false,
+# so the predicate must be `!(h > 0) || !isfinite(h)` (the constructor and
+# set_dt precedent), and a non-finite t is refused too. A refused call must
+# leave the fields and the clock untouched.
+_state_before_advance = np.array(solver.field(0))  # a copy: the view is live
+_time_before_advance = solver.time()
+for _label, _h, _t in (
+        ("advance(NaN, 0)", float("nan"), 0.0),
+        ("advance(0, 0)", 0.0, 0.0),
+        ("advance(-0.01, 0)", -0.01, 0.0),
+        ("advance(0.01, NaN)", DT, float("nan")),
+        # The whole predicate, not only the mandated four values.
+        ("advance(+inf, 0)", float("inf"), 0.0),
+        ("advance(0.01, +inf)", DT, float("inf")),
+):
+    expect_raises(ValueError, lambda h=_h, t=_t: solver.advance(h, t),
+                  _label + " raises ValueError")
+    check(np.array_equal(solver.field(0), _state_before_advance) and
+          solver.time() == _time_before_advance,
+          _label + " leaves the state and the clock bit-identical",
+          "time {0} -> {1}".format(_time_before_advance, solver.time()))
 
 # --- 12a. strict finalize() refuses while objects are live ------------------
 refused = expect_raises(RuntimeError, alouette.finalize,

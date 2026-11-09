@@ -245,14 +245,23 @@ class StabilizedSemiImplicit {
   /**
    * \brief One update of size `h` at physical time `t`.
    *
-   * step() calls this `substeps()` times with h = dt/substeps. Not virtual:
-   * the scheme-specific part is `apply_update`.
+   * This is the LOW-LEVEL stage primitive: it advances the state by `h` and
+   * does NOT move the clock (`time()` is unchanged afterwards). step() is
+   * the clock-advancing entry point: it calls this `substeps()` times with
+   * h = dt/substeps and then advances the clock by dt(). A direct caller
+   * owns the clock bookkeeping.
    *
-   * \param h Length of this update.
+   * Not virtual: the scheme-specific part is `apply_update`.
+   *
+   * \param h Length of this update; must be positive and finite.
    * \param t Physical time at which the manufactured source is evaluated.
    *          This is the stage START; the stage END is t + h, and t is handed
    *          on to apply_update for schemes that need the endpoint (the ABM
-   *          corrector does; see AdamsBashforthMoulton).
+   *          corrector does; see AdamsBashforthMoulton). Must be finite.
+   * \throws std::invalid_argument If `h` is not positive and finite, or `t`
+   *         is not finite. Both are validated before anything is transformed,
+   *         so a refused call leaves the state and the clock untouched (A06
+   *         of the 2026-11-09 audit).
    */
   void advance(double h, double t);
 
