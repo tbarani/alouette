@@ -114,10 +114,19 @@ class ThermalCell {
   /**
    * \brief Run the fixed-point iteration to tolerance.
    *
+   * The monitor `eta` measures the divergence of the flux ONLY. It is
+   * evaluated before the projection (the k = 0 mean pin) has acted, so a
+   * caller-seeded iterate that is divergence-free but carries a wrong mean
+   * or a curl-incompatible mode can satisfy it. The convergence exit is
+   * therefore permitted only from the first PROJECTED iterate: a genuinely
+   * converged seed costs one extra iteration, and the converged answer is
+   * unchanged (the 2026-11-09 audit, A01).
+   *
    * \param max_iter  Maximum outer iterations.
    * \param eta_tol   Convergence tolerance on the monitor eta (dimensionless;
    *                  see the design note's section 3(c)).
-   * \return true if the monitor reached eta_tol within max_iter.
+   * \return true if the monitor reached eta_tol within max_iter, from a
+   *         projected iterate.
    */
   bool solve(int max_iter, double eta_tol);
 
@@ -129,6 +138,13 @@ class ThermalCell {
 
   /**
    * \brief Last monitored eta (after the last solve()).
+   *
+   * The monitor is measured BEFORE the last projection step. On the
+   * non-converged (budget-exhausted) return it is therefore NOT the residual
+   * of the field `solve()` returns: it is only ever valid for the iterate
+   * it measured. The reported lambda* and mean current DO describe the
+   * returned field (the 2026-11-09 audit, A02).
+   *
    * \return The convergence monitor's final value.
    */
   double residual() const { return residual_; }

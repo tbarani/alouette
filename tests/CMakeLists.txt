@@ -976,6 +976,22 @@ set_tests_properties(m4.rank_invariance_4 PROPERTIES
 # converged=no, so it FAILS this gate, not merely its tolerance.
 alouette_add_m4_gate(test_m4_anisotropic_monitor)
 
+# A01 (the 2026-11-09 audit): the pre-projection monitor may not declare
+# convergence. Both seeds are DIVERGENCE-FREE (eta == 0 at it = 0) yet wrong:
+# `mean` seeds gradient(0) = 2E (the doubled mean reported effective(0,0) = 4
+# instead of 2) and `curl` seeds E + 0.1 sin(2 pi y/L) e_x (a
+# curl-incompatible mode the monitor cannot see). One binary, two entries;
+# the `iterations() >= 2` assertion is the guard's direct pin.
+add_executable(test_m4_iterate_guards test_m4_iterate_guards.cxx)
+target_link_libraries(test_m4_iterate_guards PRIVATE alouette_core)
+add_dependencies(test_m4_iterate_guards alouette_core)
+target_include_directories(test_m4_iterate_guards PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m4.iterate_mean_guard COMMAND test_m4_iterate_guards mean)
+add_test(NAME m4.iterate_curl_guard COMMAND test_m4_iterate_guards curl)
+set_tests_properties(m4.iterate_mean_guard m4.iterate_curl_guard
+  PROPERTIES TIMEOUT 300)
+
 # --- the M5 gates (docs/DESIGN_M5_ELASTICITY.md sec 6) ----------------------
 # The laminate family: the exact closed form (zero interface corrections,
 # sec 3(b) v3 -- the voxel-centered sampling), the teeth (the free-entry face
@@ -997,6 +1013,32 @@ add_test(NAME m5.monitor_equilibrium COMMAND test_m5_laminate monitor)
 set_tests_properties(m5.laminate_exact m5.laminate_teeth
   m5.antiplane_reduction m5.monitor_equilibrium
   PROPERTIES TIMEOUT 300)
+
+# A01/A02 (the 2026-11-09 audit): the two mechanics-driver guards, checked
+# against the two-layer `lambda/mu in {1,4}` laminate (exact C*_xxxx = 24/5
+# under the unit xx load; the derivation is in the test headers).
+#   * m5.iterate_mean_guard: a divergence-free seed with the WRONG mean
+#     (strain == 0) used to satisfy eta == 0 at it = 0; both solve() and
+#     solve_newton() must project before declaring convergence.
+#   * m5.mean_stress_consistent: on the budget-exhausted return (and with
+#     max_iter == 0) the reported mean stress must equal the volume average
+#     of C(x):strain() from the RETURNED strain, to 1e-14.
+add_executable(test_m5_iterate_guards test_m5_iterate_guards.cxx)
+target_link_libraries(test_m5_iterate_guards PRIVATE alouette_core)
+add_dependencies(test_m5_iterate_guards alouette_core)
+target_include_directories(test_m5_iterate_guards PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.iterate_mean_guard COMMAND test_m5_iterate_guards)
+set_tests_properties(m5.iterate_mean_guard PROPERTIES TIMEOUT 300)
+
+add_executable(test_m5_mean_stress_consistent
+  test_m5_mean_stress_consistent.cxx)
+target_link_libraries(test_m5_mean_stress_consistent PRIVATE alouette_core)
+add_dependencies(test_m5_mean_stress_consistent alouette_core)
+target_include_directories(test_m5_mean_stress_consistent PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME m5.mean_stress_consistent COMMAND test_m5_mean_stress_consistent)
+set_tests_properties(m5.mean_stress_consistent PROPERTIES TIMEOUT 300)
 
 # The M5 rank invariance (the m4.rank_invariance pattern): the PLAIN scheme
 # at a FIXED iteration count is bit-identical across np -- the k = 0-owner

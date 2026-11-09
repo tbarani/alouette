@@ -38,6 +38,15 @@ namespace {
 /// is the design default for the shared accelerator).
 constexpr int kAndersonM = 5;
 
+/// A01 (the 2026-11-09 audit): the monitor is evaluated BEFORE the
+/// projection (`apply_operator_with_E_mode()`), so the iterate at `it == 0`
+/// is the CALLER's seed. A seed can be divergence-free yet carry a wrong mean
+/// or a curl-incompatible mode: `eta <= eta_tol` alone is then not
+/// sufficient. The convergence exit is therefore permitted only from the
+/// first PROJECTED iterate. A genuinely converged seed costs one extra
+/// iteration; the converged answer is unchanged.
+constexpr int kFirstProjectedIteration = 1;
+
 /// The number of normal (diagonal) components, in TFEL order (xx, yy, zz).
 constexpr int kNormalComponents = 3;
 
@@ -861,7 +870,12 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     const double eta = std::sqrt(r2) / (ntot * scale);
     residual_ = eta;
     iterations_ = it + 1;
-    if (eta <= eta_tol) {
+    // A01 (the 2026-11-09 audit): eta only measures div sigma; the mean pin
+    // and kinematic compatibility arrive with the projection below. Do not
+    // let the pre-projection monitor terminate the solve (see
+    // kFirstProjectedIteration). On the allowed exit the means below average
+    // THIS iterate's (eps, sigma) pair.
+    if (it >= kFirstProjectedIteration && eta <= eta_tol) {
       compute_means();
       return true;
     }
@@ -972,6 +986,15 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
 
   // Budget exhausted: still report what the final iterate gives (best effort,
   // solve()'s contract).
+  //
+  // A02 (the 2026-11-09 audit): the loop exits with eps_ on the NEXT iterate
+  // and sigma_ on the PREVIOUS one (with max_iter == 0, sigma_ still holds
+  // the constructor's contents). Re-evaluate the law on the returned strain
+  // first, or mean_stress() and mean_strain() describe two different states.
+  // Coordinated: a diverged state's non-finite stress on one rank must not
+  // strand its peers before the means' reductions.
+  core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton",
+                         [&] { law_->stress(eps_, sigma_); });
   compute_means();
   return false;
 }
@@ -1047,7 +1070,10 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
     const double eta = std::sqrt(r2) / (ntot * scale);
     residual_ = eta;
     iterations_ = it + 1;
-    if (eta <= eta_tol) {
+    // A01 (the 2026-11-09 audit): the same pre-projection guard as
+    // solve_newton: eta does not see the mean constraint or kinematic
+    // compatibility, which the projection below supplies.
+    if (it >= kFirstProjectedIteration && eta <= eta_tol) {
       compute_means();
       return true;
     }
@@ -1102,6 +1128,13 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   }
 
   // Budget exhausted: still report what the final iterate gives (best effort).
+  //
+  // A02 (the 2026-11-09 audit): re-evaluate the law on the returned strain
+  // before averaging: the loop's last update moved eps_ and left sigma_ on
+  // the previous iterate (with max_iter == 0, sigma_ is constructor
+  // contents). Coordinated like the converged-path constitutive calls.
+  core::collective_guard(mpi_comm_, "MechanicsCell::solve",
+                         [&] { law_->stress(eps_, sigma_); });
   compute_means();
   return false;
 }

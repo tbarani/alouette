@@ -141,10 +141,23 @@ class MechanicsCell {
   /**
    * \brief Run the fixed-point iteration to tolerance.
    *
+   * The monitor `eta` measures the divergence of the stress ONLY, and it is
+   * evaluated before the projection (the k = 0 mean pin) has acted, so a
+   * caller-seeded iterate that is divergence-free but carries a wrong mean
+   * or a curl-incompatible mode can satisfy it. The convergence exit is
+   * therefore permitted only from the first PROJECTED iterate: a genuinely
+   * converged seed costs one extra iteration, and the converged answer is
+   * unchanged (the 2026-11-09 audit, A01).
+   *
+   * On the budget-exhausted return the law is re-evaluated on the returned
+   * strain before the means are formed, so `mean_stress()` and
+   * `mean_strain()` always describe ONE state (the 2026-11-09 audit, A02).
+   *
    * \param max_iter Maximum outer iterations.
    * \param eta_tol  Convergence tolerance on the monitor eta
    *                 (dimensionless).
-   * \return true if the monitor reached eta_tol within max_iter.
+   * \return true if the monitor reached eta_tol within max_iter, from a
+   *         projected iterate.
    * \throws std::runtime_error If the constitutive law refuses THIS rank's
    *         strain data; the refusal is coordinated through
    *         core::collective_failure before the next collective, so every
@@ -170,9 +183,15 @@ class MechanicsCell {
    * Requires law.supports_tangent(); the restart discipline is the law's
    * own s0 (every stress_and_tangent call re-integrates from it).
    *
+   * The same two guards as solve(): the convergence exit is permitted only
+   * from the first projected iterate (A01 of the 2026-11-09 audit), and the
+   * budget-exhausted return re-evaluates the law on the returned strain
+   * before the means are formed (A02).
+   *
    * \param max_iter Maximum Newton steps.
    * \param eta_tol  Convergence tolerance on the same monitor as solve().
-   * \return true if the monitor reached eta_tol within max_iter.
+   * \return true if the monitor reached eta_tol within max_iter, from a
+   *         projected iterate.
    * \throws std::runtime_error If the law supports no tangent, or its
    *         tangent is not constant over the slab (the v1 scope), or a
    *         constitutive/tangent/Newton-system call refuses THIS rank's data
@@ -202,6 +221,11 @@ class MechanicsCell {
    * 1/length-dimensional in the physical bookkeeping (the M4 D6
    * amendment): tolerances are h = 1 numbers, quoted as such.
    *
+   * The monitor is measured BEFORE the last projection/update step. On the
+   * budget-exhausted return it is therefore NOT the residual of the strain
+   * `solve()` returns; the means DO describe the returned state (A02 of the
+   * 2026-11-09 audit).
+   *
    * \return The convergence monitor's final value.
    */
   double residual() const { return residual_; }
@@ -213,8 +237,11 @@ class MechanicsCell {
    *
    * One solve() writes ONE column; sweep the loads to fill the matrix.
    * Entries of other columns hold whatever an earlier solve left there --
-   * stale by design; the sweep overwrites each column. Only meaningful
-   * after a successful solve(). Globally reduced (house rule 8).
+   * stale by design; the sweep overwrites each column. Meaningful after any
+   * solve, converged or not: the non-converged return re-evaluates the law
+   * on the returned strain, so this mean and mean_strain() always describe
+   * the same state (A02 of the 2026-11-09 audit). Globally reduced (house
+   * rule 8).
    *
    * \param component The stress component (TFEL order, 0..5).
    * \return The stored mean stress.

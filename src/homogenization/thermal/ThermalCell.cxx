@@ -31,6 +31,15 @@ namespace {
 /// The AA(m) history depth (D7: five residual pairs is the design default).
 constexpr int kAndersonM = 5;
 
+/// A01 (the 2026-11-09 audit): the monitor is evaluated BEFORE the projection
+/// (`apply_operator_with_E_mode()`), so the iterate at `it == 0` is the
+/// CALLER's seed. A seed can be divergence-free yet carry a wrong mean or a
+/// curl-incompatible mode: `eta <= eta_tol` alone is then not sufficient.
+/// The convergence exit is therefore permitted only from the first PROJECTED
+/// iterate. A genuinely converged seed costs one extra iteration; the
+/// converged answer is unchanged.
+constexpr int kFirstProjectedIteration = 1;
+
 /// MPI tag of the "last slice of my slab" ring shift (see exchange_halo).
 constexpr int kTagLastSlice = 101;
 
@@ -468,7 +477,13 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     const double eta = std::sqrt(r2) / (ntot * jscale);
     residual_ = eta;
     iterations_ = it + 1;
-    if (eta <= eta_tol) {
+    // A01 (the 2026-11-09 audit): eta only measures div J; the mean pin and
+    // kinematic compatibility arrive with the projection below. Do not let
+    // the pre-projection monitor terminate the solve (see
+    // kFirstProjectedIteration). On the allowed exit the reported lambda* and
+    // mean current are recomputed below from THIS iterate, so they describe
+    // the returned field.
+    if (it >= kFirstProjectedIteration && eta <= eta_tol) {
       compute_lambda_star_and_mean_current();
       return true;
     }
@@ -521,6 +536,13 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   }
 
   // Budget exhausted: still report what the final iterate gives (best effort).
+  //
+  // A02 (the 2026-11-09 audit): `residual_` is the monitor value measured
+  // BEFORE the last `apply_operator_with_E_mode()` update. It is NOT the
+  // residual of the field returned here, and `residual()` must not be read
+  // that way: the monitor is only ever valid for the iterate it measured,
+  // which is the documented M4 convention. The lambda* and the mean current
+  // below DO describe the returned iterate.
   compute_lambda_star_and_mean_current();
   return false;
 }
