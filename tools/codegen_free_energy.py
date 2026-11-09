@@ -7,6 +7,7 @@
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -110,6 +111,95 @@ def resolve(params, value):
 
 class CodegenError(Exception):
     r"""A declaration the generator refuses, with a reason to show the user."""
+
+
+## Field names the generated translation unit already uses as C++ identifiers
+## or as expression symbols. `to_c` emits an unmapped symbol VERBATIM (that is
+## how the manufactured source's x/y/z/t reach the generated code), so a field
+## with one of those names would be rendered as the coordinate instead of
+## through its `u[a]` accessor.
+_RESERVED_FIELD_NAMES = frozenset({"x", "y", "z", "t"})
+
+## C++ keywords the emitters use as identifiers in the generated text. A field
+## named like one of them is refused rather than admitted into a declaration
+## whose generated code already means something else by that word.
+_EMITTER_KEYWORDS = frozenset({
+    "auto", "bool", "case", "class", "const", "default", "double", "else",
+    "false", "for", "if", "int", "namespace", "return", "struct", "switch",
+    "throw", "true", "void",
+})
+
+
+def validate_field_names(fields, params):
+    r"""Refuse field names the generated code cannot keep distinct.
+
+    A07 of the 2026-11-09 audit. The field list is `nonconserved + conserved`,
+    so a name in both lists used to produce two model fields mapped to the
+    same C++ expression: the generated `N[a]` writes then race over one value.
+    A name that collides with a declared parameter, with the manufactured
+    source's coordinate symbols, with SymPy's common-subexpression temporaries
+    (`x0`, `x1`, ...), or with a C++ keyword the emitter uses is refused for
+    the same reason: the generated text cannot say which one was meant.
+
+    \param fields Field names in interface order.
+    \param params Declared parameter table.
+    \raises CodegenError On a duplicate, a parameter-name collision, or a name
+            the generated text already uses.
+    """
+    seen = set()
+    for fld in fields:
+        if fld in seen:
+            raise CodegenError(
+                "the field {!r} is declared more than once (across "
+                "'nonconserved' and 'conserved', or inside one list); two "
+                "model fields would map to the same C++ expression".format(fld))
+        seen.add(fld)
+        if fld in params:
+            raise CodegenError(
+                "the field name {!r} collides with a declared parameter of the "
+                "same name; rename one of them".format(fld))
+        if fld in _RESERVED_FIELD_NAMES:
+            raise CodegenError(
+                "the field name {!r} is reserved by the generated code (the "
+                "manufactured source's coordinate symbols); choose "
+                "another".format(fld))
+        if fld in _EMITTER_KEYWORDS:
+            raise CodegenError(
+                "the field name {!r} is a C++ keyword used by the generated "
+                "code; choose another".format(fld))
+        if len(fld) > 1 and fld[0] == "x" and fld[1:].isdigit():
+            raise CodegenError(
+                "the field name {!r} collides with the generated code's "
+                "common-subexpression temporaries (x0, x1, ...); choose "
+                "another".format(fld))
+
+
+def validate_coefficients(fields, kappas, mobilities, Ss):
+    r"""Refuse a non-finite or negative kappa, mobility or stabilization.
+
+    A07 of the 2026-11-09 audit. The grand-potential path already refuses a
+    negative mobility (`parse_grand_potential_mobility`); the standard path
+    accepted one, and a negative kappa or M turns the implicit linear symbol
+    into an anti-diffusion that will run and amplify. `kappa = 0` is legal (no
+    gradient energy), negative is not.
+
+    \param fields Field names in interface order.
+    \param kappas Per-field gradient coefficients.
+    \param mobilities Per-field mobilities.
+    \param Ss Per-field stabilization coefficients.
+    \raises CodegenError On any non-finite or negative value, naming every
+            offender.
+    """
+    bad = []
+    for label, values in (("kappa", kappas), ("mobility", mobilities),
+                          ("S", Ss)):
+        for fld, value in zip(fields, values):
+            if not math.isfinite(value) or value < 0.0:
+                bad.append("{}[{}] = {!r}".format(label, fld, value))
+    if bad:
+        raise CodegenError(
+            "the kappa, mobility and S coefficients must be finite and "
+            "non-negative; got {}".format(", ".join(bad)))
 
 
 ## The composition symbol inside a phase free energy, and its conjugate.
@@ -411,10 +501,10 @@ def grand_potential_mu_partials(gp, phi_sym, c_sym):
     return {"chi": chi, "c_eq": c_eq, "partials": partials}
 
 
-def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
-                         stab, barrier_str, kappa, L_mob, mob, state="phi-c",
-                         source=None):
-    r"""Emit the `.h`/`.cxx` for a grand-potential `Model` subclass.
+def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
+                           stab, barrier_str, kappa, L_mob, mob,
+                           state="phi-c", source=None):
+    r"""Render the `.h`/`.cxx` texts for a grand-potential `Model` subclass.
 
     STATE REPRESENTATION: phi and c (Option A of the integration spec). The
     conserved field is the COMPOSITION, and mu is recovered from it pointwise:
@@ -452,7 +542,6 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
 
     with mu evaluated pointwise from (phi, c).
 
-    \param out_dir Directory the generated sources land in.
     \param name    Snake-case free-energy name.
     \param cname   Camel-case generated class name.
     \param fields  Field names in interface order.
@@ -477,6 +566,9 @@ def emit_grand_potential(out_dir, name, cname, fields, nc, ncon, gp, params,
                    selects the POINTWISE variable-mobility path.
     \param state   Only "phi-c" is implemented; kept explicit so the choice is
                    visible at the call site.
+    \return The `(header, source)` texts, in that order. Nothing is written:
+             the caller writes them, and `--check` only skips that write
+             (A07 of the 2026-11-09 audit).
     """
     if state != "phi-c":
         raise CodegenError(
@@ -1199,10 +1291,8 @@ double {cname}::chemical_potential(double phi, double c) const {{
 }}  // namespace generated
 }}  // namespace alouette
 """
-    with open(os.path.join(out_dir, f"free_energy_{name}.h"), "w") as f:
-        f.write(h)
-    with open(os.path.join(out_dir, f"free_energy_{name}.cxx"), "w") as f:
-        f.write(cpp)
+    return h, cpp
+
 
 def render_source_fn(cname, fields, source):
     r"""Emit the optional manufactured-source member (or nothing).
@@ -1335,16 +1425,15 @@ class {cname} final : public Model {{
         f.write(h)
 
 
-def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
-                derivs, kappas, mobilities, Ss, source):
-    r"""Generate the C++ implementation for one free energy.
+def render_source(name, cname, fields, nc, ncon, bulk_expr,
+                  derivs, kappas, mobilities, Ss, source):
+    r"""Render the C++ implementation text for one free energy.
 
     The derivatives are not hand-written: they come from derivs, which is
     sympy's exact differentiation of the declared free energy. The linear
     symbols are `-M_a kappa_a k^2` (non-conserved) and
     `-M_a kappa_a k^4` (conserved), matching the interface convention.
 
-    \param out_dir Directory the generated sources land in.
     \param name Snake-case free-energy name (from the JSON).
     \param cname Camel-case generated class name.
     \param fields Field names in interface order.
@@ -1356,7 +1445,9 @@ def emit_source(out_dir, name, cname, fields, nc, ncon, bulk_expr,
     \param mobilities Per-field mobilities M_a.
     \param Ss Per-field stabilization coefficients S_a.
     \param source Map of field name to a manufactured expression, or None.
-    \return None (the file is written as a side effect).
+    \return The generated `.cxx` text. Nothing is written: the caller writes
+            it, and `--check` only skips that write (A07 of the 2026-11-09
+            audit).
     """
     nf = len(fields)
 
@@ -1531,8 +1622,7 @@ namespace generated {{
 }}  // namespace generated
 }}  // namespace alouette
 """
-    with open(os.path.join(out_dir, f"free_energy_{name}.cxx"), "w") as f:
-        f.write(cpp)
+    return cpp
 
 
 def main():
@@ -1567,6 +1657,11 @@ def main():
     if not fields:
         sys.stderr.write("ERROR: free energy declares no fields.\n")
         return 1
+    try:
+        validate_field_names(fields, params)
+    except CodegenError as e:
+        sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
+        return 1
 
     # Grand-potential declarations are validated here and EMITTED ELSEWHERE --
     # the Model emission for them is not implemented yet, and refusing is the
@@ -1591,27 +1686,12 @@ def main():
         except CodegenError as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
-        if args.check:
-            sys.stdout.write(
-                "OK {}: {} phases, chi = {}\n".format(
-                    name, len(gp["phases"]), gp["chi"]))
-            if "constant" in mob:
-                sys.stdout.write("   mobility: constant {}\n".format(
-                    mob["constant"]))
-            else:
-                sys.stdout.write(
-                    "   mobility: VARIABLE, M(phi) = {} (max {})\n".format(
-                        mob["expr"], mob["max"]))
-            for pname, d in gp["phases"].items():
-                sys.stdout.write("   {}: c(mu) = {}\n".format(
-                    pname, d["c_of_mu"]))
-                sys.stdout.write("   {}: omega(mu) = {}\n".format(
-                    pname, d["omega"]))
-            return 0
 
         # The barrier is the declared phi-only part of `helmholtz`; the bulk free
         # energy is derived from the phases and the interpolation, so it must not
-        # be declared twice.
+        # be declared twice. It is checked BEFORE the --check branch: the
+        # emitter needs it, so validation must need it too (A07 of the
+        # 2026-11-09 audit).
         barrier = spec.get("helmholtz", spec.get("bulk"))
         if barrier is None:
             sys.stderr.write(
@@ -1630,13 +1710,44 @@ def main():
             stab = [resolve(params, stab_spec.get(f, params.get("S", 4.0)))
                     for f in fields]
             cname = f"FreeEnergy_{name}"
-            os.makedirs(args.out_dir, exist_ok=True)
-            emit_grand_potential(args.out_dir, name, cname, fields, nc, ncon,
-                                 gp, params, stab, barrier, kappa, L_mob, mob,
-                                 source=spec.get("source"))
-        except CodegenError as e:
+            # Render BEFORE the --check branch: the emitter is where the
+            # two-phase restrictions and the unsupported-node refusals live, so
+            # validation and emission run the same code (A07 of the 2026-11-09
+            # audit).
+            header, cpp = render_grand_potential(
+                name, cname, fields, nc, ncon, gp, params, stab, barrier, kappa,
+                L_mob, mob, source=spec.get("source"))
+        except (CodegenError, ValueError) as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
+
+        # `--check` VALIDATES AND REPORTS, and skips only the write: the texts
+        # above were produced by the same code the emitter runs.
+        if args.check:
+            sys.stdout.write(
+                "OK {}: {} phases, chi = {}\n".format(
+                    name, len(gp["phases"]), gp["chi"]))
+            if "constant" in mob:
+                sys.stdout.write("   mobility: constant {}\n".format(
+                    mob["constant"]))
+            else:
+                sys.stdout.write(
+                    "   mobility: VARIABLE, M(phi) = {} (max {})\n".format(
+                        mob["expr"], mob["max"]))
+            for pname, d in gp["phases"].items():
+                sys.stdout.write("   {}: c(mu) = {}\n".format(
+                    pname, d["c_of_mu"]))
+                sys.stdout.write("   {}: omega(mu) = {}\n".format(
+                    pname, d["omega"]))
+            return 0
+
+        os.makedirs(args.out_dir, exist_ok=True)
+        with open(os.path.join(args.out_dir,
+                               f"free_energy_{name}.h"), "w") as f:
+            f.write(header)
+        with open(os.path.join(args.out_dir,
+                               f"free_energy_{name}.cxx"), "w") as f:
+            f.write(cpp)
         return 0
 
     bulk_str = spec.get("helmholtz", spec.get("bulk"))
@@ -1653,6 +1764,11 @@ def main():
         kappas.append(resolve(params, grad.get(fld, params.get("kappa", 1.0))))
         mobilities.append(resolve(params, mob.get(fld, params.get("M", 1.0))))
         Ss.append(resolve(params, stab.get(fld, params.get("S", 4.0))))
+    try:
+        validate_coefficients(fields, kappas, mobilities, Ss)
+    except CodegenError as e:
+        sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
+        return 1
 
     syms = {fld: sp.symbols(fld, real=True) for fld in fields}
     bulk_expr = sp.sympify(bulk_str, locals=syms)
@@ -1679,11 +1795,21 @@ def main():
 
     derivs = [sp.diff(bulk_expr, syms[fld]) for fld in fields]
 
-    # `--check` VALIDATES AND REPORTS, without emitting. The grand-potential path
-    # has had this since --check was added; the plain path fell through to the
-    # emitter, which then crashed on out_dir = None (a TypeError, not a refusal).
-    # A flag that validates one declaration family and crashes on the other is a
-    # flag people learn to skip, which is worse than not having it.
+    cname = f"FreeEnergy_{name}"
+    source = spec.get("source")
+    # Render BEFORE the --check branch: unsupported SymPy nodes are refused
+    # inside the emitter (`to_c` through `render_source_fn` and the bulk
+    # density), so validation and emission must run the SAME code path (A07 of
+    # the 2026-11-09 audit). Rendering writes nothing, so --check below only
+    # skips the write.
+    try:
+        cpp = render_source(name, cname, fields, nc, ncon, bulk_expr, derivs,
+                            kappas, mobilities, Ss, source)
+    except (CodegenError, ValueError) as e:
+        sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
+        return 1
+
+    # `--check` VALIDATES AND REPORTS, and skips only the write.
     if args.check:
         sys.stdout.write(
             "OK {}: {} field(s), {} nonconserved + {} conserved\n".format(
@@ -1700,13 +1826,12 @@ def main():
                 kappas, mobilities, Ss))
         return 0
 
-    cname = f"FreeEnergy_{name}"
-    source = spec.get("source")
     os.makedirs(args.out_dir, exist_ok=True)
     emit_header(args.out_dir, name, cname, nc, ncon,
                 "true" if source else "false")
-    emit_source(args.out_dir, name, cname, fields, nc, ncon, bulk_expr,
-                derivs, kappas, mobilities, Ss, source)
+    with open(os.path.join(args.out_dir, f"free_energy_{name}.cxx"),
+              "w") as f:
+        f.write(cpp)
     return 0
 
 

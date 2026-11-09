@@ -176,9 +176,58 @@ else
   fails=$((fails + 1))
 fi
 
+# --- A07 (the 2026-11-09 audit): the STANDARD path's refusals ----------------
+# `--check` used to return before the emitter, so it accepted declarations the
+# build then refused, and its coefficient and field-name validation was weaker
+# than the grand-potential schema's. These fixtures pin the three gaps, under
+# BOTH --check and emission.
+
+# A standard (non-grand-potential) declaration with explicit coefficient maps.
+mk_standard_case() {
+  local out="$1" noncon="$2" con="$3" helm="$4" grad="$5" mob="$6"
+  cat > "$out" <<JSON
+{
+  "name": "probe_standard",
+  "nonconserved": [$noncon],
+  "conserved": [$con],
+  "parameters": {"kappa": 1.0, "M": 1.0, "S": 2.0},
+  "helmholtz": "$helm",
+  "gradient_coeff": $grad,
+  "mobility": $mob
+}
+JSON
+}
+
+# 1. An unsupported SymPy node must be refused by --check exactly as the
+#    emitter refuses it: the bulk density renders `asin` verbatim.
+mk_standard_case "$tmp/std_asin.json" "" '"phi"' "asin(phi)" \
+                 '{"phi": "kappa"}' '{"phi": "M"}'
+expect_refusal "an unsupported expression node is refused at validation" \
+               "$tmp/std_asin.json" "unsupported expression node"
+expect_emission_refusal "an unsupported expression node is refused at emission" \
+                        "$tmp/std_asin.json" "unsupported expression node"
+
+# 2. A negative kappa or mobility turns the implicit linear symbol into an
+#    anti-diffusion. Both are named in the one refusal.
+mk_standard_case "$tmp/std_negative.json" "" '"phi"' "(phi**2 - 1)**2 / 4" \
+                 '{"phi": -1}' '{"phi": -2}'
+expect_refusal "a negative kappa and mobility are refused at validation" \
+               "$tmp/std_negative.json" "finite and non-negative"
+expect_emission_refusal "a negative kappa and mobility are refused at emission" \
+                        "$tmp/std_negative.json" "finite and non-negative"
+
+# 3. The same field in both lists used to produce two model fields mapped to
+#    one C++ expression.
+mk_standard_case "$tmp/std_duplicate.json" '"phi"' '"phi"' \
+                 "(phi**2 - 1)**2 / 4" '{"phi": "kappa"}' '{"phi": "M"}'
+expect_refusal "a field declared twice is refused at validation" \
+               "$tmp/std_duplicate.json" "declared more than once"
+expect_emission_refusal "a field declared twice is refused at emission" \
+                        "$tmp/std_duplicate.json" "declared more than once"
+
 echo
 if [ "$fails" -ne 0 ]; then
   echo "FAIL: $fails refusal check(s) did not hold"
   exit 1
 fi
-echo "PASS: grand-potential codegen accepts the valid declarations and refuses all eight invalid ones"
+echo "PASS: codegen accepts the valid declarations and refuses every invalid one"
