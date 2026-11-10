@@ -165,11 +165,13 @@
 //   * the DIRECTION is filter-independent: the no-filter leg's `v_y` has the
 //     same sign as the stock leg's, and
 //   * the two legs agree to ORDER OF MAGNITUDE:
-//     `|v_no_filter - v_stock| <= 0.5 |v_stock|`. The 50% bound is
-//     pre-registered (it states "the two legs solve the same problem"), not
-//     calibrated: the measured 15.3% sits a factor 3.3 inside it, and a filter
-//     that moved the answer by more than a factor of two would not be a
-//     discretisation choice.
+//     `|v_no_filter - v_stock| <= 0.5 |v_stock|`. The 50% bound is a
+//     POST-REVIEW REPLACEMENT criterion introduced together with the measured
+//     15.3% (ora-7: it is not pre-registered, since the measurement already
+//     existed when the bound was written), with the stated rationale: the two
+//     legs solve the same problem, so a filter that moved the answer by more
+//     than a factor of two would not be a discretisation choice. The measured
+//     15.3% sits a factor 3.3 inside it.
 //
 // The sub-percent claim is not abandoned, it is deferred to a resolution that
 // can support it. A refined grid at eps/dx ~ 12 (512^2 at `thickness = 0.15`)

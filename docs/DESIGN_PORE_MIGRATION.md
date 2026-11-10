@@ -9,11 +9,13 @@ source is now `(rho_phi - b) d_t phi` with the full phase rate including `M lamb
 `M_psi` clamps `q`), which makes the `phi`-`rho` coupling restoring instead of growing (§11 item
 9); the SI drivers are re-pinned to `dt = 1e-12 s` / 4 substeps because the residual refusal is
 a fixed-time IC transient, not a step bound (§11 item 9). Verified 2026-11-10 at `d3de8b4`: all
-13 `pore_migration.*` gates green and the full default suite 217/217. **fix-10 (in the working
-tree at the time of writing, pending commit)** replaces the source's equilibrium-only slope with
+13 `pore_migration.*` gates green and the full default suite 217/217. **fix-10 (committed as
+`a4c6725`)** replaces the source's equilibrium-only slope with
 the FULL fixed-`psi` derivative `rho_phi = rho_eq_phi + C_phi (psi - psi_eq)`, exposed as the
 model's `rho_phi` callable; the `C_phi (psi - psi_eq)` term is not optional, and §11 item 9
-records what it moves. M-d open. §9 is the gate table, §10 the file map and the milestone plan,
+records what it moves. The ora-7 review of `a4c6725` accepted the implementation (the source is
+the exact faithful transform; transform gate residual 1e-16 relative) and its five
+documentation corrections are applied in this commit. M-d open. §9 is the gate table, §10 the file map and the milestone plan,
 §11 the open items.
 **Author:** Tommaso Barani.
 **Contract:** `AGENTS.md` ("adding a free energy is a JSON; adding a *kind* of PDE is a class
@@ -516,22 +518,25 @@ c   = p' (rhos_tilde - rho_v_eq) = rho_eq_phi (the slope of the DECLARED rho_eq)
 b   = p' xi rho_s_tilde                       (the reference's approximate latent coefficient)
 ```
 
-The determinant is zero for every `(a,b,c)`, because the second equation is the first's rate
-multiplied by a coefficient: one eigenvalue is `0`, so `phi` has no independent dynamics and
-relaxes to the quasi-steady `dphi = drho/c`. The other eigenvalue is the trace,
-`-M W'' + a(rho_phi - b - c)`; section 7's 2x2 keeps only the coupling terms and drops the
-`-M W''` entry (the linearisation gate pins that omission's signs), so the number below is the
-coupling-only eigenvalue `a(rho_phi - b - c)`, which at this section's base state
-(`rho = rho_eq`, i.e. `psi = psi_eq`, where the FULL derivative `rho_phi` reduces to the
-equilibrium slope `c`) is `-a b`: NEGATIVE, restoring. The FIXED-`rho` self-relaxation is a
+The determinant is NOT zero for every `(a,b,c)` once the source coefficient depends on `rho`
+(through `psi`): with `s = rho_phi - b`, `N_rho = s N_phi` at a uniform state, so the second
+Jacobian row is `s` times the first PLUS `f grad(s)`, and `det J = f (j00 s_rho - j01 s_phi)`.
+It vanishes only at a STATIONARY state (`f = N_phi = 0`), where the eigenvalues are `{0, trace}`
+structurally. At this section's base state (`phi = 0.1`, `rho = rho_eq`, hence `psi = psi_eq`)
+the state is NOT stationary (`f = -M W'(0.1) != 0`), and the full pair's eigenvalues are
+`+8.63` and `-220.96` (measured), not a structural zero. The FIXED-`rho` self-relaxation is a
 DIFFERENT object, `dN_phi/dphi = -M W'' - a c`, and that is what the linearisation gate pins as
-the well's restoring sign (measured `-220.74`); the pair eigenvalue is not it, and `a c` is
-neither: a rate inside the pair, but not an eigenvalue of the pair.
+the well's restoring sign (measured `-220.74`); `a c` is a rate inside the pair, not an
+eigenvalue of the pair.
 
-Away from `psi = psi_eq` the same coefficient keeps its `C_phi (psi - psi_eq)` share. Because
-`C_phi < 0` and the gate's coupled equilibrium (`N_phi = 0`) sits at `psi - psi_eq = +142.2`,
-that share dominates `-b` there and turns the coupling-only eigenvalue POSITIVE: the trace of
-that pair is `+402.07` at fix-9 and `+393.60` under fix-10's full derivative, and the gate checks
+Away from `psi = psi_eq` the same coefficient keeps its `C_phi (psi - psi_eq)` share, but that
+share is NOT what makes the coupled equilibrium positive. At the gate's coupled equilibrium
+(`N_phi = 0`, `psi - psi_eq = +142.2`) the trace is
+`M[-W'' + p'' rho_s T (psi - psi_eq)] - f_rho b = 393.6 - 1.6e-4`: the positive rate comes from
+the PHASE-FORCE derivative `M p'' rho_s T (psi - psi_eq)` (`+614.4` at `psi - psi_eq = +142.2`)
+exceeding `-M W''` (`-220.8`); the susceptibility-chain share enters only through
+`-f_rho C_phi (psi - psi_eq) ~ -1.6e-4`. The trace of that pair is `+402.07` at fix-9 and
+`+393.60` under fix-10's full derivative, and the gate checks
 it against the documented value
 (`pore_migration.linearisation.trace_near_gas_well_documented`, §11 item 9). The two states are
 separate objects and the numbers belong to their own states; neither is a pair-stability claim,
@@ -719,9 +724,9 @@ happened on 2026-11-10 at `d3de8b4`, all 13 `pore_migration.*` entries green and
 suite 217/217, and the `GOLD` lines of that committed binary are the ones quoted. `fix-9` changed
 the `rho` source from `+b d_t phi` to `(rho_phi - b) d_t phi`, so every number whose state
 carries a nonzero `d_t phi` (G3's coupled leg, G6's velocities and rate ratios) moved, and the
-pre-fix values are history. `fix-10`'s full `rho_phi` derivative is in the working tree pending
-commit and will move them again wherever the state sits off `psi = psi_eq`; the `GOLD` lines a
-run prints are always the authority.
+pre-fix values are history. `fix-10` (committed as `a4c6725`) changed the source coefficient to
+the full `rho_phi` derivative, which moves the post-fix-9 numbers again wherever the state sits
+off `psi = psi_eq`; the `GOLD` lines a run prints are always the authority.
 
 G6's rate column needs one paragraph of orientation, because it is the one place where the
 milestone's headline claim and the gate's configuration part company. `v*` is the
@@ -769,9 +774,9 @@ already scopes as a separate design.
 
 The measured outcomes, every one of them reproduced as a `GOLD` line by the gates (the numbers
 below are the POST-`fix-9` re-run values, measured 2026-11-10 at `d3de8b4`; `fix-9`, §11 item 9,
-changed the `rho` source to `(rho_phi - b) d_t phi`, and `fix-10`'s full `rho_phi` derivative is
-in the working tree pending commit, so the `GOLD` lines a run prints are always the
-authoritative ones):
+changed the `rho` source to `(rho_phi - b) d_t phi`, and `fix-10` (committed as `a4c6725`) changed
+the source coefficient to the full `rho_phi` derivative, so the `GOLD` lines a run prints are
+always the authoritative ones):
 
 - **G3.** The frozen-`phi` structural leg disables the reference diffusivity so the flux
   divergence is the only surviving term, and moves `mean(rho)` by `0.0` over 100 steps (the
@@ -1018,7 +1023,7 @@ interpolated by `p`, which is the same interpolation that carries the
    eigenvalue was positive in BOTH sets and the earlier reading ("the nondim gates are damped,
    the SI sign is unexercised") was wrong.
 
-   (c) FIXED in `fix-10` (in the working tree at the time of writing, pending commit): the source
+   (c) FIXED in `fix-10` (committed as `a4c6725`): the source
    coefficient's `rho_phi` was the EQUILIBRIUM-only slope, `rho_eq_phi`. The fixed-`psi`
    derivative the transform of SLOTH's potential equation requires is
    `rho_phi = rho_eq_phi + C_phi (psi - psi_eq)` with `C_phi = T d chi/d phi = p' rho_v (1/k - 1)/R < 0`,
@@ -1056,13 +1061,15 @@ interpolated by `p`, which is the same interpolation that carries the
    window reachable, and SLOTH's reference run uses implicit Newton at `dt = 1e-9 s`, so the
    time integrators legitimately differ. The three SI drivers (`pore_migration_run` via
    `pore_migration.cli`, the 320x640 example and its Python mirror) are therefore pinned at
-   `dt = 1e-12 s` with 4 substeps (measured margins: 200x in time at the gate's 64x128 grid,
-   3.3x at the example's), and the example is documented as a machinery window: its printed
+   `dt = 1e-12 s` with 4 substeps (the long-window refusal scans behind the "200x / 3.3x" time
+   margins are FIX-9 measurements, kept here as history; post-fix-10 what is established is the
+   clean 40-step window at `dt = 1e-12` on both grids, not a re-measured refusal margin), and
+   the example is documented as a machinery window: its printed
    excursion is the sub-cell IC transient, not an established migration sign. `pore_migration.cli`
-   and `examples.python_smoke` are green on `fix-9`. `fix-10`'s full `rho_phi` derivative is in
-   the working tree pending commit: it leaves every `psi = psi_eq` number unchanged (§7) and
-   moves the source coefficient only off equilibrium, so this pin is re-checked against its
-   `GOLD` lines with it before commit.
+   and `examples.python_smoke` are green on `fix-9`. `fix-10`'s full `rho_phi` derivative
+   (committed as `a4c6725`) leaves every `psi = psi_eq` number unchanged (§7) and
+   moves the source coefficient only off equilibrium; the suite was re-run with it
+   (217/217 at `a4c6725`).
 
    **The window's resolution dependence, measured 2026-11-10.** The refusal time is not a
    constant: it tracks the interface resolution on the COARSER axis. At 320 x 640
