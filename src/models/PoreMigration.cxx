@@ -299,20 +299,26 @@ double PoreMigration::dpsi_drho(double phi, double T) const {
   return 1.0 / (T * susceptibility(phi, T));
 }
 
-double PoreMigration::dpsi_dphi(double phi, double rho, double T) const {
-  // Differentiate rho(phi, psi, T) = rho_eq + T (psi - psi_eq) chi at fixed
-  // rho and T and solve for dpsi/dphi:
-  //   0 = d rho_eq/d phi + T chi d psi/d phi + T (psi - psi_eq) d chi/d phi.
-  // The partials follow the CLAMPED law: outside phi in [0, 1] p is constant
-  // (0 or 1), so d rho_eq/d phi = d chi/d phi = 0 and the derivative is zero --
-  // the law is flat there, and differentiating the unclamped polynomial would
-  // reintroduce the very slope the clamp removes.
+double PoreMigration::rho_phi(double phi, double rho, double T) const {
+  // The FULL constitutive derivative d rho/d phi at FIXED psi (and frozen T):
+  //   rho = rho_eq(phi,T) + T chi(phi,T) (psi - psi_eq(T))
+  //   => d rho/d phi|_psi = rho_eq_phi + T (psi - psi_eq) chi_phi.
+  // The second term is load-bearing in the transformed rho equation: the
+  // source coefficient is (rho_phi - b), not (rho_eq_phi - b). The partials
+  // follow the CLAMPED law: outside phi in [0, 1] p is constant (0 or 1), so
+  // rho_eq_phi = chi_phi = 0 and the law is flat there.
   const double pp = (phi > 0.0 && phi < 1.0) ? interpolation_prime(phi) : 0.0;
   const double psi = psi_of(phi, rho, T);
-  const double chi = susceptibility(phi, T);
-  const double drho_eq_dphi = rho_eq_phi(phi, T);
   const double dchi_dphi = pp * (1.0 / a_sol(T) - 1.0 / a_vap(T));
-  return -(drho_eq_dphi + T * (psi - psi_eq(T)) * dchi_dphi) / (T * chi);
+  return rho_eq_phi(phi, T) + T * (psi - psi_eq(T)) * dchi_dphi;
+}
+
+double PoreMigration::dpsi_dphi(double phi, double rho, double T) const {
+  // Differentiate rho(phi, psi, T) = rho_eq + T (psi - psi_eq) chi at fixed
+  // rho and T and solve for dpsi/dphi: 0 = rho_phi d phi + T chi d psi, so
+  // dpsi/dphi = -rho_phi/(T chi). Single source of truth with rho_phi (the
+  // implicit differentiation and the transformed source cannot drift apart).
+  return -rho_phi(phi, rho, T) / (T * susceptibility(phi, T));
 }
 
 double PoreMigration::d_inverse_avap_dT(double T) const {
@@ -525,7 +531,9 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     // evolves the potential psi, and the constitutive law is
     //   rho = rho_eq(phi, T) + C (psi - psi_eq(T)),   C = T chi,
     // so at the frozen M-a temperature
-    //   d_t rho = C d_t psi + rho_phi d_t phi,   rho_phi = d rho_eq/d phi.
+    //   d_t rho = C d_t psi + rho_phi d_t phi,
+    //   rho_phi = d rho/d phi at FIXED psi
+    //           = rho_eq_phi + C_phi (psi - psi_eq)   (full chain rule).
     // The reference's potential equation is
     //   C d_t psi + b d_t phi = div(M_psi grad psi),
     //   b = p'(phi) xi rhos_tilde,
@@ -538,8 +546,7 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     // NOTE the coefficient b is the reference's APPROXIMATE latent
     // coefficient LatentConcentration(1, rhos_tilde, xi, ...) =
     // p' xi rhos_tilde, not the exact rho_phi. Keeping it faithful means
-    // the source does NOT conserve total rho exactly when b != rho_phi; with
-    // xi = 1 inside [0, 1] the difference is -p' rho_vap_eq(T) d_t phi.
+    // the source does NOT conserve total rho exactly when b != rho_phi.
     //
     // NOTE the full rate: N[0] deliberately omits M lambda lap phi (the
     // Laplacian is the implicit linear symbol), so rate_phi_full adds it back
@@ -562,8 +569,8 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     const double rate_phi_full =
         rate_phi + mobility * lambda() * d.laplacian(0).host(i, j, k);
     const double latent_coeff_b = interpolation_prime(phi) * latent_scale;
-    const double rho_phi = rho_eq_phi(phi, T);
-    const double source_coeff = rho_phi - latent_coeff_b;
+    const double rho_phi_full = rho_phi(phi, rho, T);
+    const double source_coeff = rho_phi_full - latent_coeff_b;
     N[2].get().host(i, j, k) =
         -d_ref * d.laplacian(2).host(i, j, k) + source_coeff * rate_phi_full;
   });

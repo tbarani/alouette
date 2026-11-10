@@ -49,8 +49,9 @@
  *
  * 3. THE UNIFORM STATE AT phi = 1/2 IS A STATIONARY POINT BUT NOT A STABLE ONE.
  *    `W'(1/2) = 0` exactly, so the state does not move (G4 leg i pins that), but
- *    `W''(1/2) = -omega`, so the linearisation has one POSITIVE eigenvalue
- *    `+M omega = +240.36` (the barrier top, measured and pinned as the positive
+ *    `W''(1/2) = -omega`, so the linearisation has one POSITIVE eigenvalue,
+ *    measured `+239.98` (the phi row's `+M omega = +240`, shifted by the rho
+ *    row's coupling; the barrier top, pinned as the positive
  *    control). THE GAS-WELL LEG HAS TWO OBJECTS, because fix-9 gave them
  *    different owners. The design's section 7 constitutive point
  *    (`rho = rho_eq`, `psi = psi_eq`) carries the phi self-relaxation at fixed
@@ -58,7 +59,8 @@
  *    relaxation is restoring. The COUPLED EQUILIBRIUM (`N_phi = 0`) is a
  *    different state: the corrected source is slaved at k = 0, so its 2x2 has
  *    det = 0 structurally and the nonzero eigenvalue is the trace, measured
- *    +402.07 -- the well's stationary point needs
+ *    +393.60 (fix-10; +402.07 with fix-9's incomplete coefficient) -- the
+ *    well's stationary point needs
  *    `psi - psi_eq = W'/(p' rho_s T) = 142.2` at the port's `rho_s`-vs-
  *    `rho_s_tilde` split, where the `p''(psi - psi_eq)` term dominates
  *    `-M W''` and the uniform state is a saddle. The gate pins the former as
@@ -94,6 +96,10 @@ constexpr double kTwoPi = 6.283185307179586;
 constexpr double kTiny = 1e-300;
 /// Central-difference step of the linearisation's Jacobian.
 constexpr double kFdStep = 1e-6;
+/// Absolute floor of an FD-vs-analytic Jacobian entry's tolerance.
+constexpr double kFdAbsTol = 1e-7;
+/// Per-unit-magnitude part of that tolerance (see `fd_tolerance`).
+constexpr double kFdRelTol = 1e-9;
 
 /// A boolean check in the same PASS/FAIL shape as the numeric ones.
 void check_true(const char* what, bool ok) {
@@ -500,6 +506,7 @@ void gate_conservation() {
         alouette::make_heffte_backend_2d_c2c(live_grid.Nx, live_grid.Ny,
                                              alouette::Runtime::mpi_comm());
     alouette::Field<double> phi_old("phi_old", nx, ny);
+    alouette::Field<double> rho_old("rho_old", nx, ny);
 
     const double latent_scale =
         model.params().xi * model.params().rhos_tilde;
@@ -520,16 +527,21 @@ void gate_conservation() {
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
           phi_old.host(i, j) = solver.field(0).host(i, j);
+          rho_old.host(i, j) = solver.field(2).host(i, j);
         }
       }
       solver.step();
       KahanSum local;
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
-          // The corrected source coefficient (fix-9): (rho_phi - b) with
-          // b = p' xi rhos_tilde, integrated against the step's d phi.
+          // The source coefficient (fix-9, corrected after ora-6): the FULL
+          // constitutive derivative rho_phi = drho_eq_dphi + C_phi(psi-psi_eq)
+          // minus b = p' xi rhos_tilde, integrated against the step's d phi.
+          // The `C_phi (psi - psi_eq)` half is load-bearing here: rho leaves
+          // `rho_eq(phi_old, T)` (the initial modulation), so a coefficient
+          // built from `rho_eq_phi` alone would mis-weight the increment.
           const double src_coeff =
-              model.rho_eq_phi(phi_old.host(i, j), 1.0) -
+              model.rho_phi(phi_old.host(i, j), rho_old.host(i, j), 1.0) -
               model.interpolation_prime(phi_old.host(i, j)) * latent_scale;
           local.add(src_coeff *
                     (solver.field(0).host(i, j) - phi_old.host(i, j)));
@@ -827,8 +839,11 @@ Eigen2 eigenvalues(const Matrix2& m) {
  * Laplacian of a uniform field is zero, which is why the derivative view is
  * filled with zeros. (The model reads `d.laplacian(2)`; a zero slab is the
  * correct value at a uniform state, not an omission.) `h = 1e-6` is the
- * documented step: the truncation error is `O(h^2)`, the roundoff
- * `O(eps |N|/h)`, and both land below 1e-8 at these rates.
+ * documented step: the truncation error is `O(h^2)` and the roundoff
+ * `O(eps |N|/h)`; the truncation scales with the ENTRY's own third derivative,
+ * so `j10` (~5e3 at the coupled point) carries ~1e-6 where `j00` carries
+ * ~1e-9. `fd_tolerance` below carries that into the checks rather than
+ * pretending one absolute bound fits every entry.
  *
  * \param model The model.
  * \param phi0 The uniform order parameter.
@@ -895,12 +910,28 @@ Matrix2 fd_jacobian(const alouette::PoreMigration& model, double phi0,
 }
 
 /**
+ * \brief The absolute tolerance of an FD-vs-analytic Jacobian entry.
+ *
+ * The central difference's truncation is `h^2 N'''/6`, and `N'''` scales with
+ * the entry's own magnitude: at the coupled equilibrium `j00` ~ 4e2 carries
+ * ~2e-9 while `j10` ~ 5e3 carries ~1e-6. A single absolute bound tight enough
+ * for the former is below the latter's floor, so each entry gets its own.
+ *
+ * \param analytic The analytic entry the FD value is compared against.
+ * \return `kFdAbsTol + kFdRelTol |analytic|`.
+ */
+double fd_tolerance(double analytic) {
+  return kFdAbsTol + kFdRelTol * std::abs(analytic);
+}
+
+/**
  * \brief The Jacobian from closed forms, built from the model's callables.
  *
  * With `psi - psi_eq = (rho - rho_eq)/(T chi)` and the density
  * `N_phi = -M W' + M p' rho_s T (psi - psi_eq)`,
  * `N_rho = -D_ref lap(rho) + (rho_phi - b) N_phi_full` with
- * `b = p' xi rho_s_tilde`, `rho_phi = d rho_eq/d phi` and, at a uniform state
+ * `b = p' xi rho_s_tilde`, the FULL `rho_phi = d rho/d phi|_psi =
+ * rho_eq_phi + C_phi (psi - psi_eq)` and, at a uniform state
  * (lap = 0), `N_phi_full = N_phi`:
  *
  * \verbatim
@@ -908,8 +939,19 @@ Matrix2 fd_jacobian(const alouette::PoreMigration& model, double phi0,
  *   dN_phi/drho = M p' rho_s T dpsi/drho
  *   dN_rho/dphi = (d rho_phi/dphi - p'' xi rho_s_tilde) N_phi
  *                 + (rho_phi - p' xi rho_s_tilde) dN_phi/dphi
- *   dN_rho/drho = (rho_phi - p' xi rho_s_tilde) dN_phi/drho
+ *   dN_rho/drho = (d rho_phi/drho) N_phi
+ *                 + (rho_phi - p' xi rho_s_tilde) dN_phi/drho
  * \endverbatim
+ *
+ * The two `d rho_phi` partials are central differences of the model's OWN
+ * `rho_phi` callable (`h = kFdStep = 1e-6`), not hand-derived closed forms:
+ * `rho_phi` is the coefficient the kernel uses, so differentiating it here
+ * checks the kernel's assembly without restating its algebra a second time.
+ * The callable itself is pinned against the source transcription in
+ * `pore_migration.constitutive` (G0) and against the kernel in
+ * `pore_migration.kernel_vs_callable` (G2), so a finite difference of it is a
+ * defensible reference. The `- p'' xi rho_s_tilde` half of `dsrc_dphi` is
+ * subtracted explicitly because `b` is not part of the callable.
  *
  * `W'' = 2 omega (1 - 6 phi + 6 phi^2)` is the hand derivative of the model's
  * `double_well_prime` (G0 pins `W` and `W'` against the source transcription,
@@ -937,19 +979,28 @@ Matrix2 analytic_jacobian(const alouette::PoreMigration& model, double phi0,
   const double n_phi = -mobility * model.double_well_prime(phi0) +
                        mobility * p1 * p.rhos * temperature * psi_minus_eq;
   const double latent_scale = p.xi * p.rhos_tilde;
-  // The corrected source coefficient (fix-9): src = rho_phi - b, with
-  // b = p' xi rhos_tilde. Inside (0, 1) the clamp is inactive, so
-  // d rho_phi/d phi = p'' (rhos_tilde - rho_vap_eq(T)).
+  // The source coefficient (fix-9, corrected after ora-6): src = rho_phi - b,
+  // with b = p' xi rhos_tilde and the FULL constitutive derivative
+  // rho_phi = drho_eq_dphi + C_phi (psi - psi_eq) from the model's callable.
+  const double h = kFdStep;
   const double src_coeff =
-      model.rho_eq_phi(phi0, temperature) - p1 * latent_scale;
+      model.rho_phi(phi0, rho0, temperature) - p1 * latent_scale;
   const double dsrc_dphi =
-      p2 * (p.rhos_tilde - model.rho_vap_eq(temperature) - latent_scale);
+      (model.rho_phi(phi0 + h, rho0, temperature) -
+       model.rho_phi(phi0 - h, rho0, temperature)) /
+          (2.0 * h) -
+      p2 * latent_scale;
+  const double dsrc_drho = (model.rho_phi(phi0, rho0 + h, temperature) -
+                            model.rho_phi(phi0, rho0 - h, temperature)) /
+                           (2.0 * h);
   Matrix2 m;
   m.j00 = mobility * (-w2 + p2 * p.rhos * temperature * psi_minus_eq +
                       p1 * p.rhos * temperature * dpsi_dphi);
   m.j01 = mobility * p1 * p.rhos * temperature * dpsi_drho;
+  // N_rho = src(phi,rho) N_phi(phi,rho) at a uniform state, so BOTH partials
+  // of src enter (src depends on rho through psi).
   m.j10 = dsrc_dphi * n_phi + src_coeff * m.j00;
-  m.j11 = src_coeff * m.j01;
+  m.j11 = dsrc_drho * n_phi + src_coeff * m.j01;
   return m;
 }
 
@@ -983,7 +1034,9 @@ void gate_linearisation() {
   //     the corrected source is slaved at k = 0
   //     (`d_t rho = (rho_phi - b) d_t phi`), so the 2x2 is
   //     `[[j00, j01], [src j00, src j01]]`: det = 0 STRUCTURALLY. The nonzero
-  //     eigenvalue is the trace, and MEASURED it is `+4.0206957e2`: the
+  //     eigenvalue is the trace, and MEASURED it is `+3.9359984e2` (fix-10; the
+  //     fix-9 value was `+4.0206957e2`, which carried the old `rho_eq_phi`
+  //     coefficient in `j11`): the
   //     uniform state is a SADDLE, not a stable point. The `p''(psi - psi_eq)`
   //     term in `dN_phi/dphi` (`4.32 * 142.2 = 614`) beats `-M W''` (-220.8)
   //     at an equilibrium this far from `rho_eq`. That is a property of the
@@ -997,11 +1050,12 @@ void gate_linearisation() {
   //     pair-stability claim.
   //
   // The tolerances are matched to what each quantity is: the invariants are
-  // exact in the parameters, the finite-difference entries carry 1e-8 of
-  // truncation + roundoff. The documented values are RE-DERIVED after fix-9's
-  // corrected source (the pre-fix-9 documented values were `-4.5078e-4` and
-  // `-2.2062e2` for the eigenvalues, `-2.2062e2` for the trace and
-  // `9.9451e-2` for the determinant; they belonged to the pre-fix source,
+  // exact in the parameters, the finite-difference entries carry `fd_tolerance`
+  // (1e-7 + 1e-9 |entry|, the truncation scaling with the entry's own third
+  // derivative). The documented values are RE-DERIVED after fix-10's full
+  // source coefficient, replacing fix-9's (the pre-fix-9 documented values were
+  // `-4.5078e-4` and `-2.2062e2` for the eigenvalues, `-2.2062e2` for the trace
+  // and `9.9451e-2` for the determinant; those belonged to the pre-fix source,
   // whose rho row was proportional to the N_phi row at ANY state, and they
   // never matched the committed binary).
   {
@@ -1014,7 +1068,7 @@ void gate_linearisation() {
     gold::record("pore_migration.linearisation.J00_law_fd", fd_law.j00);
     failures += gold::check_abs(
         "pore_migration.linearisation.J00_law_fd_vs_analytic", fd_law.j00,
-        an_law.j00, 1e-7);
+        an_law.j00, fd_tolerance(an_law.j00));
     failures += gold::check_le(
         "pore_migration.linearisation.phi_self_relaxation_near_gas_well",
         fd_law.j00, -1e-5);
@@ -1037,16 +1091,16 @@ void gate_linearisation() {
     gold::record("pore_migration.linearisation.J11_fd", fd.j11);
     failures += gold::check_abs(
         "pore_migration.linearisation.J00_fd_vs_analytic", fd.j00, an.j00,
-        1e-7);
+        fd_tolerance(an.j00));
     failures += gold::check_abs(
         "pore_migration.linearisation.J01_fd_vs_analytic", fd.j01, an.j01,
-        1e-7);
+        fd_tolerance(an.j01));
     failures += gold::check_abs(
         "pore_migration.linearisation.J10_fd_vs_analytic", fd.j10, an.j10,
-        1e-7);
+        fd_tolerance(an.j10));
     failures += gold::check_abs(
         "pore_migration.linearisation.J11_fd_vs_analytic", fd.j11, an.j11,
-        1e-7);
+        fd_tolerance(an.j11));
 
     const double tr = fd.j00 + fd.j11;
     const double det = fd.j00 * fd.j11 - fd.j01 * fd.j10;
@@ -1054,16 +1108,23 @@ void gate_linearisation() {
     gold::record("pore_migration.linearisation.lambda_near_gas_well_1", e.l1);
     gold::record("pore_migration.linearisation.lambda_near_gas_well_2", e.l2);
     // The structural slaving: at N_phi = 0 the rho row is src times the phi
-    // row, so the determinant vanishes identically.
+    // row, so the determinant vanishes identically. The FD entries carry the
+    // 1e-9-relative truncation above, and the determinant scales them by the
+    // other row's magnitude (~|j00 j11| + |j01 j10|), so the zero is pinned at
+    // that floor, not at one absolute number.
     failures += gold::check_abs(
         "pore_migration.linearisation.det_near_gas_well_is_zero", det, 0.0,
-        1e-7);
+        kFdAbsTol + kFdRelTol * (std::abs(fd.j00 * fd.j11) +
+                                 std::abs(fd.j01 * fd.j10)));
+    // Re-derived after fix-10 (the full rho_phi = rho_eq_phi + C_phi(psi -
+    // psi_eq) in the source; the fix-9-era values were 4.020695719662539e2 for
+    // both, with the trace ~ j00 + j11 where j11 carried the OLD coefficient).
     failures += gold::check(
         "pore_migration.linearisation.lambda_near_gas_well_1_documented",
-        e.l1, 4.020695719662539e2, 1e-6);
+        e.l1, 3.93599838122e2, 1e-6);
     failures += gold::check(
         "pore_migration.linearisation.trace_near_gas_well_documented", tr,
-        4.020695719662539e2, 1e-6);
+        3.93599838124e2, 1e-6);
     // The invariants, as a cross-check on the eigenvalue branch: a complex
     // pair shares its real part, so for the real case these pin BOTH roots.
     failures += gold::check_abs("pore_migration.linearisation.trace_invariant",
@@ -1079,9 +1140,13 @@ void gate_linearisation() {
   // leg (i) of G4 cannot see -- its state is frozen because the densities are
   // exactly zero, not because it is stable -- and DESIGN section 7's
   // linearisation omits the -M W'' term entirely. Recording the positive
-  // eigenvalue makes that omission visible. det = 0 here is structural:
-  // p''(1/2) = 0 makes d(rho_phi - b)/dphi vanish, so the N_rho row is exactly
-  // `rho_phi - b` times the N_phi row (the corrected source's slaving).
+  // eigenvalue makes that omission visible. NOTE (fix-10): the determinant here
+  // is NOT structurally zero. `p''(1/2) = 0` kills the `d rho_eq_phi/d phi`
+  // half of `d rho_phi/dphi`, but the full coefficient's chain term survives
+  // (`d rho_phi/dphi` carries `T dpsi/dphi chi_phi`), and `rho_phi` depends on
+  // `rho` through `psi`, so the rho row is no longer `src` times the phi row
+  // away from `N_phi = 0`. The measured det is recorded; only the N_phi = 0
+  // equilibrium has the structural zero.
   {
     const double phi0 = 0.5;
     const double rho0 = model.rho_eq(phi0, kTemperature) + kDelta;
@@ -1089,36 +1154,35 @@ void gate_linearisation() {
     const Matrix2 an = analytic_jacobian(model, phi0, rho0, kTemperature);
     failures += gold::check_abs(
         "pore_migration.linearisation.J00_barrier_fd_vs_analytic", fd.j00,
-        an.j00, 1e-7);
+        an.j00, fd_tolerance(an.j00));
     failures += gold::check_abs(
         "pore_migration.linearisation.J01_barrier_fd_vs_analytic", fd.j01,
-        an.j01, 1e-7);
+        an.j01, fd_tolerance(an.j01));
     failures += gold::check_abs(
         "pore_migration.linearisation.J10_barrier_fd_vs_analytic", fd.j10,
-        an.j10, 1e-7);
+        an.j10, fd_tolerance(an.j10));
     failures += gold::check_abs(
         "pore_migration.linearisation.J11_barrier_fd_vs_analytic", fd.j11,
-        an.j11, 1e-7);
+        an.j11, fd_tolerance(an.j11));
     const double tr = fd.j00 + fd.j11;
     const double det = fd.j00 * fd.j11 - fd.j01 * fd.j10;
     const Eigen2 e = eigenvalues(fd);
     gold::record("pore_migration.linearisation.lambda_barrier_1", e.l1);
     gold::record("pore_migration.linearisation.lambda_barrier_2", e.l2);
+    gold::record("pore_migration.linearisation.det_barrier", det);
     check_true(
         "the barrier top is UNSTABLE: Re lambda > 0 (=-M W''(1/2) = +omega)",
         e.re_max > 0.0);
-    // Re-derived after fix-9's corrected source (the pre-fix-9 documented
-    // values were 2.4741269066902813e2 for both: the old source's rho row
-    // carried b = p' xi rho_s_tilde instead of rho_phi - b, so its j11 was
-    // +1.9e-3 instead of -7.03 and the trace was j00, not j00 + j11).
+    // Re-derived after fix-10 (the fix-9-era values were 2.403630327157171e2
+    // for both: the old source carried rho_eq_phi - b, which left
+    // d rho_phi/dphi = p''(rhos_tilde - rho_vap_eq) - p'' xi rhos_tilde and
+    // hence det = 0 and j11 = src j01 exactly).
     failures += gold::check(
         "pore_migration.linearisation.lambda_barrier_documented", e.re_max,
-        2.403630327157171e2, 1e-6);
-    failures += gold::check_abs(
-        "pore_migration.linearisation.det_barrier_is_zero", det, 0.0, 1e-6);
+        2.39980919375e2, 1e-6);
     failures += gold::check_abs(
         "pore_migration.linearisation.trace_barrier_documented", tr,
-        2.403630327157171e2, 1e-6);
+        2.39598745267e2, 1e-6);
   }
   std::printf("\n");
 }

@@ -650,8 +650,14 @@ void gate_kernel_vs_callable() {
       // rate d_t phi = N_0 + M lambda lap(phi) (the Laplacian half lives in
       // the implicit symbol, so N_0 alone is not the continuum rate).
       const double n0_full = n0 + mobility * lambda * lap_phi;
-      const double src_coeff =
-          drho_eq_dphi_of(c, phi, T) - pp_of(phi) * latent_scale;
+      // The FULL constitutive derivative at fixed psi: the C_phi (psi - psi_eq)
+      // chain term is load-bearing off equilibrium. The old transcription used
+      // rho_eq_phi alone, which is what let the kernel's omission survive this
+      // gate (ora-6 on d3de8b4).
+      const double rho_phi_full =
+          drho_eq_dphi_of(c, phi, T) +
+          T * (psi - psi_eq_of(c, T)) * dchi_dphi_of(c, phi, T);
+      const double src_coeff = rho_phi_full - pp_of(phi) * latent_scale;
       const double n2 = -dref * lap_rho + src_coeff * n0_full;
       const double mp = mobility_of_test(c, phi, T, params.xi,
                                          params.diffusivity_vapor, q_order);

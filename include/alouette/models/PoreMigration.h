@@ -130,7 +130,8 @@ struct PoreMigrationParams {
  *   d_t phi = M lambda lap phi - M W'(phi) + M p'(phi) rho_s T (psi - psi_eq)
  *   d_t T   = 0                                              (frozen in M-a)
  *   d_t rho = div( M_psi grad psi ) + (rho_phi - b) d_t phi
- *   b       = p'(phi) xi rho_s_tilde,   rho_phi = d rho_eq/d phi
+ *   b       = p'(phi) xi rho_s_tilde,
+ *   rho_phi = d rho/d phi at FIXED psi = rho_eq_phi + C_phi (psi - psi_eq)
  *   psi     = psi_eq(T) + (rho - rho_eq(phi,T)) / (T chi(phi,T))
  *   M_psi   = (1 - clamp(q(phi), 0, 1)) xi D_v rho_vap_eq(T) / R
  * \endverbatim
@@ -152,14 +153,16 @@ struct PoreMigrationParams {
  *
  * while the framework evolves `rho`. Differentiating the constitutive law
  * `rho = rho_eq + C (psi - psi_eq)` at the frozen temperature gives
- * `d_t rho = C d_t psi + rho_phi d_t phi`, so substituting the potential
- * equation yields the source `(rho_phi - b) d_t phi` written above.
+ * `d_t rho = C d_t psi + rho_phi d_t phi` with the FULL chain-rule
+ * derivative `rho_phi = d rho/d phi|_psi = rho_eq_phi + C_phi (psi - psi_eq)`
+ * (the `C_phi (psi - psi_eq)` term is not optional: `C = T chi` depends on
+ * `phi`), so substituting the potential equation yields the source
+ * `(rho_phi - b) d_t phi` written above.
  *
  * The coefficient `b = p'(phi) xi rhos_tilde` is SLOTH's APPROXIMATE latent
  * coefficient (`LatentConcentration(1, rhos_tilde, xi, ...)`), not the exact
  * `rho_phi`. Keeping it reproduces the reference faithfully, at the price
  * that the two differ and the source does not conserve total `rho` exactly.
- * With `xi = 1` inside `[0, 1]`, `rho_phi - b = -p'(phi) rho_vap_eq(T)`.
  *
  * The `d_t phi` that enters that source is the CONTINUUM rate: `N[0]`
  * deliberately omits the linear `M lambda lap phi` (it lives in the implicit
@@ -455,6 +458,26 @@ class PoreMigration : public Model {
    */
   double rho_eq_phi(double phi, double T) const;
   /**
+   * \brief The FULL constitutive derivative `d rho/d phi` at fixed `psi` and
+   *        frozen `T`: `rho_eq_phi + T (psi - psi_eq) chi_phi`.
+   *
+   * This is the coefficient the transformed rho equation's source uses:
+   * differentiating `rho = rho_eq + T chi (psi - psi_eq)` gives
+   * `d_t rho = T chi d_t psi + rho_phi d_t phi`, and with the reference's
+   * potential equation `T chi d_t psi + b d_t phi = div(M_psi grad psi)` the
+   * source is `(rho_phi - b) d_t phi`. The `chi_phi` term is load-bearing
+   * off equilibrium (`psi != psi_eq`); omitting it leaves the transformed
+   * equation inconsistent with the model's own `dpsi_dphi` (which is
+   * `-rho_phi/(T chi)`). The partials follow the CLAMPED law: outside
+   * `phi` in `[0, 1]` the derivative is zero.
+   *
+   * \param phi The order parameter.
+   * \param rho The molar concentration [mol/m^3].
+   * \param T The temperature [K].
+   * \return The derivative [mol/m^3].
+   */
+  double rho_phi(double phi, double rho, double T) const;
+  /**
    * \brief The concentration as a function of the potential.
    *
    * `p (rho_s + T(psi - psi_eq)/a_s) + (1-p)(rho_vap_eq + T(psi - psi_eq)/a_v)`
@@ -494,9 +517,12 @@ class PoreMigration : public Model {
    * \brief d psi/d phi at fixed rho and T, derived from rho_of by the implicit
    *        function theorem.
    *
-   * `-(d rho_eq/d phi + T (psi - psi_eq) d chi/d phi)/(T chi)`, with the
-   * partials of the CLAMPED law: outside phi in [0, 1] `p` is constant, so
-   * `d rho_eq/d phi = d chi/d phi = 0` and the derivative is zero.
+   * `-rho_phi(phi, rho, T)/(T chi)`: differentiating
+   * `rho = rho_eq + T chi (psi - psi_eq)` at fixed rho gives
+   * `0 = rho_phi d phi + T chi d psi`. Single source of truth with `rho_phi`,
+   * so the implicit differentiation and the transformed source cannot drift
+   * apart. Outside phi in [0, 1] the clamped law is flat and the derivative
+   * is zero.
    *
    * \param phi The order parameter.
    * \param rho The molar concentration [mol/m^3].

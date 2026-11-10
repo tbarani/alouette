@@ -35,9 +35,18 @@
 //   b = p'(phi) xi rho_s_tilde.                                    (PE)
 //
 // The framework evolves the conserved `rho`, whose constitutive law at the
-// frozen M-a temperature is `rho = rho_eq(phi,T) + C (psi - psi_eq(T))`, i.e.
-// `d_t rho = C d_t psi + rho_phi d_t phi` with `rho_phi = d rho_eq/d phi`.
-// Substituting (PE) gives the equation the model must implement:
+// frozen M-a temperature is `rho = rho_eq(phi,T) + C (psi - psi_eq(T))` with
+// `C = T chi(phi,T)`, i.e. `d_t rho = C d_t psi + rho_phi d_t phi` with the
+// FULL constitutive derivative
+//
+//   rho_phi = d rho/d phi |_psi = rho_eq_phi + C_phi (psi - psi_eq).
+//
+// The `C_phi (psi - psi_eq)` term is NOT optional: `C` depends on `phi`, so a
+// source built from `rho_eq_phi` alone is the wrong equation off equilibrium
+// (it is what this gate originally missed -- both the reconstruction and the
+// kernel used `rho_eq_phi`, so the omission cancelled and the residual stayed
+// at roundoff; ora-6 on d3de8b4). Substituting (PE) gives the equation the
+// model must implement:
 //
 //   d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi.          (RE)
 //
@@ -63,9 +72,15 @@
 //
 //   T1  the hook IS the chain rule: `J_c = M_psi (psi_rho d_c rho +
 //       psi_phi d_c phi + psi_T d_c T)`, every partial a model CALLABLE;
-//   T2  the potential equation: reconstruct `d_t psi` from (TOTAL) and the
-//       callables (`C`, `rho_phi`), then require
-//       `C d_t psi + b d_t phi == div J` pointwise to roundoff.
+//   T2  the potential equation: reconstruct `d_t psi` from (TOTAL) by the
+//       CALLABLE chain rule `d_t psi = psi_rho d_t rho + psi_phi d_t phi`
+//       (T frozen), then require `C d_t psi + b d_t phi == div J` pointwise to
+//       roundoff. The reconstruction must go through `dpsi_drho`/`dpsi_dphi`,
+//       NOT through the inverted law `(d_t rho - rho_phi d_t phi)/C`: with a
+//       coefficient that agreed with the kernel's (wrong) one the inverted
+//       form cancels whatever both omit, so it cannot see the omission. The
+//       chain rule and the kernel reach `d_t psi` by different routes, and
+//       only then is the residual a check of the kernel's composition.
 //
 // A NOTE ON A PLAUSIBLE-BUT-EMPTY FORM, stated because it is easy to write and
 // it would always pass: `div J == N_2 + D_ref lap(rho) - (rho_phi - b) d_t phi`
@@ -404,9 +419,14 @@ int main(int argc, char** argv) {
     worst_flux = global_max(worst_flux);
     scale_flux = global_max(scale_flux);
     gold::record("pore_migration.transform.flux_scale", scale_flux);
-    failures += gold::check("pore_migration.transform.flux_matches_callables",
-                            worst_flux / std::max(scale_flux, 1e-300), 0.0,
-                            kFluxTol);
+    // ABSOLUTE tolerance scaled by the state's own flux magnitude, never a
+    // RELATIVE check against a zero reference: `check(..., 0.0, tol)` divides
+    // by the 1e-300 floor and reports rel=inf whatever the mismatch is, so it
+    // could never pass (ora-6 on d3de8b4 found it failing).
+    failures +=
+        gold::check_abs("pore_migration.transform.flux_matches_callables",
+                        worst_flux, 0.0,
+                        kFluxTol * std::max(scale_flux, 1e-300));
     check_true("the flux hook is non-trivial on this state (|J| > 0)",
                scale_flux > 0.0);
 
@@ -446,19 +466,27 @@ int main(int argc, char** argv) {
       for (int i = 0; i < lnx; ++i) {
         const double p = phi.host(i, j);
         const double t = temp.host(i, j);
+        const double r = rho.host(i, j);
         const double lap_phi = derivs.laplacian(0).host(i, j);
         const double rate_phi_full =
             n0.host(i, j) + mobility * model.lambda() * lap_phi;
         const double c_potential = t * model.susceptibility(p, t);
-        const double rho_phi = model.rho_eq_phi(p, t);
+        // The FULL coefficient (`rho_eq_phi + C_phi (psi - psi_eq)`), the same
+        // one the kernel must use. It enters the diagnostic scales below only;
+        // the reconstruction itself goes through the callable chain rule.
+        const double rho_phi = model.rho_phi(p, r, t);
         const double b =
             alouette::PoreMigration::interpolation_prime(p) * latent_scale;
         // (TOTAL): the rate the scheme assembles for the conserved field.
         const double dt_rho =
             n2.host(i, j) + l_rho.host(i, j) + div_j.host(i, j);
-        // The constitutive transform, with the CALLABLES for C and rho_phi.
-        const double dt_psi =
-            (dt_rho - rho_phi * rate_phi_full) / c_potential;
+        // The constitutive chain rule with the CALLABLES, at frozen T:
+        //   d_t psi = psi_rho d_t rho + psi_phi d_t phi.
+        // NOT the inverted law `(d_t rho - rho_phi d_t phi)/C`: that form
+        // cancels whatever coefficient shares the kernel's omission, so it
+        // cannot see a missing `C_phi (psi - psi_eq)` term.
+        const double dt_psi = model.dpsi_drho(p, t) * dt_rho +
+                              model.dpsi_dphi(p, r, t) * rate_phi_full;
         // (PE), with the flux hook's divergence as its right-hand side.
         const double residual =
             c_potential * dt_psi + b * rate_phi_full - div_j.host(i, j);

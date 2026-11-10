@@ -40,10 +40,13 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 
 /// The SI box of the SLOTH reference run (section 6: lx = ly = 1e-4 m).
 constexpr double kDefaultBoxLength = 1.0e-4;
-/// The design's 320 x 320 smoke grid (section 6: eps/dx = 3.2 at
-/// eps = 1e-6 m). The 320 x 640 production grid is a flag away.
+/// The design's 320 x 640 PRODUCTION grid (section 6: eps/dx = 3.2 at
+/// eps = 1e-6 m, eps/dy = 6.4). The square 320 x 320 smoke grid is a JSON
+/// override away and has a SHORTER explicit window (its eps/dy drops to 3.2):
+/// measured, it is clean at 35 steps and divergent at 40 at `dt = 1e-12`,
+/// while this grid survives 40 with the 3.3x margin the default step needs.
 constexpr int kDefaultNx = 320;
-constexpr int kDefaultNy = 320;
+constexpr int kDefaultNy = 640;
 /**
  * \brief The default pore radius as a fraction of the shorter box side.
  *
@@ -64,12 +67,30 @@ constexpr double kMaxDiameterFraction = 0.5;
 /// (`2R` exactly `L/2`) is legal despite the rounding in `lx`'s JSON value.
 constexpr double kGeometrySlack = 1.0e-12;
 
-/// The reference step of section 7: `dt = 1e-9 s` with four substeps is the
-/// SLOTH configuration that brings the explicit `phi`-`rho` mode inside the
-/// Euler bound.
-constexpr double kDefaultDt = 1.0e-9;
+/**
+ * \brief The default step, substep count and length of the SI demonstration.
+ *
+ * `dt = 1e-12 s` with four substeps is the pin the SI drivers share with
+ * `scripts/check_pore_migration_cli.sh` and `examples/16_pore_migration`.
+ * SLOTH's reference run integrates this case with an implicit Newton solve at
+ * `dt = 1e-9 s`; this scheme treats the `phi`-`rho` coupling explicitly, and
+ * its refusal is a fixed TIME, not a step bound. Measured post-fix-9 at
+ * 320 x 640 (`eps/dx = 3.2`): the initial profile's discretisation transient
+ * grows to a refusal at ~`1.3e-10 s` regardless of `dt` (`1.25e-10` at
+ * `5e-12`, `1.26e-10` at `3e-12`, `1.37e-10` at `1e-12`) and of the substep
+ * count (`1e-11` with 32 substeps still refuses), so a smaller step only
+ * packs more steps into the same window. The transient survives with
+ * `grad_temp = 0` and the window survives when `eps` is raised to `2e-6`
+ * (`eps/dx = 6.4`) on the same grid, which is why the design records it as a
+ * resolution limit (section 11 item 9) rather than a time-step one.
+ *
+ * 40 steps at `1e-12` span `4e-11 s`: 3.3x inside the ~`1.3e-10 s` refusal of
+ * this 320 x 640 grid (measured clean at 40 steps) and 22x inside the
+ * 64 x 128 CLI gate's measured `9e-10 s`.
+ */
+constexpr double kDefaultDt = 1.0e-12;
 constexpr int kDefaultSubsteps = 4;
-constexpr long kDefaultSteps = 100;
+constexpr long kDefaultSteps = 40;
 constexpr long kDefaultSnapshotEvery = 0;
 constexpr const char* kDefaultOutDir = "out";
 constexpr const char* kDefaultLabel = "pore_migration";

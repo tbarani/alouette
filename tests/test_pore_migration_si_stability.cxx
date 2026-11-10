@@ -55,7 +55,8 @@
 // bounded 0.18 e-fold distinguishes nothing. Stability now rests on the
 // CORRECTED equation transformation, not on this window: the `rho` source is
 // `(rho_phi - b) d_t phi` with the FULL continuum rate `d_t phi`, and with
-// `xi = 1` the coefficient is `rho_phi - b = -p'(phi) rho_vap_eq(T)`, which
+// `xi = 1` the coefficient is `rho_phi - b = -p'(phi) rho_vap_eq(T)` at
+// `psi = psi_eq(T)` (the design note's table carries the same qualifier), which
 // opposes the departure that drives the Allen-Cahn term rather than reinforcing
 // it (the pre-fix sign closed a positive feedback). That transformation is what
 // `pore_migration.transform` pins pointwise; THIS gate is the regression smoke
