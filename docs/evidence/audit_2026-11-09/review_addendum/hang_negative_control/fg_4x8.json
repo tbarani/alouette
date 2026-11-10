@@ -1,0 +1,16 @@
+{
+  "grid": {"Nx": 4, "Ny": 8, "Nz": 1, "Lx": 8, "Ly": 8, "Lz": 1},
+  "params": {
+    "grains": 2, "barrier_coeff": 1.0, "kappa": 1.0,
+    "interaction_bubble": 0.922, "interaction_grain": 1.5,
+    "mobility": 1.0, "stabilization": 2.0, "atomic_volume": 1.0,
+    "gas_curvature_matrix": 1.0, "gas_curvature_bubble": 4.0,
+    "gas_equilibrium_matrix": 0.0, "gas_equilibrium_bubble": 0.5,
+    "vacancy_curvature_matrix": 1.0, "vacancy_curvature_bubble": 4.0,
+    "vacancy_equilibrium_matrix": 0.0, "vacancy_equilibrium_bubble": 0.5,
+    "diffusivity_gas": 0.0, "diffusivity_vacancy": 0.0,
+    "production_gas": 0.0, "production_vacancy": 0.0
+  },
+  "initial_condition": {"kind": "bubble_gb", "radius": 1.5},
+  "output": {"label": "fft_disc"}
+}

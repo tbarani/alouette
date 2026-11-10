@@ -10,9 +10,10 @@ Target: Aagesen, Schwen, Tonks and Zhang, Computational Materials Science 161
 boundaries and triple junctions in UO2 nuclear fuel.
 
 Verified equation source: Kim et al., Materials Theory 6:7 (2022),
-https://doi.org/10.1186/s41313-021-00030-8, pp. 6–9, Eqs. (6)–(12), which
-explicitly summarizes the Aagesen model. The original 2019 full article has not
-been retrieved; its exact equations and parameter table remain to be checked.
+https://doi.org/10.1186/s41313-021-00030-8, pp. 7–9, Eqs. (6)–(12), which
+explicitly summarizes the Aagesen model. At the time this section was written the
+original 2019 full article had not been retrieved; the dated 2026-10-19 section
+below records its retrieval and source verification.
 Do not silently import Kim's Xolotl coupling or source assumptions into 2019.
 
 ## Source verification (2026-10-19, this branch)
@@ -66,10 +67,13 @@ summary. What the reading confirmed, and what it changed:
   fixture's `cm = 0` is the small-concentration stand-in, not the tabulated
   value). Also `sigma_GB = 1.5 J/m^2`, `l = 480 nm`, `kappa = (3/4) sigma_GB
   l`, `m = (6 sigma_GB)/l`, `Dg = 0.0064 nm^2/s` and `L = 1.254e-16 m^3/(J s)`
-  at 1000 K.
+  at 1000 K. Kim Table 1 prints `L` in `m/(J s)`; the dimensionally consistent
+  unit used here is `m^3/(J s)`.
 
-The 2019 article's own equation set and parameter table are STILL not
-retrieved; stage 6 covers that.
+Historical note, superseded by the 2026-10-19 section below: at the time this
+line was written the 2019 article had not been retrieved. That dated section
+records the retrieval and source verification, and stage 6 covers the original's
+simulations.
 
 ## Source verification of the 2019 original (2026-10-19, this branch)
 

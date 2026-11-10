@@ -1,0 +1,50 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+
+MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+
+mechanics_cell: M5 steady elastic cell problem, 64x64 cells (2D), Lx = Ly = 64 (h = 1), np = 4
+   solver: MechanicsCell, WillotHEX1 Green operator, C0 = midpoint of the voxel extremes (D4), Anderson AA(5)
+   this rank's slab: 64 x 16 cells, local origin (x0 = 0, y0 = 0)
+
+-- Fixture: two-phase disk (cell-centre rule)
+   dims: 64 x 64 voxels, h = 1; disk r = 18.0540667 cells at (32, 32), nominal area fraction 0.25
+   phases (2): 1 (matrix) (lambda, mu) = (0.4, 0.4);  2 (inclusion) (lambda, mu) = (4, 4), contrast 10
+   measured fractions (global voxel counts): f1 = 3076/4096 = 0.7509765625, f2 = 1020/4096 = 0.2490234375
+   operator: WillotHEX1;  C0 = (lambda0, mu0) = (2.2, 2.2)  [the D4 midpoint of the voxel extremes]
+   load E = e_xx  iterations = 38      eta = 9.008e-09  converged = yes
+   load E = e_yy  iterations = 37      eta = 7.325e-09  converged = yes
+   load E = e_xy  iterations = 37      eta = 6.202e-09  converged = yes
+   load E = e_xz  iterations = 36      eta = 9.772e-09  converged = yes
+   load E = e_yz  iterations = 36      eta = 9.360e-09  converged = yes
+   C* (direct path, built-in IsotropicLaw) =
+        load:              xx             yy             zz             xy             xz             yz
+        xx         1.72408145    0.529658765             -- -0.00257755901  3.2797567e-11 3.21195019e-11
+        yy        0.529658765     1.72408145             -- -0.00257755901 1.81521925e-11 1.49778879e-11
+        zz        0.563435053    0.563435053             --  -0.0012887795 1.27374399e-11 1.17743474e-11
+        xy     -0.00128877955  -0.0012887795             --      1.0861367  1.7631096e-11  1.5251797e-11
+        xz     2.83188223e-13 8.24039845e-13             -- 7.89544675e-13     1.21550911 -0.00373454196
+        yz     1.31170175e-12 6.96602269e-13             -- 5.77591996e-13 -0.00373454196     1.21550911

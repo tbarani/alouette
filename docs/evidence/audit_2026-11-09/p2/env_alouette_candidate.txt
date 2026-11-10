@@ -1,0 +1,13 @@
+P2 alouette candidate build environment, 2026-11-10T12:20:31+01:00
+cwd: /home/tommy/projects/guepier
+GUEPIER_ALOUETTE_VIEW=/home/tommy/projects/guepier/.spack/alouette/.spack-env/view
+GUEPIER_SLOTH_VIEW=/home/tommy/projects/guepier/.spack/sloth/.spack-env/view
+CMAKE_PREFIX_PATH=/home/tommy/projects/guepier/.spack/alouette/.spack-env/view:/home/tommy/projects/guepier/.spack/sloth/.spack-env/view
+MPIEXEC_EXECUTABLE=/home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/mpiexec
+which cmake: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/cmake
+which mpirun: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/mpirun
+which python3: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/python3
+cmake version 3.31.12
+mpirun (Open MPI) 5.0.10
+
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0

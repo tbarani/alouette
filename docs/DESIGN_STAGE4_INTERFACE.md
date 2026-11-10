@@ -137,7 +137,8 @@ Euler-Lagrange system reduces to the logistic kink
 
     eta_1(x) = 1/(1+exp(sqrt(2m/kappa)(x-x0))),  eta_2 = 1 - eta_1,
 
-with the barrier `B = (m/2) sin^2(2 theta)` along the path and the exact
+with the barrier `B = 2 m eta_1^2 eta_2^2 = (m/8) sin^4(2 theta)` along the
+straight path `eta_1 = cos^2 theta`, `eta_2 = sin^2 theta`, and the exact
 energy
 
     sigma_mm = (sqrt(2)/3) sqrt(kappa m) = sigma_GB

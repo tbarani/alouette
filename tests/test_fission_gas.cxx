@@ -679,8 +679,9 @@ int run() {
       require(worst_bulk < 1e-12,
               "G7 the model's density against the kernel's");
 
-      // The symbols: the order parameters' implicit part is -L kappa_i k^2,
-      // per PHASE, and the inventory fields' is -D_ref k^2.
+      // The symbols: the order parameters' implicit part is -L kappa k^2 with
+      // ONE scalar kappa (the stage-4 correction), and the inventory fields'
+      // implicit part is -D_ref k^2.
       alouette::Field<std::complex<double>> symbol("symbol", nx, ny);
       for (int a = 0; a < 5; ++a) {
         model.linear_symbol(a, grid, symbol);

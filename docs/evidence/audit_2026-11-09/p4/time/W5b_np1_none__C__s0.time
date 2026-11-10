@@ -1,0 +1,23 @@
+	Command being timed: "/home/tommy/projects/alouette/build/src/alouette phase_field_run --model /home/tommy/projects/alouette/free_energies/spinodal_ch.json --steps 200 --dt 0.05 --snapshot-every 1000000 --seed 12345 --fft r2c --out /tmp/opencode/p4_2026-11-10/runs/W5b/C/warmup/out_none_np1"
+	User time (seconds): 0.12
+	System time (seconds): 0.04
+	Percent of CPU this job got: 50%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:00.32
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 20396
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 2190
+	Voluntary context switches: 81
+	Involuntary context switches: 21
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 16
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

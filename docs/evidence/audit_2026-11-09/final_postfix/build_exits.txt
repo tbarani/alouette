@@ -1,0 +1,5 @@
+default configure exit=0
+default build exit=0
+mgis configure exit=0
+mgis build exit=0
+default configure+build wall=3 s; mgis configure+build wall=12 s

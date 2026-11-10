@@ -45,6 +45,14 @@ S3a `t.abi_v2`, plus the six fission-gas stage-5 checks `three_d` /
 **194/194** (134 serial + 60 mpi; the 188 plus the six MGIS checks). Zero
 warnings under `-Wall -Wextra`, Doxygen warning-clean.
 
+Post-audit note (2026-11-10): the 188/188 and 194/194 counts above are the
+pre-audit totals at the 2026-11-09 baseline. After the A01-A12 closures, the
+P1 `mgis.collective_failure_*` checks and the `cli.fft_selection` regression,
+the final two-tree suites at the current post-fix working tree are 204/204
+default (138 serial + 66 mpi) and 216/216 MGIS (146 serial + 70 mpi), recorded
+in `docs/AUDIT_2026-11-09_RESOLUTION.md` and archived in
+`docs/evidence/audit_2026-11-09/final_postfix/`.
+
 - **2026-11-09: the FFT backend default is r2c** (the Hermitian half spectrum,
   `docs/DESIGN_R2C.md`, commits `b88e7be` + `ba0291b`). `FftKind::R2C` halves the spectral
   box along x (`Nx/2+1` stored modes); c2c is one flag away (`--fft c2c` / `fft="c2c"` /

@@ -1,0 +1,6022 @@
+{
+  "rounds": {
+    "main": {
+      "T1_cli_steps0": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.2,
+              "max": 0.22,
+              "spread": 0.01999999999999999,
+              "spread_pct": 9.090909090909086
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.2,
+              "max": 0.22,
+              "spread": 0.01999999999999999,
+              "spread_pct": 9.090909090909086
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.21,
+              "max": 0.25,
+              "spread": 0.04000000000000001,
+              "spread_pct": 17.39130434782609
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.21,
+              "max": 0.25,
+              "spread": 0.04000000000000001,
+              "spread_pct": 17.39130434782609
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 28984,
+              "min": 28712,
+              "max": 29204,
+              "spread": 492,
+              "spread_pct": 1.6974882693900082
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28984,
+              "min": 28712,
+              "max": 29204,
+              "spread": 492,
+              "spread_pct": 1.6974882693900082
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 28940,
+              "min": 28844,
+              "max": 29300,
+              "spread": 456,
+              "spread_pct": 1.575673807878369
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28940,
+              "min": 28844,
+              "max": 29300,
+              "spread": 456,
+              "spread_pct": 1.575673807878369
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 28984,
+              "min": 28712,
+              "max": 29204,
+              "spread": 492,
+              "spread_pct": 1.6974882693900082
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28984,
+              "min": 28712,
+              "max": 29204,
+              "spread": 492,
+              "spread_pct": 1.6974882693900082
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 28940,
+              "min": 28844,
+              "max": 29300,
+              "spread": 456,
+              "spread_pct": 1.575673807878369
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28940,
+              "min": 28844,
+              "max": 29300,
+              "spread": 456,
+              "spread_pct": 1.575673807878369
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 4.545454545454549,
+            "rss_max_rank": -0.15180789401048855,
+            "rss_sum": -0.15180789401048855
+          },
+          "pooled": {
+            "wall": 4.545454545454549,
+            "rss_max_rank": -0.15180789401048855,
+            "rss_sum": -0.15180789401048855
+          }
+        }
+      },
+      "T1_fft_roundtrip": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.18,
+              "max": 0.23,
+              "spread": 0.05000000000000002,
+              "spread_pct": 25.000000000000007
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.19,
+              "max": 0.25,
+              "spread": 0.06,
+              "spread_pct": 30.0
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.2,
+              "min": 0.18,
+              "max": 0.25,
+              "spread": 0.07,
+              "spread_pct": 35.0
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.19,
+              "max": 0.25,
+              "spread": 0.06,
+              "spread_pct": 30.0
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.19,
+              "max": 0.24,
+              "spread": 0.04999999999999999,
+              "spread_pct": 24.999999999999993
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.2,
+              "min": 0.19,
+              "max": 0.25,
+              "spread": 0.06,
+              "spread_pct": 30.0
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 19264,
+              "min": 19104,
+              "max": 19628,
+              "spread": 524,
+              "spread_pct": 2.7200996677740865
+            },
+            "confirm": {
+              "n": 5,
+              "median": 19116,
+              "min": 19112,
+              "max": 19500,
+              "spread": 388,
+              "spread_pct": 2.0297133291483576
+            },
+            "pooled": {
+              "n": 10,
+              "median": 19116.0,
+              "min": 19104,
+              "max": 19628,
+              "spread": 524,
+              "spread_pct": 2.7411592383343795
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19236,
+              "min": 19108,
+              "max": 19624,
+              "spread": 516,
+              "spread_pct": 2.682470368059888
+            },
+            "confirm": {
+              "n": 5,
+              "median": 19372,
+              "min": 19236,
+              "max": 19540,
+              "spread": 304,
+              "spread_pct": 1.569275242618212
+            },
+            "pooled": {
+              "n": 10,
+              "median": 19306.0,
+              "min": 19108,
+              "max": 19624,
+              "spread": 516,
+              "spread_pct": 2.672744224593391
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 19264,
+              "min": 19104,
+              "max": 19628,
+              "spread": 524,
+              "spread_pct": 2.7200996677740865
+            },
+            "confirm": {
+              "n": 5,
+              "median": 19116,
+              "min": 19112,
+              "max": 19500,
+              "spread": 388,
+              "spread_pct": 2.0297133291483576
+            },
+            "pooled": {
+              "n": 10,
+              "median": 19116.0,
+              "min": 19104,
+              "max": 19628,
+              "spread": 524,
+              "spread_pct": 2.7411592383343795
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19236,
+              "min": 19108,
+              "max": 19624,
+              "spread": 516,
+              "spread_pct": 2.682470368059888
+            },
+            "confirm": {
+              "n": 5,
+              "median": 19372,
+              "min": 19236,
+              "max": 19540,
+              "spread": 304,
+              "spread_pct": 1.569275242618212
+            },
+            "pooled": {
+              "n": 10,
+              "median": 19306.0,
+              "min": 19108,
+              "max": 19624,
+              "spread": 516,
+              "spread_pct": 2.672744224593391
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.0,
+            "rss_max_rank": -0.14534883720930233,
+            "rss_sum": -0.14534883720930233
+          },
+          "confirm": {
+            "wall": 0.0,
+            "rss_max_rank": 1.339192299644277,
+            "rss_sum": 1.339192299644277
+          },
+          "pooled": {
+            "wall": 0.0,
+            "rss_max_rank": 0.9939317848922369,
+            "rss_sum": 0.9939317848922369
+          }
+        }
+      },
+      "W1a_tcv_np1": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.18,
+              "max": 0.22,
+              "spread": 0.04000000000000001,
+              "spread_pct": 19.04761904761905
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.18,
+              "max": 0.22,
+              "spread": 0.04000000000000001,
+              "spread_pct": 19.04761904761905
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.19,
+              "min": 0.19,
+              "max": 0.21,
+              "spread": 0.01999999999999999,
+              "spread_pct": 10.52631578947368
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.19,
+              "min": 0.19,
+              "max": 0.21,
+              "spread": 0.01999999999999999,
+              "spread_pct": 10.52631578947368
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20008,
+              "min": 19868,
+              "max": 20380,
+              "spread": 512,
+              "spread_pct": 2.5589764094362257
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20008,
+              "min": 19868,
+              "max": 20380,
+              "spread": 512,
+              "spread_pct": 2.5589764094362257
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20148,
+              "min": 20012,
+              "max": 20380,
+              "spread": 368,
+              "spread_pct": 1.82648401826484
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20148,
+              "min": 20012,
+              "max": 20380,
+              "spread": 368,
+              "spread_pct": 1.82648401826484
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20008,
+              "min": 19868,
+              "max": 20380,
+              "spread": 512,
+              "spread_pct": 2.5589764094362257
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20008,
+              "min": 19868,
+              "max": 20380,
+              "spread": 512,
+              "spread_pct": 2.5589764094362257
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20148,
+              "min": 20012,
+              "max": 20380,
+              "spread": 368,
+              "spread_pct": 1.82648401826484
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20148,
+              "min": 20012,
+              "max": 20380,
+              "spread": 368,
+              "spread_pct": 1.82648401826484
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -9.52380952380952,
+            "rss_max_rank": 0.6997201119552179,
+            "rss_sum": 0.6997201119552179
+          },
+          "pooled": {
+            "wall": -9.52380952380952,
+            "rss_max_rank": 0.6997201119552179,
+            "rss_sum": 0.6997201119552179
+          }
+        }
+      },
+      "W1a_tcv_np2": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.21,
+              "max": 0.26,
+              "spread": 0.05000000000000002,
+              "spread_pct": 23.809523809523817
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.21,
+              "max": 0.26,
+              "spread": 0.05000000000000002,
+              "spread_pct": 23.809523809523817
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.21,
+              "max": 0.25,
+              "spread": 0.04000000000000001,
+              "spread_pct": 17.39130434782609
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.21,
+              "max": 0.25,
+              "spread": 0.04000000000000001,
+              "spread_pct": 17.39130434782609
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20404,
+              "min": 20276,
+              "max": 20532,
+              "spread": 256,
+              "spread_pct": 1.254655949813762
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20404,
+              "min": 20276,
+              "max": 20532,
+              "spread": 256,
+              "spread_pct": 1.254655949813762
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21376,
+              "min": 21172,
+              "max": 21632,
+              "spread": 460,
+              "spread_pct": 2.1519461077844313
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 21376,
+              "min": 21172,
+              "max": 21632,
+              "spread": 460,
+              "spread_pct": 2.1519461077844313
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 40808,
+              "min": 40552,
+              "max": 40880,
+              "spread": 328,
+              "spread_pct": 0.8037639678494413
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 40808,
+              "min": 40552,
+              "max": 40880,
+              "spread": 328,
+              "spread_pct": 0.8037639678494413
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 42592,
+              "min": 42164,
+              "max": 42856,
+              "spread": 692,
+              "spread_pct": 1.6247182569496619
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 42592,
+              "min": 42164,
+              "max": 42856,
+              "spread": 692,
+              "spread_pct": 1.6247182569496619
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 9.523809523809533,
+            "rss_max_rank": 4.7637718094491275,
+            "rss_sum": 4.371691825132327
+          },
+          "pooled": {
+            "wall": 9.523809523809533,
+            "rss_max_rank": 4.7637718094491275,
+            "rss_sum": 4.371691825132327
+          }
+        }
+      },
+      "W1b_iterate_curl": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.19,
+              "max": 0.24,
+              "spread": 0.04999999999999999,
+              "spread_pct": 24.999999999999993
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.19,
+              "max": 0.24,
+              "spread": 0.04999999999999999,
+              "spread_pct": 24.999999999999993
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19372,
+              "min": 19116,
+              "max": 19452,
+              "spread": 336,
+              "spread_pct": 1.7344621102622342
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19372,
+              "min": 19116,
+              "max": 19452,
+              "spread": 336,
+              "spread_pct": 1.7344621102622342
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19372,
+              "min": 19116,
+              "max": 19452,
+              "spread": 336,
+              "spread_pct": 1.7344621102622342
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19372,
+              "min": 19116,
+              "max": 19452,
+              "spread": 336,
+              "spread_pct": 1.7344621102622342
+            }
+          }
+        }
+      },
+      "W1b_iterate_mean": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.18,
+              "max": 0.24,
+              "spread": 0.06,
+              "spread_pct": 30.0
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.2,
+              "min": 0.18,
+              "max": 0.24,
+              "spread": 0.06,
+              "spread_pct": 30.0
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19368,
+              "min": 19112,
+              "max": 19380,
+              "spread": 268,
+              "spread_pct": 1.3837257331681123
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19368,
+              "min": 19112,
+              "max": 19380,
+              "spread": 268,
+              "spread_pct": 1.3837257331681123
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19368,
+              "min": 19112,
+              "max": 19380,
+              "spread": 268,
+              "spread_pct": 1.3837257331681123
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19368,
+              "min": 19112,
+              "max": 19380,
+              "spread": 268,
+              "spread_pct": 1.3837257331681123
+            }
+          }
+        }
+      },
+      "W1c_np1": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.24,
+              "min": 0.22,
+              "max": 0.3,
+              "spread": 0.07999999999999999,
+              "spread_pct": 33.33333333333333
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.24,
+              "min": 0.22,
+              "max": 0.3,
+              "spread": 0.07999999999999999,
+              "spread_pct": 33.33333333333333
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.2,
+              "max": 0.3,
+              "spread": 0.09999999999999998,
+              "spread_pct": 45.454545454545446
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.2,
+              "max": 0.3,
+              "spread": 0.09999999999999998,
+              "spread_pct": 45.454545454545446
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20172,
+              "min": 19884,
+              "max": 20392,
+              "spread": 508,
+              "spread_pct": 2.518342256593298
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20172,
+              "min": 19884,
+              "max": 20392,
+              "spread": 508,
+              "spread_pct": 2.518342256593298
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20276,
+              "min": 20048,
+              "max": 20472,
+              "spread": 424,
+              "spread_pct": 2.0911422371276385
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20276,
+              "min": 20048,
+              "max": 20472,
+              "spread": 424,
+              "spread_pct": 2.0911422371276385
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20172,
+              "min": 19884,
+              "max": 20392,
+              "spread": 508,
+              "spread_pct": 2.518342256593298
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20172,
+              "min": 19884,
+              "max": 20392,
+              "spread": 508,
+              "spread_pct": 2.518342256593298
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20276,
+              "min": 20048,
+              "max": 20472,
+              "spread": 424,
+              "spread_pct": 2.0911422371276385
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20276,
+              "min": 20048,
+              "max": 20472,
+              "spread": 424,
+              "spread_pct": 2.0911422371276385
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -8.33333333333333,
+            "rss_max_rank": 0.5155661312710688,
+            "rss_sum": 0.5155661312710688
+          },
+          "pooled": {
+            "wall": -8.33333333333333,
+            "rss_max_rank": 0.5155661312710688,
+            "rss_sum": 0.5155661312710688
+          }
+        }
+      },
+      "W1c_np2": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.24,
+              "min": 0.22,
+              "max": 0.26,
+              "spread": 0.04000000000000001,
+              "spread_pct": 16.66666666666667
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.24,
+              "min": 0.22,
+              "max": 0.26,
+              "spread": 0.04000000000000001,
+              "spread_pct": 16.66666666666667
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.22,
+              "max": 0.25,
+              "spread": 0.03,
+              "spread_pct": 13.043478260869565
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.22,
+              "max": 0.25,
+              "spread": 0.03,
+              "spread_pct": 13.043478260869565
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20528,
+              "min": 20520,
+              "max": 20728,
+              "spread": 208,
+              "spread_pct": 1.0132501948558068
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20528,
+              "min": 20520,
+              "max": 20728,
+              "spread": 208,
+              "spread_pct": 1.0132501948558068
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20528,
+              "min": 20404,
+              "max": 20692,
+              "spread": 288,
+              "spread_pct": 1.4029618082618862
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20528,
+              "min": 20404,
+              "max": 20692,
+              "spread": 288,
+              "spread_pct": 1.4029618082618862
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 40876,
+              "min": 40868,
+              "max": 41388,
+              "spread": 520,
+              "spread_pct": 1.2721401311282905
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 40876,
+              "min": 40868,
+              "max": 41388,
+              "spread": 520,
+              "spread_pct": 1.2721401311282905
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 40932,
+              "min": 40808,
+              "max": 40968,
+              "spread": 160,
+              "spread_pct": 0.3908922114726864
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 40932,
+              "min": 40808,
+              "max": 40968,
+              "spread": 160,
+              "spread_pct": 0.3908922114726864
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -4.166666666666659,
+            "rss_max_rank": 0.0,
+            "rss_sum": 0.1369997064292005
+          },
+          "pooled": {
+            "wall": -4.166666666666659,
+            "rss_max_rank": 0.0,
+            "rss_sum": 0.1369997064292005
+          }
+        }
+      },
+      "W1c_np4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.26,
+              "min": 0.23,
+              "max": 0.37,
+              "spread": 0.13999999999999999,
+              "spread_pct": 53.84615384615384
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.26,
+              "min": 0.23,
+              "max": 0.37,
+              "spread": 0.13999999999999999,
+              "spread_pct": 53.84615384615384
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.24,
+              "min": 0.23,
+              "max": 0.27,
+              "spread": 0.04000000000000001,
+              "spread_pct": 16.66666666666667
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.24,
+              "min": 0.23,
+              "max": 0.27,
+              "spread": 0.04000000000000001,
+              "spread_pct": 16.66666666666667
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20368,
+              "min": 20116,
+              "max": 20532,
+              "spread": 416,
+              "spread_pct": 2.04241948153967
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20368,
+              "min": 20116,
+              "max": 20532,
+              "spread": 416,
+              "spread_pct": 2.04241948153967
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20260,
+              "min": 19884,
+              "max": 20392,
+              "spread": 508,
+              "spread_pct": 2.5074037512339586
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20260,
+              "min": 19884,
+              "max": 20392,
+              "spread": 508,
+              "spread_pct": 2.5074037512339586
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 79968,
+              "min": 79728,
+              "max": 80260,
+              "spread": 532,
+              "spread_pct": 0.665266106442577
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 79968,
+              "min": 79728,
+              "max": 80260,
+              "spread": 532,
+              "spread_pct": 0.665266106442577
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 79904,
+              "min": 79268,
+              "max": 80716,
+              "spread": 1448,
+              "spread_pct": 1.8121746095314377
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 79904,
+              "min": 79268,
+              "max": 80716,
+              "spread": 1448,
+              "spread_pct": 1.8121746095314377
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -7.692307692307699,
+            "rss_max_rank": -0.5302435192458759,
+            "rss_sum": -0.08003201280512205
+          },
+          "pooled": {
+            "wall": -7.692307692307699,
+            "rss_max_rank": -0.5302435192458759,
+            "rss_sum": -0.08003201280512205
+          }
+        }
+      },
+      "W1d_lambda_nan_mpi": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.2,
+              "max": 0.24,
+              "spread": 0.03999999999999998,
+              "spread_pct": 18.181818181818173
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.2,
+              "max": 0.24,
+              "spread": 0.03999999999999998,
+              "spread_pct": 18.181818181818173
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 16976,
+              "min": 16820,
+              "max": 17112,
+              "spread": 292,
+              "spread_pct": 1.7200754005655043
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 16976,
+              "min": 16820,
+              "max": 17112,
+              "spread": 292,
+              "spread_pct": 1.7200754005655043
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 33768,
+              "min": 33580,
+              "max": 33976,
+              "spread": 396,
+              "spread_pct": 1.1727078891257996
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 33768,
+              "min": 33580,
+              "max": 33976,
+              "spread": 396,
+              "spread_pct": 1.1727078891257996
+            }
+          }
+        }
+      },
+      "W1d_mechanics_nan": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.21,
+              "max": 0.24,
+              "spread": 0.03,
+              "spread_pct": 13.043478260869565
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.23,
+              "min": 0.21,
+              "max": 0.24,
+              "spread": 0.03,
+              "spread_pct": 13.043478260869565
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20916,
+              "min": 20660,
+              "max": 21044,
+              "spread": 384,
+              "spread_pct": 1.8359150889271372
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20916,
+              "min": 20660,
+              "max": 21044,
+              "spread": 384,
+              "spread_pct": 1.8359150889271372
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 41832,
+              "min": 41320,
+              "max": 42036,
+              "spread": 716,
+              "spread_pct": 1.7116083381143623
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 41832,
+              "min": 41320,
+              "max": 42036,
+              "spread": 716,
+              "spread_pct": 1.7116083381143623
+            }
+          }
+        }
+      },
+      "W1d_mechanics_property": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.21,
+              "max": 0.24,
+              "spread": 0.03,
+              "spread_pct": 14.285714285714286
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.21,
+              "max": 0.24,
+              "spread": 0.03,
+              "spread_pct": 14.285714285714286
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 17232,
+              "min": 17204,
+              "max": 17332,
+              "spread": 128,
+              "spread_pct": 0.7428040854224698
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 17232,
+              "min": 17204,
+              "max": 17332,
+              "spread": 128,
+              "spread_pct": 0.7428040854224698
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 34436,
+              "min": 34152,
+              "max": 34480,
+              "spread": 328,
+              "spread_pct": 0.9524915785805552
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 34436,
+              "min": 34152,
+              "max": 34480,
+              "spread": 328,
+              "spread_pct": 0.9524915785805552
+            }
+          }
+        }
+      },
+      "W1d_output_provider_throw": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.2,
+              "max": 0.23,
+              "spread": 0.03,
+              "spread_pct": 14.285714285714286
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.21,
+              "min": 0.2,
+              "max": 0.23,
+              "spread": 0.03,
+              "spread_pct": 14.285714285714286
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 17588,
+              "min": 17460,
+              "max": 17844,
+              "spread": 384,
+              "spread_pct": 2.1833068000909712
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 17588,
+              "min": 17460,
+              "max": 17844,
+              "spread": 384,
+              "spread_pct": 2.1833068000909712
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 35176,
+              "min": 34844,
+              "max": 35508,
+              "spread": 664,
+              "spread_pct": 1.8876506709119854
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 35176,
+              "min": 34844,
+              "max": 35508,
+              "spread": 664,
+              "spread_pct": 1.8876506709119854
+            }
+          }
+        }
+      },
+      "W2a_m4_anderson": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.65,
+              "min": 0.64,
+              "max": 0.66,
+              "spread": 0.020000000000000018,
+              "spread_pct": 3.0769230769230798
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.74,
+              "min": 0.69,
+              "max": 0.78,
+              "spread": 0.09000000000000008,
+              "spread_pct": 12.162162162162172
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.675,
+              "min": 0.64,
+              "max": 0.78,
+              "spread": 0.14,
+              "spread_pct": 20.74074074074074
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.65,
+              "min": 0.59,
+              "max": 0.67,
+              "spread": 0.08000000000000007,
+              "spread_pct": 12.307692307692319
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.73,
+              "min": 0.69,
+              "max": 0.77,
+              "spread": 0.08000000000000007,
+              "spread_pct": 10.958904109589051
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.6799999999999999,
+              "min": 0.59,
+              "max": 0.77,
+              "spread": 0.18000000000000005,
+              "spread_pct": 26.470588235294127
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 21556,
+              "min": 21292,
+              "max": 21708,
+              "spread": 416,
+              "spread_pct": 1.9298571163481166
+            },
+            "confirm": {
+              "n": 5,
+              "median": 21612,
+              "min": 21448,
+              "max": 21880,
+              "spread": 432,
+              "spread_pct": 1.9988895058300944
+            },
+            "pooled": {
+              "n": 10,
+              "median": 21584.0,
+              "min": 21292,
+              "max": 21880,
+              "spread": 588,
+              "spread_pct": 2.7242401779095626
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21548,
+              "min": 21420,
+              "max": 21804,
+              "spread": 384,
+              "spread_pct": 1.7820679413402636
+            },
+            "confirm": {
+              "n": 5,
+              "median": 21556,
+              "min": 21416,
+              "max": 21932,
+              "spread": 516,
+              "spread_pct": 2.3937650770087213
+            },
+            "pooled": {
+              "n": 10,
+              "median": 21552.0,
+              "min": 21416,
+              "max": 21932,
+              "spread": 516,
+              "spread_pct": 2.3942093541202674
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 21556,
+              "min": 21292,
+              "max": 21708,
+              "spread": 416,
+              "spread_pct": 1.9298571163481166
+            },
+            "confirm": {
+              "n": 5,
+              "median": 21612,
+              "min": 21448,
+              "max": 21880,
+              "spread": 432,
+              "spread_pct": 1.9988895058300944
+            },
+            "pooled": {
+              "n": 10,
+              "median": 21584.0,
+              "min": 21292,
+              "max": 21880,
+              "spread": 588,
+              "spread_pct": 2.7242401779095626
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21548,
+              "min": 21420,
+              "max": 21804,
+              "spread": 384,
+              "spread_pct": 1.7820679413402636
+            },
+            "confirm": {
+              "n": 5,
+              "median": 21556,
+              "min": 21416,
+              "max": 21932,
+              "spread": 516,
+              "spread_pct": 2.3937650770087213
+            },
+            "pooled": {
+              "n": 10,
+              "median": 21552.0,
+              "min": 21416,
+              "max": 21932,
+              "spread": 516,
+              "spread_pct": 2.3942093541202674
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.0,
+            "rss_max_rank": -0.037112636852848394,
+            "rss_sum": -0.037112636852848394
+          },
+          "confirm": {
+            "wall": -1.3513513513513526,
+            "rss_max_rank": -0.2591153063113085,
+            "rss_sum": -0.2591153063113085
+          },
+          "pooled": {
+            "wall": 0.7407407407407249,
+            "rss_max_rank": -0.14825796886582654,
+            "rss_sum": -0.14825796886582654
+          }
+        }
+      },
+      "W2a_m4_contrast_1e4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.53,
+              "min": 0.53,
+              "max": 0.58,
+              "spread": 0.04999999999999993,
+              "spread_pct": 9.43396226415093
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.53,
+              "min": 0.53,
+              "max": 0.58,
+              "spread": 0.04999999999999993,
+              "spread_pct": 9.43396226415093
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.53,
+              "min": 0.52,
+              "max": 0.55,
+              "spread": 0.030000000000000027,
+              "spread_pct": 5.660377358490571
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.53,
+              "min": 0.52,
+              "max": 0.55,
+              "spread": 0.030000000000000027,
+              "spread_pct": 5.660377358490571
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20900,
+              "min": 20652,
+              "max": 21160,
+              "spread": 508,
+              "spread_pct": 2.430622009569378
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20900,
+              "min": 20652,
+              "max": 21160,
+              "spread": 508,
+              "spread_pct": 2.430622009569378
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21032,
+              "min": 20788,
+              "max": 21160,
+              "spread": 372,
+              "spread_pct": 1.7687333586915177
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 21032,
+              "min": 20788,
+              "max": 21160,
+              "spread": 372,
+              "spread_pct": 1.7687333586915177
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20900,
+              "min": 20652,
+              "max": 21160,
+              "spread": 508,
+              "spread_pct": 2.430622009569378
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20900,
+              "min": 20652,
+              "max": 21160,
+              "spread": 508,
+              "spread_pct": 2.430622009569378
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21032,
+              "min": 20788,
+              "max": 21160,
+              "spread": 372,
+              "spread_pct": 1.7687333586915177
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 21032,
+              "min": 20788,
+              "max": 21160,
+              "spread": 372,
+              "spread_pct": 1.7687333586915177
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.0,
+            "rss_max_rank": 0.631578947368421,
+            "rss_sum": 0.631578947368421
+          },
+          "pooled": {
+            "wall": 0.0,
+            "rss_max_rank": 0.631578947368421,
+            "rss_sum": 0.631578947368421
+          }
+        }
+      },
+      "W2a_m4_laminate_2d": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 2.29,
+              "min": 2.25,
+              "max": 2.45,
+              "spread": 0.20000000000000018,
+              "spread_pct": 8.73362445414848
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 2.29,
+              "min": 2.25,
+              "max": 2.45,
+              "spread": 0.20000000000000018,
+              "spread_pct": 8.73362445414848
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 2.32,
+              "min": 2.27,
+              "max": 2.36,
+              "spread": 0.08999999999999986,
+              "spread_pct": 3.8793103448275805
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 2.32,
+              "min": 2.27,
+              "max": 2.36,
+              "spread": 0.08999999999999986,
+              "spread_pct": 3.8793103448275805
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20860,
+              "min": 20780,
+              "max": 21164,
+              "spread": 384,
+              "spread_pct": 1.840843720038351
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20860,
+              "min": 20780,
+              "max": 21164,
+              "spread": 384,
+              "spread_pct": 1.840843720038351
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20960,
+              "min": 20908,
+              "max": 21292,
+              "spread": 384,
+              "spread_pct": 1.83206106870229
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20960,
+              "min": 20908,
+              "max": 21292,
+              "spread": 384,
+              "spread_pct": 1.83206106870229
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20860,
+              "min": 20780,
+              "max": 21164,
+              "spread": 384,
+              "spread_pct": 1.840843720038351
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20860,
+              "min": 20780,
+              "max": 21164,
+              "spread": 384,
+              "spread_pct": 1.840843720038351
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20960,
+              "min": 20908,
+              "max": 21292,
+              "spread": 384,
+              "spread_pct": 1.83206106870229
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20960,
+              "min": 20908,
+              "max": 21292,
+              "spread": 384,
+              "spread_pct": 1.83206106870229
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 1.3100436681222623,
+            "rss_max_rank": 0.4793863854266539,
+            "rss_sum": 0.4793863854266539
+          },
+          "pooled": {
+            "wall": 1.3100436681222623,
+            "rss_max_rank": 0.4793863854266539,
+            "rss_sum": 0.4793863854266539
+          }
+        }
+      },
+      "W2b_thermal_np1": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.89,
+              "min": 0.8,
+              "max": 0.97,
+              "spread": 0.16999999999999993,
+              "spread_pct": 19.10112359550561
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.89,
+              "min": 0.8,
+              "max": 0.97,
+              "spread": 0.16999999999999993,
+              "spread_pct": 19.10112359550561
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.85,
+              "min": 0.78,
+              "max": 0.88,
+              "spread": 0.09999999999999998,
+              "spread_pct": 11.76470588235294
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.85,
+              "min": 0.78,
+              "max": 0.88,
+              "spread": 0.09999999999999998,
+              "spread_pct": 11.76470588235294
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 22952,
+              "min": 22572,
+              "max": 23084,
+              "spread": 512,
+              "spread_pct": 2.2307424189613108
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 22952,
+              "min": 22572,
+              "max": 23084,
+              "spread": 512,
+              "spread_pct": 2.2307424189613108
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 22824,
+              "min": 22708,
+              "max": 23000,
+              "spread": 292,
+              "spread_pct": 1.2793550648440237
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 22824,
+              "min": 22708,
+              "max": 23000,
+              "spread": 292,
+              "spread_pct": 1.2793550648440237
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 22952,
+              "min": 22572,
+              "max": 23084,
+              "spread": 512,
+              "spread_pct": 2.2307424189613108
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 22952,
+              "min": 22572,
+              "max": 23084,
+              "spread": 512,
+              "spread_pct": 2.2307424189613108
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 22824,
+              "min": 22708,
+              "max": 23000,
+              "spread": 292,
+              "spread_pct": 1.2793550648440237
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 22824,
+              "min": 22708,
+              "max": 23000,
+              "spread": 292,
+              "spread_pct": 1.2793550648440237
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -4.494382022471914,
+            "rss_max_rank": -0.5576856047403277,
+            "rss_sum": -0.5576856047403277
+          },
+          "pooled": {
+            "wall": -4.494382022471914,
+            "rss_max_rank": -0.5576856047403277,
+            "rss_sum": -0.5576856047403277
+          }
+        }
+      },
+      "W2b_thermal_np2": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.64,
+              "min": 0.61,
+              "max": 0.68,
+              "spread": 0.07000000000000006,
+              "spread_pct": 10.937500000000009
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.64,
+              "min": 0.61,
+              "max": 0.68,
+              "spread": 0.07000000000000006,
+              "spread_pct": 10.937500000000009
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.65,
+              "min": 0.64,
+              "max": 0.67,
+              "spread": 0.030000000000000027,
+              "spread_pct": 4.615384615384619
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.65,
+              "min": 0.64,
+              "max": 0.67,
+              "spread": 0.030000000000000027,
+              "spread_pct": 4.615384615384619
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 21924,
+              "min": 21812,
+              "max": 21964,
+              "spread": 152,
+              "spread_pct": 0.6933041415800036
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 21924,
+              "min": 21812,
+              "max": 21964,
+              "spread": 152,
+              "spread_pct": 0.6933041415800036
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21848,
+              "min": 21760,
+              "max": 21940,
+              "spread": 180,
+              "spread_pct": 0.8238740388136214
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 21848,
+              "min": 21760,
+              "max": 21940,
+              "spread": 180,
+              "spread_pct": 0.8238740388136214
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 43648,
+              "min": 43568,
+              "max": 43860,
+              "spread": 292,
+              "spread_pct": 0.6689882697947214
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 43648,
+              "min": 43568,
+              "max": 43860,
+              "spread": 292,
+              "spread_pct": 0.6689882697947214
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 43668,
+              "min": 43444,
+              "max": 43872,
+              "spread": 428,
+              "spread_pct": 0.9801227443436842
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 43668,
+              "min": 43444,
+              "max": 43872,
+              "spread": 428,
+              "spread_pct": 0.9801227443436842
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 1.5625000000000013,
+            "rss_max_rank": -0.3466520707900018,
+            "rss_sum": 0.04582111436950147
+          },
+          "pooled": {
+            "wall": 1.5625000000000013,
+            "rss_max_rank": -0.3466520707900018,
+            "rss_sum": 0.04582111436950147
+          }
+        }
+      },
+      "W2b_thermal_np4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.5,
+              "min": 0.49,
+              "max": 0.57,
+              "spread": 0.07999999999999996,
+              "spread_pct": 15.999999999999993
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.6,
+              "min": 0.52,
+              "max": 0.64,
+              "spread": 0.12,
+              "spread_pct": 20.0
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.5449999999999999,
+              "min": 0.49,
+              "max": 0.64,
+              "spread": 0.15000000000000002,
+              "spread_pct": 27.52293577981652
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.56,
+              "min": 0.48,
+              "max": 0.6,
+              "spread": 0.12,
+              "spread_pct": 21.428571428571427
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.54,
+              "min": 0.52,
+              "max": 0.67,
+              "spread": 0.15000000000000002,
+              "spread_pct": 27.77777777777778
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.55,
+              "min": 0.48,
+              "max": 0.67,
+              "spread": 0.19000000000000006,
+              "spread_pct": 34.545454545454554
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20992,
+              "min": 20864,
+              "max": 21164,
+              "spread": 300,
+              "spread_pct": 1.4291158536585367
+            },
+            "confirm": {
+              "n": 5,
+              "median": 21032,
+              "min": 20916,
+              "max": 21244,
+              "spread": 328,
+              "spread_pct": 1.5595283377710156
+            },
+            "pooled": {
+              "n": 10,
+              "median": 21012.0,
+              "min": 20864,
+              "max": 21244,
+              "spread": 380,
+              "spread_pct": 1.8084903864458404
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21044,
+              "min": 21036,
+              "max": 21300,
+              "spread": 264,
+              "spread_pct": 1.2545143508838623
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20920,
+              "min": 20904,
+              "max": 21160,
+              "spread": 256,
+              "spread_pct": 1.2237093690248566
+            },
+            "pooled": {
+              "n": 10,
+              "median": 21042.0,
+              "min": 20904,
+              "max": 21300,
+              "spread": 396,
+              "spread_pct": 1.8819503849443968
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 83112,
+              "min": 82652,
+              "max": 83464,
+              "spread": 812,
+              "spread_pct": 0.976994898450284
+            },
+            "confirm": {
+              "n": 5,
+              "median": 83364,
+              "min": 83100,
+              "max": 83956,
+              "spread": 856,
+              "spread_pct": 1.02682212945636
+            },
+            "pooled": {
+              "n": 10,
+              "median": 83246.0,
+              "min": 82652,
+              "max": 83956,
+              "spread": 1304,
+              "spread_pct": 1.566441630829109
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 83756,
+              "min": 83404,
+              "max": 83928,
+              "spread": 524,
+              "spread_pct": 0.6256268207650795
+            },
+            "confirm": {
+              "n": 5,
+              "median": 83112,
+              "min": 82908,
+              "max": 83556,
+              "spread": 648,
+              "spread_pct": 0.7796708056598325
+            },
+            "pooled": {
+              "n": 10,
+              "median": 83480.0,
+              "min": 82908,
+              "max": 83928,
+              "spread": 1020,
+              "spread_pct": 1.22184954480115
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 12.00000000000001,
+            "rss_max_rank": 0.24771341463414634,
+            "rss_sum": 0.7748580229088459
+          },
+          "confirm": {
+            "wall": -9.999999999999991,
+            "rss_max_rank": -0.5325218714340053,
+            "rss_sum": -0.30228875773715275
+          },
+          "pooled": {
+            "wall": 0.9174311926605717,
+            "rss_max_rank": 0.1427755568246716,
+            "rss_sum": 0.28109458712730945
+          }
+        }
+      },
+      "W3a_m5_bounds_contrast": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 19.01,
+              "min": 18.61,
+              "max": 21.82,
+              "spread": 3.210000000000001,
+              "spread_pct": 16.885849552866915
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19.01,
+              "min": 18.61,
+              "max": 21.82,
+              "spread": 3.210000000000001,
+              "spread_pct": 16.885849552866915
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19.25,
+              "min": 18.97,
+              "max": 21.62,
+              "spread": 2.650000000000002,
+              "spread_pct": 13.766233766233778
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19.25,
+              "min": 18.97,
+              "max": 21.62,
+              "spread": 2.650000000000002,
+              "spread_pct": 13.766233766233778
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23468,
+              "min": 23340,
+              "max": 23596,
+              "spread": 256,
+              "spread_pct": 1.0908471109596045
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23468,
+              "min": 23340,
+              "max": 23596,
+              "spread": 256,
+              "spread_pct": 1.0908471109596045
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23460,
+              "min": 23332,
+              "max": 23636,
+              "spread": 304,
+              "spread_pct": 1.2958226768968457
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23460,
+              "min": 23332,
+              "max": 23636,
+              "spread": 304,
+              "spread_pct": 1.2958226768968457
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23468,
+              "min": 23340,
+              "max": 23596,
+              "spread": 256,
+              "spread_pct": 1.0908471109596045
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23468,
+              "min": 23340,
+              "max": 23596,
+              "spread": 256,
+              "spread_pct": 1.0908471109596045
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23460,
+              "min": 23332,
+              "max": 23636,
+              "spread": 304,
+              "spread_pct": 1.2958226768968457
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23460,
+              "min": 23332,
+              "max": 23636,
+              "spread": 304,
+              "spread_pct": 1.2958226768968457
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 1.2624934245134056,
+            "rss_max_rank": -0.03408897221748764,
+            "rss_sum": -0.03408897221748764
+          },
+          "pooled": {
+            "wall": 1.2624934245134056,
+            "rss_max_rank": -0.03408897221748764,
+            "rss_sum": -0.03408897221748764
+          }
+        }
+      },
+      "W3a_m5_laminate_exact": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 11.28,
+              "min": 11.02,
+              "max": 12.46,
+              "spread": 1.4400000000000013,
+              "spread_pct": 12.765957446808521
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 11.28,
+              "min": 11.02,
+              "max": 12.46,
+              "spread": 1.4400000000000013,
+              "spread_pct": 12.765957446808521
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 11.73,
+              "min": 11.22,
+              "max": 12.22,
+              "spread": 1.0,
+              "spread_pct": 8.525149190110827
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 11.73,
+              "min": 11.22,
+              "max": 12.22,
+              "spread": 1.0,
+              "spread_pct": 8.525149190110827
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23804,
+              "min": 23732,
+              "max": 23968,
+              "spread": 236,
+              "spread_pct": 0.9914300117627289
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23804,
+              "min": 23732,
+              "max": 23968,
+              "spread": 236,
+              "spread_pct": 0.9914300117627289
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23732,
+              "min": 23476,
+              "max": 23976,
+              "spread": 500,
+              "spread_pct": 2.106859935951458
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23732,
+              "min": 23476,
+              "max": 23976,
+              "spread": 500,
+              "spread_pct": 2.106859935951458
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23804,
+              "min": 23732,
+              "max": 23968,
+              "spread": 236,
+              "spread_pct": 0.9914300117627289
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23804,
+              "min": 23732,
+              "max": 23968,
+              "spread": 236,
+              "spread_pct": 0.9914300117627289
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23732,
+              "min": 23476,
+              "max": 23976,
+              "spread": 500,
+              "spread_pct": 2.106859935951458
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23732,
+              "min": 23476,
+              "max": 23976,
+              "spread": 500,
+              "spread_pct": 2.106859935951458
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 3.989361702127669,
+            "rss_max_rank": -0.3024701730801546,
+            "rss_sum": -0.3024701730801546
+          },
+          "pooled": {
+            "wall": 3.989361702127669,
+            "rss_max_rank": -0.3024701730801546,
+            "rss_sum": -0.3024701730801546
+          }
+        }
+      },
+      "W3a_m5_laminate_teeth": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 4.09,
+              "min": 4.07,
+              "max": 4.49,
+              "spread": 0.41999999999999993,
+              "spread_pct": 10.268948655256722
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 4.09,
+              "min": 4.07,
+              "max": 4.49,
+              "spread": 0.41999999999999993,
+              "spread_pct": 10.268948655256722
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 4.07,
+              "min": 3.98,
+              "max": 4.33,
+              "spread": 0.3500000000000001,
+              "spread_pct": 8.599508599508601
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 4.07,
+              "min": 3.98,
+              "max": 4.33,
+              "spread": 0.3500000000000001,
+              "spread_pct": 8.599508599508601
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 27460,
+              "min": 27428,
+              "max": 27652,
+              "spread": 224,
+              "spread_pct": 0.8157319737800437
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 27460,
+              "min": 27428,
+              "max": 27652,
+              "spread": 224,
+              "spread_pct": 0.8157319737800437
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 27420,
+              "min": 27412,
+              "max": 27860,
+              "spread": 448,
+              "spread_pct": 1.6338439095550692
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 27420,
+              "min": 27412,
+              "max": 27860,
+              "spread": 448,
+              "spread_pct": 1.6338439095550692
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 27460,
+              "min": 27428,
+              "max": 27652,
+              "spread": 224,
+              "spread_pct": 0.8157319737800437
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 27460,
+              "min": 27428,
+              "max": 27652,
+              "spread": 224,
+              "spread_pct": 0.8157319737800437
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 27420,
+              "min": 27412,
+              "max": 27860,
+              "spread": 448,
+              "spread_pct": 1.6338439095550692
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 27420,
+              "min": 27412,
+              "max": 27860,
+              "spread": 448,
+              "spread_pct": 1.6338439095550692
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -0.48899755501221454,
+            "rss_max_rank": -0.14566642388929352,
+            "rss_sum": -0.14566642388929352
+          },
+          "pooled": {
+            "wall": -0.48899755501221454,
+            "rss_max_rank": -0.14566642388929352,
+            "rss_sum": -0.14566642388929352
+          }
+        }
+      },
+      "W3b_m5_iterate_guards": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.19,
+              "min": 0.18,
+              "max": 0.22,
+              "spread": 0.04000000000000001,
+              "spread_pct": 21.052631578947373
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.19,
+              "min": 0.18,
+              "max": 0.22,
+              "spread": 0.04000000000000001,
+              "spread_pct": 21.052631578947373
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19500,
+              "min": 19240,
+              "max": 19756,
+              "spread": 516,
+              "spread_pct": 2.646153846153846
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19500,
+              "min": 19240,
+              "max": 19756,
+              "spread": 516,
+              "spread_pct": 2.646153846153846
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19500,
+              "min": 19240,
+              "max": 19756,
+              "spread": 516,
+              "spread_pct": 2.646153846153846
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19500,
+              "min": 19240,
+              "max": 19756,
+              "spread": 516,
+              "spread_pct": 2.646153846153846
+            }
+          }
+        }
+      },
+      "W3b_m5_mean_stress_consistent": {
+        "wall": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.19,
+              "max": 0.26,
+              "spread": 0.07,
+              "spread_pct": 31.818181818181824
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.22,
+              "min": 0.19,
+              "max": 0.26,
+              "spread": 0.07,
+              "spread_pct": 31.818181818181824
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19508,
+              "min": 19372,
+              "max": 19784,
+              "spread": 412,
+              "spread_pct": 2.1119540701250767
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19508,
+              "min": 19372,
+              "max": 19784,
+              "spread": 412,
+              "spread_pct": 2.1119540701250767
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": null,
+            "confirm": null,
+            "pooled": null
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 19508,
+              "min": 19372,
+              "max": 19784,
+              "spread": 412,
+              "spread_pct": 2.1119540701250767
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 19508,
+              "min": 19372,
+              "max": 19784,
+              "spread": 412,
+              "spread_pct": 2.1119540701250767
+            }
+          }
+        }
+      },
+      "W3c_mechanics_np1": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 1.32,
+              "min": 1.24,
+              "max": 1.33,
+              "spread": 0.09000000000000008,
+              "spread_pct": 6.818181818181824
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 1.32,
+              "min": 1.24,
+              "max": 1.33,
+              "spread": 0.09000000000000008,
+              "spread_pct": 6.818181818181824
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 1.29,
+              "min": 1.12,
+              "max": 1.31,
+              "spread": 0.18999999999999995,
+              "spread_pct": 14.72868217054263
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 1.29,
+              "min": 1.12,
+              "max": 1.31,
+              "spread": 0.18999999999999995,
+              "spread_pct": 14.72868217054263
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23932,
+              "min": 23468,
+              "max": 24096,
+              "spread": 628,
+              "spread_pct": 2.6241016212602375
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23932,
+              "min": 23468,
+              "max": 24096,
+              "spread": 628,
+              "spread_pct": 2.6241016212602375
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23932,
+              "min": 23852,
+              "max": 24292,
+              "spread": 440,
+              "spread_pct": 1.8385425371887014
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23932,
+              "min": 23852,
+              "max": 24292,
+              "spread": 440,
+              "spread_pct": 1.8385425371887014
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23932,
+              "min": 23468,
+              "max": 24096,
+              "spread": 628,
+              "spread_pct": 2.6241016212602375
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23932,
+              "min": 23468,
+              "max": 24096,
+              "spread": 628,
+              "spread_pct": 2.6241016212602375
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23932,
+              "min": 23852,
+              "max": 24292,
+              "spread": 440,
+              "spread_pct": 1.8385425371887014
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23932,
+              "min": 23852,
+              "max": 24292,
+              "spread": 440,
+              "spread_pct": 1.8385425371887014
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -2.2727272727272747,
+            "rss_max_rank": 0.0,
+            "rss_sum": 0.0
+          },
+          "pooled": {
+            "wall": -2.2727272727272747,
+            "rss_max_rank": 0.0,
+            "rss_sum": 0.0
+          }
+        }
+      },
+      "W3c_mechanics_np2": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.83,
+              "min": 0.8,
+              "max": 0.86,
+              "spread": 0.05999999999999994,
+              "spread_pct": 7.228915662650596
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.83,
+              "min": 0.8,
+              "max": 0.86,
+              "spread": 0.05999999999999994,
+              "spread_pct": 7.228915662650596
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.82,
+              "min": 0.81,
+              "max": 0.84,
+              "spread": 0.029999999999999916,
+              "spread_pct": 3.6585365853658436
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.82,
+              "min": 0.81,
+              "max": 0.84,
+              "spread": 0.029999999999999916,
+              "spread_pct": 3.6585365853658436
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 22108,
+              "min": 21968,
+              "max": 22260,
+              "spread": 292,
+              "spread_pct": 1.320788854713226
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 22108,
+              "min": 21968,
+              "max": 22260,
+              "spread": 292,
+              "spread_pct": 1.320788854713226
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 22224,
+              "min": 22080,
+              "max": 22452,
+              "spread": 372,
+              "spread_pct": 1.673866090712743
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 22224,
+              "min": 22080,
+              "max": 22452,
+              "spread": 372,
+              "spread_pct": 1.673866090712743
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 44168,
+              "min": 43936,
+              "max": 44404,
+              "spread": 468,
+              "spread_pct": 1.059590653867053
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 44168,
+              "min": 43936,
+              "max": 44404,
+              "spread": 468,
+              "spread_pct": 1.059590653867053
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 44408,
+              "min": 44084,
+              "max": 44648,
+              "spread": 564,
+              "spread_pct": 1.2700414339758601
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 44408,
+              "min": 44084,
+              "max": 44648,
+              "spread": 564,
+              "spread_pct": 1.2700414339758601
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -1.204819277108435,
+            "rss_max_rank": 0.5246969422833363,
+            "rss_sum": 0.5433798224959246
+          },
+          "pooled": {
+            "wall": -1.204819277108435,
+            "rss_max_rank": 0.5246969422833363,
+            "rss_sum": 0.5433798224959246
+          }
+        }
+      },
+      "W3c_mechanics_np4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.63,
+              "min": 0.62,
+              "max": 0.72,
+              "spread": 0.09999999999999998,
+              "spread_pct": 15.87301587301587
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.64,
+              "min": 0.61,
+              "max": 0.86,
+              "spread": 0.25,
+              "spread_pct": 39.0625
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.635,
+              "min": 0.61,
+              "max": 0.86,
+              "spread": 0.25,
+              "spread_pct": 39.37007874015748
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.71,
+              "min": 0.63,
+              "max": 0.77,
+              "spread": 0.14,
+              "spread_pct": 19.71830985915493
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.73,
+              "min": 0.6,
+              "max": 0.78,
+              "spread": 0.18000000000000005,
+              "spread_pct": 24.65753424657535
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.715,
+              "min": 0.6,
+              "max": 0.78,
+              "spread": 0.18000000000000005,
+              "spread_pct": 25.17482517482518
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 21032,
+              "min": 20688,
+              "max": 21188,
+              "spread": 500,
+              "spread_pct": 2.3773297831875237
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20904,
+              "min": 20660,
+              "max": 20952,
+              "spread": 292,
+              "spread_pct": 1.3968618446230388
+            },
+            "pooled": {
+              "n": 10,
+              "median": 20942.0,
+              "min": 20660,
+              "max": 21188,
+              "spread": 528,
+              "spread_pct": 2.521249164358705
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20788,
+              "min": 20776,
+              "max": 21160,
+              "spread": 384,
+              "spread_pct": 1.8472195497402348
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20916,
+              "min": 20908,
+              "max": 21296,
+              "spread": 388,
+              "spread_pct": 1.8550392044367947
+            },
+            "pooled": {
+              "n": 10,
+              "median": 20908.0,
+              "min": 20776,
+              "max": 21296,
+              "spread": 520,
+              "spread_pct": 2.487086282762579
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 83376,
+              "min": 82416,
+              "max": 83756,
+              "spread": 1340,
+              "spread_pct": 1.6071771253118403
+            },
+            "confirm": {
+              "n": 5,
+              "median": 83120,
+              "min": 82212,
+              "max": 83476,
+              "spread": 1264,
+              "spread_pct": 1.5206929740134745
+            },
+            "pooled": {
+              "n": 10,
+              "median": 83174.0,
+              "min": 82212,
+              "max": 83756,
+              "spread": 1544,
+              "spread_pct": 1.8563493399379614
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 82804,
+              "min": 82596,
+              "max": 83672,
+              "spread": 1076,
+              "spread_pct": 1.2994541326505966
+            },
+            "confirm": {
+              "n": 5,
+              "median": 82856,
+              "min": 82600,
+              "max": 83716,
+              "spread": 1116,
+              "spread_pct": 1.3469151298638602
+            },
+            "pooled": {
+              "n": 10,
+              "median": 82830.0,
+              "min": 82596,
+              "max": 83716,
+              "spread": 1120,
+              "spread_pct": 1.352167089218882
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 12.698412698412692,
+            "rss_max_rank": -1.1601369341955117,
+            "rss_sum": -0.6860487430435617
+          },
+          "confirm": {
+            "wall": 14.062499999999995,
+            "rss_max_rank": 0.0574052812858783,
+            "rss_sum": -0.3176130895091434
+          },
+          "pooled": {
+            "wall": 12.598425196850387,
+            "rss_max_rank": -0.1623531658867348,
+            "rss_sum": -0.4135907855820328
+          }
+        }
+      },
+      "W4_pf256_np1": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 10.15,
+              "min": 9.83,
+              "max": 10.22,
+              "spread": 0.39000000000000057,
+              "spread_pct": 3.84236453201971
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 10.15,
+              "min": 9.83,
+              "max": 10.22,
+              "spread": 0.39000000000000057,
+              "spread_pct": 3.84236453201971
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 10.18,
+              "min": 9.33,
+              "max": 10.4,
+              "spread": 1.0700000000000003,
+              "spread_pct": 10.510805500982322
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 10.18,
+              "min": 9.33,
+              "max": 10.4,
+              "spread": 1.0700000000000003,
+              "spread_pct": 10.510805500982322
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 28900,
+              "min": 28824,
+              "max": 28984,
+              "spread": 160,
+              "spread_pct": 0.5536332179930796
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28900,
+              "min": 28824,
+              "max": 28984,
+              "spread": 160,
+              "spread_pct": 0.5536332179930796
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 29076,
+              "min": 28752,
+              "max": 29324,
+              "spread": 572,
+              "spread_pct": 1.967258219837667
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 29076,
+              "min": 28752,
+              "max": 29324,
+              "spread": 572,
+              "spread_pct": 1.967258219837667
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 28900,
+              "min": 28824,
+              "max": 28984,
+              "spread": 160,
+              "spread_pct": 0.5536332179930796
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28900,
+              "min": 28824,
+              "max": 28984,
+              "spread": 160,
+              "spread_pct": 0.5536332179930796
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 29076,
+              "min": 28752,
+              "max": 29324,
+              "spread": 572,
+              "spread_pct": 1.967258219837667
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 29076,
+              "min": 28752,
+              "max": 29324,
+              "spread": 572,
+              "spread_pct": 1.967258219837667
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.2955665024630479,
+            "rss_max_rank": 0.6089965397923875,
+            "rss_sum": 0.6089965397923875
+          },
+          "pooled": {
+            "wall": 0.2955665024630479,
+            "rss_max_rank": 0.6089965397923875,
+            "rss_sum": 0.6089965397923875
+          }
+        }
+      },
+      "W4_pf256_np2": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 6.22,
+              "min": 5.98,
+              "max": 6.35,
+              "spread": 0.3699999999999992,
+              "spread_pct": 5.9485530546623675
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 6.22,
+              "min": 5.98,
+              "max": 6.35,
+              "spread": 0.3699999999999992,
+              "spread_pct": 5.9485530546623675
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 6.17,
+              "min": 5.63,
+              "max": 6.35,
+              "spread": 0.7199999999999998,
+              "spread_pct": 11.669367909238245
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 6.17,
+              "min": 5.63,
+              "max": 6.35,
+              "spread": 0.7199999999999998,
+              "spread_pct": 11.669367909238245
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25064,
+              "min": 24932,
+              "max": 25344,
+              "spread": 412,
+              "spread_pct": 1.6437918927545483
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25064,
+              "min": 24932,
+              "max": 25344,
+              "spread": 412,
+              "spread_pct": 1.6437918927545483
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25320,
+              "min": 25212,
+              "max": 25476,
+              "spread": 264,
+              "spread_pct": 1.042654028436019
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25320,
+              "min": 25212,
+              "max": 25476,
+              "spread": 264,
+              "spread_pct": 1.042654028436019
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 50044,
+              "min": 49808,
+              "max": 50580,
+              "spread": 772,
+              "spread_pct": 1.5426424746223324
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 50044,
+              "min": 49808,
+              "max": 50580,
+              "spread": 772,
+              "spread_pct": 1.5426424746223324
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 50420,
+              "min": 50168,
+              "max": 50556,
+              "spread": 388,
+              "spread_pct": 0.7695358984529949
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 50420,
+              "min": 50168,
+              "max": 50556,
+              "spread": 388,
+              "spread_pct": 0.7695358984529949
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -0.8038585209003187,
+            "rss_max_rank": 1.021385253750399,
+            "rss_sum": 0.7513388218367836
+          },
+          "pooled": {
+            "wall": -0.8038585209003187,
+            "rss_max_rank": 1.021385253750399,
+            "rss_sum": 0.7513388218367836
+          }
+        }
+      },
+      "W4_pf256_np4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 4.37,
+              "min": 4.13,
+              "max": 4.52,
+              "spread": 0.3899999999999997,
+              "spread_pct": 8.924485125858117
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 4.37,
+              "min": 4.13,
+              "max": 4.52,
+              "spread": 0.3899999999999997,
+              "spread_pct": 8.924485125858117
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 4.52,
+              "min": 4.02,
+              "max": 4.6,
+              "spread": 0.5800000000000001,
+              "spread_pct": 12.831858407079649
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 4.52,
+              "min": 4.02,
+              "max": 4.6,
+              "spread": 0.5800000000000001,
+              "spread_pct": 12.831858407079649
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 23212,
+              "min": 22956,
+              "max": 23644,
+              "spread": 688,
+              "spread_pct": 2.9639841461313114
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23212,
+              "min": 22956,
+              "max": 23644,
+              "spread": 688,
+              "spread_pct": 2.9639841461313114
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 23208,
+              "min": 23084,
+              "max": 23436,
+              "spread": 352,
+              "spread_pct": 1.5167183729748364
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 23208,
+              "min": 23084,
+              "max": 23436,
+              "spread": 352,
+              "spread_pct": 1.5167183729748364
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 92088,
+              "min": 91584,
+              "max": 92960,
+              "spread": 1376,
+              "spread_pct": 1.4942229172096255
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 92088,
+              "min": 91584,
+              "max": 92960,
+              "spread": 1376,
+              "spread_pct": 1.4942229172096255
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 92236,
+              "min": 91568,
+              "max": 92932,
+              "spread": 1364,
+              "spread_pct": 1.478815213148879
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 92236,
+              "min": 91568,
+              "max": 92932,
+              "spread": 1364,
+              "spread_pct": 1.478815213148879
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 3.432494279176189,
+            "rss_max_rank": -0.01723246596587972,
+            "rss_sum": 0.16071583702545392
+          },
+          "pooled": {
+            "wall": 3.432494279176189,
+            "rss_max_rank": -0.01723246596587972,
+            "rss_sum": 0.16071583702545392
+          }
+        }
+      },
+      "W4b_c2c_np1_omp4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 6.78,
+              "min": 5.99,
+              "max": 7.13,
+              "spread": 1.1399999999999997,
+              "spread_pct": 16.814159292035395
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 6.78,
+              "min": 5.99,
+              "max": 7.13,
+              "spread": 1.1399999999999997,
+              "spread_pct": 16.814159292035395
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 6.89,
+              "min": 6.63,
+              "max": 7.13,
+              "spread": 0.5,
+              "spread_pct": 7.25689404934688
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 6.89,
+              "min": 6.63,
+              "max": 7.13,
+              "spread": 0.5,
+              "spread_pct": 7.25689404934688
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 28976,
+              "min": 28856,
+              "max": 29136,
+              "spread": 280,
+              "spread_pct": 0.9663169519602429
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28976,
+              "min": 28856,
+              "max": 29136,
+              "spread": 280,
+              "spread_pct": 0.9663169519602429
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 29008,
+              "min": 28804,
+              "max": 29112,
+              "spread": 308,
+              "spread_pct": 1.0617760617760619
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 29008,
+              "min": 28804,
+              "max": 29112,
+              "spread": 308,
+              "spread_pct": 1.0617760617760619
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 28976,
+              "min": 28856,
+              "max": 29136,
+              "spread": 280,
+              "spread_pct": 0.9663169519602429
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28976,
+              "min": 28856,
+              "max": 29136,
+              "spread": 280,
+              "spread_pct": 0.9663169519602429
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 29008,
+              "min": 28804,
+              "max": 29112,
+              "spread": 308,
+              "spread_pct": 1.0617760617760619
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 29008,
+              "min": 28804,
+              "max": 29112,
+              "spread": 308,
+              "spread_pct": 1.0617760617760619
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 1.6224188790560388,
+            "rss_max_rank": 0.11043622308117063,
+            "rss_sum": 0.11043622308117063
+          },
+          "pooled": {
+            "wall": 1.6224188790560388,
+            "rss_max_rank": 0.11043622308117063,
+            "rss_sum": 0.11043622308117063
+          }
+        }
+      },
+      "W4b_r2c_np1_omp4": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 6.74,
+              "min": 6.35,
+              "max": 6.85,
+              "spread": 0.5,
+              "spread_pct": 7.4183976261127595
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 6.74,
+              "min": 6.35,
+              "max": 6.85,
+              "spread": 0.5,
+              "spread_pct": 7.4183976261127595
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 6.75,
+              "min": 6.72,
+              "max": 7.0,
+              "spread": 0.28000000000000025,
+              "spread_pct": 4.1481481481481515
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 6.75,
+              "min": 6.72,
+              "max": 7.0,
+              "spread": 0.28000000000000025,
+              "spread_pct": 4.1481481481481515
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 29060,
+              "min": 28804,
+              "max": 29068,
+              "spread": 264,
+              "spread_pct": 0.9084652443220922
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 29060,
+              "min": 28804,
+              "max": 29068,
+              "spread": 264,
+              "spread_pct": 0.9084652443220922
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 28936,
+              "min": 28668,
+              "max": 29136,
+              "spread": 468,
+              "spread_pct": 1.617362455073265
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28936,
+              "min": 28668,
+              "max": 29136,
+              "spread": 468,
+              "spread_pct": 1.617362455073265
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 29060,
+              "min": 28804,
+              "max": 29068,
+              "spread": 264,
+              "spread_pct": 0.9084652443220922
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 29060,
+              "min": 28804,
+              "max": 29068,
+              "spread": 264,
+              "spread_pct": 0.9084652443220922
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 28936,
+              "min": 28668,
+              "max": 29136,
+              "spread": 468,
+              "spread_pct": 1.617362455073265
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 28936,
+              "min": 28668,
+              "max": 29136,
+              "spread": 468,
+              "spread_pct": 1.617362455073265
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.14836795252225202,
+            "rss_max_rank": -0.4267033723331039,
+            "rss_sum": -0.4267033723331039
+          },
+          "pooled": {
+            "wall": 0.14836795252225202,
+            "rss_max_rank": -0.4267033723331039,
+            "rss_sum": -0.4267033723331039
+          }
+        }
+      },
+      "W5a_checkpoint": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 3.43,
+              "min": 3.29,
+              "max": 3.7,
+              "spread": 0.41000000000000014,
+              "spread_pct": 11.953352769679304
+            },
+            "confirm": {
+              "n": 5,
+              "median": 3.42,
+              "min": 3.39,
+              "max": 3.47,
+              "spread": 0.08000000000000007,
+              "spread_pct": 2.3391812865497097
+            },
+            "pooled": {
+              "n": 10,
+              "median": 3.425,
+              "min": 3.29,
+              "max": 3.7,
+              "spread": 0.41000000000000014,
+              "spread_pct": 11.970802919708033
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 3.67,
+              "min": 3.64,
+              "max": 3.91,
+              "spread": 0.27,
+              "spread_pct": 7.356948228882834
+            },
+            "confirm": {
+              "n": 5,
+              "median": 3.82,
+              "min": 3.66,
+              "max": 3.88,
+              "spread": 0.21999999999999975,
+              "spread_pct": 5.759162303664915
+            },
+            "pooled": {
+              "n": 10,
+              "median": 3.6799999999999997,
+              "min": 3.64,
+              "max": 3.91,
+              "spread": 0.27,
+              "spread_pct": 7.336956521739131
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 26840,
+              "min": 26728,
+              "max": 26980,
+              "spread": 252,
+              "spread_pct": 0.9388971684053651
+            },
+            "confirm": {
+              "n": 5,
+              "median": 26876,
+              "min": 26616,
+              "max": 27132,
+              "spread": 516,
+              "spread_pct": 1.9199285607977377
+            },
+            "pooled": {
+              "n": 10,
+              "median": 26862.0,
+              "min": 26616,
+              "max": 27132,
+              "spread": 516,
+              "spread_pct": 1.9209291936564663
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 26892,
+              "min": 26876,
+              "max": 27112,
+              "spread": 236,
+              "spread_pct": 0.8775844117209579
+            },
+            "confirm": {
+              "n": 5,
+              "median": 27004,
+              "min": 26812,
+              "max": 27008,
+              "spread": 196,
+              "spread_pct": 0.7258183972744778
+            },
+            "pooled": {
+              "n": 10,
+              "median": 26948.0,
+              "min": 26812,
+              "max": 27112,
+              "spread": 300,
+              "spread_pct": 1.1132551580822325
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 26840,
+              "min": 26728,
+              "max": 26980,
+              "spread": 252,
+              "spread_pct": 0.9388971684053651
+            },
+            "confirm": {
+              "n": 5,
+              "median": 26876,
+              "min": 26616,
+              "max": 27132,
+              "spread": 516,
+              "spread_pct": 1.9199285607977377
+            },
+            "pooled": {
+              "n": 10,
+              "median": 26862.0,
+              "min": 26616,
+              "max": 27132,
+              "spread": 516,
+              "spread_pct": 1.9209291936564663
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 26892,
+              "min": 26876,
+              "max": 27112,
+              "spread": 236,
+              "spread_pct": 0.8775844117209579
+            },
+            "confirm": {
+              "n": 5,
+              "median": 27004,
+              "min": 26812,
+              "max": 27008,
+              "spread": 196,
+              "spread_pct": 0.7258183972744778
+            },
+            "pooled": {
+              "n": 10,
+              "median": 26948.0,
+              "min": 26812,
+              "max": 27112,
+              "spread": 300,
+              "spread_pct": 1.1132551580822325
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 6.99708454810495,
+            "rss_max_rank": 0.19374068554396423,
+            "rss_sum": 0.19374068554396423
+          },
+          "confirm": {
+            "wall": 11.695906432748536,
+            "rss_max_rank": 0.4762613484149427,
+            "rss_sum": 0.4762613484149427
+          },
+          "pooled": {
+            "wall": 7.445255474452552,
+            "rss_max_rank": 0.3201548656094111,
+            "rss_sum": 0.3201548656094111
+          }
+        }
+      },
+      "W5b_np1_fresh": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.32,
+              "min": 0.23,
+              "max": 0.33,
+              "spread": 0.1,
+              "spread_pct": 31.25
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.32,
+              "min": 0.23,
+              "max": 0.33,
+              "spread": 0.1,
+              "spread_pct": 31.25
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.29,
+              "max": 0.3,
+              "spread": 0.010000000000000009,
+              "spread_pct": 3.3333333333333366
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.29,
+              "max": 0.3,
+              "spread": 0.010000000000000009,
+              "spread_pct": 3.3333333333333366
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25576,
+              "min": 25444,
+              "max": 25824,
+              "spread": 380,
+              "spread_pct": 1.4857679074132
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25576,
+              "min": 25444,
+              "max": 25824,
+              "spread": 380,
+              "spread_pct": 1.4857679074132
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25444,
+              "min": 25304,
+              "max": 25872,
+              "spread": 568,
+              "spread_pct": 2.2323534035529007
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25444,
+              "min": 25304,
+              "max": 25872,
+              "spread": 568,
+              "spread_pct": 2.2323534035529007
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25576,
+              "min": 25444,
+              "max": 25824,
+              "spread": 380,
+              "spread_pct": 1.4857679074132
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25576,
+              "min": 25444,
+              "max": 25824,
+              "spread": 380,
+              "spread_pct": 1.4857679074132
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25444,
+              "min": 25304,
+              "max": 25872,
+              "spread": 568,
+              "spread_pct": 2.2323534035529007
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25444,
+              "min": 25304,
+              "max": 25872,
+              "spread": 568,
+              "spread_pct": 2.2323534035529007
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -6.250000000000005,
+            "rss_max_rank": -0.5161088520487958,
+            "rss_sum": -0.5161088520487958
+          },
+          "pooled": {
+            "wall": -6.250000000000005,
+            "rss_max_rank": -0.5161088520487958,
+            "rss_sum": -0.5161088520487958
+          }
+        }
+      },
+      "W5b_np1_none": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.28,
+              "max": 0.38,
+              "spread": 0.09999999999999998,
+              "spread_pct": 33.33333333333333
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.31,
+              "min": 0.28,
+              "max": 0.33,
+              "spread": 0.04999999999999999,
+              "spread_pct": 16.129032258064512
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.305,
+              "min": 0.28,
+              "max": 0.38,
+              "spread": 0.09999999999999998,
+              "spread_pct": 32.78688524590164
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.34,
+              "min": 0.31,
+              "max": 0.39,
+              "spread": 0.08000000000000002,
+              "spread_pct": 23.529411764705888
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.26,
+              "max": 0.32,
+              "spread": 0.06,
+              "spread_pct": 20.0
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.315,
+              "min": 0.26,
+              "max": 0.39,
+              "spread": 0.13,
+              "spread_pct": 41.26984126984127
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20388,
+              "min": 20268,
+              "max": 20796,
+              "spread": 528,
+              "spread_pct": 2.5897586815773983
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20540,
+              "min": 20276,
+              "max": 20652,
+              "spread": 376,
+              "spread_pct": 1.830574488802337
+            },
+            "pooled": {
+              "n": 10,
+              "median": 20460.0,
+              "min": 20268,
+              "max": 20796,
+              "spread": 528,
+              "spread_pct": 2.5806451612903225
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20452,
+              "min": 20400,
+              "max": 20780,
+              "spread": 380,
+              "spread_pct": 1.8580089966751419
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20564,
+              "min": 20456,
+              "max": 20768,
+              "spread": 312,
+              "spread_pct": 1.5172145496985023
+            },
+            "pooled": {
+              "n": 10,
+              "median": 20548.0,
+              "min": 20400,
+              "max": 20780,
+              "spread": 380,
+              "spread_pct": 1.8493284017909286
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20388,
+              "min": 20268,
+              "max": 20796,
+              "spread": 528,
+              "spread_pct": 2.5897586815773983
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20540,
+              "min": 20276,
+              "max": 20652,
+              "spread": 376,
+              "spread_pct": 1.830574488802337
+            },
+            "pooled": {
+              "n": 10,
+              "median": 20460.0,
+              "min": 20268,
+              "max": 20796,
+              "spread": 528,
+              "spread_pct": 2.5806451612903225
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20452,
+              "min": 20400,
+              "max": 20780,
+              "spread": 380,
+              "spread_pct": 1.8580089966751419
+            },
+            "confirm": {
+              "n": 5,
+              "median": 20564,
+              "min": 20456,
+              "max": 20768,
+              "spread": 312,
+              "spread_pct": 1.5172145496985023
+            },
+            "pooled": {
+              "n": 10,
+              "median": 20548.0,
+              "min": 20400,
+              "max": 20780,
+              "spread": 380,
+              "spread_pct": 1.8493284017909286
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 13.333333333333346,
+            "rss_max_rank": 0.31391014322150285,
+            "rss_sum": 0.31391014322150285
+          },
+          "confirm": {
+            "wall": -3.225806451612906,
+            "rss_max_rank": 0.11684518013631938,
+            "rss_sum": 0.11684518013631938
+          },
+          "pooled": {
+            "wall": 3.278688524590167,
+            "rss_max_rank": 0.43010752688172044,
+            "rss_sum": 0.43010752688172044
+          }
+        }
+      },
+      "W5b_np1_warm": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.29,
+              "max": 0.32,
+              "spread": 0.030000000000000027,
+              "spread_pct": 10.000000000000009
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.29,
+              "max": 0.32,
+              "spread": 0.030000000000000027,
+              "spread_pct": 10.000000000000009
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.28,
+              "max": 0.33,
+              "spread": 0.04999999999999999,
+              "spread_pct": 16.666666666666664
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.28,
+              "max": 0.33,
+              "spread": 0.04999999999999999,
+              "spread_pct": 16.666666666666664
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25680,
+              "min": 25476,
+              "max": 25952,
+              "spread": 476,
+              "spread_pct": 1.853582554517134
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25680,
+              "min": 25476,
+              "max": 25952,
+              "spread": 476,
+              "spread_pct": 1.853582554517134
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25520,
+              "min": 25364,
+              "max": 25612,
+              "spread": 248,
+              "spread_pct": 0.9717868338557993
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25520,
+              "min": 25364,
+              "max": 25612,
+              "spread": 248,
+              "spread_pct": 0.9717868338557993
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25680,
+              "min": 25476,
+              "max": 25952,
+              "spread": 476,
+              "spread_pct": 1.853582554517134
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25680,
+              "min": 25476,
+              "max": 25952,
+              "spread": 476,
+              "spread_pct": 1.853582554517134
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25520,
+              "min": 25364,
+              "max": 25612,
+              "spread": 248,
+              "spread_pct": 0.9717868338557993
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25520,
+              "min": 25364,
+              "max": 25612,
+              "spread": 248,
+              "spread_pct": 0.9717868338557993
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.0,
+            "rss_max_rank": -0.6230529595015576,
+            "rss_sum": -0.6230529595015576
+          },
+          "pooled": {
+            "wall": 0.0,
+            "rss_max_rank": -0.6230529595015576,
+            "rss_sum": -0.6230529595015576
+          }
+        }
+      },
+      "W5b_np2_fresh": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.29,
+              "min": 0.28,
+              "max": 0.3,
+              "spread": 0.019999999999999962,
+              "spread_pct": 6.896551724137918
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.29,
+              "min": 0.28,
+              "max": 0.3,
+              "spread": 0.019999999999999962,
+              "spread_pct": 6.896551724137918
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.29,
+              "min": 0.27,
+              "max": 0.35,
+              "spread": 0.07999999999999996,
+              "spread_pct": 27.586206896551715
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.29,
+              "min": 0.27,
+              "max": 0.35,
+              "spread": 0.07999999999999996,
+              "spread_pct": 27.586206896551715
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 26280,
+              "min": 26148,
+              "max": 26560,
+              "spread": 412,
+              "spread_pct": 1.5677321156773212
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 26280,
+              "min": 26148,
+              "max": 26560,
+              "spread": 412,
+              "spread_pct": 1.5677321156773212
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25788,
+              "min": 25640,
+              "max": 25892,
+              "spread": 252,
+              "spread_pct": 0.9771986970684039
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25788,
+              "min": 25640,
+              "max": 25892,
+              "spread": 252,
+              "spread_pct": 0.9771986970684039
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 51976,
+              "min": 51532,
+              "max": 52192,
+              "spread": 660,
+              "spread_pct": 1.269816838540865
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 51976,
+              "min": 51532,
+              "max": 52192,
+              "spread": 660,
+              "spread_pct": 1.269816838540865
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 51484,
+              "min": 51128,
+              "max": 51504,
+              "spread": 376,
+              "spread_pct": 0.7303239841504157
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 51484,
+              "min": 51128,
+              "max": 51504,
+              "spread": 376,
+              "spread_pct": 0.7303239841504157
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.0,
+            "rss_max_rank": -1.8721461187214612,
+            "rss_sum": -0.9465907341850085
+          },
+          "pooled": {
+            "wall": 0.0,
+            "rss_max_rank": -1.8721461187214612,
+            "rss_sum": -0.9465907341850085
+          }
+        }
+      },
+      "W5b_np2_none": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.26,
+              "max": 0.29,
+              "spread": 0.02999999999999997,
+              "spread_pct": 10.714285714285703
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.26,
+              "max": 0.29,
+              "spread": 0.02999999999999997,
+              "spread_pct": 10.714285714285703
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.26,
+              "max": 0.33,
+              "spread": 0.07,
+              "spread_pct": 25.0
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.26,
+              "max": 0.33,
+              "spread": 0.07,
+              "spread_pct": 25.0
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20788,
+              "min": 20660,
+              "max": 20916,
+              "spread": 256,
+              "spread_pct": 1.2314796998268231
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20788,
+              "min": 20660,
+              "max": 20916,
+              "spread": 256,
+              "spread_pct": 1.2314796998268231
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 21044,
+              "min": 20780,
+              "max": 21044,
+              "spread": 264,
+              "spread_pct": 1.2545143508838623
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 21044,
+              "min": 20780,
+              "max": 21044,
+              "spread": 264,
+              "spread_pct": 1.2545143508838623
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 41492,
+              "min": 41192,
+              "max": 41552,
+              "spread": 360,
+              "spread_pct": 0.8676371348693724
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 41492,
+              "min": 41192,
+              "max": 41552,
+              "spread": 360,
+              "spread_pct": 0.8676371348693724
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 41576,
+              "min": 41184,
+              "max": 41704,
+              "spread": 520,
+              "spread_pct": 1.2507215701366172
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 41576,
+              "min": 41184,
+              "max": 41704,
+              "spread": 520,
+              "spread_pct": 1.2507215701366172
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 0.0,
+            "rss_max_rank": 1.2314796998268231,
+            "rss_sum": 0.20244866480285356
+          },
+          "pooled": {
+            "wall": 0.0,
+            "rss_max_rank": 1.2314796998268231,
+            "rss_sum": 0.20244866480285356
+          }
+        }
+      },
+      "W5b_np2_warm": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.27,
+              "max": 0.33,
+              "spread": 0.06,
+              "spread_pct": 20.0
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.27,
+              "max": 0.33,
+              "spread": 0.06,
+              "spread_pct": 20.0
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.28,
+              "max": 0.31,
+              "spread": 0.02999999999999997,
+              "spread_pct": 10.714285714285703
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.28,
+              "max": 0.31,
+              "spread": 0.02999999999999997,
+              "spread_pct": 10.714285714285703
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25760,
+              "min": 25388,
+              "max": 25908,
+              "spread": 520,
+              "spread_pct": 2.018633540372671
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25760,
+              "min": 25388,
+              "max": 25908,
+              "spread": 520,
+              "spread_pct": 2.018633540372671
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25896,
+              "min": 25628,
+              "max": 26040,
+              "spread": 412,
+              "spread_pct": 1.5909793018226752
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25896,
+              "min": 25628,
+              "max": 26040,
+              "spread": 412,
+              "spread_pct": 1.5909793018226752
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 51168,
+              "min": 50604,
+              "max": 51540,
+              "spread": 936,
+              "spread_pct": 1.829268292682927
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 51168,
+              "min": 50604,
+              "max": 51540,
+              "spread": 936,
+              "spread_pct": 1.829268292682927
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 51528,
+              "min": 51056,
+              "max": 51768,
+              "spread": 712,
+              "spread_pct": 1.3817730166123272
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 51528,
+              "min": 51056,
+              "max": 51768,
+              "spread": 712,
+              "spread_pct": 1.3817730166123272
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": -6.6666666666666545,
+            "rss_max_rank": 0.5279503105590062,
+            "rss_sum": 0.7035647279549718
+          },
+          "pooled": {
+            "wall": -6.6666666666666545,
+            "rss_max_rank": 0.5279503105590062,
+            "rss_sum": 0.7035647279549718
+          }
+        }
+      },
+      "W5b_np4_fresh": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.32,
+              "min": 0.28,
+              "max": 0.4,
+              "spread": 0.12,
+              "spread_pct": 37.5
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.35,
+              "min": 0.3,
+              "max": 0.36,
+              "spread": 0.06,
+              "spread_pct": 17.142857142857142
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.33499999999999996,
+              "min": 0.28,
+              "max": 0.4,
+              "spread": 0.12,
+              "spread_pct": 35.820895522388064
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.37,
+              "min": 0.3,
+              "max": 0.39,
+              "spread": 0.09000000000000002,
+              "spread_pct": 24.32432432432433
+            },
+            "confirm": {
+              "n": 5,
+              "median": 0.32,
+              "min": 0.29,
+              "max": 0.38,
+              "spread": 0.09000000000000002,
+              "spread_pct": 28.125000000000004
+            },
+            "pooled": {
+              "n": 10,
+              "median": 0.365,
+              "min": 0.29,
+              "max": 0.39,
+              "spread": 0.10000000000000003,
+              "spread_pct": 27.397260273972613
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 25992,
+              "min": 25768,
+              "max": 26044,
+              "spread": 276,
+              "spread_pct": 1.061865189289012
+            },
+            "confirm": {
+              "n": 5,
+              "median": 25764,
+              "min": 25700,
+              "max": 25956,
+              "spread": 256,
+              "spread_pct": 0.9936345287998758
+            },
+            "pooled": {
+              "n": 10,
+              "median": 25898.0,
+              "min": 25700,
+              "max": 26044,
+              "spread": 344,
+              "spread_pct": 1.3282878986794346
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 26156,
+              "min": 25824,
+              "max": 26240,
+              "spread": 416,
+              "spread_pct": 1.5904572564612327
+            },
+            "confirm": {
+              "n": 5,
+              "median": 25980,
+              "min": 25928,
+              "max": 26080,
+              "spread": 152,
+              "spread_pct": 0.5850654349499615
+            },
+            "pooled": {
+              "n": 10,
+              "median": 26026.0,
+              "min": 25824,
+              "max": 26240,
+              "spread": 416,
+              "spread_pct": 1.5984015984015985
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 102608,
+              "min": 102180,
+              "max": 103272,
+              "spread": 1092,
+              "spread_pct": 1.0642445033525652
+            },
+            "confirm": {
+              "n": 5,
+              "median": 102072,
+              "min": 101796,
+              "max": 102392,
+              "spread": 596,
+              "spread_pct": 0.5839015596833608
+            },
+            "pooled": {
+              "n": 10,
+              "median": 102260.0,
+              "min": 101796,
+              "max": 103272,
+              "spread": 1476,
+              "spread_pct": 1.443379620575005
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 103164,
+              "min": 102440,
+              "max": 103324,
+              "spread": 884,
+              "spread_pct": 0.856888061726959
+            },
+            "confirm": {
+              "n": 5,
+              "median": 102900,
+              "min": 102608,
+              "max": 103836,
+              "spread": 1228,
+              "spread_pct": 1.1933916423712343
+            },
+            "pooled": {
+              "n": 10,
+              "median": 103136.0,
+              "min": 102440,
+              "max": 103836,
+              "spread": 1396,
+              "spread_pct": 1.3535525907539558
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 15.624999999999996,
+            "rss_max_rank": 0.6309633733456448,
+            "rss_sum": 0.5418680804615624
+          },
+          "confirm": {
+            "wall": -8.571428571428564,
+            "rss_max_rank": 0.8383791336748952,
+            "rss_sum": 0.8111920996943334
+          },
+          "pooled": {
+            "wall": 8.955223880597023,
+            "rss_max_rank": 0.4942466599737431,
+            "rss_sum": 0.8566399374144338
+          }
+        }
+      },
+      "W5b_np4_none": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.27,
+              "max": 0.3,
+              "spread": 0.02999999999999997,
+              "spread_pct": 10.714285714285703
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.28,
+              "min": 0.27,
+              "max": 0.3,
+              "spread": 0.02999999999999997,
+              "spread_pct": 10.714285714285703
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.29,
+              "max": 0.37,
+              "spread": 0.08000000000000002,
+              "spread_pct": 26.666666666666675
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.3,
+              "min": 0.29,
+              "max": 0.37,
+              "spread": 0.08000000000000002,
+              "spread_pct": 26.666666666666675
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 20532,
+              "min": 20488,
+              "max": 20584,
+              "spread": 96,
+              "spread_pct": 0.46756282875511396
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20532,
+              "min": 20488,
+              "max": 20584,
+              "spread": 96,
+              "spread_pct": 0.46756282875511396
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 20524,
+              "min": 20396,
+              "max": 20556,
+              "spread": 160,
+              "spread_pct": 0.7795751315533035
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 20524,
+              "min": 20396,
+              "max": 20556,
+              "spread": 160,
+              "spread_pct": 0.7795751315533035
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 81468,
+              "min": 81048,
+              "max": 81508,
+              "spread": 460,
+              "spread_pct": 0.5646388766141307
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 81468,
+              "min": 81048,
+              "max": 81508,
+              "spread": 460,
+              "spread_pct": 0.5646388766141307
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 81404,
+              "min": 81136,
+              "max": 81472,
+              "spread": 336,
+              "spread_pct": 0.4127561299199057
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 81404,
+              "min": 81136,
+              "max": 81472,
+              "spread": 336,
+              "spread_pct": 0.4127561299199057
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 7.142857142857129,
+            "rss_max_rank": -0.03896356906292616,
+            "rss_sum": -0.07855845239848774
+          },
+          "pooled": {
+            "wall": 7.142857142857129,
+            "rss_max_rank": -0.03896356906292616,
+            "rss_sum": -0.07855845239848774
+          }
+        }
+      },
+      "W5b_np4_warm": {
+        "wall": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 0.32,
+              "min": 0.29,
+              "max": 0.37,
+              "spread": 0.08000000000000002,
+              "spread_pct": 25.000000000000004
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.32,
+              "min": 0.29,
+              "max": 0.37,
+              "spread": 0.08000000000000002,
+              "spread_pct": 25.000000000000004
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 0.33,
+              "min": 0.27,
+              "max": 0.47,
+              "spread": 0.19999999999999996,
+              "spread_pct": 60.606060606060595
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 0.33,
+              "min": 0.27,
+              "max": 0.47,
+              "spread": 0.19999999999999996,
+              "spread_pct": 60.606060606060595
+            }
+          }
+        },
+        "rss_max_rank": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 26012,
+              "min": 25964,
+              "max": 26196,
+              "spread": 232,
+              "spread_pct": 0.8918960479778564
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 26012,
+              "min": 25964,
+              "max": 26196,
+              "spread": 232,
+              "spread_pct": 0.8918960479778564
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 25948,
+              "min": 25752,
+              "max": 26068,
+              "spread": 316,
+              "spread_pct": 1.2178202558964082
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 25948,
+              "min": 25752,
+              "max": 26068,
+              "spread": 316,
+              "spread_pct": 1.2178202558964082
+            }
+          }
+        },
+        "rss_sum": {
+          "B": {
+            "main": {
+              "n": 5,
+              "median": 103060,
+              "min": 102236,
+              "max": 103548,
+              "spread": 1312,
+              "spread_pct": 1.2730448282553852
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 103060,
+              "min": 102236,
+              "max": 103548,
+              "spread": 1312,
+              "spread_pct": 1.2730448282553852
+            }
+          },
+          "C": {
+            "main": {
+              "n": 5,
+              "median": 102260,
+              "min": 102088,
+              "max": 102632,
+              "spread": 544,
+              "spread_pct": 0.5319773127322511
+            },
+            "confirm": null,
+            "pooled": {
+              "n": 5,
+              "median": 102260,
+              "min": 102088,
+              "max": 102632,
+              "spread": 544,
+              "spread_pct": 0.5319773127322511
+            }
+          }
+        },
+        "B_to_C_pct": {
+          "main": {
+            "wall": 3.1250000000000027,
+            "rss_max_rank": -0.2460402890973397,
+            "rss_sum": -0.7762468464971861
+          },
+          "pooled": {
+            "wall": 3.1250000000000027,
+            "rss_max_rank": -0.2460402890973397,
+            "rss_sum": -0.7762468464971861
+          }
+        }
+      }
+    },
+    "confirm": {},
+    "pooled": {}
+  },
+  "triage": {
+    "T1_fft_roundtrip": {
+      "main": {
+        "B": {
+          "n": 5,
+          "median": 0.2,
+          "min": 0.18,
+          "max": 0.23,
+          "spread": 0.05000000000000002,
+          "spread_pct": 25.000000000000007
+        },
+        "C": {
+          "n": 5,
+          "median": 0.2,
+          "min": 0.19,
+          "max": 0.25,
+          "spread": 0.06,
+          "spread_pct": 30.0
+        },
+        "delta_pct": 0.0
+      },
+      "confirm": {
+        "B": {
+          "n": 5,
+          "median": 0.2,
+          "min": 0.19,
+          "max": 0.25,
+          "spread": 0.06,
+          "spread_pct": 30.0
+        },
+        "C": {
+          "n": 5,
+          "median": 0.2,
+          "min": 0.19,
+          "max": 0.24,
+          "spread": 0.04999999999999999,
+          "spread_pct": 24.999999999999993
+        },
+        "delta_pct": 0.0
+      },
+      "pooled": {
+        "B": {
+          "n": 10,
+          "median": 0.2,
+          "min": 0.18,
+          "max": 0.25,
+          "spread": 0.07,
+          "spread_pct": 35.0
+        },
+        "C": {
+          "n": 10,
+          "median": 0.2,
+          "min": 0.19,
+          "max": 0.25,
+          "spread": 0.06,
+          "spread_pct": 30.0
+        },
+        "delta_pct": 0.0
+      }
+    },
+    "W5a_checkpoint": {
+      "main": {
+        "B": {
+          "n": 5,
+          "median": 3.43,
+          "min": 3.29,
+          "max": 3.7,
+          "spread": 0.41000000000000014,
+          "spread_pct": 11.953352769679304
+        },
+        "C": {
+          "n": 5,
+          "median": 3.67,
+          "min": 3.64,
+          "max": 3.91,
+          "spread": 0.27,
+          "spread_pct": 7.356948228882834
+        },
+        "delta_pct": 6.99708454810495
+      },
+      "confirm": {
+        "B": {
+          "n": 5,
+          "median": 3.42,
+          "min": 3.39,
+          "max": 3.47,
+          "spread": 0.08000000000000007,
+          "spread_pct": 2.3391812865497097
+        },
+        "C": {
+          "n": 5,
+          "median": 3.82,
+          "min": 3.66,
+          "max": 3.88,
+          "spread": 0.21999999999999975,
+          "spread_pct": 5.759162303664915
+        },
+        "delta_pct": 11.695906432748536
+      },
+      "pooled": {
+        "B": {
+          "n": 10,
+          "median": 3.425,
+          "min": 3.29,
+          "max": 3.7,
+          "spread": 0.41000000000000014,
+          "spread_pct": 11.970802919708033
+        },
+        "C": {
+          "n": 10,
+          "median": 3.6799999999999997,
+          "min": 3.64,
+          "max": 3.91,
+          "spread": 0.27,
+          "spread_pct": 7.336956521739131
+        },
+        "delta_pct": 7.445255474452552
+      }
+    },
+    "W2a_m4_anderson": {
+      "main": {
+        "B": {
+          "n": 5,
+          "median": 0.65,
+          "min": 0.64,
+          "max": 0.66,
+          "spread": 0.020000000000000018,
+          "spread_pct": 3.0769230769230798
+        },
+        "C": {
+          "n": 5,
+          "median": 0.65,
+          "min": 0.59,
+          "max": 0.67,
+          "spread": 0.08000000000000007,
+          "spread_pct": 12.307692307692319
+        },
+        "delta_pct": 0.0
+      },
+      "confirm": {
+        "B": {
+          "n": 5,
+          "median": 0.74,
+          "min": 0.69,
+          "max": 0.78,
+          "spread": 0.09000000000000008,
+          "spread_pct": 12.162162162162172
+        },
+        "C": {
+          "n": 5,
+          "median": 0.73,
+          "min": 0.69,
+          "max": 0.77,
+          "spread": 0.08000000000000007,
+          "spread_pct": 10.958904109589051
+        },
+        "delta_pct": -1.3513513513513526
+      },
+      "pooled": {
+        "B": {
+          "n": 10,
+          "median": 0.675,
+          "min": 0.64,
+          "max": 0.78,
+          "spread": 0.14,
+          "spread_pct": 20.74074074074074
+        },
+        "C": {
+          "n": 10,
+          "median": 0.6799999999999999,
+          "min": 0.59,
+          "max": 0.77,
+          "spread": 0.18000000000000005,
+          "spread_pct": 26.470588235294127
+        },
+        "delta_pct": 0.7407407407407249
+      }
+    }
+  },
+  "w4b": {
+    "B": {
+      "r2c_wall": {
+        "n": 5,
+        "median": 6.74,
+        "min": 6.35,
+        "max": 6.85,
+        "spread": 0.5,
+        "spread_pct": 7.4183976261127595
+      },
+      "c2c_wall": {
+        "n": 5,
+        "median": 6.78,
+        "min": 5.99,
+        "max": 7.13,
+        "spread": 1.1399999999999997,
+        "spread_pct": 16.814159292035395
+      },
+      "wall_ratio": 0.9941002949852508,
+      "wall_bar_le_0.8": false,
+      "r2c_rss": {
+        "n": 5,
+        "median": 29060,
+        "min": 28804,
+        "max": 29068,
+        "spread": 264,
+        "spread_pct": 0.9084652443220922
+      },
+      "c2c_rss": {
+        "n": 5,
+        "median": 28976,
+        "min": 28856,
+        "max": 29136,
+        "spread": 280,
+        "spread_pct": 0.9663169519602429
+      },
+      "rss_ratio": 1.0028989508558808,
+      "rss_bar_le_0.75": false
+    },
+    "C": {
+      "r2c_wall": {
+        "n": 5,
+        "median": 6.75,
+        "min": 6.72,
+        "max": 7.0,
+        "spread": 0.28000000000000025,
+        "spread_pct": 4.1481481481481515
+      },
+      "c2c_wall": {
+        "n": 5,
+        "median": 6.89,
+        "min": 6.63,
+        "max": 7.13,
+        "spread": 0.5,
+        "spread_pct": 7.25689404934688
+      },
+      "wall_ratio": 0.9796806966618288,
+      "wall_bar_le_0.8": false,
+      "r2c_rss": {
+        "n": 5,
+        "median": 28936,
+        "min": 28668,
+        "max": 29136,
+        "spread": 468,
+        "spread_pct": 1.617362455073265
+      },
+      "c2c_rss": {
+        "n": 5,
+        "median": 29008,
+        "min": 28804,
+        "max": 29112,
+        "spread": 308,
+        "spread_pct": 1.0617760617760619
+      },
+      "rss_ratio": 0.9975179260893546,
+      "rss_bar_le_0.75": false
+    }
+  },
+  "checkpoint": {
+    "np1_B": {
+      "none": {
+        "n": 5,
+        "median": 0.3,
+        "min": 0.28,
+        "max": 0.38,
+        "spread": 0.09999999999999998,
+        "spread_pct": 33.33333333333333
+      },
+      "warm": {
+        "n": 5,
+        "median": 0.3,
+        "min": 0.29,
+        "max": 0.32,
+        "spread": 0.030000000000000027,
+        "spread_pct": 10.000000000000009
+      },
+      "fresh": {
+        "n": 5,
+        "median": 0.32,
+        "min": 0.23,
+        "max": 0.33,
+        "spread": 0.1,
+        "spread_pct": 31.25
+      },
+      "warm_minus_none_pct": 0.0,
+      "fresh_minus_none_pct": 6.666666666666673
+    },
+    "np1_C": {
+      "none": {
+        "n": 5,
+        "median": 0.34,
+        "min": 0.31,
+        "max": 0.39,
+        "spread": 0.08000000000000002,
+        "spread_pct": 23.529411764705888
+      },
+      "warm": {
+        "n": 5,
+        "median": 0.3,
+        "min": 0.28,
+        "max": 0.33,
+        "spread": 0.04999999999999999,
+        "spread_pct": 16.666666666666664
+      },
+      "fresh": {
+        "n": 5,
+        "median": 0.3,
+        "min": 0.29,
+        "max": 0.3,
+        "spread": 0.010000000000000009,
+        "spread_pct": 3.3333333333333366
+      },
+      "warm_minus_none_pct": -11.764705882352951,
+      "fresh_minus_none_pct": -11.764705882352951
+    },
+    "np2_B": {
+      "none": {
+        "n": 5,
+        "median": 0.28,
+        "min": 0.26,
+        "max": 0.29,
+        "spread": 0.02999999999999997,
+        "spread_pct": 10.714285714285703
+      },
+      "warm": {
+        "n": 5,
+        "median": 0.3,
+        "min": 0.27,
+        "max": 0.33,
+        "spread": 0.06,
+        "spread_pct": 20.0
+      },
+      "fresh": {
+        "n": 5,
+        "median": 0.29,
+        "min": 0.28,
+        "max": 0.3,
+        "spread": 0.019999999999999962,
+        "spread_pct": 6.896551724137918
+      },
+      "warm_minus_none_pct": 7.142857142857129,
+      "fresh_minus_none_pct": 3.5714285714285543
+    },
+    "np2_C": {
+      "none": {
+        "n": 5,
+        "median": 0.28,
+        "min": 0.26,
+        "max": 0.33,
+        "spread": 0.07,
+        "spread_pct": 25.0
+      },
+      "warm": {
+        "n": 5,
+        "median": 0.28,
+        "min": 0.28,
+        "max": 0.31,
+        "spread": 0.02999999999999997,
+        "spread_pct": 10.714285714285703
+      },
+      "fresh": {
+        "n": 5,
+        "median": 0.29,
+        "min": 0.27,
+        "max": 0.35,
+        "spread": 0.07999999999999996,
+        "spread_pct": 27.586206896551715
+      },
+      "warm_minus_none_pct": 0.0,
+      "fresh_minus_none_pct": 3.5714285714285543
+    },
+    "np4_B": {
+      "none": {
+        "n": 5,
+        "median": 0.28,
+        "min": 0.27,
+        "max": 0.3,
+        "spread": 0.02999999999999997,
+        "spread_pct": 10.714285714285703
+      },
+      "warm": {
+        "n": 5,
+        "median": 0.32,
+        "min": 0.29,
+        "max": 0.37,
+        "spread": 0.08000000000000002,
+        "spread_pct": 25.000000000000004
+      },
+      "fresh": {
+        "n": 5,
+        "median": 0.32,
+        "min": 0.28,
+        "max": 0.4,
+        "spread": 0.12,
+        "spread_pct": 37.5
+      },
+      "warm_minus_none_pct": 14.285714285714278,
+      "fresh_minus_none_pct": 14.285714285714278
+    },
+    "np4_C": {
+      "none": {
+        "n": 5,
+        "median": 0.3,
+        "min": 0.29,
+        "max": 0.37,
+        "spread": 0.08000000000000002,
+        "spread_pct": 26.666666666666675
+      },
+      "warm": {
+        "n": 5,
+        "median": 0.33,
+        "min": 0.27,
+        "max": 0.47,
+        "spread": 0.19999999999999996,
+        "spread_pct": 60.606060606060595
+      },
+      "fresh": {
+        "n": 5,
+        "median": 0.37,
+        "min": 0.3,
+        "max": 0.39,
+        "spread": 0.09000000000000002,
+        "spread_pct": 24.32432432432433
+      },
+      "warm_minus_none_pct": 10.000000000000009,
+      "fresh_minus_none_pct": 23.333333333333336
+    }
+  },
+  "w4b_fixed": {
+    "B": {
+      "r2c_wall_median": 6.9,
+      "c2c_wall_median": 11.86,
+      "wall_ratio": 0.581787521079258,
+      "wall_bar_le_0.8": true,
+      "r2c_rss_median": 29028.0,
+      "c2c_rss_median": 35496.0,
+      "rss_ratio": 0.8177822853279243,
+      "rss_bar_le_0.75": false,
+      "median_speedup_r2c": 1.7188405797101447
+    },
+    "C": {
+      "r2c_wall_median": 7.0,
+      "c2c_wall_median": 11.79,
+      "wall_ratio": 0.5937234944868534,
+      "wall_bar_le_0.8": true,
+      "r2c_rss_median": 29048.0,
+      "c2c_rss_median": 35576.0,
+      "rss_ratio": 0.8165055093321341,
+      "rss_bar_le_0.75": false,
+      "median_speedup_r2c": 1.6842857142857142
+    }
+  },
+  "bench_r2c_fixed": {
+    "B": {
+      "np1": {
+        "wall_ratio": 0.49197978466271153,
+        "rss_ratio": 0.6796345417035072,
+        "wall": 44.78,
+        "rss": 55344,
+        "c2c_wall": 91.02,
+        "c2c_rss": 81432
+      },
+      "np4": {
+        "wall_ratio": 0.5149419609780193,
+        "rss_ratio": 0.8279889807162535,
+        "wall": 20.85,
+        "rss": 30056,
+        "c2c_wall": 40.49,
+        "c2c_rss": 36300
+      }
+    },
+    "C": {
+      "np1": {
+        "wall_ratio": 0.4710614291684079,
+        "rss_ratio": 0.67442884399002,
+        "wall": 45.09,
+        "rss": 55144,
+        "c2c_wall": 95.72,
+        "c2c_rss": 81764
+      },
+      "np4": {
+        "wall_ratio": 0.4990291262135922,
+        "rss_ratio": 0.8268914923902332,
+        "wall": 20.56,
+        "rss": 30208,
+        "c2c_wall": 41.2,
+        "c2c_rss": 36532
+      }
+    }
+  }
+}

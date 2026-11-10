@@ -38,11 +38,10 @@ THE REFUSALS: a ragged, asymmetric or nonzero-diagonal interaction table, a
 negative curvature and an unknown derived-field name map to ValueError; a bad
 field index maps to IndexError.
 
-SCOPE. np = 1 only. Until stage 5 lands, the fission-gas model has never run
-above np = 1 in any check, and this one does not change that: the binding's
-transfer layer is model-independent and already np-checked by
-m8.rank_invariance_{2,4}, and the model's np > 1 correctness is the future
-`fission_gas.rank_invariance_*` check (docs/DESIGN_STAGE5_MULTID.md).
+SCOPE. np = 1 only for this byte-exact transfer check. The model's np > 1
+correctness is pinned separately by `fission_gas.rank_invariance_{1,2,4}`
+(docs/DESIGN_STAGE5_MULTID.md), and the binding's transfer layer is
+model-independent and already np-checked by `m8.rank_invariance_{2,4}`.
 
 Usage: fission_gas_equivalence.py `<anchor-binary>` (ctest `fission_gas.python`).
 """

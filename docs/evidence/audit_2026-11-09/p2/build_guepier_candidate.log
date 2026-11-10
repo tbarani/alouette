@@ -1,0 +1,15 @@
+[ 36%] Building CXX object tests/CMakeFiles/t_abi_version.dir/abi_version.cxx.o
+[ 36%] Building CXX object src/CMakeFiles/guepier_core.dir/app/engine.cxx.o
+[ 36%] Building CXX object src/CMakeFiles/guepier_core.dir/app/config.cxx.o
+[ 36%] Building CXX object tests/CMakeFiles/t_sha256.dir/sha256.cxx.o
+[ 45%] Building CXX object tests/CMakeFiles/t_sha256.dir/__/src/app/output.cxx.o
+[ 54%] Linking CXX executable t_abi_version
+[ 54%] Built target t_abi_version
+[ 63%] Building CXX object src/CMakeFiles/guepier_core.dir/app/output.cxx.o
+[ 72%] Linking CXX executable t_sha256
+[ 72%] Built target t_sha256
+[ 81%] Linking CXX static library libguepier_core.a
+[ 81%] Built target guepier_core
+[ 90%] Building CXX object src/CMakeFiles/guepier.dir/app/main.cxx.o
+[100%] Linking CXX executable ../guepier
+[100%] Built target guepier

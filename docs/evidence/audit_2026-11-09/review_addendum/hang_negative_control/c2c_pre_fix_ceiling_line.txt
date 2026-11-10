@@ -1,0 +1,1 @@
+alouette: HeffteBackendR2C: 4 ranks on a 4x8x1 grid: the r2c half spectrum runs the y and z passes on the halved box, so np cannot exceed min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny) = 3 (measured: a larger np throws inside heFFTe's plan builder).

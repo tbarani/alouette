@@ -14,6 +14,11 @@ except ImportError as error:  # a clear refusal, not a traceback
         'the system python3 has them, the spack-env python does not (' +
         str(error) + ')')
 
+# CI note: the g(gamma) constants consumed by the tests are frozen because this
+# reference script needs scipy, which the spack-env python used by the build
+# does not provide. Regenerate outside CI with the system python3 when a change
+# is intended.
+
 # ---------------------------------------------------------------------------
 # The independent variables
 # ---------------------------------------------------------------------------

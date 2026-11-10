@@ -37,6 +37,11 @@ research extensions (M3+). Every milestone is checked; do not treat M0–M8 as o
 
 ## 2. Verified environment constraints
 
+Note (2026-11-10): these bullets are the original 2026-10 snapshot. The current
+measured environment facts are in `AGENTS.md` (spack 1.1.0 at
+`/home/tommy/school_milano/spack`, 4 physical cores, `tfel`/`mgis` on the
+development branches); where the two differ, `AGENTS.md` wins.
+
 - `libfftw3-dev` absent; `sudo` needs a password. Never plan on apt: **spack is the
   dependency manager**.
 - MKL exists and its single-node FFTW3 API works, but exports **zero `fftw_mpi_*`**

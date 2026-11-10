@@ -1,0 +1,256 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+
+-- 2l_c10: two-layer laminate, phase 2 = (4, 4), contrast 10
+   measured fractions: count1=2048 count2=2048 f2=0.5
+   load xx iterations=20    eta=4.151e-11 converged=yes
+   load yy iterations=20    eta=8.608e-12 converged=yes
+   load xy iterations=20    eta=6.884e-11 converged=yes
+   load xz iterations=20    eta=6.884e-11 converged=yes
+   load yz iterations=19    eta=8.829e-11 converged=yes
+  GOLD 2l_c10.C11                       computed=2.18181818182       reference=2.18181818182       rel=4.07e-16  ok
+  GOLD 2l_c10.C21                       computed=0.727272727273      reference=0.727272727273      rel=1.53e-15  ok
+  GOLD 2l_c10.C31                       computed=0.727272727273      reference=0.727272727273      rel=1.53e-16  ok
+  GOLD 2l_c10.C41                       computed=7.19567363306e-26   reference=0                   err=7.20e-26  ok
+  GOLD 2l_c10.C51                       computed=-6.29747660638e-26  reference=0                   err=6.30e-26  ok
+  GOLD 2l_c10.C61                       computed=-5.84041059789e-26  reference=0                   err=5.84e-26  ok
+  GOLD 2l_c10.C12                       computed=0.727272727273      reference=0.727272727273      rel=1.53e-16  ok
+  GOLD 2l_c10.C22                       computed=6.10909090909       reference=6.10909090909       rel=1.16e-15  ok
+  GOLD 2l_c10.C32                       computed=1.70909090909       reference=1.70909090909       rel=5.20e-16  ok
+  GOLD 2l_c10.C42                       computed=-1.87507504006e-25  reference=0                   err=1.88e-25  ok
+  GOLD 2l_c10.C52                       computed=1.18545283671e-25   reference=0                   err=1.19e-25  ok
+  GOLD 2l_c10.C62                       computed=-1.94444352376e-26  reference=0                   err=1.94e-26  ok
+  GOLD 2l_c10.C14                       computed=3.79652721273e-25   reference=0                   err=3.80e-25  ok
+  GOLD 2l_c10.C24                       computed=1.97467661795e-26   reference=0                   err=1.97e-26  ok
+  GOLD 2l_c10.C34                       computed=6.84186951707e-26   reference=0                   err=6.84e-26  ok
+  GOLD 2l_c10.C44                       computed=1.45454545455       reference=1.45454545455       rel=5.80e-15  ok
+  GOLD 2l_c10.C54                       computed=1.66755729033e-25   reference=0                   err=1.67e-25  ok
+  GOLD 2l_c10.C64                       computed=1.98990163342e-27   reference=0                   err=1.99e-27  ok
+  GOLD 2l_c10.C15                       computed=1.95858385548e-26   reference=0                   err=1.96e-26  ok
+  GOLD 2l_c10.C25                       computed=1.89231953944e-26   reference=0                   err=1.89e-26  ok
+  GOLD 2l_c10.C35                       computed=-1.01644727638e-26  reference=0                   err=1.02e-26  ok
+  GOLD 2l_c10.C45                       computed=-2.23405408359e-27  reference=0                   err=2.23e-27  ok
+  GOLD 2l_c10.C55                       computed=1.45454545455       reference=1.45454545455       rel=4.58e-16  ok
+  GOLD 2l_c10.C65                       computed=-3.08081737925e-26  reference=0                   err=3.08e-26  ok
+  GOLD 2l_c10.C16                       computed=5.25065818515e-27   reference=0                   err=5.25e-27  ok
+  GOLD 2l_c10.C26                       computed=-2.32442598889e-25  reference=0                   err=2.32e-25  ok
+  GOLD 2l_c10.C36                       computed=-3.18068716985e-27  reference=0                   err=3.18e-27  ok
+  GOLD 2l_c10.C46                       computed=-3.96374205881e-25  reference=0                   err=3.96e-25  ok
+  GOLD 2l_c10.C56                       computed=-1.19569225126e-25  reference=0                   err=1.20e-25  ok
+  GOLD 2l_c10.C66                       computed=4.4                 reference=4.4                 rel=3.23e-15  ok
+   SUMMARY 2l_c10: worst structural rel=5.801e-15, worst structural zero=3.964e-25
+  GOLD 2l_c10.worst_rel                 computed=5.80091530367e-15   (recorded, not checked)
+  GOLD 2l_c10.worst_zero                computed=3.96374205881e-25   (recorded, not checked)
+
+-- 5l_c10: five-layer laminate, phase 2 = (4, 4), contrast 10
+   measured fractions: count1=2048 count2=2048 f2=0.5
+   load xx iterations=46    eta=7.739e-11 converged=yes
+   load yy iterations=42    eta=6.770e-11 converged=yes
+   load xy iterations=47    eta=9.781e-11 converged=yes
+   load xz iterations=47    eta=9.781e-11 converged=yes
+   load yz iterations=41    eta=7.340e-11 converged=yes
+  GOLD 5l_c10.C11                       computed=2.18181818182       reference=2.18181818182       rel=8.14e-16  ok
+  GOLD 5l_c10.C21                       computed=0.727272727273      reference=0.727272727273      rel=1.22e-15  ok
+  GOLD 5l_c10.C31                       computed=0.727272727273      reference=0.727272727273      rel=9.16e-16  ok
+  GOLD 5l_c10.C41                       computed=-2.78026137436e-26  reference=0                   err=2.78e-26  ok
+  GOLD 5l_c10.C51                       computed=1.33159720801e-27   reference=0                   err=1.33e-27  ok
+  GOLD 5l_c10.C61                       computed=1.5464829186e-26    reference=0                   err=1.55e-26  ok
+  GOLD 5l_c10.C12                       computed=0.727272727273      reference=0.727272727273      rel=9.16e-16  ok
+  GOLD 5l_c10.C22                       computed=6.10909090909       reference=6.10909090909       rel=1.89e-15  ok
+  GOLD 5l_c10.C32                       computed=1.70909090909       reference=1.70909090909       rel=7.80e-16  ok
+  GOLD 5l_c10.C42                       computed=2.66445659347e-26   reference=0                   err=2.66e-26  ok
+  GOLD 5l_c10.C52                       computed=4.37344485855e-27   reference=0                   err=4.37e-27  ok
+  GOLD 5l_c10.C62                       computed=4.20431308047e-26   reference=0                   err=4.20e-26  ok
+  GOLD 5l_c10.C14                       computed=9.21389537298e-28   reference=0                   err=9.21e-28  ok
+  GOLD 5l_c10.C24                       computed=7.67403888599e-27   reference=0                   err=7.67e-27  ok
+  GOLD 5l_c10.C34                       computed=1.18329135783e-27   reference=0                   err=1.18e-27  ok
+  GOLD 5l_c10.C44                       computed=1.45454545455       reference=1.45454545455       rel=2.44e-15  ok
+  GOLD 5l_c10.C54                       computed=-9.93964740578e-29  reference=0                   err=9.94e-29  ok
+  GOLD 5l_c10.C64                       computed=-7.91069715756e-27  reference=0                   err=7.91e-27  ok
+  GOLD 5l_c10.C15                       computed=4.82151785271e-27   reference=0                   err=4.82e-27  ok
+  GOLD 5l_c10.C25                       computed=-1.97909423902e-26  reference=0                   err=1.98e-26  ok
+  GOLD 5l_c10.C35                       computed=5.61668964517e-28   reference=0                   err=5.62e-28  ok
+  GOLD 5l_c10.C45                       computed=-2.03620776856e-26  reference=0                   err=2.04e-26  ok
+  GOLD 5l_c10.C55                       computed=1.45454545455       reference=1.45454545455       rel=4.73e-15  ok
+  GOLD 5l_c10.C65                       computed=8.80684314589e-27   reference=0                   err=8.81e-27  ok
+  GOLD 5l_c10.C16                       computed=-1.56510003596e-26  reference=0                   err=1.57e-26  ok
+  GOLD 5l_c10.C26                       computed=1.38637570927e-25   reference=0                   err=1.39e-25  ok
+  GOLD 5l_c10.C36                       computed=9.51681796059e-27   reference=0                   err=9.52e-27  ok
+  GOLD 5l_c10.C46                       computed=-5.41474125344e-27  reference=0                   err=5.41e-27  ok
+  GOLD 5l_c10.C56                       computed=-6.17204772245e-27  reference=0                   err=6.17e-27  ok
+  GOLD 5l_c10.C66                       computed=4.4                 reference=4.4                 rel=4.04e-16  ok
+   SUMMARY 5l_c10: worst structural rel=4.732e-15, worst structural zero=1.386e-25
+  GOLD 5l_c10.worst_rel                 computed=4.73232564246e-15   (recorded, not checked)
+  GOLD 5l_c10.worst_zero                computed=1.38637570927e-25   (recorded, not checked)
+
+-- 2l_c100: two-layer laminate, phase 2 = (40, 40), contrast 100
+   measured fractions: count1=2048 count2=2048 f2=0.5
+   load xx iterations=26    eta=7.229e-11 converged=yes
+   load yy iterations=23    eta=6.002e-11 converged=yes
+   load xy iterations=27    eta=5.088e-11 converged=yes
+   load xz iterations=27    eta=5.088e-11 converged=yes
+   load yz iterations=24    eta=9.698e-11 converged=yes
+  GOLD 2l_c100.C11                      computed=2.37623762376       reference=2.37623762376       rel=7.48e-16  ok
+  GOLD 2l_c100.C21                      computed=0.792079207921      reference=0.792079207921      rel=4.20e-16  ok
+  GOLD 2l_c100.C31                      computed=0.792079207921      reference=0.792079207921      rel=5.61e-16  ok
+  GOLD 2l_c100.C41                      computed=-3.6731888102e-25   reference=0                   err=3.67e-25  ok
+  GOLD 2l_c100.C51                      computed=-2.44628922153e-25  reference=0                   err=2.45e-25  ok
+  GOLD 2l_c100.C61                      computed=-2.3271396704e-27   reference=0                   err=2.33e-27  ok
+  GOLD 2l_c100.C12                      computed=0.792079207921      reference=0.792079207921      rel=1.26e-15  ok
+  GOLD 2l_c100.C22                      computed=54.1306930693       reference=54.1306930693       rel=1.18e-15  ok
+  GOLD 2l_c100.C32                      computed=13.7306930693       reference=13.7306930693       rel=1.29e-16  ok
+  GOLD 2l_c100.C42                      computed=2.81144876937e-22   reference=0                   err=2.81e-22  ok
+  GOLD 2l_c100.C52                      computed=1.38547905841e-22   reference=0                   err=1.39e-22  ok
+  GOLD 2l_c100.C62                      computed=2.42983295195e-23   reference=0                   err=2.43e-23  ok
+  GOLD 2l_c100.C14                      computed=2.20096136861e-25   reference=0                   err=2.20e-25  ok
+  GOLD 2l_c100.C24                      computed=2.39054830996e-25   reference=0                   err=2.39e-25  ok
+  GOLD 2l_c100.C34                      computed=1.058602031e-25     reference=0                   err=1.06e-25  ok
+  GOLD 2l_c100.C44                      computed=1.58415841584       reference=1.58415841584       rel=2.10e-15  ok
+  GOLD 2l_c100.C54                      computed=1.64455805064e-26   reference=0                   err=1.64e-26  ok
+  GOLD 2l_c100.C64                      computed=1.83103490787e-26   reference=0                   err=1.83e-26  ok
+  GOLD 2l_c100.C15                      computed=2.36697714612e-26   reference=0                   err=2.37e-26  ok
+  GOLD 2l_c100.C25                      computed=-1.2030444349e-25   reference=0                   err=1.20e-25  ok
+  GOLD 2l_c100.C35                      computed=-4.99341064396e-26  reference=0                   err=4.99e-26  ok
+  GOLD 2l_c100.C45                      computed=9.40322199023e-27   reference=0                   err=9.40e-27  ok
+  GOLD 2l_c100.C55                      computed=1.58415841584       reference=1.58415841584       rel=1.68e-15  ok
+  GOLD 2l_c100.C65                      computed=6.65833116671e-26   reference=0                   err=6.66e-26  ok
+  GOLD 2l_c100.C16                      computed=-5.12952953979e-23  reference=0                   err=5.13e-23  ok
+  GOLD 2l_c100.C26                      computed=-2.11670187315e-23  reference=0                   err=2.12e-23  ok
+  GOLD 2l_c100.C36                      computed=-1.76631131607e-23  reference=0                   err=1.77e-23  ok
+  GOLD 2l_c100.C46                      computed=3.22794309352e-23   reference=0                   err=3.23e-23  ok
+  GOLD 2l_c100.C56                      computed=-4.76010534678e-23  reference=0                   err=4.76e-23  ok
+  GOLD 2l_c100.C66                      computed=40.4                reference=40.4                rel=2.11e-15  ok
+   SUMMARY 2l_c100: worst structural rel=2.111e-15, worst structural zero=2.811e-22
+  GOLD 2l_c100.worst_rel                computed=2.11052297751e-15   (recorded, not checked)
+  GOLD 2l_c100.worst_zero               computed=2.81144876937e-22   (recorded, not checked)
+
+-- 5l_c100: five-layer laminate, phase 2 = (40, 40), contrast 100
+   measured fractions: count1=2048 count2=2048 f2=0.5
+   load xx iterations=154   eta=9.297e-11 converged=yes
+   load yy iterations=134   eta=9.709e-11 converged=yes
+   load xy iterations=158   eta=8.522e-11 converged=yes
+   load xz iterations=158   eta=8.522e-11 converged=yes
+   load yz iterations=135   eta=9.590e-11 converged=yes
+  GOLD 5l_c100.C11                      computed=2.37623762376       reference=2.37623762376       rel=5.23e-15  ok
+  GOLD 5l_c100.C21                      computed=0.792079207921      reference=0.792079207921      rel=4.49e-15  ok
+  GOLD 5l_c100.C31                      computed=0.792079207921      reference=0.792079207921      rel=4.20e-16  ok
+  GOLD 5l_c100.C41                      computed=-1.5952483276e-25   reference=0                   err=1.60e-25  ok
+  GOLD 5l_c100.C51                      computed=4.42459262749e-26   reference=0                   err=4.42e-26  ok
+  GOLD 5l_c100.C61                      computed=3.63467662081e-26   reference=0                   err=3.63e-26  ok
+  GOLD 5l_c100.C12                      computed=0.792079207921      reference=0.792079207921      rel=5.19e-15  ok
+  GOLD 5l_c100.C22                      computed=54.1306930693       reference=54.1306930693       rel=9.19e-16  ok
+  GOLD 5l_c100.C32                      computed=13.7306930693       reference=13.7306930693       rel=1.29e-15  ok
+  GOLD 5l_c100.C42                      computed=-8.50606625994e-25  reference=0                   err=8.51e-25  ok
+  GOLD 5l_c100.C52                      computed=-4.95783301713e-26  reference=0                   err=4.96e-26  ok
+  GOLD 5l_c100.C62                      computed=-8.9079435595e-25   reference=0                   err=8.91e-25  ok
+  GOLD 5l_c100.C14                      computed=-7.33388206366e-26  reference=0                   err=7.33e-26  ok
+  GOLD 5l_c100.C24                      computed=-4.12732025612e-26  reference=0                   err=4.13e-26  ok
+  GOLD 5l_c100.C34                      computed=-1.78093237963e-26  reference=0                   err=1.78e-26  ok
+  GOLD 5l_c100.C44                      computed=1.58415841584       reference=1.58415841584       rel=2.24e-15  ok
+  GOLD 5l_c100.C54                      computed=1.59255239546e-26   reference=0                   err=1.59e-26  ok
+  GOLD 5l_c100.C64                      computed=1.66638977619e-26   reference=0                   err=1.67e-26  ok
+  GOLD 5l_c100.C15                      computed=-8.76203584647e-26  reference=0                   err=8.76e-26  ok
+  GOLD 5l_c100.C25                      computed=-1.14163950204e-26  reference=0                   err=1.14e-26  ok
+  GOLD 5l_c100.C35                      computed=-1.60107209324e-26  reference=0                   err=1.60e-26  ok
+  GOLD 5l_c100.C45                      computed=7.12783159521e-26   reference=0                   err=7.13e-26  ok
+  GOLD 5l_c100.C55                      computed=1.58415841584       reference=1.58415841584       rel=1.96e-15  ok
+  GOLD 5l_c100.C65                      computed=-1.99897353383e-26  reference=0                   err=2.00e-26  ok
+  GOLD 5l_c100.C16                      computed=6.11903626962e-25   reference=0                   err=6.12e-25  ok
+  GOLD 5l_c100.C26                      computed=-8.73426794261e-25  reference=0                   err=8.73e-25  ok
+  GOLD 5l_c100.C36                      computed=-8.73426794261e-25  reference=0                   err=8.73e-25  ok
+  GOLD 5l_c100.C46                      computed=-1.63270226009e-24  reference=0                   err=1.63e-24  ok
+  GOLD 5l_c100.C56                      computed=-1.33568666295e-24  reference=0                   err=1.34e-24  ok
+  GOLD 5l_c100.C66                      computed=40.4                reference=40.4                rel=1.23e-15  ok
+   SUMMARY 5l_c100: worst structural rel=5.233e-15, worst structural zero=1.633e-24
+  GOLD 5l_c100.worst_rel                computed=5.2328511894e-15    (recorded, not checked)
+  GOLD 5l_c100.worst_zero               computed=1.63270226009e-24   (recorded, not checked)
+
+-- 2l_c10000: two-layer laminate, phase 2 = (4000, 4000), contrast 10000
+   measured fractions: count1=2048 count2=2048 f2=0.5
+   load xx iterations=49    eta=8.861e-11 converged=yes
+   load yy iterations=29    eta=3.927e-11 converged=yes
+   load xy iterations=55    eta=8.630e-11 converged=yes
+   load xz iterations=46    eta=8.581e-11 converged=yes
+   load yz iterations=28    eta=5.252e-11 converged=yes
+  GOLD 2l_c10000.C11                    computed=2.399760024         reference=2.399760024         rel=5.12e-13  ok
+  GOLD 2l_c10000.C21                    computed=0.799920007999      reference=0.799920007999      rel=5.08e-13  ok
+  GOLD 2l_c10000.C31                    computed=0.799920007999      reference=0.799920007999      rel=5.09e-13  ok
+  GOLD 2l_c10000.C41                    computed=2.26907950778e-25   reference=0                   err=2.27e-25  ok
+  GOLD 2l_c10000.C51                    computed=9.16334713833e-25   reference=0                   err=9.16e-25  ok
+  GOLD 2l_c10000.C61                    computed=-4.47432340503e-25  reference=0                   err=4.47e-25  ok
+  GOLD 2l_c10000.C12                    computed=0.799920007992      reference=0.799920007999      rel=9.60e-12  ok
+  GOLD 2l_c10000.C22                    computed=5334.13330667       reference=5334.13330667       rel=8.53e-16  ok
+  GOLD 2l_c10000.C32                    computed=1333.73330667       reference=1333.73330667       rel=3.41e-16  ok
+  GOLD 2l_c10000.C42                    computed=6.12180551521e-19   reference=0                   err=6.12e-19  ok
+  GOLD 2l_c10000.C52                    computed=7.3720959258e-19    reference=0                   err=7.37e-19  ok
+  GOLD 2l_c10000.C62                    computed=2.44028893495e-19   reference=0                   err=2.44e-19  ok
+  GOLD 2l_c10000.C14                    computed=5.48441344859e-25   reference=0                   err=5.48e-25  ok
+  GOLD 2l_c10000.C24                    computed=5.40123595474e-25   reference=0                   err=5.40e-25  ok
+  GOLD 2l_c10000.C34                    computed=2.62547108754e-25   reference=0                   err=2.63e-25  ok
+  GOLD 2l_c10000.C44                    computed=1.599840016         reference=1.599840016         rel=8.82e-13  ok
+  GOLD 2l_c10000.C54                    computed=1.2817372545e-25    reference=0                   err=1.28e-25  ok
+  GOLD 2l_c10000.C64                    computed=-4.33207896483e-26  reference=0                   err=4.33e-26  ok
+  GOLD 2l_c10000.C15                    computed=1.42557662354e-24   reference=0                   err=1.43e-24  ok
+  GOLD 2l_c10000.C25                    computed=5.81990021436e-25   reference=0                   err=5.82e-25  ok
+  GOLD 2l_c10000.C35                    computed=5.06347726956e-25   reference=0                   err=5.06e-25  ok
+  GOLD 2l_c10000.C45                    computed=-1.40732785491e-26  reference=0                   err=1.41e-26  ok
+  GOLD 2l_c10000.C55                    computed=1.599840016         reference=1.599840016         rel=1.35e-13  ok
+  GOLD 2l_c10000.C65                    computed=5.42524888069e-25   reference=0                   err=5.43e-25  ok
+  GOLD 2l_c10000.C16                    computed=6.85146870675e-19   reference=0                   err=6.85e-19  ok
+  GOLD 2l_c10000.C26                    computed=7.02442758457e-19   reference=0                   err=7.02e-19  ok
+  GOLD 2l_c10000.C36                    computed=3.47059833567e-19   reference=0                   err=3.47e-19  ok
+  GOLD 2l_c10000.C46                    computed=-1.40469200835e-18  reference=0                   err=1.40e-18  ok
+  GOLD 2l_c10000.C56                    computed=-1.85296224753e-19  reference=0                   err=1.85e-19  ok
+  GOLD 2l_c10000.C66                    computed=4000.4              reference=4000.4              rel=4.55e-16  ok
+   SUMMARY 2l_c10000: worst structural rel=9.597e-12, worst structural zero=1.405e-18
+  GOLD 2l_c10000.worst_rel              computed=9.59731112637e-12   (recorded, not checked)
+  GOLD 2l_c10000.worst_zero             computed=1.40469200835e-18   (recorded, not checked)
+
+-- 5l_c10000: five-layer laminate, phase 2 = (4000, 4000), contrast 10000
+   measured fractions: count1=2048 count2=2048 f2=0.5
+   load xx iterations=186   eta=9.884e-11 converged=yes
+   load yy iterations=128   eta=1.043e-11 converged=yes
+   load xy iterations=191   eta=9.374e-11 converged=yes
+   load xz iterations=183   eta=8.713e-11 converged=yes
+   load yz iterations=102   eta=5.453e-11 converged=yes
+  GOLD 5l_c10000.C11                    computed=2.399760024         reference=2.399760024         rel=2.46e-13  ok
+  GOLD 5l_c10000.C21                    computed=0.799920007999      reference=0.799920007999      rel=2.45e-13  ok
+  GOLD 5l_c10000.C31                    computed=0.799920007999      reference=0.799920007999      rel=2.47e-13  ok
+  GOLD 5l_c10000.C41                    computed=-3.23280444885e-24  reference=0                   err=3.23e-24  ok
+  GOLD 5l_c10000.C51                    computed=8.31437700428e-25   reference=0                   err=8.31e-25  ok
+  GOLD 5l_c10000.C61                    computed=-5.69439244434e-26  reference=0                   err=5.69e-26  ok
+  GOLD 5l_c10000.C12                    computed=0.799920012875      reference=0.799920007999      rel=6.10e-09  ok
+  GOLD 5l_c10000.C22                    computed=5334.13330667       reference=5334.13330667       rel=3.19e-13  ok
+  GOLD 5l_c10000.C32                    computed=1333.73330667       reference=1333.73330667       rel=1.23e-12  ok
+  GOLD 5l_c10000.C42                    computed=1.09274824633e-11   reference=0                   err=1.09e-11  ok
+  GOLD 5l_c10000.C52                    computed=5.82030334839e-12   reference=0                   err=5.82e-12  ok
+  GOLD 5l_c10000.C62                    computed=-1.13111095375e-19  reference=0                   err=1.13e-19  ok
+  GOLD 5l_c10000.C14                    computed=-1.10636400894e-24  reference=0                   err=1.11e-24  ok
+  GOLD 5l_c10000.C24                    computed=-3.84073892216e-25  reference=0                   err=3.84e-25  ok
+  GOLD 5l_c10000.C34                    computed=-3.74855953931e-25  reference=0                   err=3.75e-25  ok
+  GOLD 5l_c10000.C44                    computed=1.599840016         reference=1.599840016         rel=9.10e-13  ok
+  GOLD 5l_c10000.C54                    computed=-9.84710416084e-26  reference=0                   err=9.85e-26  ok
+  GOLD 5l_c10000.C64                    computed=5.74780818838e-26   reference=0                   err=5.75e-26  ok
+  GOLD 5l_c10000.C15                    computed=1.54364964577e-23   reference=0                   err=1.54e-23  ok
+  GOLD 5l_c10000.C25                    computed=6.85061956223e-24   reference=0                   err=6.85e-24  ok
+  GOLD 5l_c10000.C35                    computed=5.58033104605e-24   reference=0                   err=5.58e-24  ok
+  GOLD 5l_c10000.C45                    computed=-2.51842613369e-23  reference=0                   err=2.52e-23  ok
+  GOLD 5l_c10000.C55                    computed=1.599840016         reference=1.599840016         rel=1.07e-12  ok
+  GOLD 5l_c10000.C65                    computed=4.02208621136e-25   reference=0                   err=4.02e-25  ok
+  GOLD 5l_c10000.C16                    computed=-5.91290804735e-12  reference=0                   err=5.91e-12  ok
+  GOLD 5l_c10000.C26                    computed=-1.97096933705e-12  reference=0                   err=1.97e-12  ok
+  GOLD 5l_c10000.C36                    computed=-1.97096934611e-12  reference=0                   err=1.97e-12  ok
+  GOLD 5l_c10000.C46                    computed=6.95960631974e-12   reference=0                   err=6.96e-12  ok
+  GOLD 5l_c10000.C56                    computed=-2.25752652792e-12  reference=0                   err=2.26e-12  ok
+  GOLD 5l_c10000.C66                    computed=4000.4              reference=4000.4              rel=1.93e-15  ok
+   SUMMARY 5l_c10000: worst structural rel=6.095e-09, worst structural zero=1.093e-11
+  GOLD 5l_c10000.worst_rel              computed=6.09533239308e-09   (recorded, not checked)
+  GOLD 5l_c10000.worst_zero             computed=1.09274824633e-11   (recorded, not checked)
+
+== m5.laminate_exact: overall worst rel=6.095e-09, overall worst zero=1.093e-11
+  GOLD exact.worst_rel_overall          computed=6.09533239308e-09   (recorded, not checked)
+  GOLD exact.worst_zero_overall         computed=1.09274824633e-11   (recorded, not checked)
+PASS: m5.laminate_exact (the full 6x6 closed form, every component, from a noisy start)

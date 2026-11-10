@@ -1,0 +1,25 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+
+-- contrast statistic: disk r=18.0541, one E=e_xx load per contrast, measured f2=0.2490234375, eta_tol=1.0e-08, noisy starts
+   c100         load E=e_xx: iterations=233   eta_final=9.340e-09 converged=yes
+   c1e4         load E=e_xx: iterations=962   eta_final=9.921e-09 converged=yes
+   REFUTED pre-registration: n(1e4) <= 3 * n(100) = 699 -- the m4 SCALAR statistic, transferred (docs/DESIGN_M5_ELASTICITY.md section 6) -- measured ratio 4.1287553648068673; kept verbatim in the record, NOT the check
+   STATISTIC n(100)=233 n(1e4)=962 ratio=4.1287553648068673 bound n(1e4) <= 4.5 * n(100) = 1048.5
+  GOLD m5.contrast.n1e4_le_repinned_n100 computed=962                 must_be<=1048.5      ok
+  GOLD m5.contrast.n_100                computed=233                 (recorded, not checked)
+  GOLD m5.contrast.n_1e4                computed=962                 (recorded, not checked)
+  GOLD m5.contrast.ratio                computed=4.12875536481       (recorded, not checked)
+  GOLD m5.contrast.eta_100              computed=9.34000025902e-09   (recorded, not checked)
+  GOLD m5.contrast.eta_1e4              computed=9.92143717559e-09   (recorded, not checked)
+   c1e5         load E=e_xx: iterations=1202  eta_final=8.391e-09 converged=yes
+   c1e6         load E=e_xx: iterations=1338  eta_final=9.303e-09 converged=yes
+   PROBE ratios: r1 = 4.1287553648068673, r2 = 1.2494802494802495, r3 = 1.1131447587354408 (cap 10000; r2 measured, r3 measured)
+  GOLD m5.contrast.n_1e5                computed=1202                (recorded, not checked)
+  GOLD m5.contrast.n_1e6                computed=1338                (recorded, not checked)
+  GOLD m5.contrast.r2                   computed=1.24948024948       (recorded, not checked)
+  GOLD m5.contrast.r3                   computed=1.11314475874       (recorded, not checked)
+PASS: m5.contrast_1e4 (re-pinned bound: r1 4.1287553648068673 <= 4.5; probe r2=1.2494802494802495 < r1, r3=1.1131447587354408 < r2 -- saturating)

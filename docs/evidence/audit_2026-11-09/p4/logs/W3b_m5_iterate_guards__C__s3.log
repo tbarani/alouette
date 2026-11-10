@@ -1,0 +1,12 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+  GOLD solve.mean_strain_xx             computed=1                   reference=1                   err=0.00e+00  ok
+  GOLD solve.mean_stress_xx             computed=4.8                 reference=4.8                 rel=4.81e-15  ok
+  solve: iterations=3 residual=1.691e-16 mean_strain(0)=1 mean_stress(0)=4.7999999999999767
+  GOLD solve_newton.mean_strain_xx      computed=1                   reference=1                   err=0.00e+00  ok
+  GOLD solve_newton.mean_stress_xx      computed=4.8                 reference=4.8                 rel=4.81e-15  ok
+  solve_newton: iterations=3 residual=1.007e-16 mean_strain(0)=1 mean_stress(0)=4.7999999999999767
+PASS: m5.iterate_mean_guard (solve and solve_newton refuse the unprojected seed)

@@ -1,0 +1,459 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 3d007e5..cdad22a 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -45,6 +45,12 @@ S3a `t.abi_v2`, plus the six fission-gas stage-5 checks `three_d` /
+ **194/194** (134 serial + 60 mpi; the 188 plus the six MGIS checks). Zero
+ warnings under `-Wall -Wextra`, Doxygen warning-clean.
+ 
++Post-audit note (2026-11-10): the 188/188 and 194/194 counts above are the
++pre-audit totals at the 2026-11-09 baseline. After the A01-A12 closures and the
++P1 `mgis.collective_failure_*` checks, the final two-tree suites at the current
++working tree are 203/203 default (138 serial + 65 mpi) and 215/215 MGIS
++(146 serial + 69 mpi), recorded in `docs/AUDIT_2026-11-09_RESOLUTION.md`.
++
+ - **2026-11-09: the FFT backend default is r2c** (the Hermitian half spectrum,
+   `docs/DESIGN_R2C.md`, commits `b88e7be` + `ba0291b`). `FftKind::R2C` halves the spectral
+   box along x (`Nx/2+1` stored modes); c2c is one flag away (`--fft c2c` / `fft="c2c"` /
+diff --git a/docs/AUDIT_2026-11-09.md b/docs/AUDIT_2026-11-09.md
+index 6870e1e..caf1d5c 100644
+--- a/docs/AUDIT_2026-11-09.md
++++ b/docs/AUDIT_2026-11-09.md
+@@ -18,6 +18,73 @@ required fix and the check that must pin it.
+ - **Every finding below is missed by the current suite.** That is the point of the report: the
+   suite is green and the defects are real.
+ 
++Post-audit note (added 2026-11-10): the closure commits listed in
++[AUDIT_2026-11-09_RESOLUTION.md](AUDIT_2026-11-09_RESOLUTION.md) added regression
++checks for A01 to A12. The statements above are true at the audit baseline and are
++kept as the historical record.
++
++### Follow-up verification, 2026-11-10
++
++The coverage follow-up is **partially complete**. This review does not reopen
++A01–A12. It checks the implementation of
++[the coverage plan](PLAN_AUDIT_2026-11-09_COVERAGE.md) and supersedes the earlier
++claim that P4 was complete.
++
++The executable handover is
++[PLAN_AUDIT_2026-11-09_REMAINING_WORK.md](PLAN_AUDIT_2026-11-09_REMAINING_WORK.md).
++
++Verified closed review items:
++
++- P0: all six evidence logs exist in `docs/evidence/audit_2026-11-09/` and
++  their SHA-256 hashes match `MANIFEST.md`. These files are still uncommitted.
++- P1: the 3D refusal tests poison local `k = slab.nz - 1` and require that
++  coordinate in the diagnostic. A fresh target build and verbose run of
++  `mgis.collective_failure_*` passed 6/6; both 3D cases reported `k=1` on both
++  ranks, with local slabs `8x8x2` of `8x8x4`.
++- The new test has the required minimal seven-line opening header. The CMake
++  comment describes six cases, and the resolution ledger marks the comment
++  fixes applied rather than deferred. `git diff --check` passed.
++
++Remaining work for the next agent, in priority order:
++
++1. **Complete P4 against §8 of the coverage plan.** The existing logs contain
++   six ctest entries, five passing samples per entry on each revision. They
++   establish a preliminary timing comparison, not the full protocol. Preserve
++   those logs. Freeze the candidate revision or record an exact source snapshot,
++   commands, inputs, build configuration and environment before further runs.
++   Cover the small collective-sensitive cell, larger thermal and elastic cells,
++   an FFT-dominated phase-field run and checkpoint I/O. Run the prescribed
++   `np=1/2/4`, `OMP_NUM_THREADS=1` cases and the separate `np=1`, four-thread
++   r2c/c2c comparison. Include warm-up, at least five measured runs with
++   alternating baseline/candidate order, numerical comparisons, raw timings,
++   medians, spread, iteration counts and peak RSS. Record checkpoint size and
++   filesystem/cache conditions. Explain fixed-work versus convergence timings
++   and the intentional first projection. Close only when the report meets the
++   plan's exit check; record any unmet requirement explicitly.
++2. **Investigate the measured timing changes without attributing a cause from
++   timing alone.** The preliminary checkpoint median is 6.930 to 7.730 s,
++   +11.5%; FFT roundtrip is 0.370 to 0.490 s, +32.4%. Both exceed the stated
++   10% slowdown trigger. Anderson improves from 1.450 to 1.170 s, with
++   non-overlapping sample ranges. The former statement that every change except
++   checkpoint was within noise was unsupported. Equal aggregate totals do not
++   resolve these per-workload changes. The A09 temporary-file/rename path is a
++   hypothesis for checkpoint cost, not an established cause. Use the controlled
++   runs to distinguish repeatable changes from launch, cache and system noise.
++3. **Complete P2 external guepier compatibility validation** using the claim map
++   and acceptance criteria in §6 of the coverage plan. Local `t.*` success is
++   not external validation. Record the exact downstream revision, dependency
++   pairing, commands and outcomes. Respect the separate repository's instructions
++   and the standing no-push rule for SLOTH.
++4. **Keep validation chronology explicit.** The saved 203/203 default and
++   215/215 MGIS suites predate the final nonzero-z test adjustment. The fresh
++   6/6 targeted run covers that adjustment; the full logs do not establish a
++   full-suite run at the latest source state. Apply the plan's final verification
++   requirements at the final revision and archive its evidence.
++
++P5 GPU and large-rank validation remains hardware-blocked. Do not label it
++passed, or use it to explain the locally feasible P4 work. Update the plan,
++resolution ledger and evidence manifest together when these items close.
++
+ Status labels used below:
+ 
+ - **reproduced**: a probe produced the stated numbers on this machine.
+@@ -655,7 +722,16 @@ Each step should build, pass the full suite, and add its checks in the same comm
+ 
+ ## 16. What this audit did not cover
+ 
+-Stated so the list is not mistaken for completeness:
++Stated so the list is not mistaken for completeness.
++
++Post-audit note (added 2026-11-10). These exclusions describe the audit as run at
++`8903118`. The post-fix `build-mgis` tree was reconfigured and rerun, and the
++local `t.*` entries reran in the saved logs recorded in
++[AUDIT_2026-11-09_RESOLUTION.md](AUDIT_2026-11-09_RESOLUTION.md). That supersedes
++only the historical "not rebuilt"/"not re-run" wording. It does not by itself
++close the real-MGIS failure-path fixture or the separate guepier validation; those
++remain tracked in
++[PLAN_AUDIT_2026-11-09_COVERAGE.md](PLAN_AUDIT_2026-11-09_COVERAGE.md).
+ 
+ - **MGIS runtime behaviour.** `MgisLaw` was read, not executed; `build-mgis` was not rebuilt
+   during the audit. A03's MGIS entries are source-confirmed, not reproduced. The measured MGIS
+@@ -746,3 +822,13 @@ non-zero with the same message on both ranks, well inside the timeout.
+ grid, registers a matching field, then registers a `4 x 4 x 2` field and reports whether `add()`
+ or `write()` refuses. It is compiled the same way as A.2, reusing the `test_io_output` compile
+ and link commands.
++
++---
++
++## Post-audit resolution ledger (added 2026-11-10)
++
++The findings above are the historical audit at baseline `8903118`. They are not
++rewritten here. The dated closure evidence, saved-suite limitations and remaining
++qualifications are in [AUDIT_2026-11-09_RESOLUTION.md](AUDIT_2026-11-09_RESOLUTION.md),
++and the follow-up work for §16 is planned in
++[PLAN_AUDIT_2026-11-09_COVERAGE.md](PLAN_AUDIT_2026-11-09_COVERAGE.md).
+diff --git a/docs/DESIGN_AAGESEN_UO2.md b/docs/DESIGN_AAGESEN_UO2.md
+index 0dd4ceb..9ad098a 100644
+--- a/docs/DESIGN_AAGESEN_UO2.md
++++ b/docs/DESIGN_AAGESEN_UO2.md
+@@ -10,9 +10,10 @@ Target: Aagesen, Schwen, Tonks and Zhang, Computational Materials Science 161
+ boundaries and triple junctions in UO2 nuclear fuel.
+ 
+ Verified equation source: Kim et al., Materials Theory 6:7 (2022),
+-https://doi.org/10.1186/s41313-021-00030-8, pp. 6–9, Eqs. (6)–(12), which
+-explicitly summarizes the Aagesen model. The original 2019 full article has not
+-been retrieved; its exact equations and parameter table remain to be checked.
++https://doi.org/10.1186/s41313-021-00030-8, pp. 7–9, Eqs. (6)–(12), which
++explicitly summarizes the Aagesen model. At the time this section was written the
++original 2019 full article had not been retrieved; the dated 2026-10-19 section
++below records its retrieval and source verification.
+ Do not silently import Kim's Xolotl coupling or source assumptions into 2019.
+ 
+ ## Source verification (2026-10-19, this branch)
+@@ -66,10 +67,13 @@ summary. What the reading confirmed, and what it changed:
+   fixture's `cm = 0` is the small-concentration stand-in, not the tabulated
+   value). Also `sigma_GB = 1.5 J/m^2`, `l = 480 nm`, `kappa = (3/4) sigma_GB
+   l`, `m = (6 sigma_GB)/l`, `Dg = 0.0064 nm^2/s` and `L = 1.254e-16 m^3/(J s)`
+-  at 1000 K.
++  at 1000 K. Kim Table 1 prints `L` in `m/(J s)`; the dimensionally consistent
++  unit used here is `m^3/(J s)`.
+ 
+-The 2019 article's own equation set and parameter table are STILL not
+-retrieved; stage 6 covers that.
++Historical note, superseded by the 2026-10-19 section below: at the time this
++line was written the 2019 article had not been retrieved. That dated section
++records the retrieval and source verification, and stage 6 covers the original's
++simulations.
+ 
+ ## Source verification of the 2019 original (2026-10-19, this branch)
+ 
+diff --git a/docs/DESIGN_FISSION_GAS_PDE.md b/docs/DESIGN_FISSION_GAS_PDE.md
+index 6b28935..7096347 100644
+--- a/docs/DESIGN_FISSION_GAS_PDE.md
++++ b/docs/DESIGN_FISSION_GAS_PDE.md
+@@ -31,6 +31,10 @@ kernel's `eta` vector is exactly the model's non-conserved fields.
+ The equations, from the 2019 original's Eq. (23) and Eqs. (28)-(29) reduced
+ to the two thermodynamic phases:
+ 
++Erratum (2026-11-10): `kappa` is ONE scalar for all order parameters, not per
++phase. The `kappa_i` and PER PHASE wording below is the pre-stage-4 historical
++form, kept for traceability; the stage-4 note records the correction.
++
+     d_t eta_i = L kappa_i lap eta_i - L [ dB/deta_i + h_eta_i (omega_b - omega_m) ]
+     d_t c_s   = div( Va D_s chi_s grad mu_s ) + Va s_s0 (1 - h)
+ 
+diff --git a/docs/DESIGN_STAGE4_INTERFACE.md b/docs/DESIGN_STAGE4_INTERFACE.md
+index be6f0ac..abcd0e2 100644
+--- a/docs/DESIGN_STAGE4_INTERFACE.md
++++ b/docs/DESIGN_STAGE4_INTERFACE.md
+@@ -137,7 +137,8 @@ Euler-Lagrange system reduces to the logistic kink
+ 
+     eta_1(x) = 1/(1+exp(sqrt(2m/kappa)(x-x0))),  eta_2 = 1 - eta_1,
+ 
+-with the barrier `B = (m/2) sin^2(2 theta)` along the path and the exact
++with the barrier `B = 2 m eta_1^2 eta_2^2 = (m/8) sin^4(2 theta)` along the
++straight path `eta_1 = cos^2 theta`, `eta_2 = sin^2 theta`, and the exact
+ energy
+ 
+     sigma_mm = (sqrt(2)/3) sqrt(kappa m) = sigma_GB
+diff --git a/docs/DEVELOPMENT_PLAN.md b/docs/DEVELOPMENT_PLAN.md
+index 8a8d625..8391b61 100644
+--- a/docs/DEVELOPMENT_PLAN.md
++++ b/docs/DEVELOPMENT_PLAN.md
+@@ -37,6 +37,11 @@ research extensions (M3+). Every milestone is checked; do not treat M0–M8 as o
+ 
+ ## 2. Verified environment constraints
+ 
++Note (2026-11-10): these bullets are the original 2026-10 snapshot. The current
++measured environment facts are in `AGENTS.md` (spack 1.1.0 at
++`/home/tommy/school_milano/spack`, 4 physical cores, `tfel`/`mgis` on the
++development branches); where the two differ, `AGENTS.md` wins.
++
+ - `libfftw3-dev` absent; `sudo` needs a password. Never plan on apt: **spack is the
+   dependency manager**.
+ - MKL exists and its single-node FFTW3 API works, but exports **zero `fftw_mpi_*`**
+diff --git a/docs/README.md b/docs/README.md
+index d30e4cb..ad85ffa 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -30,15 +30,19 @@ Which document is authoritative for what. Read in this order.
+ | [`DESIGN_SLOTH_COUPLING.md`](DESIGN_SLOTH_COUPLING.md) | The SLOTH / alouette double-scale (FE²) interface: the two lanes (thermal homogenization of an evolving spinodal microstructure; intragranular fission gas against SLOTH's intergranular `test1`), the verified integration surface on both codes (SLOTH's coefficient callback cannot see the element or quadrature point, the `MfemCoefficient` direction, the H1-only property fields; alouette's host-owned-MPI `Runtime` and the M4 unit-load contract), the C ABI, the material-point map and the pre-step manager (why the micro solve is not inside the assembly), the additive SLOTH hook (R2) vs the kernel-free field route (R1), the OpenMPI 5.0.10 unification measured as concretizable, the licensing consequence (the combined work is GPL-3.0-or-later), and the staged gates S0-S5. | **S0-S3b all CLOSED** (exit records in its §6: S0/S1 2026-10-23, S2/S3 2026-10-24, S3b 2026-10-25, S3a 2026-10-26; ABI v2 frozen); the alouette side (ABI header + `t.*` gates + this note) was merged into `main` on 2026-10-30 from branch `sloth-coupling`; the FE² driver app lives in the separate `guepier` repo, which pins alouette `d6a8790` / ABI v2. S4 (Lane F) remains blocked on its re-scope |
+ | [`DESIGN_SLOTH_COUPLING_TEMPERATURE.md`](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) | The Lane T temperature amendment (2026-10-22, council-reviewed and must-fix-folded 2026-10-25): the three selectable cases (T0 the mandatory baseline; T-lambda, declared phase-conductivity laws `lambda_i(T)`; T-feedback, the Arrhenius effective clock on the unchanged source-free CH), the ABI v2 case matrix with the T0 preservation requirement, the admissibility and transactional-refusal discipline, the lagged schedule with the frozen-coefficient tangent and the k = 1 resolve cadence, the dual-clock restart contract with heterogeneous per-point clocks, the physical scale-separation screen with its committed artifact and mechanical mechanism-only label, the nine proposed gates, the claim-to-gate matrix and the S3a/S3b staging. | **EXECUTED** (S3a 2026-10-26, S3b 2026-10-25; exit records in `DESIGN_SLOTH_COUPLING.md` §6); supersedes the temperature-independence of `DESIGN_SLOTH_COUPLING.md` sections 1.1/3.2-3.3/3.5/3.7/4/6 for its cases; T0 remains the baseline |
+ | [`AUDIT_FFT_AND_PHYSICS.md`](AUDIT_FFT_AND_PHYSICS.md) | Physics / FFT / deployment audit. Reproduced baseline, the FFT conventions, and the F1–F5 findings. | F1–F5 closed |
+-| [`AUDIT_2026-11-09.md`](AUDIT_2026-11-09.md) | Independent code audit against commit `8903118`, written as an implementation brief: twelve findings (A01 to A12) with location, mechanism, measured evidence, required fix and the check that must pin it, plus the implementation order and the coverage limits. Every finding is missed by the current suite. | **open**, A01 to A12 unimplemented |
++| [`AUDIT_2026-11-09.md`](AUDIT_2026-11-09.md) | Independent code audit against commit `8903118`, written as an implementation brief: twelve findings (A01 to A12) with location, mechanism, measured evidence, required fix and the check that must pin it, plus the implementation order and the coverage limits. Every finding was missed by the suite at the baseline commit. | **findings implemented** in `c40f79d` through `3648270`; see the resolution ledger and coverage plan rows below |
++| [`PLAN_AUDIT_2026-11-09_COVERAGE.md`](PLAN_AUDIT_2026-11-09_COVERAGE.md) | Action plan for audit §16: evidence reconciliation, real-MGIS MPI failures, local versus external coupling coverage, independent fission-gas reference review, controlled performance measurements, hardware blockers and documentation accuracy. Records the post-fix evidence and the stale audit status above. | **in progress**; P0 evidence ledger landed, P1–P6 tracked |
++| [`AUDIT_2026-11-09_RESOLUTION.md`](AUDIT_2026-11-09_RESOLUTION.md) | Dated resolution ledger for A01–A12: closure commits, recorded regression checks, saved post-fix suite totals with their volatile-log limits, P1 verification, P2 local claim map, P3 reference and review records, and remaining qualifications. | recorded 2026-11-10; P1 verificator PASS; final suites 203/203 default and 215/215 MGIS; does not rewrite the historical audit |
+ 
+ ## How the documentation is organised
+ 
+-The comments in the source are the primary documentation, not these files. Every `.h`, `.cxx`,
+-`.py` and `.sh` file opens with a Doxygen block (`\file`, `\brief`, `\author`, then the
+-rationale), and the rationale records *why* a decision was made and what was measured, often
+-including the failure that motivated it. That is deliberate: a reader who has only the code
+-should still be able to tell a guard apart from an accident.
++Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
++SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,
++`\author Tommaso Barani`). The design rationale lives in the `docs/` notes mapped in
++this file, not in the file header. Function-level doc comments keep their full
++`\param` documentation. That split is deliberate: the header is the stable record,
++the notes carry why a decision was made and what was measured, and the function
++docs let a reader who has only the code tell a guard apart from an accident.
+ 
+ Build the API docs with:
+ 
+diff --git a/src/cli/fission_gas_run.cxx b/src/cli/fission_gas_run.cxx
+index 531a57b..ae47302 100644
+--- a/src/cli/fission_gas_run.cxx
++++ b/src/cli/fission_gas_run.cxx
+@@ -177,6 +177,8 @@ void init_ic(alouette::StabilizedSemiImplicit& solver,
+   // The Gibbs-Thomson potential of a bubble of that radius:
+   //   mu = sigma_mb Va / (R sum_s (c_bs - c_ms)),
+   // with sigma_mb = g(0.922) sqrt(kappa m) (the stage-4 closure).
++  // This is the 2D one-curvature closure (1/R); a 3D sphere would need 2/R.
++  // No 3D dihedral or curvature claim is made here.
+   const double sigma_mb = kGReference922 * std::sqrt(p.kappa * p.barrier_coeff);
+   const double dc_sum = (p.gas.equilibrium_bubble - p.gas.equilibrium_matrix) +
+                         (p.vacancy.equilibrium_bubble -
+@@ -312,6 +314,8 @@ int fission_gas_run_main(int argc, char** argv) {
+     alouette::FftKind fft_kind = alouette::FftKind::R2C;
+     if (fft_name == "r2c") {
+       fft_kind = alouette::FftKind::R2C;
++    } else if (fft_name == "c2c") {
++      fft_kind = alouette::FftKind::C2C;
+     } else if (fft_name != "c2c") {
+       std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
+                    fft_name.c_str());
+@@ -415,30 +419,36 @@ int fission_gas_run_main(int argc, char** argv) {
+       solver.save_checkpoint(checkpoint_path);
+     }
+ 
+-    // Rank-0 report. Hexfloat, so the check's restart comparison is exact;
+-    // the collectives stay outside the guard.
++    // Report. Hexfloat, so the check's restart comparison is exact. Every
++    // collective here (lyapunov and the per-field mean reductions) runs on ALL
++    // ranks; only the printing is rank-0 guarded (house rule 8).
+     const double F = solver.lyapunov();
++    std::vector<double> field_means(
++        static_cast<std::size_t>(solver.n_fields()), 0.0);
++    for (int a = 0; a < solver.n_fields(); ++a) {
++      double local_sum = 0.0;
++      const auto& f = solver.field(a);
++      for (int k = 0; k < f.extent(2); ++k)
++        for (int j = 0; j < f.extent(1); ++j)
++          for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j, k);
++      double total = 0.0;
++      MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM,
++                    MPI_COMM_WORLD);
++      field_means[static_cast<std::size_t>(a)] =
++          total / (static_cast<double>(Nx) * static_cast<double>(Ny) *
++                   static_cast<double>(Nz));
++    }
+     if (rank == 0) {
+       std::printf("time %a\n", solver.time());
+       std::printf("F %a\n", F);
+       const char* names[] = {"eta", "c_g", "c_v"};
+       for (int a = 0; a < solver.n_fields(); ++a) {
+-        double local_sum = 0.0;
+-        const auto& f = solver.field(a);
+-        for (int k = 0; k < f.extent(2); ++k)
+-          for (int j = 0; j < f.extent(1); ++j)
+-            for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j, k);
+-        double total = 0.0;
+-        MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM,
+-                      MPI_COMM_WORLD);
+-        const double mean =
+-            total / (static_cast<double>(Nx) * static_cast<double>(Ny) *
+-                     static_cast<double>(Nz));
+-        std::string name =
++        const std::string name =
+             a < static_cast<int>(model.params().phases)
+                 ? std::string(names[0]) + std::to_string(a)
+                 : names[a - static_cast<int>(model.params().phases) + 1];
+-        std::printf("mean %s %a\n", name.c_str(), mean);
++        std::printf("mean %s %a\n", name.c_str(),
++                    field_means[static_cast<std::size_t>(a)]);
+       }
+       std::printf("  output          = %s\n", series.collector_path().c_str());
+     }
+diff --git a/src/cli/main.cxx b/src/cli/main.cxx
+index 24b4159..43e9cef 100644
+--- a/src/cli/main.cxx
++++ b/src/cli/main.cxx
+@@ -274,6 +274,8 @@ int main(int argc, char** argv) {
+     alouette::FftKind fft_kind = alouette::FftKind::R2C;
+     if (fft_name == "r2c") {
+       fft_kind = alouette::FftKind::R2C;
++    } else if (fft_name == "c2c") {
++      fft_kind = alouette::FftKind::C2C;
+     } else if (fft_name != "c2c") {
+       std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
+                    fft_name.c_str());
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index f8b70b9..d8e2b9f 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -649,6 +649,20 @@ add_test(NAME cli.phase_field_run
+           $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+ set_tests_properties(cli.phase_field_run PROPERTIES TIMEOUT 300)
+ 
++# P4 (2026-11-10): `--fft c2c` must actually select FftKind::C2C in BOTH CLI
++# front ends. The check discriminates the backend on a 4x8 grid at np=4: the
++# r2c ceiling is min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny) = 3, while the c2c cap is
++# min(Nx, Ny) = 4, so explicit r2c and the default must refuse and c2c must
++# complete. It also checks the unknown-value refusal and the fission_gas_run
++# np=1 paths. The pre-fix behavior can be reproduced by passing the baseline
++# CLI as the script's optional fourth argument (ctest passes none).
++add_test(NAME cli.fft_selection
++  COMMAND ${CMAKE_COMMAND} -E env "MPI_LAUNCHER=${ALOUETTE_MPIRUN}"
++          ${CMAKE_SOURCE_DIR}/scripts/check_cli_fft_selection.sh
++          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR}
++          ${CMAKE_CURRENT_BINARY_DIR})
++set_tests_properties(cli.fft_selection PROPERTIES TIMEOUT 300 LABELS mpi)
++
+ # --- F01 regression: 3D derivative dimensionality under decomposition --------
+ # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
+ # np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently
+@@ -1226,6 +1240,57 @@ if(ALOUETTE_WITH_MGIS)
+     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+   set_tests_properties(m5.nonlinear_laminate m5.newton_quadratic
+     m5.j2_uniaxial PROPERTIES TIMEOUT 900)
++
++  # --- the P1 distributed-failure gate (the 2026-11-09 audit, A03) ----------
++  # The same real MgisLaw + MechanicsCell fixture in six modes: a valid
++  # direct solve and a valid homogeneous-tangent Newton solve at np=1, the
++  # rank-1-only non-finite strain at np=2 on each driver, and the same refusal
++  # on a small 3D cell. The np=2 entries are `LABELS mpi` (the label contract
++  # at the top of this file) and all six are bounded at 60 s: a hang is the
++  # regression the coordination prevents, so a timeout is a failed test, never
++  # success.
++  add_executable(test_mgis_collective_failures
++    test_mgis_collective_failures.cxx)
++  target_link_libraries(test_mgis_collective_failures PRIVATE alouette_core)
++  add_dependencies(test_mgis_collective_failures
++    alouette_core alouette_behaviours)
++  target_include_directories(test_mgis_collective_failures PRIVATE
++    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
++  add_test(NAME mgis.collective_failure_direct
++    COMMAND test_mgis_collective_failures direct
++            ${ALOUETTE_BH_ELASTICITY_LIB}
++    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
++  add_test(NAME mgis.collective_failure_newton
++    COMMAND test_mgis_collective_failures newton
++            ${ALOUETTE_BH_ELASTICITY_LIB}
++    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
++  add_test(NAME mgis.collective_failure_direct_np2
++    COMMAND ${ALOUETTE_MPIRUN} -np 2
++            $<TARGET_FILE:test_mgis_collective_failures> direct_np2
++            ${ALOUETTE_BH_ELASTICITY_LIB}
++    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
++  add_test(NAME mgis.collective_failure_newton_np2
++    COMMAND ${ALOUETTE_MPIRUN} -np 2
++            $<TARGET_FILE:test_mgis_collective_failures> newton_np2
++            ${ALOUETTE_BH_ELASTICITY_LIB}
++    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
++  # The same refusal on a small 3D cell (8x8x4, the backend's z-split at
++  # np=2): the local-slab indexing of the failure path in three dimensions.
++  add_test(NAME mgis.collective_failure_direct_3d_np2
++    COMMAND ${ALOUETTE_MPIRUN} -np 2
++            $<TARGET_FILE:test_mgis_collective_failures> direct_3d_np2
++            ${ALOUETTE_BH_ELASTICITY_LIB}
++    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
++  add_test(NAME mgis.collective_failure_newton_3d_np2
++    COMMAND ${ALOUETTE_MPIRUN} -np 2
++            $<TARGET_FILE:test_mgis_collective_failures> newton_3d_np2
++            ${ALOUETTE_BH_ELASTICITY_LIB}
++    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
++  set_tests_properties(mgis.collective_failure_direct
++    mgis.collective_failure_newton PROPERTIES TIMEOUT 60)
++  set_tests_properties(mgis.collective_failure_direct_np2
++    mgis.collective_failure_newton_np2 mgis.collective_failure_direct_3d_np2
++    mgis.collective_failure_newton_3d_np2 PROPERTIES TIMEOUT 60 LABELS mpi)
+ endif()
+ 
+ # --- the M6 gates (docs/DESIGN_M6_PIPELINE.md sec 6) ------------------------
+diff --git a/tests/python/fission_gas_equivalence.py b/tests/python/fission_gas_equivalence.py
+index 174ecea..ea0438d 100644
+--- a/tests/python/fission_gas_equivalence.py
++++ b/tests/python/fission_gas_equivalence.py
+@@ -38,11 +38,10 @@ THE REFUSALS: a ragged, asymmetric or nonzero-diagonal interaction table, a
+ negative curvature and an unknown derived-field name map to ValueError; a bad
+ field index maps to IndexError.
+ 
+-SCOPE. np = 1 only. Until stage 5 lands, the fission-gas model has never run
+-above np = 1 in any check, and this one does not change that: the binding's
+-transfer layer is model-independent and already np-checked by
+-m8.rank_invariance_{2,4}, and the model's np > 1 correctness is the future
+-`fission_gas.rank_invariance_*` check (docs/DESIGN_STAGE5_MULTID.md).
++SCOPE. np = 1 only for this byte-exact transfer check. The model's np > 1
++correctness is pinned separately by `fission_gas.rank_invariance_{1,2,4}`
++(docs/DESIGN_STAGE5_MULTID.md), and the binding's transfer layer is
++model-independent and already np-checked by `m8.rank_invariance_{2,4}`.
+ 
+ Usage: fission_gas_equivalence.py `<anchor-binary>` (ctest `fission_gas.python`).
+ """
+diff --git a/tests/test_fission_gas.cxx b/tests/test_fission_gas.cxx
+index 6c4bea4..2df98ac 100644
+--- a/tests/test_fission_gas.cxx
++++ b/tests/test_fission_gas.cxx
+@@ -679,8 +679,9 @@ int run() {
+       require(worst_bulk < 1e-12,
+               "G7 the model's density against the kernel's");
+ 
+-      // The symbols: the order parameters' implicit part is -L kappa_i k^2,
+-      // per PHASE, and the inventory fields' is -D_ref k^2.
++      // The symbols: the order parameters' implicit part is -L kappa k^2 with
++      // ONE scalar kappa (the stage-4 correction), and the inventory fields'
++      // implicit part is -D_ref k^2.
+       alouette::Field<std::complex<double>> symbol("symbol", nx, ny);
+       for (int a = 0; a < 5; ++a) {
+         model.linear_symbol(a, grid, symbol);
+diff --git a/tools/fission_gas_interface_reference.py b/tools/fission_gas_interface_reference.py
+index e928776..4888eca 100644
+--- a/tools/fission_gas_interface_reference.py
++++ b/tools/fission_gas_interface_reference.py
+@@ -14,6 +14,11 @@ except ImportError as error:  # a clear refusal, not a traceback
+         'the system python3 has them, the spack-env python does not (' +
+         str(error) + ')')
+ 
++# CI note: the g(gamma) constants consumed by the tests are frozen because this
++# reference script needs scipy, which the spack-env python used by the build
++# does not provide. Regenerate outside CI with the system python3 when a change
++# is intended.
++
+ # ---------------------------------------------------------------------------
+ # The independent variables
+ # ---------------------------------------------------------------------------

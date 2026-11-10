@@ -649,6 +649,20 @@ add_test(NAME cli.phase_field_run
           $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(cli.phase_field_run PROPERTIES TIMEOUT 300)
 
+# P4 (2026-11-10): `--fft c2c` must actually select FftKind::C2C in BOTH CLI
+# front ends. The check discriminates the backend on a 4x8 grid at np=4: the
+# r2c ceiling is min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny) = 3, while the c2c cap is
+# min(Nx, Ny) = 4, so explicit r2c and the default must refuse and c2c must
+# complete. It also checks the unknown-value refusal and the fission_gas_run
+# np=1 paths. The pre-fix behavior can be reproduced by passing the baseline
+# CLI as the script's optional fourth argument (ctest passes none).
+add_test(NAME cli.fft_selection
+  COMMAND ${CMAKE_COMMAND} -E env "MPI_LAUNCHER=${ALOUETTE_MPIRUN}"
+          ${CMAKE_SOURCE_DIR}/scripts/check_cli_fft_selection.sh
+          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR}
+          ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(cli.fft_selection PROPERTIES TIMEOUT 300 LABELS mpi)
+
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
 # np = Nz each rank holds ONE z-plane, and a slab-derived dimension silently
@@ -1226,6 +1240,57 @@ if(ALOUETTE_WITH_MGIS)
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   set_tests_properties(m5.nonlinear_laminate m5.newton_quadratic
     m5.j2_uniaxial PROPERTIES TIMEOUT 900)
+
+  # --- the P1 distributed-failure gate (the 2026-11-09 audit, A03) ----------
+  # The same real MgisLaw + MechanicsCell fixture in six modes: a valid
+  # direct solve and a valid homogeneous-tangent Newton solve at np=1, the
+  # rank-1-only non-finite strain at np=2 on each driver, and the same refusal
+  # on a small 3D cell. The np=2 entries are `LABELS mpi` (the label contract
+  # at the top of this file) and all six are bounded at 60 s: a hang is the
+  # regression the coordination prevents, so a timeout is a failed test, never
+  # success.
+  add_executable(test_mgis_collective_failures
+    test_mgis_collective_failures.cxx)
+  target_link_libraries(test_mgis_collective_failures PRIVATE alouette_core)
+  add_dependencies(test_mgis_collective_failures
+    alouette_core alouette_behaviours)
+  target_include_directories(test_mgis_collective_failures PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+  add_test(NAME mgis.collective_failure_direct
+    COMMAND test_mgis_collective_failures direct
+            ${ALOUETTE_BH_ELASTICITY_LIB}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME mgis.collective_failure_newton
+    COMMAND test_mgis_collective_failures newton
+            ${ALOUETTE_BH_ELASTICITY_LIB}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME mgis.collective_failure_direct_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_mgis_collective_failures> direct_np2
+            ${ALOUETTE_BH_ELASTICITY_LIB}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME mgis.collective_failure_newton_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_mgis_collective_failures> newton_np2
+            ${ALOUETTE_BH_ELASTICITY_LIB}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  # The same refusal on a small 3D cell (8x8x4, the backend's z-split at
+  # np=2): the local-slab indexing of the failure path in three dimensions.
+  add_test(NAME mgis.collective_failure_direct_3d_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_mgis_collective_failures> direct_3d_np2
+            ${ALOUETTE_BH_ELASTICITY_LIB}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME mgis.collective_failure_newton_3d_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_mgis_collective_failures> newton_3d_np2
+            ${ALOUETTE_BH_ELASTICITY_LIB}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(mgis.collective_failure_direct
+    mgis.collective_failure_newton PROPERTIES TIMEOUT 60)
+  set_tests_properties(mgis.collective_failure_direct_np2
+    mgis.collective_failure_newton_np2 mgis.collective_failure_direct_3d_np2
+    mgis.collective_failure_newton_3d_np2 PROPERTIES TIMEOUT 60 LABELS mpi)
 endif()
 
 # --- the M6 gates (docs/DESIGN_M6_PIPELINE.md sec 6) ------------------------

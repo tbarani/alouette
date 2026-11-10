@@ -1,0 +1,13 @@
+=== cell-source identity vs the P4 candidate snapshot ===
+src/homogenization/thermal: identical to P4 snapshot
+include/alouette/homogenization/thermal: identical to P4 snapshot
+
+ThermalCell.cxx sha256: b1c332e74b42bdf907fe1d0aa63ca6e2b6c86e54c4364348d84761b6c825ff5e
+ThermalCell.h   sha256: 178bf04360184ac5045c68f0daad283a264e9737d4b09b3f48caf70f0d588a57
+
+candidate A01 guard:
+41:constexpr int kFirstProjectedIteration = 1;
+532:    // kFirstProjectedIteration). On the allowed exit the reported lambda* and
+535:    if (it >= kFirstProjectedIteration && eta <= eta_tol) {
+baseline A01 guard (absent):
+  absent

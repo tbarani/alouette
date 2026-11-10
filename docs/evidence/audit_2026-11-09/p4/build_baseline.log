@@ -1,0 +1,336 @@
+[ 21%] Built target alouette_core
+[ 22%] Building CXX object tests/CMakeFiles/test_spectral_derivative.dir/test_spectral_derivative.cxx.o
+[ 22%] Building CXX object src/CMakeFiles/alouette_offline_batch.dir/offline/batch.cxx.o
+[ 23%] Building CXX object tests/CMakeFiles/test_vti.dir/test_vti.cxx.o
+[ 23%] Building CXX object src/CMakeFiles/alouette.dir/cli/main.cxx.o
+[ 23%] Building CXX object tests/CMakeFiles/test_ch_mass_conservation.dir/test_ch_mass_conservation.cxx.o
+[ 24%] Building CXX object tests/CMakeFiles/test_codegen_double_well.dir/test_codegen_double_well.cxx.o
+[ 24%] Built target test_fft_roundtrip
+[ 25%] Building CXX object tests/CMakeFiles/test_pf_lyapunov.dir/test_pf_lyapunov.cxx.o
+[ 25%] Building CXX object src/CMakeFiles/alouette.dir/cli/fission_gas_run.cxx.o
+[ 25%] Linking CXX executable test_spectral_derivative
+[ 25%] Linking CXX executable test_vti
+[ 25%] Built target test_spectral_derivative
+[ 26%] Building CXX object tests/CMakeFiles/test_ch_spinodal_decomposition.dir/test_ch_spinodal_decomposition.cxx.o
+[ 26%] Built target test_vti
+[ 26%] Building CXX object tests/CMakeFiles/test_ac_grain_shrinkage.dir/test_ac_grain_shrinkage.cxx.o
+[ 26%] Linking CXX executable test_pf_lyapunov
+[ 26%] Linking CXX executable test_ch_mass_conservation
+[ 26%] Linking CXX executable test_codegen_double_well
+[ 26%] Built target test_pf_lyapunov
+[ 26%] Building CXX object tests/CMakeFiles/test_pf_dt_halving.dir/test_pf_dt_halving.cxx.o
+[ 26%] Built target test_ch_mass_conservation
+[ 26%] Building CXX object tests/CMakeFiles/test_ch_linear_mode.dir/test_ch_linear_mode.cxx.o
+[ 26%] Built target test_codegen_double_well
+[ 26%] Building CXX object tests/CMakeFiles/test_pfhub_bm1a.dir/test_pfhub_bm1a.cxx.o
+[ 26%] Linking CXX executable test_ch_spinodal_decomposition
+[ 26%] Linking CXX executable test_ac_grain_shrinkage
+[ 27%] Linking CXX executable test_pfhub_bm1a
+[ 28%] Linking CXX executable test_ch_linear_mode
+[ 28%] Linking CXX executable test_pf_dt_halving
+[ 28%] Built target test_ac_grain_shrinkage
+[ 28%] Built target test_ch_spinodal_decomposition
+[ 28%] Building CXX object tests/CMakeFiles/test_regression_mms_ac.dir/test_regression_mms_ac.cxx.o
+[ 29%] Building CXX object tests/CMakeFiles/test_codegen_sympy_crosscheck.dir/test_codegen_sympy_crosscheck.cxx.o
+[ 29%] Built target test_pfhub_bm1a
+[ 30%] Building CXX object tests/CMakeFiles/test_lyapunov_negative_control.dir/test_lyapunov_negative_control.cxx.o
+[ 30%] Built target test_ch_linear_mode
+[ 30%] Building CXX object tests/CMakeFiles/test_dealiasing_ablation.dir/test_dealiasing_ablation.cxx.o
+[ 30%] Built target test_pf_dt_halving
+[ 30%] Building CXX object tests/CMakeFiles/test_spectral_grid_convergence.dir/test_spectral_grid_convergence.cxx.o
+[ 31%] Linking CXX executable alouette_offline_batch
+[ 31%] Built target alouette_offline_batch
+[ 32%] Building CXX object tests/CMakeFiles/test_ch_dt_convergence.dir/test_ch_dt_convergence.cxx.o
+[ 33%] Linking CXX executable test_spectral_grid_convergence
+[ 33%] Built target test_spectral_grid_convergence
+[ 33%] Building CXX object tests/CMakeFiles/test_m2_np_invariance.dir/test_m2_np_invariance.cxx.o
+[ 34%] Linking CXX executable test_regression_mms_ac
+[ 34%] Linking CXX executable test_lyapunov_negative_control
+[ 34%] Built target test_regression_mms_ac
+[ 35%] Linking CXX executable test_dealiasing_ablation
+[ 35%] Building CXX object tests/CMakeFiles/test_m2_pvti.dir/test_m2_pvti.cxx.o
+[ 35%] Built target test_lyapunov_negative_control
+[ 36%] Building CXX object tests/CMakeFiles/test_m2_strong_scale.dir/test_m2_strong_scale.cxx.o
+[ 36%] Built target test_dealiasing_ablation
+[ 37%] Building CXX object tests/CMakeFiles/test_io_output.dir/test_io_output.cxx.o
+[ 37%] Linking CXX executable test_ch_dt_convergence
+[ 37%] Built target test_ch_dt_convergence
+[ 37%] Building CXX object tests/CMakeFiles/spinodal_demo.dir/test_spinodal_demo.cxx.o
+[ 38%] Linking CXX executable test_m2_np_invariance
+[ 38%] Built target test_m2_np_invariance
+[ 38%] Building CXX object tests/CMakeFiles/test_m2_3d.dir/test_m2_3d.cxx.o
+[ 38%] Linking CXX executable test_io_output
+[ 38%] Built target test_io_output
+[ 38%] Building CXX object tests/CMakeFiles/test_m2_3d_ac.dir/test_m2_3d_ac.cxx.o
+[ 38%] Linking CXX executable test_codegen_sympy_crosscheck
+[ 38%] Built target test_codegen_sympy_crosscheck
+[ 38%] Building CXX object tests/CMakeFiles/test_io_output_3d.dir/test_io_output_3d.cxx.o
+[ 38%] Linking CXX executable test_m2_pvti
+[ 38%] Linking CXX executable test_m2_strong_scale
+[ 38%] Built target test_m2_pvti
+[ 39%] Building CXX object tests/CMakeFiles/test_abm.dir/test_abm.cxx.o
+[ 39%] Built target test_m2_strong_scale
+[ 39%] Building CXX object tests/CMakeFiles/test_abm_lyapunov.dir/test_abm_lyapunov.cxx.o
+[ 40%] Built target test_checkpoint
+[ 40%] Building CXX object tests/CMakeFiles/test_heffte_rank_ceiling.dir/test_heffte_rank_ceiling.cxx.o
+[ 41%] Linking CXX executable test_m2_3d
+[ 41%] Linking CXX executable spinodal_demo
+[ 41%] Built target test_m2_3d
+[ 41%] Building CXX object tests/CMakeFiles/test_field_contract.dir/test_field_contract.cxx.o
+[ 41%] Built target spinodal_demo
+[ 41%] Building CXX object tests/CMakeFiles/test_runtime_contract.dir/test_runtime_contract.cxx.o
+[ 41%] Linking CXX executable test_m2_3d_ac
+[ 41%] Built target test_m2_3d_ac
+[ 42%] Building CXX object tests/CMakeFiles/test_m2_multiaxis.dir/test_m2_multiaxis.cxx.o
+[ 42%] Linking CXX executable test_runtime_contract
+[ 42%] Built target test_runtime_contract
+[ 43%] Building CXX object tests/CMakeFiles/test_m3_grand_potential.dir/test_m3_grand_potential.cxx.o
+[ 44%] Linking CXX executable test_field_contract
+[ 45%] Linking CXX executable alouette
+[ 46%] Linking CXX executable test_heffte_rank_ceiling
+[ 46%] Built target test_field_contract
+[ 46%] Building CXX object tests/CMakeFiles/test_m3_transport.dir/test_m3_transport.cxx.o
+[ 46%] Built target alouette
+[ 46%] Building CXX object tests/CMakeFiles/test_m3_interface.dir/test_m3_interface.cxx.o
+[ 46%] Built target test_heffte_rank_ceiling
+[ 47%] Building CXX object tests/CMakeFiles/test_m3_thermodynamics.dir/test_m3_thermodynamics.cxx.o
+[ 48%] Linking CXX executable test_abm_lyapunov
+[ 49%] Linking CXX executable test_io_output_3d
+[ 49%] Built target test_abm_lyapunov
+[ 49%] Building CXX object tests/CMakeFiles/test_m3_coupling.dir/test_m3_coupling.cxx.o
+[ 49%] Built target test_io_output_3d
+[ 49%] Building CXX object tests/CMakeFiles/test_m3_mms.dir/test_m3_mms.cxx.o
+[ 49%] Linking CXX executable test_abm
+[ 49%] Built target test_abm
+[ 49%] Building CXX object tests/CMakeFiles/test_m3_energy.dir/test_m3_energy.cxx.o
+[ 49%] Linking CXX executable test_m2_multiaxis
+[ 49%] Linking CXX executable test_m3_grand_potential
+[ 49%] Built target test_m2_multiaxis
+[ 49%] Building CXX object tests/CMakeFiles/test_io_derived_field.dir/test_io_derived_field.cxx.o
+[ 49%] Built target test_m3_grand_potential
+[ 49%] Building CXX object tests/CMakeFiles/test_m3_varcoeff.dir/test_m3_varcoeff.cxx.o
+[ 50%] Linking CXX executable test_m3_transport
+[ 50%] Linking CXX executable test_m3_thermodynamics
+[ 50%] Built target test_m3_transport
+[ 51%] Building CXX object tests/CMakeFiles/test_m3_varmob.dir/test_m3_varmob.cxx.o
+[ 52%] Linking CXX executable test_m3_interface
+[ 52%] Built target test_m3_thermodynamics
+[ 52%] Building CXX object tests/CMakeFiles/test_thermal_phase_field.dir/test_thermal_phase_field.cxx.o
+[ 52%] Built target test_m3_interface
+[ 52%] Building CXX object tests/CMakeFiles/test_thermal_flux_conservation.dir/test_thermal_flux_conservation.cxx.o
+[ 53%] Linking CXX executable test_m3_coupling
+[ 53%] Linking CXX executable test_m3_mms
+[ 53%] Linking CXX executable test_io_derived_field
+[ 53%] Built target test_m3_coupling
+[ 53%] Building CXX object tests/CMakeFiles/test_fission_gas.dir/test_fission_gas.cxx.o
+[ 53%] Built target test_m3_mms
+[ 53%] Building CXX object tests/CMakeFiles/test_fission_gas_thermodynamics.dir/fission_gas/test_thermodynamics.cxx.o
+[ 53%] Built target test_io_derived_field
+[ 54%] Building CXX object tests/CMakeFiles/test_fission_gas_interpolation.dir/fission_gas/test_interpolation.cxx.o
+[ 54%] Linking CXX executable test_m3_energy
+[ 54%] Linking CXX executable test_m3_varcoeff
+[ 54%] Built target test_m3_energy
+[ 54%] Building CXX object tests/CMakeFiles/test_fission_gas_interface.dir/test_fission_gas_interface.cxx.o
+[ 54%] Built target test_m3_varcoeff
+[ 55%] Building CXX object tests/CMakeFiles/test_fission_gas_bubble.dir/test_fission_gas_bubble.cxx.o
+[ 56%] Linking CXX executable test_thermal_flux_conservation
+[ 56%] Linking CXX executable test_thermal_phase_field
+[ 56%] Built target test_thermal_flux_conservation
+[ 57%] Building CXX object tests/CMakeFiles/test_fission_gas_three_d.dir/test_fission_gas_three_d.cxx.o
+[ 57%] Linking CXX executable test_m3_varmob
+[ 57%] Linking CXX executable test_fission_gas_thermodynamics
+[ 57%] Built target test_thermal_phase_field
+[ 57%] Building CXX object tests/CMakeFiles/test_fission_gas_rank_invariance.dir/test_fission_gas_rank_invariance.cxx.o
+[ 57%] Built target test_m3_varmob
+[ 57%] Built target test_fission_gas_thermodynamics
+[ 57%] Building CXX object tests/CMakeFiles/test_fission_gas_checkpoint.dir/test_fission_gas_checkpoint.cxx.o
+[ 58%] Building CXX object tests/CMakeFiles/test_thermal_phase_field_3d.dir/test_thermal_phase_field_3d.cxx.o
+[ 58%] Linking CXX executable test_fission_gas_interpolation
+[ 58%] Linking CXX executable test_fission_gas_bubble
+[ 58%] Built target test_fission_gas_interpolation
+[ 58%] Building CXX object tests/CMakeFiles/test_collective_validation.dir/test_collective_validation.cxx.o
+[ 58%] Built target test_fission_gas_bubble
+[ 58%] Building CXX object tests/CMakeFiles/test_stefan.dir/test_stefan.cxx.o
+[ 58%] Linking CXX executable test_fission_gas_interface
+[ 58%] Built target test_fission_gas_interface
+[ 59%] Building CXX object tests/CMakeFiles/test_stefan_probe.dir/test_stefan_probe.cxx.o
+[ 59%] Linking CXX executable test_thermal_phase_field_3d
+[ 59%] Built target test_thermal_phase_field_3d
+[ 59%] Building CXX object tests/CMakeFiles/test_latent_stability.dir/test_latent_stability.cxx.o
+[ 60%] Linking CXX executable test_fission_gas
+[ 60%] Linking CXX executable test_fission_gas_three_d
+[ 60%] Built target test_fission_gas
+[ 60%] Building CXX object tests/CMakeFiles/test_m8_anchor.dir/test_m8_anchor.cxx.o
+[ 60%] Built target test_fission_gas_three_d
+[ 60%] Building CXX object tests/CMakeFiles/test_fission_gas_anchor.dir/test_fission_gas_anchor.cxx.o
+[ 61%] Linking CXX executable test_fission_gas_checkpoint
+[ 61%] Linking CXX executable test_latent_stability
+[ 62%] Linking CXX executable test_fission_gas_rank_invariance
+[ 62%] Built target test_latent_stability
+[ 63%] Built target test_m4_laminate_2d
+[ 63%] Built target test_fission_gas_checkpoint
+[ 64%] Built target test_m4_anderson
+[ 64%] Built target test_fission_gas_rank_invariance
+[ 65%] Building CXX object tests/CMakeFiles/test_m4_classical_negative_control.dir/test_m4_classical_negative_control.cxx.o
+[ 65%] Building CXX object tests/CMakeFiles/test_m4_contrast_1e4.dir/test_m4_contrast_1e4.cxx.o
+[ 65%] Building CXX object tests/CMakeFiles/test_m4_hs_bounds_2d.dir/test_m4_hs_bounds_2d.cxx.o
+[ 65%] Linking CXX executable test_stefan_probe
+[ 65%] Linking CXX executable test_stefan
+[ 65%] Built target test_stefan_probe
+[ 65%] Building CXX object tests/CMakeFiles/test_m4_laminate_teeth.dir/test_m4_laminate_teeth.cxx.o
+[ 65%] Built target test_stefan
+[ 65%] Building CXX object tests/CMakeFiles/test_m4_mean_gradient.dir/test_m4_mean_gradient.cxx.o
+[ 66%] Linking CXX executable test_collective_validation
+[ 66%] Built target test_collective_validation
+[ 67%] Building CXX object tests/CMakeFiles/test_m4_symmetry.dir/test_m4_symmetry.cxx.o
+[ 67%] Linking CXX executable test_m4_classical_negative_control
+[ 68%] Linking CXX executable test_m4_contrast_1e4
+[ 68%] Linking CXX executable test_fission_gas_anchor
+[ 68%] Linking CXX executable test_m4_hs_bounds_2d
+[ 68%] Built target test_m4_classical_negative_control
+[ 68%] Building CXX object tests/CMakeFiles/test_m4_three_d.dir/test_m4_three_d.cxx.o
+[ 68%] Built target test_m4_contrast_1e4
+[ 68%] Building CXX object tests/CMakeFiles/test_m4_rank_invariance.dir/test_m4_rank_invariance.cxx.o
+[ 68%] Built target test_m4_hs_bounds_2d
+[ 68%] Building CXX object tests/CMakeFiles/test_m4_anisotropic_monitor.dir/test_m4_anisotropic_monitor.cxx.o
+[ 68%] Built target test_fission_gas_anchor
+[ 69%] Built target test_m5_laminate
+[ 69%] Building CXX object tests/CMakeFiles/test_m5_rank.dir/test_m5_rank.cxx.o
+[ 69%] Linking CXX executable test_m8_anchor
+[ 69%] Built target test_m8_anchor
+[ 70%] Building CXX object tests/CMakeFiles/test_m5_eshelby.dir/test_m5_eshelby.cxx.o
+[ 71%] Linking CXX executable test_m4_mean_gradient
+[ 72%] Linking CXX executable test_m4_laminate_teeth
+[ 72%] Built target test_m4_mean_gradient
+[ 72%] Building CXX object tests/CMakeFiles/test_m5_bounds.dir/test_m5_bounds.cxx.o
+[ 72%] Built target test_m4_laminate_teeth
+[ 73%] Building CXX object tests/CMakeFiles/test_m5_three_d.dir/test_m5_three_d.cxx.o
+[ 73%] Linking CXX executable test_m4_symmetry
+[ 73%] Built target test_m4_symmetry
+[ 73%] Building CXX object tests/CMakeFiles/test_m6_rule.dir/test_m6_rule.cxx.o
+[ 73%] Linking CXX executable test_m4_anisotropic_monitor
+[ 74%] Linking CXX executable test_m4_three_d
+[ 74%] Built target test_m4_anisotropic_monitor
+[ 74%] Building CXX object tests/CMakeFiles/test_m6_maps.dir/test_m6_maps.cxx.o
+[ 74%] Built target test_m4_three_d
+[ 75%] Building CXX object tests/CMakeFiles/test_m6_pipeline.dir/test_m6_pipeline.cxx.o
+[ 75%] Linking CXX executable test_m4_rank_invariance
+[ 75%] Built target test_m4_rank_invariance
+[ 75%] Building CXX object tests/CMakeFiles/test_m6_composite.dir/test_m6_composite.cxx.o
+[ 75%] Linking CXX executable test_m5_rank
+[ 75%] Built target test_m5_rank
+[ 75%] Building CXX object tests/CMakeFiles/test_voxel_read.dir/test_voxel_read.cxx.o
+[ 75%] Linking CXX executable test_m5_eshelby
+[ 75%] Built target test_m5_eshelby
+[ 75%] Building CXX object tests/CMakeFiles/test_voxel_fill.dir/test_voxel_fill.cxx.o
+[ 75%] Linking CXX executable test_m5_bounds
+[ 75%] Built target test_m5_bounds
+[ 75%] Building CXX object tests/CMakeFiles/test_voxel_thermal_cell.dir/test_voxel_thermal_cell.cxx.o
+[ 75%] Linking CXX executable test_m5_three_d
+[ 75%] Built target test_m5_three_d
+[ 75%] Building CXX object tests/CMakeFiles/test_voxel_cross_read.dir/test_voxel_cross_read.cxx.o
+[ 76%] Linking CXX executable test_voxel_read
+[ 76%] Built target test_voxel_read
+[ 77%] Building CXX object tests/CMakeFiles/test_voxel_png.dir/test_voxel_png.cxx.o
+[ 77%] Linking CXX executable test_m6_maps
+[ 77%] Linking CXX executable test_voxel_thermal_cell
+[ 77%] Built target test_voxel_thermal_cell
+[ 77%] Built target test_m6_maps
+[ 77%] Building CXX object tests/CMakeFiles/test_communicator_isolation.dir/test_communicator_isolation.cxx.o
+[ 78%] Building CXX object tests/CMakeFiles/test_coordinated_refusal.dir/test_coordinated_refusal.cxx.o
+[ 79%] Linking CXX executable test_m6_rule
+[ 79%] Built target test_m6_rule
+[ 79%] Building CXX object tests/CMakeFiles/test_coupling_abi.dir/test_coupling_abi.cxx.o
+[ 80%] Linking CXX executable test_voxel_cross_read
+[ 80%] Linking CXX executable test_voxel_fill
+[ 80%] Built target test_voxel_cross_read
+[ 81%] Building CXX object tests/CMakeFiles/test_coupling_abi_v2.dir/test_coupling_abi_v2.cxx.o
+[ 81%] Built target test_voxel_fill
+[ 81%] Building CXX object tests/CMakeFiles/test_coupling_abi_guard_pairing.dir/test_coupling_abi_guard_pairing.cxx.o
+[ 81%] Linking CXX executable test_m6_pipeline
+[ 81%] Built target test_m6_pipeline
+[ 82%] Building CXX object tests/CMakeFiles/test_monotone_schedule.dir/test_monotone_schedule.cxx.o
+[ 82%] Linking CXX executable test_communicator_isolation
+[ 82%] Linking CXX executable test_voxel_png
+[ 82%] Built target test_communicator_isolation
+[ 82%] Building CXX object tests/CMakeFiles/test_offline_batch.dir/test_offline_batch.cxx.o
+[ 83%] Linking CXX executable test_m6_composite
+[ 83%] Built target test_voxel_png
+[ 83%] Building CXX object tests/CMakeFiles/test_r2c_cells.dir/test_r2c_cells.cxx.o
+[ 83%] Linking CXX executable test_coupling_abi_guard_pairing
+[ 84%] Linking CXX executable test_coupling_abi
+[ 84%] Built target test_m6_composite
+[ 84%] Building CXX object tests/CMakeFiles/test_fft_r2c.dir/test_fft_r2c.cxx.o
+[ 84%] Built target test_coupling_abi_guard_pairing
+[ 85%] Building CXX object tests/CMakeFiles/test_r2c_solver.dir/test_r2c_solver.cxx.o
+[ 85%] Built target test_coupling_abi
+[ 85%] Building CXX object benchmarks/CMakeFiles/alouette_1a.dir/01_spinodal_decomposition/alouette_1a.cxx.o
+[ 85%] Linking CXX executable test_coordinated_refusal
+[ 85%] Built target test_coordinated_refusal
+[ 86%] Building CXX object benchmarks/CMakeFiles/alouette_2a.dir/02_ostwald_ripening/alouette_2a.cxx.o
+[ 86%] Linking CXX executable alouette_1a
+[ 86%] Built target alouette_1a
+[ 86%] Linking CXX executable alouette_2a
+[ 86%] Building CXX object examples/CMakeFiles/spinodal_decomposition.dir/01_spinodal_decomposition/spinodal_decomposition.cxx.o
+[ 86%] Linking CXX executable test_r2c_solver
+[ 86%] Linking CXX executable test_fft_r2c
+[ 86%] Linking CXX executable test_coupling_abi_v2
+[ 86%] Built target alouette_2a
+[ 87%] Building CXX object examples/CMakeFiles/grain_growth.dir/02_grain_growth/grain_growth.cxx.o
+[ 87%] Built target test_r2c_solver
+[ 87%] Built target test_fft_r2c
+[ 87%] Building CXX object examples/CMakeFiles/grand_potential.dir/03_grand_potential/grand_potential.cxx.o
+[ 87%] Building CXX object examples/CMakeFiles/coupled_thermal.dir/04_coupled_thermal/coupled_thermal.cxx.o
+[ 87%] Built target test_coupling_abi_v2
+[ 87%] Building CXX object examples/CMakeFiles/custom_model.dir/05_custom_model/custom_model.cxx.o
+[ 88%] Linking CXX executable test_offline_batch
+[ 88%] Built target test_offline_batch
+[ 89%] Building CXX object examples/CMakeFiles/checkpoint_restart.dir/06_checkpoint_restart/checkpoint_restart.cxx.o
+[ 89%] Linking CXX executable test_monotone_schedule
+[ 89%] Linking CXX executable test_r2c_cells
+[ 89%] Built target test_monotone_schedule
+[ 90%] Building CXX object examples/CMakeFiles/parallel_output.dir/07_parallel_output/parallel_output.cxx.o
+[ 90%] Built target test_r2c_cells
+[ 90%] Building CXX object examples/CMakeFiles/three_dimensional.dir/08_three_dimensional/three_dimensional.cxx.o
+[ 91%] Linking CXX executable spinodal_decomposition
+[ 91%] Linking CXX executable grain_growth
+[ 92%] Linking CXX executable grand_potential
+[ 92%] Built target spinodal_decomposition
+[ 93%] Building CXX object examples/CMakeFiles/data_driven_run.dir/09_data_driven_run/data_driven_run.cxx.o
+[ 93%] Built target grain_growth
+[ 93%] Built target grand_potential
+[ 93%] Building CXX object examples/CMakeFiles/thermal_cell.dir/12_thermal_cell/thermal_cell.cxx.o
+[ 93%] Building CXX object examples/CMakeFiles/mechanics_cell.dir/13_mechanics_cell/mechanics_cell.cxx.o
+[ 94%] Linking CXX executable coupled_thermal
+[ 94%] Linking CXX executable custom_model
+[ 94%] Built target coupled_thermal
+[ 94%] Building CXX object examples/CMakeFiles/effective_properties.dir/14_effective_properties/effective_properties.cxx.o
+[ 94%] Built target custom_model
+[ 94%] Building CXX object examples/CMakeFiles/fission_gas.dir/15_fission_gas/fission_gas.cxx.o
+[ 95%] Linking CXX executable three_dimensional
+[ 95%] Linking CXX executable parallel_output
+[ 95%] Linking CXX executable checkpoint_restart
+[ 95%] Built target three_dimensional
+[ 95%] Building CXX object src/python/CMakeFiles/alouette_py.dir/module.cxx.o
+[ 95%] Built target checkpoint_restart
+[ 95%] Built target parallel_output
+[ 96%] Building CXX object src/python/CMakeFiles/alouette_py.dir/grid.cxx.o
+[ 96%] Building CXX object src/python/CMakeFiles/alouette_py.dir/model.cxx.o
+[ 96%] Linking CXX executable mechanics_cell
+[ 96%] Built target mechanics_cell
+[ 96%] Building CXX object src/python/CMakeFiles/alouette_py.dir/thermal.cxx.o
+[ 96%] Linking CXX executable fission_gas
+[ 96%] Built target fission_gas
+[ 97%] Building CXX object src/python/CMakeFiles/alouette_py.dir/fission_gas.cxx.o
+[ 98%] Linking CXX executable effective_properties
+[ 98%] Built target effective_properties
+[ 98%] Building CXX object src/python/CMakeFiles/alouette_py.dir/voxel.cxx.o
+[ 99%] Linking CXX executable thermal_cell
+[ 99%] Built target thermal_cell
+[ 99%] Building CXX object src/python/CMakeFiles/alouette_py.dir/thermalcell.cxx.o
+[100%] Building CXX object src/python/CMakeFiles/alouette_py.dir/solver.cxx.o
+[100%] Building CXX object src/python/CMakeFiles/alouette_py.dir/output.cxx.o
+[100%] Linking CXX executable data_driven_run
+[100%] Built target data_driven_run
+[100%] Linking CXX shared module ../../python/alouette.cpython-314-x86_64-linux-gnu.so
+[100%] Built target alouette_py

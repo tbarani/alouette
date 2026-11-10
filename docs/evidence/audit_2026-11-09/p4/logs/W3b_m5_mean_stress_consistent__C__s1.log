@@ -1,0 +1,22 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+  GOLD solve_one_step.consistency       computed=4.8                 reference=4.8                 err=0.00e+00  ok
+  GOLD solve_one_step.mean_stress_xx    computed=4.8                 reference=4.8                 rel=4.81e-15  ok
+  GOLD solve_one_step.mean_strain_xx    computed=1                   reference=1                   err=0.00e+00  ok
+  solve_one_step: mean_stress(0)=4.7999999999999767 independent average=4.7999999999999767 mean_strain(0)=1
+  GOLD newton_one_step.consistency      computed=4.8                 reference=4.8                 err=0.00e+00  ok
+  GOLD newton_one_step.mean_stress_xx   computed=4.8                 reference=4.8                 rel=4.81e-15  ok
+  GOLD newton_one_step.mean_strain_xx   computed=1                   reference=1                   err=0.00e+00  ok
+  newton_one_step: mean_stress(0)=4.7999999999999767 independent average=4.7999999999999767 mean_strain(0)=1
+  GOLD solve_zero_steps.consistency     computed=7.5                 reference=7.5                 err=0.00e+00  ok
+  GOLD solve_zero_steps.mean_stress_xx  computed=7.5                 reference=7.5                 rel=0.00e+00  ok
+  GOLD solve_zero_steps.mean_strain_xx  computed=1                   reference=1                   err=0.00e+00  ok
+  solve_zero_steps: mean_stress(0)=7.5 independent average=7.5 mean_strain(0)=1
+  GOLD newton_zero_steps.consistency    computed=7.5                 reference=7.5                 err=0.00e+00  ok
+  GOLD newton_zero_steps.mean_stress_xx computed=7.5                 reference=7.5                 rel=0.00e+00  ok
+  GOLD newton_zero_steps.mean_strain_xx computed=1                   reference=1                   err=0.00e+00  ok
+  newton_zero_steps: mean_stress(0)=7.5 independent average=7.5 mean_strain(0)=1
+PASS: m5.mean_stress_consistent (the reported mean stress belongs to the returned strain)

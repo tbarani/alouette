@@ -177,6 +177,8 @@ void init_ic(alouette::StabilizedSemiImplicit& solver,
   // The Gibbs-Thomson potential of a bubble of that radius:
   //   mu = sigma_mb Va / (R sum_s (c_bs - c_ms)),
   // with sigma_mb = g(0.922) sqrt(kappa m) (the stage-4 closure).
+  // This is the 2D one-curvature closure (1/R); a 3D sphere would need 2/R.
+  // No 3D dihedral or curvature claim is made here.
   const double sigma_mb = kGReference922 * std::sqrt(p.kappa * p.barrier_coeff);
   const double dc_sum = (p.gas.equilibrium_bubble - p.gas.equilibrium_matrix) +
                         (p.vacancy.equilibrium_bubble -
@@ -312,6 +314,8 @@ int fission_gas_run_main(int argc, char** argv) {
     alouette::FftKind fft_kind = alouette::FftKind::R2C;
     if (fft_name == "r2c") {
       fft_kind = alouette::FftKind::R2C;
+    } else if (fft_name == "c2c") {
+      fft_kind = alouette::FftKind::C2C;
     } else if (fft_name != "c2c") {
       std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
                    fft_name.c_str());
@@ -415,30 +419,36 @@ int fission_gas_run_main(int argc, char** argv) {
       solver.save_checkpoint(checkpoint_path);
     }
 
-    // Rank-0 report. Hexfloat, so the check's restart comparison is exact;
-    // the collectives stay outside the guard.
+    // Report. Hexfloat, so the check's restart comparison is exact. Every
+    // collective here (lyapunov and the per-field mean reductions) runs on ALL
+    // ranks; only the printing is rank-0 guarded (house rule 8).
     const double F = solver.lyapunov();
+    std::vector<double> field_means(
+        static_cast<std::size_t>(solver.n_fields()), 0.0);
+    for (int a = 0; a < solver.n_fields(); ++a) {
+      double local_sum = 0.0;
+      const auto& f = solver.field(a);
+      for (int k = 0; k < f.extent(2); ++k)
+        for (int j = 0; j < f.extent(1); ++j)
+          for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j, k);
+      double total = 0.0;
+      MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM,
+                    MPI_COMM_WORLD);
+      field_means[static_cast<std::size_t>(a)] =
+          total / (static_cast<double>(Nx) * static_cast<double>(Ny) *
+                   static_cast<double>(Nz));
+    }
     if (rank == 0) {
       std::printf("time %a\n", solver.time());
       std::printf("F %a\n", F);
       const char* names[] = {"eta", "c_g", "c_v"};
       for (int a = 0; a < solver.n_fields(); ++a) {
-        double local_sum = 0.0;
-        const auto& f = solver.field(a);
-        for (int k = 0; k < f.extent(2); ++k)
-          for (int j = 0; j < f.extent(1); ++j)
-            for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j, k);
-        double total = 0.0;
-        MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM,
-                      MPI_COMM_WORLD);
-        const double mean =
-            total / (static_cast<double>(Nx) * static_cast<double>(Ny) *
-                     static_cast<double>(Nz));
-        std::string name =
+        const std::string name =
             a < static_cast<int>(model.params().phases)
                 ? std::string(names[0]) + std::to_string(a)
                 : names[a - static_cast<int>(model.params().phases) + 1];
-        std::printf("mean %s %a\n", name.c_str(), mean);
+        std::printf("mean %s %a\n", name.c_str(),
+                    field_means[static_cast<std::size_t>(a)]);
       }
       std::printf("  output          = %s\n", series.collector_path().c_str());
     }

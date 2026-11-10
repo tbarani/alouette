@@ -1,0 +1,71 @@
+  self: t=10.000000000000007  uninterrupted l2=0.017761121558999601  restart l2=0.017761121558999601  maxdiff=0.000e+00  bytes_differing=0
+  GOLD checkpoint.self.maxdiff          computed=0                   reference=0                   err=0.00e+00  ok
+  GOLD checkpoint.self.byte_equal       computed=0                   reference=0                   err=0.00e+00  ok
+  self: t=10.000000000000007  uninterrupted l2=0.017761121558999622  restart l2=0.017761121558999622  maxdiff=0.000e+00  bytes_differing=0
+  GOLD checkpoint.self.maxdiff          computed=0                   reference=0                   err=0.00e+00  ok
+  GOLD checkpoint.self.byte_equal       computed=0                   reference=0                   err=0.00e+00  ok
+  wrote ckpt_written_np4.h5 at t=4.9999999999999902
+  cross-np read: t=10.000000000000007  uninterrupted l2=0.017761121558999601  restart l2=0.017761121558999601  maxdiff=0.000e+00  bytes_differing=0
+  GOLD checkpoint.crossnp.maxdiff       computed=0                   reference=0                   err=0.00e+00  ok
+  GOLD checkpoint.crossnp.byte_equal    computed=0                   reference=0                   err=0.00e+00  ok
+  badgrid: expecting a refusal for ckpt_written_np4.h5
+  badgrid: refused as expected (read_checkpoint: grid mismatch (file 64x64x1, solver 32x64x1))
+  wrongmodel: refused=yes bytes_changed=0 clock_same=yes
+              message: read_checkpoint: 'ckpt_wrong_model.h5' holds model 'double_well_ch' but this solver runs 'spinodal_ch'
+  badattr_multi: refused=yes bytes_changed=0 clock_same=yes
+              message: checkpoint: attribute 'nz' is not a single scalar (dataspace class simple, rank 1, 3 elements) -- the file is malformed
+  badattr_type: refused=yes bytes_changed=0 clock_same=yes
+              message: checkpoint: attribute 'nx' has type class float (expected integer) -- the file is malformed
+  badattr_lx_inf: refused=yes bytes_changed=0 clock_same=yes
+              message: read_checkpoint: non-finite domain length or time in the file (lx=inf, ly=32.000000, lz=1.000000, time=0.150000) -- the file is malformed
+  badattr_time_nan: refused=yes bytes_changed=0 clock_same=yes
+              message: read_checkpoint: non-finite domain length or time in the file (lx=32.000000, ly=32.000000, lz=1.000000, time=nan) -- the file is malformed
+HDF5-DIAG: Error detected in HDF5 (1.14.6) MPI-process 0:
+  #000: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5D.c line 398 in H5Dopen2(): unable to synchronously open dataset
+    major: Dataset
+    minor: Can't open object
+  #001: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5D.c line 360 in H5D__open_api_common(): unable to open dataset
+    major: Dataset
+    minor: Can't open object
+  #002: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5VLcallback.c line 1967 in H5VL_dataset_open(): dataset open failed
+    major: Virtual Object Layer
+    minor: Can't open object
+  #003: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5VLcallback.c line 1934 in H5VL__dataset_open(): dataset open failed
+    major: Virtual Object Layer
+    minor: Can't open object
+  #004: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5VLnative_dataset.c line 332 in H5VL__native_dataset_open(): unable to open dataset
+    major: Dataset
+    minor: Can't open object
+  #005: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5Dint.c line 1426 in H5D__open_name(): not found
+    major: Dataset
+    minor: Object not found
+  #006: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5Gloc.c line 424 in H5G_loc_find(): can't find object
+    major: Symbol table
+    minor: Object not found
+  #007: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5Gtraverse.c line 824 in H5G_traverse(): internal path traversal failed
+    major: Symbol table
+    minor: Object not found
+  #008: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5Gtraverse.c line 596 in H5G__traverse_real(): traversal operator failed
+    major: Symbol table
+    minor: Callback failed
+  #009: /tmp/tommy/spack-stage/spack-stage-hdf5-1.14.6-dn7ij53vznxwzkumyotyw4mkpkexvww4/spack-src/src/H5Gloc.c line 381 in H5G__loc_find_cb(): object 'u1' doesn't exist
+    major: Symbol table
+    minor: Object not found
+  badmissing: refused=yes bytes_changed=0 clock_same=yes
+              message: read_checkpoint: missing dataset u1
+  abm order=2: uninterrupted l2=0.025760113255704639 restart l2=0.025756429556264802 deviation=1.430e-04
+  GOLD checkpoint.abm_restart_deviation computed=0.000143000125942   (recorded, not checked)
+checkpoint/restart: 64x64, dt=0.05, 200 steps (restart at 100)
+[np=1] self ckpt_self_np1.h5
+[np=4] self ckpt_self_np4.h5
+[np=4] write ckpt_written_np4.h5
+[np=1] read ckpt_written_np4.h5
+[np=1] badgrid ckpt_written_np4.h5
+[np=1] wrongmodel ckpt_wrong_model.h5
+[np=1] badattr_multi ckpt_bad_multi.h5
+[np=1] badattr_type ckpt_bad_type.h5
+[np=1] badattr_lx_inf ckpt_bad_lx.h5
+[np=1] badattr_time_nan ckpt_bad_time.h5
+[np=1] badmissing ckpt_bad_missing.h5
+[np=1] abm ckpt_abm.h5
+PASS: checkpoint/restart (byte-exact at np=1 and np=4, portable across rank counts, mismatched grids refused, malformed files refused transactionally)

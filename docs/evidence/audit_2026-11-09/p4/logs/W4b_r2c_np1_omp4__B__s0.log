@@ -1,0 +1,5 @@
+alouette phase_field_run: model=spinodal_ch grid=256x256 dt=0.05 steps=1000
+  output          = /tmp/opencode/p4_2026-11-10/runs/W4b/B/warmup/out_r2c/spinodal_ch.pvd
+  final time      = 50
+  Lyapunov F      = 4.18876876004
+  field 0 mean    = 0.000221847818466 (conserved)

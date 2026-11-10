@@ -1,0 +1,2 @@
+default cli.fft_selection exit=0
+mgis mgis.collective_failure_* + cli.fft_selection exit=0

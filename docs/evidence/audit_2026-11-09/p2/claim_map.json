@@ -1,0 +1,155 @@
+{
+  "pair": {
+    "guepier_commit": "fc43998c74bd787f900a5397c716e386e49272f8",
+    "guepier_worktree": "clean",
+    "alouette_head": "3648270c9f61e2a8ed54347c4b500116802d2e4c",
+    "alouette_worktree": "uncommitted docs/tests plus the c2c CLI fix and the fission_gas_run np>1 Allreduce fix",
+    "alouette_patch_sha256": "9527ac37a988948131a3e61288031b72e05e84a9aea4c58f558406d13bedf623",
+    "candidate_snapshot": "/tmp/opencode/alouette-cand-postfix",
+    "candidate_library_sha256": "b6cb3f93f4931a501c9395b296845b0ee18680050236f751ea960222be95942e",
+    "pinned_library_sha256": "9a813da81391c25eb45784bb5aa637229f673770ca01f31640f45d0d577e8335",
+    "pinned_revision": "d6a8790e0aac0f2403ca9d32995af61931fb293c"
+  },
+  "claims": [
+    {
+      "id": "abi_v2_version_pairing",
+      "claim": "ABI v2 integer and runtime version pairing",
+      "command": "t.abi_version; guepier version; header preprocess diff",
+      "status": "PASS",
+      "evidence": [
+        "ctest_fast_candidate.log: t.abi_version Passed",
+        "guepier_version_candidate.log: abi_check=PASS, alouette_version=alouette-micro/2, alouette_abi=2",
+        "abi_preprocessed_equality.txt: PREPROCESSED_EQUAL=yes",
+        "ALOUETTE_MICRO_ABI_VERSION=2 in both headers; deps.lock ALOUETTE_ABI=2"
+      ],
+      "note": "Raw header hashes differ only by the documented comment/doc block; the preprocessed surface is byte-identical."
+    },
+    {
+      "id": "config_refusals",
+      "claim": "Config refusals and the three valid configs",
+      "command": "t.config_refusals",
+      "status": "PASS",
+      "evidence": [
+        "ctest_fast_candidate.log: t.config_refusals Passed (0.46 s)"
+      ]
+    },
+    {
+      "id": "first_resolve_lambda_star",
+      "claim": "First resolve / served lambda* matches the archived golden exactly",
+      "command": "t.one_point (driver.py first-resolve)",
+      "status": "FAIL",
+      "evidence": [
+        "ctest_fast_candidate.log: t.one_point FAILED; 76 of 128 values differ",
+        "one_point_drift.txt: max abs 1.066e-14, max rel 4.031e-16",
+        "ctest_pin_scratch_one_point.log: pinned d6a8790 rebuilt by the same procedure PASSES",
+        "ctest_pinned_one_point.log: existing pinned deployment build PASSES"
+      ],
+      "note": "The candidate revision's thermal/cell arithmetic drifts by a few ulp; the evolved fields still hash-match the archived outputs (see archived_field_outputs).",
+      "next_action": "Guepier must decide: re-pin the scalar goldens at the candidate revision, add a documented ulp tolerance, or require alouette bit-identical scalar reporting. This is a guepier tracked change and was not made here."
+    },
+    {
+      "id": "temperature_law",
+      "claim": "Temperature law",
+      "command": "t.feedback_clock_dt; t.parity_t_lambda",
+      "status": "PARTIAL",
+      "evidence": [
+        "ctest_fast_candidate.log: t.feedback_clock_dt Passed (3.49 s)",
+        "ctest_parity_candidate.log: t.parity_t_lambda FAILED on exact step lambda_min/max and final lambda*/T at ulp",
+        "parity_output_hash_check.txt: micro phi and macro vtu hashes match the golden"
+      ],
+      "note": "The clock-dt logic and the evolved fields are consistent; the exact scalar golden is not bit-identical."
+    },
+    {
+      "id": "effective_clock",
+      "claim": "Effective clock / T-feedback",
+      "command": "t.feedback_clock_dt; t.parity_t_feedback",
+      "status": "PARTIAL",
+      "evidence": [
+        "ctest_fast_candidate.log: t.feedback_clock_dt Passed",
+        "ctest_parity_candidate.log: t.parity_t_feedback FAILED on exact step lambda_*/tau_max and final tau at ulp",
+        "parity_output_hash_check.txt: micro phi and macro vtu hashes match the golden"
+      ],
+      "note": "Same last-ulp scalar drift as the temperature law; the field outputs are byte-identical."
+    },
+    {
+      "id": "rank_behaviour",
+      "claim": "Rank behaviour (first resolve bit-exact at np 1, 2, 4)",
+      "command": "t.rank_invariance",
+      "status": "PASS",
+      "evidence": [
+        "ctest_fast_candidate.log: t.rank_invariance Passed (5.90 s)"
+      ]
+    },
+    {
+      "id": "restart_same_np",
+      "claim": "Restart at the same np",
+      "command": "t.restart_same_np",
+      "status": "PASS",
+      "evidence": [
+        "ctest_parity_candidate.log: t.restart_same_np Passed (371.45 s)"
+      ],
+      "note": "Same-np only, as the v0.1 contract states."
+    },
+    {
+      "id": "one_runtime_loaded_candidate",
+      "claim": "One MPI runtime and the loaded library is the candidate",
+      "command": "t.one_runtime; readelf/ldd/LD_DEBUG; sha256; check-mpi-runtime.sh",
+      "status": "PASS",
+      "evidence": [
+        "ctest_fast_candidate.log: t.one_runtime Passed",
+        "loaded_candidate_proof.txt: NEEDED libalouette_core.so; RUNPATH includes the candidate build; ldd resolves to it; LOADED_CANDIDATE_SHA_MATCH=yes",
+        "check_mpi_runtime_candidate.log: PASS, one MPI runtime (openmpi 5.0.10 5yylz57)",
+        "guepier_version_candidate.log: mpi_runtime=...5yylz57..."
+      ]
+    },
+    {
+      "id": "sloth_pins_untouched",
+      "claim": "SLOTH patch series and pins untouched",
+      "command": "t.patch_series; t.patch_series_copy; t.sha256; git status",
+      "status": "PASS",
+      "evidence": [
+        "ctest_fast_candidate.log: t.patch_series, t.patch_series_copy, t.sha256 all Passed",
+        "guepier_provenance.txt: deps.lock hash unchanged, both submodules clean, app worktree clean"
+      ]
+    },
+    {
+      "id": "archived_field_outputs",
+      "claim": "Archived micro/macro field outputs are byte-identical",
+      "command": "sha256 of the parity run's micro/phi_000008.vti and macro/Cycle000008/proc000000.vtu vs the goldens",
+      "status": "PASS",
+      "evidence": [
+        "parity_output_hash_check.txt: all four hashes match the t_lambda and t_feedback goldens"
+      ],
+      "note": "This is an additional observation, not a named guepier test; the exact scalar golden tests still fail."
+    },
+    {
+      "id": "t0_trajectory",
+      "claim": "T0 trajectory",
+      "command": "t.t0_smoke",
+      "status": "LIMITED",
+      "evidence": [
+        "ctest_fast_candidate.log: t.t0_smoke Passed (6.79 s)"
+      ],
+      "note": "2-step smoke with the demo's mean-0.30 threshold saturation; explicitly weak. This is not the frozen T0 revalidation."
+    },
+    {
+      "id": "strong_t0_frozen_revalidation",
+      "claim": "Strong external T0 frozen-trajectory revalidation",
+      "command": "not run",
+      "status": "NOT CLAIMED",
+      "evidence": [
+        "The archived T0 family is alouette-local: t.monotone_schedule and the ALOUETTE-MONO-1 archive; it was not run in P2."
+      ],
+      "note": "Must not be inferred from t.t0_smoke."
+    },
+    {
+      "id": "repo_hygiene",
+      "claim": "Guepier tracked tree and pins untouched",
+      "command": "git status --porcelain; git submodule status; deps.lock sha256",
+      "status": "PASS",
+      "evidence": [
+        "guepier_provenance.txt: clean app worktree, clean deps/alouette and deps/sloth, deps.lock sha256 62246ef6...; pins unchanged"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+=== candidate shared library runtime linkage ===
+lib: /tmp/opencode/alouette-cand-postfix-build/src/libalouette_core.so
+b6cb3f93f4931a501c9395b296845b0ee18680050236f751ea960222be95942e  /tmp/opencode/alouette-cand-postfix-build/src/libalouette_core.so
+ 0x0000000000000001 (NEEDED)             Shared library: [libheffte.so.2]
+ 0x0000000000000001 (NEEDED)             Shared library: [libz.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libkokkoscore.so.4.7]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgomp.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libfftw3.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libfftw3f.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libhdf5.so.310]
+ 0x0000000000000001 (NEEDED)             Shared library: [libmpi.so.40]
+ 0x0000000000000001 (NEEDED)             Shared library: [libstdc++.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]
+ 0x000000000000000e (SONAME)             Library soname: [libalouette_core.so]
+ 0x000000000000001d (RUNPATH)            Library runpath: [/home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/openmpi-5.0.10-5yylz57e4m2v3is77jl2z6ixvuo53jxu/lib:/home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib:/home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/hwloc-2.9.3-ddcd7hl3r2zngt3izyd7r67ou3h2hvzg/lib:/home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/fftw-3.3.10-yakdzjkrigpmey2ag2lb7zhx4gwdbmik/lib]
+--- ldd (mpi/kokkos/heffte lines) ---
+	libheffte.so.2 => /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libheffte.so.2 (0x0000736744265000)
+	libkokkoscore.so.4.7 => /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libkokkoscore.so.4.7 (0x000073674418d000)
+	libfftw3.so.3 => /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libfftw3.so.3 (0x0000736743e56000)
+	libfftw3f.so.3 => /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libfftw3f.so.3 (0x0000736743b35000)
+	libmpi.so.40 => /home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/openmpi-5.0.10-5yylz57e4m2v3is77jl2z6ixvuo53jxu/lib/libmpi.so.40 (0x0000736743385000)
+	libopen-pal.so.80 => /home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/openmpi-5.0.10-5yylz57e4m2v3is77jl2z6ixvuo53jxu/lib/libopen-pal.so.80 (0x0000736742e28000)
+	libpmix.so.2 => /home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/openmpi-5.0.10-5yylz57e4m2v3is77jl2z6ixvuo53jxu/lib/libpmix.so.2 (0x00007367429af000)
+--- libmpi resolution ---
+	libmpi.so.40 => /home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/openmpi-5.0.10-5yylz57e4m2v3is77jl2z6ixvuo53jxu/lib/libmpi.so.40 (0x00007c3ad34aa000)

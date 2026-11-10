@@ -1,0 +1,10 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+  plain scheme (use_anderson=false, eta_tol=0): iterations=50 eta_final=5.603444e-01
+  k=0 bookkeeping: <eps_0>=1.0000000000000022 (E=1), <eps_1>=-1.723288531188874e-18 (E=0)
+  wrote eps0.bin, eps1.bin, lambda_star.txt under '/tmp/opencode/p4_2026-11-10/runs/W1c/B/s2/anchor' (fixture: Nx=Ny=64, r=18.054067, lambda1=1, lambda2=100)
+
+PASS: m4.rank_invariance (--anchor, np=1): the k=50 deterministic plain iterations are dumped as the reference

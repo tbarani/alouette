@@ -1,0 +1,1402 @@
+-- The C compiler identification is GNU 13.3.0
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/g++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Found OpenMP_CXX: -fopenmp (found version "4.5")
+-- Found OpenMP: TRUE (found version "4.5") found components: CXX
+-- Enabled Kokkos devices: OPENMP
+-- Found OpenMP_C: -fopenmp (found version "4.5")
+-- Found OpenMP_CXX: -fopenmp (found version "4.5")
+-- Found OpenMP: TRUE (found version "4.5")
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Found MPI_C: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libmpi.so (found version "3.1")
+-- Found MPI_CXX: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libmpi.so (found version "3.1")
+-- Found MPI: TRUE (found version "3.1")
+-- Found Heffte: /home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/heffte-2.4.1-evtvyt5cs6hpur6om6pl6hyolhw3srq3 (found version 2.4.1)
+-- Found Heffte modules:  SHARED FFTW
+-- Found nlohmann_json: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/share/cmake/nlohmann_json/nlohmann_jsonConfig.cmake (found suitable version "3.12.0", minimum required is "3")
+-- Found HDF5: hdf5-shared (found version "1.14.6") found components: C
+-- Found ZLIB: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib/libz.so (found version "1.3.1")
+-- free-energy codegen interpreter: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/python3
+-- Configuring done (3.0s)
+CMake Warning at src/CMakeLists.txt:4 (add_library):
+  Cannot generate a safe runtime search path for target alouette_core because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at src/CMakeLists.txt:162 (add_executable):
+  Cannot generate a safe runtime search path for target alouette because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at src/CMakeLists.txt:173 (add_executable):
+  Cannot generate a safe runtime search path for target
+  alouette_offline_batch because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:17 (add_executable):
+  Cannot generate a safe runtime search path for target test_fft_roundtrip
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:23 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_spectral_derivative because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:29 (add_executable):
+  Cannot generate a safe runtime search path for target test_vti because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:35 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_codegen_double_well because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_ch_mass_conservation because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:57 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_pf_lyapunov
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:60 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_ch_spinodal_decomposition because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:63 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_ac_grain_shrinkage because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:66 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_pf_dt_halving
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:69 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_ch_linear_mode
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:72 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_pfhub_bm1a
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:75 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_regression_mms_ac because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:78 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_codegen_sympy_crosscheck because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:85 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_lyapunov_negative_control because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:90 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_dealiasing_ablation because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:93 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_dealiasing_alias_pin because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:103 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_spectral_grid_convergence because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:106 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_ch_dt_convergence because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:109 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:119 (add_executable):
+  Cannot generate a safe runtime search path for target test_m2_np_invariance
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:145 (add_executable):
+  Cannot generate a safe runtime search path for target test_m2_pvti because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:160 (add_executable):
+  Cannot generate a safe runtime search path for target test_m2_strong_scale
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:169 (add_executable):
+  Cannot generate a safe runtime search path for target test_io_output
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:183 (add_executable):
+  Cannot generate a safe runtime search path for target spinodal_demo because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:190 (add_executable):
+  Cannot generate a safe runtime search path for target test_m2_3d because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:200 (add_executable):
+  Cannot generate a safe runtime search path for target test_m2_3d_ac because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:217 (add_executable):
+  Cannot generate a safe runtime search path for target test_io_output_3d
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_abm because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:228 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_abm_lyapunov
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:233 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:240 (add_executable):
+  Cannot generate a safe runtime search path for target test_advance_contract
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_checkpoint
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:250 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:274 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_heffte_rank_ceiling because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:302 (add_executable):
+  Cannot generate a safe runtime search path for target test_field_contract
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:312 (add_executable):
+  Cannot generate a safe runtime search path for target test_runtime_contract
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:322 (add_executable):
+  Cannot generate a safe runtime search path for target test_m2_multiaxis
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:375 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m3_grand_potential because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:386 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_transport
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:399 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_interface
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:431 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m3_thermodynamics because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_coupling
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:451 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_mms because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:459 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_energy
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:466 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_io_derived_field
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:486 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_varcoeff
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:496 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_m3_varmob
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:510 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_thermal_phase_field because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:518 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:535 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_thermal_flux_conservation because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:546 (add_executable):
+  Cannot generate a safe runtime search path for target test_fission_gas
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:559 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_thermodynamics because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:566 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_interpolation because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:580 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_interface because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:591 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_bubble because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:599 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_three_d because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:609 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_rank_invariance because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:629 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_fission_gas_checkpoint because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:678 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_thermal_phase_field_3d because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:702 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_collective_validation because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_stefan because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:730 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:736 (add_executable):
+  Cannot generate a safe runtime search path for target test_stefan_probe
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:47 (add_executable):
+  Cannot generate a safe runtime search path for target test_latent_stability
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:743 (alouette_add_pf_test)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_laminate_2d
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:969 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_anderson
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:970 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m4_classical_negative_control because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:971 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_contrast_1e4
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:972 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_hs_bounds_2d
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:973 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m4_laminate_teeth because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:974 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_mean_gradient
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:975 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_symmetry
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:976 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target test_m4_three_d
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:977 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:992 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m4_rank_invariance because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:959 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m4_anisotropic_monitor because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:1020 (alouette_add_m4_gate)
+
+
+CMake Warning at tests/CMakeLists.txt:1028 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m4_iterate_guards because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1045 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m4_lambda_refusals because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1069 (add_executable):
+  Cannot generate a safe runtime search path for target test_m5_laminate
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1091 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m5_iterate_guards because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1099 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_m5_mean_stress_consistent because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1115 (add_executable):
+  Cannot generate a safe runtime search path for target test_m5_rank because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1141 (add_executable):
+  Cannot generate a safe runtime search path for target test_m5_eshelby
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1155 (add_executable):
+  Cannot generate a safe runtime search path for target test_m5_bounds
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1175 (add_executable):
+  Cannot generate a safe runtime search path for target test_m5_three_d
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1300 (add_executable):
+  Cannot generate a safe runtime search path for target test_m6_rule because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1309 (add_executable):
+  Cannot generate a safe runtime search path for target test_m6_maps because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1317 (add_executable):
+  Cannot generate a safe runtime search path for target test_m6_pipeline
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1325 (add_executable):
+  Cannot generate a safe runtime search path for target test_m6_composite
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1340 (add_executable):
+  Cannot generate a safe runtime search path for target test_voxel_read
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1351 (add_executable):
+  Cannot generate a safe runtime search path for target test_voxel_fill
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1368 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_voxel_thermal_cell because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1377 (add_executable):
+  Cannot generate a safe runtime search path for target test_voxel_cross_read
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1396 (add_executable):
+  Cannot generate a safe runtime search path for target test_voxel_png
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1413 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_communicator_isolation because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1423 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_coordinated_refusal because files in some directories may conflict
+  with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1438 (add_executable):
+  Cannot generate a safe runtime search path for target test_coupling_abi
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1451 (add_executable):
+  Cannot generate a safe runtime search path for target test_coupling_abi_v2
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1459 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_coupling_abi_guard_pairing because files in some directories may
+  conflict with libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/CMakeLists.txt:1481 (add_executable):
+  Cannot generate a safe runtime search path for target
+  test_monotone_schedule because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at tests/r2c_gates/cells_r2c.cmake:12 (add_executable):
+  Cannot generate a safe runtime search path for target test_r2c_cells
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:1509 (include)
+
+
+CMake Warning at tests/r2c_gates/fft_r2c.cmake:13 (add_executable):
+  Cannot generate a safe runtime search path for target test_fft_r2c because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:1509 (include)
+
+
+CMake Warning at tests/r2c_gates/solver_r2c.cmake:11 (add_executable):
+  Cannot generate a safe runtime search path for target test_r2c_solver
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  tests/CMakeLists.txt:1509 (include)
+
+
+CMake Warning at benchmarks/CMakeLists.txt:17 (add_executable):
+  Cannot generate a safe runtime search path for target alouette_1a because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at benchmarks/CMakeLists.txt:22 (add_executable):
+  Cannot generate a safe runtime search path for target alouette_2a because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target
+  spinodal_decomposition because files in some directories may conflict with
+  libraries in implicit directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:24 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target grain_growth because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:25 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target grand_potential
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:26 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target coupled_thermal
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:27 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target custom_model because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:28 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target checkpoint_restart
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:29 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target parallel_output
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:30 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target three_dimensional
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:31 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target data_driven_run
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:32 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target thermal_cell because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:33 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target mechanics_cell
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:34 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target effective_properties
+  because files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:35 (alouette_add_example)
+
+
+CMake Warning at examples/CMakeLists.txt:14 (add_executable):
+  Cannot generate a safe runtime search path for target fission_gas because
+  files in some directories may conflict with libraries in implicit
+  directories:
+
+    runtime library [libgomp.so.1] in /usr/lib/gcc/x86_64-linux-gnu/13 may be hidden by files in:
+      /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/lib
+
+  Some of these libraries may not be found correctly.
+Call Stack (most recent call first):
+  examples/CMakeLists.txt:36 (alouette_add_example)
+
+
+-- Generating done (0.8s)
+-- Build files have been written to: /tmp/opencode/alouette-cand-postfix-build

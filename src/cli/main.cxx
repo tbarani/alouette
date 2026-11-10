@@ -274,6 +274,8 @@ int main(int argc, char** argv) {
     alouette::FftKind fft_kind = alouette::FftKind::R2C;
     if (fft_name == "r2c") {
       fft_kind = alouette::FftKind::R2C;
+    } else if (fft_name == "c2c") {
+      fft_kind = alouette::FftKind::C2C;
     } else if (fft_name != "c2c") {
       std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
                    fft_name.c_str());

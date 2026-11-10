@@ -1,0 +1,2 @@
+PASS: /tmp/opencode/guepier-build-candidate/guepier binds one MPI runtime, the Alouette one.
+      libmpi: /home/tommy/projects/sloth_trials/spack/opt/spack/linux-skylake/openmpi-5.0.10-5yylz57e4m2v3is77jl2z6ixvuo53jxu/lib/libmpi.so.40.40.7

@@ -1,0 +1,31 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+
+-- two-layer lam2=10, 50/50 split at i = 32 (h = 1, np = 1)
+   references from the voxel array: harmonic=1.8181818181818885 arithmetic=5.5
+   lam2x10 series         iterations=19    eta=9.040e-11 converged=yes
+  GOLD lam2x10.series_lamxx             computed=1.81818181819       reference=1.81818181818       rel=3.02e-12  ok
+   mean-gradient bookkeeping: <eps_0>=0.99999999999999856 <eps_1>=6.4883809454428221e-29 (E = e_x)
+  GOLD lam2x10.mean_eps_x               computed=1                   reference=1                   err=1.44e-15  ok
+  GOLD lam2x10.mean_eps_y               computed=6.48838094544e-29   reference=0                   err=6.49e-29  ok
+   lam2x10 parallel       iterations=15    eta=1.571e-11 converged=yes
+  GOLD lam2x10.parallel_lamyy           computed=5.5                 reference=5.5                 rel=1.45e-15  ok
+
+-- two-layer lam2=1000, 50/50 split at i = 32 (h = 1, np = 1)
+   references from the voxel array: harmonic=1.9980019980020318 arithmetic=500.5
+   lam2x1000 series       iterations=334   eta=9.505e-11 converged=yes
+  GOLD lam2x1000.series_lamxx           computed=1.99800199802       reference=1.998001998         rel=1.07e-11  ok
+   lam2x1000 parallel     iterations=97    eta=9.112e-11 converged=yes
+  GOLD lam2x1000.parallel_lamyy         computed=500.5               reference=500.5               rel=1.36e-15  ok
+
+-- five-layer laminate, widths (8, 16, 8, 16, 16), lambdas (1, 10, 1, 1000, 1)
+   references from the voxel array: harmonic=1.9038553069967126 arithmetic=253
+   lam5 series            iterations=1745  eta=9.657e-11 converged=yes
+  GOLD lam5.series_lamxx                computed=1.90385530699       reference=1.903855307         rel=3.94e-12  ok
+   lam5 parallel          iterations=364   eta=9.913e-11 converged=yes
+  GOLD lam5.parallel_lamyy              computed=253                 reference=253                 rel=1.69e-15  ok
+
+PASS: m4.laminate_2d (laminate series/parallel limits from a noisy start)

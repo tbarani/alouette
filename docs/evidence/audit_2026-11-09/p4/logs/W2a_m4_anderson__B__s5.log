@@ -1,0 +1,26 @@
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+
+-- Willot 2D disk fixture: Nx=Ny=64, Lx=Ly=64, disk at (32.0, 32.0), r=18.054067
+   lambda1=1.0 (matrix), lambda2=100.0 (inclusion), contrast 100; load E=e_x, eta_tol=1e-08, max_iter=20000
+   discretised inclusion: 1033 voxels, area fraction=0.252197 (target 0.25; the radius is not voxel-aligned)
+  GOLD m4.anderson.inclusion_area_fraction computed=0.252197265625      (recorded, not checked)
+   lambda0 (D4 midpoint of the extremes): AA=50.500000 plain=50.500000
+  GOLD m4.anderson.lambda0_midpoint     computed=50.5                reference=50.5                err=0.00e+00  ok
+   AA    (use_anderson=true, AA(5)): iterations=139    final_eta=9.120447e-09 converged=yes
+   plain (use_anderson=false)      : iterations=942    final_eta=9.990726e-09 converged=yes
+   speedup: plain / AA = 942 / 139 = 6.7770 (check: >= 3)
+  GOLD m4.anderson.iterations_AA        computed=139                 (recorded, not checked)
+  GOLD m4.anderson.iterations_plain     computed=942                 (recorded, not checked)
+  GOLD m4.anderson.speedup_ratio        computed=6.77697841727       (recorded, not checked)
+  GOLD m4.anderson.eta_AA               computed=9.12044717911e-09   (recorded, not checked)
+  GOLD m4.anderson.eta_plain            computed=9.99072636382e-09   (recorded, not checked)
+  GOLD m4.anderson.speedup_ge_3x        computed=417                 must_be<=942         ok
+   lambda*(0,0): AA=1.6636941349716188 plain=1.6636941347322527 measured_rel=1.439e-10 (check <= 1e-06)
+  GOLD m4.anderson.lambda_star_measured_rel computed=1.43876255565e-10   (recorded, not checked)
+  GOLD m4.anderson.lambda_star_agreement computed=1.66369413497       reference=1.66369413473       rel=1.44e-10  ok
+
+PASS: m4.anderson (AA >= 3x faster than the direct scheme on the contrast-100 disk, same lambda*)

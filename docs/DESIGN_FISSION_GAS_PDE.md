@@ -31,6 +31,10 @@ kernel's `eta` vector is exactly the model's non-conserved fields.
 The equations, from the 2019 original's Eq. (23) and Eqs. (28)-(29) reduced
 to the two thermodynamic phases:
 
+Erratum (2026-11-10): `kappa` is ONE scalar for all order parameters, not per
+phase. The `kappa_i` and PER PHASE wording below is the pre-stage-4 historical
+form, kept for traceability; the stage-4 note records the correction.
+
     d_t eta_i = L kappa_i lap eta_i - L [ dB/deta_i + h_eta_i (omega_b - omega_m) ]
     d_t c_s   = div( Va D_s chi_s grad mu_s ) + Va s_s0 (1 - h)
 
