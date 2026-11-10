@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file PoreMigration.cxx
+ * \brief Pore migration in UO2 under a frozen temperature gradient (M-a).
+ * \author Tommaso Barani
+ */
+#include "alouette/models/PoreMigration.h"
+
+#include "alouette/core/Collective.h"
+#include "alouette/core/Runtime.h"
+
+#include <atomic>
+#include <cmath>
+#include <complex>
+#include <stdexcept>
+#include <string>
+
+namespace alouette {
+namespace {
+
+constexpr double kTwoPi = 6.283185307179586;
+constexpr double kLogOnePointFive = 1.5;
+
+/**
+ * \brief Run a cell loop whose body may refuse, and turn a refusal into a
+ *        UNIFORM, collective one.
+ *
+ * Same shape as the fission-gas helper: the pointwise kernel can refuse a cell
+ * (a non-finite state, a non-positive temperature), and a refusal on ONE rank
+ * only would unwind that rank while its peers walk into the next FFT
+ * collective -- the measured F07 hang. The refusal is caught INSIDE the cell
+ * loop (an exception must not leave a Kokkos parallel region), counted
+ * atomically, and reduced through core::collective_failure BEFORE the next
+ * collective, so every rank throws the same message.
+ *
+ * \param nx The local extent along the first axis.
+ * \param ny The local extent along the second axis.
+ * \param nz The local extent along the third axis.
+ * \param what What the loop was doing, for the refusal message.
+ * \param mpi_comm The communicator the refusal is reduced over: the model's
+ *        set communicator or, when unset, Runtime::mpi_comm(). Resolved by
+ *        the caller AT CALL TIME.
+ * \param body The cell body, called with the cell index.
+ * \throws std::runtime_error If any rank's loop refused a cell.
+ */
+template <typename Body>
+void guarded_cells(int nx, int ny, int nz, const char* what, void* mpi_comm,
+                   Body&& body) {
+  std::atomic<int> failures{0};
+  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+    try {
+      body(ijk);
+    } catch (const std::exception&) {
+      failures.fetch_add(1, std::memory_order_relaxed);
+    }
+  });
+  const std::string refusal = core::collective_failure(
+      failures.load(std::memory_order_relaxed) == 0,
+      std::string("pore-migration: a cell was refused by the pointwise "
+                  "kernel (") +
+          what + ")",
+      mpi_comm);
+  if (!refusal.empty()) {
+    throw std::runtime_error(refusal);
+  }
+}
+
+}  // namespace
+
+PoreMigrationParams PoreMigration::sloth_parameters() {
+  return PoreMigrationParams{};
+}
+
+PoreMigrationParams PoreMigration::nondim_parameters() {
+  PoreMigrationParams p;
+  p.gas_constant = 1.0;
+  p.avogadro = 1.0;
+  p.planck = 1.0;
+  p.molar_mass_uo2 = 1.0;
+  p.p0 = 1.0;
+  p.evap_enthalpy = 1.0;
+  p.temp_ref = 1.0;
+  p.grad_temp = 1.0;
+  p.rhos = 1.0;
+  p.rhos_tilde = 1.0e-3;
+  p.diffusivity_vapor = 1.0;
+  p.xi = 1.0;
+  p.curvature_ratio = 1.0e4;
+  p.kappa_s = 2.25;
+  p.kappa_g = 0.63;
+  p.cp_s = 1.0;
+  p.cp_g = 1.0;
+  p.thickness = 0.05;
+  p.sigma = 1.0;
+  p.mobility = 1.0;
+  p.stabilization = 0.0;
+  return p;
+}
+
+PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {
+  const auto require_positive = [](double value, const char* name) {
+    if (!(value > 0.0) || !std::isfinite(value)) {
+      throw std::invalid_argument(std::string("PoreMigration: ") + name +
+                                  " must be positive and finite");
+    }
+  };
+  const auto require_nonnegative = [](double value, const char* name) {
+    if (!(value >= 0.0) || !std::isfinite(value)) {
+      throw std::invalid_argument(std::string("PoreMigration: ") + name +
+                                  " must be non-negative and finite");
+    }
+  };
+  const auto require_finite = [](double value, const char* name) {
+    if (!std::isfinite(value)) {
+      throw std::invalid_argument(std::string("PoreMigration: ") + name +
+                                  " must be finite");
+    }
+  };
+
+  require_positive(p_.gas_constant, "gas_constant");
+  require_positive(p_.avogadro, "avogadro");
+  require_positive(p_.planck, "planck");
+  require_positive(p_.molar_mass_uo2, "molar_mass_uo2");
+  require_positive(p_.thickness, "thickness");
+  require_nonnegative(p_.sigma, "sigma");
+  require_nonnegative(p_.mobility, "mobility");
+  require_finite(p_.stabilization, "stabilization");
+  require_nonnegative(p_.diffusivity_vapor, "diffusivity_vapor");
+  require_nonnegative(p_.xi, "xi");
+  require_positive(p_.curvature_ratio, "curvature_ratio");
+  require_positive(p_.rhos, "rhos");
+  require_positive(p_.rhos_tilde, "rhos_tilde");
+  // p0 multiplies the vapor concentration, and psi_eq takes its logarithm: a
+  // non-positive prefactor has no admissible state.
+  require_positive(p_.p0, "p0");
+  require_finite(p_.evap_enthalpy, "evap_enthalpy");
+  require_positive(p_.temp_ref, "temp_ref");
+  require_finite(p_.grad_temp, "grad_temp");
+  require_nonnegative(p_.kappa_s, "kappa_s");
+  require_nonnegative(p_.kappa_g, "kappa_g");
+  require_positive(p_.cp_s, "cp_s");
+  require_positive(p_.cp_g, "cp_g");
+  require_finite(p_.reference_diffusivity_rho, "reference_diffusivity_rho");
+
+  if (p_.q_order != 1 && p_.q_order != 3 && p_.q_order != 5) {
+    throw std::invalid_argument(
+        "PoreMigration: q_order must be 1, 3 or 5 (the interpolation orders "
+        "the reference formulation implements)");
+  }
+
+  if (p_.evolve_temperature) {
+    throw std::invalid_argument(
+        "transient temperature evolution is milestone M-d; M-a freezes T at "
+        "its initial profile");
+  }
+}
+
+int PoreMigration::n_nonconserved() const { return 2; }
+int PoreMigration::n_conserved() const { return 1; }
+bool PoreMigration::needs_gradients() const { return true; }
+
+double PoreMigration::interpolation(double phi) {
+  return phi * phi * phi * (6.0 * phi * phi - 15.0 * phi + 10.0);
+}
+
+double PoreMigration::interpolation_prime(double phi) {
+  // p = 6 phi^5 - 15 phi^4 + 10 phi^3, so p' = 30 phi^4 - 60 phi^3 + 30 phi^2
+  // = 30 phi^2 (1 - phi)^2.
+  const double one_minus = 1.0 - phi;
+  return 30.0 * phi * phi * one_minus * one_minus;
+}
+
+double PoreMigration::interpolation_double_prime(double phi) {
+  return 60.0 * phi * (1.0 - phi) * (1.0 - 2.0 * phi);
+}
+
+double PoreMigration::omega() const { return 12.0 * p_.sigma / p_.thickness; }
+
+double PoreMigration::lambda() const {
+  // 3 sigma epsilon/2, the pair with omega = 12 sigma/epsilon that makes a
+  // planar interface carry exactly sigma: sigma = sqrt(2 W kappa)/6 with
+  // W = omega and kappa = lambda.
+  return 1.5 * p_.sigma * p_.thickness;
+}
+
+double PoreMigration::double_well(double phi) const {
+  const double one_minus = 1.0 - phi;
+  return omega() * phi * phi * one_minus * one_minus;
+}
+
+double PoreMigration::double_well_prime(double phi) const {
+  return 2.0 * omega() * phi * (1.0 - phi) * (1.0 - 2.0 * phi);
+}
+
+double PoreMigration::rho_vap_eq(double T) const {
+  const double RT = p_.gas_constant * T;
+  return p_.p0 / RT * std::exp(-p_.evap_enthalpy / RT);
+}
+
+double PoreMigration::drho_vap_eq_dT(double T) const {
+  // d/dT [p0/(R T) exp(-H/(R T))]
+  //   = rho_vap_eq (-1/T + H/(R T^2)).
+  return rho_vap_eq(T) *
+         (-1.0 / T + p_.evap_enthalpy / (p_.gas_constant * T * T));
+}
+
+double PoreMigration::a_vap(double T) const {
+  return p_.gas_constant * T / rho_vap_eq(T);
+}
+
+double PoreMigration::a_sol(double T) const {
+  return p_.curvature_ratio * a_vap(T);
+}
+
+double PoreMigration::psi_eq(double T) const {
+  // SLOTH's equilibrium_potential: mu_eq/T with mu_eq = R T (ln(NA rho) + logT)
+  // and logT = 1.5 ln(h^2/(2 pi m k_B T)), m = M_UO2/NA, k_B = R/NA.
+  const double molecular_mass = p_.molar_mass_uo2 / p_.avogadro;
+  const double boltzmann = p_.gas_constant / p_.avogadro;
+  const double thermal = p_.planck * p_.planck /
+                         (kTwoPi * molecular_mass * boltzmann * T);
+  return p_.gas_constant *
+         (std::log(p_.avogadro * rho_vap_eq(T)) +
+          kLogOnePointFive * std::log(thermal));
+}
+
+double PoreMigration::dpsi_eq_dT(double T) const {
+  // psi_eq = R ln(NA rho) + 1.5 R ln(h^2/(2 pi m k_B T)) with
+  // d ln(rho)/dT = -1/T + H/(R T^2), so
+  //   d psi_eq/dT = H/T^2 - 2.5 R/T.
+  return p_.evap_enthalpy / (T * T) - 2.5 * p_.gas_constant / T;
+}
+
+double PoreMigration::susceptibility(double phi, double T) const {
+  const double p = interpolation(phi);
+  return p / a_sol(T) + (1.0 - p) / a_vap(T);
+}
+
+double PoreMigration::rho_eq(double phi, double T) const {
+  // The solid branch carries the SCALED rhos_tilde, not the physical rhos:
+  // SLOTH's ConcUpdate receives its "solid_phase_concentration" parameter from
+  // the rhos_tilde entry (both Parameter objects use that key; the concentration
+  // update gets the rhos_tilde one), and the rho IC in main.cpp uses
+  // vapor_in_solid = rhos_tilde as well. The physical rhos = 3.91e4 enters ONLY
+  // the Allen-Cahn SolidGas driving force.
+  const double p = interpolation(phi);
+  return p * p_.rhos_tilde + (1.0 - p) * rho_vap_eq(T);
+}
+
+double PoreMigration::rho_of(double phi, double psi, double T) const {
+  // SLOTH's ConcUpdate: each phase is a parabola in psi around psi_eq, and the
+  // total is the p-weighted sum. The solid parabola is centered at rhos_tilde
+  // (see rho_eq).
+  const double p = interpolation(phi);
+  const double delta = T * (psi - psi_eq(T));
+  const double solid = p_.rhos_tilde + delta / a_sol(T);
+  const double vapor = rho_vap_eq(T) + delta / a_vap(T);
+  return p * solid + (1.0 - p) * vapor;
+}
+
+double PoreMigration::psi_of(double phi, double rho, double T) const {
+  // The exact algebraic inverse of rho_of: rho = rho_eq + T chi (psi - psi_eq).
+  return psi_eq(T) + (rho - rho_eq(phi, T)) / (T * susceptibility(phi, T));
+}
+
+double PoreMigration::dpsi_drho(double phi, double T) const {
+  return 1.0 / (T * susceptibility(phi, T));
+}
+
+double PoreMigration::dpsi_dphi(double phi, double rho, double T) const {
+  // Differentiate rho(phi, psi, T) = rho_eq + T (psi - psi_eq) chi at fixed
+  // rho and T and solve for dpsi/dphi:
+  //   0 = d rho_eq/d phi + T chi d psi/d phi + T (psi - psi_eq) d chi/d phi.
+  const double pp = interpolation_prime(phi);
+  const double psi = psi_of(phi, rho, T);
+  const double chi = susceptibility(phi, T);
+  const double drho_eq_dphi = pp * (p_.rhos_tilde - rho_vap_eq(T));
+  const double dchi_dphi = pp * (1.0 / a_sol(T) - 1.0 / a_vap(T));
+  return -(drho_eq_dphi + T * (psi - psi_eq(T)) * dchi_dphi) / (T * chi);
+}
+
+double PoreMigration::d_inverse_avap_dT(double T) const {
+  // 1/a_v = rho_vap_eq/(R T); with rho' = rho (-1/T + H/(R T^2)),
+  //   d(1/a_v)/dT = (rho/R)(H/(R T^3) - 2/T^2).
+  return rho_vap_eq(T) / p_.gas_constant *
+         (p_.evap_enthalpy / (p_.gas_constant * T * T * T) - 2.0 / (T * T));
+}
+
+double PoreMigration::dpsi_dT(double phi, double rho, double T) const {
+  // Same implicit-function-theorem step as dpsi_dphi, now in T. The chain
+  // carries TWO T-dependencies: psi_eq(T) itself, and the (T chi) prefactor:
+  //   psi = psi_eq(T) + (rho - rho_eq(phi,T)) / (T chi(phi,T))
+  // Differentiating at fixed rho gives
+  //   d psi/dT = d psi_eq/dT
+  //              - [d rho_eq/dT + (psi - psi_eq) d(T chi)/dT] / (T chi).
+  // The d psi_eq/dT term is NOT optional: its magnitude (~1.5 at the nondim
+  // set) dwarfs the rest, and the finite-difference gate caught its absence.
+  const double p = interpolation(phi);
+  const double psi = psi_of(phi, rho, T);
+  const double chi = susceptibility(phi, T);
+  const double d_inv_av = d_inverse_avap_dT(T);
+  const double dchi_dT =
+      p * d_inv_av / p_.curvature_ratio + (1.0 - p) * d_inv_av;
+  const double drho_eq_dT = (1.0 - p) * drho_vap_eq_dT(T);
+  const double dTchi_dT = chi + T * dchi_dT;
+  return dpsi_eq_dT(T) -
+         (drho_eq_dT + (psi - psi_eq(T)) * dTchi_dT) / (T * chi);
+}
+
+double PoreMigration::q_interpolation(double phi) const {
+  // q_order is validated to be 1, 3 or 5 in the constructor; 5 is q = p.
+  switch (p_.q_order) {
+    case 1:
+      return phi;
+    case 3:
+      return phi * phi * (3.0 - 2.0 * phi);
+    default:
+      return interpolation(phi);
+  }
+}
+
+double PoreMigration::potential_mobility(double phi, double T) const {
+  return (1.0 - q_interpolation(phi)) * p_.xi * p_.diffusivity_vapor *
+         rho_vap_eq(T) / p_.gas_constant;
+}
+
+double PoreMigration::reference_diffusivity_rho() const {
+  return p_.reference_diffusivity_rho < 0.0
+             ? 0.5 * p_.xi * p_.diffusivity_vapor
+             : p_.reference_diffusivity_rho;
+}
+
+double PoreMigration::conductivity(double phi) const {
+  const double p = interpolation(phi);
+  return p * p_.kappa_s + (1.0 - p) * p_.kappa_g;
+}
+
+double PoreMigration::heat_capacity(double phi) const {
+  const double p = interpolation(phi);
+  return p * p_.cp_s + (1.0 - p) * p_.cp_g;
+}
+
+void* PoreMigration::guard_comm() const {
+  // At CALL TIME, on purpose: an un-set model resolves exactly what the
+  // pre-plumb path read, so the default behaviour is unchanged.
+  return (mpi_comm_ != nullptr) ? mpi_comm_ : Runtime::mpi_comm();
+}
+
+void PoreMigration::set_mpi_comm(void* mpi_comm) { mpi_comm_ = mpi_comm; }
+
+void PoreMigration::require_fields(const ConstFields& u,
+                                   const char* where) const {
+  if (u.size() != static_cast<std::size_t>(n_fields())) {
+    throw std::invalid_argument(
+        std::string("PoreMigration::") + where + ": expected " +
+        std::to_string(n_fields()) + " field(s), got " +
+        std::to_string(u.size()));
+  }
+}
+
+void PoreMigration::linear_symbol(int field, const SpectralGrid2D& grid,
+                                  Field<std::complex<double>>& L) const {
+  const double l_phi = -p_.mobility * lambda();
+  const double d_ref = reference_diffusivity_rho();
+  Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2),
+                       [&](Index3D ijk) {
+                         const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
+                         double s = 0.0;
+                         switch (field) {
+                           case 0:
+                             // M lambda lap phi, the implicit half of the
+                             // Allen-Cahn transport.
+                             s = l_phi * k2;
+                             break;
+                           case 1:
+                             // T is frozen in M-a, so it has no dynamics at
+                             // all -- neither a symbol nor a density.
+                             s = 0.0;
+                             break;
+                           case 2:
+                             // The reference half of div(M_psi grad psi); the
+                             // correction is in the pointwise density and in
+                             // the flux.
+                             s = -d_ref * k2;
+                             break;
+                           default:
+                             s = 0.0;
+                             break;
+                         }
+                         L.host(ijk.i, ijk.j, ijk.k) =
+                             std::complex<double>(s, 0.0);
+                       });
+}
+
+void PoreMigration::nonlinear_symbol(int field, const SpectralGrid2D&,
+                                     Field<std::complex<double>>& P) const {
+  // Every field carries its whole explicit term as a pointwise density: the
+  // variable-coefficient transport has become local (the flux hook) and the
+  // rest was local already.
+  (void)field;
+  Runtime::for_each_3d(P.extent(0), P.extent(1), P.extent(2),
+                       [&](Index3D ijk) {
+                         P.host(ijk.i, ijk.j, ijk.k) =
+                             std::complex<double>(1.0, 0.0);
+                       });
+}
+
+double PoreMigration::stabilization(int field) const {
+  return field == 0 ? p_.stabilization : 0.0;
+}
+
+void PoreMigration::bulk_density(const ConstFields& u,
+                                 Field<double>& out) const {
+  require_fields(u, "bulk_density");
+  Runtime::for_each_3d(out.extent(0), out.extent(1), out.extent(2),
+                       [&](Index3D ijk) {
+                         const double phi =
+                             u[0].get().host(ijk.i, ijk.j, ijk.k);
+                         out.host(ijk.i, ijk.j, ijk.k) = double_well(phi);
+                       });
+}
+
+double PoreMigration::gradient_coeff(int field) const {
+  return field == 0 ? lambda() : 0.0;
+}
+
+bool PoreMigration::conserves_mass(int field) const { return field == 2; }
+
+bool PoreMigration::has_flux(int field) const { return field == 2; }
+
+void PoreMigration::explicit_rhs(const ConstFields& u,
+                                 const Fields& N) const {
+  (void)u;
+  (void)N;
+  throw std::logic_error(
+      "PoreMigration: the framework called the derivative-free explicit_rhs, "
+      "but needs_gradients() is true");
+}
+
+void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
+                                 const Fields& N) const {
+  require_fields(u, "explicit_rhs");
+  const int nx = N[0].get().extent(0);
+  const int ny = N[0].get().extent(1);
+  const int nz = N[0].get().extent(2);
+  const double mobility = p_.mobility;
+  const double rhos = p_.rhos;
+  const double latent_scale = p_.xi * p_.rhos_tilde;
+  const double d_ref = reference_diffusivity_rho();
+
+  guarded_cells(nx, ny, nz, "the explicit right-hand side", guard_comm(),
+                [&](Index3D ijk) {
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[0].get().host(i, j, k);
+    const double T = u[1].get().host(i, j, k);
+    const double rho = u[2].get().host(i, j, k);
+    if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(rho)) {
+      throw std::runtime_error("a state value is not finite");
+    }
+    if (!(T > 0.0)) {
+      throw std::runtime_error("the temperature must be positive");
+    }
+    const double psi = psi_of(phi, rho, T);
+
+    // The order parameter. Sign derivation: the Allen-Cahn residual is
+    //   M d_t phi + [-M lambda lap phi + M W'] + M p' phase_change = 0
+    // with phase_change = -Delta rho (psi - psi_eq) T and Delta rho = rho_s
+    // (real_delta_rho = false). Moving the bracket to the right-hand side
+    // gives the density below.
+    const double rate_phi =
+        -mobility * double_well_prime(phi) +
+        mobility * interpolation_prime(phi) * rhos * T * (psi - psi_eq(T));
+    N[0].get().host(i, j, k) = rate_phi;
+
+    // The temperature is FROZEN in M-a: its density is identically zero (the
+    // caller supplies its initial profile).
+    N[1].get().host(i, j, k) = 0.0;
+
+    // The concentration: the reference half of the transport (the correction
+    // rides in the flux) plus SLOTH's latent source
+    // LatentConcentration(1, rhos_tilde, xi, ...) = p' xi rhos_tilde d_t phi.
+    //
+    // NOTE the lagged rate: SLOTH uses (phi - phi_old)/dt, which the Model
+    // interface cannot see, so the model uses the explicit rate it just
+    // assembled. With mobility = 0 the whole source vanishes, so the
+    // psi-diffusion gate is unaffected by the approximation.
+    //
+    // NOTE the two concentration scales, both inherited from SLOTH: the
+    // phase-change term above uses the PHYSICAL rho_s (SolidGas's
+    // solid_phase_concentration), while the latent source AND the constitutive
+    // law's solid branch (rho_eq/rho_of, i.e. ConcUpdate) use the SCALED
+    // rhos_tilde -- in SLOTH both Parameter objects share the key
+    // "solid_phase_concentration" and the concentration update receives the
+    // rhos_tilde one. That is a property of the reference formulation, not an
+    // inconsistency introduced here.
+    N[2].get().host(i, j, k) =
+        -d_ref * d.laplacian(2).host(i, j, k) +
+        interpolation_prime(phi) * latent_scale * rate_phi;
+  });
+}
+
+void PoreMigration::flux_density(const ConstFields& u,
+                                 const FieldDerivatives& d, Fields& J) const {
+  require_fields(u, "flux_density");
+  const int dim = d.dim;
+  if (dim < 1 || dim > 3) {
+    throw std::invalid_argument(
+        "PoreMigration::flux_density: the derivative view must carry 1 to 3 "
+        "axes");
+  }
+  if (J.size() !=
+      static_cast<std::size_t>(n_fields()) * static_cast<std::size_t>(dim)) {
+    throw std::invalid_argument(
+        "PoreMigration::flux_density: expected " +
+        std::to_string(n_fields() * dim) + " flux slabs, got " +
+        std::to_string(J.size()));
+  }
+
+  // The concentration's slabs only, at index 2 * dim + c: the layout is the
+  // FULL n_fields * dim set (Model::flux_density), so the index arithmetic
+  // uses the global field index, not a counter over the opting fields.
+  const int nx = J[static_cast<std::size_t>(2 * dim)].get().extent(0);
+  const int ny = J[static_cast<std::size_t>(2 * dim)].get().extent(1);
+  const int nz = J[static_cast<std::size_t>(2 * dim)].get().extent(2);
+
+  const Field<double>* grad_phi[3] = {nullptr, nullptr, nullptr};
+  const Field<double>* grad_T[3] = {nullptr, nullptr, nullptr};
+  const Field<double>* grad_rho[3] = {nullptr, nullptr, nullptr};
+  for (int c = 0; c < dim; ++c) {
+    grad_phi[c] = &d.d(0, c);
+    grad_T[c] = &d.d(1, c);
+    grad_rho[c] = &d.d(2, c);
+  }
+
+  // J_c = M_psi grad psi, with the chain rule
+  //   grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad T.
+  // All three partials matter; the kernel-vs-callable gate drops each term in
+  // turn and requires the flux to move by at least one percent.
+  guarded_cells(nx, ny, nz, "the concentration flux", guard_comm(),
+                [&](Index3D ijk) {
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[0].get().host(i, j, k);
+    const double T = u[1].get().host(i, j, k);
+    const double rho = u[2].get().host(i, j, k);
+    if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(rho)) {
+      throw std::runtime_error("a state value is not finite");
+    }
+    if (!(T > 0.0)) {
+      throw std::runtime_error("the temperature must be positive");
+    }
+    const double mobility = potential_mobility(phi, T);
+    const double d_rho = dpsi_drho(phi, T);
+    const double d_phi = dpsi_dphi(phi, rho, T);
+    const double d_T = dpsi_dT(phi, rho, T);
+    for (int c = 0; c < dim; ++c) {
+      J[static_cast<std::size_t>(2 * dim + c)].get().host(i, j, k) =
+          mobility * (d_rho * grad_rho[c]->host(i, j, k) +
+                      d_phi * grad_phi[c]->host(i, j, k) +
+                      d_T * grad_T[c]->host(i, j, k));
+    }
+  });
+}
+
+bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
+                                  Field<double>& out) const {
+  const bool want_psi = name == "psi";
+  const bool want_mu = name == "mu";
+  const bool want_T = name == "T";
+  const bool want_rho_eq = name == "rho_eq";
+  const bool want_chi = name == "chi";
+  const bool want_mobility = name == "M_psi";
+  if (!want_psi && !want_mu && !want_T && !want_rho_eq && !want_chi &&
+      !want_mobility) {
+    return false;
+  }
+  require_fields(u, "derived_field");
+  Runtime::for_each_3d(out.extent(0), out.extent(1), out.extent(2),
+                       [&](Index3D ijk) {
+                         const int i = ijk.i;
+                         const int j = ijk.j;
+                         const int k = ijk.k;
+                         const double phi = u[0].get().host(i, j, k);
+                         const double T = u[1].get().host(i, j, k);
+                         double value = 0.0;
+                         if (want_T) {
+                           value = T;
+                         } else if (want_rho_eq) {
+                           value = rho_eq(phi, T);
+                         } else if (want_chi) {
+                           value = susceptibility(phi, T);
+                         } else if (want_mobility) {
+                           value = potential_mobility(phi, T);
+                         } else {
+                           const double rho = u[2].get().host(i, j, k);
+                           const double psi = psi_of(phi, rho, T);
+                           value = want_psi ? psi : T * psi;
+                         }
+                         out.host(i, j, k) = value;
+                       });
+  return true;
+}
+
+std::string PoreMigration::name() const { return "pore_migration"; }
+
+}  // namespace alouette

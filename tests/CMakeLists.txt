@@ -519,6 +519,24 @@ alouette_add_pf_test(test_thermal_phase_field)
 add_test(NAME thermal.phase_field COMMAND test_thermal_phase_field)
 set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)
 
+# --- pore migration in UO2 (milestone M-a) -----------------------------------
+# The SLOTH/PoroMigration model re-expressed in the conserved concentration:
+# phi and rho evolve, T is frozen. Three serial gates on one binary: the
+# constitutive callables (the factory values, the rho <-> psi round trip, the
+# finite-difference partials, the refusals), the kernels against independently
+# transcribed closed forms with non-vacuity teeth on every chain-rule term of
+# the concentration flux, and the concentration diffusion in the frozen-phi
+# limit (the scheme's own factor to 1e-12 plus first-order convergence).
+add_executable(test_pore_migration test_pore_migration.cxx)
+target_link_libraries(test_pore_migration PRIVATE alouette_core)
+add_dependencies(test_pore_migration alouette_core)
+target_include_directories(test_pore_migration PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+foreach(gate IN ITEMS constitutive kernel_vs_callable psi_diffusion)
+  add_test(NAME pore_migration.${gate} COMMAND test_pore_migration ${gate})
+  set_tests_properties(pore_migration.${gate} PROPERTIES TIMEOUT 300)
+endforeach()
+
 # --- F02: the flux-divergence transport (audit 2026-10-18) -------------------
 # The model used to assemble div(alpha grad T) as the EXPANDED pointwise form
 # `alpha lap T + grad(alpha).grad T`, whose sampled products fold unresolved
