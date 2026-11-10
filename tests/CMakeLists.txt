@@ -537,6 +537,26 @@ foreach(gate IN ITEMS constitutive kernel_vs_callable psi_diffusion)
   set_tests_properties(pore_migration.${gate} PROPERTIES TIMEOUT 300)
 endforeach()
 
+# --- pore migration (milestone M-b): the coupled relaxation -----------------
+# Three serial gates on one binary, argv[1] selecting: the mass bookkeeping at
+# a smooth band-limited state (G3), the uniform state plus the flat laminate's
+# no-drift control and the interface energy on 320 and 448 (G4), and the
+# coupled linearisation at a well bottom with the barrier top as its positive
+# control. The state and dt choices are measured, not assumed: the explicit
+# double well bounds dt < 4.2e-3, and an interface at the factory thickness is
+# under-resolved enough that the dealiased state's constitutive image is the
+# dominant error (the test header and DESIGN_PORE_MIGRATION.md sections 9-11
+# record both).
+add_executable(test_pore_migration_relax test_pore_migration_relax.cxx)
+target_link_libraries(test_pore_migration_relax PRIVATE alouette_core)
+add_dependencies(test_pore_migration_relax alouette_core)
+target_include_directories(test_pore_migration_relax PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+foreach(gate IN ITEMS conservation equilibrium linearisation)
+  add_test(NAME pore_migration.${gate} COMMAND test_pore_migration_relax ${gate})
+  set_tests_properties(pore_migration.${gate} PROPERTIES TIMEOUT 600)
+endforeach()
+
 # --- F02: the flux-divergence transport (audit 2026-10-18) -------------------
 # The model used to assemble div(alpha grad T) as the EXPANDED pointwise form
 # `alpha lap T + grad(alpha).grad T`, whose sampled products fold unresolved
