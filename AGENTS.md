@@ -16,8 +16,9 @@ ceiling and its residual gaps) and `docs/AUDIT_FFT_AND_PHYSICS.md` (reproduced b
 FFT and physics conventions).
 
 Scope: Cahn–Hilliard, multi-phase grain growth (multi-OP Allen–Cahn), grand-potential
-(KKS/Plapp). Microstructure only, no fracture or damage. Steady thermal homogenization, then
-elastic. **Periodic BCs only.** 2D checked before 3D at every milestone.
+(KKS/Plapp), thermally driven pore migration (`PoreMigration`, SI units). Microstructure only,
+no fracture or damage. Steady thermal homogenization, then elastic. **Periodic BCs only.**
+2D checked before 3D at every milestone.
 
 ## Status
 
@@ -32,7 +33,10 @@ microstructure input (the Mérope path, pre-M5) is implemented, checked and boun
 the OPTIONAL MFront/MGIS interface) is implemented and checked (see "M5 (elastic homogenization
 + MGIS)" below and `docs/DESIGN_M5_ELASTICITY.md` §10). M6 (the microstructure →
 effective-properties pipeline) is implemented and checked (see "M6 (the pipeline)" below and
-`docs/DESIGN_M6_PIPELINE.md` §10). `ctest` is 188/188 in the default tree (the
+`docs/DESIGN_M6_PIPELINE.md` §10). The pore-migration port (CEA's `PoroMigration`
+`tests/ThermalCoupling/2D_amr/test1`, a hand-written `PoreMigration` model) is implemented for
+M-a through M-c and oracle-reviewed (see "Pore migration" below and
+`docs/DESIGN_PORE_MIGRATION.md`); M-d (evolving temperature) is open. `ctest` is 188/188 in the default tree (the
 two-phase default: the 135 base entries + the six M6 checks + the five 2026-10-18 audit-fix
 checks + the seven fission-gas checks (merged from `aagesen-uo2`) + the seven SLOTH-coupling
 checks, the S0 plumb pair `t.communicator_isolation`/`t.coordinated_refusal`, the S0 ABI pair
@@ -48,10 +52,13 @@ warnings under `-Wall -Wextra`, Doxygen warning-clean.
 Post-audit note (2026-11-10): the 188/188 and 194/194 counts above are the
 pre-audit totals at the 2026-11-09 baseline. After the A01-A12 closures, the
 P1 `mgis.collective_failure_*` checks and the `cli.fft_selection` regression,
-the final two-tree suites at the current post-fix working tree are 204/204
+the final two-tree suites at the post-fix working tree were 204/204
 default (138 serial + 66 mpi) and 216/216 MGIS (146 serial + 70 mpi), recorded
 in `docs/AUDIT_2026-11-09_RESOLUTION.md` and archived in
-`docs/evidence/audit_2026-11-09/final_postfix/`.
+`docs/evidence/audit_2026-11-09/final_postfix/`. After the pore-migration port
+(commits `1d27baf`..`8df2ba7`, 13 `pore_migration.*` entries) the default tree
+is **217/217** at `8df2ba7` (the MGIS tree has not been re-run since; do not
+quote a number for it).
 
 - **2026-11-09: the FFT backend default is r2c** (the Hermitian half spectrum,
   `docs/DESIGN_R2C.md`, commits `b88e7be` + `ba0291b`). `FftKind::R2C` halves the spectral
@@ -1303,6 +1310,61 @@ five-seat council review (2026-10-19) found a live bug that five checks missed, 
   window shows the coupled fields and the production budget, not growth,
   and the reference comparison is qualitative (their ctest is one bubble in
   a 600 x 224 nm half-cell). It has no checkpoint option on purpose.
+
+## Pore migration (`PoreMigration`, the CEA `PoroMigration` port)
+
+Hand-written `Model` class porting `PoroMigration/tests/ThermalCoupling/2D_amr/test1`
+(thermally driven UO2 pore migration, SI units). M-a..M-c implemented and oracle-reviewed
+(commits `1d27baf`, `2097308`, `d3de8b4`, `a4c6725`, `8df2ba7`; reviews ora-6/ora-7);
+**M-d (evolving temperature) is open**. The authority is `docs/DESIGN_PORE_MIGRATION.md`
+(§9 gate table, §11 open items); `docs/README.md` maps it.
+
+- **Files**: `include/alouette/models/PoreMigration.h` + `src/models/PoreMigration.cxx`;
+  CLI `pore_migration_run` (`src/cli/pore_migration_run.cxx`); Python `alouette.PoreMigration`
+  (`src/python/pore_migration.cxx`); example `examples/16_pore_migration` (C++ + `.py` mirror);
+  gates `pore_migration.*` (13 entries: `constitutive` incl. the clamp block,
+  `kernel_vs_callable`, `psi_diffusion`, `conservation`, `equilibrium`, `linearisation`,
+  `migration`, `transform`, `rank_invariance_{1,2,4}`, `cli`, `si_stability`).
+  Run them with `ctest --test-dir build -R pore_migration --output-on-failure`.
+- **Fields**: `phi` (non-conserved), `T` (frozen in M-a..M-c, field 1 with `L=N=0`, a single
+  periodic sine carried as the IC), `rho` (conserved, flux-divergence hook). `psi` is
+  recovered algebraically (`psi_of`), never evolved.
+- **The faithful transform** (load-bearing; two review rounds got it wrong before it was
+  right): the reference evolves `C d_t psi + b d_t phi = div(M_psi grad psi)` with
+  `C = T chi`, `b = p' xi rhos_tilde`; the law is `rho = rho_eq + C (psi - psi_eq)`, so the
+  port evolves `d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi` where `rho_phi` is the
+  FULL fixed-`psi` derivative `rho_eq_phi + C_phi (psi - psi_eq)`, exposed as the callable
+  `PoreMigration::rho_phi(phi, rho, T)` with `dpsi_dphi = -rho_phi/(T chi)` (one source of
+  truth). The source's rate is the continuum one, `N[0] + M lambda lap(phi)` (N[0] omits the
+  Laplacian; it lives in the implicit symbol). `pore_migration.transform` reconstructs
+  `d_t psi = dpsi_drho d_t rho + dpsi_dphi d_t phi` and pins the composition pointwise.
+  Keeping `b` (not `rho_phi`) as the latent coefficient is the FAITHFUL choice: total `rho`
+  is then not exactly conserved when `b != rho_phi`.
+- **Clamps**: the constitutive law (`rho_eq`/`psi_of`/`chi`/`rho_eq_phi`) uses clamped `p`
+  (SLOTH's Susceptibility.hpp); `potential_mobility` clamps `q` to [0,1]
+  (PotentialMobility.hpp:113) so `M_psi` never goes negative for `phi > 1`; the dynamics
+  (`W'`, `p'` in the AC force and in `b`) keep the unclamped polynomials. Nothing changes
+  inside [0,1].
+- **`rhos` vs `rhos_tilde`**: the law's solid branch uses `rhos_tilde` (SLOTH's shared
+  `solid_phase_concentration` key collision); the physical `rhos = 3.91e4` enters only the
+  AC SolidGas force.
+- **SI drivers are pinned at `dt = 1e-12 s`, 4 substeps, 40 steps, default grid 320x640**:
+  the residual refusal is a FIXED-TIME IC transient (~1.3e-10 s at 320x640, `eps/dx = 3.2`),
+  independent of `dt` and substep count — not a step bound, and substepping does not widen
+  the window. SLOTH's reference runs implicit Newton at `dt = 1e-9 s`, so the integrators
+  legitimately differ; do not "fix" this by adding substeps. The example is a machinery
+  demonstration, not a validation.
+- **Linearisation facts** (pinned): the fixed-`rho` self-relaxation at the gas well is
+  `-220.74` (the restoring sign pin); the coupled `N_phi = 0` equilibrium has trace
+  `+393.60` — a nonhyperbolic unstable equilibrium that is a property of the faithful
+  formulation (phase-force derivative `M p'' rho_s T (psi-psi_eq)`), recorded as a
+  documented GOLD pin, not a defect. `det J = f (j00 s_rho - j01 s_phi)` is structurally
+  zero only at stationary states.
+- **Dealiasing**: the pre-registered 2% filter band on `pore_migration.migration` is
+  RETRACTED (measured 15.3% under the full `rho_phi`: the off-equilibrium
+  `T (psi-psi_eq) chi_phi` term amplifies the filter's interface error ~200x); the gate pins
+  filter-independent direction + a 50% order-of-magnitude bound (a post-review replacement
+  criterion, not pre-registered) and records the sensitivity.
 
 ## Benchmarks (`benchmarks/`, separate from the checks in `tests/`)
 
