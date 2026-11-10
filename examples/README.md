@@ -57,6 +57,7 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 13 | [mechanics_cell](13_mechanics_cell/README.md) | (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | (deferred, D14, see below) |
 | 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline: `lambda*(t)` and `C*` from the same snapshots, the composite-voxel laminate rule, and the two-run checkpoint form | `effective_properties.py` |
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget, the honest mapping to the SLOTH test1 reference | `fission_gas.py` |
+| 16 | [pore_migration](16_pore_migration/README.md) | `PoreMigration` (hand-written) | thermally driven pore migration in SI: a frozen periodic `T0(y)`, the periodisation of Dirichlet boundary data, derived `psi`/`mu`/`rho_eq`/`chi`/`M_psi`, and the pore centroid against `v*` | `pore_migration.py` |
 
 ## Build and run
 
@@ -121,10 +122,10 @@ ICs live on the GLOBAL `(Nz, Ny, Nx)` grid). The API is documented in
 
 ## Conventions the examples assume
 
-**Units.** The examples are nondimensional except `15_fission_gas`, which is
-SI: the fission-gas material coefficients are quoted in SI and the point of
-that example is the application case. Its README states the provenance of
-every number.
+**Units.** The examples are nondimensional except `15_fission_gas` and
+`16_pore_migration`, which are SI: the material coefficients are quoted in SI
+and the point of those examples is the application case. Their READMEs state
+the provenance of every number.
 
 * **Non-dimensional units.** `f` and `kappa` carry no units; real units are a
   prerequisite for the application layer.

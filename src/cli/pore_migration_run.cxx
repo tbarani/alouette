@@ -1,0 +1,601 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file pore_migration_run.cxx
+ * \brief The `pore_migration_run` CLI command (the M-c front end,
+ *        docs/DESIGN_PORE_MIGRATION.md section 10).
+ * \author Tommaso Barani
+ */
+
+#include "alouette/core/Runtime.h"
+#include "alouette/core/SpectralGrid.h"
+#include "alouette/io/Output.h"
+#include "alouette/models/PoreMigration.h"
+#include "alouette/time/StabilizedSemiImplicit.h"
+
+#include <nlohmann/json.hpp>
+
+#include <mpi.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+/// pi as a named constant: M_PI is not defined under strict -std=c++20.
+constexpr double kPi = 3.141592653589793238462643383279502884;
+
+/// The SI box of the SLOTH reference run (section 6: lx = ly = 1e-4 m).
+constexpr double kDefaultBoxLength = 1.0e-4;
+/// The design's 320 x 320 smoke grid (section 6: eps/dx = 3.2 at
+/// eps = 1e-6 m). The 320 x 640 production grid is a flag away.
+constexpr int kDefaultNx = 320;
+constexpr int kDefaultNy = 320;
+/**
+ * \brief The default pore radius as a fraction of the shorter box side.
+ *
+ * Section 5 item 3's geometry: a centred pore with `2R = L/2`, which leaves
+ * one pore radius of solid collar between the pore and its periodic image.
+ */
+constexpr double kDefaultRadiusFraction = 0.25;
+/**
+ * \brief The largest admissible pore diameter as a fraction of the shorter
+ *        box side.
+ *
+ * The collar rule of section 5 item 3: `2R <= L/2`. A longer diameter puts the
+ * pore's periodic image inside the collar, and every diagnostic that reads a
+ * finite-size effect would then measure the lattice, not the physics.
+ */
+constexpr double kMaxDiameterFraction = 0.5;
+/// A relative slack on the collar bound, so the design's boundary case
+/// (`2R` exactly `L/2`) is legal despite the rounding in `lx`'s JSON value.
+constexpr double kGeometrySlack = 1.0e-12;
+
+/// The reference step of section 7: `dt = 1e-9 s` with four substeps is the
+/// SLOTH configuration that brings the explicit `phi`-`rho` mode inside the
+/// Euler bound.
+constexpr double kDefaultDt = 1.0e-9;
+constexpr int kDefaultSubsteps = 4;
+constexpr long kDefaultSteps = 100;
+constexpr long kDefaultSnapshotEvery = 0;
+constexpr const char* kDefaultOutDir = "out";
+constexpr const char* kDefaultLabel = "pore_migration";
+
+/// The tanh profile's steepness: `phi = (1/2)(1 + tanh(2 (r - R)/eps))` is the
+/// exact equilibrium interface of the ported `(lambda, omega)` pair (D-4), so
+/// the initial state is a relaxed interface and not a square well.
+constexpr double kProfileSteepness = 2.0;
+
+/// Refuse an unknown key: the config contract refuses at every level.
+void require_known(const nlohmann::json& object, const char* const* keys,
+                   std::size_t count, const char* where) {
+  for (auto it = object.begin(); it != object.end(); ++it) {
+    bool known = false;
+    for (std::size_t k = 0; k < count; ++k)
+      if (it.key() == keys[k]) known = true;
+    if (!known) {
+      throw std::invalid_argument(std::string(where) + ": unknown key '" +
+                                  it.key() + "'");
+    }
+  }
+}
+
+/**
+ * \brief Parse a WHOLE string as a `long`, refusing anything but an integer.
+ *
+ * `std::strtol` consumes a prefix and leaves the rest, and `std::atol` hides
+ * that: `--steps garbage` would quietly be 0. Here the end pointer must land
+ * on the terminating NUL, `errno` must not be `ERANGE`, and an empty string is
+ * refused. The refusal is an `invalid_argument`, i.e. exit 2 with the flag's
+ * name on stderr (the `fission_gas_run` contract).
+ *
+ * \param text The value token as typed.
+ * \param flag The flag it came from, for the message.
+ * \return The parsed value.
+ * \throws std::invalid_argument If the token is not one complete integer or
+ *         does not fit in a `long`.
+ */
+long parse_long(const std::string& text, const char* flag) {
+  errno = 0;
+  char* end = nullptr;
+  const long value = std::strtol(text.c_str(), &end, 10);
+  if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE) {
+    throw std::invalid_argument(std::string(flag) +
+                                ": expected an integer, got '" + text + "'");
+  }
+  return value;
+}
+
+/**
+ * \brief Parse a WHOLE string as an `int`, with the representable range
+ *        checked.
+ *
+ * \param text The value token as typed.
+ * \param flag The flag it came from, for the message.
+ * \return The parsed value.
+ * \throws std::invalid_argument If `parse_long` refuses the token or the
+ *         value is outside the `int` range.
+ */
+int parse_int(const std::string& text, const char* flag) {
+  const long value = parse_long(text, flag);
+  if (value < static_cast<long>(std::numeric_limits<int>::min()) ||
+      value > static_cast<long>(std::numeric_limits<int>::max())) {
+    throw std::invalid_argument(std::string(flag) + ": value '" + text +
+                                "' is outside the int range");
+  }
+  return static_cast<int>(value);
+}
+
+/**
+ * \brief Parse a WHOLE string as a `double`, refusing anything but a number.
+ *
+ * The `std::strtod` end pointer must land on the terminating NUL and `errno`
+ * must not be `ERANGE`: `--dt garbage` is a usage error, never a silent 0.
+ * `nan` and `inf` parse here and are refused by `validate()` with the same
+ * exit 2, which keeps the finiteness rule in one place.
+ *
+ * \param text The value token as typed.
+ * \param flag The flag it came from, for the message.
+ * \return The parsed value.
+ * \throws std::invalid_argument If the token is not one complete number or
+ *         overflows a `double`.
+ */
+double parse_double(const std::string& text, const char* flag) {
+  errno = 0;
+  char* end = nullptr;
+  const double value = std::strtod(text.c_str(), &end);
+  if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE) {
+    throw std::invalid_argument(std::string(flag) +
+                                ": expected a number, got '" + text + "'");
+  }
+  return value;
+}
+
+/// The resolved run configuration: the flat params JSON, CLI flags applied.
+struct RunConfig {
+  int nx{kDefaultNx};
+  int ny{kDefaultNy};
+  double lx{kDefaultBoxLength};
+  double ly{kDefaultBoxLength};
+  double radius{kDefaultRadiusFraction * kDefaultBoxLength};
+  double center_x{0.5 * kDefaultBoxLength};
+  double center_y{0.5 * kDefaultBoxLength};
+  alouette::PoreMigrationParams params{
+      alouette::PoreMigration::sloth_parameters()};
+  long steps{kDefaultSteps};
+  double dt{kDefaultDt};
+  int substeps{kDefaultSubsteps};
+  long snapshot_every{kDefaultSnapshotEvery};
+  std::string out{kDefaultOutDir};
+};
+
+/// Read the flat params JSON: sloth_parameters()'s defaults, overridden key by
+/// key.
+RunConfig read_config(const std::string& path) {
+  std::ifstream in(path);
+  if (!in) {
+    throw std::invalid_argument("cannot open the params JSON '" + path + "'");
+  }
+  nlohmann::json spec;
+  in >> spec;
+  if (!spec.is_object()) {
+    throw std::invalid_argument("the params JSON must be a JSON object");
+  }
+  static const char* kKeys[] = {
+      "nx",                "ny",             "lx",
+      "ly",                "radius",         "center_x",
+      "center_y",          "thickness",      "sigma",
+      "mobility",          "rhos",           "rhos_tilde",
+      "diffusivity_vapor", "xi",             "curvature_ratio",
+      "p0",                "evap_enthalpy",  "temp_ref",
+      "grad_temp",         "kappa_s",        "kappa_g",
+      "cp_s",              "cp_g",           "steps",
+      "dt",                "substeps",       "snapshot_every",
+      "out"};
+  require_known(spec, kKeys, sizeof(kKeys) / sizeof(kKeys[0]),
+                "the params JSON");
+
+  RunConfig c;
+  if (spec.contains("nx")) c.nx = spec.at("nx").get<int>();
+  if (spec.contains("ny")) c.ny = spec.at("ny").get<int>();
+  if (spec.contains("lx")) c.lx = spec.at("lx").get<double>();
+  if (spec.contains("ly")) c.ly = spec.at("ly").get<double>();
+  // The geometry defaults FOLLOW the box, so these three are resolved after
+  // lx and ly: a 2e-5 x 4e-5 box gets a 5e-6 pore without extra keys.
+  if (spec.contains("radius")) {
+    c.radius = spec.at("radius").get<double>();
+  } else {
+    c.radius = kDefaultRadiusFraction * std::min(c.lx, c.ly);
+  }
+  c.center_x = spec.contains("center_x") ? spec.at("center_x").get<double>()
+                                         : 0.5 * c.lx;
+  c.center_y = spec.contains("center_y") ? spec.at("center_y").get<double>()
+                                         : 0.5 * c.ly;
+
+  // The model parameters (the PoreMigrationParams names of the header).
+  alouette::PoreMigrationParams& p = c.params;
+  const auto take = [&spec](const char* key, double& target) {
+    if (spec.contains(key)) target = spec.at(key).get<double>();
+  };
+  take("thickness", p.thickness);
+  take("sigma", p.sigma);
+  take("mobility", p.mobility);
+  take("rhos", p.rhos);
+  take("rhos_tilde", p.rhos_tilde);
+  take("diffusivity_vapor", p.diffusivity_vapor);
+  take("xi", p.xi);
+  take("curvature_ratio", p.curvature_ratio);
+  take("p0", p.p0);
+  take("evap_enthalpy", p.evap_enthalpy);
+  take("temp_ref", p.temp_ref);
+  take("grad_temp", p.grad_temp);
+  take("kappa_s", p.kappa_s);
+  take("kappa_g", p.kappa_g);
+  take("cp_s", p.cp_s);
+  take("cp_g", p.cp_g);
+
+  // The run keys.
+  if (spec.contains("steps")) c.steps = spec.at("steps").get<long>();
+  if (spec.contains("dt")) c.dt = spec.at("dt").get<double>();
+  if (spec.contains("substeps")) c.substeps = spec.at("substeps").get<int>();
+  if (spec.contains("snapshot_every")) {
+    c.snapshot_every = spec.at("snapshot_every").get<long>();
+  }
+  if (spec.contains("out")) c.out = spec.at("out").get<std::string>();
+  return c;
+}
+
+/// Refuse a configuration the run cannot mean, before any grid is built.
+void validate(const RunConfig& c) {
+  if (c.nx < 2 || c.ny < 2) {
+    throw std::invalid_argument("nx and ny must be at least 2");
+  }
+  if (!(c.lx > 0.0) || !std::isfinite(c.lx) || !(c.ly > 0.0) ||
+      !std::isfinite(c.ly)) {
+    throw std::invalid_argument("lx and ly must be positive and finite");
+  }
+  const double shortest = std::min(c.lx, c.ly);
+  if (!(c.radius > 0.0) || !std::isfinite(c.radius) ||
+      2.0 * c.radius >
+          kMaxDiameterFraction * shortest * (1.0 + kGeometrySlack)) {
+    throw std::invalid_argument(
+        "radius must be positive with 2 radius <= min(lx, ly)/2 (the collar "
+        "rule of docs/DESIGN_PORE_MIGRATION.md section 5)");
+  }
+  if (!std::isfinite(c.center_x) || !std::isfinite(c.center_y)) {
+    throw std::invalid_argument("center_x and center_y must be finite");
+  }
+  // The pore must sit INSIDE the box with one radius of solid collar between
+  // it and each face (which is also the periodic image across that face).
+  // The default centred pore with 2R = min(lx, ly)/2 is the tight legal case
+  // (slack on the comparison absorbs the rounding of a JSON box length).
+  // Anything further out would wrap: the run would compute a pore split
+  // across the seam, and every diagnostic would silently measure the wrong
+  // object.
+  const double collar = 2.0 * c.radius;
+  const double slack_x = kGeometrySlack * c.lx;
+  const double slack_y = kGeometrySlack * c.ly;
+  if (c.center_x < collar - slack_x || c.center_x > c.lx - collar + slack_x) {
+    std::ostringstream message;
+    message << "center_x = " << c.center_x
+            << " m leaves less than one radius of collar between the pore and "
+               "the periodic boundary: need 2 radius <= center_x <= lx - 2 "
+               "radius (radius = "
+            << c.radius << " m, lx = " << c.lx << " m)";
+    throw std::invalid_argument(message.str());
+  }
+  if (c.center_y < collar - slack_y || c.center_y > c.ly - collar + slack_y) {
+    std::ostringstream message;
+    message << "center_y = " << c.center_y
+            << " m leaves less than one radius of collar between the pore and "
+               "the periodic boundary: need 2 radius <= center_y <= ly - 2 "
+               "radius (radius = "
+            << c.radius << " m, ly = " << c.ly << " m)";
+    throw std::invalid_argument(message.str());
+  }
+  if (c.steps < 0) {
+    throw std::invalid_argument("steps must be non-negative");
+  }
+  if (!(c.dt > 0.0) || !std::isfinite(c.dt)) {
+    throw std::invalid_argument("dt must be positive and finite");
+  }
+  if (c.substeps < 1) {
+    throw std::invalid_argument("substeps must be at least 1");
+  }
+  if (c.snapshot_every < 0) {
+    throw std::invalid_argument("snapshot_every must be non-negative");
+  }
+}
+
+/// Lay the initial state down over the LOCAL slabs, with GLOBAL coordinates.
+///
+/// The position is the NODE coordinate `((x0 + i) dx, (y0 + j) dy)`: the
+/// GLOBAL index times the spacing, with no half-cell offset. That is the
+/// convention the centroid diagnostic below and `examples/16_pore_migration`
+/// use; the box's centred pore sits exactly on a node for an even `nx`/`ny`,
+/// so the discretised initial pore is exactly symmetric.
+///
+/// `phi` is the relaxed tanh profile (1 in the solid, 0 in the pore),
+/// `T` is the frozen periodic profile
+/// `T0(y) = T_ref - (dT/2) sin(2 pi (y - Ly/2)/Ly)` with `dT = gradT Ly/pi`,
+/// so that `dT0/dy = -gradT` at the pore centre, and `rho = rho_eq(phi, T0)`,
+/// which makes `psi = psi_eq` pointwise to roundoff and starts the run at the
+/// reference's state rather than a transient.
+void init_state(alouette::StabilizedSemiImplicit& solver,
+                const alouette::PoreMigration& model, const RunConfig& c) {
+  const alouette::SpectralGrid& g = solver.grid();
+  const int x0 = solver.local_x0();
+  const int y0 = solver.local_y0();
+  alouette::Field<double>& phi = solver.field(0);
+  alouette::Field<double>& temperature = solver.field(1);
+  alouette::Field<double>& rho = solver.field(2);
+  const double eps = model.params().thickness;
+  // dT = gradT Ly/pi makes the centre slope exactly -gradT.
+  const double drop = model.params().grad_temp * g.Ly / kPi;
+  for (int j = 0; j < phi.extent(1); ++j) {
+    const double y = g.dy * static_cast<double>(y0 + j);
+    const double t0 =
+        model.params().temp_ref -
+        0.5 * drop * std::sin(2.0 * kPi * (y - 0.5 * g.Ly) / g.Ly);
+    for (int i = 0; i < phi.extent(0); ++i) {
+      const double x = g.dx * static_cast<double>(x0 + i);
+      const double r = std::hypot(x - c.center_x, y - c.center_y);
+      const double profile =
+          0.5 * (1.0 + std::tanh(kProfileSteepness * (r - c.radius) / eps));
+      phi.host(i, j) = profile;
+      temperature.host(i, j) = t0;
+      rho.host(i, j) = model.rho_eq(profile, t0);
+    }
+  }
+}
+
+/// The global sum of a per-rank contribution (house rule 8: a collective, so
+/// every rank must call it).
+double global_sum(double local) {
+  double total = 0.0;
+  MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  return total;
+}
+
+void usage() {
+  std::fprintf(
+      stderr,
+      "usage: alouette pore_migration_run --params <json> [--steps N] "
+      "[--dt dt] [--substeps n]\n"
+      "                                   [--out dir] [--snapshot-every N]\n"
+      "  optional: --fft c2c|r2c  (transform kind, default r2c)\n");
+}
+
+}  // namespace
+
+/**
+ * \brief The pore_migration_run command entry point (owns its Runtime
+ *        init/finalize; main.cxx dispatches here before its own init).
+ * \param argc Argument count.
+ * \param argv Argument vector.
+ * \return 0 on success, 2 on a usage or configuration error, 1 on a failed
+ *         run.
+ */
+int pore_migration_run_main(int argc, char** argv) {
+  alouette::Runtime::init(argc, argv);
+  int rc = 0;
+  try {
+    std::string params_json;
+    std::optional<long> steps;
+    std::optional<double> dt;
+    std::optional<int> substeps;
+    std::optional<std::string> out_dir;
+    std::optional<long> snap_every;
+    std::string fft_name = "r2c";
+
+    for (int k = 1; k < argc; ++k) {
+      const std::string arg = argv[k];
+      auto next = [&](const char* name) -> std::string {
+        if (k + 1 >= argc) {
+          throw std::invalid_argument(std::string("missing value for ") +
+                                      name);
+        }
+        return argv[++k];
+      };
+      if (arg == "pore_migration_run") {
+        // already the command
+      } else if (arg == "--params") {
+        params_json = next("--params");
+      } else if (arg == "--steps") {
+        steps = parse_long(next("--steps"), "--steps");
+      } else if (arg == "--dt") {
+        dt = parse_double(next("--dt"), "--dt");
+      } else if (arg == "--substeps") {
+        substeps = parse_int(next("--substeps"), "--substeps");
+      } else if (arg == "--out") {
+        out_dir = next("--out");
+      } else if (arg == "--snapshot-every") {
+        snap_every = parse_long(next("--snapshot-every"), "--snapshot-every");
+      } else if (arg == "--fft") {
+        fft_name = next("--fft");
+      } else {
+        throw std::invalid_argument("unknown argument '" + arg + "'");
+      }
+    }
+    if (params_json.empty()) {
+      usage();
+      alouette::Runtime::finalize();
+      return 2;
+    }
+
+    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
+    // unknown value is refused before any grid or model is built.
+    alouette::FftKind fft_kind = alouette::FftKind::R2C;
+    if (fft_name == "c2c") {
+      fft_kind = alouette::FftKind::C2C;
+    } else if (fft_name != "r2c") {
+      throw std::invalid_argument("unknown --fft value '" + fft_name +
+                                  "' (expected c2c or r2c)");
+    }
+
+    RunConfig cfg = read_config(params_json);
+    // The command line overrides the JSON's run keys.
+    if (steps) cfg.steps = *steps;
+    if (dt) cfg.dt = *dt;
+    if (substeps) cfg.substeps = *substeps;
+    if (out_dir) cfg.out = *out_dir;
+    if (snap_every) cfg.snapshot_every = *snap_every;
+    validate(cfg);
+
+    // 2D by construction: Nz = 1, so the two-argument Field::host(i, j) is the
+    // legal form the port's M-c scope names (docs/DESIGN_PORE_MIGRATION.md 11
+    // item 4). A 3D run is M-d's, with its own design paragraph.
+    alouette::SpectralGrid grid(cfg.nx, cfg.ny, 1, cfg.lx, cfg.ly, 1.0);
+    const alouette::PoreMigration model(cfg.params);
+    alouette::StabilizedSemiImplicit solver(grid, model, cfg.dt, nullptr,
+                                            fft_kind);
+    solver.set_substeps(cfg.substeps);
+    init_state(solver, model, cfg);
+
+    int rank = 0;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    if (rank == 0) {
+      std::printf("alouette pore_migration_run: grid=%dx%d dt=%g steps=%ld "
+                  "substeps=%d\n",
+                  cfg.nx, cfg.ny, cfg.dt, cfg.steps, cfg.substeps);
+      std::printf("  box             = %g x %g m\n", cfg.lx, cfg.ly);
+      std::printf("  pore            = R=%g m at (%g, %g) m\n", cfg.radius,
+                  cfg.center_x, cfg.center_y);
+      std::printf("  interface       = eps=%g m, eps/dy=%.2f, eps/dx=%.2f\n",
+                  model.params().thickness, model.params().thickness / grid.dy,
+                  model.params().thickness / grid.dx);
+      std::printf("  T profile       = %g K - (%g K) sin(2 pi (y - Ly/2)/Ly)\n",
+                  model.params().temp_ref,
+                  0.5 * model.params().grad_temp * cfg.ly / kPi);
+    }
+
+    // One series, every field and every derived field in one frame. The
+    // derived keys are the model's (`psi`, `mu`, `rho_eq`, `chi`, `M_psi`);
+    // `T` is already the real field 1, so it is not repeated as a derived one.
+    // The views outlive the series: add_derived BORROWS them (Output.h).
+    alouette::ConstFields derived_views;
+    for (int a = 0; a < solver.n_fields(); ++a) {
+      derived_views.push_back(std::cref(solver.field(a)));
+    }
+    alouette::OutputSeries series(cfg.out, kDefaultLabel,
+                                  alouette::output_grid(solver.grid()),
+                                  alouette::Runtime::mpi_comm());
+    series.add("phi", solver.field(0));
+    series.add("T", solver.field(1));
+    series.add("rho", solver.field(2));
+    for (const char* derived : {"psi", "mu", "rho_eq", "chi", "M_psi"}) {
+      const alouette::Field<double>& f0 = solver.field(0);
+      alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
+                                    f0.extent(2));
+      // Ask the model first: a name it does not answer to must not become an
+      // empty array in every frame.
+      if (model.derived_field(derived, derived_views, probe)) {
+        series.add_derived(derived, model, derived_views);
+      }
+    }
+
+    for (long n = 0; n < cfg.steps; ++n) {
+      solver.step();
+      if (cfg.snapshot_every > 0 && (n + 1) % cfg.snapshot_every == 0) {
+        series.write(solver.time());
+      }
+    }
+
+    // Report. Every collective here (lyapunov and the per-field means) runs on
+    // ALL ranks; only the printing is rank-0 guarded (house rule 8).
+    const double interface_energy = solver.lyapunov();
+    // phi, T, rho, in the model's fixed field layout.
+    std::vector<double> means(static_cast<std::size_t>(solver.n_fields()), 0.0);
+    for (int a = 0; a < solver.n_fields(); ++a) {
+      double local_sum = 0.0;
+      const alouette::Field<double>& f = solver.field(a);
+      for (int j = 0; j < f.extent(1); ++j)
+        for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j);
+      means[a] = global_sum(local_sum) /
+                 (static_cast<double>(cfg.nx) * static_cast<double>(cfg.ny));
+    }
+
+    // The pore's centroid, weight w = 1 - phi (the gas fraction). NODE
+    // coordinates, `(x0 + i) dx` and `(y0 + j) dy`: the SAME convention
+    // init_state lays the pore down with (and the example's pore_centroid).
+    // The seam node of each periodic axis (global index 0) is weighted at
+    // `L/2`, the composite-trapezoidal rule: weighting it at 0 alone biases
+    // that axis's first moment by `-(L/2) w(0)`, which is the example's
+    // measured 1.055e-6 relative drift. On the symmetric initial state the
+    // rule returns the geometric centre exactly.
+    double local_w = 0.0;
+    double local_wx = 0.0;
+    double local_wy = 0.0;
+    {
+      const alouette::Field<double>& phi = solver.field(0);
+      const alouette::SpectralGrid& g = solver.grid();
+      const int x0 = solver.local_x0();
+      const int y0 = solver.local_y0();
+      for (int j = 0; j < phi.extent(1); ++j) {
+        const int gj = y0 + j;
+        const double y =
+            (gj == 0) ? 0.5 * g.Ly : static_cast<double>(gj) * g.dy;
+        for (int i = 0; i < phi.extent(0); ++i) {
+          const int gi = x0 + i;
+          const double x =
+              (gi == 0) ? 0.5 * g.Lx : static_cast<double>(gi) * g.dx;
+          const double w = 1.0 - phi.host(i, j);
+          local_w += w;
+          local_wx += w * x;
+          local_wy += w * y;
+        }
+      }
+    }
+    const double pore_weight = global_sum(local_w);
+    const double pore_x = global_sum(local_wx);
+    const double pore_y = global_sum(local_wy);
+
+    if (rank == 0) {
+      std::printf("  t final        = %.12g s\n", solver.time());
+      std::printf("  mean phi       = %.12g\n", means[0]);
+      std::printf("  mean T         = %.12g K\n", means[1]);
+      std::printf("  mean rho       = %.12g mol/m^3\n", means[2]);
+      if (pore_weight > 0.0) {
+        std::printf("  pore centroid  = (%.12g, %.12g) m\n",
+                    pore_x / pore_weight, pore_y / pore_weight);
+        std::printf("  pore fraction  = %.12g\n",
+                    pore_weight / (static_cast<double>(cfg.nx) *
+                                   static_cast<double>(cfg.ny)));
+      } else {
+        std::printf("  pore centroid  = undefined (an empty pore)\n");
+      }
+      std::printf("  F interface    = %.12g J/m (2D, per unit thickness)\n",
+                  interface_energy);
+      std::printf("  output         = %s\n", series.collector_path().c_str());
+    }
+  } catch (const std::invalid_argument& e) {
+    // A config/usage error is exit 2, like the rest of the CLI, with the
+    // usage text (main.cxx's own invalid_argument catch does the same).
+    std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
+    usage();
+    rc = 2;
+  } catch (const nlohmann::json::exception& e) {
+    // A malformed value in the params JSON is the user's config, not a failed
+    // run: the same exit 2 as an unknown key.
+    std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
+    rc = 2;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
+    rc = 1;
+  }
+  alouette::Runtime::finalize();
+  return rc;
+}

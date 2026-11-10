@@ -80,6 +80,16 @@ Thermo nondim_thermo() {
 double p_of(double phi) { return phi * phi * phi * (6.0 * phi * phi - 15.0 * phi + 10.0); }
 double pp_of(double phi) { return 30.0 * phi * phi * (1.0 - phi) * (1.0 - phi); }
 double ppp_of(double phi) { return 60.0 * phi * (1.0 - phi) * (1.0 - 2.0 * phi); }
+/// The CONSTITUTIVE solid fraction: p clamped to [0, 1] (SLOTH's
+/// Susceptibility.hpp clamp; see PoreMigration::interpolation_clamped).
+double p_clamped_of(double phi) {
+  return std::min(1.0, std::max(0.0, p_of(phi)));
+}
+/// d p_clamped/d phi: the unclamped derivative inside (0, 1), zero outside
+/// (the clamped law is flat there).
+double pp_clamped_of(double phi) {
+  return (phi > 0.0 && phi < 1.0) ? pp_of(phi) : 0.0;
+}
 
 double rv_of(const Thermo& c, double T) {
   const double RT = c.R * T;
@@ -98,27 +108,30 @@ double psi_eq_of(const Thermo& c, double T) {
                                (kTwoPi * molecular_mass * boltzmann * T)));
 }
 double chi_of(const Thermo& c, double phi, double T) {
-  return p_of(phi) / as_of(c, T) + (1.0 - p_of(phi)) / av_of(c, T);
+  return p_clamped_of(phi) / as_of(c, T) +
+         (1.0 - p_clamped_of(phi)) / av_of(c, T);
 }
 double rho_eq_of(const Thermo& c, double phi, double T) {
-  return p_of(phi) * c.rhos_tilde + (1.0 - p_of(phi)) * rv_of(c, T);
+  return p_clamped_of(phi) * c.rhos_tilde +
+         (1.0 - p_clamped_of(phi)) * rv_of(c, T);
 }
 double drho_eq_dphi_of(const Thermo& c, double phi, double T) {
-  return pp_of(phi) * (c.rhos_tilde - rv_of(c, T));
+  return pp_clamped_of(phi) * (c.rhos_tilde - rv_of(c, T));
 }
 double drho_eq_dT_of(const Thermo& c, double phi, double T) {
-  return (1.0 - p_of(phi)) * drv_of(c, T);
+  return (1.0 - p_clamped_of(phi)) * drv_of(c, T);
 }
 double d_inv_av_of(const Thermo& c, double T) {
   return rv_of(c, T) / c.R *
          (c.dH / (c.R * T * T * T) - 2.0 / (T * T));
 }
 double dchi_dphi_of(const Thermo& c, double phi, double T) {
-  return pp_of(phi) * (1.0 / as_of(c, T) - 1.0 / av_of(c, T));
+  return pp_clamped_of(phi) * (1.0 / as_of(c, T) - 1.0 / av_of(c, T));
 }
 double dchi_dT_of(const Thermo& c, double phi, double T) {
   const double d_inv = d_inv_av_of(c, T);
-  return p_of(phi) * d_inv / c.k + (1.0 - p_of(phi)) * d_inv;
+  return p_clamped_of(phi) * d_inv / c.k +
+         (1.0 - p_clamped_of(phi)) * d_inv;
 }
 double psi_of_test(const Thermo& c, double phi, double rho, double T) {
   return psi_eq_of(c, T) +
@@ -152,6 +165,10 @@ double mobility_of_test(const Thermo& c, double phi, double T, double xi,
   } else {
     q = p_of(phi);
   }
+  // SLOTH's PotentialMobility.hpp:113 clamps q to [0, 1]; the model's
+  // potential_mobility does the same, so an unclamped q > 1 (phi > 1) cannot
+  // make M_psi negative.
+  q = std::min(1.0, std::max(0.0, q));
   return (1.0 - q) * xi * diffu * rv_of(c, T) / c.R;
 }
 double well_of(double phi, double omega) {
@@ -207,6 +224,101 @@ void gate_constitutive() {
   failures += gold::check("pore_migration.constitutive.chi_0p3_2000",
                           si.susceptibility(0.3, T), chi_of(c, 0.3, T),
                           1e-13);
+
+  // ---- the constitutive clamp (the SI regularization) ---------------------
+  //
+  // The law's solid fraction is clamped to [0, 1] (SLOTH's Susceptibility.hpp
+  // clamp; PoreMigration::interpolation_clamped). Two things are pinned here.
+  // (a) Inside [0, 1] the clamp is a NO-OP, so the physical-range tests above
+  // and the round trip below are untouched. (b) Outside it, the law pins to
+  // the phase value: rho_eq, chi, the inversion and dpsi_dphi. The
+  // NEGATIVE CONTROL records what the unclamped law does at phi = 1.44 with a
+  // solid concentration: chi = p/a_s + (1-p)/a_v crosses ZERO (p - 1 > 1/k),
+  // and the inversion returns the gas-susceptibility image of the solid
+  // concentration, a spurious +60 in psi units that the SolidGas source
+  // multiplies by rho_s = 3.91e4. That is the SI runaway this clamp removes.
+  {
+    double worst_clamp = 0.0;
+    double worst_inside = 0.0;
+    for (int a = -400; a <= 500; ++a) {
+      const double phi = 0.005 * static_cast<double>(a);
+      const double expected = std::min(1.0, std::max(0.0, p_of(phi)));
+      worst_clamp = std::max(
+          worst_clamp,
+          std::abs(alouette::PoreMigration::interpolation_clamped(phi) -
+                   expected));
+      if (phi >= 0.0 && phi <= 1.0) {
+        worst_inside = std::max(
+            worst_inside,
+            std::abs(alouette::PoreMigration::interpolation_clamped(phi) -
+                     p_of(phi)));
+      }
+    }
+    failures += gold::check_abs("pore_migration.constitutive.clamp_identity",
+                                worst_clamp, 0.0, 0.0);
+    failures += gold::check_abs("pore_migration.constitutive.clamp_noop_inside",
+                                worst_inside, 0.0, 0.0);
+
+    double worst_law = 0.0;
+    double worst_dphi = 0.0;
+    for (double phi : {1.0056, 1.44, -0.0044}) {
+      const bool solid = phi > 1.0;
+      const double rho_phase =
+          solid ? si.params().rhos_tilde : si.rho_vap_eq(T);
+      const double chi_phase =
+          solid ? 1.0 / si.a_sol(T) : 1.0 / si.a_vap(T);
+      worst_law = std::max(worst_law, std::abs(si.rho_eq(phi, T) - rho_phase));
+      worst_law =
+          std::max(worst_law, std::abs(si.susceptibility(phi, T) - chi_phase));
+      worst_law = std::max(
+          worst_law,
+          std::abs(si.psi_of(phi, rho_phase, T) - si.psi_eq(T)));
+      worst_dphi =
+          std::max(worst_dphi, std::abs(si.dpsi_dphi(phi, rho_phase, T)));
+    }
+    failures += gold::check_abs(
+        "pore_migration.constitutive.clamp_pins_phase_outside", worst_law, 0.0,
+        0.0);
+    failures += gold::check_abs(
+        "pore_migration.constitutive.clamp_dpsi_dphi_flat_outside",
+        worst_dphi, 0.0, 0.0);
+
+    // The TRANSPORT mobility clamps its own q (SLOTH's PotentialMobility.hpp
+    // line 113): for phi > 1 the unclamped q exceeds 1 and would make M_psi
+    // NEGATIVE (measured -1.29e-16 at phi = 1.0056 in the SI set), a backward
+    // diffusion. The clamp pins M_psi to exactly 0 there and to the full gas
+    // mobility for phi < 0.
+    failures += gold::check_abs(
+        "pore_migration.constitutive.mobility_q_clamped_above_one",
+        si.potential_mobility(1.0056, T), 0.0, 0.0);
+    failures += gold::check(
+        "pore_migration.constitutive.mobility_q_clamped_below_zero",
+        si.potential_mobility(-0.0044, T),
+        si.params().xi * si.params().diffusivity_vapor *
+            si.rho_vap_eq(T) / si.params().gas_constant,
+        1e-13);
+
+    // The negative control: the UNCLAMPED law at phi = 1.44 and rho =
+    // rhos_tilde. Its chi is negative, and the inversion returns the
+    // asymptotic +R(rho_s_tilde - rho_v)/rho_v (the solid concentration read
+    // through the gas susceptibility).
+    const double phi_bad = 1.44;
+    const double chi_unclamped = p_of(phi_bad) / as_of(c, T) +
+                                 (1.0 - p_of(phi_bad)) / av_of(c, T);
+    const double rho_eq_unclamped =
+        p_of(phi_bad) * c.rhos_tilde + (1.0 - p_of(phi_bad)) * rv_of(c, T);
+    const double spurious =
+        (c.rhos_tilde - rho_eq_unclamped) / (T * chi_unclamped);
+    gold::record("pore_migration.constitutive.unclamped_chi_at_1p44",
+                 chi_unclamped);
+    check_true(
+        "the unclamped chi is NEGATIVE at phi=1.44 (the branch this clamp "
+        "removes)",
+        chi_unclamped < 0.0);
+    failures += gold::check(
+        "pore_migration.constitutive.unclamped_psi_dev_at_1p44", spurious,
+        c.R * (c.rhos_tilde - rv_of(c, T)) / rv_of(c, T), 1e-3);
+  }
 
   // ---- rho -> psi round trip ---------------------------------------------
   // TWO readings, because the identity's conditioning varies across the phase
@@ -448,6 +560,7 @@ void gate_kernel_vs_callable() {
   const alouette::PoreMigration model(params);
   const Thermo c = nondim_thermo();
   const double omega = 12.0 * params.sigma / params.thickness;
+  const double lambda = 1.5 * params.sigma * params.thickness;
   const double mobility = params.mobility;
   const double rhos = params.rhos;
   const double latent_scale = params.xi * params.rhos_tilde;
@@ -532,7 +645,14 @@ void gate_kernel_vs_callable() {
       const double n0 = -mobility * well_prime_of(phi, omega) +
                         mobility * pp_of(phi) * rhos * T *
                             (psi - psi_eq_of(c, T));
-      const double n2 = -dref * lap_rho + pp_of(phi) * latent_scale * n0;
+      // The corrected source (fix-9): d_t rho = div(M_psi grad psi) +
+      // (rho_phi - b) d_t phi with b = p' xi rhos_tilde and the FULL phase
+      // rate d_t phi = N_0 + M lambda lap(phi) (the Laplacian half lives in
+      // the implicit symbol, so N_0 alone is not the continuum rate).
+      const double n0_full = n0 + mobility * lambda * lap_phi;
+      const double src_coeff =
+          drho_eq_dphi_of(c, phi, T) - pp_of(phi) * latent_scale;
+      const double n2 = -dref * lap_rho + src_coeff * n0_full;
       const double mp = mobility_of_test(c, phi, T, params.xi,
                                          params.diffusivity_vapor, q_order);
       const double dpr = dpsi_drho_test(c, phi, T);

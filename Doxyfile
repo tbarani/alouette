@@ -75,4 +75,4 @@ MARKDOWN_SUPPORT       = YES
 # ("too many nodes") is a real warning, so `docs.doxygen_clean` fails on it, and
 # the build is warning-clean or it is not. Raising the limit is the documented
 # fix; silencing the graph entirely would lose the graphs.
-DOT_GRAPH_MAX_NODES = 120
+DOT_GRAPH_MAX_NODES = 200

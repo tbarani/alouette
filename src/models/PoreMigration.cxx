@@ -10,6 +10,7 @@
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -164,6 +165,17 @@ double PoreMigration::interpolation(double phi) {
   return phi * phi * phi * (6.0 * phi * phi - 15.0 * phi + 10.0);
 }
 
+double PoreMigration::interpolation_clamped(double phi) {
+  // The CONSTITUTIVE solid fraction (SLOTH's Susceptibility.hpp clamps for
+  // this reason). `p` is already inside [0, 1] and monotone on [0, 1], so this
+  // changes nothing in the physical range; outside it, it keeps the
+  // two-parabola inversion on the phase's own branch instead of letting
+  // `chi = p/a_s + (1-p)/a_v` cross zero (hence `T chi < 0`) once
+  // `p - 1 > a_v/a_s = 1/k`. The dynamics keep the unclamped polynomial: see
+  // interpolation().
+  return std::clamp(interpolation(phi), 0.0, 1.0);
+}
+
 double PoreMigration::interpolation_prime(double phi) {
   // p = 6 phi^5 - 15 phi^4 + 10 phi^3, so p' = 30 phi^4 - 60 phi^3 + 30 phi^2
   // = 30 phi^2 (1 - phi)^2.
@@ -233,7 +245,7 @@ double PoreMigration::dpsi_eq_dT(double T) const {
 }
 
 double PoreMigration::susceptibility(double phi, double T) const {
-  const double p = interpolation(phi);
+  const double p = interpolation_clamped(phi);
   return p / a_sol(T) + (1.0 - p) / a_vap(T);
 }
 
@@ -244,15 +256,30 @@ double PoreMigration::rho_eq(double phi, double T) const {
   // update gets the rhos_tilde one), and the rho IC in main.cpp uses
   // vapor_in_solid = rhos_tilde as well. The physical rhos = 3.91e4 enters ONLY
   // the Allen-Cahn SolidGas driving force.
-  const double p = interpolation(phi);
+  //
+  // p is the CLAMPED constitutional solid fraction (see interpolation_clamped),
+  // so phi outside [0, 1] pins to the phase's own concentration.
+  const double p = interpolation_clamped(phi);
   return p * p_.rhos_tilde + (1.0 - p) * rho_vap_eq(T);
+}
+
+double PoreMigration::rho_eq_phi(double phi, double T) const {
+  // d rho_eq/d phi, mirroring rho_eq EXACTLY: rho_eq carries the CLAMPED
+  // constitutional fraction p, so outside phi in [0, 1] the law is flat and
+  // the derivative is zero, while inside the clamp is inactive and the
+  // polynomial's derivative applies. At the endpoints the polynomial
+  // derivative already vanishes (p'(0) = p'(1) = 0), so which branch is taken
+  // there changes nothing.
+  const double pp = (phi > 0.0 && phi < 1.0) ? interpolation_prime(phi) : 0.0;
+  return pp * (p_.rhos_tilde - rho_vap_eq(T));
 }
 
 double PoreMigration::rho_of(double phi, double psi, double T) const {
   // SLOTH's ConcUpdate: each phase is a parabola in psi around psi_eq, and the
   // total is the p-weighted sum. The solid parabola is centered at rhos_tilde
-  // (see rho_eq).
-  const double p = interpolation(phi);
+  // (see rho_eq). p is CLAMPED so this stays the exact inverse of psi_of and
+  // its equilibrium/chi counterparts on both sides of [0, 1].
+  const double p = interpolation_clamped(phi);
   const double delta = T * (psi - psi_eq(T));
   const double solid = p_.rhos_tilde + delta / a_sol(T);
   const double vapor = rho_vap_eq(T) + delta / a_vap(T);
@@ -260,7 +287,11 @@ double PoreMigration::rho_of(double phi, double psi, double T) const {
 }
 
 double PoreMigration::psi_of(double phi, double rho, double T) const {
-  // The exact algebraic inverse of rho_of: rho = rho_eq + T chi (psi - psi_eq).
+  // The exact algebraic inverse of rho_of: rho = rho_eq + T chi (psi - psi_eq),
+  // with rho_eq and chi from the CLAMPED law. Outside phi in [0, 1] both pin to
+  // the phase values, so a solid cell that overshoots past phi = 1 keeps its
+  // physical psi - psi_eq instead of reading the solid concentration through
+  // the (negative) unclamped chi.
   return psi_eq(T) + (rho - rho_eq(phi, T)) / (T * susceptibility(phi, T));
 }
 
@@ -272,10 +303,14 @@ double PoreMigration::dpsi_dphi(double phi, double rho, double T) const {
   // Differentiate rho(phi, psi, T) = rho_eq + T (psi - psi_eq) chi at fixed
   // rho and T and solve for dpsi/dphi:
   //   0 = d rho_eq/d phi + T chi d psi/d phi + T (psi - psi_eq) d chi/d phi.
-  const double pp = interpolation_prime(phi);
+  // The partials follow the CLAMPED law: outside phi in [0, 1] p is constant
+  // (0 or 1), so d rho_eq/d phi = d chi/d phi = 0 and the derivative is zero --
+  // the law is flat there, and differentiating the unclamped polynomial would
+  // reintroduce the very slope the clamp removes.
+  const double pp = (phi > 0.0 && phi < 1.0) ? interpolation_prime(phi) : 0.0;
   const double psi = psi_of(phi, rho, T);
   const double chi = susceptibility(phi, T);
-  const double drho_eq_dphi = pp * (p_.rhos_tilde - rho_vap_eq(T));
+  const double drho_eq_dphi = rho_eq_phi(phi, T);
   const double dchi_dphi = pp * (1.0 / a_sol(T) - 1.0 / a_vap(T));
   return -(drho_eq_dphi + T * (psi - psi_eq(T)) * dchi_dphi) / (T * chi);
 }
@@ -296,7 +331,9 @@ double PoreMigration::dpsi_dT(double phi, double rho, double T) const {
   //              - [d rho_eq/dT + (psi - psi_eq) d(T chi)/dT] / (T chi).
   // The d psi_eq/dT term is NOT optional: its magnitude (~1.5 at the nondim
   // set) dwarfs the rest, and the finite-difference gate caught its absence.
-  const double p = interpolation(phi);
+  // p is the CLAMPED constitutional fraction: outside phi in [0, 1] it is
+  // constant, so d rho_eq/dT and d chi/dT carry only the phase's own branch.
+  const double p = interpolation_clamped(phi);
   const double psi = psi_of(phi, rho, T);
   const double chi = susceptibility(phi, T);
   const double d_inv_av = d_inverse_avap_dT(T);
@@ -321,8 +358,13 @@ double PoreMigration::q_interpolation(double phi) const {
 }
 
 double PoreMigration::potential_mobility(double phi, double T) const {
-  return (1.0 - q_interpolation(phi)) * p_.xi * p_.diffusivity_vapor *
-         rho_vap_eq(T) / p_.gas_constant;
+  // SLOTH's PotentialMobility.hpp clamps the interpolation q to [0, 1]
+  // (src/Coefficients/PotentialMobility.hpp:113). The clamp is load-bearing:
+  // the unclamped q(phi) exceeds 1 for phi > 1, which makes 1 - q and hence
+  // M_psi NEGATIVE there (measured -1.29e-16 at phi = 1.0056 in the SI set).
+  const double q = std::clamp(q_interpolation(phi), 0.0, 1.0);
+  return (1.0 - q) * p_.xi * p_.diffusivity_vapor * rho_vap_eq(T) /
+         p_.gas_constant;
 }
 
 double PoreMigration::reference_diffusivity_rho() const {
@@ -479,26 +521,51 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     // caller supplies its initial profile).
     N[1].get().host(i, j, k) = 0.0;
 
-    // The concentration: the reference half of the transport (the correction
-    // rides in the flux) plus SLOTH's latent source
-    // LatentConcentration(1, rhos_tilde, xi, ...) = p' xi rhos_tilde d_t phi.
+    // The concentration. The framework evolves rho while the reference
+    // evolves the potential psi, and the constitutive law is
+    //   rho = rho_eq(phi, T) + C (psi - psi_eq(T)),   C = T chi,
+    // so at the frozen M-a temperature
+    //   d_t rho = C d_t psi + rho_phi d_t phi,   rho_phi = d rho_eq/d phi.
+    // The reference's potential equation is
+    //   C d_t psi + b d_t phi = div(M_psi grad psi),
+    //   b = p'(phi) xi rhos_tilde,
+    // hence the faithful transformed equation
+    //   d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi.
+    // The flux hook carries the conservative divergence; the source below is
+    // its (rho_phi - b) d_t phi part, on top of the explicit correction
+    // -d_ref lap rho that pairs with the implicit reference split.
     //
-    // NOTE the lagged rate: SLOTH uses (phi - phi_old)/dt, which the Model
-    // interface cannot see, so the model uses the explicit rate it just
-    // assembled. With mobility = 0 the whole source vanishes, so the
+    // NOTE the coefficient b is the reference's APPROXIMATE latent
+    // coefficient LatentConcentration(1, rhos_tilde, xi, ...) =
+    // p' xi rhos_tilde, not the exact rho_phi. Keeping it faithful means
+    // the source does NOT conserve total rho exactly when b != rho_phi; with
+    // xi = 1 inside [0, 1] the difference is -p' rho_vap_eq(T) d_t phi.
+    //
+    // NOTE the full rate: N[0] deliberately omits M lambda lap phi (the
+    // Laplacian is the implicit linear symbol), so rate_phi_full adds it back
+    // and the source carries the CONTINUUM d_t phi, not a lagged N[0].
+    //
+    // NOTE the rate is the explicit one: SLOTH's latent terms use the
+    // backward-Euler increment (phi - phi_old)/dt, which the Model interface
+    // cannot see, so the model uses the rate it just assembled from the
+    // current state. With mobility = 0 the whole source vanishes, so the
     // psi-diffusion gate is unaffected by the approximation.
     //
     // NOTE the two concentration scales, both inherited from SLOTH: the
     // phase-change term above uses the PHYSICAL rho_s (SolidGas's
-    // solid_phase_concentration), while the latent source AND the constitutive
-    // law's solid branch (rho_eq/rho_of, i.e. ConcUpdate) use the SCALED
-    // rhos_tilde -- in SLOTH both Parameter objects share the key
+    // solid_phase_concentration), while b AND the constitutive law's solid
+    // branch (rho_eq/rho_of, i.e. ConcUpdate, and hence rho_phi) use the
+    // SCALED rhos_tilde -- in SLOTH both Parameter objects share the key
     // "solid_phase_concentration" and the concentration update receives the
     // rhos_tilde one. That is a property of the reference formulation, not an
     // inconsistency introduced here.
+    const double rate_phi_full =
+        rate_phi + mobility * lambda() * d.laplacian(0).host(i, j, k);
+    const double latent_coeff_b = interpolation_prime(phi) * latent_scale;
+    const double rho_phi = rho_eq_phi(phi, T);
+    const double source_coeff = rho_phi - latent_coeff_b;
     N[2].get().host(i, j, k) =
-        -d_ref * d.laplacian(2).host(i, j, k) +
-        interpolation_prime(phi) * latent_scale * rate_phi;
+        -d_ref * d.laplacian(2).host(i, j, k) + source_coeff * rate_phi_full;
   });
 }
 

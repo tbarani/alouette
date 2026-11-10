@@ -158,9 +158,11 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
 
 # Executable ---------------------------------------------------------------
 # fission_gas_run.cxx is the stage-5 fission-gas command's own TU
-# (docs/DESIGN_STAGE5_MULTID.md); main.cxx dispatches to it before its own
-# Runtime::init.
-add_executable(alouette cli/main.cxx cli/fission_gas_run.cxx)
+# (docs/DESIGN_STAGE5_MULTID.md); pore_migration_run.cxx is the M-c
+# pore-migration command's (docs/DESIGN_PORE_MIGRATION.md section 10); main.cxx
+# dispatches to each before its own Runtime::init.
+add_executable(alouette cli/main.cxx cli/fission_gas_run.cxx
+                        cli/pore_migration_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.

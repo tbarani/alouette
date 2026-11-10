@@ -50,16 +50,25 @@
  * 3. THE UNIFORM STATE AT phi = 1/2 IS A STATIONARY POINT BUT NOT A STABLE ONE.
  *    `W'(1/2) = 0` exactly, so the state does not move (G4 leg i pins that), but
  *    `W''(1/2) = -omega`, so the linearisation has one POSITIVE eigenvalue
- *    `+M omega = +240` (the barrier top, measured and pinned as the positive
- *    control). The stable-state pin therefore runs at phi = 0.1 (the gas well,
- *    `W'' = +220.8`), where the coupling is live (`p'(0.1) = 0.243`) and both
- *    eigenvalues are negative (measured -4.51e-4 and -220.62). DESIGN section
- *    7's linearisation omits the `-M W''` term; the gate records both signs so
- *    the omission cannot turn into a stability claim (DESIGN section 11).
+ *    `+M omega = +240.36` (the barrier top, measured and pinned as the positive
+ *    control). THE GAS-WELL LEG HAS TWO OBJECTS, because fix-9 gave them
+ *    different owners. The design's section 7 constitutive point
+ *    (`rho = rho_eq`, `psi = psi_eq`) carries the phi self-relaxation at fixed
+ *    rho, `dN_phi/dphi = -M W'' - a c`, measured -220.74: the well's
+ *    relaxation is restoring. The COUPLED EQUILIBRIUM (`N_phi = 0`) is a
+ *    different state: the corrected source is slaved at k = 0, so its 2x2 has
+ *    det = 0 structurally and the nonzero eigenvalue is the trace, measured
+ *    +402.07 -- the well's stationary point needs
+ *    `psi - psi_eq = W'/(p' rho_s T) = 142.2` at the port's `rho_s`-vs-
+ *    `rho_s_tilde` split, where the `p''(psi - psi_eq)` term dominates
+ *    `-M W''` and the uniform state is a saddle. The gate pins the former as
+ *    the restoring sign and records the latter, so neither number can turn
+ *    into a pair-stability claim (DESIGN section 11).
  */
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/FftBackend.h"
 #include "alouette/models/PoreMigration.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -69,8 +78,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -193,6 +204,65 @@ double global_max_deviation(const alouette::Field<double>& f,
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
   return global;
+}
+
+/**
+ * \brief Spectral first derivatives and Laplacians of a 2D field set.
+ *
+ * Derived from the SAME spectrum the solver shows its model
+ * (`StabilizedSemiImplicit::compute_derivs`): `lap = IFFT(-k^2 uhat)`,
+ * `grad_c = IFFT(i k_c uhat)`, with the wavenumbers read at the GLOBAL index
+ * (`grid.kx_at`/`grid.ky_at` carry the pencil offset, the M2 lesson).
+ *
+ * G3's coupled leg needs this because the corrected source (fix-9) is
+ * `(rho_phi - b) (N_phi + M lambda lap phi)`: the `mean(lap phi)` is zero but
+ * the mean of `source_coeff * lap phi` is NOT, so a zero derivative view
+ * measures a different functional than the solver integrates.
+ *
+ * \param grid The solver's authoritative grid (global extents and offsets).
+ * \param fft The backend.
+ * \param u The fields, in this rank's local slab.
+ * \param grad Output: `n_fields * dim` slabs, `a * dim + c`.
+ * \param lap Output: one slab per field.
+ */
+void spectral_derivatives(const alouette::SpectralGrid& grid,
+                          alouette::FftBackend& fft,
+                          const std::vector<alouette::Field<double>>& u,
+                          std::vector<alouette::Field<double>>& grad,
+                          std::vector<alouette::Field<double>>& lap) {
+  constexpr int kDim = 2;
+  const int nx = u[0].extent(0);
+  const int ny = u[0].extent(1);
+  const int nz = u[0].extent(2);
+  alouette::Field<std::complex<double>> uhat("uhat", nx, ny, nz);
+  alouette::Field<std::complex<double>> work("work", nx, ny, nz);
+  for (std::size_t a = 0; a < u.size(); ++a) {
+    fft.forward(u[a].data(), uhat.data());
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const double k2 = grid.ksq(i, j, k);
+          work.host(i, j, k) =
+              std::complex<double>(-k2, 0.0) * uhat.host(i, j, k);
+        }
+      }
+    }
+    fft.inverse(work.data(), lap[a].data());
+    for (int c = 0; c < kDim; ++c) {
+      for (int k = 0; k < nz; ++k) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            const double kc = (c == 0) ? grid.kx_at(i) : grid.ky_at(j);
+            work.host(i, j, k) =
+                std::complex<double>(0.0, kc) * uhat.host(i, j, k);
+          }
+        }
+      }
+      fft.inverse(work.data(),
+                  grad[a * static_cast<std::size_t>(kDim) +
+                       static_cast<std::size_t>(c)].data());
+    }
+  }
 }
 
 /**
@@ -353,12 +423,20 @@ void gate_conservation() {
   // dt * mean(N_rho^n)` with `S = L = 0` there, and the flux divergence's k = 0
   // is exactly zero, so the accumulated model density must account for the
   // total mass change EXACTLY. The test evaluates the model's own density
-  // (`explicit_rhs`) on the live state with zero derivative fields, which is
-  // valid here because (a) the mean of any Laplacian is zero and (b) the state
-  // is band-limited, so the dealiased copy the solver evaluates IS the state
-  // (see the header). `d_rho * (phi^{n+1} - phi^n)` is accumulated alongside:
-  // DESIGN note section 9's second half, the latent source against the
-  // scheme's own increment (D-2's lagged rate makes the two agree to O(dt)).
+  // (`explicit_rhs`) on the live state with the model's OWN derivative view:
+  // after fix-9 the source is `(rho_phi - b) (N_phi + M lambda lap phi)`, and
+  // while `mean(lap phi)` is zero, `mean(source_coeff * lap phi)` is NOT. A
+  // zero derivative view would therefore measure a different functional than
+  // the solver integrates (measured: 2.2e-5 relative, the whole discrepancy).
+  // So the Laplacians (and, for completeness, the gradients the flux hook
+  // would read) are computed spectrally from the same state, exactly as
+  // `StabilizedSemiImplicit::compute_derivs` does it. The state is band-limited
+  // (see the header), so the solver's 2/3-dealiased copy IS the state and the
+  // two evaluations agree to roundoff.
+  //
+  // `d_rho * (phi^{n+1} - phi^n)` is accumulated alongside: DESIGN note section
+  // 9's second half, the latent source against the scheme's own increment
+  // (D-2's lagged rate makes the two agree to O(dt)).
   {
     const alouette::PoreMigration model(
         alouette::PoreMigration::nondim_parameters());
@@ -394,9 +472,9 @@ void gate_conservation() {
     std::vector<alouette::Field<double>> lap;
     for (int a = 0; a < 3; ++a) {
       for (int c = 0; c < 2; ++c) {
-        grad.emplace_back("zero_grad", nx, ny);
+        grad.emplace_back("grad", nx, ny);
       }
-      lap.emplace_back("zero_lap", nx, ny);
+      lap.emplace_back("lap", nx, ny);
     }
     alouette::FieldDerivatives derivs;
     derivs.n_fields = 3;
@@ -407,9 +485,20 @@ void gate_conservation() {
     for (alouette::Field<double>& f : lap) {
       derivs.lap.push_back(std::cref(f));
     }
-    const alouette::ConstFields us{std::cref(solver.field(0)),
-                                   std::cref(solver.field(1)),
-                                   std::cref(solver.field(2))};
+    // Copies of the live state, so `us` is bound once and the loop refills it:
+    // the model must be shown the state the solver is about to step from.
+    std::vector<alouette::Field<double>> u;
+    for (int a = 0; a < 3; ++a) {
+      u.emplace_back("u", nx, ny);
+    }
+    const alouette::ConstFields us{
+        std::cref(u[0]), std::cref(u[1]), std::cref(u[2])};
+    // The SOLVER's grid (its offsets are the decomposition's), and a c2c
+    // backend of the same box: the symbols are the same as the r2c default's.
+    const alouette::SpectralGrid& live_grid = solver.grid();
+    std::unique_ptr<alouette::FftBackend> fft =
+        alouette::make_heffte_backend_2d_c2c(live_grid.Nx, live_grid.Ny,
+                                             alouette::Runtime::mpi_comm());
     alouette::Field<double> phi_old("phi_old", nx, ny);
 
     const double latent_scale =
@@ -418,6 +507,14 @@ void gate_conservation() {
     double acc = 0.0;
     double delta = 0.0;
     for (int n = 0; n < kSteps; ++n) {
+      for (int a = 0; a < 3; ++a) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            u[a].host(i, j) = solver.field(a).host(i, j);
+          }
+        }
+      }
+      spectral_derivatives(live_grid, *fft, u, grad, lap);
       model.explicit_rhs(us, derivs, ns);
       acc += kDt * global_mean(n2, solver.grid());
       for (int j = 0; j < ny; ++j) {
@@ -429,11 +526,16 @@ void gate_conservation() {
       KahanSum local;
       for (int j = 0; j < ny; ++j) {
         for (int i = 0; i < nx; ++i) {
-          local.add(model.interpolation_prime(phi_old.host(i, j)) *
+          // The corrected source coefficient (fix-9): (rho_phi - b) with
+          // b = p' xi rhos_tilde, integrated against the step's d phi.
+          const double src_coeff =
+              model.rho_eq_phi(phi_old.host(i, j), 1.0) -
+              model.interpolation_prime(phi_old.host(i, j)) * latent_scale;
+          local.add(src_coeff *
                     (solver.field(0).host(i, j) - phi_old.host(i, j)));
         }
       }
-      delta += latent_scale * global_sum(local.value()) /
+      delta += global_sum(local.value()) /
                static_cast<double>(grid.Nx) / static_cast<double>(grid.Ny);
     }
     const double mean1 = global_mean(solver.field(2), solver.grid());
@@ -797,14 +899,16 @@ Matrix2 fd_jacobian(const alouette::PoreMigration& model, double phi0,
  *
  * With `psi - psi_eq = (rho - rho_eq)/(T chi)` and the density
  * `N_phi = -M W' + M p' rho_s T (psi - psi_eq)`,
- * `N_rho = -D_ref lap(rho) + p' xi rho_s_tilde N_phi`, at a uniform state
- * (lap = 0):
+ * `N_rho = -D_ref lap(rho) + (rho_phi - b) N_phi_full` with
+ * `b = p' xi rho_s_tilde`, `rho_phi = d rho_eq/d phi` and, at a uniform state
+ * (lap = 0), `N_phi_full = N_phi`:
  *
  * \verbatim
  *   dN_phi/dphi = M [ -W'' + p'' rho_s T (psi-psi_eq) + p' rho_s T dpsi/dphi ]
  *   dN_phi/drho = M p' rho_s T dpsi/drho
- *   dN_rho/dphi = p'' xi rho_s_tilde N_phi + p' xi rho_s_tilde dN_phi/dphi
- *   dN_rho/drho = p' xi rho_s_tilde dN_phi/drho
+ *   dN_rho/dphi = (d rho_phi/dphi - p'' xi rho_s_tilde) N_phi
+ *                 + (rho_phi - p' xi rho_s_tilde) dN_phi/dphi
+ *   dN_rho/drho = (rho_phi - p' xi rho_s_tilde) dN_phi/drho
  * \endverbatim
  *
  * `W'' = 2 omega (1 - 6 phi + 6 phi^2)` is the hand derivative of the model's
@@ -833,12 +937,19 @@ Matrix2 analytic_jacobian(const alouette::PoreMigration& model, double phi0,
   const double n_phi = -mobility * model.double_well_prime(phi0) +
                        mobility * p1 * p.rhos * temperature * psi_minus_eq;
   const double latent_scale = p.xi * p.rhos_tilde;
+  // The corrected source coefficient (fix-9): src = rho_phi - b, with
+  // b = p' xi rhos_tilde. Inside (0, 1) the clamp is inactive, so
+  // d rho_phi/d phi = p'' (rhos_tilde - rho_vap_eq(T)).
+  const double src_coeff =
+      model.rho_eq_phi(phi0, temperature) - p1 * latent_scale;
+  const double dsrc_dphi =
+      p2 * (p.rhos_tilde - model.rho_vap_eq(temperature) - latent_scale);
   Matrix2 m;
   m.j00 = mobility * (-w2 + p2 * p.rhos * temperature * psi_minus_eq +
                       p1 * p.rhos * temperature * dpsi_dphi);
   m.j01 = mobility * p1 * p.rhos * temperature * dpsi_drho;
-  m.j10 = p2 * latent_scale * n_phi + p1 * latent_scale * m.j00;
-  m.j11 = p1 * latent_scale * m.j01;
+  m.j10 = dsrc_dphi * n_phi + src_coeff * m.j00;
+  m.j11 = src_coeff * m.j01;
   return m;
 }
 
@@ -852,19 +963,72 @@ void gate_linearisation() {
   constexpr double kTemperature = 1.0;
   constexpr double kDelta = 0.01;
 
-  // ---- the stable state: inside the gas well ------------------------------
+  // ---- the gas well: the constitutive point and the coupled equilibrium ---
   //
-  // phi0 = 0.1 is where W'' = +220.8 > 0: the well bottom is linearly stable,
-  // and p'(0.1) = 0.243 keeps the phi-rho coupling live (a state at phi = 0 or
-  // 1 would have p' = 0 and a block-triangular, coupling-free Jacobian).
-  // The documented values below were computed independently in 50-digit
-  // arithmetic from the section-3.1 closed forms (not re-derived here); the
-  // tolerances are matched to what each quantity is: the invariants are exact
-  // in the parameters (1e-12 apart from the eigenvalue-product cancellation),
-  // the finite-difference entries carry 1e-8 of truncation + roundoff.
+  // TWO OBJECTS, because fix-9 gave them different owners.
+  //
+  // (i) THE CONSTITUTIVE POINT: `phi0 = 0.1`, `rho = rho_eq(phi0, T)`, i.e.
+  //     `psi = psi_eq`. This is where DESIGN section 7 writes its
+  //     linearisation, and the quantity it means by "the gas well is
+  //     restoring" is the `phi` self-relaxation at FIXED rho:
+  //     `dN_phi/dphi = -M W'' - a c` (a = M p' rho_s/chi, c = rho_phi), which
+  //     at the well bottom is dominated by `-M W'' = -220.8`. Measured here
+  //     `-2.2074e2 < 0`: the well's relaxation is restoring. This state is NOT
+  //     an equilibrium (`N_phi = -M W' = -34.56`), so no pair-stability claim
+  //     is made about it.
+  //
+  // (ii) THE COUPLED EQUILIBRIUM: `N_phi = 0` needs
+  //     `psi - psi_eq = W'/(p' rho_s T)`, i.e.
+  //     `rho0 = rho_eq + T chi W'/(p' rho_s T)` (the T cancels). At that state
+  //     the corrected source is slaved at k = 0
+  //     (`d_t rho = (rho_phi - b) d_t phi`), so the 2x2 is
+  //     `[[j00, j01], [src j00, src j01]]`: det = 0 STRUCTURALLY. The nonzero
+  //     eigenvalue is the trace, and MEASURED it is `+4.0206957e2`: the
+  //     uniform state is a SADDLE, not a stable point. The `p''(psi - psi_eq)`
+  //     term in `dN_phi/dphi` (`4.32 * 142.2 = 614`) beats `-M W''` (-220.8)
+  //     at an equilibrium this far from `rho_eq`. That is a property of the
+  //     port's two concentration scales: `rho_s = 1` drives the phase change
+  //     while `rho_s_tilde = 1e-3` sets the law's slope, so the well's
+  //     stationary point needs `psi - psi_eq = 142.2`. The solver confirms it
+  //     independently (a uniform perturbation at this state grows at the trace
+  //     rate). The pair-stability sign therefore CANNOT be pinned at the
+  //     coupled equilibrium; the gate pins the design's restoring object
+  //     at (i) and records (ii) so the design's phrase cannot be read as a
+  //     pair-stability claim.
+  //
+  // The tolerances are matched to what each quantity is: the invariants are
+  // exact in the parameters, the finite-difference entries carry 1e-8 of
+  // truncation + roundoff. The documented values are RE-DERIVED after fix-9's
+  // corrected source (the pre-fix-9 documented values were `-4.5078e-4` and
+  // `-2.2062e2` for the eigenvalues, `-2.2062e2` for the trace and
+  // `9.9451e-2` for the determinant; they belonged to the pre-fix source,
+  // whose rho row was proportional to the N_phi row at ANY state, and they
+  // never matched the committed binary).
   {
     const double phi0 = 0.1;
-    const double rho0 = model.rho_eq(phi0, kTemperature) + kDelta;
+    // (i) the law point, psi = psi_eq.
+    const double rho_law = model.rho_eq(phi0, kTemperature);
+    const Matrix2 fd_law = fd_jacobian(model, phi0, rho_law, kTemperature);
+    const Matrix2 an_law = analytic_jacobian(model, phi0, rho_law,
+                                             kTemperature);
+    gold::record("pore_migration.linearisation.J00_law_fd", fd_law.j00);
+    failures += gold::check_abs(
+        "pore_migration.linearisation.J00_law_fd_vs_analytic", fd_law.j00,
+        an_law.j00, 1e-7);
+    failures += gold::check_le(
+        "pore_migration.linearisation.phi_self_relaxation_near_gas_well",
+        fd_law.j00, -1e-5);
+    const Eigen2 e_law = eigenvalues(fd_law);
+    gold::record("pore_migration.linearisation.lambda_law_1", e_law.l1);
+    gold::record("pore_migration.linearisation.lambda_law_2", e_law.l2);
+
+    // (ii) the coupled equilibrium, N_phi = 0.
+    const double chi = model.susceptibility(phi0, kTemperature);
+    const double w_prime = model.double_well_prime(phi0);
+    const double p_prime = model.interpolation_prime(phi0);
+    const double rho0 = rho_law + kTemperature * chi * w_prime /
+                                      (p_prime * model.params().rhos *
+                                       kTemperature);
     const Matrix2 fd = fd_jacobian(model, phi0, rho0, kTemperature);
     const Matrix2 an = analytic_jacobian(model, phi0, rho0, kTemperature);
     gold::record("pore_migration.linearisation.J00_fd", fd.j00);
@@ -889,25 +1053,19 @@ void gate_linearisation() {
     const Eigen2 e = eigenvalues(fd);
     gold::record("pore_migration.linearisation.lambda_near_gas_well_1", e.l1);
     gold::record("pore_migration.linearisation.lambda_near_gas_well_2", e.l2);
-    failures += gold::check_le(
-        "pore_migration.linearisation.Re_lambda_max_near_gas_well", e.re_max,
-        -1e-5);
+    // The structural slaving: at N_phi = 0 the rho row is src times the phi
+    // row, so the determinant vanishes identically.
+    failures += gold::check_abs(
+        "pore_migration.linearisation.det_near_gas_well_is_zero", det, 0.0,
+        1e-7);
     failures += gold::check(
         "pore_migration.linearisation.lambda_near_gas_well_1_documented",
-        e.l1, -4.5077828015422435e-4, 1e-6);
-    failures += gold::check(
-        "pore_migration.linearisation.lambda_near_gas_well_2_documented",
-        e.l2, -2.2061991411056467e2, 1e-6);
+        e.l1, 4.020695719662539e2, 1e-6);
     failures += gold::check(
         "pore_migration.linearisation.trace_near_gas_well_documented", tr,
-        -2.2062036488884483e2, 1e-6);
-    failures += gold::check(
-        "pore_migration.linearisation.det_near_gas_well_documented", det,
-        9.9450665450533037e-2, 1e-6);
+        4.020695719662539e2, 1e-6);
     // The invariants, as a cross-check on the eigenvalue branch: a complex
     // pair shares its real part, so for the real case these pin BOTH roots.
-    // `det = lambda_1 lambda_2` loses ~5 digits to the tr^2 - 4 det
-    // cancellation here (tr^2/4det = 1.2e5), hence 1e-9 rather than 1e-10.
     failures += gold::check_abs("pore_migration.linearisation.trace_invariant",
                                 tr, e.l1 + e.l2, 1e-10);
     failures += gold::check_abs("pore_migration.linearisation.det_invariant",
@@ -922,8 +1080,8 @@ void gate_linearisation() {
   // exactly zero, not because it is stable -- and DESIGN section 7's
   // linearisation omits the -M W'' term entirely. Recording the positive
   // eigenvalue makes that omission visible. det = 0 here is structural:
-  // p''(1/2) = 0 makes the N_rho row exactly p' xi rho_s_tilde times the N_phi
-  // row, so the pair is nilpotent in the (1,0) direction (note section 7).
+  // p''(1/2) = 0 makes d(rho_phi - b)/dphi vanish, so the N_rho row is exactly
+  // `rho_phi - b` times the N_phi row (the corrected source's slaving).
   {
     const double phi0 = 0.5;
     const double rho0 = model.rho_eq(phi0, kTemperature) + kDelta;
@@ -949,14 +1107,18 @@ void gate_linearisation() {
     check_true(
         "the barrier top is UNSTABLE: Re lambda > 0 (=-M W''(1/2) = +omega)",
         e.re_max > 0.0);
+    // Re-derived after fix-9's corrected source (the pre-fix-9 documented
+    // values were 2.4741269066902813e2 for both: the old source's rho row
+    // carried b = p' xi rho_s_tilde instead of rho_phi - b, so its j11 was
+    // +1.9e-3 instead of -7.03 and the trace was j00, not j00 + j11).
     failures += gold::check(
         "pore_migration.linearisation.lambda_barrier_documented", e.re_max,
-        2.4741269066902813e2, 1e-6);
+        2.403630327157171e2, 1e-6);
     failures += gold::check_abs(
         "pore_migration.linearisation.det_barrier_is_zero", det, 0.0, 1e-6);
     failures += gold::check_abs(
         "pore_migration.linearisation.trace_barrier_documented", tr,
-        2.4741269066902813e2, 1e-6);
+        2.403630327157171e2, 1e-6);
   }
   std::printf("\n");
 }

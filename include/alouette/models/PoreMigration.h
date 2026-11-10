@@ -63,15 +63,16 @@ struct PoreMigrationParams {
    *
    * The reference run uses `-rhos_tilde 5.0e-6`, not the physical
    * 3.91e4 mol/m^3. In SLOTH this number plays two roles, and the port keeps
-   * both: (a) the latent source `p'(phi) xi rhos_tilde d_t phi` of the
-   * concentration equation (`LatentConcentration(1, rhos_tilde, xi, ...)`),
+   * both: (a) the latent coefficient `b = p'(phi) xi rhos_tilde` of the
+   * potential equation, which enters the concentration source as
+   * `(rho_phi - b) d_t phi` (`LatentConcentration(1, rhos_tilde, xi, ...)`),
    * and (b) the solid branch of the constitutive law -- ConcUpdate's
    * `solid_phase_concentration` parameter is built from the rhos_tilde entry
    * (both Parameter objects share that key; the concentration update receives
    * the rhos_tilde one), and the rho initial condition uses
-   * `vapor_in_solid = rhos_tilde` as well. So `rho_eq`/`rho_of` use
-   * rhos_tilde, keeping the law's dynamic range O(1) against rho_vap_eq; the
-   * physical rhos appears only in the phase-change driving force.
+   * `vapor_in_solid = rhos_tilde` as well. So `rho_eq`/`rho_eq_phi`/`rho_of`
+   * use rhos_tilde, keeping the law's dynamic range O(1) against rho_vap_eq;
+   * the physical rhos appears only in the phase-change driving force.
    */
   double rhos_tilde{5.0e-6};
 
@@ -128,9 +129,10 @@ struct PoreMigrationParams {
  * \verbatim
  *   d_t phi = M lambda lap phi - M W'(phi) + M p'(phi) rho_s T (psi - psi_eq)
  *   d_t T   = 0                                              (frozen in M-a)
- *   d_t rho = div( M_psi grad psi ) + p'(phi) xi rho_s_tilde d_t phi
+ *   d_t rho = div( M_psi grad psi ) + (rho_phi - b) d_t phi
+ *   b       = p'(phi) xi rho_s_tilde,   rho_phi = d rho_eq/d phi
  *   psi     = psi_eq(T) + (rho - rho_eq(phi,T)) / (T chi(phi,T))
- *   M_psi   = (1 - q(phi)) xi D_v rho_vap_eq(T) / R
+ *   M_psi   = (1 - clamp(q(phi), 0, 1)) xi D_v rho_vap_eq(T) / R
  * \endverbatim
  *
  * Sign derivation of the phase-change term (verified against the source, not
@@ -141,14 +143,31 @@ struct PoreMigrationParams {
  * `real_delta_rho = false`. Hence `d_t phi = M lambda lap phi - M W' + M p'
  * rho_s T (psi - psi_eq)`, which is the density written above.
  *
- * The latent source in the concentration equation is SLOTH's
- * `LatentConcentration(1, rhos_tilde, xi, ...)` = `p'(phi) xi rhos_tilde
- * d_t phi`. It uses the SCALED `rhos_tilde` (see the parameter's doc).
+ * The concentration source is the faithful transform of the reference's
+ * potential equation. SLOTH evolves `psi` through
  *
- * The `d_t phi` that enters that source is the EXPLICIT rate the model just
- * assembled. SLOTH's own source uses the backward-Euler increment
- * `(phi - phi_old)/dt`, which the Model interface cannot see; the lagged
- * explicit rate is the documented approximation of M-a.
+ * \verbatim
+ *   C d_t psi + b d_t phi = div( M_psi grad psi ),   C = T chi
+ * \endverbatim
+ *
+ * while the framework evolves `rho`. Differentiating the constitutive law
+ * `rho = rho_eq + C (psi - psi_eq)` at the frozen temperature gives
+ * `d_t rho = C d_t psi + rho_phi d_t phi`, so substituting the potential
+ * equation yields the source `(rho_phi - b) d_t phi` written above.
+ *
+ * The coefficient `b = p'(phi) xi rhos_tilde` is SLOTH's APPROXIMATE latent
+ * coefficient (`LatentConcentration(1, rhos_tilde, xi, ...)`), not the exact
+ * `rho_phi`. Keeping it reproduces the reference faithfully, at the price
+ * that the two differ and the source does not conserve total `rho` exactly.
+ * With `xi = 1` inside `[0, 1]`, `rho_phi - b = -p'(phi) rho_vap_eq(T)`.
+ *
+ * The `d_t phi` that enters that source is the CONTINUUM rate: `N[0]`
+ * deliberately omits the linear `M lambda lap phi` (it lives in the implicit
+ * linear symbol), so the model adds it back from the derivative view. The
+ * rate is still the explicit one: SLOTH's backward-Euler increment
+ * `(phi - phi_old)/dt` is not visible through the Model interface, so the
+ * model uses the rate assembled from the current state; that is the
+ * documented approximation of M-a.
  *
  * The model declares `bulk_density = W(phi)` and `gradient_coeff(0) =
  * lambda`, so the framework's Lyapunov functional is the interface energy
@@ -159,8 +178,11 @@ struct PoreMigrationParams {
  * The flux `J_rho = M_psi grad psi` is carried as a FLUX DIVERGENCE
  * (`has_flux(2)`), which makes the transport's k = 0 coefficient exactly
  * zero on every grid: the concentration is conserved by the transport by
- * construction, whatever the aliasing. The latent source moves it, so the
- * TOTAL is conserved only up to `sum p'(phi) xi rhos_tilde d_t phi`.
+ * construction, whatever the aliasing. The phase-change source moves it, so
+ * the TOTAL is conserved only up to `sum (rho_phi - b) d_t phi`; because `b`
+ * is SLOTH's approximation rather than the exact `rho_phi`, that sum is not
+ * zero when `d_t phi` is non-zero. That is the reference's own behaviour,
+ * carried over deliberately.
  */
 class PoreMigration : public Model {
  public:
@@ -209,7 +231,9 @@ class PoreMigration : public Model {
    * \brief Whether this model wants the fields' gradients and Laplacians.
    * \return Always true: the concentration flux `M_psi grad psi` is a
    *         variable-coefficient transport, which no diagonal spectral symbol
-   *         can express (see Model.h).
+   *         can express (see Model.h), and the concentration source needs
+   *         `lap phi` to restore the continuum `d_t phi` (the linear half of
+   *         the Allen-Cahn equation is implicit and absent from `N[0]`).
    */
   bool needs_gradients() const override;
 
@@ -273,16 +297,48 @@ class PoreMigration : public Model {
   /**
    * \brief p(phi) = phi^3 (6 phi^2 - 15 phi + 10), SLOTH's H().
    *
-   * NO clamp. SLOTH's own coefficients clamp p(phi) to [0, 1] with a comment
-   * asking whether to keep it; the clamp makes the derivative p' jump at the
-   * boundary, i.e. it breaks the C1 continuity the phase-field force needs.
-   * The caller keeps phi in [0, 1] by construction (a tanh profile and its
-   * evolution), and outside that interval the polynomial is still smooth.
+   * This is the DYNAMICAL interpolation, unclamped: it multiplies the
+   * SolidGas `p'` factor and the latent source `p'`, and it is the potential
+   * whose derivative the Allen-Cahn force needs at the state the dynamics
+   * actually visits. The CONSTITUTIVE law (`susceptibility`, `rho_eq`,
+   * `rho_of`, the `psi` partials) uses interpolation_clamped instead; the two
+   * agree on [0, 1], where p is already in [0, 1] and monotone.
    *
    * \param phi The order parameter.
    * \return The solid fraction.
    */
   static double interpolation(double phi);
+  /**
+   * \brief The constitutive law's solid fraction: `p(phi)` clamped to [0, 1].
+   *
+   * Used by `susceptibility`, `rho_eq`, `rho_eq_phi`, `rho_of` and the `psi`
+   * partials only; the dynamics keep the unclamped polynomial (see
+   * `interpolation`). The diffusion interpolation `q` carries its own clamp
+   * in `potential_mobility`, matching `PotentialMobility.hpp`: the two are
+   * separate coefficients in the reference and stay separate here. The
+   * constitutive clamp matches SLOTH's `Susceptibility.hpp`, whose `F` clamps
+   * p to [0, 1] for exactly this reason (its `ConcUpdate` forgetting the
+   * clamp is the recorded inconsistency, design note sections 3.2 and 11
+   * item 9).
+   *
+   * It bites ONLY for phi outside [0, 1], so the law is unchanged in the
+   * physical range: G0's `rho -> psi -> rho` round trip over phi in [0, 1]
+   * is unaffected. Outside the physical range it regularizes the
+   * flat-solid-parabola inversion (`a_s = k a_v`) against explicit-scheme
+   * overshoot. With no clamp, `p - 1 > 1/k` makes
+   * `chi = p/a_s + (1-p)/a_v` NEGATIVE (a_v ~ 2.7e10 in the SI set, so
+   * `T chi ~ -1e-13`), and `psi = psi_eq + (rho - rho_eq)/(T chi)` returns
+   * the spurious `+60` potential (`psi` units) of a solid concentration read
+   * through the gas susceptibility; the SolidGas source `M p' rho_s T
+   * (psi - psi_eq)` then grows like the overshoot squared against the
+   * restoring `-M W'`, which grows only linearly. Clamping pins `rho_eq`
+   * and `chi` to the phase values there, so a solid cell's `psi - psi_eq`
+   * stays at its physical value.
+   *
+   * \param phi The order parameter.
+   * \return `std::clamp(interpolation(phi), 0.0, 1.0)`.
+   */
+  static double interpolation_clamped(double phi);
   /**
    * \brief p'(phi) = 30 phi^2 (1 - phi)^2.
    * \param phi The order parameter.
@@ -363,6 +419,7 @@ class PoreMigration : public Model {
   /**
    * \brief Susceptibility chi = p/a_s + (1-p)/a_v [mol^2/(J m^3)].
    *
+   * `p` is the CONSTITUTIVE solid fraction, `interpolation_clamped(phi)`.
    * Note `d rho/d psi = T chi`; the pure-`chi` form is the coefficient
    * ThetaPsi uses, the `T chi` form is the concentration derivative.
    *
@@ -373,16 +430,36 @@ class PoreMigration : public Model {
   double susceptibility(double phi, double T) const;
   /**
    * \brief Equilibrium concentration rho_eq = p rho_s + (1-p) rho_vap_eq.
+   *
+   * `p` is `interpolation_clamped(phi)`, so outside phi in [0, 1] the value
+   * pins to the phase's own concentration (see interpolation_clamped).
+   *
    * \param phi The order parameter.
    * \param T The temperature [K].
    * \return The equilibrium molar concentration [mol/m^3].
    */
   double rho_eq(double phi, double T) const;
   /**
+   * \brief The phi-derivative of the equilibrium concentration,
+   *        `d rho_eq/d phi`.
+   *
+   * Mirrors `rho_eq` exactly: `p` is `interpolation_clamped(phi)`, so inside
+   * `[0, 1]` the derivative is `p'(phi) (rhos_tilde - rho_vap_eq(T))` and
+   * outside it is zero, because the clamp pins `p` to 0 or 1. At the
+   * endpoints the polynomial derivative already vanishes (`p'(0) = p'(1) =
+   * 0`), so the branch taken there is immaterial.
+   *
+   * \param phi The order parameter.
+   * \param T The temperature [K].
+   * \return The derivative [mol/m^3].
+   */
+  double rho_eq_phi(double phi, double T) const;
+  /**
    * \brief The concentration as a function of the potential.
    *
-   * `p (rho_s + T(psi - psi_eq)/a_s) + (1-p)(rho_vap_eq + T(psi - psi_eq)/a_v)`,
-   * SLOTH's ConcUpdate expression verbatim.
+   * `p (rho_s + T(psi - psi_eq)/a_s) + (1-p)(rho_vap_eq + T(psi - psi_eq)/a_v)`
+   * with `p = interpolation_clamped(phi)`: SLOTH's ConcUpdate expression
+   * verbatim, with the clamp its Susceptibility.hpp applies.
    *
    * \param phi The order parameter.
    * \param psi The potential mu/T [J/(mol K)].
@@ -394,7 +471,11 @@ class PoreMigration : public Model {
    * \brief The potential as a function of the concentration: the exact
    *        algebraic inverse of rho_of.
    *
-   * `psi_eq + (rho - rho_eq)/(T chi)`.
+   * `psi_eq + (rho - rho_eq)/(T chi)`, with `rho_eq` and `chi` built from
+   * the CLAMPED constitutional law: for phi outside [0, 1] both pin to the
+   * phase values, so the inversion stays on the phase's own parabola
+   * instead of reading a solid concentration through the gas
+   * susceptibility.
    *
    * \param phi The order parameter.
    * \param rho The molar concentration [mol/m^3].
@@ -413,7 +494,9 @@ class PoreMigration : public Model {
    * \brief d psi/d phi at fixed rho and T, derived from rho_of by the implicit
    *        function theorem.
    *
-   * `-(d rho_eq/d phi + T (psi - psi_eq) d chi/d phi)/(T chi)`.
+   * `-(d rho_eq/d phi + T (psi - psi_eq) d chi/d phi)/(T chi)`, with the
+   * partials of the CLAMPED law: outside phi in [0, 1] `p` is constant, so
+   * `d rho_eq/d phi = d chi/d phi = 0` and the derivative is zero.
    *
    * \param phi The order parameter.
    * \param rho The molar concentration [mol/m^3].
@@ -424,7 +507,9 @@ class PoreMigration : public Model {
   /**
    * \brief d psi/dT at fixed phi and rho, derived the same way.
    *
-   * `d psi_eq/dT - (d rho_eq/dT + (psi - psi_eq) d(T chi)/dT)/(T chi)`.
+   * `d psi_eq/dT - (d rho_eq/dT + (psi - psi_eq) d(T chi)/dT)/(T chi)`,
+   * using the clamped law's `p` (constant outside [0, 1], so only the
+   * phase's own branch varies there).
    * The `d psi_eq/dT` term is NOT optional: it dwarfs the rest at the
    * non-dimensional parameter set, and the finite-difference gate is what
    * caught its absence.
@@ -437,6 +522,11 @@ class PoreMigration : public Model {
   double dpsi_dT(double phi, double rho, double T) const;
   /**
    * \brief Potential mobility M_psi = (1 - q(phi)) xi D_v rho_vap_eq(T)/R.
+   *
+   * `q` is clamped to [0, 1], matching SLOTH's `PotentialMobility.hpp`: the
+   * unclamped `q(phi)` exceeds 1 for `phi > 1`, which would make `1 - q` and
+   * hence the mobility negative there.
+   *
    * \param phi The order parameter.
    * \param T The temperature [K].
    * \return The mobility [mol^2/(J m s)].

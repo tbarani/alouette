@@ -22,6 +22,7 @@ pybind11_add_module(alouette_py
   model.cxx
   thermal.cxx
   fission_gas.cxx
+  pore_migration.cxx
   voxel.cxx
   thermalcell.cxx
   solver.cxx

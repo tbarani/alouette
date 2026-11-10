@@ -49,7 +49,15 @@ void usage() {
                "            --checkpoint <ckpt>       (write a checkpoint)\n"
                "            --checkpoint-every N      (write every N steps)\n"
                "            --fft c2c|r2c             (transform kind, default "
-               "r2c)\n");
+               "r2c)\n"
+               "\n"
+               "other commands:\n"
+               "  alouette fission_gas_run --params <json> [--steps N] [--dt "
+               "dt] [--out dir]\n"
+               "  alouette pore_migration_run --params <json> [--steps N] "
+               "[--dt dt] [--substeps n]\n"
+               "                              [--out dir] [--snapshot-every "
+               "N]\n");
 }
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
@@ -189,6 +197,9 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
 // comparison of the free-energy driver is not at risk. It owns its own
 // Runtime init/finalize, so it is dispatched BEFORE this file's init.
 int fission_gas_run_main(int argc, char** argv);
+// The pore-migration driver follows the same pattern
+// (cli/pore_migration_run.cxx, docs/DESIGN_PORE_MIGRATION.md section 10, M-c).
+int pore_migration_run_main(int argc, char** argv);
 
 /**
  * \brief CLI entry point: parse the subcommand and arguments, then run.
@@ -202,6 +213,9 @@ int fission_gas_run_main(int argc, char** argv);
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "fission_gas_run") {
     return fission_gas_run_main(argc, argv);
+  }
+  if (argc > 1 && std::string(argv[1]) == "pore_migration_run") {
+    return pore_migration_run_main(argc, argv);
   }
   alouette::Runtime::init(argc, argv);
 

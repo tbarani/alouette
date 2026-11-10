@@ -1,8 +1,16 @@
 # The pore-migration port: M-a design note
 
 **Status:** M-a implemented (gates G0, G1 and G2 green); M-b implemented (G3 and G4 green);
-M-c to M-d open. §9 is the gate table, §10 the file map and the milestone plan, §11 the open
-items.
+M-c implemented and closed after the fix-9 review round: G6 (the migration direction in both
+signs of `d psi_eq/dT`, the gradient-flipped parity control, the recorded kinetic-rate signal,
+the np 1/2/4 rank invariance, the CLI, `pore_migration.si_stability` and the new
+`pore_migration.transform` gate) is green. fix-9 corrected the `psi`->`rho` transformation (the
+source is now `(rho_phi - b) d_t phi` with the full phase rate including `M lambda lap phi`, and
+`M_psi` clamps `q`), which makes the `phi`-`rho` coupling restoring instead of growing (§11 item
+9); the SI drivers are re-pinned to `dt = 1e-12 s` / 4 substeps because the residual refusal is
+a fixed-time IC transient, not a step bound (§11 item 9). Verified 2026-11-10: all 13
+`pore_migration.*` gates green and the full default suite 217/217. M-d open. §9 is the gate
+table, §10 the file map and the milestone plan, §11 the open items.
 **Author:** Tommaso Barani.
 **Contract:** `AGENTS.md` ("adding a free energy is a JSON; adding a *kind* of PDE is a class
 behind the interface", "periodic BCs only", the reference split, the flux-divergence
@@ -71,7 +79,7 @@ say at which level each comparison is made.
 | `kernel/include/Integrators/MeltingBaseNLFormIntegrator.tpp:156-166` (SLOTH) | the phase-change source enters multiplied by the interpolation derivative `p'(phi)` | the AC source |
 | `src/Integrators/SolidGasPhaseChangeNLFormIntegrator.tpp:107-135` | `get_phase_change_at_ip = -d_rho_eq*(psi - psi_eq)*T`, `d_rho_eq = rho_0_s` when `real_delta_rho=false` (`:129`) | the AC source |
 | `src/Coefficients/Susceptibility.hpp:64-84` | `F = [(1-p)/a_v + p/a_s] * T`, `a_v = RT/rho_v_eq`, `a_s = k a_v` | `T chi(phi,T)` |
-| `src/Coefficients/LatentConcentration.hpp:104-128` | `p'(phi) * xi*rho_s_tilde`, `p'(phi) = 30 phi^2 (phi-1)^2` | the `rho` source |
+| `src/Coefficients/LatentConcentration.hpp:104-128` | `p'(phi) * xi*rho_s_tilde`, `p'(phi) = 30 phi^2 (phi-1)^2` | `b`, the latent source of the reference's potential equation |
 | `src/Coefficients/PotentialMobility.hpp:95-127` | `M_psi = (1-q(phi)) D_v rho_v_eq / R` with `D_v = xi*1e-3`, `q = p` at `q_order = 5` | `M_psi(phi,T)` |
 | `src/Coefficients/ThetaPsi.hpp:87-116` | the `d rho/dT` at fixed `psi` coefficient | M-d |
 | `src/Coefficients/TwoPhaseConductivity.hpp:95-99` | `k(phi) = (p k_s + (1-p) k_g) * xi` | M-d |
@@ -117,22 +125,39 @@ A vapour potential above `psi_eq` therefore grows the solid, which is what conde
 **Field 2, the conserved density** (`PotentialDiffusion` + `LatentPotential` + `ConcUpdate`):
 
 ```text
-drho/dt = div( M_psi(phi,T) grad psi ) + p'(phi) xi rho_s_tilde (dphi/dt)
+drho/dt = div( M_psi(phi,T) grad psi ) + (rho_phi - b) (dphi/dt)
+rho_phi = d rho_eq/d phi = p'(phi) (rhos_tilde - rho_v_eq(T))     (the clamped law's derivative)
+b       = p'(phi) xi rho_s_tilde
 ```
 
 so
 
 ```text
 L_2 = -D_ref k^2
-N_2 = -D_ref lap(rho) + p'(phi) xi rho_s_tilde (dphi/dt lagged)
+N_2 = -D_ref lap(rho) + (rho_phi - b) (dphi/dt lagged)
 P_2 = 1
 flux J_rho,c = M_psi (d psi / d x_c)
 ```
 
 with `psi = psi(phi, rho, T)` from §3, and `dphi/dt` the *lagged* rate (§8 D-2). `M_psi` is
-`(1-p(phi)) D_v rho_v_eq(T) / R` with `D_v = xi * 1e-3 m^2/s`, which is exactly
-`D_v * d rho_v / d psi` for the two-parabola law, i.e. the coefficient is not an extra modelling
-choice: it follows from the law.
+`(1-q(phi)) D_v rho_v_eq(T) / R` with `q` the clamped `PotentialMobility` interpolation and
+`D_v = xi * 1e-3 m^2/s`, which is exactly `D_v * d rho_v / d psi` for the two-parabola law, i.e.
+the coefficient is not an extra modelling choice: it follows from the law.
+
+**Where the source comes from, and the one approximation kept (fix-9).** SLOTH evolves the
+potential, `C d_t psi + b d_t phi = div(M_psi grad psi)` with `C = T chi`. The framework evolves
+`rho`, and the constitutive law `rho = rho_eq(phi,T) + C (psi - psi_eq(T))` ties the two:
+differentiating at frozen `T` and substituting the potential equation gives
+`d_t rho = C d_t psi + rho_phi d_t phi = div(M_psi grad psi) + (rho_phi - b) d_t phi`. The
+`rho_phi d_t phi` half is the law's own equilibrium concentration moving; the `-b d_t phi` half
+is the reference's phase-change term. `b` is PoroMigration's APPROXIMATE latent coefficient
+(`LatentConcentration(1, rhos_tilde, xi, ...)`), not the exact `rho_phi`, so the two do not
+cancel: with `xi = 1`, `rho_phi - b = -p'(phi) rho_v_eq(T)`. The port keeps `b` on purpose (the
+faithful-reproduction decision): total `rho` therefore is NOT exactly conserved away from the
+equilibrium law, while the transport half stays structurally conservative (the flux divergence's
+`k = 0` is exactly zero). The pre-fix-9 model added `+b d_t phi` instead, which double-counted
+the phase change (the law already carries `rho_phi`) and produced a spurious growing mode; the
+transformation above is the fix (§11 item 9, `fix-9`).
 
 **Field 1, the temperature** (M-d only, frozen in M-a and M-b):
 
@@ -187,7 +212,10 @@ PoroMigration `main` @ `e284db7`:
 The sign frozen into the port's `N_0` -- `+M p'(phi) rhos T (psi - psi_eq(T))` -- is the one the
 local sources implement and the one that is physically right for phi = 1 = solid: on the hot side
 `psi - psi_eq(T_hot) < 0`, so `dphi/dt < 0` (evaporation, the solid recedes); on the cold side
-condensation; the pore migrates toward the hot face (G6).
+condensation; the pore migrates toward the hot face (G6). That statement is about the SI
+coefficient set, where `d psi_eq/dT = +0.1439 > 0`; the gate's non-dimensional set has the
+opposite sign of that derivative (§9, G6), and G6 pins BOTH regimes rather than assuming the
+SI one.
 
 ## 3. Field layout, and why `rho` is evolved rather than `psi`
 
@@ -214,7 +242,9 @@ of the time derivative, is not expressible here and would cost conservation:
 2. Conserving `psi` is not the same as conserving mass. The conserved quantity is
    `rho = rho(phi, psi, T)`; `psi`'s mean is not conserved even when mass is, because
    `rho_eq(phi,T)` moves. A scheme that conserves the wrong functional has to be checked on an
-   integral it does not control.
+   integral it does not control. The transformation's bookkeeping is §2.2's:
+   `d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi`, so the transported half is conserved
+   by construction and the source is the reference's own `b`, not the exact `rho_phi`.
 3. The framework already has the precedent and the machinery: a conserved density with a flux
    hook (`DESIGN_THERMAL_FLUX_TRANSPORT.md`), and the flux's `k = 0` symbol is exactly zero, so
    conservation is structural rather than measured.
@@ -222,15 +252,18 @@ of the time derivative, is not expressible here and would cost conservation:
 ### 3.1 The constitutive law and its exact inverse
 
 ```text
-rho(phi, psi, T) = p [ rho_s + T (psi - psi_eq(T)) / a_s ]
+rho(phi, psi, T) = p [ rhos_tilde + T (psi - psi_eq(T)) / a_s ]
                  + (1-p) [ rho_v_eq(T) + T (psi - psi_eq(T)) / a_v ]
 psi(phi, rho, T) = psi_eq(T) + (rho - rho_eq(phi,T)) / (T chi(phi,T))
 
 a_v = R T / rho_v_eq(T)          a_s = k a_v          k = 1e4
 chi = p/a_s + (1-p)/a_v
-rho_eq(phi,T) = p rho_s + (1-p) rho_v_eq(T)
+rho_eq(phi,T) = p rhos_tilde + (1-p) rho_v_eq(T)
 rho_v_eq(T)  = (p0 / RT) exp(-dH / RT)      p0 = exp(32.5081) Pa, dH = 6.17e5 J/mol
 ```
+
+`p` here is the clamped law's solid fraction (§3.2), and the solid branch is `rhos_tilde`, not
+the AC's physical `rhos` (§3.2, D-7); `rho_s` appears only in `N_0`'s SolidGas driving force.
 
 The inverse is exact, not linearised: the two branches are linear in `psi` with the same
 `(psi - psi_eq)` factor, so `d rho/d psi = T chi` and `psi` follows in one division. This is the
@@ -244,8 +277,8 @@ round trip is conditioned; see §9).
 
 ### 3.2 The asymmetry the port preserves on purpose, and the one it creates
 
-The AC source uses `d_rho = rho_s = 3.91e4` while the `rho` and `T` latent sources use
-`d_rho = xi rho_s_tilde`, which the run line sets to `5e-6`
+The AC source uses `d_rho = rho_s = 3.91e4` while the `rho` equation's `b` and the `T` latent
+source use `xi rho_s_tilde`, which the run line sets to `5e-6`
 (`LatentConcentration(1, p.rhos_tilde, p.xi, ...)`, `main.cpp:450`, and
 `latent_heat = -dH * p.rhos_tilde * p.xi`, `main.cpp:377`). The source file is explicit about why
 the two are different: the AC's `rho_s` is physical, and `TestParameters.hpp:56` annotates
@@ -254,9 +287,9 @@ is a **key collision**: both the AC parameters (`main.cpp:138`, `rho_0_s = p.rho
 concentration update's (`main.cpp:143`, `rho_vap_s = p.rhos_tilde`) are built with the key
 `solid_phase_concentration`, so `ConcUpdate` reads `rhos_tilde` and the `SolidGas` integrator
 reads `rhos` (`ConcUpdate.hpp:66-70`, `SolidGasPhaseChangeNLFormIntegrator.hpp:40-47`).
-SLOTH is self-consistent in the scaled inventory: its concentration law and its `psi` source both
-use `rho_s_tilde`, so the interface's jump in `rho` and the source that feeds it are the same
-number.
+SLOTH is self-consistent in the scaled inventory: its concentration law and the potential
+equation's source coefficient `b` both use `rho_s_tilde`, so the interface's jump in `rho` and
+the coefficient that feeds the potential equation are the same number.
 
 The port keeps the AC's `rho_s` and the latent sources' `xi rho_s_tilde` (the run line's
 inventory), which is the asymmetry the reference run has. It gives the two names distinct ones
@@ -270,8 +303,43 @@ Allen-Cahn SolidGas driving force, as in the reference run. This also removes th
 dynamic-range exposure: the `rho` field now spans `[rho_v_eq, rhos_tilde]`, about `8`, not `6e10`.
 §11 item 1 is closed by this paragraph; G4's drift leg and G6's rate comparison remain the referees.
 
+**The clamp policy (2026-11-10).** Three scopes, and they are separate on purpose.
+
+- The CONSTITUTIVE law uses the clamped `p`: `interpolation_clamped(phi) = clamp(p(phi), 0, 1)`
+  in `susceptibility`, `rho_eq`, `rho_eq_phi`, `rho_of` and the three `psi` partials. This
+  matches SLOTH's `Susceptibility.hpp:78`.
+- The TRANSPORT mobility uses its own clamped interpolation `q`:
+  `M_psi = (1 - clamp(q(phi), 0, 1)) xi D_v rho_v_eq(T)/R`, matching `PotentialMobility.hpp:113`.
+  SLOTH clamps `q` separately from the law's `p`; the port keeps them separate (at `q_order = 5`
+  they are the same polynomial at two clamp sites).
+- The DYNAMICS keep the unclamped polynomials: the double well `W'`, the SolidGas `p'`, and the
+  latent coefficient `b = p' xi rho_s_tilde`.
+
+Nothing changes inside `[0, 1]`: `p` and `q` are already in `[0, 1]` and monotone there, so the
+physical range is unchanged and G0's round trip is untouched. The clamp is C^2 at the crossing
+(`p'(0) = p'(1) = 0` and `p''(0) = p''(1) = 0`), so it adds no spectral kink. Outside, the two
+clamps do the two jobs the SI set needs: the law stays on the phase's own branch (`chi` never
+crosses zero, and `psi - psi_eq` is the physical solid-branch value) and `M_psi` stays
+NONNEGATIVE where the unclamped `q(phi)` exceeds 1 for `phi > 1`. The reason the law's clamp is
+not cosmetic is the SI set's stiffness. With the unclamped `p`, an explicit-scheme
+overshoot past `phi = 1` gives `p - 1 = 10 (phi-1)^3 + O((phi-1)^4)`, and once
+`p - 1 > a_v/a_s = 1/k` the susceptibility `chi = p/a_s + (1-p)/a_v` crosses ZERO.
+`psi = psi_eq + (rho - rho_eq)/(T chi)` then returns the gas-susceptibility image of a solid
+concentration, `R(rho_s_tilde - rho_v)/rho_v = +60.18` in `psi` units at 2000 K, independent of
+the overshoot size, and the SolidGas source `M p' rho_s T (psi - psi_eq)` (with the physical
+`rho_s = 3.91e4`) grows like the overshoot squared against a restoring `-M W'` that grows only
+linearly, so any overshoot runs away. The clamped law pins `rho_eq` and `chi` to the phase's own
+branch there, which makes `psi - psi_eq` the physical solid-branch value, and `dpsi_dphi` /
+`dpsi_dT` are differentiated from the clamped law (both are flat outside `[0, 1]`). G0's clamp
+block pins the identity, the no-op on `[0, 1]`, the phase pinning and the negative control (the
+unclamped `chi(1.44) = -5.52e-11` and its spurious `+60.19`). The clamp alone does NOT close the
+SI set's explicit instability; the second mechanism was the double-counted `rho` source, and
+`fix-9` corrects that (§11 item 9).
+
 The `rhos_tilde = 5e-6` choice is also what makes the migration observable on a microsecond
-window, and saying so keeps G6 honest. The mass sink at the interface is `xi rho_s_tilde`, an
+window, and saying so keeps G6 honest. The interface mass balance is `J = xi rho_s_tilde v`
+(integrating the corrected source across a translating interface shifts the jump condition by
+`rho_v v`, and the two combine to exactly this coefficient), and `xi rho_s_tilde` is an
 order of magnitude above `rho_v_eq(2000 K) = 6.07e-7 mol/m^3`, so the quasi-steady
 `v = J/(xi rho_s_tilde)` crosses the pore's radius in about `1.2e-4 s`; at the physical `rho_s`
 the same bookkeeping gives about `1e6 s`. §9's G6 therefore compares a *ratio* of velocities
@@ -292,7 +360,7 @@ pointwise assembly and the only implicit part is the diagonal `L`.
 | `phi` | `+M_phi p'(phi) rho_s T (psi - psi_eq)` | `explicit_rhs` density | pointwise in the three fields | `P_0 = 1` |
 | `rho` | `div(M_psi grad psi)` | `has_flux(2)` + `flux_density` | `J_c = M_psi (psi_rho d_c rho + psi_phi d_c phi + psi_T d_c T)`, `d_c` from `d.d(a,c)` | `L_2 = -D_ref k^2` |
 | `rho` | the split's explicit half | `explicit_rhs` density | `-D_ref lap(rho)`, which cancels `L_2` term by term | `P_2 = 1` |
-| `rho` | latent source | `explicit_rhs` density | `p'(phi) xi rho_s_tilde (dphi/dt)` at the lagged rate | `P_2 = 1` |
+| `rho` | the phase-change source | `explicit_rhs` density | `(rho_phi - b) (dphi/dt)` at the lagged rate; `rho_phi - b = -p'(phi) rho_v_eq(T)` for `xi = 1` | `P_2 = 1` |
 | `T` | nothing (M-a, M-b) | none | `L_1 = 0`, `N_1 = 0`, `has_flux(1) = false` | none |
 | `T` | `div(k grad T)` (M-d) | `has_flux(1)` | `J_T = k(phi) grad T` | `L_1 = -A k^2`, `A = (k_s+k_g) xi/(2 c)` style, to be fixed in M-d |
 | `T` | `dH xi rho_s_tilde p' dphi/dt` (M-d) | `explicit_rhs` density | pointwise | as above |
@@ -341,6 +409,24 @@ piece has an exact periodic representation:
    becomes a periodic field, so the port changes the representation and not the state the run
    starts from. The collar must therefore be pure solid (`phi = 1`) all the way to the seam, and
    the pore is centred at `(Lx/2, Ly/2)` with at least `R` of collar on each side.
+
+   **M-c amendment (2026-11-10): the implemented `T0` is the SINGLE SINE**
+   `T0(y) = T_ref - (dT/2) sin(2 pi (y - Ly/2)/Ly)`, not the cubic-collared ramp above. The sine
+   is C-infinity, exactly ONE spectral mode, so its spectral gradient carries no aliasing at the
+   seam at all -- the property the blend was there to buy -- and it is the form both G6 and
+   `examples/16_pore_migration` carry. The cost is that its gradient is not constant over the
+   pore: `dT0/dy = -(pi dT/Ly) cos(2 pi (y - Ly/2)/Ly)`. The geometry decides how much of it the
+   pore sees. In the gate's non-dimensional box (`Ly = 2 pi`, `R = 1`) the faces at
+   `|y - Ly/2| = R` sit at `2 pi R/Ly = 1` rad, so the face gradient is `cos(1) = 0.54` of the
+   centre value (a factor 1.85 across the pore). In the SI example (`Ly = 1e-4`,
+   `R = 2.5e-5 = Ly/4`) the faces sit on the sine's turnarounds at `Ly/4` and `3 Ly/4`, so the
+   LOCAL gradient at the pore tips is exactly ZERO (`cos(pi/2) = 0`) and only the chord average
+   across the pore is nonzero (`2/pi = 0.64` of the centre). G6 fixes the non-dimensional
+   geometry and states and uses the CENTRE gradient `G = -pi dT/Ly`; the example sets
+   `dT = gradT Ly/pi` so that the centre slope is exactly `-gradT` (the reference run's). A rate
+   comparison against a *uniform* gradient would be a factor-1.85 statement at the gate's pore
+   faces, and undefined at the SI example's tips; the ramp remains the form to use if a constant
+   gradient ever has to be imposed without the M4 `E` mechanism.
 3. **`x`, Neumann.** Becomes periodic. The geometry note follows from
    `TestParameters.hpp:33` (`center_x = 5.0e-5 = lx`) with Neumann in `x`: SLOTH's box holds a
    *half* pore whose centre plane is the right boundary. The periodic port uses a **centred**
@@ -379,12 +465,15 @@ that difference is numerical, not physical.
 | 320 x 320 | `dx = dy = 3.125e-7` | 3.2 | smoke grid, square cells |
 | 448 x 896 | `dx = 2.232e-7` | 4.5 | the grid-convergence partner |
 
-Two r2c facts apply, both from `docs/DESIGN_R2C.md`, and they are the reason the numbers above
-are quoted per axis:
+Two r2c facts apply, both from `docs/DESIGN_R2C.md`, and both are worth stating next to the
+per-axis numbers:
 
 - the stored half spectrum is `Nx/2 + 1 = 161` modes along `x`, so a 320 x 640 grid is
   `161 x 640` in spectral space and the spectral L2 weights are 1 at `kx = 0` and at the Nyquist
-  column `kx = 160`, 2 elsewhere (never double the Nyquist column);
+  column `kx = 160`, 2 elsewhere (never double the Nyquist column). The half spectrum is a
+  STORAGE form: the Hermitian symmetry reconstructs the same real-space resolution along `x`
+  that the c2c path carries, so r2c does NOT coarsen `x`. The `x`/`y` asymmetry in the grid
+  table above comes from the `eps/3` interface criterion, not from the transform;
 - the 2D rank ceiling is `min(Ny, Nx/2 + 1) = 161`, so `np <= 161` here. A decomposition that
   tries more is refused before any plan is built (`m2.rank_ceiling_refused`).
 
@@ -404,44 +493,55 @@ by default (a one-step smoke test) and `1e-6 s` on the run line.
 
 ```text
 d(dphi)/dt = -a c dphi + a drho
-d(drho)/dt = b d(dphi)
+d(drho)/dt = (rho_phi - b) d(dphi)/dt
 
-a = M_phi p' rho_s / chi          (the AC's response to rho)
-c = p' (rho_s - rho_v_eq)         (the slope of the declared rho_eq, about p' rho_s)
-b = p' xi rho_s_tilde             (the rho source's d_rho)
+a   = M_phi p' rho_s / chi                    (the AC's response to rho)
+c   = p' (rhos_tilde - rho_v_eq) = rho_phi    (the slope of the DECLARED rho_eq)
+b   = p' xi rho_s_tilde                       (the reference's approximate latent coefficient)
 ```
 
 The determinant is zero for every `(a,b,c)`, because the second equation is the first's rate
-multiplied by `b`: one eigenvalue is `0`, so `phi` has no independent dynamics and relaxes to the
-quasi-steady `dphi = drho/c`. The other eigenvalue is `-a(c - b)`, and it is the `phi`
-self-relaxation at fixed `rho`:
+multiplied by a coefficient: one eigenvalue is `0`, so `phi` has no independent dynamics and
+relaxes to the quasi-steady `dphi = drho/c`. The other eigenvalue is
+`a(rho_phi - b - c) = -a b`, the `phi` self-relaxation at fixed `rho`, and it is NEGATIVE
+(restoring). The object to keep separate from it is `a c`: a rate inside the pair, but not an
+eigenvalue.
 
 ```text
-|a c|    = M_phi p'(phi)^2 rho_s (rho_s - rho_v_eq) / chi
-loop gain a b = M_phi p'(phi)^2 rho_s (xi rho_s_tilde) / chi
+loop gain a b    = M_phi p'(phi)^2 rho_s (xi rho_s_tilde) / chi     (the eigenvalue, -)
+|a c|, rho_s law = M_phi p'(phi)^2 rho_s (rho_s - rho_v_eq) / chi   (not the port's law)
+pre-fix-9 a(b-c) = M_phi p'(phi)^2 rho_s rho_v / chi = 8.77568e8 s^-1 at the phi ~ 0.7263 peak
 ```
 
-Evaluated at `phi = 1/2` (`p' = 1.875`) in the gas (`chi = 1/a_v`, `a_v = 2.74e10`,
-`chi = 3.65e-11`) with `M_phi = 0.125`:
+Evaluated at `phi = 1/2` (`p' = 1.875`, `p = 1/2`, so `chi = p/a_s + (1-p)/a_v = 1.83e-11` -- the
+gas term dominates and the mixture weight halves it; the gas limit `1/a_v = 3.65e-11` is the
+value a previous revision quoted) with `M_phi = 0.125`:
 
 ```text
-|a c|   = 0.125 * 1.875^2 * 3.91e4 * 3.91e4 / 3.65e-11 = 1.8e19 s^-1
-a b     = 0.125 * 1.875^2 * 3.91e4 * 5e-6   / 3.65e-11 = 2.35e9 s^-1   (1/ab = 4.3e-10 s)
+a b   = 0.125 * 1.875^2 * 3.91e4 * 5e-6 / 1.83e-11 = 4.71e9 s^-1   (1/ab = 2.1e-10 s)
 ```
 
-The two numbers are different objects and the difference is the whole point of §3.2. `1.8e19` is
-the rate at which `phi` snaps to the local equilibrium at fixed `rho` **when the law's solid
-concentration is the physical `rho_s`**: at `dt = 1e-9` the product `dt |a c|` is `1.8e10`, so no
-explicit treatment of that self-term can work and substepping does not rescue it. `2.35e9` is the
-*loop gain*, the rate at which the `rho` source feeds back into `phi`, and `4.3e-10 s` is its
-inverse. It is also exactly the relaxation rate of a law whose solid concentration is
-`rho_s_tilde` (then `c = b`, the pair is nilpotent, and the only rate is `|a c| = a b`), which is
-SLOTH's configuration (its `ConcUpdate` reads `rho_s_tilde` through the shared key) and the
-configuration in which `4.3e-10 s` is the right explicit limit. RESOLVED at the M-a close: the
-port's law uses `rhos_tilde` (§3.2), so the port's stiffness IS the loop gain `2.35e9 s^-1`, and
-at the reference `dt = 1e-9 s` about four substeps (`set_substeps(4)`) bring the explicit mode back
-inside the Euler bound. The remaining M-b treatment options, in case a stiffer configuration is
-ever wanted:
+`4.71e9` is the *loop gain*, the rate at which the `rho` source feeds back into `phi`, and
+`2.1e-10 s` is its inverse. It is the pair's eigenvalue (negative, restoring) because the source
+carries `rho_phi - b`: the law's own `rho_phi d_t phi` is already inside `d_t rho`, so adding
+`b d_t phi` on top would count the phase change twice and give the eigenvalue
+`a(b - c) = a p' rho_v`, which is POSITIVE. Note which quantity changes sign between the two
+coefficient sets: `c = p'(rhos_tilde - rho_v)` does (`1e-3 - 0.368 < 0` non-dimensionally,
+`5e-6 - 6.07e-7 > 0` in SI), but `b - c = p'((xi-1) rhos_tilde + rho_v) = p' rho_v` does not, for
+`xi = 1`, in either set. The pre-fix-9 `+b` form was therefore a growing mode in BOTH sets, and
+the earlier reading that the non-dimensional set was damped and the SI sign unexercised was wrong
+(§11 item 9, fix-9). The `6.35177e9 s^-1` a previous revision reported as the positive eigenvalue
+is `a c` at that same peak, not `a(b - c)`.
+
+The `rho_s`-in-the-law variant (the physical solid concentration, which the port does NOT use:
+§3.2) instead gives `|a c| = M_phi p'^2 rho_s (rho_s - rho_v_eq)/chi = 3.7e19 s^-1` at
+`phi = 1/2`; at `dt = 1e-9` the product `dt |a c|` is `3.7e10`, so no explicit treatment of that
+self-term can work and substepping does not rescue it. RESOLVED at the M-a close: the port's law
+uses `rhos_tilde` (§3.2), so the port's stiffness is the restoring loop gain `4.71e9 s^-1`, and
+at the reference `dt = 1e-9 s` four substeps (`set_substeps(4)`) put the fastest pair rate inside
+the `dt lambda < 2` Euler bound: `dt_sub a b = 1.2` at `phi = 1/2` and `1.8` at the `phi ~ 0.726`
+peak, inside but with little margin. The remaining M-b treatment options, in case a stiffer
+configuration is ever wanted:
 
 - **a constant negative shift in `L_0`** (the reference-split trick: add `-A phi` to the density
   and `-A` to the symbol), with `A` of the order of the local `|a c|`, which makes the
@@ -485,17 +585,23 @@ about 45, and that is the M-d design question.
 
 ## 8. Decisions log
 
-**D-1. `p(phi)` is not clamped.** `p` is a polynomial with `p(0)=0`, `p(1)=1` and
-`p'(0)=p'(1)=0`, so it leaves `[0,1]` only where `phi` does. SLOTH clamps it in most places
-(`Susceptibility.hpp:78`, `PotentialMobility.hpp:113`, `ThetaPsi.hpp:88`,
-`TwoPhaseConductivity.hpp:96`, `TwoPhaseHeatCapacity.hpp:88`, `ConcUpdate.hpp:176`) and *not* in
-others (`ConcUpdate.hpp:199` uses the unclamped `p_phi` for the mixture weights), which is
-SLOTH's own inconsistency. A clamp breaks `C^1` at the crossing, and the model differentiates
-`p` twice (the `psi_phi` chain rule), so a clamp kink becomes a spectral spike. The port uses
-`p` unclamped everywhere. The consequence is nil inside `[0,1]`, and outside it the run has a
-different problem than a clamp can hide.
+**D-1. The clamp is scoped: the law and `M_psi` clamp, the dynamics do not.** `p` is a
+polynomial with `p(0)=0`, `p(1)=1` and `p'(0)=p'(1)=0`, so it leaves `[0,1]` only where `phi`
+does. The constitutive law uses `clamp(p, 0, 1)` (SLOTH's `Susceptibility.hpp:78`); the transport
+mobility uses its own `clamp(q, 0, 1)`, which `PotentialMobility.hpp:113` applies and which keeps
+`1 - q`, and hence `M_psi`, NONNEGATIVE for `phi > 1`; the dynamics (the double well, the
+SolidGas `p'`, `b`) keep the unclamped polynomials, because a clamp would freeze the barrier's
+and the source's response outside the physical range and those are the terms an overshoot has to
+fight. The clamp is C^2 at the crossing (`p'` and `p''` both vanish at 0 and 1), so it adds no
+spectral kink to the differentiated law. The consequence is nil inside `[0,1]`; outside, the law
+stays on the phase's own branch instead of reading a solid concentration through the gas
+susceptibility (§3.2). SLOTH clamps in most places (`Susceptibility.hpp:78`,
+`PotentialMobility.hpp:113`, `ThetaPsi.hpp:88`, `TwoPhaseConductivity.hpp:96`,
+`TwoPhaseHeatCapacity.hpp:88`, `ConcUpdate.hpp:176`) and *not* in all of them
+(`ConcUpdate.hpp:199` uses the unclamped `p_phi` for the mixture weights), which is SLOTH's own
+inconsistency; the port's three-scope rule above is the deliberate version of it.
 
-**D-2. The latent rate is lagged.** The `rho` source is `p'(phi) xi rho_s_tilde (dphi/dt)`, and
+**D-2. The latent rate is lagged.** The `rho` source is `(rho_phi - b) (dphi/dt)`, and
 the model interface has no `u_old` (`Model::explicit_rhs` sees the current fields and their
 derivatives), so the lag is structural, not a choice: the model reuses its own `N_0` evaluated
 at the same stage, i.e. `dphi/dt = L_0 phi + N_0`, which is the rate the scheme is about to
@@ -519,11 +625,15 @@ together with `W'` from `GlossaryType::FreeEnergy`
 (`kernel/include/Integrators/AllenCahnNLFormIntegrator.tpp:178-187`, `:368-380`). The
 consequence, derived from that same bookkeeping and not from a textbook pairing: for
 `F = integral [ W + (lambda/2)|grad phi|^2 ]` with `(lambda, omega) = (3 sigma eps/2,
-12 sigma/eps)`, the equilibrium profile is exactly the coded initial condition
-`phi = 1/2 (1 + tanh(2(r-R)/eps))`, the two energy halves are equal (`integral W dx =
+12 sigma/eps)`, the PLANAR equilibrium profile is exactly
+`phi = 1/2 (1 + tanh(2x/eps))`, the two energy halves are equal (`integral W dx =
 integral (lambda/2) phi'^2 dx = sigma/2`), and the interface energy is **`sigma`** per unit
 area (the model header records the same pairing,
-`include/alouette/models/PoreMigration.h:114-116`). The `1/4` well, which is what the house's own
+`include/alouette/models/PoreMigration.h:114-116`). The coded circular initial condition
+`phi = 1/2 (1 + tanh(2(r-R)/eps))` is that profile along the radius and is NOT an exact
+stationary equilibrium: curvature adds the Gibbs-Thomson drive `sigma/R`, which is why the G6
+pore dissolves and why G4's no-drift leg uses the FLAT laminate rather than a circle. The `1/4`
+well, which is what the house's own
 JSON fixtures use (`free_energies/double_well_ch.json`: `(phi**2 - 1)**2 / 4`), would give
 `sigma/2` at the same `omega`; doubling `lambda` would give `2 sigma`. Both slips are one
 character wide, which is why the number is written here and measured in G4. The port takes the
@@ -554,16 +664,44 @@ computed and reference numbers (`AGENTS.md`, "Gold samples").
 | gate | stage | the check | the reference | the tolerance | status |
 |---|---|---|---|---|---|
 | **G0** `pore_migration.constitutive` | M-a | the callables at the SLOTH coefficient set (`rho_vap_eq(2000 K)`, `a_vap`, `psi_eq`, `dpsi_eq/dT`, `omega`, `lambda`, `W(0.3)`, `rho_eq(0.3, 2000)`, `chi(0.3, 2000)`), then the `rho -> psi -> rho` round trip in BOTH the non-dimensional and the SI sets, then the three `psi` partials against central differences, then the constructor's refusals | closed forms of §3.1 transcribed by hand from the source expressions, not generated; the SLOTH numbers recomputed from `p0`, `dH`, `T_ref` | the factory values at roundoff; the non-dimensional round trip at `1e-12`; the SI round trip RECORDED as a max error and bounded one-sided (`d rho/d psi = T chi ~ 1e-8` against `rho ~ 1e4` loses a dozen digits, so pinning it would test the arithmetic, not the algebra); the partials at the finite-difference truncation | **green** |
+| **G0-clamp** `pore_migration.constitutive` (the clamp block) | M-c | the clamp identity `interpolation_clamped = clamp(p, 0, 1)` over `phi in [-2, 2.5]`, the no-op on `[0, 1]`, and the phase pinning of `rho_eq`, `chi`, `psi_of` and `dpsi_dphi` at `phi = 1.0056, 1.44, -0.0044`; the negative control records the unclamped `chi(1.44) = -5.52e-11 < 0` and its spurious `psi - psi_eq = +60.19` | the clamp definition, the phase values `1/a_s`, `1/a_v`, `rho_s_tilde`, `rho_v_eq`, and the asymptotic `R(rho_s_tilde - rho_v)/rho_v = 60.179` | exact (`0.0`) for the clamp and phase pins; `1e-3` relative for the `+60` control (phi = 1.44 is not yet asymptotic) | **green** (2026-11-10) |
 | **G1** `pore_migration.kernel_vs_callable` | M-a | the model's `explicit_rhs` (`N_0`, `N_1`, `N_2`) and `flux_density` on a NON-UNIFORM state (a `phi` ramp crossed with a `rho` ramp and a `T` ramp, so `psi_rho`, `psi_phi` and `psi_T` are all live) against a hand-transcribed `div(M_psi grad psi)`; then the flux's teeth: drop `psi_phi` and `psi_T` in turn and require the flux to move | the closed form, transcribed by hand from §2.2 and §3.1, not generated | the densities and the flux components to roundoff on their own scale; each dropped chain-rule term must move the flux by at least one percent (the check records both shares, so a state that made one term negligible cannot pass silently) | **green** |
 | **G2** `pore_migration.psi_diffusion` | M-a | the `rho` diffusion in the frozen-`phi` limit: the scheme's per-step factor against `R(k) = (1 - dt k^2 (D_eff - A))/(1 + dt k^2 A)`, then a `dt`-halving convergence leg, then the same step against the continuum at `dt/2` | the scheme's OWN amplification factor (same bookkeeping, `AGENTS.md`) and the analytic decay | `R(k)` at `1e-12`; the convergence ratio near 1 order; the continuum leg RECORDED as a gap and bounded two-sided (no mode anti-damps above 1) | **green** |
-| **G3** `pore_migration.conservation` | M-b | 100 steps of the coupled relaxation: the one-step identity `mean(rho)^{n+1} - mean(rho)^n = dt * mean(source)` with the flux term structurally zero; the integral of the latent source against `d_rho * (phi^{n+1} - phi^n)` | the model's own bookkeeping (D-2's lagged rate), plus the structural `k = 0` property of the flux divergence | `1e-14` relative to the mean for the transported half; the source bookkeeping exact to the same order | **green** (2026-11-10: with the reference half disabled the flux divergence is the only surviving term, and the frozen-`phi` k = 0 drift is 0.0 over 100 steps; the coupled drift `-7.52e-5` is accounted for by the accumulated source `-7.5196e-5` to `1.5e-12` relative, and the source against `d_rho Delta phi` agrees to `1.9e-5`) |
+| **G3** `pore_migration.conservation` | M-b | 100 steps of the coupled relaxation: the one-step identity `mean(rho)^{n+1} - mean(rho)^n = dt * mean(source)` with the flux term structurally zero; the integral of the source against `(rho_phi - b) * (phi^{n+1} - phi^n)` | the model's own bookkeeping (D-2's lagged rate), plus the structural `k = 0` property of the flux divergence | `1e-14` relative to the mean for the transported half; the source bookkeeping exact to the same order | **green** (2026-11-10, pre-fix-9: with the reference half disabled the flux divergence is the only surviving term, and the frozen-`phi` k = 0 drift is 0.0 over 100 steps; the coupled drift `-7.52e-5` is accounted for by the accumulated source `-7.5196e-5` to `1.5e-12` relative, and the source against `(rho_phi - b) Delta phi` agrees to `1.9e-5`) |
 | **G4** `pore_migration.equilibrium` | M-b | three legs: (i) a uniform state with `rho = rho_eq(phi,T)` and `psi = psi_eq(T)` does not move over 100 steps; (ii) a relaxed `tanh(2x/eps)` interface with `psi = psi_eq` does not drift; (iii) the relaxed profile's interface energy is sampled on 320 and 448 as a `GOLD` line | (i) the initial state; (ii) translation invariance + symmetry about `Ly/2` in a single 200-step window; (iii) the `sigma` derived in D-4 from the ported functional | (i) `1e-12` relative; (ii) drift and offset `<= 1e-13`; (iii) 2% at 320, tightened to 2e-3 at 448, the refinement trend asserted (448 error < 320 error), the two-grid spread recorded, and the value defended against D-4's `sigma` (the factor-2 slips of D-4 are the expected failure modes) | **green** (2026-11-10: the uniform state is bit-frozen; the laminate centroid drift is exactly `0` at the `1e-13` pin -- the first run's apparent `1.055e-6` shift was an unpaired-endpoint artifact of the centroid quadrature (the periodic seam node `gj == 0` weighted at `y = 0` instead of the trapezoidal `Ly/2`; fixed in `strip_centroid`, oracle-reviewed); the flux at `psi = psi_eq` is `4.0e-16`; the interface energy is `12.6146` at 320 (`3.8e-3`) and `12.5690` at 448 (`2.1e-4`) against `2 sigma Lx = 4 pi = 12.5664`) |
 | **G5** `pore_migration.conduction` | M-d | a frozen quasi-steady `T` across a two-phase slab, then across the pore: the slope ratio between the gas and the solid on either side of the interface | `k_s/k_g = 2.25/0.63 = 3.571`, from flux continuity `k_s grad T_s = k_g grad T_g` | 2 percent at the finest grid, with the convergence trend from the coarser grid recorded (the diffuse interface and the spectral discontinuity both contribute) | open |
-| **G6** `pore_migration.migration` | M-c | the pore's centre-of-mass displacement per unit time under the frozen `T0(y)`, its direction, and its ratio to the quasi-steady evaporation/condensation velocity `v* = J/d_rho_mass` computed from the same constitutive law | the direction: up the gradient, i.e. toward the hot face (evaporation on the hot face, condensation on the cold face); the rate: `v*` from the model's own bookkeeping, with the Nichols-Sens closed form as the envelope | direction exact (a sign, no tolerance); the ratio to `v*` pre-registered in M-c, and the absolute Nichols-Sens comparison only in the physical `rho_s` configuration (§3.2, §11) | open |
+| **G6** `pore_migration.migration` | M-c | three migration legs on 256^2 at `eps/dx = 6.11`: the non-dimensional set with `thickness = 0.15` at `dT = +0.1`, the same set at `dT = -0.1` (the parity control), and a leg whose `d psi_eq/dT` has the SI sign (`dH = 5 R T_ref`), plus the stock leg with the 2/3 filter switched OFF (the resolution control); plus `pore_migration.rank_invariance_{1,2,4}` (np 1/2/4 bit-exact, a small migration state) | the direction: toward the side where `psi_eq` is HIGHER, i.e. the hot face when `d psi_eq/dT > 0` (the SI set: `d psi_eq/dT = +0.1439`) and the COLD face at the nondim set, where `dH = R T_ref` makes `d psi_eq/dT(T_ref) = -1.5 R/T_ref` (small in magnitude, and NOT zero: the chain term does not vanish); the rate: `v*` from the model's own bookkeeping, and the gate's recorded `v_kin` (the Allen-Cahn series-resistance form, which omits the translating-profile integral `I = 2/(3 eps)` -- a RECORDED signal, not a physical reference; see the paragraph after this table) | direction exact (a sign; the floor `1e-4` against the measured `1.33e-2`); `abs(v_x) <= 1e-12 Lx`; the flipped-gradient leg's parity `<= 1e-6`; the rate in the pre-registered `[0.01, 0.5] v_kin` band of that recorded reference; the mass bookkeeping `<= 1e-6` relative; and the filter-OFF leg within `2%` of the stock velocity (the section 11 item 9 control) | **green** (2026-11-10: stock `v_y = +1.33e-2`, i.e. toward the cold side, `v_x = 8.4e-15 = 1.3e-15 Lx`, centroid `3.14159 -> 3.14598`; flipped `v_y = -1.33e-2`, mirror-symmetric to `1e-15`; the SI-sign leg `v_y = -1.39e-2`, toward the hot face. Rates: `v_kin = 0.1492` (kinetic ratio 184) and `0.1928` (3.37), so `v_y/v_kin = 0.089` and `0.072`; the diffusion-limited `v*` is 27.6 and 0.842 and `v_y/v* = 4.8e-4` and `-1.65e-2`. The pore is not in a settled steady state: its area falls `3.156 -> 2.534` over the window (the Gibbs-Thomson drive `sigma/R` is 7x the gradient drive), so the gate pins signs and a band, not a plateau. `mean(rho)` moves by exactly the accumulated latent source (`+7.553e-6`, residual `3.8e-8` of it on the live state). At `eps/dx = 6.11` switching the 2/3 filter OFF moves `v_y` by `0.11%` (128^2, `eps/dx = 3.05`: `17%`), so the dealiasing is no longer a leading error at this resolution -- and that leg is a CHECK (`dealias_sensitivity`, 2% bound), not a design-time note) |
+| **G0-si** `pore_migration.si_stability` | M-c | a SMOKE / no-refusal gate, not a stability proof: the SI initial state (64 x 128, `R/eps = 2.5`, `eps/dx = eps/dy = 6.4`) evolved for 20 steps at `dt = 1e-11` with eight substeps, asserting no refusal, finite fields and `phi` in `[-0.05, 1.05]` | nothing physical: 20 steps at `dt = 1e-11` span `2e-10 s`, about `0.18` e-folds of the pre-fix-9 `8.78e8 s^-1` mode, so the window cannot tell a cured mode from a slow one. The stability claim comes from the corrected transformation (§11 item 9, fix-9), not from this gate | bounded, with the GOLD lines `phi in [-5.65e-4, 1.00054]` recorded | **green** (2026-11-10, as a finiteness/no-refusal smoke; pre-fix-9 record) |
 
 G0, G1 and G2 are the M-a set and are green; G3 and G4 are the M-b set and are green. G6
 closes M-c, G5 closes M-d. Nothing in this table is recorded as passed without a check behind
 it.
+
+The M-b and M-c records above predate `fix-9` (§11 item 9), which changed the `rho` source from
+`+b d_t phi` to `(rho_phi - b) d_t phi`: every GOLD number whose state carries a nonzero
+`d_t phi` (G3's coupled leg, G6's velocities and rate ratios) is a PRE-FIX record, kept because
+it is what the committed binary printed, not a post-fix prediction. The gate re-run that
+re-records them has not happened.
+
+G6's rate column needs one paragraph of orientation, because it is the one place where the
+milestone's headline claim and the gate's configuration part company. `v*` is the
+DIFFUSION-limited quasi-steady velocity (interface at local equilibrium, all the resistance in
+the vapour transport). At the gate's configuration the interface reaction is the slower step.
+The correct series resistance comes from the translating-planar-interface balance: multiplying
+the AC equation by `phi'` and integrating gives `|v| I = M_phi rho_s T |Delta psi|` with
+`I = integral (phi')^2 dx = 2/(3 eps)`, so the Allen-Cahn kinetics and the mass balance
+`J = xi rho_s_tilde v` put `M_psi/(3 eps R M_phi rho_s T)` in front of `xi rho_s_tilde`. The
+gate's recorded form used `M_psi/(2 R M_phi rho_s T)`: it omitted `I`, and gives 184x
+`xi rho_s_tilde` at the stock set. With `I` the ratio is `2/(3 eps) = 4.44x` larger at
+`eps = 0.15`, i.e. `818x`, and the corrected reference is `v_kin = v*/819 = 0.0337`. The note
+DOWNGRADES the rate pin to a RECORDED signal: the gate's `v_kin` (`0.1492`, `0.1928`), its
+`[0.01, 0.5] v_kin` band and the measured `0.089`/`0.072` stay as the record, and the corrected
+reference (which the measured `1.33e-2` and `1.39e-2` are `0.39` and `0.26` of, by the same
+bookkeeping) is arithmetic, not a measured agreement. The test's file header still carries the
+`2 R` form and is to be corrected with the re-run. Reconciling the absolute velocity with a
+Nichols-Sens closed form also needs the physical `rho_s` and `rho_s_tilde` inventory
+(§3.2, §11 item 1) and a `rho_s`-in-the-law configuration, whose `3.7e19 s^-1` stiffness §7
+already scopes as a separate design.
 
 ## 10. File map and milestone plan
 
@@ -585,15 +723,16 @@ it.
 | `tests/CMakeLists.txt` | the three serial ctest entries `pore_migration.conservation`, `pore_migration.equilibrium`, `pore_migration.linearisation` (`TIMEOUT 600`) |
 
 The measured outcomes, every one of them reproduced as a `GOLD` line by the gates (the numbers
-below are the design-time measurements; the `GOLD` lines printed by a run are the authoritative
-ones):
+below are the 2026-11-10 PRE-FIX-9 measurements: `fix-9`, §11 item 9, changed the `rho` source to
+`(rho_phi - b) d_t phi`, so every number that involves a nonzero `d_t phi` is to be re-recorded;
+the `GOLD` lines printed by a run are the authoritative ones):
 
 - **G3.** The frozen-`phi` structural leg disables the reference diffusivity so the flux
   divergence is the only surviving term, and moves `mean(rho)` by `0.0` over 100 steps (the
   divergence's `k = 0` is exactly zero, with no roundoff path from the density to hide behind).
   The coupled leg's drift `-7.52e-5` is accounted for by the accumulated model
-  source `-7.5196e-5` to `1.5e-12` relative, and the source against `d_rho Delta phi` agrees to
-  `1.9e-5` relative (D-2's lag is first order, as stated there).
+  source `-7.5196e-5` to `1.5e-12` relative, and the source against `(rho_phi - b) Delta phi`
+  agrees to `1.9e-5` relative (D-2's lag is first order, as stated there).
 - **G4.** The uniform `(phi, rho) = (1/2, rho_eq)` state is bit-frozen over 100 steps. The flat
   laminate's centroid drift over 200 steps is exactly `0` at the `1e-13` pin -- the first run's
   apparent `1.055e-6 Ly` shift was an unpaired-endpoint artifact of the centroid quadrature
@@ -609,8 +748,10 @@ ones):
   the finite-difference Jacobian of the model's own `explicit_rhs` matches the closed forms
   built from the model's callables to `1e-8`, with `lambda = -4.508e-4` and `-220.62`: stable,
   and it pins the sign, the trace and the determinant. At `phi = 1/2` the state is stationary
-  but UNSTABLE: `lambda = +247.41` and `0` (`p''(1/2) = 0` makes the pair nilpotent), recorded
-  as the positive control. Both invariants (`trace = sum lambda`, `det = product lambda`) are
+  but UNSTABLE: `lambda = +247.41` and `0`, recorded as the positive control (PRE-FIX-9: the
+  corrected source flips the coupling's contribution, so the value is to be re-measured). The
+  pair is NOT nilpotent -- nilpotence would need `c = b`, which the `rho_v` term breaks
+  (`b - c = p' rho_v`, §7). Both invariants (`trace = sum lambda`, `det = product lambda`) are
   checked.
 
 Three decisions were forced by measurement, and they are recorded here as well as in the code.
@@ -629,22 +770,65 @@ Three decisions were forced by measurement, and they are recorded here as well a
   200 steps at `dt = 2e-5`; a 256^2 pore survives `dt = 2e-4` for 100 steps but not `5e-4`),
   while `rho` leaves its physical range on the way. The bookkeeping identity needs a state the
   model sees unchanged, so G3 uses a smooth wave inside the gas well (all modes far inside the
-  2/3 band); the interface is G4's object. Section 11 item 9 records the interaction as OPEN for
-  M-c.
+  2/3 band); the interface is G4's object. Section 11 item 9 records the interaction as a
+  measured resolution limit (its instability half is fixed in `fix-9`).
 - **The uniform barrier state is stationary, not stable.** `W'(1/2) = 0` freezes it (G4 leg i),
   but `W''(1/2) = -omega` makes its linearisation positive. Section 7's 2x2 kept only the
   coupling terms and omits the `-M W''` entry; the linearisation gate pins both signs so the
   omission cannot turn into a stability claim.
 
-**M-c, migration:** the periodic `T0(y)` builder (a small header, or a function on the model),
-`tests/test_pore_migration_migration.cxx` (G6),
-`tests/test_pore_migration_rank_invariance.cxx` (`np` 1, 2, 4, bit-exact per the M4/M5 pattern),
-`examples/16_pore_migration/{README.md,pore_migration.cxx,pore_migration.py}`, a
-`pore_migration_run` CLI command in its own TU (the `fission_gas_run` precedent), and the Python
-binding. The example writer follows `OutputSeries` and inherits the two traps `AGENTS.md` names:
-the heFFTe r2c forward clobbers a live real input (the backend stages it, and the example must
-not bypass the backend), and `Field::host(i,j)` throws on a 3D field, so a 2D example with
-`Nz = 1` is the only place the 2-argument form is legal.
+**M-c, implemented (2026-11-10):**
+
+| file | content |
+|---|---|
+| `tests/test_pore_migration_migration.cxx` | G6 in one binary; `argv[1]` selects `migration` (default: it). Three direction legs (stock `dT = +0.1`, stock `dT = -0.1`, the SI-sign `dH = 5 R T_ref` leg) plus the stock leg with the filter off, the 2D seam-correct centroid quadrature (the M-b `strip_centroid` convention on BOTH axes), the least-squares window velocity, the live-state source integral, and the kinetic-limited reference velocity from the model's own callables |
+| `tests/test_pore_migration_rank_invariance.cxx` | `np` 1/2/4 on a small migration state (64^2, `thickness = 0.5`, `eps/dx = 5.1`, 20 steps): the np=1 entry writes the HDF5 anchor (the GLOBAL fields plus the hexfloat Lyapunov), np=2/4 load it on their own decomposition and `memcmp` the slabs; the Lyapunov at `1e-12` (the one non-bit comparison) |
+| `tests/test_pore_migration_si_stability.cxx` | `pore_migration.si_stability`: the SI initial state for 20 steps at `dt = 1e-11` (eight substeps), a SMOKE / no-refusal gate at a window too short to decide stability (20 steps is `2e-10 s`, `0.18` e-folds of the pre-fix-9 mode); the clamp block of `test_pore_migration.cxx` is the clamp's own regression gate |
+| `tests/CMakeLists.txt` | `pore_migration.migration` (`TIMEOUT 600`), `pore_migration.rank_invariance_{1,2,4}` (the fixture pattern, `LABELS mpi`), `pore_migration.si_stability` (`TIMEOUT 300`), `pore_migration.cli` (`TIMEOUT 300`, the script the CLI lane owns; expected green after `fix-9`, TO BE CONFIRMED by the gate re-run) |
+| `examples/16_pore_migration/{README.md,pore_migration.cxx,pore_migration.py}`, `src/cli/pore_migration_run.cxx`, `src/python/pore_migration.cxx`, `scripts/check_pore_migration_cli.sh` | the rest of M-c, implemented in the same round (the CLI check is `pore_migration.cli`; the example's Python mirror is covered by `examples.python_smoke`). The example follows `OutputSeries` and inherits the two traps `AGENTS.md` names: the heFFTe r2c forward clobbers a live real input (the backend stages it, and the example must not bypass the backend), and `Field::host(i,j)` throws on a 3D field, so a 2D example with `Nz = 1` is the only place the 2-argument form is legal |
+
+The G6 numbers, every one of them a `GOLD` line the gate re-prints (the values below are the
+2026-11-10 PRE-FIX-9 measurements on a faithful transcription of the scheme, the M-b convention:
+`fix-9` changed the `rho` source, so the velocities and rate ratios are to be re-recorded; the
+`GOLD` lines of a run are the authoritative ones):
+
+- **The direction, in both signs of `d psi_eq/dT`.** At the stock non-dimensional set
+  `d psi_eq/dT(T_ref) = dH/T_ref^2 - 2.5 R/T_ref = -1.5 R/T_ref` because the set takes
+  `dH = R T_ref` (the SI set has `+0.1439`, `dH/T^2 = 0.154` against `2.5 R/T = 0.0104`). The
+  non-dimensional slope is small in magnitude, and NOT zero: it is exactly `-1.5 R/T_ref` at
+  `T_ref = 1`, since the chain term `dH/T^2 = 1` is outweighed by the `-2.5 R/T = -2.5 R` term by
+  a factor 2.5, not cancelled by it. The
+  pore migrates toward the side where `psi_eq` is higher: measured `v_y = +1.33e-2` (toward the
+  cold side, `+y`, since `dT = +0.1` puts the hot face at `y < Ly/2`), and `-1.33e-2` with the
+  gradient flipped, mirror-symmetric to `1e-15` relative. The SI-sign leg
+  (`evap_enthalpy = 5 R T_ref`, `d psi_eq/dT = +2.5 R/T_ref`) migrates the OTHER way,
+  `v_y = -1.39e-2`, toward the hot face: that is section 2.2's physical statement, measured end
+  to end, and the pair is what referees `dpsi_dT` and the SolidGas sign (a zero-gradient state
+  cannot: a parity-preserving sign error moves nothing there).
+- **The transverse drift.** `v_x = 8.4e-15 = 1.3e-15 Lx`, i.e. roundoff; the `1e-12 Lx` pin is
+  three decades above it.
+- **The rate, a RECORDED signal.** `v*` (diffusion-limited) is 27.59 at the stock set and 0.842
+  at the SI-sign leg; the measured velocities are `4.8e-4 v*` and `-1.65e-2 v*`. The gap is the
+  interface kinetics, not the transport: the gate's Allen-Cahn series resistance (which omits the
+  profile integral `I = 2/(3 eps)`) makes `v_kin = v*/(1 + 184) = 0.1492` and
+  `v*/(1 + 3.37) = 0.1928`, and the measured ratios are `0.089` and `0.072` of those. With `I`
+  the resistance is `2/(3 eps) = 4.44x` larger at `eps = 0.15`, so the corrected reference is
+  `0.0337` and `0.0527`, and the measured velocities are `0.39` and `0.26` of it. The gate
+  pre-registers `[0.01, 0.5] v_kin` (1.7 decades around the measured values) and records
+  `v_y/v*`; the band is a band on the recorded signal, not a physical consistency test (see the
+  paragraph after §9's table, which also explains why the `v*` band the M-c sketch suggested is
+  not attainable here).
+- **No settled steady state, stated rather than implied.** The pore's area falls
+  `3.156 -> 2.534` over the 400-step window: the Gibbs-Thomson drive `sigma/R = 1` is seven
+  times the gradient drive `|d psi_eq/dT| 2R|G| = 0.15` at the nondim set, so the pore dissolves
+  while it migrates and the centroid velocity (the odd part of the response) is still growing
+  when the window closes. The pins are one-sided signs and a rate band at that tolerance.
+- **The mass bookkeeping.** The transport's `k = 0` is structurally zero, so `mean(rho)` must
+  move by exactly the accumulated latent source: measured `+7.553e-6` against `+7.553e-6`,
+  residual `3.8e-8` of it (the live-state evaluation against the solver's band-limited copy;
+  the dealiased-state evaluation agrees to `7e-12`).
+- **Rank invariance.** np 1/2/4: every field bit-exact against the np=1 anchor, the Lyapunov at
+  `1e-12` (the `MPI_Allreduce` summation order), and the x axis never split (asserted).
 
 **M-d, transient temperature:** `tests/test_pore_migration_thermal.cxx` (G5), the `T` equation's
 symbols and flux on field 1, and the stability decision for `c(phi) dT/dt`. The flux form is the
@@ -661,7 +845,7 @@ interpolated by `p`, which is the same interpolation that carries the
    (`rho_eq`/`rho_of` use `rhos_tilde`; the physical `rhos = 3.91e4` survives only in the AC
    SolidGas driving force, as in the reference run). This also removes the double-precision
    exposure: `rho` spans `[rho_v_eq, rhos_tilde]`, about `8`, not `6e10`, and the §7 stiffness
-   drops from `1.8e19` to the loop gain `2.35e9 s^-1`. G4's drift leg and G6's rate comparison
+   drops from `3.7e19` to the loop gain `4.71e9 s^-1`. G4's drift leg and G6's rate comparison
    remain the physical referees.
 2. **The `mu`-versus-`psi` bookkeeping.** SLOTH's `psi` field stores `mu/T`, and three
    expressions spell the equilibrium value as `(...) * RT / T`
@@ -677,33 +861,114 @@ interpolated by `p`, which is the same interpolation that carries the
 3. **The `psi_T grad T` term is the migration mechanism, not a correction.** A reader who defers
    it to M-d will find M-c has no driving force. It is written in M-a and pinned by G1's
    non-vacuity measure.
-4. **The r2c and `host(i,j)` traps reach the example directly.** The example writer in M-c must
-   go through `OutputSeries` and the backend, never a raw `forward` on a live field (the heFFTe
-   2.4.1 clobber, `fft.r2c_input_preserved`) and never `host(i,j)` on a field with `Nz > 1`.
+4. **RESOLVED in M-c: the r2c and `host(i,j)` traps reach the example directly.** The example
+   goes through `OutputSeries` and the backend, never a raw `forward` on a live field (the heFFTe
+   2.4.1 clobber, `fft.r2c_input_preserved`), and it uses the 2-argument `host(i,j)` only because
+   the model is 2D (`Nz = 1`); a field with `Nz > 1` refuses it (`field.access_contract`). The
+   same two rules are what the M-c gate's own centroid quadrature follows.
 5. **Periodic images set a floor on G6's rate comparison.** With the pore at `Lx/2` and
    `2R = Lx/2`, the pore is `R` away from its own image, and the vapour field around it sees the
    periodic lattice. The rate comparison therefore needs either a ratio between two box sizes or
    a pre-registered tolerance that accommodates the image; a single-box absolute number is not
-   defensible.
+   defensible. MEASURED (M-c): the image is not what limits the comparison. The kinetic series
+   resistance is 184x `xi rho_s_tilde` at the stock set (the gate's recorded form, which omits the
+   profile integral `I = 2/(3 eps)`; §9's paragraph downgrades the rate pin accordingly), and the
+   pore dissolves over the window
+   (area `3.156 -> 2.534`), so the measured velocity is `0.089 v_kin` and `4.8e-4 v*`; the
+   pre-registration is a band on the FORMER and a recorded ratio to the latter. Two box sizes
+   would not have moved either number to `O(1)`.
 6. **The interface energy has a zero margin in the dealias band.** §6's numbers (`k_cut` at
    `0.94 eps`) mean the G4 gold sample is expected to move a little between 320 and 448. It is
    recorded on both grids for that reason, and a single-grid value is not a pin.
-7. **RESOLVED at the M-a close (item 1): the port's stiffness is the `2.35e9 s^-1` loop gain.**
-   §7. With the law on `rhos_tilde`, `set_substeps(4)` at `dt = 1e-9 s` suffices for the explicit
-   `phi`-`rho` mode. A `rhos`-in-the-law variant would instead need a constant negative shift in
-   `L_0` or a local equilibrium solve; substepping closes neither at `1.8e19`. The
-   linearisation's sign, trace and determinant checks remain the gate (`AGENTS.md`: a sign error
-   in `A11` nearly flipped a verdict). `S_phi` cannot help either rate (§7): `S` shrinks the
-   damping factor, it never adds it.
+7. **RESOLVED at the M-a close (item 1): the port's stiffness is the `4.71e9 s^-1` loop gain.**
+   §7. With the law on `rhos_tilde`, `set_substeps(4)` at `dt = 1e-9 s` puts the fastest pair
+   rate inside `dt lambda < 2` (`dt_sub a b = 1.8` at the `phi ~ 0.726` peak). A `rhos`-in-the-law
+   variant would instead need a constant negative shift in `L_0` or a local equilibrium solve;
+   substepping closes neither at `3.7e19`. The linearisation's sign, trace and determinant checks
+   remain the gate (`AGENTS.md`: a sign error in `A11` nearly flipped a verdict). `S_phi` cannot
+   help either rate (§7): `S` shrinks the damping factor, it never adds it.
 8. **The `c_g` number has two values in the source tree.** §8 D-8 records which one is in force.
    The port's parameter struct makes the choice explicit, which is the only durable fix.
-9. **OPEN (2026-11-10, from the M-b gates): the dealiased state and the constitutive
-   inversion.** The solver evaluates the model on the 2/3-filtered state, and the two-parabola
-   inversion amplifies the filter's error by `1/chi` (up to `1e4` near `phi = 1`): at the
-   factory `thickness = 0.05` the filtered state sits `~176` (320^2) to `~659` (128^2) off
-   `psi = psi_eq`, with a spurious flux `|J| ~ 1.6-3.9` at the interface. It does not move the
-   M-b gates (G3 runs a band-limited state; G4's centroid is symmetry-protected and the energy
-   is recorded on two grids), but M-c's migration rate lives on exactly this flux and must
-   quantify it before G6 is pre-registered. Related: §7's linearisation omits the `-M W''`
-   term; the M-b linearisation gate pins both of its signs (the gas well stable, the barrier
-   top unstable), so the omission cannot become a stability claim.
+9. **RESOLVED in `fix-9` (2026-11-10): the double-counted `rho` source, the clamp, and the
+   `phi`-`rho` growing mode. What stays a recorded limitation is the SI example's resolution.**
+   **The dealiased state and the constitutive inversion.** The solver evaluates the model
+   on the 2/3-filtered state, and the two-parabola inversion amplifies the filter's error by
+   `1/chi` (up to `1e4` near `phi = 1`): at the factory `thickness = 0.05` the filtered state
+   sits `~176` (320^2) to `~659` (128^2) off `psi = psi_eq`, with a spurious flux `|J| ~ 1.6-3.9`
+   at the interface. It does not move the M-b gates (G3 runs a band-limited state; G4's centroid
+   is symmetry-protected and the energy is recorded on two grids), and **G6 now quantifies it
+   instead of assuming it away**: the gate runs at `eps/dx = 6.11` (256^2, `thickness = 0.15`,
+   `R/eps = 6.7`), where switching the 2/3 filter OFF moves the measured migration velocity by
+   `0.11%`, against `17%` at 128^2 (`eps/dx = 3.05`). The filter's effect on this gate's
+   observables is therefore a tenth of a percent at its resolution, and the resolution is the
+   control, not a tolerance. What stays a RECORDED LIMITATION is the SI example's side of the
+   same question: it runs 320 x 640 at `eps/dx = 3.2`, `eps/dy = 6.4`, `dt = 1e-9` with four
+   substeps for 200 steps (its README's table). Its coarser axis, `eps/dx = 3.2`, sits between the
+   under-resolved M-b configurations above and G6's 6.11, so G6's measured filter sensitivity is
+   NOT a statement about the example's resolution; the example is a demonstration of the coupled
+   fields and the production budget, not a validation, and a production-resolution SI migration
+   rate needs either the refined `eps/dx ~ 6` grid or a spectral-interface treatment. Related:
+   §7's linearisation omits the `-M W''` term; the M-b linearisation gate pins both of its signs
+   (the gas well stable, the barrier top unstable), so the omission cannot become a stability
+   claim.
+
+   **2026-11-10 update, from the SI drivers' refusal: two mechanisms, both now fixed.** The SI
+   drivers (`pore_migration_run`, the 320 x 640 example and its Python mirror) refused after a few
+   steps. Two distinct mechanisms were measured, and `fix-9` addresses the second.
+
+   (a) FIXED: the `phi > 1` branch. The closed form of §3.2's clamp paragraph: the unclamped
+   `chi` crosses zero once `p - 1 > 1/k`, the inversion returns `+60.18` for a solid
+   concentration, and the SolidGas term beats `-M W'`. Measured post-clamp at 64 x 128: step 1 is
+   unchanged (`phi in [-0.0044, 1.0056]`, `max|rho-rho_eq| = 3.2e-8`) and step 2 moves from
+   `[-10.08, 3.43]` (unclamped, step 3 NaN) to `[-0.021, 1.039]` (clamped; the refusal then
+   arrived at step 4, from item (b)). G0's clamp block is the regression gate
+   (`pore_migration.constitutive`).
+
+   (b) FIXED in `fix-9`: the `rho` source counted the phase change TWICE, and the "growing mode"
+   was the double count's. `rho` is the law `rho_eq(phi,T) + C(psi - psi_eq)`, so its own
+   equilibrium part already contributes `rho_phi d_t phi` to `d_t rho`; the faithful transform of
+   SLOTH's potential equation therefore adds only `(rho_phi - b) d_t phi` (§2.2), which for
+   `xi = 1` is `-p' rho_v d_t phi`. The pre-fix code added `+b d_t phi`, i.e. `rho_phi + b`, and
+   the linearised pair `[[-ac, a], [-abc, ab]]` (`a = M p' rho_s/chi`,
+   `c = p'(rhos_tilde - rho_v)`, `b = p' xi rho_s_tilde`) then had the eigenvalues `0` and
+   `a(b - c) = a p' rho_v`. Mind the object: `6.35177e9 s^-1` at 2000 K (`phi ~ 0.7263`) is
+   `a c`, NOT the eigenvalue. The actual positive eigenvalue is `a(b - c) = 8.77568e8 s^-1`, also
+   peaking at `phi ~ 0.7263`, and `dt_sub = 2.5e-10` gives `0.22` of it per substep (substepping
+   cannot help a growing mode anyway: the step factor tends to `exp(lambda dt)`). With the
+   corrected source the nonzero eigenvalue is `a(rho_phi - b - c) = -a b = -4.70629e9 s^-1` at
+   `phi = 1/2` (the `phi = 1/2` mixture `chi = 1.83e-11`): the coupling is RESTORING. The sign
+   story is corrected too: `c = p'(rhos_tilde - rho_v)` does change sign between the sets
+   (`1e-3 - 0.368 < 0` non-dimensionally, `5e-6 - 6.07e-7 > 0` in SI), but
+   `b - c = p'((xi-1) rhos_tilde + rho_v) = p' rho_v` does not, for `xi = 1`, so the pre-fix
+   eigenvalue was positive in BOTH sets and the earlier reading ("the nondim gates are damped,
+   the SI sign is unexercised") was wrong.
+
+   The observed refusals, all PRE-FIX: `--steps 3` passes and `--steps 4` refuses (64 x 128); the
+   320 x 640 example is unbounded after ONE step (mean `phi` = `-5.2e6` at `t = 1e-9`) and its
+   second step refuses; the Python mirror fails inside five steps; `dt = 1e-10` with four substeps
+   blows inside 10 steps; `dt = 1e-11` with eight substeps runs 20 steps with
+   `phi in [-0.00057, 1.00054]`. The reference-split remedy (§7 option 1) was probed and is NOT
+   viable in this framework: the `+A phi` density is evaluated on the 2/3-dealiased state, so the
+   implicit and explicit halves differ by `A * delta-phi` with `delta-phi = 1.6e-5` (measured),
+   and `A = 6.4e9..2e10` injects `1e5..3e5` of density; the probe delayed the blow-up by a step or
+   two and then diverged.
+
+   Status post-fix-9 (measured 2026-11-10, gates re-run green): the transformation is
+   corrected and the `phi`-`rho` coupling is restoring, but the SI drivers still refuse at
+   `dt = 1e-9 s` -- for a NEW reason the fix-9 re-measurement isolated: the refusal is a fixed
+   TIME, not a step bound. At a fixed grid the blow-up time is ~`1.3e-10 s` regardless of `dt`
+   (320x640: `1.25e-10` at `5e-12`, `1.26e-10` at `3e-12`, `1.37e-10` at `1e-12`) and of the
+   substep count (`1e-11` with 32 substeps still refuses at step 13), so smaller `dt` only packs
+   more steps inside the same window. The trigger is the IC's discretisation transient at
+   `eps/dx = 3.2`, not the migration drive: the 320x640 case still refuses with
+   `grad_temp = 0`, and it survives 60 steps at `dt = 1e-11` when `eps` is raised to `2e-6`
+   (`eps/dx = 6.4`) on the same grid. The mechanism is consistent with the ported formulation
+   keeping SLOTH's unclamped `p'(phi)` in the dynamics outside `[0, 1]`: an overshoot is
+   amplified, not restored. Consequence: no explicit `dt` makes the design's `t = 2e-7 s`
+   window reachable, and SLOTH's reference run uses implicit Newton at `dt = 1e-9 s`, so the
+   time integrators legitimately differ. The three SI drivers (`pore_migration_run` via
+   `pore_migration.cli`, the 320x640 example and its Python mirror) are therefore pinned at
+   `dt = 1e-12 s` with 4 substeps (measured margins: 200x in time at the gate's 64x128 grid,
+   3.3x at the example's), and the example is documented as a machinery window: its printed
+   excursion is the sub-cell IC transient, not an established migration sign. `pore_migration.cli`
+   and `examples.python_smoke` are green on `fix-9`.

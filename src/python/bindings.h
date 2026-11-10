@@ -115,6 +115,15 @@ void bind_thermal_phase_field(pybind11::module_& m);
 void bind_fission_gas(pybind11::module_& m);
 
 /**
+ * \brief Bind the `alouette.PoreMigration` and `alouette.PoreMigrationParams`
+ *        classes. Defined in pore_migration.cxx. Must run AFTER bind_model
+ *        (the model derives from Model; the params struct is registered by
+ *        the same call, before the constructor that takes it).
+ * \param m The pybind11 module to register the classes on.
+ */
+void bind_pore_migration(pybind11::module_& m);
+
+/**
  * \brief Register the PySolver class with pybind11. Called by bind_solver
  *        (solver.cxx) but the declaration is here so model.cxx can
  *        reference PySolver in its derived_field method.

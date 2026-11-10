@@ -557,6 +557,90 @@ foreach(gate IN ITEMS conservation equilibrium linearisation)
   set_tests_properties(pore_migration.${gate} PROPERTIES TIMEOUT 600)
 endforeach()
 
+# --- pore migration (milestone M-c): migration and rank invariance -----------
+# G6: the pore centroid's velocity under the frozen single-sine T0(y), on
+# 256^2 at eps/dx = 6.1 (DESIGN section 11 item 9's resolution floor), three
+# legs -- the spec's non-dimensional set, the same set with the gradient
+# flipped (the parity control), and a set whose d psi_eq/dT has the SI sign
+# (the physical, hot-ward direction). The direction is a sign, the rate is a
+# pre-registered band in the KINETIC-limited velocity from the model's own
+# callables (the diffusion-limited v* is 200x away here; the test header and
+# DESIGN section 9 record why), and the transverse drift is a machine-level
+# bound. Serial: 400 steps, no MPI.
+add_executable(test_pore_migration_migration test_pore_migration_migration.cxx)
+target_link_libraries(test_pore_migration_migration PRIVATE alouette_core)
+add_dependencies(test_pore_migration_migration alouette_core)
+target_include_directories(test_pore_migration_migration PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME pore_migration.migration COMMAND test_pore_migration_migration)
+set_tests_properties(pore_migration.migration PROPERTIES TIMEOUT 600)
+
+# The equation-transformation gate (fix-9): the concentration source and the
+# flux hook must compose to the reference's POTENTIAL equation pointwise on a
+# non-uniform state with nonzero lap(phi) -- reconstruct d_t psi from the
+# scheme's own total rate and require C d_t psi + b d_t phi == div J. Serial.
+add_executable(test_pore_migration_transform
+               test_pore_migration_transform.cxx)
+target_link_libraries(test_pore_migration_transform PRIVATE alouette_core)
+add_dependencies(test_pore_migration_transform alouette_core)
+target_include_directories(test_pore_migration_transform PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME pore_migration.transform COMMAND test_pore_migration_transform)
+set_tests_properties(pore_migration.transform PROPERTIES TIMEOUT 300)
+
+# The rank-invariance trio: the np=1 anchor writes anchor.h5 + the hexfloat
+# Lyapunov report (FIXTURES_SETUP); the np=2/4 entries load the anchor as the
+# gather and memcmp their local slabs against it (FIXTURES_REQUIRED,
+# RUN_SERIAL because they read the same directory -- the fission_gas and
+# m4.rank_invariance pattern). The problem is a small MIGRATION state, so the
+# flux hook is under every decomposition, not just the pointwise terms.
+add_executable(test_pore_migration_rank_invariance
+               test_pore_migration_rank_invariance.cxx)
+target_link_libraries(test_pore_migration_rank_invariance PRIVATE alouette_core)
+add_dependencies(test_pore_migration_rank_invariance alouette_core)
+add_test(NAME pore_migration.rank_invariance_1
+  COMMAND test_pore_migration_rank_invariance
+          ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_rank --anchor)
+set_tests_properties(pore_migration.rank_invariance_1 PROPERTIES
+  FIXTURES_SETUP pore_migration_rank_anchor TIMEOUT 300 LABELS mpi)
+foreach(np 2 4)
+  add_test(NAME pore_migration.rank_invariance_${np}
+    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+            $<TARGET_FILE:test_pore_migration_rank_invariance>
+            ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_rank)
+  set_tests_properties(pore_migration.rank_invariance_${np} PROPERTIES
+    FIXTURES_REQUIRED pore_migration_rank_anchor RUN_SERIAL TRUE
+    TIMEOUT 600 LABELS mpi)
+endforeach()
+
+# The `pore_migration_run` CLI (M-c): 2D frames through the real VTK reader,
+# every declared and derived array, the bit-exact restart leg and the
+# unknown-key refusal. The script is owned by the CLI lane; this only registers
+# it, in the fission_gas.cli shape.
+add_test(NAME pore_migration.cli
+  COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_pore_migration_cli.sh
+          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(pore_migration.cli PROPERTIES TIMEOUT 300)
+
+# The SI initial state at a step INSIDE the measured explicit bound. The
+# reference step dt = 1e-9 with four substeps is OUTSIDE it in the SI set
+# (DESIGN_PORE_MIGRATION.md section 11 item 9: pre-fix-9 the phi-rho pair had
+# a spurious growing eigenvalue peaking at 8.77568e8 1/s; fix-9's corrected
+# source makes the coupling restoring, but the explicit pair is still stiff,
+# so the drivers run at a measured-stable step); this gate pins that the
+# model, the IC and the scheme run bounded and finite at dt = 1e-11 with
+# eight substeps. The clamp's own regression gate is the clamp block of
+# pore_migration.constitutive.
+add_executable(test_pore_migration_si_stability
+               test_pore_migration_si_stability.cxx)
+target_link_libraries(test_pore_migration_si_stability PRIVATE alouette_core)
+add_dependencies(test_pore_migration_si_stability alouette_core)
+target_include_directories(test_pore_migration_si_stability PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME pore_migration.si_stability
+  COMMAND test_pore_migration_si_stability)
+set_tests_properties(pore_migration.si_stability PROPERTIES TIMEOUT 300)
+
 # --- F02: the flux-divergence transport (audit 2026-10-18) -------------------
 # The model used to assemble div(alpha grad T) as the EXPANDED pointwise form
 # `alpha lap T + grad(alpha).grad T`, whose sampled products fold unresolved

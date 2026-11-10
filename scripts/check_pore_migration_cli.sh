@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+# \file check_pore_migration_cli.sh
+# \brief The M-c `pore_migration_run` command end to end
+#        (docs/DESIGN_PORE_MIGRATION.md section 10).
+# \author Tommaso Barani
+#
+# A tiny SI case (64 x 128, eps/dy = 6.4) run from a flat params JSON; the
+# frames are checked with the REAL VTK reader, every declared array (derived
+# ones included) must be present, and an unknown key must be refused with exit
+# 2 and the key's name on stderr (the fission_gas contract).
+
+set -euo pipefail
+
+CLI="${1:?usage: check_pore_migration_cli.sh <cli> <repo-root> <work-dir>}"
+ROOT="${2:?missing repo root}"
+WORK="${3:?missing work dir}"
+
+# Resolve the three paths BEFORE the `cd` below: the arg contract accepts
+# relative paths, and a relative CLI would otherwise be re-read against the
+# work directory and fail with "command not found".
+CLI="$(cd "$(dirname "$CLI")" && pwd)/$(basename "$CLI")"
+ROOT="$(cd "$ROOT" && pwd)"
+mkdir -p "$WORK"
+WORK="$(cd "$WORK" && pwd)"
+VERIFY="$ROOT/scripts/verify_vti.sh"
+
+LX="2.0e-5"
+LY="4.0e-5"
+
+rm -rf "$WORK/pore_migration_cli"
+mkdir -p "$WORK/pore_migration_cli"
+cd "$WORK/pore_migration_cli"
+
+# --- the config -------------------------------------------------------------
+# The coefficients are pinned rather than inherited, so a default change in
+# sloth_parameters() cannot silently move what this check exercises. The
+# JSON's `steps`, `snapshot_every` and `out` are deliberately NOT what the run
+# uses: the command line overrides them, and the two-frame assertion plus the
+# reader run are what prove the flags won.
+#
+# THE TIME STEP IS INSIDE THE MEASURED EXPLICIT STABILITY WINDOW.
+# SLOTH's reference run solves this case with an implicit Newton step at
+# dt = 1e-9 s. This scheme treats the phi-rho coupling EXPLICITLY, so it needs
+# its own step; dt = 1e-9 s is outside its bound and the model refuses.
+#
+# Measured 2026-11-10, post-fix-9 source, this 64x128 SI config, 40 steps each:
+#   dt=1e-9, substeps 4/8/16/32 -> refuses at step 4/3/2/2
+#   dt=3e-10, substeps 4/8      -> refuses at step 6/5
+#   dt=1e-10, substeps 4/8      -> refuses at step 11/10
+#   dt=3e-11, substeps 4/8      -> refuses at step 29/28
+#   dt=1e-11, substeps 4/8      -> survives all 40 (substeps 4 then survives
+#                                  80 and refuses at 90, t ~ 9e-10 s)
+# Substepping does NOT widen the window: the growth is per unit TIME (the step
+# factor tends to exp(lambda dt)), so only dt moves it. Pre-fix-9 the rho
+# source double-counted the latent term and closed a growing mode at
+# 8.78e8 1/s at 2000 K; the corrected source is restoring, and what remains is
+# the explicit coupling's own window.
+#
+# dt = 1e-12 with 4 substeps is one decade inside the largest surviving value
+# at THIS grid, and it is the step the example's 320x640 grid needs too
+# (eps/dx = 3.2 there, a coarser interface, measured window ~1.3e-10 s), so
+# the two drivers share one pin. Four steps at 1e-12 span 4e-12 s, a 200x
+# margin in time against the measured 9e-10 s refusal at this grid.
+cat > cfg.json <<EOF
+{
+  "nx": 64, "ny": 128,
+  "lx": ${LX}, "ly": ${LY},
+  "radius": 5.0e-6, "thickness": 2.0e-6,
+  "sigma": 0.57, "mobility": 0.125,
+  "temp_ref": 2000.0, "grad_temp": 1.0e5,
+  "steps": 1, "dt": 1.0e-12, "substeps": 4, "snapshot_every": 1,
+  "out": "out_json"
+}
+EOF
+
+FIELDS="phi T rho"
+DERIVED="psi mu rho_eq chi M_psi"
+
+# --- the run ----------------------------------------------------------------
+# --steps 4 wins over the JSON's 1 and --snapshot-every 2 over its 1 (the JSON
+# alone would write one frame from one step), --out out over "out_json".
+"$CLI" pore_migration_run --params cfg.json --steps 4 --snapshot-every 2 \
+    --out out > run.log 2>&1
+grep -q "^alouette pore_migration_run: grid=64x128" run.log
+
+bash "$VERIFY" out | tee verify.log
+grep -q "^PASS:" verify.log
+
+# Every declared array must be in the frames, derived ones included.
+NAMES=$(grep -ho 'Name="[^"]*"' out/*.vti | sed 's/Name="//;s/"//' | sort -u)
+for n in $FIELDS $DERIVED; do
+  echo "$NAMES" | grep -qx "$n" || {
+    echo "FAIL: array $n missing from the frames"
+    exit 1
+  }
+done
+
+# steps = 4, snapshot_every = 2: exactly two frames, and both are files.
+FRAMES=$(ls out/*.vti | wc -l)
+if [ "$FRAMES" -ne 2 ]; then
+  echo "FAIL: expected 2 frames, found $FRAMES"
+  exit 1
+fi
+
+# --- the rank-0 report ------------------------------------------------------
+grep -q "^  mean phi" run.log
+grep -q "^  mean T" run.log
+grep -q "^  mean rho" run.log
+grep -q "^  pore centroid" run.log
+grep -q "^  output" run.log
+
+# The initial state is the relaxed pore, so the mean order parameter sits
+# strictly inside (0, 1): a constant field would mean the IC never ran.
+MEAN_PHI=$(sed -n 's/^  mean phi *= *//p' run.log)
+if ! awk -v m="$MEAN_PHI" 'BEGIN { exit !(m > 0.0 && m < 1.0) }'; then
+  echo "FAIL: mean phi = $MEAN_PHI is not inside (0, 1)"
+  exit 1
+fi
+
+# The pore is centred on the box, and four steps cannot move it by a percent.
+CENTROID=$(grep -m1 "^  pore centroid  = (" run.log || true)
+if [ -z "$CENTROID" ]; then
+  echo "FAIL: the pore centroid was not reported"
+  exit 1
+fi
+CX=$(printf '%s\n' "$CENTROID" | sed -E 's/.*\(([^,]+), ([^)]+)\).*/\1/')
+CY=$(printf '%s\n' "$CENTROID" | sed -E 's/.*\(([^,]+), ([^)]+)\).*/\2/')
+if ! awk -v cx="$CX" -v cy="$CY" -v lx="$LX" -v ly="$LY" 'BEGIN {
+      dx = cx - 0.5 * lx; if (dx < 0) dx = -dx;
+      dy = cy - 0.5 * ly; if (dy < 0) dy = -dy;
+      exit !(dx <= 0.01 * lx && dy <= 0.01 * ly)
+    }'; then
+  echo "FAIL: the pore centroid ($CX, $CY) is not the box centre"
+  exit 1
+fi
+
+# --- the unknown-key refusal ------------------------------------------------
+cat > cfg_bad.json <<'EOF'
+{"nx": 16, "ny": 16, "lx": 1.0e-5, "ly": 1.0e-5, "not_a_key": 1.0}
+EOF
+STATUS=0
+"$CLI" pore_migration_run --params cfg_bad.json --steps 1 --out out_bad \
+    > run_bad.log 2>&1 || STATUS=$?
+if [ "$STATUS" -eq 0 ]; then
+  echo "FAIL: an unknown params key was accepted"
+  exit 1
+fi
+if [ "$STATUS" -ne 2 ]; then
+  echo "FAIL: the unknown-key refusal exited $STATUS, expected 2"
+  exit 1
+fi
+grep -q "unknown key 'not_a_key'" run_bad.log
+
+# --- the unknown-argument refusal (the shared front-end contract) -----------
+STATUS=0
+"$CLI" pore_migration_run --params cfg.json --not-a-real-flag \
+    > run_arg.log 2>&1 || STATUS=$?
+if [ "$STATUS" -ne 2 ]; then
+  echo "FAIL: an unknown argument exited $STATUS, expected 2"
+  exit 1
+fi
+grep -q "unknown argument '--not-a-real-flag'" run_arg.log
+grep -q "usage: alouette pore_migration_run" run_arg.log
+
+# --- the strict numeric parsing ---------------------------------------------
+# `--steps garbage` used to parse as 0 through atol; it must exit 2 and name
+# the flag (the fission_gas contract), not run a zero-step job.
+STATUS=0
+"$CLI" pore_migration_run --params cfg.json --steps garbage \
+    > run_parse.log 2>&1 || STATUS=$?
+if [ "$STATUS" -ne 2 ]; then
+  echo "FAIL: --steps garbage exited $STATUS, expected 2"
+  exit 1
+fi
+grep -q "expected an integer" run_parse.log
+grep -q -- "--steps" run_parse.log
+
+# --- the geometry refusal ----------------------------------------------------
+# radius 2.5e-6 in a 1e-5 box needs the pore centred (2R = Lx/2): a centre at
+# 1e-6 leaves less than one radius of collar and would wrap the pore.
+cat > cfg_geom.json <<'EOF'
+{"nx": 16, "ny": 16, "lx": 1.0e-5, "ly": 1.0e-5, "radius": 2.5e-6,
+ "center_x": 1.0e-6, "center_y": 5.0e-6}
+EOF
+STATUS=0
+"$CLI" pore_migration_run --params cfg_geom.json --steps 1 --out out_geom \
+    > run_geom.log 2>&1 || STATUS=$?
+if [ "$STATUS" -ne 2 ]; then
+  echo "FAIL: the off-centre pore exited $STATUS, expected 2"
+  exit 1
+fi
+grep -q "center_x" run_geom.log
+grep -q "collar" run_geom.log
+
+echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2)"
