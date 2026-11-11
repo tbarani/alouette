@@ -21,11 +21,18 @@ APPROVE-WITH-CHANGES both times, every amendment folded before any code moved) a
 implementation review (ora-2). The `T` equation carries the reference split, the flux hook
 and the latent source; the concentration equation gains the `(rho_T - theta_ref) d_t T`
 source of the reference's `TemperatureTimePotential` — the term the first M-d design draft
-MISSED and the design review caught; the `E` held-gradient form is conduction-only. The
-`pore_migration.*` family is 22 entries, all green, and the full default suite is 226/226
-(154 serial + 72 mpi) at the M-d close; G5's laminate slope ratio is measured at
-1.1e-7 relative against `k_s/k_g`. §9 is the gate table, §10 the file map and the milestone plan,
-§11 the open items.
+MISSED and the design review caught. **The affine held-gradient mode (§11 item 10) is
+implemented and measured (2026-11-11)**: the caller-owned `PoreGeometryLayout` lets a COUPLED
+run hold a mean gradient, with every thermodynamic quantity evaluated at the physical
+`Theta = T_periodic - imposed_gradient (y - Ly/2)` and the `psi_T E` term in the concentration
+flux; the frozen and `E = 0` paths are byte-identical. The `pore_migration.*` family is 33
+entries, all green (20 serial + 13 mpi), and the full default suite was 226/226 (154 serial +
+72 mpi) at the M-d close, before the eight affine entries; G5's laminate slope ratio is
+measured at 1.1e-7 relative against `k_s/k_g`. The seam gate's original full-interface budget
+CLAIM is UNRESOLVED (its matched-time numbers are explicitly amended regression checks, §9
+G9); the affine refusals include the GLOBAL dimension rule and are pinned by two MPI
+regressions (§11 item 10). §9 is the gate table, §10 the file map and the milestone
+plan, §11 the open items.
 **Author:** Tommaso Barani.
 **Contract:** `AGENTS.md` ("adding a free energy is a JSON; adding a *kind* of PDE is a class
 behind the interface", "periodic BCs only", the reference split, the flux-divergence
@@ -515,13 +522,21 @@ piece has an exact periodic representation:
    *half* pore whose centre plane is the right boundary. The periodic port uses a **centred**
    pore, with `2R <= Lx/2` so the collar between the pore and its periodic image is at least
    `R` (at `Lx = Ly = 1e-4`, `R = 2.5e-5`, the collar is exactly `R = 2.5e-5` on every side).
-4. **The imposed-gradient alternative is reserved for M-d.** The M4 cell-problem mechanism,
+4. **The imposed-gradient alternative is now the AFFINE MODE (M-d chose it for the
+   conduction problem; §11 item 10 built the coupled half).** The M4 cell-problem mechanism,
    `J = k (grad T + E)` with the `k = 0` mode pinned to `E`, is the other way to hold a mean
-   gradient in a periodic box. It is not used in M-a or M-b for two reasons: `T` does not move
-   there, so a frozen profile is both cheaper and exactly the SLOTH state; and the `E` mechanism
-   makes the mean gradient a *constraint* on the fluctuation, which changes the meaning of the
-   mean temperature that the latent source feeds back into. M-d chooses between
-   `T = T0(y) + theta(x,y,t)` (periodic `theta`, free mean) and the `E` form, and records why.
+   gradient in a periodic box. It was not used in M-a or M-b because `T` does not move there,
+   so a frozen profile is both cheaper and exactly the SLOTH state, and because the `E`
+   mechanism makes the mean gradient a *constraint* on the fluctuation. M-d chose the `E` form
+   for the conduction problem and recorded why (D-Md-3). §11 item 10 has since lifted the
+   conduction-only restriction: the caller-owned
+   `PoreGeometryLayout` lets the model form `Theta = T_periodic - imposed_gradient (y - Ly/2)`
+   per cell, evaluates the thermodynamics at `Theta`, and adds the `psi_T E` term to the
+   `rho` flux, so `imposed_gradient != 0` with live `mobility` and `diffusivity_vapor` is the
+   coupled held-gradient mode (2D, y-directed only). The free-mean form
+   (`T = T0(y) + theta(x,y,t)`, `E = 0`) remains the default of every pinned gate and of the
+   example; the ramp (§5 item 2) is its loading alternative, and the seam-isolation gate
+   (`pore_migration.affine_seam`, §9) compares the two formulations at a matched time.
 
 ## 6. From AMR to a uniform grid
 
@@ -781,12 +796,20 @@ computed and reference numbers (`AGENTS.md`, "Gold samples").
 | **G6** `pore_migration.migration` | M-c | three migration legs on 256^2 at `eps/dx = 6.11`: the non-dimensional set with `thickness = 0.15` at `dT = +0.1`, the same set at `dT = -0.1` (the parity control), and a leg whose `d psi_eq/dT` has the SI sign (`dH = 5 R T_ref`), plus the stock leg with the 2/3 filter switched OFF (the resolution control); plus `pore_migration.rank_invariance_{1,2,4}` (np 1/2/4 bit-exact, a small migration state) | the direction: toward the side where `psi_eq` is HIGHER, i.e. the hot face when `d psi_eq/dT > 0` (the SI set: `d psi_eq/dT = +0.1439`) and the COLD face at the nondim set, where `dH = R T_ref` makes `d psi_eq/dT(T_ref) = -1.5 R/T_ref` (small in magnitude, and NOT zero: the chain term does not vanish); the rate: `v*` from the model's own bookkeeping, and the gate's recorded `v_kin` (the Allen-Cahn series-resistance form WITH the translating-profile integral `I = 2/(3 eps)` -- a RECORDED signal, not a physical reference; see the paragraph after this table) | direction exact (a sign; the floor `1e-4` against the recorded `v_y`); `abs(v_x) <= 1e-12 Lx`; the flipped-gradient leg's parity `<= 1e-6`; the rate RECORDED, not banded (`gold::record` on `v_star`, `v_kin`, `kinetic_ratio`, `ratio_to_v_star`, `ratio_to_v_kin` and `vy_endpoint`: a window chosen after seeing the value is not a check); the mass bookkeeping `<= 1e-6` relative; and the filter-OFF leg's DIRECTION consistent with the stock leg's (same sign, and `abs(v_no_filter - v_stock) <= 0.5 abs(v_stock)` -- an order-of-magnitude pin; the sensitivity itself is RECORDED at 15.3%, its old 2% band RETRACTED, section 11 item 9) | **green** (2026-11-10, re-run post-fix-9: stock `v_y > 0`, i.e. toward the cold side, `v_x` at roundoff against the `1e-12 Lx` pin; the flipped leg's `v_y` mirror-symmetric to the parity tolerance; the SI-sign leg `v_y < 0`, toward the hot face. The rate is a RECORDED signal with the corrected `I = 2/(3 eps)` normalisation: the kinetic ratio is 1635 at the stock set (`v_kin = v*/1636`) and the measured `v_y/v_kin` is `0.559` (stock) and `-0.523` (hotside, signed), every one of them a `gold::record` line. The absolute `v_y` is a recorded GOLD value too, not a pin. The pore is not in a settled steady state: its area falls `3.156 -> 2.63` over the window (the Gibbs-Thomson drive `sigma/R` is 7x the gradient drive), so the gate pins signs and records the rate, not a plateau. `mean(rho)` moves by exactly the accumulated latent source (`+7.553e-6`, residual `3.8e-8` of it on the live state). At `eps/dx = 6.11` switching the 2/3 filter OFF moves `v_y` by `15.3%` under the faithful full-`rho_phi` source (`0.00729 -> 0.00841`; `0.22%` at HEAD under the fix-9 coefficient, `17%` at 128^2 `eps/dx = 3.05`), so the dealiasing is NOT a sub-percent effect here and the 2% band is RETRACTED: the control is a CHECK of the filter-independent DIRECTION and of order-of-magnitude agreement, with the sensitivity a `gold::record` line, not a design-time note) |
 | **G6-refined** `pore_migration.refined_filter` | M-c (the §11 item 9 refined-grid deferral, closed 2026-11-11) | the stock G6 leg's exact configuration at 512^2 (`thickness = 0.15`, `eps/dx = 12.22`, `R/eps = 6.7`, `dT = +0.1`, `dt = 1e-3`, 400 steps, the steps-100..400 window) with the 2/3 filter ON and OFF, both inside ONE `mpirun -np 4` invocation (np=4 is for wall time, not invariance: the rank invariance is `pore_migration.rank_invariance`'s; the 2D r2c ceiling at 512^2 is `min(512, 257) = 257`) | the pre-registered dealias-sensitivity band at the grid that can support it: `abs(v_off - v_on)/abs(v_on) <= 2%` | the 2% band as a HARD assertion -- a miss FAILS the gate and REOPENS §11 item 9, with no runtime fallback (a reviewed change to the gate is the only way to relax it); plus the filter-independent direction, and the stock leg's transverse (`1e-12 Lx`) and mass-bookkeeping (`1e-6` relative) pins on BOTH legs; both velocities and the sensitivity are `GOLD` lines | **green** (2026-11-11: `v_y` 0.00840603711 ON against 0.00840603774 OFF, sensitivity 7.50e-8 (`refined_dealias_band`), five decades inside the band; bookkeeping 1.3e-12 and 2.0e-15 relative; `v_x` at 2.3e-16/8.6e-16; 249 s at np=4 against the entry's 2400 s timeout) |
 | **G6-loading** `pore_migration.loading` | M-c (the §11 item 10 loading finding, closed 2026-11-11) | the ramp profile the §5 amendment specifies, at the gate's nondim box (`Ly = 2 pi`, `R = 1`, `grad_temp = 1`): the pole-to-pole contrast across the pore faces, both forms' seam continuity, the sampled field mean against `T_ref`, the `psi_eq` contrasts, the sampled spectral derivative on 256^2 against the profile's own analytic peak (the no-seam-spike pin), the sampled pore-region slope against `-grad_temp`, and the seam-node value against zero; then one migration leg with the ramp `T0` at the stock nondim set (256^2, `thickness = 0.15`, `dt = 1e-3`, the SAME 400 steps and steps-100..400 window as G6's stock leg, `grad_temp = dT/2` = the sine leg's centre slope, which makes the ramp span `T_ref +- 0.0689925` against the sine's `T_ref +- 0.05`) against a same-window sine reference leg (no source accumulation) | the ramp's exact identities (`2 R grad_temp`, `T0(0) = T0(Ly)`, mean `T_ref`) and the profile's own analytic peak slope, transcribed by hand from the smoothstep and cross-checked against a central difference of the helper; the sine's analytic peak is `grad_temp` exactly; the migration: the stock leg's own direction (`+y` at the nondim set) and the sine leg's measured sign | `2 R grad_temp` at roundoff (`1e-14`); seam continuity at `1e-15 T_ref`; the sampled mean at `1e-14 T_ref` (roundoff of the mirror-symmetric sample pairing); the sine's spectral peak `<= grad_temp (1+1e-9)`; the ramp's `<=` its own analytic peak at 1% (measured `6.0e-7`), the seam node `<= 1e-3 grad_temp` (measured `1.1e-5`), the pore region within `1e-3 grad_temp` of `-grad_temp` (measured `9.0e-6`); and the ramp leg's full G6 pin set (direction floor `1e-4`, `abs(v_x) <= 1e-12 Lx`, bookkeeping `<= 1e-6` relative), with the rate RECORDED | **green** (2026-11-11: pole-to-pole `2.0` exactly, sampled mean `1.0` exactly, sine `1.6829`, `|d psi|` `3.000` vs `2.5244`; `v_y` `8.561e-3` (ramp) against `7.292e-3` (sine), both `+y`, ratio `1.174` against the loading ratio `1.188`; bookkeeping `3.7e-7`; 104 s serial against the entry's 900 s timeout) |
+| **G7** `pore_migration.affine_kernel` | the affine mode, M-d phase 4 (§11 item 10; 2026-11-11) | `explicit_rhs`/`flux_density`/`derived_field("Theta")` against an INDEPENDENT hand transcription of the affine thermodynamics, on a NON-UNIFORM `(phi, rho, T_periodic)` state with a NON-ZERO global y offset (`local_y0 = 7`, `origin_y = 0.25`) and live coupling (`mobility = D_v = 1`, `evolve_temperature`, `imposed_gradient = 0.05`, geometry set); two negative controls (the thermodynamics at `T_periodic` instead of `Theta`; the `psi_T E` term omitted from `J_rho`), and the refusals (missing geometry, 3D, `set_geometry` validation, a second different layout) | the closed forms transcribed by hand (the G1/G0 pattern), with the affine `Theta` built from the layout's own coordinates and the `psi_T (grad T + E)` chain rule; the T equation's `N_T` from its unchanged density but the latent source's `d_t phi` | the densities/fluxes at `1e-12` of their own scales and `Theta` at `1e-13`; the teeth are POINTWISE relative moves `>= 1%` (a global-max share would be barrier-dominated and vacuous here): `N_phi` `19.9%`, `N_rho` `20.2%`, `N_T` `21.5%`, and `J_rho` `59.1%` without the `E` term; `set_geometry`'s `ly`/`dy`/`ny <= 0` and second-different-layout refusals exact | **green** (2026-11-11: max errors `3.6e-15`/`1.4e-17`/`1.4e-14` on `N_phi`/`N_T`/`N_rho`, `1.1e-16` on `J`, `0` on `Theta`; both refusals and all layout refusals pinned) |
+| **G8** `pore_migration.affine_migration` | the affine mode, M-d phase 4 (§11 item 10) | the pore's centroid velocity under a HELD mean gradient, at the warm nondim set (`dH = 5 R T_ref`, so `d psi_eq/dT = +2.5`), 256², `thickness = 0.15`, `dt = 1e-3`, 400 steps, the G6 steps-100..400 window, uniform `T_periodic = T_ref` and `rho = rho_eq(phi, Theta)`: `E = +0.05`, `E = -0.05` (the mirror control) and `E = 0` (the free-mean control) | the direction from the model's own `d psi_eq/dT` and the affine convention `E = (0, -G, 0)`, `Theta = T_periodic - G(y - Ly/2)` (so `+G` puts the hot face at `-y`); the mirror is `y -> Ly - y`; the free control has no drive | direction exact with the G6 floor (`1e-4`); the mirror parity `<= 1e-6`; `abs(v_x) <= 1e-12 Lx`; the free control `<= 20%` of the driven velocity; mass bookkeeping `<= 1e-6` relative; the rates and areas are `gold::record`s, never bands | **green** (2026-11-11: `+E` `v_y = -2.1617965e-2` toward the hot `-y` face, `-E` `+2.1617965e-2`, parity `7.4e-11`, `|v_x|` `2.7e-14`/`8.5e-15`, free control `1.95e-14`, bookkeeping `3.05e-7`/`3.05e-7`, area `3.156 -> 2.841`) |
+| **G9** `pore_migration.affine_seam` | the affine mode, M-d phase 4 (the §11 item 10 seam-isolation comparison) | the affine run against the FREE-MEAN run (`E = 0`, evolving `T`) whose `T0` is the phase-3 ramp with the SAME centre slope and its linear segment widened by `3 eps` (so the physical temperatures agree through the pore and the surrounding solid): the interface-band potential difference, the chemical-flux difference, the centroid velocity, the pore area, and the seam collar's maximum mobility and normal flux, all at the matched snapshot time `t = 60 dt`; the long window (`t = 0.4`) is recorded | **AMENDED (post-review): the original FULL-INTERFACE seam-budget CLAIM is UNRESOLVED.** The metric was CHOSEN AFTER the measurement (which band, which snapshot), so the oracle's two numbers are kept only as EXPLICITLY AMENDED REGRESSION CHECKS at the matched time: potential difference `<= 1%` of the imposed contrast `|d psi_eq/dT| 2 R |G| = 0.25` (so `2.5e-3`) on the GAS SIDE of the band (the solid-side `1/chi` amplifies by `1e4`), velocity difference `<= 5%`. The `30.7%` long-window difference is CONSISTENT WITH, not proven to be, the free-mean loading decay: a seam error predicts a growing difference too | the two numbers as hard REGRESSION assertions at the matched time (relabelled, no widening); the collar mobility and normal flux at `1e-12` of their scales; everything else `gold::record`, and the long window is a record only | **green** (2026-11-11, with the flux diagnostic REPAIRED in the same pass: the diagnostic had differentiated the non-periodic `Theta` and handed it to `flux_density`, which subtracted the affine offset a second time. Corrected: velocity difference `3.28%` (bound 5%), gas-side potential difference `1.956e-3` = `0.78%` of the contrast (bound `1%`), flux difference `2.40e-4` vs a `1.59e-2` scale (was `1.55e-3`), area difference `9.0e-7`, collar mobility `2.3e-17`/`1.4e-17`, collar normal flux `1.0e-14`/`8.6e-15`; the long window's `30.7%` velocity difference is recorded as consistent-with, not proof of, the loading decay) |
+| **G7-rank** `pore_migration.affine_rank_invariance_{1,2,4}` | the affine mode, M-d phase 4 (§11 item 10) | np 1/2/4 on a 64² affine migration state (`thickness = 0.5`, 20 steps, live thermodynamics, `E = 0.05`), with each rank's layout built from its own `local_y0`: np=1 writes the HDF5 anchor + the hexfloat Lyapunov, np=2/4 `memcmp` their slabs against it, x never split, and SOME rank's `local_y0` must be `> 0` | the np=1 anchor (the global fields and the report), the `MPI_Allreduce` Lyapunov at `1e-12`, and the decomposition's own offset | fields bit-exact, Lyapunov `1e-12` relative, x never split, the offset assertion exact | **green** (2026-11-11: fields bit-exact at np 2/4; Lyapunov `0x1.2b98f07806235p+3` at np 1/2 and three ulp from it at np 4; `local_y0 > 0` asserted) |
 | **G0-si** `pore_migration.si_stability` | M-c | a SMOKE / no-refusal gate, not a stability proof: the SI initial state (64 x 128, `R/eps = 2.5`, `eps/dx = eps/dy = 6.4`) evolved for 20 steps at `dt = 1e-11` with eight substeps, asserting no refusal, finite fields and `phi` in `[-0.05, 1.05]` | nothing physical: 20 steps at `dt = 1e-11` span `2e-10 s`, about `0.18` e-folds of the pre-fix-9 `8.78e8 s^-1` mode, so the window cannot tell a cured mode from a slow one. The stability claim comes from the corrected transformation (§11 item 9, fix-9), not from this gate | bounded, with the GOLD lines `phi in [-5.65e-4, 1.00054]` recorded | **green** (2026-11-10, as a finiteness/no-refusal smoke; pre-fix-9 record) |
 | **G0-window** `pore_migration.si_window_scan` | M-c (the §11 item 9 SI-window question, answered 2026-11-11) | the production SI initial state at 320 x 640 (`eps/dx = 3.2`), 448 x 896 (4.48) and 600 x 1200 (6.0), `dt = 1e-12 s` with four substeps, stepped to the model's coordinated refusal, the first non-finite state or the 400-step cap, all three in ONE `mpirun -np 4` (the widest grid's r2c rank ceiling is `min(1200, 301) = 301`) | the reachable WINDOW against the coarser-axis resolution (the resolution signature) -- NOT a migration rate | the window is STRICTLY monotone (floor `5e-12 s` = five `dt`), the two coarse grids are not censored by the cap (the FINEST grid is the censored one), every state in the counted window is finite, and x is never split; the windows, the end-state diagnostics (`mean(phi)`, `phi` min/max, `max abs(rho-rho_eq)`), the pore centroid and the wall times are GOLD records | **green** (2026-11-11: windows 4.0e-11 / 1.34e-10 / `>= 4.0e-10` s, `eps/dx` 3.20/4.48/6.00; two UNCENSORED last-finite times (320 x 640, 448 x 896) and one HEALTHY CENSORED run (600 x 1200, still finite at the 400-step cap, so that window is a lower bound); the best window is 6.4e-4 of the vapour SPECIES diffusion time `R^2/(xi D_v) = 6.25e-7 s` (the temperature is frozen, so `alpha_g` is not this clock; §11 item 9), so the scan establishes NO production SI migration rate within its budget; wall 24 / 205 / 1236 s per leg at np=4 in the earlier batch run (~1465 s total; a second batch run 1445 s), the final-source rerun 1216 s total) |
 
 G0, G1 and G2 are the M-a set and are green; G3 and G4 are the M-b set and are green. G6
-closes M-c, G5 closes M-d. Nothing in this table is recorded as passed without a check behind
-it.
+closes M-c, G5 closes M-d. G7/G8/G9/G7-rank are the affine held-gradient mode (§11 item 10,
+2026-11-11) and are green, together with the two MPI refusal regressions
+(`affine_global_3d`, `affine_collective`) added by the implementation review; the frozen and
+`E = 0` paths they sit beside are unchanged (their `GOLD` lines re-print the same values).
+Nothing in this table is recorded as passed without a check behind it, and G9's original
+full-interface BUDGET claim is marked UNRESOLVED in its row.
 
 The M-b and M-c records above are the POST-`fix-9` re-run values (§11 item 9): the gate re-run
 happened on 2026-11-10 at `d3de8b4`, all 13 `pore_migration.*` entries green and the full default
@@ -966,6 +989,18 @@ authoritative ones):
 | `tests/test_pore_migration_thermal_rank_invariance.cxx` | np 1/2/4 with `evolve_temperature=true`: the field-1 flux indexing and the field-2 thermal source live under decomposition, the np=1 HDF5 anchor + the np=2/4 `memcmp`, and the ACTIVITY proof (`rho` moves by 1.4e-2 and `mean(rho)`'s move is accounted for by the accumulated source to 0.14% — positive coefficients alone do not prove the path runs) |
 | `tests/CMakeLists.txt` | the eight phase-2 entries plus phase 1's `thermal_smoke` |
 
+**The affine held-gradient mode ("M-d phase 4", implemented 2026-11-11, §11 item 10):**
+
+| file | content |
+|---|---|
+| `include/alouette/models/PoreMigration.h` + `src/models/PoreMigration.cxx` | `PoreGeometryLayout` (origin, spacing, global length, the rank's `local_y0` and `ny`) and `set_geometry`/`has_geometry`; the affine mode's per-cell `Theta`, its kernel-evaluation preconditions (missing geometry, 3D refusal, positivity of both temperatures), the thermodynamics at `Theta` in `explicit_rhs`/`flux_density`, the `psi_T E` term in the `rho` flux, and `derived_field("Theta")`. The constructor's `mobility`/`diffusivity_vapor` refusals are GONE; the `evolve_temperature` requirement stays |
+| `src/cli/pore_migration_run.cxx` | builds the layout from the grid (per-rank `local_y0`) before stepping when `evolve_temperature && imposed_gradient != 0`, prints the affine mode, and adds `Theta` to the derived-frame candidates (it appears only in the affine mode). JSON keys unchanged |
+| `tests/test_pore_migration_affine.cxx` | the affine gates: `kernel` (the independent affine transcription, the non-zero y offset, the two negative controls and the refusals, the `dim == 2` control and the `layout.ny` extent refusal), `migration` (`+E`/`-E`/free control, 256², the G6 window), `seam` (the AMENDED regression numbers at the matched snapshot time, the long-window record explicitly unresolved as a seam-budget claim), `rank_invariance` (the np 1/2/4 anchor fixture, per-rank geometry), and the two MPI refusal regressions `global_3d` (a 3D global grid in one-plane slabs) and `collective` (a rank-asymmetric missing layout) |
+| `tests/test_pore_migration.cxx` (refusals block) | the constructor's two removed refusals are replaced by the kernel-evaluation behaviour: the live `E != 0` model constructs, refuses its first step WITHOUT a geometry, and steps with one |
+| `tests/test_pore_migration_thermal.cxx` (the held-gradient fixtures) | the two E-form fixtures (`thermal_kernel`'s conduction fixture and G5) now hand the model the SERIAL layout, and the kernel fixture's hand transcription evaluates the thermodynamics at `Theta` (the G5 T fields are unaffected: `k(phi)`/`c(phi)` do not depend on `T`) |
+| `tests/CMakeLists.txt` | the eight new entries: `pore_migration.affine_kernel` (900 s), `affine_migration` (1200 s), `affine_seam` (1200 s), the `affine_rank_invariance_{1,2,4}` fixture trio (`LABELS mpi`, 900 s), and the two MPI refusal regressions `affine_global_3d` / `affine_collective` (`LABELS mpi`, 300 s) |
+| `scripts/check_pore_migration_cli.sh` | the affine CLI probe: a small O(1)-coefficient 2D box, two steps, the banner, a reader-verified frame and the derived `Theta` array; the existing legs unchanged |
+
 The equations (§2.2's field-1 block, now implemented):
 
 ```text
@@ -998,7 +1033,7 @@ times; every amendment folded before implementation):
 
 - **D-Md-1 (the split).** The framework adds `div(J)` undivided, so the flux carries the effective diffusivity and the density carries the exact correction: `L_1 = -A_T k^2`, `J_T = (k/c)(grad T + E)`, `N_1 = -A_T lap T + (F.grad c)/c^2 + S_lat/c` with `F = k(grad T + E)` (the identity `div(F)/c = div(F/c) + (F.grad c)/c^2`). The unfiltered differential expressions are algebraically equivalent; the implemented filtered operator APPROXIMATES the equation with a measured spatial residual (the `1/c` and `k(phi)` products are not band-limited and the 2/3 mask is not exact dealiasing for them) — measured, not claimed.
 - **D-Md-2 (the reference diffusivity).** `A_T` defaults to the midpoint `half(k_s xi/c_s + k_g xi/c_g)` (`reference_diffusivity_T < 0` the sentinel; 0 fully explicit; a positive override documented as losing the homogeneous guarantee below `a_max/2`), superseding §4's table sketch `A = (k_s+k_g)xi/(2c)` (not a diffusivity midpoint unless `c` is one phase's). The homogeneous-constant-coefficient proof gives `|R| <= 1` for every dt iff `A >= a_max/2`; with `a_min ~ 0` (SI) the midpoint sits exactly at the bound — stable, weakly damped at the worst high-frequency mode, documented, no arbitrary margin added. The proof covers homogeneous coefficients only; the heterogeneous operator's stability is EVIDENCE (the high-contrast transient leg), not a theorem.
-- **D-Md-3 (the held gradient, §5 item 4's choice, made and recorded).** A free-mean periodic `T` decays to uniform, so G5's flux-continuity reference is unreachable in that form; the E form reaches it, and the dynamics finds the steady state BY ITSELF (the E term continuously drives it; no k=0 pin, which is an M4 fixed-point-iteration device, not a dynamics device). The E form is CONDUCTION-ONLY: `imposed_gradient != 0` is refused unless `evolve_temperature` and `mobility == 0` and `diffusivity_vapor == 0`, because the model's thermodynamics evaluates on the periodic field while the physical temperature is `Theta = T_periodic - imposed_gradient (y - Ly/2)`, which the model cannot form (no coordinates in the density path; a geometry hook is §11 item 10, not built). Field 1 in held-gradient mode is `T_periodic`, a POSITIVE reference plus the periodic correction (the kernels require `T > 0` and evaluate thermodynamics regardless of mobility); `Theta` is formed only by coordinate-aware code (the tests), and the model's derived `T` in that mode is never labelled `Theta`.
+- **D-Md-3 (the held gradient, §5 item 4's choice, made and recorded).** A free-mean periodic `T` decays to uniform, so G5's flux-continuity reference is unreachable in that form; the E form reaches it, and the dynamics finds the steady state BY ITSELF (the E term continuously drives it; no k=0 pin, which is an M4 fixed-point-iteration device, not a dynamics device). AT M-D THE E FORM WAS CONDUCTION-ONLY: `imposed_gradient != 0` was refused unless `evolve_temperature` with `mobility == 0` and `diffusivity_vapor == 0`, because the model's thermodynamics evaluates on the periodic field while the physical temperature is `Theta = T_periodic - imposed_gradient (y - Ly/2)`, which the model could not form (no coordinates in the density path). §11 item 10 has since built that hook, so the CONSTRUCTION REFUSALS ARE GONE: the geometry is enforced at kernel evaluation instead, the thermodynamics is evaluated at `Theta` in every coupled path, and the coupled held-gradient mode is the affine mode (`pore_migration.affine_{kernel,migration,seam}`). Field 1 in held-gradient mode is still `T_periodic`, a POSITIVE reference plus the periodic correction (the kernels require both `T_periodic > 0` and `Theta > 0`); `derived_field("Theta")` now exposes the physical temperature, and the derived thermodynamic arrays (`rho_eq`, `chi`, `M_psi`, `psi`, `mu`) are evaluated at `Theta` too. The conduction-only configuration remains a legal special case (`mobility = diffusivity_vapor = 0`), with the same passive-`rho` semantics as before.
 - **D-Md-4 (the passive rho).** With the thermal source, `mobility = 0` and `D_v = 0` no longer imply frozen `rho`: the conduction-only configuration still moves `rho` passively through `(rho_T - theta_ref) d_t T`. The term is NOT suppressed in held-gradient mode; `rho` and its thermodynamic derived arrays are documented as passive auxiliary quantities there (they do not feed back into conduction because the phase mobility is zero).
 - **D-Md-5 (the lagged thermal rate).** `rate_T_full = [k lap T + grad k.(grad T + E) + S_lat]/c` is the full continuum rate assembled pointwise, the D-2 discipline, and an INDEPENDENT pointwise assembly of what the framework computes spectrally: a spatial discretisation discrepancy in addition to the D-2 temporal lag. On the smooth mean-level fixture the discrepancy share shows NO SPATIAL DEPENDENCE RESOLVED BY THAT DIAGNOSTIC (grid-independent to 1.2e-8 relative there, halving exactly with dt — the temporal lag); the review round added the general evidence, an INSTANTANEOUS pointwise comparison with unequal capacities, a max-norm residual and spatial refinement with a positive control, so the claim no longer rests on one diagnostic.
 
@@ -1316,41 +1351,141 @@ differs from the frozen-`T` run's once the gas equilibrates. The M-c pins stay
    the production 320 x 640 for its default 40 steps, which run clean (measured: `mean phi`
    `0.80345` at `t = 4e-11 s`, 78 s serial). A square grid is still available as a JSON
    override; it needs a shorter window, not a smaller `dt`.
-10. **The coupled-held-ends run: DEFERRED, with the narrowed rationale (oracle advice,
-    2026-11-11, ora-2).** The E form is conduction-only because the model cannot form
-    `Theta = T_periodic - imposed_gradient (y - Ly/2)` in the density path (no coordinates;
-    only `source()` sees the grid). The advice pass narrowed the recorded concern: evolved
-    fields (phi, T_periodic, rho) are periodic by construction, and the only non-periodic
-    objects under an affine `Theta` are POINTWISE coefficients (`psi_eq(Theta)`,
-    `rho_v_eq(Theta)`), which are never FFT-differentiated — the `psi` gradient is built by
-    the chain rule from the evolved fields, so there is no Gibbs-ringed temperature gradient.
-    The one genuine seam hazard is the flux divergence across the periodic identification,
-    but the pure-solid collar has `M_psi = 0` and `p' = 0`, so a potential jump there is
-    dynamically irrelevant to transport. What remains UNPROVED is therefore not the existence
-    of non-periodic pointwise coefficients but the SEAM'S INFLUENCE and the equivalence to
-    the intended boundary problem. The decisive deferral argument is the time window, not the
-    formulation: the demonstrated SI window is `4e-11 s`, about 1563x shorter than one SPECIES
-    diffusion time across the pore (`D_g = xi D_v = 1e-3 m^2/s`, so `Fo_g = t D_g/R^2 ~ 6.4e-5`
-    at that time; the frozen-`T` run's clock is the species diffusion, not the thermal
-    `alpha_g`), so a held-ends run could
-    not demonstrate the gas-relaxed migration physics that motivates the extension anyway; the
-    fixed-time IC-transient refusal (§11 item 9) is the larger obstacle and more interface
-    resolution is the known lever. Two further findings from the advice pass belong here:
-    the free-mean form already reproduces the coupled EQUATIONS, but the sine IC does not
-    reproduce test1's quantitative thermal LOADING (3.18 K pole-to-pole against the reference
-    ramp's 5 K, i.e. ~36% less driving contrast in `psi` units at `dpsi_eq/dT = 0.1439`) — a
-    smooth periodic ramp turned around inside the solid collar (the §5 blend) fixes the
-    loading without any hook, and that half is now CLOSED BY THE RAMP PROFILE OPTION
-    (`PoreMigration::initial_temperature` with `TemperatureProfile::Ramp`, the CLI's
-    `"t_profile": "ramp"`, gate `pore_migration.loading`, §5 and §9 G6-loading: `5.0 K`
-    pole-to-pole and `|Delta psi| = 0.71928` at the SI set against the sine's `3.1831 K` and
-    `0.45791`). The HELD-ENDS hook itself stays deferred on the time-window argument above.
-    IF the hook is ever built: a small caller-owned layout
-    descriptor (origin, spacing, global lengths, the rank's local origin — NOT a coordinate
-    field, and NOT a solver-plumbed setter, since the solver borrows `const Model&`), 2D
-    y-directed only, with the `psi_T E` flux term and every thermodynamic temperature argument
-    updated together; the convincing gate is a seam-isolation comparison against a smooth
-    periodic profile matching the affine one through the pore, with a pre-registered error
-    budget (proposed: 1% of the imposed potential contrast, 5% of the migration velocity),
-    plus np 1/2/4 — migration direction alone cannot detect a consistently wrong seam
-    treatment.
+10. **The coupled-held-ends run: IMPLEMENTED as the AFFINE MODE (2026-11-11; nondim
+    scope, 2D y-directed only), with the seam-isolation comparison measured and its
+    full-interface budget claim left UNRESOLVED (see `seam` below).** The item was
+    deferred at the M-d close on the time-window argument, with a design sketch (the oracle
+    advice pass): a caller-owned layout descriptor, NOT a coordinate field and NOT a
+    solver-plumbed setter (the solver borrows `const Model&`), 2D y-directed only, with the
+    `psi_T E` flux term and every thermodynamic temperature argument updated together. That
+    sketch is now built. The INTERFACE is `PoreGeometryLayout {origin_y, dy, ly, local_y0,
+    ny}` plus `PoreMigration::set_geometry`/`has_geometry`; the layout is copied by value, a
+    second DIFFERENT layout is refused (same-layout re-setting is idempotent), and
+    `ly`/`dy`/`ny` must be positive with a finite origin and a non-negative `local_y0`. The
+    cell coordinate is `y(j) = origin_y + (local_y0 + j) dy` (the GLOBAL index, so every rank
+    evaluates the same physical temperature), and `Theta = T_periodic -
+    imposed_gradient (y - Ly/2)`. The CONSTRUCTOR'S old `mobility == 0` /
+    `diffusivity_vapor == 0` refusals are GONE (the `evolve_temperature` requirement and the
+    finiteness checks stay); the geometry is enforced AT KERNEL EVALUATION instead, through a
+    COLLECTIVE pre-check (`require_affine_kernel`, built on `core::collective_failure`, the
+    same reduction the `guarded_cells` cell loops use): a live `imposed_gradient != 0` model
+    without a layout refuses its first kernel call uniformly across ranks, a local `nz > 1`
+    and -- the 2026-11-11 review's catch -- a 3D GLOBAL grid (`FieldDerivatives::dim != 2`,
+    which a z-split of one plane per rank does NOT reveal locally) are refused the same way,
+    and a layout whose `ny` disagrees with THIS rank's field extent likewise (the model cannot
+    compare ranks; the mismatch is caught at kernel evaluation, against the caller's own
+    slab). Both `T_periodic` and `Theta` must be positive per cell. The THERMODYNAMICS is
+    evaluated at `Theta` in `explicit_rhs` and `flux_density`: `psi_of`, `psi_eq`,
+    `rho_v_eq`/`a_v`/`a_s`/`chi` (through `rho_eq`/`rho_phi`), the transport
+    `potential_mobility`, the SolidGas `rho_s T` factor, `rho_T` and `theta_ref`. The `rho`
+    flux's chain rule gains the affine term (`grad psi = psi_rho grad rho + psi_phi grad phi
+    + psi_T (grad T_periodic + E_y)`). The `T` equation's own coefficients `k(phi)`/`c(phi)`,
+    its flux `J_T = a(phi)(grad T_periodic + E)` and its density are UNCHANGED: the affine
+    offset is time-independent, so `d_t Theta == d_t T_periodic` and `rate_T_full` carries
+    over. `derived_field("Theta")` exposes the physical temperature and the other derived
+    thermodynamic arrays are evaluated at `Theta` too (`T` still answers with the PERIODIC
+    field); in the affine mode `derived_field` is COLLECTIVE (its affine validation and its
+    per-cell temperature refusal reduce across ranks, so a rank without a layout cannot
+    unwind into the next collective), while the free path keeps its rank-local loop. The
+    frozen and `E = 0` paths are BYTE-IDENTICAL: the affine branch is behind one runtime
+    predicate, and the `E = 0` flux keeps the old expression (no `+ 0.0`, which would flip a
+    `-0.0` gradient's sign). The CLI (`pore_migration_run`) builds the layout from the grid,
+    per rank (`solver.local_y0()`), before stepping and prints the mode; it lays `rho` on
+    `rho_eq(phi, Theta)` (the affine IC; the old `rho_eq(phi, T_periodic)` left every
+    recovered `psi` offset by the held gradient) and prints the frame-zero
+    `IC departure = max |psi - psi_eq|`, which `pore_migration.cli` pins at roundoff in the
+    frozen, free-mean, affine and ramp runs. `t_profile` (`sine`/`ramp`) is always the
+    PERIODIC part of field 1, i.e. in the affine mode it is SUPERPOSED on the held gradient,
+    not a substitute for it. The JSON keys are unchanged. The PYTHON binding is NOT extended in this phase: it exposes the
+    parameters, but `set_geometry` is C++/CLI-only, so a Python run with
+    `evolve_temperature=True` and a non-zero `imposed_gradient` constructs and then refuses
+    at the first kernel call (the binding's constructor docstring still describes the old
+    conduction-only refusal until that phase lands). The REFUSAL SURFACE, stated precisely
+    (the review's correction): a missing geometry, an affine 3D grid (LOCAL `nz > 1` OR the
+    GLOBAL `dim != 2`), a layout `ny` that disagrees with the rank's own field, and a
+    non-positive `T_periodic`/`Theta` are refused at kernel evaluation (and in
+    `derived_field`) through the collective reduction, uniform on every rank. `set_geometry`
+    ITSELF is NOT collective: its argument validation (`ly`/`dy`/`ny` positive, finite
+    `origin_y`, non-negative `local_y0`, and a second DIFFERENT layout on the same model)
+    throws LOCALLY, and coordinating a per-rank setter failure is the CALLER's job; the setter
+    also cannot detect a disagreement BETWEEN ranks (it sees one model's own state), only a
+    second different assignment on that model.
+    THE GATES (§9 G7/G8/G9/G7-rank; `pore_migration.affine_{kernel,migration,seam}` +
+    `affine_rank_invariance_{1,2,4}` + the two MPI refusal regressions
+    `affine_{global_3d,collective}`):
+    - `kernel`: `N_phi`, `N_T`, `N_rho`, `J_rho`, `J_T` and the derived `Theta` against an
+      independent hand transcription of the affine thermodynamics on a NON-UNIFORM state
+      with a NON-ZERO global y offset (`local_y0 = 7`, `origin_y = 0.25`), live coupling
+      (`mobility = D_v = 1`), `imposed_gradient = 0.05`. MEASURED max errors: `3.6e-15`
+      (`N_phi`), `1.4e-17` (`N_T`), `1.4e-14` (`N_rho`), `1.1e-16` (`J`), `0` (`Theta`).
+      Negative controls: the thermodynamics at `T_periodic` instead of `Theta` moves
+      `N_phi`/`N_rho`/`N_T` by `19.9%`/`20.2%`/`21.5%` pointwise; dropping the `psi_T E`
+      term moves `J_rho` by `59.1%` of its scale. The missing-geometry refusal, the LOCAL
+      and GLOBAL 3D refusals (with the `dim == 2` control that the same one-plane state is
+      accepted), the `layout.ny` extent refusal and the layout-argument refusals are pinned.
+    - `migration`: the warm set (`dH = 5 R T_ref`, `d psi_eq/dT = +2.5`), 256²,
+      `thickness = 0.15`, `dt = 1e-3`, 400 steps, the G6 steps-100..400 window, uniform
+      `T_periodic = T_ref`, `rho = rho_eq(phi, Theta)`. MEASURED: `+E` gives
+      `v_y = -2.1617965e-2` (toward the hot `-y` face; `E = (0, -0.05, 0)` makes
+      `Theta` decrease with `y`, so the hot face is at `-y`), `-E` gives
+      `+2.1617965e-2`, the mirror parity `7.4e-11`, `|v_x| = 2.7e-14`/`8.5e-15`, the
+      `E = 0` free control `1.95e-14` (no drive, no migration), the mass bookkeeping
+      `3.05e-7` relative on both legs, and the pore dissolving `3.156 -> 2.841` (the
+      Gibbs-Thomson drive, as at G6).
+    - `seam`: the seam-isolation comparison the advice pass asked for. THE FREE-MEAN RUN IS
+      THE EVOLVING FORM: a FROZEN profile is a different physical model (no latent source,
+      no interface thermal correction) and was MEASURED to migrate `3.7x` slower at this set
+      (frozen sine `-5.859e-3`, the committed G6 hotside value; frozen narrow ramp
+      `-3.60e-4`; evolving narrow ramp `-1.26e-2`; affine `-2.16e-2`), so it cannot referee
+      a seam treatment. The free leg therefore evolves `T` with `E = 0` and starts from the
+      phase-3 ramp with the same centre slope and its LINEAR SEGMENT WIDENED BY `3 eps`, so
+      the two physical temperatures agree throughout the pore AND the surrounding solid (the
+      interface band's outer tail included); the comparison is taken at the matched snapshot
+      time `t = 60 dt`, where the two formulations describe the same physical state.
+      MEASURED at the matched time (with the FLUX DIAGNOSTIC REPAIRED in the review pass:
+      it differentiated the NON-PERIODIC `Theta` spectrally and handed that to
+      `flux_density`, which subtracts the affine offset and adds `E` again -- a
+      double-counting artefact of the diagnostic. The diagnostic now differentiates
+      `T_periodic`, exactly the field the solver holds, and forms `Theta` only for the
+      pointwise potential/mobility calls): velocity difference `3.28%`, gas-side potential
+      difference `1.956e-3` against the imposed contrast `0.25` (i.e. `0.78%`), chemical-flux
+      difference `2.40e-4` against a band flux scale `1.59e-2` (was `1.55e-3` before the
+      repair; recorded), pore-area difference `9.0e-7` (recorded), collar mobility
+      `2.3e-17`/`1.4e-17` and collar normal flux `1.0e-14`/`8.6e-15` (the pure solid's
+      `M_psi = 0`, so the seam's potential jump is dynamically inert). The potential metric
+      is the gas side of the band (`phi <= 0.5` in both runs): `chi` collapses towards
+      `1/a_s` in the solid (`1e4` below the vapour value), so a solid-side psi difference
+      measures the inversion's conditioning, not the seam (the all-cells numbers are
+      recorded: `0.97` at the matched time, `171.6` at the long one). The LONG window
+      (`t = 0.4`) is recorded too: the velocities differ by `30.7%` (`-2.16e-2` against
+      `-1.50e-2`) and the free-mean loading DOES decay towards a uniform temperature
+      (`a_solid = 2.25` gives ~0.9 e-folds; §5 item 4/D-Md-3), but the record cannot
+      separate that from a seam error: both predict a growing difference. THE CLAIM IS
+      THEREFORE SPLIT (the review's amendment): the two numbers above are EXPLICITLY AMENDED
+      REGRESSION CHECKS at the matched time (they pin that a change does not move them, and
+      they were chosen after the measurement), and the original FULL-INTERFACE SEAM-BUDGET
+      CLAIM IS UNRESOLVED: the long-window divergence is CONSISTENT WITH the loading decay,
+      not proof of it.
+    - `global_3d` / `collective` (the review's two MPI regressions, np = 2): a 3D GLOBAL
+      grid decomposed into one-plane slabs (`local nz == 1` on every rank,
+      `FieldDerivatives::dim == 3`) REFUSES in affine mode on every rank, and the same run
+      with `E = 0` steps (the refusal is the affine rule, not 3D support); and a
+      rank-asymmetric missing layout (rank 0 sets its geometry, rank 1 does not) makes BOTH
+      `derived_field` and the affine step fail on EVERY rank through the reduction, instead
+      of unwinding one rank into the next collective (the F07 hang).
+    - `rank_invariance`: np 1/2/4 on a 64² affine migration state (20 steps, live
+      thermodynamics, `E = 0.05`), with the layout built from each rank's own `local_y0`:
+      the np=1 HDF5 anchor, np=2/4 `memcmp` bit-exact fields, the Lyapunov at `1e-12`
+      (hexfloat `0x1.2b98f07806235p+3` at np=1/2, three ulp at np=4: the `MPI_Allreduce`
+      summation order), x never split, and the assertion that SOME rank's `local_y0 > 0`
+      (the offset arithmetic is exercised, not assumed).
+    THE ITEM'S REMAINING SCOPE, stated rather than hidden: the demonstration is NONDIM
+    (the SI coupled windows stay `4e-11 s`, so the time-window argument that deferred the
+    hook at M-d still stands for a production SI held-ends run: at that window one species
+    diffusion time across the pore is `1563x` longer); 3D affine runs are refused (2D
+    y-directed only; the GLOBAL `dim != 2` rule is what makes that hold under a z-split);
+    the Python surface is not bound; the seam isolation is demonstrated against a periodic
+    proxy whose collar necessarily differs, not against the true boundary problem; and the
+    ORIGINAL SEAM-BUDGET CLAIM IS UNRESOLVED (see `seam` above: the matched-time numbers are
+    regression pins, and the long-window divergence is consistent with, not proof of, the
+    free-mean loading decay).

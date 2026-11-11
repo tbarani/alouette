@@ -213,11 +213,15 @@ void bind_pore_migration(py::module_& m) {
       .def_readwrite("imposed_gradient",
                      &alouette::PoreMigrationParams::imposed_gradient,
                      "Imposed MEAN temperature gradient along y [K/m] held by "
-                     "the E form of the conduction. Defined ONLY with "
-                     "evolve_temperature=True and mobility=0 and "
-                     "diffusivity_vapor=0 (the conduction problem); any other "
-                     "combination raises ValueError. Zero (the default) is the "
-                     "free periodic problem.")
+                     "the E form of the conduction. Requires "
+                     "evolve_temperature=True; zero (the default) is the free "
+                     "periodic problem. With a non-zero value the coupled "
+                     "(affine) mode needs set_geometry, which is C++/CLI-only "
+                     "for now, so from Python a non-zero value is only usable "
+                     "in the conduction configuration (mobility=0 and "
+                     "diffusivity_vapor=0). Field 1 is then T_periodic and "
+                     "the physical temperature is Theta = T_periodic - "
+                     "imposed_gradient*(y - ly/2).")
       .def_readwrite("kappa_s", &alouette::PoreMigrationParams::kappa_s,
                      "Solid thermal conductivity [W/(m K)].")
       .def_readwrite("kappa_g", &alouette::PoreMigrationParams::kappa_g,

@@ -199,32 +199,19 @@ PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {
         "the reference formulation implements)");
   }
 
-  // The held-gradient `E` form is DEFINED only for the conduction problem.
-  // Every refusal below names the reason, because each one is a silent wrong
-  // answer rather than a crash if it were allowed through.
-  if (p_.imposed_gradient != 0.0) {
-    if (!p_.evolve_temperature) {
-      throw std::invalid_argument(
-          "PoreMigration: imposed_gradient has no meaning with "
-          "evolve_temperature = false: the temperature is frozen at its "
-          "initial profile, so no mean gradient is held");
-    }
-    if (p_.mobility > 0.0) {
-      throw std::invalid_argument(
-          "PoreMigration: imposed_gradient requires mobility = 0: the E form "
-          "is the conduction problem, and with the Allen-Cahn dynamics active "
-          "the thermodynamics would be evaluated on the periodic temperature, "
-          "not on the reconstructed Theta = T_periodic - imposed_gradient * "
-          "(y - Ly/2)");
-    }
-    if (p_.diffusivity_vapor > 0.0) {
-      throw std::invalid_argument(
-          "PoreMigration: imposed_gradient requires diffusivity_vapor = 0: "
-          "the E form is the conduction problem, and with the vapor transport "
-          "active the thermodynamics would be evaluated on the periodic "
-          "temperature, not on the reconstructed Theta = T_periodic - "
-          "imposed_gradient * (y - Ly/2)");
-    }
+  // The held-gradient `E` form needs an evolving temperature: a frozen
+  // profile holds no mean gradient, and the constructor says so. It no longer
+  // constrains the mobility or the vapor diffusivity -- with the geometry
+  // hook (`set_geometry`) the thermodynamics is evaluated at the physical
+  // Theta, so the coupled held-gradient mode is legal. The geometry
+  // requirement is enforced at kernel evaluation (a missing layout refuses
+  // the first kernel call collectively), because the constructor cannot know
+  // when the caller will set it.
+  if (p_.imposed_gradient != 0.0 && !p_.evolve_temperature) {
+    throw std::invalid_argument(
+        "PoreMigration: imposed_gradient has no meaning with "
+        "evolve_temperature = false: the temperature is frozen at its "
+        "initial profile, so no mean gradient is held");
   }
 }
 
@@ -509,6 +496,109 @@ void* PoreMigration::guard_comm() const {
 
 void PoreMigration::set_mpi_comm(void* mpi_comm) { mpi_comm_ = mpi_comm; }
 
+bool PoreMigration::affine_mode() const {
+  return p_.evolve_temperature && p_.imposed_gradient != 0.0;
+}
+
+double PoreMigration::affine_temperature(double T_periodic, int local_j) const {
+  // y = origin_y + (local_y0 + j) dy, and Theta = T - G (y - Ly/2). The
+  // GLOBAL index is what makes every rank evaluate the same physical
+  // coordinate (the M2 lesson); the affine offset is time-independent, so
+  // d_t Theta == d_t T_periodic and the thermal rate needs no correction.
+  const double y = geometry_.origin_y +
+                   static_cast<double>(geometry_.local_y0 + local_j) *
+                       geometry_.dy;
+  return T_periodic - p_.imposed_gradient * (y - 0.5 * geometry_.ly);
+}
+
+void PoreMigration::require_affine_kernel(int ny, int nz, int dim,
+                                          const char* what) const {
+  if (!affine_mode()) {
+    return;
+  }
+  // A uniform per-rank verdict, reduced before the cell loops: the failure is
+  // normally identical on every rank, and even when it is not (a caller that
+  // set the layout on one rank only) the reduction is what turns it into a
+  // uniform refusal instead of the F07 hang. `guarded_cells` would also
+  // coordinate it, at one caught exception PER CELL; these checks are
+  // uniform, so one reduction per kernel call is the cheaper shape.
+  bool ok = true;
+  std::string message;
+  if (dim != 2) {
+    // The LOCAL extent cannot see this: the solver keeps the GLOBAL
+    // dimensionality in `FieldDerivatives::dim`, and a 3D grid split into
+    // one-plane slabs has `nz == 1` on every rank (the audit-F01 lesson).
+    ok = false;
+    message =
+        "the affine held-gradient mode is 2D only (a 3D GLOBAL grid was "
+        "found: the derivatives' dim != 2, even though this rank's slab may "
+        "be a single plane)";
+  } else if (nz > 1) {
+    ok = false;
+    message =
+        "the affine held-gradient mode is 2D only (a local nz > 1 was "
+        "found)";
+  } else if (!geometry_set_) {
+    ok = false;
+    message =
+        "the affine held-gradient mode requires PoreMigration::set_geometry: "
+        "the physical Theta cannot be formed from the periodic field alone";
+  } else if (geometry_.ny != ny) {
+    ok = false;
+    message =
+        "the caller's layout.ny (" + std::to_string(geometry_.ny) +
+        ") disagrees with this rank's local y extent (" + std::to_string(ny) +
+        "): the layout is caller-owned and a mismatch evaluates Theta at the "
+        "wrong physical coordinate";
+  }
+  const std::string refusal = core::collective_failure(
+      ok, std::string("pore-migration: ") + what + ": " + message,
+      guard_comm());
+  if (!refusal.empty()) {
+    throw std::runtime_error(refusal);
+  }
+}
+
+void PoreMigration::set_geometry(const PoreGeometryLayout& layout) {
+  if (!std::isfinite(layout.origin_y)) {
+    throw std::invalid_argument(
+        "PoreMigration::set_geometry: origin_y must be finite");
+  }
+  if (!(layout.ly > 0.0) || !std::isfinite(layout.ly)) {
+    throw std::invalid_argument(
+        "PoreMigration::set_geometry: ly must be positive and finite");
+  }
+  if (!(layout.dy > 0.0) || !std::isfinite(layout.dy)) {
+    throw std::invalid_argument(
+        "PoreMigration::set_geometry: dy must be positive and finite");
+  }
+  if (layout.ny <= 0) {
+    throw std::invalid_argument(
+        "PoreMigration::set_geometry: ny must be positive");
+  }
+  if (layout.local_y0 < 0) {
+    throw std::invalid_argument(
+        "PoreMigration::set_geometry: local_y0 must be non-negative");
+  }
+  const bool same =
+      geometry_set_ &&
+      layout.origin_y == geometry_.origin_y && layout.dy == geometry_.dy &&
+      layout.ly == geometry_.ly && layout.local_y0 == geometry_.local_y0 &&
+      layout.ny == geometry_.ny;
+  if (geometry_set_ && !same) {
+    throw std::invalid_argument(
+        "PoreMigration::set_geometry: a DIFFERENT layout was already set ON "
+        "THIS MODEL (the geometry is caller-owned and fixed for the run; a "
+        "re-set with a different y origin would silently change the physical "
+        "temperature this model evaluates. This is a per-model check: the "
+        "setter cannot see any other rank's layout)");
+  }
+  geometry_ = layout;
+  geometry_set_ = true;
+}
+
+bool PoreMigration::has_geometry() const { return geometry_set_; }
+
 void PoreMigration::require_fields(const ConstFields& u,
                                    const char* where) const {
   if (u.size() != static_cast<std::size_t>(n_fields())) {
@@ -628,8 +718,15 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
   const double latent_scale = p_.xi * p_.rhos_tilde;
   const double d_ref = reference_diffusivity_rho();
   const bool thermal = p_.evolve_temperature;
+  const bool affine = affine_mode();
   const double a_t = thermal ? reference_diffusivity_T() : 0.0;
   const int dim = d.dim;
+
+  // The affine preconditions, coordinated before the loop (see the header):
+  // a 3D GLOBAL grid is refused even when this rank holds a single plane,
+  // a local nz > 1 the same way, a missing layout and a layout whose extent
+  // disagrees with this rank's field likewise.
+  require_affine_kernel(ny, nz, dim, "the explicit right-hand side");
 
   guarded_cells(nx, ny, nz, "the explicit right-hand side", guard_comm(),
                 [&](Index3D ijk) {
@@ -637,15 +734,25 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     const int j = ijk.j;
     const int k = ijk.k;
     const double phi = u[0].get().host(i, j, k);
-    const double T = u[1].get().host(i, j, k);
+    const double T_periodic = u[1].get().host(i, j, k);
     const double rho = u[2].get().host(i, j, k);
-    if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(rho)) {
+    if (!std::isfinite(phi) || !std::isfinite(T_periodic) ||
+        !std::isfinite(rho)) {
       throw std::runtime_error("a state value is not finite");
     }
-    if (!(T > 0.0)) {
-      throw std::runtime_error("the temperature must be positive");
+    // The thermodynamics' temperature: the periodic field itself in the free
+    // mode, the physical Theta = T_periodic - G (y - Ly/2) in the affine one.
+    // Both must be positive: T_periodic is what the thermal equation evolves,
+    // Theta is what every thermodynamic callable reads.
+    const double T_cell =
+        affine ? affine_temperature(T_periodic, j) : T_periodic;
+    if (!std::isfinite(T_cell) || !(T_periodic > 0.0) || !(T_cell > 0.0)) {
+      throw std::runtime_error(
+          affine ? "the temperature must be positive (both T_periodic and "
+                   "Theta)"
+                 : "the temperature must be positive");
     }
-    const double psi = psi_of(phi, rho, T);
+    const double psi = psi_of(phi, rho, T_cell);
 
     // The order parameter. Sign derivation: the Allen-Cahn residual is
     //   M d_t phi + [-M lambda lap phi + M W'] + M p' phase_change = 0
@@ -654,7 +761,8 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     // gives the density below.
     const double rate_phi =
         -mobility * double_well_prime(phi) +
-        mobility * interpolation_prime(phi) * rhos * T * (psi - psi_eq(T));
+        mobility * interpolation_prime(phi) * rhos * T_cell *
+            (psi - psi_eq(T_cell));
     N[0].get().host(i, j, k) = rate_phi;
 
     // The concentration. The framework evolves rho while the reference
@@ -700,7 +808,7 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     const double rate_phi_full =
         rate_phi + mobility * lambda() * d.laplacian(0).host(i, j, k);
     const double latent_coeff_b = interpolation_prime(phi) * latent_scale;
-    const double rho_phi_full = rho_phi(phi, rho, T);
+    const double rho_phi_full = rho_phi(phi, rho, T_cell);
     const double source_coeff = rho_phi_full - latent_coeff_b;
 
     // The temperature. FROZEN by default: the density is identically zero (the
@@ -767,7 +875,8 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
       // (rho_T - theta_ref) d_t T. The two do not cancel: theta_ref is the
       // reference's APPROXIMATE coefficient and rho_T the exact derivative.
       const double thermal_source =
-          (rho_T(phi, rho, T) - theta_ref(phi, psi, T)) * rate_T_full;
+          (rho_T(phi, rho, T_cell) - theta_ref(phi, psi, T_cell)) *
+          rate_T_full;
       const double density_rho = -d_ref * d.laplacian(2).host(i, j, k) +
                                  source_coeff * rate_phi_full +
                                  thermal_source;
@@ -824,32 +933,52 @@ void PoreMigration::flux_density(const ConstFields& u,
   }
 
   // J_c = M_psi grad psi, with the chain rule
-  //   grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad T.
-  // All three partials matter; the kernel-vs-callable gate drops each term in
-  // turn and requires the flux to move by at least one percent.
+  //   grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad Theta,
+  // where grad Theta is grad T in the free mode and grad T + E in the affine
+  // mode (E = (0, -imposed_gradient, 0)). All three partials matter; the
+  // kernel-vs-callable gate drops each term in turn and requires the flux to
+  // move by at least one percent.
+  const bool affine = affine_mode();
+  // The affine preconditions once, collectively, before the cell loops (the
+  // global-dimension rule included: this is one of the two hooks that see it,
+  // through FieldDerivatives::dim).
+  require_affine_kernel(ny, nz, dim, "the flux density");
   guarded_cells(nx, ny, nz, "the concentration flux", guard_comm(),
                 [&](Index3D ijk) {
     const int i = ijk.i;
     const int j = ijk.j;
     const int k = ijk.k;
     const double phi = u[0].get().host(i, j, k);
-    const double T = u[1].get().host(i, j, k);
+    const double T_periodic = u[1].get().host(i, j, k);
     const double rho = u[2].get().host(i, j, k);
-    if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(rho)) {
+    if (!std::isfinite(phi) || !std::isfinite(T_periodic) ||
+        !std::isfinite(rho)) {
       throw std::runtime_error("a state value is not finite");
     }
-    if (!(T > 0.0)) {
-      throw std::runtime_error("the temperature must be positive");
+    const double T_cell =
+        affine ? affine_temperature(T_periodic, j) : T_periodic;
+    if (!std::isfinite(T_cell) || !(T_periodic > 0.0) || !(T_cell > 0.0)) {
+      throw std::runtime_error(
+          affine ? "the temperature must be positive (both T_periodic and "
+                   "Theta)"
+                 : "the temperature must be positive");
     }
-    const double mobility = potential_mobility(phi, T);
-    const double d_rho = dpsi_drho(phi, T);
-    const double d_phi = dpsi_dphi(phi, rho, T);
-    const double d_T = dpsi_dT(phi, rho, T);
+    const double mobility = potential_mobility(phi, T_cell);
+    const double d_rho = dpsi_drho(phi, T_cell);
+    const double d_phi = dpsi_dphi(phi, rho, T_cell);
+    const double d_T = dpsi_dT(phi, rho, T_cell);
     for (int c = 0; c < dim; ++c) {
+      // grad Theta = grad T + E. The affine branch is kept OUT of the free
+      // path so the E = 0 flux stays byte-identical (a `+ 0.0` would flip a
+      // -0.0 gradient's sign).
+      double grad_theta = grad_T[c]->host(i, j, k);
+      if (affine && c == 1) {
+        grad_theta -= p_.imposed_gradient;
+      }
       J[static_cast<std::size_t>(2 * dim + c)].get().host(i, j, k) =
           mobility * (d_rho * grad_rho[c]->host(i, j, k) +
                       d_phi * grad_phi[c]->host(i, j, k) +
-                      d_T * grad_T[c]->host(i, j, k));
+                      d_T * grad_theta);
     }
   });
 
@@ -866,6 +995,9 @@ void PoreMigration::flux_density(const ConstFields& u,
       const int i = ijk.i;
       const int j = ijk.j;
       const int k = ijk.k;
+      // The affine preconditions were validated collectively before the loop
+      // above (require_affine_kernel); this loop reads only k(phi) and
+      // c(phi), which do not depend on T, so no geometry is needed here.
       const double phi = u[0].get().host(i, j, k);
       const double T = u[1].get().host(i, j, k);
       const double rho = u[2].get().host(i, j, k);
@@ -896,40 +1028,86 @@ void PoreMigration::flux_density(const ConstFields& u,
 
 bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
                                   Field<double>& out) const {
+  const bool affine = affine_mode();
   const bool want_psi = name == "psi";
   const bool want_mu = name == "mu";
   const bool want_T = name == "T";
+  // "Theta" is the AFFINE mode's physical temperature; in the free mode the
+  // field itself IS the physical temperature, so the name is not answered
+  // (asking for a second spelling of T would be a trap, not a convenience).
+  const bool want_theta = name == "Theta" && affine;
   const bool want_rho_eq = name == "rho_eq";
   const bool want_chi = name == "chi";
   const bool want_mobility = name == "M_psi";
-  if (!want_psi && !want_mu && !want_T && !want_rho_eq && !want_chi &&
-      !want_mobility) {
+  if (!want_psi && !want_mu && !want_T && !want_theta && !want_rho_eq &&
+      !want_chi && !want_mobility) {
     return false;
   }
   require_fields(u, "derived_field");
-  Runtime::for_each_3d(out.extent(0), out.extent(1), out.extent(2),
-                       [&](Index3D ijk) {
-                         const int i = ijk.i;
-                         const int j = ijk.j;
-                         const int k = ijk.k;
-                         const double phi = u[0].get().host(i, j, k);
-                         const double T = u[1].get().host(i, j, k);
-                         double value = 0.0;
-                         if (want_T) {
-                           value = T;
-                         } else if (want_rho_eq) {
-                           value = rho_eq(phi, T);
-                         } else if (want_chi) {
-                           value = susceptibility(phi, T);
-                         } else if (want_mobility) {
-                           value = potential_mobility(phi, T);
-                         } else {
-                           const double rho = u[2].get().host(i, j, k);
-                           const double psi = psi_of(phi, rho, T);
-                           value = want_psi ? psi : T * psi;
-                         }
-                         out.host(i, j, k) = value;
-                       });
+  // Every temperature-dependent array below is evaluated on the SAME
+  // temperature the kernels use: Theta in the affine mode. The physical
+  // temperature cannot be formed without the caller's layout, and a frame of
+  // plausible-looking arrays at the wrong temperature is exactly what this
+  // hook exists to prevent.
+  const bool thermodynamic = want_psi || want_mu || want_theta || want_rho_eq ||
+                             want_chi || want_mobility;
+  const int nx = out.extent(0);
+  const int ny = out.extent(1);
+  const int nz = out.extent(2);
+  if (affine) {
+    // The same collective preconditions the kernels enforce (missing layout,
+    // a layout whose ny disagrees with this rank's extent, a local 3D slab).
+    // derived_field has no FieldDerivatives, so the GLOBAL dimension is not
+    // visible at this hook: `dim = 2` is passed and the kernels, which do see
+    // it, carry that rule.
+    require_affine_kernel(ny, nz, 2, "derived_field");
+  }
+  auto compute = [&](Index3D ijk) {
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[0].get().host(i, j, k);
+    const double T_periodic = u[1].get().host(i, j, k);
+    const double T_cell =
+        affine ? affine_temperature(T_periodic, j) : T_periodic;
+    // The affine arrays are evaluated at a PHYSICAL temperature; a
+    // non-positive one (or a non-finite value) would return a plausible but
+    // meaningless number, so it refuses through the same collective guard as
+    // the kernels' cell refusals. The free path is unchanged: it does not
+    // validate here, exactly as before.
+    if (affine && thermodynamic &&
+        (!std::isfinite(T_periodic) || !(T_periodic > 0.0) ||
+         !std::isfinite(T_cell) || !(T_cell > 0.0))) {
+      throw std::runtime_error(
+          "the temperature must be positive (both T_periodic and Theta)");
+    }
+    double value = 0.0;
+    if (want_T) {
+      value = T_periodic;
+    } else if (want_theta) {
+      value = T_cell;
+    } else if (want_rho_eq) {
+      value = rho_eq(phi, T_cell);
+    } else if (want_chi) {
+      value = susceptibility(phi, T_cell);
+    } else if (want_mobility) {
+      value = potential_mobility(phi, T_cell);
+    } else {
+      const double rho = u[2].get().host(i, j, k);
+      const double psi = psi_of(phi, rho, T_cell);
+      value = want_psi ? psi : T_cell * psi;
+    }
+    out.host(i, j, k) = value;
+  };
+  if (affine) {
+    // COLLECTIVE in the affine mode only: the per-cell temperature refusal
+    // must be reduced, or one rank unwinds while its peers enter the next
+    // collective. The free path keeps the plain loop (no collective, the
+    // pre-affine behaviour byte for byte).
+    guarded_cells(nx, ny, nz, "the derived field", guard_comm(), compute);
+  } else {
+    Runtime::for_each_3d(nx, ny, nz, compute);
+  }
   return true;
 }
 

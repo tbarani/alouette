@@ -1327,12 +1327,41 @@ diffusivity midpoint, the flux `J_T = (k/c)(grad T + E)` and the density correct
 equation gains `(rho_T - theta_ref) d_t T` — the reference's `TemperatureTimePotential`
 (`theta_ref` transcribed verbatim from `ThetaPsi.hpp`; `rho_T = -T chi dpsi_dT` off the
 model's own inversion), the term the first M-d design draft MISSED and the oracle's design
-review caught. The `E` held-gradient form is CONDUCTION-ONLY: `imposed_gradient != 0` is
-refused unless `evolve_temperature` with `mobility == 0` and `diffusivity_vapor == 0`
-(the model cannot form `Theta = T_periodic - imposed_gradient (y - Ly/2)`, no coordinates
-in the density path); field 1 in that mode is `T_periodic` (a POSITIVE reference plus the
-periodic correction), and `rho` moves PASSIVELY through the thermal source (not
-suppressed; `mobility = 0` no longer implies frozen `rho`). The filtered discrete operator
+review caught. The `E` held-gradient form now has a COUPLED mode: the caller-owned
+`PoreGeometryLayout` (`set_geometry`: global origin, spacing and length, the rank's
+`local_y0` and `ny`; 2D y-directed only, NOT a coordinate field, NOT a solver-plumbed setter
+because the solver borrows `const Model&`) lets the model form
+`Theta = T_periodic - imposed_gradient (y - Ly/2)` per cell and evaluate EVERY
+temperature-dependent thermodynamic quantity at it (`psi_of`, `psi_eq`, `rho_v_eq`/`a_v`/`a_s`/
+`chi`, `rho_eq`/`rho_phi`, `potential_mobility`, the SolidGas `rho_s T` factor, `rho_T`,
+`theta_ref`), and the concentration flux's chain rule gains `psi_T E_y`. The constructor's old
+`mobility == 0` / `diffusivity_vapor == 0` refusals are GONE; the geometry requirement is
+enforced at kernel evaluation through a COLLECTIVE pre-check (`require_affine_kernel`,
+`core::collective_failure`): a live `E != 0` model without `set_geometry` refuses its first
+kernel call uniformly across ranks, as do a local `nz > 1`, a 3D GLOBAL grid
+(`FieldDerivatives::dim != 2`, which a z-split into one-plane slabs does not reveal locally)
+and a layout `ny` that disagrees with the rank's own field extent; `derived_field` runs the
+same validation and is COLLECTIVE in the affine mode (the free path stays rank-local).
+`set_geometry` itself throws LOCALLY (not collective: coordinating a per-rank setter failure
+is the caller's job) and cannot detect a disagreement BETWEEN ranks, only a second different
+assignment on one model. Both `T_periodic` and `Theta` must be positive per cell, and
+`derived_field("Theta")` exposes the physical temperature. The CLI builds the layout from the
+grid (per-rank `local_y0`) before stepping, lays `rho` on `rho_eq(phi, Theta)` (the affine IC;
+on `T_periodic` every recovered `psi` is offset) and prints a frame-zero
+`IC departure = max |psi - psi_eq|` that `pore_migration.cli` pins at roundoff; `t_profile`
+(`sine`/`ramp`) is always the PERIODIC part of field 1, i.e. superposed on the held gradient.
+The Python binding exposes the params but `set_geometry` is C++/CLI-only for now. Field 1 in
+that mode is still `T_periodic` (a POSITIVE reference plus the periodic correction), the `T`
+equation's own `k(phi)`/`c(phi)`, `J_T` and density are unchanged (the affine offset is
+time-independent, so `d_t Theta == d_t T_periodic`), and the E = 0 and frozen paths are
+byte-identical. The gates are `pore_migration.affine_{kernel,migration,seam}` +
+`affine_rank_invariance_{1,2,4}` plus the two MPI refusal regressions
+`affine_{global_3d,collective}` (§11 item 10, §9). The seam gate's original FULL-INTERFACE
+seam-budget CLAIM is UNRESOLVED: the metric was chosen after the measurement, its two numbers
+are kept only as explicitly amended regression checks at the matched snapshot time, and the
+30.7% long-window velocity difference is consistent with, not proof of, the free-mean loading
+decay (the flux diagnostic itself was repaired in the same review pass: it had differentiated
+the non-periodic `Theta` and double-counted the affine offset). The filtered discrete operator
 APPROXIMATES the continuum identity (measured residual, not claimed) and the stability
 proof is homogeneous-only (the heterogeneous evidence is the high-contrast transient leg).
 The authority is `docs/DESIGN_PORE_MIGRATION.md`
@@ -1342,23 +1371,27 @@ maps it.
 - **Files**: `include/alouette/models/PoreMigration.h` + `src/models/PoreMigration.cxx`;
   CLI `pore_migration_run` (`src/cli/pore_migration_run.cxx`); Python `alouette.PoreMigration`
   (`src/python/pore_migration.cxx`); example `examples/16_pore_migration` (C++ + `.py` mirror);
-  gates `pore_migration.*` (25 entries: `constitutive` incl. the clamp block,
+  gates `pore_migration.*` (33 entries: `constitutive` incl. the clamp block,
   `kernel_vs_callable`, `psi_diffusion`, `conservation`, `equilibrium`, `linearisation`,
   `migration`, `refined_filter`, `loading`, `transform`, `rank_invariance_{1,2,4}`, `cli`,
   `si_stability`, `si_window_scan`, `thermal_smoke`, `thermal_kernel`, `thermal_scheme`,
   `conduction` (G5), `thermal_bookkeeping`, `thermal_checkpoint`,
-  `thermal_rank_invariance_{1,2,4}`).
+  `thermal_rank_invariance_{1,2,4}`, `affine_{kernel,migration,seam}`,
+  `affine_rank_invariance_{1,2,4}`, `affine_global_3d`, `affine_collective`).
   Run them with `ctest --test-dir build -R pore_migration --output-on-failure`.
 - **Fields**: `phi` (non-conserved), `T` (field 1: frozen by default with `L=N=0`, a single
   periodic sine carried as the IC; with `evolve_temperature=true` it carries the M-d
-  conduction equation, and in held-gradient mode it is `T_periodic`, the positive reference
-  plus the periodic correction — never label it `Theta`), `rho` (conserved,
-  flux-divergence hook). `psi` is recovered algebraically (`psi_of`), never evolved. The IC
+  conduction equation (plus the affine mode's held gradient, below), and in held-gradient
+  mode it is `T_periodic`, the positive reference plus the periodic correction — never label
+  it `Theta`), `rho` (conserved, flux-divergence hook). `psi` is recovered algebraically
+  (`psi_of`), never evolved. The IC
   is `PoreMigration::initial_temperature` and the CLI key `t_profile` picks its form:
   `"sine"` (default, byte-identical to every pinned driver) or `"ramp"`, the §5 linear ramp
   with a quintic-smoothstep collar that gives the reference's exact `2 R grad_temp`
   pole-to-pole loading (`pore_migration.loading`; §11 item 10's loading half, closed
-  2026-11-11 — the held-ends hook stays deferred).
+  2026-11-11). The held-ends hook itself is now the AFFINE MODE (the paragraph above):
+  `PoreGeometryLayout` + `set_geometry`, the thermodynamics at `Theta`, the `psi_T E` flux
+  term, and the `pore_migration.affine_*` gates.
 - **The faithful transform** (load-bearing; two review rounds got it wrong before it was
   right): the reference evolves `C d_t psi + b d_t phi + theta_ref d_t T = div(M_psi grad psi)`
   with `C = T chi`, `b = p' xi rhos_tilde` and `theta_ref` the reference's own approximate

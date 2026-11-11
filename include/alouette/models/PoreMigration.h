@@ -96,13 +96,17 @@ struct PoreMigrationParams {
    * \brief The imposed MEAN temperature gradient along y [K/m] held by the
    *        `E` form of the thermal conduction.
    *
-   * Defined ONLY for the conduction problem (`evolve_temperature` true, and
-   * neither the Allen-Cahn mobility nor the vapor diffusivity active -- see
-   * the constructor's refusals): the port then solves for the PERIODIC
-   * correction of the temperature, with
-   * `E = (0, -imposed_gradient, 0)` standing for the held mean gradient. Zero
-   * means the free periodic problem (no held gradient), which is the only
-   * mode the tests and the demonstration example use.
+   * Requires `evolve_temperature` (the constructor refuses it on the frozen
+   * model: a frozen profile holds no mean gradient). With `E != 0` the port
+   * solves for the PERIODIC correction of the temperature,
+   * `E = (0, -imposed_gradient, 0)` standing for the held mean gradient, and
+   * field 1 is the PERIODIC temperature `T_periodic` (a positive reference
+   * plus the periodic correction). The physical temperature is
+   * `Theta = T_periodic - imposed_gradient (y - Ly/2)`, which the model forms
+   * per cell from the caller-owned `PoreGeometryLayout` (see `set_geometry`);
+   * every temperature-dependent thermodynamic quantity is evaluated on
+   * `Theta` once the geometry is set. Zero means the free periodic problem
+   * (no held gradient), the default of every driver and of the example.
    */
   double imposed_gradient{0.0};
   /// Solid thermal conductivity [W/(m K)].
@@ -150,6 +154,48 @@ struct PoreMigrationParams {
    * because it is at least half the maximum of the two endpoint values.
    */
   double reference_diffusivity_T{-1.0};
+};
+
+/**
+ * \brief The caller-owned geometry of a held-gradient (affine) run.
+ *
+ * The model has no coordinates of its own: `Model::explicit_rhs` sees only
+ * the fields and their derivatives, and the solver borrows a `const Model&`.
+ * A held mean gradient therefore cannot be reconstructed from the periodic
+ * field alone, so the CALLER hands the model this small layout descriptor
+ * (NOT a coordinate field, NOT a solver-plumbed setter):
+ *
+ * \verbatim
+ *   y(cell j) = origin_y + (local_y0 + j) * dy,
+ *   Theta     = T_periodic - imposed_gradient (y - ly/2).
+ * \endverbatim
+ *
+ * `local_y0` is THIS rank's global-index origin along y (the solver's
+ * `local_y0()`), so every rank evaluates the same physical coordinates and
+ * the affine mode is decomposition-independent. The layout is 2D only: a 3D
+ * affine run is refused at kernel evaluation, both on a LOCAL `nz > 1` and
+ * on the GLOBAL dimensionality the caller's derivatives report (`dim != 2`),
+ * because a single y origin cannot describe the two transverse axes a 3D box
+ * would need. The GLOBAL check is load-bearing: a 3D grid split into
+ * one-plane slabs has `nz == 1` on every rank.
+ *
+ * The layout is borrowed by value at `PoreMigration::set_geometry` and never
+ * read afterwards: setting a second, DIFFERENT layout ON THE SAME MODEL is
+ * refused. The setter cannot compare ranks with each other (it sees one
+ * model's own state); a layout whose `ny` disagrees with the rank's own field
+ * extent is caught, collectively, at kernel evaluation.
+ */
+struct PoreGeometryLayout {
+  /// Global physical origin along y (2D only; the box origin, usually 0).
+  double origin_y{0.0};
+  /// Grid spacing along y [m or non-dimensional].
+  double dy{1.0};
+  /// Global period length along y.
+  double ly{1.0};
+  /// This rank's global-index origin along y (the solver's `local_y0()`).
+  int local_y0{0};
+  /// This rank's local extent along y.
+  int ny{0};
 };
 
 /**
@@ -227,14 +273,31 @@ struct PoreMigrationParams {
  *
  * FIELD-1 SEMANTICS WHEN A GRADIENT IS HELD. With `imposed_gradient != 0`,
  * field 1 is the PERIODIC temperature `T_periodic`: a positive reference
- * temperature plus the periodic correction, never a zero-centred fluctuation
- * (the thermodynamics is evaluated on this field and needs `T > 0`). The
- * physical temperature `Theta = T_periodic - imposed_gradient (y - Ly/2)` can
- * only be formed by coordinate-aware code (the tests), never by the model:
- * the density path has no coordinates. In held-gradient mode `rho` and its
- * derived thermodynamic arrays are PASSIVE auxiliary quantities: the thermal
- * source can move `rho` even with `mobility = 0`, and that is deliberate, but
- * `rho` does not feed back into the conduction.
+ * temperature plus the periodic correction, never a zero-centred fluctuation.
+ * The physical temperature is
+ * `Theta = T_periodic - imposed_gradient (y - Ly/2)`, and the model forms it
+ * per cell from the caller-owned `PoreGeometryLayout` (2D, y-directed only),
+ * so EVERY temperature-dependent thermodynamic quantity -- `psi_of`,
+ * `psi_eq`, `rho_vap_eq`/`a_v`/`a_s`/`chi`, `rho_eq`/`rho_phi`, the transport
+ * mobility, the SolidGas `rho_s T` factor, `rho_T` and `theta_ref` -- is
+ * evaluated at `Theta`, and the concentration flux's chain rule gains the
+ * affine term `psi_T E_y`. Both fields must be positive in that mode and the
+ * kernels refuse a cell otherwise. The geometry is REQUIRED: a live `E != 0`
+ * model without `set_geometry` refuses its first kernel evaluation
+ * (coordinated across ranks), because evaluating the thermodynamics on
+ * `T_periodic` would be a plausible-looking wrong answer. A layout whose `ny`
+ * disagrees with the rank's own field extent refuses there too, collectively,
+ * for the same reason.
+ *
+ * The thermal equation itself is unchanged by the affine mode: its
+ * coefficients `k(phi)` and `c(phi)` do not depend on `T`, and its flux
+ * `J_T = a(phi)(grad T_periodic + E)` and density correction already carry
+ * `E` (M-d). Since the affine offset is time-independent, `d_t Theta` is
+ * `d_t T_periodic`, so the concentration source's thermal rate is unchanged.
+ * In held-gradient mode `rho` and its derived thermodynamic arrays are
+ * PASSIVE auxiliary quantities: the thermal source can move `rho` even with
+ * `mobility = 0`, and that is deliberate, but `rho` does not feed back into
+ * the conduction.
  *
  * THE `rho` EQUATION'S THERMAL SOURCE. `rho_T = d rho/dT` at fixed
  * `(phi, psi)` multiplies `d_t T` in the transformed concentration equation,
@@ -312,15 +375,49 @@ class PoreMigration : public Model {
    * \param params The model parameters.
    * \throws std::invalid_argument If a parameter is out of its physical
    *         domain or non-finite, if `q_order` is not 1, 3 or 5, or if
-   *         `imposed_gradient` is non-zero where it has no defined meaning:
-   *         with `evolve_temperature` off (the temperature is frozen, so no
-   *         mean gradient is held), with `mobility > 0` or with
-   *         `diffusivity_vapor > 0` (the `E` form is defined only for the
-   *         conduction problem -- with either dynamic active the thermodynamics
-   *         would be evaluated on the periodic field, not on the physically
-   *         reconstructed temperature).
+   *         `imposed_gradient` is non-zero with `evolve_temperature` off (the
+   *         temperature is frozen, so no mean gradient is held). A non-zero
+   *         `imposed_gradient` no longer constrains the mobility or the vapor
+   *         diffusivity: with the geometry hook (`set_geometry`) the
+   *         thermodynamics is evaluated at the physical `Theta`, so the
+   *         coupled held-gradient mode is legal. Its geometry requirement is
+   *         enforced at kernel evaluation, where a missing layout is refused
+   *         collectively (this constructor cannot know when the caller will
+   *         set it).
    */
   explicit PoreMigration(PoreMigrationParams params = {});
+
+  /**
+   * \brief Hand the caller's geometry to a held-gradient run.
+   *
+   * Required before the first kernel evaluation whenever
+   * `evolve_temperature` and `imposed_gradient != 0` (the affine mode): the
+   * model forms `Theta = T_periodic - imposed_gradient (y - Ly/2)` from it.
+   * The layout is copied by value; the model never reads it afterwards.
+   * Setting the SAME layout again is idempotent (a solver loop may re-set
+   * it); a second, DIFFERENT layout ON THIS MODEL is refused.
+   *
+   * The refusals below are LOCAL (this is not a collective call and the setter
+   * performs no reduction): the geometry is caller-owned, so a rank whose
+   * argument is invalid must be coordinated by the CALLER, or one rank will
+   * unwind while its peers enter the next collective. The model does NOT
+   * compare its layout with any other rank's: a rank whose `local_y0`/`ny`
+   * disagree with its own field is caught later, collectively, at kernel
+   * evaluation (`require_affine_kernel`), because the setter cannot see the
+   * fields. Building one layout per rank from `solver.local_y0()` and the
+   * local extent (as the CLI does) is the caller's contract.
+   *
+   * \param layout The caller-owned layout descriptor.
+   * \throws std::invalid_argument If `ly`, `dy` or `ny` is not positive, if
+   *         `origin_y` is not finite, if `local_y0` is negative, or if a
+   *         different layout was already set on this model.
+   */
+  void set_geometry(const PoreGeometryLayout& layout);
+  /**
+   * \brief Whether a geometry layout has been set.
+   * \return True after the first `set_geometry` call.
+   */
+  bool has_geometry() const;
 
   /**
    * \brief The SLOTH/PoroMigration test1 coefficient set (the SI defaults).
@@ -478,9 +575,11 @@ class PoreMigration : public Model {
    *
    * Field 2, the concentration: `J_{2,c} = M_psi d psi/d x_c`. The chain rule
    * is exact for the band-limited state:
-   * `grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad T`.
-   * All three terms are load-bearing; the kernel-vs-callable gate drops each
-   * in turn and requires the flux to move by at least one percent.
+   * `grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad Theta`,
+   * with `grad Theta = grad T_periodic + E` in the affine mode (`E = (0,
+   * -imposed_gradient, 0)`; `grad T` in the free mode). All three terms are
+   * load-bearing; the kernel-vs-callable gate drops each in turn and requires
+   * the flux to move by at least one percent.
    *
    * Field 1, the temperature (only when `evolve_temperature` is on):
    * `J_{1,c} = a(phi) (d_c T + E_c)` with `a(phi) = k(phi)/c(phi)` and
@@ -496,11 +595,41 @@ class PoreMigration : public Model {
    * \param d The gradients and Laplacians of `u` (the flux reads only the
    *          first derivatives).
    * \param J Output: flux densities in the `a * dim + c` layout.
-   * \throws std::runtime_error If a cell holds a non-finite value or a
-   *         non-positive temperature (uniform across ranks).
+   * \throws std::runtime_error If a cell holds a non-finite value, a
+   *         non-positive temperature (`T_periodic` and `Theta` in the affine
+   *         mode), or -- in the affine mode -- on a missing geometry, a local
+   *         `nz > 1`, a GLOBAL dimension other than 2, or a layout whose `ny`
+   *         disagrees with this rank's field; all of the affine refusals are
+   *         reduced across ranks, so every rank throws the same message.
    */
   void flux_density(const ConstFields& u, const FieldDerivatives& d,
                     Fields& J) const override;
+
+  /**
+   * \brief A derived array evaluated on the run's own temperature.
+   *
+   * Answers `psi`, `mu`, `T`, `rho_eq`, `chi` and `M_psi`; `Theta` only in
+   * the affine mode. Every temperature-dependent array is evaluated at
+   * `Theta` (the affine mode) or at field 1 (the free mode), i.e. at the SAME
+   * temperature the kernels use: a frame of plausible-looking arrays at the
+   * wrong temperature is exactly what this hook exists to prevent.
+   *
+   * In the AFFINE mode the call is COLLECTIVE: the affine preconditions are
+   * validated through the model's collective guard (a missing geometry, a
+   * local `nz > 1`, a layout `ny` that disagrees with the field), and a
+   * non-positive `T_periodic`/`Theta` in any cell refuses the call on every
+   * rank. The global dimension is not visible at this hook (there is no
+   * `FieldDerivatives`); the kernels carry that rule. In the FREE mode the
+   * call is rank-local and unchanged.
+   *
+   * \param name The derived quantity's name.
+   * \param u The current fields, in the fixed field layout.
+   * \param out Output: the array to fill (its extents are this rank's slab).
+   * \return True when the name is one this model answers to; false otherwise
+   *         (the caller then leaves the array alone).
+   * \throws std::runtime_error If `u` does not match the layout, or the
+   *         affine refusals above fire (uniform across ranks in that mode).
+   */
   bool derived_field(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   std::string name() const override;
@@ -894,11 +1023,64 @@ class PoreMigration : public Model {
    * \return `mpi_comm_` when set, else `Runtime::mpi_comm()` at call time.
    */
   void* guard_comm() const;
+  /**
+   * \brief Whether the affine held-gradient mode is active.
+   * \return `evolve_temperature && imposed_gradient != 0`.
+   */
+  bool affine_mode() const;
+  /**
+   * \brief The physical temperature of a cell in the affine mode.
+   *
+   * `Theta = T_periodic - imposed_gradient (y - ly/2)` with
+   * `y = origin_y + (local_y0 + j) dy`. The caller must have set the
+   * geometry (the kernels refuse first); this helper does not re-check.
+   *
+   * \param T_periodic The cell's field-1 value.
+   * \param local_j The cell's LOCAL y index (the global index is
+   *        `geometry_.local_y0 + local_j`).
+   * \return The physical temperature `Theta`.
+   */
+  double affine_temperature(double T_periodic, int local_j) const;
+  /**
+   * \brief Validate the affine mode's kernel preconditions, COLLECTIVELY.
+   *
+   * A no-op on a free (`E = 0` / frozen) model. In the affine mode it checks,
+   * and reduces through `core::collective_failure` (house rule 9) so every
+   * rank throws the same message before the next collective:
+   *  - the GLOBAL dimensionality (`dim != 2`): a 3D grid split into
+   *    one-plane slabs has `nz == 1` on every rank, so the LOCAL extent
+   *    alone cannot see it (`StabilizedSemiImplicit` keeps the global
+   *    dimension in `FieldDerivatives::dim`);
+   *  - a local `nz > 1` (the same rule seen from the slab);
+   *  - a missing `set_geometry`;
+   *  - a caller layout whose `ny` disagrees with this rank's local y extent
+   *    (the geometry is caller-owned and borrowed by value, so the model
+   *    cannot know a peer's layout: the mismatch is detected HERE, and only
+   *    against this rank's own field).
+   *
+   * `derived_field` has no `FieldDerivatives`, so it passes `dim = 2` (the
+   * global dimension is not visible at that hook); the kernels, which do
+   * receive the derivatives, carry the full check.
+   *
+   * COLLECTIVE: every rank must call it.
+   *
+   * \param ny This rank's LOCAL y extent.
+   * \param nz This rank's LOCAL z extent.
+   * \param dim The global dimensionality the caller sees (3 for a 3D grid).
+   * \param what The entry point's name, for the message.
+   * \throws std::runtime_error When any rank's validation failed: the first
+   *         failing rank's message, identical on every rank.
+   */
+  void require_affine_kernel(int ny, int nz, int dim, const char* what) const;
 
   /// Model parameters.
   PoreMigrationParams p_;
   /// Communicator plumbed through set_mpi_comm; null means the runtime's.
   void* mpi_comm_{nullptr};
+  /// Whether `geometry_` has been set by the caller.
+  bool geometry_set_{false};
+  /// The caller-owned layout of the affine mode (valid when set).
+  PoreGeometryLayout geometry_{};
 };
 
 }  // namespace alouette

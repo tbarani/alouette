@@ -78,6 +78,30 @@ void check_true(const char* what, bool ok) {
   }
 }
 
+/**
+ * \brief Give an affine-mode model the caller-owned layout of a SERIAL rank.
+ *
+ * Every gate in this file is serial (the rank-invariance trio is its own
+ * binary), so `local_y0 = 0` and the local extent is the global one; `dy` is
+ * the grid's own spacing, so the model's coordinates are exactly the solver's.
+ * Required by the held-gradient fixtures: with `imposed_gradient != 0` the
+ * thermodynamics is evaluated at `Theta = T_periodic - G (y - Ly/2)`, which
+ * the model cannot form without the layout.
+ *
+ * \param model The (non-const) model to hand the layout to.
+ * \param ny The grid points along y.
+ * \param ly The period length along y.
+ */
+void set_serial_geometry(alouette::PoreMigration& model, int ny, double ly) {
+  alouette::PoreGeometryLayout layout;
+  layout.origin_y = 0.0;
+  layout.dy = ly / static_cast<double>(ny);
+  layout.ly = ly;
+  layout.local_y0 = 0;
+  layout.ny = ny;
+  model.set_geometry(layout);
+}
+
 // ---------------------------------------------------------------------------
 // The independent transcriptions of the reference's thermodynamics.
 // ---------------------------------------------------------------------------
@@ -449,7 +473,10 @@ void run_kernel_fixture(const char* label,
   constexpr int N = 32;
   constexpr double kSentinel = 12345.0;
   const alouette::SpectralGrid grid(N, N, kTwoPi, kTwoPi);
-  const alouette::PoreMigration model(params);
+  alouette::PoreMigration model(params);
+  if (params.imposed_gradient != 0.0) {
+    set_serial_geometry(model, N, kTwoPi);
+  }
   const Thermo c = nondim_thermo();
 
   alouette::Field<double> phi_f("phi", N, N, 1);
@@ -527,11 +554,16 @@ void run_kernel_fixture(const char* label,
       const double dcdphi = pp_cl * (cp_s - cp_g);
       const double corr =
           (F_x * dcdphi * s.dphi_dx + F_y * dcdphi * s.dphi_dy) / (cp * cp);
-      const double psi = psi_of_test(c, s.phi, s.rho, s.T);
+      // The model's thermodynamic temperature: Theta in the held-gradient
+      // configuration (field 1 is T_periodic there), the field itself in the
+      // free one. The gate must feed the thermodynamics the SAME temperature
+      // the kernel forms, or it would measure a different functional.
+      const double theta = s.T - gradient * (y - 0.5 * kTwoPi);
+      const double psi = psi_of_test(c, s.phi, s.rho, theta);
       const double n0 = -mobility * (2.0 * omega * s.phi * (1.0 - s.phi) *
                                      (1.0 - 2.0 * s.phi)) +
-                        mobility * pp_of(s.phi) * rhos * s.T *
-                            (psi - psi_eq_of(c, s.T));
+                        mobility * pp_of(s.phi) * rhos * theta *
+                            (psi - psi_eq_of(c, theta));
       const double rate_phi_full = n0 + mobility * lambda * s.lap_phi;
       const double latent = params.evap_enthalpy * latent_scale *
                             pp_of(s.phi) * rate_phi_full;
@@ -545,12 +577,12 @@ void run_kernel_fixture(const char* label,
       const double jy = F_y / cp;
 
       const double rho_phi_full =
-          drho_eq_dphi_of(c, s.phi, s.T) +
-          s.T * (psi - psi_eq_of(c, s.T)) * dchi_dphi_of(c, s.phi, s.T);
+          drho_eq_dphi_of(c, s.phi, theta) +
+          theta * (psi - psi_eq_of(c, theta)) * dchi_dphi_of(c, s.phi, theta);
       const double b = pp_of(s.phi) * latent_scale;
-      const double rho_t = rho_T_test(c, s.phi, s.rho, s.T);
-      const double theta = theta_ref_direct(c, s.phi, psi, s.T);
-      const double thermal = (rho_t - theta) * rate_T_full;
+      const double rho_t = rho_T_test(c, s.phi, s.rho, theta);
+      const double theta_ref_value = theta_ref_direct(c, s.phi, psi, theta);
+      const double thermal = (rho_t - theta_ref_value) * rate_T_full;
       const double n2 = -d_ref * s.lap_rho +
                         (rho_phi_full - b) * rate_phi_full + thermal;
 
@@ -569,7 +601,8 @@ void run_kernel_fixture(const char* label,
       max_thermal = std::max(max_thermal, std::abs(thermal));
       max_rho_t = std::max(max_rho_t, std::abs(rho_t));
       max_rho_t_minus_theta =
-          std::max(max_rho_t_minus_theta, std::abs(rho_t - theta));
+          std::max(max_rho_t_minus_theta,
+                   std::abs(rho_t - theta_ref_value));
       max_e_shift = std::max(max_e_shift, std::abs(jy - jy_no_e[index]));
     }
   }
@@ -886,12 +919,16 @@ void gate_kernel() {
     q.evolve_temperature = true;
     q.mobility = 0.0;
     q.diffusivity_vapor = 0.0;
-    q.imposed_gradient = 1.0;  // conduction-only, with a held gradient
+    q.imposed_gradient = 0.05;  // conduction-only, with a held gradient
     q.cp_s = 1.0;
     q.cp_g = 1.0e-320;  // subnormal: k_g/cp_g is infinite
     q.reference_diffusivity_T = 1.0;
-    const alouette::PoreMigration model(q);
     constexpr int N = 8;
+    alouette::PoreMigration model(q);
+    // The held-gradient fixture now needs the caller-owned layout; a SMALL
+    // gradient (0.05, not 1.0) keeps Theta positive across the box so the
+    // flux overflow, not the positivity guard, is the first refusal.
+    set_serial_geometry(model, N, kTwoPi);
     alouette::Field<double> phi_f("phi", N, N, 1);
     alouette::Field<double> T_f("T", N, N, 1);
     alouette::Field<double> rho_f("rho", N, N, 1);
@@ -1175,7 +1212,10 @@ int run_slab_conduction(const char* label, int n,
                         double& slope_gas, double& flux_variation) {
   int local_failures = 0;
   const alouette::SpectralGrid grid(n, n, kTwoPi, kTwoPi);
-  const alouette::PoreMigration model(p);
+  alouette::PoreMigration model(p);
+  // The slab fixture is the held-gradient (conduction-only) configuration, so
+  // the model forms Theta from this SERIAL layout.
+  set_serial_geometry(model, n, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, dt);
 
   const double eps = p.thickness;
@@ -1435,7 +1475,8 @@ void gate_conduction() {
     constexpr double kRadius = 1.0;
     constexpr double kDtPore = 0.05;
     const alouette::SpectralGrid grid(N, N, kTwoPi, kTwoPi);
-    const alouette::PoreMigration model(p);
+    alouette::PoreMigration model(p);
+    set_serial_geometry(model, N, kTwoPi);
     alouette::StabilizedSemiImplicit solver(grid, model, kDtPore);
     const double cx = 0.5 * grid.Lx;
     const double cy = 0.5 * grid.Ly;
@@ -1545,7 +1586,8 @@ void gate_conduction() {
     hc.cp_s = 27.0;
     hc.cp_g = 1.0e-3;
     const alouette::SpectralGrid grid(N, N, kTwoPi, kTwoPi);
-    const alouette::PoreMigration model(hc);
+    alouette::PoreMigration model(hc);
+    set_serial_geometry(model, N, kTwoPi);
     alouette::StabilizedSemiImplicit solver(grid, model, kDtHc);
     for (int j = 0; j < solver.field(0).extent(1); ++j) {
       const double y = static_cast<double>(solver.local_y0() + j) * grid.dy;

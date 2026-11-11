@@ -198,7 +198,11 @@ struct RunConfig {
       alouette::PoreMigration::sloth_parameters()};
   /// The frozen initial temperature profile (JSON key `t_profile`): the
   /// single sine of M-c (default, the IC every pinned driver carries) or the
-  /// periodic ramp of the `pore_migration.loading` gate.
+  /// periodic ramp of the `pore_migration.loading` gate. Its value is always
+  /// the PERIODIC part of field 1: in the affine mode (a non-zero
+  /// `imposed_gradient`) the physical temperature is
+  /// `Theta = T_periodic - imposed_gradient (y - ly/2)`, i.e. the profile is
+  /// superposed on the held gradient.
   alouette::PoreMigration::TemperatureProfile t_profile{
       alouette::PoreMigration::TemperatureProfile::Sine};
   long steps{kDefaultSteps};
@@ -284,6 +288,13 @@ RunConfig read_config(const std::string& path) {
   // ramp of docs/DESIGN_PORE_MIGRATION.md section 5 item 2. An unknown value
   // is a config error (exit 2), like an unknown key: a profile the run cannot
   // mean must not fall back to one it can.
+  //
+  // The value is the PERIODIC part of field 1 in every mode. With a non-zero
+  // `imposed_gradient` (the affine mode) the physical temperature is
+  // `Theta = T_periodic - imposed_gradient (y - ly/2)`, so the chosen profile
+  // is SUPERPOSED on the held gradient: a sine IC still leaves the monotone
+  // ramp through the box, and `rho` is laid on `rho_eq(phi, Theta)` so
+  // `psi == psi_eq(Theta)` at t = 0 (the `IC departure` report line).
   if (spec.contains("t_profile")) {
     const std::string profile = spec.at("t_profile").get<std::string>();
     if (profile == "sine") {
@@ -403,11 +414,24 @@ void validate(const RunConfig& c) {
 /// `dT = gradT Ly/pi` by default (so that `dT0/dy = -gradT` at the pore
 /// centre and the IC of every pinned driver is byte-identical), or the
 /// periodic ramp when the JSON asks for `"t_profile": "ramp"` -- and
-/// `rho = rho_eq(phi, T0)`, which makes `psi = psi_eq` pointwise to roundoff
-/// and starts the run at the reference's state rather than a transient. Both
-/// profiles are built about `Ly/2` (the model's helper has no centre argument),
-/// so `validate()` refuses the ramp with an off-centre `center_y` instead of
-/// delivering the collar's turnaround across the pore.
+/// `rho = rho_eq(phi, Theta)`, which makes `psi = psi_eq` pointwise to
+/// roundoff and starts the run at the reference's state rather than a
+/// transient.
+///
+/// FIELD 1 IS THE PERIODIC TEMPERATURE, `t_profile` INCLUDED. In the affine
+/// mode (`evolve_temperature` and a non-zero `imposed_gradient`) the physical
+/// temperature is `Theta = T_periodic - imposed_gradient (y - Ly/2)`, so the
+/// sine/ramp is the PERIODIC PERTURBATION SUPERPOSED ON THE HELD GRADIENT: a
+/// sine IC still leaves a monotone `-imposed_gradient` through the box, it
+/// does not cancel it. `rho` is laid on `rho_eq(phi, Theta)` for exactly that
+/// reason -- on `rho_eq(phi, T_periodic)` the recovered `psi` would be
+/// `psi_eq` at the WRONG temperature, a mistake the `rho` frame cannot show
+/// (the `IC departure` line below reports it at frame zero, and
+/// `pore_migration.cli` pins it).
+///
+/// Both profiles are built about `Ly/2` (the model's helper has no centre
+/// argument), so `validate()` refuses the ramp with an off-centre `center_y`
+/// instead of delivering the collar's turnaround across the pore.
 void init_state(alouette::StabilizedSemiImplicit& solver,
                 const alouette::PoreMigration& model, const RunConfig& c) {
   const alouette::SpectralGrid& g = solver.grid();
@@ -417,6 +441,7 @@ void init_state(alouette::StabilizedSemiImplicit& solver,
   alouette::Field<double>& temperature = solver.field(1);
   alouette::Field<double>& rho = solver.field(2);
   const double eps = model.params().thickness;
+  const double gradient = model.params().imposed_gradient;
   for (int j = 0; j < phi.extent(1); ++j) {
     const double y = g.dy * static_cast<double>(y0 + j);
     const double t0 = alouette::PoreMigration::initial_temperature(
@@ -428,7 +453,11 @@ void init_state(alouette::StabilizedSemiImplicit& solver,
           0.5 * (1.0 + std::tanh(kProfileSteepness * (r - c.radius) / eps));
       phi.host(i, j) = profile;
       temperature.host(i, j) = t0;
-      rho.host(i, j) = model.rho_eq(profile, t0);
+      // The temperature the MODEL will use: Theta in the affine mode (the
+      // same formula the model forms from the layout the caller set), the
+      // field itself otherwise. A frozen/E = 0 run is unchanged.
+      const double theta = t0 - gradient * (y - 0.5 * g.Ly);
+      rho.host(i, j) = model.rho_eq(profile, theta);
     }
   }
 }
@@ -440,6 +469,48 @@ double global_sum(double local) {
   MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   return total;
 }
+
+/// The global MAXIMUM of a per-rank contribution (house rule 8: a collective).
+/// \param local This rank's value.
+/// \return The maximum over all ranks.
+double global_max(double local) {
+  double worst = 0.0;
+  MPI_Allreduce(&local, &worst, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  return worst;
+}
+
+/// The initial state's constitutive consistency, reported for frame zero.
+///
+/// `init_state` lays `rho` on `rho_eq(phi, Theta)`, so the model's own
+/// inversion must return `psi_eq(Theta)` pointwise to roundoff. The departure
+/// is a directly measurable tripwire for the ONE mistake the frames cannot
+/// show: a `rho` laid down on the wrong temperature (the `rho` array looks
+/// perfectly plausible either way, while every recovered `psi` is offset).
+/// COLLECTIVE (one `MPI_Allreduce`); the caller prints the value.
+///
+/// \param solver The solver, with its initial state already laid down.
+/// \param model The model (its params carry the held gradient).
+/// \return The global maximum of `|psi - psi_eq|` over the initial state.
+double initial_departure(const alouette::StabilizedSemiImplicit& solver,
+                         const alouette::PoreMigration& model) {
+  const alouette::SpectralGrid& g = solver.grid();
+  const int y0 = solver.local_y0();
+  const alouette::Field<double>& phi = solver.field(0);
+  const alouette::Field<double>& temperature = solver.field(1);
+  const alouette::Field<double>& rho = solver.field(2);
+  const double gradient = model.params().imposed_gradient;
+  double local = 0.0;
+  for (int j = 0; j < phi.extent(1); ++j) {
+    const double y = g.dy * static_cast<double>(y0 + j);
+    for (int i = 0; i < phi.extent(0); ++i) {
+      const double theta = temperature.host(i, j) - gradient * (y - 0.5 * g.Ly);
+      const double psi = model.psi_of(phi.host(i, j), rho.host(i, j), theta);
+      local = std::max(local, std::abs(psi - model.psi_eq(theta)));
+    }
+  }
+  return global_max(local);
+}
+
 
 void usage() {
   std::fprintf(
@@ -530,14 +601,34 @@ int pore_migration_run_main(int argc, char** argv) {
     // legal form the port's M-c scope names (docs/DESIGN_PORE_MIGRATION.md 11
     // item 4). A 3D run is M-d's, with its own design paragraph.
     alouette::SpectralGrid grid(cfg.nx, cfg.ny, 1, cfg.lx, cfg.ly, 1.0);
-    const alouette::PoreMigration model(cfg.params);
+    alouette::PoreMigration model(cfg.params);
     alouette::StabilizedSemiImplicit solver(grid, model, cfg.dt, nullptr,
                                             fft_kind);
     solver.set_substeps(cfg.substeps);
+    // The affine (held-gradient) mode: a live imposed_gradient needs the
+    // caller-owned geometry, because the physical temperature
+    // Theta = T_periodic - imposed_gradient (y - Ly/2) cannot be formed from
+    // the periodic field alone. The CLI owns the model, so it hands over its
+    // own layout HERE, before the first step; each rank supplies its own
+    // global y origin, so every rank evaluates the same physical coordinate.
+    const bool affine_mode =
+        cfg.params.evolve_temperature && cfg.params.imposed_gradient != 0.0;
+    if (affine_mode) {
+      alouette::PoreGeometryLayout geometry;
+      geometry.origin_y = 0.0;
+      geometry.dy = grid.dy;
+      geometry.ly = grid.Ly;
+      geometry.local_y0 = solver.local_y0();
+      geometry.ny = solver.field(0).extent(1);
+      model.set_geometry(geometry);
+    }
     init_state(solver, model, cfg);
 
     int rank = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    // Frame zero's constitutive consistency: every rank takes part (the
+    // reduction is a collective), only rank 0 prints.
+    const double departure = initial_departure(solver, model);
     if (rank == 0) {
       std::printf("alouette pore_migration_run: grid=%dx%d dt=%g steps=%ld "
                   "substeps=%d\n",
@@ -562,6 +653,17 @@ int pore_migration_run_main(int argc, char** argv) {
             model.params().temp_ref, model.params().grad_temp,
             2.0 * cfg.radius * model.params().grad_temp);
       }
+      if (affine_mode) {
+        std::printf(
+            "  held gradient   = E = (0, -%g, 0); Theta = T_periodic - %g "
+            "(y - Ly/2)\n                    (affine mode: the T profile "
+            "above is the PERIODIC part superposed on the\n                   "
+            " held gradient; live thermodynamics at Theta)\n",
+            model.params().imposed_gradient, model.params().imposed_gradient);
+      }
+      std::printf("  IC departure    = %.17g (max |psi - psi_eq| over the "
+                  "initial state)\n",
+                  departure);
     }
 
     // One series, every field and every derived field in one frame. The
@@ -578,7 +680,7 @@ int pore_migration_run_main(int argc, char** argv) {
     series.add("phi", solver.field(0));
     series.add("T", solver.field(1));
     series.add("rho", solver.field(2));
-    for (const char* derived : {"psi", "mu", "rho_eq", "chi", "M_psi"}) {
+    for (const char* derived : {"psi", "mu", "rho_eq", "chi", "M_psi", "Theta"}) {
       const alouette::Field<double>& f0 = solver.field(0);
       alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
                                     f0.extent(2));

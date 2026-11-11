@@ -78,12 +78,36 @@ EOF
 FIELDS="phi T rho"
 DERIVED="psi mu rho_eq chi M_psi"
 
+# The frame-zero constitutive tripwire. `init_state` lays `rho` on
+# `rho_eq(phi, Theta)` (Theta = the physical temperature), so the model's own
+# inversion must return psi_eq pointwise to roundoff; the CLI reports the
+# global max |psi - psi_eq| as `IC departure`. A run whose rho was laid on the
+# WRONG temperature (T_periodic instead of Theta: the affine-mode mistake the
+# rho frame cannot show) reports a large value here, and this check fails.
+check_ic_departure() {
+  local log="$1"
+  local label="$2"
+  local value
+  value=$(sed -n 's/^  IC departure *= *//p' "$log" | head -1 | cut -d' ' -f1)
+  if [ -z "$value" ]; then
+    echo "FAIL: the $label run did not report the IC departure"
+    exit 1
+  fi
+  if ! awk -v v="$value" 'BEGIN { exit !(v <= 1e-12) }'; then
+    echo "FAIL: the $label run's frame-zero |psi - psi_eq| = $value exceeds" \
+         "roundoff (the initial rho was laid down at the wrong temperature)"
+    exit 1
+  fi
+  echo "OK: $label IC departure = $value"
+}
+
 # --- the run ----------------------------------------------------------------
 # --steps 4 wins over the JSON's 1 and --snapshot-every 2 over its 1 (the JSON
 # alone would write one frame from one step), --out out over "out_json".
 "$CLI" pore_migration_run --params cfg.json --steps 4 --snapshot-every 2 \
     --out out > run.log 2>&1
 grep -q "^alouette pore_migration_run: grid=64x128" run.log
+check_ic_departure run.log "frozen"
 
 bash "$VERIFY" out | tee verify.log
 grep -q "^PASS:" verify.log
@@ -157,6 +181,7 @@ cat > cfg_thermal.json <<EOF
 EOF
 "$CLI" pore_migration_run --params cfg_thermal.json > run_thermal.log 2>&1
 grep -q "^alouette pore_migration_run: grid=64x128" run_thermal.log
+check_ic_departure run_thermal.log "free-mean (E = 0)"
 bash "$VERIFY" out_thermal | tee verify_thermal.log
 grep -q "^PASS:" verify_thermal.log
 if grep -Eio '(^|[^a-z])(nan|[-+]?inf)([^a-z]|$)' out_thermal/*.vti > /dev/null; then
@@ -166,6 +191,47 @@ fi
 MEAN_T=$(sed -n 's/^  mean T *= *//p' run_thermal.log)
 if ! awk -v m="$MEAN_T" 'BEGIN { exit !(m > 0.0) }'; then
   echo "FAIL: mean T = $MEAN_T is not positive"
+  exit 1
+fi
+
+# --- the coupled held-gradient (affine) smoke -------------------------------
+# DESIGN section 11 item 10's hook: with evolve_temperature and a non-zero
+# imposed_gradient the model forms Theta = T_periodic - G (y - Ly/2) from the
+# caller-owned geometry, and the CLI supplies that geometry from the grid
+# (including each rank's own local y origin). This is an O(1) coefficient set
+# on a 2 pi box with live dynamics (mobility and D_v > 0), two steps at
+# dt = 1e-4; the run must exit 0, print the affine banner, write a frame that
+# passes the real VTK reader, and the frame must carry the derived Theta
+# array (the physical temperature, added by the affine mode).
+cat > cfg_affine.json <<EOF
+{
+  "nx": 64, "ny": 64,
+  "lx": 6.283185307179586, "ly": 6.283185307179586,
+  "radius": 0.7, "thickness": 0.15,
+  "sigma": 1.0, "mobility": 1.0,
+  "rhos": 1.0, "rhos_tilde": 1.0e-3,
+  "diffusivity_vapor": 1.0, "xi": 1.0, "curvature_ratio": 1.0e4,
+  "p0": 1.0, "evap_enthalpy": 1.0,
+  "temp_ref": 1.0, "grad_temp": 0.05,
+  "kappa_s": 2.25, "kappa_g": 0.63, "cp_s": 1.0, "cp_g": 1.0,
+  "evolve_temperature": true, "imposed_gradient": 0.05,
+  "steps": 2, "dt": 1.0e-4, "substeps": 1, "snapshot_every": 1,
+  "out": "out_affine"
+}
+EOF
+"$CLI" pore_migration_run --params cfg_affine.json > run_affine.log 2>&1
+grep -q "^alouette pore_migration_run: grid=64x64" run_affine.log
+check_ic_departure run_affine.log "affine (Theta IC)"
+grep -q "^  held gradient   = E = (0, -0.05, 0)" run_affine.log
+bash "$VERIFY" out_affine | tee verify_affine.log
+grep -q "^PASS:" verify_affine.log
+AFFINE_NAMES=$(grep -ho 'Name="[^"]*"' out_affine/*.vti | sed 's/Name="//;s/"//' | sort -u)
+echo "$AFFINE_NAMES" | grep -qx "Theta" || {
+  echo "FAIL: the affine frame is missing the derived Theta array"
+  exit 1
+}
+if grep -Eio '(^|[^a-z])(nan|[-+]?inf)([^a-z]|$)' out_affine/*.vti > /dev/null; then
+  echo "FAIL: a non-finite value reached the affine frames"
   exit 1
 fi
 
@@ -266,6 +332,7 @@ EOF
 "$CLI" pore_migration_run --params cfg_ramp.json --out out_ramp \
     > run_ramp.log 2>&1
 grep -q "^alouette pore_migration_run: grid=64x128" run_ramp.log
+check_ic_departure run_ramp.log "ramp"
 grep -q "^  T profile       = ramp:" run_ramp.log
 
-echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, the evolving-T smoke reader-verified and finite, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2, off-centre ramp refused with exit 2 and a centred ramp runs)"
+echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, the frame-zero IC departure at roundoff in the frozen, free-mean, affine and ramp runs, the evolving-T smoke reader-verified and finite, the affine held-gradient smoke reader-verified with the derived Theta array, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2, off-centre ramp refused with exit 2 and a centred ramp runs)"

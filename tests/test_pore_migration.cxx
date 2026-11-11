@@ -544,28 +544,12 @@ void gate_constitutive() {
     check_true("evolve_temperature: conserves_mass(1) == false",
                !thermal.conserves_mass(1));
   }
-  // The held-gradient E form is defined only for the conduction problem.
-  expect_invalid("refusal: imposed_gradient with a frozen T", [] {
-    auto q = alouette::PoreMigration::sloth_parameters();
-    q.imposed_gradient = 1.0;
-    (void)alouette::PoreMigration(q);
-  });
-  expect_invalid("refusal: imposed_gradient with mobility > 0", [] {
-    auto q = alouette::PoreMigration::sloth_parameters();
-    q.evolve_temperature = true;
-    q.diffusivity_vapor = 0.0;
-    q.mobility = 250.0;
-    q.imposed_gradient = 1.0;
-    (void)alouette::PoreMigration(q);
-  });
-  expect_invalid("refusal: imposed_gradient with diffusivity_vapor > 0", [] {
-    auto q = alouette::PoreMigration::sloth_parameters();
-    q.evolve_temperature = true;
-    q.mobility = 0.0;
-    q.diffusivity_vapor = 1.0e-3;
-    q.imposed_gradient = 1.0;
-    (void)alouette::PoreMigration(q);
-  });
+  // The held-gradient E form with LIVE thermodynamics is legal now that the
+  // geometry hook exists: the model forms Theta from the caller-owned layout
+  // and evaluates every temperature-dependent quantity on it. The geometry is
+  // required at KERNEL EVALUATION (not construction), so the no-geometry
+  // configuration constructs and refuses its first step collectively; with a
+  // layout set it steps.
   expect_invalid("refusal: non-finite imposed_gradient", [] {
     auto q = alouette::PoreMigration::sloth_parameters();
     q.evolve_temperature = true;
@@ -579,6 +563,76 @@ void gate_constitutive() {
     q.reference_diffusivity_T = std::nan("");
     (void)alouette::PoreMigration(q);
   });
+  expect_invalid("refusal: imposed_gradient with a frozen T", [] {
+    auto q = alouette::PoreMigration::sloth_parameters();
+    q.imposed_gradient = 1.0;
+    (void)alouette::PoreMigration(q);
+  });
+
+  // ---- the affine mode's geometry requirement (at kernel evaluation) -------
+  //
+  // The model can no longer forbid imposed_gradient with live dynamics: the
+  // geometry hook makes the coupled held-gradient mode correct. What it does
+  // require is the caller-owned layout, and THAT check lives in the kernels
+  // (the constructor cannot know when the caller will set it). Both branches
+  // run the SAME nondim state; the only difference is set_geometry.
+  {
+    auto q = alouette::PoreMigration::nondim_parameters();
+    q.evolve_temperature = true;
+    q.mobility = 250.0;
+    q.diffusivity_vapor = 1.0e-3;
+    q.imposed_gradient = 0.05;
+    const alouette::SpectralGrid grid(16, 16, kTwoPi, kTwoPi);
+
+    alouette::PoreMigration without_geometry(q);
+    check_true("imposed_gradient with live mobility and D_v constructs", true);
+    check_true("has_geometry() is false before set_geometry",
+               !without_geometry.has_geometry());
+    alouette::StabilizedSemiImplicit solver(grid, without_geometry, 1.0e-3);
+    for (int j = 0; j < solver.field(0).extent(1); ++j) {
+      for (int i = 0; i < solver.field(0).extent(0); ++i) {
+        solver.field(0).host(i, j) = 0.5;
+        solver.field(1).host(i, j) = q.temp_ref;
+        solver.field(2).host(i, j) =
+            without_geometry.rho_eq(0.5, q.temp_ref);
+      }
+    }
+    bool threw = false;
+    try {
+      solver.step();
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    check_true("refusal: affine mode without set_geometry at the first step",
+               threw);
+
+    alouette::PoreMigration with_geometry(q);
+    alouette::PoreGeometryLayout layout;
+    layout.origin_y = 0.0;
+    layout.dy = grid.dy;
+    layout.ly = grid.Ly;
+    layout.local_y0 = 0;
+    layout.ny = 16;
+    with_geometry.set_geometry(layout);
+    check_true("has_geometry() is true after set_geometry",
+               with_geometry.has_geometry());
+    alouette::StabilizedSemiImplicit affine_solver(grid, with_geometry, 1.0e-3);
+    for (int j = 0; j < affine_solver.field(0).extent(1); ++j) {
+      for (int i = 0; i < affine_solver.field(0).extent(0); ++i) {
+        affine_solver.field(0).host(i, j) = 0.5;
+        affine_solver.field(1).host(i, j) = q.temp_ref;
+        affine_solver.field(2).host(i, j) =
+            with_geometry.rho_eq(0.5, q.temp_ref);
+      }
+    }
+    bool stepped = true;
+    try {
+      affine_solver.step();
+    } catch (const std::exception&) {
+      stepped = false;
+    }
+    check_true("affine mode with a geometry set steps", stepped);
+  }
 
   {
     alouette::Field<double> f0("phi", 4, 4, 1);

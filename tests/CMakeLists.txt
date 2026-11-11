@@ -603,6 +603,62 @@ add_test(NAME pore_migration.loading COMMAND test_pore_migration_migration
          loading)
 set_tests_properties(pore_migration.loading PROPERTIES TIMEOUT 900)
 
+# The coupled held-gradient (affine) mode (DESIGN section 11 item 10's hook):
+# the caller-owned geometry, the thermodynamics at Theta and the psi_T E flux
+# term. Three serial gates on one binary (the kernels vs an independent affine
+# transcription with drop-one-term teeth and the missing-geometry/3D refusals;
+# the migration direction/parity/free-control; the seam-isolation comparison
+# against the phase-3 ramp profile with its two pre-registered budgets) plus the
+# np 1/2/4 rank-invariance fixture trio (a per-rank geometry, so the offset
+# arithmetic is exercised). The frozen and E = 0 paths are untouched: this is a
+# new mode, not a change to the pinned ones.
+add_executable(test_pore_migration_affine test_pore_migration_affine.cxx)
+target_link_libraries(test_pore_migration_affine PRIVATE alouette_core)
+add_dependencies(test_pore_migration_affine alouette_core)
+target_include_directories(test_pore_migration_affine PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME pore_migration.affine_kernel
+  COMMAND test_pore_migration_affine kernel)
+set_tests_properties(pore_migration.affine_kernel PROPERTIES TIMEOUT 900)
+add_test(NAME pore_migration.affine_migration
+  COMMAND test_pore_migration_affine migration)
+set_tests_properties(pore_migration.affine_migration PROPERTIES TIMEOUT 1200)
+add_test(NAME pore_migration.affine_seam
+  COMMAND test_pore_migration_affine seam)
+set_tests_properties(pore_migration.affine_seam PROPERTIES TIMEOUT 1200)
+add_test(NAME pore_migration.affine_rank_invariance_1
+  COMMAND test_pore_migration_affine rank_invariance
+          ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_affine_rank --anchor)
+set_tests_properties(pore_migration.affine_rank_invariance_1 PROPERTIES
+  FIXTURES_SETUP pore_migration_affine_rank_anchor TIMEOUT 900 LABELS mpi)
+foreach(np 2 4)
+  add_test(NAME pore_migration.affine_rank_invariance_${np}
+    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+            $<TARGET_FILE:test_pore_migration_affine>
+            rank_invariance ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_affine_rank)
+  set_tests_properties(pore_migration.affine_rank_invariance_${np} PROPERTIES
+    FIXTURES_REQUIRED pore_migration_affine_rank_anchor RUN_SERIAL TRUE
+    TIMEOUT 900 LABELS mpi)
+endforeach()
+
+# The two MPI regressions of the affine mode's REFUSALS (2026-11-11 review,
+# ora-6 items 3 and 4). global_3d: a 3D GLOBAL grid decomposed into one-plane
+# slabs (local nz == 1 on every rank, FieldDerivatives::dim == 3) must refuse
+# in affine mode; the local-extent check alone cannot see it. collective: one
+# rank never calls set_geometry, and BOTH derived_field and the affine step
+# must refuse on EVERY rank through the collective guard (the F07 hang shape)
+# rather than let one rank unwind into the next collective.
+add_test(NAME pore_migration.affine_global_3d
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_pore_migration_affine>
+          global_3d)
+set_tests_properties(pore_migration.affine_global_3d PROPERTIES
+  RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+add_test(NAME pore_migration.affine_collective
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_pore_migration_affine>
+          collective)
+set_tests_properties(pore_migration.affine_collective PROPERTIES
+  RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+
 # The equation-transformation gate (fix-9): the concentration source and the
 # flux hook must compose to the reference's POTENTIAL equation pointwise on a
 # non-uniform state with nonzero lap(phi) -- reconstruct d_t psi from the
