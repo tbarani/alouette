@@ -32,11 +32,14 @@ DT_TEMP = GRAD_T * LY / math.pi
 
 # The measured EXPLICIT stability window of this SI configuration, not SLOTH's
 # step. SLOTH solves the case with an implicit Newton step at 1e-9 s; this
-# scheme treats the phi-rho coupling explicitly, and at this grid (eps/dx =
-# 3.2) the refusal time is ~1.3e-10 s independent of dt and of the substep
-# count (measured 2026-11-10, post-fix-9 source: 1e-11 refuses at step 11,
-# 5e-12 at 25, 3e-12 at 42, 1e-12 at 137). 1e-12 with 4 substeps and 40 steps
-# spans 4e-11 s, a 3.3x margin in time. The C++ example carries the scan.
+# scheme treats the phi-rho coupling explicitly. Measured 2026-11-11 at
+# 49f540f+, superseding the d3de8b4-era record: at this grid (eps/dx = 3.2) the
+# last finite state at 1e-12 is step 40 (4.0e-11 s) and step 41 is non-finite,
+# so the 40-step default sits AT the window's edge, not at a margin. The
+# earlier post-fix-9 scan (2026-11-10) measured 1e-11 refusing at 11, 5e-12 at
+# 25, 3e-12 at 42 and 1e-12 at 137; fix-10's full rho_phi source is the
+# HYPOTHESISED cause of the shorter window (no bisect was run, so causality is
+# not established). The C++ example carries the scan.
 DT = 1.0e-12         # inside the measured explicit window [s]
 SUBSTEPS = 4         # internal updates per step
 SNAPSHOT_EVERY = 20  # frames at t = 0, 2e-11, 4e-11 s

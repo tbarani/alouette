@@ -53,20 +53,26 @@ constexpr int kNy = 640;
 // SLOTH integrates this case with an implicit Newton solve at dt = 1e-9 s.
 // This scheme treats the phi-rho coupling explicitly, so it has its own bound,
 // and at this grid it is much smaller: dt = 1e-9 s refuses at step 2.
-// Measured 2026-11-10, post-fix-9 source, this grid, 40 steps each:
-//   1e-11 refuses at step 11, 5e-12 at 25, 3e-12 at 42, 1e-12 at 137.
-// The refusal time is ~1.3e-10 s INDEPENDENT of dt and of the substep count
-// (1e-11 with 32 substeps still dies at step 13), and it survives a zero
+// Measured 2026-11-11 at 49f540f+, superseding the d3de8b4-era record: at
+// dt = 1e-12 the last finite state is step 40 (t = 4.0e-11 s) and step 41 is
+// non-finite, so the 40-step run below sits AT the window's edge, not at a
+// margin. The earlier post-fix-9 scan (2026-11-10, d3de8b4) measured 1e-11
+// refusing at 11, 5e-12 at 25, 3e-12 at 42 and 1e-12 at 137; fix-10's full
+// rho_phi source is the HYPOTHESISED cause of the shorter window, not
+// established causality (no bisect was run).
+//
+// In that scan the refusal time was INDEPENDENT of dt and of the substep count
+// (1e-11 with 32 substeps still died at step 13), and it survived a zero
 // temperature gradient: the trigger is the IC's discretisation transient at
 // eps/dx = 3.2, not the migration drive. Raising eps to 2e-6 (eps/dx = 6.4) at
-// this same grid makes 60 steps at 1e-11 pass, which is the resolution
-// signature. The resolution dependence points at the ported formulation's
-// unclamped p'(phi) outside [0, 1] (an overshoot is amplified, not restored),
-// not at a step-size artifact: no dt makes the 200-step window of the design
-// note reachable here. The example therefore runs a shorter window and says so.
+// this same grid made 60 steps at 1e-11 pass, the resolution signature. The
+// resolution dependence points at the ported formulation's unclamped p'(phi)
+// outside [0, 1] (an overshoot is amplified, not restored), not at a step-size
+// artifact: no dt in that scan reached the design note's 200-step window here.
+// The example therefore runs the shorter window and says so.
 constexpr double kDt = 1.0e-12;  ///< Inside the measured explicit window [s].
 constexpr int kSubsteps = 4;     ///< Internal updates per step.
-constexpr int kSteps = 40;       ///< t = 4e-11 s: a 3.3x margin in time.
+constexpr int kSteps = 40;       ///< t = 4e-11 s: the window's edge at this HEAD.
 constexpr int kSnapEvery = 20;   ///< Frames at t = 0, 2e-11, 4e-11 s.
 
 constexpr double kPi = 3.141592653589793;

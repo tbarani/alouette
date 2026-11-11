@@ -141,8 +141,8 @@ and on 448 x 896 rather than pinning one grid.
 
 SLOTH integrates this case with an **implicit Newton solve** at `dt = 1e-9 s`.
 This scheme treats the `phi`-`rho` coupling **explicitly**, and at this grid
-that step is outside its bound: `dt = 1e-9 s` refuses at step 2. The
-step below was measured on the post-fix-9 source (the `rho` source is
+that step is outside its bound: `dt = 1e-9 s` refuses at step 2. The `dt` scan
+below is the 2026-11-10 post-fix-9 measurement (`d3de8b4`: the `rho` source is
 `(rho_phi - b) d_t phi`, restoring: the pre-fix double-counted version closed a
 growing mode at `8.78e8 1/s` at 2000 K). The measurement, 40 steps each at
 this `320 x 640` grid (`eps/dx = 3.2`):
@@ -155,21 +155,32 @@ this `320 x 640` grid (`eps/dx = 3.2`):
 | 1e-12 | survives 136, refuses at 137 | |
 | 1e-12, 40 steps (the default) | **passes**, `t = 4e-11 s` | |
 
-Two facts about this window are load-bearing. First, **substepping does not
-widen it**: the growth is per unit *time* (the step factor tends to
-`exp(lambda dt)`), so `dt = 1e-11 s` with 32 substeps still dies at step 13.
-Second, the refusal time is ~`1.3e-10 s` **independent of `dt`**, it survives a
-zero temperature gradient, and it disappears when `eps` is raised to `2e-6 m`
-(`eps/dx = 6.4`) at the same grid: the trigger is the initial condition's
-discretisation transient at three cells across the interface, not the
-migration drive. The resolution dependence points at the ported formulation's
-unclamped `p'(phi)` outside `[0, 1]` (a cell pushed past the interface is
-amplified rather than restored), not at a step-size artifact: no `dt` makes the
-design note's `t = 2e-7 s` window reachable here.
+**Re-measured 2026-11-11 at 49f540f+, superseding the `d3de8b4` record:** at
+`dt = 1e-12 s` this grid is last-finite at **40 steps** (`t = 4.0e-11 s`) and
+non-finite at step 41, confirmed three ways by the design note's window scan,
+this example (40 steps pass) and an independent np=1 Python probe. The 40-step
+default therefore sits **AT the grid's edge**, not at the 3.3x margin the
+table's 1e-12 row implies. `fix-10` (`a4c6725`, the full `rho_phi` source) is
+the hypothesised cause; no bisect was run, so that is a hypothesis, not
+established causality. The default is kept as the documented machinery window,
+one step short of the non-finite state.
+
+The 2026-11-10 scan's two facts are still the mechanism. First, **substepping
+does not widen the window**: the growth is per unit *time* (the step factor
+tends to `exp(lambda dt)`), so that scan's `dt = 1e-11 s` with 32 substeps
+still died at step 13. Second, in that scan the refusal time was ~`1.3e-10 s`
+**independent of `dt`**; it survived a zero temperature gradient and disappeared
+when `eps` was raised to `2e-6 m` (`eps/dx = 6.4`) at the same grid: the
+trigger is the initial condition's discretisation transient at three cells
+across the interface, not the migration drive. The resolution dependence points
+at the ported formulation's unclamped `p'(phi)` outside `[0, 1]` (a cell pushed
+past the interface is amplified rather than restored), not at a step-size
+artifact: in that scan no `dt` made the design note's `t = 2e-7 s` window
+reachable here.
 
 The example therefore runs `dt = 1e-12 s` with 4 substeps and **40 steps**,
-`t = 4e-11 s`: a 3.3x margin in time against the measured `1.3e-10 s` refusal.
-That window is a **machinery demonstration**, not a migration measurement: the
+`t = 4e-11 s`: at this HEAD that is AT the window's edge, not a margin. That
+window is a **machinery demonstration**, not a migration measurement: the
 centroid displacement over it is far below one cell of `dy`. The quasi-steady
 migration time is `R/v* ~ 1.2e-4 s`, and reaching it needs the implicit step
 SLOTH uses.
@@ -240,12 +251,15 @@ chooses `.vti` (np = 1) or the `.pvti` mosaic (np > 1) by itself.
 * `kDt`/`kSubsteps`: do NOT raise `dt` toward SLOTH's `1e-9 s`; this
   configuration refuses at the first step there. Substeps do not widen the
   window (the growth is per unit time), and the measured scan in "Time step
-  and substepping" is what sets `1e-12 s`. A coarser interface is the only
-  lever that widens it (`eps/dx = 6.4` at the same grid survives `1e-11 s`).
+  and substepping" is what sets `1e-12 s`. The lever that widens it is the
+  interface resolution `eps/dx` (`eps/dx = 6.4` at the same grid survives
+  `1e-11 s`; refining the grid at fixed `eps` also widens it, per the design
+  note's window scan).
 * `steps`/`snapshot_every`: the migration time `R/v* ~ 1.2e-4 s` is many
   orders above the default window, and raising `steps` does not reach it: the
-  measured refusal (~`1.3e-10 s` here) comes first. A real migration window
-  needs the implicit step SLOTH uses.
+  measured refusal (4.0e-11 s at this HEAD, `1.3e-10 s` in the `d3de8b4`-era
+  record) comes first. A real migration window needs the implicit step SLOTH
+  uses.
 
 ## Provenance
 

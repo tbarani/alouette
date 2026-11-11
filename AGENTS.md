@@ -1380,11 +1380,14 @@ maps it.
   `solid_phase_concentration` key collision); the physical `rhos = 3.91e4` enters only the
   AC SolidGas force.
 - **SI drivers are pinned at `dt = 1e-12 s`, 4 substeps, 40 steps, default grid 320x640**:
-  the residual refusal is a FIXED-TIME IC transient (~1.3e-10 s at 320x640, `eps/dx = 3.2`),
-  independent of `dt` and substep count — not a step bound, and substepping does not widen
-  the window. SLOTH's reference runs implicit Newton at `dt = 1e-9 s`, so the integrators
-  legitimately differ; do not "fix" this by adding substeps. The example is a machinery
-  demonstration, not a validation.
+  the residual refusal is a FIXED-TIME IC transient (measured 2026-11-11 at 49f540f+: last
+  finite 4.0e-11 s at 320x640, `eps/dx = 3.2`, non-finite at step 41; this supersedes the
+  `d3de8b4`-era ~1.3e-10 s record, so the 40-step window sits AT the grid's edge, not at the
+  old 3.3x margin; `fix-10`'s full `rho_phi` source is the HYPOTHESISED cause, not established
+  causality), independent of `dt` and substep count — not a step bound, and substepping does
+  not widen the window. SLOTH's reference runs implicit Newton at `dt = 1e-9 s`, so the
+  integrators legitimately differ; do not "fix" this by adding substeps. The example is a
+  machinery demonstration, not a validation.
 - **Linearisation facts** (pinned): the fixed-`rho` self-relaxation at the gas well is
   `-220.74` (the restoring sign pin); the coupled `N_phi = 0` equilibrium has trace
   `+393.60` — a nonhyperbolic unstable equilibrium that is a property of the faithful

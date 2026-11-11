@@ -654,8 +654,24 @@ add_dependencies(test_pore_migration_si_stability alouette_core)
 target_include_directories(test_pore_migration_si_stability PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME pore_migration.si_stability
-  COMMAND test_pore_migration_si_stability)
+  COMMAND test_pore_migration_si_stability si_stability)
 set_tests_properties(pore_migration.si_stability PROPERTIES TIMEOUT 300)
+
+# The SI window scan (DESIGN section 11 item 9's open question): the clean SI
+# state at three grids -- 320x640 (the anchor, eps/dx = 3.2), 448x896 (4.5) and
+# 600x1200 (6.0) -- stepped at dt = 1e-12 s with four substeps until the window
+# ends (the model's coordinated refusal, the first non-finite state, or a
+# 400-step cap = 4e-10 s), all three inside ONE mpirun at np = 4 for wall time.
+# The widest grid's 2D r2c rank ceiling is min(1200, 301) = 301, so np = 4 is
+# legal, and each leg asserts x is never split. The gate pins that the reachable
+# window is strictly monotone in the coarser-axis resolution and that every state
+# in the counted window is finite; the window lengths, end-state numbers and the
+# pore centroid are GOLD records.
+add_test(NAME pore_migration.si_window_scan
+  COMMAND ${ALOUETTE_MPIRUN} -np 4
+          $<TARGET_FILE:test_pore_migration_si_stability> si_window_scan)
+set_tests_properties(pore_migration.si_window_scan PROPERTIES
+  TIMEOUT 2400 LABELS mpi)
 
 # --- pore migration, M-d: the thermal gate suite -----------------------------
 # One binary, argv[1] selecting the leg: the thermal kernels against hand

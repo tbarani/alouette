@@ -587,7 +587,8 @@ the pair-rate arithmetic at `dt = 1e-9 s` with four substeps (`set_substeps(4)`)
 `dt lambda < 2` Euler bound: `dt_sub a b = 1.2` at `phi = 1/2` and `1.8` at the `phi ~ 0.726`
 peak, inside but with little margin. That bound is NOT what the SI drivers run against, and the
 correction is fix-9's own measurement: on the SI grid the refusal is a fixed TIME (~`1.3e-10 s`
-at 320 x 640, §11 item 9), independent of `dt` and of the substep count, so no `dt`/substep pair
+at 320 x 640 in the `d3de8b4`-era scan; `4.0e-11 s` at this HEAD, §11 item 9), independent of
+`dt` and of the substep count, so no `dt`/substep pair
 makes the design window reachable there and the SI drivers are pinned at `dt = 1e-12 s` with 4
 substeps. The pair rate bounded above is one mechanism; the measured one is the IC's resolution
 transient at `eps/dx = 3.2`. The remaining M-b treatment options, in case a stiffer
@@ -724,6 +725,7 @@ computed and reference numbers (`AGENTS.md`, "Gold samples").
 | **G6** `pore_migration.migration` | M-c | three migration legs on 256^2 at `eps/dx = 6.11`: the non-dimensional set with `thickness = 0.15` at `dT = +0.1`, the same set at `dT = -0.1` (the parity control), and a leg whose `d psi_eq/dT` has the SI sign (`dH = 5 R T_ref`), plus the stock leg with the 2/3 filter switched OFF (the resolution control); plus `pore_migration.rank_invariance_{1,2,4}` (np 1/2/4 bit-exact, a small migration state) | the direction: toward the side where `psi_eq` is HIGHER, i.e. the hot face when `d psi_eq/dT > 0` (the SI set: `d psi_eq/dT = +0.1439`) and the COLD face at the nondim set, where `dH = R T_ref` makes `d psi_eq/dT(T_ref) = -1.5 R/T_ref` (small in magnitude, and NOT zero: the chain term does not vanish); the rate: `v*` from the model's own bookkeeping, and the gate's recorded `v_kin` (the Allen-Cahn series-resistance form WITH the translating-profile integral `I = 2/(3 eps)` -- a RECORDED signal, not a physical reference; see the paragraph after this table) | direction exact (a sign; the floor `1e-4` against the recorded `v_y`); `abs(v_x) <= 1e-12 Lx`; the flipped-gradient leg's parity `<= 1e-6`; the rate RECORDED, not banded (`gold::record` on `v_star`, `v_kin`, `kinetic_ratio`, `ratio_to_v_star`, `ratio_to_v_kin` and `vy_endpoint`: a window chosen after seeing the value is not a check); the mass bookkeeping `<= 1e-6` relative; and the filter-OFF leg's DIRECTION consistent with the stock leg's (same sign, and `abs(v_no_filter - v_stock) <= 0.5 abs(v_stock)` -- an order-of-magnitude pin; the sensitivity itself is RECORDED at 15.3%, its old 2% band RETRACTED, section 11 item 9) | **green** (2026-11-10, re-run post-fix-9: stock `v_y > 0`, i.e. toward the cold side, `v_x` at roundoff against the `1e-12 Lx` pin; the flipped leg's `v_y` mirror-symmetric to the parity tolerance; the SI-sign leg `v_y < 0`, toward the hot face. The rate is a RECORDED signal with the corrected `I = 2/(3 eps)` normalisation: the kinetic ratio is 1635 at the stock set (`v_kin = v*/1636`) and the measured `v_y/v_kin` is `0.559` (stock) and `-0.523` (hotside, signed), every one of them a `gold::record` line. The absolute `v_y` is a recorded GOLD value too, not a pin. The pore is not in a settled steady state: its area falls `3.156 -> 2.63` over the window (the Gibbs-Thomson drive `sigma/R` is 7x the gradient drive), so the gate pins signs and records the rate, not a plateau. `mean(rho)` moves by exactly the accumulated latent source (`+7.553e-6`, residual `3.8e-8` of it on the live state). At `eps/dx = 6.11` switching the 2/3 filter OFF moves `v_y` by `15.3%` under the faithful full-`rho_phi` source (`0.00729 -> 0.00841`; `0.22%` at HEAD under the fix-9 coefficient, `17%` at 128^2 `eps/dx = 3.05`), so the dealiasing is NOT a sub-percent effect here and the 2% band is RETRACTED: the control is a CHECK of the filter-independent DIRECTION and of order-of-magnitude agreement, with the sensitivity a `gold::record` line, not a design-time note) |
 | **G6-refined** `pore_migration.refined_filter` | M-c (the §11 item 9 refined-grid deferral, closed 2026-11-11) | the stock G6 leg's exact configuration at 512^2 (`thickness = 0.15`, `eps/dx = 12.22`, `R/eps = 6.7`, `dT = +0.1`, `dt = 1e-3`, 400 steps, the steps-100..400 window) with the 2/3 filter ON and OFF, both inside ONE `mpirun -np 4` invocation (np=4 is for wall time, not invariance: the rank invariance is `pore_migration.rank_invariance`'s; the 2D r2c ceiling at 512^2 is `min(512, 257) = 257`) | the pre-registered dealias-sensitivity band at the grid that can support it: `abs(v_off - v_on)/abs(v_on) <= 2%` | the 2% band as a HARD assertion -- a miss FAILS the gate and REOPENS §11 item 9, with no runtime fallback (a reviewed change to the gate is the only way to relax it); plus the filter-independent direction, and the stock leg's transverse (`1e-12 Lx`) and mass-bookkeeping (`1e-6` relative) pins on BOTH legs; both velocities and the sensitivity are `GOLD` lines | **green** (2026-11-11: `v_y` 0.00840603711 ON against 0.00840603774 OFF, sensitivity 7.50e-8 (`refined_dealias_band`), five decades inside the band; bookkeeping 1.3e-12 and 2.0e-15 relative; `v_x` at 2.3e-16/8.6e-16; 249 s at np=4 against the entry's 2400 s timeout) |
 | **G0-si** `pore_migration.si_stability` | M-c | a SMOKE / no-refusal gate, not a stability proof: the SI initial state (64 x 128, `R/eps = 2.5`, `eps/dx = eps/dy = 6.4`) evolved for 20 steps at `dt = 1e-11` with eight substeps, asserting no refusal, finite fields and `phi` in `[-0.05, 1.05]` | nothing physical: 20 steps at `dt = 1e-11` span `2e-10 s`, about `0.18` e-folds of the pre-fix-9 `8.78e8 s^-1` mode, so the window cannot tell a cured mode from a slow one. The stability claim comes from the corrected transformation (§11 item 9, fix-9), not from this gate | bounded, with the GOLD lines `phi in [-5.65e-4, 1.00054]` recorded | **green** (2026-11-10, as a finiteness/no-refusal smoke; pre-fix-9 record) |
+| **G0-window** `pore_migration.si_window_scan` | M-c (the §11 item 9 SI-window question, answered 2026-11-11) | the production SI initial state at 320 x 640 (`eps/dx = 3.2`), 448 x 896 (4.48) and 600 x 1200 (6.0), `dt = 1e-12 s` with four substeps, stepped to the model's coordinated refusal, the first non-finite state or the 400-step cap, all three in ONE `mpirun -np 4` (the widest grid's r2c rank ceiling is `min(1200, 301) = 301`) | the reachable WINDOW against the coarser-axis resolution (the resolution signature) -- NOT a migration rate | the window is STRICTLY monotone (floor `5e-12 s` = five `dt`), the two coarse grids are not censored by the cap (the FINEST grid is the censored one), every state in the counted window is finite, and x is never split; the windows, the end-state diagnostics (`mean(phi)`, `phi` min/max, `max abs(rho-rho_eq)`), the pore centroid and the wall times are GOLD records | **green** (2026-11-11: windows 4.0e-11 / 1.34e-10 / `>= 4.0e-10` s, `eps/dx` 3.20/4.48/6.00; two UNCENSORED last-finite times (320 x 640, 448 x 896) and one HEALTHY CENSORED run (600 x 1200, still finite at the 400-step cap, so that window is a lower bound); the best window is 6.4e-4 of the vapour SPECIES diffusion time `R^2/(xi D_v) = 6.25e-7 s` (the temperature is frozen, so `alpha_g` is not this clock; §11 item 9), so the scan establishes NO production SI migration rate within its budget; wall 24 / 205 / 1236 s per leg at np=4 in the earlier batch run (~1465 s total; a second batch run 1445 s), the final-source rerun 1216 s total) |
 
 G0, G1 and G2 are the M-a set and are green; G3 and G4 are the M-b set and are green. G6
 closes M-c, G5 closes M-d. Nothing in this table is recorded as passed without a check behind
@@ -853,8 +855,8 @@ Three decisions were forced by measurement, and they are recorded here as well a
 |---|---|
 | `tests/test_pore_migration_migration.cxx` | G6 in one binary; `argv[1]` selects `migration` or `refined_filter`. Three direction legs (stock `dT = +0.1`, stock `dT = -0.1`, the SI-sign `dH = 5 R T_ref` leg) plus the stock leg with the filter off, the 2D seam-correct centroid quadrature (the M-b `strip_centroid` convention on BOTH axes), the least-squares window velocity, the live-state source integral, and the kinetic-limited reference velocity from the model's own callables. The bare binary runs BOTH gates; the `pore_migration.migration` ctest entry passes `migration` explicitly so the refined control does not add to its runtime |
 | `tests/test_pore_migration_rank_invariance.cxx` | `np` 1/2/4 on a small migration state (64^2, `thickness = 0.5`, `eps/dx = 5.1`, 20 steps): the np=1 entry writes the HDF5 anchor (the GLOBAL fields plus the hexfloat Lyapunov), np=2/4 load it on their own decomposition and `memcmp` the slabs; the Lyapunov at `1e-12` (the one non-bit comparison) |
-| `tests/test_pore_migration_si_stability.cxx` | `pore_migration.si_stability`: the SI initial state for 20 steps at `dt = 1e-11` (eight substeps), a SMOKE / no-refusal gate at a window too short to decide stability (20 steps is `2e-10 s`, `0.18` e-folds of the pre-fix-9 mode); the clamp block of `test_pore_migration.cxx` is the clamp's own regression gate |
-| `tests/CMakeLists.txt` | `pore_migration.migration` (`TIMEOUT 600`), `pore_migration.refined_filter` (`mpirun -np 4`, `TIMEOUT 2400`, `LABELS mpi`, the 2026-11-11 refined-grid leg, G6-refined in §9), `pore_migration.rank_invariance_{1,2,4}` (the fixture pattern, `LABELS mpi`), `pore_migration.si_stability` (`TIMEOUT 300`), `pore_migration.cli` (`TIMEOUT 300`, the script the CLI lane owns; green on `fix-9`, and the script pins the SI configuration at `dt = 1e-12 s` with 4 substeps, §11 item 9) |
+| `tests/test_pore_migration_si_stability.cxx` | `pore_migration.si_stability` (argv-selected): the SI initial state (64 x 128) for 20 steps at `dt = 1e-11` (eight substeps), a SMOKE / no-refusal gate at a window too short to decide stability (20 steps is `2e-10 s`, `0.18` e-folds of the pre-fix-9 mode); and `pore_migration.si_window_scan`: the production SI state at 320 x 640 / 448 x 896 / 600 x 1200 at `dt = 1e-12` (four substeps, 400-step cap), the reachable-window scan of §11 item 9 (§9 G0-window). The clamp block of `test_pore_migration.cxx` is the clamp's own regression gate |
+| `tests/CMakeLists.txt` | `pore_migration.migration` (`TIMEOUT 600`), `pore_migration.refined_filter` (`mpirun -np 4`, `TIMEOUT 2400`, `LABELS mpi`, the 2026-11-11 refined-grid leg, G6-refined in §9), `pore_migration.rank_invariance_{1,2,4}` (the fixture pattern, `LABELS mpi`), `pore_migration.si_stability` (`TIMEOUT 300`, the argv-selected 64 x 128 smoke), `pore_migration.si_window_scan` (`mpirun -np 4`, `TIMEOUT 2400`, `LABELS mpi`, the §11 item 9 window scan, G0-window in §9), `pore_migration.cli` (`TIMEOUT 300`, the script the CLI lane owns; green on `fix-9`, and the script pins the SI configuration at `dt = 1e-12 s` with 4 substeps, §11 item 9) |
 | `examples/16_pore_migration/{README.md,pore_migration.cxx,pore_migration.py}`, `src/cli/pore_migration_run.cxx`, `src/python/pore_migration.cxx`, `scripts/check_pore_migration_cli.sh` | the rest of M-c, implemented in the same round (the CLI check is `pore_migration.cli`; the example's Python mirror is covered by `examples.python_smoke`). All three SI drivers share the `dt = 1e-12 s` / 4-substep pin and the 40-step (`4e-11 s`) window of §11 item 9, and the CLI's DEFAULT grid is the 320 x 640 production one: the square 320 x 320 smoke grid has a shorter explicit window (measured clean at 35 steps, divergent at 40 at `dt = 1e-12`, since its `eps/dy` drops to 3.2). The example follows `OutputSeries` and inherits the two traps `AGENTS.md` names: the heFFTe r2c forward clobbers a live real input (the backend stages it, and the example must not bypass the backend), and `Field::host(i,j)` throws on a 3D field, so a 2D example with `Nz = 1` is the only place the 2-argument form is legal |
 
 The G6 numbers, every one of them a `GOLD` line the gate re-prints (the values below are the
@@ -1092,7 +1094,77 @@ differs from the frozen-`T` run's once the gas equilibrates. The M-c pins stay
    sensitivity is
    NOT a statement about the example's resolution; the example is a demonstration of the coupled
    fields and the production budget, not a validation, and a production-resolution SI migration
-   rate needs either the refined `eps/dx ~ 6` grid or a spectral-interface treatment. Related:
+   rate needs either the refined `eps/dx ~ 6` grid or a spectral-interface treatment.
+
+   **The refined-grid SI window scan (2026-11-11): the `eps/dx ~ 6` grid was measured, and it
+   does NOT reach a migration-meaningful window within its 400-step budget.** Gate
+   `pore_migration.si_window_scan`
+   (`mpirun -np 4`, one invocation for all three grids) runs the production SI initial state
+   (`sloth_parameters`, eps = 1e-6 m, R = 2.5e-5 m, the 1e-4 m square box, the single-sine T0
+   with `grad_temp = 1e5`, `mobility` = 0.125, the frozen temperature), at `dt = 1e-12 s` with
+   four substeps, stepped until the model's coordinated refusal, the first NON-FINITE state
+   (the same event one step earlier: the model refuses a non-finite input) or the 400-step cap
+   (4e-10 s). The WINDOW is the time of the last verified-finite state. Measured (GOLD lines
+   `pore_migration.si_window_scan.<grid>.*`):
+
+   | grid | `eps/dx` | `eps/dy` | steps | window `t` [s] | end | `phi` at the end | `mean(phi)` | `max abs(rho-rho_eq)` | wall at np=4 (earlier batch run) |
+   |---|---|---|---|---|---|---|---|---|---|
+   | 320 x 640 | 3.20 | 6.40 | 40 | 4.0e-11 | non-finite at step 41 | `[-2.65e-2, 1.798]` | 0.8035 | 2.9e-5 | 24 s |
+   | 448 x 896 | 4.48 | 8.96 | 134 | 1.34e-10 | refused at step 135 | `[-1.09e6, 2.16e5]` | -16.35 | 1.2e5 | 205 s |
+   | 600 x 1200 | 6.00 | 12.00 | 400 | 4.0e-10 (CAP: censored) | cap | `[-8.1e-4, 1.0053]` | 0.8036 | 4.8e-8 | 1236 s |
+
+   The window is strictly monotone in the coarser-axis resolution (`window(b) - window(a)` =
+   9.4e-11 s, `window(c) - window(b)` = 2.66e-10 s, floor 5e-12 s = five `dt`), which confirms
+   the resolution signature recorded above. The endpoints establish exactly this: two UNCENSORED
+   last-finite times, 4.0e-11 s (320 x 640, non-finite at step 41) and 1.34e-10 s (448 x 896,
+   refused at step 135), plus one HEALTHY CENSORED run, 600 x 1200, still finite at the 400-step
+   cap with `phi` in `[-8.1e-4, 1.0053]` and `rho` 4.8e-8 off equilibrium, so its `>= 4.0e-10 s`
+   is a LOWER BOUND, not a refusal time. The scan records last-finite times, NOT
+   first-health-exit times: no claim is made here about how long either coarse state stayed
+   inside a physical envelope (their endpoint values, `phi_max` = 1.80 and 2.2e5, are endpoint
+   diagnostics only). The wall column is the earlier batch run's per-leg GOLD record (that run's
+   total was ~1465 s; a second batch run measured 1445 s), and the final-source rerun measured
+   1216 s total (41 / 239 / 935 s per leg).
+
+   **The 2026-11-10 anchor does not reproduce at this HEAD and is superseded (measured
+   2026-11-11 at 49f540f+).** The earlier record ("`~1.3e-10 s` at 320 x 640, i.e. 137 steps at
+   `dt = 1e-12`") is the `d3de8b4`-era scan; the same grid at this HEAD ends at 40 steps
+   (non-finite at 41), confirmed three ways: this scan, the committed example binary (40 steps
+   survive, a 45-step request refuses) and an independent np=1 Python probe (refused at step 42
+   at `dt = 1e-12`). The SI drivers' 40-step window is therefore AT its grid's edge, not at the
+   documented 3.3x margin. The anchor predates `fix-10` (`a4c6725`, the full `rho_phi` source),
+   which is the HYPOTHESISED cause; no bisect was run, so causality is not established. The
+   AGENTS.md note and the example's own comments now carry the new measurement with this
+   attribution.
+
+   **Conclusion: this scan establishes NO production SI migration rate within its budget, and
+   it does not reach a migration-meaningful window.** "Migration-meaningful" means a window
+   comparable to the time for the vapour COMPOSITION (the potential field) to settle across the
+   pore. With the temperature FROZEN in this run, that clock is the SPECIES diffusion of the
+   `rho`/`psi` equation, `M_psi/(T chi)`, not the thermal diffusivity `alpha_g`. The chain of
+   factors is the model's own: the constitutive law `rho = rho_eq + T chi (psi - psi_eq)` maps
+   the potential flux `M_psi grad psi` to a `rho` flux with `dpsi/drho = 1/(T chi)`;
+   `M_psi = (1 - q(phi)) xi D_v rho_vap_eq(T)/R` (src/models/PoreMigration.cxx:394-401, with
+   `D_v` the header's `diffusivity_vapor` = 1e-3 m^2/s and `xi` = 1 in the SI set,
+   include/alouette/models/PoreMigration.h:50-53), and in the gas branch `chi = 1/a_vap` with
+   `a_vap = R T/rho_vap_eq(T)` (src/models/PoreMigration.cxx:248-249), so `T chi =
+   rho_vap_eq(T)/R` and `M_psi/(T chi) = (1 - q) xi D_v`, i.e. `xi D_v = 1e-3 m^2/s` at `q = 0`.
+   The settling time is therefore `R^2/(xi D_v) = (2.5e-5)^2/1e-3 = 6.25e-7 s`: the quasi-steady
+   `v*` assumes the vapour field has settled into its Laplace profile, which takes order one
+   such diffusion time. The longest window this scan reaches is 4.0e-10 s (a censored lower
+   bound), 6.4e-4 of it, i.e. ~1563x short; reaching 6.25e-7 s at `dt = 1e-12 s` needs 6.25e5
+   outer steps, ~1563x the 600 x 1200 window. The thermal diffusivity
+   `alpha_g = k_g/c_g = 4.43e-3 m^2/s` (`R^2/alpha_g = 1.41e-7 s`) is a DIFFERENT clock and
+   belongs to the M-d evolving-temperature equation (the conduction equation's own diffusion);
+   in this frozen-`T` scan `T` never evolves, so it cannot set the vapour-settling time. What
+   this measurement does NOT establish is that `eps/dx = 6` cannot reach the required time: the
+   finest run was HEALTHY but CENSORED at the 400-step cap, so its window is a lower bound, and
+   no refinement forecast is drawn from these endpoints. The remaining routes are the
+   spectral-interface treatment or an implicit Newton scheme as SLOTH uses at `dt = 1e-9 s`;
+   the cases tested here do not reach a migration window with explicit stepping. The centroid
+   diagnostic points the same way: over the 600 x 1200 window the pore centroid moves
+   6.4e-12 m, 3.8e-5 of a cell, so the scan records NO settled pore-centroid motion and claims
+   no migration rate. Related:
    §7's linearisation omits the `-M W''` term; the M-b linearisation gate pins both of its signs
    (the gas well stable, the barrier top unstable), so the omission cannot become a stability
    claim.
@@ -1200,8 +1272,10 @@ differs from the frozen-`T` run's once the gas equilibrates. The M-c pins stay
     dynamically irrelevant to transport. What remains UNPROVED is therefore not the existence
     of non-periodic pointwise coefficients but the SEAM'S INFLUENCE and the equivalence to
     the intended boundary problem. The decisive deferral argument is the time window, not the
-    formulation: the demonstrated SI window is `4e-11 s`, about 3500x shorter than one gas
-    diffusion time across the pore (`Fo_g ~ 2.8e-4` at that time), so a held-ends run could
+    formulation: the demonstrated SI window is `4e-11 s`, about 1563x shorter than one SPECIES
+    diffusion time across the pore (`D_g = xi D_v = 1e-3 m^2/s`, so `Fo_g = t D_g/R^2 ~ 6.4e-5`
+    at that time; the frozen-`T` run's clock is the species diffusion, not the thermal
+    `alpha_g`), so a held-ends run could
     not demonstrate the gas-relaxed migration physics that motivates the extension anyway; the
     fixed-time IC-transient refusal (§11 item 9) is the larger obstacle and more interface
     resolution is the known lever. Two further findings from the advice pass belong here:
