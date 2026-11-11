@@ -591,6 +591,18 @@ add_test(NAME pore_migration.refined_filter
 set_tests_properties(pore_migration.refined_filter PROPERTIES
   TIMEOUT 2400 LABELS mpi)
 
+# The thermal-LOADING gate (DESIGN section 5 item 2's ramp alternative, the
+# oracle advice pass's item 10 finding): the ramp profile's exact identities
+# (pole-to-pole 2 R grad_temp, seam continuity, and the sampled spectral
+# derivative against the profile's own analytic peak -- the no-seam-spike pin)
+# plus one migration leg with the ramp T0 against the same-window sine leg's
+# direction. Serial: the sine stays the default everywhere else, and the ramp
+# is an ALTERNATIVE IC, so nothing here re-pins a G6 number. Two 400-step legs
+# at 256^2 (one without the source accumulation), hence TIMEOUT 900.
+add_test(NAME pore_migration.loading COMMAND test_pore_migration_migration
+         loading)
+set_tests_properties(pore_migration.loading PROPERTIES TIMEOUT 900)
+
 # The equation-transformation gate (fix-9): the concentration source and the
 # flux hook must compose to the reference's POTENTIAL equation pointwise on a
 # non-uniform state with nonzero lap(phi) -- reconstruct d_t psi from the

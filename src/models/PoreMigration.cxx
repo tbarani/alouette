@@ -22,6 +22,7 @@ namespace alouette {
 namespace {
 
 constexpr double kTwoPi = 6.283185307179586;
+constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr double kLogOnePointFive = 1.5;
 /// The bare 1.5 of the reference's ThetaPsi coefficient (distinct from
 /// kLogOnePointFive, which is the coefficient of the log in psi_eq).
@@ -101,6 +102,48 @@ PoreMigrationParams PoreMigration::nondim_parameters() {
   p.mobility = 1.0;
   p.stabilization = 0.0;
   return p;
+}
+
+double PoreMigration::initial_temperature(double y, double ly, double radius,
+                                         const PoreMigrationParams& params,
+                                         TemperatureProfile profile) {
+  if (!(ly > 0.0) || !std::isfinite(ly)) {
+    throw std::invalid_argument(
+        "PoreMigration::initial_temperature: ly must be positive and finite");
+  }
+  if (!std::isfinite(y)) {
+    throw std::invalid_argument(
+        "PoreMigration::initial_temperature: y must be finite");
+  }
+  if (profile == TemperatureProfile::Sine) {
+    // The M-c drivers' profile, term for term: dT = grad_temp Ly/pi makes the
+    // CENTRE slope exactly -grad_temp, and the single sine has no seam
+    // artifact (it is one Fourier mode).
+    const double drop = params.grad_temp * ly / kPi;
+    return params.temp_ref -
+           0.5 * drop * std::sin(kTwoPi * (y - 0.5 * ly) / ly);
+  }
+  // The ramp: linear across the pore, quintic-smoothstep return in the outer
+  // collar. `collar > 0` is what makes the blend defined; the drivers' collar
+  // rule (2 R <= min(Lx, Ly)/2) keeps it at least R wide.
+  const double half = 0.5 * ly;
+  const double collar = half - radius;
+  if (!(radius > 0.0) || !std::isfinite(radius) || !(collar > 0.0)) {
+    throw std::invalid_argument(
+        "PoreMigration::initial_temperature: the ramp profile needs a "
+        "positive finite radius with radius < ly/2 (the outer collar width "
+        "is ly/2 - radius, and the blend has no domain when it is empty)");
+  }
+  const double delta = y - half;
+  if (std::abs(delta) <= radius) {
+    return params.temp_ref - params.grad_temp * delta;
+  }
+  // s = 0 at the pore face (the blend starts from the pure ramp), s = 1 at the
+  // seam (W = 1, so the value is T_ref with a vanishing slope). The clamp only
+  // absorbs the rounding of a caller sitting exactly on the boundary.
+  const double s = std::clamp((std::abs(delta) - radius) / collar, 0.0, 1.0);
+  const double w = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
+  return params.temp_ref - params.grad_temp * delta * (1.0 - w);
 }
 
 PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {

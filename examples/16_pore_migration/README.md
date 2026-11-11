@@ -118,6 +118,20 @@ illustration; at this example's `R = Ly/4` the tip value is
 `cos(pi/2) = 0`.) A rate below `v*` is expected from this profile alone, before
 any dynamics.
 
+### The ramp alternative (CLI only)
+
+The `pore_migration_run` CLI's params JSON accepts `"t_profile": "ramp"`, which
+replaces the sine with the design note's section 5 linear ramp: slope exactly
+`-gradT` across the pore, a quintic-smoothstep turnaround inside the solid
+collar, `T0(0) = T0(Ly)` and `T0'(0) = T0'(Ly) = 0`. Its pole-to-pole contrast
+across the pore is exactly `2 R gradT = 5 K`, against the sine's `3.18 K` here
+(the sine's turnarounds sit on the pore tips), i.e. the reference run's
+thermal loading instead of 64% of it. The mean temperature stays exactly
+`T_ref`, and the gate that pins the identities and one ramp-driven migration
+leg is `pore_migration.loading` (`docs/DESIGN_PORE_MIGRATION.md` section 9,
+G6-loading). The default is `"sine"`, byte-identical to every pinned driver
+and to this example, which builds its own sine IC and has no profile switch.
+
 ## From AMR to a uniform grid
 
 SLOTH resolves `phi` with Kelly AMR: `max_level = 4` on a 10 x 20 base over

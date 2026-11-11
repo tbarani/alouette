@@ -196,6 +196,11 @@ struct RunConfig {
   double center_y{0.5 * kDefaultBoxLength};
   alouette::PoreMigrationParams params{
       alouette::PoreMigration::sloth_parameters()};
+  /// The frozen initial temperature profile (JSON key `t_profile`): the
+  /// single sine of M-c (default, the IC every pinned driver carries) or the
+  /// periodic ramp of the `pore_migration.loading` gate.
+  alouette::PoreMigration::TemperatureProfile t_profile{
+      alouette::PoreMigration::TemperatureProfile::Sine};
   long steps{kDefaultSteps};
   double dt{kDefaultDt};
   int substeps{kDefaultSubsteps};
@@ -225,8 +230,8 @@ RunConfig read_config(const std::string& path) {
       "grad_temp",         "kappa_s",        "kappa_g",
       "cp_s",              "cp_g",           "evolve_temperature",
       "imposed_gradient",  "reference_diffusivity_T",
-      "steps",             "dt",             "substeps",
-      "snapshot_every",    "out"};
+      "t_profile",         "steps",          "dt",
+      "substeps",          "snapshot_every", "out"};
   require_known(spec, kKeys, sizeof(kKeys) / sizeof(kKeys[0]),
                 "the params JSON");
 
@@ -272,6 +277,24 @@ RunConfig read_config(const std::string& path) {
   take("reference_diffusivity_T", p.reference_diffusivity_T);
   if (spec.contains("evolve_temperature")) {
     p.evolve_temperature = spec.at("evolve_temperature").get<bool>();
+  }
+
+  // The frozen initial temperature profile: the M-c single sine (the default,
+  // byte-identical to every driver that predates the key) or the periodic
+  // ramp of docs/DESIGN_PORE_MIGRATION.md section 5 item 2. An unknown value
+  // is a config error (exit 2), like an unknown key: a profile the run cannot
+  // mean must not fall back to one it can.
+  if (spec.contains("t_profile")) {
+    const std::string profile = spec.at("t_profile").get<std::string>();
+    if (profile == "sine") {
+      c.t_profile = alouette::PoreMigration::TemperatureProfile::Sine;
+    } else if (profile == "ramp") {
+      c.t_profile = alouette::PoreMigration::TemperatureProfile::Ramp;
+    } else {
+      throw std::invalid_argument(
+          "the params JSON: unknown t_profile value '" + profile +
+          "' (expected sine or ramp)");
+    }
   }
 
   // The run keys.
@@ -333,6 +356,25 @@ void validate(const RunConfig& c) {
             << c.radius << " m, ly = " << c.ly << " m)";
     throw std::invalid_argument(message.str());
   }
+  // The ramp profile's linear segment is built at `Ly/2` (the model's
+  // `initial_temperature` has no centre argument, by design: the advertised
+  // loading is the reference's, across a box-centred pore). An off-centre pore
+  // would see the collar's turnaround instead, so the pair is refused rather
+  // than silently computing a different loading than the one the profile
+  // promises. The sine carries its slope at any centre (it is a single global
+  // mode), so `t_profile = "sine"` remains available off-centre.
+  if (c.t_profile == alouette::PoreMigration::TemperatureProfile::Ramp &&
+      c.center_y != 0.5 * c.ly) {
+    std::ostringstream message;
+    message << "t_profile = \"ramp\" requires center_y = ly/2 = "
+            << 0.5 * c.ly << " m, got center_y = " << c.center_y
+            << " m: the ramp profile is centred at Ly/2 (its linear segment "
+               "and its collar blend are built there), so an off-centre pore "
+               "would see the collar turnaround rather than the advertised "
+               "2 R grad_temp loading across the pore; use t_profile "
+               "\"sine\" for an off-centre pore";
+    throw std::invalid_argument(message.str());
+  }
   if (c.steps < 0) {
     throw std::invalid_argument("steps must be non-negative");
   }
@@ -355,12 +397,17 @@ void validate(const RunConfig& c) {
 /// use; the box's centred pore sits exactly on a node for an even `nx`/`ny`,
 /// so the discretised initial pore is exactly symmetric.
 ///
-/// `phi` is the relaxed tanh profile (1 in the solid, 0 in the pore),
-/// `T` is the frozen periodic profile
-/// `T0(y) = T_ref - (dT/2) sin(2 pi (y - Ly/2)/Ly)` with `dT = gradT Ly/pi`,
-/// so that `dT0/dy = -gradT` at the pore centre, and `rho = rho_eq(phi, T0)`,
-/// which makes `psi = psi_eq` pointwise to roundoff and starts the run at the
-/// reference's state rather than a transient.
+/// `phi` is the relaxed tanh profile (1 in the solid, 0 in the pore), `T` is
+/// the frozen periodic profile the model's `initial_temperature` builds --
+/// the single sine `T0(y) = T_ref - (dT/2) sin(2 pi (y - Ly/2)/Ly)` with
+/// `dT = gradT Ly/pi` by default (so that `dT0/dy = -gradT` at the pore
+/// centre and the IC of every pinned driver is byte-identical), or the
+/// periodic ramp when the JSON asks for `"t_profile": "ramp"` -- and
+/// `rho = rho_eq(phi, T0)`, which makes `psi = psi_eq` pointwise to roundoff
+/// and starts the run at the reference's state rather than a transient. Both
+/// profiles are built about `Ly/2` (the model's helper has no centre argument),
+/// so `validate()` refuses the ramp with an off-centre `center_y` instead of
+/// delivering the collar's turnaround across the pore.
 void init_state(alouette::StabilizedSemiImplicit& solver,
                 const alouette::PoreMigration& model, const RunConfig& c) {
   const alouette::SpectralGrid& g = solver.grid();
@@ -370,13 +417,10 @@ void init_state(alouette::StabilizedSemiImplicit& solver,
   alouette::Field<double>& temperature = solver.field(1);
   alouette::Field<double>& rho = solver.field(2);
   const double eps = model.params().thickness;
-  // dT = gradT Ly/pi makes the centre slope exactly -gradT.
-  const double drop = model.params().grad_temp * g.Ly / kPi;
   for (int j = 0; j < phi.extent(1); ++j) {
     const double y = g.dy * static_cast<double>(y0 + j);
-    const double t0 =
-        model.params().temp_ref -
-        0.5 * drop * std::sin(2.0 * kPi * (y - 0.5 * g.Ly) / g.Ly);
+    const double t0 = alouette::PoreMigration::initial_temperature(
+        y, g.Ly, c.radius, model.params(), c.t_profile);
     for (int i = 0; i < phi.extent(0); ++i) {
       const double x = g.dx * static_cast<double>(x0 + i);
       const double r = std::hypot(x - c.center_x, y - c.center_y);
@@ -504,9 +548,20 @@ int pore_migration_run_main(int argc, char** argv) {
       std::printf("  interface       = eps=%g m, eps/dy=%.2f, eps/dx=%.2f\n",
                   model.params().thickness, model.params().thickness / grid.dy,
                   model.params().thickness / grid.dx);
-      std::printf("  T profile       = %g K - (%g K) sin(2 pi (y - Ly/2)/Ly)\n",
-                  model.params().temp_ref,
-                  0.5 * model.params().grad_temp * cfg.ly / kPi);
+      if (cfg.t_profile ==
+          alouette::PoreMigration::TemperatureProfile::Sine) {
+        std::printf(
+            "  T profile       = %g K - (%g K) sin(2 pi (y - Ly/2)/Ly)\n",
+            model.params().temp_ref,
+            0.5 * model.params().grad_temp * cfg.ly / kPi);
+      } else {
+        std::printf(
+            "  T profile       = ramp: %g K - %g K/m (y - Ly/2) across the "
+            "pore\n                    pole-to-pole %.12g K over "
+            "[Ly/2 - R, Ly/2 + R]\n",
+            model.params().temp_ref, model.params().grad_temp,
+            2.0 * cfg.radius * model.params().grad_temp);
+      }
     }
 
     // One series, every field and every derived field in one frame. The

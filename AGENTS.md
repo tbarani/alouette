@@ -1342,17 +1342,23 @@ maps it.
 - **Files**: `include/alouette/models/PoreMigration.h` + `src/models/PoreMigration.cxx`;
   CLI `pore_migration_run` (`src/cli/pore_migration_run.cxx`); Python `alouette.PoreMigration`
   (`src/python/pore_migration.cxx`); example `examples/16_pore_migration` (C++ + `.py` mirror);
-  gates `pore_migration.*` (22 entries: `constitutive` incl. the clamp block,
+  gates `pore_migration.*` (25 entries: `constitutive` incl. the clamp block,
   `kernel_vs_callable`, `psi_diffusion`, `conservation`, `equilibrium`, `linearisation`,
-  `migration`, `transform`, `rank_invariance_{1,2,4}`, `cli`, `si_stability`,
-  `thermal_smoke`, `thermal_kernel`, `thermal_scheme`, `conduction` (G5),
-  `thermal_bookkeeping`, `thermal_checkpoint`, `thermal_rank_invariance_{1,2,4}`).
+  `migration`, `refined_filter`, `loading`, `transform`, `rank_invariance_{1,2,4}`, `cli`,
+  `si_stability`, `si_window_scan`, `thermal_smoke`, `thermal_kernel`, `thermal_scheme`,
+  `conduction` (G5), `thermal_bookkeeping`, `thermal_checkpoint`,
+  `thermal_rank_invariance_{1,2,4}`).
   Run them with `ctest --test-dir build -R pore_migration --output-on-failure`.
 - **Fields**: `phi` (non-conserved), `T` (field 1: frozen by default with `L=N=0`, a single
   periodic sine carried as the IC; with `evolve_temperature=true` it carries the M-d
   conduction equation, and in held-gradient mode it is `T_periodic`, the positive reference
   plus the periodic correction — never label it `Theta`), `rho` (conserved,
-  flux-divergence hook). `psi` is recovered algebraically (`psi_of`), never evolved.
+  flux-divergence hook). `psi` is recovered algebraically (`psi_of`), never evolved. The IC
+  is `PoreMigration::initial_temperature` and the CLI key `t_profile` picks its form:
+  `"sine"` (default, byte-identical to every pinned driver) or `"ramp"`, the §5 linear ramp
+  with a quintic-smoothstep collar that gives the reference's exact `2 R grad_temp`
+  pole-to-pole loading (`pore_migration.loading`; §11 item 10's loading half, closed
+  2026-11-11 — the held-ends hook stays deferred).
 - **The faithful transform** (load-bearing; two review rounds got it wrong before it was
   right): the reference evolves `C d_t psi + b d_t phi + theta_ref d_t T = div(M_psi grad psi)`
   with `C = T chi`, `b = p' xi rhos_tilde` and `theta_ref` the reference's own approximate

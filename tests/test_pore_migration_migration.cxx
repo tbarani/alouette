@@ -3,7 +3,8 @@
 /**
  * \file test_pore_migration_migration.cxx
  * \brief The pore-migration model (milestone M-c): the pore's migration under
- *        the frozen periodic temperature profile (G6).
+ *        the frozen periodic temperature profile (G6), and the ramp profile's
+ *        loading identities (the section-5 alternative).
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
@@ -492,6 +493,151 @@ void fill_temperature(alouette::Field<double>& T,
 }
 
 /**
+ * \brief The ramp profile laid down over the LOCAL slab through the model's
+ *        own initial-condition helper.
+ *
+ * The sine legs keep `fill_temperature` above (byte-identical to every pinned
+ * run); this is the alternative loading, and it is built by the SAME helper
+ * the CLI uses (`PoreMigration::initial_temperature`), so the gate measures
+ * the production path rather than a mirror of it.
+ *
+ * \param T Output: field 1, this rank's local slab.
+ * \param grid The solver's authoritative grid.
+ * \param params The model parameters (`temp_ref`; `grad_temp` is replaced).
+ * \param gradient The signed ramp slope `grad_temp` [K/m].
+ */
+void fill_temperature_ramp(alouette::Field<double>& T,
+                           const alouette::SpectralGrid& grid,
+                           const alouette::PoreMigrationParams& params,
+                           double gradient) {
+  alouette::PoreMigrationParams ramp = params;
+  ramp.grad_temp = gradient;
+  for (int j = 0; j < T.extent(1); ++j) {
+    const double y = static_cast<double>(grid.oy0 + j) * grid.dy;
+    const double value = alouette::PoreMigration::initial_temperature(
+        y, grid.Ly, kRadius, ramp,
+        alouette::PoreMigration::TemperatureProfile::Ramp);
+    for (int i = 0; i < T.extent(0); ++i) {
+      T.host(i, j) = value;
+    }
+  }
+}
+
+/**
+ * \brief `dT0/dy` of the ramp profile, transcribed by hand from the quintic
+ *        smoothstep definition.
+ *
+ * This is a SECOND SOURCE for the helper's derivative, not a mirror of its
+ * code: `W(s) = 6 s^5 - 15 s^4 + 10 s^3`, `W' = 30 s^2 (1-s)^2`, and with
+ * `T0 = T_ref - G delta (1 - W(s))`, `delta = +-(R + s collar)`,
+ *
+ * \verbatim
+ *   dT0/dy = -G [ (1 - W) - (R + s collar) W'/collar ].
+ * \endverbatim
+ *
+ * The gate compares its peak against a central difference of the helper, so a
+ * derivative error in either shows up.
+ *
+ * \param y The coordinate along the gradient.
+ * \param ly The period length.
+ * \param radius The pore radius `R`.
+ * \param gradient The signed ramp slope `grad_temp`.
+ * \return `dT0/dy`.
+ */
+double ramp_derivative(double y, double ly, double radius, double gradient) {
+  const double half = 0.5 * ly;
+  const double collar = half - radius;
+  const double delta = y - half;
+  if (std::abs(delta) <= radius) {
+    return -gradient;
+  }
+  const double s = std::clamp((std::abs(delta) - radius) / collar, 0.0, 1.0);
+  const double w = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
+  const double dw = 30.0 * s * s * (1.0 - s) * (1.0 - s);
+  return -gradient * ((1.0 - w) - (radius + s * collar) * dw / collar);
+}
+
+/**
+ * \brief `max |dT0/dy|` of the ramp, from the hand transcription.
+ * \param ly The period length.
+ * \param radius The pore radius `R`.
+ * \param gradient The signed ramp slope.
+ * \param samples Scan points over one period.
+ * \return The peak absolute slope.
+ */
+double ramp_peak_slope(double ly, double radius, double gradient, int samples) {
+  const double dy = ly / static_cast<double>(samples);
+  double peak = 0.0;
+  for (int m = 0; m <= samples; ++m) {
+    const double y = static_cast<double>(m) * dy;
+    peak = std::max(peak, std::abs(ramp_derivative(y, ly, radius, gradient)));
+  }
+  return peak;
+}
+
+/**
+ * \brief `max |dT0/dy|` of the ramp, from a central difference of the helper.
+ * \param params The parameters (`grad_temp` is the ramp's slope).
+ * \param ly The period length.
+ * \param radius The pore radius `R`.
+ * \param samples Central-difference intervals over one period.
+ * \return The peak absolute slope.
+ */
+double ramp_peak_slope_numeric(const alouette::PoreMigrationParams& params,
+                               double ly, double radius, int samples) {
+  const double dy = ly / static_cast<double>(samples);
+  double peak = 0.0;
+  for (int m = 0; m < samples; ++m) {
+    const double y = (static_cast<double>(m) + 0.5) * dy;
+    const double plus = alouette::PoreMigration::initial_temperature(
+        y + 0.5 * dy, ly, radius, params,
+        alouette::PoreMigration::TemperatureProfile::Ramp);
+    const double minus = alouette::PoreMigration::initial_temperature(
+        y - 0.5 * dy, ly, radius, params,
+        alouette::PoreMigration::TemperatureProfile::Ramp);
+    peak = std::max(peak, std::abs((plus - minus) / dy));
+  }
+  return peak;
+}
+
+/**
+ * \brief The spectral first derivative of one real field along `y`.
+ *
+ * The same composition as `spectral_derivatives` below (`IFFT(i k_y uhat)`,
+ * over the backend's SPECTRAL box with the wavenumber read at the GLOBAL
+ * index), for the one-field profile checks. The caller owns the output slab
+ * and allocates it with the input's extents.
+ *
+ * \param grid The grid (wavenumbers; `oy0` set to this rank's spectral
+ *        offset).
+ * \param fft The backend.
+ * \param f The input field, this rank's local slab.
+ * \param out Output: the derivative, same extents as `f`.
+ */
+void spectral_dy(const alouette::SpectralGrid& grid, alouette::FftBackend& fft,
+                 const alouette::Field<double>& f,
+                 alouette::Field<double>& out) {
+  const std::array<int, 3> slow = fft.outbox_low();
+  const std::array<int, 3> shigh = fft.outbox_high();
+  const int snx = shigh[0] - slow[0] + 1;
+  const int sny = shigh[1] - slow[1] + 1;
+  const int snz = shigh[2] - slow[2] + 1;
+  alouette::Field<std::complex<double>> fhat("fhat", snx, sny, snz);
+  alouette::Field<std::complex<double>> work("work", snx, sny, snz);
+  fft.forward(f.data(), fhat.data());
+  for (int k = 0; k < snz; ++k) {
+    for (int j = 0; j < sny; ++j) {
+      const double ky = grid.ky_at(j);
+      for (int i = 0; i < snx; ++i) {
+        work.host(i, j, k) =
+            std::complex<double>(0.0, ky) * fhat.host(i, j, k);
+      }
+    }
+  }
+  fft.inverse(work.data(), out.data());
+}
+
+/**
  * \brief The initial pore: `phi = 1/2 (1 + tanh(2 (r - R)/eps))`.
  * \param phi Output: field 0, this rank's local slab.
  * \param grid The solver's authoritative grid.
@@ -615,24 +761,39 @@ struct MigrationLeg {
  *
  * \param model The model.
  * \param thickness The interface width.
- * \param delta_t The signed temperature contrast.
+ * \param delta_t The signed temperature contrast (the sine form) or, for the
+ *        ramp form, the sine-equivalent contrast: the ramp's `grad_temp` is
+ *        set to `delta_t/2`, which is the sine leg's own CENTRE slope
+ *        (`pi delta_t/Ly` at `Ly = 2 pi`), so the two legs differ in the
+ *        loading shape and not in the centre gradient. At the stock
+ *        `delta_t = 0.1` that puts the ramp's pole-to-pole contrast at
+ *        `2 R grad_temp = 0.1` against the sine's `0.1 sin(1) = 0.0842`.
  * \param dealias Whether the solver's 2/3-rule filter is on (the default; the
  *        resolution control runs it off).
  * \param measure_source Whether to accumulate the source for the bookkeeping
  *        check (false for the control legs whose rate is not checked).
  * \param n Grid points along each axis (the stock gate's 256; the refined
  *        filter control's 512).
+ * \param profile The frozen initial temperature profile: the M-c sine (the
+ *        default, and every pinned leg's form) or the section-5 ramp.
  * \return The measured leg.
  */
 MigrationLeg run_leg(const alouette::PoreMigration& model, double thickness,
                      double delta_t, bool dealias = true,
-                     bool measure_source = true, int n = kN) {
+                     bool measure_source = true, int n = kN,
+                     alouette::PoreMigration::TemperatureProfile profile =
+                         alouette::PoreMigration::TemperatureProfile::Sine) {
   const alouette::SpectralGrid grid(n, n, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
   solver.set_dealiasing(dealias);
   fill_pore(solver.field(0), solver.grid(), thickness, kRadius);
-  fill_temperature(solver.field(1), solver.grid(), model.params().temp_ref,
-                   delta_t);
+  if (profile == alouette::PoreMigration::TemperatureProfile::Ramp) {
+    fill_temperature_ramp(solver.field(1), solver.grid(), model.params(),
+                          0.5 * delta_t);
+  } else {
+    fill_temperature(solver.field(1), solver.grid(), model.params().temp_ref,
+                     delta_t);
+  }
   for (int j = 0; j < solver.field(2).extent(1); ++j) {
     for (int i = 0; i < solver.field(2).extent(0); ++i) {
       solver.field(2).host(i, j) =
@@ -1138,6 +1299,336 @@ void gate_refined_filter() {
   std::printf("\n");
 }
 
+/**
+ * \brief Tolerance of the ramp's sampled spectral-derivative peak against the
+ *        profile's own analytic peak.
+ *
+ * The pin is "no seam spike". The sampled profile is C^2 (the smoothstep has
+ * `W(0) = 0` and `W(1) = 1`, with `W' = W'' = 0` at both ends), so its spectral
+ * derivative at 256 points reproduces the analytic profile to the
+ * discretisation error, far below 1% at this collar width; a sawtooth seam
+ * would instead measure `O(N) grad_temp` (256x here), so 1% keeps two decades
+ * of teeth. MEASURED at the writing of this gate: 6.0e-7 relative (the
+ * spectral peak 1.5282252 against the analytic 1.5282261, at `Ly = 2 pi`,
+ * `R = 1`).
+ */
+constexpr double kSpectralPeakTol = 1.0e-2;
+/**
+ * \brief Bound on `|dT0/dy|` AT the periodic seam node, relative to
+ *        `grad_temp`.
+ *
+ * The RAMP has `T0'(0) = T0'(Ly) = 0` exactly; a sawtooth would put the
+ * whole jump there. (The SINE's seam derivative is `+grad_temp`, not zero, so
+ * only the ramp is measured against this bound; the sine's own smoothness pin
+ * is its analytic peak, below.) MEASURED for the ramp at 256^2: 1.13e-5
+ * `grad_temp` (the sampled C^2 profile's spectral derivative at its own
+ * maximum, i.e. the interpolation error of the collar, not a seam artifact),
+ * so 1e-3 leaves two decades above the measurement and five below a
+ * sawtooth's `O(N) grad_temp` spike.
+ */
+constexpr double kSeamSlopeTol = 1.0e-3;
+/**
+ * \brief Bound on the sampled spectral derivative's deviation from
+ *        `-grad_temp` INSIDE the pore, relative to `grad_temp`.
+ *
+ * The ramp is exactly linear there, so the discretised loading is the
+ * imposed one; the tolerance covers the spectral interpolation of the
+ * (C^2, but third-derivative-discontinuous) join at the pore face.
+ * MEASURED: 9.0e-6.
+ */
+constexpr double kPoreSlopeTol = 1.0e-3;
+
+/**
+ * \brief The ramp profile's identities, and one migration leg with the ramp
+ *        `T0`.
+ *
+ * WHY THIS GATE EXISTS. The oracle advice pass (DESIGN section 11 item 10,
+ * 2026-11-11) measured the sine's LOADING shortfall: at the SI set it gives
+ * 3.183 K pole-to-pole across the pore against the reference ramp's
+ * `2 R grad_temp = 5 K`, i.e. ~36% less driving contrast in `psi` units at
+ * `d psi_eq/dT = 0.1439`. The sine is one spectral mode and carries no seam
+ * artifact; the section-5 ramp reproduces the reference's loading exactly and
+ * needs the blend to stay periodic. Neither replaces the other: the sine stays
+ * the pinned default of every other gate and of the example.
+ *
+ * (a) THE IDENTITIES, at the nondim set's own `Ly = 2 pi`, `R = 1`,
+ * `grad_temp = 1` (all from the model's `initial_temperature`, the helper the
+ * CLI builds field 1 with):
+ *
+ *   - the ramp's pole-to-pole contrast `T0(Ly/2 - R) - T0(Ly/2 + R)` is
+ *     `2 R grad_temp` to roundoff -- the LOADING statement;
+ *   - the sine's pole-to-pole (`grad_temp Ly/pi sin(2 pi R/Ly)`) and both
+ *     `psi_eq` contrasts are RECORDED (they are the guidance for
+ *     `pore_migration.loading`'s documented table, not pins: they are exact
+ *     closed forms of the two helpers, and pinning one against the other
+ *     would only restate arithmetic);
+ *   - `T0(0) == T0(Ly)` to roundoff for both forms: exact periodicity;
+ *   - the SAMPLED mean of the ramp on the 256^2 gate grid equals `T_ref` to
+ *     roundoff: the construction is mirror-symmetric about the seam
+ *     (`T0(Ly - y) + T0(y) = 2 T_ref`), so the sample set pairs exactly and
+ *     the advertised mean identity is checked on the FIELD the CLI builds,
+ *     not only at helper points;
+ *   - the seam-smoothness pin: sample each profile on the 256^2 gate grid and
+ *     differentiate it SPECTRALLY (the backend's `i k_y uhat`). The sine's
+ *     analytic maximum is exactly `grad_temp`, so the literal
+ *     `max |dT0/dy| <= grad_temp (1 + 1e-9)` bound is checked on it. The ramp's
+ *     turnaround DOES exceed `grad_temp` at this geometry, but as a property
+ *     of THIS construction, not of periodic exact loading in general: returning
+ *     the ramp's whole drop over the collar width is an average return slope
+ *     `grad_temp R/(Ly/2 - R)`, only `0.467 grad_temp` at this gate's `R = 1`,
+ *     `Ly = 2 pi` (the width alone forbids nothing); at `R = Ly/4` the average
+ *     IS `grad_temp`, so the smoothstep's smooth endpoint transitions force the
+ *     overshoot. A `grad_temp` bound on the ramp would measure the
+ *     construction, not the seam, so the gate pins what each form actually
+ *     asserts: the imposed slope INSIDE the pore, THIS profile's global peak
+ *     against its own analytic derivative (a hand transcription of the
+ *     smoothstep's derivative, itself cross-checked against a central
+ *     difference of the helper), and the SEAM value separately against zero. A
+ *     sawtooth would fail the peak and the seam bound by two to five decades,
+ *     which is what these bounds are for.
+ *   - inside the pore the sampled spectral derivative reproduces
+ *     `-grad_temp` to the discretisation error: the loading identity survives
+ *     the discretisation, not only the helper's exact points.
+ *
+ * (b) THE MIGRATION LEG. The same stock nondim set, 256^2, `thickness = 0.15`,
+ * `dt = 1e-3` and the SAME 400-step window and steps-100..400 fit as G6's
+ * stock leg: no shorter, because the measured cost of the whole gate is 104 s
+ * serial (`TIMEOUT 900` has an 8.6x margin), and a shorter window would move
+ * the fitted velocity for no benefit. The ramp leg's `grad_temp` is set
+ * to `kDeltaT/2 = 0.05`, the sine leg's own centre slope, so the two legs
+ * differ in the loading SHAPE, not in the centre gradient. The ramp does NOT
+ * span the sine's range there: its excursion is `1.37984994 grad_temp`
+ * (`1.37984994 * 0.05 = 0.0689925`, so `T_ref +- 0.0689925` against the sine's
+ * `T_ref +- dT/2 = T_ref +- 0.05`). It still keeps the thermodynamics
+ * admissible (the nondim set's `grad_temp = 1` would put `T0 = 0` at the cold
+ * pore face and `-0.38` at the cold shoulder, and the model refuses a
+ * non-positive temperature -- the helper would be right and the run would
+ * die at step 1).
+ *
+ * The sine reference leg runs WITHOUT the source accumulation (it is a
+ * same-window direction reference; nothing checks or records its bookkeeping,
+ * and the accumulation doubles its transform count). The ramp leg carries the
+ * full pin set through `check_leg`: direction, transverse drift, mass
+ * bookkeeping. Its `v_y` is RECORDED, never banded around the sine's: the two
+ * legs impose different profiles, and a ratio band would be a
+ * window-and-profile choice made after the fact (the same reason the G6 rates
+ * are records). MEASURED at the writing of this gate: sine `v_y` = 7.292e-3,
+ * ramp `v_y` = 8.561e-3, ratio 1.174 -- 1.2% below the two profiles' pole-to-
+ * pole loading ratio 1.188, which is a consistency READOUT, not a pin.
+ */
+void gate_loading() {
+  std::printf("CASE pore_migration.loading\n");
+
+  const auto record_loading = [](const char* what, double value) {
+    char name[96];
+    std::snprintf(name, sizeof(name), "pore_migration.loading.%s", what);
+    gold::record(name, value);
+  };
+  const auto check_loading = [](const char* what, double computed,
+                                double reference, double tol) {
+    char name[96];
+    std::snprintf(name, sizeof(name), "pore_migration.loading.%s", what);
+    return gold::check(name, computed, reference, tol);
+  };
+  const auto check_loading_abs = [](const char* what, double computed,
+                                    double reference, double tol) {
+    char name[96];
+    std::snprintf(name, sizeof(name), "pore_migration.loading.%s", what);
+    return gold::check_abs(name, computed, reference, tol);
+  };
+  const auto check_loading_le = [](const char* what, double computed,
+                                   double limit) {
+    char name[96];
+    std::snprintf(name, sizeof(name), "pore_migration.loading.%s", what);
+    return gold::check_le(name, computed, limit);
+  };
+
+  using Profile = alouette::PoreMigration::TemperatureProfile;
+  const alouette::PoreMigrationParams base =
+      alouette::PoreMigration::nondim_parameters();
+  const alouette::PoreMigration model(base);
+  const double ly = kTwoPi;
+  const double radius = kRadius;
+  const double gradient = base.grad_temp;
+  const double half = 0.5 * ly;
+
+  record_loading("grid_points", static_cast<double>(kN));
+  record_loading("radius", radius);
+  record_loading("grad_temp", gradient);
+  record_loading("temp_ref", base.temp_ref);
+
+  // ---- (a) the profile identities ----------------------------------------
+  const double ramp_hot = alouette::PoreMigration::initial_temperature(
+      half - radius, ly, radius, base, Profile::Ramp);
+  const double ramp_cold = alouette::PoreMigration::initial_temperature(
+      half + radius, ly, radius, base, Profile::Ramp);
+  const double sine_hot = alouette::PoreMigration::initial_temperature(
+      half - radius, ly, radius, base, Profile::Sine);
+  const double sine_cold = alouette::PoreMigration::initial_temperature(
+      half + radius, ly, radius, base, Profile::Sine);
+  record_loading("ramp_pole_to_pole", ramp_hot - ramp_cold);
+  record_loading("sine_pole_to_pole", sine_hot - sine_cold);
+  record_loading("sine_over_ramp_loading",
+                 (sine_hot - sine_cold) / (ramp_hot - ramp_cold));
+  failures += check_loading("ramp_pole_to_pole_2RG", ramp_hot - ramp_cold,
+                            2.0 * radius * gradient, 1e-14);
+
+  // The psi_eq contrast each profile imposes across the pore: the same
+  // d psi_eq/dT (the model's own callable) times the profile's own contrast.
+  // |d psi_eq/dT| because the SIGN belongs to the migration gate's direction
+  // statement (it flips between the nondim and SI sets); this gate asks only
+  // how much driving the loading provides.
+  const double dpsi = model.dpsi_eq_dT(base.temp_ref);
+  record_loading("dpsi_eq_dT", dpsi);
+  record_loading("ramp_psi_contrast", std::abs(dpsi) * (ramp_hot - ramp_cold));
+  record_loading("sine_psi_contrast", std::abs(dpsi) * (sine_hot - sine_cold));
+  record_loading("ramp_over_sine_psi_contrast",
+                 (ramp_hot - ramp_cold) / (sine_hot - sine_cold));
+
+  // Exact periodicity: both forms return to T_ref at the seam.
+  failures += check_loading_abs(
+      "ramp_seam_continuity",
+      alouette::PoreMigration::initial_temperature(0.0, ly, radius, base,
+                                                   Profile::Ramp) -
+          alouette::PoreMigration::initial_temperature(ly, ly, radius, base,
+                                                       Profile::Ramp),
+      0.0, 1e-15 * base.temp_ref);
+  failures += check_loading_abs(
+      "sine_seam_continuity",
+      alouette::PoreMigration::initial_temperature(0.0, ly, radius, base,
+                                                   Profile::Sine) -
+          alouette::PoreMigration::initial_temperature(ly, ly, radius, base,
+                                                       Profile::Sine),
+      0.0, 1e-15 * base.temp_ref);
+
+  // The seam-smoothness pins on a 256^2 sampling of each profile.
+  const std::unique_ptr<alouette::FftBackend> fft =
+      alouette::make_heffte_backend_2d_r2c(kN, kN,
+                                           alouette::Runtime::mpi_comm());
+  alouette::SpectralGrid sgrid(kN, kN, ly, ly);
+  const std::array<int, 3> low = fft->inbox_low();
+  const std::array<int, 3> high = fft->inbox_high();
+  // Under r2c x is never split and the spectral box coincides with the real
+  // one, so the real offsets ARE the spectral offsets (the design note's
+  // invariant); the wavenumbers then read at the global mode.
+  sgrid.ox0 = low[0];
+  sgrid.oy0 = low[1];
+  const int lnx = high[0] - low[0] + 1;
+  const int lny = high[1] - low[1] + 1;
+  alouette::Field<double> t0("T0", lnx, lny);
+  alouette::Field<double> dt0("dT0_dy", lnx, lny);
+  const auto fill_profile = [&](Profile profile) {
+    for (int j = 0; j < lny; ++j) {
+      const double y = static_cast<double>(low[1] + j) * sgrid.dy;
+      const double value = alouette::PoreMigration::initial_temperature(
+          y, ly, radius, base, profile);
+      for (int i = 0; i < lnx; ++i) {
+        t0.host(i, j) = value;
+      }
+    }
+  };
+
+  fill_profile(Profile::Sine);
+  spectral_dy(sgrid, *fft, t0, dt0);
+  const double sine_peak = global_max_abs(dt0);
+  record_loading("sine_spectral_peak_slope", sine_peak);
+  record_loading("sine_spectral_peak_over_grad", sine_peak / gradient);
+  failures += check_loading_le("sine_spectral_peak_within_grad", sine_peak,
+                               gradient * (1.0 + 1e-9));
+
+  fill_profile(Profile::Ramp);
+  // The advertised mean identity, on the SAMPLED field the CLI lays down, not
+  // only at helper points: the construction is mirror-symmetric about the seam
+  // (`T0(Ly - y) + T0(y) = 2 T_ref`), so the periodic sample set pairs exactly
+  // and the mean is `T_ref` to the sampled field's roundoff. `1e-14 T_ref` is
+  // that roundoff bound (a 65536-value sum whose pairing leaves ~1e-16 per
+  // term), not a physical tolerance.
+  const double ramp_mean = global_mean(t0, sgrid);
+  record_loading("ramp_sampled_mean", ramp_mean);
+  failures += check_loading_abs("ramp_sampled_mean_is_temp_ref", ramp_mean,
+                                base.temp_ref, 1e-14 * base.temp_ref);
+  spectral_dy(sgrid, *fft, t0, dt0);
+  const double ramp_peak = global_max_abs(dt0);
+  const double ramp_peak_analytic =
+      ramp_peak_slope(ly, radius, gradient, /*samples=*/200000);
+  const double ramp_peak_numeric =
+      ramp_peak_slope_numeric(base, ly, radius, 20000);
+  record_loading("ramp_spectral_peak_slope", ramp_peak);
+  record_loading("ramp_analytic_peak_slope", ramp_peak_analytic);
+  record_loading("ramp_numeric_peak_slope", ramp_peak_numeric);
+  record_loading("ramp_peak_over_grad", ramp_peak_analytic / gradient);
+  failures += check_loading("ramp_peak_slope_transcription", ramp_peak_numeric,
+                            ramp_peak_analytic, 1e-6);
+  failures += check_loading_le("ramp_spectral_peak_within_analytic", ramp_peak,
+                               ramp_peak_analytic * (1.0 + kSpectralPeakTol));
+
+  // The seam node of the RAMP: dT0/dy there is zero (the sine's seam slope is
+  // +grad_temp, so only the ramp is eligible for this bound), so the sampled
+  // derivative at the periodic identification must be zero too. A sawtooth
+  // concentrates the whole jump here.
+  double seam_local = 0.0;
+  if (low[1] == 0) {
+    seam_local = std::abs(dt0.host(0, 0));
+  }
+  double seam = 0.0;
+  MPI_Allreduce(&seam_local, &seam, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  record_loading("ramp_seam_slope", seam);
+  failures += check_loading_le("ramp_seam_slope_within", seam,
+                               kSeamSlopeTol * gradient);
+
+  // Inside the pore the sampled profile is the ramp itself.
+  double pore_local = 0.0;
+  for (int j = 0; j < lny; ++j) {
+    const double y = static_cast<double>(low[1] + j) * sgrid.dy;
+    if (std::abs(y - half) > radius - sgrid.dy) {
+      continue;
+    }
+    for (int i = 0; i < lnx; ++i) {
+      pore_local =
+          std::max(pore_local, std::abs(dt0.host(i, j) + gradient));
+    }
+  }
+  double pore = 0.0;
+  MPI_Allreduce(&pore_local, &pore, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  record_loading("ramp_pore_slope_deviation", pore);
+  failures += check_loading_le("ramp_pore_slope_within", pore,
+                               kPoreSlopeTol * gradient);
+
+  // ---- (b) the migration legs -------------------------------------------
+  alouette::PoreMigrationParams stock = base;
+  stock.thickness = kThickness;
+  const alouette::PoreMigration model_stock(stock);
+  const double i_interface = interface_integral(kThickness);
+  // The ramp leg's grad_temp is delta_t/2 (see run_leg): the sine leg's own
+  // centre slope, pi delta_t/Ly at Ly = 2 pi.
+  const double centre_gradient = -0.5 * kDeltaT;
+  record_loading("centre_gradient", centre_gradient);
+  const ReferenceVelocities reference = reference_velocities(
+      model_stock, kRadius, centre_gradient, i_interface);
+
+  const MigrationLeg sine = run_leg(model_stock, kThickness, kDeltaT,
+                                    /*dealias=*/true, /*measure_source=*/false);
+  const MigrationLeg ramp =
+      run_leg(model_stock, kThickness, kDeltaT, /*dealias=*/true,
+              /*measure_source=*/true, kN, Profile::Ramp);
+  record_loading("sine_vy", sine.vy);
+  record_loading("sine_vx", sine.vx);
+  record_loading("ramp_vy", ramp.vy);
+  record_loading("ramp_over_sine_vy", ramp.vy / sine.vy);
+
+  // The direction is the pin: the ramp must drive the pore the sine drives it
+  // (both toward the side where psi_eq is HIGHER, +y at the nondim set).
+  check_true(
+      "the ramp T0 drives the pore in the sine leg's direction (v_y same sign)",
+      (ramp.vy > 0.0) == (sine.vy > 0.0));
+  // The ramp leg carries the stock leg's whole pin set: the direction floor,
+  // the transverse drift and the mass bookkeeping. Its rate lines are
+  // RECORDS, like G6's (see check_leg).
+  check_leg(ramp, "loading_ramp", /*expected_positive_vy=*/true, reference);
+
+  std::printf("\n");
+}
+
 }  // namespace
 
 /**
@@ -1156,6 +1647,10 @@ static int run(const char* gate) {
     gate_refined_filter();
     ++ran;
   }
+  if (selected.empty() || selected == "loading") {
+    gate_loading();
+    ++ran;
+  }
   if (ran == 0) {
     std::fprintf(stderr, "unknown gate '%s'\n", gate);
     return 1;
@@ -1171,9 +1666,10 @@ static int run(const char* gate) {
 /**
  * \brief Test entry point.
  * \param argc Forwarded to alouette::Runtime::init; also the gate selector.
- * \param argv `argv[1]` selects the gate: `migration` (G6) or
- *        `refined_filter` (G6's refined-grid filter control); the default is
- *        all of them.
+ * \param argv `argv[1]` selects the gate: `migration` (G6), `refined_filter`
+ *        (G6's refined-grid filter control) or `loading` (the section-5 ramp
+ *        profile's identities and its migration leg); the default is all of
+ *        them.
  * \return 0 on success, non-zero if any check failed.
  */
 int main(int argc, char** argv) {

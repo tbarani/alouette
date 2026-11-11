@@ -344,6 +344,94 @@ class PoreMigration : public Model {
   static PoreMigrationParams nondim_parameters();
 
   /**
+   * \brief The forms of the frozen initial temperature profile `T0(y)`.
+   *
+   * Both are exactly periodic and seam-smooth; they differ in the LOADING
+   * they impose across the pore. `Sine` is the M-c default (one spectral
+   * mode, its pole-to-pole contrast over the pore is
+   * `grad_temp Ly/pi sin(2 pi R/Ly)`), `Ramp` is the linear-ramp alternative
+   * (slope exactly `-grad_temp` across the pore, pole-to-pole contrast
+   * exactly `2 R grad_temp`), built by `initial_temperature`.
+   */
+  enum class TemperatureProfile {
+    /// `T_ref - (dT/2) sin(2 pi (y - Ly/2)/Ly)` with `dT = grad_temp Ly/pi`:
+    /// the single sine the M-c drivers build, C-infinity and one spectral
+    /// mode, its CENTRE slope exactly `-grad_temp`.
+    Sine,
+    /// The periodic ramp: slope `-grad_temp` across the pore
+    /// (`|y - Ly/2| <= R`), turned around by a quintic smoothstep blend in
+    /// the outer solid collar so that `T0(0) = T0(Ly) = T_ref` and
+    /// `T0'(0) = T0'(Ly) = 0`.
+    Ramp
+  };
+
+  /**
+   * \brief The frozen initial temperature `T0(y)` of the two profile forms.
+   *
+   * `Sine` reproduces the M-c drivers' profile EXACTLY,
+   *
+   * \verbatim
+   *   T0(y) = T_ref - (dT/2) sin(2 pi (y - Ly/2)/Ly),  dT = grad_temp Ly/pi,
+   * \endverbatim
+   *
+   * so its centre slope is `-grad_temp` and its maximum `|dT0/dy|` is exactly
+   * `grad_temp` (one Fourier mode: the spectral derivative carries no seam
+   * artifact, and no value exceeds the centre value).
+   *
+   * `Ramp` is the alternative loading the design note's section 5 blend
+   * describes: linear with slope `-grad_temp` across the pore
+   * (`|y - Ly/2| <= R`), then blended toward `T_ref` over the outer solid
+   * collar by the quintic smoothstep `W(s) = 6 s^5 - 15 s^4 + 10 s^3`:
+   *
+   * \verbatim
+   *   T0(y) = T_ref - grad_temp (y - Ly/2) (1 - W(s)),
+   *   s = (|y - Ly/2| - R)/(Ly/2 - R)  in [0, 1],
+   * \endverbatim
+   *
+   * with `W = 0` (the pure ramp) inside the pore and `W = 1` at the seam.
+   * The construction has four exact properties:
+   *
+   * - pole-to-pole across the pore faces `y = Ly/2 +- R`:
+   *   `T0(Ly/2 - R) - T0(Ly/2 + R) = 2 R grad_temp` exactly (the linear
+   *   segment's contrast), which is the LOADING the sine under-delivers;
+   * - `T0(0) = T0(Ly) = T_ref` exactly, and the seam slope `dT0/dy` is zero
+   *   there: the seam is a STATIONARY CROSSING of `T_ref` (the profile passes
+   *   through it with zero slope, from above on the hot side to below on the
+   *   cold side), not an extremum; the smoothstep joins the seam C^2, so the
+   *   profile is C^2 across the periodic identification;
+   * - the mean over the period is exactly `T_ref`: the blend is
+   *   mirror-symmetric about the seam, `T0(Ly - y) + T0(y) = 2 T_ref`;
+   * - the turnaround overshoots the imposed slope: returning the ramp's whole
+   *   drop over the collar width is an average return slope
+   *   `grad_temp R/(Ly/2 - R)` (`0.467 grad_temp` at the
+   *   `pore_migration.loading` gate's `R = 1`, `Ly = 2 pi`, where the width
+   *   alone forbids no profile below `grad_temp`; at the drivers' default
+   *   `R = Ly/4` the average IS `grad_temp`, and the smoothstep's smooth
+   *   endpoint transitions do force the overshoot), so `max |dT0/dy|` is O(1)
+   *   times `grad_temp`, recorded, never O(N): `1.528 grad_temp` at the
+   *   gate's `R = 1` box and `2.46 grad_temp` at `R = Ly/4`. The smoothstep's
+   *   continuity is what the gate's spectral-derivative pin measures.
+   *
+   * The outer collar must be positive (`radius < ly/2`); the drivers'
+   * collar rule (`2 R <= min(Lx, Ly)/2`) is stronger and keeps it at least
+   * `radius` wide.
+   *
+   * \param y The coordinate along the gradient [m or non-dimensional].
+   * \param ly The period length along `y`.
+   * \param radius The pore radius `R` (the linear segment's half-width).
+   * \param params The model parameters (`temp_ref`, `grad_temp`).
+   * \param profile The profile form.
+   * \return `T0(y)`.
+   * \throws std::invalid_argument If `ly` is not positive and finite, if `y`
+   *         is not finite, or, for `Ramp`, if `radius` is not positive and
+   *         finite or `radius >= ly/2` (an empty outer collar leaves the
+   *         blend undefined).
+   */
+  static double initial_temperature(double y, double ly, double radius,
+                                    const PoreMigrationParams& params,
+                                    TemperatureProfile profile);
+
+  /**
    * \brief Number of non-conserved fields.
    * \return 2: the order parameter `phi` and the temperature `T`.
    */

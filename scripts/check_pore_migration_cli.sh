@@ -227,4 +227,45 @@ fi
 grep -q "center_x" run_geom.log
 grep -q "collar" run_geom.log
 
-echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, the evolving-T smoke reader-verified and finite, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2)"
+# --- the ramp-profile centre refusal ----------------------------------------
+# The ramp T0 is built about Ly/2 (PoreMigration::initial_temperature has no
+# centre argument), so an off-centre pore would see the collar's turnaround
+# rather than the advertised 2 R grad_temp loading. The pair is a config error
+# (exit 2, the reason on stderr); the centred ramp is the legal configuration
+# and must still run.
+cat > cfg_ramp_off.json <<EOF
+{
+  "nx": 64, "ny": 128,
+  "lx": ${LX}, "ly": ${LY},
+  "radius": 5.0e-6, "thickness": 2.0e-6,
+  "center_y": 1.5e-5, "t_profile": "ramp",
+  "temp_ref": 2000.0, "grad_temp": 1.0e5,
+  "steps": 1, "dt": 1.0e-12, "substeps": 4, "snapshot_every": 0
+}
+EOF
+STATUS=0
+"$CLI" pore_migration_run --params cfg_ramp_off.json --out out_ramp_off \
+    > run_ramp_off.log 2>&1 || STATUS=$?
+if [ "$STATUS" -ne 2 ]; then
+  echo "FAIL: an off-centre ramp exited $STATUS, expected 2"
+  exit 1
+fi
+grep -q "t_profile = \"ramp\" requires center_y" run_ramp_off.log
+grep -q "Ly/2" run_ramp_off.log
+
+cat > cfg_ramp.json <<EOF
+{
+  "nx": 64, "ny": 128,
+  "lx": ${LX}, "ly": ${LY},
+  "radius": 5.0e-6, "thickness": 2.0e-6,
+  "t_profile": "ramp",
+  "temp_ref": 2000.0, "grad_temp": 1.0e5,
+  "steps": 1, "dt": 1.0e-12, "substeps": 4, "snapshot_every": 0
+}
+EOF
+"$CLI" pore_migration_run --params cfg_ramp.json --out out_ramp \
+    > run_ramp.log 2>&1
+grep -q "^alouette pore_migration_run: grid=64x128" run_ramp.log
+grep -q "^  T profile       = ramp:" run_ramp.log
+
+echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, the evolving-T smoke reader-verified and finite, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2, off-centre ramp refused with exit 2 and a centred ramp runs)"
