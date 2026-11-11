@@ -1172,6 +1172,44 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_SOURCE_DIR})
   set_tests_properties(examples.python_smoke PROPERTIES TIMEOUT 600)
 
+  # pore_migration.morphology_example: the PYTHON-ONLY example
+  # (examples/17_pore_morphology has no C++ program) end to end. The driver
+  # runs the example for the three shape presets on the design note's tiny
+  # config in isolated scratch dirs, then checks the exit code, the three
+  # frames and three CSV rows, the pinned CSV schema, the monotone times, the
+  # eight arrays through the REAL VTK reader (scripts/verify_vti.sh) and the
+  # moment ordering. The same file is the analytic unittest module (its
+  # __main__ branch is this driver; unittest discovery only sees the pure
+  # geometry/morphology TestCases).
+  add_test(NAME pore_migration.morphology_example
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "OMP_NUM_THREADS=1"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/test_pore_morphology_example.py)
+  set_tests_properties(pore_migration.morphology_example PROPERTIES
+    TIMEOUT 60)
+
+  # pore_migration.morphology_failure_2: the rank-0 FAILURE-PATH regression
+  # under np = 2 (ora-8). A diagnostic failure (a degenerate mask) or an
+  # unwritable CSV on rank 0 must terminate BOTH ranks promptly through the
+  # collective provider refusal, never strand the peers in the next
+  # collective. The driver shells out to mpirun itself (argv[1] is the
+  # launcher, the m8.checkpoint_from_python pattern), and its own deadline
+  # turns a stranded rank into a FAIL instead of a hung entry; the mpi label
+  # keeps the launch out of the concurrent serial bulk.
+  if(MPIEXEC_EXECUTABLE)
+    add_test(NAME pore_migration.morphology_failure_2
+      COMMAND ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "OMP_NUM_THREADS=1"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/test_pore_morphology_example.py
+              failure-mpi ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(pore_migration.morphology_failure_2 PROPERTIES
+      TIMEOUT 120 LABELS mpi)
+  endif()
+
   # --- the voxel-input Python gates (DESIGN_VOXEL_INPUT.md sec 10) -----------
   # voxel.python_binding: the whole bound contract at np=1 (owned-copy vs
   # live-view proofs, every refusal, the laminate pipeline to the pinned

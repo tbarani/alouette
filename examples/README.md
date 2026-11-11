@@ -58,6 +58,7 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline: `lambda*(t)` and `C*` from the same snapshots, the composite-voxel laminate rule, and the two-run checkpoint form | `effective_properties.py` |
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget, the honest mapping to the SLOTH test1 reference | `fission_gas.py` |
 | 16 | [pore_migration](16_pore_migration/README.md) | `PoreMigration` (hand-written) | thermally driven pore migration in SI: a frozen periodic `T0(y)`, the periodisation of Dirichlet boundary data, derived `psi`/`mu`/`rho_eq`/`chi`/`M_psi`, and the pore centroid against `v*` | `pore_migration.py` |
+| 17 | [pore_morphology](17_pore_morphology/README.md) | `PoreMigration` (hand-written) | the pore SHAPE: a signed-distance elliptical IC, the covariance semi-axes and a diffuse-interface perimeter in a CSV, and the single-pore collar rule; Python-only (no C++ program) | `pore_morphology.py` (the example itself) |
 
 ## Build and run
 
@@ -95,7 +96,10 @@ written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
 
 Every C++ example has a Python mirror (`<name>.py` in the same directory) that
 reproduces the same workflow through the `alouette` module, same model, grid,
-dt and printed diagnostics. Two qualification notes. (`12_thermal_cell`'s
+dt and printed diagnostics. Two examples are **Python-only** and have no C++
+program: `11_python_bindings` (the binding tour) and `17_pore_morphology` (the
+shape diagnostics, whose subject is numpy reductions and a CSV); for those the
+script IS the example. Three qualification notes. (`12_thermal_cell`'s
 mirror prints the physics but writes no frame: the Python `OutputSeries` binds
 Solver fields, and the cell is not a Solver, the mirror's header says why.
 `13_mechanics_cell` has no mirror yet: it is **deferred by design note D14**
