@@ -1161,15 +1161,34 @@ differs from the frozen-`T` run's once the gas equilibrates. The M-c pins stay
    the production 320 x 640 for its default 40 steps, which run clean (measured: `mean phi`
    `0.80345` at `t = 4e-11 s`, 78 s serial). A square grid is still available as a JSON
    override; it needs a shorter window, not a smaller `dt`.
-10. **The coupled-held-ends run needs a geometry hook, and a formulation decision.** The
-    E form is conduction-only because the model cannot form
+10. **The coupled-held-ends run: DEFERRED, with the narrowed rationale (oracle advice,
+    2026-11-11, ora-2).** The E form is conduction-only because the model cannot form
     `Theta = T_periodic - imposed_gradient (y - Ly/2)` in the density path (no coordinates;
-    only `source()` sees the grid). A coupled run with a held gradient — the full faith of
-    SLOTH's Dirichlet ends — would need the solver to hand the model its local coordinates
-    once (a `set_geometry`-style hook, the `set_mpi_comm` precedent, one integrator call
-    site). The oracle's design review adds the deeper half: an affine physical temperature
-    with temperature-dependent thermodynamics makes the material coefficients and the
-    thermodynamic state fail to match periodically across the seam, so the periodic coupled
-    problem needs a FORMULATION decision, not just plumbing. Recorded, not built; the
-    free-mean form is the coupled default, and its gas-equilibration behaviour is stated in
-    §10's M-d record.
+    only `source()` sees the grid). The advice pass narrowed the recorded concern: evolved
+    fields (phi, T_periodic, rho) are periodic by construction, and the only non-periodic
+    objects under an affine `Theta` are POINTWISE coefficients (`psi_eq(Theta)`,
+    `rho_v_eq(Theta)`), which are never FFT-differentiated — the `psi` gradient is built by
+    the chain rule from the evolved fields, so there is no Gibbs-ringed temperature gradient.
+    The one genuine seam hazard is the flux divergence across the periodic identification,
+    but the pure-solid collar has `M_psi = 0` and `p' = 0`, so a potential jump there is
+    dynamically irrelevant to transport. What remains UNPROVED is therefore not the existence
+    of non-periodic pointwise coefficients but the SEAM'S INFLUENCE and the equivalence to
+    the intended boundary problem. The decisive deferral argument is the time window, not the
+    formulation: the demonstrated SI window is `4e-11 s`, about 3500x shorter than one gas
+    diffusion time across the pore (`Fo_g ~ 2.8e-4` at that time), so a held-ends run could
+    not demonstrate the gas-relaxed migration physics that motivates the extension anyway; the
+    fixed-time IC-transient refusal (§11 item 9) is the larger obstacle and more interface
+    resolution is the known lever. Two further findings from the advice pass belong here:
+    the free-mean form already reproduces the coupled EQUATIONS, but the sine IC does not
+    reproduce test1's quantitative thermal LOADING (3.18 K pole-to-pole against the reference
+    ramp's 5 K, i.e. ~36% less driving contrast in `psi` units at `dpsi_eq/dT = 0.1439`) — a
+    smooth periodic ramp turned around inside the solid collar (the §5 blend) fixes the
+    loading without any hook. IF the hook is ever built: a small caller-owned layout
+    descriptor (origin, spacing, global lengths, the rank's local origin — NOT a coordinate
+    field, and NOT a solver-plumbed setter, since the solver borrows `const Model&`), 2D
+    y-directed only, with the `psi_T E` flux term and every thermodynamic temperature argument
+    updated together; the convincing gate is a seam-isolation comparison against a smooth
+    periodic profile matching the affine one through the pore, with a pre-registered error
+    budget (proposed: 1% of the imposed potential contrast, 5% of the migration velocity),
+    plus np 1/2/4 — migration direction alone cannot detect a consistently wrong seam
+    treatment.
