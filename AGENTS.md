@@ -59,8 +59,12 @@ in `docs/AUDIT_2026-11-09_RESOLUTION.md` and archived in
 (commits `1d27baf`..`8df2ba7`, 13 `pore_migration.*` entries) the default tree
 is **217/217** at `8df2ba7` (the MGIS tree has not been re-run since; do not
 quote a number for it). After M-d (2026-11-11, the 9 new thermal entries, 22
-`pore_migration.*` in all) the default tree is **226/226** (154 serial + 72 mpi,
-12m20s; the MGIS tree still not re-run — do not quote a number for it).
+`pore_migration.*` in all) the default tree was **226/226** (154 serial + 72 mpi,
+12m20s). After the pore campaign (phases 1-4, 2026-11-11, 33 `pore_migration.*`
+entries: refined filter leg, SI window scan, ramp loading gate, and the affine
+held-gradient mode) the default tree is **237/237** (158 serial + 79 mpi, 42m13s)
+and the MGIS tree — re-run after the port for the first time — is **249/249**
+(166 serial + 83 mpi, 44m09s), both measured at `22cf3cc`.
 
 - **2026-11-09: the FFT backend default is r2c** (the Hermitian half spectrum,
   `docs/DESIGN_R2C.md`, commits `b88e7be` + `ba0291b`). `FftKind::R2C` halves the spectral
@@ -1426,7 +1430,14 @@ maps it.
   causality), independent of `dt` and substep count — not a step bound, and substepping does
   not widen the window. SLOTH's reference runs implicit Newton at `dt = 1e-9 s`, so the
   integrators legitimately differ; do not "fix" this by adding substeps. The example is a
-  machinery demonstration, not a validation.
+  machinery demonstration, not a validation. **No production SI migration rate was
+   established within the tested budget**: the vapour species settling time is
+   `R^2/(xi D_v) = 6.25e-7 s`; the finest scan (600x1200, `eps/dx = 6`) remained healthy
+   but was CENSORED at `4e-10 s` (6.4e-4 of the species time, ~1563x short) — this does
+   not establish that a longer refined run would fail. Separately, the 512^2
+   `pore_migration.refined_filter` gate re-established the unconditional 2% dealias band
+   (measured 7.5e-8) at `eps/dx = 12.22`, closing the coarse-grid retraction of the design
+   note's item 9.
 - **Linearisation facts** (pinned): the fixed-`rho` self-relaxation at the gas well is
   `-220.74` (the restoring sign pin); the coupled `N_phi = 0` equilibrium has trace
   `+393.60` — a nonhyperbolic unstable equilibrium that is a property of the faithful

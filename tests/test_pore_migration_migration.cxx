@@ -129,8 +129,8 @@
 //     finite-R Laplace expansion past the monopole. It is a scaling argument
 //     with the right normalisation, not a second-order-accurate solution.
 //
-// With the corrected `I = 2/(3 eps)` the measured ratio is 0.559 (stock) and
-// -0.523 (hotside, signed): the latter outside the `[0.01, 0.5]` band an
+// With the corrected `I = 2/(3 eps)` the pre-fix-10 binary measured 0.559 (stock) and
+// -0.523 (hotside, signed) [historical record; the committed gate records 0.43237 / -0.21528]: the latter outside the `[0.01, 0.5]` band an
 // earlier revision printed (and that band had itself been calibrated against
 // the unnormalised reference, 8.78x too large at `eps = 0.15`, since it omitted
 // `I = 4.444` and put a length where `I/R` belongs). A band re-chosen around the
