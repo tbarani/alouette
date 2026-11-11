@@ -567,14 +567,29 @@ endforeach()
 # pre-registered band in the KINETIC-limited velocity from the model's own
 # callables (the diffusion-limited v* is 200x away here; the test header and
 # DESIGN section 9 record why), and the transverse drift is a machine-level
-# bound. Serial: 400 steps, no MPI.
+# bound. The `migration` ctest entry selects that gate explicitly so the
+# refined-grid control below does not add to its runtime.
 add_executable(test_pore_migration_migration test_pore_migration_migration.cxx)
 target_link_libraries(test_pore_migration_migration PRIVATE alouette_core)
 add_dependencies(test_pore_migration_migration alouette_core)
 target_include_directories(test_pore_migration_migration PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME pore_migration.migration COMMAND test_pore_migration_migration)
+add_test(NAME pore_migration.migration COMMAND test_pore_migration_migration
+         migration)
 set_tests_properties(pore_migration.migration PROPERTIES TIMEOUT 600)
+
+# G6's refined-grid filter control (DESIGN section 11 item 9): exactly the
+# stock leg above, at 512^2 (eps/dx = 12.22) on the same 2 pi box, run twice --
+# the 2/3 filter ON and OFF -- so the original 2% dealias-sensitivity band is
+# re-tested at the resolution that can support it. np = 4 is for WALL TIME (the
+# migration path's np-invariance is pore_migration.rank_invariance's job); the
+# r2c rank ceiling at 512^2 is min(512, 257) = 257, so np = 4 is legal. One
+# entry, not a fixture trio: both filter settings run inside one mpirun.
+add_test(NAME pore_migration.refined_filter
+  COMMAND ${ALOUETTE_MPIRUN} -np 4
+          $<TARGET_FILE:test_pore_migration_migration> refined_filter)
+set_tests_properties(pore_migration.refined_filter PROPERTIES
+  TIMEOUT 2400 LABELS mpi)
 
 # The equation-transformation gate (fix-9): the concentration source and the
 # flux hook must compose to the reference's POTENTIAL equation pointwise on a

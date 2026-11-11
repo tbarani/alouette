@@ -174,12 +174,34 @@
 //     15.3% sits a factor 3.3 inside it.
 //
 // The sub-percent claim is not abandoned, it is deferred to a resolution that
-// can support it. A refined grid at eps/dx ~ 12 (512^2 at `thickness = 0.15`)
-// is where section 11 item 9 would re-establish it; no run at that resolution
-// exists yet, and the older pair (17% at eps/dx = 3.05, 0.22% at 6.11) was
-// measured under the incomplete coefficient, so its trend is NOT extrapolated
-// here. The refined-grid leg is this control's open item, recorded rather than
-// assumed.
+// can support it, and that resolution was then measured.
+//
+// FACT 4: AT eps/dx = 12.22 THE FILTER IS INERT ON THIS OBSERVABLE, SO THE 2%
+// BAND IS RE-ESTABLISHED. `gate_refined_filter` (ctest
+// `pore_migration.refined_filter`, np = 4) runs BOTH filter settings of the
+// stock leg at 512^2 -- same thickness, same R, same dT = +0.1, same dt, same
+// 400 steps and steps-100..400 window, only the resolution moved -- and
+// MEASURED `v_y` = 0.00840603711 with the 2/3 filter ON against
+// 0.00840603774 with it OFF: a relative sensitivity of 7.50e-8, five decades
+// inside the pre-registered 2%. The two legs are NOT accidentally the same run:
+// `mean_rho_drift` differs by 1.0e-7 relative between them, so the filter does
+// move the trajectory. The `psi_departure` maxima differ much more (0.188 vs
+// 0.143) and COEXIST with the negligible measured velocity sensitivity; the
+// diagnostic is a global maximum that records neither its location nor the local
+// mobility, so no causality is claimed for that difference. What changed between
+// 6.11 and 12.22 is the interface's spectral tail above the 2/3 cut, which is
+// what the 15.3% measurement at 256^2 was amplifying; the gate records the pair
+// of numbers and does not claim an error law between them (the 17% at
+// eps/dx = 3.05 was measured under the incomplete coefficient, so it is not
+// comparable).
+//
+// The refined leg therefore CHECKS section 11 item 9's original 2% band at the
+// grid that can support it, UNCONDITIONALLY: a sensitivity above 2% FAILS the
+// gate (gold::check_le) and reopens the item, which stays open until a reviewed
+// change to this gate. There is no runtime fallback (an earlier revision let a
+// miss pass on the 50% order-of-magnitude pin); the
+// `FILTER_BAND_NOT_REESTABLISHED` print is a diagnostic emitted AFTER the
+// failure is recorded and cannot turn it into a pass.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -196,6 +218,21 @@ constexpr int kDim = 2;
 
 /// Grid points along each axis (the spec's 256^2).
 constexpr int kN = 256;
+/**
+ * Grid points of the refined filter control (512^2 at `thickness = 0.15`, i.e.
+ * `eps/dx = 12.22`): the resolution DESIGN section 11 item 9 deferred the
+ * sub-percent dealias claim to.
+ */
+constexpr int kRefinedN = 512;
+/**
+ * The pre-registered dealias-sensitivity band the refined leg CHECKS.
+ *
+ * Section 11 item 9's original 2% band, tested at the resolution that can
+ * support it. It is a HARD assertion: a miss FAILS the gate and reopens the
+ * item, and loosening it requires a reviewed code change, never a runtime
+ * fallback (a band re-chosen around an observation is not a check).
+ */
+constexpr double kRefinedFilterBand = 0.02;
 /// Interface width of the non-dimensional set, overridden (omega = 80).
 constexpr double kThickness = 0.15;
 /// Pore radius, in the units of the box (Lx = Ly = 2 pi).
@@ -582,13 +619,15 @@ struct MigrationLeg {
  * \param dealias Whether the solver's 2/3-rule filter is on (the default; the
  *        resolution control runs it off).
  * \param measure_source Whether to accumulate the source for the bookkeeping
- *        check (false for the control leg, whose rate is not checked either).
+ *        check (false for the control legs whose rate is not checked).
+ * \param n Grid points along each axis (the stock gate's 256; the refined
+ *        filter control's 512).
  * \return The measured leg.
  */
 MigrationLeg run_leg(const alouette::PoreMigration& model, double thickness,
                      double delta_t, bool dealias = true,
-                     bool measure_source = true) {
-  const alouette::SpectralGrid grid(kN, kN, kTwoPi, kTwoPi);
+                     bool measure_source = true, int n = kN) {
+  const alouette::SpectralGrid grid(n, n, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, kDt);
   solver.set_dealiasing(dealias);
   fill_pore(solver.field(0), solver.grid(), thickness, kRadius);
@@ -686,10 +725,10 @@ MigrationLeg run_leg(const alouette::PoreMigration& model, double thickness,
   leg.mean_rho_end = global_mean(solver.field(2), solver.grid());
 
   // The final state's departure from local equilibrium: the resolution
-  // diagnostic DESIGN section 11 item 9 asks for. It is dominated by the SOLID
-  // branch, where chi -> 1/a_s makes the inversion amplify a concentration
-  // error by up to 1e4; M_psi is exactly zero there (q(1) = 1), so it carries
-  // no flux.
+  // diagnostic DESIGN section 11 item 9 asks for. It is a GLOBAL maximum of
+  // |psi - psi_eq|; it records neither where the maximum sits nor the local
+  // mobility or flux there, so the gate records the number and interprets
+  // nothing from it.
   alouette::Field<double> deviation("psi_minus_psi_eq", nx, ny);
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
@@ -1019,6 +1058,86 @@ void gate_migration() {
   std::printf("\n");
 }
 
+// ---------------------------------------------------------------------------
+// G6, refined-grid filter control
+// ---------------------------------------------------------------------------
+/**
+ * \brief The stock G6 leg and the same leg with the 2/3 filter OFF, both at
+ *        512^2, where DESIGN section 11 item 9 deferred the sub-percent
+ *        dealias claim to.
+ *
+ * The fixture is EXACTLY the stock migration leg's: the non-dimensional
+ * coefficient set with `thickness = 0.15` on the `2 pi` box (`eps/dx = 12.22`,
+ * `R/eps = 6.7`), `dT = +0.1`, `dt = 1e-3`, 400 steps and the steps-100..400
+ * least-squares window. Only the resolution moves, so the sensitivity the two
+ * legs measure is a resolution statement and nothing else.
+ *
+ * The band this leg tests is section 11 item 9's ORIGINAL 2%, as a HARD
+ * assertion at this grid: a sensitivity above it FAILS the gate and reopens the
+ * item. There is no runtime fallback (the 256^2 control's 50%
+ * order-of-magnitude pin is NOT an alternative acceptance here), so relaxing the
+ * band requires a reviewed code change. `FILTER_BAND_NOT_REESTABLISHED` is a
+ * diagnostic printed after the failure is recorded.
+ */
+void gate_refined_filter() {
+  std::printf("CASE pore_migration.refined_filter\n");
+
+  const double dx = kTwoPi / static_cast<double>(kRefinedN);
+  record("refined_setup", "grid_points", static_cast<double>(kRefinedN));
+  record("refined_setup", "eps_over_dx", kThickness / dx);
+  record("refined_setup", "radius_over_eps", kRadius / kThickness);
+  record("refined_setup", "gradient_at_centre", -kPi * kDeltaT / kTwoPi);
+  record("refined_setup", "shortest_retained_wavelength_over_eps",
+         3.0 * dx / kThickness);
+
+  const alouette::PoreMigrationParams base =
+      alouette::PoreMigration::nondim_parameters();
+  alouette::PoreMigrationParams stock = base;
+  stock.thickness = kThickness;
+  const alouette::PoreMigration model_stock(stock);
+  const double centre_gradient = -kPi * kDeltaT / kTwoPi;
+  const ReferenceVelocities reference_stock = reference_velocities(
+      model_stock, kRadius, centre_gradient, interface_integral(kThickness));
+
+  // Both legs measure the source: the refined control carries the stock leg's
+  // mass-bookkeeping pin, and the source accumulation is what makes that pin
+  // comparable across the two filter settings.
+  const MigrationLeg on = run_leg(model_stock, kThickness, kDeltaT,
+                                  /*dealias=*/true, /*measure_source=*/true,
+                                  kRefinedN);
+  check_leg(on, "refined_stock", /*expected_positive_vy=*/true,
+            reference_stock);
+  const MigrationLeg off = run_leg(model_stock, kThickness, kDeltaT,
+                                   /*dealias=*/false, /*measure_source=*/true,
+                                   kRefinedN);
+  check_leg(off, "refined_no_filter", /*expected_positive_vy=*/true,
+            reference_stock);
+
+  const double sensitivity =
+      std::abs(off.vy - on.vy) / std::abs(on.vy);
+  gold::record("pore_migration.migration.refined_dealias_sensitivity_recorded",
+               sensitivity);
+
+  check_true(
+      "the refined migration direction is filter-independent (v_y keeps its "
+      "sign with the 2/3 filter off)",
+      (off.vy > 0.0) == (on.vy > 0.0));
+
+  // The pre-registered band, as a HARD assertion at this grid. A sensitivity
+  // above it FAILS the gate and reopens DESIGN section 11 item 9; relaxing the
+  // band requires a reviewed code change, never a runtime branch (an earlier
+  // revision fell back to the 256^2 control's 50% order-of-magnitude pin, which
+  // could turn a failure into a pass). The print is a diagnostic AFTER the
+  // failure is recorded and cannot affect the verdict.
+  failures += gold::check_le("pore_migration.migration.refined_dealias_band",
+                            sensitivity, kRefinedFilterBand);
+  if (sensitivity > kRefinedFilterBand) {
+    std::printf("FILTER_BAND_NOT_REESTABLISHED sens=%.6e\n", sensitivity);
+  }
+
+  std::printf("\n");
+}
+
 }  // namespace
 
 /**
@@ -1031,6 +1150,10 @@ static int run(const char* gate) {
   int ran = 0;
   if (selected.empty() || selected == "migration") {
     gate_migration();
+    ++ran;
+  }
+  if (selected.empty() || selected == "refined_filter") {
+    gate_refined_filter();
     ++ran;
   }
   if (ran == 0) {
@@ -1048,7 +1171,9 @@ static int run(const char* gate) {
 /**
  * \brief Test entry point.
  * \param argc Forwarded to alouette::Runtime::init; also the gate selector.
- * \param argv `argv[1]` selects the gate (default: the migration gate).
+ * \param argv `argv[1]` selects the gate: `migration` (G6) or
+ *        `refined_filter` (G6's refined-grid filter control); the default is
+ *        all of them.
  * \return 0 on success, non-zero if any check failed.
  */
 int main(int argc, char** argv) {
