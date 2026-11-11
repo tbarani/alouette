@@ -35,8 +35,8 @@ the OPTIONAL MFront/MGIS interface) is implemented and checked (see "M5 (elastic
 effective-properties pipeline) is implemented and checked (see "M6 (the pipeline)" below and
 `docs/DESIGN_M6_PIPELINE.md` §10). The pore-migration port (CEA's `PoroMigration`
 `tests/ThermalCoupling/2D_amr/test1`, a hand-written `PoreMigration` model) is implemented for
-M-a through M-c and oracle-reviewed (see "Pore migration" below and
-`docs/DESIGN_PORE_MIGRATION.md`); M-d (evolving temperature) is open. `ctest` is 188/188 in the default tree (the
+M-a through M-d and oracle-reviewed (see "Pore migration" below and
+`docs/DESIGN_PORE_MIGRATION.md`). `ctest` is 188/188 in the default tree (the
 two-phase default: the 135 base entries + the six M6 checks + the five 2026-10-18 audit-fix
 checks + the seven fission-gas checks (merged from `aagesen-uo2`) + the seven SLOTH-coupling
 checks, the S0 plumb pair `t.communicator_isolation`/`t.coordinated_refusal`, the S0 ABI pair
@@ -58,7 +58,9 @@ in `docs/AUDIT_2026-11-09_RESOLUTION.md` and archived in
 `docs/evidence/audit_2026-11-09/final_postfix/`. After the pore-migration port
 (commits `1d27baf`..`8df2ba7`, 13 `pore_migration.*` entries) the default tree
 is **217/217** at `8df2ba7` (the MGIS tree has not been re-run since; do not
-quote a number for it).
+quote a number for it). After M-d (2026-11-11, the 9 new thermal entries, 22
+`pore_migration.*` in all) the default tree is **226/226** (154 serial + 72 mpi,
+12m20s; the MGIS tree still not re-run — do not quote a number for it).
 
 - **2026-11-09: the FFT backend default is r2c** (the Hermitian half spectrum,
   `docs/DESIGN_R2C.md`, commits `b88e7be` + `ba0291b`). `FftKind::R2C` halves the spectral
@@ -1315,28 +1317,57 @@ five-seat council review (2026-10-19) found a live bug that five checks missed, 
 
 Hand-written `Model` class porting `PoroMigration/tests/ThermalCoupling/2D_amr/test1`
 (thermally driven UO2 pore migration, SI units). M-a..M-c implemented and oracle-reviewed
-(commits `1d27baf`, `2097308`, `d3de8b4`, `a4c6725`, `8df2ba7`; reviews ora-6/ora-7);
-**M-d (evolving temperature) is open**. The authority is `docs/DESIGN_PORE_MIGRATION.md`
-(§9 gate table, §11 open items); `docs/README.md` maps it.
+(commits `1d27baf`, `2097308`, `d3de8b4`, `a4c6725`, `8df2ba7`; reviews ora-6/ora-7).
+**M-d (transient temperature) is implemented and oracle-reviewed** (2026-11-11; the design
+review ora-1 in two rounds before any code moved, the implementation review ora-2): the `T`
+equation `c(phi) d_t T = div(k(phi)(grad T + E)) + dH xi rho_s_tilde p'(phi) d_t phi` with
+the clamped-`p` `k` (WITH the `xi` factor) and `c`, the reference split `A_T` = the
+diffusivity midpoint, the flux `J_T = (k/c)(grad T + E)` and the density correction
+`(F.grad c)/c^2` (the identity `div(F)/c = div(F/c) + (F.grad c)/c^2`); and the `rho`
+equation gains `(rho_T - theta_ref) d_t T` — the reference's `TemperatureTimePotential`
+(`theta_ref` transcribed verbatim from `ThetaPsi.hpp`; `rho_T = -T chi dpsi_dT` off the
+model's own inversion), the term the first M-d design draft MISSED and the oracle's design
+review caught. The `E` held-gradient form is CONDUCTION-ONLY: `imposed_gradient != 0` is
+refused unless `evolve_temperature` with `mobility == 0` and `diffusivity_vapor == 0`
+(the model cannot form `Theta = T_periodic - imposed_gradient (y - Ly/2)`, no coordinates
+in the density path); field 1 in that mode is `T_periodic` (a POSITIVE reference plus the
+periodic correction), and `rho` moves PASSIVELY through the thermal source (not
+suppressed; `mobility = 0` no longer implies frozen `rho`). The filtered discrete operator
+APPROXIMATES the continuum identity (measured residual, not claimed) and the stability
+proof is homogeneous-only (the heterogeneous evidence is the high-contrast transient leg).
+The authority is `docs/DESIGN_PORE_MIGRATION.md`
+(§9 gate table, §10's M-d record with every adjudication, §11 open items); `docs/README.md`
+maps it.
 
 - **Files**: `include/alouette/models/PoreMigration.h` + `src/models/PoreMigration.cxx`;
   CLI `pore_migration_run` (`src/cli/pore_migration_run.cxx`); Python `alouette.PoreMigration`
   (`src/python/pore_migration.cxx`); example `examples/16_pore_migration` (C++ + `.py` mirror);
-  gates `pore_migration.*` (13 entries: `constitutive` incl. the clamp block,
+  gates `pore_migration.*` (22 entries: `constitutive` incl. the clamp block,
   `kernel_vs_callable`, `psi_diffusion`, `conservation`, `equilibrium`, `linearisation`,
-  `migration`, `transform`, `rank_invariance_{1,2,4}`, `cli`, `si_stability`).
+  `migration`, `transform`, `rank_invariance_{1,2,4}`, `cli`, `si_stability`,
+  `thermal_smoke`, `thermal_kernel`, `thermal_scheme`, `conduction` (G5),
+  `thermal_bookkeeping`, `thermal_checkpoint`, `thermal_rank_invariance_{1,2,4}`).
   Run them with `ctest --test-dir build -R pore_migration --output-on-failure`.
-- **Fields**: `phi` (non-conserved), `T` (frozen in M-a..M-c, field 1 with `L=N=0`, a single
-  periodic sine carried as the IC), `rho` (conserved, flux-divergence hook). `psi` is
-  recovered algebraically (`psi_of`), never evolved.
+- **Fields**: `phi` (non-conserved), `T` (field 1: frozen by default with `L=N=0`, a single
+  periodic sine carried as the IC; with `evolve_temperature=true` it carries the M-d
+  conduction equation, and in held-gradient mode it is `T_periodic`, the positive reference
+  plus the periodic correction — never label it `Theta`), `rho` (conserved,
+  flux-divergence hook). `psi` is recovered algebraically (`psi_of`), never evolved.
 - **The faithful transform** (load-bearing; two review rounds got it wrong before it was
-  right): the reference evolves `C d_t psi + b d_t phi = div(M_psi grad psi)` with
-  `C = T chi`, `b = p' xi rhos_tilde`; the law is `rho = rho_eq + C (psi - psi_eq)`, so the
-  port evolves `d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi` where `rho_phi` is the
+  right): the reference evolves `C d_t psi + b d_t phi + theta_ref d_t T = div(M_psi grad psi)`
+  with `C = T chi`, `b = p' xi rhos_tilde` and `theta_ref` the reference's own approximate
+  `TemperatureTimePotential` coefficient (the `+theta_ref d_t T` half is M-d; the first
+  design draft missed it and the oracle's design review caught it); the law is
+  `rho = rho_eq + C (psi - psi_eq)`, so the
+  port evolves `d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi + (rho_T - theta_ref) d_t T`
+  where `rho_phi` is the
   FULL fixed-`psi` derivative `rho_eq_phi + C_phi (psi - psi_eq)`, exposed as the callable
   `PoreMigration::rho_phi(phi, rho, T)` with `dpsi_dphi = -rho_phi/(T chi)` (one source of
-  truth). The source's rate is the continuum one, `N[0] + M lambda lap(phi)` (N[0] omits the
-  Laplacian; it lives in the implicit symbol). `pore_migration.transform` reconstructs
+  truth), and `rho_T = -T chi dpsi_dT` is the same discipline off `dpsi_dT`. The source's
+  rates are the continuum ones, `N[0] + M lambda lap(phi)` for `phi` and the pointwise
+  `[k lap T + grad k.(grad T + E) + S_lat]/c` for `T` (a spatial discretisation discrepancy
+  on top of the D-2 lag, measured by `thermal_bookkeeping`). `pore_migration.transform`
+  reconstructs
   `d_t psi = dpsi_drho d_t rho + dpsi_dphi d_t phi` and pins the composition pointwise.
   Keeping `b` (not `rho_phi`) as the latent coefficient is the FAITHFUL choice: total `rho`
   is then not exactly conserved when `b != rho_phi`.

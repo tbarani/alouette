@@ -15,7 +15,16 @@ the FULL fixed-`psi` derivative `rho_phi = rho_eq_phi + C_phi (psi - psi_eq)`, e
 model's `rho_phi` callable; the `C_phi (psi - psi_eq)` term is not optional, and §11 item 9
 records what it moves. The ora-7 review of `a4c6725` accepted the implementation (the source is
 the exact faithful transform; transform gate residual 1e-16 relative) and its five
-documentation corrections are applied in this commit. M-d open. §9 is the gate table, §10 the file map and the milestone plan,
+documentation corrections are applied in this commit. **M-d (transient temperature) is
+implemented and oracle-reviewed (2026-11-11)**: the design review (ora-1, two rounds,
+APPROVE-WITH-CHANGES both times, every amendment folded before any code moved) and the
+implementation review (ora-2). The `T` equation carries the reference split, the flux hook
+and the latent source; the concentration equation gains the `(rho_T - theta_ref) d_t T`
+source of the reference's `TemperatureTimePotential` — the term the first M-d design draft
+MISSED and the design review caught; the `E` held-gradient form is conduction-only. The
+`pore_migration.*` family is 22 entries, all green, and the full default suite is 226/226
+(154 serial + 72 mpi) at the M-d close; G5's laminate slope ratio is measured at
+1.1e-7 relative against `k_s/k_g`. §9 is the gate table, §10 the file map and the milestone plan,
 §11 the open items.
 **Author:** Tommaso Barani.
 **Contract:** `AGENTS.md` ("adding a free energy is a JSON; adding a *kind* of PDE is a class
@@ -711,7 +720,7 @@ computed and reference numbers (`AGENTS.md`, "Gold samples").
 | **G2** `pore_migration.psi_diffusion` | M-a | the `rho` diffusion in the frozen-`phi` limit: the scheme's per-step factor against `R(k) = (1 - dt k^2 (D_eff - A))/(1 + dt k^2 A)`, then a `dt`-halving convergence leg, then the same step against the continuum at `dt/2` | the scheme's OWN amplification factor (same bookkeeping, `AGENTS.md`) and the analytic decay | `R(k)` at `1e-12`; the convergence ratio near 1 order; the continuum leg RECORDED as a gap and bounded two-sided (no mode anti-damps above 1) | **green** |
 | **G3** `pore_migration.conservation` | M-b | 100 steps of the coupled relaxation: the one-step identity `mean(rho)^{n+1} - mean(rho)^n = dt * mean(source)` with the flux term structurally zero; the integral of the source against `(rho_phi - b) * (phi^{n+1} - phi^n)` | the model's own bookkeeping (D-2's lagged rate), plus the structural `k = 0` property of the flux divergence | `1e-14` relative to the mean for the transported half; the source bookkeeping exact to the same order | **green** (2026-11-10, re-run post-fix-9: with the reference half disabled the flux divergence is the only surviving term, and the frozen-`phi` k = 0 drift is 0.0 over 100 steps; the coupled drift `-7.52e-5` is accounted for by the accumulated source `-7.5196e-5` to `1.5e-12` relative, and the source against `(rho_phi - b) Delta phi` agrees to `1.9e-5`) |
 | **G4** `pore_migration.equilibrium` | M-b | three legs: (i) a uniform state with `rho = rho_eq(phi,T)` and `psi = psi_eq(T)` does not move over 100 steps; (ii) a relaxed `tanh(2x/eps)` interface with `psi = psi_eq` does not drift; (iii) the relaxed profile's interface energy is sampled on 320 and 448 as a `GOLD` line | (i) the initial state; (ii) translation invariance + symmetry about `Ly/2` in a single 200-step window; (iii) the `sigma` derived in D-4 from the ported functional | (i) `1e-12` relative; (ii) drift and offset `<= 1e-13`; (iii) 2% at 320, tightened to 2e-3 at 448, the refinement trend asserted (448 error < 320 error), the two-grid spread recorded, and the value defended against D-4's `sigma` (the factor-2 slips of D-4 are the expected failure modes) | **green** (2026-11-10: the uniform state is bit-frozen; the laminate centroid drift is exactly `0` at the `1e-13` pin -- the first run's apparent `1.055e-6` shift was an unpaired-endpoint artifact of the centroid quadrature (the periodic seam node `gj == 0` weighted at `y = 0` instead of the trapezoidal `Ly/2`; fixed in `strip_centroid`, oracle-reviewed); the flux at `psi = psi_eq` is `4.0e-16`; the interface energy is `12.6146` at 320 (`3.8e-3`) and `12.5690` at 448 (`2.1e-4`) against `2 sigma Lx = 4 pi = 12.5664`) |
-| **G5** `pore_migration.conduction` | M-d | a frozen quasi-steady `T` across a two-phase slab, then across the pore: the slope ratio between the gas and the solid on either side of the interface | `k_s/k_g = 2.25/0.63 = 3.571`, from flux continuity `k_s grad T_s = k_g grad T_g` | 2 percent at the finest grid, with the convergence trend from the coarser grid recorded (the diffuse interface and the spectral discontinuity both contribute) | open |
+| **G5** `pore_migration.conduction` | M-d | three legs: (i) the laminate slope leg — the E-form steady state (`imposed_gradient` 0.05, the half-gas laminate, `thickness` 0.3, `cp` 2:1, `T_periodic = temp_ref`), the least-squares `Theta`-slopes over pure-phase windows plus the local physical-flux variation; (ii) the pore leg — the same measurement on the circular pore; (iii) the high-contrast transient (`cp` 27/1e-3, 40 steps at `dt` 0.01, finiteness and no-refusal only) | (i) flux continuity: the gas/solid slope ratio `k_s/k_g = 2.25/0.63 = 3.571`; (ii) NO pin — the isolated-inclusion gas-centre/far-field ratio is `2k_s/(k_s+k_g) = 1.5625` and periodic images alter it, so the measurement is a geometry-inclusive diagnostic, recorded (the pre-M-d row's 3.571 pore claim is corrected here, per the design review, not widened after the fact); (iii) none — `dt·A ~ 3.15` is not an asymptotic regime, the order evidence lives in `thermal_scheme` | (i) 2% at 256², 128² recorded, the refinement trend asserted above a noise floor; MEASURED 1.09e-7 relative (3.57142818056 vs 3.57142857; the review round moved the fitting windows to the pre-registered `>= 3 eps`, which moved the last digits), 361 settling steps, the doubled-time confirmation at 8x margin, flux variation 6.12e-6; (ii) recorded (ratio 1.806 measured through `x = Lx/2` — the first record's 1.372 was an x-averaged strip and its "pole" flux the domain's left edge, both corrected in the review round; pole/far flux mismatch 2.1e-1); (iii) bounded | **green** (2026-11-11) |
 | **G6** `pore_migration.migration` | M-c | three migration legs on 256^2 at `eps/dx = 6.11`: the non-dimensional set with `thickness = 0.15` at `dT = +0.1`, the same set at `dT = -0.1` (the parity control), and a leg whose `d psi_eq/dT` has the SI sign (`dH = 5 R T_ref`), plus the stock leg with the 2/3 filter switched OFF (the resolution control); plus `pore_migration.rank_invariance_{1,2,4}` (np 1/2/4 bit-exact, a small migration state) | the direction: toward the side where `psi_eq` is HIGHER, i.e. the hot face when `d psi_eq/dT > 0` (the SI set: `d psi_eq/dT = +0.1439`) and the COLD face at the nondim set, where `dH = R T_ref` makes `d psi_eq/dT(T_ref) = -1.5 R/T_ref` (small in magnitude, and NOT zero: the chain term does not vanish); the rate: `v*` from the model's own bookkeeping, and the gate's recorded `v_kin` (the Allen-Cahn series-resistance form WITH the translating-profile integral `I = 2/(3 eps)` -- a RECORDED signal, not a physical reference; see the paragraph after this table) | direction exact (a sign; the floor `1e-4` against the recorded `v_y`); `abs(v_x) <= 1e-12 Lx`; the flipped-gradient leg's parity `<= 1e-6`; the rate RECORDED, not banded (`gold::record` on `v_star`, `v_kin`, `kinetic_ratio`, `ratio_to_v_star`, `ratio_to_v_kin` and `vy_endpoint`: a window chosen after seeing the value is not a check); the mass bookkeeping `<= 1e-6` relative; and the filter-OFF leg's DIRECTION consistent with the stock leg's (same sign, and `abs(v_no_filter - v_stock) <= 0.5 abs(v_stock)` -- an order-of-magnitude pin; the sensitivity itself is RECORDED at 15.3%, its old 2% band RETRACTED, section 11 item 9) | **green** (2026-11-10, re-run post-fix-9: stock `v_y > 0`, i.e. toward the cold side, `v_x` at roundoff against the `1e-12 Lx` pin; the flipped leg's `v_y` mirror-symmetric to the parity tolerance; the SI-sign leg `v_y < 0`, toward the hot face. The rate is a RECORDED signal with the corrected `I = 2/(3 eps)` normalisation: the kinetic ratio is 1635 at the stock set (`v_kin = v*/1636`) and the measured `v_y/v_kin` is `0.559` (stock) and `-0.523` (hotside, signed), every one of them a `gold::record` line. The absolute `v_y` is a recorded GOLD value too, not a pin. The pore is not in a settled steady state: its area falls `3.156 -> 2.63` over the window (the Gibbs-Thomson drive `sigma/R` is 7x the gradient drive), so the gate pins signs and records the rate, not a plateau. `mean(rho)` moves by exactly the accumulated latent source (`+7.553e-6`, residual `3.8e-8` of it on the live state). At `eps/dx = 6.11` switching the 2/3 filter OFF moves `v_y` by `15.3%` under the faithful full-`rho_phi` source (`0.00729 -> 0.00841`; `0.22%` at HEAD under the fix-9 coefficient, `17%` at 128^2 `eps/dx = 3.05`), so the dealiasing is NOT a sub-percent effect here and the 2% band is RETRACTED: the control is a CHECK of the filter-independent DIRECTION and of order-of-magnitude agreement, with the sensitivity a `gold::record` line, not a design-time note) |
 | **G0-si** `pore_migration.si_stability` | M-c | a SMOKE / no-refusal gate, not a stability proof: the SI initial state (64 x 128, `R/eps = 2.5`, `eps/dx = eps/dy = 6.4`) evolved for 20 steps at `dt = 1e-11` with eight substeps, asserting no refusal, finite fields and `phi` in `[-0.05, 1.05]` | nothing physical: 20 steps at `dt = 1e-11` span `2e-10 s`, about `0.18` e-folds of the pre-fix-9 `8.78e8 s^-1` mode, so the window cannot tell a cured mode from a slow one. The stability claim comes from the corrected transformation (§11 item 9, fix-9), not from this gate | bounded, with the GOLD lines `phi in [-5.65e-4, 1.00054]` recorded | **green** (2026-11-10, as a finiteness/no-refusal smoke; pre-fix-9 record) |
 
@@ -889,11 +898,84 @@ authoritative ones):
 - **Rank invariance.** np 1/2/4: every field bit-exact against the np=1 anchor, the Lyapunov at
   `1e-12` (the `MPI_Allreduce` summation order), and the x axis never split (asserted).
 
-**M-d, transient temperature:** `tests/test_pore_migration_thermal.cxx` (G5), the `T` equation's
-symbols and flux on field 1, and the stability decision for `c(phi) dT/dt`. The flux form is the
-one to reach for (`J_T = k(phi) grad T`), with `A` from the reference split and `k(phi)`
-interpolated by `p`, which is the same interpolation that carries the
-`ThermalPhaseField` conductivity, so the machinery exists.
+**M-d, implemented (2026-11-11):**
+
+| file | content |
+|---|---|
+| `tests/test_pore_migration_thermal.cxx` | the five serial legs in one binary (`argv[1]` selects; default all): `kernel` (the G1 pattern on `N_1`, `J_T` and `N_2`'s thermal term — independent transcriptions, two fixtures, the drop-one-term teeth, the `theta_ref` dual-form pin, the `rho_T` finite difference at fixed `psi`), `scheme` (the G2 pattern at both phase diffusivities), `conduction` (G5: the laminate pin, the pore record, the high-contrast transient), `bookkeeping` (the weighted-heat drift, the latent isolation, the mean transformation residual), `checkpoint` (the evolving-`T` bit-identical continuation) |
+| `tests/test_pore_migration_thermal_rank_invariance.cxx` | np 1/2/4 with `evolve_temperature=true`: the field-1 flux indexing and the field-2 thermal source live under decomposition, the np=1 HDF5 anchor + the np=2/4 `memcmp`, and the ACTIVITY proof (`rho` moves by 1.4e-2 and `mean(rho)`'s move is accounted for by the accumulated source to 0.14% — positive coefficients alone do not prove the path runs) |
+| `tests/CMakeLists.txt` | the eight phase-2 entries plus phase 1's `thermal_smoke` |
+
+The equations (§2.2's field-1 block, now implemented):
+
+```text
+c(phi) d_t T = div( k(phi) (grad T + E) ) + S_lat
+c(phi)  = p c_s + (1-p) c_g                     (p clamped; TwoPhaseHeatCapacity)
+k(phi)  = (p k_s + (1-p) k_g) xi                (p clamped; TwoPhaseConductivity)
+S_lat   = dH xi rho_s_tilde p'(phi) d_t phi     (p' UNCLAMPED; + sign: condensation warms;
+                                                 the p' weight is a port addition, the
+                                                 reference's source lacks it, §2.3)
+E       = (0, -imposed_gradient, 0)             (0 = the free-mean form)
+```
+
+and the concentration equation gains the thermal source the reference's
+`TemperatureTimePotential` carries (`ThetaPsi.hpp:87-116`; the residual gains
+`+theta_ref (T-T_old)/dt`, `TemperatureTimePotentialNLFormIntegrator.tpp:293-304`) —
+the term the first M-d design draft MISSED and the oracle's design review caught:
+
+```text
+d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi + (rho_T - theta_ref) d_t T
+rho_T     = d rho/dT at fixed (phi, psi) = -T chi dpsi_dT    (the implicit-function
+            theorem on the model's own psi_of; dpsi_dT already carries the rho_eq_T
+            and C_T (psi-psi_eq) shares, so the source and the inversion cannot drift)
+theta_ref = (1-p) rho_v_eq/T (1.5 - psi/R) + psi chi         (the reference's OWN
+            approximate coefficient, transcribed verbatim, NOT rho_T; the mu_dep
+            branch refused, the item-2 stance)
+```
+
+The decisions, each oracle-adjudicated (ora-1, two rounds, APPROVE-WITH-CHANGES both
+times; every amendment folded before implementation):
+
+- **D-Md-1 (the split).** The framework adds `div(J)` undivided, so the flux carries the effective diffusivity and the density carries the exact correction: `L_1 = -A_T k^2`, `J_T = (k/c)(grad T + E)`, `N_1 = -A_T lap T + (F.grad c)/c^2 + S_lat/c` with `F = k(grad T + E)` (the identity `div(F)/c = div(F/c) + (F.grad c)/c^2`). The unfiltered differential expressions are algebraically equivalent; the implemented filtered operator APPROXIMATES the equation with a measured spatial residual (the `1/c` and `k(phi)` products are not band-limited and the 2/3 mask is not exact dealiasing for them) — measured, not claimed.
+- **D-Md-2 (the reference diffusivity).** `A_T` defaults to the midpoint `half(k_s xi/c_s + k_g xi/c_g)` (`reference_diffusivity_T < 0` the sentinel; 0 fully explicit; a positive override documented as losing the homogeneous guarantee below `a_max/2`), superseding §4's table sketch `A = (k_s+k_g)xi/(2c)` (not a diffusivity midpoint unless `c` is one phase's). The homogeneous-constant-coefficient proof gives `|R| <= 1` for every dt iff `A >= a_max/2`; with `a_min ~ 0` (SI) the midpoint sits exactly at the bound — stable, weakly damped at the worst high-frequency mode, documented, no arbitrary margin added. The proof covers homogeneous coefficients only; the heterogeneous operator's stability is EVIDENCE (the high-contrast transient leg), not a theorem.
+- **D-Md-3 (the held gradient, §5 item 4's choice, made and recorded).** A free-mean periodic `T` decays to uniform, so G5's flux-continuity reference is unreachable in that form; the E form reaches it, and the dynamics finds the steady state BY ITSELF (the E term continuously drives it; no k=0 pin, which is an M4 fixed-point-iteration device, not a dynamics device). The E form is CONDUCTION-ONLY: `imposed_gradient != 0` is refused unless `evolve_temperature` and `mobility == 0` and `diffusivity_vapor == 0`, because the model's thermodynamics evaluates on the periodic field while the physical temperature is `Theta = T_periodic - imposed_gradient (y - Ly/2)`, which the model cannot form (no coordinates in the density path; a geometry hook is §11 item 10, not built). Field 1 in held-gradient mode is `T_periodic`, a POSITIVE reference plus the periodic correction (the kernels require `T > 0` and evaluate thermodynamics regardless of mobility); `Theta` is formed only by coordinate-aware code (the tests), and the model's derived `T` in that mode is never labelled `Theta`.
+- **D-Md-4 (the passive rho).** With the thermal source, `mobility = 0` and `D_v = 0` no longer imply frozen `rho`: the conduction-only configuration still moves `rho` passively through `(rho_T - theta_ref) d_t T`. The term is NOT suppressed in held-gradient mode; `rho` and its thermodynamic derived arrays are documented as passive auxiliary quantities there (they do not feed back into conduction because the phase mobility is zero).
+- **D-Md-5 (the lagged thermal rate).** `rate_T_full = [k lap T + grad k.(grad T + E) + S_lat]/c` is the full continuum rate assembled pointwise, the D-2 discipline, and an INDEPENDENT pointwise assembly of what the framework computes spectrally: a spatial discretisation discrepancy in addition to the D-2 temporal lag. On the smooth mean-level fixture the discrepancy share shows NO SPATIAL DEPENDENCE RESOLVED BY THAT DIAGNOSTIC (grid-independent to 1.2e-8 relative there, halving exactly with dt — the temporal lag); the review round added the general evidence, an INSTANTANEOUS pointwise comparison with unequal capacities, a max-norm residual and spatial refinement with a positive control, so the claim no longer rests on one diagnostic.
+
+The measured outcomes, every one a `GOLD` line the gates re-print:
+
+- **G5's laminate pin.** The slope ratio `3.57142818056` against `k_s/k_g = 3.57142857`, **1.09e-7 relative** (tolerance 2%), 361 settling steps at both grids, the doubled-time confirmation (`1.71e-9`/`2.49e-9` against the `2e-8` budget), the flux variation `6.12e-6`, the solid-side symmetry `1.57e-13`/`7.0e-9`, the steady fluctuation amplitude `0.0434` (the design review's `|E|(k_s-k_g)/(k_s+k_g) pi/2 = 0.0442` prediction). The 128² error `1.66e-5` against the 256² `3.91e-7`; the refinement trend asserted above the noise floor. The fitting windows follow the pre-registered `>= 3 eps` rule (the review round moved them; the conductivity deficit at `3 eps` is `~2e-15`).
+- **The pore leg, recorded.** Measured through the axial line `x = Lx/2` (the review round caught the first record sampling an x-averaged strip and, for the flux, the domain's left edge — both corrected): gas-centre `-0.0767`, far-field solid `-0.0424`, ratio `1.806` (the isolated sharp-inclusion REFERENCE is `2k_s/(k_s+k_g) = 1.5625`; the difference from it mixes the diffuse interface, the finite pore and the periodic images, and is not decomposed here), the pole flux `-0.0787` against the far `-0.0970`, the local pole mismatch `2.1e-1` — a geometry-inclusive diagnostic, no pin.
+- **The kernel leg.** `N_1`/`N_2`/`J_T` against the independent transcriptions at `2.8e-16`-`3.2e-15` (scaled); `theta_ref` exact against the ThetaPsi transcription with the two algebraic forms agreeing to `6.9e-16` (the implementation uses the DIRECT form; the cancellation-avoiding form is pinned equivalent, not assumed); `rho_T` against the fixed-`psi` finite difference at `8.9e-11`; the clamp pins exact at the `phi = -0.05/1.05` overshoots; every drop-one-term tooth above 1% (the `rho_T - theta_ref` difference driven to 14.5%, not each coefficient separately).
+- **The scheme leg.** The signed one-step amplitude against the exact `R(k)` at `1.6e-15`-`9.5e-15` over `dt = 1e-3`-`1e3` (the solid's sign flip at `dt >= 1e2` included), `|R| <= 1` throughout, first order at three levels (`0.9991`-`0.9996`), the numerical/continuum ratio `1.0000708` RECORDED (backward Euler decays slower than the exact exponential; no `<= 1` assertion).
+- **The bookkeeping leg.** The weighted-heat drift halves exactly with dt (64²: `-2.34e-7/-1.17e-7/-5.84e-8`) and is grid-independent to `3.8e-9` relative (the residue is temporal): `mean(c T)` is NOT structurally conserved — the split's `hA <c, Delta Delta T>` term survives for variable `c` — measured, not claimed. The latent-isolation identity at `4.24e-3` relative with the D-2 lag halving (ratio `1.99`). The mean transformation residual `1.0e-14` (pin `1e-9`). The INSTANTANEOUS spatial-residual comparison (unequal capacities, the pointwise `rate_T_full` against the framework's filtered spectral rate, max and L2 norms, no time step) measures `5.34e-14`-`3.24e-12` across 64/128/256² on the smooth state (bound `1e-9` relative). Its POSITIVE CONTROL is the GENUINE framework-rate one (the closure round replaced the first construction, which evaluated the nonlinear expressions from the UNFILTERED input and so demonstrated only output projection): `phi` and `T` each carry a `k = 11` mode, RETAINED at every grid used (`3*11 <= 64`), whose PRODUCTS (`k(phi) grad T`, the `1/c` coefficients) land at `k = 22+`, above the coarse cut; both sides evaluate from the 2/3-masked input, exactly the band-limited copy the integrator shows the model. Measured `2.93e-2` at 64², `2.85e-5` at 128², `9.90e-12` at 256² (each refinement shrink asserted `>= 100x`): the diagnostic demonstrably sees the per-component truncation of the products and loses it under refinement.
+- **The checkpoint.** The fixture now runs `evolve_temperature=true` (the review round caught the first version testing frozen-`T` restart while claiming the evolving path — the exact "a check that passes while the named path is frozen" pattern this note's §10 M-a record warns about): `T_move = 7.66e-4` (floor `1e-4`) before the restart, then the continuation BIT-IDENTICAL (`memcmp` over all three fields); the checkpoint metadata does NOT verify model parameters and no claim says it does.
+- **Rank invariance.** np 1/2/4: the fields bit-exact against the anchor, the Lyapunov at `1e-12`, the x axis never split, and the THERMAL-SPECIFIC activity proof (the review round caught the first version's total-`rho` assertions, which phase kinetics and vapor transport satisfy with no temperature evolution at all): `T_change = 2.20e-2` (floor `1e-4`), the ABSOLUTE thermal-source integral `1.09e-4` (floor `1e-5`; the assertion's quantity — the SIGNED integral `9.07e-5` is recorded alongside, `2.7%` of the total source `-4.03e-3`), all reproduced bit-identically across np.
+- **The refusal coverage.** The three computed-value refusals (a non-finite `A_T` at the symbol; a non-finite computed density; a non-finite computed thermal flux) are pinned by fixtures that ISOLATE their guard: the flux fixture calls `flux_density()` directly on a finite hand-built state (a subnormal heat capacity makes `k/c` overflow; the density path never runs, so the exception can only come from the flux guard), and its NEGATIVE CONTROL — the guard commented out in a throwaway edit, the check FAILS, the model restored byte-identical — proves the test tests the guard. A test that cannot fail when its guard is removed is not a test of the guard.
+
+One fixture deviation from the pre-registered protocol remains, measured and reported by the
+implementer (recorded here, not silently widened): the settling criterion was tightened one
+decade (`1e-9` -> `1e-10` per-step) because a slow residual mode survived the looser test (the
+doubled-time gas slope moved `2.5e-8`, 25% over its budget; at `1e-10` both doubled-time checks
+pass with 8x margin at the SAME 361 steps). The first record also carried a fitting-window
+deviation (`1.75 eps`, claimed unattainable at `3 eps`); the review round corrected the
+geometry (the solid connects across the periodic seam, so up to `Ly/4 = 5.24 eps` is
+available) and the windows were MOVED to satisfy the `>= 3 eps` rule, resolving that
+deviation rather than re-labelling it.
+
+The stability record (§7's "implicit by a factor of about 45" question, answered): the gas
+diffusivity `a_g = k_g xi/c_g = 4.43e-3 xi` m²/s against `dx = 3.125e-7` gives
+`dt a_g (pi/dx)^2 ~ 4.5e2` at `dt = 1e-9` on the single-axis full-Nyquist convention
+(`~2e2` under the 2/3 filter; §7's own "factor of about 45" is the same arithmetic at
+`dt a_g/dx^2`) — the implicit `A_T` handles it (the homogeneous proof is
+dt-unconditional). The latent scale is `dH xi rho_s_tilde = 3.085 J/m³` (the characteristic
+`Delta T` scales `7.97e-7 K` in the solid, `2.17e-2 K` in the gas; per-step heating depends on
+the phase rate). The free-mean form's honest behaviour, correcting the first design draft's
+claim: a periodic field has ZERO mean gradient; what survives the SLOTH window is the
+sine-mode amplitude (the homogeneous-solid lowest mode loses ~0.23% over `1e-6 s`), while the
+GAS equilibrates repeatedly (`Fo ~ 7.1`, §7) — so a coupled free-mean run's interface drive
+differs from the frozen-`T` run's once the gas equilibrates. The M-c pins stay
+`evolve_temperature=false`; the SI drivers are unchanged.
 
 ## 11. Open items and risks
 
@@ -1079,3 +1161,15 @@ interpolated by `p`, which is the same interpolation that carries the
    the production 320 x 640 for its default 40 steps, which run clean (measured: `mean phi`
    `0.80345` at `t = 4e-11 s`, 78 s serial). A square grid is still available as a JSON
    override; it needs a shorter window, not a smaller `dt`.
+10. **The coupled-held-ends run needs a geometry hook, and a formulation decision.** The
+    E form is conduction-only because the model cannot form
+    `Theta = T_periodic - imposed_gradient (y - Ly/2)` in the density path (no coordinates;
+    only `source()` sees the grid). A coupled run with a held gradient — the full faith of
+    SLOTH's Dirichlet ends — would need the solver to hand the model its local coordinates
+    once (a `set_geometry`-style hook, the `set_mpi_comm` precedent, one integrator call
+    site). The oracle's design review adds the deeper half: an affine physical temperature
+    with temperature-dependent thermodynamics makes the material coefficients and the
+    thermodynamic state fail to match periodically across the seam, so the periodic coupled
+    problem needs a FORMULATION decision, not just plumbing. Recorded, not built; the
+    free-mean form is the coupled default, and its gas-equilibration behaviour is stated in
+    §10's M-d record.

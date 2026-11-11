@@ -201,52 +201,77 @@ void bind_pore_migration(py::module_& m) {
                      "(5 means q = p).")
       // -- the thermal block (M-b/M-d) ------------------------------------
       .def_readwrite("temp_ref", &alouette::PoreMigrationParams::temp_ref,
-                     "Reference temperature of the SLOTH initial profile [K]; "
-                     "carried for M-b/M-d (the M-a model freezes whatever T "
-                     "the caller supplies).")
+                     "Reference temperature of the SLOTH initial profile [K]. "
+                     "The frozen model carries whatever T the caller supplies; "
+                     "the evolving model requires a POSITIVE field, because the "
+                     "thermodynamics is evaluated on it.")
       .def_readwrite("grad_temp", &alouette::PoreMigrationParams::grad_temp,
-                     "Imposed temperature gradient [K/m]; carried for "
-                     "M-b/M-d.")
+                     "Amplitude gradient of the SLOTH initial profile [K/m] (an "
+                     "initial-condition parameter, distinct from "
+                     "imposed_gradient, which is the mean gradient the "
+                     "conduction holds).")
+      .def_readwrite("imposed_gradient",
+                     &alouette::PoreMigrationParams::imposed_gradient,
+                     "Imposed MEAN temperature gradient along y [K/m] held by "
+                     "the E form of the conduction. Defined ONLY with "
+                     "evolve_temperature=True and mobility=0 and "
+                     "diffusivity_vapor=0 (the conduction problem); any other "
+                     "combination raises ValueError. Zero (the default) is the "
+                     "free periodic problem.")
       .def_readwrite("kappa_s", &alouette::PoreMigrationParams::kappa_s,
-                     "Solid thermal conductivity [W/(m K)] (used from M-d).")
+                     "Solid thermal conductivity [W/(m K)].")
       .def_readwrite("kappa_g", &alouette::PoreMigrationParams::kappa_g,
-                     "Gas thermal conductivity [W/(m K)] (used from M-d).")
+                     "Gas thermal conductivity [W/(m K)].")
       .def_readwrite("cp_s", &alouette::PoreMigrationParams::cp_s,
-                     "Solid volumetric heat capacity [J/(m^3 K)] (used from "
-                     "M-d).")
+                     "Solid volumetric heat capacity [J/(m^3 K)].")
       .def_readwrite("cp_g", &alouette::PoreMigrationParams::cp_g,
-                     "Gas volumetric heat capacity [J/(m^3 K)] (used from "
-                     "M-d).")
-      // -- the M-a switch and the numerical reference ---------------------
-      .def_readwrite("evolve_temperature",
-                     &alouette::PoreMigrationParams::evolve_temperature,
-                     "Whether to evolve the temperature. REFUSED in M-a: the "
-                     "constructor raises ValueError, because the frozen-T "
-                     "model has no T equation yet.")
+                     "Gas volumetric heat capacity [J/(m^3 K)].")
+      // -- the M-d switch and the numerical references ---------------------
+      .def_readwrite(
+          "evolve_temperature",
+          &alouette::PoreMigrationParams::evolve_temperature,
+          "Whether to evolve the temperature (the M-d conduction equation). "
+          "False (the default) freezes T at its initial profile and leaves "
+          "every density bit-identical to the frozen model; True enables "
+          "c(phi) d_t T = div(k(phi)(grad T + E)) + S_lat. REFUSED "
+          "combinations are only the ones involving a non-zero "
+          "imposed_gradient (see that field).")
       .def_readwrite("reference_diffusivity_rho",
                      &alouette::PoreMigrationParams::reference_diffusivity_rho,
                      "Reference diffusivity D_ref of the conserved "
                      "concentration. A NEGATIVE value means 0.5 xi D_v (the "
                      "midpoint reference split); zero disables the implicit "
-                     "reference half.");
+                     "reference half.")
+      .def_readwrite("reference_diffusivity_T",
+                     &alouette::PoreMigrationParams::reference_diffusivity_T,
+                     "Reference diffusivity A_T of the temperature equation. A "
+                     "NEGATIVE value means the midpoint "
+                     "0.5 (kappa_s xi/cp_s + kappa_g xi/cp_g); zero is fully "
+                     "explicit; a positive override below a_max/2 loses the "
+                     "homogeneous stability guarantee.");
 
   py::class_<alouette::PoreMigration, alouette::Model>(
       m, "PoreMigration",
-      "Pore migration in UO2 under a frozen periodic temperature gradient. "
-      "Fields: phi (order parameter, 1 = solid, 0 = gas), T (frozen in M-a), "
-      "rho (conserved molar concentration). Derived: psi, mu, T, rho_eq, chi, "
-      "M_psi (through Model.derived_field / OutputSeries.add_derived). Not in "
-      "the JSON registry (a KIND of PDE, not a free energy), hence this "
-      "direct constructor.")
+      "Pore migration in UO2 under a periodic temperature gradient. Fields: "
+      "phi (order parameter, 1 = solid, 0 = gas), T (frozen by default, "
+      "conduction when evolve_temperature is on), rho (conserved molar "
+      "concentration). Derived: psi, mu, T, rho_eq, chi, M_psi (through "
+      "Model.derived_field / OutputSeries.add_derived). Not in the JSON "
+      "registry (a KIND of PDE, not a free energy), hence this direct "
+      "constructor.")
       .def(py::init([](const alouette::PoreMigrationParams& params) {
              return std::make_unique<alouette::PoreMigration>(params);
            }),
            py::arg("params") = alouette::PoreMigrationParams{},
            "Construct the model. The constructor validates the set: a "
            "non-positive R, N_A, h, M_UO2, epsilon, k, rho_s, rho_s_tilde or "
-           "p0, a negative sigma, M_phi, D_v or xi, a non-finite S, DeltaH "
-           "or gradT, a q_order outside 1/3/5, or evolve_temperature=True "
-           "all raise ValueError.")
+           "p0, a negative sigma, M_phi, D_v or xi, a non-finite S, DeltaH, "
+           "gradT, imposed_gradient or reference_diffusivity_T, or a q_order "
+           "outside 1/3/5 all raise ValueError. evolve_temperature=True is "
+           "supported (the M-d conduction equation); a NON-ZERO "
+           "imposed_gradient is refused unless it is the pure conduction "
+           "problem (evolve_temperature=True with mobility=0 and "
+           "diffusivity_vapor=0).")
       .def_static(
           "sloth_parameters",
           []() { return alouette::PoreMigration::sloth_parameters(); },

@@ -532,7 +532,8 @@ target_link_libraries(test_pore_migration PRIVATE alouette_core)
 add_dependencies(test_pore_migration alouette_core)
 target_include_directories(test_pore_migration PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-foreach(gate IN ITEMS constitutive kernel_vs_callable psi_diffusion)
+foreach(gate IN ITEMS constitutive kernel_vs_callable psi_diffusion
+                          thermal_smoke)
   add_test(NAME pore_migration.${gate} COMMAND test_pore_migration ${gate})
   set_tests_properties(pore_migration.${gate} PROPERTIES TIMEOUT 300)
 endforeach()
@@ -640,6 +641,53 @@ target_include_directories(test_pore_migration_si_stability PRIVATE
 add_test(NAME pore_migration.si_stability
   COMMAND test_pore_migration_si_stability)
 set_tests_properties(pore_migration.si_stability PROPERTIES TIMEOUT 300)
+
+# --- pore migration, M-d: the thermal gate suite -----------------------------
+# One binary, argv[1] selecting the leg: the thermal kernels against hand
+# transcriptions (with drop-one-term teeth), the scheme's own amplification and
+# first-order convergence, G5 proper (the quasi-steady slope ratio on a slab,
+# the pore diagnostic, the high-contrast transient), the heat bookkeeping and
+# the checkpoint continuation. The conduction leg is the expensive one and gets
+# its own 1800 s budget; the others run in seconds to a minute.
+add_executable(test_pore_migration_thermal test_pore_migration_thermal.cxx)
+target_link_libraries(test_pore_migration_thermal PRIVATE alouette_core)
+add_dependencies(test_pore_migration_thermal alouette_core)
+target_include_directories(test_pore_migration_thermal PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+foreach(gate IN ITEMS kernel scheme bookkeeping checkpoint)
+  add_test(NAME pore_migration.thermal_${gate}
+           COMMAND test_pore_migration_thermal ${gate})
+  set_tests_properties(pore_migration.thermal_${gate} PROPERTIES TIMEOUT 600)
+endforeach()
+add_test(NAME pore_migration.conduction
+  COMMAND test_pore_migration_thermal conduction)
+set_tests_properties(pore_migration.conduction PROPERTIES TIMEOUT 1800)
+
+# The thermal rank-invariance trio: the M-c fixture with the temperature
+# EVOLVING. np=1 writes the anchor (the global fields plus the report); np=2/4
+# load it as the gather and memcmp their local slabs. The extra assertion this
+# family carries is that the thermal path is ACTIVE, not merely present: the
+# rho field must move and mean(rho)'s move must be accounted for by the
+# accumulated thermal + phase-change source.
+add_executable(test_pore_migration_thermal_rank_invariance
+               test_pore_migration_thermal_rank_invariance.cxx)
+target_link_libraries(test_pore_migration_thermal_rank_invariance
+                      PRIVATE alouette_core)
+add_dependencies(test_pore_migration_thermal_rank_invariance alouette_core)
+add_test(NAME pore_migration.thermal_rank_invariance_1
+  COMMAND test_pore_migration_thermal_rank_invariance
+          ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_thermal_rank --anchor)
+set_tests_properties(pore_migration.thermal_rank_invariance_1 PROPERTIES
+  FIXTURES_SETUP pore_migration_thermal_rank_anchor TIMEOUT 600 LABELS mpi)
+foreach(np 2 4)
+  add_test(NAME pore_migration.thermal_rank_invariance_${np}
+    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+            $<TARGET_FILE:test_pore_migration_thermal_rank_invariance>
+            ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_thermal_rank)
+  set_tests_properties(pore_migration.thermal_rank_invariance_${np} PROPERTIES
+    FIXTURES_REQUIRED pore_migration_thermal_rank_anchor RUN_SERIAL TRUE
+    TIMEOUT 600 LABELS mpi)
+endforeach()
 
 # --- F02: the flux-divergence transport (audit 2026-10-18) -------------------
 # The model used to assemble div(alpha grad T) as the EXPANDED pointwise form

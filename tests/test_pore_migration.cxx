@@ -2,9 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_pore_migration.cxx
- * \brief The pore-migration model (milestone M-a): the constitutive callables,
- *        the kernels against independently transcribed closed forms, and the
- *        concentration diffusion in the frozen-phi limit.
+ * \brief The pore-migration model (milestone M-a plus the M-d thermal smoke):
+ *        the constitutive callables, the kernels against independently
+ *        transcribed closed forms, the concentration diffusion in the
+ *        frozen-phi limit, and a short evolving-temperature run.
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
@@ -23,6 +24,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -525,9 +527,56 @@ void gate_constitutive() {
     q.q_order = 2;
     (void)alouette::PoreMigration(q);
   });
-  expect_invalid("refusal: evolve_temperature = true", [] {
+  // ---- the temperature switch (M-d) ---------------------------------------
+  // evolve_temperature no longer refuses: it constructs, opts field 1 into the
+  // flux path, keeps its stabilization at zero, and remains non-conserved.
+  {
+    auto q = alouette::PoreMigration::nondim_parameters();
+    q.evolve_temperature = true;
+    const alouette::PoreMigration thermal(q);
+    check_true("evolve_temperature = true constructs", true);
+    check_true("evolve_temperature: has_flux(1)", thermal.has_flux(1));
+    check_true("evolve_temperature: has_flux(2) unchanged", thermal.has_flux(2));
+    check_true("evolve_temperature: has_flux(0) false",
+               !thermal.has_flux(0));
+    check_true("evolve_temperature: stabilization(1) == 0",
+               thermal.stabilization(1) == 0.0);
+    check_true("evolve_temperature: conserves_mass(1) == false",
+               !thermal.conserves_mass(1));
+  }
+  // The held-gradient E form is defined only for the conduction problem.
+  expect_invalid("refusal: imposed_gradient with a frozen T", [] {
+    auto q = alouette::PoreMigration::sloth_parameters();
+    q.imposed_gradient = 1.0;
+    (void)alouette::PoreMigration(q);
+  });
+  expect_invalid("refusal: imposed_gradient with mobility > 0", [] {
     auto q = alouette::PoreMigration::sloth_parameters();
     q.evolve_temperature = true;
+    q.diffusivity_vapor = 0.0;
+    q.mobility = 250.0;
+    q.imposed_gradient = 1.0;
+    (void)alouette::PoreMigration(q);
+  });
+  expect_invalid("refusal: imposed_gradient with diffusivity_vapor > 0", [] {
+    auto q = alouette::PoreMigration::sloth_parameters();
+    q.evolve_temperature = true;
+    q.mobility = 0.0;
+    q.diffusivity_vapor = 1.0e-3;
+    q.imposed_gradient = 1.0;
+    (void)alouette::PoreMigration(q);
+  });
+  expect_invalid("refusal: non-finite imposed_gradient", [] {
+    auto q = alouette::PoreMigration::sloth_parameters();
+    q.evolve_temperature = true;
+    q.mobility = 0.0;
+    q.diffusivity_vapor = 0.0;
+    q.imposed_gradient = std::nan("");
+    (void)alouette::PoreMigration(q);
+  });
+  expect_invalid("refusal: non-finite reference_diffusivity_T", [] {
+    auto q = alouette::PoreMigration::sloth_parameters();
+    q.reference_diffusivity_T = std::nan("");
     (void)alouette::PoreMigration(q);
   });
 
@@ -888,11 +937,116 @@ void gate_psi_diffusion() {
   std::printf("\n");
 }
 
+// ---------------------------------------------------------------------------
+// Gate 4 (M-d phase 1): the evolving-temperature smoke
+// ---------------------------------------------------------------------------
+void gate_thermal_smoke() {
+  std::printf("CASE pore_migration.thermal_smoke\n");
+  constexpr int N = 64;
+  constexpr double kDt = 1.0e-3;
+  constexpr int kSteps = 20;
+  // A smooth wave inside the GAS well (the well the linearisation gate uses:
+  // phi = 0.1 keeps p' = 0.243, so the latent coupling is live while the
+  // explicit double well stays in its restoring range). No interface: this is
+  // a finiteness/positivity smoke, not a conduction gate (that is M-d's G5).
+  constexpr double kPhiMean = 0.1;
+  constexpr double kPhiWave = 0.02;
+  constexpr double kTemperatureMean = 1.0;
+  constexpr double kTemperatureWave = 0.05;
+
+  alouette::PoreMigrationParams params =
+      alouette::PoreMigration::nondim_parameters();
+  params.evolve_temperature = true;  // E = 0: the free periodic problem
+  params.mobility = 1.0;
+  const alouette::PoreMigration model(params);
+  const alouette::SpectralGrid grid(N, N, kTwoPi, kTwoPi);
+  alouette::StabilizedSemiImplicit solver(grid, model, kDt);
+
+  // The initial temperature is kept: the non-vacuity check below compares
+  // against it, not against the mean, because a FROZEN 0.05 cosine is already
+  // "away from its mean by 0.05" and would pass a mean-based check.
+  alouette::Field<double> temperature_initial(
+      "T_initial", solver.field(1).extent(0), solver.field(1).extent(1));
+  for (int j = 0; j < solver.field(0).extent(1); ++j) {
+    const double y = grid.dy * static_cast<double>(solver.local_y0() + j);
+    for (int i = 0; i < solver.field(0).extent(0); ++i) {
+      const double x = grid.dx * static_cast<double>(solver.local_x0() + i);
+      const double phi = kPhiMean + kPhiWave * std::cos(x);
+      const double T = kTemperatureMean + kTemperatureWave * std::cos(y);
+      solver.field(0).host(i, j) = phi;
+      solver.field(1).host(i, j) = T;
+      temperature_initial.host(i, j) = T;
+      // rho = rho_eq puts psi = psi_eq pointwise, so the phase-change drive
+      // starts at zero and the smoke exercises the conduction and the thermal
+      // source, not an initial constitutive transient.
+      solver.field(2).host(i, j) = model.rho_eq(phi, T);
+    }
+  }
+
+  for (int n = 0; n < kSteps; ++n) {
+    solver.step();
+  }
+
+  // Every field finite, and the temperature POSITIVE: the thermodynamics
+  // requires it, and a cooled-through state would be a silent NaN two steps
+  // later. Collected locally, then reduced (house rule 8: global reductions).
+  bool local_finite = true;
+  double local_t_min = std::numeric_limits<double>::infinity();
+  double local_t_moved = 0.0;
+  for (int a = 0; a < solver.n_fields(); ++a) {
+    const alouette::Field<double>& f = solver.field(a);
+    for (int j = 0; j < f.extent(1); ++j) {
+      for (int i = 0; i < f.extent(0); ++i) {
+        const double value = f.host(i, j);
+        local_finite = local_finite && std::isfinite(value);
+        if (a == 1) {
+          local_t_min = std::min(local_t_min, value);
+          local_t_moved = std::max(
+              local_t_moved,
+              std::abs(value - temperature_initial.host(i, j)));
+        }
+      }
+    }
+  }
+  int finite = 0;
+  double t_min = 0.0;
+  double t_moved = 0.0;
+  const int finite_flag = local_finite ? 1 : 0;
+  MPI_Allreduce(&finite_flag, &finite, 1, MPI_INT, MPI_LAND, MPI_COMM_WORLD);
+  MPI_Allreduce(&local_t_min, &t_min, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD);
+  MPI_Allreduce(&local_t_moved, &t_moved, 1, MPI_DOUBLE, MPI_MAX,
+                MPI_COMM_WORLD);
+
+  check_true("every field is finite after 20 evolving-T steps", finite != 0);
+  check_true("the temperature stays positive", t_min > 0.0);
+  // Non-vacuity against the INITIAL PROFILE (not against the mean): a frozen
+  // temperature would leave the 0.05 cosine exactly in place, and comparing
+  // with the initial field is the only form that cannot pass for a dead
+  // equation.
+  check_true("T moved away from its initial profile", t_moved > 1e-6);
+
+  double local_phi = 0.0;
+  {
+    const alouette::Field<double>& f = solver.field(0);
+    for (int j = 0; j < f.extent(1); ++j)
+      for (int i = 0; i < f.extent(0); ++i) local_phi += f.host(i, j);
+  }
+  double total_phi = 0.0;
+  MPI_Allreduce(&local_phi, &total_phi, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  const double mean_phi = total_phi / (static_cast<double>(grid.Nx) *
+                                       static_cast<double>(grid.Ny));
+
+  gold::record("pore_migration.thermal_smoke.T_min", t_min);
+  gold::record("pore_migration.thermal_smoke.T_max_move_from_ic", t_moved);
+  gold::record("pore_migration.thermal_smoke.mean_phi", mean_phi);
+  std::printf("\n");
+}
+
 }  // namespace
 
 /**
  * \brief Run the selected gate(s).
- * \param gate The gate name, or an empty string / null for all three.
+ * \param gate The gate name, or an empty string / null for all four.
  * \return 0 on success, non-zero if a gate failed or the name is unknown.
  */
 static int run(const char* gate) {
@@ -910,6 +1064,10 @@ static int run(const char* gate) {
     gate_psi_diffusion();
     ++ran;
   }
+  if (selected.empty() || selected == "thermal_smoke") {
+    gate_thermal_smoke();
+    ++ran;
+  }
   if (ran == 0) {
     std::fprintf(stderr, "unknown gate '%s'\n", gate);
     return 1;
@@ -918,14 +1076,14 @@ static int run(const char* gate) {
     std::fprintf(stderr, "FAIL: %d check(s) failed\n", failures);
     return 1;
   }
-  std::printf("PASS: pore migration (M-a)\n");
+  std::printf("PASS: pore migration (M-a + the M-d thermal smoke)\n");
   return 0;
 }
 
 /**
  * \brief Test entry point.
  * \param argc Forwarded to alouette::Runtime::init; also the gate selector.
- * \param argv `argv[1]` selects the gate (default: all three).
+ * \param argv `argv[1]` selects the gate (default: all four).
  * \return 0 on success, non-zero if any check failed.
  */
 int main(int argc, char** argv) {

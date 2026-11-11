@@ -223,9 +223,10 @@ RunConfig read_config(const std::string& path) {
       "diffusivity_vapor", "xi",             "curvature_ratio",
       "p0",                "evap_enthalpy",  "temp_ref",
       "grad_temp",         "kappa_s",        "kappa_g",
-      "cp_s",              "cp_g",           "steps",
-      "dt",                "substeps",       "snapshot_every",
-      "out"};
+      "cp_s",              "cp_g",           "evolve_temperature",
+      "imposed_gradient",  "reference_diffusivity_T",
+      "steps",             "dt",             "substeps",
+      "snapshot_every",    "out"};
   require_known(spec, kKeys, sizeof(kKeys) / sizeof(kKeys[0]),
                 "the params JSON");
 
@@ -267,6 +268,11 @@ RunConfig read_config(const std::string& path) {
   take("kappa_g", p.kappa_g);
   take("cp_s", p.cp_s);
   take("cp_g", p.cp_g);
+  take("imposed_gradient", p.imposed_gradient);
+  take("reference_diffusivity_T", p.reference_diffusivity_T);
+  if (spec.contains("evolve_temperature")) {
+    p.evolve_temperature = spec.at("evolve_temperature").get<bool>();
+  }
 
   // The run keys.
   if (spec.contains("steps")) c.steps = spec.at("steps").get<long>();

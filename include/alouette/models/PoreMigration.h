@@ -2,8 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file PoreMigration.h
- * \brief Pore migration in UO2 under a frozen temperature gradient (the
- *        milestone M-a model).
+ * \brief Pore migration in UO2: the frozen-temperature model and the M-d
+ *        conduction equation.
  * \author Tommaso Barani
  */
 #pragma once
@@ -83,23 +83,48 @@ struct PoreMigrationParams {
   /// Order of the diffusion interpolation q(phi): 1, 3 or 5 (5 means q = p).
   int q_order{5};
 
-  /// Reference temperature of the SLOTH initial profile [K]. Carried for
-  /// M-b/M-d; the M-a model itself freezes whatever `T` the caller supplies.
+  /// Reference temperature of the SLOTH initial profile [K]. The frozen model
+  /// carries whatever `T` the caller supplies; the evolving model requires a
+  /// POSITIVE field, because the thermodynamics is evaluated on it.
   double temp_ref{2000.0};
-  /// Imposed temperature gradient [K/m]. Carried for M-b/M-d (same reason).
+  /// Amplitude gradient of the SLOTH initial profile [K/m] (the reference
+  /// run's `T0(y)` builds its sine from it). It is an INITIAL-CONDITION
+  /// parameter, distinct from `imposed_gradient`, which is the mean gradient
+  /// the conduction actually holds.
   double grad_temp{1.0e5};
-  /// Solid thermal conductivity [W/(m K)] (used from M-d; harmless now).
+  /**
+   * \brief The imposed MEAN temperature gradient along y [K/m] held by the
+   *        `E` form of the thermal conduction.
+   *
+   * Defined ONLY for the conduction problem (`evolve_temperature` true, and
+   * neither the Allen-Cahn mobility nor the vapor diffusivity active -- see
+   * the constructor's refusals): the port then solves for the PERIODIC
+   * correction of the temperature, with
+   * `E = (0, -imposed_gradient, 0)` standing for the held mean gradient. Zero
+   * means the free periodic problem (no held gradient), which is the only
+   * mode the tests and the demonstration example use.
+   */
+  double imposed_gradient{0.0};
+  /// Solid thermal conductivity [W/(m K)].
   double kappa_s{2.25};
-  /// Gas thermal conductivity [W/(m K)] (used from M-d; harmless now).
+  /// Gas thermal conductivity [W/(m K)].
   double kappa_g{0.63};
-  /// Solid volumetric heat capacity [J/(m^3 K)] (used from M-d).
+  /// Solid volumetric heat capacity [J/(m^3 K)].
   double cp_s{3.87e6};
-  /// Gas volumetric heat capacity [J/(m^3 K)] (used from M-d). The OPERATIVE
-  /// SLOTH value is `TwoPhaseHeatCapacity()`'s default 1.42e2 (test1 builds the
-  /// coefficient default-constructed), not TestParameters.hpp's 1.41e2, which
-  /// never reaches a coefficient.
+  /// Gas volumetric heat capacity [J/(m^3 K)]. The OPERATIVE SLOTH value is
+  /// `TwoPhaseHeatCapacity()`'s default 1.42e2 (test1 builds the coefficient
+  /// default-constructed), not TestParameters.hpp's 1.41e2, which never
+  /// reaches a coefficient.
   double cp_g{1.42e2};
-  /// Whether to evolve the temperature. REFUSED in M-a (see the constructor).
+  /**
+   * \brief Whether to evolve the temperature (the M-d conduction equation).
+   *
+   * False (the default) freezes `T` at its initial profile: the field layout,
+   * the symbols and every density stay bit-identical to the M-a..M-c model.
+   * True enables `c(phi) d_t T = div(k(phi)(grad T + E)) + S_lat`, whose
+   * reference split, flux and latent source are described in the class
+   * documentation.
+   */
   bool evolve_temperature{false};
   /**
    * \brief Reference diffusivity D_ref of the conserved concentration.
@@ -110,11 +135,27 @@ struct PoreMigrationParams {
    * reference half, which is then fully explicit.
    */
   double reference_diffusivity_rho{-1.0};
+  /**
+   * \brief Reference diffusivity `A_T` of the temperature equation.
+   *
+   * A NEGATIVE value means "use the midpoint
+   * `0.5 (kappa_s xi/cp_s + kappa_g xi/cp_g)`" of the physical diffusivity
+   * `a(phi) = k(phi)/c(phi)`'s two phase values (the same Zhu reference
+   * split). Zero disables the implicit reference half (fully explicit).
+   *
+   * A POSITIVE value overrides. An override below `a_max/2` loses the
+   * homogeneous stability guarantee: the mode amplification
+   * `(1 - dt k^2 (a - A_T))/(1 + dt k^2 A_T)` is bounded by one for every
+   * `dt` exactly when `A_T >= a_max/2`, and the midpoint always satisfies it
+   * because it is at least half the maximum of the two endpoint values.
+   */
+  double reference_diffusivity_T{-1.0};
 };
 
 /**
- * \brief Pore migration in UO2: `phi` (Allen-Cahn), `T` (frozen in M-a),
- *        `rho` (conserved molar concentration).
+ * \brief Pore migration in UO2: `phi` (Allen-Cahn), `T` (conduction when
+ *        `evolve_temperature`, frozen otherwise), `rho` (conserved molar
+ *        concentration).
  *
  * The model is SLOTH/PoroMigration's thermal-coupling formulation re-expressed
  * in the framework's conserved variable. SLOTH evolves the potential
@@ -128,13 +169,87 @@ struct PoreMigrationParams {
  *
  * \verbatim
  *   d_t phi = M lambda lap phi - M W'(phi) + M p'(phi) rho_s T (psi - psi_eq)
- *   d_t T   = 0                                              (frozen in M-a)
+ *   c(phi) d_t T = div( k(phi) (grad T + E) ) + S_lat   (evolve_temperature)
+ *   d_t T   = 0                                         (frozen, the default)
  *   d_t rho = div( M_psi grad psi ) + (rho_phi - b) d_t phi
+ *             + (rho_T - theta_ref) d_t T              (evolve_temperature)
+ *   c(phi)  = p cp_s + (1-p) cp_g
+ *   k(phi)  = (p kappa_s + (1-p) kappa_g) xi
+ *   E       = (0, -imposed_gradient, 0)
+ *   S_lat   = evap_enthalpy xi rho_s_tilde p'(phi) d_t phi
  *   b       = p'(phi) xi rho_s_tilde,
  *   rho_phi = d rho/d phi at FIXED psi = rho_eq_phi + C_phi (psi - psi_eq)
  *   psi     = psi_eq(T) + (rho - rho_eq(phi,T)) / (T chi(phi,T))
  *   M_psi   = (1 - clamp(q(phi), 0, 1)) xi D_v rho_vap_eq(T) / R
  * \endverbatim
+ *
+ * `p` is the CLAMPED constitutional fraction in `c`, `k` and `E`'s companion
+ * partials (`p'_clamped` in `grad c` and `grad k`), and the UNCLAMPED
+ * polynomial in the latent source's `p'`, following the model's three-scope
+ * clamp rule (D-1): the law and the property interpolations clamp, the
+ * dynamics do not.
+ *
+ * THE TEMPERATURE EQUATION AND ITS SPLIT (M-d). The framework offers one
+ * diagonal implicit symbol per field, so the variable-coefficient diffusion
+ * `div(k(phi)(grad T + E))` is carried exactly as `ThermalPhaseField` carries
+ * `div(alpha(phi) grad T)`: the implicit half is the constant reference symbol
+ * `L_1 = -A_T k^2` (i.e. `+A_T lap T`), the explicit half is the pointwise
+ * remainder, and the transport itself is a FLUX DIVERGENCE of
+ *
+ * \verbatim
+ *   J_T,c = a(phi) (d_c T + E_c),   a(phi) = k(phi)/c(phi),
+ * \endverbatim
+ *
+ * added by the integrator AFTER the `P_1 = 1` multiply. The density carries
+ * what the flux does not:
+ *
+ * \verbatim
+ *   N_1 = -A_T lap T + (F.grad c)/c(phi)^2 + S_lat/c(phi),
+ *   F_c = k(phi) (d_c T + E_c),   grad c = p'_clamped (cp_s - cp_g) grad phi,
+ * \endverbatim
+ *
+ * which is the identity `div(F)/c = div(F/c) + (F.grad c)/c^2` applied to
+ * `c(phi) d_t T = div(F) + S_lat`: the flux hook owns `div(F/c)`, the density
+ * owns the rest. The `-A_T lap T` and the implicit `+A_T lap T` cancel term by
+ * term below the dealiasing cut, leaving the reference split that stabilises
+ * the homogeneous part. The k = 0 coefficient of the flux divergence is
+ * exactly zero, so the flux term alone cannot change `mean(T)`. The OTHER two
+ * density terms' k = 0 coefficients need not vanish: the capacity-gradient
+ * correction `(F.grad c)/c^2` (a real-space product, not a divergence) and the
+ * latent source can both change `mean(T)`, the first with no latent heat at
+ * all. Two SEPARATE statements follow, and they must not be blurred: in the
+ * CONTINUUM, at frozen `phi`, the conserved quantity is the weighted heat
+ * `mean(c(phi) T)` EXACTLY (`d_t mean(c T) = mean(div F) + mean(S_lat)`, and
+ * the divergence's mean is zero for a constant `E`); in the DISCRETE SCHEME
+ * that conservation is not exact -- the reference split and the 2/3 projection
+ * leave a residue that `pore_migration.thermal_bookkeeping` MEASURES (and
+ * bounds) rather than asserts.
+ *
+ * FIELD-1 SEMANTICS WHEN A GRADIENT IS HELD. With `imposed_gradient != 0`,
+ * field 1 is the PERIODIC temperature `T_periodic`: a positive reference
+ * temperature plus the periodic correction, never a zero-centred fluctuation
+ * (the thermodynamics is evaluated on this field and needs `T > 0`). The
+ * physical temperature `Theta = T_periodic - imposed_gradient (y - Ly/2)` can
+ * only be formed by coordinate-aware code (the tests), never by the model:
+ * the density path has no coordinates. In held-gradient mode `rho` and its
+ * derived thermodynamic arrays are PASSIVE auxiliary quantities: the thermal
+ * source can move `rho` even with `mobility = 0`, and that is deliberate, but
+ * `rho` does not feed back into the conduction.
+ *
+ * THE `rho` EQUATION'S THERMAL SOURCE. `rho_T = d rho/dT` at fixed
+ * `(phi, psi)` multiplies `d_t T` in the transformed concentration equation,
+ * exactly as `rho_phi` multiplies `d_t phi`; `theta_ref` is the reference's
+ * own APPROXIMATE `Theta` coefficient (transcribed verbatim from SLOTH's
+ * `ThetaPsi.hpp`, mu-independent branch), so the pair does not cancel and the
+ * source is faithful rather than exact. The `d_t T` used is the FULL
+ * continuum rate assembled pointwise from the derivative view (see
+ * `rate_T_full` in the implementation): an independent assembly of what the
+ * framework computes spectrally, so the two differ by a spatial
+ * discretisation error ON TOP of the structural temporal lag the `Model`
+ * interface forces on every `d_t` it cannot see (`rho_phi`'s D-2 class).
+ * With `evolve_temperature` off, both `rho_T` and `theta_ref` are zero in the
+ * density (the branch is not even evaluated), so the equation reduces
+ * bit-identically to the frozen model.
  *
  * Sign derivation of the phase-change term (verified against the source, not
  * re-derived from memory): the Allen-Cahn residual is
@@ -152,12 +267,15 @@ struct PoreMigrationParams {
  * \endverbatim
  *
  * while the framework evolves `rho`. Differentiating the constitutive law
- * `rho = rho_eq + C (psi - psi_eq)` at the frozen temperature gives
+ * `rho = rho_eq + C (psi - psi_eq)` at frozen `T` gives
  * `d_t rho = C d_t psi + rho_phi d_t phi` with the FULL chain-rule
  * derivative `rho_phi = d rho/d phi|_psi = rho_eq_phi + C_phi (psi - psi_eq)`
  * (the `C_phi (psi - psi_eq)` term is not optional: `C = T chi` depends on
  * `phi`), so substituting the potential equation yields the source
- * `(rho_phi - b) d_t phi` written above.
+ * `(rho_phi - b) d_t phi` written above. With the temperature evolving, the
+ * same differentiation keeps `d_t T` and adds `rho_T d_t T`; the reference's
+ * `theta_ref` potential coefficient is what makes the port's source
+ * `(rho_T - theta_ref) d_t T`.
  *
  * The coefficient `b = p'(phi) xi rhos_tilde` is SLOTH's APPROXIMATE latent
  * coefficient (`LatentConcentration(1, rhos_tilde, xi, ...)`), not the exact
@@ -194,8 +312,13 @@ class PoreMigration : public Model {
    * \param params The model parameters.
    * \throws std::invalid_argument If a parameter is out of its physical
    *         domain or non-finite, if `q_order` is not 1, 3 or 5, or if
-   *         `evolve_temperature` is true (M-d; M-a freezes T at its initial
-   *         profile).
+   *         `imposed_gradient` is non-zero where it has no defined meaning:
+   *         with `evolve_temperature` off (the temperature is frozen, so no
+   *         mean gradient is held), with `mobility > 0` or with
+   *         `diffusivity_vapor > 0` (the `E` form is defined only for the
+   *         conduction problem -- with either dynamic active the thermodynamics
+   *         would be evaluated on the periodic field, not on the physically
+   *         reconstructed temperature).
    */
   explicit PoreMigration(PoreMigrationParams params = {});
 
@@ -256,19 +379,28 @@ class PoreMigration : public Model {
    * \brief Whether field `a`'s explicit term carries a flux-divergence
    *        component.
    * \param field Index of the order parameter in the fixed field layout.
-   * \return True for the concentration (field 2) only; the order parameter and
-   *         the frozen temperature carry local terms.
+   * \return True for the concentration (field 2) always, and for the
+   *         temperature (field 1) when `evolve_temperature` is on; the order
+   *         parameter carries local terms only, and a frozen temperature
+   *         carries nothing at all.
    */
   bool has_flux(int field) const override;
   /**
-   * \brief The concentration flux `J_{2,c} = M_psi d psi/d x_c`, per axis.
+   * \brief The flux densities `J_{a,c}`, per field and axis.
    *
-   * The chain rule is exact for the band-limited state:
+   * Field 2, the concentration: `J_{2,c} = M_psi d psi/d x_c`. The chain rule
+   * is exact for the band-limited state:
    * `grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad T`.
    * All three terms are load-bearing; the kernel-vs-callable gate drops each
    * in turn and requires the flux to move by at least one percent.
    *
-   * Only the field-2 slabs (indices `2 * dim + c`) are written; the other
+   * Field 1, the temperature (only when `evolve_temperature` is on):
+   * `J_{1,c} = a(phi) (d_c T + E_c)` with `a(phi) = k(phi)/c(phi)` and
+   * `E = (0, -imposed_gradient, 0)`. The divergence of this flux is the
+   * `div(F/c)` half of the conduction; the `(F.grad c)/c^2` half and the
+   * latent source stay in the density (`F_c = k(phi)(d_c T + E_c)`).
+   *
+   * Only the slabs the model owns are written (`a * dim + c`); the other
    * slabs are left untouched (the solver zeroes them at construction and
    * never reads them).
    *
@@ -565,17 +697,83 @@ class PoreMigration : public Model {
    */
   double reference_diffusivity_rho() const;
   /**
-   * \brief Phase-interpolated thermal conductivity (used from M-d).
+   * \brief The reference diffusivity of the temperature equation.
+   * \return `reference_diffusivity_T` if non-negative, else the midpoint
+   *         `0.5 (kappa_s xi/cp_s + kappa_g xi/cp_g)` of the physical
+   *         diffusivity `a(phi) = k(phi)/c(phi)`'s two endpoint values.
+   */
+  double reference_diffusivity_T() const;
+  /**
+   * \brief Phase-interpolated thermal conductivity `k(phi)`, WITH the
+   *        diffusivity scale.
+   *
+   * `p` is the CONSTITUTIVE solid fraction `interpolation_clamped` (the
+   * property interpolation follows the clamp scope of D-1, like
+   * `TwoPhaseConductivity.hpp`), and the `xi` factor is the same scaling the
+   * vapor diffusivity carries (`D_v = xi 1e-3 m^2/s` in the reference).
+   *
    * \param phi The order parameter.
-   * \return `p kappa_s + (1-p) kappa_g`.
+   * \return `(p kappa_s + (1-p) kappa_g) xi` [W/(m K)].
    */
   double conductivity(double phi) const;
   /**
-   * \brief Phase-interpolated volumetric heat capacity (used from M-d).
+   * \brief Phase-interpolated volumetric heat capacity `c(phi)`.
+   *
+   * `p` is the CONSTITUTIVE solid fraction `interpolation_clamped` (the
+   * property interpolation follows the clamp scope of D-1, like
+   * `TwoPhaseHeatCapacity.hpp`).
+   *
    * \param phi The order parameter.
-   * \return `p cp_s + (1-p) cp_g`.
+   * \return `p cp_s + (1-p) cp_g` [J/(m^3 K)].
    */
   double heat_capacity(double phi) const;
+  /**
+   * \brief The reference's APPROXIMATE `Theta` coefficient for the
+   *        concentration equation's `d_t T` source.
+   *
+   * Transcribed VERBATIM from SLOTH's `ThetaPsi.hpp` (the mu-independent
+   * branch, with the prefactor the reference run uses):
+   *
+   * \verbatim
+   *   theta_ref = (1-p) rho_vap_eq(T)/T * (1.5 - psi/R) + psi chi(phi,T)
+   * \endverbatim
+   *
+   * with `p` the CLAMPED constitutional fraction and `chi` the clamped
+   * susceptibility. This is an APPROXIMATION of `d rho/dT` at fixed
+   * `(phi, psi)` (the reference's own: its solid branch sets
+   * `d rho_s/dT = 0`, which the port transcribes rather than corrects), NOT
+   * the exact derivative -- that one is `rho_T`, and the difference is the
+   * reason the two do not cancel in the source. The algebraically equivalent
+   * cancellation-avoiding form `1.5 (1-p) rho_vap_eq/T + psi p/a_s` may be
+   * used internally; the result is the same number.
+   *
+   * \param phi The order parameter.
+   * \param psi The potential mu/T [J/(mol K)].
+   * \param T The temperature [K].
+   * \return The coefficient [mol/(m^3 K)].
+   */
+  double theta_ref(double phi, double psi, double T) const;
+  /**
+   * \brief `d rho/dT` at fixed `(phi, psi)`: the exact thermal derivative of
+   *        the constitutive law.
+   *
+   * By the implicit function theorem on this model's OWN `psi_of`
+   * (the fix-10 discipline: one source of truth),
+   *
+   * \verbatim
+   *   rho_T = -T chi(phi,T) dpsi_dT(phi, rho, T),
+   * \endverbatim
+   *
+   * and `dpsi_dT` already carries the `rho_eq_T` and `C_T (psi - psi_eq)`
+   * shares. Differentiating `psi = psi_eq(T) + (rho - rho_eq)/(T chi)` at
+   * fixed `rho` is exactly the same statement, so the two cannot drift apart.
+   *
+   * \param phi The order parameter.
+   * \param rho The molar concentration [mol/m^3].
+   * \param T The temperature [K].
+   * \return The derivative [mol/(m^3 K)].
+   */
+  double rho_T(double phi, double rho, double T) const;
   /**
    * \brief The parameters this model was built with.
    * \return A const reference to the parameters.

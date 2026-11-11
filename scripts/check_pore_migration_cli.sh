@@ -136,6 +136,39 @@ if ! awk -v cx="$CX" -v cy="$CY" -v lx="$LX" -v ly="$LY" 'BEGIN {
   exit 1
 fi
 
+# --- the evolving-temperature smoke (M-d phase 1) ---------------------------
+# A free-mean (imposed_gradient = 0, E = 0) conduction run on the same small SI
+# grid: evolve_temperature on, 4 steps at 1e-12. The frames must pass the real
+# reader and carry no non-finite value, and the run must report a positive mean
+# T. (The model itself refuses a non-positive temperature or a non-finite state
+# in every cell loop, so a zero exit already means the evolved state stayed
+# admissible; the payload grep is the frame-level confirmation.)
+cat > cfg_thermal.json <<EOF
+{
+  "nx": 64, "ny": 128,
+  "lx": ${LX}, "ly": ${LY},
+  "radius": 5.0e-6, "thickness": 2.0e-6,
+  "sigma": 0.57, "mobility": 0.125,
+  "temp_ref": 2000.0, "grad_temp": 1.0e5,
+  "evolve_temperature": true, "imposed_gradient": 0.0,
+  "steps": 4, "dt": 1.0e-12, "substeps": 4, "snapshot_every": 2,
+  "out": "out_thermal"
+}
+EOF
+"$CLI" pore_migration_run --params cfg_thermal.json > run_thermal.log 2>&1
+grep -q "^alouette pore_migration_run: grid=64x128" run_thermal.log
+bash "$VERIFY" out_thermal | tee verify_thermal.log
+grep -q "^PASS:" verify_thermal.log
+if grep -Eio '(^|[^a-z])(nan|[-+]?inf)([^a-z]|$)' out_thermal/*.vti > /dev/null; then
+  echo "FAIL: a non-finite value reached the evolving-temperature frames"
+  exit 1
+fi
+MEAN_T=$(sed -n 's/^  mean T *= *//p' run_thermal.log)
+if ! awk -v m="$MEAN_T" 'BEGIN { exit !(m > 0.0) }'; then
+  echo "FAIL: mean T = $MEAN_T is not positive"
+  exit 1
+fi
+
 # --- the unknown-key refusal ------------------------------------------------
 cat > cfg_bad.json <<'EOF'
 {"nx": 16, "ny": 16, "lx": 1.0e-5, "ly": 1.0e-5, "not_a_key": 1.0}
@@ -194,4 +227,4 @@ fi
 grep -q "center_x" run_geom.log
 grep -q "collar" run_geom.log
 
-echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2)"
+echo "PASS: pore_migration.cli (2 frames reader-verified, 3 fields + 5 derived arrays, centroid at the box centre, the evolving-T smoke reader-verified and finite, unknown key and unknown argument refused with exit 2, junk --steps refused with exit 2, off-centre pore refused with exit 2)"

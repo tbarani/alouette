@@ -2,7 +2,8 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file PoreMigration.cxx
- * \brief Pore migration in UO2 under a frozen temperature gradient (M-a).
+ * \brief Pore migration in UO2: the frozen-temperature thermodynamics and the
+ *        M-d conduction equation.
  * \author Tommaso Barani
  */
 #include "alouette/models/PoreMigration.h"
@@ -22,6 +23,9 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586;
 constexpr double kLogOnePointFive = 1.5;
+/// The bare 1.5 of the reference's ThetaPsi coefficient (distinct from
+/// kLogOnePointFive, which is the coefficient of the log in psi_eq).
+constexpr double kOnePointFive = 1.5;
 
 /**
  * \brief Run a cell loop whose body may refuse, and turn a refusal into a
@@ -143,6 +147,8 @@ PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {
   require_positive(p_.cp_s, "cp_s");
   require_positive(p_.cp_g, "cp_g");
   require_finite(p_.reference_diffusivity_rho, "reference_diffusivity_rho");
+  require_finite(p_.imposed_gradient, "imposed_gradient");
+  require_finite(p_.reference_diffusivity_T, "reference_diffusivity_T");
 
   if (p_.q_order != 1 && p_.q_order != 3 && p_.q_order != 5) {
     throw std::invalid_argument(
@@ -150,10 +156,32 @@ PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {
         "the reference formulation implements)");
   }
 
-  if (p_.evolve_temperature) {
-    throw std::invalid_argument(
-        "transient temperature evolution is milestone M-d; M-a freezes T at "
-        "its initial profile");
+  // The held-gradient `E` form is DEFINED only for the conduction problem.
+  // Every refusal below names the reason, because each one is a silent wrong
+  // answer rather than a crash if it were allowed through.
+  if (p_.imposed_gradient != 0.0) {
+    if (!p_.evolve_temperature) {
+      throw std::invalid_argument(
+          "PoreMigration: imposed_gradient has no meaning with "
+          "evolve_temperature = false: the temperature is frozen at its "
+          "initial profile, so no mean gradient is held");
+    }
+    if (p_.mobility > 0.0) {
+      throw std::invalid_argument(
+          "PoreMigration: imposed_gradient requires mobility = 0: the E form "
+          "is the conduction problem, and with the Allen-Cahn dynamics active "
+          "the thermodynamics would be evaluated on the periodic temperature, "
+          "not on the reconstructed Theta = T_periodic - imposed_gradient * "
+          "(y - Ly/2)");
+    }
+    if (p_.diffusivity_vapor > 0.0) {
+      throw std::invalid_argument(
+          "PoreMigration: imposed_gradient requires diffusivity_vapor = 0: "
+          "the E form is the conduction problem, and with the vapor transport "
+          "active the thermodynamics would be evaluated on the periodic "
+          "temperature, not on the reconstructed Theta = T_periodic - "
+          "imposed_gradient * (y - Ly/2)");
+    }
   }
 }
 
@@ -379,14 +407,55 @@ double PoreMigration::reference_diffusivity_rho() const {
              : p_.reference_diffusivity_rho;
 }
 
+double PoreMigration::reference_diffusivity_T() const {
+  // The midpoint of the physical diffusivity a(phi) = k(phi)/c(phi)'s two
+  // ENDPOINT values: the same Zhu/Chen/Shen/Tikare reference split the
+  // concentration equation uses. An override is the caller's to defend; below
+  // a_max/2 the homogeneous diffusion loses its unconditional stability.
+  return p_.reference_diffusivity_T < 0.0
+             ? 0.5 * (p_.kappa_s * p_.xi / p_.cp_s +
+                      p_.kappa_g * p_.xi / p_.cp_g)
+             : p_.reference_diffusivity_T;
+}
+
 double PoreMigration::conductivity(double phi) const {
-  const double p = interpolation(phi);
-  return p * p_.kappa_s + (1.0 - p) * p_.kappa_g;
+  // The property interpolation follows the CLAMP scope of D-1 (SLOTH's
+  // TwoPhaseConductivity.hpp clamps p for exactly this reason), and the xi
+  // factor is the same scale the vapor diffusivity carries.
+  const double p = interpolation_clamped(phi);
+  return (p * p_.kappa_s + (1.0 - p) * p_.kappa_g) * p_.xi;
 }
 
 double PoreMigration::heat_capacity(double phi) const {
-  const double p = interpolation(phi);
+  // Same clamp scope as conductivity (SLOTH's TwoPhaseHeatCapacity.hpp).
+  const double p = interpolation_clamped(phi);
   return p * p_.cp_s + (1.0 - p) * p_.cp_g;
+}
+
+double PoreMigration::theta_ref(double phi, double psi, double T) const {
+  // SLOTH's ThetaPsi.hpp (the mu-independent branch, which is the one the
+  // reference run's unit prefactor selects), transcribed verbatim:
+  //   theta = (1-p) rho_v_eq/T (1.5 - psi/R) + psi chi.
+  // This is the reference's APPROXIMATE d rho/dT (its solid branch sets
+  // drhodT_solid = 0), NOT the exact derivative -- rho_T is that one, and the
+  // difference is why the two do not cancel in the density's thermal source.
+  // `p` and `chi` are the clamped constitutional quantities, as in
+  // ThetaPsi.hpp:88. The algebraically equivalent cancellation-avoiding form
+  // 1.5 (1-p) rho_v_eq/T + psi p/a_s is the same number.
+  const double p = interpolation_clamped(phi);
+  return (1.0 - p) * rho_vap_eq(T) / T *
+                 (kOnePointFive - psi / p_.gas_constant) +
+         psi * susceptibility(phi, T);
+}
+
+double PoreMigration::rho_T(double phi, double rho, double T) const {
+  // d rho/dT at fixed (phi, psi), by the implicit function theorem on this
+  // model's own psi_of: differentiating
+  //   psi = psi_eq(T) + (rho - rho_eq(phi,T))/(T chi(phi,T))
+  // at fixed rho gives rho_T = -T chi dpsi_dT, and dpsi_dT already carries the
+  // rho_eq_T and C_T (psi - psi_eq) shares. Single source of truth with
+  // dpsi_dT, so the source and the recovered potential cannot drift apart.
+  return -T * susceptibility(phi, T) * dpsi_dT(phi, rho, T);
 }
 
 void* PoreMigration::guard_comm() const {
@@ -411,6 +480,18 @@ void PoreMigration::linear_symbol(int field, const SpectralGrid2D& grid,
                                   Field<std::complex<double>>& L) const {
   const double l_phi = -p_.mobility * lambda();
   const double d_ref = reference_diffusivity_rho();
+  const double a_t =
+      p_.evolve_temperature ? reference_diffusivity_T() : 0.0;
+  // Finite PARAMETERS can still produce a non-finite A_T (a subnormal capacity
+  // divides to infinity). The symbol is built from A_T, so the refusal is here,
+  // before any mode is written: every rank computes the same parameter-level
+  // value, so every rank refuses identically.
+  if (p_.evolve_temperature && !std::isfinite(a_t)) {
+    throw std::invalid_argument(
+        "PoreMigration::linear_symbol: the temperature equation's reference "
+        "diffusivity is not finite (check reference_diffusivity_T and the "
+        "heat capacities)");
+  }
   Runtime::for_each_3d(L.extent(0), L.extent(1), L.extent(2),
                        [&](Index3D ijk) {
                          const double k2 = grid.ksq(ijk.i, ijk.j, ijk.k);
@@ -422,9 +503,11 @@ void PoreMigration::linear_symbol(int field, const SpectralGrid2D& grid,
                              s = l_phi * k2;
                              break;
                            case 1:
-                             // T is frozen in M-a, so it has no dynamics at
-                             // all -- neither a symbol nor a density.
-                             s = 0.0;
+                             // The reference half of the conduction's
+                             // div(k(phi)(grad T + E)); the correction and the
+                             // flux divergence are explicit. A frozen
+                             // temperature has no dynamics at all.
+                             s = p_.evolve_temperature ? -a_t * k2 : 0.0;
                              break;
                            case 2:
                              // The reference half of div(M_psi grad psi); the
@@ -475,7 +558,12 @@ double PoreMigration::gradient_coeff(int field) const {
 
 bool PoreMigration::conserves_mass(int field) const { return field == 2; }
 
-bool PoreMigration::has_flux(int field) const { return field == 2; }
+bool PoreMigration::has_flux(int field) const {
+  // The concentration always; the temperature only when it evolves (a frozen
+  // temperature's flux slabs do not exist, and the integrator allocates no
+  // buffer for a non-opting field).
+  return field == 2 || (field == 1 && p_.evolve_temperature);
+}
 
 void PoreMigration::explicit_rhs(const ConstFields& u,
                                  const Fields& N) const {
@@ -496,6 +584,9 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
   const double rhos = p_.rhos;
   const double latent_scale = p_.xi * p_.rhos_tilde;
   const double d_ref = reference_diffusivity_rho();
+  const bool thermal = p_.evolve_temperature;
+  const double a_t = thermal ? reference_diffusivity_T() : 0.0;
+  const int dim = d.dim;
 
   guarded_cells(nx, ny, nz, "the explicit right-hand side", guard_comm(),
                 [&](Index3D ijk) {
@@ -523,14 +614,10 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
         mobility * interpolation_prime(phi) * rhos * T * (psi - psi_eq(T));
     N[0].get().host(i, j, k) = rate_phi;
 
-    // The temperature is FROZEN in M-a: its density is identically zero (the
-    // caller supplies its initial profile).
-    N[1].get().host(i, j, k) = 0.0;
-
     // The concentration. The framework evolves rho while the reference
     // evolves the potential psi, and the constitutive law is
     //   rho = rho_eq(phi, T) + C (psi - psi_eq(T)),   C = T chi,
-    // so at the frozen M-a temperature
+    // so at frozen T
     //   d_t rho = C d_t psi + rho_phi d_t phi,
     //   rho_phi = d rho/d phi at FIXED psi
     //           = rho_eq_phi + C_phi (psi - psi_eq)   (full chain rule).
@@ -538,7 +625,8 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     //   C d_t psi + b d_t phi = div(M_psi grad psi),
     //   b = p'(phi) xi rhos_tilde,
     // hence the faithful transformed equation
-    //   d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi.
+    //   d_t rho = div(M_psi grad psi) + (rho_phi - b) d_t phi,
+    // plus (rho_T - theta_ref) d_t T once the temperature evolves.
     // The flux hook carries the conservative divergence; the source below is
     // its (rho_phi - b) d_t phi part, on top of the explicit correction
     // -d_ref lap rho that pairs with the implicit reference split.
@@ -571,8 +659,91 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
     const double latent_coeff_b = interpolation_prime(phi) * latent_scale;
     const double rho_phi_full = rho_phi(phi, rho, T);
     const double source_coeff = rho_phi_full - latent_coeff_b;
-    N[2].get().host(i, j, k) =
-        -d_ref * d.laplacian(2).host(i, j, k) + source_coeff * rate_phi_full;
+
+    // The temperature. FROZEN by default: the density is identically zero (the
+    // caller supplies its initial profile). With evolve_temperature, this is
+    //   c(phi) d_t T = div( k(phi) (grad T + E) ) + S_lat
+    // split as the flux hook's div(F/c), the reference split's explicit half
+    // -A_T lap T, and the two pointwise remainders of the identity
+    //   div(F)/c = div(F/c) + (F.grad c)/c^2:
+    //   N_1 = -A_T lap T + (F.grad c)/c^2 + S_lat/c,
+    //   F_c = k(phi)(d_c T + E_c).
+    // The implicit +A_T lap T lives in linear_symbol; the two cancel term by
+    // term below the dealiasing cut.
+    if (!thermal) {
+      N[1].get().host(i, j, k) = 0.0;
+      // The frozen concentration density: exactly the M-a..M-c expression,
+      // with no new term evaluated (the flag's guards keep this branch
+      // arithmetic-identical to the committed model).
+      N[2].get().host(i, j, k) =
+          -d_ref * d.laplacian(2).host(i, j, k) +
+          source_coeff * rate_phi_full;
+    } else {
+      const double cp = heat_capacity(phi);
+      const double kcond = conductivity(phi);
+      // The PROPERTY interpolations clamp (D-1's scope: grad k and grad c are
+      // property derivations), the latent source keeps the unclamped p'.
+      const double pp_clamped =
+          (phi > 0.0 && phi < 1.0) ? interpolation_prime(phi) : 0.0;
+      const double lap_T = d.laplacian(1).host(i, j, k);
+      // The latent source: evaporation (d_t phi < 0, phi = 1 = solid) cools,
+      // condensation warms -- the physical sign of design section 2.3. The
+      // p' weight is the port's addition (the reference's T-term coefficient
+      // lacks it; a recorded magnitude simplification, section 2.3).
+      const double latent =
+          p_.evap_enthalpy * latent_scale *
+          interpolation_prime(phi) * rate_phi_full;
+      double f_dot_grad_c = 0.0;
+      double gradk_dot_dT = 0.0;
+      for (int c = 0; c < dim; ++c) {
+        // E = (0, -imposed_gradient, 0): the held mean gradient along y.
+        const double e_c = (c == 1) ? -p_.imposed_gradient : 0.0;
+        const double a_c = d.d(1, c).host(i, j, k) + e_c;
+        const double f_c = kcond * a_c;
+        const double gphi = d.d(0, c).host(i, j, k);
+        f_dot_grad_c += f_c * pp_clamped * (p_.cp_s - p_.cp_g) * gphi;
+        gradk_dot_dT +=
+            pp_clamped * (p_.kappa_s - p_.kappa_g) * p_.xi * a_c * gphi;
+      }
+      const double density_T =
+          -a_t * lap_T + f_dot_grad_c / (cp * cp) + latent / cp;
+      // The full continuum d_t T for the concentration's thermal source: the
+      // volume term assembled POINTWISE from the derivative view,
+      //   rate_T_full = [k lap T + grad k.(grad T + E) + S_lat]/c.
+      // It is an INDEPENDENT assembly of what the framework computes
+      // spectrally (div of the flux, minus the reference split), so the two
+      // differ by a spatial discretisation error on top of the structural
+      // temporal lag every Model-interface rate carries (the D-2 class).
+      const double rate_T_full =
+          (kcond * lap_T + gradk_dot_dT + latent) / cp;
+
+      // The transformed concentration equation now carries the thermal term
+      // too: differentiating rho = rho_eq + T chi (psi - psi_eq) at fixed phi
+      // adds rho_T d_t T, and the reference's potential equation carries
+      // theta_ref d_t T (ThetaPsi.hpp), so the source is
+      // (rho_T - theta_ref) d_t T. The two do not cancel: theta_ref is the
+      // reference's APPROXIMATE coefficient and rho_T the exact derivative.
+      const double thermal_source =
+          (rho_T(phi, rho, T) - theta_ref(phi, psi, T)) * rate_T_full;
+      const double density_rho = -d_ref * d.laplacian(2).host(i, j, k) +
+                                 source_coeff * rate_phi_full +
+                                 thermal_source;
+      // Finite parameters can still overflow or divide badly (a subnormal
+      // capacity makes k/c and S_lat/c infinite). A non-finite COMPUTED
+      // thermal quantity must refuse the cell, and the refusal goes through
+      // the collective guard like every other pointwise refusal -- a NaN that
+      // reaches the FFT would poison the whole state silently.
+      if (!std::isfinite(cp) || !std::isfinite(kcond) ||
+          !std::isfinite(latent) || !std::isfinite(rate_T_full) ||
+          !std::isfinite(density_T) || !std::isfinite(thermal_source) ||
+          !std::isfinite(density_rho)) {
+        throw std::runtime_error(
+            "a computed thermal quantity is not finite (capacity, "
+            "conductivity, latent source, rate or density)");
+      }
+      N[1].get().host(i, j, k) = density_T;
+      N[2].get().host(i, j, k) = density_rho;
+    }
   });
 }
 
@@ -638,6 +809,46 @@ void PoreMigration::flux_density(const ConstFields& u,
                       d_T * grad_T[c]->host(i, j, k));
     }
   });
+
+  // The temperature's flux, only when it evolves (a frozen temperature has no
+  // flux slab to write):
+  //   J_{1,c} = a(phi) (d_c T + E_c),   a(phi) = k(phi)/c(phi),
+  // with E = (0, -imposed_gradient, 0) the held mean gradient. The divergence
+  // of this flux is the div(F/c) half of the conduction; the (F.grad c)/c^2
+  // half and the latent source stay in the density (F_c = k(d_c T + E_c)
+  // there, so F/c IS this flux).
+  if (p_.evolve_temperature) {
+    guarded_cells(nx, ny, nz, "the temperature flux", guard_comm(),
+                  [&](Index3D ijk) {
+      const int i = ijk.i;
+      const int j = ijk.j;
+      const int k = ijk.k;
+      const double phi = u[0].get().host(i, j, k);
+      const double T = u[1].get().host(i, j, k);
+      const double rho = u[2].get().host(i, j, k);
+      if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(rho)) {
+        throw std::runtime_error("a state value is not finite");
+      }
+      if (!(T > 0.0)) {
+        throw std::runtime_error("the temperature must be positive");
+      }
+      const double kcond = conductivity(phi);
+      const double cp = heat_capacity(phi);
+      for (int c = 0; c < dim; ++c) {
+        const double e_c = (c == 1) ? -p_.imposed_gradient : 0.0;
+        const double j_t = kcond * (grad_T[c]->host(i, j, k) + e_c) / cp;
+        // A finite parameter set can still overflow here (a subnormal capacity
+        // makes k/c infinite); a non-finite flux would poison the FFT, so the
+        // cell refuses through the collective guard.
+        if (!std::isfinite(j_t) || !std::isfinite(cp) ||
+            !std::isfinite(kcond)) {
+          throw std::runtime_error(
+              "a computed thermal flux is not finite (k/c or the gradient)");
+        }
+        J[static_cast<std::size_t>(1 * dim + c)].get().host(i, j, k) = j_t;
+      }
+    });
+  }
 }
 
 bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
