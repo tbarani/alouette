@@ -1815,3 +1815,34 @@ file(GLOB ALOUETTE_R2C_GATES CONFIGURE_DEPENDS
 foreach(r2c_gate ${ALOUETTE_R2C_GATES})
   include(${r2c_gate})
 endforeach()
+
+# --- mixed-boundary gates (docs/HANDOFF_NONPERIODIC_BC.md) ------------------
+# The non-periodic path's own family. `bc.transform_eigenpairs` is the gate that
+# makes the transform trustworthy: the DCT-II/DST-II basis, its eigenvalues and
+# its normalization are compared against an INDEPENDENTLY transcribed
+# cell-centred finite-volume matrix assembled inside the test, on n = 1 and on
+# odd/even, rectangular and anisotropic grids. A round-trip-only test cannot
+# distinguish a wrong basis from a right one (a forward/inverse pair round-trips
+# for either), which is why the eigenvector comparison is not optional here.
+add_executable(test_boundary_transform test_boundary_transform.cxx)
+target_link_libraries(test_boundary_transform PRIVATE alouette_core)
+add_dependencies(test_boundary_transform alouette_core)
+target_include_directories(test_boundary_transform PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME bc.transform_eigenpairs COMMAND test_boundary_transform)
+set_tests_properties(bc.transform_eigenpairs PROPERTIES TIMEOUT 300)
+
+# The operator and solve gates. `tests/bc_dense_oracle.h` is an independently
+# transcribed dense assembly (O(n^3), tiny grids only) so that the boundary rows,
+# the lift, and the boundary right-hand side are checked against something that
+# shares no code with them. The refinement leg MEASURES and prints its order; the
+# pre-registered assertion is only the 1.5x-per-halving floor, because the
+# cell-centred half-cell closure is exact for a linear field and the curved case
+# is what is being asked, not what is being assumed.
+add_executable(test_boundary_conduction test_boundary_conduction.cxx)
+target_link_libraries(test_boundary_conduction PRIVATE alouette_core)
+add_dependencies(test_boundary_conduction alouette_core)
+target_include_directories(test_boundary_conduction PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+add_test(NAME bc.conduction_operator COMMAND test_boundary_conduction)
+set_tests_properties(bc.conduction_operator PROPERTIES TIMEOUT 600)

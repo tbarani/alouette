@@ -8,12 +8,14 @@ add_library(alouette_core
   core/Anderson.cxx
   core/CellSupport.cxx
   core/Collective.cxx
+  core/BoundaryGrid.cxx
   homogenization/thermal/GreenOperator.cxx
   homogenization/thermal/ThermalCell.cxx
   homogenization/mechanics/GreenOperator.cxx
   homogenization/mechanics/MechanicsCell.cxx
   homogenization/mechanics/IsotropicLaw.cxx
   fft/HeffteBackend.cxx
+  fft/RealTransform.cxx
   io/vti.cxx
   io/pvd.cxx
   io/pvti.cxx
@@ -36,6 +38,12 @@ target_link_libraries(alouette_core
     nlohmann_json::nlohmann_json
     HDF5::HDF5
   PRIVATE
+    # FFTW directly, for the real-to-real transforms of the mixed-boundary
+    # path (fft/RealTransform.cxx). See the discovery block in the root
+    # CMakeLists: heFFTe's linkage is not a public-transitive promise.
+    # PRIVATE because fftw3.h stays out of the public headers entirely --
+    # RealTransform.h carries an opaque pimpl, exactly like Field.h.
+    alouette_fftw3
     # zlib, for the PNG reader (io/png.cxx): the deflate primitive the PNG
     # spec mandates -- NOT an image library. Measured: libhdf5.so's
     # DT_NEEDED already loads libz.so.1, so no new library enters the
@@ -62,6 +70,16 @@ file(GLOB ALOUETTE_COMPOSITE_SOURCES CONFIGURE_DEPENDS
      homogenization/composite/*.cxx)
 if(ALOUETTE_COMPOSITE_SOURCES)
   target_sources(alouette_core PRIVATE ${ALOUETTE_COMPOSITE_SOURCES})
+endif()
+
+# The mixed-boundary source-driven thermal module
+# (docs/HANDOFF_NONPERIODIC_BC.md section 5). `thermal/` here is a SOURCE-DRIVEN
+# PDE service -- -div(k grad T) = S with boundary data -- and is NOT the M4
+# homogenization module: no unit loads, no effective properties, no
+# source-free cell problem. Same glob discipline as composite/ and materials/.
+file(GLOB ALOUETTE_THERMAL_SOURCES CONFIGURE_DEPENDS thermal/*.cxx)
+if(ALOUETTE_THERMAL_SOURCES)
+  target_sources(alouette_core PRIVATE ${ALOUETTE_THERMAL_SOURCES})
 endif()
 
 # The MFront/MGIS constitutive interface (M5 D10): materials/ compiles into

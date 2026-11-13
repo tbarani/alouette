@@ -39,6 +39,13 @@ Which document is authoritative for what. Read in this order.
 
 ## How the documentation is organised
 
+The [non-periodic BC implementation handoff](HANDOFF_NONPERIODIC_BC.md)
+specifies the proposed opt-in mixed-boundary heat and pore solver: cell-centred
+finite volumes, DCT-II/DST-II reference inverse, distributed transforms,
+boundary heat budgets, coupled histories, regression gates, and source-audit
+blockers. It is a colleague-facing implementation plan, **not** an existing
+capability or an enacted change to the periodic-only contract.
+
 Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
 SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,
 `\author Tommaso Barani`). The design rationale lives in the `docs/` notes mapped in

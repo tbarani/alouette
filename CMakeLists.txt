@@ -68,6 +68,89 @@ endif()
 # (the system /usr/include/zlib.h also exists and must not win).
 find_package(ZLIB REQUIRED)
 
+# FFTW3, discovered DIRECTLY (docs/HANDOFF_NONPERIODIC_BC.md step 2 item 1).
+# heFFTe links FFTW for its own backend, and that linkage is not a portable
+# promise that the FFTW headers and symbols reach us as public transitives --
+# the mixed-boundary path calls fftw_plan_many_r2r itself (DCT-II / DST-II:
+# heFFTe has no real-to-real transforms at all), so it owns its dependency.
+#
+# The discovery is find_path/find_library rather than find_package(FFTW3): the
+# config the port ships sets FFTW3_LIBRARIES to the bare name `fftw3` and
+# points its include directory at the concretized spec's store path instead of
+# the view, and it exports no imported target. View-first resolution through
+# CMAKE_PREFIX_PATH is what the rest of this project relies on (the same
+# reason zlib is resolved view-first above), and no store hash is hard-coded.
+#
+# The serial library is the right one: each rank transforms its own lines and
+# exchanges the result with MPI transposes, so no fftw_mpi plan is created and
+# libfftw3_threads is not used either (FFTW runs one thread per rank, Kokkos
+# included).
+# The hints are derived from the FFT stack ALREADY in the process, never left
+# to the search order. Measured on this box: /usr/include/fftw3.h and
+# /usr/lib/x86-64-linux-gnu/libfftw3.so EXIST here (they do not on the machine
+# AGENTS.md documents), and a plain find_library picked the system one while
+# Heffte::Heffte links the spack one. Two libfftw3 in one process export the
+# same unprefixed symbols, so `fftw_malloc` and `fftw_plan_many_r2r` can bind
+# to different libraries: a plan allocated by one and destroyed by the other is
+# an ABI coin toss, the same class of hazard as the MKL symbol note in AGENTS.md.
+# Heffte exports `Heffte::FFTW` with the absolute path of the library it links
+# and its include directory; both are therefore used as the FIRST hint, and the
+# pair is verified below.
+set(ALOUETTE_FFTW_LIB_HINTS "")
+set(ALOUETTE_FFTW_INCLUDE_HINTS "")
+set(ALOUETTE_FFTW_EXPECTED "")
+if(TARGET Heffte::FFTW)
+  get_target_property(ALOUETTE_FFTW_INCLUDE_HINTS Heffte::FFTW
+                      INTERFACE_INCLUDE_DIRECTORIES)
+  get_target_property(_alouette_heffte_fftw_libs Heffte::FFTW
+                      INTERFACE_LINK_LIBRARIES)
+  foreach(_alouette_lib ${_alouette_heffte_fftw_libs})
+    if(_alouette_lib MATCHES "/libfftw3\\.(so|a)$")
+      list(APPEND ALOUETTE_FFTW_EXPECTED ${_alouette_lib})
+      get_filename_component(_alouette_dir ${_alouette_lib} DIRECTORY)
+      list(APPEND ALOUETTE_FFTW_LIB_HINTS ${_alouette_dir})
+    endif()
+  endforeach()
+endif()
+
+find_path(FFTW3_INCLUDE_DIR fftw3.h
+  HINTS ${ALOUETTE_FFTW_INCLUDE_HINTS} ${CMAKE_PREFIX_PATH}
+  PATH_SUFFIXES include)
+find_library(FFTW3_LIBRARY NAMES fftw3 libfftw3
+  HINTS ${ALOUETTE_FFTW_LIB_HINTS} ${CMAKE_PREFIX_PATH}
+  PATH_SUFFIXES lib lib64)
+if(NOT FFTW3_INCLUDE_DIR OR NOT FFTW3_LIBRARY)
+  message(FATAL_ERROR
+    "FFTW3 (fftw3.h and libfftw3) not found. The mixed-boundary path "
+    "(fft/RealTransform.cxx) plans its own real-to-real transforms. "
+    "Activate the spack env and source envAlouette.sh so CMAKE_PREFIX_PATH "
+    "carries the .spack-env/view, which provides fftw@3.3.10.")
+endif()
+if(ALOUETTE_FFTW_EXPECTED)
+  foreach(_alouette_expected ${ALOUETTE_FFTW_EXPECTED})
+    get_filename_component(_alouette_expected_real ${_alouette_expected} REALPATH)
+    get_filename_component(_alouette_found_real ${FFTW3_LIBRARY} REALPATH)
+    if(_alouette_expected_real STREQUAL _alouette_found_real)
+      set(ALOUETTE_FFTW_MATCHES_HEFFTE TRUE)
+    endif()
+  endforeach()
+  if(NOT ALOUETTE_FFTW_MATCHES_HEFFTE)
+    message(FATAL_ERROR
+      "FFTW3 resolved to ${FFTW3_LIBRARY}, but heFFTe links "
+      "${ALOUETTE_FFTW_EXPECTED}. Loading a second libfftw3 into the process "
+      "would let fftw_malloc and fftw_plan_many_r2r bind to different "
+      "libraries (they export the same unprefixed symbols). Fix "
+      "CMAKE_PREFIX_PATH so the spack view comes first, or delete the cached "
+      "FFTW3_INCLUDE_DIR / FFTW3_LIBRARY and reconfigure.")
+  endif()
+endif()
+message(STATUS "Found FFTW3 (direct, for real-to-real transforms): "
+               "${FFTW3_LIBRARY}; ${FFTW3_INCLUDE_DIR}")
+add_library(alouette_fftw3 UNKNOWN IMPORTED)
+set_target_properties(alouette_fftw3 PROPERTIES
+  IMPORTED_LOCATION "${FFTW3_LIBRARY}"
+  INTERFACE_INCLUDE_DIRECTORIES "${FFTW3_INCLUDE_DIR}")
+
 # Local CMake modules (AlouetteCodegen.cmake)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
