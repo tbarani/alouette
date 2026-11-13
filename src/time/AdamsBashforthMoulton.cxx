@@ -102,8 +102,17 @@ void AdamsBashforthMoulton::set_corrector_steps(int steps) {
   corr_steps_ = steps;
 }
 
-void AdamsBashforthMoulton::load_checkpoint(const std::string& path) {
-  StabilizedSemiImplicit::load_checkpoint(path);
+CheckpointIntegration AdamsBashforthMoulton::integration_metadata() const {
+  auto data = StabilizedSemiImplicit::integration_metadata();
+  data.scheme = "adams_bashforth_moulton";
+  data.predictor_order = pred_order_;
+  data.corrector_order = corr_order_;
+  data.corrector_steps = corr_steps_;
+  data.history = "omitted_reset_required";
+  return data;
+}
+
+void AdamsBashforthMoulton::reset_checkpoint_history() noexcept {
   // See the header: the extrapolation history is not physical state and cannot
   // be recovered from one, so reset it rather than risk reusing a stale one.
   hist_len_ = 0;

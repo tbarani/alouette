@@ -47,6 +47,12 @@ add_dependencies(test_physics_identity alouette_core)
 add_test(NAME models.physics_identity COMMAND test_physics_identity)
 set_tests_properties(models.physics_identity PROPERTIES TIMEOUT 90)
 
+add_executable(test_checkpoint_integration test_checkpoint_integration.cxx)
+target_link_libraries(test_checkpoint_integration PRIVATE alouette_core HDF5::HDF5)
+add_dependencies(test_checkpoint_integration alouette_core)
+add_test(NAME checkpoint.integration COMMAND test_checkpoint_integration)
+set_tests_properties(checkpoint.integration PROPERTIES TIMEOUT 90)
+
 # --- M1 phase-field gates ---------------------------------------------------
 
 function(alouette_add_pf_test tname)
@@ -130,6 +136,9 @@ if(MPIEXEC_EXECUTABLE)
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)
   set_tests_properties(models.physics_identity_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
+  add_test(NAME checkpoint.integration_np2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_checkpoint_integration>)
+  set_tests_properties(checkpoint.integration_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
 else()
   set(ALOUETTE_MPIRUN "")
 endif()
@@ -1030,6 +1039,13 @@ add_test(NAME latent_stability COMMAND test_latent_stability)
 # built. If it is not set (option OFF, or pybind11 absent at configure time),
 # we skip the registration entirely so a C++-only checkout stays green.
 if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME m8.checkpoint_integration
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/checkpoint_integration.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(m8.checkpoint_integration PROPERTIES TIMEOUT 180)
   add_test(NAME m8.physics_identity
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${CMAKE_BINARY_DIR}/python"

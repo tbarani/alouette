@@ -133,8 +133,7 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
   int corrector_steps() const { return corr_steps_; }
 
   /**
-   * \brief Restore the fields and the clock, then DROP the extrapolation
-   *        history.
+   * \brief Record ABM orders and explicitly identify its omitted history.
    *
    * The history is Nhat at previous steps, and Nhat = P_a * FFT(n_a) with
    * P_a = -M k^2 for a conserved field -- which vanishes at k = 0 and is
@@ -145,13 +144,16 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    * order>1 ABM run is close to -- but not bit-identical to -- the
    * uninterrupted run (measured deviation 1.44e-04).
    *
-   * \param path HDF5 file written by save_checkpoint().
-   * \throws std::runtime_error Propagated from the base class if the file does
-   *         not match this solver or holds a different model.
+   * The inherited load_checkpoint(path) refuses because history is not saved.
+   * Pass CheckpointRestartOptions with allow_history_reset=true to acknowledge
+   * an AB1 restart rather than an exact multistep continuation.
+   * \return Version-one numerical configuration with omitted_reset_required history.
    */
-  void load_checkpoint(const std::string& path) override;
+  CheckpointIntegration integration_metadata() const override;
 
  protected:
+  /** \brief Drop history only after a successful explicitly permitted restart. */
+  void reset_checkpoint_history() noexcept override;
   /**
    * \brief One Adams-Bashforth predictor plus optional Adams-Moulton
    *        corrector iterations.

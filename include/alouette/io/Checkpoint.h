@@ -16,6 +16,27 @@
 
 namespace alouette {
 
+/** \brief Versioned numerical configuration; version zero means unavailable. */
+struct CheckpointIntegration {
+  static constexpr int kCurrentVersion = 1;  ///< Implemented integration schema.
+  int version{0};  ///< Schema version; this build supports zero or one.
+  std::string scheme;  ///< stabilized_semi_implicit or adams_bashforth_moulton.
+  std::string filter;  ///< legacy_two_thirds_v1 or none.
+  double dt{0.0};  ///< Configured outer step; not a record of past advance() calls.
+  int substeps{0};  ///< Configured inner updates per outer step.
+  int predictor_order{0};  ///< AB order, or zero for the single-step scheme.
+  int corrector_order{0};  ///< AM order, or zero for the single-step scheme.
+  int corrector_steps{0};  ///< Corrector iteration count.
+  std::string history;  ///< not_required or omitted_reset_required.
+};
+
+/** \brief Explicit restart permissions; none bypass physical identity checks. */
+struct CheckpointRestartOptions {
+  bool allow_timestep_change{false};  ///< Keep caller dt/substeps when they differ.
+  bool allow_history_reset{false};  ///< Acknowledge ABM history is not restored.
+  bool allow_unverified_integration{false};  ///< Explicitly accept missing legacy metadata.
+};
+
 /**
  * \brief The metadata a checkpoint carries, as read back from its header.
  *
@@ -34,6 +55,10 @@ struct CheckpointInfo {
   std::string model;  ///< model name, for mismatch detection on restart
   std::vector<std::string> field_names;  ///< names, in storage order (u0, u1, ...)
   std::string physics_definition;  ///< Canonical compiled physics, empty if unavailable.
+  CheckpointIntegration integration;  ///< Stored numerical configuration.
+  bool timestep_changed{false};  ///< Known stored dt/substeps differ from caller values.
+  bool history_reset{false};  ///< Caller must reset omitted multistep history.
+  bool integration_unverified{false};  ///< No stored integration metadata to compare.
 };
 
 /**
@@ -58,6 +83,7 @@ struct CheckpointInfo {
  * \param model    Model name recorded in the header and checked on restart.
  * \param mpi_comm Opaque communicator, or nullptr for MPI_COMM_WORLD.
  * \param physics_definition Canonical definition; empty explicitly marks unverified physics.
+ * \param integration Numerical configuration, or version zero when unavailable.
  * \throws std::invalid_argument If `fields` is empty, a global extent is not
  *         positive, a field pointer is null, the fields do not share one slab
  *         shape, or the local slab does not fit the global grid.
@@ -69,7 +95,8 @@ struct CheckpointInfo {
 void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
                       const std::string& model, void* mpi_comm,
-                      const std::string& physics_definition = {});
+                      const std::string& physics_definition = {},
+                      const CheckpointIntegration& integration = {});
 
 /**
  * \brief Read a checkpoint into `fields`, which must already be this rank's
@@ -104,8 +131,11 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
  * \param expected_physics Canonical compiled definition. When non-empty, missing
  *                       or different identity is refused before any field mutation.
  *                       Empty opts out (for low-level consumers/handwritten models).
+ * \param expected_integration Caller numerical configuration; version zero opts out.
+ * \param options Explicit permissions for timestep changes, omitted history and
+ *                missing legacy numerical metadata. Scheme/filter mismatches never pass.
  * \return The metadata the file carried: extents, domain lengths, time, model
- *         name and field names.
+ *         name, field names and numerical settings, plus accepted-change flags.
  * \throws std::invalid_argument If `fields` is empty.
  * \throws std::runtime_error If the file cannot be opened, its format version
  *         is unsupported, the file's metadata or a dataset is malformed, the
@@ -117,6 +147,8 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                const std::string& expected_model,
                                void* mpi_comm,
-                               const std::string& expected_physics = {});
+                               const std::string& expected_physics = {},
+                               const CheckpointIntegration& expected_integration = {},
+                               const CheckpointRestartOptions& options = {});
 
 }  // namespace alouette

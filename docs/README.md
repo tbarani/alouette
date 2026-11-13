@@ -40,9 +40,9 @@ Which document is authoritative for what. Read in this order.
 ## How the documentation is organised
 
 The [compiled physics identity contract](DESIGN_PHYSICS_IDENTITY.md) records the
-first implementation for generated models: declaration validation, format-3
-checkpoint identity, legacy refusal policy, and the remaining handwritten-model
-and integrator-metadata work.
+implementation for generated models: declaration validation, format-4 physical
+and numerical checkpoint identity, explicit timestep/history/legacy permissions,
+and the remaining handwritten-model and exact-ABM-continuation work.
 
 Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
 SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,

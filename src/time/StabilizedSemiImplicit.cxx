@@ -651,10 +651,28 @@ void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
   const std::string physics = definition.empty() ? std::string{} :
       canonical_physics_definition(definition);
   write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
-                   mpi_comm_, physics);
+                   mpi_comm_, physics, integration_metadata());
 }
 
 void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
+  load_checkpoint(path, CheckpointRestartOptions{});
+}
+
+CheckpointIntegration StabilizedSemiImplicit::integration_metadata() const {
+  CheckpointIntegration data;
+  data.version = CheckpointIntegration::kCurrentVersion;
+  data.scheme = "stabilized_semi_implicit";
+  data.filter = dealias_ ? "legacy_two_thirds_v1" : "none";
+  data.dt = dt_;
+  data.substeps = substeps_;
+  data.history = "not_required";
+  return data;
+}
+
+void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
+
+CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
+    const std::string& path, const CheckpointRestartOptions& options) {
   std::vector<Field<double>*> fields;
   fields.reserve(u_.size());
   for (Field<double>& f : u_) {
@@ -667,10 +685,12 @@ void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
   const std::string definition = model_->physics_definition();
   const std::string physics = definition.empty() ? std::string{} :
       canonical_physics_definition(definition);
-  const CheckpointInfo info =
+  CheckpointInfo info =
       read_checkpoint(path, output_grid(grid_), fields, model_->name(),
-                      mpi_comm_, physics);
+                      mpi_comm_, physics, integration_metadata(), options);
   time_ = info.time;
+  reset_checkpoint_history();
+  return info;
 }
 
 }  // namespace alouette

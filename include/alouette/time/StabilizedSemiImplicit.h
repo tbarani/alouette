@@ -10,6 +10,7 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
+#include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
 
 #include <complex>
@@ -313,8 +314,9 @@ class StabilizedSemiImplicit {
   /**
    * \brief Collective restore of the fields and the clock from `path`.
    *
-   * `load_checkpoint` is virtual so a multistep scheme can reset whatever
-   * extrapolation history it keeps (that history is not physical state).
+   * Strict by default: physics, scheme, filter, orders, dt and substeps must
+   * match. Omitted ABM history and unavailable legacy numerical metadata are
+   * refused. Use the options overload to explicitly permit supported changes.
    * Collective over the solver's communicator -- every rank must call it.
    *
    * \param path HDF5 file written by save_checkpoint().
@@ -329,6 +331,24 @@ class StabilizedSemiImplicit {
   virtual void load_checkpoint(const std::string& path);
 
   /**
+   * \brief Restore with explicit permissions and report accepted numerical changes.
+   * \param path HDF5 checkpoint to read collectively.
+   * \param options Permissions for changed timestep, omitted history or legacy metadata.
+   * \return Stored metadata and flags for accepted changes; caller dt/substeps stay intact.
+   * Scheme, filter, orders and physics mismatches cannot be overridden. All checks
+   * precede mutation; the history hook runs only after a successful read.
+   */
+  CheckpointInfo load_checkpoint(const std::string& path,
+                                 const CheckpointRestartOptions& options);
+
+  /**
+   * \brief Numerical configuration saved with checkpoints (no history arrays).
+   * \return Version-one scheme/filter/dt/substep/history metadata.
+   * Subclasses with a different update must override this alongside apply_update.
+   */
+  virtual CheckpointIntegration integration_metadata() const;
+
+  /**
    * \brief Turn the 2/3-rule dealiasing on or off.
    * \param on True (the default) to zero the top third of each axis.
    */
@@ -340,6 +360,8 @@ class StabilizedSemiImplicit {
   bool dealiasing() const { return dealias_; }
 
  protected:
+  /** \brief Reset omitted multistep history after a successful permitted restart. */
+  virtual void reset_checkpoint_history() noexcept;
   // ---- scheme hook -------------------------------------------------------
   /**
    * \brief Turn the current uhat_ (u^n) and nhat_ (N^n) into the next uhat_.

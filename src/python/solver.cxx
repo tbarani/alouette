@@ -429,12 +429,34 @@ void bind_solver(py::module_& m) {
            "(parallel HDF5). Cross-np restartable: a file written on N "
            "ranks restarts on any N.")
       .def("load_checkpoint",
-           [](PySolver& s, const std::string& path) {
-             s.solver().load_checkpoint(path);
+           [](PySolver& s, const std::string& path, bool allow_timestep_change,
+              bool allow_history_reset, bool allow_unverified_integration) {
+             CheckpointRestartOptions options;
+             options.allow_timestep_change = allow_timestep_change;
+             options.allow_history_reset = allow_history_reset;
+             options.allow_unverified_integration = allow_unverified_integration;
+             const auto info = s.solver().load_checkpoint(path, options);
+             py::dict report;
+             report["timestep_changed"] = info.timestep_changed;
+             report["history_reset"] = info.history_reset;
+             report["integration_unverified"] = info.integration_unverified;
+             report["stored_scheme"] = info.integration.scheme;
+             report["stored_filter"] = info.integration.filter;
+             report["stored_dt"] = info.integration.dt;
+             report["stored_substeps"] = info.integration.substeps;
+             report["stored_predictor_order"] = info.integration.predictor_order;
+             report["stored_corrector_order"] = info.integration.corrector_order;
+             report["stored_corrector_steps"] = info.integration.corrector_steps;
+             report["stored_history"] = info.integration.history;
+             return report;
            },
-           py::arg("path"),
-           "COLLECTIVE. Restore the fields and clock from a checkpoint. "
-           "Refuses a file written for a different model.")
+           py::arg("path"), py::kw_only(),
+           py::arg("allow_timestep_change") = false,
+           py::arg("allow_history_reset") = false,
+           py::arg("allow_unverified_integration") = false,
+           "COLLECTIVE. Strict restore; return stored settings and accepted-change flags. "
+           "Timestep changes, ABM history reset and unverified legacy numerical metadata "
+           "need separate explicit permissions. Never bypasses physics/scheme/filter checks.")
       // -- model access (for derived_field) ------------------------------
       .def("model", [](const PySolver& s) -> const alouette::Model& {
              return s.model();

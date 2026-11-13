@@ -1709,7 +1709,13 @@ int alouette_micro_load(alouette_micro* handle, const char* path) {
     // The solver's restore is transactional: a rejected file leaves the live
     // fields byte-identical, so a refused load does not make the handle
     // terminal.
-    handle->solver->load_checkpoint(path);
+    // ABI v2 assigns its effective dt/substeps on EVERY advance. A fresh
+    // handle has a placeholder dt, not a requested continuation schedule.
+    // Preserve that frozen contract with a narrow timestep-only permission;
+    // physics, scheme/filter, history and legacy-verification guards stay on.
+    alouette::CheckpointRestartOptions options;
+    options.allow_timestep_change = true;
+    handle->solver->load_checkpoint(path, options);
   } catch (const std::exception& error) {
     return refuse(handle, AL_MICRO_EINVAL,
                   std::string("alouette_micro_load: the checkpoint file was "

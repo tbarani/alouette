@@ -47,7 +47,9 @@ void usage() {
                "usage: alouette phase_field_run --model <json> --steps N "
                "--dt dt --out out/\n"
                "  optional: --snapshot-every N  --seed K\n"
-               "            --restart <ckpt>          (continue from a checkpoint)\n"
+                "            --restart <ckpt>          (continue from a checkpoint)\n"
+                "            --restart-allow-timestep-change\n"
+                "            --restart-allow-unverified-integration\n"
                "            --checkpoint <ckpt>       (write a checkpoint)\n"
                "            --checkpoint-every N      (write every N steps)\n"
                "            --fft c2c|r2c             (transform kind, default "
@@ -231,6 +233,7 @@ int main(int argc, char** argv) {
     long snap_every = 0;
     unsigned seed = 12345u;
     std::string restart_path;
+    alouette::CheckpointRestartOptions restart_options;
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
@@ -263,6 +266,10 @@ int main(int argc, char** argv) {
         seed = static_cast<unsigned>(std::atol(next("--seed").c_str()));
       } else if (arg == "--restart") {
         restart_path = next("--restart");
+      } else if (arg == "--restart-allow-timestep-change") {
+        restart_options.allow_timestep_change = true;
+      } else if (arg == "--restart-allow-unverified-integration") {
+        restart_options.allow_unverified_integration = true;
       } else if (arg == "--checkpoint") {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
@@ -282,6 +289,11 @@ int main(int argc, char** argv) {
       usage();
       alouette::Runtime::finalize();
       return command.empty() ? 0 : 2;
+    }
+
+    if (restart_path.empty() && (restart_options.allow_timestep_change ||
+                                 restart_options.allow_unverified_integration)) {
+      throw std::invalid_argument("restart permissions require --restart");
     }
 
     // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
@@ -339,10 +351,11 @@ int main(int argc, char** argv) {
     alouette::SpectralGrid2D grid(Nx, Ny, Lx, Ly);
 
     alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind);
+    alouette::CheckpointInfo restart_info;
     if (!restart_path.empty()) {
       // Continue an existing run: the checkpoint supplies the state, so the
       // initial condition must NOT be laid down on top of it.
-      solver.load_checkpoint(restart_path);
+      restart_info = solver.load_checkpoint(restart_path, restart_options);
     } else if (name == "grain_growth") {
       init_grain(solver);
     } else {
@@ -365,6 +378,15 @@ int main(int argc, char** argv) {
       if (!restart_path.empty()) {
         std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
                     solver.time());
+        if (restart_info.timestep_changed) {
+          std::printf("  restart override: stored dt=%.17g substeps=%d; "
+                      "using dt=%.17g substeps=%d\n", restart_info.integration.dt,
+                      restart_info.integration.substeps, solver.dt(), solver.substeps());
+        }
+        if (restart_info.integration_unverified) {
+          std::printf("  WARNING: restart integration settings are unverified "
+                      "(explicit legacy override)\n");
+        }
       }
     }
 

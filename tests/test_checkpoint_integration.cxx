@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file test_checkpoint_integration.cxx
+ * \brief Strict numerical restart identity, explicit overrides and ABM reset gates.
+ * \author Tommaso Barani
+ */
+#include "alouette/core/Runtime.h"
+#include "alouette/io/Checkpoint.h"
+#include "alouette/models/PhysicsIdentity.h"
+#include "alouette/time/AdamsBashforthMoulton.h"
+#include "free_energy_registry.h"
+
+#include <hdf5.h>
+#include <mpi.h>
+
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+void require(bool condition, const std::string& message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+class H5Handle {
+ public:
+  H5Handle(hid_t id, herr_t (*close)(hid_t)) : id_(id), close_(close) {
+    require(id >= 0, "HDF5 fixture handle failed");
+  }
+  ~H5Handle() { close_(id_); }
+  H5Handle(const H5Handle&) = delete;
+  H5Handle& operator=(const H5Handle&) = delete;
+  hid_t get() const { return id_; }
+ private:
+  hid_t id_;
+  herr_t (*close_)(hid_t);
+};
+
+void mutate(const std::string& path, const std::function<void(hid_t)>& edit) {
+  MPI_Barrier(MPI_COMM_WORLD);
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  if (rank == 0) {
+    H5Handle file(H5Fopen(path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose);
+    edit(file.get());
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+}
+
+void integer_attr(hid_t file, const char* name, int value) {
+  H5Handle attr(H5Aopen(file, name, H5P_DEFAULT), H5Aclose);
+  require(H5Awrite(attr.get(), H5T_NATIVE_INT, &value) >= 0, "write integer fixture");
+}
+
+void seed(alouette::StabilizedSemiImplicit& solver, double mean = 0.2) {
+  auto& field = solver.field(0);
+  for (int k = 0; k < field.extent(2); ++k) {
+    for (int j = 0; j < field.extent(1); ++j) {
+      for (int i = 0; i < field.extent(0); ++i) {
+        field.host(i, j, k) = mean + 0.001 *
+            ((i + 3 * (j + solver.local_y0()) + k + solver.local_z0()) % 7);
+      }
+    }
+  }
+}
+
+std::vector<double> bytes(const alouette::StabilizedSemiImplicit& solver) {
+  const auto& field = solver.field(0);
+  return {field.host_data(), field.host_data() + field.size()};
+}
+
+void equal(const alouette::StabilizedSemiImplicit& solver,
+           const std::vector<double>& expected, double time) {
+  require(solver.time() == time, "clock changed unexpectedly");
+  require(std::memcmp(solver.field(0).host_data(), expected.data(),
+                      expected.size() * sizeof(double)) == 0,
+          "field bytes changed unexpectedly");
+}
+
+void refuses(alouette::StabilizedSemiImplicit& solver,
+              const std::string& path, const std::string& message,
+              const alouette::CheckpointRestartOptions& options = {}) {
+  const auto before = bytes(solver);
+  const double time = solver.time();
+  bool refused = false;
+  try {
+    solver.load_checkpoint(path, options);
+  } catch (const std::runtime_error& error) {
+    refused = true;
+    require(std::string(error.what()).find(message) != std::string::npos,
+            "unexpected refusal: " + std::string(error.what()));
+  }
+  require(refused, "restart was not refused: " + message);
+  equal(solver, before, time);
+}
+
+void run(int nz) {
+  using namespace alouette;
+  int rank = 0, size = 1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+  const std::string path = "integration_" + std::to_string(size) + "_" +
+                           std::to_string(nz) + ".h5";
+  auto model = generated::make_model("spinodal_ch");
+  SpectralGrid grid(16, 12, nz, 8.0, 6.0, 2.0);
+  StabilizedSemiImplicit source(grid, *model, 0.01);
+  seed(source);
+  source.step();
+  source.save_checkpoint(path);
+  // A rank-local invalid write configuration must refuse before opening the
+  // temporary file or replacing the last good recovery point.
+  auto invalid_write = source.integration_metadata();
+  if (rank == size - 1) invalid_write.substeps = 0;
+  bool write_refused = false;
+  try {
+    write_checkpoint(path, output_grid(source.grid()), {{"u0", &source.field(0)}},
+        source.time(), model->name(), Runtime::mpi_comm(),
+        canonical_physics_definition(model->physics_definition()), invalid_write);
+  } catch (const std::runtime_error& error) {
+    write_refused = true;
+    require(std::string(error.what()).find("invalid integration") != std::string::npos,
+            "unexpected write refusal");
+  }
+  require(write_refused, "invalid metadata overwrote checkpoint");
+  StabilizedSemiImplicit recovery(grid, *model, 0.01);
+  recovery.load_checkpoint(path);
+  equal(recovery, bytes(source), source.time());
+  StabilizedSemiImplicit target(grid, *model, 0.02);
+  seed(target, 0.3);
+  target.step();
+  refuses(target, path, "dt/substeps mismatch");
+  CheckpointRestartOptions changed;
+  changed.allow_timestep_change = true;
+  const auto report = target.load_checkpoint(path, changed);
+  require(report.timestep_changed && !report.history_reset &&
+          !report.integration_unverified, "wrong override report");
+  require(report.integration.version == 1 && report.integration.dt == 0.01 &&
+          report.integration.substeps == 1 && target.dt() == 0.02,
+          "caller/stored dt were confused");
+  equal(target, bytes(source), source.time());
+  target.set_dt(0.01);
+  target.set_substeps(2);
+  refuses(target, path, "dt/substeps mismatch");
+  require(target.load_checkpoint(path, changed).timestep_changed,
+          "substep override not recorded");
+  require(target.substeps() == 2, "restart overwrote substep setting");
+
+  // Overrides do not authorize changed filters or schemes.
+  CheckpointRestartOptions all{true, true, true};
+  target.set_dealiasing(false);
+  refuses(target, path, "scheme/filter/order mismatch", all);
+  target.set_dealiasing(true);
+  target.set_substeps(1);
+  target.set_dt(rank == size - 1 ? 0.02 : 0.01);
+  refuses(target, path, "dt/substeps mismatch");  // last rank only
+  target.set_dt(0.01);
+
+  AdamsBashforthMoulton abm(grid, *model, 0.01);
+  refuses(abm, path, "scheme/filter/order mismatch", all);
+  abm.set_predictor_order(3);
+  abm.set_corrector_order(3);
+  abm.set_corrector_steps(1);
+  seed(abm);
+  for (int n = 0; n < 4; ++n) abm.step();
+  // save_checkpoint is inherited/nonvirtual, so this also checks virtual
+  // metadata dispatch through the base implementation.
+  const StabilizedSemiImplicit& base = abm;
+  base.save_checkpoint(path);
+  refuses(target, path, "scheme/filter/order mismatch", all);
+  AdamsBashforthMoulton loaded(grid, *model, 0.01);
+  AdamsBashforthMoulton twin(grid, *model, 0.01);
+  for (auto* solver : {&loaded, &twin}) {
+    solver->set_predictor_order(3);
+    solver->set_corrector_order(3);
+    solver->set_corrector_steps(1);
+    seed(*solver, 0.4);
+    for (int n = 0; n < 3; ++n) solver->step();
+  }
+  refuses(loaded, path, "allow_history_reset");
+  loaded.step();
+  twin.step();
+  equal(loaded, bytes(twin), twin.time());  // refusal did not reset live history
+  CheckpointRestartOptions reset;
+  reset.allow_history_reset = rank != size - 1;
+  refuses(loaded, path, "allow_history_reset", reset);  // one rank refuses
+  reset.allow_history_reset = true;
+  mutate(path, [](hid_t file) {
+    require(H5Ldelete(file, "u0", H5P_DEFAULT) >= 0, "delete dataset fixture");
+  });
+  refuses(loaded, path, "missing dataset", reset);
+  loaded.step();
+  twin.step();
+  equal(loaded, bytes(twin), twin.time());  // failed I/O did not reset history
+  base.save_checkpoint(path);
+  const auto abm_report = loaded.load_checkpoint(path, reset);
+  require(abm_report.history_reset &&
+          abm_report.integration.predictor_order == 3 &&
+          abm_report.integration.corrector_order == 3 &&
+          abm_report.integration.corrector_steps == 1 &&
+          abm_report.integration.history == "omitted_reset_required",
+          "ABM report lost configuration/history policy");
+  // An independent fresh ABM solver seeded with saved fields has no history.
+  AdamsBashforthMoulton fresh(grid, *model, 0.01);
+  fresh.set_predictor_order(3);
+  fresh.set_corrector_order(3);
+  fresh.set_corrector_steps(1);
+  fresh.field(0) = abm.field(0);
+  fresh.set_time(abm.time());
+  loaded.step();
+  fresh.step();
+  equal(loaded, bytes(fresh), fresh.time());
+  loaded.set_predictor_order(2);
+  refuses(loaded, path, "scheme/filter/order mismatch", all);
+  loaded.set_predictor_order(3);
+  loaded.set_corrector_order(2);
+  refuses(loaded, path, "scheme/filter/order mismatch", all);
+  loaded.set_corrector_order(3);
+  loaded.set_corrector_steps(0);
+  refuses(loaded, path, "scheme/filter/order mismatch", all);
+  loaded.set_corrector_steps(1);
+  mutate(path, [](hid_t file) { integer_attr(file, "format_version", 3); });
+  CheckpointRestartOptions legacy_abm;
+  legacy_abm.allow_unverified_integration = true;
+  refuses(loaded, path, "allow_history_reset", legacy_abm);
+  legacy_abm.allow_history_reset = true;
+  const auto legacy_abm_report = loaded.load_checkpoint(path, legacy_abm);
+  require(legacy_abm_report.history_reset && legacy_abm_report.integration_unverified,
+          "legacy ABM needs independent history/unverified acknowledgements");
+
+  // Metadata corruption never becomes an overrideable legacy case.
+  source.save_checkpoint(path);
+  mutate(path, [](hid_t file) { integer_attr(file, "integration_version", 99); });
+  refuses(target, path, "unsupported integration metadata version", all);
+  source.save_checkpoint(path);
+  mutate(path, [](hid_t file) { integer_attr(file, "integration_substeps", 0); });
+  refuses(target, path, "invalid integration dt/substeps", all);
+  source.save_checkpoint(path);
+  mutate(path, [](hid_t file) {
+    H5Handle attr(H5Aopen(file, "integration_dt", H5P_DEFAULT), H5Aclose);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    require(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &nan) >= 0, "write NaN fixture");
+  });
+  refuses(target, path, "invalid integration dt/substeps", all);
+  source.save_checkpoint(path);
+  mutate(path, [](hid_t file) {
+    require(H5Adelete(file, "integration_history") >= 0, "delete history fixture");
+  });
+  refuses(target, path, "missing attribute integration_history", all);
+  source.save_checkpoint(path);
+  mutate(path, [](hid_t file) {
+    require(H5Adelete(file, "integration_substeps") >= 0, "delete typed fixture");
+    H5Handle space(H5Screate(H5S_SCALAR), H5Sclose);
+    H5Handle attr(H5Acreate2(file, "integration_substeps", H5T_NATIVE_DOUBLE,
+        space.get(), H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+    const double value = 1.0;
+    require(H5Awrite(attr.get(), H5T_NATIVE_DOUBLE, &value) >= 0,
+            "write wrong-type fixture");
+  });
+  refuses(target, path, "integration_substeps", all);
+
+  // Format 3 has physics identity but cannot establish numerical identity.
+  source.save_checkpoint(path);
+  mutate(path, [](hid_t file) { integer_attr(file, "format_version", 3); });
+  refuses(target, path, "missing integration metadata");
+  CheckpointRestartOptions legacy;
+  legacy.allow_unverified_integration = true;
+  const auto legacy_report = target.load_checkpoint(path, legacy);
+  require(legacy_report.integration_unverified && !legacy_report.timestep_changed,
+          "legacy report invented a known timestep");
+  mutate(path, [](hid_t file) {
+    require(H5Adelete(file, "physics_definition") >= 0, "delete physics fixture");
+  });
+  refuses(target, path, "physics_definition", all);
+}
+}  // namespace
+
+/**
+ * \brief Run the numerical-restart gates in 2D then 3D.
+ * \param argc Runtime argument count.
+ * \param argv Runtime arguments.
+ * \return Zero on success; abort all peers on test failure.
+ */
+int main(int argc, char** argv) {
+  alouette::Runtime::init(argc, argv);
+  try {
+    run(1);
+    run(4);
+    std::cout << "PASS checkpoint integration identity and explicit restart policies\n";
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
+  alouette::Runtime::finalize();
+}
