@@ -450,6 +450,13 @@ class Model {
    *         against the name recorded in a checkpoint on restart.
    */
   virtual std::string name() const = 0;
+
+  /**
+   * \brief The compiled declaration JSON, or empty when not implemented.
+   * \return Generated-model definition including coefficients and field order.
+   * Handwritten models currently return empty: this is NOT a name-only identity.
+   */
+  virtual std::string physics_definition() const { return {}; }
 };
 
 }  // namespace alouette

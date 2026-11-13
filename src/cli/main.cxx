@@ -7,11 +7,13 @@
  */
 
 #include "alouette/core/Field.h"
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/io/vti.h"
 #include "alouette/models/Model.h"
+#include "alouette/models/PhysicsIdentity.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_registry.h"
@@ -319,6 +321,11 @@ int main(int argc, char** argv) {
       return 2;
     }
 
+    alouette::core::collective_guard(alouette::Runtime::mpi_comm(),
+                                     "phase_field_run physics validation", [&] {
+      alouette::validate_physics_definition(*model, spec.dump());
+    });
+
     // Grid: from the JSON "grid" object, else defaults.
     int Nx = 64, Ny = 64;
     double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI;
@@ -353,6 +360,8 @@ int main(int argc, char** argv) {
       std::printf(
           "alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
           name.c_str(), Nx, Ny, dt, steps);
+      std::printf("  compiled physics = %s\n",
+                  alouette::physics_fingerprint(model->physics_definition()).c_str());
       if (!restart_path.empty()) {
         std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
                     solver.time());

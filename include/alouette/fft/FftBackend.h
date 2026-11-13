@@ -29,7 +29,7 @@ enum class FftKind { C2C, R2C };
  * The interface is 3D; a 2D problem is Nz = 1 (a single plane), exactly as
  * heFFTe models it (`heffte::fft2d` is an alias of `heffte::fft3d`). All
  * methods take raw pointers because heFFTe (and FFTW) work with contiguous
- * buffers; callers pass `Field<T>::data()`. This header has no backend
+ * buffers; callers pass the field's raw storage pointer. This header has no backend
  * dependency.
  *
  * `forward` takes REAL data and writes complex spectral data; both backends

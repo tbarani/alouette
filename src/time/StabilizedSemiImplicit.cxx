@@ -10,6 +10,7 @@
 
 #include "alouette/core/Runtime.h"
 #include "alouette/io/Checkpoint.h"
+#include "alouette/models/PhysicsIdentity.h"
 
 #include <mpi.h>
 
@@ -646,8 +647,11 @@ void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
   for (std::size_t a = 0; a < u_.size(); ++a) {
     fields.push_back({"u" + std::to_string(a), &u_[a]});
   }
+  const std::string definition = model_->physics_definition();
+  const std::string physics = definition.empty() ? std::string{} :
+      canonical_physics_definition(definition);
   write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
-                   mpi_comm_);
+                   mpi_comm_, physics);
 }
 
 void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
@@ -658,12 +662,14 @@ void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
   }
   // The model-name check moved INSIDE read_checkpoint, where it runs on the
   // file's metadata BEFORE any dataset is read: a wrong-model file can no
-  // longer overwrite the live fields and then throw (audit F09 -- the check
-  // used to sit here, after the damage was done). Everything else about the
-  // call is unchanged.
+  // longer overwrite the live fields and then throw (audit F09). Generated
+  // definitions now also protect coefficient and field-semantics identity.
+  const std::string definition = model_->physics_definition();
+  const std::string physics = definition.empty() ? std::string{} :
+      canonical_physics_definition(definition);
   const CheckpointInfo info =
       read_checkpoint(path, output_grid(grid_), fields, model_->name(),
-                      mpi_comm_);
+                      mpi_comm_, physics);
   time_ = info.time;
 }
 

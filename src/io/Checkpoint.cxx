@@ -32,8 +32,10 @@ MPI_Comm as_comm(void* comm) {
   return (comm == nullptr) ? MPI_COMM_WORLD : reinterpret_cast<MPI_Comm>(comm);
 }
 
-// Format 1 was the bespoke binary layout; 2 is HDF5.
-constexpr int kFormatVersion = 2;
+// Format 1 was binary; 2 was HDF5 without physics identity. Format 3 adds
+// canonical generated physics; an empty definition explicitly means unverified.
+constexpr int kLegacyHdf5Version = 2;
+constexpr int kFormatVersion = 3;
 
 void fail(const std::string& what) {
   throw std::runtime_error("checkpoint: HDF5 failed to " + what);
@@ -344,7 +346,8 @@ void select_slab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
 
 void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
-                      const std::string& model, void* mpi_comm) {
+                      const std::string& model, void* mpi_comm,
+                      const std::string& physics_definition) {
   MPI_Comm comm = as_comm(mpi_comm);
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
@@ -417,6 +420,7 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   write_double_attr(file.get(), "lz", grid.lz);
   write_double_attr(file.get(), "time", time);
   write_string_attr(file.get(), "model", model);
+  write_string_attr(file.get(), "physics_definition", physics_definition);
   write_int_attr(file.get(), "n_fields", static_cast<int>(fields.size()));
   for (std::size_t a = 0; a < fields.size(); ++a) {
     write_string_attr(file.get(), ("field_name_" + std::to_string(a)).c_str(),
@@ -505,7 +509,8 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
 CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                const std::string& expected_model,
-                               void* mpi_comm) {
+                               void* mpi_comm,
+                               const std::string& expected_physics) {
   MPI_Comm comm = as_comm(mpi_comm);
 
   if (fields.empty()) {
@@ -532,7 +537,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
 
   CheckpointInfo info;
   const int version = read_int_attr(file.get(), "format_version");
-  if (version != kFormatVersion) {
+  if (version != kFormatVersion && version != kLegacyHdf5Version) {
     throw std::runtime_error("read_checkpoint: unsupported format version " +
                              std::to_string(version) + " (this build reads " +
                              std::to_string(kFormatVersion) + ")");
@@ -545,6 +550,9 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   info.lz = read_double_attr(file.get(), "lz");
   info.time = read_double_attr(file.get(), "time");
   info.model = read_string_attr(file.get(), "model");
+  if (version == kFormatVersion) {
+    info.physics_definition = read_string_attr(file.get(), "physics_definition");
+  }
   info.n_fields = read_int_attr(file.get(), "n_fields");
 
   // ---- metadata validation, before any of it drives a loop (audit F08) ----
@@ -630,6 +638,18 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                              info.model + "' but this solver runs '" +
                              expected_model + "'");
   }
+
+  // Every reader participates in this guard even if only one rank's expected
+  // definition differs. Do not let its peers enter a collective dataset read.
+  const bool physics_matches = expected_physics.empty() ||
+      (!info.physics_definition.empty() &&
+       info.physics_definition == expected_physics);
+  const std::string physics_error = core::collective_failure(
+      physics_matches,
+      "read_checkpoint: compiled physics mismatch or unavailable identity; "
+      "legacy checkpoints cannot verify generated-model coefficients",
+      reinterpret_cast<void*>(comm));  // sanctioned opaque MPI boundary
+  if (!physics_error.empty()) throw std::runtime_error(physics_error);
 
   H5Id mspace = slab_memory_space(lnx, lny, lnz);
   H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),

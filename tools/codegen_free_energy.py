@@ -1353,7 +1353,26 @@ def render_source_fn(cname, fields, source):
     return "\n".join(lines) + "\n"
 
 
-def emit_header(out_dir, name, cname, nc, ncon, has_source):
+def with_physics_definition(header, spec):
+    r"""Attach the declaration to the class emitted by either codegen path.
+
+    \param header Generated class header text.
+    \param spec Original JSON declaration (never re-read from disk at runtime).
+    \return Header carrying a compiled definition; numerical kernels are unchanged.
+    """
+    # Ordinary escaped literals avoid raw-string delimiter injection. Keep all
+    # keys here; one C++ canonicalizer handles build and runtime definitions.
+    literal = json.dumps(json.dumps(spec, ensure_ascii=True, allow_nan=False),
+                         ensure_ascii=True)
+    marker = f'  std::string name() const override {{ return "{spec["name"]}"; }}'
+    if marker not in header:
+        raise CodegenError("missing model-name marker for physics identity")
+    return header.replace(marker, marker +
+                          '\n  std::string physics_definition() const override {\n'
+                          f'    return {literal};\n  }}')
+
+
+def emit_header(out_dir, name, cname, nc, ncon, has_source, spec):
     r"""Generate the C++ header for one free energy.
 
     \param out_dir Directory the generated sources land in.
@@ -1362,6 +1381,7 @@ def emit_header(out_dir, name, cname, nc, ncon, has_source):
     \param nc Number of non-conserved fields.
     \param ncon Number of conserved fields.
     \param has_source "true" when the declaration carries a source term.
+    \param spec Original JSON declaration to embed in the compiled class.
     \return None (the file is written as a side effect).
     """
     source_decl = ""
@@ -1422,7 +1442,7 @@ class {cname} final : public Model {{
 }}  // namespace alouette
 """
     with open(os.path.join(out_dir, f"free_energy_{name}.h"), "w") as f:
-        f.write(h)
+        f.write(with_physics_definition(h, spec))
 
 
 def render_source(name, cname, fields, nc, ncon, bulk_expr,
@@ -1744,7 +1764,7 @@ def main():
         os.makedirs(args.out_dir, exist_ok=True)
         with open(os.path.join(args.out_dir,
                                f"free_energy_{name}.h"), "w") as f:
-            f.write(header)
+            f.write(with_physics_definition(header, spec))
         with open(os.path.join(args.out_dir,
                                f"free_energy_{name}.cxx"), "w") as f:
             f.write(cpp)
@@ -1828,7 +1848,7 @@ def main():
 
     os.makedirs(args.out_dir, exist_ok=True)
     emit_header(args.out_dir, name, cname, nc, ncon,
-                "true" if source else "false")
+                "true" if source else "false", spec)
     with open(os.path.join(args.out_dir, f"free_energy_{name}.cxx"),
               "w") as f:
         f.write(cpp)
