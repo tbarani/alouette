@@ -633,6 +633,12 @@ class PoreMigration : public Model {
   bool derived_field(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   std::string name() const override;
+  /** \brief Versioned rho formulation, resolved coefficients and global affine map.
+   * \return Canonical physics identity JSON, excluding initial-profile parameters
+   *         and rank-local geometry offsets/extents.
+   * \throws std::logic_error If affine geometry has not been supplied.
+   */
+  std::string physics_definition() const override;
 
   /**
    * \brief Tell the model which communicator its cell-loop refusals reduce

@@ -7,6 +7,9 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/FissionGas.h"
+#include "alouette/models/PhysicsIdentity.h"
+
+#include <nlohmann/json.hpp>
 
 #include "alouette/core/Collective.h"
 #include "fission_gas_interpolation.h"
@@ -519,6 +522,33 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
 }
 
 std::string FissionGas::name() const { return "fission_gas"; }
+
+std::string FissionGas::physics_definition() const {
+  if (p_.manufactured_source) {
+    throw std::logic_error("FissionGas physics identity: manufactured_source callback "
+                           "cannot be verified for checkpoint restart");
+  }
+  const auto species = [](const FissionGasSpecies& s) {
+    return nlohmann::json{{"curvature_matrix", s.curvature_matrix},
+        {"curvature_bubble", s.curvature_bubble},
+        {"equilibrium_matrix", s.equilibrium_matrix},
+        {"equilibrium_bubble", s.equilibrium_bubble}};
+  };
+  return canonical_physics_definition(nlohmann::json{
+      {"name", name()}, {"formulation", "fission_gas_inventory_flux_scalar_barrier_v1"},
+      {"field_layout", "bubble_then_grains_then_gas_vacancy_site_fractions"},
+      {"parameters", {
+          {"phases", p_.phases}, {"barrier_coeff", p_.barrier_coeff},
+          {"kappa", p_.kappa}, {"interaction", p_.interaction},
+          {"mobility", p_.mobility}, {"stabilization", p_.stabilization},
+          {"atomic_volume", p_.atomic_volume}, {"gas", species(p_.gas)},
+          {"vacancy", species(p_.vacancy)}, {"diffusivity_gas", p_.diffusivity_gas},
+          {"diffusivity_vacancy", p_.diffusivity_vacancy},
+          {"reference_diffusivity_gas", p_.reference_diffusivity_gas},
+          {"reference_diffusivity_vacancy", p_.reference_diffusivity_vacancy},
+          {"production_gas", p_.production_gas},
+          {"production_vacancy", p_.production_vacancy}}}}.dump());
+}
 
 bool FissionGas::has_source() const {
   return static_cast<bool>(p_.manufactured_source);

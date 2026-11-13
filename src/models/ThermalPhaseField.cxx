@@ -7,6 +7,9 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/ThermalPhaseField.h"
+#include "alouette/models/PhysicsIdentity.h"
+
+#include <nlohmann/json.hpp>
 
 #include "alouette/core/Runtime.h"
 
@@ -277,5 +280,22 @@ bool ThermalPhaseField::derived_field(const std::string& name,
 }
 
 std::string ThermalPhaseField::name() const { return "thermal_phase_field"; }
+
+std::string ThermalPhaseField::physics_definition() const {
+  const nlohmann::json coefficients = {
+      {"alpha_alpha", p_.alpha_alpha}, {"alpha_beta", p_.alpha_beta},
+      {"latent", p_.latent}, {"melting", p_.melting}, {"cp", p_.cp},
+      {"W", p_.W}, {"kappa", p_.kappa}, {"L_phi", p_.L_phi},
+      {"stabilization", p_.stabilization}};
+  // JSON serialization would silently turn NaN/Inf into null.
+  for (const auto& value : coefficients) {
+    if (!std::isfinite(value.get<double>())) {
+      throw std::invalid_argument("ThermalPhaseField physics identity: non-finite coefficient");
+    }
+  }
+  return canonical_physics_definition(nlohmann::json{
+      {"name", name()}, {"formulation", "thermal_enthalpy_fixed_T_flux_v1"},
+      {"fields", {"phi", "H"}}, {"parameters", coefficients}}.dump());
+}
 
 }  // namespace alouette

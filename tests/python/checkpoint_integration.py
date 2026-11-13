@@ -77,6 +77,29 @@ def main():
     refused(source, "integration_abm.h5", "scheme/filter/order mismatch",
             allow_timestep_change=True, allow_history_reset=True,
             allow_unverified_integration=True)
+    def pore_factory(**changes):
+        params = alouette.PoreMigrationParams()
+        for key, value in changes.items():
+            setattr(params, key, value)
+        return alouette.PoreMigration(params)
+
+    for factory, changes in [
+            (alouette.ThermalPhaseField, {"latent": 0.1}),
+            (alouette.FissionGas, {"production_gas": 0.1}),
+            (pore_factory, {"q_order": 3})]:
+        handwritten = factory()
+        other = factory(**changes)
+        assert json.loads(handwritten.physics_definition())["formulation"]
+        assert handwritten.physics_fingerprint() != other.physics_fingerprint()
+        saved_solver = alouette.Solver(grid, handwritten, dt=0.01)
+        saved_solver.save_checkpoint("handwritten_python.h5")
+        same_solver = alouette.Solver(grid, handwritten, dt=0.01)
+        same_solver.load_checkpoint("handwritten_python.h5")
+        other_solver = alouette.Solver(grid, other, dt=0.01)
+        refused(other_solver, "handwritten_python.h5", "physics",
+                allow_timestep_change=True, allow_history_reset=True,
+                allow_unverified_integration=True)
+        del saved_solver, same_solver, other_solver
     del source, target, abm
     alouette.finalize()
     print("PASS Python/CLI numerical restart metadata")

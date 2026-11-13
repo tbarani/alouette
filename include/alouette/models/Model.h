@@ -452,9 +452,12 @@ class Model {
   virtual std::string name() const = 0;
 
   /**
-   * \brief The compiled declaration JSON, or empty when not implemented.
-   * \return Generated-model definition including coefficients and field order.
-   * Handwritten models currently return empty: this is NOT a name-only identity.
+   * \brief The model's physics definition JSON, or empty when not implemented.
+   * \return Definition including resolved coefficients, field semantics and a
+   *         formulation identifier. Empty explicitly means unverified physics.
+   * Generated models embed their declaration; built-in handwritten models report
+   * runtime coefficients. Queries may throw for configurations that cannot be
+   * identified reliably (arbitrary callbacks or missing required geometry).
    */
   virtual std::string physics_definition() const { return {}; }
 };

@@ -53,6 +53,11 @@ add_dependencies(test_checkpoint_integration alouette_core)
 add_test(NAME checkpoint.integration COMMAND test_checkpoint_integration)
 set_tests_properties(checkpoint.integration PROPERTIES TIMEOUT 90)
 
+add_executable(test_handwritten_identity test_handwritten_identity.cxx)
+target_link_libraries(test_handwritten_identity PRIVATE alouette_core)
+add_test(NAME models.handwritten_identity COMMAND test_handwritten_identity)
+set_tests_properties(models.handwritten_identity PROPERTIES TIMEOUT 120)
+
 # --- M1 phase-field gates ---------------------------------------------------
 
 function(alouette_add_pf_test tname)
@@ -136,6 +141,28 @@ if(MPIEXEC_EXECUTABLE)
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)
   set_tests_properties(models.physics_identity_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
+  add_test(NAME models.handwritten_identity_np2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_handwritten_identity>)
+  set_tests_properties(models.handwritten_identity_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
+  foreach(writer_np 1 2)
+    if(writer_np EQUAL 1)
+      set(reader_np 2)
+    else()
+      set(reader_np 1)
+    endif()
+    set(identity_fixture "affine_identity_np${writer_np}")
+    set(identity_checkpoint "${CMAKE_CURRENT_BINARY_DIR}/${identity_fixture}.h5")
+    add_test(NAME models.${identity_fixture}_write
+      COMMAND ${ALOUETTE_MPIRUN} -np ${writer_np}
+        $<TARGET_FILE:test_handwritten_identity> write ${identity_checkpoint})
+    add_test(NAME models.${identity_fixture}_read
+      COMMAND ${ALOUETTE_MPIRUN} -np ${reader_np}
+        $<TARGET_FILE:test_handwritten_identity> read ${identity_checkpoint})
+    set_tests_properties(models.${identity_fixture}_write PROPERTIES
+      FIXTURES_SETUP ${identity_fixture} TIMEOUT 90 LABELS mpi)
+    set_tests_properties(models.${identity_fixture}_read PROPERTIES
+      FIXTURES_REQUIRED ${identity_fixture} TIMEOUT 90 LABELS mpi)
+  endforeach()
   add_test(NAME checkpoint.integration_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_checkpoint_integration>)
   set_tests_properties(checkpoint.integration_np2 PROPERTIES TIMEOUT 90 LABELS mpi)

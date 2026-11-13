@@ -9,6 +9,7 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "alouette/core/Runtime.h"
+#include "alouette/core/Collective.h"
 #include "alouette/io/Checkpoint.h"
 #include "alouette/models/PhysicsIdentity.h"
 
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -647,9 +649,34 @@ void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
   for (std::size_t a = 0; a < u_.size(); ++a) {
     fields.push_back({"u" + std::to_string(a), &u_[a]});
   }
-  const std::string definition = model_->physics_definition();
-  const std::string physics = definition.empty() ? std::string{} :
-      canonical_physics_definition(definition);
+  std::string physics;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    const std::string definition = model_->physics_definition();
+    physics = definition.empty() ? std::string{} :
+        canonical_physics_definition(definition);
+  });
+  // HDF5 attributes are global: never let rank-dependent model coefficients
+  // produce an apparently verified recovery point with one rank's metadata.
+  // Sanctioned opaque communicator boundary; mpi.h stays out of the public API.
+  MPI_Comm comm = mpi_comm_ ? reinterpret_cast<MPI_Comm>(mpi_comm_) : MPI_COMM_WORLD;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    if (physics.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error("checkpoint physics identity exceeds MPI count range");
+    }
+  });
+  int length = static_cast<int>(physics.size());
+  MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+  std::string root_physics;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity buffer", [&] {
+    root_physics = physics;
+    root_physics.resize(static_cast<std::size_t>(length));
+  });
+  MPI_Bcast(root_physics.data(), length, MPI_CHAR, 0, comm);
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    if (physics != root_physics) {
+      throw std::runtime_error("checkpoint physics identity differs between ranks");
+    }
+  });
   write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
                    mpi_comm_, physics, integration_metadata());
 }
@@ -680,11 +707,14 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
   }
   // The model-name check moved INSIDE read_checkpoint, where it runs on the
   // file's metadata BEFORE any dataset is read: a wrong-model file can no
-  // longer overwrite the live fields and then throw (audit F09). Generated
+  // longer overwrite the live fields and then throw (audit F09). Physics
   // definitions now also protect coefficient and field-semantics identity.
-  const std::string definition = model_->physics_definition();
-  const std::string physics = definition.empty() ? std::string{} :
-      canonical_physics_definition(definition);
+  std::string physics;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    const std::string definition = model_->physics_definition();
+    physics = definition.empty() ? std::string{} :
+        canonical_physics_definition(definition);
+  });
   CheckpointInfo info =
       read_checkpoint(path, output_grid(grid_), fields, model_->name(),
                       mpi_comm_, physics, integration_metadata(), options);

@@ -7,6 +7,9 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/PoreMigration.h"
+#include "alouette/models/PhysicsIdentity.h"
+
+#include <nlohmann/json.hpp>
 
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
@@ -1112,5 +1115,43 @@ bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
 }
 
 std::string PoreMigration::name() const { return "pore_migration"; }
+
+std::string PoreMigration::physics_definition() const {
+  const bool affine = p_.imposed_gradient != 0.0;
+  if (affine && !geometry_set_) {
+    throw std::logic_error("PoreMigration physics identity: affine geometry is required");
+  }
+  const double d_rho = reference_diffusivity_rho();
+  const double d_T = reference_diffusivity_T();
+  if (!std::isfinite(d_rho) || !std::isfinite(d_T)) {
+    throw std::invalid_argument("PoreMigration physics identity: non-finite resolved split");
+  }
+  nlohmann::json spec = {
+      {"name", name()}, {"formulation", "pore_rho_full_chain_rule_continuum_rates_v1"},
+      {"fields", {"phi", affine ? "T_periodic" : "T", "rho"}},
+      {"temperature_mode", affine ? "affine_y_2d_v1" :
+          (p_.evolve_temperature ? "periodic_conduction_v1" : "frozen_field_v1")},
+      {"clamp_policy", "constitutive_and_transport_clamped_dynamics_unclamped_v1"},
+      {"parameters", {
+          {"gas_constant", p_.gas_constant}, {"avogadro", p_.avogadro},
+          {"planck", p_.planck}, {"molar_mass_uo2", p_.molar_mass_uo2},
+          {"thickness", p_.thickness}, {"sigma", p_.sigma},
+          {"mobility", p_.mobility}, {"stabilization", p_.stabilization},
+          {"diffusivity_vapor", p_.diffusivity_vapor}, {"xi", p_.xi},
+          {"curvature_ratio", p_.curvature_ratio}, {"rhos", p_.rhos},
+          {"rhos_tilde", p_.rhos_tilde}, {"p0", p_.p0},
+          {"evap_enthalpy", p_.evap_enthalpy}, {"q_order", p_.q_order},
+          {"imposed_gradient", p_.imposed_gradient}, {"kappa_s", p_.kappa_s},
+          {"kappa_g", p_.kappa_g}, {"cp_s", p_.cp_s}, {"cp_g", p_.cp_g},
+          {"evolve_temperature", p_.evolve_temperature},
+          {"reference_diffusivity_rho", d_rho}, {"reference_diffusivity_T", d_T}}}};
+  if (affine) {
+    // Rank-local offsets/extents describe the partition, not the physical map.
+    spec["affine_geometry"] = {{"origin_y", geometry_.origin_y},
+        {"dy", geometry_.dy}, {"ly", geometry_.ly}};
+  }
+  // temp_ref/grad_temp only build initial profiles; checkpoint fields replace them.
+  return canonical_physics_definition(spec.dump());
+}
 
 }  // namespace alouette
