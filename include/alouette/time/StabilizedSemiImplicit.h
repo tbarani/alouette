@@ -348,6 +348,22 @@ class StabilizedSemiImplicit {
    */
   virtual CheckpointIntegration integration_metadata() const;
 
+  /** \brief Collectively describe the current resolved solver configuration.
+   * \param driver_json Caller-owned context as a JSON object, isolated from facts.
+   * \return Version-one JSON with physics, grid, scheme/filter, FFT, per-rank
+   *         layout/concurrency, build provenance and latest successful restart.
+   * This is a configuration snapshot, not a state archive or execution history.
+   */
+  std::string run_manifest(const std::string& driver_json = "{}") const;
+
+  /** \brief Collectively write a manifest through a rank-zero atomic rename.
+   * \param path Destination JSON file; parent directories are created if needed.
+   * \param driver_json Caller-owned context as a JSON object.
+   * \throws std::runtime_error On coordinated validation or file-write failure.
+   */
+  void write_run_manifest(const std::string& path,
+                          const std::string& driver_json = "{}") const;
+
   /**
    * \brief Turn the 2/3-rule dealiasing on or off.
    * \param on True (the default) to zero the top third of each axis.
@@ -520,6 +536,12 @@ class StabilizedSemiImplicit {
   int substeps_{1};
   /// Physical time of the current state; advanced by dt() per step().
   double time_{0.0};
+  /// Latest successful load only; refused reads do not replace this record.
+  CheckpointInfo restart_info_;
+  /// Permissions supplied to the latest successful checkpoint load.
+  CheckpointRestartOptions restart_options_;
+  /// Empty until a checkpoint has been loaded successfully.
+  std::string restart_path_;
   /// Whether the 2/3-rule dealiasing of the nonlinear terms is active.
   bool dealias_{true};
 

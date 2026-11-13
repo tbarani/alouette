@@ -44,6 +44,11 @@ implementation for generated and built-in handwritten models: declaration valida
 and numerical checkpoint identity, explicit timestep/history/legacy permissions,
 global affine-map identity, and the remaining exact-ABM-continuation work.
 
+The [resolved run manifest contract](DESIGN_RUN_MANIFEST.md) covers automatic
+CLI manifests, C++/Python configuration snapshots, restart reports and limited
+embedded build provenance. It distinguishes resolved facts from caller context
+and explicitly does not certify reproducible builds or archive field state.
+
 Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
 SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,
 `\author Tommaso Barani`). The design rationale lives in the `docs/` notes mapped in

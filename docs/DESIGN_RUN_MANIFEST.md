@@ -1,0 +1,155 @@
+# Resolved run manifests and build provenance (2026-11-13)
+
+## Contract
+
+The three CLI drivers (`phase_field_run`, `fission_gas_run`, `pore_migration_run`)
+write **`<output-directory>/run_manifest.json`** after initialization/restart and
+again after successful stepping, outputs and diagnostics. The first record has
+`driver.status="configured"` and zero completed steps; only the final record is
+marked `completed`. A failed/interrupted run can leave the configured record;
+it is **not** a progress counter or a success certificate. The actual number of
+successful steps is counted independently of the requested count. Both counts are
+for this invocation, not the lifetime of a restarted simulation.
+
+The file is a **configuration snapshot**, not a checkpoint, field digest, full
+execution history, or proof that the scientific formulation is validated. It has
+schema `alouette-run-manifest`, version **1**. A reused output directory replaces
+the previous manifest; archive it separately if run history is required.
+
+## Resolved facts versus caller context
+
+The solver supplies:
+
+- `snapshot_time`, global grid shape/length/spacing, periodic boundary condition,
+  and z/y/x array convention (x-fastest).
+- Model name, full canonical physics definition, diagnostic fingerprint and a
+  `verified` flag meaning **identity available**, not scientifically validated.
+  Custom models without identity explicitly report false/null. Unsupported
+  FissionGas callbacks and missing affine geometry refuse as documented in
+  [the physics identity contract](DESIGN_PHYSICS_IDENTITY.md).
+- Integration version, actual scheme/filter/dt/substeps and ABM order/corrector/
+  checkpoint-history policy; FFT implementation, c2c/r2c representation and
+  transform normalization. No fields are transformed to make the manifest.
+- Solver-communicator MPI size, each rank's real origin/shape, spectral shape and
+  Kokkos execution concurrency; execution-space name and rank zero's MPI library
+  string. This is not a measured CPU affinity, FFTW thread count, GPU capability
+  check, or comparison of the dynamically loaded MPI libraries across ranks.
+- Current embedded build information and the **latest successful load** on this
+  solver: checkpoint path, restored time, stored numerical settings, requested
+  permissions and accepted-change flags. Refused loads do not replace this
+  record. Later `set_dt`/`set_substeps` changes appear in current integration
+  settings, not retroactively in the restart report.
+
+`driver` is a separate **caller-owned object**, never merged into solver facts.
+CLI context includes command, requested/completed steps, resolved output cadence
+and checkpoint settings where supported, and the **initializer actually used**:
+
+- Generic models: per-field resolved uniform/noise settings, default values and
+  seed; the special grain initializer records its actual center/radius/width.
+- Fission gas: uniform values, or resolved bubble radius, interface/profile width,
+  center, grain-boundary axis and initial chemical potential. The existing
+  one-curvature convention is explicitly recorded even in 3D, not changed.
+- Pore: resolved radius/center, tanh steepness, sine/ramp temperature-profile
+  identifier, reference temperature and initial gradient. These initial-profile
+  parameters are recorded here even though they are correctly excluded from
+  checkpoint physics identity.
+
+On restart, unused initial-condition declarations/seeds are not presented as
+applied: the initializer is simply `checkpoint` and its path. The path is **not a
+content hash**, and the solver does not reconstruct that checkpoint's earlier run
+history or originating build. No new HDF5 attribute or checkpoint format bump is
+introduced in this slice.
+
+## APIs and collective behavior
+
+```cpp
+const std::string json = solver.run_manifest();
+solver.write_run_manifest("out/run_manifest.json", R"({"purpose":"comparison"})");
+const std::string build = alouette::build_info_json(); // core/BuildInfo.h
+```
+
+```python
+build = alouette.build_info()  # dict; no MPI/Kokkos initialization required
+report = solver.run_manifest({"purpose": "comparison"})
+solver.write_run_manifest("out/run_manifest.json", {"purpose": "comparison"})
+```
+
+Solver queries and writes are **collective over the solver's communicator**.
+Common configuration/context and writer paths are compared in full against rank
+zero; rank-local disagreement and JSON/identity errors refuse uniformly before
+writing. Per-rank layout/concurrency are gathered explicitly. The returned report
+is the same on every rank. Independent `MPI_COMM_SELF` solvers use their own rank
+zero, not WORLD's rank-zero predicate.
+
+The writer creates parent directories, writes/closes `path + ".tmp"` on rank zero,
+then renames it to the destination and coordinates failures to all peers. A refused
+validation leaves an existing manifest untouched. Failed filesystem writes can
+leave the temporary file. This is atomic replacement on the local POSIX filesystem,
+**not fsync-backed crash durability**; concurrent independent writers to the same
+path are unsupported. No operation advances time, changes fields, or resets ABM
+history. Caller context must be a JSON object; it is not independently verified.
+
+## Build provenance: deliberately limited
+
+A CMake build target snapshots tracked Git state **on every build**, generating a
+private header only when its contents change. A commit between configure and build
+is therefore reflected without requiring a manual reconfigure. Runtime queries
+read embedded constants, never the source tree or Git executable.
+
+`build_info_json()` / `alouette.build_info()` record project version, revision,
+tracked-dirty status, compiler ID/version, build configuration, CMake version,
+discovered Kokkos/heFFTe/HDF5 versions and requested Python/MGIS feature switches.
+If Git is unavailable, revision is `unknown` and `tracked_dirty` is null. Missing
+package-version information is `unknown`, not guessed. Builds work without Git.
+
+Limitations are explicit in the record and/or this contract:
+
+- The Git snapshot covers **tracked files only**. Untracked inputs are not captured.
+  A dirty flag does not archive the patch. Source mutations during a build are
+  unsupported; the snapshot is taken before compilation, not a source lock.
+- No binary digest, full compiler/linker flags, dependency binary hashes, Spack
+  lock, plugin identities, or reproducible-build certification are supplied.
+  Configured package versions are not proofs of loaded-library identity.
+- No arbitrary environment dump, source/build-directory path, hostname or secret
+  configuration is harvested. Per-rank concurrency is observed through Kokkos.
+- Builds and the new solver data members change the C++ ABI: rebuild consumers.
+  The frozen C ABI header, numerical kernels and generated numerical baselines
+  remain unchanged. No performance, GPU or large-rank validation claim is added.
+
+## Gates
+
+- `io.run_manifest`, `io.run_manifest_np2`: 2D then 3D, c2c/r2c, resolved settings,
+  layout coverage, atomic round trip, rank-local invalid context/settings/paths,
+  preservation of an existing manifest on refusal, filesystem failure coordination,
+  unchanged field bytes/clock, successful and refused restart recording, explicit
+  ABM history reset reporting, and independent SELF writers on every WORLD rank.
+- `m8.run_manifest`: build query before init/after finalize, all three CLI files,
+  resolved defaults and initializer/restart semantics, current versus stored dt,
+  positive completed-step counts, configured status retained on a failed run,
+  Python dict/context/query/write/refusal and ABM reset reporting.
+- `build.provenance_fallback`: Git-unavailable/unknown dependency versions, false
+  feature flags and unchanged generated-header timestamp on an identical rebuild.
+
+Full run-history capture, originating checkpoint build/field digests, dependency
+binary provenance and cryptographic archival remain follow-ups, not implicit
+guarantees of this first manifest schema.
+
+## Executed verification
+
+The default build completed. With `OMP_NUM_THREADS=1`, **51/51 targeted CTest
+entries passed** (50.04 s): the four gates above plus the previous handwritten
+identity slice's 47-entry regression matrix in
+[DESIGN_PHYSICS_IDENTITY.md](DESIGN_PHYSICS_IDENTITY.md). The extended Python gate
+was then re-run with positive-step and failed-run status assertions; all four
+manifest/provenance gates passed again.
+
+A fresh Release build with **`BUILD_SHARED_LIBS=ON` and
+`ALOUETTE_BUILD_PYTHON=OFF`** also built the CLI and selected checks; **4/4 passed**:
+`io.run_manifest`, `io.run_manifest_np2`, `t.abi` and `t.abi_v2` (1.42 s). This is
+a compatibility check of that build configuration, not its full test suite.
+
+Both generated-code baselines pass byte-identical, Doxygen 1.9.1 is warning-clean,
+and no numerical golden/reference was changed. Neither the complete default
+CTest suite nor MGIS was run for this slice. The previously reproduced
+`t.monotone_schedule` archive-hash qualification remains unresolved and is not
+reclassified as passed by these targeted results.

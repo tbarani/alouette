@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/Model.h"
+#include "alouette/core/BuildInfo.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include "bindings.h"
@@ -27,6 +28,9 @@ namespace python {
  * \param m The pybind11 module to register the class on.
  */
 void bind_model(py::module_& m) {
+  m.def("build_info", []() {
+    return py::module_::import("json").attr("loads")(alouette::build_info_json());
+  }, "Embedded build-time provenance; needs no runtime initialization and is not a binary digest.");
   py::class_<alouette::Model, std::unique_ptr<alouette::Model>>(
       m, "Model",
       "A free-energy model from the generated registry. Construct with a "

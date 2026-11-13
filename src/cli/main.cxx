@@ -106,7 +106,8 @@ double noise_at(int i, int j, unsigned seed) {
 /// \param spec The parsed declaration.
 /// \param seed Seed for the `noise` kind.
 /// \throws std::invalid_argument On an unknown kind or a malformed entry.
-void init_from_spec(alouette::StabilizedSemiImplicit& s,
+/// \return The resolved initializer settings actually applied.
+nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
                     const nlohmann::json& spec, unsigned seed) {
   const nlohmann::json ic = spec.value("initial_condition",
                                        nlohmann::json::object());
@@ -131,6 +132,8 @@ void init_from_spec(alouette::StabilizedSemiImplicit& s,
 
   const int x0 = s.local_x0();
   const int y0 = s.local_y0();
+  nlohmann::json resolved = {{"initializer", "global_index_noise_or_uniform_v1"},
+                            {"seed", seed}, {"fields", nlohmann::json::object()}};
   for (int a = 0; a < s.n_fields(); ++a) {
     alouette::Field<double>& f = s.field(a);
     const int nx = f.extent(0);
@@ -154,6 +157,9 @@ void init_from_spec(alouette::StabilizedSemiImplicit& s,
           "initial_condition for '" + names[static_cast<std::size_t>(a)] +
           "': unknown kind '" + kind + "' (expected 'noise' or 'uniform')");
     }
+    resolved["fields"][names[static_cast<std::size_t>(a)]] = kind == "uniform"
+        ? nlohmann::json{{"kind", kind}, {"value", value}}
+        : nlohmann::json{{"kind", kind}, {"mean", mean}, {"amplitude", amp}};
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         // noise_at returns [-0.1, 0.1); rescale to [-1, 1) so `amplitude` means
@@ -164,12 +170,13 @@ void init_from_spec(alouette::StabilizedSemiImplicit& s,
       }
     }
   }
+  return resolved;
 }
 
 // Circular-grain initial condition for the multi-phase Allen-Cahn model:
 // phase 0 inside radius R0 (tanh profile), phase 1 outside. Same rule: local
 // extents, global coordinates.
-void init_grain(alouette::StabilizedSemiImplicit& s) {
+nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
   const alouette::SpectralGrid& g = s.grid();
   const double cx = 0.5 * g.Lx;
   const double cy = 0.5 * g.Ly;
@@ -191,6 +198,8 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
       p1.host(i, j) = 1.0 - inside;
     }
   }
+  return {{"initializer", "circular_grain_tanh_v1"},
+          {"center_xy", {cx, cy}}, {"radius", R0}, {"width", w}};
 }
 
 }  // namespace
@@ -352,14 +361,16 @@ int main(int argc, char** argv) {
 
     alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind);
     alouette::CheckpointInfo restart_info;
+    nlohmann::json initialization;
     if (!restart_path.empty()) {
       // Continue an existing run: the checkpoint supplies the state, so the
       // initial condition must NOT be laid down on top of it.
       restart_info = solver.load_checkpoint(restart_path, restart_options);
+      initialization = {{"initializer", "checkpoint"}, {"path", restart_path}};
     } else if (name == "grain_growth") {
-      init_grain(solver);
+      initialization = init_grain(solver);
     } else {
-      init_from_spec(solver, spec, seed);
+      initialization = init_from_spec(solver, spec, seed);
     }
 
     // Rank 0 reports. Everything below is a diagnostic over GLOBAL reductions,
@@ -397,6 +408,13 @@ int main(int argc, char** argv) {
     alouette::OutputSeries series(out_dir, name,
                                   alouette::output_grid(solver.grid()),
                                   alouette::Runtime::mpi_comm());
+    nlohmann::json run_context = {{"command", "phase_field_run"},
+        {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
+        {"initialization", initialization}, {"output_directory", out_dir},
+        {"snapshot_every", snap_every}, {"checkpoint_path", checkpoint_path},
+        {"checkpoint_every", checkpoint_every}};
+    const std::string manifest_path = out_dir + "/run_manifest.json";
+    solver.write_run_manifest(manifest_path, run_context.dump());
     for (int a = 0; a < solver.n_fields(); ++a) {
       series.add("u" + std::to_string(a), solver.field(a));
     }
@@ -425,8 +443,10 @@ int main(int argc, char** argv) {
       }
     }
 
+    long completed_steps = 0;
     for (long n = 0; n < steps; ++n) {
       solver.step();
+      ++completed_steps;
       if (snap_every > 0 && (n + 1) % snap_every == 0) {
         series.write(solver.time());
       }
@@ -513,6 +533,9 @@ int main(int argc, char** argv) {
         }
       }
     }
+    run_context["status"] = "completed";
+    run_context["completed_steps"] = completed_steps;
+    solver.write_run_manifest(manifest_path, run_context.dump());
   } catch (const std::invalid_argument& e) {
     // A10 (the 2026-11-09 audit): a usage or configuration error is exit 2
     // with the usage text, matching fission_gas_run's contract, rather than

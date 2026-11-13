@@ -457,6 +457,20 @@ void bind_solver(py::module_& m) {
            "COLLECTIVE. Strict restore; return stored settings and accepted-change flags. "
            "Timestep changes, ABM history reset and unverified legacy numerical metadata "
            "need separate explicit permissions. Never bypasses physics/scheme/filter checks.")
+      .def("run_manifest", [](PySolver& s, const py::object& context) {
+             const auto json = py::module_::import("json");
+             const std::string text = context.is_none() ? "{}" :
+                 json.attr("dumps")(context).cast<std::string>();
+             return json.attr("loads")(s.solver().run_manifest(text));
+           }, py::arg("context") = py::none(),
+           "COLLECTIVE. Resolved configuration snapshot as a dict; context is caller-supplied.")
+      .def("write_run_manifest", [](PySolver& s, const std::string& path,
+                                    const py::object& context) {
+             const std::string text = context.is_none() ? "{}" :
+                 py::module_::import("json").attr("dumps")(context).cast<std::string>();
+             s.solver().write_run_manifest(path, text);
+           }, py::arg("path"), py::arg("context") = py::none(),
+           "COLLECTIVE. Atomically write resolved configuration JSON on communicator rank zero.")
       // -- model access (for derived_field) ------------------------------
       .def("model", [](const PySolver& s) -> const alouette::Model& {
              return s.model();

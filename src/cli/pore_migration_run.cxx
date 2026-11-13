@@ -677,6 +677,17 @@ int pore_migration_run_main(int argc, char** argv) {
     alouette::OutputSeries series(cfg.out, kDefaultLabel,
                                   alouette::output_grid(solver.grid()),
                                   alouette::Runtime::mpi_comm());
+    nlohmann::json run_context = {{"command", "pore_migration_run"},
+        {"status", "configured"}, {"requested_steps", cfg.steps}, {"completed_steps", 0},
+        {"output_directory", cfg.out}, {"snapshot_every", cfg.snapshot_every},
+        {"initialization", {{"initializer", "pore_tanh_rho_equilibrium_v1"},
+            {"radius", cfg.radius}, {"center_xy", {cfg.center_x, cfg.center_y}},
+            {"profile_steepness", kProfileSteepness},
+            {"temperature_profile", cfg.t_profile ==
+                alouette::PoreMigration::TemperatureProfile::Sine ? "sine_v1" : "ramp_v1"},
+            {"temp_ref", cfg.params.temp_ref}, {"grad_temp", cfg.params.grad_temp}}}};
+    const std::string manifest_path = cfg.out + "/run_manifest.json";
+    solver.write_run_manifest(manifest_path, run_context.dump());
     series.add("phi", solver.field(0));
     series.add("T", solver.field(1));
     series.add("rho", solver.field(2));
@@ -691,8 +702,10 @@ int pore_migration_run_main(int argc, char** argv) {
       }
     }
 
+    long completed_steps = 0;
     for (long n = 0; n < cfg.steps; ++n) {
       solver.step();
+      ++completed_steps;
       if (cfg.snapshot_every > 0 && (n + 1) % cfg.snapshot_every == 0) {
         series.write(solver.time());
       }
@@ -765,6 +778,9 @@ int pore_migration_run_main(int argc, char** argv) {
                   interface_energy);
       std::printf("  output         = %s\n", series.collector_path().c_str());
     }
+    run_context["status"] = "completed";
+    run_context["completed_steps"] = completed_steps;
+    solver.write_run_manifest(manifest_path, run_context.dump());
   } catch (const std::invalid_argument& e) {
     // A config/usage error is exit 2, like the rest of the CLI, with the
     // usage text (main.cxx's own invalid_argument catch does the same).

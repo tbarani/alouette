@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file RunManifest.cxx
+ * \brief Collective resolved configuration snapshots and atomic manifest writes.
+ * \author Tommaso Barani
+ */
+#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/core/BuildInfo.h"
+#include "alouette/core/Collective.h"
+#include "alouette/models/PhysicsIdentity.h"
+
+#include <Kokkos_Core.hpp>
+#include <mpi.h>
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace alouette {
+namespace {
+using Json = nlohmann::json;
+
+Json integration_json(const CheckpointIntegration& data) {
+  if (data.version == 0) return nullptr;
+  return {{"version", data.version}, {"scheme", data.scheme},
+      {"filter", data.filter}, {"dt", data.dt}, {"substeps", data.substeps},
+      {"predictor_order", data.predictor_order}, {"corrector_order", data.corrector_order},
+      {"corrector_steps", data.corrector_steps}, {"checkpoint_history", data.history}};
+}
+
+// Compare full metadata, never a digest, so a global manifest cannot silently
+// describe only rank zero when ranks disagree about their configuration/context.
+void require_same(const std::string& text, MPI_Comm comm, void* opaque) {
+  core::collective_guard(opaque, "run manifest", [&] {
+    if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error("manifest exceeds MPI count range");
+    }
+  });
+  int length = static_cast<int>(text.size());
+  MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+  std::string root;
+  core::collective_guard(opaque, "run manifest buffer", [&] {
+    root = text;
+    root.resize(static_cast<std::size_t>(length));
+  });
+  MPI_Bcast(root.data(), length, MPI_CHAR, 0, comm);
+  core::collective_guard(opaque, "run manifest agreement", [&] {
+    if (text != root) throw std::runtime_error("run manifest differs between ranks");
+  });
+}
+}  // namespace
+
+std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json) const {
+  // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  int size = 1;
+  MPI_Comm_size(comm, &size);
+  Json manifest;
+  std::string common;
+  core::collective_guard(mpi_comm_, "run manifest configuration", [&] {
+    const auto driver = Json::parse(driver_json);
+    if (!driver.is_object()) throw std::invalid_argument("manifest driver must be a JSON object");
+    const auto definition = model_->physics_definition();
+    const auto metadata = integration_metadata();
+    if (!std::isfinite(metadata.dt) || metadata.dt <= 0.0 || !std::isfinite(time_)) {
+      throw std::invalid_argument("manifest requires finite time and positive finite dt");
+    }
+    manifest = {{"schema", "alouette-run-manifest"}, {"schema_version", 1},
+        {"snapshot_time", time_},
+        {"physics", {{"model", model_->name()}, {"verified", !definition.empty()},
+            {"definition", definition.empty() ? Json(nullptr) :
+                Json::parse(canonical_physics_definition(definition))},
+            {"fingerprint", physics_fingerprint(definition)}}},
+        {"grid", {{"shape_xyz", {grid_.Nx, grid_.Ny, grid_.Nz}},
+            {"length_xyz", {grid_.Lx, grid_.Ly, grid_.Lz}},
+            {"spacing_xyz", {grid_.dx, grid_.dy, grid_.dz}},
+            {"boundary", "periodic"}, {"array_order", "zyx_x_fastest"}}},
+        {"integration", integration_json(metadata)},
+        {"fft", {{"implementation", "heffte_fftw"},
+            {"representation", fft_->half_axis() == 0 ? "r2c" : "c2c"},
+            {"forward_normalization", "none"}, {"inverse_normalization", "global_cell_count"}}},
+        {"build", Json::parse(build_info_json())}, {"driver", driver},
+        {"restart", nullptr}, {"state_payload_included", false}};
+    if (!restart_path_.empty()) {
+      manifest["restart"] = {{"path", restart_path_}, {"restored_time", restart_info_.time},
+          {"timestep_changed", restart_info_.timestep_changed},
+          {"history_reset", restart_info_.history_reset},
+          {"integration_unverified", restart_info_.integration_unverified},
+          {"stored_integration", integration_json(restart_info_.integration)},
+          {"permissions", {{"allow_timestep_change", restart_options_.allow_timestep_change},
+              {"allow_history_reset", restart_options_.allow_history_reset},
+              {"allow_unverified_integration", restart_options_.allow_unverified_integration}}}};
+    }
+    common = manifest.dump();
+  });
+  require_same(common, comm, mpi_comm_);
+
+  // Per-rank facts remain explicit; do not present rank zero's concurrency as
+  // that of every rank. No arbitrary environment variables or hostnames copied.
+  constexpr int kRankValues = 10;
+  const std::array<int, kRankValues> local = {
+      local_x0(), local_y0(), local_z0(), u_[0].extent(0), u_[0].extent(1), u_[0].extent(2),
+      snx(), sny(), snz(), Kokkos::DefaultExecutionSpace().concurrency()};
+  std::vector<int> layouts;
+  core::collective_guard(mpi_comm_, "run manifest layouts", [&] {
+    layouts.resize(static_cast<std::size_t>(size) * kRankValues);
+  });
+  MPI_Allgather(local.data(), kRankValues, MPI_INT, layouts.data(), kRankValues, MPI_INT, comm);
+  std::string result;
+  core::collective_guard(mpi_comm_, "run manifest serialization", [&] {
+    char mpi_version[MPI_MAX_LIBRARY_VERSION_STRING];
+    int length = 0;
+    MPI_Get_library_version(mpi_version, &length);
+    Json ranks = Json::array();
+    for (int r = 0; r < size; ++r) {
+      const int* p = layouts.data() + static_cast<std::size_t>(r) * kRankValues;
+      ranks.push_back({{"rank", r}, {"real_origin_xyz", {p[0], p[1], p[2]}},
+          {"real_shape_xyz", {p[3], p[4], p[5]}},
+          {"spectral_shape_xyz", {p[6], p[7], p[8]}}, {"execution_concurrency", p[9]}});
+    }
+    manifest["runtime"] = {{"mpi_size", size},
+        {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},
+        {"execution_space", Kokkos::DefaultExecutionSpace::name()}, {"ranks", ranks}};
+    result = manifest.dump(2) + "\n";
+  });
+  // MPI library strings may be rank-local. Return the root's complete report
+  // consistently on all ranks, without claiming all libraries were compared.
+  int length = 0;
+  core::collective_guard(mpi_comm_, "run manifest size", [&] {
+    if (result.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error("manifest exceeds MPI count range");
+    }
+    length = static_cast<int>(result.size());
+  });
+  MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+  core::collective_guard(mpi_comm_, "run manifest result buffer", [&] {
+    result.resize(static_cast<std::size_t>(length));
+  });
+  MPI_Bcast(result.data(), length, MPI_CHAR, 0, comm);
+  return result;
+}
+
+void StabilizedSemiImplicit::write_run_manifest(const std::string& path,
+                                                const std::string& driver_json) const {
+  const std::string text = run_manifest(driver_json);
+  // Sanctioned opaque MPI communicator boundary.
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  require_same(path, comm, mpi_comm_);
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  core::collective_guard(mpi_comm_, "write run manifest", [&] {
+    if (path.empty()) throw std::invalid_argument("manifest path is empty");
+    if (rank != 0) return;
+    const std::filesystem::path destination(path);
+    if (!destination.parent_path().empty()) {
+      std::filesystem::create_directories(destination.parent_path());
+    }
+    const std::string temporary = path + ".tmp";
+    {
+      std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+      out.exceptions(std::ios::failbit | std::ios::badbit);
+      out << text;
+      out.close();
+    }
+    std::filesystem::rename(temporary, destination);
+  });
+}
+}  // namespace alouette

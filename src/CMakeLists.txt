@@ -3,6 +3,7 @@
 # alouette library --------------------------------------------------------
 add_library(alouette_core
   core/Runtime.cxx
+  core/BuildInfo.cxx
   core/Field.cxx
   core/SpectralGrid.cxx
   core/Anderson.cxx
@@ -19,6 +20,7 @@ add_library(alouette_core
   io/pvti.cxx
   io/Output.cxx
   io/Checkpoint.cxx
+  io/RunManifest.cxx
   io/voxel.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
@@ -28,6 +30,19 @@ add_library(alouette_core
   models/PoreMigration.cxx
   coupling/alouette_micro.cxx
 )
+
+# Recheck Git on each build, not only on configure. configure_file preserves
+# the generated header's timestamp unless its content changes.
+configure_file("${CMAKE_SOURCE_DIR}/cmake/BuildStamp.cmake.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/BuildStamp.cmake" @ONLY)
+add_custom_target(alouette_build_stamp
+  COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_BINARY_DIR}/BuildStamp.cmake"
+  BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/provenance/BuildStamp.h"
+  VERBATIM)
+add_dependencies(alouette_core alouette_build_stamp)
+target_include_directories(alouette_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/provenance)
+set_source_files_properties(core/BuildInfo.cxx PROPERTIES
+  COMPILE_DEFINITIONS "ALOUETTE_BUILD_CONFIGURATION=\"$<CONFIG>\"")
 
 target_link_libraries(alouette_core
   PUBLIC

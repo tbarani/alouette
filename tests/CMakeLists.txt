@@ -58,6 +58,12 @@ target_link_libraries(test_handwritten_identity PRIVATE alouette_core)
 add_test(NAME models.handwritten_identity COMMAND test_handwritten_identity)
 set_tests_properties(models.handwritten_identity PROPERTIES TIMEOUT 120)
 
+add_executable(test_run_manifest test_run_manifest.cxx)
+target_link_libraries(test_run_manifest PRIVATE alouette_core)
+add_dependencies(test_run_manifest alouette_core)
+add_test(NAME io.run_manifest COMMAND test_run_manifest)
+set_tests_properties(io.run_manifest PROPERTIES TIMEOUT 120)
+
 # --- M1 phase-field gates ---------------------------------------------------
 
 function(alouette_add_pf_test tname)
@@ -144,6 +150,9 @@ if(MPIEXEC_EXECUTABLE)
   add_test(NAME models.handwritten_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_handwritten_identity>)
   set_tests_properties(models.handwritten_identity_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
+  add_test(NAME io.run_manifest_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_run_manifest>)
+  set_tests_properties(io.run_manifest_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
   foreach(writer_np 1 2)
     if(writer_np EQUAL 1)
       set(reader_np 2)
@@ -1066,6 +1075,16 @@ add_test(NAME latent_stability COMMAND test_latent_stability)
 # built. If it is not set (option OFF, or pybind11 absent at configure time),
 # we skip the registration entirely so a C++-only checkout stays green.
 if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME build.provenance_fallback
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/build_provenance.py
+            ${CMAKE_SOURCE_DIR} ${CMAKE_COMMAND})
+  set_tests_properties(build.provenance_fallback PROPERTIES TIMEOUT 90)
+  add_test(NAME m8.run_manifest
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/run_manifest.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(m8.run_manifest PROPERTIES TIMEOUT 180)
   add_test(NAME m8.checkpoint_integration
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${CMAKE_BINARY_DIR}/python"

@@ -720,6 +720,9 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
                       mpi_comm_, physics, integration_metadata(), options);
   time_ = info.time;
   reset_checkpoint_history();
+  restart_info_ = info;
+  restart_options_ = options;
+  restart_path_ = path;
   return info;
 }
 

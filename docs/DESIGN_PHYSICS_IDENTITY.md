@@ -200,7 +200,10 @@ and legacy numerical verification remain active. The C ABI header is unchanged.
    explicitly refused for FissionGas checkpoint operations).
 2. Exact ABM continuation through serialized multistep history (not implemented;
    explicit AB1 reseeding is the only supported ABM restart policy).
-3. Full resolved run manifests and implementation/build provenance.
+3. Full execution-history and binary/dependency provenance. Resolved configuration
+   manifests and limited build provenance are implemented in
+   [DESIGN_RUN_MANIFEST.md](DESIGN_RUN_MANIFEST.md); they do not archive state or
+   certify reproducible builds.
 4. A cryptographic digest if external archival/authenticity requirements arise.
 
 ## Regression gates
