@@ -1192,6 +1192,22 @@ if(ALOUETTE_HAS_PYTHON)
       TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor LABELS mpi)
   endforeach()
 
+  # The local transfer path: each rank supplies only its own slab, and a
+  # rank-local bad index/shape is a coordinated refusal on every rank.
+  add_test(NAME m8.transfer_local_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
+  set_tests_properties(m8.transfer_local_1 PROPERTIES TIMEOUT 120)
+  add_test(NAME m8.transfer_local_2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
+  set_tests_properties(m8.transfer_local_2 PROPERTIES TIMEOUT 120 LABELS mpi)
+
   # M8.2 gate 5: ParaView frames written from Python, verified by the REAL
   # VTK reader (scripts/verify_vti.sh, which is itself tested).
   # argv[1] is the output directory (relative to the ctest CWD, build/tests).

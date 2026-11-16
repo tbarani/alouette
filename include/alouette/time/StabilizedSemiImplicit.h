@@ -229,6 +229,17 @@ class StabilizedSemiImplicit {
   const SpectralGrid2D& grid() const { return grid_; }
 
   /**
+   * \brief The communicator this solver uses for every collective.
+   *
+   * Resolved once at construction; `nullptr` there means `Runtime::mpi_comm()`.
+   * Exposed so frontends (the Python transfer layer) address the SAME
+   * communicator as the solver instead of re-reading the world.
+   *
+   * \return The opaque `MPI_Comm` (never null).
+   */
+  void* mpi_comm() const { return mpi_comm_; }
+
+  /**
    * \brief Global index of this rank's local i = 0 cell. Convenience over
    *        grid().
    * \return grid().ox0.

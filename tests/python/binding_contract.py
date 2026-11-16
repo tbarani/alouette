@@ -334,7 +334,12 @@ if rank == 0:
 
 # --- 9. out-of-range field indices ------------------------------------------
 expect_raises(IndexError, lambda: solver.field(7), "field(7) raises IndexError")
-expect_raises(IndexError, lambda: solver.gather(7), "gather(7) raises IndexError")
+# gather validates the index collectively, so the refusal is a RuntimeError
+# naming the failing rank on every rank (the F07-safe contract), not the
+# local-only IndexError field() uses.
+expect_raises(RuntimeError, lambda: solver.gather(7),
+              "gather(7) raises the coordinated RuntimeError",
+              ("index 7", "out of range"))
 
 # --- 10. keep_alive: the solver keeps its model alive -----------------------
 m2 = alouette.Model("spinodal_ch")

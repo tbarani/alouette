@@ -1002,6 +1002,10 @@ Rules that cost time when missed:
 - **One array convention, `(Nz, Ny, Nx)`.** `field()` views, `set_field` inputs, `gather`
   results and checkpoint datasets all use it (C order). `gather` returns the global array
   on rank 0 and `None` elsewhere; the same global array goes into `set_field` on every rank.
+  For a scalable IC, `set_field_local(a, slab)` takes only this rank's `field(a)`-shaped
+  `(lnz, lny, lnx)` slab. Its index/shape validation and `gather`'s index/root-allocation
+  preflight are coordinated collectives: a rank-local error refuses on every rank instead
+  of stranding peers. `gather` still needs root's global-memory allocation.
 - **`finalize()` is strict** (refuses while any Solver/OutputSeries/view is alive; drop
   them first). The atexit hook finalises only when nothing is live and warns otherwise.
   `init -> finalize -> init` after an OWNED teardown REFUSES with a clear exception

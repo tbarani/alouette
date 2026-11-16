@@ -195,13 +195,24 @@ stylistic.
   correct. Shape/dtype are checked on every rank and a mismatch is **refused with a message
   naming both shapes**, never truncated, never resampled. The replication costs
   `np × grid` doubles, acceptable at research grids, and stated in the docstring.
-- **`gather(a)`: the global array on rank 0, `None` elsewhere.** Each rank sends its box
-  (origin and extent from the solver's grid); rank 0 places it. The box-copy pattern mirrors
-  the checkpoint's hyperslab selection. It is a collective: every rank calls it.
-  Returning on all ranks (a `Bcast`) was considered and rejected for v1: it multiplies memory
-  by `np` and adds a case with no check needing it; the rank-0 idiom is the scalable default.
-  A user who calls `.mean()` on `None` gets an immediate `AttributeError`, loud rather than
-  silent.
+- **`set_field_local(a, u)`: this rank's own slab only.** `u` has the shape `field(a)`
+  returns, `(lnz, lny, lnx)`, so the global array is not replicated. The copy itself has no
+  communication, but the index and shape are validated through `core::collective_guard`:
+  a rank-local mismatch becomes a `RuntimeError` naming the first failing rank on every rank,
+  before the next FFT/collective, and the field is untouched. This is the scalable IC path;
+  `set_field` remains the replicated-global convenience.
+- **`gather(a)`: the global array on rank 0, `None` elsewhere.** Every rank publishes its
+  box header with one `MPI_Allgather`; every rank validates the partition (bounds and total
+  cell count) before the root allocates or any payload moves. The index is validated through
+  `core::collective_guard`, and the root's allocation is reduced with
+  `core::collective_failure`, so a rank-local bad index or a root allocation failure refuses
+  uniformly instead of stranding senders. The payload is then sent to rank 0, which places
+  each box. The box-copy pattern mirrors the checkpoint's hyperslab selection. It is a
+  collective: every rank calls it. Returning on all ranks (a `Bcast`) was considered and
+  rejected for v1: it multiplies memory by `np` and adds a case with no check needing it;
+  the rank-0 idiom is the scalable default. Root still holds the global array, so this is a
+  small-data analysis path, not a distributed reduction. A user who calls `.mean()` on `None`
+  gets an immediate `AttributeError`, loud rather than silent.
 - **The offset discipline is the check's business.** Origins come from `solver.grid()`, never
   the caller's grid (§3, item 3). `m8.rank_invariance` compares against the np=1 anchor *with a
   position-sensitive moment*, so an origin bug cannot pass the check: at np=4, a gather that
@@ -289,9 +300,9 @@ physics), plus two this note makes explicit:
 
 ## 5. Validation strategy
 
-The contract names seven checks; this table gives each a **defensible reference** and what
-it catches, in the M3 note's format. The over principle is Fact 3: the binding adds no
-arithmetic, so the strongest available equivalence is also the correct one.
+This table gives each check a **defensible reference** and what it catches, in the M3
+note's format. The over principle is Fact 3: the binding adds no arithmetic, so the
+strongest available equivalence is also the correct one.
 
 | # | ctest | Reference (defensible, not "last Tuesday's output") | Failure caught |
 |---|---|---|---|
@@ -302,6 +313,7 @@ arithmetic, so the strongest available equivalence is also the correct one.
 | E | `m8.io_from_python` | `scripts/verify_vti.sh`, the real VTK reader, and a verifier that is itself tested (`io.verify_vti_script`) | Writer regressions; a stale derived `mu` in a frame (frame 1's `mu` checked against frame 1's state, per `io.derived_field`) |
 | F | `m8.checkpoint_from_python` | `tests/test_checkpoint.cxx`'s cross-np pattern (the test shells out to mpirun) | np=4 Python save → np=1 Python load; continuation identity at np=1 |
 | G | `m8.embedding_contract` | the code audit §2.3 + `runtime.init_contract`; the four exit paths of §4.4 | Double-init; tearing down foreign MPI; shutdown ordering (live objects at exit); init/finalize cycling |
+| H | `m8.transfer_local_{1,2}` | The global-index formula applied to each rank's own slab; the np=1 anchor and the coordinated-refusal contract | A local scatter that ignores the slab origin; a rank-local bad index/shape that strands peers; a gather that allocates before validating or sends before the root is ready |
 
 All Python checks are single-rank runnable first; the mpirun entries reuse
 `${ALOUETTE_MPIRUN}` with `OMP_NUM_THREADS=1`. The pre-M8 suite must stay green with the
