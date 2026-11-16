@@ -72,6 +72,23 @@ The P5 packed reduction was validated at `1b13b66`:
 
 Details: `LYAPUNOV_REDUCTION.md`.
 
+## Two-axis `.pvti` slice (5478b8e)
+
+The two-axis mosaic writer was validated at `5478b8e`:
+
+- Targeted output surface: **7/7** (`m2.pvti_mosaic_{1,3,4}`,
+  `m2.pvti_multiaxis_np8`, `io.output_3d_{1,4}`, `io.verify_vti_script`).
+- Default suite: **264/264** (174 serial + 90 MPI).
+- MGIS tree rebuild + output/MGIS surface: **14/14** (the MGIS tree has 276
+  tests; the last full MGIS suite is the `11f6aa4` run, 274/275 + quiet
+  `m2.strong_scale` rerun).
+- The real VTK reader accepts the 32x32x4 np=8 frame: 8 pieces, 4096 points,
+  y piece lengths sum to 132 > 32 and z to 14 > 4 (shared layers in both
+  axes).
+- Doxygen: warning-clean.
+
+Details: `PVTI_MULTIAXIS.md`.
+
 ## Files
 
 | File | Bytes | SHA256 |
@@ -113,6 +130,12 @@ Details: `LYAPUNOV_REDUCTION.md`.
 | `lyapunov-default-suite.txt` | 33470 | `92aab80a6b0d5a3047c7e3d49792c68a2ef29335ad98ff767b209864ef63e698` |
 | `lyapunov-doxygen.txt` | 39 | `a90f0331db101683b23d9ba2f561ba4f192fba43a10fc2b0b726de759c4e38f8` |
 | `lyapunov-targeted.txt` | 2052 | `8dce57106b27f7700a018f64ead7026d2f212613cfd3801a6e811ca778069cd0` |
+| `PVTI_MULTIAXIS.md` | 3369 | `584323036810d2192315255bc35faf855601c42a8bdd40e0df3d7a7608518110` |
+| `pvti-default-suite.txt` | 33597 | `4bc43cfd92b047cb2a6bb3f14b014c02b56004fb78ee02d1f06ceb3659a24bf6` |
+| `pvti-doxygen.txt` | 39 | `a90f0331db101683b23d9ba2f561ba4f192fba43a10fc2b0b726de759c4e38f8` |
+| `pvti-mgis-targeted.txt` | 2048 | `1ee4349ce79b195c93a71ff1bcb0e09c4c3f0016a9a267d9bd9c667a2dcbec54` |
+| `pvti-multiaxis-output.txt` | 3563 | `ed5c23fcadb8599104d522619baaf4f21b98001ab5ee1d92e9a7d0d17e1c1e5f` |
+| `pvti-targeted.txt` | 1036 | `a010e3fab1fa5fc541269ef42faaadcdf3e6eb7833501414638119256faa42e6` |
 
 ## Environment
 
