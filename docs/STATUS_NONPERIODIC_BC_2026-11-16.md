@@ -160,6 +160,31 @@ potential solve no longer promotes the trial `phi`.
 Not in this slice: Python bindings for the new path, diagnostics arrays inside
 frames, and performance measurement.
 
+### First CLI smoke scan (2026-11-16; NOT physical validation)
+
+`boundary_pore_run` on the small SI box `2e-5 x 4e-5 m`, half-pore
+`R=1e-5 m` on the right wall, `temp=2000 K`, `gradt=1e5 K/m` (ends
+`2002/1998 K`), `dt=1e-10 s`, final time `1e-8 s`, snapshots off, output under
+`/tmp/opencode/bc_scan` only:
+
+| run | grid | np | steps | wall [s] | RSS [kB] | displacement_y [m] | pore_area [m^2] |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dt=1e-10 | 40x80 | 1 | 100 | 9.40 | 20992 | -4.10401e-9 | 1.3975e-10 |
+| dt=5e-11 (same t) | 40x80 | 1 | 200 | 14.34 | 22016 | -4.10748e-9 | 1.3975e-10 |
+| grid refinement | 80x160 | 1 | 100 | 76.97 | 25040 | -4.22666e-9 | 1.40313e-10 |
+| same as first | 40x80 | 2 | 100 | 5.75 | 22016 | -4.10401e-9 | 1.3975e-10 |
+| same as first | 40x80 | 4 | 100 | 4.21 | 21504 | -3.71584e-9 | 1.3975e-10 |
+
+Reading: the pore centroid moves toward the hot bottom (negative y) at every
+setting; dt-halving changes the displacement by `3.5e-12 m` (0.08%), spatial
+refinement by `1.2e-10 m` (3%). np=4 differs from np=1/2 by `3.9e-10 m`, i.e.
+~1.2e-5 relative to the centroid, consistent with tolerance-stopped PCG
+reduction order on a small displacement; area and residuals are stable. Heat
+balance stays at `1e-11..1e-10 W/m`, potential budget at `1e-18`. These are
+machinery smoke numbers on a tiny box; they are NOT a test5 displacement,
+rate or shape validation, and the external reference diagnostics are still
+not re-established.
+
 ### Final verification (2026-11-16)
 
 - Default build: successful, zero compiler warnings.
