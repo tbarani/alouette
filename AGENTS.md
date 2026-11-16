@@ -72,7 +72,11 @@ and the MGIS tree — re-run after the port for the first time — is **249/249*
   trailing `FftKind::C2C`). Measured on FFT-dominated runs: 1.4-1.8x faster wall at OMP=4
   and 2.2-2.4x at OMP=1 (np=1/4), RSS -10..-35%, results identical at printed precision.
   The byte-stable contracts (`t.monotone_schedule`'s ALOUETTE-MONO-1 archive, the frozen
-  C ABI v2 coupling path) are pinned to c2c explicitly. See the FFT gotchas below for the
+  C ABI v2 coupling path) are pinned to c2c explicitly. The MONO-1 bytes are a
+  **same-toolchain** contract: the IC/archive hashes move with FMA contraction
+  (`-march` from the Kokkos target) and libm, so the byte comparison is enforced only
+  under `ALOUETTE_MONOTONE_STRICT=1`; the portable invariants always run. See
+  `docs/evidence/validation_2026-11-16/REPORT.md`. See the FFT gotchas below for the
   heFFTe r2c input-clobber warning.
 
 - **The SLOTH multiscale coupling IS on this branch now**: merged from
@@ -1550,8 +1554,10 @@ mean 0.70, band [3,5] on the 12.0-long 64^2 cell, clock_scale 1/128, n_sub 4, ca
 staleness 1.63664, RVE 2.58523, dt-ratio [1.7, 2.3], derived IN the artifact). The monotone
 chain is closed with no unpinned link: the alouette test's per-advance Lyapunov is non-increasing
 (20 GOLD lines, F 15.2109514714 -> 11.1669572011) and its trajectory is ARCHIVED (ALOUETTE-MONO-1,
-FNV 0x4170ce4ef95557a7), and `t.monotone_micro` memcmps the manager's every per-step field against
-it (327 680 values, 0 mismatches). The family is 11/11 (258.98 s at the G3-remediation commit;
+FNV 0x4170ce4ef95557a7; the byte comparison is same-toolchain only, see
+`docs/evidence/validation_2026-11-16/REPORT.md`), and `t.monotone_micro` memcmps the manager's
+every per-step field against it (327 680 values, 0 mismatches) when both sides share the
+toolchain. The family is 11/11 (258.98 s at the G3-remediation commit;
 262.3 s on the final `7bb2cbd`): the four T0 checks add `t.monotone_micro`, `t.rve` (gap 0.40832
 inside 2.58523, every sample under 0.10), `t.checkpoint` (bit-identical restarts at a cadence
 boundary, mid-cadence, np 1 and 4, and across a rank count, with three transactional refusals) and

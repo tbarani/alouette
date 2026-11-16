@@ -1,0 +1,68 @@
+# Validation evidence manifest (2026-11-16)
+
+Branch `audit/physics-identity`, based on `3c07090` plus the uncommitted
+`t.monotone_schedule` toolchain-gate fix recorded in this tree. The main
+pore-migration working tree was not modified.
+
+## What was run
+
+- **Default tree**: Release, `ALOUETTE_WITH_MGIS=OFF`, Python ON.
+  First run: 169/170 serial + 88/88 MPI = 257/258; the only failure was the
+  ALOUETTE-MONO-1 byte pin. Post-fix rerun: **170/170 + 88/88 = 258/258**.
+- **MGIS tree**: Release, `ALOUETTE_WITH_MGIS=ON`, Python ON.
+  First run: 177/178 serial + 92/92 MPI = 269/270; the same single failure.
+  Post-fix rerun: **178/178 + 92/92 = 270/270**.
+- **Byte-pin controls**: `monotone-default.txt` (portable checks pass, hashes
+  recorded) and `monotone-strict.txt` (`ALOUETTE_MONOTONE_STRICT=1`, exit 1,
+  both hashes `MISMATCH` on this toolchain).
+
+The first-run logs are kept alongside the reruns so the failure and its
+disposition are auditable; they are not deleted or overwritten. The reruns
+used the same configure/build/CTest sequence. The `--output-log` files contain
+failures and summaries; the passing per-test output is not retained there.
+The `.txt` logs are whitespace-normalized (trailing spaces removed, trailing
+blank lines collapsed) so the repository's `git diff --check` gate stays
+clean; their content is otherwise verbatim.
+
+## Files
+
+| File | Bytes | SHA256 |
+|---|---:|---|
+| `default-build.txt` | 32025 | `38dd104d11878d20a994ea42bb9c401badeb6b22feccf102b4c91ec76c84cb99` |
+| `default-configure.txt` | 64763 | `cad3489e880f467d5d1c18606316a481d7e41c6da8dee848698297cd00381aab` |
+| `default-mpi-rerun.txt` | 11327 | `2a49fc051ac2cc1bf386ed3a9e20da23483a54585f80c5d83bf8ec29b7265e50` |
+| `default-mpi.txt` | 11327 | `7684e8c4ec3fa988005ed724af28c3b758db125a7f2b68b0a47029b6d2e44606` |
+| `default-rebuild.txt` | 12336 | `88da3ca697c5abfa9f6cbfadb5e746cc2c4e44b04b8c67a1dfa8c9eb077e1fb8` |
+| `default-reconfigure.txt` | 63889 | `0e4ea1183eda34a65effa70da6c67e2a7250566fd3a51fb94add3e7a77c7aef5` |
+| `default-serial-rerun.txt` | 20475 | `4864b246304cd9cda16471016b6e0c0a55909958981d28a334779a9d4dd385ef` |
+| `default-serial.txt` | 25422 | `03bb9c6ba4fa67fac0c996731ae413966fdb269e3a61ef93accc6d9b63f011d9` |
+| `mgis-build.txt` | 34472 | `8ce350c77faf02bbf8b821cb6dfac30fd1311dcbc4676e0bd3e7e92e978c9bbf` |
+| `mgis-configure.txt` | 88837 | `7d212daff3c35654697349e57864b34ed457b64c02365989595f748abce70602` |
+| `mgis-mpi-rerun.txt` | 11883 | `308314a49a4cc11ea0d89d6ef048702ca039adf2855cefce702dd523dd80f0ec` |
+| `mgis-mpi.txt` | 11883 | `418fa7ee73ed59798bbc0b4a1ade908b66e9f9a7ec300495d88e20a8d751c3d1` |
+| `mgis-rebuild.txt` | 12834 | `c8e13606aedaf8dc3c413ecf99fcf5553c6360463504c92a1ff113cc68a79359` |
+| `mgis-reconfigure.txt` | 87405 | `4d25dcb5153d12eb7471c943974886fea5ad775938a53831025a05dd424216ca` |
+| `mgis-serial-rerun.txt` | 21447 | `6a27d62dfca4629a4ead50063ef247de066f60b75b173304521d6c2d02a0ae5f` |
+| `mgis-serial.txt` | 26399 | `b243e04786bda22c71f7072e8bff6ce1f920d5f6379735249ffc6fcc2bda6291` |
+| `monotone-default.txt` | 5103 | `0ef019deb6c633a82f719c6b23f399355d9bfad3591ca2df894c8713799bdf06` |
+| `monotone-strict.txt` | 4875 | `6b4288a1ae6544f57bf5d131bfca51596c5d4f3f0bc86f1935aa39c54801ce1c` |
+| `REPORT.md` | 5854 | `9b6ed1aa525b776cc9c8fab080f3d1d0c1b3d17c38421dfb4fd60eed9d47bba6` |
+
+## Environment
+
+- Four physical cores; OpenMPI 4.1.8; HDF5 1.14.6; Kokkos/heFFTe from the
+  Spack view. CMake selected `/usr/bin/c++` = **GCC 11.4.0** (the embedded
+  build stamp reports 11.4.0; `AGENTS.md`'s older 13.3.0 line names the Spack
+  view compiler, not this build).
+- The project's `-march=skylake-avx512 -mtune=skylake-avx512` comes from the
+  Kokkos target's INTERFACE options. GCC's default FP contraction is therefore
+  active, which is the demonstrated cause of the byte-pin drift.
+- The serial phase used `ctest -j4`; the MPI phase used `ctest -j1`, per the
+  repository's two-phase convention. `OMP_NUM_THREADS=1` throughout.
+
+## Limits
+
+These are same-machine, same-toolchain results. They do not establish
+behaviour on another MPI implementation, compiler, architecture, GPU or rank
+count beyond those exercised. The ALOUETTE-MONO-1 byte contract remains
+same-toolchain only; the reference hash was not regenerated.

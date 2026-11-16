@@ -36,6 +36,7 @@ Which document is authoritative for what. Read in this order.
 | [`PLAN_AUDIT_2026-11-09_REMAINING_WORK.md`](PLAN_AUDIT_2026-11-09_REMAINING_WORK.md) | Handover plan for the remaining locally feasible work after the first verification pass: P4 protocol and timing triage, P2 guepier revision-pair validation, final-suite chronology. | **executed 2026-11-10**; outcomes in the audit execution update and the evidence tree |
 | [`AUDIT_2026-11-09_RESOLUTION.md`](AUDIT_2026-11-09_RESOLUTION.md) | Dated resolution ledger for A01–A12: closure commits, recorded regression checks, saved post-fix suite totals with their volatile-log limits, P1 verification, P2 local claim map and external result, P3 reference and review records, P4 performance report, and remaining qualifications. | recorded 2026-11-10; final post-fix suites 204/204 default and 216/216 MGIS; P2 partial; does not rewrite the historical audit |
 | [`evidence/audit_2026-11-09/MANIFEST.md`](evidence/audit_2026-11-09/MANIFEST.md) | Durable index of the audit evidence logs and lane manifests (`p4/`, `p2/`, `final_postfix/`) with sha256 pins. | current 2026-11-10; uncommitted with the rest of the audit work |
+| [`evidence/validation_2026-11-16/REPORT.md`](evidence/validation_2026-11-16/REPORT.md) | Full default and MGIS suite results on `audit/physics-identity`, the ALOUETTE-MONO-1 hash root cause (FMA/libm/toolchain), and the same-toolchain byte-contract disposition. | current 2026-11-16; one known byte-pin qualification, explained |
 
 ## How the documentation is organised
 

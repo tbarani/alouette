@@ -281,8 +281,24 @@ both have SHA256
 `261104e9d4a6383807a7ce35347205e52b4ce5cbf7700b13bbfce64192b5efb3`.
 Each run's two independent passes also match byte-for-byte and all its energy
 decay checks pass. This demonstrates the new checkpoint metadata did not cause
-that archive mismatch; it does **not** establish why the golden differs. No
-goldens were regenerated, and the full suite must not be described as green.
+that archive mismatch.
+
+**Root cause (2026-11-16):** the byte pin is toolchain-dependent, not a physics
+regression. The test source is unchanged since the reference was recorded
+(`5f8bd64`) apart from comments and the explicit c2c pin. A verbatim copy of the
+IC generator compiled with the project's `-march=skylake-avx512` flags gives
+`0x3d81f6d7d83b7500`; the same code with `-ffp-contract=off` gives
+`0x0ece1489f4c990ca`; the reference is neither. The mean and second-phase
+fraction are identical to 17 digits in both builds, so the difference is
+last-ulp FMA/libm arithmetic. The `-march` option is an INTERFACE of the Kokkos
+target, so the byte contract depends on the Kokkos build architecture. It is a
+**same-toolchain** contract with the SLOTH-side manager, not a portable
+regression pin. The test now always checks regenerability, per-advance
+monotonicity, the total drop and the second-pass byte identity, records the hashes with
+the compiler/FMA/libm environment, and enforces the reference bytes only under
+`ALOUETTE_MONOTONE_STRICT=1`. No goldens were regenerated. Full-suite evidence
+and the exact experiment are in
+[`docs/evidence/validation_2026-11-16/REPORT.md`](evidence/validation_2026-11-16/REPORT.md).
 
 Final targeted verification on 2026-11-13 passed **19/19 CTest entries**: the
 first slice's 14, the three numerical-metadata gates, and `t.abi`/`t.abi_v2`.
