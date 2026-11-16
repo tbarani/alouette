@@ -153,7 +153,9 @@ potential solve no longer promotes the trial `phi`.
   prints per-step residuals, latent heat, heat balance and potential budget.
   Gates `bc.pore_cli`, `bc.pore_cli_verify`, `bc.pore_cli_restart`,
   `bc.pore_cli_mpi`, `bc.pore_cli_mpi_verify` all green; focused `bc.*`
-  **22/22**, Doxygen warning-clean.
+  **22/22**, Doxygen warning-clean. The CLI also writes `diagnostics.csv`
+  (time, diffuse pore centroid/displacement, thresholded area, residuals,
+  latent heat, heat balance, potential budget) via global reductions only.
 
 Not in this slice: Python bindings for the new path, diagnostics arrays inside
 frames, and performance measurement.

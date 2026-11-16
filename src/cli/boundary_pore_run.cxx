@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -91,6 +92,36 @@ double parse_double(const std::string& text, const char* flag) {
                                 ": expected a number, got '" + text + "'");
   }
   return value;
+}
+
+/// Global pore observables by volume-weighted reductions (no field gather).
+struct PoreStats {
+  double centroid_y = 0.0;  ///< y centroid of the diffuse pore weight.
+  double area = 0.0;        ///< cells with phi < 0.5, times the cell measure.
+  double weight = 0.0;      ///< total diffuse pore weight sum max(0.5-phi,0).
+};
+
+PoreStats pore_stats(const BoundaryPoreSolver& solver, MPI_Comm comm) {
+  const BoundaryGrid& g = solver.grid();
+  double sy = 0.0, sw = 0.0, area = 0.0;
+  const Field<double>& phi = solver.phi();
+  for (int j = 0; j < g.local_ny(); ++j) {
+    const double yy = g.y_center(g.local_y0() + j);
+    for (int i = 0; i < g.nx(); ++i) {
+      const double v = phi.host(i, j);
+      const double w = std::max(0.5 - v, 0.0);
+      sy += yy * w;
+      sw += w;
+      if (v < 0.5) area += g.cell_measure();
+    }
+  }
+  double total[3] = {sy, sw, area};
+  MPI_Allreduce(MPI_IN_PLACE, total, 3, MPI_DOUBLE, MPI_SUM, comm);
+  PoreStats s;
+  s.centroid_y = total[1] > 0.0 ? total[0] / total[1] : 0.0;
+  s.weight = total[1];
+  s.area = total[2];
+  return s;
 }
 
 void usage() {
@@ -206,16 +237,33 @@ int boundary_pore_run_main(int argc, char** argv) {
     out.add("phi", solver.phi()).add("T", solver.temperature())
         .add("psi", solver.psi()).add("rho", solver.rho());
     out.write(solver.time());
+    PoreStats initial = pore_stats(solver, comm);
+    std::ofstream csv;
+    if (rank == 0) {
+      csv.open(c.out + "/diagnostics.csv", std::ios::out | std::ios::trunc);
+      csv << "time,centroid_y,displacement_y,pore_area,pore_weight,phi_res,T_res,psi_res,latent_heat,heat_balance,potential_budget\n";
+    }
     for (long k = 0; k < c.steps; ++k) {
       solver.step();
       if (c.snapshot_every > 0 && (k + 1) % c.snapshot_every == 0) out.write(solver.time());
       if (!c.checkpoint.empty() && c.checkpoint_every > 0 && (k + 1) % c.checkpoint_every == 0)
         save_boundary_pore_checkpoint(solver, c.checkpoint, alouette::Runtime::mpi_comm());
+      const PoreStats st = pore_stats(solver, comm);
       if (rank == 0) {
-        std::printf("boundary_pore t=%.6e phi_res=%.3e T_res=%.3e psi_res=%.3e latent=%.6e heatbal=%.3e potbudget=%.3e\n",
+        std::printf("boundary_pore t=%.6e phi_res=%.3e T_res=%.3e psi_res=%.3e latent=%.6e heatbal=%.3e potbudget=%.3e centroid_y=%.9e disp_y=%.6e area=%.6e\n",
                     solver.time(), solver.phi_residual(), solver.temperature_residual(),
                     solver.psi_residual(), solver.latent_heat_integral(),
-                    solver.thermal_balance_error(), solver.potential_reservoir_budget());
+                    solver.thermal_balance_error(), solver.potential_reservoir_budget(),
+                    st.centroid_y, st.centroid_y - initial.centroid_y, st.area);
+        if (csv) {
+          csv << solver.time() << ',' << st.centroid_y << ','
+              << st.centroid_y - initial.centroid_y << ',' << st.area << ','
+              << st.weight << ',' << solver.phi_residual() << ','
+              << solver.temperature_residual() << ',' << solver.psi_residual()
+              << ',' << solver.latent_heat_integral() << ','
+              << solver.thermal_balance_error() << ','
+              << solver.potential_reservoir_budget() << '\n';
+        }
       }
     }
     if (c.snapshot_every == 0 && c.steps > 0) out.write(solver.time());
