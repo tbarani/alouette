@@ -59,6 +59,19 @@ floor at 1e-12 rejected 6308 legitimate high-contrast histories in
 `m4.laminate_2d` and was replaced by a backward-error check on the solved KKT
 system. Details: `ANDERSON_HISTORY.md`.
 
+## Lyapunov reduction slice (1b13b66)
+
+The P5 packed reduction was validated at `1b13b66`:
+
+- Targeted `lyapunov` / `m3.*` / `m8.rank_invariance_1`: **16/16**.
+- Default suite: **263/263** (174 serial + 89 MPI).
+- MGIS tree rebuild + `mgis.*` surface: **7/7**; the last full MGIS suite is
+  the `11f6aa4` run (274/275 + quiet `m2.strong_scale` rerun), and this
+  bitwise-identical change does not touch the MGIS adapter.
+- Doxygen: warning-clean.
+
+Details: `LYAPUNOV_REDUCTION.md`.
+
 ## Files
 
 | File | Bytes | SHA256 |
@@ -96,6 +109,10 @@ system. Details: `ANDERSON_HISTORY.md`.
 | `anderson-m4-disk.txt` | 2093 | `d6c67bdc1d1ae9c031a8db831184aa041678bcf793c1c3f5843801204bb4fcb9` |
 | `anderson-mgis-strong-scale-rerun.txt` | 433 | `3cfc3e7df3e8ed2fb912399699d7a7f567364668dea6ba3a295070494fdf0cff` |
 | `anderson-mgis-suite.txt` | 35414 | `81d482ec70e3e34898e201abeb4bee132d1217a84903eb1e7d8e29b4ef85d249` |
+| `LYAPUNOV_REDUCTION.md` | 2571 | `8b9d5cd97eed65aec6636b079567bab03654efc612a6233c69f56c2c4df8d54c` |
+| `lyapunov-default-suite.txt` | 33470 | `92aab80a6b0d5a3047c7e3d49792c68a2ef29335ad98ff767b209864ef63e698` |
+| `lyapunov-doxygen.txt` | 39 | `a90f0331db101683b23d9ba2f561ba4f192fba43a10fc2b0b726de759c4e38f8` |
+| `lyapunov-targeted.txt` | 2052 | `8dce57106b27f7700a018f64ead7026d2f212613cfd3801a6e811ca778069cd0` |
 
 ## Environment
 
