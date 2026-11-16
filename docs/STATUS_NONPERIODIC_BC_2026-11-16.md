@@ -39,7 +39,7 @@ passed.
 | Cell-centred 2D grid, serial DCT-II/DST-II, conservative mixed-BC heat operator and PCG | Implemented in `7cca2d2`, original two `bc.*` checks retained |
 | Distributed real transforms and reference inverse | Implemented in the working tree: complete x rows → Alltoallv → complete y columns; global mode offsets; inverse reverses the sequence |
 | Distributed conduction | Implemented in the working tree: uneven y slabs, non-wrapping halos, distributed PCG preconditioner; the old one-rank refusal is removed |
-| Boundary-aware phase/potential residuals and coupled accepted histories | **Not implemented**; handoff steps 5–6 |
+| Boundary-aware phase/potential residuals and coupled accepted histories | **v1 implemented in the working tree** as transactional `time::BoundaryPoreSolver` (audited phi→T→psi schedule; lagged phase source, SPD mass-plus-FV phase/potential solves, `BoundaryConduction` heat); gates `bc.pore_driver{,_mpi}` green. Newton-equivalence to SLOTH is NOT claimed; steps 6–8 remain |
 | New-path restart, ParaView, Python/CLI/example | **Not implemented**; do not route the periodic example through a heat-only replacement |
 | Test5 trajectory, convergence and migration-rate validation | **Not established** |
 | Performance-optimal MPI/OpenMP configuration for the new solver | **Not measured**; old periodic-case timings do not transfer |

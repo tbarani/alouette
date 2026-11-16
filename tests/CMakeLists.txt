@@ -1858,3 +1858,13 @@ foreach(np 1 2 3 4)
       PROPERTIES TIMEOUT 120 LABELS mpi)
   endforeach()
 endforeach()
+
+# Coupled mixed-boundary pore driver (docs/DESIGN_BC_PORE_SCHEDULE_2026-11-16.md):
+# equilibrium, latent bookkeeping and subsolve-residual gates.
+add_executable(test_boundary_pore test_boundary_pore.cxx)
+target_link_libraries(test_boundary_pore PRIVATE alouette_core)
+add_test(NAME bc.pore_driver COMMAND test_boundary_pore)
+set_tests_properties(bc.pore_driver PROPERTIES TIMEOUT 300)
+add_test(NAME bc.pore_driver_mpi
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore>)
+set_tests_properties(bc.pore_driver_mpi PROPERTIES TIMEOUT 300 LABELS mpi)

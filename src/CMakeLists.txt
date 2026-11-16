@@ -25,6 +25,7 @@ add_library(alouette_core
   io/voxel.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
+  time/BoundaryPoreSolver.cxx
   time/StabilizedSemiImplicit.cxx
   models/ThermalPhaseField.cxx
   models/PoreMigration.cxx
