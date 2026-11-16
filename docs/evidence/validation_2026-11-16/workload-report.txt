@@ -1,0 +1,57 @@
+Predicted vs measured peak RSS
+  the predicted solver footprint grows with the grid             ok
+  the measured peak RSS grows with the grid                      ok
+  measured/predicted delta = 1.434 (predicted 3.762 MiB, measured 5.395 MiB)
+  measured RSS delta is at least the predicted buffer delta      ok
+  measured RSS delta stays inside the documented envelope        ok
+Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+  In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+  For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+  For unit testing set OMP_PROC_BIND=false
+
+Solver workload report
+  scheme is the stabilized semi-implicit scheme                  ok
+  one field                                                      ok
+  no derivative slabs are allocated                              ok
+  2D derivative dimension is 2                                   ok
+  no flux field                                                  ok
+  global cell count                                              ok
+  np=1 real cells are the grid                                   ok
+  r2c stores Nx/2+1 modes per line                               ok
+  four real state buffers per field                              ok
+  four complex spectral buffers per field                        ok
+  two shared complex scratch fields                              ok
+  no derivative bytes                                            ok
+  no flux bytes                                                  ok
+  the stabilized scheme has no history                           ok
+  total is the sum of the byte categories                        ok
+  four transforms per advance without derivatives or flux        ok
+  one substep and no corrector: four transforms per step         ok
+  c2c stores the full spectrum                                   ok
+  c2c spectral state is twice the r2c size                       ok
+  c2c total is the sum of the byte categories                    ok
+  the text report is byte-identical on repeat                    ok
+  the text report names itself                                   ok
+  the text report names the excluded costs                       ok
+  the JSON report is byte-identical on repeat                    ok
+  the JSON schema is named                                       ok
+  the JSON total matches the struct                              ok
+  two fields                                                     ok
+  the model declares gradients                                   ok
+  one field declares a flux                                      ok
+  gradients and the Laplacian are allocated for every field      ok
+  the flux layout is n_fields * dim slabs                        ok
+  derivatives add (dim+1) inverses and the flux adds dim forwards ok
+  3D derivative dimension is 3                                   ok
+  3D local real cells                                            ok
+  3D r2c spectral modes                                          ok
+  3D gradients and Laplacian bytes                               ok
+  3D flux bytes                                                  ok
+  3D derivative and flux transform counts                        ok
+  the ABM scheme is named                                        ok
+  history is (kMaxOrder-1) Nhat slots plus one u^n copy          ok
+  ABM total includes the scheme history                          ok
+  ABM predictor-only is one advance per step                     ok
+  each corrector iteration repeats the advance                   ok
+  substeps multiply the per-step transform count                 ok
+PASS: workload report and predicted/measured memory

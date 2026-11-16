@@ -24,6 +24,21 @@ The `.txt` logs are whitespace-normalized (trailing spaces removed, trailing
 blank lines collapsed) so the repository's `git diff --check` gate stays
 clean; their content is otherwise verbatim.
 
+## Workload report slice (bf9f3ac)
+
+The source-derived workload/memory preflight was validated separately at
+`bf9f3ac`:
+
+- Targeted slice: **6/6** (`solver.workload_report`, `cli.workload_report`,
+  `cli.phase_field_run`, `m8.binding_contract`, `m8.transfer_local_{1,2}`).
+- Default suite: **262/262** (173 serial + 89 MPI).
+- MGIS suite: **274/274** (181 serial + 93 MPI).
+- Measured memory: predicted 3.762 MiB, measured 5.254 MiB, ratio 1.397;
+  the lower bound and the documented envelope pass.
+- Doxygen: warning-clean.
+
+Details: `WORKLOAD_REPORT.md`.
+
 ## Files
 
 | File | Bytes | SHA256 |
@@ -47,6 +62,12 @@ clean; their content is otherwise verbatim.
 | `monotone-default.txt` | 5103 | `0ef019deb6c633a82f719c6b23f399355d9bfad3591ca2df894c8713799bdf06` |
 | `monotone-strict.txt` | 4875 | `6b4288a1ae6544f57bf5d131bfca51596c5d4f3f0bc86f1935aa39c54801ce1c` |
 | `REPORT.md` | 5854 | `9b6ed1aa525b776cc9c8fab080f3d1d0c1b3d17c38421dfb4fd60eed9d47bba6` |
+| `WORKLOAD_REPORT.md` | 3459 | `c9a2221e4bf6f487ba44683e4c1c243514a92a4583ab204e56297c3d3a444ecb` |
+| `workload-default-suite.txt` | 33349 | `c39a13d2771feec2512e43b9190d8b06fda2c4894a1ac4cf65dd70aeab976a06` |
+| `workload-doxygen.txt` | 39 | `a90f0331db101683b23d9ba2f561ba4f192fba43a10fc2b0b726de759c4e38f8` |
+| `workload-mgis-suite.txt` | 34932 | `fd2526d62b3f02b090b53123379bad70056f7814a1fcd7ca1effdde68ffb7e96` |
+| `workload-report.txt` | 3742 | `d5ae057363fcb95d55bfb31169c9d9a419c5ac4c3f31322fc74cd513ca436aa1` |
+| `workload-targeted.txt` | 962 | `e5328f89e25594c8f48df93e6eda0b05cc2334a30e529de004cb4d8d9bda12ff` |
 
 ## Environment
 

@@ -1,0 +1,21 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/physics-identity/build
+Test project /home/tb263902/projects/alouette/.worktrees/physics-identity/build
+    Start  11: solver.workload_report
+1/6 Test  #11: solver.workload_report ...........   Passed    1.64 sec
+    Start 134: cli.phase_field_run
+2/6 Test #134: cli.phase_field_run ..............   Passed    1.56 sec
+    Start 153: m8.binding_contract
+3/6 Test #153: m8.binding_contract ..............   Passed    0.85 sec
+    Start 157: cli.workload_report
+4/6 Test #157: cli.workload_report ..............   Passed    1.87 sec
+    Start 161: m8.transfer_local_1
+5/6 Test #161: m8.transfer_local_1 ..............   Passed    0.84 sec
+    Start 162: m8.transfer_local_2
+6/6 Test #162: m8.transfer_local_2 ..............   Passed    0.95 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Label Time Summary:
+mpi    =   0.95 sec*proc (1 test)
+
+Total Test time (real) =   7.74 sec
