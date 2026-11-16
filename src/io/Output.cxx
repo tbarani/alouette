@@ -60,6 +60,25 @@ OutputGrid output_grid(const SpectralGrid2D& grid) {
   return g;
 }
 
+OutputGrid output_grid(const core::BoundaryGrid& grid) {
+  OutputGrid g;
+  g.global_nx = grid.nx();
+  g.global_ny = grid.ny();
+  g.global_nz = 1;
+  g.lx = grid.lx();
+  g.ly = grid.ly();
+  g.lz = 1.0;
+  // Cell-centred samples: the .vti point at global index (i, j) is the centre
+  // of cell (i, j), half a cell inside the faces.
+  g.origin_x = grid.x_origin() + 0.5 * grid.hx();
+  g.origin_y = grid.y_origin() + 0.5 * grid.hy();
+  g.origin_z = 0.0;
+  g.local_x0 = 0;
+  g.local_y0 = grid.local_y0();
+  g.local_z0 = 0;
+  return g;
+}
+
 OutputSeries::OutputSeries(std::string directory, std::string label,
                            OutputGrid grid, void* mpi_comm)
     : directory_(std::move(directory)),

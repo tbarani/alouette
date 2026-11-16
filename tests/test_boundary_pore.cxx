@@ -6,12 +6,15 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Runtime.h"
+#include "alouette/io/BoundaryPoreIO.h"
+#include "alouette/io/Output.h"
 #include "alouette/time/BoundaryPoreSolver.h"
 #include "bc_dense_oracle.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -23,6 +26,10 @@
 
 namespace {
 using alouette::Field;
+using alouette::OutputSeries;
+using alouette::load_boundary_pore_checkpoint;
+using alouette::output_grid;
+using alouette::save_boundary_pore_checkpoint;
 using alouette::PoreMigration;
 using alouette::PoreMigrationParams;
 using alouette::core::BoundaryGrid;
@@ -565,6 +572,76 @@ void serial_gates(MPI_Comm comm) {
   }
 }
 
+void io_gates(MPI_Comm comm, const std::string& outdir,
+              const std::string& verify_script) {
+  const int nx = 5, ny = 7;
+  BoundaryGrid grid(nx, ny, 5.0, 7.0, alouette::Runtime::mpi_comm());
+  PoreMigration model(nondim());
+  const BoundaryPoreStepParams sp = step_params(5e-4, 1.05, 0.95);
+  BoundaryPoreSolver solver(grid, model, sp);
+  Field<double> phi("phi", nx, grid.local_ny()), T("T", nx, grid.local_ny()),
+      psi("psi", nx, grid.local_ny());
+  make_pore_state(grid, model, sp.t_bottom, sp.t_top, phi, T, psi);
+  solver.set_initial_state(phi, T, psi);
+
+  {
+    OutputSeries out(outdir, "pore", output_grid(grid),
+                     alouette::Runtime::mpi_comm());
+    out.add("phi", solver.phi())
+        .add("T", solver.temperature())
+        .add("psi", solver.psi())
+        .add("rho", solver.rho());
+    out.write(solver.time());
+    solver.step();
+    out.write(solver.time());
+    solver.step();
+    out.write(solver.time());
+  }
+
+  const std::string ckpt = outdir + "/checkpoint.h5";
+  save_boundary_pore_checkpoint(solver, ckpt, alouette::Runtime::mpi_comm());
+  const BoundaryPoreState before = solver.snapshot();
+
+  BoundaryPoreSolver restored(grid, model, sp);
+  load_boundary_pore_checkpoint(restored, ckpt, alouette::Runtime::mpi_comm());
+  const BoundaryPoreState after = restored.snapshot();
+  check(max_diff(after.phi, before.phi) == 0.0 &&
+            max_diff(after.temperature, before.temperature) == 0.0 &&
+            max_diff(after.psi, before.psi) == 0.0 &&
+            max_diff(after.rho, before.rho) == 0.0 &&
+            max_diff(after.phi_history, before.phi_history) == 0.0 &&
+            max_diff(after.temperature_history, before.temperature_history) == 0.0 &&
+            max_diff(after.psi_history, before.psi_history) == 0.0 &&
+            after.time == before.time,
+        "mixed-BC checkpoint round-trips all seven fields byte-exactly", comm);
+  restored.step();
+  solver.step();
+  check(max_diff(restored.phi(), solver.phi()) < 1e-10 &&
+            max_diff(restored.temperature(), solver.temperature()) < 1e-10,
+        "restarted mixed-BC driver continues the same step", comm);
+
+  BoundaryPoreStepParams wrong = sp;
+  wrong.dt = 1e-3;
+  BoundaryPoreSolver mismatched(grid, model, wrong);
+  refused<std::runtime_error>(
+      [&] { load_boundary_pore_checkpoint(mismatched, ckpt,
+                                          alouette::Runtime::mpi_comm()); },
+      "checkpoint identity mismatch (dt) refused before mutation", comm);
+
+  int rank = 0, status = 0;
+  MPI_Comm_rank(comm, &rank);
+  if (rank == 0 && !verify_script.empty()) {
+    const std::string cmd = verify_script + " " + outdir;
+    status = std::system(cmd.c_str());
+  }
+  MPI_Bcast(&status, 1, MPI_INT, 0, comm);
+  check(status == 0, "cell-centred VTI/PVTI frames pass the real VTK reader", comm);
+  int r0 = 0; MPI_Comm_rank(comm, &r0);
+  if (r0 == 0)
+    std::printf("MEASURE io outdir=%s frames+checkpoint ok verify=%d\n",
+                outdir.c_str(), status);
+}
+
 void rank_gates(MPI_Comm comm, int expected_size) {
   int size = 0, rank = 0;
   MPI_Comm_size(comm, &size);
@@ -703,6 +780,8 @@ int main(int argc, char** argv) {
   try {
     if (argc > 2 && std::string(argv[1]) == "rank") {
       rank_gates(comm, std::stoi(argv[2]));
+    } else if (argc > 3 && std::string(argv[1]) == "io") {
+      io_gates(comm, argv[2], argv[3]);
     } else {
       serial_gates(comm);
     }

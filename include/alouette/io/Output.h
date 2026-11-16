@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/pvd.h"
@@ -86,6 +87,21 @@ struct OutputGrid {
  *         this rank's slab origin.
  */
 OutputGrid output_grid(const SpectralGrid2D& grid);
+
+/**
+ * \brief Build an OutputGrid from a cell-centred mixed-boundary grid.
+ *
+ * The new non-periodic path samples CELL CENTRES, so the file Origin is shifted
+ * by half a cell (`x_origin + hx/2`, `y_origin + hy/2`) while Spacing stays
+ * `(hx, hy)`: the .vti then shows cell-centred samples rather than pretending
+ * the faces are points. The rank layout is the BoundaryGrid row layout: every
+ * rank owns all `nx` columns and a contiguous block of rows, so `local_x0` is
+ * always 0 and `local_y0` is `grid.local_y0()`.
+ *
+ * \param grid The cell-centred boundary grid.
+ * \return The OutputGrid for the new path (2D, `global_nz == 1`).
+ */
+OutputGrid output_grid(const core::BoundaryGrid& grid);
 
 /**
  * \brief A time series of snapshots: a directory, a label, and a set of named

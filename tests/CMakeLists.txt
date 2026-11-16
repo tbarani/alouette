@@ -1877,3 +1877,14 @@ foreach(np 2 3 4)
   set_tests_properties(bc.pore_rank_invariance_${np}
     PROPERTIES TIMEOUT 300 LABELS mpi)
 endforeach()
+
+# Step-7 first slice: cell-centred VTI/PVTI frames through OutputSeries and the
+# distinct mixed-BC checkpoint identity, verified by the real VTK reader.
+add_test(NAME bc.pore_io
+  COMMAND test_boundary_pore io bc_pore_io_serial
+          ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh)
+set_tests_properties(bc.pore_io PROPERTIES TIMEOUT 300)
+add_test(NAME bc.pore_io_mpi
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore> io
+          bc_pore_io_mpi ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh)
+set_tests_properties(bc.pore_io_mpi PROPERTIES TIMEOUT 300 LABELS mpi)

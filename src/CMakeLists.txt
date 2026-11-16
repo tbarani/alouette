@@ -22,6 +22,7 @@ add_library(alouette_core
   io/pvti.cxx
   io/Output.cxx
   io/Checkpoint.cxx
+  io/BoundaryPoreIO.cxx
   io/voxel.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx

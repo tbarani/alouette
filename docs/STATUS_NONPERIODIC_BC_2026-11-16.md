@@ -40,7 +40,7 @@ passed.
 | Distributed real transforms and reference inverse | Implemented in the working tree: complete x rows → Alltoallv → complete y columns; global mode offsets; inverse reverses the sequence |
 | Distributed conduction | Implemented in the working tree: uneven y slabs, non-wrapping halos, distributed PCG preconditioner; the old one-rank refusal is removed |
 | Boundary-aware phase/potential residuals and coupled accepted histories | **v1 implemented and step-6 gated** as transactional `time::BoundaryPoreSolver` (audited phi→T→psi schedule; lagged phase source, SPD mass-plus-FV phase/potential solves, `BoundaryConduction` heat); `bc.pore_driver{,_mpi}` and `bc.pore_rank_invariance_{2,3,4}` green. Newton-equivalence to SLOTH is NOT claimed; steps 7–8 remain |
-| New-path restart, ParaView, Python/CLI/example | **Not implemented**; do not route the periodic example through a heat-only replacement |
+| New-path restart, ParaView, Python/CLI/example | **First slice implemented**: cell-centred `OutputGrid` overload, `OutputSeries` frames, and a distinct `pore_migration_mixed_bc_v1` checkpoint with full state+histories (`bc.pore_io{,_mpi}` green, real VTK reader). CLI/Python bindings for the new path remain |
 | Test5 trajectory, convergence and migration-rate validation | **Not established** |
 | Performance-optimal MPI/OpenMP configuration for the new solver | **Not measured**; old periodic-case timings do not transfer |
 
@@ -125,6 +125,28 @@ field being `C` instead of `C/dt` in `apply_fv` (the solve was internally
 consistent but solved the wrong system; the dense oracle caught it). The
 step commit was also moved after all three subsolves, so a failed heat or
 potential solve no longer promotes the trial `phi`.
+
+### Step-7 first slice: output and checkpoint (2026-11-16)
+
+- `output_grid(const core::BoundaryGrid&)` builds the cell-centred
+  `OutputGrid`: `Origin = (x0 + hx/2, y0 + hy/2)`, `Spacing = (hx, hy)`,
+  row layout `local_x0 = 0`, `local_y0 = grid.local_y0()`. `OutputSeries`
+  therefore writes the new path's frames without a fake periodic `Solver`;
+  the existing one-axis `.pvti` shared-layer halo is exactly the row layout.
+- `io/BoundaryPoreIO.{h,cxx}` adds `save/load_boundary_pore_checkpoint` with
+  the distinct identity `pore_migration_mixed_bc_v1` plus a full-precision
+  fingerprint of grid origins, step controls and every `PoreMigrationParams`
+  field, stored as the checkpoint model attribute. The file carries all seven
+  slabs (`phi,T,psi,rho` and the three histories); load is transactional
+  through `BoundaryPoreSolver::restore_state`.
+- Gates `bc.pore_io` and `bc.pore_io_mpi` (np=2): three frames through the
+  REAL VTK reader (`scripts/verify_vti.sh`), byte-exact checkpoint round trip
+  of all seven fields and time, same continuation after restart, and refusal
+  of an identity mismatch (different `dt`) before mutation. Focused `bc.*`
+  **17/17**, Doxygen warning-clean.
+
+Not in this slice: CLI command, Python bindings, diagnostics arrays in frames,
+and performance measurement for the new path.
 
 ### Final verification (2026-11-16)
 

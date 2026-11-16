@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file BoundaryPoreIO.cxx
+ * \brief Checkpoint identity and save/load for the mixed-boundary pore driver.
+ * \author Tommaso Barani
+ */
+#include "alouette/io/BoundaryPoreIO.h"
+
+#include <iomanip>
+#include <sstream>
+#include <vector>
+
+namespace alouette {
+
+std::string boundary_pore_checkpoint_identity(
+    const time::BoundaryPoreSolver& solver) {
+  const core::BoundaryGrid& g = solver.grid();
+  const time::BoundaryPoreStepParams& s = solver.step_params();
+  const PoreMigrationParams& p = solver.model().params();
+  std::ostringstream o;
+  o << std::setprecision(17);
+  o << "pore_migration_mixed_bc_v1"
+    << "|x0=" << g.x_origin() << "|y0=" << g.y_origin()
+    << "|dt=" << s.dt << "|tb=" << s.t_bottom << "|tt=" << s.t_top
+    << "|mi=" << s.max_iter << "|rtol=" << s.rtol << "|atol=" << s.atol
+    << "|R=" << p.gas_constant << "|NA=" << p.avogadro << "|h=" << p.planck
+    << "|M=" << p.molar_mass_uo2 << "|eps=" << p.thickness << "|sig=" << p.sigma
+    << "|mob=" << p.mobility << "|S=" << p.stabilization << "|Dv=" << p.diffusivity_vapor
+    << "|xi=" << p.xi << "|k=" << p.curvature_ratio << "|rhos=" << p.rhos
+    << "|rhost=" << p.rhos_tilde << "|p0=" << p.p0 << "|dH=" << p.evap_enthalpy
+    << "|q=" << p.q_order << "|Tref=" << p.temp_ref << "|gT=" << p.grad_temp
+    << "|E=" << p.imposed_gradient << "|ks=" << p.kappa_s << "|kg=" << p.kappa_g
+    << "|cps=" << p.cp_s << "|cpg=" << p.cp_g << "|eT=" << p.evolve_temperature
+    << "|Dr=" << p.reference_diffusivity_rho << "|DT=" << p.reference_diffusivity_T
+    << "|ep=" << p.evolve_potential;
+  return o.str();
+}
+
+void save_boundary_pore_checkpoint(const time::BoundaryPoreSolver& solver,
+                                   const std::string& path, void* mpi_comm) {
+  const time::BoundaryPoreState st = solver.snapshot();
+  const OutputGrid g = output_grid(solver.grid());
+  const std::vector<NamedField> fields = {
+      {"phi", &st.phi},       {"T", &st.temperature}, {"psi", &st.psi},
+      {"rho", &st.rho},       {"phi_old", &st.phi_history},
+      {"T_old", &st.temperature_history}, {"psi_old", &st.psi_history}};
+  write_checkpoint(path, g, fields, st.time,
+                   boundary_pore_checkpoint_identity(solver), mpi_comm);
+}
+
+void load_boundary_pore_checkpoint(time::BoundaryPoreSolver& solver,
+                                   const std::string& path, void* mpi_comm) {
+  time::BoundaryPoreState st(solver.grid());
+  std::vector<Field<double>*> fields = {
+      &st.phi, &st.temperature, &st.psi, &st.rho,
+      &st.phi_history, &st.temperature_history, &st.psi_history};
+  const OutputGrid g = output_grid(solver.grid());
+  const CheckpointInfo info =
+      read_checkpoint(path, g, fields,
+                      boundary_pore_checkpoint_identity(solver), mpi_comm);
+  st.time = info.time;
+  solver.restore_state(st);
+}
+
+}  // namespace alouette

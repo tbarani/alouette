@@ -186,6 +186,9 @@ class BoundaryPoreSolver {
   /// The grid.
   /// \return `grid_`.
   const core::BoundaryGrid& grid() const { return grid_; }
+  /// The borrowed model.
+  /// \return `model_`.
+  const PoreMigration& model() const { return model_; }
   /// Last accepted phase-solve true residual (volume-weighted L2).
   /// \return `phi_residual_`.
   double phi_residual() const { return phi_residual_; }
