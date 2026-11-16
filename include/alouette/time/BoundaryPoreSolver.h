@@ -34,6 +34,18 @@ struct BoundaryPoreStepParams {
   double rtol = 1e-12;
   /// Absolute PCG residual floor.
   double atol = 1e-12;
+  /**
+   * \brief Opt-in diagonal stabilization `S` of the lagged phase source [1/s].
+   *
+   * Default 0 keeps the audited v1 scheme byte-identical. A positive value adds
+   * `S (phi_new - phi_old)` to the phase equation, i.e. the mass becomes
+   * `1/dt + S` and the RHS gains `S phi_old`: the standard stabilized
+   * semi-implicit diagonal, NOT the reference's optional
+   * `PhaseChangeStabilizationNLFormIntegrator`. It is a labelled numerical
+   * knob for large-dt studies; it does not claim discrete equivalence to
+   * SLOTH's default non-stabilized test5.
+   */
+  double stabilization = 0.0;
 };
 
 /**

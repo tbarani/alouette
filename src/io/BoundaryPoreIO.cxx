@@ -24,6 +24,7 @@ std::string boundary_pore_checkpoint_identity(
     << "|x0=" << g.x_origin() << "|y0=" << g.y_origin()
     << "|dt=" << s.dt << "|tb=" << s.t_bottom << "|tt=" << s.t_top
     << "|mi=" << s.max_iter << "|rtol=" << s.rtol << "|atol=" << s.atol
+    << "|stab=" << s.stabilization
     << "|R=" << p.gas_constant << "|NA=" << p.avogadro << "|h=" << p.planck
     << "|M=" << p.molar_mass_uo2 << "|eps=" << p.thickness << "|sig=" << p.sigma
     << "|mob=" << p.mobility << "|S=" << p.stabilization << "|Dv=" << p.diffusivity_vapor

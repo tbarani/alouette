@@ -61,6 +61,7 @@ struct Config {
   int max_iter = 2000;
   double rtol = 1e-12;
   double atol = 1e-12;
+  double stabilization = 0.0;
   PoreMigrationParams params = PoreMigration::sloth_parameters();
 };
 
@@ -164,6 +165,7 @@ Config parse(int argc, char** argv) {
     else if (arg == "--max-iter") c.max_iter = parse_int(next(k, "--max-iter"), "--max-iter");
     else if (arg == "--rtol") c.rtol = parse_double(next(k, "--rtol"), "--rtol");
     else if (arg == "--atol") c.atol = parse_double(next(k, "--atol"), "--atol");
+    else if (arg == "--stabilization") c.stabilization = parse_double(next(k, "--stabilization"), "--stabilization");
     else if (arg == "--mobility") c.params.mobility = parse_double(next(k, "--mobility"), "--mobility");
     else if (arg == "--thickness") c.params.thickness = parse_double(next(k, "--thickness"), "--thickness");
     else throw std::invalid_argument("unknown argument '" + arg + "'");
@@ -175,8 +177,9 @@ Config parse(int argc, char** argv) {
   if (!(c.dt > 0.0) || !std::isfinite(c.dt)) throw std::invalid_argument("dt must be positive and finite");
   if (c.steps < 0 || c.snapshot_every < 0 || c.checkpoint_every < 0)
     throw std::invalid_argument("steps/snapshot-every/checkpoint-every must be non-negative");
-  if (c.max_iter < 1 || !(c.rtol >= 0.0) || !(c.atol > 0.0))
-    throw std::invalid_argument("max-iter >= 1, rtol >= 0, atol > 0 required");
+  if (c.max_iter < 1 || !(c.rtol >= 0.0) || !(c.atol > 0.0) ||
+      !std::isfinite(c.stabilization) || c.stabilization < 0.0)
+    throw std::invalid_argument("max-iter >= 1, rtol >= 0, atol > 0, stabilization >= 0 required");
   if (!(c.temp > 0.0) || !std::isfinite(c.temp) || !std::isfinite(c.gradt))
     throw std::invalid_argument("temp must be positive and gradt finite");
   return c;
@@ -208,6 +211,7 @@ int boundary_pore_run_main(int argc, char** argv) {
     sp.max_iter = c.max_iter;
     sp.rtol = c.rtol;
     sp.atol = c.atol;
+    sp.stabilization = c.stabilization;
     BoundaryPoreSolver solver(grid, model, sp);
 
     if (!c.restart.empty()) {

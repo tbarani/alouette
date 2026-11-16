@@ -344,6 +344,30 @@ void serial_gates(MPI_Comm comm) {
   uniform_case(0.25, 0.0, "barrier-only uniform phase increment matches analytic source");
   uniform_case(0.5, 0.02, "potential-only uniform phase increment matches analytic source");
 
+  // Opt-in diagonal stabilization: same uniform limit, with the (1+S dt)
+  // damping factor, and S=0 remains the byte-identical default.
+  {
+    BoundaryPoreStepParams ss = sp;
+    ss.stabilization = 10.0;
+    BoundaryPoreSolver one(grid, model, ss);
+    Field<double> f("f", nx, grid.local_ny()), t("t", nx, grid.local_ny()),
+        s("s", nx, grid.local_ny());
+    for (std::size_t c = 0; c < f.size(); ++c) {
+      f.host_data()[c] = 0.5;
+      t.host_data()[c] = 1.0;
+      s.host_data()[c] = model.psi_eq(1.0) + 0.02;
+    }
+    one.set_initial_state(f, t, s);
+    one.step();
+    const double source = PoreMigration::interpolation_prime(0.5) * model.params().rhos * 0.02;
+    const double expect = 0.5 + sp.dt * source / (1.0 + ss.stabilization * sp.dt);
+    double err = 0.0;
+    for (std::size_t c = 0; c < f.size(); ++c)
+      err = std::max(err, std::abs(one.phi().host_data()[c] - expect));
+    check(err < 1e-9 && one.phi_residual() < kResidualTol,
+          "opt-in phase stabilization has the analytic damped uniform limit", comm);
+  }
+
   // Latent sign reversal: opposite potential driving gives opposite actual phi
   // increment, and the integrated latent heat follows that increment exactly.
   auto latent_for = [&](double psi_offset) {

@@ -71,6 +71,7 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
   if (!std::isfinite(step_.dt) || step_.dt <= 0.0 || step_.max_iter < 1 ||
       !std::isfinite(step_.rtol) || step_.rtol < 0.0 ||
       !std::isfinite(step_.atol) || step_.atol <= 0.0 ||
+      !std::isfinite(step_.stabilization) || step_.stabilization < 0.0 ||
       !std::isfinite(step_.t_bottom) || !std::isfinite(step_.t_top) ||
       step_.t_bottom <= 0.0 || step_.t_top <= 0.0) {
     throw std::invalid_argument(
@@ -387,9 +388,10 @@ void BoundaryPoreSolver::step() {
   {
     Field<double> kconst("kphi", nx, ny), mass("mphi", nx, ny), rhs("rphi", nx, ny);
     const double ml = p.mobility * model_.lambda();
+    const double phase_mass = 1.0 / dt + step_.stabilization;
     for (std::size_t c = 0; c < kconst.size(); ++c) {
       kconst.host_data()[c] = ml;
-      mass.host_data()[c] = 1.0 / dt;
+      mass.host_data()[c] = phase_mass;
     }
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -400,12 +402,13 @@ void BoundaryPoreSolver::step() {
             -p.mobility * model_.double_well_prime(ph) +
             p.mobility * PoreMigration::interpolation_prime(ph) * p.rhos * T *
                 (ps - model_.psi_eq(T));
-        rhs.host(i, j) = phi_prev.host(i, j) / dt + source;
+        rhs.host(i, j) = phi_prev.host(i, j) / dt +
+                        step_.stabilization * phi_prev.host(i, j) + source;
       }
     }
     BoundaryData faces;  // all insulated
     phi_new = phi_prev;
-    pcg_solve(kconst, mass, 1.0 / dt, faces, rhs, phi_new);
+    pcg_solve(kconst, mass, phase_mass, faces, rhs, phi_new);
     Field<double> ax("ax", nx, ny), r("r", nx, ny);
     apply_fv(kconst, mass, faces, phi_new, ax);
     for (std::size_t c = 0; c < r.size(); ++c) r.host_data()[c] = rhs.host_data()[c] - ax.host_data()[c];

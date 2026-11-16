@@ -215,6 +215,23 @@ not yet a trusted v1 setting at this resolution. Cost extrapolation: ~28 s per
 coarser/larger-dt study is required before any full test5 run. No reference
 comparison is claimed.
 
+### Opt-in phase stabilization and `dt=1e-9` probe (2026-11-16)
+
+`BoundaryPoreStepParams::stabilization` (default 0, byte-identical v1) adds the
+diagonal `S(phi_new-phi_old)` to the phase solve, with the analytic damped
+uniform limit `phi_new = phi_old + dt*source/(1+S dt)` pinned by
+`bc.pore_driver`. It is a labelled numerical knob, NOT the reference's
+`PhaseChangeStabilizationNLFormIntegrator`, and it is not claimed to make the
+run discrete-equivalent to non-stabilized test5. At 100x600 np=16/32, `dt=1e-9`
+without stabilization blows up at step 6 (latent `-7.1`, then NaN); with
+`--stabilization 1e10 --max-iter 5000`, 100 steps to `t=1e-7` are stable
+(wall 56.6 s at np=32, disp_y monotonically `-1.37e-8 m`, area
+`9.8325e-10 m^2`, heat balance `~1e-10 W/m`). The displacement still depends
+on `S` (`S=1e9/1e10/1e11` give `-2.01e-8 / -3.60e-9 / -5.49e-10 m` at
+`t=1e-8`), as any stabilization must; so `S` is recorded, never tuned to match
+a reference. Cost at `dt=1e-9` remains ~79 h for the frozen 500k steps on this
+uniform grid: full test5 still needs AMR or a justified coarser study.
+
 ### Final verification (2026-11-16)
 
 - Default build: successful, zero compiler warnings.
