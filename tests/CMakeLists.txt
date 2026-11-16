@@ -82,6 +82,15 @@ add_dependencies(test_workload_report alouette_core)
 add_test(NAME solver.workload_report COMMAND test_workload_report)
 set_tests_properties(solver.workload_report PROPERTIES TIMEOUT 180)
 
+# Anderson circular history: ordering, no Field allocation after warm-up, and
+# the rank-deficient-history fallback. Core-level, so it does not need the M4
+# thermal fixture.
+add_executable(test_anderson_history test_anderson_history.cxx)
+target_link_libraries(test_anderson_history PRIVATE alouette_core)
+add_dependencies(test_anderson_history alouette_core)
+add_test(NAME anderson.history COMMAND test_anderson_history)
+set_tests_properties(anderson.history PROPERTIES TIMEOUT 120)
+
 # --- M1 phase-field gates ---------------------------------------------------
 
 function(alouette_add_pf_test tname)

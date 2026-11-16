@@ -1059,6 +1059,14 @@ M4 and M5 contractually share, hence in `core/`. Design and the measured outcome
   the checks start noisy so a solve must FIND the answer, not start on it). λ⁰ defaults
   to the midpoint of the field's extremes (unconditionally stable for two phases;
   stability is free, Anderson buys speed, measured 6.78× vs the plain scheme).
+- **The history is circular and allocation-free in steady state.** The `m` slots are
+  allocated once; a step overwrites the oldest instead of shifting rows, and the dense
+  Gram/KKT scratch is preallocated. `Field<T>::total_allocations()` /
+  `live_allocations()` are process-wide instrumentation for the `anderson.history`
+  gate. The conditioning guard is a scale-aware backward-error check on the SOLVED
+  KKT system; a Gram rank floor at 1e-12 was measured to reject 6308 legitimate
+  high-contrast histories and destroy the acceleration. A singular solve or a
+  backward error above 1e-10 falls back to the newest entry.
 - **Two wave-number bookkeepings, stated separately**: the operator and λ* use PHYSICAL
   symbols (so the gradient and the effective conductivity come out in physical units);
   the stopping monitor (Willot's η₁, L2 form) uses PIXEL-UNIT symbols, so it is a

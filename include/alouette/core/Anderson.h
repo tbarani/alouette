@@ -99,8 +99,11 @@ class Anderson {
   int nx_, ny_, nz_;
   void* comm_;  // MPI_Comm as void*; cast in the .cxx
 
-  // History: hist_g_[j][a] = g(x_j) at slot j, axis a; same for hist_f_.
-  // The slab-extent Fields are owned by Anderson and constructed at ctor.
+  // History: hist_g_[slot][a] = g(x) for axis a; same for hist_f_. The rows
+  // are allocated ONCE at construction and never resized: the history is
+  // circular, so a step overwrites the oldest slot instead of shifting rows.
+  // `head_` is the physical slot of the newest entry; logical index j (0 =
+  // newest) lives at (head_ - j + m_) % m_.
   std::vector<std::vector<Field<double>>> hist_g_;
   std::vector<std::vector<Field<double>>> hist_f_;
 
@@ -108,15 +111,36 @@ class Anderson {
   // reduced. -1.0 marks "no step yet". Used for stagnation detection.
   double last_residual_norm2_ = -1.0;
 
-  // Number of LIVE history slots (0 .. m()). Slots are filled FIFO; a
-  // stagnation reset drops this to 1 (the newest entry only). This
-  // replaces probing the slots' norms -- probing would cost m global
-  // reductions per step.
+  // Number of LIVE history slots (0 .. m()). The newest `live_` logical
+  // entries are valid; a stagnation reset drops this to 1 (the newest entry
+  // only). This replaces probing the slots' norms -- probing would cost m
+  // global reductions per step.
   int live_ = 0;
 
-  // Solve the (m+1) x (m+1) KKT system for the constrained LS and write
-  // x_{k+1} = sum alpha_j hist_g_[j] back into `iterate`. Caller guarantees
-  // hist_f_.size() == m().
+  // Physical slot of the newest history entry. Starts at m_ - 1 so the first
+  // step writes slot 0; reset() restores that state.
+  int head_ = 0;
+
+  // Reusable dense scratch for mix(): the packed Gram block, its reduced
+  // copy, the original KKT matrix for the backward-error check, the KKT
+  // solution, and the per-slot data pointers. Sized for m() at construction,
+  // so a steady-state step allocates no slab and no dense scratch.
+  std::vector<double> packed_;
+  std::vector<double> gram_;
+  std::vector<double> kkt_orig_;
+  std::vector<double> kkt_;
+  std::vector<double> sol_;
+  std::vector<const double*> fp_;
+  std::vector<const double*> gp_;
+
+  /// \brief Physical slot of logical history entry `j` (0 = newest).
+  /// \param j Logical index in 0..live_-1.
+  /// \return The slot in 0..m()-1.
+  int slot(int j) const { return (head_ - j + m_) % m_; }
+
+  // Solve the (k+1) x (k+1) KKT system for the constrained LS and write
+  // x_{k+1} = sum alpha_j hist_g_[slot(j)] back into `iterate`. Caller
+  // guarantees 2 <= live_ <= m().
   void mix(std::vector<Field<double>*> iterate);
 };
 

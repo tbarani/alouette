@@ -11,6 +11,7 @@
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <complex>
 #include <memory>
 #include <stdexcept>
@@ -19,6 +20,35 @@
 
 namespace alouette {
 namespace detail {
+
+namespace {
+/// Process-wide backing-store allocation counters (Field<T> instrumentation).
+std::atomic<std::size_t> g_field_total_allocations{0};
+std::atomic<std::size_t> g_field_live_allocations{0};
+}  // namespace
+
+/// Record one new Field backing store.
+void count_field_allocation() noexcept {
+  g_field_total_allocations.fetch_add(1, std::memory_order_relaxed);
+  g_field_live_allocations.fetch_add(1, std::memory_order_relaxed);
+}
+
+/// Record one released Field backing store.
+void count_field_release() noexcept {
+  g_field_live_allocations.fetch_sub(1, std::memory_order_relaxed);
+}
+
+/// \brief Total Field backing-store allocations since process start.
+/// \return The counter value.
+std::size_t field_total_allocations() noexcept {
+  return g_field_total_allocations.load(std::memory_order_relaxed);
+}
+
+/// \brief Currently live Field backing stores.
+/// \return The counter value.
+std::size_t field_live_allocations() noexcept {
+  return g_field_live_allocations.load(std::memory_order_relaxed);
+}
 
 /**
  * \brief Opaque backing store for Field: a type-erased view plus the two facts
@@ -29,11 +59,21 @@ namespace detail {
  * build it does not, and `host()` must refuse rather than dereference device
  * memory.
  *
+ * The constructor/destructor maintain the process-wide allocation counters.
+ * They live here, not on Field, so a move (which transfers the unique_ptr)
+ * does not count as a new allocation and a deep copy (which creates a new
+ * FieldImpl) does.
+ *
  * (This struct used to store Nx/Ny/Nz as well, duplicating Field's own extents.
  * They were written and never read -- state that could only ever drift -- so
  * they are gone.)
  */
 struct FieldImpl {
+  FieldImpl() noexcept { count_field_allocation(); }
+  ~FieldImpl() { count_field_release(); }
+  FieldImpl(const FieldImpl&) = delete;
+  FieldImpl& operator=(const FieldImpl&) = delete;
+
   void* ptr{nullptr};            ///< First element of the view (device memory
                                  ///< on a device build).
   std::shared_ptr<void> owner;   ///< Keeps the Kokkos view alive.
@@ -120,6 +160,16 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz)
 
 template <typename T>
 Field<T>::~Field() = default;
+
+template <typename T>
+std::size_t Field<T>::total_allocations() {
+  return detail::field_total_allocations();
+}
+
+template <typename T>
+std::size_t Field<T>::live_allocations() {
+  return detail::field_live_allocations();
+}
 
 template <typename T>
 Field<T>::Field(Field&&) noexcept = default;

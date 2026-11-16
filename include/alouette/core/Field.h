@@ -172,6 +172,24 @@ class Field {
            static_cast<std::size_t>(Nz_);
   }
 
+  /**
+   * \brief Process-wide count of Field backing-store allocations since start.
+   *
+   * Instrumentation for allocation gates (for example "no full-slab
+   * allocation after warm-up"), not a performance metric. The count is
+   * process-wide across both element types and increments once per backing
+   * store; a move transfers the store and does not increment it. A deep copy
+   * allocates a new store and does.
+   *
+   * \return The total number of Field backing-store allocations.
+   */
+  static std::size_t total_allocations();
+  /**
+   * \brief Process-wide count of currently live Field backing stores.
+   * \return The live allocation count.
+   */
+  static std::size_t live_allocations();
+
  private:
   /// Guard for the 2D accessor. See the warning on host(i, j).
   ///
