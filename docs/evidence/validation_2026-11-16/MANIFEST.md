@@ -39,6 +39,26 @@ The source-derived workload/memory preflight was validated separately at
 
 Details: `WORKLOAD_REPORT.md`.
 
+## Anderson history slice (11f6aa4)
+
+The circular Anderson history, preallocated scratch and allocation gate were
+validated separately at `11f6aa4`:
+
+- `anderson.history`: **pass**; no `Field` allocation after warm-up, ordering
+  and bounded rank-deficient history.
+- `m4.anderson`: **pass**; AA 139 / plain 942 (6.777×), λ* rel 1.439e-10.
+- M4/M5/M6 family: **47/47**.
+- Default suite: **263/263** (174 serial + 89 MPI).
+- MGIS suite: **274/275** first run; the only failure was the timing-sensitive
+  `m2.strong_scale` (np=2 speedup 1.25 < 1.3), which **passes** on a quiet
+  rerun. Both logs are kept.
+- Doxygen: warning-clean.
+
+The measured conditioning decision is recorded there: a relative Gram rank
+floor at 1e-12 rejected 6308 legitimate high-contrast histories in
+`m4.laminate_2d` and was replaced by a backward-error check on the solved KKT
+system. Details: `ANDERSON_HISTORY.md`.
+
 ## Files
 
 | File | Bytes | SHA256 |
@@ -68,6 +88,14 @@ Details: `WORKLOAD_REPORT.md`.
 | `workload-mgis-suite.txt` | 34932 | `fd2526d62b3f02b090b53123379bad70056f7814a1fcd7ca1effdde68ffb7e96` |
 | `workload-report.txt` | 3742 | `d5ae057363fcb95d55bfb31169c9d9a419c5ac4c3f31322fc74cd513ca436aa1` |
 | `workload-targeted.txt` | 962 | `e5328f89e25594c8f48df93e6eda0b05cc2334a30e529de004cb4d8d9bda12ff` |
+| `ANDERSON_HISTORY.md` | 5113 | `3fdbf8a5802c03f98db68f5eef029108c4ef00fa183af3101fca74c9a1ed4e47` |
+| `anderson-default-suite.txt` | 33470 | `cf130c6ce7eb494f63cd356205bb9e135c295c68205aefc9921a235e38981ccd` |
+| `anderson-doxygen.txt` | 39 | `a90f0331db101683b23d9ba2f561ba4f192fba43a10fc2b0b726de759c4e38f8` |
+| `anderson-history.txt` | 1934 | `1a5064245bc0124addbe97fee59eaa1498627444ce62958a4827f6933a0c54f5` |
+| `anderson-m456-family.txt` | 5448 | `b0c6b0734d05a09a51d8026459e3c9ebec34a2552ca694f0aba41f569e821fb5` |
+| `anderson-m4-disk.txt` | 2093 | `d6c67bdc1d1ae9c031a8db831184aa041678bcf793c1c3f5843801204bb4fcb9` |
+| `anderson-mgis-strong-scale-rerun.txt` | 433 | `3cfc3e7df3e8ed2fb912399699d7a7f567364668dea6ba3a295070494fdf0cff` |
+| `anderson-mgis-suite.txt` | 35414 | `81d482ec70e3e34898e201abeb4bee132d1217a84903eb1e7d8e29b4ef85d249` |
 
 ## Environment
 

@@ -1,0 +1,571 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/physics-identity/build-mgis
+Test project /home/tb263902/projects/alouette/.worktrees/physics-identity/build-mgis
+        Start 275: benchmark.2a_run
+        Start 273: benchmark.1a_run
+        Start 202: m5.rank_invariance_1
+        Start 173: voxel.python_rank_invariance_1
+  1/275 Test #173: voxel.python_rank_invariance_1 .............   Passed    0.59 sec
+        Start 120: pore_migration.thermal_rank_invariance_1
+  2/275 Test #273: benchmark.1a_run ...........................   Passed    1.10 sec
+        Start 159: m8.rank_invariance_1
+  3/275 Test #120: pore_migration.thermal_rank_invariance_1 ...   Passed    0.58 sec
+        Start 103: pore_migration.affine_rank_invariance_1
+  4/275 Test #202: m5.rank_invariance_1 .......................   Passed    1.23 sec
+        Start 109: pore_migration.rank_invariance_1
+  5/275 Test #159: m8.rank_invariance_1 .......................   Passed    0.58 sec
+        Start 130: fission_gas.rank_invariance_1
+  6/275 Test #109: pore_migration.rank_invariance_1 ...........   Passed    0.47 sec
+        Start 186: m4.rank_invariance_1
+  7/275 Test #103: pore_migration.affine_rank_invariance_1 ....   Passed    0.55 sec
+        Start  32: models.affine_identity_np2_write
+  8/275 Test  #32: models.affine_identity_np2_write ...........   Passed    0.31 sec
+        Start  30: models.affine_identity_np1_write
+  9/275 Test #186: m4.rank_invariance_1 .......................   Passed    0.36 sec
+        Start 114: pore_migration.si_window_scan
+ 10/275 Test #130: fission_gas.rank_invariance_1 ..............   Passed    0.44 sec
+        Start 212: m5.three_d
+ 11/275 Test  #30: models.affine_identity_np1_write ...........   Passed    0.34 sec
+        Start 101: pore_migration.affine_migration
+ 12/275 Test #275: benchmark.2a_run ...........................   Passed    4.69 sec
+        Start  97: pore_migration.migration
+ 13/275 Test  #97: pore_migration.migration ...................   Passed  204.41 sec
+        Start  95: pore_migration.equilibrium
+ 14/275 Test #101: pore_migration.affine_migration ............   Passed  213.61 sec
+        Start 119: pore_migration.conduction
+ 15/275 Test #212: m5.three_d .................................   Passed  226.95 sec
+        Start 102: pore_migration.affine_seam
+ 16/275 Test #102: pore_migration.affine_seam .................   Passed  112.96 sec
+        Start 231: m6.elastic_composite
+ 17/275 Test #119: pore_migration.conduction ..................   Passed  159.85 sec
+        Start  99: pore_migration.loading
+ 18/275 Test  #95: pore_migration.equilibrium .................   Passed  193.65 sec
+        Start 209: m5.classical_negative_control
+ 19/275 Test #231: m6.elastic_composite .......................   Passed  108.34 sec
+        Start  98: pore_migration.refined_filter
+ 20/275 Test  #99: pore_migration.loading .....................   Passed   95.85 sec
+        Start  16: test_ac_grain_shrinkage
+ 21/275 Test #209: m5.classical_negative_control ..............   Passed   93.32 sec
+        Start 206: m5.checkerboard
+ 22/275 Test #206: m5.checkerboard ............................   Passed   53.38 sec
+        Start 184: m4.three_d
+ 23/275 Test  #16: test_ac_grain_shrinkage ....................   Passed   85.97 sec
+        Start 169: examples.python_smoke
+ 24/275 Test  #98: pore_migration.refined_filter ..............   Passed  124.43 sec
+        Start 207: m5.hs_bounds
+ 25/275 Test #184: m4.three_d .................................   Passed   48.01 sec
+        Start   3: cli.contract
+ 26/275 Test #169: examples.python_smoke ......................   Passed   41.61 sec
+        Start  81: m3.report
+ 27/275 Test #207: m5.hs_bounds ...............................   Passed   30.81 sec
+        Start 144: test_stefan
+ 28/275 Test   #3: cli.contract ...............................   Passed   38.10 sec
+        Start 145: stefan.validation
+ 29/275 Test #144: test_stefan ................................   Passed   33.27 sec
+        Start 215: m5.mgis_elastic
+ 30/275 Test  #81: m3.report ..................................   Passed   44.39 sec
+        Start 229: m6.pipeline_endtoend
+ 31/275 Test #215: m5.mgis_elastic ............................   Passed   34.34 sec
+        Start 117: pore_migration.thermal_bookkeeping
+ 32/275 Test #229: m6.pipeline_endtoend .......................   Passed   31.73 sec
+        Start 128: fission_gas.bubble_gb
+ 33/275 Test #145: stefan.validation ..........................   Passed   41.67 sec
+        Start 208: m5.contrast_1e4
+ 34/275 Test #208: m5.contrast_1e4 ............................   Passed   31.37 sec
+        Start 205: m5.eshelby
+ 35/275 Test #128: fission_gas.bubble_gb ......................   Passed   34.90 sec
+        Start 185: m4.three_d_2
+ 36/275 Test #117: pore_migration.thermal_bookkeeping .........   Passed   38.14 sec
+        Start  19: test_pfhub_bm1a
+ 37/275 Test #114: pore_migration.si_window_scan ..............   Passed  710.81 sec
+        Start  48: m2.three_d_ac_1
+ 38/275 Test  #19: test_pfhub_bm1a ............................   Passed   20.54 sec
+        Start 230: m6.composite_vs_threshold
+ 39/275 Test  #48: m2.three_d_ac_1 ............................   Passed   26.70 sec
+        Start 178: m4.classical_negative_control
+ 40/275 Test #205: m5.eshelby .................................   Passed   35.35 sec
+        Start 196: m5.laminate_exact
+ 41/275 Test #185: m4.three_d_2 ...............................   Passed   41.91 sec
+        Start  64: codegen.baseline_identical
+ 42/275 Test #178: m4.classical_negative_control ..............   Passed   12.90 sec
+        Start  66: codegen.grand_potential_refusals
+ 43/275 Test #230: m6.composite_vs_threshold ..................   Passed   22.32 sec
+        Start  20: test_regression_mms_ac
+ 44/275 Test #196: m5.laminate_exact ..........................   Passed   16.17 sec
+        Start 217: m5.nonlinear_laminate
+ 45/275 Test  #20: test_regression_mms_ac .....................   Passed   11.52 sec
+        Start 210: m5.symmetry
+ 46/275 Test  #64: codegen.baseline_identical .................   Passed   15.66 sec
+        Start  14: test_pf_lyapunov
+ 47/275 Test  #66: codegen.grand_potential_refusals ...........   Passed   15.64 sec
+        Start 250: m4.r2c_laminate
+ 48/275 Test #217: m5.nonlinear_laminate ......................   Passed   11.37 sec
+        Start 116: pore_migration.thermal_scheme
+ 49/275 Test  #14: test_pf_lyapunov ...........................   Passed    7.90 sec
+        Start  15: test_ch_spinodal_decomposition
+ 50/275 Test #210: m5.symmetry ................................   Passed   10.55 sec
+        Start 112: pore_migration.cli
+ 51/275 Test #250: m4.r2c_laminate ............................   Passed    9.03 sec
+        Start  80: m3.io_pa
+ 52/275 Test #116: pore_migration.thermal_scheme ..............   Passed    6.28 sec
+        Start  49: m2.three_d_ac_4
+ 53/275 Test #112: pore_migration.cli .........................   Passed    6.37 sec
+        Start 136: cli.fft_selection
+ 54/275 Test  #80: m3.io_pa ...................................   Passed    6.28 sec
+        Start 170: pore_migration.morphology_example
+ 55/275 Test  #15: test_ch_spinodal_decomposition .............   Passed    8.51 sec
+        Start  13: test_ch_mass_conservation
+ 56/275 Test  #49: m2.three_d_ac_4 ............................   Passed    7.87 sec
+        Start 197: m5.laminate_teeth
+ 57/275 Test #170: pore_migration.morphology_example ..........   Passed    4.65 sec
+        Start  42: m2.strong_scale
+ 58/275 Test  #13: test_ch_mass_conservation ..................   Passed    4.53 sec
+        Start 127: fission_gas.interface
+ 59/275 Test #197: m5.laminate_teeth ..........................   Passed    4.29 sec
+        Start  45: demo.spinodal_vti
+ 60/275 Test #136: cli.fft_selection ..........................   Passed    9.24 sec
+        Start  77: m3.mms
+ 61/275 Test  #42: m2.strong_scale ............................***Failed    5.75 sec
+FAIL: np=2 speedup 1.25 is below 1.3x
+M2 strong scaling: 256x256 grid, 200 steps
+  ranks  wall (s)     speedup    efficiency
+  1      1.7081       1.00       100%
+  2      1.3673       1.25       62%
+  4      0.7864       2.17       54%
+  8      0.4399       3.88       49%
+
+        Start  53: test_abm_lyapunov
+ 62/275 Test #127: fission_gas.interface ......................   Passed    5.66 sec
+        Start  76: test_m3_mms
+ 63/275 Test  #45: demo.spinodal_vti ..........................   Passed    6.68 sec
+        Start  65: fission_gas.codegen_baseline
+ 64/275 Test  #77: m3.mms .....................................   Passed    6.50 sec
+        Start  73: m3.reference_split
+ 65/275 Test  #53: test_abm_lyapunov ..........................   Passed    6.27 sec
+        Start  55: test_checkpoint
+ 66/275 Test  #76: test_m3_mms ................................   Passed    7.06 sec
+        Start  52: test_abm
+ 67/275 Test  #73: m3.reference_split .........................   Passed    4.28 sec
+        Start  63: docs.doxygen_clean
+ 68/275 Test  #65: fission_gas.codegen_baseline ...............   Passed    6.30 sec
+        Start  18: test_ch_linear_mode
+ 69/275 Test  #52: test_abm ...................................   Passed    4.53 sec
+        Start 176: m4.laminate_2d
+ 70/275 Test  #55: test_checkpoint ............................   Passed    5.98 sec
+        Start  35: m2.np_match_serial_1
+ 71/275 Test  #63: docs.doxygen_clean .........................   Passed    4.20 sec
+        Start 134: fission_gas.cli
+ 72/275 Test  #18: test_ch_linear_mode ........................   Passed    4.62 sec
+        Start 243: t.communicator_isolation
+ 73/275 Test #176: m4.laminate_2d .............................   Passed    3.38 sec
+        Start 171: pore_migration.morphology_failure_2
+ 74/275 Test #134: fission_gas.cli ............................   Passed    3.32 sec
+        Start 168: m8.embedding_contract
+ 75/275 Test #243: t.communicator_isolation ...................   Passed    4.71 sec
+        Start 150: m8.run_manifest
+ 76/275 Test  #35: m2.np_match_serial_1 .......................   Passed    6.21 sec
+        Start 113: pore_migration.si_stability
+ 77/275 Test #171: pore_migration.morphology_failure_2 ........   Passed    3.46 sec
+        Start  38: m2.np_match_serial_8
+ 78/275 Test #168: m8.embedding_contract ......................   Passed    2.75 sec
+        Start  22: test_lyapunov_negative_control
+ 79/275 Test  #38: m2.np_match_serial_8 .......................   Passed    1.62 sec
+        Start  71: gp.fixture_valid_and_blocked
+ 80/275 Test #150: m8.run_manifest ............................   Passed    2.73 sec
+        Start  36: m2.np_match_serial_2
+ 81/275 Test #113: pore_migration.si_stability ................   Passed    3.19 sec
+        Start 151: m8.checkpoint_integration
+ 82/275 Test  #22: test_lyapunov_negative_control .............   Passed    3.30 sec
+        Start 240: voxel.vtk_cross_read
+ 83/275 Test  #71: gp.fixture_valid_and_blocked ...............   Passed    2.92 sec
+        Start  94: pore_migration.conservation
+ 84/275 Test #151: m8.checkpoint_integration ..................   Passed    2.15 sec
+        Start 124: fission_gas.gates
+ 85/275 Test #240: voxel.vtk_cross_read .......................   Passed    2.63 sec
+        Start  69: m3.interface_equilibrium
+ 86/275 Test  #36: m2.np_match_serial_2 .......................   Passed    4.15 sec
+        Start 199: m5.monitor_equilibrium
+ 87/275 Test  #94: pore_migration.conservation ................   Passed    2.66 sec
+        Start 182: m4.mean_gradient
+ 88/275 Test #124: fission_gas.gates ..........................   Passed    2.88 sec
+        Start  37: m2.np_match_serial_4
+ 89/275 Test  #69: m3.interface_equilibrium ...................   Passed    2.60 sec
+        Start 158: cli.workload_report
+ 90/275 Test #199: m5.monitor_equilibrium .....................   Passed    2.68 sec
+        Start 155: m8.serial_equivalence
+ 91/275 Test #182: m4.mean_gradient ...........................   Passed    2.37 sec
+        Start  11: solver.workload_report
+ 92/275 Test #158: cli.workload_report ........................   Passed    1.38 sec
+        Start 152: m8.physics_identity
+ 93/275 Test  #37: m2.np_match_serial_4 .......................   Passed    2.64 sec
+        Start 180: m4.hs_bounds_2d
+ 94/275 Test  #11: solver.workload_report .....................   Passed    1.21 sec
+        Start 248: t.monotone_schedule
+ 95/275 Test #155: m8.serial_equivalence ......................   Passed    1.89 sec
+        Start  70: cli.initial_condition
+ 96/275 Test #152: m8.physics_identity ........................   Passed    1.66 sec
+        Start 129: fission_gas.three_d
+ 97/275 Test #180: m4.hs_bounds_2d ............................   Passed    1.67 sec
+        Start 189: m4.anisotropic_monitor
+ 98/275 Test  #70: cli.initial_condition ......................   Passed    1.29 sec
+        Start  58: io.verify_vti_script
+ 99/275 Test #248: t.monotone_schedule ........................   Passed    1.54 sec
+        Start 157: m8.cli_reproduction
+100/275 Test #189: m4.anisotropic_monitor .....................   Passed    1.39 sec
+        Start 135: cli.phase_field_run
+101/275 Test #129: fission_gas.three_d ........................   Passed    1.67 sec
+        Start 228: m6.scalar_maps
+102/275 Test #157: m8.cli_reproduction ........................   Passed    1.37 sec
+        Start 164: m8.io_from_python_1
+103/275 Test  #58: io.verify_vti_script .......................   Passed    2.01 sec
+        Start 156: fission_gas.python
+104/275 Test #135: cli.phase_field_run ........................   Passed    1.14 sec
+        Start 172: voxel.python_binding
+105/275 Test #228: m6.scalar_maps .............................   Passed    1.25 sec
+        Start 177: m4.anderson
+106/275 Test #164: m8.io_from_python_1 ........................   Passed    1.26 sec
+        Start  88: test_thermal_phase_field
+107/275 Test #156: fission_gas.python .........................   Passed    1.17 sec
+        Start  89: thermal.phase_field
+108/275 Test #172: voxel.python_binding .......................   Passed    1.31 sec
+        Start 239: voxel.thermal_cell
+109/275 Test #177: m4.anderson ................................   Passed    1.20 sec
+        Start 179: m4.contrast_1e4
+110/275 Test  #88: test_thermal_phase_field ...................   Passed    1.27 sec
+        Start 167: m8.checkpoint_from_python
+111/275 Test  #89: thermal.phase_field ........................   Passed    1.16 sec
+        Start 241: voxel.png_read
+112/275 Test #179: m4.contrast_1e4 ............................   Passed    0.95 sec
+        Start  46: m2.three_d_1
+113/275 Test #239: voxel.thermal_cell .........................   Passed    1.19 sec
+        Start 162: m8.transfer_local_1
+114/275 Test #241: voxel.png_read .............................   Passed    0.93 sec
+        Start 165: m8.io_from_python_4
+115/275 Test #167: m8.checkpoint_from_python ..................   Passed    1.24 sec
+        Start 181: m4.laminate_teeth
+116/275 Test #162: m8.transfer_local_1 ........................   Passed    0.58 sec
+        Start  47: m2.three_d_4
+117/275 Test  #46: m2.three_d_1 ...............................   Passed    1.40 sec
+        Start  60: runtime.init_contract
+118/275 Test  #47: m2.three_d_4 ...............................   Passed    0.73 sec
+        Start 133: fission_gas.checkpoint
+119/275 Test #181: m4.laminate_teeth ..........................   Passed    0.88 sec
+        Start 118: pore_migration.thermal_checkpoint
+120/275 Test #165: m8.io_from_python_4 ........................   Passed    1.06 sec
+        Start 163: m8.transfer_local_2
+121/275 Test  #60: runtime.init_contract ......................   Passed    0.68 sec
+        Start 148: m8.readme_smoke
+122/275 Test #163: m8.transfer_local_2 ........................   Passed    0.55 sec
+        Start 183: m4.symmetry
+123/275 Test #118: pore_migration.thermal_checkpoint ..........   Passed    0.67 sec
+        Start 263: fft.r2c_ceiling_2d_np40
+124/275 Test #133: fission_gas.checkpoint .....................   Passed    0.90 sec
+        Start  92: pore_migration.psi_diffusion
+125/275 Test #148: m8.readme_smoke ............................   Passed    0.77 sec
+        Start   9: models.handwritten_identity
+126/275 Test #183: m4.symmetry ................................   Passed    0.74 sec
+        Start  68: m3.transport_conservation
+127/275 Test #263: fft.r2c_ceiling_2d_np40 ....................   Passed    0.83 sec
+        Start  93: pore_migration.thermal_smoke
+128/275 Test  #92: pore_migration.psi_diffusion ...............   Passed    0.90 sec
+        Start  74: test_m3_coupling
+129/275 Test   #9: models.handwritten_identity ................   Passed    0.66 sec
+        Start 154: m8.binding_contract
+130/275 Test  #68: m3.transport_conservation ..................   Passed    0.60 sec
+        Start  75: m3.coupling
+131/275 Test  #93: pore_migration.thermal_smoke ...............   Passed    0.62 sec
+        Start 249: t.offline_batch
+132/275 Test  #74: test_m3_coupling ...........................   Passed    0.64 sec
+        Start  23: test_dealiasing_ablation
+133/275 Test #154: m8.binding_contract ........................   Passed    0.58 sec
+        Start  26: test_ch_dt_convergence
+134/275 Test  #75: m3.coupling ................................   Passed    0.60 sec
+        Start 161: m8.rank_invariance_4
+135/275 Test #249: t.offline_batch ............................   Passed    0.49 sec
+        Start  28: models.handwritten_identity_np2
+136/275 Test  #23: test_dealiasing_ablation ...................   Passed    0.53 sec
+        Start  56: codegen.rejects_unknown_symbol
+137/275 Test  #26: test_ch_dt_convergence .....................   Passed    0.61 sec
+        Start 198: m5.antiplane_reduction
+138/275 Test  #28: models.handwritten_identity_np2 ............   Passed    0.67 sec
+        Start  17: test_pf_dt_halving
+139/275 Test #161: m8.rank_invariance_4 .......................   Passed    0.72 sec
+        Start 160: m8.rank_invariance_2
+140/275 Test  #56: codegen.rejects_unknown_symbol .............   Passed    0.62 sec
+        Start 264: r2c.solver_equivalence
+141/275 Test #198: m5.antiplane_reduction .....................   Passed    0.58 sec
+        Start  84: test_m3_varcoeff
+142/275 Test  #17: test_pf_dt_halving .........................   Passed    0.56 sec
+        Start   8: checkpoint.integration
+143/275 Test #160: m8.rank_invariance_2 .......................   Passed    0.67 sec
+        Start 253: m4.r2c_mean_gradient_np4
+144/275 Test #264: r2c.solver_equivalence .....................   Passed    0.52 sec
+        Start  96: pore_migration.linearisation
+145/275 Test  #84: test_m3_varcoeff ...........................   Passed    0.46 sec
+        Start  25: test_spectral_grid_convergence
+146/275 Test   #8: checkpoint.integration .....................   Passed    0.43 sec
+        Start 216: m5.mgis_conductivity
+147/275 Test  #96: pore_migration.linearisation ...............   Passed    0.38 sec
+        Start  10: io.run_manifest
+148/275 Test #253: m4.r2c_mean_gradient_np4 ...................   Passed    0.49 sec
+        Start 242: voxel.png_thermal_cell
+149/275 Test  #25: test_spectral_grid_convergence .............   Passed    0.38 sec
+        Start 259: fft.r2c_input_preserved
+150/275 Test #216: m5.mgis_conductivity .......................   Passed    0.45 sec
+        Start 226: m6.laminate_rule
+151/275 Test  #10: io.run_manifest ............................   Passed    0.40 sec
+        Start 211: m5.mean_strain
+152/275 Test #259: fft.r2c_input_preserved ....................   Passed    0.33 sec
+        Start 234: voxel.merope_semantics
+153/275 Test #242: voxel.png_thermal_cell .....................   Passed    0.41 sec
+        Start 123: thermal.flux_conservation
+154/275 Test #226: m6.laminate_rule ...........................   Passed    0.38 sec
+        Start 137: thermal.phase_field_3d_1
+155/275 Test #234: voxel.merope_semantics .....................   Passed    0.32 sec
+        Start 227: m6.normal_spectral
+156/275 Test #211: m5.mean_strain .............................   Passed    0.38 sec
+        Start  86: test_m3_varmob
+157/275 Test #123: thermal.flux_conservation ..................   Passed    0.36 sec
+        Start  85: m3.varcoeff
+158/275 Test  #86: test_m3_varmob .............................   Passed    0.32 sec
+        Start  83: io.derived_field
+159/275 Test #137: thermal.phase_field_3d_1 ...................   Passed    0.45 sec
+        Start 190: m4.iterate_mean_guard
+160/275 Test  #85: m3.varcoeff ................................   Passed    0.33 sec
+        Start 108: pore_migration.transform
+161/275 Test #227: m6.normal_spectral .........................   Passed    0.42 sec
+        Start 257: fft.r2c_derivative
+162/275 Test  #83: io.derived_field ...........................   Passed    0.36 sec
+        Start 147: latent_stability
+163/275 Test #108: pore_migration.transform ...................   Passed    0.35 sec
+        Start 265: r2c.checkpoint
+164/275 Test #190: m4.iterate_mean_guard ......................   Passed    0.39 sec
+        Start 221: mgis.collective_failure_newton
+165/275 Test #257: fft.r2c_derivative .........................   Passed    0.38 sec
+        Start 246: t.abi_v2
+166/275 Test #147: latent_stability ...........................   Passed    0.31 sec
+        Start 235: voxel.phase_map
+167/275 Test #265: r2c.checkpoint .............................   Passed    0.41 sec
+        Start 219: m5.j2_uniaxial
+168/275 Test #246: t.abi_v2 ...................................   Passed    0.41 sec
+        Start 115: pore_migration.thermal_kernel
+169/275 Test #221: mgis.collective_failure_newton .............   Passed    0.42 sec
+        Start 252: m6.r2c_normal
+170/275 Test #235: voxel.phase_map ............................   Passed    0.34 sec
+        Start 191: m4.iterate_curl_guard
+171/275 Test #219: m5.j2_uniaxial .............................   Passed    0.35 sec
+        Start 220: mgis.collective_failure_direct
+172/275 Test #252: m6.r2c_normal ..............................   Passed    0.32 sec
+        Start  78: test_m3_energy
+173/275 Test #115: pore_migration.thermal_kernel ..............   Passed    0.33 sec
+        Start 251: r2c.residual_parity
+174/275 Test #191: m4.iterate_curl_guard ......................   Passed    0.37 sec
+        Start 236: voxel.fill_local
+175/275 Test #251: r2c.residual_parity ........................   Passed    0.35 sec
+        Start 245: t.abi
+176/275 Test  #78: test_m3_energy .............................   Passed    0.39 sec
+        Start  90: pore_migration.constitutive
+177/275 Test #220: mgis.collective_failure_direct .............   Passed    0.42 sec
+        Start 214: mgis.adapter_contract
+178/275 Test #236: voxel.fill_local ...........................   Passed    0.36 sec
+        Start  72: m3.thermodynamics
+179/275 Test #245: t.abi ......................................   Passed    0.32 sec
+        Start 256: fft.r2c_vs_c2c
+180/275 Test  #90: pore_migration.constitutive ................   Passed    0.40 sec
+        Start   4: fft.spectral_derivative
+181/275 Test #214: mgis.adapter_contract ......................   Passed    0.40 sec
+        Start 258: r2c.odd_nx_roundtrip
+182/275 Test  #72: m3.thermodynamics ..........................   Passed    0.36 sec
+        Start 254: fft.r2c_roundtrip
+183/275 Test #256: fft.r2c_vs_c2c .............................   Passed    0.35 sec
+        Start   7: models.physics_identity
+184/275 Test   #4: fft.spectral_derivative ....................   Passed    0.33 sec
+        Start 232: voxel.read_binary
+185/275 Test #258: r2c.odd_nx_roundtrip .......................   Passed    0.36 sec
+        Start 201: m5.mean_stress_consistent
+186/275 Test #254: fft.r2c_roundtrip ..........................   Passed    0.35 sec
+        Start 200: m5.iterate_mean_guard
+187/275 Test   #7: models.physics_identity ....................   Passed    0.41 sec
+        Start 255: fft.r2c_nyquist_control
+188/275 Test #232: voxel.read_binary ..........................   Passed    0.35 sec
+        Start 194: m4.rejects_nan_lambda
+189/275 Test #201: m5.mean_stress_consistent ..................   Passed    0.33 sec
+        Start 100: pore_migration.affine_kernel
+190/275 Test #200: m5.iterate_mean_guard ......................   Passed    0.39 sec
+        Start 166: m8.output_provider_throw
+191/275 Test #194: m4.rejects_nan_lambda ......................   Passed    0.37 sec
+        Start  82: test_io_derived_field
+192/275 Test #255: fft.r2c_nyquist_control ....................   Passed    0.42 sec
+        Start  91: pore_migration.kernel_vs_callable
+193/275 Test #100: pore_migration.affine_kernel ...............   Passed    0.37 sec
+        Start   1: fft.roundtrip
+194/275 Test #166: m8.output_provider_throw ...................   Passed    0.46 sec
+        Start  34: checkpoint.integration_np2
+195/275 Test   #1: fft.roundtrip ..............................   Passed    0.41 sec
+        Start 233: voxel.read_ascii
+196/275 Test  #82: test_io_derived_field ......................   Passed    0.43 sec
+        Start  54: advance.contract
+197/275 Test  #91: pore_migration.kernel_vs_callable ..........   Passed    0.42 sec
+        Start   6: codegen.double_well
+198/275 Test  #34: checkpoint.integration_np2 .................   Passed    0.39 sec
+        Start 192: m4.rejects_negative_lambda
+199/275 Test #233: voxel.read_ascii ...........................   Passed    0.38 sec
+        Start  67: m3.grand_potential_equilibrium
+200/275 Test   #6: codegen.double_well ........................   Passed    0.38 sec
+        Start  59: field.access_contract
+201/275 Test  #54: advance.contract ...........................   Passed    0.39 sec
+        Start 193: m4.rejects_zero_lambda
+202/275 Test #192: m4.rejects_negative_lambda .................   Passed    0.37 sec
+        Start  21: test_codegen_sympy_crosscheck
+203/275 Test #193: m4.rejects_zero_lambda .....................   Passed    0.35 sec
+        Start   5: io.vti
+204/275 Test  #59: field.access_contract ......................   Passed    0.37 sec
+        Start  24: test_dealiasing_alias_pin
+205/275 Test  #67: m3.grand_potential_equilibrium .............   Passed    0.39 sec
+        Start  87: m3.varmob
+206/275 Test  #21: test_codegen_sympy_crosscheck ..............   Passed    0.37 sec
+        Start 271: m2.r2c_multiaxis_np8
+207/275 Test   #5: io.vti .....................................   Passed    0.39 sec
+        Start  79: m3.energy_derivatives
+208/275 Test  #24: test_dealiasing_alias_pin ..................   Passed    0.40 sec
+        Start 218: m5.newton_quadratic
+209/275 Test  #87: m3.varmob ..................................   Passed    0.40 sec
+        Start 268: m2.r2c_np_invariance_4
+210/275 Test #271: m2.r2c_multiaxis_np8 .......................   Passed    0.45 sec
+        Start  62: m2.multiaxis_np8
+211/275 Test  #79: m3.energy_derivatives ......................   Passed    0.37 sec
+        Start 138: thermal.phase_field_3d_4
+212/275 Test #268: m2.r2c_np_invariance_4 .....................   Passed    0.42 sec
+        Start 146: test_latent_stability
+213/275 Test #218: m5.newton_quadratic ........................   Passed    0.43 sec
+        Start 270: m2.r2c_three_d_4
+214/275 Test  #62: m2.multiaxis_np8 ...........................   Passed    0.37 sec
+        Start  61: m2.multiaxis_np1
+215/275 Test #138: thermal.phase_field_3d_4 ...................   Passed    0.42 sec
+        Start  29: io.run_manifest_np2
+216/275 Test #146: test_latent_stability ......................   Passed    0.42 sec
+        Start 266: m2.r2c_np_invariance_1
+217/275 Test #270: m2.r2c_three_d_4 ...........................   Passed    0.42 sec
+        Start  51: io.output_3d_4
+218/275 Test  #61: m2.multiaxis_np1 ...........................   Passed    0.39 sec
+        Start  57: m2.rank_ceiling_refused
+219/275 Test  #29: io.run_manifest_np2 ........................   Passed    0.33 sec
+        Start  27: models.physics_identity_np2
+220/275 Test  #51: io.output_3d_4 .............................   Passed    0.38 sec
+        Start 269: m2.r2c_three_d_1
+221/275 Test #266: m2.r2c_np_invariance_1 .....................   Passed    0.45 sec
+        Start 267: m2.r2c_np_invariance_2
+222/275 Test  #57: m2.rank_ceiling_refused ....................   Passed    0.40 sec
+        Start 225: mgis.collective_failure_newton_3d_np2
+223/275 Test  #27: models.physics_identity_np2 ................   Passed    0.35 sec
+        Start 223: mgis.collective_failure_newton_np2
+224/275 Test #267: m2.r2c_np_invariance_2 .....................   Passed    0.32 sec
+        Start 238: voxel.fill_local_mpi_4
+225/275 Test #269: m2.r2c_three_d_1 ...........................   Passed    0.42 sec
+        Start  50: io.output_3d_1
+226/275 Test #225: mgis.collective_failure_newton_3d_np2 ......   Passed    0.35 sec
+        Start 261: fft.r2c_np4
+227/275 Test #223: mgis.collective_failure_newton_np2 .........   Passed    0.33 sec
+        Start 140: runtime.collective_validation_1
+228/275 Test #238: voxel.fill_local_mpi_4 .....................   Passed    0.37 sec
+        Start  41: m2.pvti_mosaic_4
+229/275 Test  #50: io.output_3d_1 .............................   Passed    0.34 sec
+        Start 139: runtime.collective_validation
+230/275 Test #261: fft.r2c_np4 ................................   Passed    0.36 sec
+        Start  43: io.output_series_1
+231/275 Test #140: runtime.collective_validation_1 ............   Passed    0.38 sec
+        Start  40: m2.pvti_mosaic_3
+232/275 Test #139: runtime.collective_validation ..............   Passed    0.35 sec
+        Start  31: models.affine_identity_np1_read
+233/275 Test  #41: m2.pvti_mosaic_4 ...........................   Passed    0.38 sec
+        Start 260: fft.r2c_np2
+234/275 Test  #40: m2.pvti_mosaic_3 ...........................   Passed    0.36 sec
+        Start 224: mgis.collective_failure_direct_3d_np2
+235/275 Test  #43: io.output_series_1 .........................   Passed    0.41 sec
+        Start 262: fft.r2c_ceiling_2d_np4
+236/275 Test #260: fft.r2c_np2 ................................   Passed    0.36 sec
+        Start 247: t.abi_guard_pairing
+237/275 Test  #31: models.affine_identity_np1_read ............   Passed    0.39 sec
+        Start  44: io.output_series_4
+238/275 Test #224: mgis.collective_failure_direct_3d_np2 ......   Passed    0.37 sec
+        Start  39: m2.pvti_mosaic_1
+239/275 Test #262: fft.r2c_ceiling_2d_np4 .....................   Passed    0.37 sec
+        Start 237: voxel.fill_local_mpi_2
+240/275 Test #247: t.abi_guard_pairing ........................   Passed    0.38 sec
+        Start 143: runtime.output_provider_throw
+241/275 Test  #44: io.output_series_4 .........................   Passed    0.40 sec
+        Start 222: mgis.collective_failure_direct_np2
+242/275 Test  #39: m2.pvti_mosaic_1 ...........................   Passed    0.35 sec
+        Start 141: runtime.mechanics_nan_coordinated
+243/275 Test #237: voxel.fill_local_mpi_2 .....................   Passed    0.36 sec
+        Start 244: t.coordinated_refusal
+244/275 Test #143: runtime.output_provider_throw ..............   Passed    0.33 sec
+        Start 195: m4.rejects_nan_lambda_mpi
+245/275 Test #222: mgis.collective_failure_direct_np2 .........   Passed    0.31 sec
+        Start 142: runtime.mechanics_property_coordinated
+246/275 Test #244: t.coordinated_refusal ......................   Passed    0.34 sec
+        Start  33: models.affine_identity_np2_read
+247/275 Test #141: runtime.mechanics_nan_coordinated ..........   Passed    0.36 sec
+        Start 149: build.provenance_fallback
+248/275 Test #149: build.provenance_fallback ..................   Passed    0.19 sec
+        Start 153: m8.env_pairing
+249/275 Test #142: runtime.mechanics_property_coordinated .....   Passed    0.36 sec
+        Start 272: benchmark.1a_smoke
+250/275 Test #195: m4.rejects_nan_lambda_mpi ..................   Passed    0.37 sec
+        Start 274: benchmark.2a_smoke
+251/275 Test #272: benchmark.1a_smoke .........................   Passed    0.03 sec
+        Start 125: fission_gas.thermodynamics
+252/275 Test #274: benchmark.2a_smoke .........................   Passed    0.03 sec
+        Start 126: fission_gas.interpolation
+253/275 Test #125: fission_gas.thermodynamics .................   Passed    0.01 sec
+        Start   2: cli.arguments
+254/275 Test #126: fission_gas.interpolation ..................   Passed    0.01 sec
+        Start  12: anderson.history
+255/275 Test   #2: cli.arguments ..............................   Passed    0.00 sec
+256/275 Test  #33: models.affine_identity_np2_read ............   Passed    0.32 sec
+257/275 Test #153: m8.env_pairing .............................   Passed    0.16 sec
+258/275 Test  #12: anderson.history ...........................   Passed    0.35 sec
+        Start 213: m5.three_d_2
+259/275 Test #213: m5.three_d_2 ...............................   Passed  104.55 sec
+        Start 204: m5.rank_invariance_4
+260/275 Test #204: m5.rank_invariance_4 .......................   Passed    0.64 sec
+        Start 203: m5.rank_invariance_2
+261/275 Test #203: m5.rank_invariance_2 .......................   Passed    0.81 sec
+        Start 122: pore_migration.thermal_rank_invariance_4
+262/275 Test #122: pore_migration.thermal_rank_invariance_4 ...   Passed    0.43 sec
+        Start 111: pore_migration.rank_invariance_4
+263/275 Test #111: pore_migration.rank_invariance_4 ...........   Passed    0.43 sec
+        Start 175: voxel.python_rank_invariance_4
+264/275 Test #175: voxel.python_rank_invariance_4 .............   Passed    0.56 sec
+        Start 174: voxel.python_rank_invariance_2
+265/275 Test #174: voxel.python_rank_invariance_2 .............   Passed    0.54 sec
+        Start 105: pore_migration.affine_rank_invariance_4
+266/275 Test #105: pore_migration.affine_rank_invariance_4 ....   Passed    0.42 sec
+        Start 132: fission_gas.rank_invariance_4
+267/275 Test #132: fission_gas.rank_invariance_4 ..............   Passed    0.41 sec
+        Start 121: pore_migration.thermal_rank_invariance_2
+268/275 Test #121: pore_migration.thermal_rank_invariance_2 ...   Passed    0.44 sec
+        Start 188: m4.rank_invariance_4
+269/275 Test #188: m4.rank_invariance_4 .......................   Passed    0.39 sec
+        Start 104: pore_migration.affine_rank_invariance_2
+270/275 Test #104: pore_migration.affine_rank_invariance_2 ....   Passed    0.40 sec
+        Start 110: pore_migration.rank_invariance_2
+271/275 Test #110: pore_migration.rank_invariance_2 ...........   Passed    0.38 sec
+        Start 131: fission_gas.rank_invariance_2
+272/275 Test #131: fission_gas.rank_invariance_2 ..............   Passed    0.39 sec
+        Start 187: m4.rank_invariance_2
+273/275 Test #187: m4.rank_invariance_2 .......................   Passed    0.34 sec
+        Start 106: pore_migration.affine_global_3d
+274/275 Test #106: pore_migration.affine_global_3d ............   Passed    0.34 sec
+        Start 107: pore_migration.affine_collective
+275/275 Test #107: pore_migration.affine_collective ...........   Passed    0.35 sec
+
+99% tests passed, 1 tests failed out of 275
+
+Label Time Summary:
+mpi    = 1098.59 sec*proc (93 tests)
+
+Total Test time (real) = 957.45 sec
+
+The following tests FAILED:
+	 42 - m2.strong_scale (Failed)
+Errors while running CTest
