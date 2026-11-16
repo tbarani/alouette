@@ -136,6 +136,79 @@ void BoundaryPoreSolver::set_initial_state(const Field<double>& phi,
   time_ = 0.0;
 }
 
+void BoundaryPoreSolver::set_dt(double dt) {
+  bool ok = std::isfinite(dt) && dt > 0.0;
+  std::string refusal =
+      core::collective_failure(ok, "dt must be positive and finite", grid_.communicator());
+  if (!refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + refusal);
+  double mn = dt, mx = dt;
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Allreduce(&dt, &mn, 1, MPI_DOUBLE, MPI_MIN, comm);
+  MPI_Allreduce(&dt, &mx, 1, MPI_DOUBLE, MPI_MAX, comm);
+  refusal = core::collective_failure(mn == mx, "dt differs across ranks",
+                                     grid_.communicator());
+  if (!refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + refusal);
+  step_.dt = dt;
+}
+
+BoundaryPoreState BoundaryPoreSolver::snapshot() const {
+  BoundaryPoreState state(grid_);
+  state.phi = phi_;
+  state.temperature = T_;
+  state.psi = psi_;
+  state.rho = rho_;
+  state.phi_history = phi_old_;
+  state.temperature_history = T_old_;
+  state.psi_history = psi_old_;
+  state.time = time_;
+  return state;
+}
+
+void BoundaryPoreSolver::restore_state(const BoundaryPoreState& state) {
+  const auto want = phi_.shape3();
+  bool ok = state.time >= 0.0 && std::isfinite(state.time);
+  std::string why = ok ? "" : "state time must be finite and non-negative";
+  const Field<double>* fields[7] = {&state.phi, &state.temperature, &state.psi,
+                                    &state.rho, &state.phi_history,
+                                    &state.temperature_history, &state.psi_history};
+  const char* names[7] = {"phi", "temperature", "psi", "rho", "phi history",
+                          "temperature history", "psi history"};
+  const bool positive[7] = {false, true, false, false, false, true, false};
+  for (int f = 0; f < 7 && ok; ++f) {
+    if (fields[f]->shape3() != want) {
+      ok = false;
+      why = std::string(names[f]) + " has wrong local slab shape";
+      break;
+    }
+    const double* v = fields[f]->host_data();
+    for (std::size_t c = 0; c < fields[f]->size(); ++c) {
+      if (!std::isfinite(v[c]) || (positive[f] && v[c] <= 0.0)) {
+        ok = false;
+        why = std::string(names[f]) + " must be finite" +
+              (positive[f] ? " and positive" : "") + " at every cell";
+        break;
+      }
+    }
+  }
+  const std::string refusal =
+      core::collective_failure(ok, why, grid_.communicator());
+  if (!refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + refusal);
+  phi_ = state.phi;
+  T_ = state.temperature;
+  psi_ = state.psi;
+  phi_old_ = state.phi_history;
+  T_old_ = state.temperature_history;
+  psi_old_ = state.psi_history;
+  time_ = state.time;
+  const int nx = grid_.nx();
+  const int ny = grid_.local_ny();
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      rho_.host(i, j) = model_.rho_of(phi_.host(i, j), psi_.host(i, j), T_.host(i, j));
+    }
+  }
+}
+
 void BoundaryPoreSolver::pad_y_slab(const double* slab,
                                     std::vector<double>& padded) const {
   const int local_ny = grid_.local_ny();
@@ -231,21 +304,6 @@ void BoundaryPoreSolver::boundary_rhs(const Field<double>& k, const BoundaryData
   }
 }
 
-void BoundaryPoreSolver::evaluate_lift(const BoundaryData& faces, Field<double>& ell) const {
-  const int nx = grid_.nx();
-  const int ny = grid_.local_ny();
-  double* w = ell.host_data();
-  if (faces.y_faces == FaceKind::Dirichlet) {
-    for (int j = 0; j < ny; ++j) {
-      const double t = (grid_.local_y0() + j + 0.5) / static_cast<double>(grid_.ny());
-      const double v = faces.bottom + (faces.top - faces.bottom) * t;
-      for (int i = 0; i < nx; ++i) w[static_cast<std::size_t>(i) + nx * j] = v;
-    }
-  } else {
-    for (std::size_t c = 0; c < ell.size(); ++c) w[c] = 0.0;
-  }
-}
-
 int BoundaryPoreSolver::pcg_solve(const Field<double>& k, const Field<double>& mass,
                                   double mass_ref, const BoundaryData& faces,
                                   const Field<double>& rhs, Field<double>& x) {
@@ -258,10 +316,13 @@ int BoundaryPoreSolver::pcg_solve(const Field<double>& k, const Field<double>& m
   fft::DistributedRealTransform tr(grid_, bx, by);
   double kmin = *std::min_element(k.host_data(), k.host_data() + k.size());
   double kmax = *std::max_element(k.host_data(), k.host_data() + k.size());
-  MPI_Allreduce(&kmin, &kmin, 1, MPI_DOUBLE, MPI_MIN,
+  double kmin_global = 0.0, kmax_global = 0.0;
+  MPI_Allreduce(&kmin, &kmin_global, 1, MPI_DOUBLE, MPI_MIN,
                 reinterpret_cast<MPI_Comm>(grid_.communicator()));
-  MPI_Allreduce(&kmax, &kmax, 1, MPI_DOUBLE, MPI_MAX,
+  MPI_Allreduce(&kmax, &kmax_global, 1, MPI_DOUBLE, MPI_MAX,
                 reinterpret_cast<MPI_Comm>(grid_.communicator()));
+  kmin = kmin_global;
+  kmax = kmax_global;
   const double k0 = 0.5 * (kmin + kmax);
 
   Field<double> ax("ax", x.shape().data()[0], x.shape().data()[1]);
@@ -308,11 +369,21 @@ void BoundaryPoreSolver::step() {
   const double dt = step_.dt;
   const auto& p = model_.params();
 
+  // The audited schedule reads the OLD accepted fields as history and writes
+  // trial fields only. Nothing below commits until every subsolve has
+  // succeeded on every rank, so the references stay valid for the whole step.
+  const Field<double>& phi_prev = phi_;
+  const Field<double>& T_prev = T_;
+  const Field<double>& psi_prev = psi_;
   Field<double> phi_new("phi_new", nx, ny);
   Field<double> T_new("T_new", nx, ny);
   Field<double> psi_new("psi_new", nx, ny);
+  double phi_res = 0.0, psi_res = 0.0, T_res = 0.0, latent = 0.0;
+  double heat_bottom = 0.0, heat_top = 0.0, heat_balance = 0.0;
+  double pot_flux = 0.0, pot_capacity = 0.0, pot_phase = 0.0;
+  double pot_thermal = 0.0, pot_budget = 0.0;
 
-  // 1. phi: (1/dt + M lambda A_N) phi_new = phi_old/dt + source(phi_old,T_old,psi_old).
+  // 1. phi: (1/dt + M lambda A_N) phi_new = phi_prev/dt + source(phi_prev,...).
   {
     Field<double> kconst("kphi", nx, ny), mass("mphi", nx, ny), rhs("rphi", nx, ny);
     const double ml = p.mobility * model_.lambda();
@@ -322,31 +393,27 @@ void BoundaryPoreSolver::step() {
     }
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        const double ph = phi_old_.host(i, j);
-        const double T = T_old_.host(i, j);
-        const double ps = psi_old_.host(i, j);
+        const double ph = phi_prev.host(i, j);
+        const double T = T_prev.host(i, j);
+        const double ps = psi_prev.host(i, j);
         const double source =
             -p.mobility * model_.double_well_prime(ph) +
             p.mobility * PoreMigration::interpolation_prime(ph) * p.rhos * T *
                 (ps - model_.psi_eq(T));
-        rhs.host(i, j) = phi_old_.host(i, j) / dt + source;
+        rhs.host(i, j) = phi_prev.host(i, j) / dt + source;
       }
     }
     BoundaryData faces;  // all insulated
-    phi_new = phi_old_;
-    const int it = pcg_solve(kconst, mass, 1.0 / dt, faces, rhs, phi_new);
+    phi_new = phi_prev;
+    pcg_solve(kconst, mass, 1.0 / dt, faces, rhs, phi_new);
     Field<double> ax("ax", nx, ny), r("r", nx, ny);
     apply_fv(kconst, mass, faces, phi_new, ax);
     for (std::size_t c = 0; c < r.size(); ++c) r.host_data()[c] = rhs.host_data()[c] - ax.host_data()[c];
-    phi_residual_ = weighted_norm(grid_, r) / (weighted_norm(grid_, rhs) + 1e-300);
-    (void)it;
+    phi_res = weighted_norm(grid_, r) / (weighted_norm(grid_, rhs) + 1e-300);
   }
 
-  // Promote phi history before the heat solve (audited schedule).
-  phi_old_ = phi_;
-  phi_ = phi_new;
-
-  // 2. Steady heat with test5-exact latent source (no p' factor).
+  // 2. Steady heat with the test5-exact latent source (no p' factor), using the
+  //    ACTUAL trial-minus-accepted phase increment.
   {
     BoundaryData faces;
     faces.y_faces = FaceKind::Dirichlet;
@@ -356,39 +423,42 @@ void BoundaryPoreSolver::step() {
     Field<double> k("kT", nx, ny), s("sT", nx, ny);
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        const double ph = phi_.host(i, j);
+        const double ph = phi_new.host(i, j);
         const double pc = PoreMigration::interpolation_clamped(ph);
         k.host(i, j) = p.xi * (pc * p.kappa_s + (1.0 - pc) * p.kappa_g);
         s.host(i, j) = p.evap_enthalpy * p.xi * p.rhos_tilde *
-                       (phi_.host(i, j) - phi_old_.host(i, j)) / dt;
+                       (phi_new.host(i, j) - phi_prev.host(i, j)) / dt;
       }
     }
     heat.set_conductivity(k);
     heat.set_source(s);
     heat.solve(step_.max_iter, step_.rtol, step_.atol);
     T_new = heat.temperature();
-    T_residual_ = heat.residual();
-    latent_integral_ = heat.source_integral();
+    T_res = heat.residual();
+    latent = heat.source_integral();
+    heat_bottom = heat.boundary_heat_out(0);
+    heat_top = heat.boundary_heat_out(1);
+    heat_balance = latent - (heat_bottom + heat_top);  // x faces are insulated
   }
 
-  // Promote T history before the potential solve.
-  T_old_ = T_;
-  T_ = T_new;
-
-  // 3. psi: (C/dt + A_M) psi_new = C/dt psi_old + b_bc - A ell
-  //          - b (phi_new-phi_old)/dt - theta (T_new-T_old)/dt.
+  // 3. Potential: (C/dt + A_M) psi_new = C psi_prev/dt + b_bc
+  //          - b (phi_new-phi_prev)/dt - theta (T_new-T_prev)/dt.
+  // The Dirichlet data enter through the boundary RHS; no lift is subtracted,
+  // so the solved unknown IS psi (not a perturbation).
   {
     BoundaryData faces;
     faces.y_faces = FaceKind::Dirichlet;
     faces.bottom = model_.psi_eq(step_.t_bottom);
     faces.top = model_.psi_eq(step_.t_top);
-    Field<double> C("C", nx, ny), M("M", nx, ny), rhs("rpsi", nx, ny);
+    // The mass field IS C/dt: apply_fv multiplies it by the unknown directly,
+    // so the matrix diagonal is C/dt, not C.
+    Field<double> C("C", nx, ny), M("M", nx, ny), rhs("rpsi", nx, ny), bc("bc", nx, ny);
     double cmin = std::numeric_limits<double>::max(), cmax = 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        const double ph = phi_.host(i, j);
-        const double T = T_.host(i, j);
-        const double cc = T * model_.susceptibility(ph, T);
+        const double ph = phi_new.host(i, j);
+        const double T = T_new.host(i, j);
+        const double cc = T * model_.susceptibility(ph, T) / dt;
         const double mm = model_.potential_mobility(ph, T);
         C.host(i, j) = cc;
         M.host(i, j) = mm;
@@ -396,38 +466,78 @@ void BoundaryPoreSolver::step() {
         cmax = std::max(cmax, cc);
       }
     }
-    MPI_Allreduce(&cmin, &cmin, 1, MPI_DOUBLE, MPI_MIN,
+    double cmin_global = 0.0, cmax_global = 0.0;
+    MPI_Allreduce(&cmin, &cmin_global, 1, MPI_DOUBLE, MPI_MIN,
                   reinterpret_cast<MPI_Comm>(grid_.communicator()));
-    MPI_Allreduce(&cmax, &cmax, 1, MPI_DOUBLE, MPI_MAX,
+    MPI_Allreduce(&cmax, &cmax_global, 1, MPI_DOUBLE, MPI_MAX,
                   reinterpret_cast<MPI_Comm>(grid_.communicator()));
+    cmin = cmin_global;
+    cmax = cmax_global;
+    double cap_local = 0.0, phase_local = 0.0, thermal_local = 0.0;
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        const double ph = phi_.host(i, j);
-        const double T = T_.host(i, j);
-        const double ps_old = psi_old_.host(i, j);
+        const double ph = phi_new.host(i, j);
+        const double T = T_new.host(i, j);
+        const double ps_old = psi_prev.host(i, j);
         const double b = PoreMigration::interpolation_prime(ph) * p.xi * p.rhos_tilde;
         const double theta = model_.theta_ref(ph, ps_old, T);
-        rhs.host(i, j) = C.host(i, j) * ps_old / dt -
-                         b * (phi_.host(i, j) - phi_old_.host(i, j)) / dt -
-                         theta * (T_.host(i, j) - T_old_.host(i, j)) / dt;
+        const double dphi = (phi_new.host(i, j) - phi_prev.host(i, j)) / dt;
+        const double dT = (T_new.host(i, j) - T_prev.host(i, j)) / dt;
+        rhs.host(i, j) = C.host(i, j) * ps_old - b * dphi - theta * dT;
       }
     }
-    Field<double> ell("ell", nx, ny), aell("aell", nx, ny), bc("bc", nx, ny);
-    evaluate_lift(faces, ell);
-    apply_fv(M, C, faces, ell, aell);  // mass term on ell is removed below
     boundary_rhs(M, faces, bc);
-    for (std::size_t c = 0; c < rhs.size(); ++c) {
-      rhs.host_data()[c] += bc.host_data()[c] - aell.host_data()[c];
-    }
-    psi_new = ell;
-    pcg_solve(M, C, 0.5 * (cmin + cmax) / dt, faces, rhs, psi_new);
+    for (std::size_t c = 0; c < rhs.size(); ++c) rhs.host_data()[c] += bc.host_data()[c];
+    psi_new = psi_prev;
+    pcg_solve(M, C, 0.5 * (cmin + cmax), faces, rhs, psi_new);
     Field<double> ax("axp", nx, ny), r("rp", nx, ny);
     apply_fv(M, C, faces, psi_new, ax);
     for (std::size_t c = 0; c < r.size(); ++c) r.host_data()[c] = rhs.host_data()[c] - ax.host_data()[c];
-    psi_residual_ = weighted_norm(grid_, r) / (weighted_norm(grid_, rhs) + 1e-300);
+    psi_res = weighted_norm(grid_, r) / (weighted_norm(grid_, rhs) + 1e-300);
+
+    // Reservoir budget with the ACTUAL FV boundary flux and all three terms.
+    double flux_local = 0.0;
+    const double ih_half_y = 2.0 / grid_.hy();
+    if (grid_.local_y0() == 0) {
+      for (int i = 0; i < nx; ++i) {
+        flux_local += M.host(i, 0) * (psi_new.host(i, 0) - faces.bottom) * ih_half_y * grid_.hx();
+      }
+    }
+    if (grid_.local_y0() + ny == grid_.ny()) {
+      for (int i = 0; i < nx; ++i) {
+        flux_local += M.host(i, ny - 1) * (psi_new.host(i, ny - 1) - faces.top) * ih_half_y * grid_.hx();
+      }
+    }
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double ph = phi_new.host(i, j);
+        const double T = T_new.host(i, j);
+        const double b = PoreMigration::interpolation_prime(ph) * p.xi * p.rhos_tilde;
+        const double theta = model_.theta_ref(ph, psi_prev.host(i, j), T);
+        cap_local += C.host(i, j) * (psi_new.host(i, j) - psi_prev.host(i, j));
+        phase_local += b * (phi_new.host(i, j) - phi_prev.host(i, j)) / dt;
+        thermal_local += theta * (T_new.host(i, j) - T_prev.host(i, j)) / dt;
+      }
+    }
+    const double cell = grid_.cell_measure();
+    double local_terms[4] = {flux_local, cap_local * cell, phase_local * cell,
+                             thermal_local * cell};
+    double global_terms[4] = {0, 0, 0, 0};
+    MPI_Allreduce(local_terms, global_terms, 4, MPI_DOUBLE, MPI_SUM,
+                  reinterpret_cast<MPI_Comm>(grid_.communicator()));
+    pot_flux = global_terms[0];
+    pot_capacity = global_terms[1];
+    pot_phase = global_terms[2];
+    pot_thermal = global_terms[3];
+    pot_budget = pot_capacity + pot_phase + pot_thermal + pot_flux;
   }
 
-  psi_old_ = psi_;
+  // Commit only now: accepted fields, histories, clock and diagnostics.
+  phi_old_ = phi_prev;
+  T_old_ = T_prev;
+  psi_old_ = psi_prev;
+  phi_ = phi_new;
+  T_ = T_new;
   psi_ = psi_new;
   for (int j = 0; j < ny; ++j) {
     for (int i = 0; i < nx; ++i) {
@@ -435,6 +545,18 @@ void BoundaryPoreSolver::step() {
     }
   }
   time_ += dt;
+  phi_residual_ = phi_res;
+  psi_residual_ = psi_res;
+  T_residual_ = T_res;
+  latent_integral_ = latent;
+  heat_out_bottom_ = heat_bottom;
+  heat_out_top_ = heat_top;
+  thermal_balance_error_ = heat_balance;
+  potential_flux_out_ = pot_flux;
+  potential_capacity_term_ = pot_capacity;
+  potential_phase_source_ = pot_phase;
+  potential_thermal_source_ = pot_thermal;
+  potential_reservoir_budget_ = pot_budget;
 }
 
 }  // namespace time

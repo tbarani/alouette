@@ -1868,3 +1868,12 @@ set_tests_properties(bc.pore_driver PROPERTIES TIMEOUT 300)
 add_test(NAME bc.pore_driver_mpi
   COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore>)
 set_tests_properties(bc.pore_driver_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
+
+# Step-6 rank/restart gates: each launch embeds an np=1 reference on a
+# rank-zero-only communicator and restarts it onto the np>1 slabs.
+foreach(np 2 3 4)
+  add_test(NAME bc.pore_rank_invariance_${np}
+    COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_boundary_pore> rank ${np})
+  set_tests_properties(bc.pore_rank_invariance_${np}
+    PROPERTIES TIMEOUT 300 LABELS mpi)
+endforeach()

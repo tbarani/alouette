@@ -39,7 +39,7 @@ passed.
 | Cell-centred 2D grid, serial DCT-II/DST-II, conservative mixed-BC heat operator and PCG | Implemented in `7cca2d2`, original two `bc.*` checks retained |
 | Distributed real transforms and reference inverse | Implemented in the working tree: complete x rows → Alltoallv → complete y columns; global mode offsets; inverse reverses the sequence |
 | Distributed conduction | Implemented in the working tree: uneven y slabs, non-wrapping halos, distributed PCG preconditioner; the old one-rank refusal is removed |
-| Boundary-aware phase/potential residuals and coupled accepted histories | **v1 implemented in the working tree** as transactional `time::BoundaryPoreSolver` (audited phi→T→psi schedule; lagged phase source, SPD mass-plus-FV phase/potential solves, `BoundaryConduction` heat); gates `bc.pore_driver{,_mpi}` green. Newton-equivalence to SLOTH is NOT claimed; steps 6–8 remain |
+| Boundary-aware phase/potential residuals and coupled accepted histories | **v1 implemented and step-6 gated** as transactional `time::BoundaryPoreSolver` (audited phi→T→psi schedule; lagged phase source, SPD mass-plus-FV phase/potential solves, `BoundaryConduction` heat); `bc.pore_driver{,_mpi}` and `bc.pore_rank_invariance_{2,3,4}` green. Newton-equivalence to SLOTH is NOT claimed; steps 7–8 remain |
 | New-path restart, ParaView, Python/CLI/example | **Not implemented**; do not route the periodic example through a heat-only replacement |
 | Test5 trajectory, convergence and migration-rate validation | **Not established** |
 | Performance-optimal MPI/OpenMP configuration for the new solver | **Not measured**; old periodic-case timings do not transfer |
@@ -76,6 +76,55 @@ true residual was `4.59e-15`, and the largest heat imbalance was `4.44e-11 W/m`.
 These are small-grid machinery checks, not physical pore validation or
 large-rank scaling evidence. The full default build completed without compiler
 warnings and `scripts/check_docs.sh` passed before the final broad run.
+
+### Step-6 coupling verification (2026-11-16)
+
+`tests/test_boundary_pore.cxx` now carries the step-6 gates; `bc.*` focused
+suite **15/15**, Doxygen warning-clean. The serial/`np=2` driver runs:
+
+- uniform solid equilibrium, and analytic constant-phase increments for
+  barrier-only (`phi=0.25`, `psi=psi_eq`) and potential-only (`phi=0.5`,
+  `psi=psi_eq+0.02`) driving, where `A phi = 0` makes
+  `phi_new = phi_old + dt*source` exact;
+- latent sign reversal: opposite potential driving gives opposite actual
+  `phi` increments and antisymmetric integrated latent heat;
+- a nonuniform coupled step transcribed independently through the dense FV
+  oracle (`tests/bc_dense_oracle.h`): measured relative residuals
+  `phi=3.0e-15`, heat `1.1e-14`, psi `9.9e-10` (np=1), with the `b dphi` and
+  `theta_ref dT` terms dropped in separate negative controls (they move the
+  psi residual to `5.1e-3` and `7.1e-1`);
+- potential reservoir budget (capacity + `b dphi` + `theta dT` + actual FV
+  boundary flux) matching the independent residual integral, and the physical
+  heat balance `source = q_bottom + q_top` (`1.1e-13 W/m` measured);
+- same-final-time dt refinement (`dt = 2e-3, 1e-3, 5e-4`): measured error ratio
+  `2.589`, inside the pre-registered first-order band `[1.2, 8]`;
+- a three-level spatial study on a FIXED physical pore (`R=0.66`, `eps=0.125`,
+  domain `3x4`, grids `24x32`/`48x64`/`96x128`, same final time `5e-3`):
+  centroid shifts `8.844e-6 / 9.392e-6 / 9.702e-6`, level differences
+  `d12=5.48e-7 > d23=3.10e-7`; contour circularity `0.691 / 0.565 / 0.622`
+  initially and unchanged to the printed digits at this short window (the
+  displacement is sub-cell, so the `phi=0.5` crossing does not move yet).
+  The first draft of this gate rescaled `eps` with `h`, violating the
+  handoff's same-geometry rule and producing a non-monotone sequence
+  (`8.07e-6 / 1.78e-5 / 8.05e-6`); it was redesigned, not re-toleranced;
+- snapshot/restore, rank-local NaN refusal, iteration-cap exhaustion, and bad
+  `dt` refusals, each leaving the accepted state and histories byte-identical.
+
+`bc.pore_rank_invariance_{2,3,4}` embed an np=1 reference on a rank-zero-only
+communicator, restart its two-step state onto the uneven np>1 slabs, and
+continue one step. Measured max pointwise differences vs the np=1 reference:
+np=2 `phi=1.06e-5 T=9.8e-7 psi=2.51e-5`, np=3 `1.17e-5 / 1.17e-6 / 3.19e-5`,
+np=4 `1.17e-5 / 1.71e-6 / 3.33e-5`, with accepted subsolve residuals
+`<= 4.7e-12`. This is bounded agreement, not bit identity, as the handoff
+prescribes for tolerance-stopped PCG.
+
+Two real defects were caught by these gates and fixed in the same pass: an
+in-place `MPI_Allreduce` send/receive alias in the solver's extrema reduction
+(UB that produced a negative preconditioner scale), and the potential mass
+field being `C` instead of `C/dt` in `apply_fv` (the solve was internally
+consistent but solved the wrong system; the dense oracle caught it). The
+step commit was also moved after all three subsolves, so a failed heat or
+potential solve no longer promotes the trial `phi`.
 
 ### Final verification (2026-11-16)
 
