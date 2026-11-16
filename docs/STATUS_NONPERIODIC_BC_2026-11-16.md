@@ -185,6 +185,36 @@ machinery smoke numbers on a tiny box; they are NOT a test5 displacement,
 rate or shape validation, and the external reference diagnostics are still
 not re-established.
 
+### test5-scale smoke / cost scan (2026-11-16; NOT validation)
+
+`boundary_pore_run` on the frozen-geometry scale `Lx=50e-6, Ly=300e-6`,
+`R=25e-6`, centre at the right wall, `temp=2000 K`, `gradt=1e5 K/m` (ends
+`2015/1985 K`), uniform `100x600` (`eps/dx = eps/dy = 2`), outputs only under
+`/tmp/opencode/bc_scale`:
+
+| run | np | steps | dt | final t | wall [s] | RSS [kB] | disp_y [m] |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| s100 | 8 | 100 | 1e-10 | 1e-8 | 41.94 | 25600 | -1.39288e-8 |
+| s100 | 16 | 100 | 1e-10 | 1e-8 | 25.73 | 25600 | -1.31443e-8 |
+| s100 | 32 | 100 | 1e-10 | 1e-8 | 28.25 | 29696 | -1.09938e-8 |
+| s100 | 64 (`--use-hwthread-cpus`) | 100 | 1e-10 | 1e-8 | 667.84 | 24576 | -1.02682e-8 |
+| dt probe | 16 | 3 | 1e-9, `--max-iter 50000 --rtol 1e-10` | 3e-9 | 2.69 | 25088 | -1.45e-9 oscillatory per step |
+
+Readings: at `dt=1e-10` the pore moves toward the hot bottom (negative y) at
+every np; thresholded area (`9.825e-10 m^2`), heat balance (`~1e-10 W/m`) and
+potential budget (`~1e-18`) are stable across np, but the tiny displacement is
+NOT rank-invariant (np=8 vs np=64 differ by ~26%), consistent with
+tolerance-stopped PCG reduction order amplified in a sub-1e-4-relative
+observable. At the reference `dt=1e-9` the default `max_iter=2000` exhausts
+PCG; with `--max-iter 50000 --rtol 1e-10` three steps run, but the per-step
+displacement is oscillatory (`-4.5e-12, -6.1e-9, -1.4e-9 m`), so `dt=1e-9` is
+not yet a trusted v1 setting at this resolution. Cost extrapolation: ~28 s per
+100 steps at np=32 on 100x600, so the frozen 500,000-step candidate at
+`dt=1e-9` would be order 40 h at this uniform resolution even before the
+`dt=1e-9` convergence question — AMR (out of scope) or a justified
+coarser/larger-dt study is required before any full test5 run. No reference
+comparison is claimed.
+
 ### Final verification (2026-11-16)
 
 - Default build: successful, zero compiler warnings.
