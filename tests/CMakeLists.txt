@@ -20,6 +20,15 @@ target_link_libraries(test_fft_roundtrip PRIVATE alouette_core)
 add_test(NAME fft.roundtrip COMMAND test_fft_roundtrip)
 set_tests_properties(fft.roundtrip PROPERTIES TIMEOUT 60)
 
+add_executable(test_cli_arguments test_cli_arguments.cxx ../src/cli/Arguments.cxx)
+target_include_directories(test_cli_arguments PRIVATE ${CMAKE_SOURCE_DIR}/src/cli)
+add_test(NAME cli.arguments COMMAND test_cli_arguments)
+set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
+add_test(NAME cli.contract
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_contract.py
+          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR})
+set_tests_properties(cli.contract PROPERTIES TIMEOUT 180)
+
 add_executable(test_spectral_derivative
   test_spectral_derivative.cxx)
 target_link_libraries(test_spectral_derivative PRIVATE alouette_core)
@@ -1075,6 +1084,11 @@ add_test(NAME latent_stability COMMAND test_latent_stability)
 # built. If it is not set (option OFF, or pybind11 absent at configure time),
 # we skip the registration entirely so a C++-only checkout stays green.
 if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME m8.readme_smoke
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+      ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/readme_smoke.py
+      ${CMAKE_SOURCE_DIR})
+  set_tests_properties(m8.readme_smoke PROPERTIES TIMEOUT 90)
   add_test(NAME build.provenance_fallback
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/build_provenance.py
             ${CMAKE_SOURCE_DIR} ${CMAKE_COMMAND})

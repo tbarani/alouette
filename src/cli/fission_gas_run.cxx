@@ -11,6 +11,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/models/FissionGas.h"
+#include "Arguments.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include <nlohmann/json.hpp>
@@ -238,8 +239,8 @@ nlohmann::json init_ic(alouette::StabilizedSemiImplicit& solver,
           {"initial_mu", mu}, {"curvature_convention", "one_over_radius_even_in_3d"}};
 }
 
-void usage() {
-  std::fprintf(stderr,
+void usage(FILE* stream = stderr) {
+  std::fprintf(stream,
                "usage: alouette fission_gas_run --params <json> [--steps N] "
                "[--dt dt] [--out dir]\n"
                "  optional: --snapshot-every N  --checkpoint <ckpt>\n"
@@ -248,6 +249,9 @@ void usage() {
 }
 
 }  // namespace
+
+/** \brief Print command help without initializing the runtime. */
+void fission_gas_run_help() { usage(stdout); }
 
 /**
  * \brief The fission_gas_run command entry point (owns its Runtime
@@ -273,30 +277,26 @@ int fission_gas_run_main(int argc, char** argv) {
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
       auto next = [&](const char* name) -> std::string {
-        if (k + 1 >= argc) {
-          std::fprintf(stderr, "missing value for %s\n", name);
-          std::exit(2);
-        }
-        return argv[++k];
+        return alouette::cli::next_value(argc, argv, k, name);
       };
-      if (arg == "fission_gas_run") {
+      if (k == 1 && arg == "fission_gas_run") {
         // already the command
       } else if (arg == "--params") {
         params_json = next("--params");
       } else if (arg == "--steps") {
-        steps = std::atol(next("--steps").c_str());
+        steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = std::atof(next("--dt").c_str());
+        dt = alouette::cli::positive_double(next("--dt"), "--dt");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = std::atol(next("--snapshot-every").c_str());
+        snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--restart") {
         restart_path = next("--restart");
       } else if (arg == "--checkpoint") {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
-        checkpoint_every = std::atol(next("--checkpoint-every").c_str());
+        checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
       } else {

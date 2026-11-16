@@ -7,6 +7,8 @@
  */
 
 #include "alouette/core/Field.h"
+#include "alouette/core/BuildInfo.h"
+#include "Arguments.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -42,8 +44,8 @@ std::unique_ptr<alouette::Model> make_model(const std::string& name) {
   return alouette::generated::make_model(name);
 }
 
-void usage() {
-  std::fprintf(stderr,
+void usage(FILE* stream = stderr) {
+  std::fprintf(stream,
                "usage: alouette phase_field_run --model <json> --steps N "
                "--dt dt --out out/\n"
                "  optional: --snapshot-every N  --seed K\n"
@@ -213,6 +215,8 @@ int fission_gas_run_main(int argc, char** argv);
 // The pore-migration driver follows the same pattern
 // (cli/pore_migration_run.cxx, docs/DESIGN_PORE_MIGRATION.md section 10, M-c).
 int pore_migration_run_main(int argc, char** argv);
+void fission_gas_run_help();
+void pore_migration_run_help();
 
 /**
  * \brief CLI entry point: parse the subcommand and arguments, then run.
@@ -224,6 +228,34 @@ int pore_migration_run_main(int argc, char** argv);
  *         out of main.
  */
 int main(int argc, char** argv) {
+  const std::string command_name = argc > 1 ? argv[1] : "";
+  const bool known_command = command_name == "phase_field_run" ||
+      command_name == "fission_gas_run" || command_name == "pore_migration_run";
+  if (argc == 1 || (argc == 2 && (command_name == "--help" || command_name == "-h"))) {
+    usage(stdout);
+    return 0;
+  }
+  if (argc == 3 && known_command &&
+      (std::string(argv[2]) == "--help" || std::string(argv[2]) == "-h")) {
+    if (command_name == "fission_gas_run") fission_gas_run_help();
+    else if (command_name == "pore_migration_run") pore_migration_run_help();
+    else usage(stdout);
+    return 0;
+  }
+  if ((argc == 2 && command_name == "--version") ||
+      (argc == 3 && known_command && std::string(argv[2]) == "--version")) {
+    const auto info = nlohmann::json::parse(alouette::build_info_json());
+    std::printf("alouette %s (revision %s; tracked dirty: %s)\n",
+        info.at("project_version").get<std::string>().c_str(),
+        info.at("source").at("revision").get<std::string>().c_str(),
+        info.at("source").at("tracked_dirty").dump().c_str());
+    return 0;
+  }
+  if (!known_command) {
+    std::fprintf(stderr, "unknown or missing command '%s'\n", command_name.c_str());
+    usage();
+    return 2;
+  }
   if (argc > 1 && std::string(argv[1]) == "fission_gas_run") {
     return fission_gas_run_main(argc, argv);
   }
@@ -253,26 +285,22 @@ int main(int argc, char** argv) {
         // A10 (the 2026-11-09 audit): a value flag at the end of argv used
         // to be dropped silently. Throwing reaches the usage-error catch
         // below, which prints the usage text and exits 2.
-        if (k + 1 >= argc) {
-          throw std::invalid_argument(std::string("missing value for ") +
-                                      name);
-        }
-        return argv[++k];
+        return alouette::cli::next_value(argc, argv, k, name);
       };
-      if (arg == "phase_field_run") {
+      if (k == 1 && arg == "phase_field_run") {
         command = arg;
       } else if (arg == "--model") {
         model_json = next("--model");
       } else if (arg == "--steps") {
-        steps = std::atol(next("--steps").c_str());
+        steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = std::atof(next("--dt").c_str());
+        dt = alouette::cli::positive_double(next("--dt"), "--dt");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = std::atol(next("--snapshot-every").c_str());
+        snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--seed") {
-        seed = static_cast<unsigned>(std::atol(next("--seed").c_str()));
+        seed = alouette::cli::unsigned_seed(next("--seed"), "--seed");
       } else if (arg == "--restart") {
         restart_path = next("--restart");
       } else if (arg == "--restart-allow-timestep-change") {
@@ -282,7 +310,7 @@ int main(int argc, char** argv) {
       } else if (arg == "--checkpoint") {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
-        checkpoint_every = std::atol(next("--checkpoint-every").c_str());
+        checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
       } else {

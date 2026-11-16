@@ -8,17 +8,20 @@ Alouette is a Fourier-spectral solver for phase-field microstructure evolution a
 homogenization, with MFront/MGIS constitutive behaviours.
 
 It does one job: simulate how microstructure evolves in a periodic domain, in parallel, and
-with evidence that the numbers are right. Free energies are declared in JSON and
-differentiated symbolically by sympy, so no derivative is ever hand-coded. A hand-coded
-derivative is a silent bug that produces plausible-looking physics.
+with evidence that the numbers are right. Analytical free-energy models are declared
+in JSON and differentiated symbolically by sympy. Coupled PDE models also have
+handwritten assembly and constitutive algebra, covered by dedicated checks.
 
 - **Physics.** Cahn–Hilliard, multi-phase grain growth (multi-order-parameter Allen–Cahn),
   grand-potential (KKS/Plapp), coupled thermal/phase-field with latent heat. Steady
   thermal homogenization ships: the effective conductivity of periodic voxel cells,
   with the exact discrete answer on laminates and Hashin–Shtrikman–bounded inclusions.
-  Planned next: elastic homogenization.
+  Elastic homogenization (built-in isotropic laws and optional MFront/MGIS) and
+  the microstructure-to-effective-properties pipeline are also implemented.
+  Fission-gas and pore-migration models have dedicated drivers and validation notes.
 - **Method.** Pseudospectral (FFT) in space, stabilized semi-implicit in time, 2/3-rule
-  dealiasing, finite-difference Green operators for mechanics.
+  legacy 2/3 truncation/filtering, finite-difference Green operators for mechanics.
+  The legacy filter is not alias-free cubic evaluation; its retained alias is tested.
 - **Stack.** C++20, MPI (heFFTe pencil decomposition over FFTW3), Kokkos for portability,
   sympy codegen, MFront/MGIS behaviours.
 - **Output.** ParaView `.vti`, parallel `.pvti` and `.pvd`, plus parallel-HDF5
@@ -40,9 +43,10 @@ dc/dt = div( M grad( f'(c) - kappa lap c ) )
 dphi_a/dt = -M_a ( f'(phi_a) - kappa_a lap phi_a )
 ```
 
-**Grand-potential** (alloy solidification without artificial solute trapping, M3): the dynamical
-variable is the chemical potential `mu` rather than the composition, and the interface is a
-mixture of phases tied by local equilibrium `mu_alpha(c_alpha) = mu_beta(c_beta)`. See
+**Grand-potential** (M3): the conserved dynamical variable is the composition;
+the chemical potential `mu` is recovered from the local constitutive law. The
+interface is a mixture of phases tied by local equilibrium
+`mu_alpha(c_alpha) = mu_beta(c_beta)`. See
 `docs/DESIGN_M3_GRAND_POTENTIAL.md`.
 
 **Coupled thermal / phase-field** (solidification with latent heat): the order parameter
@@ -61,7 +65,7 @@ opposite sign, and the feedback loop it created was documented as a model proper
 "mobility ceiling", until the derivation said otherwise
 (`docs/DESIGN_THERMAL_LATENT_SIGN.md`).
 
-The declared Lyapunov functional is the Helmholtz free energy
+Energy diagnostics assemble the model's bulk and gradient terms:
 
 ```
 F = integral [ f(u) + sum_a (kappa_a / 2) |grad u_a|^2 ] dV
@@ -69,6 +73,8 @@ F = integral [ f(u) + sum_a (kappa_a / 2) |grad u_a|^2 ] dV
 
 evaluated **spectrally** (Parseval), so it is exact for a periodic band-limited field rather
 than a finite-difference approximation with a wrap-around seam.
+Energy decrease is checked for the applicable closed gradient-flow models, not
+promised for every coupled or externally forced formulation.
 
 Time integration is the **stabilized semi-implicit** scheme, the default:
 
@@ -85,19 +91,22 @@ is available and is first order in practice, regardless of its `predictor_order`
 ## Quick start
 
 ```bash
-# 1. Activate the spack environment and point CMake at its view (see AGENTS.md).
-source /tmp/alouette_env.sh
-export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
+# With the repository's Spack environment installed (see AGENTS.md):
+# activate it and set view-first dependency discovery / the env Python.
+source ./envAlouette.sh
+export OMP_NUM_THREADS=1
 
 # 2. Configure, build, test.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j8
-cmake --build build --target run-ctest           # 119 tests, ~5.5 min (two-phase default)
+cmake --build build -j4
+cmake --build build --target run-ctest           # serial bulk, then MPI checks
 ```
 
 Run a simulation and look at it:
 
 ```bash
+./build/src/alouette --help
+./build/src/alouette --version
 ./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
     --steps 2000 --dt 0.05 --snapshot-every 50 --out out
 
@@ -119,7 +128,7 @@ OMP_NUM_THREADS=1 mpirun --oversubscribe -np 4 ./build/src/alouette phase_field_
     --model free_energies/spinodal_ch.json --steps 200 --dt 0.05 --out out_np4
 ```
 
-Long runs can checkpoint and restart, portably across rank counts:
+Runs can checkpoint and restart across supported rank counts:
 
 ```bash
 ./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
@@ -127,6 +136,20 @@ Long runs can checkpoint and restart, portably across rank counts:
 ./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
     --steps 1000 --dt 0.05 --restart run.h5 --out out2
 ```
+
+Restart requires matching physics, scheme/filter and timestep settings. Supported
+changes require explicit permissions; ABM restart additionally requires an
+acknowledged history reset. See [checkpoint identity](docs/DESIGN_PHYSICS_IDENTITY.md).
+All three CLI drivers write `<output-directory>/run_manifest.json`, recording
+resolved settings and limited embedded build provenance—not a reproducible-build
+certificate ([contract](docs/DESIGN_RUN_MANIFEST.md)).
+
+Numeric CLI flags consume the entire token and check range/domain. Counts are
+non-negative decimal integers; `--dt` is positive and finite; pore `--substeps`
+is a positive `int`; `--seed` must fit `unsigned`. Trailing junk, whitespace,
+overflow, NaN/Inf and silent integer wrapping are refused with exit code 2.
+`--help` and `--version` also work after any of the three command names and do
+not initialize MPI/Kokkos. An allocation-free `--dry-run` is not implemented.
 
 The same solver runs from Python (env interpreter; see "Python interface" below):
 
@@ -139,12 +162,12 @@ python examples/11_python_bindings/run.py
 
 ## Examples
 
-Twelve runnable, documented drivers live in `examples/`, one directory each with a
-`README.md` presenting the physics, the equations solved, and what to change. They print
-rather than assert, so they are deliberately not ctest checks; the checked versions of the
-same workflows live in `tests/`. `examples/README.md` is the index and the seven-step
-skeleton they all share. Every example also has a Python mirror (`<name>.py` beside it)
-except `12_thermal_cell`. The cell solver is not exposed to Python.
+Runnable, documented drivers live in `examples/`, one directory each with a
+`README.md` presenting the physics, the equations solved, and what to change.
+Dedicated physics checks live in `tests/`; some examples are also smoke-tested.
+`examples/README.md` is the index and the seven-step
+skeleton they all share. Python mirrors and Python-only examples are listed there;
+the thermal cell solver is exposed to Python too.
 
 ```bash
 ./build/examples/spinodal_decomposition            # the minimal complete workflow
@@ -160,8 +183,9 @@ python examples/01_spinodal_decomposition/spinodal_decomposition.py
 
 ## Python interface
 
-The same solver is importable: `import alouette` from the spack-env Python (the only
-supported interpreter: the system Python has no numpy). Live, zero-copy numpy views of
+The same solver is importable: `import alouette` from the interpreter selected by
+CMake (the Spack-environment Python in this build). Its ABI and NumPy must match
+the built extension; mixing interpreters is unsupported. Live, zero-copy numpy views of
 every field, initial conditions built in numpy, per-step analysis without touching disk
 or rebuilding. The binding adds no arithmetic: its equivalence checks are bit-identical
 against the C++ solver.
@@ -177,8 +201,9 @@ for _ in range(100):
     solver.step()
 print(solver.lyapunov())
 out = alouette.OutputSeries("out_py", "run", solver)
-out.add("phi", 0).add_derived("mu", model)          # mu lands in the same frames
+out.add("phi", 0)
 out.write(solver.time())
+del out, solver                                 # release runtime-owning objects
 alouette.finalize()
 ```
 
@@ -293,8 +318,13 @@ declarations. `scripts/check_codegen_refusals.sh` fails if a refusal stops firin
 
 ## Status
 
-**M0–M2 closed; M3, M8, M4 and the voxel input implemented and checked.** `ctest` is 119/119 (~5.5 min
-via the two-phase default), warning-free under `-Wall -Wextra`.
+**M0–M2 closed; M3–M6, M8, voxel input and the coupled-model implementations have
+dedicated checks.** Consult [the documentation index](docs/README.md) for the
+measured scope, historical suite records and unresolved findings. Test counts and
+timings depend on configuration/revision; historical green totals are not a claim
+that the current full suite was re-run. The audit branch's targeted results and
+pre-existing archive-hash qualification are recorded in
+[the identity contract](docs/DESIGN_PHYSICS_IDENTITY.md).
 
 | | |
 |---|---|
@@ -304,15 +334,17 @@ via the two-phase default), warning-free under `-Wall -Wextra`.
 | M3 | grand-potential, checked 2D first, audited against an external test-suite specification; what is established and what remains (CLI diagnostics, two conformance items, the spatial half of TI-04, the CI tiers) are recorded in `docs/M3_CONFORMANCE_AUDIT.md` |
 | Thermal / phase-field | coupled thermal/phase-field with latent heat and a phase-dependent conductivity, checked by its own tests; the 1D Stefan case closes as a machinery validation, its physical closing recorded as an open item |
 | M8 | the Python interface: live zero-copy numpy views, SPMD collectives, bit-exact rank invariance, the real VTK reader on Python-written frames |
-| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; 14 checks incl. the classical-operator negative control (it diverges where the FD operator converges in 297 iterations) and the anisotropic-monitor cover |
+| M4 | steady thermal homogenization: the Willot FD Green operator (the exact inverse of the 5/7-point scheme), the derived harmonic face rule (laminate-exact), Anderson acceleration; checks include the classical-operator negative control and the anisotropic monitor |
 | Voxel input | Mérope voxelizations AND grayscale PNG label images load into the cell solver (`Zone.vtk` + `Coeffs.txt`, the AMITEX thermal workflow; `.png` for segmented microstructures): both formats specified from the real sources, the readers cross-validated against the real VTK reader and PIL, the pipeline checks landing on the pinned laminate physics, and the whole path also runs from Python with a per-phase characteristics summary |
-| M5–M7 | elastic homogenization + MGIS, effective properties, GPU |
+| M5–M6 | elastic homogenization with optional MGIS; microstructure-to-effective-properties pipeline |
+| M7 | GPU implementation and runtime validation remain open |
 
 **Explicitly not claimed.** There is no GPU on the development machine and only 4 physical
 cores, so the GPU path (M7) and the thousands-of-cores weak-scaling check are **open and
 unclaimed**. Two further gaps are documented rather than hidden: a two-axis decomposition cannot
-yet be written to `.pvti`, and a 2D run is capped at `min(Nx, Ny)` ranks
-(`docs/HEFFTE_LIMITATION.md`).
+yet be written to `.pvti`, and a 2D run has a representation-dependent rank ceiling:
+`min(Ny, Nx/2+1)` for default r2c, `min(Nx, Ny)` for c2c
+(`docs/DESIGN_R2C.md`, `docs/HEFFTE_LIMITATION.md`).
 
 **Licence.** GPL-3.0-or-later: `LICENSE` at the root, and every source file carries an
 `SPDX-License-Identifier` line. FFTW3 (GPLv2+), the default heFFTe CPU backend, is what forces
