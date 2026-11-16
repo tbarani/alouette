@@ -1846,3 +1846,15 @@ target_include_directories(test_boundary_conduction PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME bc.conduction_operator COMMAND test_boundary_conduction)
 set_tests_properties(bc.conduction_operator PROPERTIES TIMEOUT 600)
+
+add_executable(test_boundary_distributed test_boundary_distributed.cxx)
+target_link_libraries(test_boundary_distributed PRIVATE alouette_core)
+foreach(np 1 2 3 4)
+  foreach(mode transform conduction)
+    add_test(NAME bc.distributed_${mode}_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+        $<TARGET_FILE:test_boundary_distributed> ${mode} ${np})
+    set_tests_properties(bc.distributed_${mode}_${np}
+      PROPERTIES TIMEOUT 120 LABELS mpi)
+  endforeach()
+endforeach()

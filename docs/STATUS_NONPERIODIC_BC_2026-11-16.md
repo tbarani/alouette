@@ -1,0 +1,247 @@
+# Mixed-boundary implementation and updated PoroMigration comparison
+
+## Scope and revisions
+
+Source inspection on 2026-11-16, not a numerical cross-validation:
+
+- Alouette: `7cca2d2` plus the step-4 working changes described below.
+- Original reference used by the handoff: PoroMigration `1099030`.
+- Current reference checkout and remote branch tip: **`dev-ci-11_26`,
+  `026b99b737ecd733ef6d2dc3b9f7c9561ad7f71f`**, dated 2026-11-14.
+  `git ls-remote --heads origin` confirmed the branch tip. The checkout was
+  already on this branch; no checkout, reset, clean, build or reference run
+  was performed. The checkout was clean.
+- Local SLOTH checkout: `e5e39b00c4c4a8ae12c87f75138d7e23f052cdd7`, with
+  unrelated user changes. Its installed headers under
+  `/home/tb263902/projects/SlothInstall` are **older than the new PoroMigration
+  branch**: they lack `CustomIntegrator`, `eval_coefficient` and
+  `get_physical_time_step`.
+- Exact audit pairing established on 2026-11-16, in `/tmp` only (no local
+  checkout or install was modified): PoroMigration `026b99b` built against
+  SLOTH upstream commit **`46e7b11`** (“Extension points for user-defined
+  integrators, quantities and AMR estimators (#215)”). SLOTH `c577345`
+  additionally builds but changes batch coefficient evaluation and does **not**
+  compile test5's `get_phase_change_at_ip` override, so `46e7b11` is the
+  matching extension-point revision. A tiny one-step test5 run
+  (`nx=4, ny=8, lx=2e-5, ly=4e-5, dt=tend=1e-9, no AMR`) returned rc=0 and
+  wrote `Simulation_params`, PreCalc and FullCoupling cycles under
+  `/tmp/opencode/ref-test5-026b99b-46e7b11/Saves`.
+
+The implementation contract remains `HANDOFF_NONPERIODIC_BC.md`. This note
+records changes to the external target and the delivered implementation;
+it does not retroactively change the fixture or declare source-audit gates
+passed.
+
+## Implementation status
+
+| Layer | Status |
+|---|---|
+| Cell-centred 2D grid, serial DCT-II/DST-II, conservative mixed-BC heat operator and PCG | Implemented in `7cca2d2`, original two `bc.*` checks retained |
+| Distributed real transforms and reference inverse | Implemented in the working tree: complete x rows → Alltoallv → complete y columns; global mode offsets; inverse reverses the sequence |
+| Distributed conduction | Implemented in the working tree: uneven y slabs, non-wrapping halos, distributed PCG preconditioner; the old one-rank refusal is removed |
+| Boundary-aware phase/potential residuals and coupled accepted histories | **Not implemented**; handoff steps 5–6 |
+| New-path restart, ParaView, Python/CLI/example | **Not implemented**; do not route the periodic example through a heat-only replacement |
+| Test5 trajectory, convergence and migration-rate validation | **Not established** |
+| Performance-optimal MPI/OpenMP configuration for the new solver | **Not measured**; old periodic-case timings do not transfer |
+
+### Step-4 checks
+
+`bc.distributed_{transform,conduction}_{1,2,3,4}` are eight MPI-labelled,
+timeout-protected checks, in addition to the two serial boundary checks.
+They cover:
+
+- All four tensor-product sine/cosine basis combinations on uneven rectangles;
+  intermediate coefficient layout, exact transpose reconstruction, full
+  forward/inverse and serial reference-inverse comparison.
+- A single high global x mode in the last rank block, with a deliberately
+  incorrect local-index denominator as a negative control.
+- Conduction in both boundary orientations on 7×11, 5×4 and 4×5 grids;
+  the latter include one-row slabs at np=4. Operator and temperature are
+  compared to the independent dense FV oracle, not just to their own residuals.
+- Independently reconstructed true residual and integrated W/m heat balance;
+  constant-conductivity linear lifts accepted with zero iterations.
+- A deliberately added periodic end bond that measurably changes the operator.
+- Rank-local bad conductivity, NaN source, wrong coefficient/source/operator
+  shapes, aliased transform buffers, and invalid solve controls, coordinated
+  before peers enter the next collective. MPI count overflow and ungauged
+  insulated inverse refusals are also checked.
+- Only rank zero runs a second solve on `MPI_COMM_SELF` while the other world
+  ranks wait; any stray WORLD collective would hit the timeout.
+
+Focused result before the final broad run: **10/10**. The scratch transform
+probe at np=1/2/3/4 measured maximum absolute roundtrip error `1.42e-14`;
+coefficients and inverse matched the serial implementation exactly on that
+probe. In the conduction gates, the largest independently measured relative
+true residual was `4.59e-15`, and the largest heat imbalance was `4.44e-11 W/m`.
+These are small-grid machinery checks, not physical pore validation or
+large-rank scaling evidence. The full default build completed without compiler
+warnings and `scripts/check_docs.sh` passed before the final broad run.
+
+### Final verification (2026-11-16)
+
+- Default build: successful, zero compiler warnings.
+- Serial phase (`ctest -j4 -LE mpi`): **161/162**, 518.80 s. The sole failure
+  is the previously reproduced `t.monotone_schedule` archive mismatch:
+  computed FNV `0x5fbafb5e32fcb6ca`, reference `0x4170ce4ef95557a7`. The
+  computed checksum is unchanged from the pre-step-4 tree; no reference was
+  modified. Doxygen's suite check passed.
+- MPI phase (`ctest -L mpi`, sequential launches): **91/91**, 1021.99 s,
+  including all eight new step-4 entries.
+- Fresh **Python-OFF, shared-library** build at
+  `/tmp/opencode/build-bc-shared-20261116`: core plus the boundary and frozen
+  ABI test targets built successfully, zero compiler warnings. Focused checks
+  `^bc\.|^t\.abi`: **13/13**, 4.40 s. This covers the ten boundary checks,
+  `t.abi`, `t.abi_v2` and `t.abi_guard_pairing`; it is **not** a full-suite run
+  of the shared-library configuration.
+
+The default run logs are `/tmp/opencode/bc_serial_suite.log` and
+`/tmp/opencode/bc_mpi_suite.log`; shared configure/build/test logs are
+`/tmp/opencode/bc_shared_{configure,build,tests}.log`. These temporary logs
+are session evidence, not a durable archive.
+
+## §3.3 audit findings against `026b99b` + SLOTH `46e7b11`
+
+- **Mobility is not divided by temperature in the matched source.** At
+  `46e7b11`, `AllenCahnNLFormIntegrator::get_mob_at_ip` returns
+  `eval_coefficient(mobility[blk], values, aux_values, blk)`; a scalar
+  `Mobility` coefficient ignores the auxiliary temperature. `TimeNLFormIntegrator`
+  uses default `A = B = 1` unless explicit-time coefficients are supplied. So
+  `-mob 250` is used as `250`, not `250/T`. The earlier “`250 / 2000 K`”
+  normalization is **not present in this pairing**; do not quote it as a proven
+  factor-2000 difference. Alouette's `mobility = 0.125` numerically equals the
+  test5 **default** mobility formula
+  `D_v/(1.5 eps² a_v(T) rho_s rho_s_tilde)` at 2000 K (`0.12446586378694859`),
+  not the script's explicit `-mob 250`.
+- **Schedule is strictly one-pass staggered, with per-problem immediate
+  history promotion.** `Coupling::execute` runs each problem then calls
+  `problem.update()` before the next problem (`Coupling.tpp:284–298` at
+  `46e7b11`). Auxiliary fields handed to an operator are
+  `get_second_to_last()` (`OperatorBase.tpp:81`), while `Variable::update`
+  first shifts the history (`Variable.tpp:942–952`, `1151–1158`). Thus the
+  effective references are lagged accepted states, and a coupled alouette step
+  must write that schedule down explicitly rather than “current trial
+  everywhere”.
+- **Latent source has no `p'` in the heat equation:** the coefficient is
+  `-H_EVAP * rhos_tilde * xi` and the integrator multiplies it by
+  `(phi_aux - phi_aux_old)/physical_dt` (`a2d4ab7`; Euler makes physical and
+  stage dt equal). The potential equation's latent coefficient does carry
+  `p' = 30 phi²(1-phi)²` through `StaggeredLatentConcentration(xi rhos_tilde)`.
+- **Physical vs stage dt:** `get_physical_time_step()` falls back to the stage
+  step; for Euler implicit they coincide. Any future BDF2/SDIRK port must keep
+  them separate.
+
+Two dormant defects were caught before promotion: the draft transform skipped
+the forward y pass, and the pre-existing unused MPI halo indexed an interior
+row as the receive destination instead of the upper ghost row. The exchange
+now sends the first interior row downward, receives above into row `local_ny+1`,
+sends the last interior row upward, and receives below into row zero. Both
+coefficient and iterate buffers follow this rule. The dense operator comparison
+is the regression guard; mutually inverse transposes alone cannot catch the
+first defect.
+
+## What changed in PoroMigration
+
+### 1. Test5 is now a stabilized staggered option
+
+At `tests/ThermalCoupling/2D_amr/test5/main.cpp:297–320`, the order is still
+phase → steady heat → potential (and an algebraic concentration update), but
+`-semi_imp` adds `PhaseChangeStabilizationNLFormIntegrator`. The default
+`semi_implicit` is false (`src/TestParameters/TestParameters.hpp`).
+
+The stabilization evaluates a slope
+`K = S L / (C + dt_stage M_psi / prediction_length²)` when the prediction
+length is positive, and `K = S L / C` otherwise. Here the supplied prefactors
+make `S = rho_s T`, `L = xi rho_s_tilde p'`, and `C = T chi`.
+Its residual contribution is `M_phi h'(phi) K (phi-phi_old)`; it is not the
+periodic solver's scalar stabilization `S`. See
+`src/Integrators/PhaseChangeStabilizationNLFormIntegrator.tpp:109–138`.
+The default negative `pred_length` option selects the interface thickness;
+zero disables the diffusion-length contribution. Matching this option would
+require a distinct, explicit design amendment and verification, not changing
+the old periodic stabilization parameter.
+
+### 2. Generated coefficients replace several runtime coefficient choices
+
+Test5's `coefficients.json` supplies the potential capacity, mobility, thermal
+history and phase-history coefficients. In particular:
+
+- `StaggeredSusceptibility` supplies **`C = T chi`**, not chi alone.
+- `StaggeredPotentialMobility` has runtime prefactor `xi D_v` and the fifth-order
+  phase interpolation; it has no psi dependence in this declaration.
+- `StaggeredLatentConcentration` is `p' = 30 phi²(1-phi)²`, with runtime
+  prefactor `xi rho_s_tilde`.
+- The curvature ratio in the generated capacity/history declarations is fixed
+  at **`k=1e4` in JSON**, rather than universally governed by runtime `p.k`.
+  A comparison must match the declaration, not assume every legacy CLI flag
+  still controls this test.
+
+The source no longer constructs the test5 coefficients using the old
+`mu_dep_*` flags and runtime `q_order` arguments. This is not permission to
+change alouette's existing paths: a new reference fixture must explicitly name
+which declaration/options it matches.
+
+### 3. The loading reference moved from the pore centre to the box midpoint
+
+New test5 lines 69–70 and 152 use
+
+```text
+T_hot  = temp + gradt Ly/2
+T_cold = temp - gradt Ly/2
+T_IC(y) = temp - gradt (y-Ly/2)
+```
+
+The old source used `center_y` instead of `Ly/2`. For the **old proposed**
+50×300 µm fixture with centre_y=250 µm, temp=2000 K and gradt=1e5 K/m:
+the old endpoints were 2025/1995 K, whereas the new code gives **2015/1985 K**
+and initial pore-centre temperature **1990 K**. This is a 10 K physical offset,
+not a discretization difference. Neither input convention is silently selected
+for alouette. The erroneous fourth thermal face name `right` is also corrected
+to `left` in the new source.
+
+The current cluster scripts are not authoritative test5 commands: the inspected
+Pleiades script launches **test2**. No actual test5 command/diagnostics has been
+recovered from the current checkout. The historical fixture stays proposed.
+
+### 4. Physical versus stage time is now explicit
+
+Commit `a2d4ab7` changes auxiliary phase and temperature derivatives to use
+`get_physical_time_step()`, while implicit-stage diffusion in the stabilization
+uses the stage step. For Euler implicit these coincide; the distinction matters
+for SDIRK/BDF2. Alouette's planned backward-Euler accepted-history path is still
+appropriate, but its history checks must distinguish a whole-step auxiliary
+increment from a stage derivative before any higher-order scheme is added.
+
+### 5. The branch contains stronger coupling alternatives
+
+- **test6:** phi and psi are solved in one Newton problem, with a coupled
+  Jacobian, GMRES and BoomerAMG; steady heat is still a separate subsequent
+  problem. Thus this is **not** a monolithic phi/T/psi solve.
+- **test7:** the axisymmetric counterpart. The present alouette extension is
+  Cartesian 2D only; axisymmetry is outside its current scope.
+- **test8:** explicit staggered Euler for phase and potential, lumped potential
+  capacity, with the same steady heat problem. It is a useful future independent
+  explicit-stability comparison, not proof that the current alouette timestep
+  or scheme is equivalent.
+- The branch adds `tests/Unit/MonolithicJacobian`. Its existence is a source
+  fact, not a claim that we built or ran it.
+
+## Next decision and remaining gates
+
+The delivered heat solver matches the **class of boundary-value problem**
+required by all these cases, not their complete coupled evolution. The next
+target should be frozen as either unstabilized test5, stabilized test5 with an
+explicit prediction-length choice, or monolithic test6. Do not blur those
+schedules into one claimed reproduction.
+
+Before step 5, complete handoff §3.3 against the chosen reference and an exact
+installed SLOTH pairing: derive the cell-local residual with units, compare a
+nonzero uniform phase increment in both barrier- and potential-driven states,
+and trace auxiliary old-state promotion. The inspected SLOTH Allen–Cahn
+integrator returns the supplied mobility directly; the inspected time integrator
+uses default unit coefficients and does not visibly apply the old asserted
+`1/T` mobility normalization. This is evidence requiring the one-step audit,
+**not** a validated instruction to change mobility or a proven factor-2000
+physical speed difference.
+
+No numerical reference trajectory, migration-rate ratio, convergence order,
+speedup, GPU support or large-rank result is established by this comparison.

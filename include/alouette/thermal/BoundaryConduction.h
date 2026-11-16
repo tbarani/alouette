@@ -11,7 +11,7 @@
 
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Field.h"
-#include "alouette/fft/RealTransform.h"
+#include "alouette/fft/DistributedRealTransform.h"
 
 #include <memory>
 #include <string>
@@ -133,14 +133,9 @@ struct BoundaryData {
  * the gradient is reproduced EXACTLY (to roundoff), including the two half-cell
  * boundary resistances.
  *
- * DISTRIBUTED STATUS. The operator, the reductions and the refusal coordination
- * are written for the y-slab decomposition of `BoundaryGrid` (the halo exchange
- * takes `MPI_PROC_NULL` at the physical top and bottom, which is what makes a
- * boundary a boundary instead of a wrap). The PRECONDITIONER is not: v1 holds
- * the whole box on every rank, which is the replicated-transform anti-pattern
- * that AGENTS.md records as the M1 near-miss. The v1 refusal of `size > 1` is
- * therefore about the preconditioner, and step 4 of
- * docs/HANDOFF_NONPERIODIC_BC.md lifts it when `DistributedRealTransform` exists.
+ * Distributed over uneven y slabs, with non-wrapping halos and a distributed
+ * DCT-II/DST-II reference inverse; no rank holds the whole production box.
+ * See docs/HANDOFF_NONPERIODIC_BC.md step 4 for the communication contract.
  */
 class BoundaryConduction {
  public:
@@ -332,7 +327,7 @@ class BoundaryConduction {
   Field<double> k_;
   Field<double> source_;
   Field<double> temperature_;
-  std::unique_ptr<fft::RealTransform> unit_transform_;
+  std::unique_ptr<fft::DistributedRealTransform> unit_transform_;
   double k0_ = 0.0;
   double k_min_ = 0.0;
   double k_max_ = 0.0;

@@ -766,7 +766,10 @@ git diff --check
 git ls-files '*.cpp' '*.hpp'
 ```
 
-`bc.*` names are PROPOSED and do not exist yet. Add every MPI-launching entry
+Implementation update (2026-11-16): steps 1–4 now have `bc.*` checks; the
+coupled pore path remains planned. See `STATUS_NONPERIODIC_BC_2026-11-16.md`
+for the implementation evidence and the changed external reference branch.
+The remaining names below are proposed. Add every MPI-launching entry
 with `LABELS mpi`, a finite timeout and OMP_NUM_THREADS=1 for correctness tests.
 Reconfigure after CMake edits before building new targets. Build/test the
 Python-OFF shared-library configuration too; the frozen ABI consumer must

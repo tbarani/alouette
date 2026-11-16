@@ -16,6 +16,7 @@ add_library(alouette_core
   homogenization/mechanics/IsotropicLaw.cxx
   fft/HeffteBackend.cxx
   fft/RealTransform.cxx
+  fft/DistributedRealTransform.cxx
   io/vti.cxx
   io/pvd.cxx
   io/pvti.cxx

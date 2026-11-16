@@ -28,7 +28,7 @@ research extensions (M3+). Every milestone is checked; do not treat M0–M8 as o
 | Acceleration | **Anderson on `div τ`**, with **global** `MPI_Allreduce` inner products |
 | Thermal | **Steady-state thermal homogenization**, done **before** elasticity (scalar pilot) |
 | Behaviours | **MFront via MGIS**, installed via spack **in M0** (fail early) |
-| Boundary conditions | **Periodic only** |
+| Boundary conditions | **Periodic for the original phase-field/homogenization paths.** User-requested opt-in Cartesian 2D mixed-BC heat/pore extension: `HANDOFF_NONPERIODIC_BC.md`; grid/transforms/steady heat implemented, coupled pore evolution still planned. Existing periodic paths remain unchanged. |
 | Output | **ParaView**: `.vti` / `.pvti` / `.pvd` from M0; scalable I/O path for thousands of cores |
 | Prereqs | **Managed by spack to the maximum extent** |
 | License | **GPL-3.0-or-later** (enacted: `LICENSE` + SPDX headers). FFTW3 (GPLv2+) forces GPL; Kokkos (Apache-2.0) is GPLv3-compatible but not GPLv2, which pins the version |

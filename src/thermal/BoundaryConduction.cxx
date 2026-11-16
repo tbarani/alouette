@@ -124,20 +124,6 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
     }
   }
 
-  // The preconditioner holds the whole box: v1 is serial by the transform, not
-  // by the operator. Refusing here rather than at the first solve keeps the
-  // message at the place where the choice was made.
-  if (grid_.size() > 1) {
-    throw std::invalid_argument(
-        "BoundaryConduction: v1 supports one rank only (got " +
-        std::to_string(grid_.size()) +
-        "). The OPERATOR and the reductions are already y-slab distributed, but "
-        "the preconditioner is fft::RealTransform, which holds the whole box on "
-        "every rank -- the replicated-transform anti-pattern AGENTS.md records "
-        "as the M1 near-miss. docs/HANDOFF_NONPERIODIC_BC.md step 4 lifts this "
-        "refusal when fft::DistributedRealTransform exists.");
-  }
-
   // The basis of an axis is set by its OWN face kind: both faces insulated is
   // the cosine family (its mode 0 is the constant), both Dirichlet is the sine
   // family (which starts at mode 1, so the mixed problem has no zero mode and
@@ -146,8 +132,7 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
                                         : fft::RealBasis::CosineII;
   const fft::RealBasis by = y_dirichlet ? fft::RealBasis::SineII
                                         : fft::RealBasis::CosineII;
-  unit_transform_ = std::make_unique<fft::RealTransform>(
-      grid_.nx(), grid_.ny(), grid_.hx(), grid_.hy(), bx, by);
+  unit_transform_ = std::make_unique<fft::DistributedRealTransform>(grid_, bx, by);
 
   // Zero-fill: `Field` does not promise initialisation, and although every read
   // of the published temperature is behind `has_solution_`, an indeterminate
@@ -158,8 +143,7 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
 }
 
 void BoundaryConduction::set_conductivity(const Field<double>& k) {
-  // Extent first, on the LOCAL shape: every rank has the same local shape, so
-  // this verdict is already uniform.
+  // Extent first, against this rank's LOCAL shape (uneven slabs are allowed).
   const auto shape = k.shape3();
   const auto want = temperature_.shape3();
   bool local_ok = (shape == want);
@@ -249,13 +233,13 @@ void BoundaryConduction::pad_y_slab(const double* slab,
   const int below = (rank == 0) ? MPI_PROC_NULL : rank - 1;
   const int above = (rank == grid_.size() - 1) ? MPI_PROC_NULL : rank + 1;
 
-  // A ring shift, not the naive same-neighbour Sendrecv pairing that is a
+  // A directed shift, not the naive same-neighbour Sendrecv pairing that is a
   // circular wait (measured, in M4's halo code): send DOWN and receive from
   // ABOVE in one call, send UP and receive from BELOW in the other.
-  MPI_Sendrecv(&padded[row * static_cast<std::size_t>(local_ny - 1)], nx,
-               MPI_DOUBLE, below, 0, &padded[row * static_cast<std::size_t>(local_ny)],
+  MPI_Sendrecv(&padded[row], nx,
+               MPI_DOUBLE, below, 0, &padded[row * static_cast<std::size_t>(local_ny + 1)],
                nx, MPI_DOUBLE, above, 0, comm, MPI_STATUS_IGNORE);
-  MPI_Sendrecv(&padded[row], nx, MPI_DOUBLE, above, 0, &padded[0], nx, MPI_DOUBLE,
+  MPI_Sendrecv(&padded[row * static_cast<std::size_t>(local_ny)], nx, MPI_DOUBLE, above, 0, &padded[0], nx, MPI_DOUBLE,
                below, 0, comm, MPI_STATUS_IGNORE);
 }
 
@@ -263,10 +247,14 @@ void BoundaryConduction::apply_operator(const Field<double>& u,
                                         Field<double>& out) const {
   const auto shape = u.shape3();
   const auto want = temperature_.shape3();
-  if (shape != want || out.shape3() != want) {
+  const std::string refusal = core::collective_failure(
+      shape == want && out.shape3() == want && has_k_ &&
+          u.host_data() != out.host_data(),
+      "operator requires matching local slab shapes, conductivity, and distinct buffers",
+      grid_.communicator());
+  if (!refusal.empty()) {
     throw std::invalid_argument(
-        "BoundaryConduction::apply_operator: a field does not match this "
-        "solver's local slab shape");
+        "BoundaryConduction::apply_operator: " + refusal);
   }
   if (!has_k_) {
     throw std::invalid_argument(
@@ -490,27 +478,14 @@ void BoundaryConduction::assemble_right_hand_side(Field<double>& rhs) const {
 }
 
 int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
-  if (!has_k_ || !has_source_) {
-    throw std::invalid_argument(
-        "BoundaryConduction::solve: both set_conductivity and set_source must "
-        "be called first");
+  const std::string refusal = core::collective_failure(
+      has_k_ && has_source_ && max_iter >= 1 && std::isfinite(rtol) && rtol >= 0.0 &&
+          std::isfinite(atol) && atol > 0.0,
+      "solve requires conductivity, source, max_iter >= 1, finite rtol >= 0 and atol > 0",
+      grid_.communicator());
+  if (!refusal.empty()) {
+    throw std::invalid_argument("BoundaryConduction::solve: " + refusal);
   }
-  if (max_iter < 1) {
-    throw std::invalid_argument("BoundaryConduction::solve: max_iter must be >= 1, got " +
-                                std::to_string(max_iter));
-  }
-  if (!std::isfinite(rtol) || rtol < 0.0) {
-    throw std::invalid_argument(
-        "BoundaryConduction::solve: rtol must be finite and >= 0, got " +
-        std::to_string(rtol));
-  }
-  if (!std::isfinite(atol) || atol <= 0.0) {
-    throw std::invalid_argument(
-        "BoundaryConduction::solve: atol must be finite and > 0 (it is the "
-        "floor that keeps a legitimately tiny right-hand side from dividing by "
-        "itself), got " + std::to_string(atol));
-  }
-
   // The frozen reference conductivity: the MIDPOINT of the GLOBALLY reduced
   // extremes (a per-rank midpoint would make the preconditioner rank-dependent,
   // which is a rank-dependent answer waiting to happen). Midpoint because it
@@ -592,7 +567,7 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
     return 0;
   }
 
-  unit_transform_->apply_inverse(r, z, 0.0, k0_);
+  unit_transform_->apply_inverse(r.host_data(), z.host_data(), 0.0, k0_);
   double rz = weighted_inner(r, z);
   std::copy(z.host_data(), z.host_data() + n, p.host_data());
 
@@ -623,7 +598,7 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
       rv[c] -= alpha * apv[c];
     }
 
-    unit_transform_->apply_inverse(r, z, 0.0, k0_);
+    unit_transform_->apply_inverse(r.host_data(), z.host_data(), 0.0, k0_);
     const double rz_new = weighted_inner(r, z);
     if (!std::isfinite(rz_new)) {
       throw std::runtime_error(
@@ -666,7 +641,7 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
       // The recursion has drifted off the true residual: rebuild r from the true
       // one and carry on. Returning the drifted number would report a residual
       // the answer does not actually have.
-      unit_transform_->apply_inverse(r, z, 0.0, k0_);
+      unit_transform_->apply_inverse(r.host_data(), z.host_data(), 0.0, k0_);
       rz = weighted_inner(r, z);
       std::copy(z.host_data(), z.host_data() + n, p.host_data());
     }
