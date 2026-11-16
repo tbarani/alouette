@@ -671,7 +671,9 @@ open versus closed.
   the backend's unnormalised forward transform). Verified exact, ratio 1.00000, on single
   periodic modes. The old generated `lyapunov` used a *periodic central difference*, which is
   O(dx²) and carried a wrap-around seam; that is gone, and with it the global gather
-  (`lyapunov()` is now one `MPI_Allreduce`, no O(N) copy). Consequence to remember: an exact
+  (`lyapunov()` is now one packed `MPI_Allreduce` of the bulk and gradient scalars, no
+  O(N) copy; the local sums remain serial so the last bits do not depend on the thread
+  count). Consequence to remember: an exact
   periodic gradient sees a seam for a non-periodic IC. PFHub BM1's IC is not periodic on
   [0,200]² (cos(0.105x) completes 3.34 periods), so its F0 is seam-dominated; the seam vanishes
   after one step, so F(t) is unaffected.

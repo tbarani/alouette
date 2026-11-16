@@ -680,10 +680,16 @@ double StabilizedSemiImplicit::lyapunov() const {
     }
   }
 
-  double bulk = 0.0;
-  double grad = 0.0;
-  MPI_Allreduce(&local_bulk, &bulk, 1, MPI_DOUBLE, MPI_SUM, comm);
-  MPI_Allreduce(&local_grad, &grad, 1, MPI_DOUBLE, MPI_SUM, comm);
+  // ONE packed reduction for the two independent scalars. MPI_SUM is applied
+  // per element, so each value is bitwise identical to the old separate
+  // reductions; the collective count drops from two to one. The local sums stay
+  // serial on purpose (a parallel reduction would change the last bits; the
+  // reproducibility policy is stated in the audit note).
+  double local[2] = {local_bulk, local_grad};
+  double global[2] = {0.0, 0.0};
+  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double bulk = global[0];
+  const double grad = global[1];
 
   const double dV = grid_.dx * grid_.dy * grid_.dz;
   const double cells =
