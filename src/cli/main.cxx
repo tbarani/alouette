@@ -57,7 +57,11 @@ void usage() {
                "  alouette pore_migration_run --params <json> [--steps N] "
                "[--dt dt] [--substeps n]\n"
                "                              [--out dir] [--snapshot-every "
-               "N]\n");
+               "N]\n"
+                "  alouette boundary_pore_run [--nx N] [--ny N] [--lx m] "
+                "[--ly m] [--steps N] [--dt s]\n"
+                "                              [--out dir] [--snapshot-every "
+                "N] [--checkpoint f] [--restart f]\n");
 }
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
@@ -200,6 +204,8 @@ int fission_gas_run_main(int argc, char** argv);
 // The pore-migration driver follows the same pattern
 // (cli/pore_migration_run.cxx, docs/DESIGN_PORE_MIGRATION.md section 10, M-c).
 int pore_migration_run_main(int argc, char** argv);
+// The mixed-boundary pore driver (cli/boundary_pore_run.cxx, BC step 8).
+int boundary_pore_run_main(int argc, char** argv);
 
 /**
  * \brief CLI entry point: parse the subcommand and arguments, then run.
@@ -216,6 +222,9 @@ int main(int argc, char** argv) {
   }
   if (argc > 1 && std::string(argv[1]) == "pore_migration_run") {
     return pore_migration_run_main(argc, argv);
+  }
+  if (argc > 1 && std::string(argv[1]) == "boundary_pore_run") {
+    return boundary_pore_run_main(argc, argv);
   }
   alouette::Runtime::init(argc, argv);
 

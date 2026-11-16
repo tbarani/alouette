@@ -1888,3 +1888,35 @@ add_test(NAME bc.pore_io_mpi
   COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore> io
           bc_pore_io_mpi ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh)
 set_tests_properties(bc.pore_io_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
+
+# Step-8 first slice: the new path's own CLI command. The run writes frames and
+# a checkpoint; the verify entry checks the frames with the real VTK reader and
+# the restart entry continues from the checkpoint (fixture-ordered).
+add_test(NAME bc.pore_cli
+  COMMAND $<TARGET_FILE:alouette> boundary_pore_run --nx 12 --ny 16
+          --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 2 --dt 1e-10
+          --snapshot-every 1 --out bc_pore_cli_out
+          --checkpoint bc_pore_cli_out/ckpt.h5)
+set_tests_properties(bc.pore_cli PROPERTIES TIMEOUT 300
+  FIXTURES_SETUP bc_pore_cli_out)
+add_test(NAME bc.pore_cli_verify
+  COMMAND ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_out)
+set_tests_properties(bc.pore_cli_verify PROPERTIES TIMEOUT 120
+  FIXTURES_REQUIRED bc_pore_cli_out)
+add_test(NAME bc.pore_cli_restart
+  COMMAND $<TARGET_FILE:alouette> boundary_pore_run --nx 12 --ny 16
+          --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 1 --dt 1e-10
+          --snapshot-every 1 --out bc_pore_cli_restart_out
+          --restart bc_pore_cli_out/ckpt.h5)
+set_tests_properties(bc.pore_cli_restart PROPERTIES TIMEOUT 300
+  FIXTURES_REQUIRED bc_pore_cli_out)
+add_test(NAME bc.pore_cli_mpi
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:alouette> boundary_pore_run
+          --nx 12 --ny 16 --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 2
+          --dt 1e-10 --snapshot-every 1 --out bc_pore_cli_mpi_out)
+set_tests_properties(bc.pore_cli_mpi PROPERTIES TIMEOUT 300 LABELS mpi
+  FIXTURES_SETUP bc_pore_cli_mpi_out)
+add_test(NAME bc.pore_cli_mpi_verify
+  COMMAND ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_mpi_out)
+set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
+  FIXTURES_REQUIRED bc_pore_cli_mpi_out)

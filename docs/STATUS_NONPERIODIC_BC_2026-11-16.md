@@ -40,7 +40,7 @@ passed.
 | Distributed real transforms and reference inverse | Implemented in the working tree: complete x rows → Alltoallv → complete y columns; global mode offsets; inverse reverses the sequence |
 | Distributed conduction | Implemented in the working tree: uneven y slabs, non-wrapping halos, distributed PCG preconditioner; the old one-rank refusal is removed |
 | Boundary-aware phase/potential residuals and coupled accepted histories | **v1 implemented and step-6 gated** as transactional `time::BoundaryPoreSolver` (audited phi→T→psi schedule; lagged phase source, SPD mass-plus-FV phase/potential solves, `BoundaryConduction` heat); `bc.pore_driver{,_mpi}` and `bc.pore_rank_invariance_{2,3,4}` green. Newton-equivalence to SLOTH is NOT claimed; steps 7–8 remain |
-| New-path restart, ParaView, Python/CLI/example | **First slice implemented**: cell-centred `OutputGrid` overload, `OutputSeries` frames, and a distinct `pore_migration_mixed_bc_v1` checkpoint with full state+histories (`bc.pore_io{,_mpi}` green, real VTK reader). CLI/Python bindings for the new path remain |
+| New-path restart, ParaView, CLI | **Implemented**: cell-centred `OutputGrid` overload, `OutputSeries` frames, distinct `pore_migration_mixed_bc_v1` checkpoint with full state+histories, and the `boundary_pore_run` CLI command (`bc.pore_io{,_mpi}`, `bc.pore_cli{,_verify,_restart,_mpi,_mpi_verify}` green, real VTK reader). Python bindings for the new path remain |
 | Test5 trajectory, convergence and migration-rate validation | **Not established** |
 | Performance-optimal MPI/OpenMP configuration for the new solver | **Not measured**; old periodic-case timings do not transfer |
 
@@ -145,8 +145,18 @@ potential solve no longer promotes the trial `phi`.
   of an identity mismatch (different `dt`) before mutation. Focused `bc.*`
   **17/17**, Doxygen warning-clean.
 
-Not in this slice: CLI command, Python bindings, diagnostics arrays in frames,
-and performance measurement for the new path.
+- `boundary_pore_run` (src/cli/boundary_pore_run.cxx) is the new path's own
+  command: flags for grid/geometry/SI loading (`--temp`, `--gradt`, midpoint-
+  referenced ends), steps/dt, snapshots, checkpoint/restart and solver controls;
+  it builds the test5 half-pore on the reflecting right wall, the midpoint-
+  referenced linear `T`, `psi = psi_eq(T)`, writes `phi/T/psi/rho` frames, and
+  prints per-step residuals, latent heat, heat balance and potential budget.
+  Gates `bc.pore_cli`, `bc.pore_cli_verify`, `bc.pore_cli_restart`,
+  `bc.pore_cli_mpi`, `bc.pore_cli_mpi_verify` all green; focused `bc.*`
+  **22/22**, Doxygen warning-clean.
+
+Not in this slice: Python bindings for the new path, diagnostics arrays inside
+frames, and performance measurement.
 
 ### Final verification (2026-11-16)
 
