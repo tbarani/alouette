@@ -171,9 +171,11 @@ stylistic.
   schemes: `AdamsBashforthMoulton` derives from `StabilizedSemiImplicit` and overrides only
   `apply_update`, so a base pointer is fully functional, and a validated factory hides the
   C++ hierarchy. An unknown `scheme` is refused up front (same pattern as unknown models).
-  Methods: `field(a)` (live view), `set_field(a, u)`, `gather(a)`, `step()`, `advance(h, t)`,
+  Methods: `field(a)` (live view), `set_field(a, u)`, `set_field_local(a, u)`,
+  `gather(a)`, `step()`, `advance(h, t)`,
   `time` / `dt` / `set_dt` / `set_substeps`, `lyapunov()`, `save_checkpoint(path)` /
-  `load_checkpoint(path)`, `n_fields()`, and the local-slab origin/extent for advanced use.
+  `load_checkpoint(path)`, `n_fields()`, `workload_report()`, and the local-slab
+  origin/extent for advanced use.
 - `model.derived_field(name, solver)` → a fresh owned array of the local slab (`"mu"`, `"c"`
   on grand-potential models), `None` when the model does not answer to the name. The C++
   `return false` contract, mapped to Python's "not provided" rather than an exception,

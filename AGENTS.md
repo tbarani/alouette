@@ -1006,6 +1006,12 @@ Rules that cost time when missed:
   `(lnz, lny, lnx)` slab. Its index/shape validation and `gather`'s index/root-allocation
   preflight are coordinated collectives: a rank-local error refuses on every rank instead
   of stranding peers. `gather` still needs root's global-memory allocation.
+- **Workload preflight.** `solver.workload_report()` (C++ and Python) and
+  `phase_field_run --report`/`--report-only` print the source-derived solver-owned buffer
+  bytes and per-step transform counts. It is not a dry run: the solver has already
+  allocated those buffers. It excludes heFFTe workspace, MPI buffers, allocator overhead,
+  output/checkpoint staging and model-owned storage; see
+  `docs/DESIGN_WORKLOAD_REPORT.md`.
 - **`finalize()` is strict** (refuses while any Solver/OutputSeries/view is alive; drop
   them first). The atexit hook finalises only when nothing is live and warns otherwise.
   `init -> finalize -> init` after an OWNED teardown REFUSES with a clear exception

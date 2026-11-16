@@ -56,6 +56,10 @@ void usage(FILE* stream = stderr) {
                "            --checkpoint-every N      (write every N steps)\n"
                "            --fft c2c|r2c             (transform kind, default "
                "r2c)\n"
+               "            --report                  (print the solver "
+               "workload/memory report)\n"
+               "            --report-only             (print it and exit "
+               "before output)\n"
                "\n"
                "other commands:\n"
                "  alouette fission_gas_run --params <json> [--steps N] [--dt "
@@ -264,6 +268,10 @@ int main(int argc, char** argv) {
   }
   alouette::Runtime::init(argc, argv);
 
+  // Internal control-flow marker for --report-only: unwinding destroys the
+  // solver (and its Kokkos views) before the finalize below.
+  struct ReportOnlyExit {};
+
   int rc = 0;
   try {
     std::string command;
@@ -278,6 +286,8 @@ int main(int argc, char** argv) {
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
+    bool report = false;
+    bool report_only = false;
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -313,6 +323,10 @@ int main(int argc, char** argv) {
         checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
+      } else if (arg == "--report") {
+        report = true;
+      } else if (arg == "--report-only") {
+        report_only = true;
       } else {
         // A10 (the 2026-11-09 audit): an unmatched argument used to be
         // skipped, so a typo silently changed the meaning of a run. The
@@ -401,6 +415,31 @@ int main(int argc, char** argv) {
       initialization = init_from_spec(solver, spec, seed);
     }
 
+    // Source-derived preflight (docs/DESIGN_WORKLOAD_REPORT.md). Every rank
+    // computes its own report; the local buffer totals are reduced so rank 0
+    // can show the per-rank spread instead of presenting rank 0's slab as the
+    // whole job. This is NOT a dry run: the solver has already allocated its
+    // buffers, which is exactly what the report describes.
+    alouette::SolverWorkload workload;
+    unsigned long long local_report_bytes = 0;
+    unsigned long long min_report_bytes = 0;
+    unsigned long long max_report_bytes = 0;
+    unsigned long long sum_report_bytes = 0;
+    int report_ranks = 1;
+    if (report || report_only) {
+      workload = solver.workload_report();
+      local_report_bytes =
+          static_cast<unsigned long long>(workload.total_bytes());
+      MPI_Comm report_comm = reinterpret_cast<MPI_Comm>(solver.mpi_comm());
+      MPI_Comm_size(report_comm, &report_ranks);
+      MPI_Allreduce(&local_report_bytes, &min_report_bytes, 1,
+                    MPI_UNSIGNED_LONG_LONG, MPI_MIN, report_comm);
+      MPI_Allreduce(&local_report_bytes, &max_report_bytes, 1,
+                    MPI_UNSIGNED_LONG_LONG, MPI_MAX, report_comm);
+      MPI_Allreduce(&local_report_bytes, &sum_report_bytes, 1,
+                    MPI_UNSIGNED_LONG_LONG, MPI_SUM, report_comm);
+    }
+
     // Rank 0 reports. Everything below is a diagnostic over GLOBAL reductions,
     // so without this guard every rank prints the SAME numbers and the output
     // is duplicated np times -- unusable for anything that parses it, and
@@ -427,6 +466,21 @@ int main(int argc, char** argv) {
                       "(explicit legacy override)\n");
         }
       }
+      if (report || report_only) {
+        std::printf("%s", alouette::format_workload_report(workload).c_str());
+        std::printf("  across %d rank(s): local solver buffers min=%llu "
+                    "max=%llu sum=%llu bytes\n", report_ranks,
+                    min_report_bytes, max_report_bytes, sum_report_bytes);
+      }
+    }
+
+    if (report_only) {
+      // A preflight is not a run: no output directory, no manifest, no step.
+      // The solver construction above is the allocation the report describes,
+      // so this is deliberately not advertised as allocation-free. Throw to
+      // leave the scope: the solver's Kokkos views must be destroyed BEFORE
+      // Runtime::finalize(), which the catch below guarantees.
+      throw ReportOnlyExit{};
     }
 
     // ONE series with every field in one frame: that is the whole point of the
@@ -564,6 +618,10 @@ int main(int argc, char** argv) {
     run_context["status"] = "completed";
     run_context["completed_steps"] = completed_steps;
     solver.write_run_manifest(manifest_path, run_context.dump());
+  } catch (const ReportOnlyExit&) {
+    // --report-only: the solver and model have been destroyed by unwinding.
+    // The finalize below is now safe.
+    rc = 0;
   } catch (const std::invalid_argument& e) {
     // A10 (the 2026-11-09 audit): a usage or configuration error is exit 2
     // with the usage text, matching fission_gas_run's contract, rather than

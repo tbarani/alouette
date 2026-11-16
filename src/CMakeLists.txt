@@ -25,6 +25,7 @@ add_library(alouette_core
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
   time/StabilizedSemiImplicit.cxx
+  time/WorkloadReport.cxx
   models/ThermalPhaseField.cxx
   models/PhysicsIdentity.cxx
   models/PoreMigration.cxx

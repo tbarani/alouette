@@ -54,6 +54,11 @@ The [CLI usability contract](DESIGN_CLI_CONTRACT.md) records shared strict numer
 parsing, no-runtime help/version, README corrections and the separately deferred
 allocation-free preflight/dry-run work.
 
+The [workload report contract](DESIGN_WORKLOAD_REPORT.md) records the source-derived
+per-solver storage and transform accounting, its C++/Python/CLI surface, the costs it
+deliberately excludes (heFFTe workspace, MPI, allocator, output staging, model storage)
+and the predicted-versus-measured peak-RSS gate.
+
 Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
 SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,
 `\author Tommaso Barani`). The design rationale lives in the `docs/` notes mapped in

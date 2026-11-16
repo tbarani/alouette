@@ -341,6 +341,29 @@ expect_raises(RuntimeError, lambda: solver.gather(7),
               "gather(7) raises the coordinated RuntimeError",
               ("index 7", "out of range"))
 
+# --- 9b. the source-derived workload report ---------------------------------
+_report = solver.workload_report()
+check(_report["schema"] == "alouette-solver-workload",
+      "workload_report names its schema")
+check(_report["fields"] == 1 and _report["needs_gradients"] is False,
+      "workload_report describes the spinodal model")
+check(_report["local_real_cells"] == NX * NY,
+      "workload_report reports this rank's real cells")
+check(_report["local_spectral_modes"] == (NX // 2 + 1) * NY,
+      "workload_report reports the r2c half spectrum")
+check(_report["transforms_per_step"] == 4,
+      "workload_report counts the four base transforms")
+check(_report["bytes"]["total"] ==
+      _report["bytes"]["state_real"] + _report["bytes"]["state_spectral"] +
+      _report["bytes"]["shared_spectral"] + _report["bytes"]["derivatives"] +
+      _report["bytes"]["flux"] + _report["bytes"]["scheme_history"],
+      "workload_report total is the sum of its byte categories")
+check(_report["excluded"] and
+      "heffte_plan_and_workspace" in _report["excluded"],
+      "workload_report names the excluded costs")
+check(solver.workload_report() == _report,
+      "workload_report is deterministic")
+
 # --- 10. keep_alive: the solver keeps its model alive -----------------------
 m2 = alouette.Model("spinodal_ch")
 s2 = alouette.Solver(grid, m2, dt=DT)

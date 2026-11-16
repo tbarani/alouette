@@ -73,6 +73,15 @@ add_dependencies(test_run_manifest alouette_core)
 add_test(NAME io.run_manifest COMMAND test_run_manifest)
 set_tests_properties(io.run_manifest PROPERTIES TIMEOUT 120)
 
+# Source-derived workload/memory accounting, plus the predicted-vs-measured
+# peak-RSS gate. Serial: the worker processes are fresh singleton execs, not
+# mpirun ranks.
+add_executable(test_workload_report test_workload_report.cxx)
+target_link_libraries(test_workload_report PRIVATE alouette_core)
+add_dependencies(test_workload_report alouette_core)
+add_test(NAME solver.workload_report COMMAND test_workload_report)
+set_tests_properties(solver.workload_report PROPERTIES TIMEOUT 180)
+
 # --- M1 phase-field gates ---------------------------------------------------
 
 function(alouette_add_pf_test tname)
@@ -1170,6 +1179,15 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_reproduction.py
             $<TARGET_FILE:alouette>)
   set_tests_properties(m8.cli_reproduction PROPERTIES TIMEOUT 300)
+
+  # The CLI workload preflight: `--report-only` is byte-reproducible and
+  # writes no output; `--report` keeps the accounting during a real run. The
+  # CLI path is argv[1]. The numerical accounting is solver.workload_report.
+  add_test(NAME cli.workload_report
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_workload_report.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(cli.workload_report PROPERTIES TIMEOUT 120)
 
   # M8.2 gate 4: np-invariance of set_field/gather/lyapunov from Python.
   # ctest gives no ordering guarantee, so the np=1 entry is a FIXTURE that

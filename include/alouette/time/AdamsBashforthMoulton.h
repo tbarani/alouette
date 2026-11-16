@@ -155,6 +155,17 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
   /** \brief Drop history only after a successful explicitly permitted restart. */
   void reset_checkpoint_history() noexcept override;
   /**
+   * \brief Bytes in the pre-allocated Nhat history and the u^n copy.
+   *
+   * Both are spectral and per field, so the base solver's four-buffers-per-
+   * field accounting does not see them. The slots are allocated at
+   * construction and never resized, which is why this is a constant for a
+   * given solver.
+   *
+   * \return The scheme-owned bytes.
+   */
+  std::size_t scheme_history_bytes() const override;
+  /**
    * \brief One Adams-Bashforth predictor plus optional Adams-Moulton
    *        corrector iterations.
    *

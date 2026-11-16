@@ -119,6 +119,19 @@ void AdamsBashforthMoulton::reset_checkpoint_history() noexcept {
   last_h_ = -1.0;
 }
 
+std::size_t AdamsBashforthMoulton::scheme_history_bytes() const {
+  std::size_t bytes = 0;
+  for (const auto& per_field : hist_) {
+    for (const auto& entry : per_field) {
+      bytes += entry.size() * sizeof(std::complex<double>);
+    }
+  }
+  for (const auto& entry : un_) {
+    bytes += entry.size() * sizeof(std::complex<double>);
+  }
+  return bytes;
+}
+
 void AdamsBashforthMoulton::apply_update(double h, double t) {
   const int nf = n_fields();
   // un_, hist_, uhat_, nhat_ and Lhat_ are all SPECTRAL: outbox extents

@@ -327,6 +327,66 @@ void set_field_local(PySolver& solver, int a, py::array_t<double> u) {
   }
 }
 
+/**
+ * \brief Convert the solver's source-derived workload report to a dict.
+ *
+ * The dict mirrors `alouette::SolverWorkload`: configuration facts, this
+ * rank's decomposition, solver-owned bytes by category, and transform counts
+ * per advance and per step. It is a preflight report, not a timing: the same
+ * configuration produces the same values on every run.
+ *
+ * \param solver The Python solver wrapper.
+ * \return A dict with `schema`, `schema_version`, the scalar facts, `bytes`,
+ *         `transforms_per_advance`, `transforms_per_step` and `excluded`.
+ */
+py::dict workload_report_dict(const PySolver& solver) {
+  const alouette::SolverWorkload report = solver.solver().workload_report();
+  py::dict bytes;
+  bytes["state_real"] = report.state_real_bytes;
+  bytes["state_spectral"] = report.state_spectral_bytes;
+  bytes["shared_spectral"] = report.shared_spectral_bytes;
+  bytes["derivatives"] = report.derivative_bytes;
+  bytes["flux"] = report.flux_bytes;
+  bytes["scheme_history"] = report.scheme_history_bytes;
+  bytes["total"] = report.total_bytes();
+
+  py::dict transforms;
+  transforms["state_forward"] = report.state_forward;
+  transforms["band_limit_inverse"] = report.band_limit_inverse;
+  transforms["nonlinear_forward"] = report.nonlinear_forward;
+  transforms["state_inverse"] = report.state_inverse;
+  transforms["derivative_inverse"] = report.derivative_inverse;
+  transforms["flux_forward"] = report.flux_forward;
+  transforms["total"] = report.transforms_per_advance();
+
+  py::list excluded;
+  for (const char* name : {"heffte_plan_and_workspace", "mpi_buffers",
+                           "allocator_overhead",
+                           "output_and_checkpoint_staging",
+                           "model_owned_storage"}) {
+    excluded.append(name);
+  }
+
+  py::dict result;
+  result["schema"] = "alouette-solver-workload";
+  result["schema_version"] = 1;
+  result["scheme"] = report.scheme;
+  result["fields"] = report.n_fields;
+  result["derivative_dim"] = report.derivative_dim;
+  result["needs_gradients"] = report.needs_gradients;
+  result["flux_fields"] = report.flux_fields;
+  result["substeps"] = report.substeps;
+  result["corrector_steps"] = report.corrector_steps;
+  result["global_cells"] = report.global_cells;
+  result["local_real_cells"] = report.local_real_cells;
+  result["local_spectral_modes"] = report.local_spectral_modes;
+  result["bytes"] = bytes;
+  result["transforms_per_advance"] = transforms;
+  result["transforms_per_step"] = report.transforms_per_step();
+  result["excluded"] = excluded;
+  return result;
+}
+
 }  // namespace
 
 /**
@@ -434,8 +494,8 @@ void register_py_solver(py::module_& m) {
            // test depended on it.)
            py::keep_alive<1, 3>(),
            "Construct a solver. dt must be > 0. scheme is 'stabilized' "
-           "(default) or 'abm'; fft is 'c2c' (default, full complex "
-           "spectrum) or 'r2c' (Hermitian half spectrum along x). The model "
+           "(default) or 'abm'; fft is 'r2c' (default, Hermitian half "
+           "spectrum along x) or 'c2c' (full complex spectrum). The model "
            "must outlive the solver (enforced by keep_alive).");
 }
 
@@ -479,6 +539,12 @@ void bind_solver(py::module_& m) {
       .def("local_x0", [](const PySolver& s) { return s.solver().local_x0(); })
       .def("local_y0", [](const PySolver& s) { return s.solver().local_y0(); })
       .def("local_z0", [](const PySolver& s) { return s.solver().local_z0(); })
+      .def("workload_report", &workload_report_dict,
+           "Source-derived, reproducible accounting of this solver's OWN "
+           "storage and transforms, as a dict. Per-rank fields describe this "
+           "rank. It is a preflight, not a timing. Excludes heFFTe "
+           "plans/workspace, MPI buffers, allocator overhead, "
+           "output/checkpoint staging and model-owned storage.")
       // -- field access --------------------------------------------------
       .def("field", &field_view, py::arg("a"),
            py::keep_alive<0, 1>(),  // the view (return) keeps self (solver) alive

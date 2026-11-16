@@ -55,9 +55,12 @@ limits described in [DESIGN_RUN_MANIFEST.md](DESIGN_RUN_MANIFEST.md). Extra
 arguments are not silently ignored just because `--help`/`--version` appears.
 Unknown/missing command forms other than the no-argument help request exit 2.
 
-There is **no `--dry-run` yet**. Constructing a real solver and calling it a dry run
-would still create FFT plans/field buffers; an allocation-free preflight needs a
-separate validated resource/configuration contract.
+There is **no `--dry-run` yet**. `phase_field_run --report` / `--report-only`
+print the source-derived solver-owned workload and memory accounting
+([DESIGN_WORKLOAD_REPORT.md](DESIGN_WORKLOAD_REPORT.md)), but they construct the
+real solver: that is a measured preflight, not an allocation-free dry run. An
+allocation-free preflight needs a separate validated resource/configuration
+contract.
 
 ## README corrections and gates
 

@@ -235,6 +235,55 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 
 StabilizedSemiImplicit::~StabilizedSemiImplicit() = default;
 
+SolverWorkload StabilizedSemiImplicit::workload_report() const {
+  SolverWorkload report;
+  const CheckpointIntegration integration = integration_metadata();
+  report.scheme = integration.scheme;
+  report.corrector_steps = integration.corrector_steps;
+  report.substeps = (substeps_ > 0) ? substeps_ : 1;
+  report.n_fields = n_fields();
+  report.derivative_dim = derivs_.dim;
+  report.needs_gradients = need_derivs_;
+  for (int a = 0; a < report.n_fields; ++a) {
+    if (model_->has_flux(a)) {
+      ++report.flux_fields;
+    }
+  }
+  report.global_cells = static_cast<std::size_t>(grid_.Nx) *
+                        static_cast<std::size_t>(grid_.Ny) *
+                        static_cast<std::size_t>(grid_.Nz);
+  // The constructor guarantees at least one field, and every field has the
+  // same extents; reading the first one is the actual allocation, not a
+  // re-derivation from the grid.
+  report.local_real_cells = u_.front().size();
+  report.local_spectral_modes = uhat_.front().size();
+  const std::size_t real_bytes =
+      report.local_real_cells * sizeof(double);
+  const std::size_t spectral_bytes =
+      report.local_spectral_modes * sizeof(std::complex<double>);
+  const std::size_t nf = static_cast<std::size_t>(report.n_fields);
+  report.state_real_bytes = 4 * nf * real_bytes;
+  report.state_spectral_bytes = 4 * nf * spectral_bytes;
+  report.shared_spectral_bytes = 2 * spectral_bytes;
+  report.derivative_bytes = (grad_.size() + lap_.size()) * real_bytes;
+  report.flux_bytes = flux_.size() * real_bytes;
+  report.scheme_history_bytes = scheme_history_bytes();
+
+  // One advance(): state forward, band-limited inverse, nonlinear forward,
+  // state inverse, plus the derivative and flux transforms the model asked
+  // for. A corrector iteration repeats the whole advance, so the per-step
+  // total multiplies by (1 + corrector_steps); step() multiplies by substeps.
+  report.state_forward = nf;
+  report.band_limit_inverse = nf;
+  report.nonlinear_forward = nf;
+  report.state_inverse = nf;
+  report.derivative_inverse =
+      need_derivs_ ? nf * static_cast<std::size_t>(derivs_.dim + 1) : 0;
+  report.flux_forward = static_cast<std::size_t>(report.flux_fields) *
+                        static_cast<std::size_t>(derivs_.dim);
+  return report;
+}
+
 ConstFields StabilizedSemiImplicit::ubl_view() const {
   ConstFields v;
   v.reserve(ubl_.size());

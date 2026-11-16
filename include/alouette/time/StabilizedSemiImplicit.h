@@ -12,6 +12,7 @@
 #include "alouette/fft/FftBackend.h"
 #include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
+#include "alouette/time/WorkloadReport.h"
 
 #include <complex>
 #include <memory>
@@ -194,6 +195,21 @@ class StabilizedSemiImplicit {
    * \return substeps_ >= 1; 1 means substepping is off.
    */
   int substeps() const { return substeps_; }
+
+  /**
+   * \brief Source-derived storage and transform accounting for THIS solver.
+   *
+   * The report is a preflight, not a timing measurement: it reads the actual
+   * buffer extents the constructor allocated and the model's declared
+   * capabilities, so it is reproducible and allocates no solver buffers. It
+   * covers the solver's own Field storage and transform counts only; heFFTe
+   * plans/workspace, MPI buffers, allocator overhead, output/checkpoint
+   * staging and model-owned storage are explicitly excluded. See
+   * `WorkloadReport.h` and `docs/DESIGN_WORKLOAD_REPORT.md`.
+   *
+   * \return The report; per-rank fields describe this rank.
+   */
+  SolverWorkload workload_report() const;
 
   /**
    * \brief Mutable access to field `a`, in this rank's local slab.
@@ -389,6 +405,19 @@ class StabilizedSemiImplicit {
  protected:
   /** \brief Reset omitted multistep history after a successful permitted restart. */
   virtual void reset_checkpoint_history() noexcept;
+
+  /**
+   * \brief Bytes the scheme itself allocated beyond the base solver buffers.
+   *
+   * The base scheme has no history, so this is zero. `AdamsBashforthMoulton`
+   * overrides it with its pre-allocated Nhat history and `u^n` copy, which are
+   * spectral and therefore not visible in the base's four-buffers-per-field
+   * accounting.
+   *
+   * \return The scheme-owned bytes.
+   */
+  virtual std::size_t scheme_history_bytes() const { return 0; }
+
   // ---- scheme hook -------------------------------------------------------
   /**
    * \brief Turn the current uhat_ (u^n) and nhat_ (N^n) into the next uhat_.
