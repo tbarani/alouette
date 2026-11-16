@@ -236,6 +236,21 @@ foreach(np 1 3 4)
     LABELS mpi)
 endforeach()
 
+# Gate 4b: the two-axis .pvti. np=8 > Nz=4 forces the y/z split; the writer
+# does two sequential face exchanges (z, then y, with the corner arriving with
+# the second) and the real VTK reader is the gate. --oversubscribe because this
+# box has 4 physical cores.
+add_executable(test_m2_pvti_multiaxis test_m2_pvti_multiaxis.cxx)
+target_link_libraries(test_m2_pvti_multiaxis PRIVATE alouette_core)
+add_dependencies(test_m2_pvti_multiaxis alouette_core)
+add_test(NAME m2.pvti_multiaxis_np8
+         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+                 $<TARGET_FILE:test_m2_pvti_multiaxis>
+                 ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh
+                 out_pvti_multiaxis_np8)
+set_tests_properties(m2.pvti_multiaxis_np8 PROPERTIES TIMEOUT 300
+  LABELS mpi)
+
 # Gate 3: strong scaling. The test is its own driver (it shells out to mpirun
 # for each rank count), so ctest must NOT wrap it in mpirun.
 add_executable(test_m2_strong_scale test_m2_strong_scale.cxx)

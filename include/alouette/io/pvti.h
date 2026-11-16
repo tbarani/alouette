@@ -120,9 +120,10 @@ void write_pvti_3d(const std::string& path,
  * \param mpi_comm     Opaque communicator (see Runtime::mpi_comm).
  * \throws std::invalid_argument If `fields` is empty, a field pointer is null,
  *         this rank owns no cells, the fields do not share one shape, an idle
- *         rank is present, or the decomposition splits BOTH y and z (this
- *         writer's one-layer halo assumes a single split axis -- see
- *         docs/HEFFTE_LIMITATION.md).
+ *         rank is present, or the gathered boxes are not a Cartesian y/z grid
+ *         (the shared-layer exchange would leave a hole). A two-axis split is
+ *         supported: the writer does two sequential face exchanges, z first and
+ *         then y, so the corner element arrives with the second.
  * \throws std::runtime_error If the box or halo exchange fails, or a piece
  *         cannot be written.
  */

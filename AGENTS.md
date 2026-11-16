@@ -156,8 +156,8 @@ and the MGIS tree — re-run after the port for the first time — is **249/249*
 
 Never claim the ≥1024-rank weak-scaling check or GPU support. There is no GPU here and only 4
 physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run is still
-capped at `min(Nx, Ny)` and a two-axis run cannot yet write `.pvti`
-(`docs/HEFFTE_LIMITATION.md`).
+capped at `min(Nx, Ny)`; a two-axis 3D run writes `.pvti` (two sequential face
+exchanges, pinned by `m2.pvti_multiaxis_np8`; `docs/HEFFTE_LIMITATION.md`).
 
 ### The two bugs that cost the most, and the pattern behind them
 
@@ -799,13 +799,12 @@ unbounded line: ~300 MB of text for 256³). Full evidence in `include/alouette/i
   this; the recorded `Source` must be a bare filename (VTK resolves it relative to the `.pvti`).
   Note the consequence: the piece files **overlap**, so anything that concatenates them
   double-counts the shared row.
-- **The writer REFUSES a two-axis decomposition.** It walks a linear rank chain and extends by
-  one layer along the single split axis; a two-axis piece needs the shared layer in both
-  directions *and* the corner element. Until that exchange is generalised, an `np > Nz` run
-  computes correctly but cannot be written to `.pvti`; it throws rather than emitting a mosaic
-  with a hole. The fix is two sequential face exchanges (extend in z, then in y; the corner
-  arrives with the second), with neighbours derived from the gathered box list rather than from
-  `rank ± 1`.
+- **The writer supports a two-axis decomposition.** It does two sequential face exchanges:
+  z first, then y; the y exchange carries the z halo, so the corner element arrives with the
+  second. Neighbours come from the gathered box list, not `rank ± 1`; a non-Cartesian box
+  list is refused rather than written with a hole. VTK requires the shared layer on every
+  split axis, so the pieces overlap in both y and z; concatenating them double-counts the
+  shared planes. Pinned by `m2.pvti_multiaxis_np8` (32x32x4, np=8, real VTK reader).
 - **`.vti` records the geometry at full precision** (`setprecision(17)`, like the payload). It
   used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while the field
   values stayed exact: invisible until something reconstructed coordinates.

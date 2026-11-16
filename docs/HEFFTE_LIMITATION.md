@@ -1,6 +1,6 @@
 # heFFTe rank ceiling: the empty pencil, and the real bound
 
-**Status:** ceiling LIFTED for 3D (two-axis split). Two residual gaps, §6.
+**Status:** ceiling LIFTED for 3D (two-axis split). One residual gap, §6.
 **Affects:** the `np` upper bound of every distributed run.
 **Pinned by:** `tests/test_heffte_rank_ceiling.cxx` (`ctest -R m2.rank_ceiling_refused`)
 and `tests/test_m2_multiaxis.cxx` (`ctest -R m2.multiaxis`).
@@ -137,15 +137,13 @@ layout.
 
 ## 6. Residual gaps
 
-1. **`.pvti` output refuses a two-axis decomposition.** `write_pvti_mosaic` walks
-   a linear rank chain and extends the piece by one layer along the single split
-   axis. A two-axis piece needs the shared layer in *both* directions *and* the
-   corner element. Until that exchange is generalised the writer **throws** rather
-   than emitting a mosaic with a missing layer, which VTK would either reject or,
-   worse, read with a silent hole. So a `np > Nz` run computes correctly but
-   cannot be visualised yet. The general fix is two sequential face exchanges,
-   extend in z then in y, where the corner arrives with the second. Neighbours
-   come from the gathered box list rather than from `rank ± 1`.
+1. ~~**`.pvti` output refuses a two-axis decomposition.**~~ **Resolved
+   (2026-11-16).** `write_pvti_mosaic` now does two sequential face exchanges:
+   z first, then y, with the y exchange carrying the z halo so the corner
+   element arrives with the second. Neighbours come from the gathered box list,
+   not `rank ± 1`; a non-Cartesian box list is refused rather than written with
+   a hole. Pinned by `m2.pvti_multiaxis_np8` (32x32x4, np=8, read back by the
+   real VTK reader; the piece extents show shared layers in both y and z).
 2. 2D is still capped at `min(Nx, Ny)`, and no layout change can help. Only a
    backend that does not reshape into whole lines could.
 
