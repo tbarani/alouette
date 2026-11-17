@@ -46,9 +46,13 @@ checkpoints on cadence; those costs are outside this pilot.
 | 50 steps, run 2 | 0.579962 s | 0.460630 s | 1.259x | 20.6% |
 | 50 steps, combined | 0.573708 s | 0.458830 s | 1.250x | 20.0% |
 | 200 steps | 0.607531 s | 0.482865 s | 1.258x | 20.5% |
+| 50 steps, full P5 row-halo build | 0.576281 s | 0.438466 s | 1.306x | 23.3% |
+| 200 steps, full P5 row-halo build | 0.607531 s | 0.456531 s | **1.331x** | **24.9%** |
 
 The two 50-step runs were taken in separate baseline/candidate pairs; the
-200-step pair is a single longer confirmation. The machine was otherwise idle.
+200-step pair is a single longer confirmation. The full-P5 rows rerun the same
+protocol after halo-only storage; the 200-step full-P5 run is the strongest
+recorded pilot, still not the full 10,000-step case.
 
 ## Physical comparison
 

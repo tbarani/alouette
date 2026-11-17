@@ -3,14 +3,13 @@
 **Date:** 2026-11-17  
 **Status:** P0 instrumentation, P1 persistent heat plans, P2 reusable
 workspaces/allocation-free commit, P3 temperature-only constitutive cache, P4a
-eigenvalue tables, P4b halo/face caches, the P5 fused block action/frozen-row
-halo slice, and the first P7 packed-Schur-reduction slice IMPLEMENTED in the
+eigenvalue tables, P4b halo/face caches, full P5 (halo-only storage plus fused
+block action), and the first P7 packed-Schur-reduction slice IMPLEMENTED in the
 `perf/pore-core-2026-11-17` worktree. The final smoke `.vti` is byte-identical
 to the baseline and the focused `bc.*` plus `pore_migration.test6_terms` suite
-is 33/33. A 200-step long-case pilot measures **1.258x** (20.5% less step time)
+is 33/33. A 200-step long-case pilot measures **1.331x** (24.9% less step time)
 against the exact binary that completed the 10,000-step run; the full candidate
-long run is not executed yet. Full P5 halo-only storage and P6/P8-P12 remain
-planned.  
+long run is not executed yet. P6 and P8-P12 remain planned.
 **Scope:** prioritize the mixed-boundary `JointTest6` pore calculation, then
 improve the periodic phase-field and homogenization infrastructure.  
 **Reviewed source:** HEAD `4bfb7f9dbdfdfe585a49c64bd594b942e7c0134f` **plus the
@@ -1010,8 +1009,17 @@ and [`evidence/performance_2026-11-17/P2_REPORT.md`](evidence/performance_2026-1
   (`ensure_ml_faces`), like the linearization-mobility faces.
 - `fused_block_action` applies all four Jacobian flux blocks in one structured
   loop while preserving each block's original face order.
-- Full halo-only storage (no padded slab for varying action vectors) is still
-  open. Evidence: [`evidence/performance_2026-11-17/P5B_REPORT.md`](evidence/performance_2026-11-17/P5B_REPORT.md).
+- Evidence: [`evidence/performance_2026-11-17/P5B_REPORT.md`](evidence/performance_2026-11-17/P5B_REPORT.md).
+
+### P5 completed (halo-only storage)
+
+- `PaddedVec` stores a local-slab pointer plus only the two received y-halo
+  rows; `pad`, `pad_two` and `pad_three` exchange halo rows only.
+- Hot `diffusion` and `fused_block_action` loops use row pointers and select
+  interior vs halo by local row (`j>0`, `j+1<local_ny`); physical ends still
+  use the global row. MPI single-row/slab-edge tests pin the corrected edge
+  condition.
+- Evidence: [`evidence/performance_2026-11-17/P5C_REPORT.md`](evidence/performance_2026-11-17/P5C_REPORT.md).
 
 ### P7 delivered (first slice)
 
@@ -1059,6 +1067,10 @@ and [`evidence/performance_2026-11-17/P2_REPORT.md`](evidence/performance_2026-1
 - The first P7 slice keeps the smoke `.vti` byte-identical to the baseline and
   its diagnostics byte-identical to the second P5 slice; a 50-step long-case
   pilot median is 0.458325 s versus the baseline pilots 0.5726-0.5800 s.
+- Full P5 keeps the smoke `.vti` and diagnostics byte-identical to the prior
+  slices. Long-case pilots: 0.438466 s median at 50 steps and **0.456531 s at
+  200 steps**, versus baseline 0.607531 s at 200 steps (**1.331x**, 24.9% less
+  step time).
 - The smoke profile demonstrates the instrumentation; it is not a
   production-size timing result and no speedup is claimed.
 
@@ -1072,6 +1084,8 @@ x 1 thread, `dt=1e-8`, `--prepare-heat 1`, `--newton-atol 1e-16`, no snapshots.
 |---|---:|---:|---:|
 | 50 steps, two pairs | 0.573708 s | 0.458830 s | 1.250x |
 | 200 steps | 0.607531 s | 0.482865 s | 1.258x |
+| 50 steps, full P5 | 0.576281 s | 0.438466 s | 1.306x |
+| 200 steps, full P5 | 0.607531 s | 0.456531 s | **1.331x** |
 
 At the 200-step endpoint centroid, displacement, area, pore weight and heat
 balance agree to printed precision; latent heat differs by about 2.1e-19.
@@ -1092,9 +1106,9 @@ before output/checkpoint differences. No physical-validation claim is made.
 
 ### Still open
 
-The full candidate 10,000-step long run, production-size profiling, full P5
-halo-only storage, P6, the rest of P7, P8-P12, the full default suite, the MGIS
-tree, large-rank/multi-node runs and all physical-validation claims remain open.
+The full candidate 10,000-step long run, production-size profiling, P6, the rest
+of P7, P8-P12, the full default suite, the MGIS tree, large-rank/multi-node runs
+and all physical-validation claims remain open.
 The next concrete step is P6 (heat warm start, cold-start reference retained) or
 the remaining P7 work (FGMRES/heat packed reductions), preserving the existing
 constitutive/oracle checks.

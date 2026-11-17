@@ -36,16 +36,33 @@ struct JointPoreOperator::Impl {
   Vec ml_vec;
   mutable JointPoreStats stats;
 
+  // Halo-only view of a local slab: the interior is read directly from `v`,
+  // and only the two received y-halo rows are stored. Indexing uses the old
+  // padded coordinate `z = c + nx`, so `z < nx` is the below halo and
+  // `z >= nx*(ny+1)` is the above halo.
+  struct PaddedVec {
+    const Vec* v=nullptr;  ///< Local slab; never copied by the halo exchange.
+    Vec below,above;       ///< One received row each.
+    int nx=0,ny=0;
+    double operator[](std::size_t z) const {
+      const std::size_t row=static_cast<std::size_t>(nx);
+      if (z<row) return below[z];
+      if (z>=row*static_cast<std::size_t>(ny+1))
+        return above[z-row*static_cast<std::size_t>(ny+1)];
+      return (*v)[z-row];
+    }
+  };
+
   // Reusable action scratch. FGMRES applies the operator sequentially, so one
   // set per operator is sufficient; every entry read below is written first.
-  mutable Vec s_kp,s_vp,s_dp;
+  mutable PaddedVec s_kp,s_vp,s_dp;
   mutable Vec s_phi,s_psi,s_mob,s_fp,s_base_flux,s_inc_flux,s_psin,s_dv;
   mutable Vec s_f,s_psi_dir,s_dm,s_fq,s_fm,s_fm_inc;
-  mutable Vec s_f_padded,s_psi_padded,s_dm_padded;
+  mutable PaddedVec s_f_padded,s_psi_padded,s_dm_padded;
   // The accepted psi and the frozen Newton increment are constant between
   // `linearize` calls; their halos are exchanged once per linearization. The
   // accepted psi halo alone can also be reused by every residual call.
-  mutable Vec cached_psin_padded,cached_dv_padded;
+  mutable PaddedVec cached_psin_padded,cached_dv_padded;
   mutable bool cached_psin_valid=false;
   mutable bool cached_dv_valid=false;
   mutable Vec s_send2,s_recv2;
@@ -53,12 +70,12 @@ struct JointPoreOperator::Impl {
   mutable Vec s_pr,s_px,s_pz,s_pdir,s_pb,s_pap,s_pinv;
   mutable std::vector<Coeff> s_coeff;
   // The linearization mobility `m` is fixed across every Jacobian and
-  // preconditioner action of one Newton correction. Its padded halo is cached
-  // here and invalidated by `linearize` when `m` is recomputed.
-  mutable Vec cached_m_padded;
+  // preconditioner action of one Newton correction. Its halo is cached here
+  // and invalidated by `linearize` when `m` is recomputed.
+  mutable PaddedVec cached_m_padded;
   mutable bool cached_m_valid=false;
   // The phase mobility `ml_vec` is constant for the operator's lifetime.
-  mutable Vec cached_ml_padded;
+  mutable PaddedVec cached_ml_padded;
   mutable bool cached_ml_valid=false;
   // Harmonic face conductances of the constant phase mobility: same layout as
   // the linearization-mobility faces below.
@@ -125,91 +142,84 @@ struct JointPoreOperator::Impl {
       throw std::runtime_error("JointPoreOperator: nonfinite packed inner product");
     return {global[0],global[1]};
   }
-  void pad(const Vec& v,Vec& padded) const {
+  void pad(const Vec& v,PaddedVec& p) const {
     const int nx=g.nx(),ny=g.local_ny();
-    const std::size_t size=static_cast<std::size_t>(nx)*static_cast<std::size_t>(ny+2);
-    padded.resize(size);
-    std::fill(padded.begin(),padded.end(),0.0);
-    std::copy(v.begin(),v.end(),padded.begin()+nx);
+    p.v=&v;p.nx=nx;p.ny=ny;
+    p.below.assign(static_cast<std::size_t>(nx),0.0);
+    p.above.assign(static_cast<std::size_t>(nx),0.0);
     stats.halo_exchanges+=2;  // one down/up Sendrecv pair
+    if (ny<1) return;
     const int below=g.rank()==0?MPI_PROC_NULL:g.rank()-1;
     const int above=g.rank()+1==g.size()?MPI_PROC_NULL:g.rank()+1;
     const auto comm=reinterpret_cast<MPI_Comm>(g.communicator());
-    MPI_Sendrecv(padded.data()+nx,nx,MPI_DOUBLE,below,0,
-                 padded.data()+nx*(ny+1),nx,MPI_DOUBLE,above,0,comm,MPI_STATUS_IGNORE);
-    MPI_Sendrecv(padded.data()+nx*ny,nx,MPI_DOUBLE,above,0,
-                 padded.data(),nx,MPI_DOUBLE,below,0,comm,MPI_STATUS_IGNORE);
+    MPI_Sendrecv(v.data(),nx,MPI_DOUBLE,below,0,
+                 p.above.data(),nx,MPI_DOUBLE,above,0,comm,MPI_STATUS_IGNORE);
+    MPI_Sendrecv(v.data()+static_cast<std::size_t>(nx)*(ny-1),nx,MPI_DOUBLE,above,0,
+                 p.below.data(),nx,MPI_DOUBLE,below,0,comm,MPI_STATUS_IGNORE);
   }
-  // Exchange the halos of two vectors in one message per direction. Used for
-  // the phase and potential directions of the Jacobian, whose halos are both
-  // needed by the same action.
-  void pad_two(const Vec& a,const Vec& b,Vec& pa,Vec& pb) const {
+  // Exchange the halos of two vectors in one message per direction, storing
+  // only the two received rows per vector.
+  void pad_two(const Vec& a,const Vec& b,PaddedVec& pa,PaddedVec& pb) const {
     const int nx=g.nx(),ny=g.local_ny();
-    const std::size_t size=static_cast<std::size_t>(nx)*static_cast<std::size_t>(ny+2);
-    pa.resize(size);pb.resize(size);
-    std::fill(pa.begin(),pa.end(),0.0);
-    std::fill(pb.begin(),pb.end(),0.0);
-    std::copy(a.begin(),a.end(),pa.begin()+nx);
-    std::copy(b.begin(),b.end(),pb.begin()+nx);
+    pa.v=&a;pa.nx=nx;pa.ny=ny;pa.below.assign(nx,0.0);pa.above.assign(nx,0.0);
+    pb.v=&b;pb.nx=nx;pb.ny=ny;pb.below.assign(nx,0.0);pb.above.assign(nx,0.0);
     stats.halo_exchanges+=2;
+    if (ny<1) return;
     const int below=g.rank()==0?MPI_PROC_NULL:g.rank()-1;
     const int above=g.rank()+1==g.size()?MPI_PROC_NULL:g.rank()+1;
     const auto comm=reinterpret_cast<MPI_Comm>(g.communicator());
     s_send2.resize(static_cast<std::size_t>(2*nx));
     s_recv2.resize(static_cast<std::size_t>(2*nx));
-    // Down: first local row of both fields -> above halo.
-    std::copy(pa.begin()+nx,pa.begin()+2*nx,s_send2.begin());
-    std::copy(pb.begin()+nx,pb.begin()+2*nx,s_send2.begin()+nx);
+    std::copy(a.data(),a.data()+nx,s_send2.begin());
+    std::copy(b.data(),b.data()+nx,s_send2.begin()+nx);
     MPI_Sendrecv(s_send2.data(),2*nx,MPI_DOUBLE,below,0,
                  s_recv2.data(),2*nx,MPI_DOUBLE,above,0,comm,MPI_STATUS_IGNORE);
-    std::copy(s_recv2.begin(),s_recv2.begin()+nx,pa.begin()+nx*(ny+1));
-    std::copy(s_recv2.begin()+nx,s_recv2.begin()+2*nx,pb.begin()+nx*(ny+1));
-    // Up: last local row of both fields -> below halo.
-    std::copy(pa.begin()+nx*ny,pa.begin()+nx*(ny+1),s_send2.begin());
-    std::copy(pb.begin()+nx*ny,pb.begin()+nx*(ny+1),s_send2.begin()+nx);
+    std::copy(s_recv2.begin(),s_recv2.begin()+nx,pa.above.begin());
+    std::copy(s_recv2.begin()+nx,s_recv2.begin()+2*nx,pb.above.begin());
+    std::copy(a.data()+static_cast<std::size_t>(nx)*(ny-1),
+              a.data()+static_cast<std::size_t>(nx)*ny,s_send2.begin());
+    std::copy(b.data()+static_cast<std::size_t>(nx)*(ny-1),
+              b.data()+static_cast<std::size_t>(nx)*ny,s_send2.begin()+nx);
     MPI_Sendrecv(s_send2.data(),2*nx,MPI_DOUBLE,above,0,
                  s_recv2.data(),2*nx,MPI_DOUBLE,below,0,comm,MPI_STATUS_IGNORE);
-    std::copy(s_recv2.begin(),s_recv2.begin()+nx,pa.begin());
-    std::copy(s_recv2.begin()+nx,s_recv2.begin()+2*nx,pb.begin());
+    std::copy(s_recv2.begin(),s_recv2.begin()+nx,pa.below.begin());
+    std::copy(s_recv2.begin()+nx,s_recv2.begin()+2*nx,pb.below.begin());
   }
   // Exchange the halos of three vectors in one message per direction. Used by
   // the fused Jacobian action, whose phase direction, potential direction and
   // differentiated mobility are all needed by the same structured loop.
   void pad_three(const Vec& a,const Vec& b,const Vec& c,
-                 Vec& pa,Vec& pb,Vec& pc) const {
+                 PaddedVec& pa,PaddedVec& pb,PaddedVec& pc) const {
     const int nx=g.nx(),ny=g.local_ny();
-    const std::size_t size=static_cast<std::size_t>(nx)*static_cast<std::size_t>(ny+2);
-    pa.resize(size);pb.resize(size);pc.resize(size);
-    std::fill(pa.begin(),pa.end(),0.0);
-    std::fill(pb.begin(),pb.end(),0.0);
-    std::fill(pc.begin(),pc.end(),0.0);
-    std::copy(a.begin(),a.end(),pa.begin()+nx);
-    std::copy(b.begin(),b.end(),pb.begin()+nx);
-    std::copy(c.begin(),c.end(),pc.begin()+nx);
+    pa.v=&a;pa.nx=nx;pa.ny=ny;pa.below.assign(nx,0.0);pa.above.assign(nx,0.0);
+    pb.v=&b;pb.nx=nx;pb.ny=ny;pb.below.assign(nx,0.0);pb.above.assign(nx,0.0);
+    pc.v=&c;pc.nx=nx;pc.ny=ny;pc.below.assign(nx,0.0);pc.above.assign(nx,0.0);
     stats.halo_exchanges+=2;
+    if (ny<1) return;
     const int below=g.rank()==0?MPI_PROC_NULL:g.rank()-1;
     const int above=g.rank()+1==g.size()?MPI_PROC_NULL:g.rank()+1;
     const auto comm=reinterpret_cast<MPI_Comm>(g.communicator());
     s_send3.resize(static_cast<std::size_t>(3*nx));
     s_recv3.resize(static_cast<std::size_t>(3*nx));
-    // Down: first local row of all three fields -> above halo.
-    std::copy(pa.begin()+nx,pa.begin()+2*nx,s_send3.begin());
-    std::copy(pb.begin()+nx,pb.begin()+2*nx,s_send3.begin()+nx);
-    std::copy(pc.begin()+nx,pc.begin()+2*nx,s_send3.begin()+2*nx);
+    std::copy(a.data(),a.data()+nx,s_send3.begin());
+    std::copy(b.data(),b.data()+nx,s_send3.begin()+nx);
+    std::copy(c.data(),c.data()+nx,s_send3.begin()+2*nx);
     MPI_Sendrecv(s_send3.data(),3*nx,MPI_DOUBLE,below,0,
                  s_recv3.data(),3*nx,MPI_DOUBLE,above,0,comm,MPI_STATUS_IGNORE);
-    std::copy(s_recv3.begin(),s_recv3.begin()+nx,pa.begin()+nx*(ny+1));
-    std::copy(s_recv3.begin()+nx,s_recv3.begin()+2*nx,pb.begin()+nx*(ny+1));
-    std::copy(s_recv3.begin()+2*nx,s_recv3.begin()+3*nx,pc.begin()+nx*(ny+1));
-    // Up: last local row of all three fields -> below halo.
-    std::copy(pa.begin()+nx*ny,pa.begin()+nx*(ny+1),s_send3.begin());
-    std::copy(pb.begin()+nx*ny,pb.begin()+nx*(ny+1),s_send3.begin()+nx);
-    std::copy(pc.begin()+nx*ny,pc.begin()+nx*(ny+1),s_send3.begin()+2*nx);
+    std::copy(s_recv3.begin(),s_recv3.begin()+nx,pa.above.begin());
+    std::copy(s_recv3.begin()+nx,s_recv3.begin()+2*nx,pb.above.begin());
+    std::copy(s_recv3.begin()+2*nx,s_recv3.begin()+3*nx,pc.above.begin());
+    std::copy(a.data()+static_cast<std::size_t>(nx)*(ny-1),
+              a.data()+static_cast<std::size_t>(nx)*ny,s_send3.begin());
+    std::copy(b.data()+static_cast<std::size_t>(nx)*(ny-1),
+              b.data()+static_cast<std::size_t>(nx)*ny,s_send3.begin()+nx);
+    std::copy(c.data()+static_cast<std::size_t>(nx)*(ny-1),
+              c.data()+static_cast<std::size_t>(nx)*ny,s_send3.begin()+2*nx);
     MPI_Sendrecv(s_send3.data(),3*nx,MPI_DOUBLE,above,0,
                  s_recv3.data(),3*nx,MPI_DOUBLE,below,0,comm,MPI_STATUS_IGNORE);
-    std::copy(s_recv3.begin(),s_recv3.begin()+nx,pa.begin());
-    std::copy(s_recv3.begin()+nx,s_recv3.begin()+2*nx,pb.begin());
-    std::copy(s_recv3.begin()+2*nx,s_recv3.begin()+3*nx,pc.begin());
+    std::copy(s_recv3.begin(),s_recv3.begin()+nx,pa.below.begin());
+    std::copy(s_recv3.begin()+nx,s_recv3.begin()+2*nx,pb.below.begin());
+    std::copy(s_recv3.begin()+2*nx,s_recv3.begin()+3*nx,pc.below.begin());
   }
   // Build the constant phase mobility's halo and harmonic faces once. The
   // operator owns a fixed grid and mobility, so these never change.
@@ -221,7 +231,7 @@ struct JointPoreOperator::Impl {
     }
     face_x_ml.resize(n);
     face_y_ml.resize(n+static_cast<std::size_t>(g.nx()));
-    const Vec& mlp=cached_ml_padded;
+    const PaddedVec& mlp=cached_ml_padded;
     for (int j=0;j<g.local_ny();++j) for (int i=0;i<g.nx();++i) {
       const int c=i+g.nx()*j,z=c+g.nx(),gj=j+g.local_y0();
       face_x_ml[c]=(i>0)?test6_generated::harmonic(mlp[z],mlp[z-1]):0.0;
@@ -243,7 +253,7 @@ struct JointPoreOperator::Impl {
   // that already padded `u` may pass it through `u_padded` to avoid a second
   // exchange.
   void diffusion(const Vec& k,const Vec& u,bool dirichlet,double bot,double up,
-                 const Vec* dk,Vec& out,const Vec* u_padded=nullptr) const {
+                 const Vec* dk,Vec& out,const PaddedVec* u_padded=nullptr) const {
     // The linearization mobility's faces are fixed across every Jacobian and
     // preconditioner action, so the cached conductances replace both the halo
     // padding and the harmonic evaluation. Differentiated-mobility actions
@@ -253,7 +263,7 @@ struct JointPoreOperator::Impl {
     if (is_ml) ensure_ml_faces();
     const bool cached_faces=!dk && ((is_m && face_m_valid) ||
                                     (is_ml && face_ml_valid));
-    const Vec* kp_ptr=&s_kp;
+    const PaddedVec* kp_ptr=&s_kp;
     if (!cached_faces) {
       if (is_m && cached_m_valid) {
         kp_ptr=&cached_m_padded;
@@ -275,29 +285,64 @@ struct JointPoreOperator::Impl {
     out.resize(n);
     const int nx=g.nx(),ny=g.local_ny();
     const double ix=1/(g.hx()*g.hx()),iy=1/(g.hy()*g.hy());
-    const Vec& kp=*kp_ptr;
-    const Vec& vp=u_padded?*u_padded:s_vp;
-    const Vec* dp=dk?&s_dp:nullptr;
+    const PaddedVec& kp=*kp_ptr;
+    const PaddedVec& vp=u_padded?*u_padded:s_vp;
+    const PaddedVec* dp=dk?&s_dp:nullptr;
+    // Row pointers keep the halo-only view branch-free inside the hot loop:
+    // interior neighbours are `row[i±1]`, and the y neighbours are either the
+    // adjacent local row or the one stored halo row.
+    const double* kdata=cached_faces?nullptr:kp.v->data();
+    const double* ddata=dk?dp->v->data():nullptr;
+    const double* udata=vp.v->data();
     #pragma omp parallel for
-    for (int j=0;j<ny;++j) for (int i=0;i<nx;++i) {
-      const int c=i+nx*j,z=c+nx,gj=j+g.local_y0();
-      double result=0;
-      const auto face=[&](int neighbor,double ih2) {
-        const double kf=dk ? test6_generated::harmonic_direction(kp[z],kp[neighbor],(*dp)[z],(*dp)[neighbor])
-                           : test6_generated::harmonic(kp[z],kp[neighbor]);
-        return kf*(vp[z]-vp[neighbor])*ih2;
-      };
-      if (i>0) result+=cached_faces
-          ? (is_ml?face_x_ml[c]:face_x_m[c])*(vp[z]-vp[z-1])*ix : face(z-1,ix);
-      if (i+1<nx) result+=cached_faces
-          ? (is_ml?face_x_ml[c+1]:face_x_m[c+1])*(vp[z]-vp[z+1])*ix : face(z+1,ix);
-      if (gj>0) result+=cached_faces
-          ? (is_ml?face_y_ml[c]:face_y_m[c])*(vp[z]-vp[z-nx])*iy : face(z-nx,iy);
-      else if (dirichlet) result+=2*(dk?(*dk)[c]:k[c])*(u[c]-bot)*iy;
-      if (gj+1<g.ny()) result+=cached_faces
-          ? (is_ml?face_y_ml[c+nx]:face_y_m[c+nx])*(vp[z]-vp[z+nx])*iy : face(z+nx,iy);
-      else if (dirichlet) result+=2*(dk?(*dk)[c]:k[c])*(u[c]-up)*iy;
-      out[c]=result;
+    for (int j=0;j<ny;++j) {
+      const int gj=j+g.local_y0();
+      const double* urow=udata+static_cast<std::size_t>(nx)*j;
+      const double* ubelow=j>0?urow-nx:vp.below.data();
+      const double* uabove=j+1<ny?urow+nx:vp.above.data();
+      const double* krow=cached_faces?nullptr:kdata+static_cast<std::size_t>(nx)*j;
+      const double* kbelow=cached_faces?nullptr:(j>0?krow-nx:kp.below.data());
+      const double* kabove=cached_faces?nullptr:(j+1<ny?krow+nx:kp.above.data());
+      const double* drow=dk?ddata+static_cast<std::size_t>(nx)*j:nullptr;
+      const double* dbelow=dk?(j>0?drow-nx:dp->below.data()):nullptr;
+      const double* dabove=dk?(j+1<ny?drow+nx:dp->above.data()):nullptr;
+      for (int i=0;i<nx;++i) {
+        const int c=i+nx*j;
+        double result=0;
+        if (i>0) {
+          const double kf=cached_faces?0.0:dk
+              ? test6_generated::harmonic_direction(krow[i],krow[i-1],drow[i],drow[i-1])
+              : test6_generated::harmonic(krow[i],krow[i-1]);
+          result+=cached_faces
+              ? (is_ml?face_x_ml[c]:face_x_m[c])*(urow[i]-urow[i-1])*ix
+              : kf*(urow[i]-urow[i-1])*ix;
+        }
+        if (i+1<nx) {
+          const double kf=cached_faces?0.0:dk
+              ? test6_generated::harmonic_direction(krow[i],krow[i+1],drow[i],drow[i+1])
+              : test6_generated::harmonic(krow[i],krow[i+1]);
+          result+=cached_faces
+              ? (is_ml?face_x_ml[c+1]:face_x_m[c+1])*(urow[i]-urow[i+1])*ix
+              : kf*(urow[i]-urow[i+1])*ix;
+        }
+        if (gj>0) {
+          const double kf=cached_faces?0.0:dk
+              ? test6_generated::harmonic_direction(krow[i],kbelow[i],drow[i],dbelow[i])
+              : test6_generated::harmonic(krow[i],kbelow[i]);
+          result+=cached_faces
+              ? (is_ml?face_y_ml[c]:face_y_m[c])*(urow[i]-ubelow[i])*iy
+              : kf*(urow[i]-ubelow[i])*iy;
+        } else if (dirichlet) result+=2*(dk?(*dk)[c]:k[c])*(u[c]-bot)*iy;
+        if (gj+1<g.ny()) {
+          const double kf=cached_faces?0.0:dk
+              ? test6_generated::harmonic_direction(krow[i],kabove[i],drow[i],dabove[i])
+              : test6_generated::harmonic(krow[i],kabove[i]);
+          result+=cached_faces
+              ? (is_ml?face_y_ml[c+nx]:face_y_m[c+nx])*(urow[i]-uabove[i])*iy
+              : kf*(urow[i]-uabove[i])*iy;
+        } else if (dirichlet) result+=2*(dk?(*dk)[c]:k[c])*(u[c]-up)*iy;
+        out[c]=result;
+      }
     }
   }
   // Apply the four Jacobian flux blocks in one structured pass. All five
@@ -306,57 +351,88 @@ struct JointPoreOperator::Impl {
   // block arithmetic (not only the equations) is preserved.
   void fused_block_action(const Vec& psi_dir,const Vec& psin,
                           const Vec& dv,const Vec& dm,
-                          const Vec& f_p,const Vec& psi_p,const Vec& psin_p,
-                          const Vec& dv_p,const Vec& dm_p,
+                          const PaddedVec& f_p,const PaddedVec& psi_p,
+                          const PaddedVec& psin_p,
+                          const PaddedVec& dv_p,const PaddedVec& dm_p,
                           Vec& fp,Vec& fq,Vec& fm,Vec& fminc) const {
     ensure_ml_faces();
     fp.resize(n);fq.resize(n);fm.resize(n);fminc.resize(n);
     const int nx=g.nx(),ny=g.local_ny();
     const double ix=1/(g.hx()*g.hx()),iy=1/(g.hy()*g.hy());
-    const Vec& mp=cached_m_padded;
+    const PaddedVec& mp=cached_m_padded;
+    const double* mdata=mp.v->data();
+    const double* fdata=f_p.v->data(),* qdata=psi_p.v->data();
+    const double* psdata=psin_p.v->data(),* dvdata=dv_p.v->data();
+    const double* dmdata=dm_p.v->data();
     #pragma omp parallel for
-    for (int j=0;j<ny;++j) for (int i=0;i<nx;++i) {
-      const int c=i+nx*j,z=c+nx,gj=j+g.local_y0();
-      double rfp=0,rfq=0,rfm=0,rfmi=0;
-      const auto dm_face=[&](int neighbor) {
-        return test6_generated::harmonic_direction(mp[z],mp[neighbor],
-                                                   dm_p[z],dm_p[neighbor]);
-      };
-      if (i>0) {
-        rfp+=face_x_ml[c]*(f_p[z]-f_p[z-1])*ix;
-        rfq+=face_x_m[c]*(psi_p[z]-psi_p[z-1])*ix;
-        rfm+=dm_face(z-1)*(psin_p[z]-psin_p[z-1])*ix;
-        rfmi+=dm_face(z-1)*(dv_p[z]-dv_p[z-1])*ix;
+    for (int j=0;j<ny;++j) {
+      const int gj=j+g.local_y0();
+      const std::size_t row=static_cast<std::size_t>(nx);
+      const double* mrow=mdata+row*j;
+      const double* mbelow=j>0?mrow-nx:mp.below.data();
+      const double* mabove=j+1<ny?mrow+nx:mp.above.data();
+      const double* frow=fdata+row*j;
+      const double* fbelow=j>0?frow-nx:f_p.below.data();
+      const double* fabove=j+1<ny?frow+nx:f_p.above.data();
+      const double* qrow=qdata+row*j;
+      const double* qbelow=j>0?qrow-nx:psi_p.below.data();
+      const double* qabove=j+1<ny?qrow+nx:psi_p.above.data();
+      const double* psrow=psdata+row*j;
+      const double* psbelow=j>0?psrow-nx:psin_p.below.data();
+      const double* psabove=j+1<ny?psrow+nx:psin_p.above.data();
+      const double* dvrow=dvdata+row*j;
+      const double* dvbelow=j>0?dvrow-nx:dv_p.below.data();
+      const double* dvabove=j+1<ny?dvrow+nx:dv_p.above.data();
+      const double* dmrow=dmdata+row*j;
+      const double* dmbelow=j>0?dmrow-nx:dm_p.below.data();
+      const double* dmabove=j+1<ny?dmrow+nx:dm_p.above.data();
+      for (int i=0;i<nx;++i) {
+        const int c=i+nx*j;
+        double rfp=0,rfq=0,rfm=0,rfmi=0;
+        if (i>0) {
+          rfp+=face_x_ml[c]*(frow[i]-frow[i-1])*ix;
+          rfq+=face_x_m[c]*(qrow[i]-qrow[i-1])*ix;
+          const double kfm=test6_generated::harmonic_direction(
+              mrow[i],mrow[i-1],dmrow[i],dmrow[i-1]);
+          rfm+=kfm*(psrow[i]-psrow[i-1])*ix;
+          rfmi+=kfm*(dvrow[i]-dvrow[i-1])*ix;
+        }
+        if (i+1<nx) {
+          rfp+=face_x_ml[c+1]*(frow[i]-frow[i+1])*ix;
+          rfq+=face_x_m[c+1]*(qrow[i]-qrow[i+1])*ix;
+          const double kfm=test6_generated::harmonic_direction(
+              mrow[i],mrow[i+1],dmrow[i],dmrow[i+1]);
+          rfm+=kfm*(psrow[i]-psrow[i+1])*ix;
+          rfmi+=kfm*(dvrow[i]-dvrow[i+1])*ix;
+        }
+        if (gj>0) {
+          rfp+=face_y_ml[c]*(frow[i]-fbelow[i])*iy;
+          rfq+=face_y_m[c]*(qrow[i]-qbelow[i])*iy;
+          const double kfm=test6_generated::harmonic_direction(
+              mrow[i],mbelow[i],dmrow[i],dmbelow[i]);
+          rfm+=kfm*(psrow[i]-psbelow[i])*iy;
+          rfmi+=kfm*(dvrow[i]-dvbelow[i])*iy;
+        } else {
+          // The phase block has no Dirichlet y closure. The three potential
+          // blocks do; their boundary data are zero, bottom/top and zero.
+          rfq+=2*m[c]*(psi_dir[c]-0.0)*iy;
+          rfm+=2*dm[c]*(psin[c]-bottom)*iy;
+          rfmi+=2*dm[c]*(dv[c]-0.0)*iy;
+        }
+        if (gj+1<g.ny()) {
+          rfp+=face_y_ml[c+nx]*(frow[i]-fabove[i])*iy;
+          rfq+=face_y_m[c+nx]*(qrow[i]-qabove[i])*iy;
+          const double kfm=test6_generated::harmonic_direction(
+              mrow[i],mabove[i],dmrow[i],dmabove[i]);
+          rfm+=kfm*(psrow[i]-psabove[i])*iy;
+          rfmi+=kfm*(dvrow[i]-dvabove[i])*iy;
+        } else {
+          rfq+=2*m[c]*(psi_dir[c]-0.0)*iy;
+          rfm+=2*dm[c]*(psin[c]-top)*iy;
+          rfmi+=2*dm[c]*(dv[c]-0.0)*iy;
+        }
+        fp[c]=rfp;fq[c]=rfq;fm[c]=rfm;fminc[c]=rfmi;
       }
-      if (i+1<nx) {
-        rfp+=face_x_ml[c+1]*(f_p[z]-f_p[z+1])*ix;
-        rfq+=face_x_m[c+1]*(psi_p[z]-psi_p[z+1])*ix;
-        rfm+=dm_face(z+1)*(psin_p[z]-psin_p[z+1])*ix;
-        rfmi+=dm_face(z+1)*(dv_p[z]-dv_p[z+1])*ix;
-      }
-      if (gj>0) {
-        rfp+=face_y_ml[c]*(f_p[z]-f_p[z-nx])*iy;
-        rfq+=face_y_m[c]*(psi_p[z]-psi_p[z-nx])*iy;
-        rfm+=dm_face(z-nx)*(psin_p[z]-psin_p[z-nx])*iy;
-        rfmi+=dm_face(z-nx)*(dv_p[z]-dv_p[z-nx])*iy;
-      } else {
-        // The phase block has no Dirichlet y closure. The three potential
-        // blocks do; their boundary data are zero, bottom/top and zero.
-        rfq+=2*m[c]*(psi_dir[c]-0.0)*iy;
-        rfm+=2*dm[c]*(psin[c]-bottom)*iy;
-        rfmi+=2*dm[c]*(dv[c]-0.0)*iy;
-      }
-      if (gj+1<g.ny()) {
-        rfp+=face_y_ml[c+nx]*(f_p[z]-f_p[z+nx])*iy;
-        rfq+=face_y_m[c+nx]*(psi_p[z]-psi_p[z+nx])*iy;
-        rfm+=dm_face(z+nx)*(psin_p[z]-psin_p[z+nx])*iy;
-        rfmi+=dm_face(z+nx)*(dv_p[z]-dv_p[z+nx])*iy;
-      } else {
-        rfq+=2*m[c]*(psi_dir[c]-0.0)*iy;
-        rfm+=2*dm[c]*(psin[c]-top)*iy;
-        rfmi+=2*dm[c]*(dv[c]-0.0)*iy;
-      }
-      fp[c]=rfp;fq[c]=rfq;fm[c]=rfm;fminc[c]=rfmi;
     }
   }
   const std::vector<Coeff>& evaluate(const Vec& u,Vec& f,Vec& ps,Vec& mobility) const {
@@ -438,7 +514,7 @@ void JointPoreOperator::linearize(const Vec& u) {
   a.face_x_m.resize(a.n);
   // One extra row: the above-face of the last local row uses the above halo.
   a.face_y_m.resize(a.n+static_cast<std::size_t>(a.g.nx()));
-  const Vec& mp=a.cached_m_padded;
+  const Impl::PaddedVec& mp=a.cached_m_padded;
   for (int j=0;j<a.g.local_ny();++j) for (int i=0;i<a.g.nx();++i) {
     const int c=i+a.g.nx()*j,z=c+a.g.nx(),gj=j+a.g.local_y0();
     const double fx=(i>0)?test6_generated::harmonic(mp[z],mp[z-1]):0.0;
