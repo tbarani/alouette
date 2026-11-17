@@ -310,6 +310,7 @@ void bind_boundary_pore(py::module_& m) {
       STEP_PARAM(potential_theta) STEP_PARAM(scheme) STEP_PARAM(newton_max_iter)
       STEP_PARAM(newton_rtol) STEP_PARAM(newton_atol) STEP_PARAM(krylov_max_iter)
       STEP_PARAM(krylov_restart) STEP_PARAM(krylov_rtol) STEP_PARAM(line_search_max_backtracks)
+      STEP_PARAM(schur_max_iter) STEP_PARAM(schur_rtol)
 #undef STEP_PARAM
       ;
   py::class_<PyBoundaryPore>(m, "BoundaryPoreSolver",

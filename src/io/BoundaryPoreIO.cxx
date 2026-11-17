@@ -43,7 +43,8 @@ std::string boundary_pore_checkpoint_identity(
     o << "|scheme=joint-test6-v1|rates=increments|Thistory=previous|rho=raw"
       << "|newton=" << s.newton_max_iter << ',' << s.newton_rtol << ',' << s.newton_atol
       << "|fgmres=" << s.krylov_max_iter << ',' << s.krylov_restart << ',' << s.krylov_rtol
-      << "|backtracks=" << s.line_search_max_backtracks;
+      << "|backtracks=" << s.line_search_max_backtracks
+      << "|schur=" << s.schur_max_iter << ',' << s.schur_rtol;
   return o.str();
 }
 

@@ -17,8 +17,7 @@ namespace alouette::time {
 namespace {
 using Vec=core::KrylovVector;
 using test6_generated::Coeff;
-constexpr int kSchurIterations=100;
-constexpr double kSchurRtol=1e-2;
+
 }
 /// \cond INTERNAL
 struct JointPoreOperator::Impl {
@@ -596,7 +595,7 @@ void JointPoreOperator::precondition(const Vec& rhs,Vec& out) const {
   // FGMRES checks the full nonsymmetric linear residual independently.
   int schur_used=0;
   bool schur_converged=false;
-  for (int it=0;it<kSchurIterations && bnorm>0;++it) {
+  for (int it=0;it<a.p.schur_max_iter && bnorm>0;++it) {
     ++schur_used;
     a.diffusion(a.m,dir,true,0,0,nullptr,ap);
     for (std::size_t c=0;c<a.n;++c) ap[c]+=a.schur[c]*dir[c];
@@ -610,13 +609,13 @@ void JointPoreOperator::precondition(const Vec& rhs,Vec& out) const {
     // synchronization on every continuing inner PCG iteration.
     for (std::size_t c=0;c<a.n;++c) z[c]=r[c]/a.diagonal[c];
     const auto rr_next=a.dot2(r,r,r,z);
-    if (std::sqrt(rr_next.first)<=kSchurRtol*bnorm) {schur_converged=true;break;}
+    if (std::sqrt(rr_next.first)<=a.p.schur_rtol*bnorm) {schur_converged=true;break;}
     const double next=rr_next.second,beta=next/rz;
     for (std::size_t c=0;c<a.n;++c) dir[c]=z[c]+beta*dir[c];
     rz=next;
   }
   a.stats.schur_iterations+=static_cast<std::size_t>(schur_used);
-  if (bnorm>0 && !schur_converged && schur_used==kSchurIterations)
+  if (bnorm>0 && !schur_converged && schur_used==a.p.schur_max_iter)
     ++a.stats.schur_cap_hits;
   out.resize(2*a.n);
   for (std::size_t c=0;c<a.n;++c) {

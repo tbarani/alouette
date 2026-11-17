@@ -190,7 +190,8 @@ void usage() {
                 "          [--scheme lagged-v1|joint-test6] [--rhos-tilde mol/m3] [--prepare-heat 0|1]\n"
                 "          [--newton-max-iter N] [--newton-rtol r] [--newton-atol a]\n"
                 "          [--krylov-max-iter N] [--krylov-restart N] [--krylov-rtol r]\n"
-                "          [--line-search-max-backtracks N] [--profile 0|1]\n");
+                "          [--line-search-max-backtracks N] [--profile 0|1]\n"
+                "          [--schur-max-iter N] [--schur-rtol r]   (P9 opt-in; defaults 100, 1e-2)\n");
 }
 
 Config parse(int argc, char** argv) {
@@ -253,6 +254,8 @@ Config parse(int argc, char** argv) {
     else if (arg == "--krylov-restart") c.joint.krylov_restart=parse_int(next(k,"--krylov-restart"),"--krylov-restart");
     else if (arg == "--krylov-rtol") c.joint.krylov_rtol=parse_double(next(k,"--krylov-rtol"),"--krylov-rtol");
     else if (arg == "--line-search-max-backtracks") c.joint.line_search_max_backtracks=parse_int(next(k,"--line-search-max-backtracks"),"--line-search-max-backtracks");
+    else if (arg == "--schur-max-iter") c.joint.schur_max_iter=parse_int(next(k,"--schur-max-iter"),"--schur-max-iter");
+    else if (arg == "--schur-rtol") c.joint.schur_rtol=parse_double(next(k,"--schur-rtol"),"--schur-rtol");
     else if (arg == "--mobility") { c.params.mobility = parse_double(next(k, "--mobility"), "--mobility");c.mobility_set=true; }
     else if (arg == "--thickness") c.params.thickness = parse_double(next(k, "--thickness"), "--thickness");
     else throw std::invalid_argument("unknown argument '" + arg + "'");

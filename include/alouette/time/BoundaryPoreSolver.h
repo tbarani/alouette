@@ -24,6 +24,11 @@ namespace time {
 /// Mixed-boundary evolution schedule; the legacy arithmetic stays the default.
 enum class BoundaryPoreScheme { LaggedV1, JointTest6 };
 
+/// Default inner Schur PCG cap for `JointTest6` (P9 experimental controls).
+inline constexpr int kDefaultSchurMaxIter = 100;
+/// Default inner Schur PCG relative residual for `JointTest6`.
+inline constexpr double kDefaultSchurRtol = 1e-2;
+
 /**
  * \brief Evaluation state of the potential equation's thermal-history
  *        coefficient `theta = d rho/dT` (the reference's `ThetaPsi`).
@@ -86,6 +91,21 @@ struct BoundaryPoreStepParams {
   int krylov_restart = 30;        ///< FGMRES restart dimension.
   double krylov_rtol = 1e-8;      ///< Relative scaled linear true-residual stop.
   int line_search_max_backtracks = 12; ///< Armijo halvings.
+  /**
+   * \brief Opt-in P9 experimental control: cap of the inexact inner Schur PCG.
+   *
+   * The default is the audited value. The outer FGMRES still checks the full
+   * nonsymmetric true linear residual, so changing this cap changes the
+   * preconditioner trajectory, not the accepted linear accuracy criterion.
+   */
+  int schur_max_iter = kDefaultSchurMaxIter;
+  /**
+   * \brief Opt-in P9 experimental control: inner Schur PCG relative residual.
+   *
+   * Must be finite and in `(0,1)`. The default is the audited value; the outer
+   * true-residual stop is unchanged.
+   */
+  double schur_rtol = kDefaultSchurRtol;
 };
 
 /**

@@ -256,6 +256,16 @@ void run(int ny) {
   if (size>1) {
     auto bad=p;if (g.rank()==1) bad.krylov_restart+=1;
     refuses([&]{BoundaryPoreSolver nope(g,m,bad);},"rank-disagreeing joint controls refused");
+    auto bad_schur=p;if (g.rank()==1) bad_schur.schur_rtol*=0.5;
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad_schur);},"rank-disagreeing Schur controls refused");
+  }
+  {
+    auto bad_cap=p;bad_cap.schur_max_iter=0;
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad_cap);},"zero Schur cap refused");
+    auto bad_rtol=p;bad_rtol.schur_rtol=1.0;
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad_rtol);},"Schur rtol outside (0,1) refused");
+    check(p.schur_max_iter==kDefaultSchurMaxIter && p.schur_rtol==kDefaultSchurRtol,
+          "P9 Schur controls default to the audited values");
   }
   // A deliberately noncontractive first scalar Newton proposal:
   // dt*M*omega=3 at phi=.25 has a small negative-force derivative denominator.

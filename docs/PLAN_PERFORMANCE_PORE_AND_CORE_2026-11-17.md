@@ -9,7 +9,8 @@ block action), and the first P7 packed-Schur-reduction slice IMPLEMENTED in the
 to the baseline and the focused `bc.*` plus `pore_migration.test6_terms` suite
 is 33/33. A 200-step long-case pilot measures **1.331x** (24.9% less step time)
 against the exact binary that completed the 10,000-step run; the full candidate
-long run is not executed yet. P6 and P8-P12 remain planned.
+long run is not executed yet. The first P9 control slice is implemented with
+defaults unchanged; P6 and the remaining P8-P12 work remain planned.
 **Scope:** prioritize the mixed-boundary `JointTest6` pore calculation, then
 improve the periodic phase-field and homogenization infrastructure.  
 **Reviewed source:** HEAD `4bfb7f9dbdfdfe585a49c64bd594b942e7c0134f` **plus the
@@ -1021,6 +1022,16 @@ and [`evidence/performance_2026-11-17/P2_REPORT.md`](evidence/performance_2026-1
   condition.
 - Evidence: [`evidence/performance_2026-11-17/P5C_REPORT.md`](evidence/performance_2026-11-17/P5C_REPORT.md).
 
+### P9 delivered (first slice, controls only)
+
+- `BoundaryPoreStepParams::schur_max_iter` / `schur_rtol` expose the inner Schur
+  PCG controls; defaults are the audited `100` / `1e-2` and are rank-checked.
+- CLI, checkpoint identity and Python bindings carry both controls; invalid and
+  rank-disagreeing values are refused.
+- A bounded 50-step sweep found no non-default setting worth promoting: looser
+  was slower, tighter/capped increased outer iterations and cap hits.
+- Evidence: [`evidence/performance_2026-11-17/P9A_REPORT.md`](evidence/performance_2026-11-17/P9A_REPORT.md).
+
 ### P7 delivered (first slice)
 
 - `Impl::dot2` packs two independent inner products into one two-element
@@ -1109,6 +1120,6 @@ before output/checkpoint differences. No physical-validation claim is made.
 The full candidate 10,000-step long run, production-size profiling, P6, the rest
 of P7, P8-P12, the full default suite, the MGIS tree, large-rank/multi-node runs
 and all physical-validation claims remain open.
-The next concrete step is P6 (heat warm start, cold-start reference retained) or
-the remaining P7 work (FGMRES/heat packed reductions), preserving the existing
-constitutive/oracle checks.
+The next concrete step is P9 §14.2 (stronger opt-in Schur preconditioner), since
+the P9 control sweep did not justify a tolerance/cap change and FGMRES+Schur
+still dominates the measured step.
