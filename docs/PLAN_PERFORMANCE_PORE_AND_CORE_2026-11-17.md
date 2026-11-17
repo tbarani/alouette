@@ -13,7 +13,8 @@ long run is not executed yet. The P9 control slice is implemented with defaults
 unchanged, and the P9 spectral-Schur prototype was tried and rejected on
 robustness grounds; P6 and the remaining P8-P12 work remain planned. Recent
 timings were taken on a loaded host and are not decision-grade; a quiet rerun
-(load1 ≈ 0.36) confirmed the 200-step pilot at **1.328x**.
+(load1 ≈ 0.36) confirmed the 200-step pilot at **1.328x**, and the P7 heat slice
+measured **1.344x** in a later partially loaded pilot.
 **Scope:** prioritize the mixed-boundary `JointTest6` pore calculation, then
 improve the periodic phase-field and homogenization infrastructure.  
 **Reviewed source:** HEAD `4bfb7f9dbdfdfe585a49c64bd594b942e7c0134f` **plus the
@@ -1037,6 +1038,14 @@ and [`evidence/performance_2026-11-17/P2_REPORT.md`](evidence/performance_2026-1
 - All wall-clock numbers from the loaded-host window are marked
   load-contaminated; rerun before quoting speedups.
 
+### P7 delivered (second slice: heat PCG packed reductions)
+
+- `BoundaryConduction::solve` now packs the independent V-weighted `r·r` and
+  `r·z` into one two-element `MPI_Allreduce` per continuing heat PCG iteration.
+- `p·Ap`, positivity, true-residual acceptance and residual-replacement behavior
+  are unchanged; FGMRES MGS dots are deliberately left for P8.
+- Evidence: [`evidence/performance_2026-11-17/P7B_REPORT.md`](evidence/performance_2026-11-17/P7B_REPORT.md).
+
 ### P7 delivered (first slice)
 
 - `Impl::dot2` packs two independent inner products into one two-element
@@ -1126,8 +1135,9 @@ before output/checkpoint differences. No physical-validation claim is made.
 The full candidate 10,000-step long run, production-size profiling, P6, the rest
 of P7, P8-P12, the full default suite, the MGIS tree, large-rank/multi-node runs
 and all physical-validation claims remain open.
-The quiet-machine rerun is done (200-step pilot **1.328x**). The next concrete
-step is the remaining P7 reductions or P6 heat warm start, with timing on a quiet
-host. The P9 spectral-Schur prototype is rejected on robustness grounds; do not
-spend more time on constant-coefficient spectral Schur unless a new
-preconditioner design is proposed.
+The quiet-machine rerun is done (200-step pilot **1.328x**; P7 heat slice
+**1.344x** in a later partially loaded pilot). The next concrete step is P8
+(opt-in CGS2 FGMRES study) or P6 heat warm start, timed on a quiet host. The P9
+spectral-Schur prototype is rejected on robustness grounds; do not spend more
+time on constant-coefficient spectral Schur unless a new preconditioner design is
+proposed.

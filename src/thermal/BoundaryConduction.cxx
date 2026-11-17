@@ -382,6 +382,33 @@ double BoundaryConduction::weighted_norm(const Field<double>& v) const {
   return std::sqrt(std::max(weighted_inner(v, v), 0.0));
 }
 
+std::pair<double,double> weighted_dot2(const BoundaryGrid& grid,
+                                       const Field<double>& a,
+                                       const Field<double>& b,
+                                       const Field<double>& c,
+                                       const Field<double>& d) {
+  // Two independent V-weighted inner products in one global reduction. Each
+  // local sum is scaled by the cell measure exactly as `weighted_inner` does,
+  // so the returned values are unchanged; only the synchronization count drops.
+  const std::size_t n = a.size();
+  const double* x = a.host_data();
+  const double* y = b.host_data();
+  const double* u = c.host_data();
+  const double* v = d.host_data();
+  double local[2] = {0.0, 0.0};
+  for (std::size_t i = 0; i < n; ++i) {
+    local[0] += x[i] * y[i];
+    local[1] += u[i] * v[i];
+  }
+  const double measure = grid.cell_measure();
+  local[0] *= measure;
+  local[1] *= measure;
+  double global[2] = {0.0, 0.0};
+  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM,
+                reinterpret_cast<MPI_Comm>(grid.communicator()));
+  return {global[0], global[1]};
+}
+
 double BoundaryConduction::weighted_inner(const Field<double>& a,
                                           const Field<double>& b) const {
   // House rule 8: one global reduction, never a per-rank sum. The cell measure
@@ -604,8 +631,13 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
     }
 
     unit_transform_->apply_inverse(r.host_data(), z.host_data(), 0.0, k0_);
-    const double rz_new = weighted_inner(r, z);
-    if (!std::isfinite(rz_new)) {
+    // Pack the recursive `r.r` with `r.z`: they are independent, and the residual
+    // `r` is not changed by the direction update below, so one Allreduce carries
+    // both. This replaces two scalar reductions per continuing PCG iteration.
+    const auto rr_rz = weighted_dot2(grid_, r, r, r, z);
+    const double rz_new = rr_rz.second;
+    const double recursive_norm = std::sqrt(std::max(rr_rz.first, 0.0));
+    if (!std::isfinite(rz_new) || !std::isfinite(recursive_norm)) {
       throw std::runtime_error(
           "BoundaryConduction::solve: the preconditioned residual became "
           "non-finite at iteration " + std::to_string(it));
@@ -620,7 +652,6 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
     // is reported and what must pass. Checking the true one only at a candidate
     // stop keeps the loop at one operator application per iteration while making
     // the accepted answer's residual the audited number.
-    const double recursive_norm = weighted_norm(r);
     last_recursive = recursive_norm;
     if (recursive_norm <= stop_level) {
       // One operator application, `ap := A theta`, used for the true residual and
