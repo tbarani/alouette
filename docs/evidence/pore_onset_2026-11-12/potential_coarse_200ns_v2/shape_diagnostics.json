@@ -1,0 +1,24 @@
+{
+  "initial": {
+    "centreline_crossings_m": [
+      1.2000144059046827e-05,
+      1.7999855940953174e-05
+    ],
+    "centreline_y_m": 1.5e-05,
+    "soft_y_m": 1.5e-05,
+    "gas_area_m2": 2.8920295544180497e-11
+  },
+  "final": {
+    "centreline_crossings_m": [
+      1.1966799882736903e-05,
+      1.7968550350700418e-05
+    ],
+    "centreline_y_m": 1.496767511671866e-05,
+    "soft_y_m": 1.49752593560175e-05,
+    "gas_area_m2": 2.889507432114699e-11
+  },
+  "final_fields_finite": true,
+  "largest_sampled_psi_departure": 0.02152091594120975,
+  "largest_sampled_abs_balance_defect": 1.1332386781089749e-15,
+  "recording_interval_s": 1538.484281539917
+}

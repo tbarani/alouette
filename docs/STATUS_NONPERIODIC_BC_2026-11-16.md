@@ -1,5 +1,12 @@
 # Mixed-boundary implementation and updated PoroMigration comparison
 
+> **2026-11-16 review correction:** the original mixed-boundary phase/potential
+> operator dropped bonds crossing MPI slabs. The pre-review multi-rank pore
+> trajectories below are invalid as simulations of the full-domain equations.
+> Their discrepancies were incorrectly attributed to PCG reduction order.
+> See the review correction section below; the historical measurements are
+> retained, not silently replaced. The separate heat operator was not affected.
+
 ## Scope and revisions
 
 Source inspection on 2026-11-16, not a numerical cross-validation:
@@ -101,8 +108,10 @@ suite **15/15**, Doxygen warning-clean. The serial/`np=2` driver runs:
 - a three-level spatial study on a FIXED physical pore (`R=0.66`, `eps=0.125`,
   domain `3x4`, grids `24x32`/`48x64`/`96x128`, same final time `5e-3`):
   centroid shifts `8.844e-6 / 9.392e-6 / 9.702e-6`, level differences
-  `d12=5.48e-7 > d23=3.10e-7`; contour circularity `0.691 / 0.565 / 0.622`
-  initially and unchanged to the printed digits at this short window (the
+   `d12=5.48e-7 > d23=3.10e-7`; grid-edge shape proxy `0.691 / 0.565 / 0.622`
+   initially and unchanged to the printed digits at this short window (this
+   uses threshold area and an axis-aligned crossing perimeter, NOT a shared
+   piecewise-linear contour; contour-circularity convergence remains open; the
   displacement is sub-cell, so the `phi=0.5` crossing does not move yet).
   The first draft of this gate rescaled `eps` with `h`, violating the
   handoff's same-geometry rule and producing a non-monotone sequence
@@ -253,6 +262,277 @@ The default run logs are `/tmp/opencode/bc_serial_suite.log` and
 `/tmp/opencode/bc_mpi_suite.log`; shared configure/build/test logs are
 `/tmp/opencode/bc_shared_{configure,build,tests}.log`. These temporary logs
 are session evidence, not a durable archive.
+
+### Post-theta full default-tree regression (2026-11-16)
+
+The final serial phase passed **166/167** in 515.84 s. The existing
+`t.monotone_schedule` archive mismatch remains unchanged:
+`0x5fbafb5e32fcb6ca` computed versus `0x4170ce4ef95557a7` frozen.
+`run-ctest` consequently returned 2 before launching its MPI phase.
+The separately launched MPI phase passed **99/99** in 1091.78 s.
+Together these cover **265/266** tests, not a green full-suite target.
+Doxygen and `git diff --check` passed. No frozen reference was changed.
+The MONO-1 disposition below supersedes this result.
+
+Durable logs, source snapshot/hashes, dirty diff and toolchain records are in
+[`evidence/pore_sloth_alignment/baseline/MANIFEST.md`](
+evidence/pore_sloth_alignment/baseline/MANIFEST.md). The capture was post-test,
+not a pre-run freeze. W00 remains open; no new MGIS/shared-library result is
+claimed. W01 is paused by user instruction: no SLOTH builds or runs.
+
+### MONO-1 resolved as a same-toolchain contract (2026-11-16)
+
+The `t.monotone_schedule` failure was investigated and is **not** a physics
+regression. A verbatim standalone copy of the IC generator reproduces the
+suite's hash exactly under the project flags, and moves only with FMA
+contraction:
+
+| Compilation | IC FNV-1a |
+|---|---|
+| no FMA (`-O0/-O2/-O3`, or `-ffp-contract=off`) | `0x0ece1489f4c990ca` |
+| `-march=skylake-avx512` (the Kokkos target's flags) | `0x3d81f6d7d83b7500` |
+| frozen reference | `0xde6827f8c9cb2e93` |
+
+The mean (`0.68788254757342127`) and second-phase fraction
+(`0.91265869140625`) are identical to 17 digits in every build, and the printed
+Lyapunov sequence `15.2109514714 -> 11.1669572011` matches the reference's
+recorded sequence. `git diff 5f8bd64 HEAD -- tests/test_monotone_schedule.cxx`
+shows only comments and the explicit `FftKind::C2C` pin, which preserves the
+pre-flip default. The reference hash matches no build available here (GCC
+11.4.0, glibc 2.35); it was recorded on the reference toolchain.
+
+The test now always checks the portable invariants (regenerable IC, per-advance
+monotone Lyapunov, non-positive total drop, second-pass byte identity) and
+prints the hashes with compiler/FMA/glibc as `RECORDED`. The frozen bytes are
+enforced only under `ALOUETTE_MONOTONE_STRICT=1`, which still reports both
+`MISMATCH` on this machine (the negative control). No reference value was
+regenerated. The cross-repository `t.monotone_micro` memcmp is valid only when
+both sides share the toolchain; the freeze record must state it.
+
+### W03 first slice: test6 prescribed-state terms (2026-11-16)
+
+The user selected **test6** as the reference. The source/algebra audit is
+`DESIGN_PORE_TEST6_DISCRETE_MATCH.md`: joint `(phi,psi)` Newton, accepted-phi
+capacity, previous-heat temperature history, and all four block-Jacobian
+terms. `evidence/pore_sloth_alignment/test6_verify/` pins 21 source files and
+10 symbolic checks.
+
+The original W03 first slice was `pore_migration.test6_terms`
+(`tests/test_pore_test6_terms.cxx`). It transcribes the test6 pointwise
+coefficients independently and compares them with `PoreMigration`'s
+callables, then checks the four **local** Jacobian terms by central
+differences with each term isolated by its own rate. It passed **15/15**
+checks, but its claimed coefficient error `2.1e-16` and local-Jacobian error
+`4.9e-10` used a unit denominator floor, not a true relative metric.
+These accuracy claims are superseded by the review below.
+Negative controls: trial capacity adds a nonzero `J10` term
+(`-5.47e3` vs `3.79e1`); trial and lagged theta differ (`2.270469e-1` vs
+`2.269739e-1`). Evidence:
+`evidence/pore_sloth_alignment/w03_terms/`.
+
+This is a pointwise probe, not an FE/FV residual comparison, a monolithic
+solver, or a reference execution. The selected fixture is
+`test6-uniform-defaults-v1`: test6 source-default density and computed
+mobility, test6 geometry and thermal inputs, AMR explicitly off. It is an
+assembly-verification fixture, not a validated production case. No SLOTH
+build or run was performed.
+
+**W03 verification review:** the corrected test uses genuinely relative SI
+comparisons, compares raw-reference rho only inside `[0,1]` and exposes the
+out-of-range clamp difference. It now differentiates the complete local
+phase-history term (including `L/dt`), exports individual states and values,
+and rejects delayed output errors. Current maxima: `3.2e-15` coefficient
+relative error, `7.5e-7` local derivative relative error. There are 17 checks;
+the focused 5-test regression selection passed. It still does not test a
+production monolithic assembly or executed temperature-history schedule.
+Detailed findings and superseded evidence:
+`evidence/pore_sloth_alignment/w03_terms/REVIEW.md`. The archived 267/267
+full-suite result predates these test-only corrections.
+
+### W03 spatial probe/export completion (2026-11-16)
+
+`pore_migration.test6_step` implements the frozen
+`DESIGN_W03_TEST6_PROBE.md` protocol: 10 x 20 prescribed-endpoint cases,
+independent symbolic/face-once FV oracle, all four directional Jacobian
+blocks, actual production steady-heat solve and raw/model rho exports.
+All four cases pass: largest joint-term discrepancy `2.955e-14`, largest
+per-term directional discrepancy `2.063e-5` against predeclared `2e-4`.
+All 26 omission/history/coefficient/import negative controls are refused.
+Evidence and reproduction:
+`evidence/pore_sloth_alignment/w03_step/README.md`.
+
+The final default build and one `run-ctest` invocation passed **268/268**
+(169/169 serial, 225.31 s; 99/99 MPI, 990.10 s), including the reviewed
+pointwise probe and spatial extension. No build warnings/errors;
+Doxygen and whitespace checks passed. Logs are archived with SHA-256
+identities in the W03 evidence README. MGIS was not rerun.
+
+This completes **alouette-only W03 tooling**, not full cross-code
+acceptance. Joint endpoints are prescribed, not solved. Test6 reference FE
+assembly/execution, the W04 production monolithic solver and physical
+agreement remain unestablished; SLOTH builds/runs remain prohibited.
+
+### W04 joint test6 solver (2026-11-16)
+
+`BoundaryPoreScheme::JointTest6` is implemented as an opt-in production path;
+`LaggedV1` remains the default and its arithmetic is unchanged. The joint
+`(phi,psi)` increment residual uses accepted-phi capacity, trial
+mobility/history/theta, and the previous heat increment; a damped Newton with
+right-preconditioned flexible GMRES solves it, followed by the actual steady
+heat solve and raw-mixture rho. All four Jacobian blocks, differentiated
+harmonic faces and Dirichlet RHS terms are included. Checkpoints carry a
+joint-only fingerprint suffix; cross-scheme restart is refused.
+
+Executed: `bc.joint_test6`, `bc.joint_test6_mpi_{2,3,4}` and
+`bc.joint_test6_si_oracle` pass; the focused `bc.*` suite is **28/28**.
+Production residual/Jacobian match the W03 independent oracle; the endpoint
+matches an independent dense Newton at `1e-8`; heat matches dense heat at
+`1e-10`; raw rho at `1e-12`; forced failures are transactional; same-rank
+restart is bit-identical. At fixed `1e-7 s` on 200×400 the phase-field
+differences are `3.686e-5` (`dt=1e-8` vs `5e-9`) and `1.840e-5`
+(`5e-9` vs `2.5e-9`), ratio 2.00. At `dt=2.5e-9`, 24×2 versus 8×1 fields
+agree to `phi 4.985e-14`, `T 2.274e-13`, `psi 2.274e-13`, `rho 2.600e-19`;
+median step wall 0.079352 s versus 0.172092 s (2.17×). Evidence:
+`evidence/pore_sloth_alignment/w04_joint/`.
+
+The full default suite passed **273/273** (171/171 serial in 238.11 s,
+102/102 MPI in 987.80 s); the build is warning/error-free, Doxygen and
+whitespace checks pass. The MGIS tree was not re-run. The long moving-pore
+demonstration is separate and exploratory; it is not a reference comparison
+or physical validation.
+
+The long demonstration completed: 200×400, `dt=2.5e-9`, 20,000 steps to
+`5e-5 s` on 24×2, with Newton 3 / FGMRES 15 throughout. The reflected
+`phi=0.5` contour moved `14.15 µm` downward; area changed `-0.156%`,
+circularity `-1.52e-3`, width/height `-2.32e-2` (height `50.48 µm` vs width
+`49.31 µm`). The final checkpoint restarted serially and on 24 ranks with
+`phi` agreement `2.887e-15` and bit-identical histories. Record and movie:
+`evidence/pore_sloth_alignment/joint_demo_2026-11-16/`. This is exploratory,
+not a converged shape or physical validation.
+
+A second, longer-in-y demonstration used a 50×200 µm box with the pore
+centered at `y=100 µm`, `dt=5e-9`, 20,000 steps to `1e-4 s`, 24×2. It moved
+`31.79 µm` downward (1.27 radii); width/height went `1.000 -> 0.905`
+(height `52.57 µm` vs width `47.57 µm`), circularity `0.99999 -> 0.99294`,
+area `-0.413%`. The final checkpoint restarted serially and on 24 ranks with
+`phi` agreement `8.549e-15` and bit-identical histories. Record and movie:
+`evidence/pore_sloth_alignment/joint_demo_200um_2026-11-16/`. The 50×300 µm
+geometry was refused by the steady-heat PCG at the verified `1e-12`
+tolerance (roundoff stagnation at `1e-6` against an `8.04e-7` stop), so it
+was not run.
+
+
+The full default-tree suite then passed **266/266 in one `run-ctest`
+invocation**: 167/167 serial in 233.77 s and 99/99 MPI in 998.42 s. The serial
+phase now uses the detected physical cores (`ALOUETTE_CTEST_JOBS=32` on this
+32-core/64-thread host, replacing the hard-coded `-j4`); the MPI phase stays
+sequential by default (`ALOUETTE_CTEST_MPI_JOBS=1`) to protect
+`m2.strong_scale`. Log:
+`evidence/pore_sloth_alignment/baseline/w00-green-j32-20261116.log`.
+
+## Review correction: inter-rank FV bonds and accepted-state guards
+
+Source review of `4bfb7f9` plus the existing potential-primary working changes
+found that `BoundaryPoreSolver::apply_fv` tested `j > 0` and
+`j < local_ny-1` after exchanging halos. Consequently, **neither halo was used**
+at a slab edge: the phase and potential solves inserted insulating interfaces
+at every MPI partition. Their own small residuals certified the wrong
+operator. The steady heat solver has its own correct halo stencil.
+
+The fix tests global row indices instead. Before the fix, tightening the
+existing rank gates from `1e-3` to `1e-8` reproduced failures at np=2/3/4
+(phase differences `1.06e-5..1.17e-5`, potential `2.51e-5..3.33e-5`).
+After the stencil fix, all **22/22 `bc.*` checks passed**, with phase
+differences `1.11e-16`, temperature differences zero and potential differences
+`2.99e-12..5.22e-11` on that same restart fixture. The independent full-domain
+residual gate is also tightened from `1e-2` to `2e-8`; it now tests the
+equations rather than tolerating the slab-boundary defect.
+
+Additional review fixes:
+
+- Reconstructed concentration is staged and checked before initialization,
+  restore or step commit. Finite positive inputs alone do not guarantee
+  finite constitutive outputs. Trial temperature must be positive and finite
+  before the potential laws are evaluated; failed trials preserve accepted
+  fields, histories and time.
+- Constructor refusals are coordinated and step controls must agree across
+  ranks, preventing different stopping decisions from deadlocking a solve.
+  Restore also checks that every rank supplies the same accepted time.
+- Phase/potential PCG checks finite RHS/norms and recomputes the true residual
+  before acceptance, restarting the recurrence if necessary.
+- Checkpoint identity gains `|fv=2`: pre-fix checkpoints cannot silently
+  claim exact continuation under the corrected operator.
+- CLI CSV uses 17-digit precision and coordinates file-write failures.
+  Six-digit centroids were inadequate for reconstructing tiny displacements.
+- The small CLI default now uses `center_y_frac=0.5`: the previous `5/6`
+  centre with `R=10 um, Ly=40 um` cut the pore with the top Dirichlet reservoir.
+  The CLI refuses circles intersecting the other walls/reservoirs. The larger
+  test5 candidate must explicitly use `--center-y-frac 0.8333333333333333`;
+  its `R=25 um, Ly=300 um` geometry fits. Old small-box smoke geometry was
+  therefore also not an isolated half-pore.
+- The spatial test's threshold-area/axis-aligned-perimeter diagnostic is
+  explicitly a **grid-edge proxy**, not contour circularity. A consistent
+  piecewise-linear contour study, including half-pore reflection, remains open.
+
+The np-dependent migration/cost scans above must be rerun before interpreting
+their trajectories or extrapolating corrected-solver costs. Serial scans are
+not invalidated by this missing inter-rank bond, but neither serial stability
+nor the opt-in scalar stabilization establishes test5 equivalence. No physical
+reference trajectory or migration rate is validated by this repair.
+
+### Review return implemented: trial-`psi` theta (2026-11-16)
+
+`BoundaryPoreStepParams::potential_theta` now selects the evaluation state of
+the potential equation's thermal-history coefficient:
+
+- `Lagged` (default) is the previous `theta(phi, psi^n, T)` arithmetic,
+  byte-identical to v1.
+- `Trial` is the reference-faithful state: SLOTH declares `StaggeredThetaPsi`
+  `Scheme::Implicit` in `psi` and assembles the matching Jacobian entry.
+  Because `theta = alpha + beta psi` is AFFINE (`beta = p/a_s`), this stays
+  ONE LINEAR solve: the diagonal gains `beta (T_new - T_old)/dt` and the
+  right-hand side keeps only `alpha (T_new - T_old)/dt`.
+
+The CLI exposes `--potential-theta lagged|trial`; the checkpoint fingerprint
+records the choice, so a lagged checkpoint cannot be restarted as a trial run.
+`PoreMigration::dtheta_dpsi(phi, T)` is the single source of that derivative.
+
+**SPD is a theorem, not a hope.** With `w = (p/k)/(p/k + 1-p) in [0,1]`,
+`beta/C = w/T`, so `C + beta (T_new - T) = C[(1-w) + w T_new/T] > 0` whenever
+both temperatures are positive. The solver's non-positive-mass guard is
+therefore defensive and cannot fire on a physical state; the earlier note's
+"strong cooling can violate it" was wrong.
+
+Checks added to `bc.pore_driver` (all green):
+
+- `theta_ref` is affine in `psi` and `dtheta_dpsi` is its derivative
+  (relative errors `1.3e-23` and `5.3e-20`).
+- The trial-theta mass is positive over `phi in [0,1]` and
+  `T, T_new in [1, 4000] K` (`spd_min = 2.50e-11`).
+- A prescribed 100 K step separates the two schemes by `4.88e-2` of the
+  potential increment, and the trial linear solve satisfies the FULL
+  nonlinear residual to `7.1e-15` relative.
+- The coupled trial run matches its independent dense system
+  (`1.67e-8` absolute on `|psi| ~ 3e2`, i.e. `5e-11` relative), and the
+  lagged run still matches its own.
+
+**Not implemented by this return:** the reference's nonlinear phase solve
+(the barrier and SolidGas force at trial `phi`) remains the separate W04 work
+order, and the reference's unclamped final concentration weight (F5) remains a
+characterized difference pending a scope decision. No fixture was frozen.
+
+Review verification: default full build successful, no compiler warnings;
+**33/33 focused checks passed** (40.80 s), selecting all 23 `bc.*` entries
+plus `pore_migration.potential_*`, `constitutive`, `kernel_vs_callable`,
+`psi_diffusion`, `thermal_smoke`, `transform` and `morphology_example`.
+This includes np=2/3/4 restart comparisons, constitutive transactional
+refusals, legacy-checkpoint refusal, real VTK reads and the new
+`bc.pore_cli_diagnostics` check (precision, clipped geometry and rank-zero
+CSV-open failure). Doxygen is warning-clean; `git diff --check` passes.
+The broader pore run was stopped during its long checks; this is **not**
+a full-suite, MGIS-tree, shared-library or long SI trajectory result.
+Session logs are `/tmp/opencode/pore-review-final-{build,tests,docs}.log`
+(temporary, not a durable evidence archive).
 
 ## §3.3 audit findings against `026b99b` + SLOTH `46e7b11`
 

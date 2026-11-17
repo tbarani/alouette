@@ -1,5 +1,25 @@
 # The pore-migration port: M-a design note
 
+**2026-11-13 amendment — potential-primary frozen-temperature path.** By user
+direction the formulation investigated in
+[`PORE_ONSET_2026-11-12.md`](PORE_ONSET_2026-11-12.md) is integrated into
+`PoreMigration.cxx`. `PoreMigrationParams.evolve_potential=true` selects
+phi/T/psi (2D, frozen periodic T, q_order=5 only); false preserves phi/T/rho and the
+original arithmetic. The reference equation is used directly:
+`C psi_t + b phi_t = div(M grad psi)`, with `C=T chi` and unchanged `b`.
+Its split is `div((M/C) grad psi) + M grad C.grad psi/C^2 - (b/C) phi_t`,
+plus the existing implicit reference and its explicit subtraction. Filtering
+is unchanged. Transient/affine T and global 3D are refused; rho is derived.
+The supplied model communicator coordinates refusals. Checkpoints use the
+distinct name `pore_migration_potential`; old rho checkpoints are not
+reinterpreted. Example 17 defaults to this mode and offers
+`--formulation density` for the old path; other callers keep their defaults.
+The linked note records the two-mesh 200 ns evidence, the measured balance
+defect, early temporal refinement, remaining long-time temporal/physical
+validation gaps, and the bit-exact core-vs-prototype promotion checks. The
+historical status/limitations below apply to the original density-primary
+path unless explicitly stated otherwise.
+
 **Status:** M-a implemented (gates G0, G1 and G2 green); M-b implemented (G3 and G4 green);
 M-c implemented and closed after the fix-9 review round: G6 (the migration direction in both
 signs of `d psi_eq/dT`, the gradient-flipped parity control, the recorded kinetic-rate signal,

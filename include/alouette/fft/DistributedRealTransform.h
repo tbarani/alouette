@@ -297,6 +297,13 @@ class DistributedRealTransform {
   std::size_t row_size_ = 0;
   std::size_t column_size_ = 0;
 
+  /// Fast-axis eigenvalues for THIS rank's global column block, precomputed
+  /// once in the constructor. `lambda_x_[i]` is the eigenvalue at global mode
+  /// `local_x0() + i`; the global offset is therefore still applied, just once.
+  std::vector<double> lambda_x_;
+  /// Slow-axis eigenvalues for every global row, precomputed once.
+  std::vector<double> lambda_y_;
+
   /// Forward send and receive counts/displacements, derived once from the grid.
   std::vector<int> forward_send_, forward_sdispls_, forward_recv_, forward_rdispls_;
   /// Reverse send and receive counts/displacements; independently derived.

@@ -466,6 +466,9 @@ def parse_args(argv):
     parser.add_argument("--grad-temp", type=float, default=GRAD_T,
                         help="Frozen profile gradient at the origin [K/m].")
     parser.add_argument("--dt", type=float, default=DT, help="Step [s].")
+    parser.add_argument("--formulation", choices=("potential", "density"),
+                        default="potential",
+                        help="C++ field-2 formulation (default: potential).")
     parser.add_argument("--substeps", type=int, default=SUBSTEPS,
                         help="Internal updates per step.")
     parser.add_argument("--steps", type=int, default=STEPS,
@@ -664,22 +667,38 @@ def run(cfg):
     params = alouette.PoreMigration.sloth_parameters()
     params.temp_ref = cfg.temp_ref
     params.grad_temp = cfg.grad_temp
+    params.thickness = cfg.eps
+    params.evolve_potential = cfg.formulation == "potential"
     model = alouette.PoreMigration(params)
     grid = alouette.Grid(nx=cfg.nx, ny=cfg.ny, lx=cfg.lx, ly=cfg.ly)
     solver = alouette.Solver(grid, model, dt=cfg.dt)
     solver.set_substeps(cfg.substeps)
     describe(cfg)
+    say("  C++ formulation: {0}; field 2 is {1}".format(
+        cfg.formulation, "psi" if params.evolve_potential else "rho"))
 
     phi, temperature, rho = initial_state(model, cfg)
     solver.set_field(0, phi)
     solver.set_field(1, temperature)
-    solver.set_field(2, rho)
+    # Field 2 is the formulation's choice: the equilibrium concentration in the
+    # density path, and psi_eq(T0) in the potential path. Both start the run on
+    # the constrained equilibrium of the frozen profile (psi == psi_eq), so the
+    # two paths begin from the same physical state.
+    solver.set_field(2, model.psi_eq(temperature)
+                     if params.evolve_potential else rho)
 
     out = alouette.OutputSeries(cfg.out, LABEL, solver)
-    for name, index in FIELDS:
+    # The same eight physical arrays either way; which of rho and psi is a
+    # field and which is derived is what the formulation exchanges.
+    if params.evolve_potential:
+        evolved = (("phi", 0), ("T", 1), ("psi", 2))
+        derived = ("rho", "mu", "rho_eq", "chi", "M_psi")
+    else:
+        evolved, derived = FIELDS, DERIVED
+    for name, index in evolved:
         out.add(name, index)
-    for name in DERIVED:
-        if name != "M_psi":
+    for name in derived:
+        if name != "M_psi":  # registered below through its own provider
             out.add_derived(name, model)
 
     # The refusal record: the M_psi provider raises it on rank 0, and

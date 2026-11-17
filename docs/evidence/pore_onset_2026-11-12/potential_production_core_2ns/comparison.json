@@ -1,0 +1,15 @@
+{
+  "reference": "potential_validation_v2/coarse_dt/final.bin",
+  "shape": [
+    4,
+    288,
+    192
+  ],
+  "fields": [
+    "phi",
+    "T",
+    "rho",
+    "psi"
+  ],
+  "equal_bytes": true
+}

@@ -1,0 +1,36 @@
+case si=0 nx=5 ny=7
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0
+case si=0 nx=5 ny=3
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0
+case si=1 nx=20 ny=40
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0

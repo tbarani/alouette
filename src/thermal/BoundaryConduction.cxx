@@ -178,6 +178,7 @@ void BoundaryConduction::set_conductivity(const Field<double>& k) {
   }
   k_ = k;
   has_k_ = true;
+  k_padded_valid_ = false;
 }
 
 void BoundaryConduction::set_source(const Field<double>& s) {
@@ -290,19 +291,23 @@ void BoundaryConduction::apply_operator(const Field<double>& u,
   // the same branch and the exchange inside cannot leave a rank waiting (house
   // rule 9).
   std::vector<double> u_padded;
-  std::vector<double> k_padded;
   const double* below_row = nullptr;
   const double* above_row = nullptr;
   const double* k_below = nullptr;
   const double* k_above = nullptr;
   if (local_ny < grid_.ny()) {
     pad_y_slab(v, u_padded);
-    pad_y_slab(k, k_padded);
+    // `k` is fixed across the PCG iterations of one solve; exchange its halo
+    // once per conductivity update, not once per operator application.
+    if (!k_padded_valid_) {
+      pad_y_slab(k, k_padded_);
+      k_padded_valid_ = true;
+    }
     const std::size_t last = static_cast<std::size_t>(nx) * (local_ny + 1);
     below_row = &u_padded[0];
     above_row = &u_padded[last];
-    k_below = &k_padded[0];
-    k_above = &k_padded[last];
+    k_below = &k_padded_[0];
+    k_above = &k_padded_[last];
   }
 
   for (int j = 0; j < local_ny; ++j) {

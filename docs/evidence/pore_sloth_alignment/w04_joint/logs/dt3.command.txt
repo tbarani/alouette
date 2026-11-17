@@ -1,0 +1,1 @@
+mpirun --map-by ppr:4:socket --bind-to core -np 8 ./build/src/alouette boundary_pore_run --scheme joint-test6 --nx 200 --ny 400 --lx 5e-5 --ly 1e-4 --radius 2.5e-5 --rhos-tilde 5e-6 --steps 40 --dt 2.5e-9 --prepare-heat 1 --newton-atol 1e-16 --snapshot-every 0 --checkpoint /tmp/opencode/w04-demo-refinement-03/dt3.h5 --out /tmp/opencode/w04-demo-refinement-03/dt3

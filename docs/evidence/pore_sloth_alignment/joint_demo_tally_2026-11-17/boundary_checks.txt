@@ -1,0 +1,65 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/build
+Test project /home/tb263902/projects/alouette/build
+      Start  96: bc.joint_test6
+ 1/28 Test  #96: bc.joint_test6 ...................   Passed    0.38 sec
+      Start  97: bc.joint_test6_mpi_2
+ 2/28 Test  #97: bc.joint_test6_mpi_2 .............   Passed    0.34 sec
+      Start  98: bc.joint_test6_mpi_3
+ 3/28 Test  #98: bc.joint_test6_mpi_3 .............   Passed    0.38 sec
+      Start  99: bc.joint_test6_mpi_4
+ 4/28 Test  #99: bc.joint_test6_mpi_4 .............   Passed    0.37 sec
+      Start 100: bc.joint_test6_si_oracle
+ 5/28 Test #100: bc.joint_test6_si_oracle .........   Passed    1.04 sec
+      Start 247: bc.transform_eigenpairs
+ 6/28 Test #247: bc.transform_eigenpairs ..........   Passed    0.38 sec
+      Start 248: bc.conduction_operator
+ 7/28 Test #248: bc.conduction_operator ...........   Passed    0.32 sec
+      Start 249: bc.distributed_transform_1
+ 8/28 Test #249: bc.distributed_transform_1 .......   Passed    0.27 sec
+      Start 250: bc.distributed_conduction_1
+ 9/28 Test #250: bc.distributed_conduction_1 ......   Passed    0.28 sec
+      Start 251: bc.distributed_transform_2
+10/28 Test #251: bc.distributed_transform_2 .......   Passed    0.33 sec
+      Start 252: bc.distributed_conduction_2
+11/28 Test #252: bc.distributed_conduction_2 ......   Passed    0.33 sec
+      Start 253: bc.distributed_transform_3
+12/28 Test #253: bc.distributed_transform_3 .......   Passed    0.35 sec
+      Start 254: bc.distributed_conduction_3
+13/28 Test #254: bc.distributed_conduction_3 ......   Passed    0.36 sec
+      Start 255: bc.distributed_transform_4
+14/28 Test #255: bc.distributed_transform_4 .......   Passed    0.38 sec
+      Start 256: bc.distributed_conduction_4
+15/28 Test #256: bc.distributed_conduction_4 ......   Passed    0.38 sec
+      Start 257: bc.pore_driver
+16/28 Test #257: bc.pore_driver ...................   Passed    6.05 sec
+      Start 258: bc.pore_driver_mpi
+17/28 Test #258: bc.pore_driver_mpi ...............   Passed    3.21 sec
+      Start 259: bc.pore_rank_invariance_2
+18/28 Test #259: bc.pore_rank_invariance_2 ........   Passed    0.32 sec
+      Start 260: bc.pore_rank_invariance_3
+19/28 Test #260: bc.pore_rank_invariance_3 ........   Passed    0.35 sec
+      Start 261: bc.pore_rank_invariance_4
+20/28 Test #261: bc.pore_rank_invariance_4 ........   Passed    0.38 sec
+      Start 262: bc.pore_io
+21/28 Test #262: bc.pore_io .......................   Passed    0.61 sec
+      Start 263: bc.pore_io_mpi
+22/28 Test #263: bc.pore_io_mpi ...................   Passed    0.61 sec
+      Start 264: bc.pore_cli
+23/28 Test #264: bc.pore_cli ......................   Passed    0.37 sec
+      Start 265: bc.pore_cli_verify
+24/28 Test #265: bc.pore_cli_verify ...............   Passed    0.29 sec
+      Start 266: bc.pore_cli_restart
+25/28 Test #266: bc.pore_cli_restart ..............   Passed    0.37 sec
+      Start 267: bc.pore_cli_mpi
+26/28 Test #267: bc.pore_cli_mpi ..................   Passed    0.33 sec
+      Start 268: bc.pore_cli_mpi_verify
+27/28 Test #268: bc.pore_cli_mpi_verify ...........   Passed    0.27 sec
+      Start 269: bc.pore_cli_diagnostics
+28/28 Test #269: bc.pore_cli_diagnostics ..........   Passed    4.15 sec
+
+100% tests passed, 0 tests failed out of 28
+
+Label Time Summary:
+mpi    =  13.40 sec*proc (19 tests)
+
+Total Test time (real) =  23.24 sec

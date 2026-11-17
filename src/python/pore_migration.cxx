@@ -252,7 +252,12 @@ void bind_pore_migration(py::module_& m) {
                      "NEGATIVE value means the midpoint "
                      "0.5 (kappa_s xi/cp_s + kappa_g xi/cp_g); zero is fully "
                      "explicit; a positive override below a_max/2 loses the "
-                     "homogeneous stability guarantee.");
+                      "homogeneous stability guarantee.")
+      .def_readwrite("evolve_potential",
+                      &alouette::PoreMigrationParams::evolve_potential,
+                      "Evolve field 2 as psi rather than rho. 2D frozen periodic "
+                      "T, q_order=5 only; rho is then a derived field. Uses a distinct "
+                      "checkpoint model name. Default False preserves rho.");
 
   py::class_<alouette::PoreMigration, alouette::Model>(
       m, "PoreMigration",
@@ -262,7 +267,8 @@ void bind_pore_migration(py::module_& m) {
       "concentration). Derived: psi, mu, T, rho_eq, chi, M_psi (through "
       "Model.derived_field / OutputSeries.add_derived). Not in the JSON "
       "registry (a KIND of PDE, not a free energy), hence this direct "
-      "constructor.")
+       "constructor. With params.evolve_potential=True the layout is phi/T/psi "
+       "and rho is reconstructed by derived_field('rho', solver).")
       .def(py::init([](const alouette::PoreMigrationParams& params) {
              return std::make_unique<alouette::PoreMigration>(params);
            }),
@@ -290,6 +296,8 @@ void bind_pore_migration(py::module_& m) {
            "The parameters the model was built with (a copy, so mutating it "
            "does not touch the model).")
       // -- the model's own thermodynamics, callable -----------------------
+      .def("a_vap", &alouette::PoreMigration::a_vap, py::arg("T"),
+           "Vapor free-energy curvature R*T/rho_vap_eq(T); used for the native test6 mobility.")
       .def("rho_eq",
            [](const alouette::PoreMigration& self, double phi, double T) {
              return self.rho_eq(phi, T);

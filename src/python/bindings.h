@@ -124,6 +124,12 @@ void bind_fission_gas(pybind11::module_& m);
 void bind_pore_migration(pybind11::module_& m);
 
 /**
+ * \brief Bind the native mixed-boundary pore solver and its output wrapper.
+ * \param m The module; PoreMigration must already be registered.
+ */
+void bind_boundary_pore(pybind11::module_& m);
+
+/**
  * \brief Register the PySolver class with pybind11. Called by bind_solver
  *        (solver.cxx) but the declaration is here so model.cxx can
  *        reference PySolver in its derived_field method.

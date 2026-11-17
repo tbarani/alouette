@@ -72,7 +72,11 @@ and the MGIS tree — re-run after the port for the first time — is **249/249*
   trailing `FftKind::C2C`). Measured on FFT-dominated runs: 1.4-1.8x faster wall at OMP=4
   and 2.2-2.4x at OMP=1 (np=1/4), RSS -10..-35%, results identical at printed precision.
   The byte-stable contracts (`t.monotone_schedule`'s ALOUETTE-MONO-1 archive, the frozen
-  C ABI v2 coupling path) are pinned to c2c explicitly. See the FFT gotchas below for the
+  C ABI v2 coupling path) are pinned to c2c explicitly. The MONO-1 bytes are a
+  **same-toolchain** contract: the IC/archive hashes move with FMA contraction
+  (`-march` from the Kokkos target) and libm, so the byte comparison is enforced only
+  under `ALOUETTE_MONOTONE_STRICT=1`; the portable invariants always run. See
+  `docs/evidence/pore_sloth_alignment/baseline/MANIFEST.md`. See the FFT gotchas below for the
   heFFTe r2c input-clobber warning.
 
 - **The SLOTH multiscale coupling IS on this branch now**: merged from
@@ -279,11 +283,12 @@ cmake --build build -j8
 cmake --build build --target run-ctest           # the DEFAULT suite run: 159 tests, ~12 min
 ```
 
-`run-ctest` is the two-phase default (measured ~2x here, and the only safe way to use
-ctest's own `-j` on this box): the serial bulk runs 4-at-a-time, then the `mpi`-labelled
-entries run sequentially, concurrent `mpirun` launches exhaust OpenMPI's slot count
-(the second np=4 launch FAILS, it does not merely slow), and the wall-time check
-`m2.strong_scale` needs a quiet machine. The label contract is in `tests/CMakeLists.txt`:
+`run-ctest` is the two-phase default: the serial bulk runs on the detected
+**physical cores** (`ALOUETTE_CTEST_JOBS`, default `NUMBER_OF_PHYSICAL_CORES`,
+32 on the current host), then the `mpi`-labelled entries run sequentially by
+default (`ALOUETTE_CTEST_MPI_JOBS=1`), because concurrent `mpirun` launches can
+exhaust OpenMPI's slot count and the wall-time check `m2.strong_scale` needs a
+quiet machine. The label contract is in `tests/CMakeLists.txt`:
 **adding an MPI test means adding `LABELS mpi`**. The plain
 `ctest --test-dir build --output-on-failure` also works.
 
@@ -630,8 +635,11 @@ open versus closed.
 - **Set `OMP_NUM_THREADS=1` for multi-rank runs.** Kokkos' OpenMP backend otherwise runs `nproc`
   threads in *every* rank, so `-np 4` puts 32 threads on 8 cores and the run thrashes instead
   of scaling. The ctest entries pass `-x OMP_NUM_THREADS=1`.
-- **This box has 4 physical cores (8 hyperthreads).** `mpirun -np 8` needs `--oversubscribe`, and
-  any "8-core scaling" claim is really hyperthread contention.
+- **The current host has 32 physical cores (64 logical, 2×16 Xeon Gold 6226R) and
+  251 GB RAM**; older notes in this file that say "4 physical cores" describe the
+  machine the early scaling numbers were measured on. With 64 logical CPUs,
+  `mpirun -np 8` no longer needs `--oversubscribe` here, but an "8-core scaling"
+  claim is still hyperthread contention if it lands on siblings.
 
 ## Numerics gotchas
 

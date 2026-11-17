@@ -1,0 +1,8 @@
+build/tests/pore_potential_probe
+potential
+384
+576
+1e-12
+2000
+100
+/tmp/opencode/potential_validation_v2/fine_potential

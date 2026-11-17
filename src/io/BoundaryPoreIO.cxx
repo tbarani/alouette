@@ -21,10 +21,14 @@ std::string boundary_pore_checkpoint_identity(
   std::ostringstream o;
   o << std::setprecision(17);
   o << "pore_migration_mixed_bc_v1"
+    // Corrected inter-rank FV bonds: old MPI checkpoints evolved a different
+    // operator and must not masquerade as exact-continuation restarts.
+    << "|fv=2"
     << "|x0=" << g.x_origin() << "|y0=" << g.y_origin()
     << "|dt=" << s.dt << "|tb=" << s.t_bottom << "|tt=" << s.t_top
     << "|mi=" << s.max_iter << "|rtol=" << s.rtol << "|atol=" << s.atol
     << "|stab=" << s.stabilization
+    << "|theta=" << (s.potential_theta == time::PotentialTheta::Trial ? "trial" : "lagged")
     << "|R=" << p.gas_constant << "|NA=" << p.avogadro << "|h=" << p.planck
     << "|M=" << p.molar_mass_uo2 << "|eps=" << p.thickness << "|sig=" << p.sigma
     << "|mob=" << p.mobility << "|S=" << p.stabilization << "|Dv=" << p.diffusivity_vapor
@@ -35,6 +39,11 @@ std::string boundary_pore_checkpoint_identity(
     << "|cps=" << p.cp_s << "|cpg=" << p.cp_g << "|eT=" << p.evolve_temperature
     << "|Dr=" << p.reference_diffusivity_rho << "|DT=" << p.reference_diffusivity_T
     << "|ep=" << p.evolve_potential;
+  if (s.scheme==time::BoundaryPoreScheme::JointTest6)
+    o << "|scheme=joint-test6-v1|rates=increments|Thistory=previous|rho=raw"
+      << "|newton=" << s.newton_max_iter << ',' << s.newton_rtol << ',' << s.newton_atol
+      << "|fgmres=" << s.krylov_max_iter << ',' << s.krylov_restart << ',' << s.krylov_rtol
+      << "|backtracks=" << s.line_search_max_backtracks;
   return o.str();
 }
 

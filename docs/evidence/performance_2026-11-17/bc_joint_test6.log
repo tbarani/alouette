@@ -1,0 +1,460 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build
+UpdateCTestConfiguration  from :/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/DartConfiguration.tcl
+Parse Config file:/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/DartConfiguration.tcl
+UpdateCTestConfiguration  from :/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/DartConfiguration.tcl
+Parse Config file:/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/DartConfiguration.tcl
+Test project /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 96
+    Start  96: bc.joint_test6
+
+96: Test command: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests/test_joint_pore
+96: Working Directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests
+96: Environment variables: 
+96:  OMP_NUM_THREADS=1
+96: Test timeout computed to be: 180
+96: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+96:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+96:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+96:   For unit testing set OMP_PROC_BIND=false
+96: 
+96: PASS FGMRES nonsymmetric exact small system and happy breakdown
+96: PASS FGMRES true residual cap refusal
+96: PASS production residual vs independent dense FV
+96: Jv field=0 h=0.001 error=2.21212e-08
+96: Jv field=0 h=0.0001 error=2.21211e-10
+96: Jv field=0 h=1e-05 error=2.22668e-12
+96: Jv field=0 h=1e-06 error=3.28983e-12
+96: Jv field=0 h=1e-07 error=3.324e-11
+96: PASS four production Jacobian blocks FD sweep
+96: Jv field=1 h=0.001 error=4.16288e-16
+96: Jv field=1 h=0.0001 error=2.80994e-15
+96: Jv field=1 h=1e-05 error=3.10395e-14
+96: Jv field=1 h=1e-06 error=3.36465e-13
+96: Jv field=1 h=1e-07 error=3.36486e-12
+96: PASS four production Jacobian blocks FD sweep
+96: PASS joint Newton endpoint vs independent dense Newton
+96: PASS nonvacuous joint implicit step
+96: PASS production heat after joint vs dense heat
+96: PASS previous heat history promoted once
+96: PASS raw concentration after joint and heat
+96: PASS joint Newton endpoint vs independent dense Newton
+96: PASS nonvacuous joint implicit step
+96: PASS production heat after joint vs dense heat
+96: PASS previous heat history promoted once
+96: PASS raw concentration after joint and heat
+96: PASS profile counts accepted steps
+96: PASS persistent heat solver constructed once per driver
+96: PASS profile records nonlinear/Krylov work
+96: PASS profile records inner Schur work
+96: PASS profile records halo exchanges
+96: PASS profile records heat iterations
+96: PASS profile records positive region times
+96: PASS forced Newton/Krylov/heat cap refusal
+96: PASS failed joint step preserves seven fields, time, diagnostics
+96: PASS forced Newton/Krylov/heat cap refusal
+96: PASS failed joint step preserves seven fields, time, diagnostics
+96: PASS forced Newton/Krylov/heat cap refusal
+96: PASS failed joint step preserves seven fields, time, diagnostics
+96: PASS rank-local bad history coordinated refusal
+96: PASS bad history restore transactional
+96: PASS checkpoint preserves joint fields and histories
+96: PASS same-rank joint restart bit-identical continuation
+96: PASS wrong-scheme restart refused
+96: PASS forced Armijo failure is transactional
+96: PASS nonzero uniform implicit barrier increment
+1/5 Test  #96: bc.joint_test6 ...................   Passed    0.47 sec
+test 97
+    Start  97: bc.joint_test6_mpi_2
+
+97: Test command: /home/tb263902/projects/alouette/.spack-env/view/bin/mpiexec "-x" "OMP_NUM_THREADS=1" "-np" "2" "/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests/test_joint_pore"
+97: Working Directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests
+97: Test timeout computed to be: 180
+97: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+97:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+97:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+97:   For unit testing set OMP_PROC_BIND=false
+97: 
+97: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+97: 
+97: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+97:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+97:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+97:   For unit testing set OMP_PROC_BIND=false
+97: 
+97: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+97: 
+97: PASS FGMRES nonsymmetric exact small system and happy breakdown
+97: PASS FGMRES true residual cap refusal
+97: PASS production residual vs independent dense FV
+97: Jv field=0 h=0.001 error=2.19434e-08
+97: Jv field=0 h=0.0001 error=2.19434e-10
+97: Jv field=0 h=1e-05 error=2.22668e-12
+97: Jv field=0 h=1e-06 error=2.70784e-12
+97: Jv field=0 h=1e-07 error=3.324e-11
+97: PASS four production Jacobian blocks FD sweep
+97: Jv field=1 h=0.001 error=4.35159e-16
+97: Jv field=1 h=0.0001 error=2.93732e-15
+97: Jv field=1 h=1e-05 error=3.24466e-14
+97: Jv field=1 h=1e-06 error=2.6425e-13
+97: Jv field=1 h=1e-07 error=3.31983e-12
+97: PASS four production Jacobian blocks FD sweep
+97: PASS joint Newton endpoint vs independent dense Newton
+97: PASS nonvacuous joint implicit step
+97: PASS production heat after joint vs dense heat
+97: PASS previous heat history promoted once
+97: PASS raw concentration after joint and heat
+97: PASS joint Newton endpoint vs independent dense Newton
+97: PASS nonvacuous joint implicit step
+97: PASS production heat after joint vs dense heat
+97: PASS previous heat history promoted once
+97: PASS raw concentration after joint and heat
+97: PASS profile counts accepted steps
+97: PASS persistent heat solver constructed once per driver
+97: PASS profile records nonlinear/Krylov work
+97: PASS profile records inner Schur work
+97: PASS profile records halo exchanges
+97: PASS profile records heat iterations
+97: PASS profile records positive region times
+97: PASS forced Newton/Krylov/heat cap refusal
+97: PASS failed joint step preserves seven fields, time, diagnostics
+97: PASS forced Newton/Krylov/heat cap refusal
+97: PASS failed joint step preserves seven fields, time, diagnostics
+97: PASS forced Newton/Krylov/heat cap refusal
+97: PASS failed joint step preserves seven fields, time, diagnostics
+97: PASS rank-local bad history coordinated refusal
+97: PASS bad history restore transactional
+97: PASS checkpoint preserves joint fields and histories
+97: PASS same-rank joint restart bit-identical continuation
+97: PASS wrong-scheme restart refused
+97: PASS rank-disagreeing joint controls refused
+97: PASS forced Armijo failure is transactional
+97: PASS nonzero uniform implicit barrier increment
+97: PASS production residual vs independent dense FV
+97: Jv field=0 h=0.001 error=4.21037e-09
+97: Jv field=0 h=0.0001 error=4.21084e-11
+97: Jv field=0 h=1e-05 error=6.02161e-13
+97: Jv field=0 h=1e-06 error=1.49893e-12
+97: Jv field=0 h=1e-07 error=3.79733e-11
+97: PASS four production Jacobian blocks FD sweep
+97: Jv field=1 h=0.001 error=2.14934e-16
+97: Jv field=1 h=0.0001 error=3.11655e-15
+97: Jv field=1 h=1e-05 error=1.65499e-14
+97: Jv field=1 h=1e-06 error=1.94945e-13
+97: Jv field=1 h=1e-07 error=1.71625e-12
+97: PASS four production Jacobian blocks FD sweep
+97: PASS joint Newton endpoint vs independent dense Newton
+97: PASS nonvacuous joint implicit step
+97: PASS production heat after joint vs dense heat
+97: PASS previous heat history promoted once
+97: PASS raw concentration after joint and heat
+97: PASS joint Newton endpoint vs independent dense Newton
+97: PASS nonvacuous joint implicit step
+97: PASS production heat after joint vs dense heat
+97: PASS previous heat history promoted once
+97: PASS raw concentration after joint and heat
+97: PASS profile counts accepted steps
+97: PASS persistent heat solver constructed once per driver
+97: PASS profile records nonlinear/Krylov work
+97: PASS profile records inner Schur work
+97: PASS profile records halo exchanges
+97: PASS profile records heat iterations
+97: PASS profile records positive region times
+97: PASS forced Newton/Krylov/heat cap refusal
+97: PASS failed joint step preserves seven fields, time, diagnostics
+97: PASS forced Newton/Krylov/heat cap refusal
+97: PASS failed joint step preserves seven fields, time, diagnostics
+97: PASS forced Newton/Krylov/heat cap refusal
+97: PASS failed joint step preserves seven fields, time, diagnostics
+97: PASS rank-local bad history coordinated refusal
+97: PASS bad history restore transactional
+97: PASS checkpoint preserves joint fields and histories
+97: PASS same-rank joint restart bit-identical continuation
+97: PASS wrong-scheme restart refused
+97: PASS rank-disagreeing joint controls refused
+97: PASS forced Armijo failure is transactional
+97: PASS nonzero uniform implicit barrier increment
+2/5 Test  #97: bc.joint_test6_mpi_2 .............   Passed    0.46 sec
+test 98
+    Start  98: bc.joint_test6_mpi_3
+
+98: Test command: /home/tb263902/projects/alouette/.spack-env/view/bin/mpiexec "-x" "OMP_NUM_THREADS=1" "-np" "3" "/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests/test_joint_pore"
+98: Working Directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests
+98: Test timeout computed to be: 180
+98: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+98:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+98:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+98:   For unit testing set OMP_PROC_BIND=false
+98: 
+98: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+98:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+98:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+98:   For unit testing set OMP_PROC_BIND=false
+98: 
+98: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+98: 
+98: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+98:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+98:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+98:   For unit testing set OMP_PROC_BIND=false
+98: 
+98: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+98: 
+98: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+98: 
+98: PASS FGMRES nonsymmetric exact small system and happy breakdown
+98: PASS FGMRES true residual cap refusal
+98: PASS production residual vs independent dense FV
+98: Jv field=0 h=0.001 error=2.19434e-08
+98: Jv field=0 h=0.0001 error=2.19434e-10
+98: Jv field=0 h=1e-05 error=2.22668e-12
+98: Jv field=0 h=1e-06 error=2.70784e-12
+98: Jv field=0 h=1e-07 error=3.10878e-11
+98: PASS four production Jacobian blocks FD sweep
+98: Jv field=1 h=0.001 error=4.35159e-16
+98: Jv field=1 h=0.0001 error=2.93732e-15
+98: Jv field=1 h=1e-05 error=3.24466e-14
+98: Jv field=1 h=1e-06 error=2.6425e-13
+98: Jv field=1 h=1e-07 error=3.31983e-12
+98: PASS four production Jacobian blocks FD sweep
+98: PASS joint Newton endpoint vs independent dense Newton
+98: PASS nonvacuous joint implicit step
+98: PASS production heat after joint vs dense heat
+98: PASS previous heat history promoted once
+98: PASS raw concentration after joint and heat
+98: PASS joint Newton endpoint vs independent dense Newton
+98: PASS nonvacuous joint implicit step
+98: PASS production heat after joint vs dense heat
+98: PASS previous heat history promoted once
+98: PASS raw concentration after joint and heat
+98: PASS profile counts accepted steps
+98: PASS persistent heat solver constructed once per driver
+98: PASS profile records nonlinear/Krylov work
+98: PASS profile records inner Schur work
+98: PASS profile records halo exchanges
+98: PASS profile records heat iterations
+98: PASS profile records positive region times
+98: PASS forced Newton/Krylov/heat cap refusal
+98: PASS failed joint step preserves seven fields, time, diagnostics
+98: PASS forced Newton/Krylov/heat cap refusal
+98: PASS failed joint step preserves seven fields, time, diagnostics
+98: PASS forced Newton/Krylov/heat cap refusal
+98: PASS failed joint step preserves seven fields, time, diagnostics
+98: PASS rank-local bad history coordinated refusal
+98: PASS bad history restore transactional
+98: PASS checkpoint preserves joint fields and histories
+98: PASS same-rank joint restart bit-identical continuation
+98: PASS wrong-scheme restart refused
+98: PASS rank-disagreeing joint controls refused
+98: PASS forced Armijo failure is transactional
+98: PASS nonzero uniform implicit barrier increment
+98: PASS production residual vs independent dense FV
+98: Jv field=0 h=0.001 error=1.0901e-08
+98: Jv field=0 h=0.0001 error=1.09006e-10
+98: Jv field=0 h=1e-05 error=1.0844e-12
+98: Jv field=0 h=1e-06 error=1.48342e-12
+98: Jv field=0 h=1e-07 error=2.39364e-11
+98: PASS four production Jacobian blocks FD sweep
+98: Jv field=1 h=0.001 error=2.15068e-16
+98: Jv field=1 h=0.0001 error=5.48424e-15
+98: Jv field=1 h=1e-05 error=1.97863e-14
+98: Jv field=1 h=1e-06 error=3.94005e-13
+98: Jv field=1 h=1e-07 error=2.62663e-12
+98: PASS four production Jacobian blocks FD sweep
+98: PASS joint Newton endpoint vs independent dense Newton
+98: PASS nonvacuous joint implicit step
+98: PASS production heat after joint vs dense heat
+98: PASS previous heat history promoted once
+98: PASS raw concentration after joint and heat
+98: PASS joint Newton endpoint vs independent dense Newton
+98: PASS nonvacuous joint implicit step
+98: PASS production heat after joint vs dense heat
+98: PASS previous heat history promoted once
+98: PASS raw concentration after joint and heat
+98: PASS profile counts accepted steps
+98: PASS persistent heat solver constructed once per driver
+98: PASS profile records nonlinear/Krylov work
+98: PASS profile records inner Schur work
+98: PASS profile records halo exchanges
+98: PASS profile records heat iterations
+98: PASS profile records positive region times
+98: PASS forced Newton/Krylov/heat cap refusal
+98: PASS failed joint step preserves seven fields, time, diagnostics
+98: PASS forced Newton/Krylov/heat cap refusal
+98: PASS failed joint step preserves seven fields, time, diagnostics
+98: PASS forced Newton/Krylov/heat cap refusal
+98: PASS failed joint step preserves seven fields, time, diagnostics
+98: PASS rank-local bad history coordinated refusal
+98: PASS bad history restore transactional
+98: PASS checkpoint preserves joint fields and histories
+98: PASS same-rank joint restart bit-identical continuation
+98: PASS wrong-scheme restart refused
+98: PASS rank-disagreeing joint controls refused
+98: PASS forced Armijo failure is transactional
+98: PASS nonzero uniform implicit barrier increment
+3/5 Test  #98: bc.joint_test6_mpi_3 .............   Passed    0.55 sec
+test 99
+    Start  99: bc.joint_test6_mpi_4
+
+99: Test command: /home/tb263902/projects/alouette/.spack-env/view/bin/mpiexec "-x" "OMP_NUM_THREADS=1" "-np" "4" "/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests/test_joint_pore"
+99: Working Directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests
+99: Test timeout computed to be: 180
+99: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+99:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+99:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+99:   For unit testing set OMP_PROC_BIND=false
+99: 
+99: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+99: 
+99: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+99:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+99:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+99:   For unit testing set OMP_PROC_BIND=false
+99: 
+99: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+99: 
+99: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+99:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+99:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+99:   For unit testing set OMP_PROC_BIND=false
+99: 
+99: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+99: 
+99: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+99:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+99:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+99:   For unit testing set OMP_PROC_BIND=false
+99: 
+99: MPI detected: For OpenMP binding to work as intended, MPI ranks must be bound to exclusive CPU sets.
+99: 
+99: PASS FGMRES nonsymmetric exact small system and happy breakdown
+99: PASS FGMRES true residual cap refusal
+99: PASS production residual vs independent dense FV
+99: Jv field=0 h=0.001 error=2.19434e-08
+99: Jv field=0 h=0.0001 error=2.19434e-10
+99: Jv field=0 h=1e-05 error=2.22668e-12
+99: Jv field=0 h=1e-06 error=1.58777e-12
+99: Jv field=0 h=1e-07 error=3.10878e-11
+99: PASS four production Jacobian blocks FD sweep
+99: Jv field=1 h=0.001 error=4.35159e-16
+99: Jv field=1 h=0.0001 error=2.39338e-15
+99: Jv field=1 h=1e-05 error=3.24466e-14
+99: Jv field=1 h=1e-06 error=2.28023e-13
+99: Jv field=1 h=1e-07 error=2.63728e-12
+99: PASS four production Jacobian blocks FD sweep
+99: PASS joint Newton endpoint vs independent dense Newton
+99: PASS nonvacuous joint implicit step
+99: PASS production heat after joint vs dense heat
+99: PASS previous heat history promoted once
+99: PASS raw concentration after joint and heat
+99: PASS joint Newton endpoint vs independent dense Newton
+99: PASS nonvacuous joint implicit step
+99: PASS production heat after joint vs dense heat
+99: PASS previous heat history promoted once
+99: PASS raw concentration after joint and heat
+99: PASS profile counts accepted steps
+99: PASS persistent heat solver constructed once per driver
+99: PASS profile records nonlinear/Krylov work
+99: PASS profile records inner Schur work
+99: PASS profile records halo exchanges
+99: PASS profile records heat iterations
+99: PASS profile records positive region times
+99: PASS forced Newton/Krylov/heat cap refusal
+99: PASS failed joint step preserves seven fields, time, diagnostics
+99: PASS forced Newton/Krylov/heat cap refusal
+99: PASS failed joint step preserves seven fields, time, diagnostics
+99: PASS forced Newton/Krylov/heat cap refusal
+99: PASS failed joint step preserves seven fields, time, diagnostics
+99: PASS rank-local bad history coordinated refusal
+99: PASS bad history restore transactional
+99: PASS checkpoint preserves joint fields and histories
+99: PASS same-rank joint restart bit-identical continuation
+99: PASS wrong-scheme restart refused
+99: PASS rank-disagreeing joint controls refused
+99: PASS forced Armijo failure is transactional
+99: PASS nonzero uniform implicit barrier increment
+99: PASS production residual vs independent dense FV
+99: Jv field=0 h=0.001 error=1.07994e-08
+99: Jv field=0 h=0.0001 error=1.07981e-10
+99: Jv field=0 h=1e-05 error=1.07918e-12
+99: Jv field=0 h=1e-06 error=1.88401e-12
+99: Jv field=0 h=1e-07 error=2.94417e-11
+99: PASS four production Jacobian blocks FD sweep
+99: Jv field=1 h=0.001 error=3.68821e-16
+99: Jv field=1 h=0.0001 error=3.31939e-15
+99: Jv field=1 h=1e-05 error=3.8634e-14
+99: Jv field=1 h=1e-06 error=2.18803e-13
+99: Jv field=1 h=1e-07 error=2.66261e-12
+99: PASS four production Jacobian blocks FD sweep
+99: PASS joint Newton endpoint vs independent dense Newton
+99: PASS nonvacuous joint implicit step
+99: PASS production heat after joint vs dense heat
+99: PASS previous heat history promoted once
+99: PASS raw concentration after joint and heat
+99: PASS joint Newton endpoint vs independent dense Newton
+99: PASS nonvacuous joint implicit step
+99: PASS production heat after joint vs dense heat
+99: PASS previous heat history promoted once
+99: PASS raw concentration after joint and heat
+99: PASS profile counts accepted steps
+99: PASS persistent heat solver constructed once per driver
+99: PASS profile records nonlinear/Krylov work
+99: PASS profile records inner Schur work
+99: PASS profile records halo exchanges
+99: PASS profile records heat iterations
+99: PASS profile records positive region times
+99: PASS forced Newton/Krylov/heat cap refusal
+99: PASS failed joint step preserves seven fields, time, diagnostics
+99: PASS forced Newton/Krylov/heat cap refusal
+99: PASS failed joint step preserves seven fields, time, diagnostics
+99: PASS forced Newton/Krylov/heat cap refusal
+99: PASS failed joint step preserves seven fields, time, diagnostics
+99: PASS rank-local bad history coordinated refusal
+99: PASS bad history restore transactional
+99: PASS checkpoint preserves joint fields and histories
+99: PASS same-rank joint restart bit-identical continuation
+99: PASS wrong-scheme restart refused
+99: PASS rank-disagreeing joint controls refused
+99: PASS forced Armijo failure is transactional
+99: PASS nonzero uniform implicit barrier increment
+4/5 Test  #99: bc.joint_test6_mpi_4 .............   Passed    0.52 sec
+test 100
+    Start 100: bc.joint_test6_si_oracle
+
+100: Test command: /home/tb263902/projects/alouette/.spack-env/view/bin/python3 "/home/tb263902/projects/alouette/.worktrees/performance-pore-core/tests/python/joint_pore_oracle.py" "/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests/test_joint_pore" "/home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests/joint_si_operator.json"
+100: Working Directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build/tests
+100: Environment variables: 
+100:  OMP_NUM_THREADS=1
+100: Test timeout computed to be: 120
+100: Kokkos::OpenMP::initialize WARNING: OMP_PROC_BIND environment variable not set
+100:   In general, for best performance with OpenMP 4.0 or better set OMP_PROC_BIND=spread and OMP_PLACES=threads
+100:   For best performance with OpenMP 3.1 set OMP_PROC_BIND=true
+100:   For unit testing set OMP_PROC_BIND=false
+100: 
+100: PASS production residual R_phi: 1.805e-15
+100: PASS production residual R_psi: 1.045e-15
+100: PASS production phi R_phi: 1.457e-16
+100: PASS production phi R_psi: 1.631e-15
+100: PASS production psi R_phi: 1.827e-15
+100: PASS production psi R_psi: 2.733e-14
+100: PASS generated mobility/capacity/derivative vs 80-digit oracle at pure-phase limits
+5/5 Test #100: bc.joint_test6_si_oracle .........   Passed    2.25 sec
+
+The following tests passed:
+	bc.joint_test6
+	bc.joint_test6_mpi_2
+	bc.joint_test6_mpi_3
+	bc.joint_test6_mpi_4
+	bc.joint_test6_si_oracle
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+mpi    =   1.52 sec*proc (3 tests)
+
+Total Test time (real) =   4.26 sec

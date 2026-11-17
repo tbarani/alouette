@@ -1,0 +1,43 @@
+{
+  "first": "/tmp/opencode/w04-long-restart-serial.h5",
+  "second": "/tmp/opencode/w04-long-restart-24x2.h5",
+  "time_first_s": 5.0002499999983806e-05,
+  "time_second_s": 5.0002499999983806e-05,
+  "fields": {
+    "phi": {
+      "max_abs_difference": 2.886579864025407e-15,
+      "max_abs_value": 1.0,
+      "relative": 2.886579864025407e-15
+    },
+    "T": {
+      "max_abs_difference": 2.2737367544323206e-13,
+      "max_abs_value": 2004.9937739097657,
+      "relative": 1.1340368154852183e-16
+    },
+    "psi": {
+      "max_abs_difference": 5.684341886080802e-14,
+      "max_abs_value": 332.11157609660523,
+      "relative": 1.7115759567583786e-16
+    },
+    "rho": {
+      "max_abs_difference": 4.2351647362715017e-20,
+      "max_abs_value": 5.000000493181936e-06,
+      "relative": 8.470328637060387e-15
+    },
+    "phi_old": {
+      "max_abs_difference": 0.0,
+      "max_abs_value": 1.0,
+      "relative": 0.0
+    },
+    "T_old": {
+      "max_abs_difference": 0.0,
+      "max_abs_value": 2004.9937737355651,
+      "relative": 0.0
+    },
+    "psi_old": {
+      "max_abs_difference": 0.0,
+      "max_abs_value": 332.1115761015717,
+      "relative": 0.0
+    }
+  }
+}

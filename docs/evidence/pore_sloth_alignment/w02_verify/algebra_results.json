@@ -1,0 +1,54 @@
+{
+  "concentration_clamp_controls": [
+    {
+      "alouette_rho_mol_per_m3": 6.06949361586604e-07,
+      "p_clamped": 0.0,
+      "p_raw": -0.011560000000000003,
+      "phi": -0.1,
+      "reference_rho_mol_per_m3": 5.561656962065451e-07
+    },
+    {
+      "alouette_rho_mol_per_m3": 5e-06,
+      "p_clamped": 1.0,
+      "p_raw": 1.0115600000000025,
+      "phi": 1.1,
+      "reference_rho_mol_per_m3": 5.05078366538007e-06
+    }
+  ],
+  "constants": {
+    "R": 8.314462618,
+    "T_K": 2000.0,
+    "rho_v_eq_mol_per_m3": 6.06949361586604e-07
+  },
+  "parameter_comparison": [
+    {
+      "mobility_m3_per_J_s": 0.1244658637869486,
+      "precalc_abs_and_rel_tolerance": 7.819999999999999e-05,
+      "precalc_tolerance_factor": 7819999999999.999,
+      "rhos_tilde_mol_per_m3": 5e-06
+    },
+    {
+      "mobility_m3_per_J_s": 1.591635086789624e-11,
+      "precalc_abs_and_rel_tolerance": 1e-14,
+      "precalc_tolerance_factor": 1000.0,
+      "rhos_tilde_mol_per_m3": 39100.0
+    }
+  ],
+  "scaled_density_ratio": 7819999999.999999,
+  "scope": "symbolic/constant checks only; no reference assembly or trajectory execution",
+  "sign_anchors": {
+    "phase_wrong_sign_detected": true,
+    "positive_diffusion_operator_damps": true,
+    "positive_heat_source_heats": true
+  },
+  "symbolic_checks": {
+    "explicit_C_has_no_psi_dependence": true,
+    "lagged_vs_trial_residual_ratio": true,
+    "phase_restoring_barrier_sign": true,
+    "positive_mass_sufficient_for_SPD_not_automatic": true,
+    "potential_is_linear": true,
+    "theta_derivative": true,
+    "theta_is_affine": true,
+    "theta_second_derivative_zero": true
+  }
+}

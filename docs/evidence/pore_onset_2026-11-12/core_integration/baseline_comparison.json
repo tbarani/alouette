@@ -1,0 +1,13 @@
+{
+  "baseline_commit": "9c93f74e3a917d59d33b286c631bc1ba64c58787",
+  "baseline_worktree": "/tmp/opencode/alouette_potential_baseline",
+  "baseline_and_modified_archive_byte_identical": true,
+  "computed_fnv": "0x5fbafb5e32fcb6ca",
+  "pinned_fnv": "0x4170ce4ef95557a7",
+  "serial_suite_passed": 158,
+  "serial_suite_total": 160,
+  "serial_failures": [
+    "docs.doxygen_clean",
+    "t.monotone_schedule"
+  ]
+}

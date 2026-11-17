@@ -12,6 +12,7 @@ Which document is authoritative for what. Read in this order.
 | [`IMPLEMENTATION.md`](IMPLEMENTATION.md) | Implementation guide: module map, file/license conventions, build and test, the verification philosophy, I/O/checkpoint/Python/coupling summaries. | live |
 | [`PHILOSOPHY.md`](PHILOSOPHY.md) | How and why the project is built this way: gates-over-trust, kernel-vs-callable comparisons, same-bookkeeping references, loud collective-safe refusals, docs-as-record, measured environment, licensing, standing rules. | live |
 | [`HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md) | The `np` ceiling, measured, plus the two residual gaps it leaves: `.pvti` cannot yet write a two-axis decomposition, and 2D stays capped at `min(Nx, Ny)`. | live, gaps open |
+| [`PLAN_PERFORMANCE_PORE_AND_CORE_2026-11-17.md`](PLAN_PERFORMANCE_PORE_AND_CORE_2026-11-17.md) | Detailed performance implementation plan: baseline/profiling first, persistent joint-pore and heat workspaces/plans, constitutive/face caches, fused Jacobian and communication reduction, separately gated solver/timestep changes, shared spectral/kernel/Anderson/I/O work, and conditional GPU/AMR studies. Includes dependencies, cache lifetimes, rollback/restart requirements and acceptance gates. | **P0-P4b, P5 fused-block/frozen-row slice and first P7 packed-Schur slice implemented in `perf/pore-core-2026-11-17`**; smoke `.vti` byte-identical, focused `bc.*`+test6 33/33; 200-step long-case pilot **1.258x** against the exact 10k-run binary (full 10k candidate run pending); full P5 halo-only storage, P6 and P8-P12 planned |
 | [`DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md) | M3 design note. What grand-potential needs from the `Model` interface and the free-energy schema, the matched-susceptibility restriction that makes the μ operator exactly diagonal, the deliberate non-goals, and the layered validation strategy. | **approved**, decisions in §7 |
 | [`DESIGN_MOBILITY_CEILING.md`](DESIGN_MOBILITY_CEILING.md) | Design note for the thermal/phase-field mobility ceiling. Revision 2. Separates the two observations (racing at `L_phi=3`, NaN at `>=10`), gives three candidate mechanisms, withdraws the first draft's saturation argument (a saturating two-leg gain predicts the same saturation) and its `P=4.2` numbers (the mobility relation is invalid at that drift number), and specifies E1a/E1b/E1c plus a direct linear test, to run BEFORE any scheme change. | **resolved by revision 6**: the ceiling was the latent SIGN (see `DESIGN_THERMAL_LATENT_SIGN.md`); the sections are kept as the record of the investigation |
 | [`DESIGN_THERMAL_LATENT_SIGN.md`](DESIGN_THERMAL_LATENT_SIGN.md) | The latent-heat sign defect: `enthalpy()` carried `+S_L h(phi)` where the internal energy requires `-S_L h(phi)`, so freezing cooled the system and closed the positive feedback documented as the "mobility ceiling". Derivation from the model's own free energy, three independent confirmations (the adiabatic run, the Stefan jump condition, the commit that slipped), the exact fix, the blast radius, and §10's executed outcome (probe stable at `L_phi = 100`; the Stefan case's NEW open item is a front stall, measured). | **fixed, gates re-pinned**; §10 records the outcome and the remaining open item |
@@ -40,13 +41,106 @@ Which document is authoritative for what. Read in this order.
 ## How the documentation is organised
 
 The [non-periodic BC implementation handoff](HANDOFF_NONPERIODIC_BC.md)
-specifies the opt-in mixed-boundary heat and planned pore solver: cell-centred
+specifies the opt-in mixed-boundary heat and pore solver: cell-centred
 finite volumes, DCT-II/DST-II reference inverse, distributed transforms,
 boundary heat budgets, coupled histories, regression gates, and source-audit
-blockers. Grid, transforms and steady heat are implemented; the coupled pore
-path remains planned. The [2026-11-16 status and reference-branch comparison](
+blockers. Grid, transforms, steady heat and the staggered coupled pore driver
+with CLI/checkpoint/output are implemented. Native Python bindings and
+[example 18](../examples/18_boundary_pore/README.md) are specified by
+[`DESIGN_BOUNDARY_PORE_PYTHON.md`](DESIGN_BOUNDARY_PORE_PYTHON.md), implemented
+and checked at np=1/2/3/4 (45 focused checks pass; no overnight run); physical
+reference validation remains open. The [2026-11-16 status and reference-branch comparison](
 STATUS_NONPERIODIC_BC_2026-11-16.md) records the distributed implementation checks,
 the updated PoroMigration `dev-ci-11_26` target, and what is not yet equivalent.
+The [SLOTH pore-alignment roadmap](ROADMAP_PORE_SLOTH_ALIGNMENT.md) gives the
+remaining dependency-ordered work packages, deliverables and acceptance gates:
+reference freeze, initialization, implicit evolution, diagnostics, cross-code
+comparison, convergence, measured performance and user-facing delivery.
+The [discrete-match audit](DESIGN_PORE_TEST5_DISCRETE_MATCH.md) is its W02
+deliverable: the reference's assembled residuals and evaluation states, the
+term-by-term comparison with the boundary driver, the `theta` trial-`psi`
+finding, and the fixture decisions (`rhos_tilde`, mobility, geometry) that
+block the first comparison run. Its verification record (§9) corrects the
+first report's sign, linearity and boundary claims; reproducible evidence
+is in `evidence/pore_sloth_alignment/w02_verify/`. It is a source/algebra
+audit, not a numerical cross-code result, and the assembly-path sweep remains
+  unexecuted.
+
+The user subsequently selected **test6**, not test5, as the reference.
+[`DESIGN_PORE_TEST6_DISCRETE_MATCH.md`](DESIGN_PORE_TEST6_DISCRETE_MATCH.md)
+is the corresponding source/algebra audit: joint `(phi,psi)` residual and
+four Jacobian blocks, accepted-phi capacity, previous-heat temperature history,
+runtime defaults and unresolved fixture decisions. Reproducible source
+identity/symbolic evidence is in
+[`evidence/pore_sloth_alignment/test6_verify/`](evidence/pore_sloth_alignment/test6_verify/).
+This is not an executed reference comparison or an implemented monolithic
+alouette solver. SLOTH builds/runs remain prohibited by user instruction.
+The W03 first slice, `pore_migration.test6_terms`, checks the pointwise
+test6 coefficients and local Jacobian terms against the model; its evidence
+is in [`evidence/pore_sloth_alignment/w03_terms/`](
+evidence/pore_sloth_alignment/w03_terms/).
+The completed alouette-only spatial probe/export/comparator tooling is
+specified by [`DESIGN_W03_TEST6_PROBE.md`](DESIGN_W03_TEST6_PROBE.md), with
+four-case/four-block verification and 26 negative controls recorded in
+[`evidence/pore_sloth_alignment/w03_step/`](evidence/pore_sloth_alignment/w03_step/).
+Cross-code acceptance still requires reference-run data, and the production
+joint Newton solver remains separate W04 work.
+
+W04 is now implemented as the opt-in `BoundaryPoreScheme::JointTest6` path
+specified by [`DESIGN_W04_TEST6_JOINT_NEWTON.md`](DESIGN_W04_TEST6_JOINT_NEWTON.md):
+increment-based damped Newton, right-preconditioned flexible GMRES, all four
+Jacobian blocks, accepted-phi capacity, previous-heat history and raw-rho
+reconstruction. `LaggedV1` stays the byte-identical default. Verification and
+the fixed-time timestep/rank/cost study are in
+[`evidence/pore_sloth_alignment/w04_joint/`](evidence/pore_sloth_alignment/w04_joint/).
+The long moving-pore demonstration is exploratory and is specified separately
+by [`DESIGN_PORE_JOINT_DEMONSTRATION.md`](DESIGN_PORE_JOINT_DEMONSTRATION.md);
+it is not a reference or physical validation. The executed 200×400 run
+(24×2, `dt=2.5e-9`, 20,000 steps to `5e-5 s`) moved the reflected contour
+`14.15 µm` downward with area `-0.156%`, circularity `-1.52e-3` and
+width/height `-2.32e-2`; record and movie are in
+[`evidence/pore_sloth_alignment/joint_demo_2026-11-16/`](evidence/pore_sloth_alignment/joint_demo_2026-11-16/).
+
+A second, longer-in-y run used a 50×200 µm box with the pore centered at
+`y=100 µm`, `dt=5e-9`, 20,000 steps to `1e-4 s`, 24×2. It moved `31.79 µm`
+downward (1.27 radii); width/height went `1.000 -> 0.905` (height
+`52.57 µm` vs width `47.57 µm`), circularity `0.99999 -> 0.99294`, area
+`-0.413%`. Record and movie:
+[`evidence/pore_sloth_alignment/joint_demo_200um_2026-11-16/`](evidence/pore_sloth_alignment/joint_demo_200um_2026-11-16/).
+The 50×300 µm geometry was refused by the steady-heat PCG at the verified
+`1e-12` tolerance.
+
+On 2026-11-17 the user requested extending the current y domain by 2–3×.
+The selected full-pore box is **100×600 µm**, grid 400×2400. The preflight
+passed at unchanged tolerances; 32×1 was faster than 24×2 with roundoff-level
+field agreement. The exploratory run targets `1e-4 s` in 10,000 steps.
+Current job status, pilot evidence and exact command are in
+[`evidence/pore_sloth_alignment/joint_demo_tally_2026-11-17/`](evidence/pore_sloth_alignment/joint_demo_tally_2026-11-17/).
+Pilot success does not imply completion of that long run.
+
+The user then confirmed **25 µm diameter**, not radius. The 50 µm-diameter
+600 µm-height run was interrupted and retained; the replacement uses radius
+12.5 µm on the same 100×600 µm / 400×2400 full-domain grid. Smaller-pore
+pilots passed at unchanged tolerances, with 0.121% startup displacement
+sensitivity between dt `1e-8` and `5e-9`. The new job's state and evidence:
+[`evidence/pore_sloth_alignment/joint_demo_d25_y600_2026-11-17/`](evidence/pore_sloth_alignment/joint_demo_d25_y600_2026-11-17/).
+
+The [AMR test5 alignment assessment](DESIGN_PORE_TEST5_ALIGNMENT.md) records
+the 2026-11-13 source inspection of PoroMigration's latest AMR test: steady
+thermal solves, held-end loading, the half-pore script geometry, and the
+thermal-history and periodic-source compatibility requirements. It is a
+proposed verification sequence, not an implemented test5 reproduction.
+
+The working [SI pore-onset investigation and potential-primary integration
+record](PORE_ONSET_2026-11-12.md) records the example-17 long-run refusal, the
+common-time timestep comparison, the initial projection discrepancy, and the
+promotion of the tested alternative into `PoreMigration` as
+`PoreMigrationParams::evolve_potential` (2D, frozen periodic `T`, `q_order=5`).
+The formulation itself is specified by `DESIGN_PORE_MIGRATION.md`, which carries
+the 2026-11-13 amendment; this note is the measurement record: what was
+refused, what was measured on two meshes, what the promotion checks pin, and
+what remains OPEN (long-window temporal refinement, a third spatial level, the
+two displacement diagnostics that disagree, and the physical cross-validation).
 
 Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
 SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,

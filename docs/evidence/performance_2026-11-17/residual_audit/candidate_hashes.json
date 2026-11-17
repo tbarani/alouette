@@ -1,0 +1,9 @@
+{
+  "src/time/JointPoreOperator.cxx": "892651536d5714d3011f8c3459179a3851d71bbde580855de22d32f9ba6400cd",
+  "include/alouette/time/JointPoreOperator.h": "c7000a7e11aedbd4bb917d4dcd00bccb7d3e0922e3a1d7ab04cd4e818c21bb57",
+  "tests/test_joint_pore.cxx": "1125729d2f278ea6d1340f99ec3ed076b28b065c80bdb82b205f661aad6100e5",
+  "docs/evidence/performance_2026-11-17/residual_probe.cxx": "ee658db05637664327dc4009fa46106b29ea0069ec29b1d2ce7e4d19e201c146",
+  "docs/evidence/performance_2026-11-17/build_residual_probe.py": "5c4d620131b939de1384d803f75adca5525f888fcf87300b00006dfc0ea443ed",
+  "build/src/libalouette_core.a": "42054eba6aefbbe49df90b8dfe6eb92ad37cfb85ac1f3c859acc6eadb60b742f",
+  "build/src/alouette": "cff7b04097e9f552e5947fcafbe67afbcf9d1f76122cb54f321738acfdc2e00d"
+}

@@ -527,6 +527,17 @@ set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)
 # transcribed closed forms with non-vacuity teeth on every chain-rule term of
 # the concentration flux, and the concentration diffusion in the frozen-phi
 # limit (the scheme's own factor to 1e-12 plus first-order convergence).
+# Experimental runner only; no production model/CLI registration.
+add_executable(pore_potential_probe pore_potential_probe.cxx)
+target_link_libraries(pore_potential_probe PRIVATE alouette_core)
+add_test(NAME pore_migration.potential_probe_mode COMMAND pore_potential_probe --check)
+set_tests_properties(pore_migration.potential_probe_mode PROPERTIES TIMEOUT 60)
+if(MPIEXEC_EXECUTABLE)
+  add_test(NAME pore_migration.potential_probe_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:pore_potential_probe> --check)
+  set_tests_properties(pore_migration.potential_probe_mpi PROPERTIES TIMEOUT 60 LABELS mpi)
+endif()
+
 add_executable(test_pore_migration test_pore_migration.cxx)
 target_link_libraries(test_pore_migration PRIVATE alouette_core)
 add_dependencies(test_pore_migration alouette_core)
@@ -658,6 +669,43 @@ add_test(NAME pore_migration.affine_collective
           collective)
 set_tests_properties(pore_migration.affine_collective PROPERTIES
   RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+
+# W03 first slice: the prescribed-state test6 coefficient and LOCAL Jacobian
+# terms, transcribed independently from test6/coefficients.json and checked
+# against the model's callables. Serial and solver-free: it does not assemble
+# an FE residual, run the reference or implement the monolithic solve.
+add_executable(test_pore_test6_terms test_pore_test6_terms.cxx)
+target_link_libraries(test_pore_test6_terms PRIVATE alouette_core)
+add_dependencies(test_pore_test6_terms alouette_core)
+add_test(NAME pore_migration.test6_terms COMMAND test_pore_test6_terms)
+set_tests_properties(pore_migration.test6_terms PROPERTIES TIMEOUT 120)
+
+# W03 complete alouette-only probe: real model callables and heat solve versus
+# an independent symbolic-law/face-once oracle, with four-block directional
+# checks and malformed-export/omission negative controls. No SLOTH execution.
+add_executable(test_boundary_pore_reference_step test_boundary_pore_reference_step.cxx)
+target_link_libraries(test_boundary_pore_reference_step PRIVATE alouette_core)
+add_test(NAME pore_migration.test6_step
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+          ${CMAKE_SOURCE_DIR}/scripts/compare_pore_sloth_step.py self-test
+          $<TARGET_FILE:test_boundary_pore_reference_step>
+          ${CMAKE_CURRENT_BINARY_DIR}/test6_step_exports)
+set_tests_properties(pore_migration.test6_step PROPERTIES TIMEOUT 180
+  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+add_executable(test_joint_pore test_joint_pore.cxx)
+target_link_libraries(test_joint_pore PRIVATE alouette_core)
+add_test(NAME bc.joint_test6 COMMAND test_joint_pore)
+set_tests_properties(bc.joint_test6 PROPERTIES TIMEOUT 180 ENVIRONMENT "OMP_NUM_THREADS=1")
+foreach(np IN ITEMS 2 3 4)
+  add_test(NAME bc.joint_test6_mpi_${np}
+    COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore>)
+  set_tests_properties(bc.joint_test6_mpi_${np} PROPERTIES TIMEOUT 180 LABELS mpi)
+endforeach()
+add_test(NAME bc.joint_test6_si_oracle
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_SOURCE_DIR}/tests/python/joint_pore_oracle.py
+          $<TARGET_FILE:test_joint_pore> ${CMAKE_CURRENT_BINARY_DIR}/joint_si_operator.json)
+set_tests_properties(bc.joint_test6_si_oracle PROPERTIES TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1")
 
 # The equation-transformation gate (fix-9): the concentration source and the
 # flux hook must compose to the reference's POTENTIAL equation pointwise on a
@@ -1068,6 +1116,15 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/fission_gas_equivalence.py
             $<TARGET_FILE:test_fission_gas_anchor>)
   set_tests_properties(fission_gas.python PROPERTIES TIMEOUT 300)
+
+  foreach(np 1 2)
+    add_test(NAME pore_migration.potential_python_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} ${CMAKE_COMMAND} -E env
+        "PYTHONPATH=${CMAKE_BINARY_DIR}/python" ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_potential.py)
+    set_tests_properties(pore_migration.potential_python_${np}
+      PROPERTIES TIMEOUT 120 LABELS mpi)
+  endforeach()
 
   # M8.1 gate 3: the CLI is reproduced from Python (same declaration,
   # same grid/dt/steps). The CLI path is passed in as argv[1].
@@ -1920,3 +1977,23 @@ add_test(NAME bc.pore_cli_mpi_verify
   COMMAND ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_mpi_out)
 set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
   FIXTURES_REQUIRED bc_pore_cli_mpi_out)
+
+if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
+  add_test(NAME bc.pore_cli_diagnostics
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore_cli.py
+            $<TARGET_FILE:alouette> ${MPIEXEC_EXECUTABLE})
+  set_tests_properties(bc.pore_cli_diagnostics PROPERTIES TIMEOUT 150 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1")
+
+  foreach(np 1 2 3 4)
+    add_test(NAME bc.pore_python_${np}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore.py
+              --cli $<TARGET_FILE:alouette> --mpirun ${MPIEXEC_EXECUTABLE} --np ${np})
+    set_tests_properties(bc.pore_python_${np} PROPERTIES TIMEOUT 300
+      ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${CMAKE_BINARY_DIR}/python")
+    if(np GREATER 1)
+      set_tests_properties(bc.pore_python_${np} PROPERTIES LABELS mpi)
+    endif()
+  endforeach()
+endif()

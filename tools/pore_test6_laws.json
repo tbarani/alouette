@@ -1,0 +1,11 @@
+{
+  "interpolation": "f**3*(10-15*f+6*f**2)",
+  "barrier": "omega*f**2*(1-f)**2",
+  "capacity": "rv/R*(z+s/k)",
+  "mobility": "xi*D*rv/R*z",
+  "phase": "M*(diff(W,f)-diff(h,f)*rs*T*(psi-eq))",
+  "history": "xi*rsl*diff(h,f)",
+  "theta": "1.5*z*rv/T+psi*s*rv/(k*R*T)",
+  "rho": "h*rsl+(1-h)*rv+(psi-eq)*rv/R*(1-h+h/k)",
+  "harmonic": "2*a*b/(a+b)"
+}

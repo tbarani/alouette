@@ -199,6 +199,20 @@ PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {
         "the reference formulation implements)");
   }
 
+  // The potential-primary split is checked against the q = p (order 5)
+  // mobility only: the (M / C) coefficient's midpoint range, and with it the
+  // reference split's stability reading, is what that order establishes. The
+  // other orders are legal for the density model and are refused here rather
+  // than inherited untested.
+  if (p_.evolve_potential &&
+      (p_.evolve_temperature || p_.imposed_gradient != 0.0 ||
+       p_.q_order != 5)) {
+    throw std::invalid_argument(
+        "PoreMigration: evolve_potential implements the 2D frozen-periodic-"
+        "temperature, q_order=5 case only: it requires evolve_temperature = "
+        "false, imposed_gradient = 0 and q_order = 5");
+  }
+
   // The held-gradient `E` form needs an evolving temperature: a frozen
   // profile holds no mean gradient, and the constructor says so. It no longer
   // constrains the mobility or the vapor diffusivity -- with the geometry
@@ -215,8 +229,16 @@ PoreMigration::PoreMigration(PoreMigrationParams params) : p_(params) {
   }
 }
 
-int PoreMigration::n_nonconserved() const { return 2; }
-int PoreMigration::n_conserved() const { return 1; }
+int PoreMigration::n_nonconserved() const {
+  // Potential-primary mode: phi and the frozen T are the two non-conserved
+  // fields, and psi takes the third slot (the framework then applies its
+  // diagonal symbol to psi itself, which is the point of the formulation).
+  return p_.evolve_potential ? 3 : 2;
+}
+
+int PoreMigration::n_conserved() const {
+  return p_.evolve_potential ? 0 : 1;
+}
 bool PoreMigration::needs_gradients() const { return true; }
 
 double PoreMigration::interpolation(double phi) {
@@ -478,6 +500,15 @@ double PoreMigration::theta_ref(double phi, double psi, double T) const {
          psi * susceptibility(phi, T);
 }
 
+double PoreMigration::dtheta_dpsi(double phi, double T) const {
+  // d/dpsi of the theta_ref above: the (1-p) rho_v/(R T) part of chi cancels
+  // the explicit -(1-p) rho_v/(R T) term, leaving exactly p/a_s. The clamp is
+  // the same constitutive clamp theta_ref uses, so the derivative is the
+  // derivative of the implemented function (pinned by the linearity check).
+  const double p = interpolation_clamped(phi);
+  return p / a_sol(T);
+}
+
 double PoreMigration::rho_T(double phi, double rho, double T) const {
   // d rho/dT at fixed (phi, psi), by the implicit function theorem on this
   // model's own psi_of: differentiating
@@ -689,7 +720,9 @@ double PoreMigration::gradient_coeff(int field) const {
   return field == 0 ? lambda() : 0.0;
 }
 
-bool PoreMigration::conserves_mass(int field) const { return field == 2; }
+bool PoreMigration::conserves_mass(int field) const {
+  return !p_.evolve_potential && field == 2;
+}
 
 bool PoreMigration::has_flux(int field) const {
   // The concentration always; the temperature only when it evolves (a frozen
@@ -710,6 +743,10 @@ void PoreMigration::explicit_rhs(const ConstFields& u,
 void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
                                  const Fields& N) const {
   require_fields(u, "explicit_rhs");
+  if (p_.evolve_potential) {
+    potential_rhs(u, d, N);
+    return;
+  }
   const int nx = N[0].get().extent(0);
   const int ny = N[0].get().extent(1);
   const int nz = N[0].get().extent(2);
@@ -902,6 +939,10 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
 void PoreMigration::flux_density(const ConstFields& u,
                                  const FieldDerivatives& d, Fields& J) const {
   require_fields(u, "flux_density");
+  if (p_.evolve_potential) {
+    potential_flux(u, d, J);
+    return;
+  }
   const int dim = d.dim;
   if (dim < 1 || dim > 3) {
     throw std::invalid_argument(
@@ -1026,6 +1067,142 @@ void PoreMigration::flux_density(const ConstFields& u,
   }
 }
 
+void PoreMigration::potential_rhs(const ConstFields& u,
+                                  const FieldDerivatives& d,
+                                  const Fields& N) const {
+  // The local z extent is a per-rank quantity: a z-split of a 3D grid into
+  // one-plane slabs does NOT reveal itself locally, so this precondition goes
+  // through the collective guard (the same rule as require_affine_kernel).
+  const std::string refusal = core::collective_failure(
+      d.dim == 2 && u[0].get().extent(2) == 1 &&
+          N.size() == static_cast<std::size_t>(n_fields()),
+      "potential-primary pore migration requires 2D and one density slab per "
+      "field",
+      guard_comm());
+  if (!refusal.empty()) {
+    throw std::runtime_error(refusal);
+  }
+  guarded_cells(N[0].get().extent(0), N[0].get().extent(1), 1,
+                "the potential-primary density", guard_comm(),
+                [&](Index3D ijk) {
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[0].get().host(i, j, k);
+    // The constructor refuses evolve_temperature and the affine mode in this
+    // formulation, so field 1 IS the physical temperature here.
+    const double T = u[1].get().host(i, j, k);
+    const double psi = u[2].get().host(i, j, k);
+    if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(psi) ||
+        !(T > 0.0)) {
+      throw std::runtime_error(
+          "a potential-primary state value is not finite, or the temperature "
+          "is not positive");
+    }
+    // C = T chi = (rho_vap_eq / R) [1 - p (1 - 1/k)], p the CLAMPED
+    // constitutional fraction, so both partials below are exact and carry the
+    // clamp exactly as rho_eq_phi does.
+    const double capacity = T * susceptibility(phi, T);
+    if (!(capacity > 0.0) || !std::isfinite(capacity)) {
+      throw std::runtime_error(
+          "the potential-primary capacity C = T chi is not positive");
+    }
+    const double mobility = potential_mobility(phi, T);
+    // The Allen-Cahn rate, term for term the density port's: the SAME lagged
+    // continuum rate, M lambda lap phi included. The two formulations differ
+    // in which equation they solve, not in the phase kinetics they feed.
+    const double rate_phi =
+        -p_.mobility * double_well_prime(phi) +
+        p_.mobility * interpolation_prime(phi) * p_.rhos * T *
+            (psi - psi_eq(T));
+    const double phi_rate =
+        rate_phi + p_.mobility * lambda() * d.laplacian(0).host(i, j, k);
+    const double latent =
+        interpolation_prime(phi) * p_.xi * p_.rhos_tilde;
+    const double p_prime =
+        (phi > 0.0 && phi < 1.0) ? interpolation_prime(phi) : 0.0;
+    const double d_capacity_dphi =
+        rho_vap_eq(T) / p_.gas_constant *
+        (1.0 / p_.curvature_ratio - 1.0) * p_prime;
+    const double d_capacity_dT =
+        capacity * drho_vap_eq_dT(T) / rho_vap_eq(T);
+    // div(M grad psi) / C = div((M/C) grad psi) + M (grad C . grad psi) / C^2,
+    // the same identity the thermal density correction uses: the flux hook
+    // carries the divergence half, this density the pointwise half.
+    double correction = 0.0;
+    for (int axis = 0; axis < d.dim; ++axis) {
+      const double grad_capacity =
+          d_capacity_dphi * d.d(0, axis).host(i, j, k) +
+          d_capacity_dT * d.d(1, axis).host(i, j, k);
+      correction += mobility / (capacity * capacity) * grad_capacity *
+          d.d(2, axis).host(i, j, k);
+    }
+    // -D_ref lap psi cancels the implicit reference half exactly, as in the
+    // density path: the split is a numerical device, not a physical term.
+    const double density_psi =
+        -reference_diffusivity_rho() * d.laplacian(2).host(i, j, k) +
+        correction - latent / capacity * phi_rate;
+    if (!std::isfinite(rate_phi) || !std::isfinite(phi_rate) ||
+        !std::isfinite(density_psi)) {
+      throw std::runtime_error(
+          "a computed potential-primary quantity is not finite (phase rate or "
+          "potential density)");
+    }
+    N[0].get().host(i, j, k) = rate_phi;
+    N[1].get().host(i, j, k) = 0.0;
+    N[2].get().host(i, j, k) = density_psi;
+  });
+}
+
+void PoreMigration::potential_flux(const ConstFields& u,
+                                   const FieldDerivatives& d,
+                                   Fields& J) const {
+  const std::string refusal = core::collective_failure(
+      d.dim == 2 && u[0].get().extent(2) == 1 &&
+          J.size() == static_cast<std::size_t>(n_fields()) * d.dim,
+      "potential-primary pore migration requires 2D and one flux slab per "
+      "field and axis",
+      guard_comm());
+  if (!refusal.empty()) {
+    throw std::runtime_error(refusal);
+  }
+  guarded_cells(u[0].get().extent(0), u[0].get().extent(1), 1,
+                "the potential-primary flux", guard_comm(),
+                [&](Index3D ijk) {
+    const int i = ijk.i;
+    const int j = ijk.j;
+    const int k = ijk.k;
+    const double phi = u[0].get().host(i, j, k);
+    const double T = u[1].get().host(i, j, k);
+    const double psi = u[2].get().host(i, j, k);
+    if (!std::isfinite(phi) || !std::isfinite(T) || !std::isfinite(psi) ||
+        !(T > 0.0)) {
+      throw std::runtime_error(
+          "a potential-primary state value is not finite, or the temperature "
+          "is not positive");
+    }
+    const double capacity = T * susceptibility(phi, T);
+    // The flux coefficient of the split form: J = (M / C) grad psi.
+    const double diffusivity = potential_mobility(phi, T) / capacity;
+    if (!(capacity > 0.0) || !std::isfinite(capacity) ||
+        !std::isfinite(diffusivity)) {
+      throw std::runtime_error(
+          "the potential-primary transport coefficient M / C is not finite "
+          "with a positive capacity");
+    }
+    // The psi slabs live at 2 * dim + axis: the layout is the FULL
+    // n_fields * dim set (Model::flux_density), and field 2 keeps the slot the
+    // conserved field has, even though this formulation does not conserve it.
+    for (int axis = 0; axis < d.dim; ++axis) {
+      const double flux = diffusivity * d.d(2, axis).host(i, j, k);
+      if (!std::isfinite(flux)) {
+        throw std::runtime_error("the potential-primary flux is not finite");
+      }
+      J[static_cast<std::size_t>(2 * d.dim + axis)].get().host(i, j, k) = flux;
+    }
+  });
+}
+
 bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
                                   Field<double>& out) const {
   const bool affine = affine_mode();
@@ -1039,8 +1216,9 @@ bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
   const bool want_rho_eq = name == "rho_eq";
   const bool want_chi = name == "chi";
   const bool want_mobility = name == "M_psi";
+  const bool want_rho = name == "rho";
   if (!want_psi && !want_mu && !want_T && !want_theta && !want_rho_eq &&
-      !want_chi && !want_mobility) {
+      !want_chi && !want_mobility && !want_rho) {
     return false;
   }
   require_fields(u, "derived_field");
@@ -1070,6 +1248,17 @@ bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
     const double T_periodic = u[1].get().host(i, j, k);
     const double T_cell =
         affine ? affine_temperature(T_periodic, j) : T_periodic;
+    // Potential-primary mode reads field 2 as psi with no inversion behind it,
+    // so a non-finite state must refuse here instead of landing in a frame.
+    if (p_.evolve_potential) {
+      const double psi = u[2].get().host(i, j, k);
+      if (!std::isfinite(phi) || !std::isfinite(T_cell) ||
+          !(T_cell > 0.0) || !std::isfinite(psi)) {
+        throw std::runtime_error(
+            "a potential-primary state value is not finite, or the temperature "
+            "is not positive");
+      }
+    }
     // The affine arrays are evaluated at a PHYSICAL temperature; a
     // non-positive one (or a non-finite value) would return a plausible but
     // meaningless number, so it refuses through the same collective guard as
@@ -1082,7 +1271,13 @@ bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
           "the temperature must be positive (both T_periodic and Theta)");
     }
     double value = 0.0;
-    if (want_T) {
+    // Field 2 is psi in potential-primary mode and rho in the density mode;
+    // both spellings are answered in both modes, so a ParaView series carries
+    // the same eight arrays whichever field the run evolved.
+    const double field_2 = u[2].get().host(i, j, k);
+    if (want_rho) {
+      value = p_.evolve_potential ? rho_of(phi, field_2, T_cell) : field_2;
+    } else if (want_T) {
       value = T_periodic;
     } else if (want_theta) {
       value = T_cell;
@@ -1093,17 +1288,22 @@ bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
     } else if (want_mobility) {
       value = potential_mobility(phi, T_cell);
     } else {
-      const double rho = u[2].get().host(i, j, k);
-      const double psi = psi_of(phi, rho, T_cell);
+      const double psi = p_.evolve_potential
+                             ? field_2
+                             : psi_of(phi, field_2, T_cell);
       value = want_psi ? psi : T_cell * psi;
+    }
+    if (p_.evolve_potential && !std::isfinite(value)) {
+      throw std::runtime_error(
+          "a derived potential-primary field is not finite");
     }
     out.host(i, j, k) = value;
   };
-  if (affine) {
-    // COLLECTIVE in the affine mode only: the per-cell temperature refusal
-    // must be reduced, or one rank unwinds while its peers enter the next
-    // collective. The free path keeps the plain loop (no collective, the
-    // pre-affine behaviour byte for byte).
+  if (affine || p_.evolve_potential) {
+    // COLLECTIVE in the affine and potential-primary modes: the per-cell
+    // refusals must be reduced, or one rank unwinds while its peers enter the
+    // next collective. The free density path keeps the plain loop (no
+    // collective, the pre-affine behaviour byte for byte).
     guarded_cells(nx, ny, nz, "the derived field", guard_comm(), compute);
   } else {
     Runtime::for_each_3d(nx, ny, nz, compute);
@@ -1111,6 +1311,8 @@ bool PoreMigration::derived_field(const std::string& name, const ConstFields& u,
   return true;
 }
 
-std::string PoreMigration::name() const { return "pore_migration"; }
+std::string PoreMigration::name() const {
+  return p_.evolve_potential ? "pore_migration_potential" : "pore_migration";
+}
 
 }  // namespace alouette

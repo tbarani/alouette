@@ -76,6 +76,20 @@ DistributedRealTransform::DistributedRealTransform(const core::BoundaryGrid& gri
   column_size_ = static_cast<std::size_t>(grid_.local_nx()) *
                  static_cast<std::size_t>(grid_.ny());
 
+  // Fixed grid eigenvalues: the diagonal is applied once per PCG iteration, so
+  // the trigonometric evaluation is hoisted to construction. The GLOBAL mode
+  // offset is applied here, once, exactly as the per-call loop did before.
+  lambda_x_.resize(static_cast<std::size_t>(grid_.local_nx()));
+  for (int i = 0; i < grid_.local_nx(); ++i) {
+    lambda_x_[static_cast<std::size_t>(i)] =
+        real_eigenvalue(bx_, grid_.local_x0() + i, grid_.nx(), grid_.hx());
+  }
+  lambda_y_.resize(static_cast<std::size_t>(grid_.ny()));
+  for (int j = 0; j < grid_.ny(); ++j) {
+    lambda_y_[static_cast<std::size_t>(j)] =
+        real_eigenvalue(by_, j, grid_.ny(), grid_.hy());
+  }
+
   // Allocated once, here: `apply_inverse` is the PCG preconditioner and runs once
   // per iteration, so a per-call allocation would make the preconditioner cost a
   // malloc per iteration (the same reason the serial class owns its scratch).
@@ -264,10 +278,9 @@ void DistributedRealTransform::divide_diagonal(double* columns, double mass,
   // costume. The gate `bc.distributed_transform` puts a single mode in the LAST
   // block precisely so this line cannot be wrong and the check still pass.
   for (int j = 0; j < grid_.ny(); ++j) {
-    const double ly = real_eigenvalue(by_, j, grid_.ny(), grid_.hy());
+    const double ly = lambda_y_[static_cast<std::size_t>(j)];
     for (int i = 0; i < grid_.local_nx(); ++i) {
-      const double lx =
-          real_eigenvalue(bx_, grid_.local_x0() + i, grid_.nx(), grid_.hx());
+      const double lx = lambda_x_[static_cast<std::size_t>(i)];
       const std::size_t c =
           static_cast<std::size_t>(i) +
           static_cast<std::size_t>(grid_.local_nx()) * static_cast<std::size_t>(j);

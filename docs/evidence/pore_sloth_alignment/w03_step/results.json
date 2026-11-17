@@ -1,0 +1,37 @@
+{
+  "cases": [
+    "equilibrium",
+    "barrier",
+    "driving",
+    "coupled"
+  ],
+  "negative_controls_refused": [
+    "omit_potential_phase_history",
+    "omit_potential_temperature_history",
+    "omit_phase_driving",
+    "reset_phi_n",
+    "reset_T_b",
+    "trial_capacity",
+    "new_heat_history",
+    "lagged_theta",
+    "omit_J_phi_phase_mass",
+    "omit_J_phi_phase_diffusion",
+    "omit_J_phi_phase_barrier",
+    "omit_J_phi_phase_driving",
+    "omit_J_phi_potential_diffusion",
+    "omit_J_phi_potential_phase_history",
+    "omit_J_phi_potential_temperature_history",
+    "omit_J_phi_potential_boundary_rhs",
+    "omit_J_psi_phase_driving",
+    "omit_J_psi_potential_capacity",
+    "omit_J_psi_potential_diffusion",
+    "omit_J_psi_potential_temperature_history",
+    "compare_schema",
+    "compare_missing",
+    "compare_nonfinite",
+    "compare_length",
+    "compare_metadata",
+    "compare_term"
+  ],
+  "scope": "alouette FV probe plus independent symbolic/face-flux oracle; no reference execution"
+}

@@ -1,0 +1,29 @@
+ M docs/DESIGN_BC_PORE_SCHEDULE_2026-11-16.md
+ M docs/DESIGN_PORE_MIGRATION.md
+ M docs/DEVELOPMENT_PLAN.md
+ M docs/README.md
+ M docs/STATUS_NONPERIODIC_BC_2026-11-16.md
+ M examples/17_pore_morphology/README.md
+ M examples/17_pore_morphology/pore_morphology.py
+ M include/alouette/models/PoreMigration.h
+ M include/alouette/time/BoundaryPoreSolver.h
+ M src/cli/boundary_pore_run.cxx
+ M src/io/BoundaryPoreIO.cxx
+ M src/models/PoreMigration.cxx
+ M src/python/pore_migration.cxx
+ M src/time/BoundaryPoreSolver.cxx
+ M tests/CMakeLists.txt
+ M tests/test_boundary_pore.cxx
+?? .worktrees/
+?? docs/AUDIT_USABILITY_PERFORMANCE_GPU_2026-11-13.md
+?? docs/DESIGN_PORE_TEST5_ALIGNMENT.md
+?? docs/DESIGN_PORE_TEST5_DISCRETE_MATCH.md
+?? docs/PORE_ONSET_2026-11-12.md
+?? docs/ROADMAP_PORE_SLOTH_ALIGNMENT.md
+?? docs/evidence/pore_onset_2026-11-12/
+?? docs/evidence/pore_sloth_alignment/
+?? scripts/compare_pore_example_trajectory.py
+?? scripts/diagnose_pore_onset.py
+?? tests/pore_potential_probe.cxx
+?? tests/python/boundary_pore_cli.py
+?? tests/python/pore_potential.py

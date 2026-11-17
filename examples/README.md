@@ -59,6 +59,7 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget, the honest mapping to the SLOTH test1 reference | `fission_gas.py` |
 | 16 | [pore_migration](16_pore_migration/README.md) | `PoreMigration` (hand-written) | thermally driven pore migration in SI: a frozen periodic `T0(y)`, the periodisation of Dirichlet boundary data, derived `psi`/`mu`/`rho_eq`/`chi`/`M_psi`, and the pore centroid against `v*` | `pore_migration.py` |
 | 17 | [pore_morphology](17_pore_morphology/README.md) | `PoreMigration` (hand-written) | the pore SHAPE: a signed-distance elliptical IC, the covariance semi-axes and a diffuse-interface perimeter in a CSV, and the single-pore collar rule; Python-only (no C++ program) | `pore_morphology.py` (the example itself) |
+| 18 | [boundary_pore](18_boundary_pore/README.md) | `BoundaryPoreSolver` + `PoreMigration` | native mixed-boundary joint stepping; full 25 µm-diameter Cartesian pore near the cold edge, local NumPy ICs, VTK and complete-history restart; smoke and overnight presets | `boundary_pore.py` (Python-only) |
 
 ## Build and run
 
@@ -96,9 +97,10 @@ written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
 
 Every C++ example has a Python mirror (`<name>.py` in the same directory) that
 reproduces the same workflow through the `alouette` module, same model, grid,
-dt and printed diagnostics. Two examples are **Python-only** and have no C++
+dt and printed diagnostics. Three examples are **Python-only** and have no C++
 program: `11_python_bindings` (the binding tour) and `17_pore_morphology` (the
-shape diagnostics, whose subject is numpy reductions and a CSV); for those the
+shape diagnostics, whose subject is numpy reductions and a CSV), and
+`18_boundary_pore` (the native mixed-boundary driver); for those the
 script IS the example. Three qualification notes. (`12_thermal_cell`'s
 mirror prints the physics but writes no frame: the Python `OutputSeries` binds
 Solver fields, and the cell is not a Solver, the mirror's header says why.
@@ -121,13 +123,15 @@ step-count override as `argv[1]`. A script has no build step to rot it against
 the library, so the single ctest entry `examples.python_smoke` runs every
 mirror with a tiny step count and checks exit codes only, a rot alarm, not a
 physics check. The same rules apply in Python (every rank runs the same calls;
-ICs live on the GLOBAL `(Nz, Ny, Nx)` grid). The API is documented in
+periodic ICs use the GLOBAL `(Nz, Ny, Nx)` grid; example 18 instead transfers
+LOCAL `(1, local_ny, nx)` arrays). The API is documented in
 `AGENTS.md` ("Python interface (M8)") and checked in `tests/python/` (`m8.*`).
 
 ## Conventions the examples assume
 
 **Units.** The examples are nondimensional except `15_fission_gas` and
-`16_pore_migration`, which are SI: the material coefficients are quoted in SI
+`16_pore_migration`, `17_pore_morphology` and `18_boundary_pore`, which are SI:
+the material coefficients are quoted in SI
 and the point of those examples is the application case. Their READMEs state
 the provenance of every number.
 

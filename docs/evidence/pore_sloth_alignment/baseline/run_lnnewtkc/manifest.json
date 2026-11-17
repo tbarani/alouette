@@ -1,0 +1,100 @@
+{
+  "snapshot_timing": "After tests; not a pre-run frozen-tree capture.",
+  "commands": {
+    "head.txt": {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "returncode": 0
+    },
+    "branch.txt": {
+      "argv": [
+        "git",
+        "branch",
+        "--show-current"
+      ],
+      "returncode": 0
+    },
+    "status.txt": {
+      "argv": [
+        "git",
+        "status",
+        "--short"
+      ],
+      "returncode": 0
+    },
+    "working-tree.patch": {
+      "argv": [
+        "git",
+        "diff",
+        "--binary",
+        "HEAD"
+      ],
+      "returncode": 0
+    },
+    "compiler.txt": {
+      "argv": [
+        "c++",
+        "--version"
+      ],
+      "returncode": 0
+    },
+    "cmake.txt": {
+      "argv": [
+        "cmake",
+        "--version"
+      ],
+      "returncode": 0
+    },
+    "mpi.txt": {
+      "argv": [
+        "mpirun",
+        "--version"
+      ],
+      "returncode": 0
+    },
+    "python.txt": {
+      "argv": [
+        "python3",
+        "-c",
+        "import sys,sympy; print(sys.version); print(sympy.__version__)"
+      ],
+      "returncode": 0
+    },
+    "linked-libraries.txt": {
+      "argv": [
+        "ldd",
+        "/home/tb263902/projects/alouette/build/src/alouette"
+      ],
+      "returncode": 0
+    },
+    "docs.log": {
+      "argv": [
+        "./scripts/check_docs.sh"
+      ],
+      "returncode": 0
+    },
+    "whitespace.log": {
+      "argv": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "returncode": 0
+    }
+  },
+  "log_sha256": {
+    "w00-build.log": "f6dab94cffc61081b81db7e1c2ce161433e6d0f6269aa3e46a4aaac0a5c2d4e2",
+    "w00-focused.log": "bf37939cc5dba53743a64c441b6fb725a562649d01a9dd74563fd911630bda9d",
+    "w00-full-suite-20261116.log": "5a626c5dae5b0f0b456de323c7ecd08275bf5fd5c89fab1a8b1c01ac38f9b6a3",
+    "w00-mpi-20261116.log": "dcfc17ea6fde5fc5b35e39a3f8013257228751b3f2aeff0e847e9ae532a71eb8"
+  },
+  "limitations": [
+    "The older 62-test focused run overlapped source edits and rebuilds.",
+    "run-ctest stopped at the serial failure; MPI was launched separately.",
+    "SLOTH builds and runs are excluded by user instruction.",
+    "No MGIS suite or fresh shared-library build is established by these logs."
+  ]
+}

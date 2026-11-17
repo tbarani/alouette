@@ -6,6 +6,7 @@ add_library(alouette_core
   core/Field.cxx
   core/SpectralGrid.cxx
   core/Anderson.cxx
+  core/FlexibleGmres.cxx
   core/CellSupport.cxx
   core/Collective.cxx
   core/BoundaryGrid.cxx
@@ -27,6 +28,8 @@ add_library(alouette_core
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
   time/BoundaryPoreSolver.cxx
+  time/JointPoreOperator.cxx
+  time/BoundaryPoreJointStep.cxx
   time/StabilizedSemiImplicit.cxx
   models/ThermalPhaseField.cxx
   models/PoreMigration.cxx
@@ -138,6 +141,17 @@ add_custom_command(
   VERBATIM)
 target_sources(alouette_core PRIVATE "${ALOUETTE_REGISTRY_CXX}"
                                      "${ALOUETTE_REGISTRY_H}")
+
+set(ALOUETTE_TEST6_H "${CMAKE_CURRENT_BINARY_DIR}/generated/pore_test6_generated.h")
+add_custom_command(
+  OUTPUT "${ALOUETTE_TEST6_H}"
+  COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
+          "${CMAKE_SOURCE_DIR}/tools/codegen_pore_test6.py" "${ALOUETTE_TEST6_H}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_pore_test6.py"
+          "${CMAKE_SOURCE_DIR}/tools/pore_test6_laws.json"
+  COMMENT "codegen test6 joint constitutive derivatives"
+  VERBATIM)
+target_sources(alouette_core PRIVATE "${ALOUETTE_TEST6_H}")
 
 # The fission-gas thermodynamics (stage 1) and the switching weight, the
 # barrier and the pointwise force (stage 2): SymPy-generated headers the

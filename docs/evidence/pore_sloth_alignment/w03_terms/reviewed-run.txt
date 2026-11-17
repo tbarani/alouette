@@ -1,0 +1,23 @@
+FIXTURE test6-uniform-defaults-v1: mob=1.5916350867896237e-11 rho_s=39100 rho_s_tilde=39100
+ok test6 capacity C = T chi matches the model
+ok test6 mobility matches the model
+ok test6 theta matches the model
+ok test6 raw rho matches the model inside [0,1]
+ok raw-reference/clamped-model rho discrepancy exposed outside [0,1]
+ok test6 conductivity matches the model
+ok test6 double-well energy matches the model
+ok comparison rejects tiny-coefficient factor errors and non-finite input
+MEASURE coefficient_errors capacity=3.969e-16 mobility=3.232e-16 theta=3.187e-15 rho=2.791e-15 conductivity=1.986e-16 double_well=0.000e+00
+ok J00 local phase-source derivative matches its finite difference
+ok J01 local phase-source derivative matches its finite difference
+ok J10 local phase history includes L/dt and L_phi*dphi_dt
+ok J10 latent coefficient is xi rho_s_tilde p'(phi)
+ok J10 local theta phi-derivative matches its finite difference
+ok J11 local theta psi-derivative matches its finite difference
+ok J11 accepted-phi capacity matches its finite difference
+MEASURE jacobian_errors J00=1.068e-07 J01=9.208e-13 J10_phi=1.001e-10 J10_theta=4.456e-09 J11_theta=7.482e-07 J11_capacity=1.338e-12
+ok negative control: trial capacity changes the residual and adds J10
+ok negative control: trial and lagged theta differ
+MEASURE negative_controls trial_capacity_j10=-5.474395e+03 accepted_j11=3.787150e+01 trial_theta=2.270469e-01 lagged_theta=2.269739e-01
+WROTE docs/evidence/pore_sloth_alignment/w03_terms/terms-reviewed.json
+PASS: test6 prescribed-state terms are consistent

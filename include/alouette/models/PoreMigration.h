@@ -154,6 +154,16 @@ struct PoreMigrationParams {
    * because it is at least half the maximum of the two endpoint values.
    */
   double reference_diffusivity_T{-1.0};
+  /**
+   * \brief Evolve psi directly instead of rho (2D, frozen periodic T only).
+   *
+   * False preserves the original phi/T/rho layout. True selects phi/T/psi,
+   * reconstructs rho as a derived field, and uses a distinct checkpoint model
+   * name. The reference_diffusivity_rho override then applies to psi.
+   * Requires q_order=5 (the checked M/C midpoint range). Transient/affine
+   * temperature and 3D kernels are refused in this mode.
+   */
+  bool evolve_potential{false};
 };
 
 /**
@@ -207,7 +217,9 @@ struct PoreGeometryLayout {
  * in the framework's conserved variable. SLOTH evolves the potential
  * `psi = mu/T`; the framework evolves conserved quantities, so field 2 is the
  * molar concentration `rho` and `psi` is recovered pointwise, exactly as
- * SLOTH's ConcUpdate does.
+ * SLOTH's ConcUpdate does. With `evolve_potential=true`, field 2 is instead
+ * psi, rho is derived, and the 2D frozen-temperature equation is used
+ * directly. See docs/PORE_ONSET_2026-11-12.md for its split and validation.
  *
  * With `p(phi) = phi^3 (6 phi^2 - 15 phi + 10)`, `W(phi) = omega phi^2
  * (1-phi)^2`, `omega = 12 sigma/epsilon` and `lambda = 3 sigma epsilon/2` (the
@@ -234,6 +246,37 @@ struct PoreGeometryLayout {
  * polynomial in the latent source's `p'`, following the model's three-scope
  * clamp rule (D-1): the law and the property interpolations clamp, the
  * dynamics do not.
+ *
+ * THE POTENTIAL-PRIMARY PATH (`evolve_potential`, 2D frozen `T` only). The
+ * reference equation is used directly instead of being transformed to `rho`:
+ *
+ * \verbatim
+ *   C d_t psi + b d_t phi = div( M_psi grad psi ),   C = T chi(phi, T),
+ * \endverbatim
+ *
+ * divided by `C` and split the same way as every other variable-coefficient
+ * term here: the implicit half is the reference symbol on `psi` ITSELF
+ * (`L_2 = -D_ref k^2`, `D_ref` the same midpoint of `[0, xi D_v]`, which the
+ * added and subtracted halves cancel term by term), the flux is
+ * `(M_psi / C) grad psi`, and the density carries the pointwise remainder
+ *
+ * \verbatim
+ *   N_2 = -D_ref lap psi + M_psi (grad C . grad psi) / C^2 - (b/C) d_t phi,
+ *   grad C = C_phi grad phi + C_T grad T,
+ *   C_phi = p'_clamped (rho_vap_eq / R) (1 / curvature_ratio - 1),
+ *   C_T   = C (d rho_vap_eq / dT) / rho_vap_eq,
+ * \endverbatim
+ *
+ * which is the identity `div(F)/C = div(F/C) + (F.grad C)/C^2` with
+ * `F = M_psi grad psi` — the same identity `N_1` above uses. It is exact
+ * because `C = (rho_vap_eq / R) [1 - p (1 - 1/curvature_ratio)]`. `d_t phi` is
+ * the SAME lagged continuum rate as in the density path, so the two
+ * formulations differ in which equation they solve, not in the kinetics they
+ * feed. `rho` is recovered by `rho_of` and answered by
+ * `derived_field("rho")`. The formulation and its checks are documented in
+ * `docs/PORE_ONSET_2026-11-12.md`; the long-window temporal refinement and the
+ * physical cross-validation remain OPEN there, so no migration rate is
+ * established by choosing this mode.
  *
  * THE TEMPERATURE EQUATION AND ITS SPLIT (M-d). The framework offers one
  * diagonal implicit symbol per field, so the variable-coefficient diffusion
@@ -530,12 +573,12 @@ class PoreMigration : public Model {
 
   /**
    * \brief Number of non-conserved fields.
-   * \return 2: the order parameter `phi` and the temperature `T`.
+   * \return 2 for phi/T/rho; 3 for phi/T/psi in potential-primary mode.
    */
   int n_nonconserved() const override;
   /**
    * \brief Number of conserved fields.
-   * \return 1: the molar concentration `rho`.
+   * \return 1 for rho-primary mode; 0 for potential-primary mode.
    */
   int n_conserved() const override;
   /**
@@ -608,13 +651,15 @@ class PoreMigration : public Model {
   /**
    * \brief A derived array evaluated on the run's own temperature.
    *
-   * Answers `psi`, `mu`, `T`, `rho_eq`, `chi` and `M_psi`; `Theta` only in
+   * Answers `rho`, `psi`, `mu`, `T`, `rho_eq`, `chi` and `M_psi`; `Theta` only in
    * the affine mode. Every temperature-dependent array is evaluated at
    * `Theta` (the affine mode) or at field 1 (the free mode), i.e. at the SAME
    * temperature the kernels use: a frame of plausible-looking arrays at the
    * wrong temperature is exactly what this hook exists to prevent.
    *
-   * In the AFFINE mode the call is COLLECTIVE: the affine preconditions are
+   * In potential-primary mode the call is COLLECTIVE and validates finite
+   * state, positive T and finite derived results. In the AFFINE mode the
+   * call is COLLECTIVE: the affine preconditions are
    * validated through the model's collective guard (a missing geometry, a
    * local `nz > 1`, a layout `ny` that disagrees with the field), and a
    * non-positive `T_periodic`/`Theta` in any cell refuses the call on every
@@ -971,6 +1016,28 @@ class PoreMigration : public Model {
    */
   double theta_ref(double phi, double psi, double T) const;
   /**
+   * \brief `d theta_ref/d psi` at fixed `(phi, T)` [mol/(m^3 K)].
+   *
+   * The reference declares `StaggeredThetaPsi` as `Scheme::Implicit` with
+   * `variables: psi`, so its `TemperatureTimePotential` term is evaluated at
+   * the TRIAL potential and contributes a diagonal Jacobian entry. From the
+   * transcribed expression,
+   *
+   * \verbatim
+   *   theta_ref = (1-p) rho_vap_eq/T (1.5 - psi/R) + psi chi(phi,T)
+   *   d theta_ref/d psi = chi - (1-p) rho_vap_eq/(R T) = p/a_s(phi,T)
+   * \endverbatim
+   *
+   * with `p` the CLAMPED constitutional fraction and `a_s = k a_v`. The
+   * second derivative is zero, so `theta_ref` is AFFINE in `psi` and the
+   * trial-potential term keeps the potential subproblem LINEAR.
+   *
+   * \param phi The order parameter.
+   * \param T The temperature [K].
+   * \return The derivative [mol/(m^3 K)].
+   */
+  double dtheta_dpsi(double phi, double T) const;
+  /**
    * \brief `d rho/dT` at fixed `(phi, psi)`: the exact thermal derivative of
    *        the constitutive law.
    *
@@ -998,6 +1065,22 @@ class PoreMigration : public Model {
   const PoreMigrationParams& params() const { return p_; }
 
  private:
+  /**
+   * \brief Assemble the potential-primary density, retaining the reference split.
+   * \param u Fields phi, frozen T, psi.
+   * \param d Their gradients and Laplacians.
+   * \param N Output densities.
+   */
+  void potential_rhs(const ConstFields& u, const FieldDerivatives& d,
+                     const Fields& N) const;
+  /**
+   * \brief Assemble the scaled potential flux (M/C) grad psi.
+   * \param u Fields phi, frozen T, psi.
+   * \param d Their gradients and Laplacians.
+   * \param J Output flux slabs in the standard field/axis layout.
+   */
+  void potential_flux(const ConstFields& u, const FieldDerivatives& d,
+                      Fields& J) const;
   /**
    * \brief The order of the diffusion interpolation q(phi).
    * \param phi The order parameter.

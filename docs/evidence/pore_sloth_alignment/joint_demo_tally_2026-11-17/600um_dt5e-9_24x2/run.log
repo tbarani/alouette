@@ -1,0 +1,42 @@
+joint-test6 rhos_tilde=5.0000000000000004e-06 mobility=0.12446586378694859 ranks=24 OMP_NUM_THREADS=2
+boundary_pore t=5.000000e-09 phi_res=3.296e-16 T_res=1.131e-06 psi_res=2.285e-17 latent=-1.823741e-05 heatbal=-3.507e-12 potbudget=5.558e-25 centroid_y=2.999984031e-04 disp_y=-1.596878e-09 area=1.964250e-09
+joint Newton=3 FGMRES=14 step_wall=1.612750
+boundary_pore t=1.000000e-08 phi_res=3.236e-16 T_res=1.135e-06 psi_res=2.181e-17 latent=-1.600282e-05 heatbal=1.415e-11 potbudget=-1.051e-25 centroid_y=2.999967368e-04 disp_y=-3.263245e-09 area=1.964250e-09
+joint Newton=3 FGMRES=15 step_wall=1.745753
+boundary_pore t=1.500000e-08 phi_res=3.286e-16 T_res=1.131e-06 psi_res=2.032e-17 latent=-1.463786e-05 heatbal=-8.576e-12 potbudget=1.692e-25 centroid_y=2.999950396e-04 disp_y=-4.960403e-09 area=1.964125e-09
+joint Newton=3 FGMRES=15 step_wall=1.711461
+boundary_pore t=2.000000e-08 phi_res=3.323e-16 T_res=1.131e-06 psi_res=2.083e-17 latent=-1.378022e-05 heatbal=2.347e-11 potbudget=8.035e-26 centroid_y=2.999933274e-04 disp_y=-6.672615e-09 area=1.964250e-09
+joint Newton=3 FGMRES=15 step_wall=1.712849
+boundary_pore t=2.500000e-08 phi_res=3.319e-16 T_res=1.136e-06 psi_res=2.035e-17 latent=-1.315928e-05 heatbal=5.890e-12 potbudget=2.175e-25 centroid_y=2.999916077e-04 disp_y=-8.392267e-09 area=1.964125e-09
+joint Newton=3 FGMRES=15 step_wall=1.708286
+boundary_pore t=3.000000e-08 phi_res=3.311e-16 T_res=1.135e-06 psi_res=1.857e-17 latent=-1.266994e-05 heatbal=-4.089e-12 potbudget=-4.839e-26 centroid_y=2.999898797e-04 disp_y=-1.012027e-08 area=1.964250e-09
+joint Newton=3 FGMRES=15 step_wall=1.697276
+boundary_pore t=3.500000e-08 phi_res=3.276e-16 T_res=1.132e-06 psi_res=1.725e-17 latent=-1.226366e-05 heatbal=-1.380e-11 potbudget=-8.458e-25 centroid_y=2.999881469e-04 disp_y=-1.185314e-08 area=1.964000e-09
+joint Newton=3 FGMRES=15 step_wall=1.698397
+boundary_pore t=4.000000e-08 phi_res=3.355e-16 T_res=1.133e-06 psi_res=1.737e-17 latent=-1.191446e-05 heatbal=7.478e-12 potbudget=-4.988e-26 centroid_y=2.999864120e-04 disp_y=-1.358804e-08 area=1.963875e-09
+joint Newton=3 FGMRES=15 step_wall=1.702158
+boundary_pore t=4.500000e-08 phi_res=3.260e-16 T_res=1.132e-06 psi_res=1.633e-17 latent=-1.160693e-05 heatbal=-5.244e-12 potbudget=-7.794e-25 centroid_y=2.999846726e-04 disp_y=-1.532742e-08 area=1.964000e-09
+joint Newton=3 FGMRES=15 step_wall=1.691465
+boundary_pore t=5.000000e-08 phi_res=3.324e-16 T_res=1.132e-06 psi_res=1.452e-17 latent=-1.133120e-05 heatbal=1.195e-11 potbudget=-5.773e-25 centroid_y=2.999829299e-04 disp_y=-1.707009e-08 area=1.964000e-09
+joint Newton=3 FGMRES=15 step_wall=1.704523
+boundary_pore t=5.500000e-08 phi_res=3.292e-16 T_res=1.134e-06 psi_res=1.525e-17 latent=-1.108056e-05 heatbal=-6.800e-12 potbudget=-5.165e-25 centroid_y=2.999811823e-04 disp_y=-1.881766e-08 area=1.964125e-09
+joint Newton=3 FGMRES=15 step_wall=1.685257
+boundary_pore t=6.000000e-08 phi_res=3.263e-16 T_res=1.135e-06 psi_res=1.502e-17 latent=-1.085028e-05 heatbal=2.601e-12 potbudget=-2.426e-25 centroid_y=2.999794315e-04 disp_y=-2.056848e-08 area=1.964125e-09
+joint Newton=3 FGMRES=15 step_wall=1.697593
+boundary_pore t=6.500000e-08 phi_res=3.259e-16 T_res=1.135e-06 psi_res=1.401e-17 latent=-1.063688e-05 heatbal=-1.712e-12 potbudget=-1.139e-25 centroid_y=2.999776784e-04 disp_y=-2.232157e-08 area=1.964250e-09
+joint Newton=3 FGMRES=15 step_wall=1.691898
+boundary_pore t=7.000000e-08 phi_res=3.231e-16 T_res=1.132e-06 psi_res=1.313e-17 latent=-1.043773e-05 heatbal=-5.372e-12 potbudget=5.314e-25 centroid_y=2.999759227e-04 disp_y=-2.407734e-08 area=1.964250e-09
+joint Newton=3 FGMRES=15 step_wall=1.688364
+boundary_pore t=7.500000e-08 phi_res=3.224e-16 T_res=1.135e-06 psi_res=1.286e-17 latent=-1.025080e-05 heatbal=3.141e-12 potbudget=4.461e-26 centroid_y=2.999741654e-04 disp_y=-2.583459e-08 area=1.964125e-09
+joint Newton=3 FGMRES=15 step_wall=1.696820
+boundary_pore t=8.000000e-08 phi_res=3.302e-16 T_res=1.134e-06 psi_res=1.244e-17 latent=-1.007448e-05 heatbal=-1.777e-11 potbudget=6.466e-25 centroid_y=2.999724090e-04 disp_y=-2.759097e-08 area=1.964125e-09
+joint Newton=3 FGMRES=15 step_wall=1.697462
+boundary_pore t=8.500000e-08 phi_res=3.249e-16 T_res=1.131e-06 psi_res=1.279e-17 latent=-9.907503e-06 heatbal=-5.393e-12 potbudget=-7.586e-25 centroid_y=2.999706524e-04 disp_y=-2.934760e-08 area=1.964000e-09
+joint Newton=3 FGMRES=15 step_wall=1.689742
+boundary_pore t=9.000000e-08 phi_res=3.221e-16 T_res=1.134e-06 psi_res=1.147e-17 latent=-9.748809e-06 heatbal=-5.215e-12 potbudget=-7.099e-25 centroid_y=2.999688966e-04 disp_y=-3.110344e-08 area=1.963875e-09
+joint Newton=3 FGMRES=15 step_wall=1.694416
+boundary_pore t=9.500000e-08 phi_res=3.279e-16 T_res=1.134e-06 psi_res=1.152e-17 latent=-9.597542e-06 heatbal=-6.764e-12 potbudget=-1.362e-24 centroid_y=2.999671422e-04 disp_y=-3.285777e-08 area=1.963750e-09
+joint Newton=3 FGMRES=15 step_wall=1.698030
+boundary_pore t=1.000000e-07 phi_res=3.221e-16 T_res=1.133e-06 psi_res=1.119e-17 latent=-9.452981e-06 heatbal=-9.408e-12 potbudget=3.188e-25 centroid_y=2.999653879e-04 disp_y=-3.461215e-08 area=1.963750e-09
+joint Newton=3 FGMRES=15 step_wall=1.690752
+alouette boundary_pore_run: grid=400x2400 out=/tmp/opencode/pore_tally_600um_dt5e-9_24x2_20261117 t=1.000000e-07 steps=20

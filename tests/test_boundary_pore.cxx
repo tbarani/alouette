@@ -40,9 +40,12 @@ using alouette::time::BoundaryPoreState;
 using alouette::time::BoundaryPoreStepParams;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kResidualTol = 2e-8;
-// The dense-oracle transcription is not bit-compared across rank counts (PCG
-// reduction order changes the iterate); its residual is bounded looser.
-constexpr double kIndependentTol = 1e-2;
+// Independent full-domain residuals must agree with the solved FV equations,
+// including bonds crossing MPI slabs, not just the solver's own operator.
+constexpr double kIndependentTol = 2e-8;
+// Tolerance-stopped PCG permits roundoff differences, not artificial insulated
+// slab interfaces. This bounds full-state agreement on the O(1) fixture.
+constexpr double kRankAgreementTol = 1e-8;
 
 void check(bool ok, const char* label, MPI_Comm comm) {
   int local = ok ? 0 : 1, failed = 0, rank = 0;
@@ -245,11 +248,13 @@ Residuals independent_residuals(const BoundaryGrid& g, const PoreMigration& mode
   fp.bottom = model.psi_eq(sp.t_bottom);
   fp.top = model.psi_eq(sp.t_top);
   std::vector<double> C(n), M(n), am(n, 0.0), rpsi(n, 0.0), bvec(n), thvec(n);
+  const bool trial_theta = (sp.potential_theta == alouette::time::PotentialTheta::Trial);
   for (int c = 0; c < n; ++c) {
     C[c] = T[c] * model.susceptibility(phi[c], T[c]);
     M[c] = model.potential_mobility(phi[c], T[c]);
     bvec[c] = PoreMigration::interpolation_prime(phi[c]) * p.xi * p.rhos_tilde;
-    thvec[c] = model.theta_ref(phi[c], psi_old[c], T[c]);
+    thvec[c] = trial_theta ? model.theta_ref(phi[c], psi[c], T[c])
+                           : model.theta_ref(phi[c], psi_old[c], T[c]);
   }
   const auto Am = bcoracle::assemble(nx, ny, g.hx(), g.hy(), M, fp);
   Am.apply(psi, am);
@@ -275,9 +280,14 @@ Residuals independent_residuals(const BoundaryGrid& g, const PoreMigration& mode
     auto full = Am;
     std::vector<double> rhsvec(n, 0.0);
     for (int c = 0; c < n; ++c) {
-      full.at(c, c) += C[c] / dt;
+      const double dT = (T[c] - T_old[c]) / dt;
+      // Trial theta is affine: theta = alpha + beta psi_new, so beta dT/dt is
+      // on the diagonal and only alpha dT/dt stays on the right-hand side.
+      full.at(c, c) += C[c] / dt + (trial_theta ? model.dtheta_dpsi(phi[c], T[c]) * dT : 0.0);
+      const double theta_rhs =
+          trial_theta ? model.theta_ref(phi[c], 0.0, T[c]) : thvec[c];
       rhsvec[c] = C[c] * psi_old[c] / dt + bp[c] - bvec[c] * (phi[c] - phi_old[c]) / dt -
-                  thvec[c] * (T[c] - T_old[c]) / dt;
+                  theta_rhs * dT;
     }
     const auto sol = full.solve(rhsvec);
     for (int c = 0; c < n; ++c)
@@ -446,6 +456,171 @@ void serial_gates(MPI_Comm comm) {
                   run.potential_reservoir_budget(), run.thermal_balance_error());
   }
 
+  // Review return: the reference's ThetaPsi coefficient is Implicit in psi.
+  // theta is AFFINE in psi, so the trial state adds a diagonal entry and keeps
+  // the potential subproblem LINEAR. Pin the algebra, the non-vacuity of the
+  // difference, the dense-reference agreement, and the SPD theorem.
+  {
+    auto tp = nondim();
+    tp.temp_ref = 2000.0;     // rho_vap_eq must not underflow (T = 1 does)
+    tp.rhos_tilde = 2.0e-10;  // one-step latent cooling of order 1 K
+    PoreMigration tm(tp);
+    BoundaryGrid g2(nx, ny, 6.0, 8.0, alouette::Runtime::mpi_comm());
+    const double bottom = 2001.0, top = 1999.0;
+    BoundaryPoreStepParams sg = step_params(1e-3, bottom, top);
+    sg.max_iter = 5000;
+
+    double lin_err = 0.0, der_err = 0.0, spd_min = 1e300;
+    for (double ph : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+      for (double T : {1999.0, 2000.0, 2001.0}) {
+        const double h = 1e-3;
+        const double t0 = tm.theta_ref(ph, 0.0, T);
+        const double lin = std::abs(tm.theta_ref(ph, h, T) + tm.theta_ref(ph, -h, T) - 2.0 * t0);
+        const double der = std::abs((tm.theta_ref(ph, h, T) - tm.theta_ref(ph, -h, T)) /
+                                        (2.0 * h) - tm.dtheta_dpsi(ph, T));
+        lin_err = std::max(lin_err, lin / (1.0 + std::abs(t0)));
+        der_err = std::max(der_err, der / (1.0 + std::abs(tm.dtheta_dpsi(ph, T))));
+        // SPD theorem: C + beta (T_new - T_old) = C [(1-w) + w T_new/T_old]
+        // with w = (p/k)/(p/k + 1-p) in [0,1], so it is positive whenever both
+        // temperatures are positive. The solver's guard is therefore
+        // defensive, not a reachable branch on a physical state.
+        for (double Tn : {1.0, 1000.0, 1999.0, 2000.0, 2001.0, 4000.0}) {
+          const double C = T * tm.susceptibility(ph, T);
+          const double spd = C + tm.dtheta_dpsi(ph, T) * (Tn - T);
+          spd_min = std::min(spd_min, spd);
+        }
+      }
+    }
+    check(lin_err < 1e-12, "theta_ref is affine in psi", comm);
+    check(der_err < 1e-9, "dtheta_dpsi is the derivative of theta_ref", comm);
+    check(spd_min > 0.0, "trial-theta mass is positive for positive temperatures", comm);
+
+    // Prescribed-state algebra: a deliberately LARGE 100 K increment makes the
+    // trial-theta diagonal discriminating. This is an algebra probe, not a
+    // physical step; the reference's own dt gives an increment of order 1 K.
+    double scheme_relative = 0.0, trial_residual = 0.0;
+    {
+      const int n = nx * ny;
+      std::vector<double> phv(n), Told(n), Tnew(n), psiold(n), ones(n, 1.0);
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const int c = gi(i, j, nx);
+          // Near-pure solid: the theta psi-sensitivity is p/a_s, and
+          // beta/C = (p/k)/(p/k + 1-p) is negligible in mixed/vapor cells.
+          // This probe therefore concentrates on the solid branch, where the
+          // reference's Implicit theta actually matters.
+          phv[c] = 0.99 + 0.01 * std::sin(2.0 * kPi * (i + 0.5) / nx) *
+                               std::cos(2.0 * kPi * (j + 0.5) / ny);
+          Told[c] = 1950.0 + std::cos(2.0 * kPi * (j + 0.5) / ny);
+          Tnew[c] = Told[c] + 100.0;
+          psiold[c] = tm.psi_eq(Told[c]);
+        }
+      }
+      BoundaryData fp;
+      fp.y_faces = FaceKind::Dirichlet;
+      fp.bottom = tm.psi_eq(2051.0);
+      fp.top = tm.psi_eq(2049.0);
+      std::vector<double> C(n), M(n), beta(n), dT(n);
+      for (int c = 0; c < n; ++c) {
+        C[c] = Tnew[c] * tm.susceptibility(phv[c], Tnew[c]);
+        M[c] = tm.potential_mobility(phv[c], Tnew[c]);
+        beta[c] = tm.dtheta_dpsi(phv[c], Tnew[c]);
+        dT[c] = Tnew[c] - Told[c];
+      }
+      const auto Am = bcoracle::assemble(nx, ny, g2.hx(), g2.hy(), M, fp);
+      const auto bp = bcoracle::boundary_rhs(nx, ny, g2.hx(), g2.hy(), M, fp);
+      auto solve_scheme = [&](bool trial) {
+        auto full = Am;
+        std::vector<double> rhs(n, 0.0);
+        for (int c = 0; c < n; ++c) {
+          full.at(c, c) += C[c] / sg.dt + (trial ? beta[c] * dT[c] / sg.dt : 0.0);
+          const double theta = trial ? tm.theta_ref(phv[c], 0.0, Tnew[c])
+                                     : tm.theta_ref(phv[c], psiold[c], Tnew[c]);
+          rhs[c] = C[c] * psiold[c] / sg.dt + bp[c] - theta * dT[c] / sg.dt;
+        }
+        return full.solve(rhs);
+      };
+      const std::vector<double> lag = solve_scheme(false);
+      const std::vector<double> tri = solve_scheme(true);
+      double diff = 0.0, increment = 0.0;
+      for (int c = 0; c < n; ++c) {
+        diff = std::max(diff, std::abs(tri[c] - lag[c]));
+        increment = std::max(increment, std::abs(tri[c] - psiold[c]));
+      }
+      // Compare with the step's own potential INCREMENT, not with psi itself:
+      // the scheme difference is O(beta/C * dT * increment), ~5e-4 of it here.
+      scheme_relative = diff / (increment + 1e-300);
+      // The linear rearrangement must satisfy the FULL trial-theta residual
+      // (no phase term here), not merely its own linearised system.
+      std::vector<double> at(n, 0.0);
+      Am.apply(tri, at);
+      double worst = 0.0, denom = 0.0;
+      for (int c = 0; c < n; ++c) {
+        const double r = C[c] * (tri[c] - psiold[c]) / sg.dt + at[c] - bp[c] +
+                         tm.theta_ref(phv[c], tri[c], Tnew[c]) * dT[c] / sg.dt;
+        worst = std::max(worst, std::abs(r));
+        denom = std::max(denom, std::abs(C[c] * (tri[c] - psiold[c]) / sg.dt) +
+                                    std::abs(at[c]) + std::abs(bp[c]) +
+                                    std::abs(tm.theta_ref(phv[c], tri[c], Tnew[c]) * dT[c] / sg.dt));
+      }
+      trial_residual = worst / (denom + 1e-300);
+      check(scheme_relative > 1e-3,
+            "prescribed 100 K step: trial and lagged theta differ above roundoff", comm);
+      check(trial_residual < 1e-12,
+            "trial-theta linear solve satisfies the full nonlinear residual", comm);
+    }
+
+    auto run_scheme = [&](alouette::time::PotentialTheta scheme, BoundaryPoreState& out,
+                          double& psi_res) {
+      BoundaryPoreStepParams s = sg;
+      s.potential_theta = scheme;
+      BoundaryPoreSolver run(g2, tm, s);
+      Field<double> f("f", nx, g2.local_ny()), t("t", nx, g2.local_ny()),
+          ps("ps", nx, g2.local_ny());
+      make_pore_state(g2, tm, s.t_bottom, s.t_top, f, t, ps);
+      run.set_initial_state(f, t, ps);
+      run.step();
+      out = run.snapshot();
+      psi_res = run.psi_residual();
+    };
+    BoundaryPoreState lagged(g2), trial(g2);
+    double lagged_res = 0.0, trial_res = 0.0;
+    run_scheme(alouette::time::PotentialTheta::Lagged, lagged, lagged_res);
+    run_scheme(alouette::time::PotentialTheta::Trial, trial, trial_res);
+    const double psi_difference = max_diff(lagged.psi, trial.psi);
+    const Residuals rt = independent_residuals(
+        g2, tm,
+        [&] {
+          BoundaryPoreStepParams s = sg;
+          s.potential_theta = alouette::time::PotentialTheta::Trial;
+          return s;
+        }(),
+        trial);
+    const Residuals rl = independent_residuals(g2, tm, sg, lagged);
+    // This fixture has a negligible latent source, so the potential equation is
+    // a nearly pure Laplace solve and the NORMALIZED independent residual is
+    // dominated by cancellation between the operator and boundary terms. The
+    // residual identity is pinned exactly by the prescribed-state block above;
+    // here the meaningful checks are the solver residual and the dense solution
+    // agreement, both taken against the psi scale.
+    check(psi_difference > 0.0, "trial and lagged theta produce different potentials", comm);
+    double psi_scale = 0.0;
+    for (std::size_t c = 0; c < trial.psi.size(); ++c)
+      psi_scale = std::max(psi_scale, std::abs(trial.psi.host_data()[c]));
+    int rank = 0;
+    MPI_Comm_rank(comm, &rank);
+    if (rank == 0)
+      std::printf("MEASURE theta_scheme psi_diff=%.6e lagged_res=%.3e trial_res=%.3e "
+                  "dense_err=%.3e relative=%.3e prescribed_res=%.3e lin=%.3e der=%.3e "
+                  "spd_min=%.3e indep_trial=%.3e indep_abs=%.3e indep_lagged=%.3e\n",
+                  psi_difference, lagged_res, trial_res, rt.psi_dense_err, scheme_relative,
+                  trial_residual, lin_err, der_err, spd_min, rt.psi, rt.psi_abs, rl.psi);
+    check(trial_res < kResidualTol && rt.psi_dense_err <= 1e-9 * (1.0 + psi_scale),
+          "trial-theta solver matches the independent dense system", comm);
+    check(lagged_res < kResidualTol && rl.psi_dense_err <= 1e-9 * (1.0 + psi_scale),
+          "lagged-theta solver matches its own dense system", comm);
+  }
+
   // Temporal refinement at the SAME final physical time.
   {
     const double final_time = 2e-3;
@@ -481,7 +656,9 @@ void serial_gates(MPI_Comm comm) {
 
   // Three-level spatial study of the SAME physical pore and final time: fixed
   // radius and interface width, refined mesh. Records both migration (diffuse
-  // centroid shift) and contour circularity 4*pi*A/P^2 on the phi=0.5 contour.
+  // centroid shift) and a grid-edge shape proxy. The threshold area and
+  // axis-aligned crossing perimeter are NOT a piecewise-linear contour
+  // circularity measurement; physical contour convergence remains open.
   {
     const double final_time = 5e-3, dt = 5e-4;
     const double lx = 3.0, ly = 4.0, cx = 0.5 * lx, cy = 0.5 * ly;
@@ -539,10 +716,10 @@ void serial_gates(MPI_Comm comm) {
     check(d23 <= 1.5 * d12, "level-to-level centroid differences decrease across the fixed-geometry study", comm);
     check(circ1[0] > 0.0 && circ1[0] <= 1.0 + 1e-12 && circ1[2] > 0.0 &&
               circ1[2] <= 1.0 + 1e-12,
-          "contour circularity stays physical on the finest and coarsest levels", comm);
+          "grid-edge shape proxy is bounded on the finest and coarsest levels", comm);
     int rank = 0; MPI_Comm_rank(comm, &rank);
     if (rank == 0)
-      std::printf("MEASURE spatial shifts %.6e %.6e %.6e (d12=%.3e d23=%.3e) circularity0 %.6f %.6f %.6f circularity1 %.6f %.6f %.6f\n",
+      std::printf("MEASURE spatial shifts %.6e %.6e %.6e (d12=%.3e d23=%.3e) grid_edge_proxy0 %.6f %.6f %.6f grid_edge_proxy1 %.6f %.6f %.6f\n",
                   shifts[0], shifts[1], shifts[2], d12, d23, circ0[0], circ0[1], circ0[2],
                   circ1[0], circ1[1], circ1[2]);
   }
@@ -567,6 +744,27 @@ void serial_gates(MPI_Comm comm) {
     check(max_diff(run.phi(), good.phi) == 0.0 && max_diff(run.temperature(), good.temperature) == 0.0 &&
               max_diff(run.psi(), good.psi) == 0.0,
           "refused set_initial_state leaves the accepted state byte-identical", comm);
+
+    // Finite positive inputs can still make a constitutive expression overflow
+    // or underflow. Check reconstructed rho BEFORE mutating accepted fields.
+    Field<double> cold = t;
+    if (rank == 0) cold.host_data()[0] = 1e-300;
+    refused<std::invalid_argument>([&] { run.set_initial_state(f, cold, s); },
+                                   "rank-local non-finite reconstructed rho refuses initialization", comm);
+    BoundaryPoreState bad_state = good;
+    if (rank == 0) bad_state.temperature.host_data()[0] = 1e-300;
+    refused<std::invalid_argument>([&] { run.restore_state(bad_state); },
+                                   "rank-local non-finite reconstructed rho refuses restore", comm);
+    const BoundaryPoreState unchanged = run.snapshot();
+    check(max_diff(unchanged.phi, good.phi) == 0.0 &&
+              max_diff(unchanged.temperature, good.temperature) == 0.0 &&
+              max_diff(unchanged.psi, good.psi) == 0.0 &&
+              max_diff(unchanged.rho, good.rho) == 0.0 &&
+              max_diff(unchanged.phi_history, good.phi_history) == 0.0 &&
+              max_diff(unchanged.temperature_history, good.temperature_history) == 0.0 &&
+              max_diff(unchanged.psi_history, good.psi_history) == 0.0 &&
+              unchanged.time == good.time,
+          "constitutive refusals preserve all accepted fields, histories and time", comm);
 
     BoundaryPoreSolver restored(g2, model, sg);
     restored.restore_state(good);
@@ -593,6 +791,34 @@ void serial_gates(MPI_Comm comm) {
     refused<std::invalid_argument>([&] { run.set_dt(0.0); }, "non-positive set_dt refused", comm);
     refused<std::invalid_argument>([&] { run.set_dt(std::numeric_limits<double>::quiet_NaN()); },
                                    "NaN set_dt refused", comm);
+  }
+
+  // Strong latent cooling can yield a converged but non-positive heat field.
+  // It must not reach the potential constitutive law or the commit.
+  {
+    auto cooling = nondim();
+    cooling.rhos_tilde = 1e8;
+    PoreMigration cooling_model(cooling);
+    BoundaryPoreSolver run(grid, cooling_model, sp);
+    for (std::size_t c = 0; c < phi.size(); ++c) {
+      phi.host_data()[c] = 0.25;
+      T.host_data()[c] = 1.0;
+      psi.host_data()[c] = cooling_model.psi_eq(1.0);
+    }
+    run.set_initial_state(phi, T, psi);
+    const auto before = run.snapshot();
+    refused<std::runtime_error>([&] { run.step(); },
+                                "non-positive trial temperature refuses the coupled step", comm);
+    const auto after = run.snapshot();
+    check(max_diff(after.phi, before.phi) == 0.0 &&
+              max_diff(after.temperature, before.temperature) == 0.0 &&
+              max_diff(after.psi, before.psi) == 0.0 &&
+              max_diff(after.rho, before.rho) == 0.0 &&
+              max_diff(after.phi_history, before.phi_history) == 0.0 &&
+              max_diff(after.temperature_history, before.temperature_history) == 0.0 &&
+              max_diff(after.psi_history, before.psi_history) == 0.0 &&
+              after.time == before.time,
+          "latent-cooling refusal preserves all accepted fields and histories", comm);
   }
 }
 
@@ -644,6 +870,38 @@ void io_gates(MPI_Comm comm, const std::string& outdir,
             max_diff(restored.temperature(), solver.temperature()) < 1e-10,
         "restarted mixed-BC driver continues the same step", comm);
 
+  // A pre-fix MPI checkpoint used insulated slab edges instead of the full FV
+  // operator. It must not pass as an exact-continuation restart after the fix.
+  {
+    std::string legacy = alouette::boundary_pore_checkpoint_identity(solver);
+    const std::string version = "|fv=2";
+    const auto pos = legacy.find(version);
+    check(pos != std::string::npos, "checkpoint identifies corrected FV operator", comm);
+    legacy.erase(pos, version.size());
+    const auto st = solver.snapshot();
+    const std::vector<alouette::NamedField> fields = {
+        {"phi", &st.phi}, {"T", &st.temperature}, {"psi", &st.psi}, {"rho", &st.rho},
+        {"phi_old", &st.phi_history}, {"T_old", &st.temperature_history},
+        {"psi_old", &st.psi_history}};
+    const std::string old_path = outdir + "/legacy_checkpoint.h5";
+    alouette::write_checkpoint(old_path, output_grid(grid), fields, st.time, legacy,
+                               alouette::Runtime::mpi_comm());
+    const auto before_refusal = restored.snapshot();
+    refused<std::runtime_error>(
+        [&] { load_boundary_pore_checkpoint(restored, old_path, alouette::Runtime::mpi_comm()); },
+        "pre-fix FV checkpoint refused before mutation", comm);
+    const auto after_refusal = restored.snapshot();
+    check(max_diff(after_refusal.phi, before_refusal.phi) == 0.0 &&
+              max_diff(after_refusal.temperature, before_refusal.temperature) == 0.0 &&
+              max_diff(after_refusal.psi, before_refusal.psi) == 0.0 &&
+              max_diff(after_refusal.rho, before_refusal.rho) == 0.0 &&
+              max_diff(after_refusal.phi_history, before_refusal.phi_history) == 0.0 &&
+              max_diff(after_refusal.temperature_history, before_refusal.temperature_history) == 0.0 &&
+              max_diff(after_refusal.psi_history, before_refusal.psi_history) == 0.0 &&
+              after_refusal.time == before_refusal.time,
+          "legacy checkpoint refusal preserves the full state", comm);
+  }
+
   BoundaryPoreStepParams wrong = sp;
   wrong.dt = 1e-3;
   BoundaryPoreSolver mismatched(grid, model, wrong);
@@ -677,6 +935,18 @@ void rank_gates(MPI_Comm comm, int expected_size) {
         "uneven y partition matches the shared block rule", comm);
   PoreMigration model(nondim());
   const BoundaryPoreStepParams sp = step_params(5e-4, 1.05, 0.95);
+  {
+    auto bad = sp;
+    if (rank == 0) bad.dt = 0.0;
+    refused<std::invalid_argument>(
+        [&] { BoundaryPoreSolver invalid(grid, model, bad); },
+        "rank-local invalid constructor controls refuse collectively", comm);
+    bad = sp;
+    if (rank == 0) bad.rtol *= 2.0;
+    refused<std::invalid_argument>(
+        [&] { BoundaryPoreSolver invalid(grid, model, bad); },
+        "rank-disagreeing constructor controls refuse collectively", comm);
+  }
   Field<double> phi("phi", nx, grid.local_ny()), T("T", nx, grid.local_ny()),
       psi("psi", nx, grid.local_ny());
   make_pore_state(grid, model, sp.t_bottom, sp.t_top, phi, T, psi);
@@ -695,6 +965,11 @@ void rank_gates(MPI_Comm comm, int expected_size) {
     refused<std::invalid_argument>([&] { full.set_initial_state(bad, T, psi); },
                                    "rank-mode rank-local NaN refusal is coordinated", comm);
     check(max_diff(full.phi(), phi) == 0.0, "rank-mode refusal leaves phi unchanged", comm);
+    auto bad_time = full.snapshot();
+    if (rank == 0) bad_time.time = 1.0;
+    refused<std::invalid_argument>([&] { full.restore_state(bad_time); },
+                                   "rank-disagreeing restored times refuse collectively", comm);
+    check(full.time() == 0.0, "refused rank-disagreeing time leaves the clock unchanged", comm);
   }
 
   // Rank 0 alone runs the SAME fixture on a one-rank communicator: a genuine
@@ -781,9 +1056,9 @@ void rank_gates(MPI_Comm comm, int expected_size) {
   // Tolerance-stopped PCG is not bit-exact across rank counts (the reduction
   // order changes); the gate is bounded pointwise agreement plus small true
   // residuals, exactly as the handoff prescribes.
-  check(maxerr(gphi, ref_phi) < 1e-3, "np=1 reference vs distributed restart: phi", comm);
-  check(maxerr(gT, ref_T) < 1e-3, "np=1 reference vs distributed restart: T", comm);
-  check(maxerr(gpsi, ref_psi) < 1e-3, "np=1 reference vs distributed restart: psi", comm);
+  check(maxerr(gphi, ref_phi) < kRankAgreementTol, "np=1 reference vs distributed restart: phi", comm);
+  check(maxerr(gT, ref_T) < kRankAgreementTol, "np=1 reference vs distributed restart: T", comm);
+  check(maxerr(gpsi, ref_psi) < kRankAgreementTol, "np=1 reference vs distributed restart: psi", comm);
   check(full.phi_residual() < kResidualTol && full.psi_residual() < kResidualTol &&
             full.temperature_residual() < kResidualTol,
         "restarted distributed subsolves converge", comm);

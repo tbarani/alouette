@@ -1,0 +1,15 @@
+joint-test6 rhos_tilde=5.0000000000000004e-06 mobility=0.12446586378694859 ranks=24 OMP_NUM_THREADS=2
+boundary_pore t=1.000000e-08 phi_res=1.645e-15 T_res=3.201e-07 psi_res=4.736e-12 latent=-7.848473e-06 heatbal=6.692e-12 potbudget=-3.272e-26 centroid_y=4.999738641e-05 disp_y=-2.613592e-09 area=9.820000e-10
+joint Newton=3 FGMRES=14 step_wall=0.110903
+alouette boundary_pore_run: JointTest6: Armijo line search exhausted
+--------------------------------------------------------------------------
+Primary job  terminated normally, but 1 process returned
+a non-zero exit code. Per user-direction, the job has been aborted.
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+mpirun detected that one or more processes exited with non-zero status, thus causing
+the job to be terminated. The first process to do so was:
+
+  Process name: [[51289,1],0]
+  Exit code:    1
+--------------------------------------------------------------------------

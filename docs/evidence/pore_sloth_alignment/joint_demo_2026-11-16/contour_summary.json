@@ -1,0 +1,30 @@
+{
+  "initial": {
+    "time_s": 0.0,
+    "area_m2": 1.96345931172762e-09,
+    "centroid_x_m": 4.99999999821978e-05,
+    "centroid_y_m": 4.99999999821978e-05,
+    "perimeter_m": 0.00015707900073344333,
+    "circularity": 0.9999896621556341,
+    "width_m": 4.9999382099485956e-05,
+    "height_m": 4.9999382099485956e-05,
+    "width_over_height": 1.0
+  },
+  "final": {
+    "time_s": 5e-05,
+    "area_m2": 1.9604046914774393e-09,
+    "centroid_x_m": 4.999999998817808e-05,
+    "centroid_y_m": 3.585160704637983e-05,
+    "perimeter_m": 0.00015707619386326677,
+    "circularity": 0.9984696276324639,
+    "width_m": 4.930747854814399e-05,
+    "height_m": 5.047738432040205e-05,
+    "width_over_height": 0.9768231696628304
+  },
+  "displacement_y_m": -1.4148392935817971e-05,
+  "relative_area_change": -0.0015557339191780706,
+  "circularity_change": -0.0015200345231701773,
+  "width_height_ratio_change": -0.02317683033716955,
+  "frames_read_with_vtk": 101,
+  "scope": "exploratory contour observations; not physical/reference validation"
+}

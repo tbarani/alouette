@@ -3,6 +3,14 @@
 This note freezes the **source-audited** staggered schedule for the new
 non-periodic path. It is a design record, not a claim that the coupled solver
 is implemented: alouette `e579a4f` has the distributed heat machinery only.
+That is the freeze-time status; the subsequent implementation and review
+corrections are recorded in `STATUS_NONPERIODIC_BC_2026-11-16.md`.
+
+**Subsequent target decision:** the user selected **test6**, not test5, as
+the physical comparison reference. The staggered schedule frozen here is
+the existing alouette path and historical test5 evidence; it must remain
+available but is not a test6 match. A test6 block-solve/history design must
+be audited before implementation. See `ROADMAP_PORE_SLOTH_ALIGNMENT.md` §1.
 
 ## Exact external pairing
 

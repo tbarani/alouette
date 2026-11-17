@@ -1,0 +1,8 @@
+OMP_NUM_THREADS=2 OMP_PLACES=threads OMP_PROC_BIND=close \
+mpirun --use-hwthread-cpus --map-by ppr:12:socket:PE=2 --bind-to hwthread -np 24 \
+  ./build/src/alouette boundary_pore_run --scheme joint-test6 \
+  --nx 200 --ny 800 --lx 5e-5 --ly 2e-4 --radius 2.5e-5 --center-y-frac 0.5 \
+  --rhos-tilde 5e-6 --steps 20000 --dt 5e-9 --prepare-heat 1 \
+  --newton-atol 1e-16 --snapshot-every 500 \
+  --checkpoint out_pore_joint_demo_200um_2026-11-16/checkpoint.h5 --checkpoint-every 2000 \
+  --out out_pore_joint_demo_200um_2026-11-16

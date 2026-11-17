@@ -1,0 +1,207 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/build
+Test project /home/tb263902/projects/alouette/build
+      Start  19: m2.np_match_serial_1
+ 1/99 Test  #19: m2.np_match_serial_1 .......................   Passed    3.40 sec
+      Start  20: m2.np_match_serial_2
+ 2/99 Test  #20: m2.np_match_serial_2 .......................   Passed    2.13 sec
+      Start  21: m2.np_match_serial_4
+ 3/99 Test  #21: m2.np_match_serial_4 .......................   Passed    1.50 sec
+      Start  22: m2.np_match_serial_8
+ 4/99 Test  #22: m2.np_match_serial_8 .......................   Passed    1.05 sec
+      Start  23: m2.pvti_mosaic_1
+ 5/99 Test  #23: m2.pvti_mosaic_1 ...........................   Passed    0.37 sec
+      Start  24: m2.pvti_mosaic_3
+ 6/99 Test  #24: m2.pvti_mosaic_3 ...........................   Passed    0.34 sec
+      Start  25: m2.pvti_mosaic_4
+ 7/99 Test  #25: m2.pvti_mosaic_4 ...........................   Passed    0.38 sec
+      Start  26: m2.strong_scale
+ 8/99 Test  #26: m2.strong_scale ............................   Passed    4.33 sec
+      Start  27: io.output_series_1
+ 9/99 Test  #27: io.output_series_1 .........................   Passed    0.37 sec
+      Start  28: io.output_series_4
+10/99 Test  #28: io.output_series_4 .........................   Passed    0.37 sec
+      Start  30: m2.three_d_1
+11/99 Test  #30: m2.three_d_1 ...............................   Passed    0.88 sec
+      Start  31: m2.three_d_4
+12/99 Test  #31: m2.three_d_4 ...............................   Passed    0.59 sec
+      Start  32: m2.three_d_ac_1
+13/99 Test  #32: m2.three_d_ac_1 ............................   Passed   17.41 sec
+      Start  33: m2.three_d_ac_4
+14/99 Test  #33: m2.three_d_ac_4 ............................   Passed    4.54 sec
+      Start  34: io.output_3d_1
+15/99 Test  #34: io.output_3d_1 .............................   Passed    0.37 sec
+      Start  35: io.output_3d_4
+16/99 Test  #35: io.output_3d_4 .............................   Passed    0.37 sec
+      Start  39: test_checkpoint
+17/99 Test  #39: test_checkpoint ............................   Passed    4.77 sec
+      Start  41: m2.rank_ceiling_refused
+18/99 Test  #41: m2.rank_ceiling_refused ....................   Passed    0.38 sec
+      Start  42: io.verify_vti_script
+19/99 Test  #42: io.verify_vti_script .......................   Passed    1.54 sec
+      Start  45: m2.multiaxis_np1
+20/99 Test  #45: m2.multiaxis_np1 ...........................   Passed    0.37 sec
+      Start  46: m2.multiaxis_np8
+21/99 Test  #46: m2.multiaxis_np8 ...........................   Passed    0.39 sec
+      Start  75: pore_migration.potential_probe_mpi
+22/99 Test  #75: pore_migration.potential_probe_mpi .........   Passed    0.40 sec
+      Start  84: pore_migration.refined_filter
+23/99 Test  #84: pore_migration.refined_filter ..............   Passed  115.75 sec
+      Start  89: pore_migration.affine_rank_invariance_1
+24/99 Test  #89: pore_migration.affine_rank_invariance_1 ....   Passed    0.45 sec
+      Start  90: pore_migration.affine_rank_invariance_2
+25/99 Test  #90: pore_migration.affine_rank_invariance_2 ....   Passed    0.41 sec
+      Start  91: pore_migration.affine_rank_invariance_4
+26/99 Test  #91: pore_migration.affine_rank_invariance_4 ....   Passed    0.46 sec
+      Start  92: pore_migration.affine_global_3d
+27/99 Test  #92: pore_migration.affine_global_3d ............   Passed    0.33 sec
+      Start  93: pore_migration.affine_collective
+28/99 Test  #93: pore_migration.affine_collective ...........   Passed    0.37 sec
+      Start  95: pore_migration.rank_invariance_1
+29/99 Test  #95: pore_migration.rank_invariance_1 ...........   Passed    0.44 sec
+      Start  96: pore_migration.rank_invariance_2
+30/99 Test  #96: pore_migration.rank_invariance_2 ...........   Passed    0.43 sec
+      Start  97: pore_migration.rank_invariance_4
+31/99 Test  #97: pore_migration.rank_invariance_4 ...........   Passed    0.51 sec
+      Start 100: pore_migration.si_window_scan
+32/99 Test #100: pore_migration.si_window_scan ..............   Passed  750.78 sec
+      Start 106: pore_migration.thermal_rank_invariance_1
+33/99 Test #106: pore_migration.thermal_rank_invariance_1 ...   Passed    0.56 sec
+      Start 107: pore_migration.thermal_rank_invariance_2
+34/99 Test #107: pore_migration.thermal_rank_invariance_2 ...   Passed    0.44 sec
+      Start 108: pore_migration.thermal_rank_invariance_4
+35/99 Test #108: pore_migration.thermal_rank_invariance_4 ...   Passed    0.43 sec
+      Start 116: fission_gas.rank_invariance_1
+36/99 Test #116: fission_gas.rank_invariance_1 ..............   Passed    0.46 sec
+      Start 117: fission_gas.rank_invariance_2
+37/99 Test #117: fission_gas.rank_invariance_2 ..............   Passed    0.38 sec
+      Start 118: fission_gas.rank_invariance_4
+38/99 Test #118: fission_gas.rank_invariance_4 ..............   Passed    0.39 sec
+      Start 122: cli.fft_selection
+39/99 Test #122: cli.fft_selection ..........................   Passed    8.97 sec
+      Start 123: thermal.phase_field_3d_1
+40/99 Test #123: thermal.phase_field_3d_1 ...................   Passed    0.43 sec
+      Start 124: thermal.phase_field_3d_4
+41/99 Test #124: thermal.phase_field_3d_4 ...................   Passed    0.38 sec
+      Start 125: runtime.collective_validation
+42/99 Test #125: runtime.collective_validation ..............   Passed    0.32 sec
+      Start 126: runtime.collective_validation_1
+43/99 Test #126: runtime.collective_validation_1 ............   Passed    0.36 sec
+      Start 127: runtime.mechanics_nan_coordinated
+44/99 Test #127: runtime.mechanics_nan_coordinated ..........   Passed    0.33 sec
+      Start 128: runtime.mechanics_property_coordinated
+45/99 Test #128: runtime.mechanics_property_coordinated .....   Passed    0.32 sec
+      Start 129: runtime.output_provider_throw
+46/99 Test #129: runtime.output_provider_throw ..............   Passed    0.32 sec
+      Start 138: pore_migration.potential_python_1
+47/99 Test #138: pore_migration.potential_python_1 ..........   Passed    0.52 sec
+      Start 139: pore_migration.potential_python_2
+48/99 Test #139: pore_migration.potential_python_2 ..........   Passed    0.50 sec
+      Start 141: m8.rank_invariance_1
+49/99 Test #141: m8.rank_invariance_1 .......................   Passed    0.51 sec
+      Start 142: m8.rank_invariance_2
+50/99 Test #142: m8.rank_invariance_2 .......................   Passed    0.48 sec
+      Start 143: m8.rank_invariance_4
+51/99 Test #143: m8.rank_invariance_4 .......................   Passed    0.55 sec
+      Start 145: m8.io_from_python_4
+52/99 Test #145: m8.io_from_python_4 ........................   Passed    0.85 sec
+      Start 146: m8.output_provider_throw
+53/99 Test #146: m8.output_provider_throw ...................   Passed    0.43 sec
+      Start 147: m8.checkpoint_from_python
+54/99 Test #147: m8.checkpoint_from_python ..................   Passed    0.94 sec
+      Start 151: pore_migration.morphology_failure_2
+55/99 Test #151: pore_migration.morphology_failure_2 ........   Passed    4.13 sec
+      Start 153: voxel.python_rank_invariance_1
+56/99 Test #153: voxel.python_rank_invariance_1 .............   Passed    0.56 sec
+      Start 154: voxel.python_rank_invariance_2
+57/99 Test #154: voxel.python_rank_invariance_2 .............   Passed    0.52 sec
+      Start 155: voxel.python_rank_invariance_4
+58/99 Test #155: voxel.python_rank_invariance_4 .............   Passed    0.59 sec
+      Start 165: m4.three_d_2
+59/99 Test #165: m4.three_d_2 ...............................   Passed   24.36 sec
+      Start 166: m4.rank_invariance_1
+60/99 Test #166: m4.rank_invariance_1 .......................   Passed    0.41 sec
+      Start 167: m4.rank_invariance_2
+61/99 Test #167: m4.rank_invariance_2 .......................   Passed    0.34 sec
+      Start 168: m4.rank_invariance_4
+62/99 Test #168: m4.rank_invariance_4 .......................   Passed    0.38 sec
+      Start 175: m4.rejects_nan_lambda_mpi
+63/99 Test #175: m4.rejects_nan_lambda_mpi ..................   Passed    0.32 sec
+      Start 182: m5.rank_invariance_1
+64/99 Test #182: m5.rank_invariance_1 .......................   Passed    1.15 sec
+      Start 183: m5.rank_invariance_2
+65/99 Test #183: m5.rank_invariance_2 .......................   Passed    0.81 sec
+      Start 184: m5.rank_invariance_4
+66/99 Test #184: m5.rank_invariance_4 .......................   Passed    0.64 sec
+      Start 193: m5.three_d_2
+67/99 Test #193: m5.three_d_2 ...............................   Passed  103.17 sec
+      Start 205: voxel.fill_local_mpi_2
+68/99 Test #205: voxel.fill_local_mpi_2 .....................   Passed    0.31 sec
+      Start 206: voxel.fill_local_mpi_4
+69/99 Test #206: voxel.fill_local_mpi_4 .....................   Passed    0.34 sec
+      Start 211: t.communicator_isolation
+70/99 Test #211: t.communicator_isolation ...................   Passed    3.11 sec
+      Start 212: t.coordinated_refusal
+71/99 Test #212: t.coordinated_refusal ......................   Passed    0.32 sec
+      Start 215: t.abi_guard_pairing
+72/99 Test #215: t.abi_guard_pairing ........................   Passed    0.32 sec
+      Start 221: m4.r2c_mean_gradient_np4
+73/99 Test #221: m4.r2c_mean_gradient_np4 ...................   Passed    0.49 sec
+      Start 228: fft.r2c_np2
+74/99 Test #228: fft.r2c_np2 ................................   Passed    0.32 sec
+      Start 229: fft.r2c_np4
+75/99 Test #229: fft.r2c_np4 ................................   Passed    0.35 sec
+      Start 230: fft.r2c_ceiling_2d_np4
+76/99 Test #230: fft.r2c_ceiling_2d_np4 .....................   Passed    0.37 sec
+      Start 231: fft.r2c_ceiling_2d_np40
+77/99 Test #231: fft.r2c_ceiling_2d_np40 ....................   Passed    0.75 sec
+      Start 234: m2.r2c_np_invariance_1
+78/99 Test #234: m2.r2c_np_invariance_1 .....................   Passed    0.39 sec
+      Start 235: m2.r2c_np_invariance_2
+79/99 Test #235: m2.r2c_np_invariance_2 .....................   Passed    0.34 sec
+      Start 236: m2.r2c_np_invariance_4
+80/99 Test #236: m2.r2c_np_invariance_4 .....................   Passed    0.37 sec
+      Start 237: m2.r2c_three_d_1
+81/99 Test #237: m2.r2c_three_d_1 ...........................   Passed    0.34 sec
+      Start 238: m2.r2c_three_d_4
+82/99 Test #238: m2.r2c_three_d_4 ...........................   Passed    0.39 sec
+      Start 239: m2.r2c_multiaxis_np8
+83/99 Test #239: m2.r2c_multiaxis_np8 .......................   Passed    0.48 sec
+      Start 242: bc.distributed_transform_1
+84/99 Test #242: bc.distributed_transform_1 .................   Passed    0.32 sec
+      Start 243: bc.distributed_conduction_1
+85/99 Test #243: bc.distributed_conduction_1 ................   Passed    0.26 sec
+      Start 244: bc.distributed_transform_2
+86/99 Test #244: bc.distributed_transform_2 .................   Passed    0.32 sec
+      Start 245: bc.distributed_conduction_2
+87/99 Test #245: bc.distributed_conduction_2 ................   Passed    0.34 sec
+      Start 246: bc.distributed_transform_3
+88/99 Test #246: bc.distributed_transform_3 .................   Passed    0.36 sec
+      Start 247: bc.distributed_conduction_3
+89/99 Test #247: bc.distributed_conduction_3 ................   Passed    0.36 sec
+      Start 248: bc.distributed_transform_4
+90/99 Test #248: bc.distributed_transform_4 .................   Passed    0.37 sec
+      Start 249: bc.distributed_conduction_4
+91/99 Test #249: bc.distributed_conduction_4 ................   Passed    0.37 sec
+      Start 251: bc.pore_driver_mpi
+92/99 Test #251: bc.pore_driver_mpi .........................   Passed    3.19 sec
+      Start 252: bc.pore_rank_invariance_2
+93/99 Test #252: bc.pore_rank_invariance_2 ..................   Passed    0.33 sec
+      Start 253: bc.pore_rank_invariance_3
+94/99 Test #253: bc.pore_rank_invariance_3 ..................   Passed    0.36 sec
+      Start 254: bc.pore_rank_invariance_4
+95/99 Test #254: bc.pore_rank_invariance_4 ..................   Passed    0.36 sec
+      Start 256: bc.pore_io_mpi
+96/99 Test #256: bc.pore_io_mpi .............................   Passed    0.63 sec
+      Start 260: bc.pore_cli_mpi
+97/99 Test #260: bc.pore_cli_mpi ............................   Passed    0.32 sec
+      Start 261: bc.pore_cli_mpi_verify
+98/99 Test #261: bc.pore_cli_mpi_verify .....................   Passed    0.28 sec
+      Start 262: bc.pore_cli_diagnostics
+99/99 Test #262: bc.pore_cli_diagnostics ....................   Passed    2.10 sec
+
+100% tests passed, 0 tests failed out of 99
+
+Label Time Summary:
+mpi    = 1091.69 sec*proc (99 tests)
+
+Total Test time (real) = 1091.78 sec

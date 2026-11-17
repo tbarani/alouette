@@ -1,0 +1,52 @@
+case si=0 nx=32 ny=32
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0
+case si=0 nx=32 ny=32
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0
+case si=1 nx=32 ny=40
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0
+case si=1 nx=200 ny=2400
+residual abs=0 relative=0 max_rank_different=0
+jacobian abs=0 relative=0 max_rank_different=0
+precondition abs=0 relative=0 max_rank_different=0
+trial residual abs=0 relative=0 max_rank_different=0
+trial isolation J abs=0 relative=0 max_rank_different=0
+trial isolation P abs=0 relative=0 max_rank_different=0
+scratch reuse R abs=0 relative=0 max_rank_different=0
+relinearized J abs=0 relative=0 max_rank_different=0
+relinearized P abs=0 relative=0 max_rank_different=0
+fresh versus reused J abs=0 relative=0 max_rank_different=0
+fresh versus reused P abs=0 relative=0 max_rank_different=0
+late checkpoint t=9.9999999999987008e-05
+late Newton increments abs=0 relative=0 max_rank_different=0
+late cross residual candidate=6.9716178976508821e-16,3.915504124823914e-18 baseline=6.9716178976508821e-16,3.915504124823914e-18 stops=7.2871454178157533e-14,1.6079913530419266e-13
+late cross residual candidate=6.9716178976508821e-16,3.915504124823914e-18 baseline=6.9716178976508821e-16,3.915504124823914e-18 stops=7.2871454178157533e-14,1.6079913530419266e-13

@@ -327,19 +327,32 @@ if(ALOUETTE_BUILD_PYTHON AND pybind11_FOUND)
   add_subdirectory(src/python)
 endif()
 
-# The default suite run: the two-phase strategy (measured ~2x on this
-# 4-physical-core box, and the only safe way to use ctest's own -j here).
-# Phase 1 runs the serial bulk 4-at-a-time -- ctest's parallelism, not
-# mpirun's; every test stays single-threaded (OMP_NUM_THREADS=1 is baked
-# in, the house rule). Phase 2 runs the `mpi`-labelled entries
-# sequentially, because concurrent mpirun launches exhaust OpenMPI's slot
-# count (a second np=4 launch FAILS, it does not merely slow down) and the
-# wall-time gate m2.strong_scale needs a quiet machine. The label contract
-# lives in tests/CMakeLists.txt: every entry that involves MPI ranks at any
-# point carries LABELS mpi -- adding an MPI test means adding the label.
+# The default suite run: the two-phase strategy. Phase 1 runs the serial bulk
+# on the detected PHYSICAL cores -- ctest's parallelism, not mpirun's; every
+# test stays single-threaded (OMP_NUM_THREADS=1 is baked in, the house rule).
+# Phase 2 runs the `mpi`-labelled entries sequentially by default, because
+# concurrent mpirun launches can exhaust OpenMPI's slot count and the wall-time
+# gate m2.strong_scale needs a quiet machine; raise ALOUETTE_CTEST_MPI_JOBS
+# only on a host with slots to spare and with that gate in mind. The label
+# contract lives in tests/CMakeLists.txt: every entry that involves MPI ranks
+# at any point carries LABELS mpi -- adding an MPI test means adding the label.
+cmake_host_system_information(RESULT _alouette_physical_cores
+                              QUERY NUMBER_OF_PHYSICAL_CORES)
+cmake_host_system_information(RESULT _alouette_logical_cores
+                              QUERY NUMBER_OF_LOGICAL_CORES)
+if(NOT _alouette_physical_cores OR _alouette_physical_cores LESS 1)
+  set(_alouette_physical_cores 4)
+endif()
+if(_alouette_logical_cores AND _alouette_physical_cores GREATER _alouette_logical_cores)
+  set(_alouette_physical_cores ${_alouette_logical_cores})
+endif()
+set(ALOUETTE_CTEST_JOBS "${_alouette_physical_cores}" CACHE STRING
+    "Parallel ctest jobs for the serial phase of run-ctest (default: physical cores)")
+set(ALOUETTE_CTEST_MPI_JOBS "1" CACHE STRING
+    "Parallel ctest jobs for the MPI phase of run-ctest (default: 1, sequential)")
 add_custom_target(run-ctest
   COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
-          ${CMAKE_CTEST_COMMAND} -j4 -LE mpi --output-on-failure
+          ${CMAKE_CTEST_COMMAND} -j${ALOUETTE_CTEST_JOBS} -LE mpi --output-on-failure
   COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
-          ${CMAKE_CTEST_COMMAND} -L mpi --output-on-failure
+          ${CMAKE_CTEST_COMMAND} -j${ALOUETTE_CTEST_MPI_JOBS} -L mpi --output-on-failure
   USES_TERMINAL)

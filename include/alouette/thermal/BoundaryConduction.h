@@ -327,6 +327,11 @@ class BoundaryConduction {
   Field<double> k_;
   Field<double> source_;
   Field<double> temperature_;
+  /// Cached padded conductivity halo: `k_` is fixed across every PCG operator
+  /// application of one solve, so its halo is exchanged once per conductivity
+  /// update rather than once per iteration. Invalidated by `set_conductivity`.
+  mutable std::vector<double> k_padded_;
+  mutable bool k_padded_valid_ = false;
   std::unique_ptr<fft::DistributedRealTransform> unit_transform_;
   double k0_ = 0.0;
   double k_min_ = 0.0;

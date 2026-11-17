@@ -1,0 +1,8 @@
+build/tests/pore_potential_probe
+potential
+192
+288
+1e-12
+2000
+100
+/tmp/opencode/potential_production_core_2ns

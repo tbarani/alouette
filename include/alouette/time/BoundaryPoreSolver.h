@@ -9,14 +9,34 @@
 
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FlexibleGmres.h"
 #include "alouette/models/PoreMigration.h"
 #include "alouette/thermal/BoundaryConduction.h"
 
+#include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace alouette {
 namespace time {
+
+/// Mixed-boundary evolution schedule; the legacy arithmetic stays the default.
+enum class BoundaryPoreScheme { LaggedV1, JointTest6 };
+
+/**
+ * \brief Evaluation state of the potential equation's thermal-history
+ *        coefficient `theta = d rho/dT` (the reference's `ThetaPsi`).
+ */
+enum class PotentialTheta {
+  /// Evaluate `theta` at the ACCEPTED `psi^n` (the v1 path, byte-identical).
+  Lagged,
+  /// Evaluate `theta` at the TRIAL `psi^{n+1}`, as the reference's
+  /// `Scheme::Implicit` `StaggeredThetaPsi` does. `theta` is affine in `psi`
+  /// (`theta = alpha + beta psi`, `beta = p/a_s`), so this adds the diagonal
+  /// `beta (T^{n+1}-T^n)/dt` to the potential matrix and keeps it LINEAR.
+  Trial
+};
 
 /**
  * \brief Parameters of one mixed-boundary pore step.
@@ -46,6 +66,26 @@ struct BoundaryPoreStepParams {
    * SLOTH's default non-stabilized test5.
    */
   double stabilization = 0.0;
+  /**
+   * \brief Evaluation state of the potential thermal-history coefficient.
+   *
+   * Default `Lagged` keeps the audited v1 arithmetic byte-identical. `Trial`
+   * is the reference-faithful state: SLOTH declares its `ThetaPsi` coefficient
+   * `Implicit` in `psi` and assembles the corresponding Jacobian entry. Because
+   * `theta` is affine in `psi`, `Trial` is still one linear solve; it is not a
+   * nonlinear iteration. The matrix diagonal becomes
+   * `(C + beta (T_new - T_old))/dt`, and a non-positive value is refused as
+   * non-SPD rather than solved.
+   */
+  PotentialTheta potential_theta = PotentialTheta::Lagged;
+  BoundaryPoreScheme scheme = BoundaryPoreScheme::LaggedV1; ///< Opt-in joint test6.
+  int newton_max_iter = 20;        ///< Joint Newton cap.
+  double newton_rtol = 1e-9;       ///< Per-equation relative normalized RMS stop.
+  double newton_atol = 1e-12;      ///< Per-equation absolute normalized RMS stop.
+  int krylov_max_iter = 300;      ///< FGMRES cap per Newton correction.
+  int krylov_restart = 30;        ///< FGMRES restart dimension.
+  double krylov_rtol = 1e-8;      ///< Relative scaled linear true-residual stop.
+  int line_search_max_backtracks = 12; ///< Armijo halvings.
 };
 
 /**
@@ -88,6 +128,47 @@ struct BoundaryPoreState {
 };
 
 /**
+ * \brief Cumulative, diagnostic-only counters for the joint pore path.
+ *
+ * The values are local to each rank and are never reduced or used in a
+ * numerical decision. Times are seconds from `MPI_Wtime` and are cumulative
+ * over the accepted steps since construction; `steps` is the number of
+ * accepted steps. The regions are inclusive as marked by the implementation:
+ * `krylov` includes the preconditioner, and `step_total` includes every region.
+ *
+ * `heat_setup_count` is the number of persistent heat solvers constructed for
+ * this driver. It is expected to be 1 for a `JointTest6` solver and 0 for the
+ * legacy path; it is the structural check that FFTW plans are not rebuilt per
+ * timestep.
+ */
+struct BoundaryPoreProfile {
+  std::size_t steps = 0;                 ///< Accepted steps.
+  double step_total = 0.0;               ///< Whole `step_joint_test6` wall time.
+  double entry = 0.0;                    ///< Entry snapshot/state preparation.
+  double initial_residual = 0.0;         ///< Zero-increment residual and stops.
+  double linearize = 0.0;                ///< Coefficient evaluation and linearization.
+  double krylov = 0.0;                   ///< FGMRES, including preconditioner.
+  double line_search = 0.0;              ///< Armijo candidate residuals.
+  double heat = 0.0;                     ///< Steady heat solve.
+  double reconstruction = 0.0;           ///< Raw-mixture rho reconstruction.
+  double budgets = 0.0;                  ///< Reservoir budget reductions.
+  double commit = 0.0;                   ///< Accepted-state commit.
+  std::size_t newton_iterations = 0;     ///< Accepted Newton iterations.
+  std::size_t krylov_iterations = 0;     ///< Total FGMRES operator applications.
+  std::size_t residual_evaluations = 0;  ///< Joint residual evaluations.
+  std::size_t jacobian_actions = 0;      ///< Full block-Jacobian actions.
+  std::size_t preconditioner_applications = 0; ///< Right-preconditioner calls.
+  std::size_t schur_iterations = 0;      ///< Inner Schur PCG iterations.
+  std::size_t schur_cap_hits = 0;        ///< Inner PCG cap hits.
+  std::size_t heat_iterations = 0;       ///< Sum of accepted heat PCG iterations.
+  std::size_t heat_setup_count = 0;      ///< Persistent heat solvers constructed.
+  std::size_t line_search_evaluations = 0; ///< Candidate residual evaluations.
+  std::size_t halo_exchanges = 0;        ///< Joint `MPI_Sendrecv` calls.
+  std::size_t fgmres_restarts = 0;       ///< FGMRES restart cycles.
+  std::size_t fgmres_true_residual_checks = 0; ///< Explicit true-residual verifications.
+};
+
+/**
  * \brief The non-periodic pore driver: accepted `(phi, T, psi)` plus histories.
  *
  * This is the step-5 layer of docs/HANDOFF_NONPERIODIC_BC.md. It does NOT reuse
@@ -118,12 +199,12 @@ struct BoundaryPoreState {
 class BoundaryPoreSolver {
  public:
   /**
-   * \brief Construct the driver.
+   * \brief Construct the driver collectively, with identical controls on all ranks.
    * \param grid  The cell-centred 2D rectangle and communicator.
    * \param model The PoreMigration model (borrowed; must outlive the solver).
    * \param step  Boundary temperatures, dt and solver controls.
-   * \throws std::invalid_argument On bad step controls or non-finite boundary
-   *         temperatures.
+   * \throws std::invalid_argument On bad or rank-disagreeing step controls,
+   *         uniformly on every rank.
    */
   BoundaryPoreSolver(core::BoundaryGrid grid, const PoreMigration& model,
                      BoundaryPoreStepParams step);
@@ -201,10 +282,10 @@ class BoundaryPoreSolver {
   /// The borrowed model.
   /// \return `model_`.
   const PoreMigration& model() const { return model_; }
-  /// Last accepted phase-solve true residual (volume-weighted L2).
+  /// Last accepted phase residual (legacy relative L2; joint normalized RMS).
   /// \return `phi_residual_`.
   double phi_residual() const { return phi_residual_; }
-  /// Last accepted potential-solve true residual.
+  /// Last accepted potential residual (legacy relative L2; joint normalized RMS).
   /// \return `psi_residual_`.
   double psi_residual() const { return psi_residual_; }
   /// Last accepted steady-heat residual from `BoundaryConduction`.
@@ -237,7 +318,7 @@ class BoundaryPoreSolver {
   /// Last integrated `b (phi^{n+1}-phi^n)/dt` term [mol/(m s)].
   /// \return `potential_phase_source_`.
   double potential_phase_source() const { return potential_phase_source_; }
-  /// Last integrated `theta_ref (T^{n+1}-T^n)/dt` term [mol/(m s)].
+  /// Last integrated theta thermal-history term (previous heat in JointTest6).
   /// \return `potential_thermal_source_`.
   double potential_thermal_source() const { return potential_thermal_source_; }
   /**
@@ -253,8 +334,32 @@ class BoundaryPoreSolver {
   /// The step controls in force.
   /// \return `step_`.
   const BoundaryPoreStepParams& step_params() const { return step_; }
+  /// Last accepted joint Newton iteration count (zero in legacy mode).
+  /// \return Accepted iteration count.
+  int newton_iterations() const { return newton_iterations_; }
+  /// Last accepted total joint FGMRES iteration count.
+  /// \return Accepted iteration count.
+  int krylov_iterations() const { return krylov_iterations_; }
+  /**
+   * \brief Cumulative local diagnostics for the joint path.
+   *
+   * Diagnostic only: the counters are not reduced across ranks and do not
+   * affect any numerical decision. They remain zero for the legacy path.
+   * \return The cumulative profile.
+   */
+  const BoundaryPoreProfile& profile() const { return profile_; }
+  /**
+   * \brief Reconstruct concentration using the selected scheme's law.
+   * \param phi Order parameter.
+   * \param psi Potential.
+   * \param T Positive temperature.
+   * \return Concentration (raw mixture in JointTest6, legacy clamp otherwise).
+   */
+  double reconstruct_rho(double phi, double psi, double T) const;
 
  private:
+  /// Run the separate joint/heat/rho transaction.
+  void step_joint_test6();
   /// Solve `(mass + A_k) x = rhs` by PCG preconditioned by the real transform.
   /// \return PCG iterations; throws on non-convergence.
   int pcg_solve(const Field<double>& k, const Field<double>& mass, double mass_ref,
@@ -280,6 +385,12 @@ class BoundaryPoreSolver {
   core::BoundaryGrid grid_;
   const PoreMigration& model_;
   BoundaryPoreStepParams step_;
+  /// Persistent steady-heat solver for the joint path (one set of FFTW plans).
+  /// Constructed once when `scheme == JointTest6`; null for the legacy path.
+  std::unique_ptr<thermal::BoundaryConduction> joint_heat_;
+  /// Reusable FGMRES basis storage across Newton corrections and timesteps.
+  core::FlexibleGmresWorkspace gmres_workspace_;
+  BoundaryPoreProfile profile_;
   Field<double> phi_, T_, psi_, rho_;
   Field<double> phi_old_, T_old_, psi_old_;
   double time_ = 0.0;
@@ -295,6 +406,8 @@ class BoundaryPoreSolver {
   double potential_phase_source_ = 0.0;
   double potential_thermal_source_ = 0.0;
   double potential_reservoir_budget_ = 0.0;
+  int newton_iterations_ = 0;
+  int krylov_iterations_ = 0;
 };
 
 }  // namespace time

@@ -1,0 +1,16 @@
+{
+  "checks": {
+    "same_law_Susceptibility": true,
+    "same_law_ThetaPsi": true,
+    "same_law_PotentialMobility": true,
+    "same_law_LatentConcentration": true,
+    "J00": true,
+    "J01": true,
+    "J10": true,
+    "J11": true,
+    "theta_affine": true,
+    "theta_slope": true
+  },
+  "inspected_files": 21,
+  "scope": "Source identity and transcribed symbolic weak forms only; no FE assembly or run."
+}

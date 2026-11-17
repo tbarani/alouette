@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Adapted Cartesian demonstration; proposed cold-side placement, not yet run.
+# Run from a fresh shell, without a SLOTH/coupling environment loaded.
+set -euo pipefail
+cd /home/tb263902/projects/alouette
+export PATH="$PWD/.spack-env/view/bin:$PATH"
+OUT="$(mktemp -d "$PWD/out_pore_d25_y600_cold_XXXXXX")"
+echo "Output and log: $OUT"
+OMP_NUM_THREADS=1 OMP_PLACES=cores OMP_PROC_BIND=close \
+mpirun --map-by ppr:16:socket --bind-to core -np 32 \
+  ./build/src/alouette boundary_pore_run --scheme joint-test6 \
+  --nx 400 --ny 2400 --lx 1e-4 --ly 6e-4 \
+  --radius 1.25e-5 --center-x-frac 0.5 --center-y-frac 0.8333333333333334 \
+  --rhos-tilde 5e-6 --steps 10000 --dt 1e-8 --prepare-heat 1 \
+  --newton-atol 1e-16 --snapshot-every 250 \
+  --checkpoint "$OUT/checkpoint.h5" --checkpoint-every 1000 \
+  --out "$OUT" > "$OUT/run.log" 2>&1

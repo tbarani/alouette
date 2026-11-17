@@ -1,0 +1,75 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build
+Test project /home/tb263902/projects/alouette/.worktrees/performance-pore-core/build
+      Start  94: pore_migration.test6_terms
+ 1/33 Test  #94: pore_migration.test6_terms .......   Passed    0.01 sec
+      Start  96: bc.joint_test6
+ 2/33 Test  #96: bc.joint_test6 ...................   Passed    0.37 sec
+      Start  97: bc.joint_test6_mpi_2
+ 3/33 Test  #97: bc.joint_test6_mpi_2 .............   Passed    0.33 sec
+      Start  98: bc.joint_test6_mpi_3
+ 4/33 Test  #98: bc.joint_test6_mpi_3 .............   Passed    0.38 sec
+      Start  99: bc.joint_test6_mpi_4
+ 5/33 Test  #99: bc.joint_test6_mpi_4 .............   Passed    0.40 sec
+      Start 100: bc.joint_test6_si_oracle
+ 6/33 Test #100: bc.joint_test6_si_oracle .........   Passed    1.00 sec
+      Start 247: bc.transform_eigenpairs
+ 7/33 Test #247: bc.transform_eigenpairs ..........   Passed    0.35 sec
+      Start 248: bc.conduction_operator
+ 8/33 Test #248: bc.conduction_operator ...........   Passed    0.35 sec
+      Start 249: bc.distributed_transform_1
+ 9/33 Test #249: bc.distributed_transform_1 .......   Passed    0.31 sec
+      Start 250: bc.distributed_conduction_1
+10/33 Test #250: bc.distributed_conduction_1 ......   Passed    0.32 sec
+      Start 251: bc.distributed_transform_2
+11/33 Test #251: bc.distributed_transform_2 .......   Passed    0.32 sec
+      Start 252: bc.distributed_conduction_2
+12/33 Test #252: bc.distributed_conduction_2 ......   Passed    0.30 sec
+      Start 253: bc.distributed_transform_3
+13/33 Test #253: bc.distributed_transform_3 .......   Passed    0.34 sec
+      Start 254: bc.distributed_conduction_3
+14/33 Test #254: bc.distributed_conduction_3 ......   Passed    0.34 sec
+      Start 255: bc.distributed_transform_4
+15/33 Test #255: bc.distributed_transform_4 .......   Passed    0.36 sec
+      Start 256: bc.distributed_conduction_4
+16/33 Test #256: bc.distributed_conduction_4 ......   Passed    0.32 sec
+      Start 257: bc.pore_driver
+17/33 Test #257: bc.pore_driver ...................   Passed    4.32 sec
+      Start 258: bc.pore_driver_mpi
+18/33 Test #258: bc.pore_driver_mpi ...............   Passed    2.35 sec
+      Start 259: bc.pore_rank_invariance_2
+19/33 Test #259: bc.pore_rank_invariance_2 ........   Passed    0.33 sec
+      Start 260: bc.pore_rank_invariance_3
+20/33 Test #260: bc.pore_rank_invariance_3 ........   Passed    0.34 sec
+      Start 261: bc.pore_rank_invariance_4
+21/33 Test #261: bc.pore_rank_invariance_4 ........   Passed    0.35 sec
+      Start 262: bc.pore_io
+22/33 Test #262: bc.pore_io .......................   Passed    0.64 sec
+      Start 263: bc.pore_io_mpi
+23/33 Test #263: bc.pore_io_mpi ...................   Passed    0.60 sec
+      Start 264: bc.pore_cli
+24/33 Test #264: bc.pore_cli ......................   Passed    0.37 sec
+      Start 265: bc.pore_cli_verify
+25/33 Test #265: bc.pore_cli_verify ...............   Passed    0.27 sec
+      Start 266: bc.pore_cli_restart
+26/33 Test #266: bc.pore_cli_restart ..............   Passed    0.35 sec
+      Start 267: bc.pore_cli_mpi
+27/33 Test #267: bc.pore_cli_mpi ..................   Passed    0.32 sec
+      Start 268: bc.pore_cli_mpi_verify
+28/33 Test #268: bc.pore_cli_mpi_verify ...........   Passed    0.28 sec
+      Start 269: bc.pore_cli_diagnostics
+29/33 Test #269: bc.pore_cli_diagnostics ..........   Passed    4.09 sec
+      Start 270: bc.pore_python_1
+30/33 Test #270: bc.pore_python_1 .................   Passed    5.75 sec
+      Start 271: bc.pore_python_2
+31/33 Test #271: bc.pore_python_2 .................   Passed    6.55 sec
+      Start 272: bc.pore_python_3
+32/33 Test #272: bc.pore_python_3 .................   Passed    5.78 sec
+      Start 273: bc.pore_python_4
+33/33 Test #273: bc.pore_python_4 .................   Passed    7.80 sec
+
+100% tests passed, 0 tests failed out of 33
+
+Label Time Summary:
+mpi    =  32.51 sec*proc (22 tests)
+
+Total Test time (real) =  46.32 sec

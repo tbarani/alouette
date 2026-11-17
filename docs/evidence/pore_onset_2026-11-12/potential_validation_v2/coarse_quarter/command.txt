@@ -1,0 +1,8 @@
+build/tests/pore_potential_probe
+potential
+192
+288
+2.5e-13
+8000
+100
+/tmp/opencode/potential_validation_v2/coarse_quarter

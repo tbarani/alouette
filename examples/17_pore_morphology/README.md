@@ -8,15 +8,18 @@ the same SI physics from a prescribed ellipse, writes the frames, and reduces
 every snapshot to one row of shape descriptors (area, centroid, covariance
 axes, diffuse-interface perimeter, collar validity) in a CSV file.
 
-**Read this first.** The default run is a MACHINERY demonstration, not a
-migration or deformation measurement. The scheme treats the `phi`-`rho`
-coupling explicitly, and at this example's spacings its measured stability
-window is about `4e-11 s` (example 16's window scan), while the quasi-steady
-migration time is `R/v* ~ 1e-4 s`: six orders of magnitude beyond the run. The
-default 20 steps reach `2e-11 s`. No production SI migration rate is
-established here, and no visible deformation over the default window is
-promised. The morphology numbers also carry pixel-scale resolution, so a
-change of one or two cells is not a result.
+**Read this first.** The default 20-step run is a MACHINERY demonstration,
+not a migration-rate validation. This example now defaults to the C++ core's
+**potential-primary** formulation (`--formulation potential`): field 2 is
+`psi`, and `rho` is reconstructed for output. `--formulation density` retains
+the original density-primary path for comparison. The latter's old SI
+stability-window limitations do not describe the new path. For the 3 µm
+circle studied in [the onset investigation](../../docs/PORE_ONSET_2026-11-12.md),
+the potential-primary formulation completed 200 ns on both 192 × 288 and
+384 × 576 meshes, with consistent hot-side displacement. This does not
+establish stability for arbitrary configurations or a production migration
+rate. The default 20 steps still reach only `2e-11 s`, and the morphology
+numbers carry pixel-scale resolution.
 
 This is a **Python-only** example: there is no C++ program, because the
 subject is numpy reductions over gathered frames, a CSV, and a boolean
@@ -36,6 +39,7 @@ The differences are the ones that make shape measurement possible:
 | grid | 320 x 640 | 640 x 640 (the SAME spacings: `dx = 3.125e-7`, `dy = 1.5625e-7 m`) |
 | pore | circle `R = 2.5e-5 m` | ellipse, default circle `a_x = a_y = 2e-5 m` (eight radii of x collar) |
 | steps / cadence | 40 / 20 | 20 / 5 |
+| evolved field 2 | rho | psi by default; rho via `--formulation density` |
 | output | frames only | frames plus `morphology.csv` |
 | driver | C++ and Python | Python only |
 
@@ -60,7 +64,11 @@ the frozen profile, and `rho = rho_eq(phi, T)` from the model's own callable,
 with `T` broadcast to the full plane before the call (the binding pairs
 identical shapes, not numpy broadcasts). That last choice puts
 `psi = psi_eq(T0)` everywhere: the run starts on the constrained equilibrium
-of the frozen profile.
+of the frozen profile. In potential-primary mode `psi_eq(T0)` is assigned
+directly to field 2 instead of assigning rho. Both modes write the same
+physical array names (`phi`, `T`, `rho`, `psi`, `mu`, `rho_eq`, `chi`, `M_psi`),
+but exchange which of rho/psi is evolved and which is derived. `--eps` is
+also passed to the C++ model's thickness, not just the initial tanh profile.
 
 ## Shape semantics and the signed distance
 
@@ -262,6 +270,50 @@ python examples/17_pore_morphology/pore_morphology.py \
   `1e-9 s`; reaching a migration window needs that, not a shorter `dt` here.
 
 ## The checks
+
+### Investigating a long-run refusal
+
+`scripts/diagnose_pore_onset.py` reproduces the 3 µm circle on a
+15 × 30 µm box with 192 × 288 cells, `eps = 1 µm` and frozen sinusoidal
+temperature. It records the actual C++ model's recovered potential as well as
+the phase extrema, without writing thousands of ParaView frames:
+
+```bash
+# From the repository root, with the built binding on PYTHONPATH.
+mpirun -x OMP_NUM_THREADS=1 -np 12 python3 scripts/diagnose_pore_onset.py \
+    --out /tmp/opencode/pore_probe_baseline
+# Independent controls, run sequentially and into NEW directories:
+# --dt 5e-13             same final time, half the step
+# --refine 2             same geometry and interface width, twice the resolution
+# --frozen-phi           disable phase evolution, retain potential transport
+# --uniform-temperature remove thermal loading, retain the curved interface
+```
+
+Each run writes `config.json`, `metrics.csv`, `latest_finite.npz` and
+`status.json`. Existing output directories are refused, not overwritten.
+The default cap is `1e-8 s`, with samples every `1e-10 s`; `--until` and
+`--sample-time` change those. A refusal exits nonzero. The last finite
+*sample* is not necessarily the last finite *step*. The soft centroid uses
+`1-phi` and can be contaminated by bulk oscillations; neither centroid is a
+validated migration measurement. Frozen-phase and uniform-temperature runs
+are diagnostic controls, not replacements for the original physics.
+
+Phase extrema alone can miss the onset: a nearly bounded `phi` can already
+have a large `psi - psi_eq(T)` on the low-susceptibility solid side. A
+finiteness check is not a stability or convergence proof, and neither a
+smaller timestep nor an implicit method should be called a fix without the
+common-final-time comparison.
+
+### Existing automated checks
+
+The potential-primary experiment, its promotion to the C++ core, and its
+measured 200 ns results on both meshes are documented in
+[`docs/PORE_ONSET_2026-11-12.md`](../../docs/PORE_ONSET_2026-11-12.md).
+The original frozen prototype is retained only as a test reference. The
+example uses `PoreMigrationParams.evolve_potential=True` in the core by
+default. The potential-primary core uses a distinct checkpoint model name;
+rho-primary checkpoints are not compatible and are refused transactionally.
+The historical experimental runner checkpoints use yet another model name.
 
 `tests/python/test_pore_morphology_example.py` carries two jobs in one file,
 on purpose: the example directory may hold no auxiliary module
