@@ -48,11 +48,16 @@ checkpoints on cadence; those costs are outside this pilot.
 | 200 steps | 0.607531 s | 0.482865 s | 1.258x | 20.5% |
 | 50 steps, full P5 row-halo build | 0.576281 s | 0.438466 s | 1.306x | 23.3% |
 | 200 steps, full P5 row-halo build | 0.607531 s | 0.456531 s | **1.331x** | **24.9%** |
+| 200 steps, quiet rerun 2026-11-17 19:35 (load1 ≈ 0.36), baseline A/B | 0.665882 / 0.653728 s | 0.497799 s | **1.328x** | 24.7% |
 
 The two 50-step runs were taken in separate baseline/candidate pairs; the
 200-step pair is a single longer confirmation. The full-P5 rows rerun the same
-protocol after halo-only storage; the 200-step full-P5 run is the strongest
-recorded pilot, still not the full 10,000-step case.
+protocol after halo-only storage. A quiet-machine rerun (1-minute load ≈ 0.36)
+repeated 200 steps as baseline A, candidate, baseline B: medians 0.665882,
+0.497799 and 0.653728 s, i.e. **1.328x** versus the combined baseline median —
+consistent with the earlier 1.331x and recorded under
+[quiet_rerun_20261117/](quiet_rerun_20261117/). Still not the full 10,000-step
+case.
 
 ## Physical comparison
 

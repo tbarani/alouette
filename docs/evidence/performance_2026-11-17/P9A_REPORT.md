@@ -5,6 +5,11 @@
 non-default value**. Defaults remain the audited `schur_max_iter=100`,
 `schur_rtol=1e-2`.
 
+**Timing caveat:** the host was loaded during this sweep (load average ~19), so the
+medians below are provenance, not decision-grade. The no-promotion decision rests
+on iteration/cap behavior plus the later spectral robustness failure, and any
+speedup must be re-measured on a quiet machine.
+
 ## Implementation
 
 - `BoundaryPoreStepParams` gains `schur_max_iter` and `schur_rtol`, defaulted to

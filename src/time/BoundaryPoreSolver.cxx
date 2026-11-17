@@ -99,11 +99,12 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
       step_.newton_rtol,step_.newton_atol,static_cast<double>(step_.krylov_max_iter),
       static_cast<double>(step_.krylov_restart),step_.krylov_rtol,
       static_cast<double>(step_.line_search_max_backtracks),
-      static_cast<double>(step_.schur_max_iter),step_.schur_rtol};
-  double jlo[10],jhi[10];
-  MPI_Allreduce(joint_controls,jlo,10,MPI_DOUBLE,MPI_MIN,comm);
-  MPI_Allreduce(joint_controls,jhi,10,MPI_DOUBLE,MPI_MAX,comm);
-  if (!std::equal(jlo,jlo+10,jhi))
+      static_cast<double>(step_.schur_max_iter),step_.schur_rtol,
+      static_cast<double>(step_.schur_pc)};
+  double jlo[11],jhi[11];
+  MPI_Allreduce(joint_controls,jlo,11,MPI_DOUBLE,MPI_MIN,comm);
+  MPI_Allreduce(joint_controls,jhi,11,MPI_DOUBLE,MPI_MAX,comm);
+  if (!std::equal(jlo,jlo+11,jhi))
     throw std::invalid_argument("BoundaryPoreSolver: joint controls differ across ranks");
   const bool joint=step_.scheme==BoundaryPoreScheme::JointTest6;
   const bool valid_scheme=joint || step_.scheme==BoundaryPoreScheme::LaggedV1;
@@ -115,6 +116,8 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
        step_.line_search_max_backtracks>=0 && step_.stabilization==0 &&
        step_.schur_max_iter>=1 &&
        std::isfinite(step_.schur_rtol) && step_.schur_rtol>0 && step_.schur_rtol<1 &&
+       (step_.schur_pc==SchurPreconditioner::Jacobi ||
+        step_.schur_pc==SchurPreconditioner::Spectral) &&
        model_.params().q_order==5));
   const auto joint_refusal=core::collective_failure(joint_ok,
       "BoundaryPoreSolver: invalid joint controls/scheme (test6 needs q=5, stabilization=0)",

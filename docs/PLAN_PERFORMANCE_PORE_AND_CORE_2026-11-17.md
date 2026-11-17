@@ -9,8 +9,11 @@ block action), and the first P7 packed-Schur-reduction slice IMPLEMENTED in the
 to the baseline and the focused `bc.*` plus `pore_migration.test6_terms` suite
 is 33/33. A 200-step long-case pilot measures **1.331x** (24.9% less step time)
 against the exact binary that completed the 10,000-step run; the full candidate
-long run is not executed yet. The first P9 control slice is implemented with
-defaults unchanged; P6 and the remaining P8-P12 work remain planned.
+long run is not executed yet. The P9 control slice is implemented with defaults
+unchanged, and the P9 spectral-Schur prototype was tried and rejected on
+robustness grounds; P6 and the remaining P8-P12 work remain planned. Recent
+timings were taken on a loaded host and are not decision-grade; a quiet rerun
+(load1 ≈ 0.36) confirmed the 200-step pilot at **1.328x**.
 **Scope:** prioritize the mixed-boundary `JointTest6` pore calculation, then
 improve the periodic phase-field and homogenization infrastructure.  
 **Reviewed source:** HEAD `4bfb7f9dbdfdfe585a49c64bd594b942e7c0134f` **plus the
@@ -1022,15 +1025,17 @@ and [`evidence/performance_2026-11-17/P2_REPORT.md`](evidence/performance_2026-1
   condition.
 - Evidence: [`evidence/performance_2026-11-17/P5C_REPORT.md`](evidence/performance_2026-11-17/P5C_REPORT.md).
 
-### P9 delivered (first slice, controls only)
+### P9 delivered (controls; spectral prototype rejected)
 
-- `BoundaryPoreStepParams::schur_max_iter` / `schur_rtol` expose the inner Schur
-  PCG controls; defaults are the audited `100` / `1e-2` and are rank-checked.
-- CLI, checkpoint identity and Python bindings carry both controls; invalid and
-  rank-disagreeing values are refused.
-- A bounded 50-step sweep found no non-default setting worth promoting: looser
-  was slower, tighter/capped increased outer iterations and cap hits.
-- Evidence: [`evidence/performance_2026-11-17/P9A_REPORT.md`](evidence/performance_2026-11-17/P9A_REPORT.md).
+- Schur cap/rtol are validated, rank-checked opt-in controls with audited
+  defaults; CLI/checkpoint/Python carry them.
+- The opt-in spectral Schur preconditioner was prototyped, found non-robust
+  (inner cap hits and a production-size FGMRES cap exhaustion), and is explicitly
+  rejected; `Jacobi` remains the only default. Evidence:
+  [`evidence/performance_2026-11-17/P9A_REPORT.md`](evidence/performance_2026-11-17/P9A_REPORT.md)
+  and [`evidence/performance_2026-11-17/P9B_REPORT.md`](evidence/performance_2026-11-17/P9B_REPORT.md).
+- All wall-clock numbers from the loaded-host window are marked
+  load-contaminated; rerun before quoting speedups.
 
 ### P7 delivered (first slice)
 
@@ -1097,6 +1102,7 @@ x 1 thread, `dt=1e-8`, `--prepare-heat 1`, `--newton-atol 1e-16`, no snapshots.
 | 200 steps | 0.607531 s | 0.482865 s | 1.258x |
 | 50 steps, full P5 | 0.576281 s | 0.438466 s | 1.306x |
 | 200 steps, full P5 | 0.607531 s | 0.456531 s | **1.331x** |
+| 200 steps, quiet rerun, baseline A/B combined | 0.660844 s | 0.497799 s | **1.328x** |
 
 At the 200-step endpoint centroid, displacement, area, pore weight and heat
 balance agree to printed precision; latent heat differs by about 2.1e-19.
@@ -1120,6 +1126,8 @@ before output/checkpoint differences. No physical-validation claim is made.
 The full candidate 10,000-step long run, production-size profiling, P6, the rest
 of P7, P8-P12, the full default suite, the MGIS tree, large-rank/multi-node runs
 and all physical-validation claims remain open.
-The next concrete step is P9 §14.2 (stronger opt-in Schur preconditioner), since
-the P9 control sweep did not justify a tolerance/cap change and FGMRES+Schur
-still dominates the measured step.
+The quiet-machine rerun is done (200-step pilot **1.328x**). The next concrete
+step is the remaining P7 reductions or P6 heat warm start, with timing on a quiet
+host. The P9 spectral-Schur prototype is rejected on robustness grounds; do not
+spend more time on constant-coefficient spectral Schur unless a new
+preconditioner design is proposed.

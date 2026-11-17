@@ -44,7 +44,8 @@ std::string boundary_pore_checkpoint_identity(
       << "|newton=" << s.newton_max_iter << ',' << s.newton_rtol << ',' << s.newton_atol
       << "|fgmres=" << s.krylov_max_iter << ',' << s.krylov_restart << ',' << s.krylov_rtol
       << "|backtracks=" << s.line_search_max_backtracks
-      << "|schur=" << s.schur_max_iter << ',' << s.schur_rtol;
+      << "|schur=" << s.schur_max_iter << ',' << s.schur_rtol
+      << "|schurpc=" << (s.schur_pc==time::SchurPreconditioner::Spectral ? "spectral" : "jacobi");
   return o.str();
 }
 

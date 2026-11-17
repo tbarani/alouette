@@ -30,6 +30,20 @@ inline constexpr int kDefaultSchurMaxIter = 100;
 inline constexpr double kDefaultSchurRtol = 1e-2;
 
 /**
+ * \brief Opt-in P9 preconditioner for the positive approximate Schur block.
+ *
+ * `Jacobi` is the audited default. `Spectral` replaces the Jacobi diagonal by a
+ * constant-coefficient `(mass + scale * A_unit)^{-1}` reference inverse through
+ * the distributed sine/cosine transform; it changes only the inexact inner
+ * preconditioner, never the outer FGMRES true-residual acceptance.
+ *
+ * 2026-11-17 P9 pilot: `Spectral` was REJECTED (more outer iterations, inner cap
+ * hits, and a 50-step production FGMRES cap exhaustion). It remains an explicit
+ * study switch only; do not promote it.
+ */
+enum class SchurPreconditioner { Jacobi, Spectral };
+
+/**
  * \brief Evaluation state of the potential equation's thermal-history
  *        coefficient `theta = d rho/dT` (the reference's `ThetaPsi`).
  */
@@ -106,6 +120,8 @@ struct BoundaryPoreStepParams {
    * true-residual stop is unchanged.
    */
   double schur_rtol = kDefaultSchurRtol;
+  /// Opt-in P9 inner Schur preconditioner; default keeps the audited Jacobi path.
+  SchurPreconditioner schur_pc = SchurPreconditioner::Jacobi;
 };
 
 /**

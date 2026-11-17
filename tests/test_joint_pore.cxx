@@ -266,6 +266,23 @@ void run(int ny) {
     refuses([&]{BoundaryPoreSolver nope(g,m,bad_rtol);},"Schur rtol outside (0,1) refused");
     check(p.schur_max_iter==kDefaultSchurMaxIter && p.schur_rtol==kDefaultSchurRtol,
           "P9 Schur controls default to the audited values");
+    check(p.schur_pc==SchurPreconditioner::Jacobi,
+          "P9 Schur preconditioner defaults to Jacobi");
+  }
+  {
+    auto sp=p;sp.schur_pc=SchurPreconditioner::Spectral;
+    JointPoreOperator spec(g,m,sp,state);
+    Vec rr,po;spec.residual(u,rr);spec.linearize(u);spec.precondition(v,po);
+    bool finite=po.size()==2*n;
+    if (finite) for (double x:po) finite=finite && std::isfinite(x);
+    check(finite,"opt-in spectral Schur preconditioner is finite");
+    BoundaryPoreSolver spec_solver(g,m,sp);spec_solver.restore_state(state);
+    spec_solver.step();
+    bool step_finite=true;
+    for (std::size_t c=0;c<n;++c)
+      step_finite=step_finite && std::isfinite(spec_solver.phi().host_data()[c]) &&
+                  std::isfinite(spec_solver.temperature().host_data()[c]);
+    check(step_finite,"opt-in spectral Schur Newton step succeeds");
   }
   // A deliberately noncontractive first scalar Newton proposal:
   // dt*M*omega=3 at phi=.25 has a small negative-force derivative denominator.

@@ -7,9 +7,11 @@
  */
 #include "alouette/time/JointPoreOperator.h"
 #include "alouette/core/Collective.h"
+#include "alouette/fft/DistributedRealTransform.h"
 #include "pore_test6_generated.h"
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <mpi.h>
 
@@ -85,6 +87,10 @@ struct JointPoreOperator::Impl {
   // and c-nx (zero at the global bottom). Fixed across one Newton correction.
   mutable Vec face_x_m,face_y_m;
   mutable bool face_m_valid=false;
+  // Opt-in P9 spectral Schur preconditioner: built once per operator on the
+  // fixed grid (x insulated, y Dirichlet) with frozen reference coefficients.
+  std::unique_ptr<fft::DistributedRealTransform> schur_transform;
+  double schur_mass_ref=0.0,schur_scale_ref=0.0;
 
   Impl(const core::BoundaryGrid& grid,const PoreMigration& model_,
        const BoundaryPoreStepParams& params,const BoundaryPoreState& st)
@@ -540,6 +546,28 @@ void JointPoreOperator::linearize(const Vec& u) {
     }
   }
   a.face_m_valid=true;
+  if (a.p.schur_pc==SchurPreconditioner::Spectral) {
+    // Constant-coefficient reference for the opt-in spectral preconditioner:
+    // midpoint of the GLOBAL Schur mass and mobility extremes, like the heat
+    // reference conductivity. Computed once per linearization.
+    double smin=a.schur[0],smax=a.schur[0],mmin=a.m[0],mmax=a.m[0];
+    for (std::size_t c=1;c<a.n;++c) {
+      smin=std::min(smin,a.schur[c]);smax=std::max(smax,a.schur[c]);
+      mmin=std::min(mmin,a.m[c]);mmax=std::max(mmax,a.m[c]);
+    }
+    double gmin[2]={smin,mmin},gmax[2]={smax,mmax},lo[2],hi[2];
+    const auto comm=reinterpret_cast<MPI_Comm>(a.g.communicator());
+    MPI_Allreduce(gmin,lo,2,MPI_DOUBLE,MPI_MIN,comm);
+    MPI_Allreduce(gmax,hi,2,MPI_DOUBLE,MPI_MAX,comm);
+    a.schur_mass_ref=0.5*(lo[0]+hi[0]);
+    a.schur_scale_ref=0.5*(lo[1]+hi[1]);
+    if (!(a.schur_mass_ref>0.0 || a.schur_scale_ref>0.0) ||
+        !std::isfinite(a.schur_mass_ref) || !std::isfinite(a.schur_scale_ref))
+      throw std::runtime_error("JointPoreOperator: spectral Schur reference is singular");
+    if (!a.schur_transform)
+      a.schur_transform=std::make_unique<fft::DistributedRealTransform>(
+          a.g,fft::RealBasis::CosineII,fft::RealBasis::SineII);
+  }
   // Freeze the accepted-potential and increment halos for every Jacobian
   // action until the next linearization; they are constants of one Newton
   // correction, unlike the trial mobility in a residual.
@@ -587,8 +615,18 @@ void JointPoreOperator::precondition(const Vec& rhs,Vec& out) const {
   for (std::size_t c=0;c<a.n;++c) {
     inv[c]=1/std::max(std::abs(a.A[c]),1/a.p.dt);
     b[c]=rhs[a.n+c]/a.sq[c]-a.G[c]*rhs[c]/a.sp[c]*inv[c];
-    r[c]=b[c];z[c]=r[c]/a.diagonal[c];dir[c]=z[c];
+    r[c]=b[c];
   }
+  // Default Jacobi inner preconditioner; opt-in P9 spectral reference inverse.
+  const auto apply_z=[&](const Vec& rr,Vec& zz) {
+    if (a.p.schur_pc==SchurPreconditioner::Spectral) {
+      a.schur_transform->apply_inverse(rr.data(),zz.data(),
+                                       a.schur_mass_ref,a.schur_scale_ref);
+    } else {
+      for (std::size_t c=0;c<a.n;++c) zz[c]=rr[c]/a.diagonal[c];
+    }
+  };
+  apply_z(r,z);dir=z;
   const double bnorm=std::sqrt(a.dot(b,b));
   double rz=a.dot(r,z);
   // The approximate SPD Schur solve is bounded, deliberately inexact.
@@ -607,7 +645,7 @@ void JointPoreOperator::precondition(const Vec& rhs,Vec& out) const {
     // independent, so one Allreduce carries both. On a terminating iteration
     // this does slightly more local work than the old early exit, but saves a
     // synchronization on every continuing inner PCG iteration.
-    for (std::size_t c=0;c<a.n;++c) z[c]=r[c]/a.diagonal[c];
+    apply_z(r,z);
     const auto rr_next=a.dot2(r,r,r,z);
     if (std::sqrt(rr_next.first)<=a.p.schur_rtol*bnorm) {schur_converged=true;break;}
     const double next=rr_next.second,beta=next/rz;
