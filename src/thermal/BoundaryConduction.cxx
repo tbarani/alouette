@@ -382,7 +382,7 @@ double BoundaryConduction::weighted_norm(const Field<double>& v) const {
   return std::sqrt(std::max(weighted_inner(v, v), 0.0));
 }
 
-std::pair<double,double> weighted_dot2(const BoundaryGrid& grid,
+std::pair<double,double> weighted_dot2(const core::BoundaryGrid& grid,
                                        const Field<double>& a,
                                        const Field<double>& b,
                                        const Field<double>& c,

@@ -190,6 +190,7 @@ void usage() {
                 "          [--scheme lagged-v1|joint-test6] [--rhos-tilde mol/m3] [--prepare-heat 0|1]\n"
                 "          [--newton-max-iter N] [--newton-rtol r] [--newton-atol a]\n"
                 "          [--krylov-max-iter N] [--krylov-restart N] [--krylov-rtol r]\n"
+                "          [--fgmres-cgs2 0|1]                    (P8 opt-in; default 0)\n"
                 "          [--line-search-max-backtracks N] [--profile 0|1]\n"
                 "          [--schur-max-iter N] [--schur-rtol r]   (P9 opt-in; defaults 100, 1e-2)\n"
                 "          [--schur-pc jacobi|spectral]           (P9 opt-in; default jacobi)\n");
@@ -254,6 +255,11 @@ Config parse(int argc, char** argv) {
     else if (arg == "--krylov-max-iter") c.joint.krylov_max_iter=parse_int(next(k,"--krylov-max-iter"),"--krylov-max-iter");
     else if (arg == "--krylov-restart") c.joint.krylov_restart=parse_int(next(k,"--krylov-restart"),"--krylov-restart");
     else if (arg == "--krylov-rtol") c.joint.krylov_rtol=parse_double(next(k,"--krylov-rtol"),"--krylov-rtol");
+    else if (arg == "--fgmres-cgs2") {
+      const auto v=next(k,"--fgmres-cgs2");
+      if (v!="0" && v!="1") throw std::invalid_argument("--fgmres-cgs2: expected 0 or 1");
+      c.joint.fgmres_cgs2=(v=="1");
+    }
     else if (arg == "--line-search-max-backtracks") c.joint.line_search_max_backtracks=parse_int(next(k,"--line-search-max-backtracks"),"--line-search-max-backtracks");
     else if (arg == "--schur-max-iter") c.joint.schur_max_iter=parse_int(next(k,"--schur-max-iter"),"--schur-max-iter");
     else if (arg == "--schur-rtol") c.joint.schur_rtol=parse_double(next(k,"--schur-rtol"),"--schur-rtol");
@@ -385,7 +391,8 @@ int boundary_pore_run_main(int argc, char** argv) {
           {"center_y_frac",c.center_y_frac},{"center_x_frac",c.center_x_frac},{"dt",c.dt},{"steps",c.steps},
           {"rhos",c.params.rhos},{"rhos_tilde",c.params.rhos_tilde},{"mobility",c.params.mobility},
           {"thickness",c.params.thickness},{"t_bottom",sp.t_bottom},{"t_top",sp.t_top},
-          {"prepare_heat",c.prepare_heat},{"restart",c.restart},
+           {"prepare_heat",c.prepare_heat},{"restart",c.restart},
+           {"fgmres_cgs2",sp.fgmres_cgs2},
           {"fingerprint",alouette::boundary_pore_checkpoint_identity(solver)}};
         manifest["arguments"]=nlohmann::json::array();
         for (int a=0;a<argc;++a) manifest["arguments"].push_back(argv[a]);

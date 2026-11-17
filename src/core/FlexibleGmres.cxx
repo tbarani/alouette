@@ -21,6 +21,20 @@ double dot(const KrylovVector& a, const KrylovVector& b, void* comm) {
   if (!std::isfinite(global)) throw std::runtime_error("FGMRES: nonfinite dot product");
   return global;
 }
+/// Pack `count` projections of `w` against `basis` into one global reduction.
+void dot_pack(const KrylovVector& w, const std::vector<KrylovVector>& basis,
+              int count, double* out, void* comm) {
+  for (int i = 0; i < count; ++i) {
+    double s = 0.0;
+    const KrylovVector& v = basis[static_cast<std::size_t>(i)];
+    for (std::size_t c = 0; c < w.size(); ++c) s += w[c] * v[c];
+    out[i] = s;
+  }
+  MPI_Allreduce(MPI_IN_PLACE, out, count, MPI_DOUBLE, MPI_SUM,
+                reinterpret_cast<MPI_Comm>(comm));
+  for (int i = 0; i < count; ++i)
+    if (!std::isfinite(out[i])) throw std::runtime_error("FGMRES: nonfinite packed projection");
+}
 /// Size the reusable storage for restart `m` and local vector length `n`.
 void prepare_workspace(FlexibleGmresWorkspace& w, int m, std::size_t n) {
   const std::size_t ms=static_cast<std::size_t>(m);
@@ -45,11 +59,12 @@ int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
   auto why=collective_failure(p.restart>0 && p.max_iter>0 && p.rtol>0 && p.rtol<1,
                               "FGMRES: invalid controls",comm);
   if (!why.empty()) throw std::invalid_argument(why);
-  double controls[3]={static_cast<double>(p.restart),static_cast<double>(p.max_iter),p.rtol};
-  double lo[3],hi[3];
-  MPI_Allreduce(controls,lo,3,MPI_DOUBLE,MPI_MIN,reinterpret_cast<MPI_Comm>(comm));
-  MPI_Allreduce(controls,hi,3,MPI_DOUBLE,MPI_MAX,reinterpret_cast<MPI_Comm>(comm));
-  if (!std::equal(lo,lo+3,hi)) throw std::invalid_argument("FGMRES: rank-disagreeing controls");
+  double controls[4]={static_cast<double>(p.restart),static_cast<double>(p.max_iter),p.rtol,
+                     p.cgs2?1.0:0.0};
+  double lo[4],hi[4];
+  MPI_Allreduce(controls,lo,4,MPI_DOUBLE,MPI_MIN,reinterpret_cast<MPI_Comm>(comm));
+  MPI_Allreduce(controls,hi,4,MPI_DOUBLE,MPI_MAX,reinterpret_cast<MPI_Comm>(comm));
+  if (!std::equal(lo,lo+4,hi)) throw std::invalid_argument("FGMRES: rank-disagreeing controls");
   const auto n=rhs.size();
   const int m=std::min(p.restart,p.max_iter);
   const double bnorm=std::sqrt(dot(rhs,rhs,comm));
@@ -59,6 +74,7 @@ int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
   FlexibleGmresWorkspace local_workspace;
   FlexibleGmresWorkspace& ws=workspace?*workspace:local_workspace;
   prepare_workspace(ws,m,n);
+  if (p.cgs2) ws.dots.resize(static_cast<std::size_t>(m));
   const double stop=p.rtol*bnorm;
   KrylovVector& r=ws.r;
   KrylovVector& ax=ws.ax;
@@ -92,12 +108,29 @@ int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
       apply(z[j],w);
       if (stats) { ++stats->preconditioner_calls; ++stats->operator_calls; }
       ++total; used=j+1;
-      for (int pass=0;pass<2;++pass) for (int i=0;i<=j;++i) {
-        const double t=dot(w,v[i],comm);
-        H(i,j)+=t;
-        for (std::size_t c=0;c<n;++c) w[c]-=t*v[i][c];
+      if (p.cgs2) {
+        // Opt-in P8 CGS2: each classical pass packs all j+1 projections into
+        // one reduction, then updates w. This is NOT the dependent MGS
+        // recurrence, so it is a separate orthogonalization policy.
+        for (int pass=0;pass<2;++pass) {
+          dot_pack(w,v,j+1,ws.dots.data(),comm);
+          if (stats) ++stats->arnoldi_reductions;
+          for (int i=0;i<=j;++i) {
+            const double t=ws.dots[static_cast<std::size_t>(i)];
+            H(i,j)+=t;
+            for (std::size_t c=0;c<n;++c) w[c]-=t*v[i][c];
+          }
+        }
+      } else {
+        for (int pass=0;pass<2;++pass) for (int i=0;i<=j;++i) {
+          const double t=dot(w,v[i],comm);
+          if (stats) ++stats->arnoldi_reductions;
+          H(i,j)+=t;
+          for (std::size_t c=0;c<n;++c) w[c]-=t*v[i][c];
+        }
       }
       const double tail=H(j+1,j)=std::sqrt(dot(w,w,comm));
+      if (stats) ++stats->arnoldi_reductions;
       if (tail>0) for (std::size_t c=0;c<n;++c) v[j+1][c]=w[c]/tail;
       for (int i=0;i<j;++i) {
         const double t=cs[i]*H(i,j)+sn[i]*H(i+1,j);

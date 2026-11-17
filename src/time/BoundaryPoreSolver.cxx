@@ -100,11 +100,12 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
       static_cast<double>(step_.krylov_restart),step_.krylov_rtol,
       static_cast<double>(step_.line_search_max_backtracks),
       static_cast<double>(step_.schur_max_iter),step_.schur_rtol,
-      static_cast<double>(step_.schur_pc)};
-  double jlo[11],jhi[11];
-  MPI_Allreduce(joint_controls,jlo,11,MPI_DOUBLE,MPI_MIN,comm);
-  MPI_Allreduce(joint_controls,jhi,11,MPI_DOUBLE,MPI_MAX,comm);
-  if (!std::equal(jlo,jlo+11,jhi))
+      static_cast<double>(step_.schur_pc),
+      step_.fgmres_cgs2?1.0:0.0};
+  double jlo[12],jhi[12];
+  MPI_Allreduce(joint_controls,jlo,12,MPI_DOUBLE,MPI_MIN,comm);
+  MPI_Allreduce(joint_controls,jhi,12,MPI_DOUBLE,MPI_MAX,comm);
+  if (!std::equal(jlo,jlo+12,jhi))
     throw std::invalid_argument("BoundaryPoreSolver: joint controls differ across ranks");
   const bool joint=step_.scheme==BoundaryPoreScheme::JointTest6;
   const bool valid_scheme=joint || step_.scheme==BoundaryPoreScheme::LaggedV1;

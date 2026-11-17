@@ -14,14 +14,17 @@
 - Baseline binary SHA-256: `55c7e3a3673124acd7b8ee4a69557674ae63b368d722dbea1bfb96ffb7a4fe19`
   (the binary that completed the original run).
 - Candidate median `step_wall`: **0.412469 s**, mean **0.419917 s**.
-- Step-time total at the median: **4,124.69 s ≈ 1.146 h**.
-- Baseline completed run: **6,205.7 s ≈ 1.724 h**.
-- **Full-case speedup: 1.505x, 33.5% less step time.**
+- Summed `step_wall` over all 10,000 steps: **4,199.17 s** candidate versus
+  **6,200.28 s** baseline (original main-worktree log): **1.477x**, or **32.3%**
+  less time inside `solver.step()` across these runs.
+- The baseline launcher separately recorded **6,205.7 s** end-to-end. An
+  equivalent candidate launcher duration was not recorded, so this is not an
+  end-to-end speedup or a load-controlled A/B comparison. Multiplying the
+  median by 10,000 understates the measured candidate step sum.
 
 ## Final-state comparison
 
-At `t = 1e-4`, the candidate matches the baseline completed run to printed
-precision on the physical state:
+At `t = 1e-4`, the saved endpoint observables agree closely:
 
 | Quantity | Baseline | Candidate |
 |---|---:|---:|
@@ -32,8 +35,13 @@ precision on the physical state:
 | latent_heat | 2.9115235853375277e-08 | 2.9115235852164867e-08 |
 | heat_balance | 1.3907097695664561e-11 | 1.3907097695664561e-11 |
 
-Near-zero solver residuals/budget differ at roundoff scale only. No
-physical-validation claim beyond this reproduced long case is made.
+Residuals and the budget also differ. These integral diagnostics do not
+establish bitwise agreement of the full checkpoint fields.
+
+The launched binary's hash matches the earlier quiet-run candidate, and the
+later clean rebuild exposed a compile error in the committed P7 heat helper.
+This run verifies the archived executable, not that it incorporated heat
+reduction packing.
 
 ## Artifacts
 

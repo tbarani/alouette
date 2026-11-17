@@ -104,6 +104,8 @@ struct BoundaryPoreStepParams {
   int krylov_max_iter = 300;      ///< FGMRES cap per Newton correction.
   int krylov_restart = 30;        ///< FGMRES restart dimension.
   double krylov_rtol = 1e-8;      ///< Relative scaled linear true-residual stop.
+  /// Opt-in P8 CGS2 FGMRES orthogonalization; default keeps two-pass MGS.
+  bool fgmres_cgs2 = false;
   int line_search_max_backtracks = 12; ///< Armijo halvings.
   /**
    * \brief Opt-in P9 experimental control: cap of the inexact inner Schur PCG.

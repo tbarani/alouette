@@ -90,7 +90,7 @@ void BoundaryPoreSolver::step_joint_test6() {
         [&](const auto& v,auto& out){op.jacobian(v,out);},
         [&](const auto& v,auto& out){op.precondition(v,out);},
         rhs,correction,grid_.communicator(),
-        {step_.krylov_restart,step_.krylov_max_iter,step_.krylov_rtol},
+        {step_.krylov_restart,step_.krylov_max_iter,step_.krylov_rtol,step_.fgmres_cgs2},
         &gmres_stats,&gmres_workspace_);
     p.krylov+=MPI_Wtime()-t0;
     gmres_total.restarts+=gmres_stats.restarts;

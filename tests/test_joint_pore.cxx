@@ -249,6 +249,28 @@ void run(int ny) {
   check(same(solver.snapshot(),restored.snapshot()),"checkpoint preserves joint fields and histories");
   solver.step();restored.step();
   check(same(solver.snapshot(),restored.snapshot()),"same-rank joint restart bit-identical continuation");
+  {
+    auto cg=p;cg.fgmres_cgs2=true;
+    BoundaryPoreSolver candidate(g,m,cg),restarted(g,m,cg);
+    candidate.restore_state(state);
+    const auto ent=entry(state,g);
+    const auto exact=dense_newton(g,m,p,ent);
+    candidate.step();
+    auto phi=gather(candidate.phi(),g),psi=gather(candidate.psi(),g);
+    const auto count=phi.size();
+    for (std::size_t i=0;i<count;++i) {
+      phi[i]-=ent.f[i]+exact[i];
+      psi[i]-=ent.psi[i]+exact[count+i];
+    }
+    check(maximum(phi)<1e-8 && maximum(psi)<1e-8,"CGS2 joint endpoint vs dense Newton");
+    refuses([&]{load_boundary_pore_checkpoint(restarted,file,Runtime::mpi_comm());},
+            "CGS2 rejects an MGS checkpoint");
+    const auto cgfile="cgs2_"+file;
+    save_boundary_pore_checkpoint(candidate,cgfile,Runtime::mpi_comm());
+    load_boundary_pore_checkpoint(restarted,cgfile,Runtime::mpi_comm());
+    candidate.step();restarted.step();
+    check(same(candidate.snapshot(),restarted.snapshot()),"CGS2 restart bit-identical continuation");
+  }
   auto legacy=p;legacy.scheme=BoundaryPoreScheme::LaggedV1;
   BoundaryPoreSolver wrong(g,m,legacy);
   refuses([&]{load_boundary_pore_checkpoint(wrong,file,Runtime::mpi_comm());},"wrong-scheme restart refused");
@@ -316,7 +338,8 @@ void gmres_test() {
   Vec b={1,2,3},x;
   const auto apply=[](const Vec& v,Vec& out){out={4*v[0]+v[1],-2*v[0]+3*v[1]+v[2],v[1]+2*v[2]};};
   const auto pre=[](const Vec& v,Vec& out){out=v;};
-  core::flexible_gmres(apply,pre,b,x,Runtime::mpi_comm(),{3,30,1e-12});
+  core::FlexibleGmresStats mgs_stats;
+  core::flexible_gmres(apply,pre,b,x,Runtime::mpi_comm(),{3,30,1e-12},&mgs_stats);
   Vec ax;apply(x,ax);
   check(error(ax,b)<1e-12,"FGMRES nonsymmetric exact small system and happy breakdown");
   // The same workspace must be reusable without carrying state between solves.
@@ -333,7 +356,51 @@ void gmres_test() {
   check(std::all_of(x2.begin(),x2.end(),[](double v){return std::isfinite(v);}) &&
         error(x1,x2) == 0.0 && error(x1,x) < 1e-12,
         "FGMRES NaN-poisoned workspace is deterministic and matches the fresh solve");
-  refuses([&]{core::flexible_gmres(apply,pre,b,x,Runtime::mpi_comm(),{1,1,1e-12});},"FGMRES true residual cap refusal");
+  Vec failed;
+  refuses([&]{core::flexible_gmres(apply,pre,b,failed,Runtime::mpi_comm(),{1,1,1e-12});},"FGMRES true residual cap refusal");
+  {
+    Vec xc;
+    core::FlexibleGmresStats cgs_stats;
+    core::flexible_gmres(apply,pre,b,xc,Runtime::mpi_comm(),{3,30,1e-12,true},&cgs_stats);
+    Vec axc;apply(xc,axc);
+    check(error(axc,b)<1e-12 && error(xc,x)<1e-10,
+          "opt-in CGS2 FGMRES solves the nonsymmetric system to the true residual");
+    check(cgs_stats.iterations==3 && cgs_stats.arnoldi_reductions==9 &&
+          mgs_stats.iterations==3 && mgs_stats.arnoldi_reductions==15,
+          "CGS2 packs each Arnoldi pass into one reduction");
+    core::FlexibleGmresWorkspace wsc;
+    Vec y1,y2;
+    core::flexible_gmres(apply,pre,b,y1,Runtime::mpi_comm(),{3,30,1e-12,true},nullptr,&wsc);
+    for (auto& v:wsc.v) std::fill(v.begin(),v.end(),std::numeric_limits<double>::quiet_NaN());
+    std::fill(wsc.dots.begin(),wsc.dots.end(),std::numeric_limits<double>::quiet_NaN());
+    core::flexible_gmres(apply,pre,b,y2,Runtime::mpi_comm(),{3,30,1e-12,true},nullptr,&wsc);
+    check(y1==y2 && y1==xc,
+          "CGS2 reusable workspace is deterministic after NaN poisoning");
+    core::FlexibleGmresStats restarted;
+    int calls=0;
+    const auto variable_pre=[&](const Vec& v,Vec& o) {
+      o=v;
+      o[static_cast<std::size_t>(calls++%3)]*=0.8;
+    };
+    core::flexible_gmres(apply,variable_pre,b,xc,Runtime::mpi_comm(),
+                         {2,100,1e-12,true},&restarted,&wsc);
+    apply(xc,axc);
+    check(error(axc,b)<4e-12 && restarted.restarts>1 &&
+          restarted.true_residual_checks==restarted.restarts &&
+          restarted.arnoldi_reductions==3*static_cast<std::size_t>(restarted.iterations),
+          "restarted CGS2 with variable right preconditioning verifies true residual");
+    refuses([&]{core::flexible_gmres(apply,pre,b,failed,Runtime::mpi_comm(),
+                                    {1,1,1e-12,true});},"CGS2 true residual cap refusal");
+    Vec zero(3,0.0);
+    const int iterations=core::flexible_gmres(apply,pre,zero,xc,Runtime::mpi_comm(),
+                                              {3,30,1e-12,true},&cgs_stats,&wsc);
+    check(iterations==0 && xc==zero && cgs_stats.arnoldi_reductions==0,"CGS2 zero RHS");
+    int size;MPI_Comm_size(comm,&size);
+    int rank;MPI_Comm_rank(comm,&rank);
+    if (size>1)
+      refuses([&]{core::flexible_gmres(apply,pre,b,xc,Runtime::mpi_comm(),
+                                      {3,30,1e-12,rank==0});},"rank-disagreeing CGS2 refused");
+  }
 }
 void export_si(const char* input,const char* output) {
   nlohmann::json d;{std::ifstream file(input);file>>d;}

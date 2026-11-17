@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #pragma once
+#include <cstddef>
 #include <functional>
 #include <vector>
 
@@ -19,6 +20,15 @@ struct FlexibleGmresParams {
   int restart = 30;       ///< Arnoldi restart dimension.
   int max_iter = 300;     ///< Maximum total operator applications.
   double rtol = 1e-8;     ///< Relative true residual tolerance.
+  /**
+   * \brief Opt-in P8 two-pass classical Gram-Schmidt (CGS2).
+   *
+   * Default false keeps the audited two-pass modified Gram-Schmidt. CGS2 packs
+   * all projections of one classical pass into a single global reduction; its
+   * intermediate updates are not the MGS recurrence, so it is a separate
+   * orthogonalization policy, not a fusion of the default path.
+   */
+  bool cgs2 = false;
 };
 /**
  * \brief Optional local counters for one FGMRES solve (no collectives).
@@ -32,6 +42,7 @@ struct FlexibleGmresStats {
   int preconditioner_calls = 0;    ///< Right-preconditioner applications.
   int operator_calls = 0;          ///< Operator applications, including true-residual checks.
   int true_residual_checks = 0;    ///< Explicit `rhs - A x` verifications.
+  std::size_t arnoldi_reductions = 0; ///< Projection and normalization reductions.
 };
 /**
  * \brief Reusable storage for one or more FGMRES solves.
@@ -52,6 +63,7 @@ struct FlexibleGmresWorkspace {
   std::vector<double> sn;       ///< Givens sines.
   std::vector<double> g;        ///< Transformed residual.
   std::vector<double> y;        ///< Small least-squares solution.
+  std::vector<double> dots;     ///< Packed projections for the opt-in CGS2 path.
   KrylovVector r;               ///< Working residual.
   KrylovVector ax;              ///< Operator image for the true residual.
   KrylovVector w;               ///< Arnoldi working vector.

@@ -46,6 +46,9 @@ std::string boundary_pore_checkpoint_identity(
       << "|backtracks=" << s.line_search_max_backtracks
       << "|schur=" << s.schur_max_iter << ',' << s.schur_rtol
       << "|schurpc=" << (s.schur_pc==time::SchurPreconditioner::Spectral ? "spectral" : "jacobi");
+  // The audited MGS path keeps its existing checkpoint fingerprint.
+  if (s.scheme==time::BoundaryPoreScheme::JointTest6 && s.fgmres_cgs2)
+    o << "|cgs2=1";
   return o.str();
 }
 

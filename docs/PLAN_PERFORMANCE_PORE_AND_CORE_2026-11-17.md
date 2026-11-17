@@ -8,10 +8,13 @@ block action), and the first P7 packed-Schur-reduction slice IMPLEMENTED in the
 `perf/pore-core-2026-11-17` worktree. The final smoke `.vti` is byte-identical
 to the baseline and the focused `bc.*` plus `pore_migration.test6_terms` suite
 is 33/33. A 200-step long-case pilot measures **1.331x** (24.9% less step time)
-against the exact binary that completed the 10,000-step run; the full candidate
-long run is not executed yet. The P9 control slice is implemented with defaults
+against the exact binary that completed the 10,000-step run. The archived
+[full candidate run](evidence/performance_2026-11-17/FULL_CASE_D25_HALFX.md)
+completed; its measured step-time sum was 1.477x faster than the baseline's,
+not an end-to-end or matched-load speedup. The P9 control slice is implemented with defaults
 unchanged, and the P9 spectral-Schur prototype was tried and rejected on
-robustness grounds; P6 and the remaining P8-P12 work remain planned. Recent
+robustness grounds. [P8 CGS2](evidence/performance_2026-11-17/P8_REPORT.md)
+is implemented as an opt-in study; MGS remains the default. Recent
 timings were taken on a loaded host and are not decision-grade; a quiet rerun
 (load1 ≈ 0.36) confirmed the 200-step pilot at **1.328x**, and the P7 heat slice
 measured **1.344x** in a later partially loaded pilot.
@@ -1132,12 +1135,11 @@ before output/checkpoint differences. No physical-validation claim is made.
 
 ### Still open
 
-The full candidate 10,000-step long run, production-size profiling, P6, the rest
-of P7, P8-P12, the full default suite, the MGIS tree, large-rank/multi-node runs
-and all physical-validation claims remain open.
-The quiet-machine rerun is done (200-step pilot **1.328x**; P7 heat slice
-**1.344x** in a later partially loaded pilot). The next concrete step is P8
-(opt-in CGS2 FGMRES study) or P6 heat warm start, timed on a quiet host. The P9
+Production-size profiling, a matched-load full-case comparison with the rebuilt
+heat-packed binary, P6, the rest of P7, further P8 stress tests, P9–P12,
+the full default suite, the MGIS tree, large-rank/multi-node runs and physical
+validation remain open. The CGS2 pilot shows no clear wall-time advantage;
+keep MGS as the default. The P9
 spectral-Schur prototype is rejected on robustness grounds; do not spend more
 time on constant-coefficient spectral Schur unless a new preconditioner design is
 proposed.
