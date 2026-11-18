@@ -2072,6 +2072,19 @@ add_executable(test_boundary_pore test_boundary_pore.cxx)
 target_link_libraries(test_boundary_pore PRIVATE alouette_core)
 add_test(NAME bc.pore_driver COMMAND test_boundary_pore)
 set_tests_properties(bc.pore_driver PROPERTIES TIMEOUT 300)
+
+# W05 remainder (roadmap W05): the potential subsolve's evaluation states,
+# Jacobian, dense reference and history controls, each as its own gate.
+add_executable(test_boundary_pore_potential test_boundary_pore_potential.cxx)
+target_link_libraries(test_boundary_pore_potential PRIVATE alouette_core)
+foreach(case states jacobian dense history)
+  add_test(NAME bc.potential_${case} COMMAND test_boundary_pore_potential ${case})
+  set_tests_properties(bc.potential_${case} PROPERTIES TIMEOUT 120
+    ENVIRONMENT "OMP_NUM_THREADS=1")
+endforeach()
+add_test(NAME bc.potential_states_mpi
+  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore_potential> states)
+set_tests_properties(bc.potential_states_mpi PROPERTIES TIMEOUT 120 LABELS mpi)
 add_test(NAME bc.pore_driver_mpi
   COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore>)
 set_tests_properties(bc.pore_driver_mpi PROPERTIES TIMEOUT 300 LABELS mpi)

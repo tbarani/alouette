@@ -427,6 +427,18 @@ algebra/SPD/dense checks. The SPD condition is proven positive for positive
 temperatures, so the guard is defensive. A reference-matching fixture must
 select `Trial`. The phase nonlinear solve remains W04.
 
+**Status 2026-11-18: the evaluation-state gates are IMPLEMENTED** as
+`tests/test_boundary_pore_potential.cxx` (`bc.potential_{states,jacobian,
+dense,history}` + `bc.potential_states_mpi`): the solver's step residual is
+pinned at its evaluation states (coefficients at `(phi_new, T_new)`, theta at
+`psi_old`/`psi_new` per mode) for both Lagged and Trial; prescribed-state
+negative controls with O(1) increments discriminate the capacity/phi state
+(~0.67 of the increment) and the theta convention (~0.05); the dense
+Jacobian matches a finite-difference directional derivative to roundoff; the
+dense solve reproduces the solved psi (< 1e-9); and the history gate pins
+that the accepted histories are the previous accepted fields, survive a
+checkpoint round trip, and are consumed by the post-restart step.
+
 Implement the potential residual without dividing by capacity:
 
 ```text
