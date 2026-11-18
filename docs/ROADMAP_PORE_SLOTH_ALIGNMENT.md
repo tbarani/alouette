@@ -464,6 +464,12 @@ system converges.
 
 ### W06 — Add explicit reference-style initialization
 
+**Local slice implemented:** see [W06 initialization contract](DESIGN_BOUNDARY_PORE_INITIALIZATION.md).
+The CLI distinguishes analytic startup, the existing optional heat-only
+preparation, and checkpoint restart; it reports executed stages and can
+write time-zero stage frames. `test5-precalc` refuses pending W01. The full
+reference-style phase preparation and its acceptance checks below remain open.
+
 **Proposed implementation**
 
 - `include/alouette/time/BoundaryPoreInitialization.h`

@@ -12,6 +12,7 @@
 #include "alouette/io/BoundaryPoreIO.h"
 #include "alouette/io/Output.h"
 #include "alouette/models/PoreMigration.h"
+#include "alouette/time/BoundaryPoreInitialization.h"
 #include "alouette/time/BoundaryPoreSolver.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <nlohmann/json.hpp>
 
 #include <mpi.h>
@@ -39,6 +41,8 @@ using alouette::PoreMigration;
 using alouette::PoreMigrationParams;
 using alouette::OutputSeries;
 using alouette::output_grid;
+using alouette::time::BoundaryPoreInitialization;
+using alouette::time::BoundaryPoreInitialConditions;
 using alouette::time::BoundaryPoreSolver;
 using alouette::time::BoundaryPoreStepParams;
 
@@ -76,6 +80,8 @@ struct Config {
   PoreMigrationParams params = PoreMigration::sloth_parameters();
   alouette::time::BoundaryPoreStepParams joint;
   bool prepare_heat = false;
+  BoundaryPoreInitialization initialization = BoundaryPoreInitialization::Analytic;
+  bool initialization_frames = false;
   bool mobility_set = false;
   bool density_set = false;
   bool profile = false;
@@ -118,10 +124,8 @@ struct PoreStats {
   double weight = 0.0;      ///< total diffuse pore weight sum max(0.5-phi,0).
 };
 
-PoreStats pore_stats(const BoundaryPoreSolver& solver, MPI_Comm comm) {
-  const BoundaryGrid& g = solver.grid();
+PoreStats pore_stats(const BoundaryGrid& g, const Field<double>& phi, MPI_Comm comm) {
   double sy = 0.0, sw = 0.0, area = 0.0;
-  const Field<double>& phi = solver.phi();
   for (int j = 0; j < g.local_ny(); ++j) {
     const double yy = g.y_center(g.local_y0() + j);
     for (int i = 0; i < g.nx(); ++i) {
@@ -139,6 +143,51 @@ PoreStats pore_stats(const BoundaryPoreSolver& solver, MPI_Comm comm) {
   s.weight = total[1];
   s.area = total[2];
   return s;
+}
+
+nlohmann::json initialize_or_restart(const Config& c, BoundaryPoreSolver& solver,
+                                    MPI_Comm comm) {
+  const auto& grid = solver.grid();
+  nlohmann::json stages = nlohmann::json::array();
+  nlohmann::json heat = nullptr;
+  nlohmann::json geometry = nullptr;
+  if (!c.restart.empty()) {
+    load_boundary_pore_checkpoint(solver, c.restart, grid.communicator());
+  } else {
+    const BoundaryPoreInitialConditions initial{
+        c.initialization, c.x0 + c.center_x_frac * c.lx,
+        c.y0 + c.center_y_frac * c.ly, c.radius, c.temp, c.gradt, c.prepare_heat};
+    geometry = {{"center_x", initial.center_x}, {"center_y", initial.center_y},
+                {"radius", initial.radius}, {"thickness", c.params.thickness},
+                {"midpoint_temperature", initial.temperature}, {"gradient", initial.gradient}};
+    const auto observe = [&](const char* name, const Field<double>& phi,
+                             const Field<double>& T, const Field<double>& psi) {
+      nlohmann::json stage = {{"name", name}};
+      if (c.initialization_frames) {
+        const auto stats = pore_stats(grid, phi, comm);
+        double departure = 0.0;
+        for (std::size_t i = 0; i < psi.size(); ++i)
+          departure = std::max(departure, std::abs(psi.host_data()[i] -
+                              solver.model().psi_eq(T.host_data()[i])));
+        MPI_Allreduce(MPI_IN_PLACE, &departure, 1, MPI_DOUBLE, MPI_MAX, comm);
+        stage.update({{"thresholded_area", stats.area},
+                      {"diffuse_centroid_y", stats.centroid_y},
+                      {"max_psi_departure", departure}});
+        OutputSeries out(c.out, name, output_grid(grid), grid.communicator());
+        out.add("phi", phi).add("T", T).add("psi", psi);
+        out.write(0.0);
+      }
+      stages.push_back(std::move(stage));
+    };
+    const auto prepared = initialize_boundary_pore(solver, initial, observe);
+    if (prepared)
+      heat = {{"iterations", prepared->iterations}, {"residual", prepared->residual},
+              {"bottom_flux", prepared->bottom_flux}, {"top_flux", prepared->top_flux},
+              {"max_iter", c.max_iter}, {"rtol", c.rtol}, {"atol", c.atol}};
+  }
+  return {{"mode", !c.restart.empty() ? "restart" : c.prepare_heat ? "analytic+steady-heat" : "analytic"},
+          {"checkpoint", c.restart}, {"time", solver.time()}, {"phase_iterations", 0},
+          {"geometry", geometry}, {"stages", stages}, {"steady_heat", heat}};
 }
 
 /// Difference of two cumulative profiles, for one-step reporting.
@@ -187,7 +236,8 @@ void usage() {
                "          [--max-iter N] [--rtol r] [--atol a] [--mobility m] "
                "[--thickness m] [--stabilization 1/s] "
                 "[--potential-theta lagged|trial]\n"
-                "          [--scheme lagged-v1|joint-test6] [--rhos-tilde mol/m3] [--prepare-heat 0|1]\n"
+                 "          [--scheme lagged-v1|joint-test6] [--rhos-tilde mol/m3] [--prepare-heat 0|1]\n"
+                 "          [--initialization analytic|test5-precalc] [--initialization-frames 0|1]\n"
                 "          [--newton-max-iter N] [--newton-rtol r] [--newton-atol a]\n"
                 "          [--krylov-max-iter N] [--krylov-restart N] [--krylov-rtol r]\n"
                 "          [--fgmres-cgs2 0|1]                    (P8 opt-in; default 0)\n"
@@ -239,6 +289,17 @@ Config parse(int argc, char** argv) {
       else throw std::invalid_argument("--scheme: expected lagged-v1 or joint-test6");
     }
     else if (arg == "--rhos-tilde") { c.params.rhos_tilde=parse_double(next(k,"--rhos-tilde"),"--rhos-tilde");c.density_set=true; }
+    else if (arg == "--initialization") {
+      const auto v = next(k, "--initialization");
+      if (v == "analytic") c.initialization = BoundaryPoreInitialization::Analytic;
+      else if (v == "test5-precalc") c.initialization = BoundaryPoreInitialization::Test5Precalc;
+      else throw std::invalid_argument("--initialization: expected analytic or test5-precalc");
+    }
+    else if (arg == "--initialization-frames") {
+      const auto v = next(k, "--initialization-frames");
+      if (v != "0" && v != "1") throw std::invalid_argument("--initialization-frames: expected 0 or 1");
+      c.initialization_frames = v == "1";
+    }
     else if (arg == "--prepare-heat") {
       const auto v=next(k,"--prepare-heat");
       if (v!="0" && v!="1") throw std::invalid_argument("--prepare-heat: expected 0 or 1");
@@ -293,6 +354,8 @@ Config parse(int argc, char** argv) {
   if (c.max_iter < 1 || !(c.rtol >= 0.0) || !(c.atol > 0.0) ||
       !std::isfinite(c.stabilization) || c.stabilization < 0.0)
     throw std::invalid_argument("max-iter >= 1, rtol >= 0, atol > 0, stabilization >= 0 required");
+  if (c.initialization == BoundaryPoreInitialization::Test5Precalc)
+    throw std::invalid_argument("test5-precalc is unavailable pending the W01 reference fixture");
   if (!(c.temp > 0.0) || !std::isfinite(c.temp) || !std::isfinite(c.gradt))
     throw std::invalid_argument("temp must be positive and gradt finite");
   if (c.joint.scheme==alouette::time::BoundaryPoreScheme::JointTest6) {
@@ -336,52 +399,20 @@ int boundary_pore_run_main(int argc, char** argv) {
     sp.potential_theta = c.potential_theta;
     BoundaryPoreSolver solver(grid, model, sp);
 
-    if (!c.restart.empty()) {
-      load_boundary_pore_checkpoint(solver, c.restart, alouette::Runtime::mpi_comm());
-    } else {
-      const double cx = c.x0 + c.center_x_frac * c.lx;
-      const double cy = c.y0 + c.center_y_frac * c.ly;
-      const double eps = c.params.thickness;
-      Field<double> phi("phi", c.nx, grid.local_ny()), T("T", c.nx, grid.local_ny()),
-          psi("psi", c.nx, grid.local_ny());
-      for (int j = 0; j < grid.local_ny(); ++j) {
-        const int gj = grid.local_y0() + j;
-        const double yy = grid.y_center(gj);
-        const double tlin = c.temp - c.gradt * (yy - (c.y0 + 0.5 * c.ly));
-        for (int i = 0; i < c.nx; ++i) {
-          const double xx = grid.x_center(i);
-          const double r = std::hypot(xx - cx, yy - cy);
-          phi.host(i, j) = 0.5 + 0.5 * std::tanh((r - c.radius) / eps);
-          T.host(i, j) = tlin;
-          psi.host(i, j) = model.psi_eq(tlin);
-        }
-      }
-      solver.set_initial_state(phi, T, psi);
-      if (c.prepare_heat) {
-        // Explicit demonstration preparation, NOT the reference steady-phase
-        // pre-calculation. Retain the analytic temperature as T_b.
-        alouette::thermal::BoundaryData faces;
-        faces.y_faces=alouette::thermal::FaceKind::Dirichlet;
-        faces.bottom=sp.t_bottom;faces.top=sp.t_top;
-        alouette::thermal::BoundaryConduction heat(grid,faces);
-        Field<double> kappa("prepare_k",c.nx,grid.local_ny()),zero("prepare_zero",c.nx,grid.local_ny());
-        for (std::size_t j=0;j<phi.size();++j) {
-          kappa.host_data()[j]=model.conductivity(phi.host_data()[j]);zero.host_data()[j]=0;
-        }
-        heat.set_conductivity(kappa);heat.set_source(zero);
-        heat.solve(sp.max_iter,sp.rtol,sp.atol);
-        auto state=solver.snapshot();state.temperature=heat.temperature();
-        for (std::size_t j=0;j<phi.size();++j)
-          state.psi.host_data()[j]=model.psi_eq(state.temperature.host_data()[j]);
-        state.psi_history=state.psi;
-        solver.restore_state(state);
-      }
-    }
+    const auto initial_report = initialize_or_restart(c, solver, comm);
 
     OutputSeries out(c.out, "pore_bc", output_grid(grid), alouette::Runtime::mpi_comm());
     out.add("phi", solver.phi()).add("T", solver.temperature())
         .add("psi", solver.psi()).add("rho", solver.rho());
     out.write(solver.time());
+    alouette::core::collective_guard(grid.communicator(), "boundary pore initialization report", [&] {
+      if (rank != 0) return;
+      const auto path = c.out + "/initialization.json";
+      std::ofstream file(path);
+      file << initial_report.dump(2) << '\n';
+      file.close();
+      if (!file) throw std::runtime_error("cannot write " + path);
+    });
     if (sp.scheme==alouette::time::BoundaryPoreScheme::JointTest6) {
       bool ok=true;
       if (rank==0) {
@@ -406,7 +437,7 @@ int boundary_pore_run_main(int argc, char** argv) {
       const auto why=alouette::core::collective_failure(ok,"cannot write run_manifest.json",grid.communicator());
       if (!why.empty()) throw std::runtime_error(why);
     }
-    PoreStats initial = pore_stats(solver, comm);
+    const PoreStats initial = pore_stats(grid, solver.phi(), comm);
     std::ofstream csv;
     if (rank == 0) {
       csv.open(c.out + "/diagnostics.csv", std::ios::out | std::ios::trunc);
@@ -429,7 +460,7 @@ int boundary_pore_run_main(int argc, char** argv) {
       if (c.snapshot_every > 0 && (k + 1) % c.snapshot_every == 0) out.write(solver.time());
       if (!c.checkpoint.empty() && c.checkpoint_every > 0 && (k + 1) % c.checkpoint_every == 0)
         save_boundary_pore_checkpoint(solver, c.checkpoint, alouette::Runtime::mpi_comm());
-      const PoreStats st = pore_stats(solver, comm);
+      const PoreStats st = pore_stats(grid, solver.phi(), comm);
       if (rank == 0) {
         std::printf("boundary_pore t=%.6e phi_res=%.3e T_res=%.3e psi_res=%.3e latent=%.6e heatbal=%.3e potbudget=%.3e centroid_y=%.9e disp_y=%.6e area=%.6e\n",
                     solver.time(), solver.phi_residual(), solver.temperature_residual(),

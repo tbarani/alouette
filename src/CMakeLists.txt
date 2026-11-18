@@ -30,6 +30,7 @@ add_library(alouette_core
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
   time/BoundaryPoreSolver.cxx
+  time/BoundaryPoreInitialization.cxx
   time/JointPoreOperator.cxx
   time/BoundaryPoreJointStep.cxx
   time/StabilizedSemiImplicit.cxx
