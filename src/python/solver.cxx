@@ -6,6 +6,7 @@
  *        and exposes the full driver surface to Python.
  * \author Tommaso Barani
  */
+#include "alouette/core/Collective.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/Model.h"
@@ -21,6 +22,7 @@
 #include <mpi.h>
 
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -76,92 +78,117 @@ py::array_t<double> field_view(PySolver& solver, int a) {
  * Non-rank-0 ranks return None.
  */
 py::object gather_field(PySolver& solver, int a) {
-  if (a < 0 || a >= solver.solver().n_fields()) {
-    throw std::out_of_range(
-        "Solver.gather: index " + std::to_string(a) + " out of range");
-  }
+  // The solver's own communicator, not a fresh world lookup: a solver built
+  // on a subcommunicator must gather over that communicator.
+  void* const opaque = solver.solver().mpi_comm();
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(opaque);
+  int rank = 0, np = 1;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &np);
+
+  // Coordinate the index BEFORE any point-to-point traffic. A rank-local
+  // out-of-range index used to unwind that rank while its peers entered
+  // MPI_Send/Recv: the F07 hang class.
+  alouette::core::collective_guard(opaque, "", [&] {
+    if (a < 0 || a >= solver.solver().n_fields()) {
+      throw std::out_of_range(
+          "Solver.gather: index " + std::to_string(a) + " out of range [0, " +
+          std::to_string(solver.solver().n_fields()) + ")");
+    }
+  });
+
   const alouette::SpectralGrid& g = solver.grid();
   const auto& f = solver.solver().field(a);
   const std::array<int, 3> shape3 = f.shape3();
   const int lnx = shape3[0];
   const int lny = shape3[1];
   const int lnz = shape3[2];
-
-  int rank = 0, np = 1;
-  MPI_Comm_rank(reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
-                &rank);
-  MPI_Comm_size(reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
-                &np);
-
-  // The box is described in GLOBAL indices by the solver's grid offsets.
-  // Global (Nz, Ny, Nx) = (g.Nz, g.Ny, g.Nx).
   const int gnx = g.Nx;
   const int gny = g.Ny;
   const int gnz = g.Nz;
-  (void)gnz;  // used below
+
+  // Publish every box once, then validate the partition on EVERY rank before
+  // the root allocates or any payload moves. The headers are the solver's
+  // own decomposition, so this is a corruption/refusal guard, not a
+  // user-supplied layout.
+  std::vector<int> headers(static_cast<std::size_t>(np) * 6);
+  const int local_header[6] = {g.ox0, g.oy0, g.oz0, lnx, lny, lnz};
+  MPI_Allgather(local_header, 6, MPI_INT, headers.data(), 6, MPI_INT, comm);
+  alouette::core::collective_guard(opaque, "Solver.gather partition", [&] {
+    long long cells = 0;
+    for (int r = 0; r < np; ++r) {
+      const int* h = &headers[static_cast<std::size_t>(r) * 6];
+      if (h[0] < 0 || h[1] < 0 || h[2] < 0 || h[3] < 0 || h[4] < 0 ||
+          h[5] < 0 ||
+          static_cast<long long>(h[0]) + h[3] > gnx ||
+          static_cast<long long>(h[1]) + h[4] > gny ||
+          static_cast<long long>(h[2]) + h[5] > gnz) {
+        throw std::runtime_error("a slab header lies outside the global grid");
+      }
+      const long long slab = static_cast<long long>(h[3]) * h[4] * h[5];
+      if (slab > std::numeric_limits<int>::max()) {
+        throw std::runtime_error("a slab exceeds the MPI int count range");
+      }
+      cells += slab;
+    }
+    if (cells != static_cast<long long>(gnx) * gny * gnz) {
+      throw std::runtime_error(
+          "the slab partition does not cover the global grid");
+    }
+  });
+
+  // Root allocates BEFORE any sender enters MPI_Send. A failure is reduced
+  // so every rank throws the same error instead of stranding senders.
+  py::array_t<double> global;
+  bool alloc_ok = true;
+  std::string alloc_error;
+  if (rank == 0) {
+    try {
+      global = py::array_t<double>({gnz, gny, gnx});
+    } catch (const std::exception& error) {
+      alloc_ok = false;
+      alloc_error = error.what();
+    }
+  }
+  const std::string failure =
+      alouette::core::collective_failure(alloc_ok, alloc_error, opaque);
+  if (!failure.empty()) {
+    throw std::runtime_error(failure);
+  }
 
   if (rank != 0) {
-    // Send our box to rank 0. The payload is a flat array of size
-    // lnx*lny*lnz. The metadata (origin, extents) is sent as a
-    // short header; rank 0 assembles in (z, y, x) order.
-    int header[6] = {g.ox0, g.oy0, g.oz0, lnx, lny, lnz};
-    MPI_Send(header, 6, MPI_INT, 0, 0,
-             reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()));
-    MPI_Send(f.data(), lnx * lny * lnz, MPI_DOUBLE, 0, 1,
-             reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()));
+    // The partition guard above proved this slab fits MPI's int count.
+    MPI_Send(f.host_data(), static_cast<int>(f.size()), MPI_DOUBLE, 0, 1,
+             comm);
     return py::none();
   }
 
-  // Rank 0: receive from all ranks, assemble the global (Nz, Ny, Nx)
-  // array. For a serial run np==1, copy our own box straight in.
-  py::array_t<double> global({gnz, gny, gnx});
   auto g_mut = global.mutable_unchecked<3>();
-  if (np == 1) {
-    auto src = f.host_data();  // const T*; host_data() applies the guard
-    for (int k = 0; k < lnz; ++k) {
-      for (int j = 0; j < lny; ++j) {
-        for (int i = 0; i < lnx; ++i) {
-          g_mut(k, j, i) =
-              src[i + lnx * (j + lny * static_cast<std::size_t>(k))];
+  auto copy_box = [&](const double* src, int ox, int oy, int oz, int nx,
+                      int ny, int nz) {
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          g_mut(oz + k, oy + j, ox + i) =
+              src[static_cast<std::size_t>(i) +
+                  static_cast<std::size_t>(nx) *
+                      (static_cast<std::size_t>(j) +
+                       static_cast<std::size_t>(ny) *
+                           static_cast<std::size_t>(k))];
         }
       }
     }
-  } else {
-    // Our own box first.
-    auto src = f.data();
-    const int my_oz = g.oz0, my_oy = g.oy0, my_ox = g.ox0;
-    for (int k = 0; k < lnz; ++k) {
-      for (int j = 0; j < lny; ++j) {
-        for (int i = 0; i < lnx; ++i) {
-          g_mut(my_oz + k, my_oy + j, my_ox + i) =
-              src[i + lnx * (j + lny * static_cast<std::size_t>(k))];
-        }
-      }
-    }
-    // Then receive from every other rank.
-    std::vector<double> buf;
-    for (int r = 1; r < np; ++r) {
-      int header[6] = {0, 0, 0, 0, 0, 0};
-      MPI_Recv(header, 6, MPI_INT, r, 0,
-               reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
-               MPI_STATUS_IGNORE);
-      const int ox = header[0], oy = header[1], oz = header[2];
-      const int nx = header[3], ny = header[4], nz = header[5];
-      buf.resize(static_cast<std::size_t>(nx) * ny * nz);
-      MPI_Recv(buf.data(), nx * ny * nz, MPI_DOUBLE, r, 1,
-               reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm()),
-               MPI_STATUS_IGNORE);
-      for (int k = 0; k < nz; ++k) {
-        for (int j = 0; j < ny; ++j) {
-          for (int i = 0; i < nx; ++i) {
-            g_mut(oz + k, oy + j, ox + i) =
-                buf[static_cast<std::size_t>(i) +
-                    nx * (static_cast<std::size_t>(j) +
-                          ny * static_cast<std::size_t>(k))];
-          }
-        }
-      }
-    }
+  };
+  copy_box(f.host_data(), g.ox0, g.oy0, g.oz0, lnx, lny, lnz);
+  std::vector<double> buf;
+  for (int r = 1; r < np; ++r) {
+    const int* h = &headers[static_cast<std::size_t>(r) * 6];
+    const std::size_t count =
+        static_cast<std::size_t>(h[3]) * h[4] * h[5];
+    buf.resize(count);
+    MPI_Recv(buf.data(), static_cast<int>(count), MPI_DOUBLE, r, 1, comm,
+             MPI_STATUS_IGNORE);
+    copy_box(buf.data(), h[0], h[1], h[2], h[3], h[4], h[5]);
   }
   return py::object(std::move(global));
 }
@@ -235,6 +262,129 @@ void set_field(PySolver& solver, int a, py::array_t<double> u) {
       }
     }
   }
+}
+
+/**
+ * \brief Scatter THIS rank's own slab into the solver.
+ *
+ * The local counterpart of `set_field`: the caller passes only its own
+ * `(lnz, lny, lnx)` slab (the shape `field(a)` returns), so the global array
+ * is not replicated on every rank. There is no communication in the copy,
+ * but the index and shape are validated through `core::collective_guard`:
+ * a rank-local bad index or shape must not unwind that rank while its peers
+ * enter the next FFT/collective. A refusal is therefore a `RuntimeError`
+ * naming the first failing rank, identical everywhere; the field is
+ * untouched.
+ *
+ * \param solver The Python solver wrapper.
+ * \param a      Field index in the model's layout.
+ * \param u      This rank's local slab, shape (lnz, lny, lnx), float64.
+ */
+void set_field_local(PySolver& solver, int a, py::array_t<double> u) {
+  void* const opaque = solver.solver().mpi_comm();
+  alouette::core::collective_guard(opaque, "", [&] {
+    if (u.ndim() != 3) {
+      throw std::invalid_argument(
+          "Solver.set_field_local: expected a 3-D local array (lnz, lny, "
+          "lnx); got a " + std::to_string(u.ndim()) + "-D array");
+    }
+    if (a < 0 || a >= solver.solver().n_fields()) {
+      throw std::out_of_range(
+          "Solver.set_field_local: index " + std::to_string(a) +
+          " out of range [0, " + std::to_string(solver.solver().n_fields()) +
+          ")");
+    }
+    const auto& f = solver.solver().field(a);
+    const std::array<int, 3> local = f.shape3();
+    const std::array<int, 3> given = {
+        static_cast<int>(u.shape(0)), static_cast<int>(u.shape(1)),
+        static_cast<int>(u.shape(2))};
+    if (given[0] != local[2] || given[1] != local[1] ||
+        given[2] != local[0]) {
+      throw std::invalid_argument(
+          "Solver.set_field_local: array shape (" +
+          std::to_string(given[0]) + ", " + std::to_string(given[1]) + ", " +
+          std::to_string(given[2]) +
+          ") does not match this rank's slab (lnz, lny, lnx) = (" +
+          std::to_string(local[2]) + ", " + std::to_string(local[1]) + ", " +
+          std::to_string(local[0]) +
+          "). Use set_field for a global (Nz, Ny, Nx) array.");
+    }
+  });
+  auto src = u.unchecked<3>();
+  auto& f = solver.solver().field(a);
+  const int lnx = f.extent(0);
+  const int lny = f.extent(1);
+  const int lnz = f.extent(2);
+  auto* dst = f.host_data();
+  for (int k = 0; k < lnz; ++k) {
+    for (int j = 0; j < lny; ++j) {
+      for (int i = 0; i < lnx; ++i) {
+        dst[i + lnx * (j + lny * static_cast<std::size_t>(k))] =
+            src(k, j, i);
+      }
+    }
+  }
+}
+
+/**
+ * \brief Convert the solver's source-derived workload report to a dict.
+ *
+ * The dict mirrors `alouette::SolverWorkload`: configuration facts, this
+ * rank's decomposition, solver-owned bytes by category, and transform counts
+ * per advance and per step. It is a preflight report, not a timing: the same
+ * configuration produces the same values on every run.
+ *
+ * \param solver The Python solver wrapper.
+ * \return A dict with `schema`, `schema_version`, the scalar facts, `bytes`,
+ *         `transforms_per_advance`, `transforms_per_step` and `excluded`.
+ */
+py::dict workload_report_dict(const PySolver& solver) {
+  const alouette::SolverWorkload report = solver.solver().workload_report();
+  py::dict bytes;
+  bytes["state_real"] = report.state_real_bytes;
+  bytes["state_spectral"] = report.state_spectral_bytes;
+  bytes["shared_spectral"] = report.shared_spectral_bytes;
+  bytes["derivatives"] = report.derivative_bytes;
+  bytes["flux"] = report.flux_bytes;
+  bytes["scheme_history"] = report.scheme_history_bytes;
+  bytes["total"] = report.total_bytes();
+
+  py::dict transforms;
+  transforms["state_forward"] = report.state_forward;
+  transforms["band_limit_inverse"] = report.band_limit_inverse;
+  transforms["nonlinear_forward"] = report.nonlinear_forward;
+  transforms["state_inverse"] = report.state_inverse;
+  transforms["derivative_inverse"] = report.derivative_inverse;
+  transforms["flux_forward"] = report.flux_forward;
+  transforms["total"] = report.transforms_per_advance();
+
+  py::list excluded;
+  for (const char* name : {"heffte_plan_and_workspace", "mpi_buffers",
+                           "allocator_overhead",
+                           "output_and_checkpoint_staging",
+                           "model_owned_storage"}) {
+    excluded.append(name);
+  }
+
+  py::dict result;
+  result["schema"] = "alouette-solver-workload";
+  result["schema_version"] = 1;
+  result["scheme"] = report.scheme;
+  result["fields"] = report.n_fields;
+  result["derivative_dim"] = report.derivative_dim;
+  result["needs_gradients"] = report.needs_gradients;
+  result["flux_fields"] = report.flux_fields;
+  result["substeps"] = report.substeps;
+  result["corrector_steps"] = report.corrector_steps;
+  result["global_cells"] = report.global_cells;
+  result["local_real_cells"] = report.local_real_cells;
+  result["local_spectral_modes"] = report.local_spectral_modes;
+  result["bytes"] = bytes;
+  result["transforms_per_advance"] = transforms;
+  result["transforms_per_step"] = report.transforms_per_step();
+  result["excluded"] = excluded;
+  return result;
 }
 
 }  // namespace
@@ -344,8 +494,8 @@ void register_py_solver(py::module_& m) {
            // test depended on it.)
            py::keep_alive<1, 3>(),
            "Construct a solver. dt must be > 0. scheme is 'stabilized' "
-           "(default) or 'abm'; fft is 'c2c' (default, full complex "
-           "spectrum) or 'r2c' (Hermitian half spectrum along x). The model "
+           "(default) or 'abm'; fft is 'r2c' (default, Hermitian half "
+           "spectrum along x) or 'c2c' (full complex spectrum). The model "
            "must outlive the solver (enforced by keep_alive).");
 }
 
@@ -389,6 +539,12 @@ void bind_solver(py::module_& m) {
       .def("local_x0", [](const PySolver& s) { return s.solver().local_x0(); })
       .def("local_y0", [](const PySolver& s) { return s.solver().local_y0(); })
       .def("local_z0", [](const PySolver& s) { return s.solver().local_z0(); })
+      .def("workload_report", &workload_report_dict,
+           "Source-derived, reproducible accounting of this solver's OWN "
+           "storage and transforms, as a dict. Per-rank fields describe this "
+           "rank. It is a preflight, not a timing. Excludes heFFTe "
+           "plans/workspace, MPI buffers, allocator overhead, "
+           "output/checkpoint staging and model-owned storage.")
       // -- field access --------------------------------------------------
       .def("field", &field_view, py::arg("a"),
            py::keep_alive<0, 1>(),  // the view (return) keeps self (solver) alive
@@ -404,9 +560,17 @@ void bind_solver(py::module_& m) {
            "input does not match the global grid, and with the actual "
            "rank named if the input is not 3-D (checked before any shape "
            "access).")
+      .def("set_field_local", &set_field_local, py::arg("a"), py::arg("u"),
+           "COLLECTIVE validation, local copy. Scatter THIS rank's own "
+           "slab, shaped (lnz, lny, lnx) as field(a) returns it, without "
+           "replicating the global array on every rank. Index/shape "
+           "refusals are coordinated across the solver's communicator; "
+           "the field is untouched on refusal.")
       .def("gather", &gather_field, py::arg("a"),
            "COLLECTIVE. Returns the global array on rank 0, None "
-           "elsewhere. Each rank sends its slab; rank 0 assembles.")
+           "elsewhere. Index and root-allocation failures are "
+           "coordinated before any payload is sent; rank 0 must hold the "
+           "global array.")
       // -- time integration ----------------------------------------------
       .def("step", [](PySolver& s) { s.solver().step(); },
            "Advance one step. COLLECTIVE.")
@@ -429,12 +593,48 @@ void bind_solver(py::module_& m) {
            "(parallel HDF5). Cross-np restartable: a file written on N "
            "ranks restarts on any N.")
       .def("load_checkpoint",
-           [](PySolver& s, const std::string& path) {
-             s.solver().load_checkpoint(path);
+           [](PySolver& s, const std::string& path, bool allow_timestep_change,
+              bool allow_history_reset, bool allow_unverified_integration) {
+             CheckpointRestartOptions options;
+             options.allow_timestep_change = allow_timestep_change;
+             options.allow_history_reset = allow_history_reset;
+             options.allow_unverified_integration = allow_unverified_integration;
+             const auto info = s.solver().load_checkpoint(path, options);
+             py::dict report;
+             report["timestep_changed"] = info.timestep_changed;
+             report["history_reset"] = info.history_reset;
+             report["integration_unverified"] = info.integration_unverified;
+             report["stored_scheme"] = info.integration.scheme;
+             report["stored_filter"] = info.integration.filter;
+             report["stored_dt"] = info.integration.dt;
+             report["stored_substeps"] = info.integration.substeps;
+             report["stored_predictor_order"] = info.integration.predictor_order;
+             report["stored_corrector_order"] = info.integration.corrector_order;
+             report["stored_corrector_steps"] = info.integration.corrector_steps;
+             report["stored_history"] = info.integration.history;
+             return report;
            },
-           py::arg("path"),
-           "COLLECTIVE. Restore the fields and clock from a checkpoint. "
-           "Refuses a file written for a different model.")
+           py::arg("path"), py::kw_only(),
+           py::arg("allow_timestep_change") = false,
+           py::arg("allow_history_reset") = false,
+           py::arg("allow_unverified_integration") = false,
+           "COLLECTIVE. Strict restore; return stored settings and accepted-change flags. "
+           "Timestep changes, ABM history reset and unverified legacy numerical metadata "
+           "need separate explicit permissions. Never bypasses physics/scheme/filter checks.")
+      .def("run_manifest", [](PySolver& s, const py::object& context) {
+             const auto json = py::module_::import("json");
+             const std::string text = context.is_none() ? "{}" :
+                 json.attr("dumps")(context).cast<std::string>();
+             return json.attr("loads")(s.solver().run_manifest(text));
+           }, py::arg("context") = py::none(),
+           "COLLECTIVE. Resolved configuration snapshot as a dict; context is caller-supplied.")
+      .def("write_run_manifest", [](PySolver& s, const std::string& path,
+                                    const py::object& context) {
+             const std::string text = context.is_none() ? "{}" :
+                 py::module_::import("json").attr("dumps")(context).cast<std::string>();
+             s.solver().write_run_manifest(path, text);
+           }, py::arg("path"), py::arg("context") = py::none(),
+           "COLLECTIVE. Atomically write resolved configuration JSON on communicator rank zero.")
       // -- model access (for derived_field) ------------------------------
       .def("model", [](const PySolver& s) -> const alouette::Model& {
              return s.model();

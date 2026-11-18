@@ -136,6 +136,10 @@ class ThermalPhaseField : public Model {
   bool derived_field(const std::string& name, const ConstFields& u,
                      Field<double>& out) const override;
   std::string name() const override;
+  /** \brief Versioned formulation and all runtime coefficients.
+   * \return Canonical physics identity JSON; non-finite coefficients refuse.
+   */
+  std::string physics_definition() const override;
 
   // ---- the model's own thermodynamics, callable --------------------------
   // The verification suite must evaluate these directly; inlined into the

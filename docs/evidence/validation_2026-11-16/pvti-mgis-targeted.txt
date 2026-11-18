@@ -1,0 +1,37 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/physics-identity/build-mgis
+Test project /home/tb263902/projects/alouette/.worktrees/physics-identity/build-mgis
+      Start  39: m2.pvti_mosaic_1
+ 1/14 Test  #39: m2.pvti_mosaic_1 ........................   Passed    0.36 sec
+      Start  40: m2.pvti_mosaic_3
+ 2/14 Test  #40: m2.pvti_mosaic_3 ........................   Passed    0.34 sec
+      Start  41: m2.pvti_mosaic_4
+ 3/14 Test  #41: m2.pvti_mosaic_4 ........................   Passed    0.36 sec
+      Start  42: m2.pvti_multiaxis_np8
+ 4/14 Test  #42: m2.pvti_multiaxis_np8 ...................   Passed    0.66 sec
+      Start  51: io.output_3d_1
+ 5/14 Test  #51: io.output_3d_1 ..........................   Passed    0.37 sec
+      Start  52: io.output_3d_4
+ 6/14 Test  #52: io.output_3d_4 ..........................   Passed    0.36 sec
+      Start  59: io.verify_vti_script
+ 7/14 Test  #59: io.verify_vti_script ....................   Passed    1.55 sec
+      Start 215: mgis.adapter_contract
+ 8/14 Test #215: mgis.adapter_contract ...................   Passed    0.36 sec
+      Start 221: mgis.collective_failure_direct
+ 9/14 Test #221: mgis.collective_failure_direct ..........   Passed    0.36 sec
+      Start 222: mgis.collective_failure_newton
+10/14 Test #222: mgis.collective_failure_newton ..........   Passed    0.32 sec
+      Start 223: mgis.collective_failure_direct_np2
+11/14 Test #223: mgis.collective_failure_direct_np2 ......   Passed    0.34 sec
+      Start 224: mgis.collective_failure_newton_np2
+12/14 Test #224: mgis.collective_failure_newton_np2 ......   Passed    0.33 sec
+      Start 225: mgis.collective_failure_direct_3d_np2
+13/14 Test #225: mgis.collective_failure_direct_3d_np2 ...   Passed    0.32 sec
+      Start 226: mgis.collective_failure_newton_3d_np2
+14/14 Test #226: mgis.collective_failure_newton_3d_np2 ...   Passed    0.33 sec
+
+100% tests passed, 0 tests failed out of 14
+
+Label Time Summary:
+mpi    =   5.32 sec*proc (11 tests)
+
+Total Test time (real) =   6.40 sec

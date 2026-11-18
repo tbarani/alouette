@@ -10,7 +10,9 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
+#include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
+#include "alouette/time/WorkloadReport.h"
 
 #include <complex>
 #include <memory>
@@ -195,6 +197,21 @@ class StabilizedSemiImplicit {
   int substeps() const { return substeps_; }
 
   /**
+   * \brief Source-derived storage and transform accounting for THIS solver.
+   *
+   * The report is a preflight, not a timing measurement: it reads the actual
+   * buffer extents the constructor allocated and the model's declared
+   * capabilities, so it is reproducible and allocates no solver buffers. It
+   * covers the solver's own Field storage and transform counts only; heFFTe
+   * plans/workspace, MPI buffers, allocator overhead, output/checkpoint
+   * staging and model-owned storage are explicitly excluded. See
+   * `WorkloadReport.h` and `docs/DESIGN_WORKLOAD_REPORT.md`.
+   *
+   * \return The report; per-rank fields describe this rank.
+   */
+  SolverWorkload workload_report() const;
+
+  /**
    * \brief Mutable access to field `a`, in this rank's local slab.
    *
    * These are the solver's own fields: write them to set the initial state,
@@ -226,6 +243,17 @@ class StabilizedSemiImplicit {
    * \return The solver's authoritative layout.
    */
   const SpectralGrid2D& grid() const { return grid_; }
+
+  /**
+   * \brief The communicator this solver uses for every collective.
+   *
+   * Resolved once at construction; `nullptr` there means `Runtime::mpi_comm()`.
+   * Exposed so frontends (the Python transfer layer) address the SAME
+   * communicator as the solver instead of re-reading the world.
+   *
+   * \return The opaque `MPI_Comm` (never null).
+   */
+  void* mpi_comm() const { return mpi_comm_; }
 
   /**
    * \brief Global index of this rank's local i = 0 cell. Convenience over
@@ -313,8 +341,9 @@ class StabilizedSemiImplicit {
   /**
    * \brief Collective restore of the fields and the clock from `path`.
    *
-   * `load_checkpoint` is virtual so a multistep scheme can reset whatever
-   * extrapolation history it keeps (that history is not physical state).
+   * Strict by default: physics, scheme, filter, orders, dt and substeps must
+   * match. Omitted ABM history and unavailable legacy numerical metadata are
+   * refused. Use the options overload to explicitly permit supported changes.
    * Collective over the solver's communicator -- every rank must call it.
    *
    * \param path HDF5 file written by save_checkpoint().
@@ -329,6 +358,40 @@ class StabilizedSemiImplicit {
   virtual void load_checkpoint(const std::string& path);
 
   /**
+   * \brief Restore with explicit permissions and report accepted numerical changes.
+   * \param path HDF5 checkpoint to read collectively.
+   * \param options Permissions for changed timestep, omitted history or legacy metadata.
+   * \return Stored metadata and flags for accepted changes; caller dt/substeps stay intact.
+   * Scheme, filter, orders and physics mismatches cannot be overridden. All checks
+   * precede mutation; the history hook runs only after a successful read.
+   */
+  CheckpointInfo load_checkpoint(const std::string& path,
+                                 const CheckpointRestartOptions& options);
+
+  /**
+   * \brief Numerical configuration saved with checkpoints (no history arrays).
+   * \return Version-one scheme/filter/dt/substep/history metadata.
+   * Subclasses with a different update must override this alongside apply_update.
+   */
+  virtual CheckpointIntegration integration_metadata() const;
+
+  /** \brief Collectively describe the current resolved solver configuration.
+   * \param driver_json Caller-owned context as a JSON object, isolated from facts.
+   * \return Version-one JSON with physics, grid, scheme/filter, FFT, per-rank
+   *         layout/concurrency, build provenance and latest successful restart.
+   * This is a configuration snapshot, not a state archive or execution history.
+   */
+  std::string run_manifest(const std::string& driver_json = "{}") const;
+
+  /** \brief Collectively write a manifest through a rank-zero atomic rename.
+   * \param path Destination JSON file; parent directories are created if needed.
+   * \param driver_json Caller-owned context as a JSON object.
+   * \throws std::runtime_error On coordinated validation or file-write failure.
+   */
+  void write_run_manifest(const std::string& path,
+                          const std::string& driver_json = "{}") const;
+
+  /**
    * \brief Turn the 2/3-rule dealiasing on or off.
    * \param on True (the default) to zero the top third of each axis.
    */
@@ -340,6 +403,21 @@ class StabilizedSemiImplicit {
   bool dealiasing() const { return dealias_; }
 
  protected:
+  /** \brief Reset omitted multistep history after a successful permitted restart. */
+  virtual void reset_checkpoint_history() noexcept;
+
+  /**
+   * \brief Bytes the scheme itself allocated beyond the base solver buffers.
+   *
+   * The base scheme has no history, so this is zero. `AdamsBashforthMoulton`
+   * overrides it with its pre-allocated Nhat history and `u^n` copy, which are
+   * spectral and therefore not visible in the base's four-buffers-per-field
+   * accounting.
+   *
+   * \return The scheme-owned bytes.
+   */
+  virtual std::size_t scheme_history_bytes() const { return 0; }
+
   // ---- scheme hook -------------------------------------------------------
   /**
    * \brief Turn the current uhat_ (u^n) and nhat_ (N^n) into the next uhat_.
@@ -498,6 +576,12 @@ class StabilizedSemiImplicit {
   int substeps_{1};
   /// Physical time of the current state; advanced by dt() per step().
   double time_{0.0};
+  /// Latest successful load only; refused reads do not replace this record.
+  CheckpointInfo restart_info_;
+  /// Permissions supplied to the latest successful checkpoint load.
+  CheckpointRestartOptions restart_options_;
+  /// Empty until a checkpoint has been loaded successfully.
+  std::string restart_path_;
   /// Whether the 2/3-rule dealiasing of the nonlinear terms is active.
   bool dealias_{true};
 

@@ -253,6 +253,11 @@ class FissionGas : public Model {
    * \return "fission_gas".
    */
   std::string name() const override;
+  /** \brief Versioned inventory formulation and all runtime coefficients.
+   * \return Canonical physics identity JSON.
+   * \throws std::logic_error If an arbitrary manufactured-source callback is present.
+   */
+  std::string physics_definition() const override;
 
   /**
    * \brief Set the communicator the collective cell-loop guards reduce over.

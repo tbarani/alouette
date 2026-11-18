@@ -189,65 +189,80 @@ void write_pvti_mosaic(const std::string& pvti_path,
     throw std::runtime_error("write_pvti_mosaic: box exchange failed");
   }
 
-  // The decomposition splits y for a 2D grid and z for 3D, matching the pencil
-  // backend. The shared layer is the first layer of the next rank along the
-  // split axis.
-  const bool split_z = (global_nz > 1);
+  // The backend never splits x (r2c requires it, and the 3D fallback uses
+  // make_procgrid2d(world, 0, ...)), so a box may have a +y neighbour, a +z
+  // neighbour, both (the two-axis split), or neither. VTK requires adjacent
+  // pieces to share one point layer on EVERY split axis.
   for (const Box& b : boxes) {
-    if (split_z ? (b.nz <= 0) : (b.ny <= 0)) {
+    if (b.nx <= 0 || b.ny <= 0 || b.nz <= 0) {
       throw std::invalid_argument(
-          "write_pvti_mosaic: an idle rank (zero layers) cannot take part; "
-          "the mosaic needs np <= the extent of the split axis");
+          "write_pvti_mosaic: an idle rank (zero cells) cannot take part; "
+          "the backend refuses empty pencils");
     }
   }
 
-  // This writer's halo assumes a SINGLE split axis: it walks a linear rank chain
-  // and extends by one layer in that one direction. The backend can now split
-  // TWO axes (see choose_proc_grid in HeffteBackend.cxx), and a piece of a
-  // two-axis decomposition needs the shared layer in BOTH directions AND the
-  // corner element, so the exchange below would produce a mosaic with a missing
-  // layer -- which VTK rejects, or worse, reads with a silent hole. Refuse
-  // rather than write that.
-  {
-    std::vector<int> ys;
-    std::vector<int> zs;
-    for (const Box& b : boxes) {
-      ys.push_back(b.y0);
-      zs.push_back(b.z0);
+  // Neighbour lookup by exact box match. The boxes partition the global grid,
+  // so a missing neighbour means the partition is not the Cartesian y/z grid
+  // this writer requires; refuse rather than emit a mosaic with a hole.
+  auto find_neighbour = [&boxes](int r, int axis, int direction) -> int {
+    const Box& mine = boxes[static_cast<std::size_t>(r)];
+    for (int q = 0; q < static_cast<int>(boxes.size()); ++q) {
+      if (q == r) {
+        continue;
+      }
+      const Box& b = boxes[static_cast<std::size_t>(q)];
+      if (b.x0 != mine.x0 || b.nx != mine.nx) {
+        continue;
+      }
+      if (axis == 1) {
+        if (b.z0 != mine.z0 || b.nz != mine.nz) {
+          continue;
+        }
+        if (direction > 0 ? b.y0 == mine.y0 + mine.ny
+                          : b.y0 + b.ny == mine.y0) {
+          return q;
+        }
+      } else {
+        if (b.y0 != mine.y0 || b.ny != mine.ny) {
+          continue;
+        }
+        if (direction > 0 ? b.z0 == mine.z0 + mine.nz
+                          : b.z0 + b.nz == mine.z0) {
+          return q;
+        }
+      }
     }
-    std::sort(ys.begin(), ys.end());
-    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-    std::sort(zs.begin(), zs.end());
-    zs.erase(std::unique(zs.begin(), zs.end()), zs.end());
-    if (ys.size() > 1 && zs.size() > 1) {
-      throw std::invalid_argument(
-          "write_pvti_mosaic: this decomposition splits BOTH y and z, and this "
-          "writer's one-layer halo assumes a single split axis. Writing it "
-          "anyway would produce a mosaic VTK cannot read. Generalising the halo "
-          "is a separate change (see docs/HEFFTE_LIMITATION.md).");
-    }
+    return -1;
+  };
+
+  const bool has_y_next = (mine.y0 + mine.ny < global_ny);
+  const bool has_z_next = (mine.z0 + mine.nz < global_nz);
+  const int y_next = find_neighbour(rank, 1, +1);
+  const int y_prev = find_neighbour(rank, 1, -1);
+  const int z_next = find_neighbour(rank, 2, +1);
+  const int z_prev = find_neighbour(rank, 2, -1);
+  if ((has_y_next && y_next < 0) || (!has_y_next && y_next >= 0) ||
+      (has_z_next && z_next < 0) || (!has_z_next && z_next >= 0)) {
+    throw std::invalid_argument(
+        "write_pvti_mosaic: the gathered boxes are not a Cartesian y/z grid; "
+        "the shared-layer exchange would leave a hole");
   }
 
-  // EVERY rank calls the exchange, with MPI_PROC_NULL standing in for a
-  // missing neighbour. Making the call conditional on "do I have a
-  // successor?" is wrong: the LAST rank still has to SEND its first layer
-  // to its predecessor, and if it skips the call its predecessor waits for
-  // a message that never comes.
-  const bool has_next = (rank + 1 < np);
-  const int prev = (rank > 0) ? rank - 1 : MPI_PROC_NULL;
-  const int next = has_next ? rank + 1 : MPI_PROC_NULL;
+  const int y_send = (y_prev >= 0) ? y_prev : MPI_PROC_NULL;
+  const int y_recv = (y_next >= 0) ? y_next : MPI_PROC_NULL;
+  const int z_send = (z_prev >= 0) ? z_prev : MPI_PROC_NULL;
+  const int z_recv = (z_next >= 0) ? z_next : MPI_PROC_NULL;
 
-  // Size of one layer (the halo payload).
-  const int layer = nx * ny;  // for a z-split
+  const int ext_ny = ny + (has_y_next ? 1 : 0);
+  const int ext_nz = nz + (has_z_next ? 1 : 0);
 
   std::vector<Field<double>> ext;
   ext.reserve(fields.size());
-  std::vector<double> halo(static_cast<std::size_t>(layer), 0.0);
+  std::vector<double> halo_z(static_cast<std::size_t>(nx) * ny, 0.0);
+  std::vector<double> halo_y(static_cast<std::size_t>(nx) * ext_nz, 0.0);
 
   for (std::size_t a = 0; a < fields.size(); ++a) {
     const Field<double>& src = *fields[a].data;
-    const int ext_nz = (split_z && has_next) ? nz + 1 : nz;
-    const int ext_ny = (!split_z && has_next) ? ny + 1 : ny;
     ext.emplace_back("pvti_ext", nx, ext_ny, ext_nz);
     for (int k = 0; k < nz; ++k) {
       for (int j = 0; j < ny; ++j) {
@@ -257,35 +272,42 @@ void write_pvti_mosaic(const std::string& pvti_path,
       }
     }
 
-    if (split_z) {
-      // Send my first z-plane (k = 0); receive my successor's first z-plane.
-      if (MPI_Sendrecv(src.data(), layer, MPI_DOUBLE, prev, kHaloTag,
-                       halo.data(), layer, MPI_DOUBLE, next, kHaloTag, comm,
-                       MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-        throw std::runtime_error("write_pvti_mosaic: halo exchange failed");
+    // Z first: send our first z-plane (src.data() is the contiguous k = 0
+    // plane) to the previous z rank and receive the next z rank's first
+    // z-plane. The receive is copied into the extended k = nz plane.
+    if (z_send != MPI_PROC_NULL || z_recv != MPI_PROC_NULL) {
+      if (MPI_Sendrecv(src.data(), nx * ny, MPI_DOUBLE, z_send, kHaloTag,
+                       halo_z.data(), nx * ny, MPI_DOUBLE, z_recv, kHaloTag,
+                       comm, MPI_STATUS_IGNORE) != MPI_SUCCESS) {
+        throw std::runtime_error("write_pvti_mosaic: z halo exchange failed");
       }
-      if (has_next) {
+      if (has_z_next) {
         for (int j = 0; j < ny; ++j) {
           for (int i = 0; i < nx; ++i) {
-            ext[a].host(i, j, nz) = halo[static_cast<std::size_t>(j) * nx + i];
+            ext[a].host(i, j, nz) =
+                halo_z[static_cast<std::size_t>(j) * nx + i];
           }
         }
       }
-    } else {
-      // 2D: send my first y-row (j = 0) over all k (only k = 0 exists).
-      std::vector<double> first_row(static_cast<std::size_t>(nx), 0.0);
-      for (int i = 0; i < nx; ++i) {
-        first_row[static_cast<std::size_t>(i)] = src.host(i, 0, 0);
+    }
+
+    // Then y: send the first y-plane of the Z-EXTENDED field (it already
+    // carries the z halo) and receive the next y rank's first y-plane, which
+    // carries its own z halo. The corner element arrives with this second
+    // exchange.
+    if (y_send != MPI_PROC_NULL || y_recv != MPI_PROC_NULL) {
+      if (MPI_Sendrecv(ext[a].data(), nx * ext_nz, MPI_DOUBLE, y_send,
+                       kHaloTag + 1, halo_y.data(), nx * ext_nz, MPI_DOUBLE,
+                       y_recv, kHaloTag + 1, comm, MPI_STATUS_IGNORE) !=
+          MPI_SUCCESS) {
+        throw std::runtime_error("write_pvti_mosaic: y halo exchange failed");
       }
-      std::vector<double> next_row(static_cast<std::size_t>(nx), 0.0);
-      if (MPI_Sendrecv(first_row.data(), nx, MPI_DOUBLE, prev, kHaloTag,
-                       next_row.data(), nx, MPI_DOUBLE, next, kHaloTag, comm,
-                       MPI_STATUS_IGNORE) != MPI_SUCCESS) {
-        throw std::runtime_error("write_pvti_mosaic: halo exchange failed");
-      }
-      if (has_next) {
-        for (int i = 0; i < nx; ++i) {
-          ext[a].host(i, ny, 0) = next_row[static_cast<std::size_t>(i)];
+      if (has_y_next) {
+        for (int k = 0; k < ext_nz; ++k) {
+          for (int i = 0; i < nx; ++i) {
+            ext[a].host(i, ny, k) =
+                halo_y[static_cast<std::size_t>(k) * nx + i];
+          }
         }
       }
     }
@@ -316,26 +338,21 @@ void write_pvti_mosaic(const std::string& pvti_path,
     std::vector<PvtiPiece> pieces;
     for (int r = 0; r < np; ++r) {
       const Box& b = boxes[static_cast<std::size_t>(r)];
+      const int ry = find_neighbour(r, 1, +1);
+      const int rz = find_neighbour(r, 2, +1);
       PvtiPiece p;
       p.x0 = b.x0;
       p.x1 = b.x0 + b.nx - 1;
       p.y0 = b.y0;
+      p.y1 = b.y0 + b.ny - 1 + (ry >= 0 ? 1 : 0);
       p.z0 = b.z0;
-      if (split_z) {
-        p.y1 = b.y0 + b.ny - 1;
-        // Shared-layer convention: extend to the next rank's first z-plane.
-        p.z1 = (r + 1 < np) ? boxes[static_cast<std::size_t>(r + 1)].z0
-                            : b.z0 + b.nz - 1;
-      } else {
-        p.z1 = b.z0 + b.nz - 1;
-        p.y1 = (r + 1 < np) ? boxes[static_cast<std::size_t>(r + 1)].y0
-                            : b.y0 + b.ny - 1;
-      }
+      p.z1 = b.z0 + b.nz - 1 + (rz >= 0 ? 1 : 0);
       p.source = piece_prefix + "_r" + std::to_string(r) + ".vti";
       pieces.push_back(p);
     }
-    // For 3D the collector needs the 3D form.
-    if (split_z) {
+    // The collector form follows the GRID, not the split: a 3D grid needs the
+    // 3D WholeExtent even when it is split only along y.
+    if (global_nz > 1) {
       write_pvti_3d(pvti_path, names, global_nx, global_ny, global_nz, origin_x,
                     origin_y, origin_z, dx, dy, dz, pieces);
     } else {

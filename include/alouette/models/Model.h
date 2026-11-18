@@ -450,6 +450,16 @@ class Model {
    *         against the name recorded in a checkpoint on restart.
    */
   virtual std::string name() const = 0;
+
+  /**
+   * \brief The model's physics definition JSON, or empty when not implemented.
+   * \return Definition including resolved coefficients, field semantics and a
+   *         formulation identifier. Empty explicitly means unverified physics.
+   * Generated models embed their declaration; built-in handwritten models report
+   * runtime coefficients. Queries may throw for configurations that cannot be
+   * identified reliably (arbitrary callbacks or missing required geometry).
+   */
+  virtual std::string physics_definition() const { return {}; }
 };
 
 }  // namespace alouette

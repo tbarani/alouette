@@ -7,11 +7,15 @@
  */
 
 #include "alouette/core/Field.h"
+#include "alouette/core/BuildInfo.h"
+#include "Arguments.h"
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/io/vti.h"
 #include "alouette/models/Model.h"
+#include "alouette/models/PhysicsIdentity.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "free_energy_registry.h"
@@ -40,16 +44,22 @@ std::unique_ptr<alouette::Model> make_model(const std::string& name) {
   return alouette::generated::make_model(name);
 }
 
-void usage() {
-  std::fprintf(stderr,
+void usage(FILE* stream = stderr) {
+  std::fprintf(stream,
                "usage: alouette phase_field_run --model <json> --steps N "
                "--dt dt --out out/\n"
                "  optional: --snapshot-every N  --seed K\n"
-               "            --restart <ckpt>          (continue from a checkpoint)\n"
+                "            --restart <ckpt>          (continue from a checkpoint)\n"
+                "            --restart-allow-timestep-change\n"
+                "            --restart-allow-unverified-integration\n"
                "            --checkpoint <ckpt>       (write a checkpoint)\n"
                "            --checkpoint-every N      (write every N steps)\n"
                "            --fft c2c|r2c             (transform kind, default "
                "r2c)\n"
+               "            --report                  (print the solver "
+               "workload/memory report)\n"
+               "            --report-only             (print it and exit "
+               "before output)\n"
                "\n"
                "other commands:\n"
                "  alouette fission_gas_run --params <json> [--steps N] [--dt "
@@ -106,7 +116,8 @@ double noise_at(int i, int j, unsigned seed) {
 /// \param spec The parsed declaration.
 /// \param seed Seed for the `noise` kind.
 /// \throws std::invalid_argument On an unknown kind or a malformed entry.
-void init_from_spec(alouette::StabilizedSemiImplicit& s,
+/// \return The resolved initializer settings actually applied.
+nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
                     const nlohmann::json& spec, unsigned seed) {
   const nlohmann::json ic = spec.value("initial_condition",
                                        nlohmann::json::object());
@@ -131,6 +142,8 @@ void init_from_spec(alouette::StabilizedSemiImplicit& s,
 
   const int x0 = s.local_x0();
   const int y0 = s.local_y0();
+  nlohmann::json resolved = {{"initializer", "global_index_noise_or_uniform_v1"},
+                            {"seed", seed}, {"fields", nlohmann::json::object()}};
   for (int a = 0; a < s.n_fields(); ++a) {
     alouette::Field<double>& f = s.field(a);
     const int nx = f.extent(0);
@@ -154,6 +167,9 @@ void init_from_spec(alouette::StabilizedSemiImplicit& s,
           "initial_condition for '" + names[static_cast<std::size_t>(a)] +
           "': unknown kind '" + kind + "' (expected 'noise' or 'uniform')");
     }
+    resolved["fields"][names[static_cast<std::size_t>(a)]] = kind == "uniform"
+        ? nlohmann::json{{"kind", kind}, {"value", value}}
+        : nlohmann::json{{"kind", kind}, {"mean", mean}, {"amplitude", amp}};
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
         // noise_at returns [-0.1, 0.1); rescale to [-1, 1) so `amplitude` means
@@ -164,12 +180,13 @@ void init_from_spec(alouette::StabilizedSemiImplicit& s,
       }
     }
   }
+  return resolved;
 }
 
 // Circular-grain initial condition for the multi-phase Allen-Cahn model:
 // phase 0 inside radius R0 (tanh profile), phase 1 outside. Same rule: local
 // extents, global coordinates.
-void init_grain(alouette::StabilizedSemiImplicit& s) {
+nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
   const alouette::SpectralGrid& g = s.grid();
   const double cx = 0.5 * g.Lx;
   const double cy = 0.5 * g.Ly;
@@ -191,6 +208,8 @@ void init_grain(alouette::StabilizedSemiImplicit& s) {
       p1.host(i, j) = 1.0 - inside;
     }
   }
+  return {{"initializer", "circular_grain_tanh_v1"},
+          {"center_xy", {cx, cy}}, {"radius", R0}, {"width", w}};
 }
 
 }  // namespace
@@ -204,8 +223,8 @@ int fission_gas_run_main(int argc, char** argv);
 // The pore-migration driver follows the same pattern
 // (cli/pore_migration_run.cxx, docs/DESIGN_PORE_MIGRATION.md section 10, M-c).
 int pore_migration_run_main(int argc, char** argv);
-// The mixed-boundary pore driver (cli/boundary_pore_run.cxx, BC step 8).
-int boundary_pore_run_main(int argc, char** argv);
+void fission_gas_run_help();
+void pore_migration_run_help();
 
 /**
  * \brief CLI entry point: parse the subcommand and arguments, then run.
@@ -217,6 +236,34 @@ int boundary_pore_run_main(int argc, char** argv);
  *         out of main.
  */
 int main(int argc, char** argv) {
+  const std::string command_name = argc > 1 ? argv[1] : "";
+  const bool known_command = command_name == "phase_field_run" ||
+      command_name == "fission_gas_run" || command_name == "pore_migration_run";
+  if (argc == 1 || (argc == 2 && (command_name == "--help" || command_name == "-h"))) {
+    usage(stdout);
+    return 0;
+  }
+  if (argc == 3 && known_command &&
+      (std::string(argv[2]) == "--help" || std::string(argv[2]) == "-h")) {
+    if (command_name == "fission_gas_run") fission_gas_run_help();
+    else if (command_name == "pore_migration_run") pore_migration_run_help();
+    else usage(stdout);
+    return 0;
+  }
+  if ((argc == 2 && command_name == "--version") ||
+      (argc == 3 && known_command && std::string(argv[2]) == "--version")) {
+    const auto info = nlohmann::json::parse(alouette::build_info_json());
+    std::printf("alouette %s (revision %s; tracked dirty: %s)\n",
+        info.at("project_version").get<std::string>().c_str(),
+        info.at("source").at("revision").get<std::string>().c_str(),
+        info.at("source").at("tracked_dirty").dump().c_str());
+    return 0;
+  }
+  if (!known_command) {
+    std::fprintf(stderr, "unknown or missing command '%s'\n", command_name.c_str());
+    usage();
+    return 2;
+  }
   if (argc > 1 && std::string(argv[1]) == "fission_gas_run") {
     return fission_gas_run_main(argc, argv);
   }
@@ -228,6 +275,10 @@ int main(int argc, char** argv) {
   }
   alouette::Runtime::init(argc, argv);
 
+  // Internal control-flow marker for --report-only: unwinding destroys the
+  // solver (and its Kokkos views) before the finalize below.
+  struct ReportOnlyExit {};
+
   int rc = 0;
   try {
     std::string command;
@@ -238,9 +289,12 @@ int main(int argc, char** argv) {
     long snap_every = 0;
     unsigned seed = 12345u;
     std::string restart_path;
+    alouette::CheckpointRestartOptions restart_options;
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
+    bool report = false;
+    bool report_only = false;
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -248,34 +302,38 @@ int main(int argc, char** argv) {
         // A10 (the 2026-11-09 audit): a value flag at the end of argv used
         // to be dropped silently. Throwing reaches the usage-error catch
         // below, which prints the usage text and exits 2.
-        if (k + 1 >= argc) {
-          throw std::invalid_argument(std::string("missing value for ") +
-                                      name);
-        }
-        return argv[++k];
+        return alouette::cli::next_value(argc, argv, k, name);
       };
-      if (arg == "phase_field_run") {
+      if (k == 1 && arg == "phase_field_run") {
         command = arg;
       } else if (arg == "--model") {
         model_json = next("--model");
       } else if (arg == "--steps") {
-        steps = std::atol(next("--steps").c_str());
+        steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = std::atof(next("--dt").c_str());
+        dt = alouette::cli::positive_double(next("--dt"), "--dt");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = std::atol(next("--snapshot-every").c_str());
+        snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--seed") {
-        seed = static_cast<unsigned>(std::atol(next("--seed").c_str()));
+        seed = alouette::cli::unsigned_seed(next("--seed"), "--seed");
       } else if (arg == "--restart") {
         restart_path = next("--restart");
+      } else if (arg == "--restart-allow-timestep-change") {
+        restart_options.allow_timestep_change = true;
+      } else if (arg == "--restart-allow-unverified-integration") {
+        restart_options.allow_unverified_integration = true;
       } else if (arg == "--checkpoint") {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
-        checkpoint_every = std::atol(next("--checkpoint-every").c_str());
+        checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
+      } else if (arg == "--report") {
+        report = true;
+      } else if (arg == "--report-only") {
+        report_only = true;
       } else {
         // A10 (the 2026-11-09 audit): an unmatched argument used to be
         // skipped, so a typo silently changed the meaning of a run. The
@@ -289,6 +347,11 @@ int main(int argc, char** argv) {
       usage();
       alouette::Runtime::finalize();
       return command.empty() ? 0 : 2;
+    }
+
+    if (restart_path.empty() && (restart_options.allow_timestep_change ||
+                                 restart_options.allow_unverified_integration)) {
+      throw std::invalid_argument("restart permissions require --restart");
     }
 
     // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
@@ -328,6 +391,11 @@ int main(int argc, char** argv) {
       return 2;
     }
 
+    alouette::core::collective_guard(alouette::Runtime::mpi_comm(),
+                                     "phase_field_run physics validation", [&] {
+      alouette::validate_physics_definition(*model, spec.dump());
+    });
+
     // Grid: from the JSON "grid" object, else defaults.
     int Nx = 64, Ny = 64;
     double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI;
@@ -341,14 +409,42 @@ int main(int argc, char** argv) {
     alouette::SpectralGrid2D grid(Nx, Ny, Lx, Ly);
 
     alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind);
+    alouette::CheckpointInfo restart_info;
+    nlohmann::json initialization;
     if (!restart_path.empty()) {
       // Continue an existing run: the checkpoint supplies the state, so the
       // initial condition must NOT be laid down on top of it.
-      solver.load_checkpoint(restart_path);
+      restart_info = solver.load_checkpoint(restart_path, restart_options);
+      initialization = {{"initializer", "checkpoint"}, {"path", restart_path}};
     } else if (name == "grain_growth") {
-      init_grain(solver);
+      initialization = init_grain(solver);
     } else {
-      init_from_spec(solver, spec, seed);
+      initialization = init_from_spec(solver, spec, seed);
+    }
+
+    // Source-derived preflight (docs/DESIGN_WORKLOAD_REPORT.md). Every rank
+    // computes its own report; the local buffer totals are reduced so rank 0
+    // can show the per-rank spread instead of presenting rank 0's slab as the
+    // whole job. This is NOT a dry run: the solver has already allocated its
+    // buffers, which is exactly what the report describes.
+    alouette::SolverWorkload workload;
+    unsigned long long local_report_bytes = 0;
+    unsigned long long min_report_bytes = 0;
+    unsigned long long max_report_bytes = 0;
+    unsigned long long sum_report_bytes = 0;
+    int report_ranks = 1;
+    if (report || report_only) {
+      workload = solver.workload_report();
+      local_report_bytes =
+          static_cast<unsigned long long>(workload.total_bytes());
+      MPI_Comm report_comm = reinterpret_cast<MPI_Comm>(solver.mpi_comm());
+      MPI_Comm_size(report_comm, &report_ranks);
+      MPI_Allreduce(&local_report_bytes, &min_report_bytes, 1,
+                    MPI_UNSIGNED_LONG_LONG, MPI_MIN, report_comm);
+      MPI_Allreduce(&local_report_bytes, &max_report_bytes, 1,
+                    MPI_UNSIGNED_LONG_LONG, MPI_MAX, report_comm);
+      MPI_Allreduce(&local_report_bytes, &sum_report_bytes, 1,
+                    MPI_UNSIGNED_LONG_LONG, MPI_SUM, report_comm);
     }
 
     // Rank 0 reports. Everything below is a diagnostic over GLOBAL reductions,
@@ -362,10 +458,36 @@ int main(int argc, char** argv) {
       std::printf(
           "alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
           name.c_str(), Nx, Ny, dt, steps);
+      std::printf("  compiled physics = %s\n",
+                  alouette::physics_fingerprint(model->physics_definition()).c_str());
       if (!restart_path.empty()) {
         std::printf("  restarted from  = %s (t=%g)\n", restart_path.c_str(),
                     solver.time());
+        if (restart_info.timestep_changed) {
+          std::printf("  restart override: stored dt=%.17g substeps=%d; "
+                      "using dt=%.17g substeps=%d\n", restart_info.integration.dt,
+                      restart_info.integration.substeps, solver.dt(), solver.substeps());
+        }
+        if (restart_info.integration_unverified) {
+          std::printf("  WARNING: restart integration settings are unverified "
+                      "(explicit legacy override)\n");
+        }
       }
+      if (report || report_only) {
+        std::printf("%s", alouette::format_workload_report(workload).c_str());
+        std::printf("  across %d rank(s): local solver buffers min=%llu "
+                    "max=%llu sum=%llu bytes\n", report_ranks,
+                    min_report_bytes, max_report_bytes, sum_report_bytes);
+      }
+    }
+
+    if (report_only) {
+      // A preflight is not a run: no output directory, no manifest, no step.
+      // The solver construction above is the allocation the report describes,
+      // so this is deliberately not advertised as allocation-free. Throw to
+      // leave the scope: the solver's Kokkos views must be destroyed BEFORE
+      // Runtime::finalize(), which the catch below guarantees.
+      throw ReportOnlyExit{};
     }
 
     // ONE series with every field in one frame: that is the whole point of the
@@ -375,6 +497,13 @@ int main(int argc, char** argv) {
     alouette::OutputSeries series(out_dir, name,
                                   alouette::output_grid(solver.grid()),
                                   alouette::Runtime::mpi_comm());
+    nlohmann::json run_context = {{"command", "phase_field_run"},
+        {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
+        {"initialization", initialization}, {"output_directory", out_dir},
+        {"snapshot_every", snap_every}, {"checkpoint_path", checkpoint_path},
+        {"checkpoint_every", checkpoint_every}};
+    const std::string manifest_path = out_dir + "/run_manifest.json";
+    solver.write_run_manifest(manifest_path, run_context.dump());
     for (int a = 0; a < solver.n_fields(); ++a) {
       series.add("u" + std::to_string(a), solver.field(a));
     }
@@ -403,8 +532,10 @@ int main(int argc, char** argv) {
       }
     }
 
+    long completed_steps = 0;
     for (long n = 0; n < steps; ++n) {
       solver.step();
+      ++completed_steps;
       if (snap_every > 0 && (n + 1) % snap_every == 0) {
         series.write(solver.time());
       }
@@ -491,6 +622,13 @@ int main(int argc, char** argv) {
         }
       }
     }
+    run_context["status"] = "completed";
+    run_context["completed_steps"] = completed_steps;
+    solver.write_run_manifest(manifest_path, run_context.dump());
+  } catch (const ReportOnlyExit&) {
+    // --report-only: the solver and model have been destroyed by unwinding.
+    // The finalize below is now safe.
+    rc = 0;
   } catch (const std::invalid_argument& e) {
     // A10 (the 2026-11-09 audit): a usage or configuration error is exit 2
     // with the usage text, matching fission_gas_run's contract, rather than

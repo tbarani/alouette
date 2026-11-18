@@ -11,6 +11,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/models/PoreMigration.h"
+#include "Arguments.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include <nlohmann/json.hpp>
@@ -18,7 +19,6 @@
 #include <mpi.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -112,77 +112,6 @@ void require_known(const nlohmann::json& object, const char* const* keys,
                                   it.key() + "'");
     }
   }
-}
-
-/**
- * \brief Parse a WHOLE string as a `long`, refusing anything but an integer.
- *
- * `std::strtol` consumes a prefix and leaves the rest, and `std::atol` hides
- * that: `--steps garbage` would quietly be 0. Here the end pointer must land
- * on the terminating NUL, `errno` must not be `ERANGE`, and an empty string is
- * refused. The refusal is an `invalid_argument`, i.e. exit 2 with the flag's
- * name on stderr (the `fission_gas_run` contract).
- *
- * \param text The value token as typed.
- * \param flag The flag it came from, for the message.
- * \return The parsed value.
- * \throws std::invalid_argument If the token is not one complete integer or
- *         does not fit in a `long`.
- */
-long parse_long(const std::string& text, const char* flag) {
-  errno = 0;
-  char* end = nullptr;
-  const long value = std::strtol(text.c_str(), &end, 10);
-  if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE) {
-    throw std::invalid_argument(std::string(flag) +
-                                ": expected an integer, got '" + text + "'");
-  }
-  return value;
-}
-
-/**
- * \brief Parse a WHOLE string as an `int`, with the representable range
- *        checked.
- *
- * \param text The value token as typed.
- * \param flag The flag it came from, for the message.
- * \return The parsed value.
- * \throws std::invalid_argument If `parse_long` refuses the token or the
- *         value is outside the `int` range.
- */
-int parse_int(const std::string& text, const char* flag) {
-  const long value = parse_long(text, flag);
-  if (value < static_cast<long>(std::numeric_limits<int>::min()) ||
-      value > static_cast<long>(std::numeric_limits<int>::max())) {
-    throw std::invalid_argument(std::string(flag) + ": value '" + text +
-                                "' is outside the int range");
-  }
-  return static_cast<int>(value);
-}
-
-/**
- * \brief Parse a WHOLE string as a `double`, refusing anything but a number.
- *
- * The `std::strtod` end pointer must land on the terminating NUL and `errno`
- * must not be `ERANGE`: `--dt garbage` is a usage error, never a silent 0.
- * `nan` and `inf` parse here and are refused by `validate()` with the same
- * exit 2, which keeps the finiteness rule in one place.
- *
- * \param text The value token as typed.
- * \param flag The flag it came from, for the message.
- * \return The parsed value.
- * \throws std::invalid_argument If the token is not one complete number or
- *         overflows a `double`.
- */
-double parse_double(const std::string& text, const char* flag) {
-  errno = 0;
-  char* end = nullptr;
-  const double value = std::strtod(text.c_str(), &end);
-  if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE) {
-    throw std::invalid_argument(std::string(flag) +
-                                ": expected a number, got '" + text + "'");
-  }
-  return value;
 }
 
 /// The resolved run configuration: the flat params JSON, CLI flags applied.
@@ -512,9 +441,9 @@ double initial_departure(const alouette::StabilizedSemiImplicit& solver,
 }
 
 
-void usage() {
+void usage(FILE* stream = stderr) {
   std::fprintf(
-      stderr,
+      stream,
       "usage: alouette pore_migration_run --params <json> [--steps N] "
       "[--dt dt] [--substeps n]\n"
       "                                   [--out dir] [--snapshot-every N]\n"
@@ -522,6 +451,9 @@ void usage() {
 }
 
 }  // namespace
+
+/** \brief Print command help without initializing the runtime. */
+void pore_migration_run_help() { usage(stdout); }
 
 /**
  * \brief The pore_migration_run command entry point (owns its Runtime
@@ -546,26 +478,22 @@ int pore_migration_run_main(int argc, char** argv) {
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
       auto next = [&](const char* name) -> std::string {
-        if (k + 1 >= argc) {
-          throw std::invalid_argument(std::string("missing value for ") +
-                                      name);
-        }
-        return argv[++k];
+        return alouette::cli::next_value(argc, argv, k, name);
       };
-      if (arg == "pore_migration_run") {
+      if (k == 1 && arg == "pore_migration_run") {
         // already the command
       } else if (arg == "--params") {
         params_json = next("--params");
       } else if (arg == "--steps") {
-        steps = parse_long(next("--steps"), "--steps");
+        steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = parse_double(next("--dt"), "--dt");
+        dt = alouette::cli::positive_double(next("--dt"), "--dt");
       } else if (arg == "--substeps") {
-        substeps = parse_int(next("--substeps"), "--substeps");
+        substeps = alouette::cli::positive_int(next("--substeps"), "--substeps");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = parse_long(next("--snapshot-every"), "--snapshot-every");
+        snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
       } else {
@@ -677,6 +605,17 @@ int pore_migration_run_main(int argc, char** argv) {
     alouette::OutputSeries series(cfg.out, kDefaultLabel,
                                   alouette::output_grid(solver.grid()),
                                   alouette::Runtime::mpi_comm());
+    nlohmann::json run_context = {{"command", "pore_migration_run"},
+        {"status", "configured"}, {"requested_steps", cfg.steps}, {"completed_steps", 0},
+        {"output_directory", cfg.out}, {"snapshot_every", cfg.snapshot_every},
+        {"initialization", {{"initializer", "pore_tanh_rho_equilibrium_v1"},
+            {"radius", cfg.radius}, {"center_xy", {cfg.center_x, cfg.center_y}},
+            {"profile_steepness", kProfileSteepness},
+            {"temperature_profile", cfg.t_profile ==
+                alouette::PoreMigration::TemperatureProfile::Sine ? "sine_v1" : "ramp_v1"},
+            {"temp_ref", cfg.params.temp_ref}, {"grad_temp", cfg.params.grad_temp}}}};
+    const std::string manifest_path = cfg.out + "/run_manifest.json";
+    solver.write_run_manifest(manifest_path, run_context.dump());
     series.add("phi", solver.field(0));
     series.add("T", solver.field(1));
     series.add("rho", solver.field(2));
@@ -691,8 +630,10 @@ int pore_migration_run_main(int argc, char** argv) {
       }
     }
 
+    long completed_steps = 0;
     for (long n = 0; n < cfg.steps; ++n) {
       solver.step();
+      ++completed_steps;
       if (cfg.snapshot_every > 0 && (n + 1) % cfg.snapshot_every == 0) {
         series.write(solver.time());
       }
@@ -765,6 +706,9 @@ int pore_migration_run_main(int argc, char** argv) {
                   interface_energy);
       std::printf("  output         = %s\n", series.collector_path().c_str());
     }
+    run_context["status"] = "completed";
+    run_context["completed_steps"] = completed_steps;
+    solver.write_run_manifest(manifest_path, run_context.dump());
   } catch (const std::invalid_argument& e) {
     // A config/usage error is exit 2, like the rest of the CLI, with the
     // usage text (main.cxx's own invalid_argument catch does the same).

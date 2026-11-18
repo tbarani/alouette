@@ -3,6 +3,7 @@
 # alouette library --------------------------------------------------------
 add_library(alouette_core
   core/Runtime.cxx
+  core/BuildInfo.cxx
   core/Field.cxx
   core/SpectralGrid.cxx
   core/Anderson.cxx
@@ -23,7 +24,7 @@ add_library(alouette_core
   io/pvti.cxx
   io/Output.cxx
   io/Checkpoint.cxx
-  io/BoundaryPoreIO.cxx
+  io/RunManifest.cxx
   io/voxel.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
@@ -31,10 +32,25 @@ add_library(alouette_core
   time/JointPoreOperator.cxx
   time/BoundaryPoreJointStep.cxx
   time/StabilizedSemiImplicit.cxx
+  time/WorkloadReport.cxx
   models/ThermalPhaseField.cxx
+  models/PhysicsIdentity.cxx
   models/PoreMigration.cxx
   coupling/alouette_micro.cxx
 )
+
+# Recheck Git on each build, not only on configure. configure_file preserves
+# the generated header's timestamp unless its content changes.
+configure_file("${CMAKE_SOURCE_DIR}/cmake/BuildStamp.cmake.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/BuildStamp.cmake" @ONLY)
+add_custom_target(alouette_build_stamp
+  COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_BINARY_DIR}/BuildStamp.cmake"
+  BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/provenance/BuildStamp.h"
+  VERBATIM)
+add_dependencies(alouette_core alouette_build_stamp)
+target_include_directories(alouette_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/provenance)
+set_source_files_properties(core/BuildInfo.cxx PROPERTIES
+  COMPILE_DEFINITIONS "ALOUETTE_BUILD_CONFIGURATION=\"$<CONFIG>\"")
 
 target_link_libraries(alouette_core
   PUBLIC
@@ -196,8 +212,8 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
 # (docs/DESIGN_STAGE5_MULTID.md); pore_migration_run.cxx is the M-c
 # pore-migration command's (docs/DESIGN_PORE_MIGRATION.md section 10); main.cxx
 # dispatches to each before its own Runtime::init.
-add_executable(alouette cli/main.cxx cli/fission_gas_run.cxx
-                        cli/pore_migration_run.cxx cli/boundary_pore_run.cxx)
+add_executable(alouette cli/main.cxx cli/Arguments.cxx cli/fission_gas_run.cxx
+                        cli/pore_migration_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.

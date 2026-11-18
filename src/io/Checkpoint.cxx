@@ -32,8 +32,13 @@ MPI_Comm as_comm(void* comm) {
   return (comm == nullptr) ? MPI_COMM_WORLD : reinterpret_cast<MPI_Comm>(comm);
 }
 
-// Format 1 was the bespoke binary layout; 2 is HDF5.
-constexpr int kFormatVersion = 2;
+// Format 1 was binary; 2 was HDF5 without identity; 3 added physics identity;
+// 4 adds versioned integration metadata and explicit restart permissions.
+constexpr int kLegacyHdf5Version = 2;
+constexpr int kPhysicsIdentityVersion = 3;
+constexpr int kFormatVersion = 4;
+constexpr int kIntegrationVersion = CheckpointIntegration::kCurrentVersion;
+constexpr int kSchemaOneMaxAbmOrder = 5;
 
 void fail(const std::string& what) {
   throw std::runtime_error("checkpoint: HDF5 failed to " + what);
@@ -340,15 +345,110 @@ void select_slab(hid_t fspace, const OutputGrid& grid, int lnx, int lny,
         "select the slab");
 }
 
+void validate_integration(const CheckpointIntegration& data) {
+  if (data.version == 0) return;
+  if (data.version != kIntegrationVersion) {
+    throw std::runtime_error("checkpoint: unsupported integration metadata version");
+  }
+  if (!(data.dt > 0.0) || !std::isfinite(data.dt) || data.substeps < 1) {
+    throw std::runtime_error("checkpoint: invalid integration dt/substeps");
+  }
+  if (data.filter != "legacy_two_thirds_v1" && data.filter != "none") {
+    throw std::runtime_error("checkpoint: unsupported integration filter policy");
+  }
+  if (data.scheme == "stabilized_semi_implicit") {
+    if (data.predictor_order != 0 || data.corrector_order != 0 ||
+        data.corrector_steps != 0 || data.history != "not_required") {
+      throw std::runtime_error("checkpoint: malformed single-step integration metadata");
+    }
+  } else if (data.scheme == "adams_bashforth_moulton") {
+    if (data.predictor_order < 1 || data.predictor_order > kSchemaOneMaxAbmOrder ||
+        data.corrector_order < 1 || data.corrector_order > kSchemaOneMaxAbmOrder ||
+        data.corrector_steps < 0 || data.history != "omitted_reset_required") {
+      throw std::runtime_error("checkpoint: malformed ABM integration metadata");
+    }
+  } else {
+    throw std::runtime_error("checkpoint: unsupported integration scheme");
+  }
+}
+
+void write_integration(hid_t file, const CheckpointIntegration& data) {
+  write_int_attr(file, "integration_version", data.version);
+  if (data.version == 0) return;
+  write_string_attr(file, "integration_scheme", data.scheme);
+  write_string_attr(file, "integration_filter", data.filter);
+  write_double_attr(file, "integration_dt", data.dt);
+  write_int_attr(file, "integration_substeps", data.substeps);
+  write_int_attr(file, "integration_predictor_order", data.predictor_order);
+  write_int_attr(file, "integration_corrector_order", data.corrector_order);
+  write_int_attr(file, "integration_corrector_steps", data.corrector_steps);
+  write_string_attr(file, "integration_history", data.history);
+}
+
+CheckpointIntegration read_integration(hid_t file) {
+  CheckpointIntegration data;
+  data.version = read_int_attr(file, "integration_version");
+  if (data.version == 0) return data;
+  if (data.version != kIntegrationVersion) {
+    throw std::runtime_error("checkpoint: unsupported integration metadata version");
+  }
+  data.scheme = read_string_attr(file, "integration_scheme");
+  data.filter = read_string_attr(file, "integration_filter");
+  data.dt = read_double_attr(file, "integration_dt");
+  data.substeps = read_int_attr(file, "integration_substeps");
+  data.predictor_order = read_int_attr(file, "integration_predictor_order");
+  data.corrector_order = read_int_attr(file, "integration_corrector_order");
+  data.corrector_steps = read_int_attr(file, "integration_corrector_steps");
+  data.history = read_string_attr(file, "integration_history");
+  validate_integration(data);
+  return data;
+}
+
+void validate_restart(CheckpointInfo& info, const CheckpointIntegration& expected,
+                      const CheckpointRestartOptions& options) {
+  if (expected.version == 0) return;  // explicit low-level opt-out
+  const auto& stored = info.integration;
+  info.integration_unverified = stored.version == 0;
+  if (info.integration_unverified) {
+    if (!options.allow_unverified_integration) {
+      throw std::runtime_error("checkpoint: missing integration metadata; explicitly "
+          "allow_unverified_integration only after independently verifying legacy settings");
+    }
+  } else {
+    if (stored.scheme != expected.scheme || stored.filter != expected.filter ||
+        stored.predictor_order != expected.predictor_order ||
+        stored.corrector_order != expected.corrector_order ||
+        stored.corrector_steps != expected.corrector_steps ||
+        stored.history != expected.history) {
+      throw std::runtime_error("checkpoint: integration scheme/filter/order mismatch");
+    }
+    info.timestep_changed = stored.dt != expected.dt ||
+                            stored.substeps != expected.substeps;
+    if (info.timestep_changed && !options.allow_timestep_change) {
+      throw std::runtime_error("checkpoint: integration dt/substeps mismatch; "
+                               "use allow_timestep_change to retain caller settings");
+    }
+  }
+  info.history_reset = expected.history == "omitted_reset_required";
+  if (info.history_reset && !options.allow_history_reset) {
+    throw std::runtime_error("checkpoint: ABM history was not saved; explicitly "
+                             "allow_history_reset to restart from AB1");
+  }
+}
 }  // namespace
 
 void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const std::vector<NamedField>& fields, double time,
-                      const std::string& model, void* mpi_comm) {
+                      const std::string& model, void* mpi_comm,
+                      const std::string& physics_definition,
+                      const CheckpointIntegration& integration) {
   MPI_Comm comm = as_comm(mpi_comm);
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
   void* const opaque_comm = reinterpret_cast<void*>(comm);
+  core::collective_guard(opaque_comm, "write_checkpoint integration", [&] {
+    validate_integration(integration);
+  });
 
   // F07 INTERPLAY. Every refusal in this function is decided from the CALLER's
   // own fields and grid -- the empty-fields check, the null-field checks, the
@@ -417,6 +517,8 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   write_double_attr(file.get(), "lz", grid.lz);
   write_double_attr(file.get(), "time", time);
   write_string_attr(file.get(), "model", model);
+  write_string_attr(file.get(), "physics_definition", physics_definition);
+  write_integration(file.get(), integration);
   write_int_attr(file.get(), "n_fields", static_cast<int>(fields.size()));
   for (std::size_t a = 0; a < fields.size(); ++a) {
     write_string_attr(file.get(), ("field_name_" + std::to_string(a)).c_str(),
@@ -505,15 +607,16 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
 CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                const std::string& expected_model,
-                               void* mpi_comm) {
-  return read_checkpoint(path, grid, fields, expected_model, mpi_comm, {});
-}
-
-CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
-                               const std::vector<Field<double>*>& fields,
-                               const std::string& expected_model, void* mpi_comm,
-                               const std::string& compatible_model) {
+                               void* mpi_comm,
+                               const std::string& expected_physics,
+                               const CheckpointIntegration& expected_integration,
+                               const CheckpointRestartOptions& options) {
   MPI_Comm comm = as_comm(mpi_comm);
+  // Sanctioned opaque MPI boundary, including the nullptr -> WORLD fallback.
+  void* const opaque_comm = reinterpret_cast<void*>(comm);
+  core::collective_guard(opaque_comm, "read_checkpoint integration", [&] {
+    validate_integration(expected_integration);
+  });
 
   if (fields.empty()) {
     throw std::invalid_argument("read_checkpoint: no fields to fill");
@@ -539,7 +642,8 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
 
   CheckpointInfo info;
   const int version = read_int_attr(file.get(), "format_version");
-  if (version != kFormatVersion) {
+  if (version != kFormatVersion && version != kPhysicsIdentityVersion &&
+      version != kLegacyHdf5Version) {
     throw std::runtime_error("read_checkpoint: unsupported format version " +
                              std::to_string(version) + " (this build reads " +
                              std::to_string(kFormatVersion) + ")");
@@ -552,6 +656,10 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   info.lz = read_double_attr(file.get(), "lz");
   info.time = read_double_attr(file.get(), "time");
   info.model = read_string_attr(file.get(), "model");
+  if (version >= kPhysicsIdentityVersion) {
+    info.physics_definition = read_string_attr(file.get(), "physics_definition");
+  }
+  if (version == kFormatVersion) info.integration = read_integration(file.get());
   info.n_fields = read_int_attr(file.get(), "n_fields");
 
   // ---- metadata validation, before any of it drives a loop (audit F08) ----
@@ -637,6 +745,22 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                              info.model + "' but this solver runs '" +
                              expected_model + "'");
   }
+
+  // Every reader participates in this guard even if only one rank's expected
+  // definition differs. Do not let its peers enter a collective dataset read.
+  const bool physics_matches = expected_physics.empty() ||
+      (!info.physics_definition.empty() &&
+       info.physics_definition == expected_physics);
+  const std::string physics_error = core::collective_failure(
+      physics_matches,
+      "read_checkpoint: compiled physics mismatch or unavailable identity; "
+      "legacy checkpoints cannot verify generated-model coefficients",
+      reinterpret_cast<void*>(comm));  // sanctioned opaque MPI boundary
+  if (!physics_error.empty()) throw std::runtime_error(physics_error);
+
+  core::collective_guard(opaque_comm, "read_checkpoint integration", [&] {
+    validate_restart(info, expected_integration, options);
+  });
 
   H5Id mspace = slab_memory_space(lnx, lny, lnz);
   H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),

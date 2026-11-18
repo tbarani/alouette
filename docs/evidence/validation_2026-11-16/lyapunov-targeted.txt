@@ -1,0 +1,41 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/physics-identity/build
+Test project /home/tb263902/projects/alouette/.worktrees/physics-identity/build
+      Start  81: m3.report
+      Start  14: test_pf_lyapunov
+      Start  80: m3.io_pa
+      Start  77: m3.mms
+ 1/16 Test  #77: m3.mms ...........................   Passed    4.12 sec
+      Start  53: test_abm_lyapunov
+ 2/16 Test  #14: test_pf_lyapunov .................   Passed    5.74 sec
+      Start  73: m3.reference_split
+ 3/16 Test  #80: m3.io_pa .........................   Passed    5.80 sec
+      Start  22: test_lyapunov_negative_control
+ 4/16 Test  #22: test_lyapunov_negative_control ...   Passed    2.15 sec
+      Start  69: m3.interface_equilibrium
+ 5/16 Test  #53: test_abm_lyapunov ................   Passed    3.91 sec
+      Start  68: m3.transport_conservation
+ 6/16 Test  #68: m3.transport_conservation ........   Passed    0.49 sec
+      Start  75: m3.coupling
+ 7/16 Test  #75: m3.coupling ......................   Passed    0.46 sec
+      Start  67: m3.grand_potential_equilibrium
+ 8/16 Test  #67: m3.grand_potential_equilibrium ...   Passed    0.38 sec
+      Start  85: m3.varcoeff
+ 9/16 Test  #69: m3.interface_equilibrium .........   Passed    1.62 sec
+      Start  72: m3.thermodynamics
+10/16 Test  #73: m3.reference_split ...............   Passed    3.85 sec
+      Start  79: m3.energy_derivatives
+11/16 Test  #85: m3.varcoeff ......................   Passed    0.34 sec
+      Start  87: m3.varmob
+12/16 Test  #79: m3.energy_derivatives ............   Passed    0.35 sec
+      Start 159: m8.rank_invariance_1
+13/16 Test  #72: m3.thermodynamics ................   Passed    0.37 sec
+14/16 Test  #87: m3.varmob ........................   Passed    0.40 sec
+15/16 Test #159: m8.rank_invariance_1 .............   Passed    0.60 sec
+16/16 Test  #81: m3.report ........................   Passed   39.61 sec
+
+100% tests passed, 0 tests failed out of 16
+
+Label Time Summary:
+mpi    =   0.60 sec*proc (1 test)
+
+Total Test time (real) =  39.63 sec

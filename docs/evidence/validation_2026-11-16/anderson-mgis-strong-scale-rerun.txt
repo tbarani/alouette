@@ -1,0 +1,11 @@
+Internal ctest changing into directory: /home/tb263902/projects/alouette/.worktrees/physics-identity/build-mgis
+Test project /home/tb263902/projects/alouette/.worktrees/physics-identity/build-mgis
+    Start 42: m2.strong_scale
+1/1 Test #42: m2.strong_scale ..................   Passed    4.32 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+mpi    =   4.32 sec*proc (1 test)
+
+Total Test time (real) =   4.33 sec

@@ -20,6 +20,15 @@ target_link_libraries(test_fft_roundtrip PRIVATE alouette_core)
 add_test(NAME fft.roundtrip COMMAND test_fft_roundtrip)
 set_tests_properties(fft.roundtrip PROPERTIES TIMEOUT 60)
 
+add_executable(test_cli_arguments test_cli_arguments.cxx ../src/cli/Arguments.cxx)
+target_include_directories(test_cli_arguments PRIVATE ${CMAKE_SOURCE_DIR}/src/cli)
+add_test(NAME cli.arguments COMMAND test_cli_arguments)
+set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
+add_test(NAME cli.contract
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_contract.py
+          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR})
+set_tests_properties(cli.contract PROPERTIES TIMEOUT 180)
+
 add_executable(test_spectral_derivative
   test_spectral_derivative.cxx)
 target_link_libraries(test_spectral_derivative PRIVATE alouette_core)
@@ -40,6 +49,47 @@ target_link_libraries(test_codegen_double_well PRIVATE alouette_core)
 add_dependencies(test_codegen_double_well alouette_core)
 add_test(NAME codegen.double_well COMMAND test_codegen_double_well)
 set_tests_properties(codegen.double_well PROPERTIES TIMEOUT 60)
+
+add_executable(test_physics_identity test_physics_identity.cxx)
+target_link_libraries(test_physics_identity PRIVATE alouette_core HDF5::HDF5)
+add_dependencies(test_physics_identity alouette_core)
+add_test(NAME models.physics_identity COMMAND test_physics_identity)
+set_tests_properties(models.physics_identity PROPERTIES TIMEOUT 90)
+
+add_executable(test_checkpoint_integration test_checkpoint_integration.cxx)
+target_link_libraries(test_checkpoint_integration PRIVATE alouette_core HDF5::HDF5)
+add_dependencies(test_checkpoint_integration alouette_core)
+add_test(NAME checkpoint.integration COMMAND test_checkpoint_integration)
+set_tests_properties(checkpoint.integration PROPERTIES TIMEOUT 90)
+
+add_executable(test_handwritten_identity test_handwritten_identity.cxx)
+target_link_libraries(test_handwritten_identity PRIVATE alouette_core)
+add_test(NAME models.handwritten_identity COMMAND test_handwritten_identity)
+set_tests_properties(models.handwritten_identity PROPERTIES TIMEOUT 120)
+
+add_executable(test_run_manifest test_run_manifest.cxx)
+target_link_libraries(test_run_manifest PRIVATE alouette_core)
+add_dependencies(test_run_manifest alouette_core)
+add_test(NAME io.run_manifest COMMAND test_run_manifest)
+set_tests_properties(io.run_manifest PROPERTIES TIMEOUT 120)
+
+# Source-derived workload/memory accounting, plus the predicted-vs-measured
+# peak-RSS gate. Serial: the worker processes are fresh singleton execs, not
+# mpirun ranks.
+add_executable(test_workload_report test_workload_report.cxx)
+target_link_libraries(test_workload_report PRIVATE alouette_core)
+add_dependencies(test_workload_report alouette_core)
+add_test(NAME solver.workload_report COMMAND test_workload_report)
+set_tests_properties(solver.workload_report PROPERTIES TIMEOUT 180)
+
+# Anderson circular history: ordering, no Field allocation after warm-up, and
+# the rank-deficient-history fallback. Core-level, so it does not need the M4
+# thermal fixture.
+add_executable(test_anderson_history test_anderson_history.cxx)
+target_link_libraries(test_anderson_history PRIVATE alouette_core)
+add_dependencies(test_anderson_history alouette_core)
+add_test(NAME anderson.history COMMAND test_anderson_history)
+set_tests_properties(anderson.history PROPERTIES TIMEOUT 120)
 
 # --- M1 phase-field gates ---------------------------------------------------
 
@@ -121,6 +171,37 @@ target_link_libraries(test_m2_np_invariance PRIVATE alouette_core)
 add_dependencies(test_m2_np_invariance alouette_core)
 if(MPIEXEC_EXECUTABLE)
   set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" -x OMP_NUM_THREADS=1)
+  add_test(NAME models.physics_identity_np2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)
+  set_tests_properties(models.physics_identity_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
+  add_test(NAME models.handwritten_identity_np2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_handwritten_identity>)
+  set_tests_properties(models.handwritten_identity_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
+  add_test(NAME io.run_manifest_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_run_manifest>)
+  set_tests_properties(io.run_manifest_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
+  foreach(writer_np 1 2)
+    if(writer_np EQUAL 1)
+      set(reader_np 2)
+    else()
+      set(reader_np 1)
+    endif()
+    set(identity_fixture "affine_identity_np${writer_np}")
+    set(identity_checkpoint "${CMAKE_CURRENT_BINARY_DIR}/${identity_fixture}.h5")
+    add_test(NAME models.${identity_fixture}_write
+      COMMAND ${ALOUETTE_MPIRUN} -np ${writer_np}
+        $<TARGET_FILE:test_handwritten_identity> write ${identity_checkpoint})
+    add_test(NAME models.${identity_fixture}_read
+      COMMAND ${ALOUETTE_MPIRUN} -np ${reader_np}
+        $<TARGET_FILE:test_handwritten_identity> read ${identity_checkpoint})
+    set_tests_properties(models.${identity_fixture}_write PROPERTIES
+      FIXTURES_SETUP ${identity_fixture} TIMEOUT 90 LABELS mpi)
+    set_tests_properties(models.${identity_fixture}_read PROPERTIES
+      FIXTURES_REQUIRED ${identity_fixture} TIMEOUT 90 LABELS mpi)
+  endforeach()
+  add_test(NAME checkpoint.integration_np2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_checkpoint_integration>)
+  set_tests_properties(checkpoint.integration_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
 else()
   set(ALOUETTE_MPIRUN "")
 endif()
@@ -154,6 +235,21 @@ foreach(np 1 3 4)
   set_tests_properties(m2.pvti_mosaic_${np} PROPERTIES TIMEOUT 300
     LABELS mpi)
 endforeach()
+
+# Gate 4b: the two-axis .pvti. np=8 > Nz=4 forces the y/z split; the writer
+# does two sequential face exchanges (z, then y, with the corner arriving with
+# the second) and the real VTK reader is the gate. --oversubscribe because this
+# box has 4 physical cores.
+add_executable(test_m2_pvti_multiaxis test_m2_pvti_multiaxis.cxx)
+target_link_libraries(test_m2_pvti_multiaxis PRIVATE alouette_core)
+add_dependencies(test_m2_pvti_multiaxis alouette_core)
+add_test(NAME m2.pvti_multiaxis_np8
+         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+                 $<TARGET_FILE:test_m2_pvti_multiaxis>
+                 ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh
+                 out_pvti_multiaxis_np8)
+set_tests_properties(m2.pvti_multiaxis_np8 PROPERTIES TIMEOUT 300
+  LABELS mpi)
 
 # Gate 3: strong scaling. The test is its own driver (it shells out to mpirun
 # for each rank count), so ctest must NOT wrap it in mpirun.
@@ -1069,6 +1165,35 @@ add_test(NAME latent_stability COMMAND test_latent_stability)
 # built. If it is not set (option OFF, or pybind11 absent at configure time),
 # we skip the registration entirely so a C++-only checkout stays green.
 if(ALOUETTE_HAS_PYTHON)
+  add_test(NAME m8.readme_smoke
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+      ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/readme_smoke.py
+      ${CMAKE_SOURCE_DIR})
+  set_tests_properties(m8.readme_smoke PROPERTIES TIMEOUT 90)
+  add_test(NAME build.provenance_fallback
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/build_provenance.py
+            ${CMAKE_SOURCE_DIR} ${CMAKE_COMMAND})
+  set_tests_properties(build.provenance_fallback PROPERTIES TIMEOUT 90)
+  add_test(NAME m8.run_manifest
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/run_manifest.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(m8.run_manifest PROPERTIES TIMEOUT 180)
+  add_test(NAME m8.checkpoint_integration
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/checkpoint_integration.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(m8.checkpoint_integration PROPERTIES TIMEOUT 180)
+  add_test(NAME m8.physics_identity
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/physics_identity.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(m8.physics_identity PROPERTIES TIMEOUT 180)
   add_test(NAME m8.env_pairing
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
@@ -1136,6 +1261,15 @@ if(ALOUETTE_HAS_PYTHON)
             $<TARGET_FILE:alouette>)
   set_tests_properties(m8.cli_reproduction PROPERTIES TIMEOUT 300)
 
+  # The CLI workload preflight: `--report-only` is byte-reproducible and
+  # writes no output; `--report` keeps the accounting during a real run. The
+  # CLI path is argv[1]. The numerical accounting is solver.workload_report.
+  add_test(NAME cli.workload_report
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_workload_report.py
+            $<TARGET_FILE:alouette>)
+  set_tests_properties(cli.workload_report PROPERTIES TIMEOUT 120)
+
   # M8.2 gate 4: np-invariance of set_field/gather/lyapunov from Python.
   # ctest gives no ordering guarantee, so the np=1 entry is a FIXTURE that
   # writes the anchor (global field + scalars); np=2/4 require it.
@@ -1156,6 +1290,22 @@ if(ALOUETTE_HAS_PYTHON)
     set_tests_properties(m8.rank_invariance_${np} PROPERTIES
       TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor LABELS mpi)
   endforeach()
+
+  # The local transfer path: each rank supplies only its own slab, and a
+  # rank-local bad index/shape is a coordinated refusal on every rank.
+  add_test(NAME m8.transfer_local_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
+  set_tests_properties(m8.transfer_local_1 PROPERTIES TIMEOUT 120)
+  add_test(NAME m8.transfer_local_2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
+  set_tests_properties(m8.transfer_local_2 PROPERTIES TIMEOUT 120 LABELS mpi)
 
   # M8.2 gate 5: ParaView frames written from Python, verified by the REAL
   # VTK reader (scripts/verify_vti.sh, which is itself tested).

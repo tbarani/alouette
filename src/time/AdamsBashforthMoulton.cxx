@@ -102,12 +102,34 @@ void AdamsBashforthMoulton::set_corrector_steps(int steps) {
   corr_steps_ = steps;
 }
 
-void AdamsBashforthMoulton::load_checkpoint(const std::string& path) {
-  StabilizedSemiImplicit::load_checkpoint(path);
+CheckpointIntegration AdamsBashforthMoulton::integration_metadata() const {
+  auto data = StabilizedSemiImplicit::integration_metadata();
+  data.scheme = "adams_bashforth_moulton";
+  data.predictor_order = pred_order_;
+  data.corrector_order = corr_order_;
+  data.corrector_steps = corr_steps_;
+  data.history = "omitted_reset_required";
+  return data;
+}
+
+void AdamsBashforthMoulton::reset_checkpoint_history() noexcept {
   // See the header: the extrapolation history is not physical state and cannot
   // be recovered from one, so reset it rather than risk reusing a stale one.
   hist_len_ = 0;
   last_h_ = -1.0;
+}
+
+std::size_t AdamsBashforthMoulton::scheme_history_bytes() const {
+  std::size_t bytes = 0;
+  for (const auto& per_field : hist_) {
+    for (const auto& entry : per_field) {
+      bytes += entry.size() * sizeof(std::complex<double>);
+    }
+  }
+  for (const auto& entry : un_) {
+    bytes += entry.size() * sizeof(std::complex<double>);
+  }
+  return bytes;
 }
 
 void AdamsBashforthMoulton::apply_update(double h, double t) {

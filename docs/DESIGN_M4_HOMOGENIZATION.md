@@ -308,7 +308,16 @@ residual; default `m = 5`, configurable, restart on stagnation. The small least-
 problem is solved on the replicated Gram matrix; the memory cost is
 `m · d · n_local` doubles, documented in the header with the default sized so that
 history stays a minority of the field set (the 256³ three-decimal case is the sizing
-reference).
+reference). The history is CIRCULAR: the m slots are allocated once and a step
+overwrites the oldest, so a steady-state step allocates no slab; the dense
+Gram/KKT scratch is preallocated too. The conditioning guard is a scale-aware
+backward-error check on the SOLVED KKT system, not a rank floor on the Gram: a
+relative Cholesky pivot floor at 1e-12 was measured to reject 6308 legitimate
+high-contrast histories in `m4.laminate_2d` and destroy the acceleration, while
+the KKT constraint already makes the system nonsingular. A singular solve or a
+backward error above 1e-10 falls back to the newest entry. Pinned by
+`anderson.history` (ordering, no `Field` allocation after warm-up, bounded
+rank-deficient history).
 
 **Deliverables:** the module; `tests/test_m4_*.cxx` + `scripts/check_m4.sh`;
 `scripts/report_m4.sh` writing `build/m4_results.json` (the M3 results-JSON pattern);
@@ -366,7 +375,10 @@ iteration counts on this box.
 - **D7: Anderson AA(m), m = 5 default, in `core/`** (the one piece M4 and M5
   contractually share; the siblings never import each other), Gram matrix by
   `MPI_Allreduce` over the full grid (house rule 8, "not per-rank"), replicated small
-  solve, restart on stagnation, memory formula in the header.
+  solve, restart on stagnation, memory formula in the header. The history is circular
+  with preallocated dense scratch, and the conditioning guard is a backward-error
+  check on the solved KKT system (a Gram rank floor was measured to reject legitimate
+  high-contrast histories); a failed check falls back to the newest entry.
 - **D8: the driver owns its own FFT backend** (as the integrator does); `time/` and
   `fft/` are untouched; the cell problem is not a `Model` and never touches the
   integrator.
@@ -426,6 +438,7 @@ The measured check table:
 | `laminate_teeth` | the harmonic build hits (8.7e-12); the arithmetic build lands on the network prediction 2.0621881179478643 (6.25e-12) and MISSES the harmonic reference by **3.2e-2**: the 1e-3 detectability floor beaten 32× |
 | `hs_bounds_2d` | all six solves (contrasts 10/100/1e4 × both loads) inside the d=2 bounds at the MEASURED voxel fraction; the dimension trap carries the d=1/d→∞ unit asserts |
 | `anderson` | AA(5) 139 vs plain 942 on the contrast-100 disk: **6.78×** (check ≥3×); λ* agreement 1.44e-10 |
+| `anderson.history` | circular newest-first ordering (three orthogonal residuals, then an overwrite: the inverse-variance weights match an independent formula; the oldest component is exactly zero); **no `Field` allocation after warm-up** (50 steps); a rank-deficient pair stays finite and bounded (the KKT constraint makes it solvable), and a zero residual row still yields the newest entry; reset clears the live history |
 | `contrast_1e4` | n(1e4)=297 vs n(100)=128: ratio **2.32 ≤ 3**, passes with MODEST HEADROOM (~77% of the budget consumed); the pin is recorded, the pre-registration kept |
 | `classical_negative_control` | the plain classical operator is NON-FINITE within 3·n_fd = 891 at 1e4; recorded: classical+AA(5) also non-finite in budget (the operator is the culprit, not the accelerator), and plain classical diverges even at contrast 100 within 20000, stronger than the literature's "slow" (Willot's 15 621 was with the optimal σ⁰) |
 | `symmetry` | \|λ*yx − λ*xy\| = **1.50e-12** against the limit C·η·λ2 = 8.13e-6; measured ratio 1.85e-6 → **C = 10 kept**; the raster anisotropy \|λ*xx−λ*yy\|/λ*xx = 4.8e-12, recorded |

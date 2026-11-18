@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -25,6 +26,13 @@ namespace {
 /// Sentinel for "no step has been taken yet" (Anderson.h's convention).
 constexpr double kNoResidualNorm2 = -1.0;
 
+/// Backward-error tolerance for the KKT solve. The KKT constraint makes the
+/// system nonsingular even when the Gram block is rank-deficient, so an
+/// exact-zero pivot test is not a useful conditioning guard; instead mix()
+/// checks the solved system's residual against this relative tolerance and
+/// falls back to the newest entry when the solve is inaccurate.
+constexpr double kKktBackwardTolerance = 1e-10;
+
 /**
  * \brief Solve a dense linear system A x = b in place.
  *
@@ -33,6 +41,12 @@ constexpr double kNoResidualNorm2 = -1.0;
  * most (11 for the default AA(10)), so the O(n^3) cost is negligible and a
  * dense direct solve is the right tool -- an iterative one would have to be
  * warmed up for every k.
+ *
+ * This routine only refuses an exactly-singular pivot column. A relative pivot
+ * floor was tried and rejected: it fired 6308 times on the legitimate
+ * high-contrast M4 laminate history and destroyed the acceleration. The
+ * meaningful guard is mix()'s backward-error check on the SOLVED system, which
+ * is scale-aware and does not reject an ill-conditioned but accurate solve.
  *
  * \param a Row-major n x n matrix; overwritten.
  * \param b Right-hand side on entry, solution on exit.
@@ -136,6 +150,28 @@ void copy_fields(const std::vector<Field<double>*>& src,
 }
 
 /**
+ * \brief Copy a per-axis operand into an existing history row.
+ *
+ * The row's Fields already own their storage (allocated at construction), so
+ * this is the memcpy-shaped job the circular history needs: no Field is
+ * constructed, no slab is allocated, and the oldest slot is simply overwritten.
+ *
+ * \param src Source fields (not modified); same shape as `dst`.
+ * \param dst Destination history row; overwritten per axis.
+ */
+void copy_into_history(const std::vector<Field<double>*>& src,
+                       std::vector<Field<double>>& dst) {
+  for (std::size_t ax = 0; ax < src.size(); ++ax) {
+    const double* sp = src[ax]->data();
+    double* dp = dst[ax].data();
+    const std::size_t n = src[ax]->size();
+    for (std::size_t i = 0; i < n; ++i) {
+      dp[i] = sp[i];
+    }
+  }
+}
+
+/**
  * \brief Refuse a step() operand whose shape cannot be stored in the history.
  *
  * Each of step()'s three operands must hold d() fields, and every field must be
@@ -173,8 +209,11 @@ void validate_operand(const std::vector<Field<double>*>& v, int d, int nx,
  *
  * All m() slots x d() fields are allocated up front under the
  * "aa_g_<slot>_<axis>" / "aa_f_<slot>_<axis>" labels (backend debug output);
- * `live_` starts at 0, so the next step() fills slot 0 and behaves as if the
- * accelerator had just been reset.
+ * `live_` starts at 0 and `head_` at m() - 1, so the next step() fills slot 0
+ * and behaves as if the accelerator had just been reset. The history is
+ * circular: a step overwrites the oldest slot instead of shifting rows, and
+ * the dense mix scratch is sized here, so a steady-state step allocates
+ * nothing.
  *
  * Parameter documentation and the refusal conditions live on the declaration
  * in Anderson.h: repeating them here would create a second parameter section
@@ -212,6 +251,20 @@ Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm)
     hist_g_.push_back(std::move(g_row));
     hist_f_.push_back(std::move(f_row));
   }
+
+  // Circular history: the first step writes slot 0, so the newest slot starts
+  // at m_ - 1. The scratch is sized for m() once; mix() reuses it, so a
+  // steady-state step allocates no slab and no dense scratch.
+  head_ = m_ - 1;
+  const std::size_t mm = static_cast<std::size_t>(m_);
+  packed_.assign(mm * mm, 0.0);
+  gram_.assign(mm * mm, 0.0);
+  const std::size_t nn = mm + 1;
+  kkt_orig_.assign(nn * nn, 0.0);
+  kkt_.assign(nn * nn, 0.0);
+  sol_.assign(nn, 0.0);
+  fp_.assign(mm, nullptr);
+  gp_.assign(mm, nullptr);
 }
 
 /**
@@ -219,12 +272,13 @@ Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm)
  *
  * Only the two pieces of liveness state are reset; the next step() starts a
  * fresh run. The buffers are deliberately NOT zeroed: `live_` is what governs
- * which slots may be read, a stale slot is always overwritten by the FIFO
- * shift before mix() can reach it, and zeroing m() x d() slabs per reset was
+ * which slots may be read, a stale slot is always overwritten by the circular
+ * write before mix() can reach it, and zeroing m() x d() slabs per reset was
  * pure memory traffic.
  */
 void Anderson::reset() {
   live_ = 0;
+  head_ = m_ - 1;
   last_residual_norm2_ = kNoResidualNorm2;
 }
 
@@ -233,9 +287,10 @@ void Anderson::reset() {
  *
  * On entry `iterate` holds x^k, `g_of_x` holds g(x^k) and `residual` holds
  * f^k = g(x^k) - x^k; on exit `iterate` holds x^{k+1}. The history (which owns
- * its storage) receives copies of g(x^k) and f^k in slot 0, older entries
- * advance one slot. A stagnated residual norm, or a history of one, yields the
- * plain step g(x^k); otherwise mix() applies the constrained LS combination.
+ * its storage) receives copies of g(x^k) and f^k in the next circular slot; the
+ * oldest slot is overwritten when the history is full. A stagnated residual
+ * norm, or a history of one, yields the plain step g(x^k); otherwise mix()
+ * applies the constrained LS combination.
  *
  * The return value and the refusal conditions are documented on the
  * declaration in Anderson.h.
@@ -255,39 +310,13 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
   double norm2 = 0.0;
   MPI_Allreduce(&local_norm2, &norm2, 1, MPI_DOUBLE, MPI_SUM, comm);
 
-  // FIFO shift by object moves: moving a row swaps buffers, no data traffic.
-  // Slot m-1 is dropped, every other row advances one slot.
-  for (int j = m_ - 1; j > 0; --j) {
-    const std::size_t jd = static_cast<std::size_t>(j);
-    hist_g_[jd] = std::move(hist_g_[jd - 1]);
-    hist_f_[jd] = std::move(hist_f_[jd - 1]);
-  }
-
-  // Slot 0 receives the newest entry: fresh rows under the constructor's name
-  // scheme, filled from the caller's fields with data() loops.
-  std::vector<Field<double>> g_row;
-  std::vector<Field<double>> f_row;
-  g_row.reserve(static_cast<std::size_t>(d_));
-  f_row.reserve(static_cast<std::size_t>(d_));
-  for (int ax = 0; ax < d_; ++ax) {
-    const std::string suffix = std::to_string(ax);
-    g_row.emplace_back("aa_g_0_" + suffix, nx_, ny_, nz_);
-    f_row.emplace_back("aa_f_0_" + suffix, nx_, ny_, nz_);
-  }
-  for (int ax = 0; ax < d_; ++ax) {
-    const std::size_t ad = static_cast<std::size_t>(ax);
-    const double* gp = g_of_x[ad]->data();
-    const double* rp = residual[ad]->data();
-    double* gd = g_row[ad].data();
-    double* fd = f_row[ad].data();
-    const std::size_t n = g_row[ad].size();
-    for (std::size_t i = 0; i < n; ++i) {
-      gd[i] = gp[i];
-      fd[i] = rp[i];
-    }
-  }
-  hist_g_[0] = std::move(g_row);
-  hist_f_[0] = std::move(f_row);
+  // Circular history: advance to the next physical slot and overwrite it.
+  // When the history is full this is the oldest entry, so nothing is shifted,
+  // allocated or freed. The logical order is newest-first: logical j lives at
+  // (head_ - j + m_) % m_.
+  head_ = (head_ + 1) % m_;
+  copy_into_history(g_of_x, hist_g_[static_cast<std::size_t>(head_)]);
+  copy_into_history(residual, hist_f_[static_cast<std::size_t>(head_)]);
 
   // The newest entry is live; older ones age out at m().
   live_ = std::min(live_ + 1, m_);
@@ -321,79 +350,136 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
  * \brief Solve the constrained LS over the live slots and write the mixture.
  *
  * Contract (see Anderson.h): on return `iterate` holds
- * x^{k+1} = sum_{a < k} alpha_a g(x_a) with (alpha, lambda) the solution of
- * [G e; e^T 0] [alpha; lambda] = [0; 1], G_ab = <f_a, f_b> reduced globally.
- * All k x k Gram partial sums travel in ONE packed MPI_Allreduce; a singular
- * KKT system falls back to alpha = (1, 0, ..., 0), the newest g(x) alone.
+ * x^{k+1} = sum_{a < k} alpha_a g(x_{slot(a)}) with (alpha, lambda) the
+ * solution of [G e; e^T 0] [alpha; lambda] = [0; 1], G_ab = <f_a, f_b>
+ * reduced globally. The logical index a is newest-first; `slot(a)` maps it to
+ * the circular history.
  *
- * Precondition, guaranteed by step(): live_ >= 2, so slots 0..live_-1 are the
- * live_-most recent entries (newest first) and all of them have been written.
+ * Only the upper triangle of the local Gram block is accumulated, then
+ * mirrored before the ONE packed MPI_Allreduce: the products are commutative,
+ * so G_ba is bitwise identical to G_ab and the reduction payload is unchanged.
+ * The dense scratch is owned by the accelerator (sized for m() at
+ * construction), so a steady-state mix allocates nothing. A singular KKT solve,
+ * or one whose backward error exceeds `kKktBackwardTolerance`, falls back to
+ * alpha = (1, 0, ..., 0), the newest g(x) alone. The backward-error check is
+ * the scale-aware conditioning guard: a hard rank floor on the Gram was
+ * measured to reject legitimate high-contrast histories.
+ *
+ * Precondition, guaranteed by step(): 2 <= live_ <= m(), so logical slots
+ * 0..live_-1 are the live_-most recent entries (newest first) and all of them
+ * have been written.
  */
 void Anderson::mix(std::vector<Field<double>*> iterate) {
   const int k = live_;
   const std::size_t k_size = static_cast<std::size_t>(k);
+  const std::size_t kk = k_size * k_size;
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(comm_);
 
-  // Packed local Gram partial sums, entry (a, b) at index a*k + b: one pass per
-  // axis over the slabs, then ONE collective for the whole block and an unpack
-  // -- not one global inner product per entry.
-  std::vector<double> packed(k_size * k_size, 0.0);
+  // Packed local Gram partial sums, entry (a, b) at index a*k + b. Only the
+  // upper triangle is accumulated; the lower triangle is mirrored before the
+  // collective because the products are commutative.
+  std::fill(packed_.begin(), packed_.begin() + kk, 0.0);
   for (int ax = 0; ax < d_; ++ax) {
     const std::size_t ad = static_cast<std::size_t>(ax);
-    std::vector<const double*> fp(k_size);
     for (std::size_t a = 0; a < k_size; ++a) {
-      fp[a] = hist_f_[a][ad].data();
+      fp_[a] =
+          hist_f_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]
+              .data();
     }
-    const std::size_t n = hist_f_[0][ad].size();
+    const std::size_t n =
+        hist_f_[static_cast<std::size_t>(slot(0))][ad].size();
     for (std::size_t i = 0; i < n; ++i) {
       for (std::size_t a = 0; a < k_size; ++a) {
-        const double fa = fp[a][i];
-        for (std::size_t b = 0; b < k_size; ++b) {
-          packed[a * k_size + b] += fa * fp[b][i];
+        const double fa = fp_[a][i];
+        for (std::size_t b = a; b < k_size; ++b) {
+          packed_[a * k_size + b] += fa * fp_[b][i];
         }
       }
     }
   }
-  std::vector<double> gram(packed.size(), 0.0);
-  MPI_Allreduce(packed.data(), gram.data(), static_cast<int>(packed.size()),
-                MPI_DOUBLE, MPI_SUM, comm);
+  for (std::size_t a = 0; a < k_size; ++a) {
+    for (std::size_t b = a + 1; b < k_size; ++b) {
+      packed_[b * k_size + a] = packed_[a * k_size + b];
+    }
+  }
+  MPI_Allreduce(packed_.data(), gram_.data(), static_cast<int>(kk), MPI_DOUBLE,
+                MPI_SUM, comm);
 
-  // Assemble [G e; e^T 0] and [0; ...; 0; 1] into one row-major buffer. `sol`
-  // holds the right-hand side, then the solution: alpha = sol[0..k-1], the
-  // Lagrange multiplier = sol[k].
+  // Assemble [G e; e^T 0] and [0; ...; 0; 1] into the preallocated row-major
+  // buffer. `sol_` holds the right-hand side, then the solution: alpha =
+  // sol_[0..k-1], the Lagrange multiplier = sol_[k]. The KKT constraint makes
+  // the system nonsingular even when the Gram block is rank-deficient, so the
+  // meaningful guard is the backward error of the solved system, not a pivot
+  // floor on the Gram (a relative pivot floor was measured to reject 6308
+  // legitimate high-contrast histories in m4.laminate_2d and destroy the
+  // acceleration).
   const int n = k + 1;
   const std::size_t n_size = static_cast<std::size_t>(n);
-  std::vector<double> kkt(n_size * n_size, 0.0);
-  std::vector<double> sol(n_size, 0.0);
+  const std::size_t nn = n_size * n_size;
+  std::fill(kkt_.begin(), kkt_.begin() + nn, 0.0);
+  std::fill(sol_.begin(), sol_.begin() + n_size, 0.0);
   for (std::size_t a = 0; a < k_size; ++a) {
     for (std::size_t b = 0; b < k_size; ++b) {
-      kkt[a * n_size + b] = gram[a * k_size + b];
+      kkt_[a * n_size + b] = gram_[a * k_size + b];
     }
-    kkt[a * n_size + k_size] = 1.0;  // e column
-    kkt[k_size * n_size + a] = 1.0;  // e^T row
+    kkt_[a * n_size + k_size] = 1.0;  // e column
+    kkt_[k_size * n_size + a] = 1.0;  // e^T row
   }
-  sol[k_size] = 1.0;
+  sol_[k_size] = 1.0;
+  std::copy_n(kkt_.begin(), nn, kkt_orig_.begin());
 
-  if (!solve_in_place(kkt, sol, n)) {
-    // Singular Gram: mix nothing. alpha = (1, 0, ..., 0) is the newest g(x)
-    // alone -- always a legal fixed-point step, never worse than not mixing.
-    std::fill(sol.begin(), sol.end(), 0.0);
-    sol[0] = 1.0;
+  bool usable = solve_in_place(kkt_, sol_, n);
+  if (usable) {
+    // Backward-error check on the SOLVED system: ||A x - b||_inf against
+    // ||A||_inf ||x||_inf n + ||b||_inf. This is scale-aware and does not
+    // reject an ill-conditioned but accurate solve.
+    double max_a = 0.0;
+    double max_x = 0.0;
+    for (int i = 0; i < n; ++i) {
+      max_x = std::max(max_x, std::fabs(sol_[static_cast<std::size_t>(i)]));
+      for (int j = 0; j < n; ++j) {
+        max_a = std::max(
+            max_a, std::fabs(kkt_orig_[static_cast<std::size_t>(i) * n_size +
+                                        static_cast<std::size_t>(j)]));
+      }
+    }
+    double max_r = 0.0;
+    for (int i = 0; i < n; ++i) {
+      double row = 0.0;
+      for (int j = 0; j < n; ++j) {
+        row += kkt_orig_[static_cast<std::size_t>(i) * n_size +
+                         static_cast<std::size_t>(j)] *
+               sol_[static_cast<std::size_t>(j)];
+      }
+      const double rhs = (i == k) ? 1.0 : 0.0;
+      max_r = std::max(max_r, std::fabs(row - rhs));
+    }
+    const double denom = max_a * max_x * static_cast<double>(n) + 1.0;
+    usable = max_r <= kKktBackwardTolerance * denom;
+  }
+  if (!usable) {
+    // Singular or inaccurate KKT solve: mix nothing. alpha = (1, 0, ..., 0)
+    // is the newest g(x) alone -- always a legal fixed-point step, never worse
+    // than not mixing.
+    std::fill(sol_.begin(), sol_.begin() + n_size, 0.0);
+    sol_[0] = 1.0;
   }
 
-  // x^{k+1} = sum_{a < k} alpha_a g(x_a), alpha from the first k entries.
+  // x^{k+1} = sum_{a < k} alpha_a g(x_{slot(a)}), alpha from the first k
+  // entries.
   for (int ax = 0; ax < d_; ++ax) {
     const std::size_t ad = static_cast<std::size_t>(ax);
-    std::vector<const double*> gp(k_size);
     for (std::size_t a = 0; a < k_size; ++a) {
-      gp[a] = hist_g_[a][ad].data();
+      gp_[a] =
+          hist_g_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]
+              .data();
     }
     double* ip = iterate[ad]->data();
     const std::size_t n_cells = iterate[ad]->size();
     for (std::size_t i = 0; i < n_cells; ++i) {
       double acc = 0.0;
       for (std::size_t a = 0; a < k_size; ++a) {
-        acc += sol[a] * gp[a][i];
+        acc += sol_[a] * gp_[a][i];
       }
       ip[i] = acc;
     }

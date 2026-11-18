@@ -9,7 +9,9 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include "alouette/core/Runtime.h"
+#include "alouette/core/Collective.h"
 #include "alouette/io/Checkpoint.h"
+#include "alouette/models/PhysicsIdentity.h"
 
 #include <mpi.h>
 
@@ -17,6 +19,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -231,6 +234,55 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 }
 
 StabilizedSemiImplicit::~StabilizedSemiImplicit() = default;
+
+SolverWorkload StabilizedSemiImplicit::workload_report() const {
+  SolverWorkload report;
+  const CheckpointIntegration integration = integration_metadata();
+  report.scheme = integration.scheme;
+  report.corrector_steps = integration.corrector_steps;
+  report.substeps = (substeps_ > 0) ? substeps_ : 1;
+  report.n_fields = n_fields();
+  report.derivative_dim = derivs_.dim;
+  report.needs_gradients = need_derivs_;
+  for (int a = 0; a < report.n_fields; ++a) {
+    if (model_->has_flux(a)) {
+      ++report.flux_fields;
+    }
+  }
+  report.global_cells = static_cast<std::size_t>(grid_.Nx) *
+                        static_cast<std::size_t>(grid_.Ny) *
+                        static_cast<std::size_t>(grid_.Nz);
+  // The constructor guarantees at least one field, and every field has the
+  // same extents; reading the first one is the actual allocation, not a
+  // re-derivation from the grid.
+  report.local_real_cells = u_.front().size();
+  report.local_spectral_modes = uhat_.front().size();
+  const std::size_t real_bytes =
+      report.local_real_cells * sizeof(double);
+  const std::size_t spectral_bytes =
+      report.local_spectral_modes * sizeof(std::complex<double>);
+  const std::size_t nf = static_cast<std::size_t>(report.n_fields);
+  report.state_real_bytes = 4 * nf * real_bytes;
+  report.state_spectral_bytes = 4 * nf * spectral_bytes;
+  report.shared_spectral_bytes = 2 * spectral_bytes;
+  report.derivative_bytes = (grad_.size() + lap_.size()) * real_bytes;
+  report.flux_bytes = flux_.size() * real_bytes;
+  report.scheme_history_bytes = scheme_history_bytes();
+
+  // One advance(): state forward, band-limited inverse, nonlinear forward,
+  // state inverse, plus the derivative and flux transforms the model asked
+  // for. A corrector iteration repeats the whole advance, so the per-step
+  // total multiplies by (1 + corrector_steps); step() multiplies by substeps.
+  report.state_forward = nf;
+  report.band_limit_inverse = nf;
+  report.nonlinear_forward = nf;
+  report.state_inverse = nf;
+  report.derivative_inverse =
+      need_derivs_ ? nf * static_cast<std::size_t>(derivs_.dim + 1) : 0;
+  report.flux_forward = static_cast<std::size_t>(report.flux_fields) *
+                        static_cast<std::size_t>(derivs_.dim);
+  return report;
+}
 
 ConstFields StabilizedSemiImplicit::ubl_view() const {
   ConstFields v;
@@ -628,10 +680,16 @@ double StabilizedSemiImplicit::lyapunov() const {
     }
   }
 
-  double bulk = 0.0;
-  double grad = 0.0;
-  MPI_Allreduce(&local_bulk, &bulk, 1, MPI_DOUBLE, MPI_SUM, comm);
-  MPI_Allreduce(&local_grad, &grad, 1, MPI_DOUBLE, MPI_SUM, comm);
+  // ONE packed reduction for the two independent scalars. MPI_SUM is applied
+  // per element, so each value is bitwise identical to the old separate
+  // reductions; the collective count drops from two to one. The local sums stay
+  // serial on purpose (a parallel reduction would change the last bits; the
+  // reproducibility policy is stated in the audit note).
+  double local[2] = {local_bulk, local_grad};
+  double global[2] = {0.0, 0.0};
+  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double bulk = global[0];
+  const double grad = global[1];
 
   const double dV = grid_.dx * grid_.dy * grid_.dz;
   const double cells =
@@ -646,11 +704,57 @@ void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
   for (std::size_t a = 0; a < u_.size(); ++a) {
     fields.push_back({"u" + std::to_string(a), &u_[a]});
   }
+  std::string physics;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    const std::string definition = model_->physics_definition();
+    physics = definition.empty() ? std::string{} :
+        canonical_physics_definition(definition);
+  });
+  // HDF5 attributes are global: never let rank-dependent model coefficients
+  // produce an apparently verified recovery point with one rank's metadata.
+  // Sanctioned opaque communicator boundary; mpi.h stays out of the public API.
+  MPI_Comm comm = mpi_comm_ ? reinterpret_cast<MPI_Comm>(mpi_comm_) : MPI_COMM_WORLD;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    if (physics.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error("checkpoint physics identity exceeds MPI count range");
+    }
+  });
+  int length = static_cast<int>(physics.size());
+  MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+  std::string root_physics;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity buffer", [&] {
+    root_physics = physics;
+    root_physics.resize(static_cast<std::size_t>(length));
+  });
+  MPI_Bcast(root_physics.data(), length, MPI_CHAR, 0, comm);
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    if (physics != root_physics) {
+      throw std::runtime_error("checkpoint physics identity differs between ranks");
+    }
+  });
   write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
-                   mpi_comm_);
+                   mpi_comm_, physics, integration_metadata());
 }
 
 void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
+  load_checkpoint(path, CheckpointRestartOptions{});
+}
+
+CheckpointIntegration StabilizedSemiImplicit::integration_metadata() const {
+  CheckpointIntegration data;
+  data.version = CheckpointIntegration::kCurrentVersion;
+  data.scheme = "stabilized_semi_implicit";
+  data.filter = dealias_ ? "legacy_two_thirds_v1" : "none";
+  data.dt = dt_;
+  data.substeps = substeps_;
+  data.history = "not_required";
+  return data;
+}
+
+void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
+
+CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
+    const std::string& path, const CheckpointRestartOptions& options) {
   std::vector<Field<double>*> fields;
   fields.reserve(u_.size());
   for (Field<double>& f : u_) {
@@ -658,13 +762,23 @@ void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
   }
   // The model-name check moved INSIDE read_checkpoint, where it runs on the
   // file's metadata BEFORE any dataset is read: a wrong-model file can no
-  // longer overwrite the live fields and then throw (audit F09 -- the check
-  // used to sit here, after the damage was done). Everything else about the
-  // call is unchanged.
-  const CheckpointInfo info =
+  // longer overwrite the live fields and then throw (audit F09). Physics
+  // definitions now also protect coefficient and field-semantics identity.
+  std::string physics;
+  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
+    const std::string definition = model_->physics_definition();
+    physics = definition.empty() ? std::string{} :
+        canonical_physics_definition(definition);
+  });
+  CheckpointInfo info =
       read_checkpoint(path, output_grid(grid_), fields, model_->name(),
-                      mpi_comm_);
+                      mpi_comm_, physics, integration_metadata(), options);
   time_ = info.time;
+  reset_checkpoint_history();
+  restart_info_ = info;
+  restart_options_ = options;
+  restart_path_ = path;
+  return info;
 }
 
 }  // namespace alouette

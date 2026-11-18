@@ -762,7 +762,9 @@ int worker_abm(const std::string& path) {
       s->save_checkpoint(path);
     }
     auto s = make();
-    s->load_checkpoint(path);
+    alouette::CheckpointRestartOptions options;
+    options.allow_history_reset = true;
+    s->load_checkpoint(path, options);
     for (int n = 0; n < kSteps - kHalf; ++n) s->step();
     return measure(*s);
   };

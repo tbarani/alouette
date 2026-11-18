@@ -76,7 +76,7 @@ and the MGIS tree — re-run after the port for the first time — is **249/249*
   **same-toolchain** contract: the IC/archive hashes move with FMA contraction
   (`-march` from the Kokkos target) and libm, so the byte comparison is enforced only
   under `ALOUETTE_MONOTONE_STRICT=1`; the portable invariants always run. See
-  `docs/evidence/pore_sloth_alignment/baseline/MANIFEST.md`. See the FFT gotchas below for the
+  `docs/evidence/validation_2026-11-16/REPORT.md`. See the FFT gotchas below for the
   heFFTe r2c input-clobber warning.
 
 - **The SLOTH multiscale coupling IS on this branch now**: merged from
@@ -156,8 +156,8 @@ and the MGIS tree — re-run after the port for the first time — is **249/249*
 
 Never claim the ≥1024-rank weak-scaling check or GPU support. There is no GPU here and only 4
 physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run is still
-capped at `min(Nx, Ny)` and a two-axis run cannot yet write `.pvti`
-(`docs/HEFFTE_LIMITATION.md`).
+capped at `min(Nx, Ny)`; a two-axis 3D run writes `.pvti` (two sequential face
+exchanges, pinned by `m2.pvti_multiaxis_np8`; `docs/HEFFTE_LIMITATION.md`).
 
 ### The two bugs that cost the most, and the pattern behind them
 
@@ -675,7 +675,9 @@ open versus closed.
   the backend's unnormalised forward transform). Verified exact, ratio 1.00000, on single
   periodic modes. The old generated `lyapunov` used a *periodic central difference*, which is
   O(dx²) and carried a wrap-around seam; that is gone, and with it the global gather
-  (`lyapunov()` is now one `MPI_Allreduce`, no O(N) copy). Consequence to remember: an exact
+  (`lyapunov()` is now one packed `MPI_Allreduce` of the bulk and gradient scalars, no
+  O(N) copy; the local sums remain serial so the last bits do not depend on the thread
+  count). Consequence to remember: an exact
   periodic gradient sees a seam for a non-periodic IC. PFHub BM1's IC is not periodic on
   [0,200]² (cos(0.105x) completes 3.34 periods), so its F0 is seam-dominated; the seam vanishes
   after one step, so F(t) is unaffected.
@@ -801,13 +803,12 @@ unbounded line: ~300 MB of text for 256³). Full evidence in `include/alouette/i
   this; the recorded `Source` must be a bare filename (VTK resolves it relative to the `.pvti`).
   Note the consequence: the piece files **overlap**, so anything that concatenates them
   double-counts the shared row.
-- **The writer REFUSES a two-axis decomposition.** It walks a linear rank chain and extends by
-  one layer along the single split axis; a two-axis piece needs the shared layer in both
-  directions *and* the corner element. Until that exchange is generalised, an `np > Nz` run
-  computes correctly but cannot be written to `.pvti`; it throws rather than emitting a mosaic
-  with a hole. The fix is two sequential face exchanges (extend in z, then in y; the corner
-  arrives with the second), with neighbours derived from the gathered box list rather than from
-  `rank ± 1`.
+- **The writer supports a two-axis decomposition.** It does two sequential face exchanges:
+  z first, then y; the y exchange carries the z halo, so the corner element arrives with the
+  second. Neighbours come from the gathered box list, not `rank ± 1`; a non-Cartesian box
+  list is refused rather than written with a hole. VTK requires the shared layer on every
+  split axis, so the pieces overlap in both y and z; concatenating them double-counts the
+  shared planes. Pinned by `m2.pvti_multiaxis_np8` (32x32x4, np=8, real VTK reader).
 - **`.vti` records the geometry at full precision** (`setprecision(17)`, like the payload). It
   used to use the default 6 digits, which put ~3e-7 relative error into `Spacing` while the field
   values stayed exact: invisible until something reconstructed coordinates.
@@ -1006,6 +1007,16 @@ Rules that cost time when missed:
 - **One array convention, `(Nz, Ny, Nx)`.** `field()` views, `set_field` inputs, `gather`
   results and checkpoint datasets all use it (C order). `gather` returns the global array
   on rank 0 and `None` elsewhere; the same global array goes into `set_field` on every rank.
+  For a scalable IC, `set_field_local(a, slab)` takes only this rank's `field(a)`-shaped
+  `(lnz, lny, lnx)` slab. Its index/shape validation and `gather`'s index/root-allocation
+  preflight are coordinated collectives: a rank-local error refuses on every rank instead
+  of stranding peers. `gather` still needs root's global-memory allocation.
+- **Workload preflight.** `solver.workload_report()` (C++ and Python) and
+  `phase_field_run --report`/`--report-only` print the source-derived solver-owned buffer
+  bytes and per-step transform counts. It is not a dry run: the solver has already
+  allocated those buffers. It excludes heFFTe workspace, MPI buffers, allocator overhead,
+  output/checkpoint staging and model-owned storage; see
+  `docs/DESIGN_WORKLOAD_REPORT.md`.
 - **`finalize()` is strict** (refuses while any Solver/OutputSeries/view is alive; drop
   them first). The atexit hook finalises only when nothing is live and warns otherwise.
   `init -> finalize -> init` after an OWNED teardown REFUSES with a clear exception
@@ -1053,6 +1064,14 @@ M4 and M5 contractually share, hence in `core/`. Design and the measured outcome
   the checks start noisy so a solve must FIND the answer, not start on it). λ⁰ defaults
   to the midpoint of the field's extremes (unconditionally stable for two phases;
   stability is free, Anderson buys speed, measured 6.78× vs the plain scheme).
+- **The history is circular and allocation-free in steady state.** The `m` slots are
+  allocated once; a step overwrites the oldest instead of shifting rows, and the dense
+  Gram/KKT scratch is preallocated. `Field<T>::total_allocations()` /
+  `live_allocations()` are process-wide instrumentation for the `anderson.history`
+  gate. The conditioning guard is a scale-aware backward-error check on the SOLVED
+  KKT system; a Gram rank floor at 1e-12 was measured to reject 6308 legitimate
+  high-contrast histories and destroy the acceleration. A singular solve or a
+  backward error above 1e-10 falls back to the newest entry.
 - **Two wave-number bookkeepings, stated separately**: the operator and λ* use PHYSICAL
   symbols (so the gradient and the effective conductivity come out in physical units);
   the stopping monitor (Willot's η₁, L2 form) uses PIXEL-UNIT symbols, so it is a
@@ -1558,8 +1577,10 @@ mean 0.70, band [3,5] on the 12.0-long 64^2 cell, clock_scale 1/128, n_sub 4, ca
 staleness 1.63664, RVE 2.58523, dt-ratio [1.7, 2.3], derived IN the artifact). The monotone
 chain is closed with no unpinned link: the alouette test's per-advance Lyapunov is non-increasing
 (20 GOLD lines, F 15.2109514714 -> 11.1669572011) and its trajectory is ARCHIVED (ALOUETTE-MONO-1,
-FNV 0x4170ce4ef95557a7), and `t.monotone_micro` memcmps the manager's every per-step field against
-it (327 680 values, 0 mismatches). The family is 11/11 (258.98 s at the G3-remediation commit;
+FNV 0x4170ce4ef95557a7; the byte comparison is same-toolchain only, see
+`docs/evidence/validation_2026-11-16/REPORT.md`), and `t.monotone_micro` memcmps the manager's
+every per-step field against it (327 680 values, 0 mismatches) when both sides share the
+toolchain. The family is 11/11 (258.98 s at the G3-remediation commit;
 262.3 s on the final `7bb2cbd`): the four T0 checks add `t.monotone_micro`, `t.rve` (gap 0.40832
 inside 2.58523, every sample under 0.10), `t.checkpoint` (bit-identical restarts at a cadence
 boundary, mid-cadence, np 1 and 4, and across a rank count, with three transactional refusals) and
