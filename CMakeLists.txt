@@ -305,6 +305,89 @@ if(ALOUETTE_WITH_MGIS)
   add_custom_target(alouette_behaviours ALL DEPENDS ${ALOUETTE_BEHAVIOUR_STAMPS})
 endif()
 
+# ---------------------------------------------------------------------------
+# The CUDA GPU path (2026-11-18; AGENTS.md "Build / test"). OFF by default --
+# recorded so a consistency-fixer does not flip it: the DEFAULT build must
+# stay host-only. On a GPU host the spack env carries kokkos +cuda, and a
+# +cuda Kokkos makes Kokkos::DefaultExecutionSpace = Cuda in every TU (the
+# enabled-backend fallback in Kokkos_Macros.hpp), so OFF is not a no-op: it
+# pins the default execution space back to the host through Kokkos' own
+# consumer override (defining exactly one KOKKOS_ENABLE_DEFAULT_DEVICE_TYPE_*
+# wins over that fallback). ON leaves the Kokkos default (Cuda) alone,
+# defines ALOUETTE_HAVE_GPU=1 for the frontends, requires CUDAToolkit plus a
+# +cuda Kokkos (loud errors, never a silent skip), and expects the build to
+# run through nvcc_wrapper -- configureAlouette.sh --gpu sets that as
+# CMAKE_CXX_COMPILER, because a TU with KOKKOS_LAMBDA device code cannot be
+# compiled by plain g++.
+option(ALOUETTE_WITH_GPU
+       "Build the CUDA GPU path (needs a +cuda Kokkos spack env and nvcc_wrapper)" OFF)
+
+# Inspect the found Kokkos' generated config header (it ships with the
+# install): does it have CUDA / OpenMP, and for which device arch?
+set(ALOUETTE_KOKKOS_HAS_CUDA FALSE)
+set(ALOUETTE_KOKKOS_HAS_OPENMP FALSE)
+set(ALOUETTE_GPU_ARCH_NAME "")
+foreach(_alouette_kokkos_target Kokkos::kokkos Kokkos::kokkoscore)
+  if(NOT TARGET ${_alouette_kokkos_target})
+    continue()
+  endif()
+  get_target_property(_alouette_kokkos_incs ${_alouette_kokkos_target}
+                       INTERFACE_INCLUDE_DIRECTORIES)
+  foreach(_inc IN LISTS _alouette_kokkos_incs)
+    if(EXISTS "${_inc}/KokkosCore_config.h")
+      file(STRINGS "${_inc}/KokkosCore_config.h" _alouette_kokkos_cfg
+           REGEX "^#define KOKKOS_(ENABLE_CUDA|ENABLE_OPENMP|ARCH_[A-Z0-9]+)([ \t]|$)")
+      foreach(_line IN LISTS _alouette_kokkos_cfg)
+        if(_line MATCHES "^#define KOKKOS_ENABLE_CUDA")
+          set(ALOUETTE_KOKKOS_HAS_CUDA TRUE)
+        elseif(_line MATCHES "^#define KOKKOS_ENABLE_OPENMP")
+          set(ALOUETTE_KOKKOS_HAS_OPENMP TRUE)
+        elseif(_line MATCHES "^#define KOKKOS_ARCH_([A-Z0-9]+)")
+          # Capture BEFORE the next MATCHES: a second MATCHES overwrites
+          # CMAKE_MATCH_1 (measured: "VOLTA70" came out as "VOLTA").
+          set(_arch_name "${CMAKE_MATCH_1}")
+          # Device arches only: the host arch (AVX512XEON, CASCADELAKE, ...)
+          # is not a GPU arch.
+          if(_arch_name MATCHES "^(KEPLER|MAXWELL|PASCAL|VOLTA|TURING|AMPERE|ADA|HOPPER|BLACKWELL)")
+            set(ALOUETTE_GPU_ARCH_NAME "${_arch_name}")
+          endif()
+        endif()
+      endforeach()
+    endif()
+  endforeach()
+endforeach()
+
+if(ALOUETTE_WITH_GPU)
+  if(NOT ALOUETTE_KOKKOS_HAS_CUDA)
+    message(FATAL_ERROR
+      "ALOUETTE_WITH_GPU=ON but the Kokkos found via CMAKE_PREFIX_PATH has no "
+      "KOKKOS_ENABLE_CUDA in its KokkosCore_config.h. Activate the GPU spack "
+      "env (spack.yaml: kokkos +cuda cuda_arch=70) and source envAlouette.sh "
+      "so the view comes first, or configure without --gpu.")
+  endif()
+  find_package(CUDAToolkit REQUIRED)
+  if(NOT CMAKE_CXX_COMPILER MATCHES "nvcc")
+    message(FATAL_ERROR
+      "ALOUETTE_WITH_GPU=ON needs CMAKE_CXX_COMPILER=nvcc_wrapper (a TU with "
+      "KOKKOS_LAMBDA device code cannot be compiled by plain g++). Configure "
+      "a FRESH dir with ./configureAlouette.sh build-gpu --gpu, which sets it "
+      "from the view.")
+  endif()
+  # No extra nvcc flags needed here: the Kokkos::kokkos target already exports
+  # --extended-lambda and -arch=sm_<N> from its own cuda_arch (measured in
+  # build-gpu's flags.make; adding a second -gencode makes nvcc error with
+  # "ARCH is being set twice").
+  set(ALOUETTE_HAVE_GPU TRUE)
+  message(STATUS
+    "GPU build: Kokkos device arch KOKKOS_ARCH_${ALOUETTE_GPU_ARCH_NAME}, "
+    "CUDAToolkit ${CUDAToolkit_VERSION}, compiler ${CMAKE_CXX_COMPILER}")
+else()
+  set(ALOUETTE_HAVE_GPU FALSE)
+  if(ALOUETTE_KOKKOS_HAS_CUDA AND ALOUETTE_KOKKOS_HAS_OPENMP)
+    set(ALOUETTE_PIN_HOST_EXEC_SPACE TRUE)
+  endif()
+endif()
+
 # Subdirectories -------------------------------------------------------------
 add_subdirectory(src)
 add_subdirectory(tests)

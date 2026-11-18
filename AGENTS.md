@@ -324,6 +324,31 @@ cmake --build build -j8
 cmake --build build --target run-ctest           # the DEFAULT suite run: 159 tests, ~12 min
 ```
 
+- **Configuring (2026-11-18): `./configureAlouette.sh`** wraps the above in one
+  command — it sources `envAlouette.sh <build-dir>` (spack activation,
+  view-first `CMAKE_PREFIX_PATH`, `PYTHONPATH`) and runs the cmake line with
+  the options plumbed: `./configureAlouette.sh` → `build/` host-only (default),
+  `./configureAlouette.sh build-gpu --gpu` → `build-gpu/` CUDA build,
+  `./configureAlouette.sh build-mgis --mgis` → the MGIS tree. Extra args after
+  `--` go to cmake verbatim; `ALOUETTE_BUILD_TYPE` sets the build type.
+- **The GPU option: `ALOUETTE_WITH_GPU`, default OFF** (root `CMakeLists.txt`,
+  next to `ALOUETTE_WITH_MGIS`). On a GPU host the env's Kokkos is `+cuda`,
+  which would make `Kokkos::DefaultExecutionSpace = Cuda` in every TU, so OFF
+  is NOT a no-op: the build then pins `KOKKOS_ENABLE_DEFAULT_DEVICE_TYPE_OPENMP`
+  (PUBLIC on `alouette_core`, so tests/examples/Python inherit it) — Kokkos'
+  own consumer override, which wins over the enabled-backend fallback — and the
+  default tree stays host-only (measured: with the pin,
+  `DefaultExecutionSpace=Kokkos::OpenMP`; without, `=Kokkos::Cuda`). ON defines
+  `ALOUETTE_HAVE_GPU=1` (INTERFACE), links `CUDA::cudart`, and requires
+  CUDAToolkit + a `+cuda` Kokkos (loud `FATAL_ERROR` otherwise). No extra nvcc
+  flags are added: the `Kokkos::kokkos` target already exports
+  `--extended-lambda` and `-arch=sm_<N>` from its own `cuda_arch` (a second
+  `-gencode` makes nvcc error "ARCH is being set twice", measured). ON requires
+  the build to run through `nvcc_wrapper` (which `--gpu` sets as
+  `CMAKE_CXX_COMPILER` — a TU with device lambdas cannot be compiled by plain
+  g++; the GPU tree must be a FRESH directory, CMake keeps the first compiler).
+  `build-gpu/` is gitignored.
+
 `run-ctest` is the two-phase default: the serial bulk runs on the detected
 **physical cores** (`ALOUETTE_CTEST_JOBS`, default `NUMBER_OF_PHYSICAL_CORES`,
 32 on the current host), then the `mpi`-labelled entries run sequentially by

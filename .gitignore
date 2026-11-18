@@ -1,5 +1,6 @@
 # build
 build/
+build-gpu/
 out/
 
 # the (now retired) standalone fission-gas stage tree
