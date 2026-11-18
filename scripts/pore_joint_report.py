@@ -14,7 +14,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import vtk
-from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+from vtk.util.numpy_support import vtk_to_numpy
+
+from pore_contour_metrics import contours, select_pore
 
 
 def frame(path):
@@ -38,57 +40,12 @@ def frame(path):
     return image.GetOrigin(), image.GetSpacing(), fields
 
 
-def contour(phi, origin, spacing, reflect=True):
+def contour(phi, origin, spacing, reflect=True, seed=None):
     """Reflect cell-centre samples (half-pore) or use a full-pore array as is."""
-    if reflect:
-        reflected = np.concatenate((phi, phi[:, ::-1]), axis=1)
-    else:
-        reflected = phi
-    low = reflected < .5
-    # Refuse the ambiguous marching-squares case rather than choose a hidden diagonal.
-    saddle = ((low[:-1, :-1] == low[1:, 1:]) &
-              (low[1:, :-1] == low[:-1, 1:]) &
-              (low[:-1, :-1] != low[:-1, 1:]))
-    if saddle.any():
-        raise ValueError("ambiguous saddle contour")
-    ny, nx = reflected.shape
-    image = vtk.vtkImageData()
-    image.SetDimensions(nx, ny, 1)
-    image.SetOrigin(*origin)
-    image.SetSpacing(*spacing)
-    values = numpy_to_vtk(reflected.ravel(), deep=True)
-    values.SetName("phi")
-    image.GetPointData().SetScalars(values)
-    extract = vtk.vtkContourFilter()
-    extract.SetInputData(image)
-    extract.SetValue(0, .5)
-    strip = vtk.vtkStripper()
-    strip.SetInputConnection(extract.GetOutputPort())
-    strip.Update()
-    poly = strip.GetOutput()
-    if poly.GetNumberOfLines() != 1:
-        raise ValueError("expected one closed connected pore")
-    ids = vtk.vtkIdList()
-    poly.GetLines().InitTraversal()
-    poly.GetLines().GetNextCell(ids)
-    xy = np.array([poly.GetPoint(ids.GetId(i))[:2] for i in range(ids.GetNumberOfIds())])
-    if len(xy) < 4 or np.linalg.norm(xy[0]-xy[-1]) > 1e-6*min(spacing[:2]):
-        raise ValueError("open pore contour")
-    # Shift before polygon arithmetic: avoids cancellation on translated micro-metre boxes.
-    shift = xy.mean(axis=0)
-    q = xy-shift
-    a, b = q[:-1], q[1:]
-    cross = a[:, 0]*b[:, 1]-b[:, 0]*a[:, 1]
-    signed_area = cross.sum()/2
-    centroid = ((a+b)*cross[:, None]).sum(axis=0)/(6*signed_area)+shift
-    area = abs(signed_area)
-    perimeter = np.linalg.norm(b-a, axis=1).sum()
-    width, height = np.ptp(xy, axis=0)
-    return {"area_m2": float(area), "centroid_x_m": float(centroid[0]),
-            "centroid_y_m": float(centroid[1]), "perimeter_m": float(perimeter),
-            "circularity": float(4*np.pi*area/perimeter**2),
-            "width_m": float(width), "height_m": float(height),
-            "width_over_height": float(width/height)}, xy
+    ny, nx = phi.shape
+    x = origin[0] + spacing[0] * np.arange(nx)
+    y = origin[1] + spacing[1] * np.arange(ny)
+    return select_pore(contours(phi, x, y, symmetry="cell" if reflect else None), seed=seed)
 
 
 def self_test():
@@ -120,13 +77,13 @@ def self_test():
     print("PASS reflected contour circles, translations, refinement and open-loop refusal")
 
 
-def report(directory, movie=False, reflect=True):
+def report(directory, movie=False, reflect=True, seed=None):
     """Write contour CSV/summary and optionally a compact animated contour GIF."""
     records = ET.parse(directory/"pore_bc.pvd").getroot().findall(".//DataSet")
     rows, curves = [], []
     for record in records:
         origin, spacing, fields = frame(directory/record.attrib["file"])
-        row, xy = contour(fields["phi"], origin, spacing, reflect=reflect)
+        row, xy = contour(fields["phi"], origin, spacing, reflect=reflect, seed=seed)
         row = {"time_s": float(record.attrib["timestep"]), **row}
         rows.append(row)
         curves.append(xy)
@@ -184,11 +141,13 @@ def main():
     parser.add_argument("--movie", action="store_true")
     parser.add_argument("--no-reflect", action="store_true",
                         help="full-pore frame; do not mirror across the right wall")
+    parser.add_argument("--seed", nargs=2, type=float, metavar=("X", "Y"),
+                        help="point in metres inside the tracked loop in every frame")
     args = parser.parse_args()
     if args.self_test:
         self_test()
     if args.directory:
-        report(args.directory, args.movie, reflect=not args.no_reflect)
+        report(args.directory, args.movie, reflect=not args.no_reflect, seed=args.seed)
 
 
 if __name__ == "__main__":

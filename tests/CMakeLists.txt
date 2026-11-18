@@ -2142,6 +2142,8 @@ set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
   FIXTURES_REQUIRED bc_pore_cli_mpi_out)
 
 if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
+  add_test(NAME bc.pore_contour_metrics
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_contour_metrics.py)
   add_test(NAME bc.initialization_local
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore_initialization.py

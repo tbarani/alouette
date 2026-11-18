@@ -497,6 +497,29 @@ analogue. Retain the evidence; do not restore the old radius behind the user.
 
 ### W07 — Replace shape proxies with a shared contour definition
 
+**Local slice implemented:** `scripts/pore_contour_metrics.py` accepts
+Cartesian sample coordinates, reflects a cell-centred or nodal half-domain,
+and returns one set of metrics per closed loop. It uses linear edge
+intersections and a bilinear saddle decider (`ac-bd` for the cyclic
+bottom-left, bottom-right, top-right, top-left corners, after subtracting
+the contour level). It refuses exact saddles and open or non-manifold loops.
+Enclosed-loop areas do not subtract holes; selecting a pore requires one
+loop or a seed lying in exactly one loop.
+
+`scripts/pore_joint_report.py` uses the shared extractor with its real VTK
+reader. For multiple pores, `--seed X Y` selects the loop containing a
+fixed point in metres at every frame. The CLI's thresholded area and diffuse
+centroid remain separate diagnostics, not contour measurements.
+
+`bc.pore_contour_metrics` checks full circles/ellipses and reflected
+cell-centred/nodal circles at four resolutions and three offsets, plus
+both saddle pairings, an exact saddle, open-loop refusal and explicit
+selection. At the 256-sample level the worst relative errors on these
+analytic fixtures are `9.66e-5` (area), `3.68e-5` (perimeter) and `2.53e-5`
+(circularity); these are fixture errors, not production uncertainty bounds.
+Reference-format adaptation and cross-code application still require a
+verified reference export; W07's cross-code exit is not yet met.
+
 **Proposed files**
 
 - `scripts/pore_contour_metrics.py`: analysis implementation shared by both
