@@ -154,10 +154,12 @@ and the MGIS tree — re-run after the port for the first time — is **249/249*
   `\brief`, `\author`), the public API is documented, and `doxygen Doxyfile` is warning-clean.
   `docs/README.md` maps which document is authoritative for what.
 
-Never claim the ≥1024-rank weak-scaling check or GPU support. There is no GPU here and only 4
-physical cores. The rank ceiling is no longer the 3D blocker it was, but a 2D run is still
-capped at `min(Nx, Ny)`; a two-axis 3D run writes `.pvti` (two sequential face
-exchanges, pinned by `m2.pvti_multiaxis_np8`; `docs/HEFFTE_LIMITATION.md`).
+Never claim the ≥1024-rank weak-scaling check or GPU support. GPU hardware is present on
+the current host (one Quadro GV100, measured 2026-11-18, see "Environment facts"), but the
+solver does not run on it yet — never claim GPU support. The rank ceiling is no longer the
+3D blocker it was, but a 2D run is still capped at `min(Nx, Ny)`; a two-axis 3D run writes
+`.pvti` (two sequential face exchanges, pinned by `m2.pvti_multiaxis_np8`;
+`docs/HEFFTE_LIMITATION.md`).
 
 ### The two bugs that cost the most, and the pattern behind them
 
@@ -216,14 +218,33 @@ this reason.
   reinstalled under `school_milano/spack` the same day; the old `.spack-env/view`
   symlinks pointed into the deleted store and were regenerated. Envs are created under
   `spack/var/spack/environments/`.
+ - **2026-11-18, the current host is `tb263902`** (the `/home/tommy/...` paths above describe
+   the original box): spack **1.2.2** is at `~/projects/spack` and **on PATH**
+   (`command -v spack`), so `envAlouette.sh` finds it without `ALOUETTE_SPACK_ROOT`.
+   Compilers detected: gcc 11.4.0 (default), gcc 12.3.0, clang 14. 24 physical cores
+   (48 logical, 2 sockets × 12 cores), 62 GB RAM, 169 GB free on `/home`. **GPU, measured
+   2026-11-18:** one NVIDIA **Quadro GV100** (compute capability 7.0 / sm_70, 32 GB) at
+   `0000:d5:00.0`, driver 580.173.02 (runs CUDA up to 13.0), `/dev/nvidia0` present
+   (`nvidia-smi`). The env (`spack.yaml`) now carries the GPU stack: `cuda@12.9.1`,
+   `openmpi@4.1 +cuda ^cuda@12.9.1`, `kokkos@4 +openmp +cuda +wrapper cuda_arch=70
+   ~rocm ~sycl`, `heffte@2.4.1 +fftw +cuda ~mkl ~rocm` (rationale in the `spack.yaml`
+   header: heffte +cuda refuses non-CUDA-aware MPI, and the openmpi@4.1 recipe declares
+   the cuda dependency only for @5, hence the explicit `^cuda`; kokkos +cuda with %gcc
+   requires `+wrapper`). Solver GPU support is still NOT implemented — with +cuda,
+   Kokkos' DefaultExecutionSpace is the CUDA backend, so the code-side milestone remains
+   the `Field` host-mirror rewrite.
 - **spack 1.0 YAML gotchas**, both of which cost time: a trailing colon makes a spec
   `{'cmake@3.28': None}` and fails schema validation. Write `- cmake@3.28`, no colon. Package
   names use hyphens (`nlohmann-json`, `py-sympy`) even though the repo directories are
   underscored.
-- `kokkos` variants are `+openmp ~cuda ~rocm ~sycl`. There is **no `hip` variant** (ROCm is
-  `rocm`). An invalid variant fails concretization, not just the build.
-- Verified concretizable: `cmake@3.28`, `openmpi@4.1`, `kokkos@4 +openmp`,
-  `fftw@3.3.10 +mpi +openmp`, `heffte@2.4.1 +fftw ~cuda ~mkl`, `hdf5@1.14 +mpi ~cxx ~fortran`,
+- `kokkos` variants in `spack.yaml` are `+openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl`
+  (GPU update 2026-11-18; before that `+openmp ~cuda ~rocm ~sycl`). With `+cuda` and `%gcc`
+  (not `%clang`/`+cmake_lang`), `+wrapper` (kokkos-nvcc-wrapper) is **required**. There is
+  **no `hip` variant** (ROCm is `rocm`). An invalid variant fails concretization, not just
+  the build.
+- Verified concretizable: `cmake@3.28`, `cuda@12.9.1`, `openmpi@4.1 +cuda ^cuda@12.9.1`,
+  `kokkos@4 +openmp +cuda +wrapper cuda_arch=70`, `fftw@3.3.10 +mpi +openmp`,
+  `heffte@2.4.1 +fftw +cuda ~mkl`, `hdf5@1.14 +mpi ~cxx ~fortran`,
   `tfel@master`, `mgis@master`, `nlohmann-json`, `py-sympy`. **`kokkos-fft` and `kokkos-kernels` are
   NOT in spack.** Use FetchContent if ever needed. HDF5 is required for the checkpoint; it
   ships no CMake config in the view, so `FindHDF5` locates it (`HDF5_PREFER_PARALLEL TRUE` →
