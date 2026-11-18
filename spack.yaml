@@ -19,6 +19,10 @@
 # the mgis recipe requires `tfel@master` when `mgis@master` (the generic-interface
 # ABI evolves in lockstep), so the two move together. `@5.1:` uses py-pybind11 for
 # the python bindings -- no boost -- so the extra build cost is TFEL itself.
+#
+# 2026-11-18 (GPU install, host tb263902): tfel/mgis are EXCLUDED for now -- MGIS
+# is not GPU-ready yet and nothing else in this env depends on them. To build a
+# build-mgis (ALOUETTE_WITH_MGIS=ON) tree on this host, uncomment the two lines.
 
 # GPU (2026-11-18, host tb263902): one NVIDIA Quadro GV100 at 0000:d5:00.0
 # (sm_70 / volta70, 32 GB, driver 580.173.02, which runs CUDA up to 13.0;
@@ -42,8 +46,8 @@ spack:
   - fftw@3.3.10 +mpi +openmp
   - heffte@2.4.1 +fftw +cuda ~mkl ~rocm
   - hdf5@1.14 +mpi ~cxx ~fortran
-  - tfel@master
-  - mgis@master
+  # - tfel@master   # excluded 2026-11-18: MGIS not GPU-ready (see above)
+  # - mgis@master
   - nlohmann-json
   - py-sympy
   - py-pybind11@3

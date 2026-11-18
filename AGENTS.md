@@ -259,7 +259,10 @@ this reason.
   `CMAKE_PREFIX_PATH` view-first.
 - **`tfel` / `mgis` are pinned to the DEVELOPMENT BRANCHES** (user direction, 2026-10-16;
   the spack recipe's `mgis@master -> tfel@master` lockstep is why they move together; the
-  old `tfel@5.1.0`/`mgis@3.1.0` pair is uninstalled). Measured: `mfront` reports
+  old `tfel@5.1.0`/`mgis@3.1.0` pair is uninstalled). **2026-11-18: both are commented
+  out of `spack.yaml` on this host** — MGIS is not GPU-ready yet, so the GPU env skips
+  them (nothing else depends on them); uncomment the two lines to build a `build-mgis`
+  (`ALOUETTE_WITH_MGIS=ON`) tree here. Measured: `mfront` reports
   **5.2.0-dev (git `ff0959ece`)**; building tfel master took 11m33s here. The view's MGIS
   CMake config lives at **`share/mgis/cmake/`** (NOT `lib/cmake/`) and needs an explicit
   hint. The directory is `mgis`, the package is `MFrontGenericInterface`, so CMake's
