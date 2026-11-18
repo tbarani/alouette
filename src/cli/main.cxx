@@ -223,6 +223,8 @@ int fission_gas_run_main(int argc, char** argv);
 // The pore-migration driver follows the same pattern
 // (cli/pore_migration_run.cxx, docs/DESIGN_PORE_MIGRATION.md section 10, M-c).
 int pore_migration_run_main(int argc, char** argv);
+// The mixed-boundary pore driver (cli/boundary_pore_run.cxx, BC step 8).
+int boundary_pore_run_main(int argc, char** argv);
 void fission_gas_run_help();
 void pore_migration_run_help();
 
@@ -238,7 +240,8 @@ void pore_migration_run_help();
 int main(int argc, char** argv) {
   const std::string command_name = argc > 1 ? argv[1] : "";
   const bool known_command = command_name == "phase_field_run" ||
-      command_name == "fission_gas_run" || command_name == "pore_migration_run";
+      command_name == "fission_gas_run" || command_name == "pore_migration_run" ||
+      command_name == "boundary_pore_run";
   if (argc == 1 || (argc == 2 && (command_name == "--help" || command_name == "-h"))) {
     usage(stdout);
     return 0;

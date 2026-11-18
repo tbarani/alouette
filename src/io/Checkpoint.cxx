@@ -610,7 +610,8 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                void* mpi_comm,
                                const std::string& expected_physics,
                                const CheckpointIntegration& expected_integration,
-                               const CheckpointRestartOptions& options) {
+                               const CheckpointRestartOptions& options,
+                               const std::string& compatible_model) {
   MPI_Comm comm = as_comm(mpi_comm);
   // Sanctioned opaque MPI boundary, including the nullptr -> WORLD fallback.
   void* const opaque_comm = reinterpret_cast<void*>(comm);

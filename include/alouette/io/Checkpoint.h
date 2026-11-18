@@ -134,6 +134,10 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
  * \param expected_integration Caller numerical configuration; version zero opts out.
  * \param options Explicit permissions for timestep changes, omitted history and
  *                missing legacy numerical metadata. Scheme/filter mismatches never pass.
+ * \param compatible_model Optional exact historical model identity accepted as an
+ *                         alias of `expected_model` (or empty for no alias); kept as
+ *                         the LAST parameter so a six-argument call still binds to
+ *                         `expected_physics`, never silently to the alias.
  * \return The metadata the file carried: extents, domain lengths, time, model
  *         name, field names and numerical settings, plus accepted-change flags.
  * \throws std::invalid_argument If `fields` is empty.
@@ -149,21 +153,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                void* mpi_comm,
                                const std::string& expected_physics = {},
                                const CheckpointIntegration& expected_integration = {},
-                               const CheckpointRestartOptions& options = {});
-
-/**
- * \brief Read a checkpoint with one explicitly compatible historical model identity.
- * \param path File to read.
- * \param grid The solver's decomposition.
- * \param fields This rank's local fields to fill transactionally.
- * \param expected_model Current model identity.
- * \param mpi_comm Opaque communicator, or nullptr for MPI_COMM_WORLD.
- * \param compatible_model Exact historical identity, or empty for no alias.
- * \return The metadata the file carried, including the original identity.
- */
-CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
-                               const std::vector<Field<double>*>& fields,
-                               const std::string& expected_model, void* mpi_comm,
-                               const std::string& compatible_model);
+                               const CheckpointRestartOptions& options = {},
+                               const std::string& compatible_model = {});
 
 }  // namespace alouette

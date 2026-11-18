@@ -98,10 +98,13 @@ void load_boundary_pore_checkpoint(time::BoundaryPoreSolver& solver,
       s.schur_max_iter == kOriginalSchurMaxIter && s.schur_rtol == kOriginalSchurRtol) {
     compatible_model = checkpoint_identity(solver, false);
   }
+  // The historical-identity alias is passed LAST so the call cannot bind to
+  // `expected_physics`: this checkpoint carries a name-style identity, not a
+  // canonical physics definition, so `expected_physics` stays empty (opt-out).
   const CheckpointInfo info =
       read_checkpoint(path, g, fields,
-                      boundary_pore_checkpoint_identity(solver), mpi_comm,
-                      compatible_model);
+                      boundary_pore_checkpoint_identity(solver), mpi_comm, {},
+                      {}, {}, compatible_model);
   st.time = info.time;
   solver.restore_state(st);
 }
