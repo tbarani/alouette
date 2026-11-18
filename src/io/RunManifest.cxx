@@ -106,7 +106,7 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   constexpr int kRankValues = 10;
   const std::array<int, kRankValues> local = {
       local_x0(), local_y0(), local_z0(), u_[0].extent(0), u_[0].extent(1), u_[0].extent(2),
-      snx(), sny(), snz(), Kokkos::DefaultExecutionSpace().concurrency()};
+      snx(), sny(), snz(), Kokkos::DefaultHostExecutionSpace().concurrency()};
   std::vector<int> layouts;
   core::collective_guard(mpi_comm_, "run manifest layouts", [&] {
     layouts.resize(static_cast<std::size_t>(size) * kRankValues);
@@ -126,7 +126,7 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
     }
     manifest["runtime"] = {{"mpi_size", size},
         {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},
-        {"execution_space", Kokkos::DefaultExecutionSpace::name()}, {"ranks", ranks}};
+        {"execution_space", Kokkos::DefaultHostExecutionSpace::name()}, {"ranks", ranks}};
     result = manifest.dump(2) + "\n";
   });
   // MPI library strings may be rank-local. Return the root's complete report

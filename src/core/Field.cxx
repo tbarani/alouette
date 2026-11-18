@@ -82,13 +82,12 @@ struct FieldImpl {
 
 namespace {
 
-// Map a scalar type T to the Kokkos view that stores it.
+// Ordinary public Fields are host-resident irrespective of compiled device
+// capability. Device storage will require explicit residency selection.
+// A flat View makes the x-fastest offset independent of backend layout defaults.
 template <typename T>
-struct ViewFor;
-
-template <>
-struct ViewFor<double> {
-  using view_type = Kokkos::View<double***>;
+struct ViewFor {
+  using view_type = Kokkos::View<T*, Kokkos::HostSpace>;
 
   // True when the host may dereference the backing store directly.
   static constexpr bool host_accessible =
@@ -97,25 +96,12 @@ struct ViewFor<double> {
 
   static void* make(std::shared_ptr<void>& owner, const std::string& name,
                     int Nx, int Ny, int Nz) {
-    auto v = std::make_shared<view_type>(name, Nx, Ny, Nz);
-    owner = std::static_pointer_cast<void>(v);
-    return v->data();
-  }
-};
-
-// Kokkos::complex<double> is layout-compatible with std::complex<double>
-// (two doubles), which is what heFFTe expects on the FFT call sites.
-template <>
-struct ViewFor<std::complex<double>> {
-  using view_type = Kokkos::View<Kokkos::complex<double>***>;
-
-  static constexpr bool host_accessible =
-      Kokkos::SpaceAccessibility<Kokkos::HostSpace,
-                                 typename view_type::memory_space>::accessible;
-
-  static void* make(std::shared_ptr<void>& owner, const std::string& name,
-                    int Nx, int Ny, int Nz) {
-    auto v = std::make_shared<view_type>(name, Nx, Ny, Nz);
+    const auto count = static_cast<std::size_t>(Nx) *
+                       static_cast<std::size_t>(Ny) *
+                       static_cast<std::size_t>(Nz);
+    // Host complex storage owns actual std::complex objects, rather than
+    // aliasing Kokkos::complex objects through a different pointer type.
+    auto v = std::make_shared<view_type>(name, count);
     owner = std::static_pointer_cast<void>(v);
     return v->data();
   }
@@ -123,9 +109,8 @@ struct ViewFor<std::complex<double>> {
 
 template <typename T>
 std::size_t linear_index(int Nx, int Ny, int i, int j, int k) {
-  // Kokkos default layout for a host CPU build is LayoutLeft: axis 0 is the
-  // fast (contiguous) index, i.e. offset = i + Nx*(j + Ny*k). For Nz == 1
-  // this is i + Nx*j, exactly the M0/M1 2D layout.
+  // The flat allocation has explicit x-fastest indexing. For Nz == 1 this is
+  // i + Nx*j, exactly the M0/M1 2D layout.
   return static_cast<std::size_t>(i) +
          static_cast<std::size_t>(Nx) *
              (static_cast<std::size_t>(j) +

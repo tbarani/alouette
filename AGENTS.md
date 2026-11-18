@@ -332,22 +332,26 @@ cmake --build build --target run-ctest           # the DEFAULT suite run: 159 te
   `./configureAlouette.sh build-mgis --mgis` → the MGIS tree. Extra args after
   `--` go to cmake verbatim; `ALOUETTE_BUILD_TYPE` sets the build type.
 - **The GPU option: `ALOUETTE_WITH_GPU`, default OFF** (root `CMakeLists.txt`,
-  next to `ALOUETTE_WITH_MGIS`). On a GPU host the env's Kokkos is `+cuda`,
-  which would make `Kokkos::DefaultExecutionSpace = Cuda` in every TU, so OFF
-  is NOT a no-op: the build then pins `KOKKOS_ENABLE_DEFAULT_DEVICE_TYPE_OPENMP`
-  (PUBLIC on `alouette_core`, so tests/examples/Python inherit it) — Kokkos'
-  own consumer override, which wins over the enabled-backend fallback — and the
-  default tree stays host-only (measured: with the pin,
-  `DefaultExecutionSpace=Kokkos::OpenMP`; without, `=Kokkos::Cuda`). ON defines
-  `ALOUETTE_HAVE_GPU=1` (INTERFACE), links `CUDA::cudart`, and requires
+  next to `ALOUETTE_WITH_MGIS`). **M7 G0 follow-up, 2026-11-18:** ordinary
+  Fields now explicitly own flat HostSpace storage, and host loops/manifests
+  explicitly use DefaultHostExecutionSpace. The temporary global
+  `KOKKOS_ENABLE_DEFAULT_DEVICE_TYPE_OPENMP` override has been removed; compiling
+  GPU capability must not silently move existing solver fields to CUDA.
+  ON defines `ALOUETTE_HAVE_GPU=1` (PUBLIC), links `CUDA::cudart`, and requires
   CUDAToolkit + a `+cuda` Kokkos (loud `FATAL_ERROR` otherwise). No extra nvcc
   flags are added: the `Kokkos::kokkos` target already exports
   `--extended-lambda` and `-arch=sm_<N>` from its own `cuda_arch` (a second
-  `-gencode` makes nvcc error "ARCH is being set twice", measured). ON requires
-  the build to run through `nvcc_wrapper` (which `--gpu` sets as
-  `CMAKE_CXX_COMPILER` — a TU with device lambdas cannot be compiled by plain
-  g++; the GPU tree must be a FRESH directory, CMake keeps the first compiler).
-  `build-gpu/` is gitignored.
+  `-gencode` makes nvcc error "ARCH is being set twice", measured). ON compile-tests
+  an actual CUDA kernel through the effective compiler/launcher; `--gpu` selects
+  `nvcc_wrapper` explicitly. The GPU tree must be a FRESH directory when changing
+  compilers. Build-tree CUDA runtime search paths propagate to core consumers.
+  CUDA-enabled Kokkos can launch nvcc even for an OFF build, so pybind11's optional
+  LTO extras are disabled with that dependency (duplicate `fatbinData` link failure).
+  **Host computation is not CUDA-independent deployment:** hiding CUDA devices
+  makes this env's Kokkos initialization abort even with the option OFF. Use a
+  separate CPU-only dependency environment for a GPU-independent binary.
+  `gpu.runtime_smoke` and `gpu.host_default` qualify dependency execution and host
+  defaults, not a GPU solver. `build-gpu/` is gitignored.
 
 `run-ctest` is the two-phase default: the serial bulk runs on the detected
 **physical cores** (`ALOUETTE_CTEST_JOBS`, default `NUMBER_OF_PHYSICAL_CORES`,
@@ -659,10 +663,12 @@ open versus closed.
 - **`host(i,j)` is the 2D form and THROWS on a field with `Nz > 1`.** It would otherwise
   silently address the `k = 0` plane, which is a wrong answer and not a crash. Use
   `host(i,j,k)` for anything 3D. Pinned by `field.access_contract`.
-- **`Field` has no host mirror.** `host()` hand-computes a `LayoutLeft` offset and `data()` is a
-  *device* pointer on a device build, so the GPU milestone is a `Field` rewrite, not a backend
-  switch. `host()` refuses non-host-accessible storage rather than dereferencing device memory.
-  Contract in `include/alouette/core/Field.h`.
+- **`Field` currently owns explicit host storage, even in a CUDA-capable build.**
+  It uses a flat HostSpace View with x-fastest indexing, not an execution-space-dependent
+  layout. Host complex Fields own actual `std::complex<double>` objects. There is no
+  device residency or mirror yet: the next storage milestone requires explicit residency,
+  guarded access and coherence, not a global allocation flip. `host()` retains its
+  non-host-storage refusal contract. See `docs/DESIGN_M7_GPU.md`.
 
 ## M2 MPI / pencil gotchas (measured; each one cost real time)
 

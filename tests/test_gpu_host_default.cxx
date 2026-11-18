@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file test_gpu_host_default.cxx
+ * \brief Verify host field ownership and solver defaults in a CUDA-capable build.
+ * \author Tommaso Barani
+ */
+#include "alouette/core/Field.h"
+#include "alouette/core/Runtime.h"
+#include "alouette/time/StabilizedSemiImplicit.h"
+#include "free_energy_registry.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+namespace {
+void require(const bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+template <class T>
+T value_at(const int i, const int j, const int k) {
+  const double code = i + 10 * j + 100 * k;
+  if constexpr (std::is_same_v<T, std::complex<double>>) {
+    return {code, -2.0 * code - 0.25};
+  } else {
+    return code;
+  }
+}
+
+template <class T>
+void check_field(const int nz) {
+  using alouette::Field;
+  const auto live_before = Field<T>::live_allocations();
+  {
+    Field<T> field("host_default", 7, 5, nz);
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < 5; ++j) {
+        for (int i = 0; i < 7; ++i) {
+          field.host(i, j, k) = value_at<T>(i, j, k);
+        }
+      }
+    }
+    const Field<T>& original = field;
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < 5; ++j) {
+        for (int i = 0; i < 7; ++i) {
+          require(original.data()[i + 7 * (j + 5 * k)] ==
+                      value_at<T>(i, j, k),
+                  "asymmetric x-fastest host layout changed");
+        }
+      }
+    }
+    Field<T> copy(original);
+    require(copy.host_data() != original.host_data(), "copy aliases source");
+    copy.host(0, 0, 0) = T(-1);
+    require(original.host(0, 0, 0) == value_at<T>(0, 0, 0), "copy changed source");
+    const auto allocations = Field<T>::total_allocations();
+    // Indirect self-assignment exercises the runtime path without compiler
+    // self-assignment diagnostics.
+    const Field<T>* same = &copy;
+    copy = *same;
+    require(Field<T>::total_allocations() == allocations,
+            "self-assignment allocated storage");
+    const T* pointer = copy.host_data();
+    Field<T> moved(std::move(copy));
+    require(moved.host_data() == pointer, "move did not transfer ownership");
+    require(Field<T>::total_allocations() == allocations, "move allocated storage");
+    Field<T> assigned("assigned", 1, 1);
+    assigned = original;
+    require(assigned.shape3() == original.shape3() &&
+                assigned.host(6, 4, nz - 1) == value_at<T>(6, 4, nz - 1),
+            "copy assignment lost shape/content");
+    Field<T> empty("empty", 7, 0, nz);
+    require(empty.size() == 0 && empty.extent(1) == 0, "empty field contract changed");
+    bool refused = false;
+    try {
+      Field<T> invalid("negative", 7, -1, nz);
+    } catch (const std::invalid_argument&) {
+      refused = true;
+    }
+    require(refused, "negative extent was accepted");
+  }
+  require(Field<T>::live_allocations() == live_before, "host field storage leaked");
+}
+
+void check_solver(const int nz, const alouette::FftKind kind) {
+  using namespace alouette;
+  constexpr double kInitial = 0.3;
+  constexpr double kConstantTolerance = 1e-14;
+  auto model = generated::make_model("spinodal_ch");
+  const SpectralGrid grid(8, 6, nz, 8.0, 6.0, 4.0);
+  StabilizedSemiImplicit solver(grid, *model, 0.01, nullptr, kind);
+  auto& field = solver.field(0);
+  for (std::size_t i = 0; i < field.size(); ++i) {
+    field.host_data()[i] = kInitial;
+  }
+  solver.step();
+  for (std::size_t i = 0; i < field.size(); ++i) {
+    require(std::abs(field.host_data()[i] - kInitial) <= kConstantTolerance,
+            "default host solver changed uniform conserved state");
+  }
+  const auto manifest = nlohmann::json::parse(solver.run_manifest());
+  const auto space = manifest["runtime"]["execution_space"].get<std::string>();
+  require(space == "OpenMP" || space == "Serial" || space == "Threads",
+          "default host solver is advertised as a device execution space");
+  require(manifest["fft"]["implementation"] == "heffte_fftw",
+          "default FFT backend changed");
+}
+}  // namespace
+
+/**
+ * \brief Exercise public host APIs with the GPU build option enabled.
+ * \param argc Arguments forwarded to Runtime.
+ * \param argv Arguments forwarded to Runtime.
+ * \return Zero on correct storage, solver results and execution provenance.
+ */
+int main(int argc, char** argv) {
+  bool initialized = false;
+  int result = EXIT_SUCCESS;
+  try {
+    alouette::Runtime::init(argc, argv);
+    initialized = true;
+    for (const int nz : {1, 3}) {
+      check_field<double>(nz);
+      check_field<std::complex<double>>(nz);
+      check_solver(nz, alouette::FftKind::C2C);
+      check_solver(nz, alouette::FftKind::R2C);
+    }
+    std::cout << "PASS host storage/solver defaults in "
+#ifdef ALOUETTE_HAVE_GPU
+                 "CUDA-capable"
+#else
+                 "Host"
+#endif
+                 " build\n";
+  } catch (const std::exception& error) {
+    std::cerr << "FAIL host default: " << error.what() << '\n';
+    result = EXIT_FAILURE;
+  }
+  if (initialized) alouette::Runtime::finalize();
+  return result;
+}

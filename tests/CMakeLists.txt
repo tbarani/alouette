@@ -27,6 +27,10 @@ if(ALOUETTE_WITH_GPU)
   set_tests_properties(gpu.runtime_smoke PROPERTIES
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
     ENVIRONMENT "OMP_NUM_THREADS=1")
+  add_test(NAME gpu.host_default COMMAND test_gpu_host_default)
+  set_tests_properties(gpu.host_default PROPERTIES
+    TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
 add_executable(test_fft_roundtrip
@@ -412,6 +416,19 @@ set_tests_properties(io.verify_vti_script PROPERTIES TIMEOUT 300
 # Release build that is actually tested.
 add_executable(test_field_contract test_field_contract.cxx)
 target_link_libraries(test_field_contract PRIVATE alouette_core)
+add_executable(test_gpu_host_default test_gpu_host_default.cxx)
+target_link_libraries(test_gpu_host_default PRIVATE alouette_core)
+add_dependencies(test_gpu_host_default alouette_core)
+add_test(NAME runtime.host_default COMMAND test_gpu_host_default)
+set_tests_properties(runtime.host_default PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_WITH_GPU)
+  set_property(TARGET test_field_contract APPEND PROPERTY
+    BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  set_property(TARGET test_gpu_host_default APPEND PROPERTY
+    BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  set_tests_properties(runtime.host_default PROPERTIES RESOURCE_LOCK alouette_gpu)
+endif()
 add_dependencies(test_field_contract alouette_core)
 add_test(NAME field.access_contract COMMAND test_field_contract)
 set_tests_properties(field.access_contract PROPERTIES TIMEOUT 60)

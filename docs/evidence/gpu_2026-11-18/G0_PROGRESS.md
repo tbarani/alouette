@@ -6,8 +6,8 @@
 
 The existing draft `DESIGN_M7_GPU.md`, its index entry and M7 status amendment
 were present before the implementation branch was created. No user work was
-discarded. Field residency, numerical operators and solver execution have not
-been ported.
+discarded. Ordinary host storage has been made explicit; device residency,
+numerical operators and GPU solver execution have not been ported.
 
 ## Hardware and dependency identity
 
@@ -76,6 +76,66 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 build-gpu/tests/test_gpu_runtime_smoke
 
 Observed exit **1**, `cudaGetDeviceCount: no CUDA-capable device is detected`.
 
+## Follow-up after commit `725e850`
+
+The initial qualification/timing work was committed as `725e850`. Subsequent
+G0 host-default qualification reproduced another pre-fix failure:
+
+```bash
+source envAlouette.sh build-gpu
+cmake --build build-gpu --target test_field_contract -j8
+ctest --test-dir build-gpu -R '^gpu.host_default$' -V
+```
+
+At that point the gate reused `test_field_contract`. It **aborted** because
+default Fields in a GPU-enabled build were allocated in CUDA memory and
+`host()` correctly refused them. The test was subsequently expanded into its
+own executable, covering asymmetric 2D/3D real/complex storage, copies, moves,
+allocation lifetime, invalid/empty extents, default CH stepping, both FFT kinds
+and execution provenance.
+
+Fixes:
+
+- Ordinary Fields now allocate flat `Kokkos::HostSpace` Views, independent of
+  Kokkos' default execution space. Host complex Fields own actual
+  `std::complex<double>` objects. Explicit CUDA residency remains future work.
+- Removed the global default-execution-type override from option OFF.
+- Run manifests report `DefaultHostExecutionSpace`, the actual current solver
+  execution, rather than the package's `DefaultExecutionSpace` (CUDA).
+- The smoke-only runtime rpath fix was insufficient for other CUDA build
+  executables: seven broader checks initially failed to load `libcudart.so.12`.
+  Build-tree runtime paths now propagate through core's target-scoped PUBLIC
+  link options on UNIX. This does not claim an installed-package deployment fix.
+
+After the fixes, the following selection passed **11/11**, 19.73 s total,
+in `build-gpu` with one OMP thread:
+
+`gpu.runtime_smoke`, `gpu.host_default`, `runtime.host_default`,
+`io.run_manifest`, `test_ch_mass_conservation`, `test_abm`,
+`docs.doxygen_clean`, `m3.coupling`, `thermal.phase_field`,
+`fission_gas.gates`, `t.monotone_schedule`.
+
+The earlier three-test selection (`gpu.runtime_smoke`, `gpu.host_default`,
+`field.access_contract`) also passed 3/3 after the host-storage fix.
+These remain **host solver** regression results inside a CUDA-capable binary,
+not GPU physics results. Existing nvcc architecture-deprecation, overloaded
+virtual and unused-entity warnings were observed; do not call this a
+warning-clean CUDA build.
+
+After the final test-source/documentation cleanup, rebuilt the host-default
+target and reran `gpu.host_default`, `runtime.host_default` and
+`docs.doxygen_clean`: **3/3 passed**, 4.38 s total. A direct host-default run with
+`LD_LIBRARY_PATH` removed also passed, confirming that this executable does not
+depend on an activation-time loader-path workaround.
+
+A subprocess with CUDA devices hidden was also tried against the Host-selected
+`build/tests/test_field_contract` binary (before the storage follow-up).
+It terminated with signal 6 in Kokkos initialization:
+`cudaGetDeviceCount ... cudaErrorNoDevice`. Core dumps were disabled for that
+negative experiment. This establishes the CUDA-enabled dependency runtime's
+visible-device requirement even with alouette's GPU option OFF; it does not
+establish CUDA-independent Host deployment.
+
 ## Open gates
 
 - Complete Host build succeeded, including Python, after the two compiler/link
@@ -87,8 +147,8 @@ Observed exit **1**, `cudaGetDeviceCount: no CUDA-capable device is detected`.
 - CPU-only dependency configure/build, CUDA-required refusal against CPU-only
   packages, and full four-way configuration matrix.
 - Configure-script contract tests and fixes.
-- Explicit Host execution/storage in CUDA-enabled solver builds; the old
-  default-execution-space pin remains temporarily in place for option OFF.
+- Full Host-selected suite after the explicit-storage/default-pin changes;
+  targeted CUDA-capable Host checks are green as listed above.
 - Runtime embedding/device mapping, sanitizer qualification and host-default
   test in a GPU-capable binary.
 - G1 and all subsequent solver/model/FFT stages.

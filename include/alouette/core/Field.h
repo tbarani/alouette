@@ -28,6 +28,8 @@ struct FieldImpl;  // opaque; defined in Field.cxx
  * Movable and deep-copyable. The element type is restricted to the two types
  * the FFT layer can carry, which is enforced by explicit instantiation in
  * Field.cxx rather than by a static assertion.
+ * Storage is explicitly host-resident, including CUDA-capable builds; compiling
+ * device support must not change legacy field ownership or pointer semantics.
  *
  * \tparam T Element type: `double` or `std::complex<double>`.
  */
@@ -76,7 +78,7 @@ class Field {
   Field& operator=(const Field&);
 
   /**
-   * \brief Element access on the host mirror, 2D form.
+   * \brief Element access on host storage, 2D form.
    *
    * Row-major usage is `for k: for j: for i: host(i, j, k)` (i is the
    * fast/contiguous axis).
@@ -95,7 +97,7 @@ class Field {
   const T& host(int i, int j) const;
 
   /**
-   * \brief Element access on the host mirror, 3D form.
+   * \brief Element access on host storage, 3D form.
    * \param i Index along the fast axis.
    * \param j Index along the middle axis.
    * \param k Index along the slow axis.
@@ -106,9 +108,9 @@ class Field {
   /// \copydoc host(int,int,int)
   const T& host(int i, int j, int k) const;
 
-  /// Mirror to the host. No-op on a CPU build (see the contract above).
+   /// Synchronization compatibility hook; current host storage needs no copy.
   void sync_host();
-  /// Mirror to the device. No-op on a CPU build (see the contract above).
+   /// Synchronization compatibility hook; does not migrate storage to CUDA.
   void sync_device();
 
   /**
@@ -123,7 +125,7 @@ class Field {
    * \brief Raw contiguous storage.
    *
    * \warning Implementation detail: use only for FFT plumbing and I/O inside
-   *          `alouette::*`. On a device build this is a device pointer.
+   *          `alouette::*`. Current ordinary Fields always own host memory.
    * \return Pointer to the first element.
    */
   T* data();
@@ -135,13 +137,9 @@ class Field {
    *
    * This is the safe, host-mirror-only counterpart of data(). It applies the
    * same refusal host() does (`check_host_accessible`), so it can never hand
-   * out a device pointer. The M8 Python binding uses it to expose this rank's
-   * slab to numpy as a zero-copy view: written against data() it would work on
-   * this CPU build and then silently leak a device pointer on the M7 build,
-   * whereas against host_data() a device build throws and the binding reports
-   * a clear error. On this CPU build the guard does not fire and host_data()
-   * is exactly data(); the refusal path is not exercised here because there is
-   * no GPU on this box.
+   * out a device pointer. The M8 Python binding uses it for live zero-copy
+   * views. CUDA-capable builds retain host storage by default; a future
+   * explicit device residency must preserve this accessor's refusal contract.
    *
    * \return Pointer to the first element, valid on the host.
    * \throws std::logic_error If the storage is not host-accessible.

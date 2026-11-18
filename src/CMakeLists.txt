@@ -125,17 +125,18 @@ endif()
 # The GPU gate (root CMakeLists, ALOUETTE_WITH_GPU). ON: ALOUETTE_HAVE_GPU=1 is
 # a PUBLIC capability define for both implementation and consumers;
 # this does not imply a device-ready solver. cudart is PUBLIC because
-# device code is instantiated in consumer TUs. OFF against a +cuda Kokkos:
-# pin the default execution space to the host, PUBLIC so tests, examples and
-# the Python module compile with the same default as the library -- without
-# this, Kokkos' fallback would make DefaultExecutionSpace = Cuda in every TU
-# of the DEFAULT build on a GPU host.
+# device code is instantiated in consumer TUs. Host storage/execution is explicit
+# and independent of Kokkos' default device type, in both build configurations.
 if(ALOUETTE_HAVE_GPU)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
   target_link_libraries(alouette_core PUBLIC CUDA::cudart)
-elseif(ALOUETTE_PIN_HOST_EXEC_SPACE)
-  target_compile_definitions(alouette_core PUBLIC
-    KOKKOS_ENABLE_DEFAULT_DEVICE_TYPE_OPENMP)
+  if(UNIX)
+    # nvcc treats the toolkit library directory as implicit, so CMake's
+    # automatic build rpath may omit it. Carry the actual runtime directory to
+    # all core consumers, not only the standalone CUDA smoke executable.
+    target_link_options(alouette_core PUBLIC
+      "$<BUILD_INTERFACE:LINKER:-rpath,$<TARGET_FILE_DIR:CUDA::cudart>>")
+  endif()
 endif()
 
 # Generated free-energy models via the sympy codegen -----------------------

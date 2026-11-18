@@ -306,15 +306,10 @@ if(ALOUETTE_WITH_MGIS)
 endif()
 
 # ---------------------------------------------------------------------------
-# The CUDA GPU path (2026-11-18; AGENTS.md "Build / test"). OFF by default --
-# recorded so a consistency-fixer does not flip it: the DEFAULT build must
-# stay host-only. On a GPU host the spack env carries kokkos +cuda, and a
-# +cuda Kokkos makes Kokkos::DefaultExecutionSpace = Cuda in every TU (the
-# enabled-backend fallback in Kokkos_Macros.hpp), so OFF is not a no-op: it
-# pins the default execution space back to the host through Kokkos' own
-# consumer override (defining exactly one KOKKOS_ENABLE_DEFAULT_DEVICE_TYPE_*
-# wins over that fallback). ON leaves the Kokkos default (Cuda) alone,
-# defines ALOUETTE_HAVE_GPU=1 for core and consumers, requires CUDAToolkit plus
+# CUDA capability is OFF by default. Existing Fields and host loops use explicit
+# host memory/execution types even with CUDA-enabled dependencies. Do not override
+# Kokkos' global default execution type in consumer translation units.
+# ON defines ALOUETTE_HAVE_GPU=1 for core and consumers, requires CUDAToolkit plus
 # a +cuda Kokkos, and compile-checks a real CUDA kernel through the effective
 # compiler/launcher. configureAlouette.sh --gpu selects nvcc_wrapper explicitly.
 option(ALOUETTE_WITH_GPU
@@ -323,8 +318,6 @@ option(ALOUETTE_WITH_GPU
 # Consume the package's exported capabilities, not implementation-header regexes.
 # Kokkos_ARCH includes host as well as device architectures; report it verbatim.
 set(ALOUETTE_KOKKOS_HAS_CUDA "${Kokkos_ENABLE_CUDA}")
-set(ALOUETTE_KOKKOS_HAS_OPENMP "${Kokkos_ENABLE_OPENMP}")
-set(ALOUETTE_PIN_HOST_EXEC_SPACE FALSE)
 
 if(ALOUETTE_WITH_GPU)
   if(NOT ALOUETTE_KOKKOS_HAS_CUDA)
@@ -347,9 +340,6 @@ if(ALOUETTE_WITH_GPU)
     "CUDAToolkit ${CUDAToolkit_VERSION}, compiler ${CMAKE_CXX_COMPILER}")
 else()
   set(ALOUETTE_HAVE_GPU FALSE)
-  if(ALOUETTE_KOKKOS_HAS_CUDA AND ALOUETTE_KOKKOS_HAS_OPENMP)
-    set(ALOUETTE_PIN_HOST_EXEC_SPACE TRUE)
-  endif()
 endif()
 
 # Subdirectories -------------------------------------------------------------
