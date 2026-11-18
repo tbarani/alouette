@@ -1,75 +1,94 @@
-# dt=1e-9 at the frozen test5 scale: scheme comparison, 2026-11-18
+# dt=1e-9 at test5 scale: verified local diagnostics (2026-11-18)
 
-Diagnostic session on `main` at `656a994` (post merge-repair), serial or
-`mpirun -np 16`, `OMP_NUM_THREADS=1`, default Release build. Frozen fixture from
-`docs/DESIGN_BC_PORE_SCHEDULE_2026-11-16.md`: `nx=100 ny=600 lx=50e-6 ly=300e-6
-radius=25e-6 center=(lx, 5/6 ly) temp=2000 gradt=1e5` (ends 2015/1985 K),
-`eps=1e-6` (`eps/dx = eps/dy = 2`). Raw logs under `/tmp/opencode/dt1e9_probe/`
-(session evidence, not archived).
+These are Alouette-only runs at the test5 candidate's **geometry and loading**,
+not a reconstruction of the reference's initialization or a cross-code
+validation. All reruns below use one MPI rank, one OpenMP thread, a 100×600
+grid, a 50×300 µm domain, and a 25 µm half-pore on the right wall at y=250 µm.
+Initial temperature is the CLI's linear profile with 2015/1985 K reservoirs.
 
-## 1. The lagged-v1 PCG cap is mild in count, but dt=1e-9 is not trusted there
+## Lagged PCG cap and subsequent oscillation
 
-`BoundaryPoreSolver::pcg_solve` (lagged-v1 phase and potential subsolves) with the
-default `--max-iter 2000 --rtol 1e-12` **refuses** at the first step at `dt=1e-9`
-("PCG cap exhausted", exit 1). Bisecting the cap, one step needs **between 2301 and
-2600** iterations (2300 refuses, 2600 passes). At `dt=1e-10` the default 2000 cap
-suffices (2026-11-16 scan), so the iteration growth is a dt effect: the phase
-matrix is `(1/dt + S) I + M lambda A_N`, and as `1/dt` falls from 1e10 to 1e9 the
-diffusion part dominates the mass, degrading the spectral preconditioner.
+With `lagged-v1`, `dt=1e-9 s`, mobility `0.125`, `rhos_tilde=5e-6`,
+and `rtol=atol=1e-12`, caps of 2000 and 2300 both refuse the first step.
+A cap of 2600 completes step 1 but refuses step 2. This brackets the
+first-step cap threshold; it does not identify the failing subsolve or
+establish a condition-number estimate. The same exception is emitted by
+PCG for both phase and potential. The constant-coefficient phase operator
+already has a matching transform preconditioner; attributing the cap to
+phase conditioning from the timestep alone is not justified.
 
-With the cap raised (`--max-iter 20000`), 8 steps at `dt=1e-9` run but the latent
-heat grows with alternating sign and ~x1.7 per step (`4.1e-6, -7.3e-4, 8.3e-4,
--1.9e-3, 3.1e-3, -5.8e-3, 9.8e-3, -1.6e-2`) — the explicit phase source at
-`dt * 4.71e9 s^-1 ~ 4.7` (the §11 item 7 loop gain) is the growing mode; solver
-residuals are converged (`phi_res ~ 3e-17`), so this is NOT a linear-tolerance
-artifact. This matches the 2026-11-16 np=16/32 blow-up at step 6. The opt-in
-`--stabilization` damps it (S=1e10: 100 stable steps) but the displacement is
-S-dependent, as recorded before.
+A cap of 20000 lets eight steps finish, but integrated latent heat alternates
+sign and its magnitude rises from `4.14e-6` at step 1 to `1.57e-2` at step 8.
+At step 8 `phi_res=3.38e-17`, `psi_res=2.56e-12`, and displacement is
+`-1.10e-7 m`. Raising the cap therefore does not remove the oscillation.
+These data do not identify the growing mode or prove the periodic port's
+`4.71e9 s^-1` local coupling estimate is the mixed-boundary amplification rate.
 
-## 2. joint-test6 runs dt=1e-9 stably, cheaply, and dt-converged
+## Original scheme comparison: confounded by CLI defaults
 
-`--scheme joint-test6` at `dt=1e-9`, same fixture:
+The original 16-rank runs did report `-1.372649e-8 m` (`lagged-v1`,
+`dt=1e-10 s`) versus `-1.626303e-18 m` (`joint-test6`, `dt=1e-9 s`)
+at `t=1e-8 s`. The joint CLI's run manifest confirms that switching schemes
+also changed `rhos_tilde` from `5e-6` to `39100` and mobility from `0.125`
+to `1.591635086789624e-11`. The two first-step centroid displacements printed
+the same near-roundoff value **at different times**; that does not show
+first-step field equality. The ten-order displacement ratio is not evidence
+of a scheme-only discrepancy. Equal thresholded area is not a field error
+bound, and similar heat balances do not validate either migration rate.
 
-- 6 steps serial: Newton 1-2, FGMRES 5-9, Schur 68-129 (`schur_cap=0`, never hit),
-  heat 26 iterations, `phi_res ~ 1e-25`, wall 0.26-0.41 s/step serial
-  (`profile_total ... avg_step=0.3276`).
-- dt-convergence at fixed `t = 1e-7 s`: `dt=1e-9` (100 steps) and `dt=5e-10`
-  (200 steps) give **identical printed** `disp_y = -7.426785e-18`;
-  `dt=2.5e-10` (400 steps) gives `-7.372575e-18` (0.7% relative). Latent
-  `-1.7295e-5 / -1.7252e-5 / -1.7336e-5`. Heat balance `~1e-10 W/m`,
-  potential budget `~1e-20`, area `9.825e-10 m^2` in all three.
+The original joint runs at `t=1e-7 s` completed at all three timesteps, but
+their near-roundoff displacements cannot demonstrate migration convergence.
+The quoted serial profile (0.33 s/step, Newton 1–2, FGMRES 5–9) was a six-step
+sample with the joint defaults, not a matched test5-scale cost benchmark.
 
-So at the frozen scale the reference-faithful joint scheme is the one that can
-hold `dt=1e-9`; the lagged-v1 PCG cap is a symptom of that scheme's conditioning
-at this dt, not the primary blocker.
+## Controlled joint timestep check
 
-## 3. NEW first-divergence finding: the two schemes disagree by 1e10 in disp_y at t=1e-8
+Explicitly setting `--mobility 0.125 --rhos-tilde 5e-6` removes the
+parameter confound. With the same timestep and cap (20000), at `t=8e-9 s`
+the joint solve finishes with displacement `-1.107030e-8 m` and latent
+heat `-7.475664e-5`, versus lagged-v1's oscillatory result above. This is
+an early-time observation, not a long-time stability guarantee.
 
-Same fixture, `mpirun -np 16`, same final time `t = 1e-8 s`:
+At the smaller **matched** timestep `dt=1e-10 s` and the default cap of
+2000, both schemes complete 80 steps to `t=8e-9 s`. The displacements
+are `-1.202847e-8 m` (lagged-v1) and `-1.197407e-8 m` (joint-test6), a
+difference of `5.44e-11 m` (0.45% of the lagged displacement). This
+comparison controls for both the coefficients and timestep; it is a
+single-window comparison of one observable, not field equivalence.
 
-| scheme | dt, steps | disp_y at t=1e-8 | centroid_y | latent | heat bal |
-|---|---|---:|---|---:|---:|
-| lagged-v1 | 1e-10, 100 | **-1.372649e-08 m** | 2.499862735e-04 | -5.990e-5 | -9.8e-11 |
-| joint-test6 | 1e-9, 10 | **-1.626303e-18 m** | 2.500000000e-04 | -6.525e-5 | -9.5e-11 |
+With the default cap of 2000, joint-test6 reached the same final time of
+`1e-8 s` at three timestep levels:
 
-The FIRST step is identical (`disp_y = -1.626303e-19` in both). Afterwards
-lagged-v1 drifts smoothly and monotonically at ~-1.4e-10 m per step (a ~1.4 m/s
-apparent velocity — not a plausible test5 migration rate), while joint-test6
-stays at ~1e-18 m. Latent heat and heat balance agree to ~10% between the
-schemes, and the thresholded area is identical, so the phi fields are close in
-magnitude; the centroid asymmetry is what differs.
+| dt (s) | Steps | Centroid displacement (m) |
+|---:|---:|---:|
+| 1e-9 | 10 | -1.287950e-8 |
+| 5e-10 | 20 | -1.332816e-8 |
+| 2.5e-10 | 40 | -1.354743e-8 |
 
-Disposition: recorded as an OPEN first-divergence item between the two local
-schemes. Arbitrating it against the SLOTH reference is blocked (W01 paused by
-user instruction: no SLOTH builds/runs). The local next step is a pointwise
-field comparison at t=1e-8 (phi/psi frames from both schemes plus the integrated
-driving term), which the W03 prescribed-state tooling can produce without the
-reference.
+The ratio of successive displacement differences is 2.05. For the final
+60,000-cell VTI fields, ratios of successive RMS differences are 2.048
+(`phi`), 2.058 (`T`), 2.058 (`psi`), and 2.046 (`rho`). That supports
+first-order temporal self-convergence on this grid and short window.
+It does not establish a production migration rate, test5 schedule
+equivalence, or readiness for the 500,000-step reference window.
 
-## 4. Cost note
+## Regression verification
 
-joint-test6 at 100x600: 0.33 s/step serial, ~0.26 s/step at np=16 for the first
-steps. The frozen 500,000-step `dt=1e-9` candidate would still be hours-to-tens-
-of-hours on this uniform grid — unchanged conclusion: full test5 needs AMR (out
-of scope) or a justified coarser/larger-dt study, now additionally gated on
-resolving the §3 scheme divergence.
+The default build succeeded. The focused CTest selection
+`bc\.|checkpoint|physics_identity|monotone|abi|handwritten|affine`
+passed **64/64**: 27/27 without the `mpi` label and 37/37 with it,
+run in separate phases. This is not a full-suite or MGIS run.
+
+Reproduction (replace `DT`, `STEPS`, `SCHEME`, `CAP` and `OUT`):
+
+```bash
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false build/src/alouette boundary_pore_run \
+  --nx 100 --ny 600 --lx 50e-6 --ly 300e-6 --radius 25e-6 \
+  --center-y-frac 0.8333333333333334 --dt DT --steps STEPS \
+  --mobility 0.125 --rhos-tilde 5e-6 --scheme SCHEME \
+  --max-iter CAP --snapshot-every 0 --out OUT
+```
+
+Session logs and frames: `/tmp/opencode/dt1e9_probe/` (original runs),
+`/tmp/opencode/test5-verify.tHz37z/`, and
+`/tmp/opencode/test5-refine.Wyi27s/` (controlled reruns).
