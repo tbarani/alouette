@@ -156,3 +156,35 @@ establish CUDA-independent Host deployment.
 **Next step:** inspect the completed Host build/suite result, record all failures
 without weakening physics gates, then finish G0 configuration/default-execution
 qualification before changing Field storage.
+
+## Continued G0 qualification
+
+At `0d81bc5`, started a fresh Host-selected configure, full rebuild and two-phase
+suite after the explicit Host-storage change:
+
+```bash
+source envAlouette.sh build
+cmake -S . -B build -DALOUETTE_WITH_GPU=OFF > build/m7-g0-configure.log 2>&1
+cmake --build build -j12 > build/m7-g0-build.log 2>&1
+cmake --build build --target run-ctest > build/m7-g0-suite.log 2>&1
+```
+
+This attempt is still pending; no full-suite result is inferred from its launch.
+The earlier MPI attempt's completion result was not available in the resumed
+conversation, so it is not counted as passed.
+
+Added an early GPU+MGIS configuration refusal, before package discovery, and the
+`gpu.configure_refusal` regression. The regression deliberately disables Kokkos
+and MGIS package discovery and requires the integration-specific diagnostic;
+an unrelated missing-package error cannot satisfy it. This is a conservative
+build-combination refusal, not a claim that MGIS cannot coexist with CUDA in
+any possible future integration.
+
+Reconfigured `build-gpu` with `ALOUETTE_WITH_GPU=ON`, then ran
+`gpu.configure_refusal`, `gpu.runtime_smoke`, `gpu.host_default` and
+`docs.doxygen_clean`: **4/4 passed**, 4.62 s total.
+
+Remaining permission blockers in this session: reading `configureAlouette.sh`
+was denied, as was creating `/tmp/opencode/alouette-cpu-g0/spack.yaml`.
+Neither operation was bypassed. Script semantics and the CPU-only dependency
+matrix remain unverified. G0 is still open; G1 has not started.

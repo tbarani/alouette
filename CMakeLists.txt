@@ -9,6 +9,19 @@ project(alouette
   LANGUAGES C CXX
   DESCRIPTION "Fourier-spectral phase-field + homogenization solver")
 
+# Refuse this unsupported capability combination before dependency discovery:
+# otherwise a missing MGIS installation hides the actionable integration error.
+option(ALOUETTE_WITH_GPU
+       "Build the CUDA GPU path (needs a +cuda Kokkos spack env and nvcc_wrapper)" OFF)
+option(ALOUETTE_WITH_MGIS
+       "Build the MFront/MGIS constitutive interface (materials/) and its gates" OFF)
+if(ALOUETTE_WITH_GPU AND ALOUETTE_WITH_MGIS)
+  message(FATAL_ERROR
+    "ALOUETTE_WITH_GPU=ON with ALOUETTE_WITH_MGIS=ON is not supported. "
+    "Use separate GPU and host MGIS build directories; CUDA/MGIS integration "
+    "has not been qualified.")
+endif()
+
 # C++20 (MGIS 3 requires it; everyone else is happy with it)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -241,9 +254,6 @@ endif()
 # measured here) and no non-MGIS feature needs it. OFF means NOTHING: no
 # materials/ sources, no MGIS headers, no behaviours, no MGIS-dependent
 # ctest entries -- the base build needs neither TFEL nor MGIS.
-option(ALOUETTE_WITH_MGIS
-       "Build the MFront/MGIS constitutive interface (materials/) and its gates" OFF)
-
 if(ALOUETTE_WITH_MGIS)
   # The measured discovery recipe (AGENTS.md): the package config lives at
   # <view>/share/mgis/cmake/ -- the view's directory is `mgis` while the
@@ -312,9 +322,6 @@ endif()
 # ON defines ALOUETTE_HAVE_GPU=1 for core and consumers, requires CUDAToolkit plus
 # a +cuda Kokkos, and compile-checks a real CUDA kernel through the effective
 # compiler/launcher. configureAlouette.sh --gpu selects nvcc_wrapper explicitly.
-option(ALOUETTE_WITH_GPU
-       "Build the CUDA GPU path (needs a +cuda Kokkos spack env and nvcc_wrapper)" OFF)
-
 # Consume the package's exported capabilities, not implementation-header regexes.
 # Kokkos_ARCH includes host as well as device architectures; report it verbatim.
 set(ALOUETTE_KOKKOS_HAS_CUDA "${Kokkos_ENABLE_CUDA}")
