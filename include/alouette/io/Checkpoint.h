@@ -112,4 +112,19 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::string& expected_model,
                                void* mpi_comm);
 
+/**
+ * \brief Read a checkpoint with one explicitly compatible historical model identity.
+ * \param path File to read.
+ * \param grid The solver's decomposition.
+ * \param fields This rank's local fields to fill transactionally.
+ * \param expected_model Current model identity.
+ * \param mpi_comm Opaque communicator, or nullptr for MPI_COMM_WORLD.
+ * \param compatible_model Exact historical identity, or empty for no alias.
+ * \return The metadata the file carried, including the original identity.
+ */
+CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
+                               const std::vector<Field<double>*>& fields,
+                               const std::string& expected_model, void* mpi_comm,
+                               const std::string& compatible_model);
+
 }  // namespace alouette

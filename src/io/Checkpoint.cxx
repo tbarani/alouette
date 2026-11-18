@@ -506,6 +506,13 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::vector<Field<double>*>& fields,
                                const std::string& expected_model,
                                void* mpi_comm) {
+  return read_checkpoint(path, grid, fields, expected_model, mpi_comm, {});
+}
+
+CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
+                               const std::vector<Field<double>*>& fields,
+                               const std::string& expected_model, void* mpi_comm,
+                               const std::string& compatible_model) {
   MPI_Comm comm = as_comm(mpi_comm);
 
   if (fields.empty()) {
@@ -625,7 +632,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   // m8 checkpoint test pins that ordering. An empty recorded name means the
   // file predates this field and is accepted.
   if (!info.model.empty() && !expected_model.empty() &&
-      info.model != expected_model) {
+      info.model != expected_model && info.model != compatible_model) {
     throw std::runtime_error("read_checkpoint: '" + path + "' holds model '" +
                              info.model + "' but this solver runs '" +
                              expected_model + "'");

@@ -75,7 +75,11 @@ paraview out_boundary_pore_python/pore_bc.pvd
 
 Restart requires matching grid/model/step controls: their full fingerprint is
 checked, including dt. Native C++ checkpoints with that same configuration
-are accepted too. Run restart with the intended MPI rank count as above.
+are accepted too. Corrected finite-volume `JointTest6` checkpoints written
+before Schur controls were recorded can restart with the original two-pass
+MGS and Jacobi settings (100 iterations, relative tolerance `1e-2`) if the
+rest of the configuration matches. Run restart with the intended MPI rank
+count as above.
 The CSV's displacement is relative to the start of **this segment**.
 
 Outputs: native `phi/T/psi/rho` VTI/PVTI frames and PVD, `diagnostics.csv`,

@@ -55,6 +55,8 @@ void save_boundary_pore_checkpoint(const time::BoundaryPoreSolver& solver,
  * validated before mutation, and the state is staged through
  * `BoundaryPoreSolver::restore_state`, so a refused load leaves the solver
  * byte-identical. A checkpoint written on one rank count reads on another.
+ * Corrected-FV JointTest6 files that predate explicit Schur settings are
+ * accepted only for the original MGS/Jacobi policy and matching controls.
  *
  * \param solver   The driver to restart.
  * \param path     Checkpoint file written by save_boundary_pore_checkpoint.

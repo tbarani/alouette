@@ -250,6 +250,45 @@ void run(int ny) {
   solver.step();restored.step();
   check(same(solver.snapshot(),restored.snapshot()),"same-rank joint restart bit-identical continuation");
   {
+    const auto st=solver.snapshot();
+    const std::vector<NamedField> fields = {
+        {"phi",&st.phi}, {"T",&st.temperature}, {"psi",&st.psi}, {"rho",&st.rho},
+        {"phi_old",&st.phi_history}, {"T_old",&st.temperature_history},
+        {"psi_old",&st.psi_history}};
+    const std::string suffix="|schur=100,0.01|schurpc=jacobi";
+    auto old_model=boundary_pore_checkpoint_identity(solver);
+    check(old_model.ends_with(suffix),"new JointTest6 writes explicit Schur settings");
+    old_model.resize(old_model.size()-suffix.size());
+    const auto old_file="pre_schur_"+file;
+    write_checkpoint(old_file,output_grid(g),fields,st.time,old_model,Runtime::mpi_comm());
+    BoundaryPoreSolver upgraded(g,m,p);
+    load_boundary_pore_checkpoint(upgraded,old_file,Runtime::mpi_comm());
+    check(same(upgraded.snapshot(),st),"pre-Schur checkpoint restores all seven fields and time");
+    solver.step();upgraded.step();
+    check(same(solver.snapshot(),upgraded.snapshot()),"pre-Schur restart matches current continuation");
+    for (int changed=0;changed<5;++changed) {
+      auto controls=p;
+      if (changed==0) controls.schur_max_iter+=1;
+      if (changed==1) controls.schur_rtol*=0.5;
+      if (changed==2) controls.schur_pc=SchurPreconditioner::Spectral;
+      if (changed==3) controls.fgmres_cgs2=true;
+      if (changed==4) controls.dt*=0.5;
+      BoundaryPoreSolver incompatible(g,m,controls);
+      incompatible.restore_state(state);
+      const auto prior=incompatible.snapshot();
+      refuses([&]{load_boundary_pore_checkpoint(incompatible,old_file,Runtime::mpi_comm());},
+              "pre-Schur restart refuses mismatched solver settings");
+      check(same(prior,incompatible.snapshot()),"pre-Schur refusal preserves fields and time");
+    }
+    const auto fv=old_model.find("|fv=2");
+    check(fv!=std::string::npos,"historical identity retains corrected FV operator");
+    old_model.erase(fv,std::string("|fv=2").size());
+    const auto pre_fv_file="pre_fv_"+file;
+    write_checkpoint(pre_fv_file,output_grid(g),fields,st.time,old_model,Runtime::mpi_comm());
+    refuses([&]{load_boundary_pore_checkpoint(upgraded,pre_fv_file,Runtime::mpi_comm());},
+            "pre-Schur compatibility still refuses pre-fix FV checkpoint");
+  }
+  {
     auto cg=p;cg.fgmres_cgs2=true;
     BoundaryPoreSolver candidate(g,m,cg),restarted(g,m,cg);
     candidate.restore_state(state);

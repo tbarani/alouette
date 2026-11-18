@@ -12,9 +12,21 @@
 #include <vector>
 
 namespace alouette {
+namespace {
 
-std::string boundary_pore_checkpoint_identity(
-    const time::BoundaryPoreSolver& solver) {
+/// Inner iteration cap hard-coded before Schur controls were exposed.
+constexpr int kOriginalSchurMaxIter = 100;
+/// Inner relative tolerance hard-coded before Schur controls were exposed.
+constexpr double kOriginalSchurRtol = 1e-2;
+
+/**
+ * \brief Serialize the boundary-pore checkpoint identity.
+ * \param solver Solver whose configuration is recorded.
+ * \param include_schur Include explicit Schur controls; omit only for legacy reads.
+ * \return Exact model identity.
+ */
+std::string checkpoint_identity(const time::BoundaryPoreSolver& solver,
+                                bool include_schur) {
   const core::BoundaryGrid& g = solver.grid();
   const time::BoundaryPoreStepParams& s = solver.step_params();
   const PoreMigrationParams& p = solver.model().params();
@@ -39,17 +51,25 @@ std::string boundary_pore_checkpoint_identity(
     << "|cps=" << p.cp_s << "|cpg=" << p.cp_g << "|eT=" << p.evolve_temperature
     << "|Dr=" << p.reference_diffusivity_rho << "|DT=" << p.reference_diffusivity_T
     << "|ep=" << p.evolve_potential;
-  if (s.scheme==time::BoundaryPoreScheme::JointTest6)
+  if (s.scheme==time::BoundaryPoreScheme::JointTest6) {
     o << "|scheme=joint-test6-v1|rates=increments|Thistory=previous|rho=raw"
       << "|newton=" << s.newton_max_iter << ',' << s.newton_rtol << ',' << s.newton_atol
       << "|fgmres=" << s.krylov_max_iter << ',' << s.krylov_restart << ',' << s.krylov_rtol
-      << "|backtracks=" << s.line_search_max_backtracks
-      << "|schur=" << s.schur_max_iter << ',' << s.schur_rtol
-      << "|schurpc=" << (s.schur_pc==time::SchurPreconditioner::Spectral ? "spectral" : "jacobi");
-  // The audited MGS path keeps its existing checkpoint fingerprint.
-  if (s.scheme==time::BoundaryPoreScheme::JointTest6 && s.fgmres_cgs2)
-    o << "|cgs2=1";
+      << "|backtracks=" << s.line_search_max_backtracks;
+    if (include_schur)
+      o << "|schur=" << s.schur_max_iter << ',' << s.schur_rtol
+        << "|schurpc=" << (s.schur_pc==time::SchurPreconditioner::Spectral ? "spectral" : "jacobi");
+    if (s.fgmres_cgs2)
+      o << "|cgs2=1";
+  }
   return o.str();
+}
+
+}  // namespace
+
+std::string boundary_pore_checkpoint_identity(
+    const time::BoundaryPoreSolver& solver) {
+  return checkpoint_identity(solver, true);
 }
 
 void save_boundary_pore_checkpoint(const time::BoundaryPoreSolver& solver,
@@ -71,9 +91,17 @@ void load_boundary_pore_checkpoint(time::BoundaryPoreSolver& solver,
       &st.phi, &st.temperature, &st.psi, &st.rho,
       &st.phi_history, &st.temperature_history, &st.psi_history};
   const OutputGrid g = output_grid(solver.grid());
+  const auto& s = solver.step_params();
+  std::string compatible_model;
+  if (s.scheme == time::BoundaryPoreScheme::JointTest6 && !s.fgmres_cgs2 &&
+      s.schur_pc == time::SchurPreconditioner::Jacobi &&
+      s.schur_max_iter == kOriginalSchurMaxIter && s.schur_rtol == kOriginalSchurRtol) {
+    compatible_model = checkpoint_identity(solver, false);
+  }
   const CheckpointInfo info =
       read_checkpoint(path, g, fields,
-                      boundary_pore_checkpoint_identity(solver), mpi_comm);
+                      boundary_pore_checkpoint_identity(solver), mpi_comm,
+                      compatible_model);
   st.time = info.time;
   solver.restore_state(st);
 }
