@@ -14,6 +14,21 @@
 # and the wall-time gate m2.strong_scale needs a quiet machine. ADDING AN
 # MPI TEST MEANS ADDING THE LABEL.
 
+# G0 qualifies the dependency/runtime boundary independently of alouette_core:
+# the current solver is not device-ready merely because this test succeeds.
+if(ALOUETTE_WITH_GPU)
+  add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
+  target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
+  # nvcc makes the toolkit directory an implicit link directory, so CMake may
+  # omit it from the generated rpath. Activation need not set LD_LIBRARY_PATH.
+  set_property(TARGET test_gpu_runtime_smoke APPEND PROPERTY
+    BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  add_test(NAME gpu.runtime_smoke COMMAND test_gpu_runtime_smoke)
+  set_tests_properties(gpu.runtime_smoke PROPERTIES
+    TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1")
+endif()
+
 add_executable(test_fft_roundtrip
   test_fft_roundtrip.cxx)
 target_link_libraries(test_fft_roundtrip PRIVATE alouette_core)

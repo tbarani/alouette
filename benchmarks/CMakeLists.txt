@@ -13,6 +13,14 @@
 #
 # See benchmarks/README.md for what each case is and where it comes from.
 
+if(ALOUETTE_WITH_GPU)
+  # Hardware microbenchmark, not a phase-field solver speedup measurement.
+  add_executable(gpu_field_benchmark gpu_field_benchmark.cxx)
+  target_link_libraries(gpu_field_benchmark PRIVATE Kokkos::kokkos CUDA::cudart)
+  set_property(TARGET gpu_field_benchmark APPEND PROPERTY
+    BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+endif()
+
 # --- 01a: spinodal decomposition (Marlin / PFHub Benchmark 1a) ---------------
 add_executable(alouette_1a 01_spinodal_decomposition/alouette_1a.cxx)
 target_link_libraries(alouette_1a PRIVATE alouette_core)

@@ -16,7 +16,15 @@
 # executable `alouette` in src/CMakeLists.txt. The OUTPUT_NAME makes the
 # importable file `alouette*.so`, and the PYBIND11_MODULE macro inside
 # the TU defines PyInit_alouette -- the import name matches the file.
-pybind11_add_module(alouette_py
+# A CUDA-enabled Kokkos can route even a Host build through nvcc. GCC LTO on
+# these objects merges nvcc's fatbinData symbols and fails at the Python link.
+# Disable pybind11's optional LTO/strip extras for this dependency combination,
+# not globally for CPU-only builds.
+set(_alouette_python_extras)
+if(Kokkos_ENABLE_CUDA)
+  list(APPEND _alouette_python_extras NO_EXTRAS)
+endif()
+pybind11_add_module(alouette_py ${_alouette_python_extras}
   module.cxx
   grid.cxx
   model.cxx

@@ -16,6 +16,17 @@ discretise differently.
 | 01 | Spinodal decomposition | Marlin `benchmarks/01_spinodal_decomposition` (= PFHub Benchmark 1a) | 15 independent codes' F(t), shipped in that folder |
 | 02 | Ostwald ripening | Marlin `benchmarks/02_oswald_ripening` (their spelling) | that folder's `results.2a.1.json` |
 
+## GPU hardware microbenchmark
+
+`gpu_field_benchmark` (built only with `ALOUETTE_WITH_GPU=ON`) compares identical
+FP64 field operations on CPU and CUDA, separately with resident data and with
+upload/download costs. This is **not a solver benchmark or physics
+cross-validation**. Commands, methodology and first measurements are in
+[`FIELD_TIMING.md`](../docs/evidence/gpu_2026-11-18/FIELD_TIMING.md).
+Run it on a quiet machine, not concurrently with tests/builds.
+
+## Cross-validation scope
+
 Case 01 is checked: its reference codes agree to 0.3% through the linear regime.
 Case 02 is **not** checked, and its README explains why with measurements. Its
 published curves disagree by 63% at `F(0)`, where they should be identical, and

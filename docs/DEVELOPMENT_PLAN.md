@@ -419,7 +419,15 @@ alone, and still must not be claimed. This box has 4 physical cores.
 - **Check:** end-to-end CH spinodal → snapshots → thermal homogenization → effective
   conductivity vs time; composite voxels measurably improve convergence vs thresholding.
 
-### M7. GPU path (heFFTe backends), blocked on hardware
+### M7. GPU path (heFFTe backends)
+
+**2026-11-18 status amendment:** a Quadro GV100 is now available for single-GPU
+development; the earlier hardware-blocked wording is historical. GPU solver
+support is still unvalidated. The source-grounded, incremental implementation
+proposal is [`DESIGN_M7_GPU.md`](DESIGN_M7_GPU.md), including the separate
+mixed-boundary heat/pore workstream. Its stages do not replace the exit check
+below. Multi-GPU scaling and the ≥1024-rank checks remain unestablished.
+
 - heFFTe `+cuda`/`+rocm`; Kokkos CUDA/HIP for elementwise ops; audit host-pointer escapes.
 - **Check (open until hardware):** CPU Kokkos backend reproduces M2; with hardware, GPU
   matches CPU < 1e-10, speedup reported. **Never claim GPU support before this runs.**

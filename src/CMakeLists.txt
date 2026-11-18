@@ -123,15 +123,15 @@ if(ALOUETTE_WITH_MGIS)
 endif()
 
 # The GPU gate (root CMakeLists, ALOUETTE_WITH_GPU). ON: ALOUETTE_HAVE_GPU=1 is
-# an INTERFACE define so the frontends can refuse their GPU flags politely
-# under OFF (the ALOUETTE_HAVE_MGIS precedent); cudart is PUBLIC because
+# a PUBLIC capability define for both implementation and consumers;
+# this does not imply a device-ready solver. cudart is PUBLIC because
 # device code is instantiated in consumer TUs. OFF against a +cuda Kokkos:
 # pin the default execution space to the host, PUBLIC so tests, examples and
 # the Python module compile with the same default as the library -- without
 # this, Kokkos' fallback would make DefaultExecutionSpace = Cuda in every TU
 # of the DEFAULT build on a GPU host.
 if(ALOUETTE_HAVE_GPU)
-  target_compile_definitions(alouette_core INTERFACE ALOUETTE_HAVE_GPU=1)
+  target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
   target_link_libraries(alouette_core PUBLIC CUDA::cudart)
 elseif(ALOUETTE_PIN_HOST_EXEC_SPACE)
   target_compile_definitions(alouette_core PUBLIC

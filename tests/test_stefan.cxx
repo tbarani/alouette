@@ -44,7 +44,8 @@ constexpr double kAlphaLiquid = 1.0;  ///< LIQUID (undercooled), phi = 0
 constexpr double kAlphaL = kAlphaLiquid;  ///< alpha_l of the target
 constexpr double kW = 1.0;          ///< barrier height, PRE-REGISTERED
 constexpr double kKappa = 0.02;     ///< gradient coefficient, PRE-REGISTERED
-constexpr double kEps = std::sqrt(2.0 * kKappa / kW);  ///< 0.2
+// std::sqrt is not constexpr in C++20 (nvcc does not accept GCC's extension).
+const double kEps = std::sqrt(2.0 * kKappa / kW);  ///< 0.2
 constexpr double kPhiLo = 0.1;      ///< pre-registered band
 constexpr double kPhiHi = 0.9;
 
