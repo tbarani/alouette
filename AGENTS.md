@@ -233,6 +233,12 @@ this reason.
    requires `+wrapper`). Solver GPU support is still NOT implemented — with +cuda,
    Kokkos' DefaultExecutionSpace is the CUDA backend, so the code-side milestone remains
    the `Field` host-mirror rewrite.
+ - **2026-11-18: run this env's `spack install` under a pseudo-tty, not bare.** The NVIDIA
+   runfile (`cuda_12.9.1_575.57.08_linux.run`) opens `/dev/tty` even with `--silent`
+   (line 234: `cannot create /dev/tty: No such device or address` in a non-interactive
+   shell); a headless attempt died mid-install (status 15 in the stage log). The working
+   form, measured (cuda@12.9.1 installed in 3m24s, download cached from the failed attempt):
+   `nohup script -qec "spack -e <repo> install -j16 >> spack-install.log 2>&1" /dev/null &`
 - **spack 1.0 YAML gotchas**, both of which cost time: a trailing colon makes a spec
   `{'cmake@3.28': None}` and fails schema validation. Write `- cmake@3.28`, no colon. Package
   names use hyphens (`nlohmann-json`, `py-sympy`) even though the repo directories are
