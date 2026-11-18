@@ -399,10 +399,12 @@ class BoundaryPoreSolver {
   /// Run the separate joint/heat/rho transaction.
   void step_joint_test6();
   /// Solve `(mass + A_k) x = rhs` by PCG preconditioned by the real transform.
+  /// \param what Subproblem label ("phase"/"potential") carried in the
+  ///             cap-exhausted refusal, so a failed run names the subsolve.
   /// \return PCG iterations; throws on non-convergence.
   int pcg_solve(const Field<double>& k, const Field<double>& mass, double mass_ref,
                 const thermal::BoundaryData& faces, const Field<double>& rhs,
-                Field<double>& x);
+                Field<double>& x, const char* what);
 
   /// Apply `mass*I + A_k` to `u` (nonnegative `k`, non-wrapping y halos).
   void apply_fv(const Field<double>& k, const Field<double>& mass,

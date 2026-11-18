@@ -10,19 +10,47 @@ Initial temperature is the CLI's linear profile with 2015/1985 K reservoirs.
 
 With `lagged-v1`, `dt=1e-9 s`, mobility `0.125`, `rhos_tilde=5e-6`,
 and `rtol=atol=1e-12`, caps of 2000 and 2300 both refuse the first step.
-A cap of 2600 completes step 1 but refuses step 2. This brackets the
-first-step cap threshold; it does not identify the failing subsolve or
-establish a condition-number estimate. The same exception is emitted by
-PCG for both phase and potential. The constant-coefficient phase operator
-already has a matching transform preconditioner; attributing the cap to
-phase conditioning from the timestep alone is not justified.
+A cap of 2600 completes step 1 but refuses step 2.
 
-A cap of 20000 lets eight steps finish, but integrated latent heat alternates
-sign and its magnitude rises from `4.14e-6` at step 1 to `1.57e-2` at step 8.
-At step 8 `phi_res=3.38e-17`, `psi_res=2.56e-12`, and displacement is
-`-1.10e-7 m`. Raising the cap therefore does not remove the oscillation.
-These data do not identify the growing mode or prove the periodic port's
-`4.71e9 s^-1` local coupling estimate is the mixed-boundary amplification rate.
+**Which subsolve hits the cap: the potential solve, not the phase solve.**
+`pcg_solve` now takes a subproblem label and the refusal names it:
+`PCG cap exhausted (potential) after 2000 iterations, last residual
+1.824821e-11 > stop 1.638400e-12` (source change in the merge-repair
+follow-up commit). The phase solve has a constant coefficient `M*lambda`
+and an exactly matching transform preconditioner, so it converges quickly;
+the potential solve has variable `M(phi,T)` and mass `C/dt` with only
+midpoint preconditioning, and its cap threshold sits between 2300 and 2600
+iterations at `dt=1e-9 s` on this fixture.
+
+**The growing mode at `dt=1e-9 s` (cap 20000, 8 steps, frames every step).**
+Integrated latent heat alternates sign and grows from `4.14e-6` at step 1
+to `1.57e-2` at step 8 (factor ~1.7-1.9 per step), while solver residuals
+stay converged (`phi_res=3.38e-17`, `psi_res=2.56e-12` at step 8). Spectral
+analysis of the frame increments shows the largest `|dphi|` at the pore
+interface on the symmetry wall (`i~93-99`, `j~449-450`, the lower rim of
+the half-pore at `x=Lx`), carried by **low-wavenumber modes** (`kx=3`,
+`ky=0..1` and mirrors), not by high-k aliasing. Per-step peak power grows
+~3.5-4x per step, i.e. amplitude ~1.9x with alternating sign, giving a
+local rate estimate `lambda = (g-1)/dt ~ -2.9e9 s^-1` — the same order as
+the periodic port's documented `4.71e9 s^-1` coupling loop gain
+(`DESIGN_PORE_MIGRATION.md` section 7). The phase equation treats its source
+(`-M W' + M p' rhos T (psi - psi_eq)`) fully explicitly; only `M lambda A_N`
+and the `1/dt` mass are implicit. With `dt*|lambda| ~ 2.9 > 2` the explicit
+coupling is outside its Euler bound, which is the growing mode. The opt-in
+diagonal stabilization `S` maps `g -> (1+dt*lambda)/(1+S*dt)`; `S=1e10`
+gives `S*dt=10` and damps the mode (as the 2026-11-16 scan recorded), at
+the price of an S-dependent answer.
+
+Timestep scan of the latent series (cap 20000, 16 steps): `dt=2e-10 s`
+decays monotonically (~0.93x/step); `dt=4e-10 s` stays at the ~1e-4 level;
+`dt=5e-10 s` is borderline and grows at the last steps; `dt=1e-9 s` grows
+~1.7-1.9x/step. The single-rate map is only an approximation (heat and
+potential subsolves also feed back), but the instability threshold between
+`4e-10` and `5e-10 s` is consistent with a local rate of a few `1e9 s^-1`.
+
+Raising the PCG cap therefore does not remove the oscillation: the cap
+refusal and the growing mode are two separate symptoms, and only the second
+is the dt=1e-9 blocker for lagged-v1.
 
 ## Original scheme comparison: confounded by CLI defaults
 

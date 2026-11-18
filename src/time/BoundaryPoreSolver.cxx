@@ -376,7 +376,7 @@ void BoundaryPoreSolver::boundary_rhs(const Field<double>& k, const BoundaryData
 
 int BoundaryPoreSolver::pcg_solve(const Field<double>& k, const Field<double>& mass,
                                   double mass_ref, const BoundaryData& faces,
-                                  const Field<double>& rhs, Field<double>& x) {
+                                  const Field<double>& rhs, Field<double>& x, const char* what) {
   const std::string rhs_refusal = validate_field(rhs, false, "PCG rhs");
   if (!rhs_refusal.empty()) throw std::runtime_error("BoundaryPoreSolver: " + rhs_refusal);
   const fft::RealBasis bx = (faces.x_faces == FaceKind::Dirichlet)
@@ -449,7 +449,12 @@ int BoundaryPoreSolver::pcg_solve(const Field<double>& k, const Field<double>& m
     for (std::size_t c = 0; c < p.size(); ++c) pd[c] = z.host_data()[c] + beta * pd[c];
     rz = rz_new;
   }
-  throw std::runtime_error("BoundaryPoreSolver::pcg_solve: PCG cap exhausted");
+  char detail[256];
+  std::snprintf(detail, sizeof(detail),
+                "BoundaryPoreSolver::pcg_solve: PCG cap exhausted (%s) after %d "
+                "iterations, last residual %.6e > stop %.6e",
+                what, step_.max_iter, r_norm, stop);
+  throw std::runtime_error(detail);
 }
 
 void BoundaryPoreSolver::step() {
@@ -500,7 +505,7 @@ void BoundaryPoreSolver::step() {
     }
     BoundaryData faces;  // all insulated
     phi_new = phi_prev;
-    pcg_solve(kconst, mass, phase_mass, faces, rhs, phi_new);
+    pcg_solve(kconst, mass, phase_mass, faces, rhs, phi_new, "phase");
     Field<double> ax("ax", nx, ny), r("r", nx, ny);
     apply_fv(kconst, mass, faces, phi_new, ax);
     for (std::size_t c = 0; c < r.size(); ++c) r.host_data()[c] = rhs.host_data()[c] - ax.host_data()[c];
@@ -622,7 +627,7 @@ void BoundaryPoreSolver::step() {
     boundary_rhs(M, faces, bc);
     for (std::size_t c = 0; c < rhs.size(); ++c) rhs.host_data()[c] += bc.host_data()[c];
     psi_new = psi_prev;
-    pcg_solve(M, mass, 0.5 * (cmin + cmax), faces, rhs, psi_new);
+    pcg_solve(M, mass, 0.5 * (cmin + cmax), faces, rhs, psi_new, "potential");
     Field<double> ax("axp", nx, ny), r("rp", nx, ny);
     apply_fv(M, mass, faces, psi_new, ax);
     for (std::size_t c = 0; c < r.size(); ++c) r.host_data()[c] = rhs.host_data()[c] - ax.host_data()[c];
