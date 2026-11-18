@@ -239,6 +239,17 @@ this reason.
    shell); a headless attempt died mid-install (status 15 in the stage log). The working
    form, measured (cuda@12.9.1 installed in 3m24s, download cached from the failed attempt):
    `nohup script -qec "spack -e <repo> install -j16 >> spack-install.log 2>&1" /dev/null &`
+ - **2026-11-18: env install DONE (90 packages), GPU stack verified end to end.** `cuda@12.9.1`
+   (nvcc 12.9.86), `openmpi@4.1.8 +cuda` is CUDA-aware (`ompi_info`: `--with-cuda=<cuda
+   prefix>`, `opal_built_with_cuda_support=true`, `btl: smcuda`, `coll: cuda`),
+   `kokkos@4.7.04 +cuda +wrapper cuda_arch=70` (`KokkosCore_config.h`: `KOKKOS_ENABLE_CUDA`,
+   `KOKKOS_ARCH_VOLTA70`), `heffte@2.4.1 +cuda` (`libheffte.so` links `libcufft.so.11` /
+   `libcudart.so.12`). Smoke test measured on the GV100: a Kokkos `parallel_for/reduce`
+   compiled with `view/bin/nvcc_wrapper --extended-lambda -gencode=arch=compute_70,code=sm_70`
+   printed `num_devices=1`, `DefaultExecutionSpace=Kokkos::Cuda`, exact sum. Note for
+   hand-compiled files: nvcc's default arch does NOT cover sm_70 — pass the `-gencode`
+   explicitly (Kokkos' own build takes it from `cuda_arch=70`). `source envAlouette.sh`
+   works on this host unchanged (spack on PATH, view-first `CMAKE_PREFIX_PATH`).
 - **spack 1.0 YAML gotchas**, both of which cost time: a trailing colon makes a spec
   `{'cmake@3.28': None}` and fails schema validation. Write `- cmake@3.28`, no colon. Package
   names use hyphens (`nlohmann-json`, `py-sympy`) even though the repo directories are
