@@ -1129,16 +1129,21 @@ FGMRES/Schur and 10% to heat: the inner Schur solve is the next target (P9),
 not further heat-plan work. Full record:
 [`evidence/performance_2026-11-17/LONG_CASE_PILOT.md`](evidence/performance_2026-11-17/LONG_CASE_PILOT.md).
 
-These are pilots, not the full 10,000-step run. At the measured rate the
-candidate would take about 5.0 ks (~1.4 h) versus the baseline's 6,205.7 s,
-before output/checkpoint differences. No physical-validation claim is made.
+The subsequent [10,000-step comparison](evidence/performance_2026-11-17/FULL_CASE_C082C45_VALIDATION.md)
+used the rebuilt heat-packed candidate with the default solver policies.
+Both runs completed; elapsed times were 6978.47 s and 4412.41 s (1.582×).
+The baseline saw more host contention, so the ratio is not a matched-load
+speedup. All seven final checkpoint fields agreed to within 8.24e-13 relative
+to their respective baseline field maxima. No physical-validation claim is made.
+The full regression retry passed: 277/277 default and 289/289 MGIS, with
+four serial jobs, one MPI test at a time, and benchmark pinning disabled.
 
 ### Still open
 
 Production-size profiling, a matched-load full-case comparison with the rebuilt
 heat-packed binary, P6, the rest of P7, further P8 stress tests, P9–P12,
-the full default suite, the MGIS tree, large-rank/multi-node runs and physical
-validation remain open. The CGS2 pilot shows no clear wall-time advantage;
+large-rank/multi-node runs and physical validation remain open.
+The CGS2 pilot shows no clear wall-time advantage;
 keep MGS as the default. The P9
 spectral-Schur prototype is rejected on robustness grounds; do not spend more
 time on constant-coefficient spectral Schur unless a new preconditioner design is

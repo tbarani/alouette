@@ -382,6 +382,15 @@ double BoundaryConduction::weighted_norm(const Field<double>& v) const {
   return std::sqrt(std::max(weighted_inner(v, v), 0.0));
 }
 
+/**
+ * \brief Reduce two volume-weighted inner products in one collective.
+ * \param grid Local slab layout and communicator.
+ * \param a First operand of the first product.
+ * \param b Second operand of the first product.
+ * \param c First operand of the second product.
+ * \param d Second operand of the second product.
+ * \return The global products of `(a,b)` and `(c,d)`, respectively.
+ */
 std::pair<double,double> weighted_dot2(const core::BoundaryGrid& grid,
                                        const Field<double>& a,
                                        const Field<double>& b,
