@@ -27,6 +27,7 @@ add_test(NAME gpu.configure_contract
           ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(gpu.configure_contract PROPERTIES TIMEOUT 60)
 add_executable(test_gpu_field_storage test_gpu_field_storage.cxx)
+target_include_directories(test_gpu_field_storage PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_gpu_field_storage PRIVATE alouette_core)
 add_test(NAME field.residency COMMAND test_gpu_field_storage)
 set_tests_properties(field.residency PROPERTIES

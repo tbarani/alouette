@@ -39,5 +39,18 @@ sequence; they exclude backend traffic and zero-size copies.
 - CUDA-free build with GPUs hidden: residency, host default and access
   contract **3/3** (1.07 s).
 
-G1 remains open for internal device access and operations, complex storage,
-and sanitizer qualification.
+## CUDA real-field operations
+
+Internal synchronous Kokkos CUDA kernels now fill, apply AXPY (including
+self-aliasing), and reduce the local sum of squares. They respect active host
+leases and update staging coherence. The 2D and 3D tests compare every updated
+value and the exact sum of squares, check empty and mismatched shapes, and
+pin one required upload with no bulk download or extra Field allocation before
+explicit readback. This is not solver execution.
+
+- CUDA build: residency, host default, access contract and Doxygen **4/4**
+  (7.80 s).
+- CUDA-free build with GPUs hidden: residency, host default and access
+  contract **3/3** (1.15 s).
+
+G1 remains open for complex storage and sanitizer qualification.

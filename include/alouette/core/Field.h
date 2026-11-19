@@ -38,6 +38,7 @@ FieldTransfers field_transfers() noexcept;
 
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
+class FieldOps;
 }  // namespace detail
 
 /**
@@ -270,6 +271,7 @@ class Field {
   static std::size_t live_allocations();
 
  private:
+  friend class detail::FieldOps;
   /// Guard for the 2D accessor. See the warning on host(i, j).
   ///
   /// This is a programming error, not a recoverable condition -- but an

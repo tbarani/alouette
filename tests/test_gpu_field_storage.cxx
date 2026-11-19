@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
+#include "core/FieldOps.h"
 
 #include <algorithm>
 #include <complex>
@@ -32,6 +33,65 @@ void refuses(Fn&& fn) {
 }
 
 #ifdef ALOUETTE_HAVE_GPU
+void check_device_ops(int nz) {
+  using alouette::detail::FieldOps;
+  Field<double> x("x", 7, 5, nz, FieldResidency::Cuda);
+  Field<double> y("y", 7, 5, nz, FieldResidency::Cuda);
+  Field<double> wrong("wrong", 5, 7, nz, FieldResidency::Cuda);
+  Field<double> host("host", 7, 5, nz);
+  Field<double> empty("empty", 7, 0, nz, FieldResidency::Cuda);
+  const auto allocations = Field<double>::total_allocations();
+  {
+    auto edit = x.overwrite_host();
+    for (std::size_t i = 0; i < x.size(); ++i) edit.values()[i] = 1.0 + i;
+    edit.commit();
+  }
+  {
+    auto edit = y.overwrite_host();
+    std::fill(edit.values().begin(), edit.values().end(), -17.0);
+    edit.commit();
+  }
+  const auto before = alouette::field_transfers();
+  refuses<std::logic_error>([&] { FieldOps::fill(host, 0.0); });
+  refuses<std::invalid_argument>([&] { FieldOps::axpy(wrong, 1.0, x); });
+  {
+    auto read = y.read_host();
+    require(read.values().front() == -17.0, "host edit missing before device overwrite");
+    refuses<std::logic_error>([&] { FieldOps::fill(y, 0.0); });
+    refuses<std::logic_error>([&] { FieldOps::axpy(x, 1.0, y); });
+    refuses<std::logic_error>([&] { (void)FieldOps::sum_squares(y); });
+  }
+  require(alouette::field_transfers().host_to_device_calls == before.host_to_device_calls,
+          "refused operations uploaded input");
+  FieldOps::fill(y, 3.0);
+  require(alouette::field_transfers().host_to_device_calls == before.host_to_device_calls,
+          "device fill uploaded overwritten values");
+  FieldOps::axpy(y, -2.0, x);
+  FieldOps::axpy(y, 1.0, y);
+  FieldOps::fill(empty, 1.0);
+  FieldOps::axpy(empty, 1.0, empty);
+  require(FieldOps::sum_squares(empty) == 0.0, "wrong empty reduction");
+  double reference = 0.0;
+  for (std::size_t i = 0; i < y.size(); ++i) {
+    const double value = 2.0 * (3.0 - 2.0 * (1.0 + i));
+    reference += value * value;
+  }
+  require(FieldOps::sum_squares(y) == reference, "incorrect CUDA reduction");
+  const auto after = alouette::field_transfers();
+  require(after.host_to_device_calls == before.host_to_device_calls + 1 &&
+              after.host_to_device_bytes == before.host_to_device_bytes + x.size() * sizeof(double) &&
+              after.device_to_host_calls == before.device_to_host_calls &&
+              after.device_to_device_calls == before.device_to_device_calls,
+          "device operations staged extra buffers");
+  auto read = y.read_host();
+  for (std::size_t i = 0; i < y.size(); ++i) {
+    require(read.values()[i] == 2.0 * (3.0 - 2.0 * (1.0 + i)),
+            "incorrect device AXPY or stale host mirror");
+  }
+  require(Field<double>::total_allocations() == allocations,
+          "device operations allocated an owning Field");
+}
+
 void check_staging(int nz) {
   Field<double> host("staging_host", 7, 5, nz);
   Field<double> a("staging_a", 7, 5, nz, FieldResidency::Cuda);
@@ -153,8 +213,10 @@ void check_storage() {
 #ifdef ALOUETTE_HAVE_GPU
   check_shape(1);
   check_staging(1);
+  check_device_ops(1);
   check_shape(3);
   check_staging(3);
+  check_device_ops(3);
   {
     Field<double> empty("empty", 7, 0, 3, FieldResidency::Cuda);
     Field<double> host("host_empty", 7, 0, 3);

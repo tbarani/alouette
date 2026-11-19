@@ -5,6 +5,7 @@ add_library(alouette_core
   core/Runtime.cxx
   core/BuildInfo.cxx
   core/Field.cxx
+  core/FieldOps.cxx
   core/SpectralGrid.cxx
   core/Anderson.cxx
   core/FlexibleGmres.cxx

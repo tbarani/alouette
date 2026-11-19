@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Field.h"
+#include "FieldOps.h"
 
 #include <Kokkos_Core.hpp>
 
@@ -146,6 +147,17 @@ void check_extents(int Nx, int Ny, int Nz) {
 }  // namespace
 
 }  // namespace detail
+
+#ifdef ALOUETTE_HAVE_GPU
+detail::FieldOps::View detail::FieldOps::view(const Field<double>& field, bool preserve) {
+  if (preserve) field.impl_->ensure_device();
+  return field.impl_->real_device;
+}
+
+void detail::FieldOps::device_written(Field<double>& field) noexcept {
+  field.impl_->current = FieldImpl::Current::Device;
+}
+#endif
 
 FieldTransfers field_transfers() noexcept {
 #ifdef ALOUETTE_HAVE_GPU
