@@ -663,12 +663,12 @@ open versus closed.
 - **`host(i,j)` is the 2D form and THROWS on a field with `Nz > 1`.** It would otherwise
   silently address the `k = 0` plane, which is a wrong answer and not a crash. Use
   `host(i,j,k)` for anything 3D. Pinned by `field.access_contract`.
-- **`Field` currently owns explicit host storage, even in a CUDA-capable build.**
-  It uses a flat HostSpace View with x-fastest indexing, not an execution-space-dependent
-  layout. Host complex Fields own actual `std::complex<double>` objects. There is no
-  device residency or mirror yet: the next storage milestone requires explicit residency,
-  guarded access and coherence, not a global allocation flip. `host()` retains its
-  non-host-storage refusal contract. See `docs/DESIGN_M7_GPU.md`.
+- **`Field` defaults to explicit Host storage, even in a CUDA-capable build.**
+  Host storage uses a flat HostSpace View and true `std::complex<double>` objects.
+  Opt-in CUDA storage uses flat CUDA views (`double` or `cufftDoubleComplex`),
+  synchronous explicit copies and scoped host staging. Legacy `host()` and `data()`
+  refuse CUDA fields rather than exposing device pointers. This does not select GPU
+  execution for any solver. See `docs/DESIGN_M7_GPU.md`.
 
 ## M2 MPI / pencil gotchas (measured; each one cost real time)
 

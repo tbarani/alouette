@@ -79,7 +79,7 @@ class Field {
    * \param Nx Extent along the fast axis.
    * \param Ny Extent along the middle axis.
    * \param Nz Extent along the slow axis.
-   * \param residency Primary memory location. CUDA currently supports real fields only.
+   * \param residency Primary memory location; CUDA requires a CUDA-capable build.
    * \throws std::invalid_argument On negative extents or unsupported residency.
    */
   Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency residency);
@@ -154,9 +154,9 @@ class Field {
     std::vector<T> scratch_;
   };
 
-  /// \return A scoped read of current values for a real CUDA field.
+  /// \return A scoped read of current values for a CUDA field.
   HostRead read_host() const;
-  /// \return An exclusive edit initialized from current values for a real CUDA field.
+  /// \return An exclusive edit initialized from current values for a CUDA field.
   HostEdit edit_host();
   /// \return An exclusive zero-initialized edit without downloading old CUDA values.
   HostEdit overwrite_host();

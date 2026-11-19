@@ -53,4 +53,29 @@ explicit readback. This is not solver execution.
 - CUDA-free build with GPUs hidden: residency, host default and access
   contract **3/3** (1.15 s).
 
-G1 remains open for complex storage and sanitizer qualification.
+Compute Sanitizer 2025.2.1 memcheck on `build-gpu/tests/test_gpu_field_storage`
+completed with **0 errors**. This covers the real-field tests, not the pending
+complex path.
+
+## Complex representation qualification
+
+The installed heFFTe 2.4.1 declares `cufftDoubleComplex` as a supported
+complex scalar. `gpu.fft_complex_storage` qualified native typed allocations
+with its cuFFT backend on a `7×5×1` shifted impulse: independent forward
+coefficients (both components), normalized inverse, and both r2c and c2c, with
+Kokkos and cuFFT using the same stream. The probe and Doxygen passed **2/2**
+(7.83 s). This does not qualify an alouette CUDA FFT backend.
+
+The complex Field implementation uses that native type on CUDA and true
+`std::complex<double>` values on Host. Synchronous cross-space copies convert
+components explicitly with temporary Host buffers; D2D stays native. Field
+staging, coherence and transfer accounting are shared with the real path.
+The complex transfer test uses unequal coordinate-coded components on
+`7×5×1` and `7×5×3`, checks staged edits and D2D freshness, and pins transfer
+counts and payload bytes in each direction. CUDA selection **5/5 passed**
+(4.92 s), CUDA-free selection with GPUs hidden **3/3 passed** (1.03 s),
+and Compute Sanitizer memcheck of `test_gpu_field_storage` reported
+**0 errors** with the complex path included.
+
+Separate accounting for owned storage bytes by residency and staging remains
+to be added; copy accounting reports transfer payloads, not live allocations.

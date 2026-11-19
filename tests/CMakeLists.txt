@@ -34,6 +34,12 @@ set_tests_properties(field.residency PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 if(ALOUETTE_WITH_GPU)
   set_tests_properties(field.residency PROPERTIES LABELS gpu RESOURCE_LOCK alouette_gpu)
+  add_executable(test_gpu_fft_complex test_gpu_fft_complex.cxx)
+  target_link_libraries(test_gpu_fft_complex PRIVATE alouette_core CUDA::cufft)
+  add_test(NAME gpu.fft_complex_storage COMMAND test_gpu_fft_complex)
+  set_tests_properties(gpu.fft_complex_storage PROPERTIES
+    TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
   # nvcc makes the toolkit directory an implicit link directory, so CMake may

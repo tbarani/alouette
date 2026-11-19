@@ -10,6 +10,9 @@
 #include "FieldOps.h"
 
 #include <Kokkos_Core.hpp>
+#ifdef ALOUETTE_HAVE_GPU
+#include <cufft.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -31,9 +34,9 @@ std::atomic<std::size_t> g_field_live_allocations{0};
 struct TransferCounter {
   std::atomic<std::size_t> calls{0};
   std::atomic<std::size_t> bytes{0};
-  void record(std::size_t count) noexcept {
+  void record(std::size_t transferred_bytes) noexcept {
     calls.fetch_add(1, std::memory_order_relaxed);
-    bytes.fetch_add(count * sizeof(double), std::memory_order_relaxed);
+    bytes.fetch_add(transferred_bytes, std::memory_order_relaxed);
   }
 };
 TransferCounter g_h2d, g_d2h, g_d2d;
@@ -63,6 +66,67 @@ std::size_t field_live_allocations() noexcept {
   return g_field_live_allocations.load(std::memory_order_relaxed);
 }
 
+#ifdef ALOUETTE_HAVE_GPU
+namespace {
+enum class Current { Device, Host, Both };
+
+template <class T>
+struct CudaStorage {
+  using Native = std::conditional_t<std::is_same_v<T, double>, double, cufftDoubleComplex>;
+  using Host = Kokkos::View<Native*, Kokkos::HostSpace>;
+  using HostSpan = Kokkos::View<Native*, Kokkos::HostSpace,
+                               Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+  using ConstHostSpan = Kokkos::View<const Native*, Kokkos::HostSpace,
+                                    Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+
+  CudaStorage(const std::string& name, std::size_t count) : device(name, count) {}
+
+  Kokkos::View<Native*, Kokkos::CudaSpace> device;
+  std::vector<T> staging;
+  Current current{Current::Device};
+
+  void download(T* dest) const {
+    const auto n = device.extent(0);
+    if (n == 0) return;
+    if constexpr (std::is_same_v<T, double>) {
+      Kokkos::deep_copy(HostSpan(dest, n), device);
+    } else {
+      Host native(Kokkos::view_alloc(Kokkos::WithoutInitializing, "complex_d2h"), n);
+      Kokkos::deep_copy(native, device);
+      for (std::size_t i = 0; i < n; ++i) dest[i] = T(native(i).x, native(i).y);
+    }
+    g_d2h.record(n * sizeof(Native));
+  }
+
+  void upload(const T* src) {
+    const auto n = device.extent(0);
+    if (n == 0) return;
+    if constexpr (std::is_same_v<T, double>) {
+      Kokkos::deep_copy(device, ConstHostSpan(src, n));
+    } else {
+      Host native(Kokkos::view_alloc(Kokkos::WithoutInitializing, "complex_h2d"), n);
+      for (std::size_t i = 0; i < n; ++i) native(i) = {src[i].real(), src[i].imag()};
+      Kokkos::deep_copy(device, native);
+    }
+    g_h2d.record(n * sizeof(Native));
+  }
+
+  void ensure_host() {
+    if (current != Current::Device) return;
+    staging.resize(device.extent(0));
+    download(staging.data());
+    current = Current::Both;
+  }
+
+  void ensure_device() {
+    if (current != Current::Host) return;
+    upload(staging.data());
+    current = Current::Both;
+  }
+};
+}  // namespace
+#endif
+
 /**
  * \brief Opaque backing store; one logical allocation regardless of residency.
  */
@@ -74,37 +138,11 @@ struct FieldImpl {
 
   FieldResidency residency{FieldResidency::Host};  ///< Primary memory location.
   void* ptr{nullptr};            ///< Host pointer only, never a device pointer.
-  std::shared_ptr<void> owner;   ///< Keeps the Host view alive.
+  std::shared_ptr<void> owner;   ///< Keeps the typed storage alive.
   bool leased{false};           ///< Exclusive staging lease in progress.
 #ifdef ALOUETTE_HAVE_GPU
-  enum class Current { Device, Host, Both };  ///< Authoritative copies.
-  Kokkos::View<double*, Kokkos::CudaSpace> real_device;  ///< Primary allocation.
-  std::vector<double> staging;  ///< Lazy cached host copy.
-  Current current{Current::Device};  ///< Initial zero values are on CUDA only.
-
-  using HostSpan = Kokkos::View<double*, Kokkos::HostSpace,
-                                Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
-  using ConstHostSpan = Kokkos::View<const double*, Kokkos::HostSpace,
-                                     Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
-
-  void ensure_host() {
-    if (current != Current::Device) return;
-    staging.resize(real_device.extent(0));
-    if (!staging.empty()) {
-      Kokkos::deep_copy(HostSpan(staging.data(), staging.size()), real_device);
-      g_d2h.record(staging.size());
-    }
-    current = Current::Both;
-  }
-
-  void ensure_device() {
-    if (current != Current::Host) return;
-    if (!staging.empty()) {
-      Kokkos::deep_copy(real_device, ConstHostSpan(staging.data(), staging.size()));
-      g_h2d.record(staging.size());
-    }
-    current = Current::Both;
-  }
+  template <class T>
+  CudaStorage<T>& cuda() const { return *static_cast<CudaStorage<T>*>(owner.get()); }
 #endif
 };
 
@@ -150,12 +188,13 @@ void check_extents(int Nx, int Ny, int Nz) {
 
 #ifdef ALOUETTE_HAVE_GPU
 detail::FieldOps::View detail::FieldOps::view(const Field<double>& field, bool preserve) {
-  if (preserve) field.impl_->ensure_device();
-  return field.impl_->real_device;
+  auto& storage = field.impl_->cuda<double>();
+  if (preserve) storage.ensure_device();
+  return storage.device;
 }
 
 void detail::FieldOps::device_written(Field<double>& field) noexcept {
-  field.impl_->current = FieldImpl::Current::Device;
+  field.impl_->cuda<double>().current = Current::Device;
 }
 #endif
 
@@ -190,16 +229,12 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
     throw std::invalid_argument("Field: unknown residency");
   }
 #ifdef ALOUETTE_HAVE_GPU
-  if constexpr (std::is_same_v<T, double>) {
-    if (!Kokkos::is_initialized()) {
-      throw std::logic_error("Field: initialize Runtime before allocating CUDA storage");
-    }
-    impl_ = std::make_shared<detail::FieldImpl>();
-    impl_->real_device = decltype(impl_->real_device)(name, size());
-    impl_->residency = residency;
-  } else {
-    throw std::invalid_argument("Field: CUDA complex storage is not supported yet");
+  if (!Kokkos::is_initialized()) {
+    throw std::logic_error("Field: initialize Runtime before allocating CUDA storage");
   }
+  impl_ = std::make_shared<detail::FieldImpl>();
+  impl_->owner = std::make_shared<detail::CudaStorage<T>>(name, size());
+  impl_->residency = residency;
 #else
   throw std::invalid_argument("Field: CUDA residency requires ALOUETTE_WITH_GPU=ON");
 #endif
@@ -274,29 +309,28 @@ void Field<T>::copy_from(const Field& other) {
     return;
   }
 #ifdef ALOUETTE_HAVE_GPU
-  if constexpr (std::is_same_v<T, double>) {
-    using Impl = detail::FieldImpl;
-    if (dst_host) {
-      if (other.impl_->current == Impl::Current::Device) {
-        Kokkos::deep_copy(Impl::HostSpan(data(), size()), other.impl_->real_device);
-        detail::g_d2h.record(size());
-      } else {
-        std::copy_n(other.impl_->staging.data(), size(), data());
-      }
-    } else if (src_host) {
-      Kokkos::deep_copy(impl_->real_device, Impl::ConstHostSpan(other.data(), size()));
-      detail::g_h2d.record(size());
-      impl_->current = Impl::Current::Device;
+  if (dst_host) {
+    const auto& src = other.impl_->cuda<T>();
+    if (src.current == detail::Current::Device) {
+      src.download(data());
     } else {
-      other.impl_->ensure_device();
-      Kokkos::deep_copy(impl_->real_device, other.impl_->real_device);
-      detail::g_d2d.record(size());
-      impl_->current = Impl::Current::Device;
+      std::copy_n(src.staging.data(), size(), data());
     }
-    return;
+  } else if (src_host) {
+    auto& dst = impl_->cuda<T>();
+    dst.upload(other.data());
+    dst.current = detail::Current::Device;
+  } else {
+    auto& src = other.impl_->cuda<T>();
+    auto& dst = impl_->cuda<T>();
+    src.ensure_device();
+    Kokkos::deep_copy(dst.device, src.device);
+    detail::g_d2d.record(size() * sizeof(typename detail::CudaStorage<T>::Native));
+    dst.current = detail::Current::Device;
   }
-#endif
+#else
   throw std::logic_error("Field::copy_from: unsupported CUDA storage");
+#endif
 }
 
 template <typename T>
@@ -331,17 +365,15 @@ template <typename T>
 void Field<T>::HostEdit::commit() {
   if (!impl_) throw std::logic_error("Field: edit already committed");
 #ifdef ALOUETTE_HAVE_GPU
-  if constexpr (std::is_same_v<T, double>) {
-    // Keep scratch separate from the authoritative values. In particular no
-    // writable span obtained from the edit ever becomes a mirror alias.
-    impl_->staging = scratch_;
-    impl_->current = detail::FieldImpl::Current::Host;
-    impl_->leased = false;
-    impl_.reset();
-    return;
-  }
-#endif
+  // Scratch never becomes a writable alias of the authoritative staging copy.
+  auto& storage = impl_->cuda<T>();
+  storage.staging = scratch_;
+  storage.current = detail::Current::Host;
+  impl_->leased = false;
+  impl_.reset();
+#else
   throw std::logic_error("Field: unsupported host edit");
+#endif
 }
 
 template <typename T>
@@ -356,24 +388,24 @@ template <typename T>
 typename Field<T>::HostRead Field<T>::read_host() const {
   require_cuda_staging();
 #ifdef ALOUETTE_HAVE_GPU
-  if constexpr (std::is_same_v<T, double>) {
-    impl_->ensure_host();
-    return HostRead(impl_, impl_->staging);
-  }
-#endif
+  auto& storage = impl_->cuda<T>();
+  storage.ensure_host();
+  return HostRead(impl_, storage.staging);
+#else
   throw std::logic_error("Field: unsupported host read");
+#endif
 }
 
 template <typename T>
 typename Field<T>::HostEdit Field<T>::edit_host() {
   require_cuda_staging();
 #ifdef ALOUETTE_HAVE_GPU
-  if constexpr (std::is_same_v<T, double>) {
-    impl_->ensure_host();
-    return HostEdit(impl_, impl_->staging);
-  }
-#endif
+  auto& storage = impl_->cuda<T>();
+  storage.ensure_host();
+  return HostEdit(impl_, storage.staging);
+#else
   throw std::logic_error("Field: unsupported host edit");
+#endif
 }
 
 template <typename T>

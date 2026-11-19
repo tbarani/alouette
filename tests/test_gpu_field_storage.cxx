@@ -33,6 +33,55 @@ void refuses(Fn&& fn) {
 }
 
 #ifdef ALOUETTE_HAVE_GPU
+void check_complex(int nz) {
+  using Complex = std::complex<double>;
+  Field<Complex> host("complex_host", 7, 5, nz);
+  Field<Complex> x("complex_x", 7, 5, nz, FieldResidency::Cuda);
+  Field<Complex> y("complex_y", 7, 5, nz, FieldResidency::Cuda);
+  const auto expected = [](std::size_t i) {
+    const auto value = static_cast<double>(i);
+    return Complex{0.25 + value, -2.0 * value - 0.5};
+  };
+  for (std::size_t i = 0; i < host.size(); ++i) host.data()[i] = expected(i);
+  const auto before = alouette::field_transfers();
+  x.copy_from(host);
+  {
+    auto read = x.read_host();
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      require(read.values()[i] == expected(i), "complex round trip changed components");
+    }
+    refuses<std::logic_error>([&] { (void)x.host_data(); });
+  }
+  {
+    auto edit = x.edit_host();
+    edit.values().front() = {-4.5, 2.25};
+    edit.commit();
+  }
+  y.copy_from(x);
+  host.copy_from(y);
+  require(host.data()[0] == Complex{-4.5, 2.25}, "complex D2D read stale values");
+  for (std::size_t i = 1; i < host.size(); ++i) {
+    require(host.data()[i] == expected(i), "complex edit changed another cell");
+  }
+  const auto after = alouette::field_transfers();
+  const auto bytes = x.size() * 2 * sizeof(double);
+  require(after.host_to_device_calls == before.host_to_device_calls + 2 &&
+              after.device_to_host_calls == before.device_to_host_calls + 2 &&
+              after.device_to_device_calls == before.device_to_device_calls + 1 &&
+              after.host_to_device_bytes == before.host_to_device_bytes + 2 * bytes &&
+              after.device_to_host_bytes == before.device_to_host_bytes + 2 * bytes &&
+              after.device_to_device_bytes == before.device_to_device_bytes + bytes,
+          "incorrect complex transfer accounting");
+  Field<Complex> independent(y);
+  {
+    auto edit = y.overwrite_host();
+    edit.values()[0] = {100.0, -100.0};
+    edit.commit();
+  }
+  auto read = independent.read_host();
+  require(read.values()[0] == Complex{-4.5, 2.25}, "complex deep copy aliased source");
+}
+
 void check_device_ops(int nz) {
   using alouette::detail::FieldOps;
   Field<double> x("x", 7, 5, nz, FieldResidency::Cuda);
@@ -214,9 +263,11 @@ void check_storage() {
   check_shape(1);
   check_staging(1);
   check_device_ops(1);
+  check_complex(1);
   check_shape(3);
   check_staging(3);
   check_device_ops(3);
+  check_complex(3);
   {
     Field<double> empty("empty", 7, 0, 3, FieldResidency::Cuda);
     Field<double> host("host_empty", 7, 0, 3);
@@ -228,10 +279,10 @@ void check_storage() {
   refuses<std::invalid_argument>([] {
     Field<double> unsupported("no_cuda", 7, 5, 1, FieldResidency::Cuda);
   });
-#endif
   refuses<std::invalid_argument>([] {
     Field<std::complex<double>> unsupported("complex", 7, 5, 1, FieldResidency::Cuda);
   });
+#endif
   refuses<std::invalid_argument>([] {
     Field<double> negative("negative", 7, -1, 1, FieldResidency::Cuda);
   });
