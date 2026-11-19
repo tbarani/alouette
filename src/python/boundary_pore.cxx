@@ -79,7 +79,12 @@ void read_array(const py::handle& object, Field<double>& field) {
 py::array_t<double> copy_array(const Field<double>& field) {
   const auto s = field.shape3();
   py::array_t<double> result(std::vector<py::ssize_t>{s[2], s[1], s[0]});
-  std::copy_n(field.host_data(), field.size(), result.mutable_data());
+  if (field.residency() == FieldResidency::Cuda) {
+    const auto source = field.read_host();
+    std::copy(source.values().begin(), source.values().end(), result.mutable_data());
+  } else {
+    std::copy_n(field.host_data(), field.size(), result.mutable_data());
+  }
   return result;
 }
 
@@ -95,9 +100,12 @@ const Field<double>& named_field(const BoundaryPoreSolver& solver,
 class PyBoundaryPore {
  public:
   PyBoundaryPore(const BoundaryGrid& grid, const PoreMigration& model,
-                 const BoundaryPoreStepParams& params) {
+                 const BoundaryPoreStepParams& params, const std::string& device) {
     require_init("BoundaryPoreSolver");
-    solver_ = std::make_unique<BoundaryPoreSolver>(grid, model, params);
+    same_text(grid, device);
+    check(grid, device == "host" || device == "cuda", "device must be 'host' or 'cuda'");
+    solver_ = std::make_unique<BoundaryPoreSolver>(grid, model, params,
+        device == "cuda" ? ExecutionKind::Cuda : ExecutionKind::Host);
     same_text(grid, boundary_pore_checkpoint_identity(*solver_));
     live_object_inc();
   }
@@ -166,58 +174,32 @@ py::object gather(const PyBoundaryPore& self, const std::string& name) {
     if (g.rank() == 0)
       result = py::array_t<double>(std::vector<py::ssize_t>{1, g.ny(), g.nx()});
   });
-  MPI_Gatherv(named_field(s, name).host_data(), counts[g.rank()], MPI_DOUBLE,
+  const auto& field = named_field(s, name);
+  auto gather_from = [&](const double* values) {
+    MPI_Gatherv(values, counts[g.rank()], MPI_DOUBLE,
               g.rank() == 0 ? result.mutable_data() : nullptr, counts.data(),
               offsets.data(), MPI_DOUBLE, 0, mpi(g));
+  };
+  if (field.residency() == FieldResidency::Cuda) {
+    std::unique_ptr<Field<double>> stage;
+    transfer(g, [&] {
+      stage = std::make_unique<Field<double>>("CUDA boundary-pore gather", g.nx(), g.local_ny());
+      stage->copy_from(field);
+    });
+    gather_from(stage->host_data());
+  } else {
+    gather_from(field.host_data());
+  }
   return g.rank() == 0 ? py::object(result) : py::none();
 }
 
 void prepare_heat(PyBoundaryPore& self) {
-  auto& s = self.solver();
-  const auto& g = s.grid();
-  const auto p = s.step_params();
-  check(g, s.time() == 0 && p.scheme == time::BoundaryPoreScheme::JointTest6,
-        "prepare_heat requires JointTest6 at time zero; never repeat on restart");
-  thermal::BoundaryData faces;
-  faces.y_faces = thermal::FaceKind::Dirichlet;
-  faces.bottom = p.t_bottom;
-  faces.top = p.t_top;
-  thermal::BoundaryConduction heat(g, faces);
-  Field<double> k("python_prepare_k", g.nx(), g.local_ny());
-  Field<double> zero("python_prepare_zero", g.nx(), g.local_ny());
-  transfer(g, [&] {
-    for (std::size_t c = 0; c < k.size(); ++c) {
-      k.host_data()[c] = s.model().conductivity(s.phi().host_data()[c]);
-      zero.host_data()[c] = 0;
-    }
-  });
-  heat.set_conductivity(k);
-  heat.set_source(zero);
-  heat.solve(p.max_iter, p.rtol, p.atol);
-  auto state = s.snapshot();
-  state.temperature = heat.temperature();
-  transfer(g, [&] {
-    for (std::size_t c = 0; c < k.size(); ++c)
-      state.psi.host_data()[c] = s.model().psi_eq(state.temperature.host_data()[c]);
-  });
-  state.psi_history = state.psi;
-  s.restore_state(state); // Keeps entry T_old: the joint previous-heat increment.
+  self.solver().prepare_initial_heat();
 }
 
 py::dict diagnostics(const PyBoundaryPore& self) {
   const auto& s = self.solver();
-  const auto& g = s.grid();
-  std::array<double, 4> local{}, global{};
-  for (int j = 0; j < g.local_ny(); ++j)
-    for (int i = 0; i < g.nx(); ++i) {
-      const double phi = s.phi().host(i, j);
-      const double w = std::max(0.5 - phi, 0.0);
-      local[0] += w;
-      local[1] += w * g.x_center(i);
-      local[2] += w * g.y_center(g.local_y0() + j);
-      if (phi < 0.5) local[3] += g.cell_measure();
-    }
-  MPI_Allreduce(local.data(), global.data(), global.size(), MPI_DOUBLE, MPI_SUM, mpi(g));
+  const auto global = s.pore_moments();
   py::dict d;
   d["time"] = s.time();
   d["centroid_x"] = global[0] > 0 ? global[1] / global[0] : 0;
@@ -319,9 +301,13 @@ void bind_boundary_pore(py::module_& m) {
       ;
   py::class_<PyBoundaryPore>(m, "BoundaryPoreSolver",
       "Transactional native FV pore solver. State arrays are owned copies, never live views.")
-      .def(py::init<const BoundaryGrid&, const PoreMigration&, const BoundaryPoreStepParams&>(),
-           py::arg("grid"), py::arg("model"), py::arg("params"),
+      .def(py::init<const BoundaryGrid&, const PoreMigration&, const BoundaryPoreStepParams&,
+                    const std::string&>(),
+           py::arg("grid"), py::arg("model"), py::arg("params"), py::arg("device") = "host",
            py::keep_alive<1, 3>(), "Collective; model is kept alive. Controls are copied.")
+      .def("execution", [](const PyBoundaryPore& self) {
+        return self.solver().execution() == ExecutionKind::Cuda ? "cuda" : "host";
+      })
       .def("step", [](PyBoundaryPore& self) { self.solver().step(); }, "Collective accepted step.")
       .def("time", [](const PyBoundaryPore& self) { return self.solver().time(); })
       .def("set_dt", [](PyBoundaryPore& self, double dt) { self.solver().set_dt(dt); },

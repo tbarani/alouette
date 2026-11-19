@@ -845,6 +845,9 @@ GPU→CPU→MGIS→GPU bridge is included or presented as accelerated mechanics.
 
 ### G12 — separate mixed-boundary heat/pore CUDA workstream
 
+Implemented for opt-in `JointTest6`. The executed checks, timing and remaining
+hardware/application scope are in the [G12 evidence](evidence/gpu_2026-11-18/G12_PROGRESS.md).
+
 This is required for GPU acceleration of the recent boundary-pore application.
 It is not an automatic consequence of G8's periodic `PoreMigration` port.
 Keep current Host implementation available throughout.

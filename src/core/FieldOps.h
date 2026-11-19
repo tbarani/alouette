@@ -10,6 +10,7 @@
 #include "alouette/core/Field.h"
 
 #ifdef ALOUETTE_HAVE_GPU
+#include <array>
 #include <Kokkos_Core.hpp>
 #include <cufft.h>
 
@@ -42,6 +43,25 @@ class FieldOps {
    */
   static double sum_squares(const Field<double>& field);
 
+  /// \brief Overwrite y with x + beta*y; aliasing is supported.
+  /// \param y Destination and, when beta is nonzero, input.
+  /// \param x Source of the same shape.
+  /// \param beta Coefficient on the previous destination.
+  static void combine(Field<double>& y, const Field<double>& x, double beta);
+
+  /// \brief Compute two rank-local dot products against the same left operand.
+  /// \param x Left operand.
+  /// \param y First right operand.
+  /// \param z Second right operand.
+  /// \return The two products, without MPI reduction.
+  static std::array<double, 2> dot_pair(const Field<double>& x, const Field<double>& y,
+                                        const Field<double>& z);
+
+  /// \brief Check all local entries for finiteness.
+  /// \param x CUDA field.
+  /// \return True if every entry is finite.
+  static bool finite(const Field<double>& x);
+
  private:
   friend class ::alouette::CudaFft;
   friend struct CudaThermodynamics;
@@ -49,6 +69,12 @@ class FieldOps {
   friend struct FissionHooks;
   friend struct PoreHooks;
   friend class CudaStep;
+  friend class CudaBoundaryStencil;
+  friend class CudaBoundaryConduction;
+  friend class CudaRealTransform;
+  friend class CudaFlexibleGmres;
+  friend class CudaJointPoreOperator;
+  friend class CudaBoundaryPore;
   using View = Kokkos::View<double*, Kokkos::CudaSpace>;
   using ComplexView = Kokkos::View<cufftDoubleComplex*, Kokkos::CudaSpace>;
   static void check(const Field<double>& field);

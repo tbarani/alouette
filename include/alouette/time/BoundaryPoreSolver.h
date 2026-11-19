@@ -7,6 +7,9 @@
  */
 #pragma once
 
+#include "alouette/core/Execution.h"
+#include "alouette/time/BoundaryPoreInitialization.h"
+
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/FlexibleGmres.h"
@@ -19,6 +22,7 @@
 #include <vector>
 
 namespace alouette {
+namespace detail { class CudaBoundaryPore; }
 namespace time {
 
 /// Mixed-boundary evolution schedule; the legacy arithmetic stays the default.
@@ -241,15 +245,23 @@ class BoundaryPoreSolver {
    * \param grid  The cell-centred 2D rectangle and communicator.
    * \param model The PoreMigration model (borrowed; must outlive the solver).
    * \param step  Boundary temperatures, dt and solver controls.
+   * \param execution Host by default; CUDA supports opt-in JointTest6 only.
    * \throws std::invalid_argument On bad or rank-disagreeing step controls,
    *         uniformly on every rank.
    */
   BoundaryPoreSolver(core::BoundaryGrid grid, const PoreMigration& model,
-                     BoundaryPoreStepParams step);
+                     BoundaryPoreStepParams step, ExecutionKind execution = ExecutionKind::Host);
+  ~BoundaryPoreSolver();
+  /// \brief Move the accepted state and its workspace.
+  /// \param other Source driver.
+  BoundaryPoreSolver(BoundaryPoreSolver&& other) noexcept;
+
+  /// \return Resolved execution backend.
+  ExecutionKind execution() const noexcept { return execution_; }
 
   /**
    * \brief Set the accepted initial state and promote histories to it.
-   * \param phi Initial order parameter, local slab `(nx, local_ny)`.
+   * \param phi Initial order parameter, local Host slab `(nx, local_ny)`.
    * \param T   Initial temperature, same shape, positive and finite.
    * \param psi Initial potential `psi = mu/T`, same shape.
    * \throws std::invalid_argument On shape mismatch, non-finite values, or a
@@ -273,7 +285,7 @@ class BoundaryPoreSolver {
 
   /**
    * \brief Copy the accepted state and every history into a restart state.
-   * \return The state, with local slabs on this rank.
+   * \return The state, with local Host slabs on this rank.
    */
   BoundaryPoreState snapshot() const;
 
@@ -286,7 +298,7 @@ class BoundaryPoreSolver {
    * non-positive temperature (accepted or history), a negative time, or a
    * rank disagreement leaves the solver byte-identical.
    *
-   * \param state The state to load.
+   * \param state The state to load, with local Host slabs.
    * \throws std::invalid_argument On any invalid state, uniformly on every
    *         rank.
    */
@@ -298,6 +310,17 @@ class BoundaryPoreSolver {
    *         all histories are then byte-identical to before the call.
    */
   void step();
+
+  /**
+   * \brief At time zero, solve fixed-phase zero-source heat and reset the potential.
+   *
+   * The previous temperature is retained as thermal history. No time is advanced.
+   * \return Accepted initial heat diagnostics.
+   */
+  BoundaryPoreInitialHeat prepare_initial_heat();
+
+  /// \return Global pore weight, weighted x and y sums, and area below phi=0.5.
+  std::array<double, 4> pore_moments() const;
 
   /// Accepted phase field (local slab).
   /// \return `phi_`.
@@ -396,6 +419,9 @@ class BoundaryPoreSolver {
   double reconstruct_rho(double phi, double psi, double T) const;
 
  private:
+  friend class detail::CudaBoundaryPore;
+  friend std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
+      BoundaryPoreSolver&, const BoundaryPoreInitialConditions&, const BoundaryPoreInitialObserver&);
   /// Run the separate joint/heat/rho transaction.
   void step_joint_test6();
   /// Solve `(mass + A_k) x = rhs` by PCG preconditioned by the real transform.
@@ -425,6 +451,10 @@ class BoundaryPoreSolver {
   core::BoundaryGrid grid_;
   const PoreMigration& model_;
   BoundaryPoreStepParams step_;
+  ExecutionKind execution_;
+#ifdef ALOUETTE_HAVE_GPU
+  std::unique_ptr<detail::CudaBoundaryPore> cuda_;
+#endif
   /// Persistent steady-heat solver for the joint path (one set of FFTW plans).
   /// Constructed once when `scheme == JointTest6`; null for the legacy path.
   std::unique_ptr<thermal::BoundaryConduction> joint_heat_;

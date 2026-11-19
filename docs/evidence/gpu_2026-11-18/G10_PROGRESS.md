@@ -43,5 +43,6 @@ Strict `finalize()` still refuses while a CUDA solver is alive.
 No CuPy or device-array API is provided or required (the checks assert that
 `alouette` imports no `cupy` module); CUDA fields are never exposed as live
 numpy views. ThermalCell, MGIS, homogenization and the mixed-boundary pore
-solver remain Host-only. No multi-GPU, separate-device, inter-node or scaling
+solver were Host-only at G10 (mixed-boundary JointTest6 is now covered by
+[G12](G12_PROGRESS.md)). No multi-GPU, separate-device, inter-node or scaling
 claim is made; np=2 and np=4 here are one shared device.

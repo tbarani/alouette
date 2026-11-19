@@ -38,7 +38,32 @@ plumbing smoke, not a resolved migration calculation. A positional count or
 `--steps N` overrides the step count. `--out` must name a **new** directory;
 existing output is never overwritten.
 
-## Overnight configuration
+## One GPU
+
+Select the CUDA build explicitly and run **one process** on a single GPU; no
+`mpirun` or `-np` is needed:
+
+```bash
+source envAlouette.sh build-gpu
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
+  python examples/18_boundary_pore/boundary_pore.py \
+  --device cuda --preset long --steps 20 --out out_pore_cuda_pilot
+```
+
+`--device host` remains the default. The CUDA path runs the same mixed-boundary
+JointTest6 schedule, including the initial heat solve, both physical y reservoirs,
+steady heat after each joint step, and the seven-field restart contract. Python
+snapshots, ParaView frames and checkpoints explicitly stage to host. With MPI,
+the transform transposes require CUDA-aware MPI. `--cuda-allow-shared` is for
+testing several ranks on one GPU, not a performance recommendation.
+
+On one GV100 the 400×2400 run reached step 250 in **2 min 8 s** end to end,
+averaging **0.484 s per solver step**. At that rate, the full 10,000-step case
+would take about **81 minutes plus output**, provided the iteration cost stays
+similar. Remove `--steps 20` to request the full run. See the
+[matched Host/CUDA pilot and qualification](../../docs/evidence/gpu_2026-11-18/G12_PROGRESS.md).
+
+## Overnight configuration (Host)
 
 ```bash
 OMP_NUM_THREADS=1 OMP_PLACES=cores OMP_PROC_BIND=close \
@@ -49,9 +74,8 @@ mpirun --map-by ppr:16:socket --bind-to core -np 32 \
 
 This selects **400×2400**, `dt=1e-8 s`, **10000 steps** to `1e-4 s`, snapshots
 every 250 and checkpoints every 1000, plus a final checkpoint. No long run
-is launched by the example checks. The approximately 4.6-hour projection
-comes from centred-pore C++ pilots, not a measured cold-side Python run.
-Cold-side placement at production resolution remains unpiloted.
+is launched by the example checks. The approximately 4.6-hour Host projection
+comes from centred-pore C++ pilots, not a measured 32-rank cold-side Python run.
 
 All native calls that communicate must run on **every rank**. NumPy IC arrays
 are **local**, shaped `(1, grid.local_ny, grid.nx)`, using `grid.local_y0` for

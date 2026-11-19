@@ -8,8 +8,12 @@
 #include "alouette/time/BoundaryPoreSolver.h"
 
 #include "alouette/core/Collective.h"
+#include "alouette/core/Runtime.h"
 #include "alouette/fft/DistributedRealTransform.h"
 #include "pore_test6_generated.h"
+#ifdef ALOUETTE_HAVE_GPU
+#include "CudaBoundaryPore.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -54,21 +58,49 @@ double harmonic_face(double kc, double kn) {
   return (s > 0.0) ? 2.0 * kc * kn / s : 0.0;
 }
 
+ExecutionKind resolve_execution(const core::BoundaryGrid& g, ExecutionKind execution,
+                                BoundaryPoreScheme scheme) {
+  const int local = static_cast<int>(execution);
+  int lo, hi;
+  const auto comm = reinterpret_cast<MPI_Comm>(g.communicator());  // Opaque MPI handle value.
+  MPI_Allreduce(&local, &lo, 1, MPI_INT, MPI_MIN, comm);
+  MPI_Allreduce(&local, &hi, 1, MPI_INT, MPI_MAX, comm);
+  if (lo != hi) throw std::invalid_argument("BoundaryPoreSolver: backends differ across ranks");
+  if (execution == ExecutionKind::Host) return execution;
+  if (execution != ExecutionKind::Cuda)
+    throw std::invalid_argument("BoundaryPoreSolver: unknown execution backend");
+  if (!cuda_execution_compiled())
+    throw std::invalid_argument("BoundaryPoreSolver: CUDA requires ALOUETTE_WITH_GPU=ON");
+  core::collective_guard(g.communicator(), "BoundaryPoreSolver: CUDA", [&] {
+    if (scheme != BoundaryPoreScheme::JointTest6)
+      throw std::invalid_argument("only JointTest6 supports CUDA");
+    if (g.size() > 1 && !Runtime::cuda_configured())
+      throw std::invalid_argument("multi-rank CUDA requires explicit Runtime::configure_cuda before init");
+  });
+  return execution;
+}
+
+Field<double> accepted_field(const core::BoundaryGrid& g, const char* name, ExecutionKind exec) {
+  const auto residency = exec == ExecutionKind::Cuda ? FieldResidency::Cuda : FieldResidency::Host;
+  return Field<double>(name, g.nx(), g.local_ny(), 1, residency);
+}
+
 }  // namespace
 
 BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
                                        const PoreMigration& model,
-                                       BoundaryPoreStepParams step)
+                                       BoundaryPoreStepParams step, ExecutionKind execution)
     : grid_(std::move(grid)),
       model_(model),
       step_(step),
-      phi_("bc_phi", grid_.nx(), grid_.local_ny()),
-      T_("bc_T", grid_.nx(), grid_.local_ny()),
-      psi_("bc_psi", grid_.nx(), grid_.local_ny()),
-      rho_("bc_rho", grid_.nx(), grid_.local_ny()),
-      phi_old_("bc_phi_old", grid_.nx(), grid_.local_ny()),
-      T_old_("bc_T_old", grid_.nx(), grid_.local_ny()),
-      psi_old_("bc_psi_old", grid_.nx(), grid_.local_ny()) {
+      execution_(resolve_execution(grid_, execution, step.scheme)),
+      phi_(accepted_field(grid_, "bc_phi", execution_)),
+      T_(accepted_field(grid_, "bc_T", execution_)),
+      psi_(accepted_field(grid_, "bc_psi", execution_)),
+      rho_(accepted_field(grid_, "bc_rho", execution_)),
+      phi_old_(accepted_field(grid_, "bc_phi_old", execution_)),
+      T_old_(accepted_field(grid_, "bc_T_old", execution_)),
+      psi_old_(accepted_field(grid_, "bc_psi_old", execution_)) {
   const bool invalid = !std::isfinite(step_.dt) || step_.dt <= 0.0 || step_.max_iter < 1 ||
       !std::isfinite(step_.rtol) || step_.rtol < 0.0 ||
       !std::isfinite(step_.atol) || step_.atol <= 0.0 ||
@@ -124,6 +156,16 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
       "BoundaryPoreSolver: invalid joint controls/scheme (test6 needs q=5, stabilization=0)",
       grid_.communicator());
   if (!joint_refusal.empty()) throw std::invalid_argument(joint_refusal);
+#ifdef ALOUETTE_HAVE_GPU
+  if (execution_ == ExecutionKind::Cuda) {
+    cuda_ = std::make_unique<detail::CudaBoundaryPore>(*this);
+    for (auto* f : {&phi_, &psi_, &rho_, &phi_old_, &psi_old_}) detail::FieldOps::fill(*f, 0.0);
+    detail::FieldOps::fill(T_, step_.t_bottom);
+    detail::FieldOps::fill(T_old_, step_.t_bottom);
+    profile_.heat_setup_count = 1;
+    return;
+  }
+#endif
   // One persistent heat solver for the joint path: the grid and the y-Dirichlet
   // faces are fixed for this driver, so its two line transforms and four FFTW
   // plans are built once instead of once per timestep. The legacy path keeps
@@ -147,6 +189,61 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
   }
 }
 
+BoundaryPoreSolver::~BoundaryPoreSolver() = default;
+BoundaryPoreSolver::BoundaryPoreSolver(BoundaryPoreSolver&&) noexcept = default;
+
+BoundaryPoreInitialHeat BoundaryPoreSolver::prepare_initial_heat() {
+  const auto why = core::collective_failure(time_ == 0 && step_.scheme == BoundaryPoreScheme::JointTest6,
+      "prepare_heat requires JointTest6 at time zero; never repeat on restart", grid_.communicator());
+  if (!why.empty()) throw std::invalid_argument(why);
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) return cuda_->prepare(*this);
+#endif
+  const BoundaryData faces{FaceKind::Insulated, FaceKind::Dirichlet, 0, 0, step_.t_bottom, step_.t_top};
+  thermal::BoundaryConduction heat(grid_, faces);
+  Field<double> k("prepare_k", grid_.nx(), grid_.local_ny());
+  Field<double> zero("prepare_zero", grid_.nx(), grid_.local_ny());
+  core::collective_guard(grid_.communicator(), "fixed-phase conductivity", [&] {
+    for (std::size_t c = 0; c < k.size(); ++c) {
+      k.host_data()[c] = model_.conductivity(phi_.host_data()[c]);
+      zero.host_data()[c] = 0.0;
+    }
+  });
+  heat.set_conductivity(k);
+  heat.set_source(zero);
+  heat.solve(step_.max_iter, step_.rtol, step_.atol);
+  auto state = snapshot();
+  state.temperature = heat.temperature();
+  core::collective_guard(grid_.communicator(), "fixed-phase potential update", [&] {
+    for (std::size_t c = 0; c < k.size(); ++c)
+      state.psi.host_data()[c] = model_.psi_eq(state.temperature.host_data()[c]);
+  });
+  state.psi_history = state.psi;
+  const BoundaryPoreInitialHeat report{heat.iterations(), heat.residual(),
+                                      heat.boundary_heat_out(0), heat.boundary_heat_out(1)};
+  restore_state(state);
+  return report;
+}
+
+std::array<double, 4> BoundaryPoreSolver::pore_moments() const {
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) return detail::CudaBoundaryPore::moments(*this);
+#endif
+  std::array<double, 4> local{}, global{};
+  for (int j = 0; j < grid_.local_ny(); ++j)
+    for (int i = 0; i < grid_.nx(); ++i) {
+      const double f = phi_.host(i, j);
+      const double w = std::max(0.5 - f, 0.0);
+      local[0] += w;
+      local[1] += w * grid_.x_center(i);
+      local[2] += w * grid_.y_center(grid_.local_y0() + j);
+      if (f < 0.5) local[3] += grid_.cell_measure();
+    }
+  const auto comm = reinterpret_cast<MPI_Comm>(grid_.communicator());  // Opaque handle.
+  MPI_Allreduce(local.data(), global.data(), 4, MPI_DOUBLE, MPI_SUM, comm);
+  return global;
+}
+
 std::string BoundaryPoreSolver::validate_field(const Field<double>& f,
                                                bool require_positive,
                                                const char* name) const {
@@ -155,6 +252,9 @@ std::string BoundaryPoreSolver::validate_field(const Field<double>& f,
   std::string why;
   if (!ok) {
     why = std::string(name) + " has wrong local slab shape";
+  } else if (f.residency() != FieldResidency::Host) {
+    ok = false;
+    why = std::string(name) + " must be a Host input slab";
   } else {
     const double* v = f.host_data();
     for (std::size_t c = 0; c < f.size(); ++c) {
@@ -185,6 +285,19 @@ void BoundaryPoreSolver::set_initial_state(const Field<double>& phi,
   }
   const std::string rho_refusal = validate_field(rho, false, "reconstructed rho");
   if (!rho_refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + rho_refusal);
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    BoundaryPoreState state(grid_);
+    state.phi.copy_from(phi);
+    state.temperature.copy_from(T);
+    state.psi.copy_from(psi);
+    state.phi_history.copy_from(phi);
+    state.temperature_history.copy_from(T);
+    state.psi_history.copy_from(psi);
+    cuda_->import_state(*this, state);
+    return;
+  }
+#endif
   phi_ = phi;
   T_ = T;
   psi_ = psi;
@@ -212,6 +325,19 @@ void BoundaryPoreSolver::set_dt(double dt) {
 
 BoundaryPoreState BoundaryPoreSolver::snapshot() const {
   BoundaryPoreState state(grid_);
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    state.phi.copy_from(phi_);
+    state.temperature.copy_from(T_);
+    state.psi.copy_from(psi_);
+    state.rho.copy_from(rho_);
+    state.phi_history.copy_from(phi_old_);
+    state.temperature_history.copy_from(T_old_);
+    state.psi_history.copy_from(psi_old_);
+    state.time = time_;
+    return state;
+  }
+#endif
   state.phi = phi_;
   state.temperature = T_;
   state.psi = psi_;
@@ -235,9 +361,9 @@ void BoundaryPoreSolver::restore_state(const BoundaryPoreState& state) {
                            "temperature history", "psi history"};
   const bool positive[6] = {false, true, false, false, true, false};
   for (int f = 0; f < 6 && ok; ++f) {
-    if (fields[f]->shape3() != want) {
+    if (fields[f]->shape3() != want || fields[f]->residency() != FieldResidency::Host) {
       ok = false;
-      why = std::string(names[f]) + " has wrong local slab shape";
+      why = std::string(names[f]) + " requires a Host slab with the local shape";
       break;
     }
     const double* v = fields[f]->host_data();
@@ -267,6 +393,12 @@ void BoundaryPoreSolver::restore_state(const BoundaryPoreState& state) {
   }
   const std::string rho_refusal = validate_field(rho, false, "reconstructed rho");
   if (!rho_refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + rho_refusal);
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->import_state(*this, state);
+    return;
+  }
+#endif
   phi_ = state.phi;
   T_ = state.temperature;
   psi_ = state.psi;
@@ -458,6 +590,12 @@ int BoundaryPoreSolver::pcg_solve(const Field<double>& k, const Field<double>& m
 }
 
 void BoundaryPoreSolver::step() {
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->step(*this);
+    return;
+  }
+#endif
   if (step_.scheme==BoundaryPoreScheme::JointTest6) {
     step_joint_test6();
     return;

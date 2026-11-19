@@ -29,6 +29,9 @@ def arguments():
     parser.add_argument("step_override", nargs="?", type=int,
                         help="small step override for the example smoke harness")
     parser.add_argument("--preset", choices=("smoke", "long"), default="smoke")
+    parser.add_argument("--device", choices=("host", "cuda"), default="host")
+    parser.add_argument("--cuda-allow-shared", action="store_true",
+                        help="allow multiple MPI ranks on one GPU, for correctness tests")
     parser.add_argument("--steps", type=int, help="additional steps, also on restart")
     parser.add_argument("--nx", type=int)
     parser.add_argument("--ny", type=int)
@@ -47,6 +50,8 @@ def arguments():
     args = parser.parse_args()
     if args.steps is not None and args.step_override is not None:
         parser.error("use either positional steps or --steps, not both")
+    if args.cuda_allow_shared and args.device != "cuda":
+        parser.error("--cuda-allow-shared requires --device cuda")
     long = args.preset == "long"
     defaults = dict(nx=400 if long else 40, ny=2400 if long else 240,
                     dt=1e-8 if long else 1e-10,
@@ -104,7 +109,7 @@ def run(args):
     controls.t_top = TEMPERATURE - GRADIENT * LY / 2
     controls.dt = args.dt
     controls.newton_atol = 1e-16
-    solver = alouette.BoundaryPoreSolver(grid, model, controls)
+    solver = alouette.BoundaryPoreSolver(grid, model, controls, device=args.device)
 
     # 4. initial state -- all transfer arrays are LOCAL (1, local_ny, nx).
     if args.restart:
@@ -132,6 +137,7 @@ def run(args):
     out = alouette.BoundaryPoreOutput(str(args.out), "pore_bc", solver)
     manifest = dict(
         scheme="joint-test6-v1", frontend="native-python", preset=args.preset,
+        device=solver.execution(),
         scope="adapted Cartesian demonstration; no reference run or physical validation",
         nx=grid.nx, ny=grid.ny, lx=LX, ly=LY, radius=args.diameter / 2,
         diameter=args.diameter, thickness=params.thickness,
@@ -166,7 +172,7 @@ def run(args):
     out.write()
     record(initial, 0)
     if alouette.rank() == 0:
-        print(f"{args.preset}: {grid.nx}x{grid.ny}, diameter={args.diameter * 1e6:g} um, "
+        print(f"{args.preset} ({solver.execution()}): {grid.nx}x{grid.ny}, diameter={args.diameter * 1e6:g} um, "
               f"centre y={args.center_y_frac * LY * 1e6:g} um, M={params.mobility:.17g}",
               flush=True)
 
@@ -197,6 +203,13 @@ def run(args):
 
 def main():
     args = arguments()
+    # A serial run uses Kokkos' selected device. Distributed runs configure
+    # explicit placement after MPI is up and before Kokkos initialization.
+    if args.device == "cuda" and any(int(os.environ.get(name, "1")) > 1 for name in
+            ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "PMIX_SIZE", "SLURM_NTASKS")):
+        from mpi4py import MPI
+        if MPI.COMM_WORLD.Get_size() > 1:
+            alouette.configure_cuda(allow_shared=args.cuda_allow_shared)
     alouette.init()
     result = 0
     try:

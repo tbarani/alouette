@@ -103,11 +103,8 @@ endif()
 # (docs/HANDOFF_NONPERIODIC_BC.md section 5). `thermal/` here is a SOURCE-DRIVEN
 # PDE service -- -div(k grad T) = S with boundary data -- and is NOT the M4
 # homogenization module: no unit loads, no effective properties, no
-# source-free cell problem. Same glob discipline as composite/ and materials/.
-file(GLOB ALOUETTE_THERMAL_SOURCES CONFIGURE_DEPENDS thermal/*.cxx)
-if(ALOUETTE_THERMAL_SOURCES)
-  target_sources(alouette_core PRIVATE ${ALOUETTE_THERMAL_SOURCES})
-endif()
+# source-free cell problem. The CUDA companions are registered only below.
+target_sources(alouette_core PRIVATE thermal/BoundaryConduction.cxx)
 
 # The MFront/MGIS constitutive interface (M5 D10): materials/ compiles into
 # alouette_core ONLY under ALOUETTE_WITH_MGIS=ON. The glob means the sources
@@ -131,11 +128,18 @@ endif()
 # device code is instantiated in consumer TUs. Host storage/execution is explicit
 # and independent of Kokkos' default device type, in both build configurations.
 if(ALOUETTE_HAVE_GPU)
-  target_sources(alouette_core PRIVATE models/CudaThermalPhaseField.cxx
+  target_sources(alouette_core PRIVATE core/CudaFlexibleGmres.cxx
+                                       core/CudaPhysicalRows.cxx
+                                       models/CudaThermalPhaseField.cxx
                                        models/CudaFissionGas.cxx
-                                       models/CudaPoreMigration.cxx)
+                                       models/CudaPoreMigration.cxx
+                                       fft/CudaRealTransform.cxx
+                                       time/CudaJointPoreOperator.cxx
+                                       time/CudaBoundaryPore.cxx
+                                       thermal/CudaBoundaryStencil.cxx
+                                       thermal/CudaBoundaryConduction.cxx)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
-  target_link_libraries(alouette_core PUBLIC CUDA::cudart)
+  target_link_libraries(alouette_core PUBLIC CUDA::cudart PRIVATE CUDA::cufft)
   if(UNIX)
     # nvcc treats the toolkit library directory as implicit, so CMake's
     # automatic build rpath may omit it. Carry the actual runtime directory to

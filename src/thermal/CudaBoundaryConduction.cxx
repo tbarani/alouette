@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file CudaBoundaryConduction.cxx
+ * \brief CUDA PCG with volume-weighted true-residual acceptance.
+ * \author Tommaso Barani
+ */
+#include "CudaBoundaryConduction.h"
+#include "alouette/core/Collective.h"
+
+#include <cmath>
+#include <mpi.h>
+#include <stdexcept>
+#include <string>
+
+namespace alouette::detail {
+namespace {
+Field<double> slab(const core::BoundaryGrid& g, const char* name) {
+  return Field<double>(name, g.nx(), g.local_ny(), 1, FieldResidency::Cuda);
+}
+
+using ConstView = Kokkos::View<const double*, Kokkos::CudaSpace>;
+using View = Kokkos::View<double*, Kokkos::CudaSpace>;
+using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+
+void apply_diagonal_inverse(const ConstView& r, const ConstView& d, const View& z) {
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_for("boundary Jacobi inverse", Range(exec, 0, z.extent(0)),
+      KOKKOS_LAMBDA(std::size_t i) { z(i) = r(i) / d(i); });
+  exec.fence();
+}
+
+MPI_Comm comm(const core::BoundaryGrid& g) {
+  // BoundaryGrid carries the MPI handle as an opaque value.
+  return reinterpret_cast<MPI_Comm>(g.communicator());
+}
+}  // namespace
+
+CudaBoundaryConduction::CudaBoundaryConduction(const core::BoundaryGrid& grid,
+                                               const thermal::BoundaryData& faces,
+                                               const Field<double>& conductivity)
+    : grid_(grid), stencil_(grid, faces, conductivity), lift_(slab(grid, "boundary lift")),
+      rhs_(slab(grid, "boundary rhs")), x_(slab(grid, "boundary theta")),
+      r_(slab(grid, "boundary residual")), z_(slab(grid, "boundary preconditioned")),
+      p_(slab(grid, "boundary direction")), ap_(slab(grid, "boundary image")),
+      diagonal_(slab(grid, "boundary diagonal")) {
+  stencil_.lift(lift_);
+}
+
+void CudaBoundaryConduction::set_conductivity(const Field<double>& conductivity) {
+  stencil_.set_conductivity(conductivity);
+}
+
+void CudaBoundaryConduction::jacobi(const Field<double>& r, Field<double>& z) const {
+  apply_diagonal_inverse(FieldOps::view(r, true), FieldOps::view(diagonal_, true),
+                         FieldOps::view(z, false));
+  FieldOps::device_written(z);
+}
+
+double CudaBoundaryConduction::inner(const Field<double>& a, const Field<double>& b) const {
+  const double sum = (&a == &b) ? FieldOps::sum_squares(a) : FieldOps::dot_pair(a, b, b)[0];
+  const double local = sum * grid_.cell_measure();
+  double global = 0.0;
+  MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, comm(grid_));
+  return global;
+}
+
+CudaBoundaryConduction::Report CudaBoundaryConduction::solve_jacobi(
+    const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol) {
+  return solve(source, temperature, cap, rtol, atol, {});
+}
+
+CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
+    const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol,
+    const Inverse& inverse) {
+  core::collective_guard(grid_.communicator(), "CUDA boundary conduction", [&] {
+    FieldOps::check(source);
+    FieldOps::check(temperature);
+    if (source.shape3() != rhs_.shape3() || temperature.shape3() != rhs_.shape3() ||
+        &source == &temperature)
+      throw std::invalid_argument("source and temperature require distinct matching CUDA slabs");
+    if (cap < 1 || !std::isfinite(rtol) || rtol < 0.0 || !std::isfinite(atol) || atol <= 0.0)
+      throw std::invalid_argument("expected positive cap and atol and nonnegative finite rtol");
+    if (!FieldOps::finite(source)) throw std::invalid_argument("nonfinite volumetric source");
+  });
+  stencil_.rhs(source, rhs_);
+  stencil_.apply(lift_, ap_);
+  FieldOps::axpy(rhs_, -1.0, ap_);
+  const double rhs_norm = std::sqrt(inner(rhs_, rhs_));
+  const double target = atol + rtol * rhs_norm;
+  if (!std::isfinite(rhs_norm) || !std::isfinite(target))
+    throw std::runtime_error("CUDA boundary conduction: nonfinite residual scale");
+  FieldOps::fill(x_, 0.0);
+  auto accept = [&](int it, double residual) {
+    FieldOps::axpy(x_, 1.0, lift_);
+    const auto refusal = core::collective_failure(FieldOps::finite(x_), "nonfinite temperature",
+                                                   grid_.communicator());
+    if (!refusal.empty()) throw std::runtime_error(refusal);
+    temperature.copy_from(x_);
+    return Report{it, residual, rhs_norm};
+  };
+  if (rhs_norm <= target) return accept(0, rhs_norm);
+
+  if (!inverse) stencil_.diagonal(diagonal_);
+  auto precondition = [&] {
+    if (inverse) inverse(r_, z_);
+    else jacobi(r_, z_);
+  };
+  FieldOps::combine(r_, rhs_, 0.0);
+  auto start_direction = [&] {
+    precondition();
+    const double rz = inner(r_, z_);
+    if (!std::isfinite(rz) || rz <= 0.0)
+      throw std::runtime_error("CUDA boundary conduction: nonpositive/nonfinite r.P^-1.r");
+    FieldOps::combine(p_, z_, 0.0);
+    return rz;
+  };
+  double rz = start_direction();
+  double residual = rhs_norm;
+  for (int it = 0; it < cap; ++it) {
+    stencil_.apply(p_, ap_);
+    const double pap = inner(p_, ap_);
+    if (!std::isfinite(pap) || pap <= 0.0)
+      throw std::runtime_error("CUDA boundary conduction: PCG p.Ap breakdown at iteration " +
+                               std::to_string(it + 1));
+    FieldOps::axpy(x_, rz / pap, p_);
+    FieldOps::axpy(r_, -rz / pap, ap_);
+
+    precondition();
+    auto local = FieldOps::dot_pair(r_, r_, z_);
+    for (auto& v : local) v *= grid_.cell_measure();
+    std::array<double, 2> global{};
+    MPI_Allreduce(local.data(), global.data(), static_cast<int>(global.size()), MPI_DOUBLE,
+                  MPI_SUM, comm(grid_));
+    residual = std::sqrt(global[0]);
+    if (!std::isfinite(residual) || !std::isfinite(global[1]))
+      throw std::runtime_error("CUDA boundary conduction: nonfinite preconditioned residual");
+    if (residual <= target) {
+      stencil_.apply(x_, ap_);
+      FieldOps::combine(r_, rhs_, 0.0);
+      FieldOps::axpy(r_, -1.0, ap_);
+      residual = std::sqrt(inner(r_, r_));
+      if (!std::isfinite(residual))
+        throw std::runtime_error("CUDA boundary conduction: nonfinite true residual");
+      if (residual <= target) return accept(it + 1, residual);
+      rz = start_direction();
+    } else {
+      if (global[1] <= 0.0)
+        throw std::runtime_error("CUDA boundary conduction: nonpositive r.P^-1.r");
+      FieldOps::combine(p_, z_, global[1] / rz);
+      rz = global[1];
+    }
+  }
+  throw std::runtime_error("CUDA boundary conduction: PCG exhausted max_iter=" +
+                           std::to_string(cap) + ", residual=" + std::to_string(residual));
+}
+}  // namespace alouette::detail

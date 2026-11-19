@@ -19,7 +19,8 @@ oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 source = root / "docs/evidence/pore_sloth_alignment/w03_step/coupled.json"
 output = Path(sys.argv[2])
-subprocess.run([sys.argv[1], "export", str(source), str(output)], check=True)
+mode = "export_cuda" if "--cuda" in sys.argv[3:] else "export"
+subprocess.run([sys.argv[1], mode, str(source), str(output)], check=True)
 data = json.loads(source.read_text())
 production = json.loads(output.read_text())
 funcs, deriv, dh = oracle.laws(data["parameters"])

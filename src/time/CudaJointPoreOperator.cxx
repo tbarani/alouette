@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file CudaJointPoreOperator.cxx
+ * \brief Generated locally evaluated laws and resident physical-face kernels.
+ * \author Tommaso Barani
+ */
+#include "CudaJointPoreOperator.h"
+#include "../core/CudaPhysicalRows.h"
+#include "../core/FieldOps.h"
+#include "../fft/CudaRealTransform.h"
+#include "../models/CudaPoreConstitutive.h"
+#include "alouette/core/Collective.h"
+#include "pore_test6_generated.h"
+
+#include <cmath>
+#include <mpi.h>
+#include <stdexcept>
+
+namespace alouette::detail {
+namespace {
+namespace gen = time::test6_generated;
+using View = CudaPhysicalRows::Device;
+using CV = View::const_type;
+using Index = std::size_t;
+using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<Index>>;
+using Temps = Kokkos::View<gen::TemperatureData*, Kokkos::CudaSpace>;
+using Coeffs = Kokkos::View<gen::Coeff*, Kokkos::CudaSpace>;
+
+struct Slab {
+  CV cell, halo;
+  Index offset = 0;
+};
+struct Layout {
+  int nx, ny, y0, global_ny;
+  double ix, iy;
+};
+struct Cell {
+  Index c;
+  int i, j;
+  Layout g;
+  KOKKOS_INLINE_FUNCTION double get(const Slab& a) const { return a.cell(a.offset + c); }
+  KOKKOS_INLINE_FUNCTION double neighbor(const Slab& a, int dir) const {
+    if (dir == 0) return a.cell(a.offset + c - 1);
+    if (dir == 1) return a.cell(a.offset + c + 1);
+    if (dir == 2) return j > 0 ? a.cell(a.offset + c - g.nx) : a.halo(i);
+    return j + 1 < g.ny ? a.cell(a.offset + c + g.nx) : a.halo(g.nx + i);
+  }
+  KOKKOS_INLINE_FUNCTION bool interior(int dir) const {
+    if (dir == 0) return i > 0;
+    if (dir == 1) return i + 1 < g.nx;
+    if (dir == 2) return g.y0 + j > 0;
+    return g.y0 + j + 1 < g.global_ny;
+  }
+  KOKKOS_INLINE_FUNCTION double inv_h2(int dir) const { return dir < 2 ? g.ix : g.iy; }
+  KOKKOS_INLINE_FUNCTION double delta(const Slab& a, int dir, double bottom, double top) const {
+    return get(a) - (interior(dir) ? neighbor(a, dir) : (dir == 2 ? bottom : top));
+  }
+  KOKKOS_INLINE_FUNCTION double conductance(const Slab& k, int dir) const {
+    return (interior(dir) ? gen::harmonic(get(k), neighbor(k, dir)) : 2.0 * get(k)) * inv_h2(dir);
+  }
+  KOKKOS_INLINE_FUNCTION double mobility_direction(const Slab& k, const Slab& dk, int dir) const {
+    return (interior(dir) ? gen::harmonic_direction(get(k), neighbor(k, dir),
+                                                   get(dk), neighbor(dk, dir))
+                          : 2.0 * get(dk)) * inv_h2(dir);
+  }
+};
+KOKKOS_INLINE_FUNCTION Cell cell(Index c, Layout g) {
+  return {c, static_cast<int>(c % g.nx), static_cast<int>(c / g.nx), g};
+}
+
+template<class Action>
+void launch(const char* label, Index n, const Action& f) {
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_for(label, Range(exec, 0, n), f);
+  exec.fence();
+}
+
+struct Setup {
+  CV f, psi, T;
+  Temps temp;
+  View C, sq;
+  CudaPoreConstitutive law;
+  double dt, diagonal_scale;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const auto t = T(c);
+    const gen::TemperatureData td{t, law.rho_vap_eq(t), law.psi_eq(t)};
+    temp(c) = td;
+    const auto q = gen::evaluate_law(f(c), psi(c), td, law.params, law.omega());
+    C(c) = q.C;
+    sq(c) = 1.0 / (q.C / dt + diagonal_scale * q.m);
+  }
+};
+
+struct Trial {
+  CV f, psi, u;
+  Temps::const_type temp;
+  View phase, mob;
+  Coeffs coefficients;
+  CudaPoreConstitutive law;
+  Index n;
+  bool linearizing;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const double fnew = f(c) + u(c);
+    const double q = linearizing ? psi(c) + u(n + c) : psi(c);
+    phase(c) = fnew;
+    const auto coeff = gen::evaluate_law(fnew, q, temp(c), law.params, law.omega());
+    coefficients(c) = coeff;
+    mob(c) = coeff.m;
+  }
+};
+
+struct Residual {
+  Slab f, psi, dpsi, m;
+  CV u, C, sq, T, Th;
+  Coeffs::const_type coef;
+  View out;
+  Layout g;
+  Index n;
+  double dt, ml, bot, top;
+  bool scaled;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const auto x = cell(c, g);
+    double phase_flux = 0, base_flux = 0, inc_flux = 0;
+    for (int d = 0; d < 4; ++d) {
+      const bool internal = x.interior(d);
+      if (internal) phase_flux += ml * x.delta(f, d, 0, 0) * x.inv_h2(d);
+      if (internal || d >= 2) {
+        const double k = x.conductance(m, d);
+        base_flux += k * x.delta(psi, d, bot, top);
+        inc_flux += k * x.delta(dpsi, d, 0, 0);
+      }
+    }
+    const auto q = coef(c);
+    const double dv = u(n + c), dT = (T(c) - Th(c)) / dt;
+    const double phase = q.phase + q.phase_psi * dv;
+    const double theta = q.theta + q.theta_psi * dv;
+    out(c) = (u(c) / dt + phase_flux + phase) * (scaled ? dt : 1.0);
+    out(n + c) = (C(c) * dv / dt + base_flux + inc_flux + q.L * u(c) / dt + theta * dT) *
+                 (scaled ? sq(c) : 1.0);
+  }
+};
+
+struct LocalJacobian {
+  CV u, C, T, Th;
+  Coeffs::const_type coef;
+  View A, B, G, D, schur;
+  double dt;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const auto q = coef(c);
+    const double dT = (T(c) - Th(c)) / dt;
+    A(c) = 1 / dt + q.phase_f;
+    B(c) = q.phase_psi;
+    G(c) = q.L / dt + q.L_f * u(c) / dt + q.theta_f * dT;
+    D(c) = C(c) / dt + q.theta_psi * dT;
+    const auto a = Kokkos::max(Kokkos::abs(A(c)), 1 / dt);
+    schur(c) = Kokkos::max(Kokkos::abs(D(c) - G(c) * B(c) / a), C(c) / dt);
+  }
+};
+
+struct FrozenFaces {
+  Slab m;
+  CV schur;
+  View west, south, diagonal;
+  Layout g;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const auto x = cell(c, g);
+    west(c) = x.i > 0 ? x.conductance(m, 0) : 0.0;
+    south(c) = x.conductance(m, 2);
+    const double east = x.interior(1) ? x.conductance(m, 1) : 0.0;
+    const double north = x.conductance(m, 3);
+    if (x.j + 1 == g.ny) south(c + g.nx) = north;
+    diagonal(c) = schur(c) + west(c) + east + south(c) + north;
+  }
+};
+KOKKOS_INLINE_FUNCTION double face(const Cell& x, CV west, CV south, int d) {
+  if (d == 0) return west(x.c);
+  if (d == 1) return west(x.c + 1);
+  if (d == 2) return south(x.c);
+  return south(x.c + x.g.nx);
+}
+
+struct MobilityDirection {
+  CV v;
+  Coeffs::const_type coef;
+  View dm;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const { dm(c) = coef(c).m_f * v(c); }
+};
+struct CopyPotential {
+  CV v;
+  View dst;
+  Index n;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const { dst(c) = v(n + c); }
+};
+struct Jacobian {
+  Slab df, dq, dm, m, psi, dpsi;
+  CV A, B, G, D, sq, west, south;
+  View out;
+  Layout g;
+  Index n;
+  double dt, ml, bot, top;
+  bool scaled;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const auto x = cell(c, g);
+    double fp = 0, fq = 0, fm = 0, fmi = 0;
+    for (int d = 0; d < 4; ++d) {
+      const bool internal = x.interior(d);
+      if (internal) fp += ml * x.delta(df, d, 0, 0) * x.inv_h2(d);
+      if (internal || d >= 2) {
+        fq += face(x, west, south, d) * x.delta(dq, d, 0, 0);
+        const double km = x.mobility_direction(m, dm, d);
+        fm += km * x.delta(psi, d, bot, top);
+        fmi += km * x.delta(dpsi, d, 0, 0);
+      }
+    }
+    out(c) = (A(c) * x.get(df) + B(c) * x.get(dq) + fp) * (scaled ? dt : 1.0);
+    out(n + c) = (G(c) * x.get(df) + D(c) * x.get(dq) + fq + fm + fmi) *
+                 (scaled ? sq(c) : 1.0);
+  }
+};
+
+struct SchurRhs {
+  CV rhs, A, G, sq;
+  View inv, b;
+  Index n;
+  double dt;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    inv(c) = 1.0 / Kokkos::max(Kokkos::abs(A(c)), 1.0 / dt);
+    b(c) = rhs(n + c) / sq(c) - G(c) * rhs(c) / dt * inv(c);
+  }
+};
+struct SchurMatrix {
+  Slab u;
+  CV schur, west, south;
+  View dst;
+  Layout g;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    const auto x = cell(c, g);
+    double val = 0.0;
+    for (int d = 0; d < 4; ++d)
+      if (d >= 2 || x.interior(d)) val += face(x, west, south, d) * x.delta(u, d, 0, 0);
+    dst(c) = val + schur(c) * x.get(u);
+  }
+};
+struct SchurJacobi {
+  CV r, diagonal;
+  View z;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const { z(c) = r(c) / diagonal(c); }
+};
+struct SchurFinish {
+  CV rhs, B, inv, x;
+  View out;
+  Index n;
+  double dt;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
+    out(c) = inv(c) * (rhs(c) / dt - B(c) * x(c));
+    out(n + c) = x(c);
+  }
+};
+struct RmsPair {
+  using value_type = double[];
+  int value_count = 2;
+  Index n;
+  CV r;
+  KOKKOS_INLINE_FUNCTION void operator()(Index c, double* s) const {
+    s[0] += r(c) * r(c);
+    s[1] += r(n + c) * r(n + c);
+  }
+};
+
+std::pair<double, double> extrema(CV a) {
+  Kokkos::MinMaxScalar<double> limits;
+  Kokkos::parallel_reduce("CUDA joint extrema", Range(0, a.extent(0)),
+      KOKKOS_LAMBDA(Index i, Kokkos::MinMaxScalar<double>& mm) {
+        if (a(i) < mm.min_val) mm.min_val = a(i);
+        if (a(i) > mm.max_val) mm.max_val = a(i);
+      }, Kokkos::MinMax<double>(limits));
+  return {limits.min_val, limits.max_val};
+}
+
+bool valid_diagonal(CV a) {
+  Index bad = 0;
+  Kokkos::parallel_reduce("CUDA joint Schur diagonal check", Range(0, a.extent(0)),
+      KOKKOS_LAMBDA(Index i, Index& count) {
+        if (!Kokkos::isfinite(a(i)) || a(i) <= 0) ++count;
+      }, bad);
+  return bad == 0;
+}
+}  // namespace
+
+/// \cond INTERNAL
+struct CudaJointPoreOperator::Impl {
+  Impl(const core::BoundaryGrid& g, const PoreMigration& model, const time::BoundaryPoreStepParams& p)
+      : grid(g), comm(reinterpret_cast<MPI_Comm>(g.communicator())),  // Opaque handle.
+        controls(p), law{model.params()}, n(std::size_t(g.nx()) * g.local_ny()),
+        layout{g.nx(), g.local_ny(), g.local_y0(), g.ny(), 1 / (g.hx() * g.hx()), 1 / (g.hy() * g.hy())},
+        ml(model.params().mobility * model.lambda()), bot(model.psi_eq(p.t_bottom)),
+        top(model.psi_eq(p.t_top)), rows(g, 3), temp("joint temperature data", n),
+        coef("joint linearization", n), trial_coef("joint residual coefficients", n),
+        C("joint capacity", n), sq("joint potential scale", n), phase("joint trial phase", n),
+        mob("joint trial mobility", n), m("joint frozen mobility", n),
+        dpsi("joint frozen increment", n), dm("joint mobility direction", n),
+        A("joint A", n), B("joint B", n), G("joint G", n), D("joint D", n),
+        schur("joint Schur mass", n), inv("joint inverse phase", n),
+        diagonal("joint Schur diagonal", n), west("joint west faces", n),
+        south("joint south faces", n + g.nx()), hp(halo()), hq(halo()), hm(halo()),
+        hdm(halo()), hfrozen(halo()), hpsi(halo()), hinc(halo()),
+        b(slab()), r(slab()), z(slab()), x(slab()), dir(slab()), ap(slab()) {
+    if (p.schur_pc == time::SchurPreconditioner::Spectral)
+      spectral = std::make_unique<CudaRealTransform>(grid, fft::RealBasis::CosineII, fft::RealBasis::SineII);
+  }
+  View halo() const { return View("joint exchange rows", 2 * std::size_t(grid.nx())); }
+  Field<double> slab() const {
+    return Field<double>("joint Schur workspace", grid.nx(), grid.local_ny(), 1, FieldResidency::Cuda);
+  }
+  void check(const Field<double>& in, int nz) const {
+    FieldOps::check(in);
+    if (in.shape3() != std::array{grid.nx(), grid.local_ny(), nz})
+      throw std::invalid_argument("wrong CUDA joint slab shape");
+  }
+  void check_io(const Field<double>& in, const Field<double>& out) const {
+    core::collective_guard(grid.communicator(), "CUDA JointTest6", [&] {
+      check(in, 2);
+      check(out, 2);
+      if (&in == &out || !begun) throw std::invalid_argument("aliased arrays or no accepted state");
+      if (!FieldOps::finite(in)) throw std::runtime_error("nonfinite direction or increment");
+    });
+  }
+  void finite_output(const Field<double>& f) const {
+    const auto why = core::collective_failure(FieldOps::finite(f), "CUDA JointTest6: nonfinite action",
+                                              grid.communicator());
+    if (!why.empty()) throw std::runtime_error(why);
+  }
+  void exchange(std::initializer_list<CudaPhysicalRows::Component> components) {
+    rows.exchange(components);
+    if (grid.size() > 1) stats.halo_exchanges += 2;
+  }
+  std::array<double, 2> global_pair(std::array<double, 2> local) const {
+    std::array<double, 2> total{};
+    MPI_Allreduce(local.data(), total.data(), 2, MPI_DOUBLE, MPI_SUM, comm);
+    if (!std::isfinite(total[0]) || !std::isfinite(total[1]))
+      throw std::runtime_error("CUDA JointTest6: nonfinite packed reduction");
+    return total;
+  }
+  double dot(const Field<double>& a, const Field<double>& b_) const {
+    double local = &a == &b_ ? FieldOps::sum_squares(a) : FieldOps::dot_pair(a, b_, b_)[0];
+    double total = 0;
+    MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, comm);
+    if (!std::isfinite(total)) throw std::runtime_error("CUDA JointTest6: nonfinite inner product");
+    return total;
+  }
+  void apply_z() {
+    if (spectral) spectral->apply_inverse(r, z, mass_ref, scale_ref);
+    else {
+      launch("Schur Jacobi", n, SchurJacobi{FieldOps::view(r, true), diagonal, FieldOps::view(z, false)});
+      FieldOps::device_written(z);
+    }
+  }
+
+  core::BoundaryGrid grid;
+  MPI_Comm comm;
+  time::BoundaryPoreStepParams controls;
+  CudaPoreConstitutive law;
+  Index n;
+  Layout layout;
+  double ml, bot, top, mass_ref = 0, scale_ref = 0;
+  CudaPhysicalRows rows;
+  Temps temp;
+  Coeffs coef, trial_coef;
+  View C, sq, phase, mob, m, dpsi, dm, A, B, G, D, schur, inv, diagonal, west, south;
+  View hp, hq, hm, hdm, hfrozen, hpsi, hinc;
+  Field<double> b, r, z, x, dir, ap;
+  CV f, psi, T, Th;
+  std::unique_ptr<CudaRealTransform> spectral;
+  time::JointPoreStats stats;
+  bool begun = false, linearized = false;
+};
+/// \endcond
+
+CudaJointPoreOperator::CudaJointPoreOperator(const core::BoundaryGrid& grid,
+    const PoreMigration& model, const time::BoundaryPoreStepParams& p)
+    : impl_(std::make_unique<Impl>(grid, model, p)) {}
+CudaJointPoreOperator::~CudaJointPoreOperator() = default;
+
+void CudaJointPoreOperator::begin(const Field<double>& f, const Field<double>& psi,
+    const Field<double>& T, const Field<double>& Th, double dt) {
+  auto& a = *impl_;
+  core::collective_guard(a.grid.communicator(), "CUDA JointTest6 entry", [&] {
+    if (!std::isfinite(dt) || dt <= 0.0) throw std::invalid_argument("invalid dt");
+    for (const auto* v : {&f, &psi, &T, &Th}) {
+      a.check(*v, 1);
+      if (!FieldOps::finite(*v)) throw std::invalid_argument("nonfinite accepted state");
+    }
+    if (!(extrema(FieldOps::view(T, true)).first > 0.0 &&
+          extrema(FieldOps::view(Th, true)).first > 0.0))
+      throw std::invalid_argument("nonpositive temperature or temperature history");
+  });
+  a.f = FieldOps::view(f, true);
+  a.psi = FieldOps::view(psi, true);
+  a.T = FieldOps::view(T, true);
+  a.Th = FieldOps::view(Th, true);
+  a.stats = {};
+  a.controls.dt = dt;
+  a.linearized = false;
+  launch("CUDA joint entry coefficients", a.n,
+         Setup{a.f, a.psi, a.T, a.temp, a.C, a.sq, a.law, dt, 2 * (a.layout.ix + a.layout.iy)});
+  a.exchange({{a.psi, 0, a.hpsi}});
+  a.begun = true;
+}
+
+void CudaJointPoreOperator::residual(const Field<double>& u, Field<double>& out, bool scaled) {
+  auto& a = *impl_;
+  a.check_io(u, out);
+  ++a.stats.residual_evaluations;
+  const auto v = FieldOps::view(u, true);
+  launch("CUDA joint trial coefficients", a.n,
+         Trial{a.f, a.psi, v, a.temp, a.phase, a.mob, a.trial_coef, a.law, a.n, false});
+  a.exchange({{a.phase, 0, a.hp}, {a.mob, 0, a.hm}, {v, a.n, a.hq}});
+  launch("CUDA joint residual", a.n,
+         Residual{{a.phase, a.hp}, {a.psi, a.hpsi}, {v, a.hq, a.n}, {a.mob, a.hm}, v,
+                  a.C, a.sq, a.T, a.Th, a.trial_coef, FieldOps::view(out, false), a.layout,
+                  a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
+  FieldOps::device_written(out);
+  a.finite_output(out);
+}
+
+void CudaJointPoreOperator::linearize(const Field<double>& u) {
+  auto& a = *impl_;
+  core::collective_guard(a.grid.communicator(), "CUDA JointTest6 linearize", [&] {
+    a.check(u, 2);
+    if (!a.begun || !FieldOps::finite(u)) throw std::invalid_argument("invalid linearization state");
+  });
+  a.linearized = false;
+  const auto v = FieldOps::view(u, true);
+  launch("CUDA joint frozen coefficients", a.n,
+         Trial{a.f, a.psi, v, a.temp, a.phase, a.m, a.coef, a.law, a.n, true});
+  launch("CUDA joint local Jacobian", a.n,
+         LocalJacobian{v, a.C, a.T, a.Th, a.coef, a.A, a.B, a.G, a.D, a.schur, a.controls.dt});
+  launch("CUDA joint freeze potential delta", a.n, CopyPotential{v, a.dpsi, a.n});
+  a.exchange({{a.m, 0, a.hfrozen}, {a.dpsi, 0, a.hinc}});
+  launch("CUDA joint frozen faces", a.n,
+         FrozenFaces{{a.m, a.hfrozen}, a.schur, a.west, a.south, a.diagonal, a.layout});
+  const auto why = core::collective_failure(valid_diagonal(a.diagonal),
+      "CUDA JointTest6: invalid Schur diagonal", a.grid.communicator());
+  if (!why.empty()) throw std::runtime_error(why);
+  if (a.spectral) {
+    const auto s = extrema(a.schur), m = extrema(a.m);
+    const double l[2] = {s.first, m.first}, h[2] = {s.second, m.second};
+    double low[2], high[2];
+    MPI_Allreduce(l, low, 2, MPI_DOUBLE, MPI_MIN, a.comm);
+    MPI_Allreduce(h, high, 2, MPI_DOUBLE, MPI_MAX, a.comm);
+    a.mass_ref = 0.5 * (low[0] + high[0]);
+    a.scale_ref = 0.5 * (low[1] + high[1]);
+  }
+  a.linearized = true;
+}
+
+void CudaJointPoreOperator::jacobian(const Field<double>& v, Field<double>& out, bool scaled) {
+  auto& a = *impl_;
+  a.check_io(v, out);
+  if (!a.linearized) throw std::logic_error("CUDA JointTest6: linearize before Jacobian action");
+  ++a.stats.jacobian_actions;
+  const auto in = FieldOps::view(v, true);
+  launch("CUDA joint mobility derivative", a.n, MobilityDirection{in, a.coef, a.dm});
+  a.exchange({{in, 0, a.hp}, {in, a.n, a.hq}, {a.dm, 0, a.hdm}});
+  launch("CUDA joint Jacobian", a.n,
+         Jacobian{{in, a.hp}, {in, a.hq, a.n}, {a.dm, a.hdm}, {a.m, a.hfrozen}, {a.psi, a.hpsi},
+                  {a.dpsi, a.hinc}, a.A, a.B, a.G, a.D, a.sq, a.west, a.south,
+                  FieldOps::view(out, false), a.layout, a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
+  FieldOps::device_written(out);
+  a.finite_output(out);
+}
+
+void CudaJointPoreOperator::precondition(const Field<double>& rhs, Field<double>& out) {
+  auto& a = *impl_;
+  a.check_io(rhs, out);
+  if (!a.linearized) throw std::logic_error("CUDA JointTest6: linearize before Schur action");
+  ++a.stats.preconditioner_applications;
+  const auto v = FieldOps::view(rhs, true);
+  launch("CUDA Schur rhs", a.n,
+         SchurRhs{v, a.A, a.G, a.sq, a.inv, FieldOps::view(a.b, false), a.n, a.controls.dt});
+  FieldOps::device_written(a.b);
+  FieldOps::combine(a.r, a.b, 0);
+  FieldOps::fill(a.x, 0);
+  a.apply_z();
+  FieldOps::combine(a.dir, a.z, 0);
+  const auto initial = a.global_pair(FieldOps::dot_pair(a.r, a.r, a.z));
+  const double bnorm = std::sqrt(initial[0]);
+  double rz = initial[1];
+  int used = 0;
+  bool converged = false;
+  for (int it = 0; it < a.controls.schur_max_iter && bnorm > 0.0; ++it) {
+    ++used;
+    const auto p = FieldOps::view(a.dir, true);
+    a.exchange({{p, 0, a.hq}});
+    launch("CUDA Schur image", a.n,
+           SchurMatrix{{p, a.hq}, a.schur, a.west, a.south, FieldOps::view(a.ap, false), a.layout});
+    FieldOps::device_written(a.ap);
+    const double pap = a.dot(a.dir, a.ap);
+    if (!(pap > 0.0 && rz > 0.0)) break;
+    const double alpha = rz / pap;
+    FieldOps::axpy(a.x, alpha, a.dir);
+    FieldOps::axpy(a.r, -alpha, a.ap);
+    a.apply_z();
+    const auto rr_next = a.global_pair(FieldOps::dot_pair(a.r, a.r, a.z));
+    if (std::sqrt(rr_next[0]) <= a.controls.schur_rtol * bnorm) {
+      converged = true;
+      break;
+    }
+    FieldOps::combine(a.dir, a.z, rr_next[1] / rz);
+    rz = rr_next[1];
+  }
+  a.stats.schur_iterations += static_cast<std::size_t>(used);
+  if (bnorm > 0.0 && !converged && used == a.controls.schur_max_iter) ++a.stats.schur_cap_hits;
+  launch("CUDA Schur reconstruct direction", a.n,
+         SchurFinish{v, a.B, a.inv, FieldOps::view(a.x, true), FieldOps::view(out, false), a.n,
+                     a.controls.dt});
+  FieldOps::device_written(out);
+  a.finite_output(out);
+}
+
+std::pair<double, double> CudaJointPoreOperator::norms(const Field<double>& r) const {
+  const auto& a = *impl_;
+  core::collective_guard(a.grid.communicator(), "CUDA joint norms", [&] { a.check(r, 2); });
+  std::array<double, 2> local{};
+  Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(local.data(), local.size());
+  Kokkos::parallel_reduce("CUDA joint RMS", Range(0, a.n),
+                         RmsPair{2, a.n, FieldOps::view(r, true)}, output);
+  const auto sum = a.global_pair(local);
+  const double count = static_cast<double>(a.grid.nx()) * a.grid.ny();
+  return {std::sqrt(sum[0] / count), std::sqrt(sum[1] / count)};
+}
+const time::JointPoreStats& CudaJointPoreOperator::stats() const { return impl_->stats; }
+}  // namespace alouette::detail

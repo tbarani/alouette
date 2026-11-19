@@ -10,6 +10,9 @@
 #include "alouette/io/BoundaryPoreIO.h"
 #include "bc_dense_oracle.h"
 #include "pore_test6_generated.h"
+#ifdef ALOUETTE_HAVE_GPU
+#include "../src/time/CudaJointPoreOperator.h"
+#endif
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
@@ -18,6 +21,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <mpi.h>
 
 namespace {
@@ -109,7 +113,96 @@ bool same(const BoundaryPoreState& a,const BoundaryPoreState& b) {
   for (int i=0;i<7;++i) ok=ok && std::memcmp(af[i]->host_data(),bf[i]->host_data(),af[i]->size()*sizeof(double))==0;
   return ok;
 }
-void run(int ny) {
+
+class Actions {
+ public:
+  Actions(const core::BoundaryGrid& g, const PoreMigration& m, const BoundaryPoreStepParams& p,
+          const BoundaryPoreState& s, ExecutionKind exec) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (exec == ExecutionKind::Cuda) {
+      auto make = [&](const Field<double>& in) {
+        Field<double> t("operator state CUDA", g.nx(), g.local_ny(), 1, FieldResidency::Cuda);
+        t.copy_from(in);
+        return t;
+      };
+      fields_.reserve(4);
+      for (const auto* f : {&s.phi, &s.psi, &s.temperature, &s.temperature_history})
+        fields_.push_back(make(*f));
+      gpu_ = std::make_unique<detail::CudaJointPoreOperator>(g, m, p);
+      gpu_->begin(fields_[0], fields_[1], fields_[2], fields_[3], p.dt);
+      host_slab_ = std::make_unique<Field<double>>("operator IO host", g.nx(), g.local_ny(), 2);
+      in_ = std::make_unique<Field<double>>("operator IO CUDA", g.nx(), g.local_ny(), 2,
+                                            FieldResidency::Cuda);
+      out_ = std::make_unique<Field<double>>("operator result CUDA", g.nx(), g.local_ny(), 2,
+                                             FieldResidency::Cuda);
+      return;
+    }
+#else
+    (void)exec;
+#endif
+    host_ = std::make_unique<JointPoreOperator>(g, m, p, s);
+  }
+  void residual(const Vec& u, Vec& out, bool scaled = true) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (gpu_) {
+      upload(u);
+      gpu_->residual(*in_, *out_, scaled);
+      download(out);
+      return;
+    }
+#endif
+    host_->residual(u, out, scaled);
+  }
+  void linearize(const Vec& u) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (gpu_) {
+      upload(u);
+      gpu_->linearize(*in_);
+      return;
+    }
+#endif
+    host_->linearize(u);
+  }
+  void jacobian(const Vec& u, Vec& out, bool scaled = true) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (gpu_) {
+      upload(u);
+      gpu_->jacobian(*in_, *out_, scaled);
+      download(out);
+      return;
+    }
+#endif
+    host_->jacobian(u, out, scaled);
+  }
+  void precondition(const Vec& u, Vec& out) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (gpu_) {
+      upload(u);
+      gpu_->precondition(*in_, *out_);
+      download(out);
+      return;
+    }
+#endif
+    host_->precondition(u, out);
+  }
+ private:
+  std::unique_ptr<JointPoreOperator> host_;
+#ifdef ALOUETTE_HAVE_GPU
+  std::unique_ptr<detail::CudaJointPoreOperator> gpu_;
+  std::vector<Field<double>> fields_;
+  std::unique_ptr<Field<double>> host_slab_, in_, out_;
+  void upload(const Vec& u) {
+    std::copy(u.begin(), u.end(), host_slab_->host_data());
+    in_->copy_from(*host_slab_);
+  }
+  void download(Vec& out) {
+    host_slab_->copy_from(*out_);
+    out.assign(host_slab_->host_data(), host_slab_->host_data() + host_slab_->size());
+  }
+#endif
+};
+
+void run(int ny, ExecutionKind exec) {
   core::BoundaryGrid g(5,ny,1,1.4,Runtime::mpi_comm());
   auto mp=PoreMigration::nondim_parameters();
   mp.mobility=.2;mp.sigma=.001;mp.evap_enthalpy=.1;mp.curvature_ratio=7;
@@ -117,6 +210,9 @@ void run(int ny) {
   BoundaryPoreStepParams p;p.scheme=BoundaryPoreScheme::JointTest6;p.dt=.02;
   p.t_bottom=1.01;p.t_top=.99;p.newton_rtol=1e-11;p.newton_atol=1e-14;
   p.atol=1e-14;p.rtol=1e-13;
+  if (!cuda_execution_compiled())
+    refuses([&]{BoundaryPoreSolver no_cuda(g,m,p,ExecutionKind::Cuda);},
+            "GPU-option-OFF build refuses CUDA JointTest6");
   BoundaryPoreState state(g);
   for (int j=0;j<g.local_ny();++j) for (int i=0;i<g.nx();++i) {
     const double X=(i+.5)/g.nx(),Y=(j+g.local_y0()+.5)/g.ny();
@@ -126,7 +222,7 @@ void run(int ny) {
     state.psi.host(i,j)=m.psi_eq(state.temperature.host(i,j))+.02*std::sin(pi*Y);
   }
   state.phi_history=state.phi;state.psi_history=state.psi;
-  BoundaryPoreSolver solver(g,m,p);solver.restore_state(state);
+  BoundaryPoreSolver solver(g,m,p,exec);solver.restore_state(state);
   state=solver.snapshot();
   auto s=entry(state,g);
   const auto n=state.phi.size();Vec u(2*n),v(2*n),out;
@@ -139,7 +235,7 @@ void run(int ny) {
     for (std::size_t c=0;c<n;++c) {f.host_data()[c]=x[c];q.host_data()[c]=x[n+c];}
     auto all=gather(f,g),b=gather(q,g);all.insert(all.end(),b.begin(),b.end());return all;
   };
-  JointPoreOperator op(g,m,p,state);op.residual(u,out,false);
+  Actions op(g,m,p,state,exec);op.residual(u,out,false);
   check(error(global_inc(out),dense_residual(g,m,p,s,global_inc(u)))<1e-11,"production residual vs independent dense FV");
   op.linearize(u);
   for (int field=0;field<2;++field) {
@@ -178,7 +274,7 @@ void run(int ny) {
     op.residual(u,scratch);
     check(equal_finite(scratch,r0),"interleaved actions preserve residual scratch");
     op.linearize(trial);
-    JointPoreOperator fresh(g,m,p,state);fresh.linearize(trial);
+    Actions fresh(g,m,p,state,exec);fresh.linearize(trial);
     Vec expected;
     op.jacobian(v,scratch);fresh.jacobian(v,expected);
     check(equal_finite(scratch,expected),"relinearization refreshes all Jacobian caches");
@@ -190,8 +286,16 @@ void run(int ny) {
     const auto prior=solver.snapshot();
     const auto ent=entry(prior,g);
     const auto exact=dense_newton(g,m,p,ent);
+    const auto transfers=field_transfers();
     solver.step();
-    const auto f=gather(solver.phi(),g),ps=gather(solver.psi(),g),T=gather(solver.temperature(),g);
+    if (exec == ExecutionKind::Cuda) {
+      const auto after=field_transfers();
+      check(after.host_to_device_bytes == transfers.host_to_device_bytes &&
+            after.device_to_host_bytes == transfers.device_to_host_bytes,
+            "accepted CUDA step makes no full Field transfers");
+    }
+    const auto after=solver.snapshot();
+    const auto f=gather(after.phi,g),ps=gather(after.psi,g),T=gather(after.temperature,g);
     const int N=g.nx()*g.ny();Vec expected_f(N),expected_ps(N),k(N),source(N);
     for (int c=0;c<N;++c) {
       expected_f[c]=ent.f[c]+exact[c];expected_ps[c]=ent.psi[c]+exact[N+c];
@@ -203,15 +307,17 @@ void run(int ny) {
     thermal::BoundaryData df;df.y_faces=thermal::FaceKind::Dirichlet;df.bottom=p.t_bottom;df.top=p.t_top;
     const auto heat=bcoracle::solve(g.nx(),g.ny(),g.hx(),g.hy(),k,source,df);
     check(error(T,heat)<1e-10,"production heat after joint vs dense heat");
-    const auto after=solver.snapshot();
     check(error(gather(after.temperature_history,g),ent.Ta)==0,"previous heat history promoted once");
-    const auto rho=gather(solver.rho(),g);
+    const auto rho=gather(after.rho,g);
     Vec expected_rho(N);
     for (int c=0;c<N;++c) {
       const double h=PoreMigration::interpolation(f[c]),delta=T[c]*(ps[c]-m.psi_eq(T[c]));
       expected_rho[c]=h*(mp.rhos_tilde+delta/m.a_sol(T[c]))+(1-h)*(m.rho_vap_eq(T[c])+delta/m.a_vap(T[c]));
     }
     check(error(rho,expected_rho)<1e-12,"raw concentration after joint and heat");
+    check(std::abs(solver.thermal_balance_error()) < 2e-11 &&
+          std::abs(solver.potential_reservoir_budget()) < 1e-10,
+          "global heat and potential budgets close");
   }
   {
     const auto& prof=solver.profile();
@@ -220,7 +326,8 @@ void run(int ny) {
     check(prof.newton_iterations>0 && prof.krylov_iterations>0,
           "profile records nonlinear/Krylov work");
     check(prof.schur_iterations>0,"profile records inner Schur work");
-    check(prof.halo_exchanges>0,"profile records halo exchanges");
+    if (exec == ExecutionKind::Host || g.size() > 1)
+      check(prof.halo_exchanges>0,"profile records halo exchanges");
     check(prof.heat_iterations>0,"profile records heat iterations");
     check(prof.step_total>0.0 && prof.heat>0.0 && prof.krylov>0.0,
           "profile records positive region times");
@@ -230,7 +337,7 @@ void run(int ny) {
     if (failure==0) bad.newton_max_iter=1;
     if (failure==1) bad.krylov_max_iter=1;
     if (failure==2) bad.max_iter=1;
-    BoundaryPoreSolver failed(g,m,bad);failed.restore_state(state);
+    BoundaryPoreSolver failed(g,m,bad,exec);failed.restore_state(state);
     auto before=failed.snapshot();
     refuses([&]{failed.step();},"forced Newton/Krylov/heat cap refusal");
     check(same(before,failed.snapshot()) && failed.newton_iterations()==0 &&
@@ -241,10 +348,29 @@ void run(int ny) {
   const auto before=solver.snapshot();
   refuses([&]{solver.restore_state(invalid);},"rank-local bad history coordinated refusal");
   check(same(before,solver.snapshot()),"bad history restore transactional");
+  if (exec == ExecutionKind::Cuda) {
+    auto expect_lease_refusal = [&] {
+      refuses([&]{solver.step();}, "rank-local rho read lease refuses joint commit everywhere");
+      refuses([&]{save_boundary_pore_checkpoint(solver,"unused_cuda_lease.h5",Runtime::mpi_comm());},
+              "rank-local rho read lease refuses checkpoint staging everywhere");
+    };
+    if (g.rank()+1 == g.size()) {
+      const auto lease=solver.rho().read_host();
+      expect_lease_refusal();
+    } else {
+      expect_lease_refusal();
+    }
+    check(same(before,solver.snapshot()),"read lease refusals preserve accepted state");
+    const auto& input = g.rank()+1 == g.size() ? solver.phi() : state.phi;
+    refuses([&]{solver.set_initial_state(input,state.temperature,state.psi);},
+            "rank-local CUDA input to Host transfer API refuses everywhere");
+    check(same(before,solver.snapshot()),"invalid input residency preserves accepted state");
+  }
 
-  const std::string file="joint_restart_"+std::to_string(g.size())+"_"+std::to_string(ny)+".h5";
+  const std::string file=(exec == ExecutionKind::Cuda ? "cuda_" : "") +
+      std::string("joint_restart_")+std::to_string(g.size())+"_"+std::to_string(ny)+".h5";
   save_boundary_pore_checkpoint(solver,file,Runtime::mpi_comm());
-  BoundaryPoreSolver restored(g,m,p);
+  BoundaryPoreSolver restored(g,m,p,exec);
   load_boundary_pore_checkpoint(restored,file,Runtime::mpi_comm());
   check(same(solver.snapshot(),restored.snapshot()),"checkpoint preserves joint fields and histories");
   solver.step();restored.step();
@@ -261,7 +387,7 @@ void run(int ny) {
     old_model.resize(old_model.size()-suffix.size());
     const auto old_file="pre_schur_"+file;
     write_checkpoint(old_file,output_grid(g),fields,st.time,old_model,Runtime::mpi_comm());
-    BoundaryPoreSolver upgraded(g,m,p);
+    BoundaryPoreSolver upgraded(g,m,p,exec);
     load_boundary_pore_checkpoint(upgraded,old_file,Runtime::mpi_comm());
     check(same(upgraded.snapshot(),st),"pre-Schur checkpoint restores all seven fields and time");
     solver.step();upgraded.step();
@@ -273,7 +399,7 @@ void run(int ny) {
       if (changed==2) controls.schur_pc=SchurPreconditioner::Spectral;
       if (changed==3) controls.fgmres_cgs2=true;
       if (changed==4) controls.dt*=0.5;
-      BoundaryPoreSolver incompatible(g,m,controls);
+      BoundaryPoreSolver incompatible(g,m,controls,exec);
       incompatible.restore_state(state);
       const auto prior=incompatible.snapshot();
       refuses([&]{load_boundary_pore_checkpoint(incompatible,old_file,Runtime::mpi_comm());},
@@ -290,12 +416,13 @@ void run(int ny) {
   }
   {
     auto cg=p;cg.fgmres_cgs2=true;
-    BoundaryPoreSolver candidate(g,m,cg),restarted(g,m,cg);
+    BoundaryPoreSolver candidate(g,m,cg,exec),restarted(g,m,cg,exec);
     candidate.restore_state(state);
     const auto ent=entry(state,g);
     const auto exact=dense_newton(g,m,p,ent);
     candidate.step();
-    auto phi=gather(candidate.phi(),g),psi=gather(candidate.psi(),g);
+    const auto cand=candidate.snapshot();
+    auto phi=gather(cand.phi,g),psi=gather(cand.psi,g);
     const auto count=phi.size();
     for (std::size_t i=0;i<count;++i) {
       phi[i]-=ent.f[i]+exact[i];
@@ -312,19 +439,22 @@ void run(int ny) {
   }
   auto legacy=p;legacy.scheme=BoundaryPoreScheme::LaggedV1;
   BoundaryPoreSolver wrong(g,m,legacy);
+  if (exec == ExecutionKind::Cuda)
+    refuses([&]{BoundaryPoreSolver no_legacy_cuda(g,m,legacy,exec);},
+            "CUDA refuses the Host-only legacy integrator");
   refuses([&]{load_boundary_pore_checkpoint(wrong,file,Runtime::mpi_comm());},"wrong-scheme restart refused");
   int size=0;MPI_Comm_size(comm,&size);
   if (size>1) {
     auto bad=p;if (g.rank()==1) bad.krylov_restart+=1;
-    refuses([&]{BoundaryPoreSolver nope(g,m,bad);},"rank-disagreeing joint controls refused");
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad,exec);},"rank-disagreeing joint controls refused");
     auto bad_schur=p;if (g.rank()==1) bad_schur.schur_rtol*=0.5;
-    refuses([&]{BoundaryPoreSolver nope(g,m,bad_schur);},"rank-disagreeing Schur controls refused");
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad_schur,exec);},"rank-disagreeing Schur controls refused");
   }
   {
     auto bad_cap=p;bad_cap.schur_max_iter=0;
-    refuses([&]{BoundaryPoreSolver nope(g,m,bad_cap);},"zero Schur cap refused");
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad_cap,exec);},"zero Schur cap refused");
     auto bad_rtol=p;bad_rtol.schur_rtol=1.0;
-    refuses([&]{BoundaryPoreSolver nope(g,m,bad_rtol);},"Schur rtol outside (0,1) refused");
+    refuses([&]{BoundaryPoreSolver nope(g,m,bad_rtol,exec);},"Schur rtol outside (0,1) refused");
     check(p.schur_max_iter==kDefaultSchurMaxIter && p.schur_rtol==kDefaultSchurRtol,
           "P9 Schur controls default to the audited values");
     check(p.schur_pc==SchurPreconditioner::Jacobi,
@@ -332,25 +462,61 @@ void run(int ny) {
   }
   {
     auto sp=p;sp.schur_pc=SchurPreconditioner::Spectral;
-    JointPoreOperator spec(g,m,sp,state);
+    Actions spec(g,m,sp,state,exec);
     Vec rr,po;spec.residual(u,rr);spec.linearize(u);spec.precondition(v,po);
     bool finite=po.size()==2*n;
     if (finite) for (double x:po) finite=finite && std::isfinite(x);
     check(finite,"opt-in spectral Schur preconditioner is finite");
-    BoundaryPoreSolver spec_solver(g,m,sp);spec_solver.restore_state(state);
+    BoundaryPoreSolver spec_solver(g,m,sp,exec);spec_solver.restore_state(state);
     spec_solver.step();
     bool step_finite=true;
+    const auto spectral=spec_solver.snapshot();
     for (std::size_t c=0;c<n;++c)
-      step_finite=step_finite && std::isfinite(spec_solver.phi().host_data()[c]) &&
-                  std::isfinite(spec_solver.temperature().host_data()[c]);
+      step_finite=step_finite && std::isfinite(spectral.phi.host_data()[c]) &&
+                  std::isfinite(spectral.temperature.host_data()[c]);
     check(step_finite,"opt-in spectral Schur Newton step succeeds");
+  }
+  if (exec == ExecutionKind::Cuda) {
+    BoundaryPoreSolver init_host(g,m,p), init_cuda(g,m,p,exec);
+    // Put the pore on the first row even at ny=np=2. A fixture leaving both
+    // rows effectively solid is solved in one preconditioned heat iteration.
+    const BoundaryPoreInitialConditions ic{BoundaryPoreInitialization::Analytic,
+        g.x_center(2), g.y_center(0), .22, 1.0, .018, true};
+    std::vector<Field<double>> stages;
+    std::vector<std::string> names;
+    const auto a=initialize_boundary_pore(init_host,ic);
+    const auto b=initialize_boundary_pore(init_cuda,ic,
+        [&](const char* name,const auto&,const auto& T,const auto& psi) {
+          names.emplace_back(name);
+          stages.push_back(T);
+          stages.push_back(psi);
+        });
+    check(a && b && names==std::vector<std::string>{
+              "analytic_ic","after_steady_heat","after_potential_update"},
+          "CUDA fixed-phase heat emits the three initialization states");
+    const auto q=init_cuda.snapshot(), h=init_host.snapshot();
+    check(q.time==0 && error(gather(stages[0],g),gather(q.temperature_history,g))==0 &&
+          error(gather(stages[2],g),gather(q.temperature,g))==0 &&
+          error(gather(stages[1],g),gather(stages[3],g))==0 &&
+          error(gather(stages[5],g),gather(q.psi_history,g))==0 &&
+          error(gather(q.temperature,g),gather(h.temperature,g))<1e-12 &&
+          std::abs(b->bottom_flux+b->top_flux)<1e-11,
+          "CUDA zero-source heat, potential preparation and history match Host");
+    check(b->iterations>1,"variable-k preparation fixture needs more than one heat iteration");
+    auto failed_p=p;failed_p.max_iter=1;
+    BoundaryPoreSolver failed_init(g,m,failed_p,exec);
+    failed_init.restore_state(state);
+    const auto before_init=failed_init.snapshot();
+    refuses([&]{initialize_boundary_pore(failed_init,ic);},
+            "CUDA initialization heat cap refusal");
+    check(same(before_init,failed_init.snapshot()),"failed CUDA initialization leaves accepted state unchanged");
   }
   // A deliberately noncontractive first scalar Newton proposal:
   // dt*M*omega=3 at phi=.25 has a small negative-force derivative denominator.
   auto hard_mp=mp;hard_mp.sigma=1;hard_mp.mobility=1;
   PoreMigration hard_model(hard_mp);
   auto hard=p;hard.dt=.0125;hard.t_bottom=hard.t_top=1;hard.line_search_max_backtracks=0;
-  BoundaryPoreSolver failed_line(g,hard_model,hard);
+  BoundaryPoreSolver failed_line(g,hard_model,hard,exec);
   auto uniform=state;
   for (std::size_t c=0;c<n;++c) {
     uniform.phi.host_data()[c]=.25;uniform.temperature.host_data()[c]=1;
@@ -364,13 +530,13 @@ void run(int ny) {
   check(line_caught && same(initial_line,failed_line.snapshot()),"forced Armijo failure is transactional");
 
   auto easy=p;easy.t_bottom=easy.t_top=1;
-  BoundaryPoreSolver uniform_solver(g,m,easy);uniform_solver.restore_state(uniform);
+  BoundaryPoreSolver uniform_solver(g,m,easy,exec);uniform_solver.restore_state(uniform);
   const auto uniform_entry=entry(uniform_solver.snapshot(),g);
   const auto uniform_exact=dense_newton(g,m,easy,uniform_entry);
   uniform_solver.step();
   Vec expected_uniform(g.nx()*g.ny());
   for (std::size_t c=0;c<expected_uniform.size();++c) expected_uniform[c]=.25+uniform_exact[c];
-  check(error(gather(uniform_solver.phi(),g),expected_uniform)<1e-8 &&
+  check(error(gather(uniform_solver.snapshot().phi,g),expected_uniform)<1e-8 &&
         maximum(uniform_exact)>1e-5,"nonzero uniform implicit barrier increment");
 }
 void gmres_test() {
@@ -441,7 +607,7 @@ void gmres_test() {
                                       {3,30,1e-12,rank==0});},"rank-disagreeing CGS2 refused");
   }
 }
-void export_si(const char* input,const char* output) {
+void export_si(const char* input,const char* output, ExecutionKind exec) {
   nlohmann::json d;{std::ifstream file(input);file>>d;}
   core::BoundaryGrid g(10,20,5e-5,1e-4,Runtime::mpi_comm());
   auto p=PoreMigration::sloth_parameters();p.rhos_tilde=3.91e4;p.mobility=d["parameters"]["M"];
@@ -453,7 +619,7 @@ void export_si(const char* input,const char* output) {
   s.phi_history=s.phi;s.psi_history=s.psi;
   const std::size_t n=s.phi.size();Vec inc(2*n),r;
   for (std::size_t c=0;c<n;++c) {inc[c]=st["phi"][c].get<double>()-s.phi.host_data()[c];inc[n+c]=st["psi"][c].get<double>()-s.psi.host_data()[c];}
-  JointPoreOperator op(g,model,sp,s);op.residual(inc,r,false);op.linearize(inc);
+  Actions op(g,model,sp,s,exec);op.residual(inc,r,false);op.linearize(inc);
   nlohmann::json out;out["residual"]=r;
   for (double f:{-.1,0.,1e-12,.25,.5,.9999,1-1e-8,1-1e-12,1.,1.1}) {
     const auto cf=test6_generated::evaluate(f,model.psi_eq(2000)+.1,2000,model);
@@ -476,11 +642,23 @@ void export_si(const char* input,const char* output) {
  * \return Zero on successful checks.
  */
 int main(int argc,char** argv) {
-  Runtime::init(argc,argv);comm=reinterpret_cast<MPI_Comm>(Runtime::mpi_comm());
+  const std::string_view mode = argc > 1 ? argv[1] : "";
+  const bool cuda = mode == "cuda" || mode == "export_cuda";
+  if (cuda) MPI_Init(&argc, &argv);
   int rc=0;
   try {
-    if (argc==4 && std::string(argv[1])=="export") export_si(argv[2],argv[3]);
-    else {gmres_test();run(7);int size=0;MPI_Comm_size(comm,&size);if (size>1) run(size);}
+    if (cuda) Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    Runtime::init(argc,argv);
+    comm=reinterpret_cast<MPI_Comm>(Runtime::mpi_comm());
+    const auto exec = cuda ? ExecutionKind::Cuda : ExecutionKind::Host;
+    if (argc==4 && (mode == "export" || mode == "export_cuda")) export_si(argv[2],argv[3],exec);
+    else {
+      if (!cuda) gmres_test();
+      run(7,exec);
+      int size=0;MPI_Comm_size(comm,&size);if (size>1) run(size,exec);
+    }
   } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';rc=1;}
-  Runtime::finalize();return rc;
+  Runtime::finalize();
+  if (cuda) MPI_Finalize();
+  return rc;
 }

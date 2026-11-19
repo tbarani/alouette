@@ -1042,6 +1042,17 @@ add_executable(test_joint_pore test_joint_pore.cxx)
 target_link_libraries(test_joint_pore PRIVATE alouette_core)
 add_test(NAME bc.joint_test6 COMMAND test_joint_pore)
 set_tests_properties(bc.joint_test6 PROPERTIES TIMEOUT 180 ENVIRONMENT "OMP_NUM_THREADS=1")
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.bc_joint_1 COMMAND test_joint_pore cuda)
+  set_tests_properties(gpu.bc_joint_1 PROPERTIES LABELS gpu)
+  foreach(np 2 4)
+    add_test(NAME gpu.bc_joint_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore> cuda)
+    set_tests_properties(gpu.bc_joint_${np} PROPERTIES LABELS "gpu;mpi")
+  endforeach()
+  set_tests_properties(gpu.bc_joint_1 gpu.bc_joint_2 gpu.bc_joint_4 PROPERTIES
+    TIMEOUT 240 RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 foreach(np IN ITEMS 2 3 4)
   add_test(NAME bc.joint_test6_mpi_${np}
     COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore>)
@@ -1051,6 +1062,13 @@ add_test(NAME bc.joint_test6_si_oracle
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_SOURCE_DIR}/tests/python/joint_pore_oracle.py
           $<TARGET_FILE:test_joint_pore> ${CMAKE_CURRENT_BINARY_DIR}/joint_si_operator.json)
 set_tests_properties(bc.joint_test6_si_oracle PROPERTIES TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1")
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.bc_joint_si_oracle
+    COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/python/joint_pore_oracle.py
+            $<TARGET_FILE:test_joint_pore> ${CMAKE_CURRENT_BINARY_DIR}/cuda_joint_si_operator.json --cuda)
+  set_tests_properties(gpu.bc_joint_si_oracle PROPERTIES TIMEOUT 120
+    LABELS gpu RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 
 # The equation-transformation gate (fix-9): the concentration source and the
 # flux hook must compose to the reference's POTENTIAL equation pointwise on a
@@ -2338,6 +2356,30 @@ target_include_directories(test_boundary_conduction PRIVATE
 add_test(NAME bc.conduction_operator COMMAND test_boundary_conduction)
 set_tests_properties(bc.conduction_operator PROPERTIES TIMEOUT 600)
 
+if(ALOUETTE_WITH_GPU)
+  add_executable(test_cuda_boundary_stencil test_cuda_boundary_stencil.cxx)
+  target_link_libraries(test_cuda_boundary_stencil PRIVATE alouette_core)
+  add_test(NAME gpu.bc_stencil_1 COMMAND test_cuda_boundary_stencil)
+  add_test(NAME gpu.bc_real_transform_1 COMMAND test_cuda_boundary_stencil transform)
+  add_test(NAME gpu.bc_fgmres_1 COMMAND test_cuda_boundary_stencil fgmres)
+  set_tests_properties(gpu.bc_stencil_1 gpu.bc_real_transform_1 gpu.bc_fgmres_1 PROPERTIES LABELS gpu)
+  foreach(np 2 4)
+    add_test(NAME gpu.bc_stencil_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil>)
+    add_test(NAME gpu.bc_real_transform_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil> transform)
+    add_test(NAME gpu.bc_fgmres_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil> fgmres)
+    set_tests_properties(gpu.bc_stencil_${np} gpu.bc_real_transform_${np} gpu.bc_fgmres_${np}
+      PROPERTIES LABELS "gpu;mpi")
+  endforeach()
+  set_tests_properties(gpu.bc_stencil_1 gpu.bc_stencil_2 gpu.bc_stencil_4
+    gpu.bc_real_transform_1 gpu.bc_real_transform_2 gpu.bc_real_transform_4 PROPERTIES
+    TIMEOUT 120 RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(gpu.bc_fgmres_1 gpu.bc_fgmres_2 gpu.bc_fgmres_4 PROPERTIES
+    TIMEOUT 120 RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 add_executable(test_boundary_distributed test_boundary_distributed.cxx)
 target_link_libraries(test_boundary_distributed PRIVATE alouette_core)
 foreach(np 1 2 3 4)
@@ -2426,6 +2468,14 @@ set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
   FIXTURES_REQUIRED bc_pore_cli_mpi_out)
 
 if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
+  if(ALOUETTE_WITH_GPU)
+    add_test(NAME gpu.bc_example18
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore_cuda.py ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(gpu.bc_example18 PROPERTIES TIMEOUT 180 LABELS "gpu;mpi"
+      RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false;PYTHONPATH=${CMAKE_BINARY_DIR}/python")
+  endif()
   add_test(NAME bc.pore_contour_metrics
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_contour_metrics.py)
   add_test(NAME bc.initialization_local

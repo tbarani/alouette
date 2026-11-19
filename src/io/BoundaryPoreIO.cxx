@@ -6,8 +6,10 @@
  * \author Tommaso Barani
  */
 #include "alouette/io/BoundaryPoreIO.h"
+#include "alouette/core/Collective.h"
 
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -74,7 +76,10 @@ std::string boundary_pore_checkpoint_identity(
 
 void save_boundary_pore_checkpoint(const time::BoundaryPoreSolver& solver,
                                    const std::string& path, void* mpi_comm) {
-  const time::BoundaryPoreState st = solver.snapshot();
+  std::optional<time::BoundaryPoreState> staging;
+  core::collective_guard(mpi_comm, "boundary pore checkpoint staging",
+                        [&] { staging.emplace(solver.snapshot()); });
+  const auto& st = *staging;
   const OutputGrid g = output_grid(solver.grid());
   const std::vector<NamedField> fields = {
       {"phi", &st.phi},       {"T", &st.temperature}, {"psi", &st.psi},

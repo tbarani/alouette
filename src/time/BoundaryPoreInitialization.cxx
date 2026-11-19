@@ -9,6 +9,9 @@
 
 #include "alouette/core/Collective.h"
 #include "alouette/time/BoundaryPoreSolver.h"
+#ifdef ALOUETTE_HAVE_GPU
+#include "CudaBoundaryPore.h"
+#endif
 
 #include <cmath>
 #include <stdexcept>
@@ -57,6 +60,15 @@ std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
     solver.set_initial_state(phi, temperature, potential);
     return std::nullopt;
   }
+#ifdef ALOUETTE_HAVE_GPU
+  if (solver.cuda_) {
+    BoundaryPoreState seed(grid);
+    seed.phi = std::move(phi);
+    seed.temperature = std::move(temperature);
+    seed.psi = std::move(potential);
+    return solver.cuda_->prepare(solver, &seed, observe);
+  }
+#endif
 
   // The demonstration retains the analytic temperature as T_b. No phase
   // solve or physical step is performed.
