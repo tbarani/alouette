@@ -14,12 +14,27 @@
 #include <complex>
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace alouette {
 
 /// Primary memory location; ordinary Fields default to Host.
 enum class FieldResidency { Host, Cuda };
+
+/// Process-wide counts of explicit Field transfers; zero-size copies are excluded.
+struct FieldTransfers {
+  std::size_t host_to_device_calls{};  ///< Completed host-to-device copies.
+  std::size_t host_to_device_bytes{};  ///< Bytes copied to device from host.
+  std::size_t device_to_host_calls{};  ///< Completed device-to-host copies.
+  std::size_t device_to_host_bytes{};  ///< Bytes copied to host from device.
+  std::size_t device_to_device_calls{};  ///< Completed device-to-device copies.
+  std::size_t device_to_device_bytes{};  ///< Bytes copied between device buffers.
+};
+
+/// \return Transfer counters for explicit Field copies and staging, not backend traffic.
+FieldTransfers field_transfers() noexcept;
 
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
@@ -102,6 +117,48 @@ class Field {
    * \throws std::logic_error If either field is moved from.
    */
   void copy_from(const Field& other);
+
+  /// Exclusive scoped read of CUDA host staging. The span expires with the lease.
+  /// Leases borrow an allocation, not a Field handle; release before Runtime finalization.
+  class HostRead {
+   public:
+    ~HostRead();
+    HostRead(const HostRead&) = delete;
+    HostRead& operator=(const HostRead&) = delete;
+    /// \return Read-only staged values in local storage order.
+    std::span<const T> values() const noexcept { return values_; }
+
+   private:
+    friend class Field;
+    HostRead(std::shared_ptr<detail::FieldImpl> impl, std::span<const T> values);
+    std::shared_ptr<detail::FieldImpl> impl_;
+    std::span<const T> values_;
+  };
+
+  /// Exclusive transactional host edit. Destruction without commit discards it.
+  class HostEdit {
+   public:
+    ~HostEdit();
+    HostEdit(const HostEdit&) = delete;
+    HostEdit& operator=(const HostEdit&) = delete;
+    /// \return Scratch values; the span expires on commit or destruction.
+    std::span<T> values();
+    /// Publish edits and release the lease. A second commit is refused.
+    void commit();
+
+   private:
+    friend class Field;
+    HostEdit(std::shared_ptr<detail::FieldImpl> impl, std::vector<T> scratch);
+    std::shared_ptr<detail::FieldImpl> impl_;
+    std::vector<T> scratch_;
+  };
+
+  /// \return A scoped read of current values for a real CUDA field.
+  HostRead read_host() const;
+  /// \return An exclusive edit initialized from current values for a real CUDA field.
+  HostEdit edit_host();
+  /// \return An exclusive zero-initialized edit without downloading old CUDA values.
+  HostEdit overwrite_host();
 
   /**
    * \brief Element access on host storage, 2D form.
@@ -222,11 +279,12 @@ class Field {
 
    /// Refuses CUDA and moved-from storage.
   void check_host_accessible() const;
+  void require_cuda_staging() const;
 
   int Nx_{0};
   int Ny_{0};
   int Nz_{1};
-  std::unique_ptr<detail::FieldImpl> impl_;
+  std::shared_ptr<detail::FieldImpl> impl_;
 };
 
 }  // namespace alouette

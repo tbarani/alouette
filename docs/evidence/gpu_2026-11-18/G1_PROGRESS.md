@@ -20,5 +20,24 @@ allocation lifetime.
   `field.access_contract`, and `runtime.host_default` **3/3 passed** (1.14 s).
   Here the residency check requires explicit CUDA allocation to fail.
 
-G1 remains open: scoped host staging and coherence, internal device access
-and operations, transfer counts, complex storage and sanitizer qualification.
+## Scoped staging and transfer accounting
+
+Real CUDA fields now provide exclusive host read and edit leases. Edits
+publish only on explicit commit; overwrite performs no initial D2H copy,
+and a host commit defers upload until device access is needed. A lease keeps
+its backing allocation alive independently of the Field handle and must end
+before Runtime finalization. Ordinary Host fields keep their legacy access.
+
+`field.residency` now exercises rollback on exception, overlap refusals,
+device writes invalidating the mirror, device copies observing the latest
+committed edit, and repeated host reads avoiding redundant transfers.
+Process-wide counters pin exact H2D, D2H and D2D calls and bytes for the
+sequence; they exclude backend traffic and zero-size copies.
+
+- CUDA build: residency, host default, access contract and Doxygen **4/4**
+  (7.29 s).
+- CUDA-free build with GPUs hidden: residency, host default and access
+  contract **3/3** (1.07 s).
+
+G1 remains open for internal device access and operations, complex storage,
+and sanitizer qualification.

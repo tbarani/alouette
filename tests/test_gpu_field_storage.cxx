@@ -32,6 +32,73 @@ void refuses(Fn&& fn) {
 }
 
 #ifdef ALOUETTE_HAVE_GPU
+void check_staging(int nz) {
+  Field<double> host("staging_host", 7, 5, nz);
+  Field<double> a("staging_a", 7, 5, nz, FieldResidency::Cuda);
+  Field<double> b("staging_b", 7, 5, nz, FieldResidency::Cuda);
+  const auto count = Field<double>::total_allocations();
+  const auto before = alouette::field_transfers();
+  const auto bytes = a.size() * sizeof(double);
+  {
+    auto edit = a.overwrite_host();
+    for (std::size_t i = 0; i < a.size(); ++i) edit.values()[i] = 0.5 + i;
+    refuses<std::logic_error>([&] { (void)a.read_host(); });
+    refuses<std::logic_error>([&] { (void)a.edit_host(); });
+    refuses<std::logic_error>([&] { a.copy_from(host); });
+    refuses<std::logic_error>([&] { b.copy_from(a); });
+    edit.commit();
+    refuses<std::logic_error>([&] { edit.commit(); });
+    refuses<std::logic_error>([&] { (void)edit.values(); });
+  }
+  {
+    const auto& const_a = a;
+    auto read = const_a.read_host();
+    require(read.values().front() == 0.5, "commit did not publish on host");
+    refuses<std::logic_error>([&] { (void)a.overwrite_host(); });
+  }
+  const auto committed = alouette::field_transfers();
+  require(committed.device_to_host_calls == before.device_to_host_calls &&
+              committed.host_to_device_calls == before.host_to_device_calls,
+          "overwrite downloaded old contents or uploaded eagerly");
+  try {
+    auto edit = a.edit_host();
+    require(edit.values().back() == 0.5 + (a.size() - 1), "edit lost current contents");
+    edit.values().front() = -7.0;
+    throw 7;
+  } catch (int) {
+  }
+  b.copy_from(a);
+  {
+    auto read = b.read_host();
+    for (std::size_t i = 0; i < b.size(); ++i) {
+      require(read.values()[i] == 0.5 + i, "upload was stale or failed edit published");
+    }
+  }
+  {
+    auto read = b.read_host();
+    require(read.values().front() == 0.5, "cached read changed");
+  }
+  const auto copied = alouette::field_transfers();
+  require(copied.host_to_device_calls == before.host_to_device_calls + 1 &&
+              copied.device_to_host_calls == before.device_to_host_calls + 1 &&
+              copied.device_to_device_calls == before.device_to_device_calls + 1 &&
+              copied.host_to_device_bytes == before.host_to_device_bytes + bytes &&
+              copied.device_to_host_bytes == before.device_to_host_bytes + bytes &&
+              copied.device_to_device_bytes == before.device_to_device_bytes + bytes,
+          "transfer accounting or repeated-read coherence is wrong");
+  std::fill_n(host.data(), host.size(), -1.0);
+  b.copy_from(host);
+  {
+    auto edit = b.edit_host();
+    require(edit.values().front() == -1.0, "device write left stale host staging");
+    edit.values().front() = 2.0;
+    edit.commit();
+  }
+  host.copy_from(b);
+  require(host.data()[0] == 2.0 && host.data()[1] == -1.0, "edit did not preserve other values");
+  require(Field<double>::total_allocations() == count, "staging allocated a logical Field");
+}
+
 void check_shape(int nz) {
   Field<double> input("host", 7, 5, nz);
   Field<double> output("host_output", 7, 5, nz);
@@ -85,7 +152,9 @@ void check_storage() {
   const auto before = Field<double>::live_allocations();
 #ifdef ALOUETTE_HAVE_GPU
   check_shape(1);
+  check_staging(1);
   check_shape(3);
+  check_staging(3);
   {
     Field<double> empty("empty", 7, 0, 3, FieldResidency::Cuda);
     Field<double> host("host_empty", 7, 0, 3);

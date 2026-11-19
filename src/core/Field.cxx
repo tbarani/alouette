@@ -26,6 +26,17 @@ namespace {
 /// Process-wide backing-store allocation counters (Field<T> instrumentation).
 std::atomic<std::size_t> g_field_total_allocations{0};
 std::atomic<std::size_t> g_field_live_allocations{0};
+#ifdef ALOUETTE_HAVE_GPU
+struct TransferCounter {
+  std::atomic<std::size_t> calls{0};
+  std::atomic<std::size_t> bytes{0};
+  void record(std::size_t count) noexcept {
+    calls.fetch_add(1, std::memory_order_relaxed);
+    bytes.fetch_add(count * sizeof(double), std::memory_order_relaxed);
+  }
+};
+TransferCounter g_h2d, g_d2h, g_d2d;
+#endif
 }  // namespace
 
 /// Record one new Field backing store.
@@ -63,8 +74,36 @@ struct FieldImpl {
   FieldResidency residency{FieldResidency::Host};  ///< Primary memory location.
   void* ptr{nullptr};            ///< Host pointer only, never a device pointer.
   std::shared_ptr<void> owner;   ///< Keeps the Host view alive.
+  bool leased{false};           ///< Exclusive staging lease in progress.
 #ifdef ALOUETTE_HAVE_GPU
-  Kokkos::View<double*, Kokkos::CudaSpace> real_device;
+  enum class Current { Device, Host, Both };  ///< Authoritative copies.
+  Kokkos::View<double*, Kokkos::CudaSpace> real_device;  ///< Primary allocation.
+  std::vector<double> staging;  ///< Lazy cached host copy.
+  Current current{Current::Device};  ///< Initial zero values are on CUDA only.
+
+  using HostSpan = Kokkos::View<double*, Kokkos::HostSpace,
+                                Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+  using ConstHostSpan = Kokkos::View<const double*, Kokkos::HostSpace,
+                                     Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+
+  void ensure_host() {
+    if (current != Current::Device) return;
+    staging.resize(real_device.extent(0));
+    if (!staging.empty()) {
+      Kokkos::deep_copy(HostSpan(staging.data(), staging.size()), real_device);
+      g_d2h.record(staging.size());
+    }
+    current = Current::Both;
+  }
+
+  void ensure_device() {
+    if (current != Current::Host) return;
+    if (!staging.empty()) {
+      Kokkos::deep_copy(real_device, ConstHostSpan(staging.data(), staging.size()));
+      g_h2d.record(staging.size());
+    }
+    current = Current::Both;
+  }
 #endif
 };
 
@@ -108,6 +147,16 @@ void check_extents(int Nx, int Ny, int Nz) {
 
 }  // namespace detail
 
+FieldTransfers field_transfers() noexcept {
+#ifdef ALOUETTE_HAVE_GPU
+  return {detail::g_h2d.calls.load(), detail::g_h2d.bytes.load(),
+          detail::g_d2h.calls.load(), detail::g_d2h.bytes.load(),
+          detail::g_d2d.calls.load(), detail::g_d2d.bytes.load()};
+#else
+  return {};
+#endif
+}
+
 template <typename T>
 Field<T>::Field(const std::string& name, int Nx, int Ny)
     : Field(name, Nx, Ny, 1) {}
@@ -121,7 +170,7 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
     : Nx_(Nx), Ny_(Ny), Nz_(Nz) {
   detail::check_extents(Nx, Ny, Nz);
   if (residency == FieldResidency::Host) {
-    impl_ = std::make_unique<detail::FieldImpl>();
+    impl_ = std::make_shared<detail::FieldImpl>();
     impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, size());
     return;
   }
@@ -133,7 +182,7 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
     if (!Kokkos::is_initialized()) {
       throw std::logic_error("Field: initialize Runtime before allocating CUDA storage");
     }
-    impl_ = std::make_unique<detail::FieldImpl>();
+    impl_ = std::make_shared<detail::FieldImpl>();
     impl_->real_device = decltype(impl_->real_device)(name, size());
     impl_->residency = residency;
   } else {
@@ -199,6 +248,9 @@ void Field<T>::copy_from(const Field& other) {
   if (!impl_ || !other.impl_) {
     throw std::logic_error("Field::copy_from: moved-from field");
   }
+  if (impl_->leased || other.impl_->leased) {
+    throw std::logic_error("Field::copy_from: host staging lease is active");
+  }
   if (shape3() != other.shape3()) {
     throw std::invalid_argument("Field::copy_from: local shapes differ");
   }
@@ -211,21 +263,111 @@ void Field<T>::copy_from(const Field& other) {
   }
 #ifdef ALOUETTE_HAVE_GPU
   if constexpr (std::is_same_v<T, double>) {
-    using Host = Kokkos::View<double*, Kokkos::HostSpace,
-                              Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
-    using ConstHost = Kokkos::View<const double*, Kokkos::HostSpace,
-                                   Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    using Impl = detail::FieldImpl;
     if (dst_host) {
-      Kokkos::deep_copy(Host(data(), size()), other.impl_->real_device);
+      if (other.impl_->current == Impl::Current::Device) {
+        Kokkos::deep_copy(Impl::HostSpan(data(), size()), other.impl_->real_device);
+        detail::g_d2h.record(size());
+      } else {
+        std::copy_n(other.impl_->staging.data(), size(), data());
+      }
     } else if (src_host) {
-      Kokkos::deep_copy(impl_->real_device, ConstHost(other.data(), size()));
+      Kokkos::deep_copy(impl_->real_device, Impl::ConstHostSpan(other.data(), size()));
+      detail::g_h2d.record(size());
+      impl_->current = Impl::Current::Device;
     } else {
+      other.impl_->ensure_device();
       Kokkos::deep_copy(impl_->real_device, other.impl_->real_device);
+      detail::g_d2d.record(size());
+      impl_->current = Impl::Current::Device;
     }
     return;
   }
 #endif
   throw std::logic_error("Field::copy_from: unsupported CUDA storage");
+}
+
+template <typename T>
+Field<T>::HostRead::HostRead(std::shared_ptr<detail::FieldImpl> impl,
+                             std::span<const T> values)
+    : impl_(std::move(impl)), values_(values) {
+  impl_->leased = true;
+}
+
+template <typename T>
+Field<T>::HostRead::~HostRead() { impl_->leased = false; }
+
+template <typename T>
+Field<T>::HostEdit::HostEdit(std::shared_ptr<detail::FieldImpl> impl,
+                             std::vector<T> scratch)
+    : impl_(std::move(impl)), scratch_(std::move(scratch)) {
+  impl_->leased = true;
+}
+
+template <typename T>
+Field<T>::HostEdit::~HostEdit() {
+  if (impl_) impl_->leased = false;
+}
+
+template <typename T>
+std::span<T> Field<T>::HostEdit::values() {
+  if (!impl_) throw std::logic_error("Field: edit already committed");
+  return scratch_;
+}
+
+template <typename T>
+void Field<T>::HostEdit::commit() {
+  if (!impl_) throw std::logic_error("Field: edit already committed");
+#ifdef ALOUETTE_HAVE_GPU
+  if constexpr (std::is_same_v<T, double>) {
+    // Keep scratch separate from the authoritative values. In particular no
+    // writable span obtained from the edit ever becomes a mirror alias.
+    impl_->staging = scratch_;
+    impl_->current = detail::FieldImpl::Current::Host;
+    impl_->leased = false;
+    impl_.reset();
+    return;
+  }
+#endif
+  throw std::logic_error("Field: unsupported host edit");
+}
+
+template <typename T>
+void Field<T>::require_cuda_staging() const {
+  if (residency() != FieldResidency::Cuda) {
+    throw std::logic_error("Field: host staging requires a CUDA field");
+  }
+  if (impl_->leased) throw std::logic_error("Field: host staging lease is active");
+}
+
+template <typename T>
+typename Field<T>::HostRead Field<T>::read_host() const {
+  require_cuda_staging();
+#ifdef ALOUETTE_HAVE_GPU
+  if constexpr (std::is_same_v<T, double>) {
+    impl_->ensure_host();
+    return HostRead(impl_, impl_->staging);
+  }
+#endif
+  throw std::logic_error("Field: unsupported host read");
+}
+
+template <typename T>
+typename Field<T>::HostEdit Field<T>::edit_host() {
+  require_cuda_staging();
+#ifdef ALOUETTE_HAVE_GPU
+  if constexpr (std::is_same_v<T, double>) {
+    impl_->ensure_host();
+    return HostEdit(impl_, impl_->staging);
+  }
+#endif
+  throw std::logic_error("Field: unsupported host edit");
+}
+
+template <typename T>
+typename Field<T>::HostEdit Field<T>::overwrite_host() {
+  require_cuda_staging();
+  return HostEdit(impl_, std::vector<T>(size()));
 }
 
 // Guards. Both are cheap (a predictable branch) and both exist because the
