@@ -1514,6 +1514,141 @@ const CudaThermodynamics* cuda_{name}() {{
 """
 
 
+def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
+                   kappa, L_mob, mob, source=None):
+    r"""Emit a CUDA companion for a constant-mobility grand-potential model.
+
+    The variable-mobility path is G8 item 2 and needs the device derivative and
+    flux-divergence machinery, so it keeps the unsupported-family entry here.
+
+    \param name Snake-case declaration name.
+    \param gp Derived grand-potential dict from `build_grand_potential`.
+    \param params Declared parameter table.
+    \param fields Field names in interface order (`[phi, c]`).
+    \param phi_idx Order-parameter index (0 by the GP layout contract).
+    \param c_idx Composition index (1).
+    \param stab Per-field stabilization coefficients.
+    \param barrier Declared phi-only barrier expression.
+    \param kappa Order-parameter gradient coefficient.
+    \param L_mob Allen-Cahn mobility.
+    \param mob Parsed mobility dict; only `{"constant": M}` is supported here.
+    \param source Optional manufactured source map.
+    \return Generated `cuda_free_energy_<name>.cxx` text.
+    """
+    if "constant" not in mob:
+        return render_cuda(name)
+    phase_names = list(gp["phases"])
+    a_name, b_name = phase_names[0], phase_names[1]
+    smu = {str(MU): "mu"}
+    render = lambda expr: to_c(expr, smu)
+    c_a = render(gp["phases"][a_name]["c_of_mu"])
+    c_b = render(gp["phases"][b_name]["c_of_mu"])
+    w_a = render(gp["phases"][a_name]["omega"])
+    w_b = render(gp["phases"][b_name]["omega"])
+    h_a = render(gp["interpolation"][a_name]["h"])
+    h_b = render(gp["interpolation"][b_name]["h"])
+    dh_a = render(gp["interpolation"][a_name]["dh"])
+    ca0 = render(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))
+    cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
+    chi_a = float(gp["phases"][a_name]["chi"])
+    chi_b = float(gp["phases"][b_name]["chi"])
+    chi_c = f"({h_a}) * ({chi_a!r}) + ({h_b}) * ({chi_b!r})"
+    f_a = to_c(gp["phases"][a_name]["f"], {"c": "c_a"})
+    f_b = to_c(gp["phases"][b_name]["f"], {"c": "c_b"})
+    phi_sym = sp.Symbol(str(fields[phi_idx]), real=True)
+    g_expr = sp.sympify(barrier, locals={str(fields[phi_idx]): phi_sym})
+    g_expr = g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
+                          if str(u) in params})
+    g_c = to_c(g_expr, {str(fields[phi_idx]): "phi"})
+    dg_c = to_c(sp.diff(g_expr, phi_sym), {str(fields[phi_idx]): "phi"})
+    kM = float(mob["constant"])
+    d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
+    kL_rhs = float(L_mob)
+    kL_symbol = float(L_mob) * float(kappa)
+    sources = source_expressions(fields, source or {})
+    source_lines = [f"    if (a == {a}) return {to_c(expr, {})};"
+                    for a, expr in sources.items()]
+    body = f"""namespace {{
+struct Pointwise {{
+  static constexpr int count = {len(fields)};
+  static constexpr int nc = 1;
+  static constexpr double mobility[count] = {{{float(L_mob)!r}, {kM!r}}};
+  static constexpr double kappa[count] = {{{float(kappa)!r}, 0.0}};
+  static constexpr double stabilization[count] = {{{', '.join(map(repr, stab))}}};
+  KOKKOS_INLINE_FUNCTION static void symbols(int a, double k2, double& L, double& P) {{
+    if (a == {phi_idx}) {{ L = -({kL_symbol!r}) * k2; P = 1.0; }}
+    else {{ L = -({d_ref!r}) * k2; P = -k2; }}
+  }}
+  KOKKOS_INLINE_FUNCTION static void rhs(const double* u, double* out) {{
+    const double phi = u[{phi_idx}];
+    const double c = u[{c_idx}];
+    const double h_a = {h_a};
+    const double h_b = {h_b};
+    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
+    const double chi = {chi_c};
+    const double mu = (c - c_eq) / chi;
+    const double dh_a = {dh_a};
+    const double dh_b = -dh_a;
+    const double w_a = {w_a};
+    const double w_b = {w_b};
+    out[{phi_idx}] = -({kL_rhs!r}) * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+    out[{c_idx}] = ({kM!r}) * mu - ({d_ref!r}) * c;
+  }}
+  KOKKOS_INLINE_FUNCTION static double bulk(const double* u) {{
+    const double phi = u[{phi_idx}];
+    const double c = u[{c_idx}];
+    const double h_a = {h_a};
+    const double h_b = {h_b};
+    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
+    const double chi = {chi_c};
+    const double mu = (c - c_eq) / chi;
+    const double c_a = {c_a};
+    const double c_b = {c_b};
+    const double f_a = {f_a};
+    const double f_b = {f_b};
+    return ({g_c}) + (h_a * f_a + h_b * f_b);
+  }}
+  KOKKOS_INLINE_FUNCTION static double mu(const double* u) {{
+    const double phi = u[{phi_idx}];
+    const double c = u[{c_idx}];
+    const double h_a = {h_a};
+    const double h_b = {h_b};
+    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
+    const double chi = {chi_c};
+    return (c - c_eq) / chi;
+  }}
+"""
+    if source:
+        body += f"""  KOKKOS_INLINE_FUNCTION static double source([[maybe_unused]] int a,
+      [[maybe_unused]] double x, [[maybe_unused]] double y,
+      [[maybe_unused]] double z, [[maybe_unused]] double t) {{
+{chr(10).join(source_lines)}
+    return 0.0;
+  }}
+"""
+    body += "};\n}  // namespace\n\n"
+    result = "&CudaThermodynamics::bind<Pointwise>()"
+    return f"""// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \\file cuda_free_energy_{name}.cxx
+ * \\brief Generated CUDA companion for {name}.
+ * \\author Tommaso Barani
+ */
+// Generated by tools/codegen_free_energy.py; do not edit.
+#include "CudaThermodynamics.tpp"
+
+#include <cmath>
+
+namespace alouette::detail {{
+{body}
+const CudaThermodynamics* cuda_{name}() {{
+  return {result};
+}}
+}}  // namespace alouette::detail
+"""
+
+
 def render_source(name, cname, fields, nc, ncon, bulk_expr,
                   derivs, kappas, mobilities, Ss, source):
     r"""Render the C++ implementation text for one free energy.
@@ -1835,7 +1970,10 @@ def main():
             f.write(cpp)
         if args.cuda:
             with open(os.path.join(args.out_dir, f"cuda_free_energy_{name}.cxx"), "w") as f:
-                f.write(render_cuda(name))
+                f.write(render_cuda_gp(
+                    name, gp, params, fields, fields.index(phi_field),
+                    fields.index(gp["composition_field"]), stab, barrier, kappa,
+                    L_mob, mob, source=spec.get("source")))
         return 0
 
     bulk_str = spec.get("helmholtz", spec.get("bulk"))

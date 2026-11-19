@@ -644,17 +644,26 @@ int main(int argc, char** argv) {
         });
       }
     });
-    // Current CUDA companions are generated CH/AC; none provide mu or c hooks.
-    if (!device) {
-      for (const char* derived : {"mu", "c"}) {
-        const auto [nx, ny, nz] = solver.field(0).shape3();
-        alouette::Field<double> probe(derived, nx, ny, nz);
-        // Do not register an array the model does not provide.
-        if (model->derived_field(derived, derived_views, probe)) {
-          series.add_derived(derived, *model, derived_views);
-          if (rank == 0) {
-            std::printf("  frame array     = %s (derived, recomputed per frame)\n", derived);
-          }
+    // Derived fields (grand-potential mu) use the staged Host inputs, so they
+    // work identically for Host and CUDA frames when frames are scheduled.
+    if (!device || writes_frames)
+    for (const char* derived : {"mu", "c"}) {
+      const auto [nx, ny, nz] = solver.field(0).shape3();
+      // Probe on Host storage: a device field cannot enter the Host model probe.
+      std::vector<alouette::Field<double>> host_state;
+      alouette::ConstFields host_views;
+      host_state.reserve(static_cast<std::size_t>(solver.n_fields()));
+      host_views.reserve(static_cast<std::size_t>(solver.n_fields()));
+      for (int a = 0; a < solver.n_fields(); ++a) {
+        host_state.emplace_back("probe_state", nx, ny, nz);
+        host_views.push_back(std::cref(host_state.back()));
+      }
+      alouette::Field<double> probe(derived, nx, ny, nz);
+      // Do not register an array the model does not provide.
+      if (model->derived_field(derived, host_views, probe)) {
+        series.add_derived(derived, *model, derived_views);
+        if (rank == 0) {
+          std::printf("  frame array     = %s (derived, recomputed per frame)\n", derived);
         }
       }
     }

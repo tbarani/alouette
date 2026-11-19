@@ -227,7 +227,7 @@ void must_refuse(Fn run, std::string_view reason) {
 
 void check_refusals_and_nonfinite() {
   const SpectralGrid grid(12, 9, 6.0, 5.0);
-  const auto gp = generated::make_model("gp_fixture");
+  const auto gp = generated::make_model("gp_varmob");
   must_refuse<std::invalid_argument>([&] {
     Probe solver(grid, *gp, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   }, "unsupported model");
@@ -267,6 +267,7 @@ int main(int argc, char** argv) {
       check_step({12,9,nz}, fft, "spinodal_ch", false, false, errors);
       check_step({9,11,nz}, fft, "mms_ac", false, true, errors);
       check_step({12,9,nz}, fft, "grain_growth", false, true, errors);
+      check_step({12,9,nz}, fft, "gp_fixture", false, true, errors);
     }
     if (nz == 1) check_refusals_and_nonfinite();
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"

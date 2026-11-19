@@ -56,13 +56,23 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
         const auto kappa = Pointwise::kappa[a];
         const bool conserved = a >= Pointwise::nc;
         const Kokkos::Cuda exec;
-        Kokkos::parallel_for("alouette_cuda_symbols", Range(exec, 0, k2.size()),
-                             KOKKOS_LAMBDA(std::size_t i) {
-          const auto k = squared(i);
-          const auto l0 = -m * kappa * k;
-          linear(i) = {conserved ? l0 * k : l0, 0.0};
-          nonlinear(i) = {conserved ? -m * k : 1.0, 0.0};
-        });
+        if constexpr (requires { &Pointwise::symbols; }) {
+          Kokkos::parallel_for("alouette_cuda_symbols", Range(exec, 0, k2.size()),
+                               KOKKOS_LAMBDA(std::size_t i) {
+            double l_value = 0.0, p_value = 0.0;
+            Pointwise::symbols(a, squared(i), l_value, p_value);
+            linear(i) = {l_value, 0.0};
+            nonlinear(i) = {p_value, 0.0};
+          });
+        } else {
+          Kokkos::parallel_for("alouette_cuda_symbols", Range(exec, 0, k2.size()),
+                               KOKKOS_LAMBDA(std::size_t i) {
+            const auto k = squared(i);
+            const auto l0 = -m * kappa * k;
+            linear(i) = {conserved ? l0 * k : l0, 0.0};
+            nonlinear(i) = {conserved ? -m * k : 1.0, 0.0};
+          });
+        }
         exec.fence();
         FieldOps::device_written(l);
         FieldOps::device_written(p);
@@ -105,7 +115,28 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
         FieldOps::device_written(out);
       },
       nullptr,
+      nullptr,
     };
+    if constexpr (requires { &Pointwise::mu; }) {
+      bound.derived = [](const std::string& name, const ConstFields& u, Field<double>& out) {
+        if (name != "mu") return false;
+        const auto& first = u.front().get();
+        validate<n>(u, std::array{std::ref(out)}, first.shape3());
+        ReadViews in;
+        for (int a = 0; a < n; ++a) in[a] = FieldOps::view(u[a].get(), true);
+        const auto output = FieldOps::view(out, false);
+        const Kokkos::Cuda exec;
+        Kokkos::parallel_for("alouette_cuda_derived_mu", Range(exec, 0, first.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          double values[n];
+          for (int a = 0; a < n; ++a) values[a] = in[a](i);
+          output(i) = Pointwise::mu(values);
+        });
+        exec.fence();
+        FieldOps::device_written(out);
+        return true;
+      };
+    }
     if constexpr (requires { &Pointwise::source; }) {
       bound.source = [](int a, const SpectralGrid& grid, double t, Field<double>& out) {
         if (a < 0 || a >= n) throw std::out_of_range("CUDA thermodynamics: source field index");

@@ -7,6 +7,7 @@
  */
 #include "CudaThermodynamics.h"
 #include "alouette/core/SpectralGrid.h"
+#include "free_energy_gp_fixture.h"
 #include "free_energy_m7_unequal.h"
 #include "free_energy_registry.h"
 
@@ -267,14 +268,113 @@ void check_builtin_sources(bool three_d) {
   }
 }
 
+void check_gp(bool three_d) {
+  const auto model = generated::make_model("gp_fixture");
+  const auto& gp = dynamic_cast<const generated::FreeEnergy_gp_fixture&>(*model);
+  const auto& ops = detail::cuda_thermodynamics(*model);
+  const Shape shape{7, 5, three_d ? 3 : 1};
+  const auto [nx, ny, nz] = shape;
+  std::vector<Field<double>> u, n, host_u, host_n;
+  auto bulk_device = field<double>("bulk", shape, cuda);
+  auto bulk_host = field<double>("bulk host", shape);
+  auto mu_device = field<double>("mu", shape, cuda);
+  auto mu_host = field<double>("mu host", shape);
+  auto scratch = field<double>("scratch", shape);
+  for (int a = 0; a < 2; ++a) {
+    u.push_back(field<double>("state", shape, cuda));
+    n.push_back(field<double>("density", shape, cuda));
+    host_u.push_back(field<double>("host state", shape));
+    host_n.push_back(field<double>("host density", shape));
+    for (std::size_t i = 0; i < host_u[a].size(); ++i)
+      host_u[a].data()[i] = 0.31 * std::sin(0.27 * i + 1.1 * a) + (a ? 0.42 : 0.08);
+    u[a].copy_from(host_u[a]);
+    prefill(n[a], scratch, kNaN);
+  }
+  prefill(bulk_device, bulk_host, kNaN);
+  prefill(mu_device, mu_host, kNaN);
+  ConstFields inputs, host_inputs;
+  Fields outputs, host_outputs;
+  for (int a = 0; a < 2; ++a) {
+    inputs.emplace_back(u[a]);
+    outputs.emplace_back(n[a]);
+    host_inputs.emplace_back(host_u[a]);
+    host_outputs.emplace_back(host_n[a]);
+  }
+  resident([&] {
+    ops.density(inputs, outputs);
+    ops.bulk(inputs, bulk_device);
+    require(ops.derived_field("mu", inputs, mu_device), "GP mu hook missing");
+    require(!ops.derived_field("c", inputs, scratch), "unexpected derived name");
+  });
+  model->explicit_rhs(host_inputs, host_outputs);
+  model->bulk_density(host_inputs, bulk_host);
+  require(model->derived_field("mu", host_inputs, mu_host), "CPU mu missing");
+  auto bulk_read = field<double>("bulk read", shape);
+  auto mu_read = field<double>("mu read", shape);
+  bulk_read.copy_from(bulk_device);
+  mu_read.copy_from(mu_device);
+  std::vector<Field<double>> density_read;
+  for (int a = 0; a < 2; ++a) {
+    density_read.push_back(field<double>("density read", shape));
+    density_read.back().copy_from(n[a]);
+  }
+  for (std::size_t i = 0; i < bulk_read.size(); ++i) {
+    close(bulk_read.data()[i], bulk_host.data()[i], "GP Helmholtz bulk");
+    close(mu_read.data()[i], mu_host.data()[i], "GP recovered mu");
+    close(mu_read.data()[i], gp.chemical_potential(host_u[0].data()[i], host_u[1].data()[i]),
+          "independent GP inversion");
+    for (int a = 0; a < 2; ++a)
+      close(density_read[a].data()[i], host_n[a].data()[i], "GP explicit density");
+  }
+  const SpectralGrid spectral(8, 5, nz, 4.4, 3.5, 2.8);
+  for (const int width : {spectral.Nx / 2 + 1, spectral.Nx}) {
+    const Shape spec_shape{width, ny, nz};
+    auto k2 = field<double>("k squared", spec_shape, cuda);
+    auto host_k2 = field<double>("host k squared", spec_shape);
+    auto l = field<Complex>("linear", spec_shape, cuda);
+    auto p = field<Complex>("nonlinear", spec_shape, cuda);
+    auto dl = field<Complex>("downloaded linear", spec_shape);
+    auto dp = field<Complex>("downloaded nonlinear", spec_shape);
+    auto hl = field<Complex>("CPU linear", spec_shape);
+    auto hp = field<Complex>("CPU nonlinear", spec_shape);
+    const auto wave = [](int i, int n, double length) {
+      return 2 * std::numbers::pi * (i <= n/2 ? i : i-n) / length;
+    };
+    for (int k = 0; k < nz; ++k)
+      for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < width; ++i) {
+          const auto x = wave(i, spectral.Nx, spectral.Lx);
+          const auto y = wave(j, ny, spectral.Ly);
+          const auto z = wave(k, nz, spectral.Lz);
+          host_k2.host(i, j, k) = x*x + y*y + z*z;
+        }
+    k2.copy_from(host_k2);
+    for (int a = 0; a < 2; ++a) {
+      prefill(l, dl, Complex{kNaN, kNaN});
+      prefill(p, dp, Complex{kNaN, kNaN});
+      resident([&] { ops.symbols(a, k2, l, p); });
+      dl.copy_from(l);
+      dp.copy_from(p);
+      model->linear_symbol(a, spectral, hl);
+      model->nonlinear_symbol(a, spectral, hp);
+      for (std::size_t i = 0; i < k2.size(); ++i) {
+        close(dl.data()[i].real(), hl.data()[i].real(), "GP CPU linear symbol");
+        close(dp.data()[i].real(), hp.data()[i].real(), "GP CPU nonlinear symbol");
+        require(dl.data()[i].imag() == 0 && dp.data()[i].imag() == 0, "symbol imaginary part");
+      }
+    }
+  }
+}
+
 void check_registry() {
   for (const auto& name : generated::model_names()) {
     auto model = generated::make_model(name);
-    // Explicit boundary for the current declarations, including constant-M GP.
-    const bool supported = !name.starts_with("gp_") && name != "kks_two_phase";
+    // Constant-mobility GP companions are supported; variable mobility still needs
+    // the device derivative/flux framework and stays refused.
+    const bool supported = name != "gp_varmob";
     try {
       const auto& ops = detail::cuda_thermodynamics(*model);
-      require(supported, "unsupported GP model accepted");
+      require(supported, "unsupported model accepted");
       require(static_cast<bool>(ops.source) == model->has_source(), "registry source mismatch");
     } catch (const std::invalid_argument& error) {
       require(!supported && std::string_view(error.what()).find("unsupported model " + name)
@@ -302,6 +402,7 @@ int main(int argc, char** argv) {
     check_case(Case::Spinodal, *ch, detail::cuda_thermodynamics(*ch), three_d);
     check_case(Case::Grain, *ac, detail::cuda_thermodynamics(*ac), three_d);
     check_case(Case::Unequal, mixed, *detail::cuda_m7_unequal(), three_d);
+    check_gp(three_d);
     check_builtin_sources(three_d);
     std::cout << "PASS CUDA thermodynamics " << (three_d ? "3D" : "2D")
               << "; max scaled error=" << worst << '\n';

@@ -223,7 +223,7 @@ void check_collective_failures(int np) {
   void* comm = Runtime::mpi_comm();
   const SpectralGrid good(24, 12, 8.0, 6.0);
   const auto ch = generated::make_model("spinodal_ch");
-  const auto gp = generated::make_model("gp_fixture");
+  const auto gp = generated::make_model("gp_varmob");
   // One rank only has the unsupported model: the refusal must be identical on
   // every rank before any rank enters the next collective FFT.
   must_refuse<std::runtime_error>([&] {

@@ -33,17 +33,19 @@ struct CudaThermodynamics {
   void (*bulk)(const ConstFields&, Field<double>&);
   /// Write the manufactured source for a field at a given time; null when absent.
   void (*source)(int, const SpectralGrid&, double, Field<double>&);
+  /// Optional recovered derived field ("mu"); null when the family provides none.
+  bool (*derived)(const std::string&, const ConstFields&, Field<double>&) = nullptr;
   /**
-   * \brief Query a derived field (none in this family).
-   * \param name Requested derived-field name, ignored.
-   * \param state Input fields, not read.
-   * \param out Output field, left unchanged.
-   * \return False.
+   * \brief Query a derived field.
+   * \param name Requested derived-field name.
+   * \param state Input fields.
+   * \param out Output field, written only when the name is provided.
+   * \return True when the companion provides `name`.
    */
-  bool derived_field([[maybe_unused]] const std::string& name,
-                     [[maybe_unused]] const ConstFields& state,
-                     [[maybe_unused]] Field<double>& out) const {
-    return false;
+  bool derived_field(const std::string& name, const ConstFields& state,
+                     Field<double>& out) const {
+    if (derived == nullptr) return false;
+    return derived(name, state, out);
   }
 
   /**

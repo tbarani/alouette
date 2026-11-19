@@ -345,6 +345,20 @@ if(MPIEXEC_EXECUTABLE)
     foreach(tail 2d_c2c 3d_r2c 3d_c2c)
       set_tests_properties(gpu.distributed_cli_${tail} PROPERTIES FIXTURES_REQUIRED gpu_dist_cli)
     endforeach()
+    set(g8_gp_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_gp_io.py")
+    foreach(dim 2 3)
+      foreach(fft r2c c2c)
+        add_test(NAME gpu.gp_cli_io_${dim}d_${fft} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+          "${g8_gp_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} --dimension ${dim} --fft ${fft})
+        set_tests_properties(gpu.gp_cli_io_${dim}d_${fft} PROPERTIES
+          TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+          ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      endforeach()
+    endforeach()
+    set_tests_properties(gpu.gp_cli_io_2d_r2c PROPERTIES FIXTURES_SETUP gpu_gp_2d)
+    foreach(tail 2d_c2c 3d_r2c 3d_c2c)
+      set_tests_properties(gpu.gp_cli_io_${tail} PROPERTIES FIXTURES_REQUIRED gpu_gp_2d)
+    endforeach()
   endif()
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)

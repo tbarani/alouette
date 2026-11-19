@@ -713,7 +713,10 @@ Implement in separate commits/releases:
 
 1. **Grand potential, constant mobility:** unequal susceptibilities, kernel
    constitutive inversion and non-equilibrium states; recovered μ, Helmholtz,
-   equilibrium and reference-split checks.
+   equilibrium and reference-split checks. **Implemented:**
+    [G8 partial record](evidence/gpu_2026-11-18/G8_PROGRESS.md); constant-M GP
+    companions are checked in 2D/3D for both FFT kinds, with device `mu` in
+    frames and bit-exact Host/CUDA restart.
 2. **Generated variable mobility:** derivative computation, flux buffers and
    spectral divergence. Add after `P`, filter components consistently and
    enforce zero divergence mode. Never replace flux-divergence with the
