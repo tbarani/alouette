@@ -138,8 +138,11 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
   prefill(scalar, scratch, kNaN);
   auto aliases = outputs;
   aliases.back() = u.front();
-  resident([&] { refuses([&] { ops.density(inputs, aliases); }, "input alias"); });
-  resident([&] { ops.density(inputs, outputs); ops.bulk(inputs, scalar); });
+  resident([&] { refuses([&] { ops.density(ops.parameters.get(), inputs, aliases); }, "input alias"); });
+  resident([&] {
+    ops.density(ops.parameters.get(), inputs, outputs);
+    ops.bulk(ops.parameters.get(), inputs, scalar);
+  });
   auto actual_bulk = field<double>("downloaded bulk", shape);
   actual_bulk.copy_from(scalar);
   cpu.explicit_rhs(host_inputs, host_outputs);
@@ -188,7 +191,7 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
     for (int a = 0; a < count; ++a) {
       prefill(l, dl, Complex{kNaN, kNaN});
       prefill(p, dp, Complex{kNaN, kNaN});
-      resident([&] { ops.symbols(a, k2, l, p); });
+      resident([&] { ops.symbols(ops.parameters.get(), a, k2, l, p); });
       dl.copy_from(l);
       dp.copy_from(p);
       cpu.linear_symbol(a, spectral, hl);
@@ -209,11 +212,13 @@ void check_case(Case test, const Model& cpu, const CudaThermodynamics& ops, bool
   if (ops.source) {
     auto bad_box = box;
     bad_box.oz0 = box.Nz;
-    resident([&] { refuses([&] { ops.source(0, bad_box, 0.3, scalar); }, "outside grid"); });
+    resident([&] {
+      refuses([&] { ops.source(ops.parameters.get(), 0, bad_box, 0.3, scalar); }, "outside grid");
+    });
     for (int a = 0; a < count; ++a) {
       for (double t : {0.3, 1.1}) {
         prefill(scalar, scratch, kNaN);
-        resident([&] { ops.source(a, box, t, scalar); });
+        resident([&] { ops.source(ops.parameters.get(), a, box, t, scalar); });
         scratch.copy_from(scalar);
         cpu.source(a, box, t, host_bulk);
         for (int k = 0; k < nz; ++k)
@@ -250,7 +255,7 @@ void check_builtin_sources(bool three_d) {
     const auto& ops = detail::cuda_thermodynamics(*model);
     require(ops.source != nullptr, "missing built-in source");
     prefill(output, readback, kNaN);
-    resident([&] { ops.source(0, box, t, output); });
+    resident([&] { ops.source(ops.parameters.get(), 0, box, t, output); });
     readback.copy_from(output);
     for (int k = 0; k < shape[2]; ++k)
       for (int j = 0; j < shape[1]; ++j)
@@ -301,8 +306,8 @@ void check_gp(bool three_d) {
     host_outputs.emplace_back(host_n[a]);
   }
   resident([&] {
-    ops.density(inputs, outputs);
-    ops.bulk(inputs, bulk_device);
+    ops.density(ops.parameters.get(), inputs, outputs);
+    ops.bulk(ops.parameters.get(), inputs, bulk_device);
     require(ops.derived_field("mu", inputs, mu_device), "GP mu hook missing");
     require(!ops.derived_field("c", inputs, scratch), "unexpected derived name");
   });
@@ -352,7 +357,7 @@ void check_gp(bool three_d) {
     for (int a = 0; a < 2; ++a) {
       prefill(l, dl, Complex{kNaN, kNaN});
       prefill(p, dp, Complex{kNaN, kNaN});
-      resident([&] { ops.symbols(a, k2, l, p); });
+      resident([&] { ops.symbols(ops.parameters.get(), a, k2, l, p); });
       dl.copy_from(l);
       dp.copy_from(p);
       model->linear_symbol(a, spectral, hl);

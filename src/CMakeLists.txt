@@ -131,6 +131,7 @@ endif()
 # device code is instantiated in consumer TUs. Host storage/execution is explicit
 # and independent of Kokkos' default device type, in both build configurations.
 if(ALOUETTE_HAVE_GPU)
+  target_sources(alouette_core PRIVATE models/CudaThermalPhaseField.cxx)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
   target_link_libraries(alouette_core PUBLIC CUDA::cudart)
   if(UNIX)

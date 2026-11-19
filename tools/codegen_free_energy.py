@@ -1574,7 +1574,7 @@ def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
             den = "chi" if power == 1 else f"chi{power}"
             return f"({text}) / {den}"
         mu_c, mu_phi = part("mu_c"), part("mu_phi")
-        chi_max_power = max(p for _, p in parts["partials"].values())
+        chi_max_power = max(parts["partials"][name][1] for name in ("mu_c", "mu_phi"))
         chi_decls = f"    const double chi = {to_c(parts['chi'], csym)};\n"
         if chi_max_power >= 2:
             chi_decls += "    const double chi2 = chi * chi;\n"
@@ -1647,9 +1647,6 @@ struct Pointwise {{
       double* J, int dim) {{
     const double phi = u[{phi_idx}];
     const double c = u[{c_idx}];
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
 {chi_decls}
     const double mu_c = {mu_c};
     const double mu_phi = {mu_phi};

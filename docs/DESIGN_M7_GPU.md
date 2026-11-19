@@ -722,11 +722,14 @@ Implement in separate commits/releases:
    enforce zero divergence mode. Never replace flux-divergence with the
    expanded pointwise form. **Implemented and checked** (same G8 record):
    device `rhs3`/`flux` hooks, resident gradients, per-component dealiased
-   `sum_c i k_c FT(J_c)`, and an exact-zero k = 0 assertion in
-   `gpu.step_assembly_*`.
+   `sum_c i k_c FT(J_c)`. `gpu.step_assembly_*` checks the complete
+   composition `Nhat` at k = 0 to roundoff; it does not isolate the
+   divergence contribution.
 3. **ThermalPhaseField:** device fixed-T force, enthalpy inversion, flux transport,
    latent sign and reference subtraction. Check the existing scheme's own
-   linearized trajectory and enthalpy bookkeeping.
+   linearized trajectory and enthalpy bookkeeping. **Checked** from C++ in
+   2D/3D for both FFT kinds, with staged I/O and shared-device MPI; see the
+   [G8 partial record](evidence/gpu_2026-11-18/G8_PROGRESS.md).
 4. **FissionGas:** both generated thermodynamics/interpolation paths,
    POD species/interaction packs, bounded scratch and non-throwing statuses.
    Preserve factory values, output overwrite semantics and collective refusals.

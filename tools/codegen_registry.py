@@ -78,7 +78,7 @@ def cuda_registry(names, includes):
 namespace alouette::detail {{
 {declarations}
 
-const CudaThermodynamics& cuda_thermodynamics(const Model& model) {{
+CudaThermodynamics cuda_thermodynamics(const Model& model) {{
 {entries}
   throw std::invalid_argument("CUDA thermodynamics: unsupported model " + model.name());
 }}

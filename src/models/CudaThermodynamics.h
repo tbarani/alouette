@@ -9,12 +9,15 @@
 
 #include "alouette/models/Model.h"
 
+#include <array>
+#include <memory>
+#include <optional>
 #include <span>
 
 namespace alouette::detail {
 
 /**
- * \brief Rank-local, synchronous device hooks for one generated model.
+ * \brief Rank-local, synchronous device hooks for one model.
  *
  * Field arguments must be CUDA resident, with matching shapes and no active
  * host leases. Writable fields cannot alias inputs or one another.
@@ -25,21 +28,24 @@ struct CudaThermodynamics {
   int nonconserved;                        ///< Number of AC fields, stored first.
   std::span<const double> kappa;           ///< Gradient coefficients in field order.
   std::span<const double> stabilization;   ///< Stabilization coefficients in field order.
+  /// Type-erased host ownership of the immutable runtime parameters.
+  /// Launchers must copy their typed parameters into the kernel by value.
+  std::shared_ptr<const void> parameters;
   /// Write L and P for the given field index from the local resident k-squared field.
-  void (*symbols)(int, const Field<double>&, ComplexField&, ComplexField&);
+  void (*symbols)(const void*, int, const Field<double>&, ComplexField&, ComplexField&);
   /// Write all explicit real-space densities from the input state.
-  void (*density)(const ConstFields&, const Fields&);
+  void (*density)(const void*, const ConstFields&, const Fields&);
   /// Write the local bulk free-energy density from the input state.
-  void (*bulk)(const ConstFields&, Field<double>&);
+  void (*bulk)(const void*, const ConstFields&, Field<double>&);
   /// Write the manufactured source for a field at a given time; null when absent.
-  void (*source)(int, const SpectralGrid&, double, Field<double>&);
-  /// Optional recovered derived field ("mu"); null when the family provides none.
-  bool (*derived)(const std::string&, const ConstFields&, Field<double>&) = nullptr;
+  void (*source)(const void*, int, const SpectralGrid&, double, Field<double>&);
+  /// Optional recovered derived field; null when the family provides none.
+  bool (*derived)(const void*, const std::string&, const ConstFields&, Field<double>&) = nullptr;
   /// Optional derivative-aware density; null when the family is derivative-free.
-  void (*density3)(const ConstFields&, const ConstFields& grad, const ConstFields& lap,
-                   const Fields&) = nullptr;
+  void (*density3)(const void*, const ConstFields&, const ConstFields& grad,
+                   const ConstFields& lap, const Fields&) = nullptr;
   /// Optional pointwise flux; null when the family has no flux hook.
-  void (*flux)(const ConstFields&, const ConstFields& grad, Fields&) = nullptr;
+  void (*flux)(const void*, const ConstFields&, const ConstFields& grad, Fields&) = nullptr;
   /**
    * \brief Query a derived field.
    * \param name Requested derived-field name.
@@ -50,7 +56,7 @@ struct CudaThermodynamics {
   bool derived_field(const std::string& name, const ConstFields& state,
                      Field<double>& out) const {
     if (derived == nullptr) return false;
-    return derived(name, state, out);
+    return derived(parameters.get(), name, state, out);
   }
 
   /**
@@ -73,6 +79,13 @@ struct CudaThermodynamics {
  * \return Its CUDA hooks.
  * \throws std::invalid_argument For an unsupported model.
  */
-const CudaThermodynamics& cuda_thermodynamics(const Model& model);
+CudaThermodynamics cuda_thermodynamics(const Model& model);
+
+/**
+ * \brief Hand-written companions for models outside the generated registry.
+ * \param model CPU model to match.
+ * \return Its device hooks, or an empty optional when unported.
+ */
+std::optional<CudaThermodynamics> cuda_handwritten(const Model& model);
 
 }  // namespace alouette::detail

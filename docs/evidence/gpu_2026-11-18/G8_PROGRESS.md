@@ -1,9 +1,7 @@
-# G8 progress — grand-potential constant mobility on CUDA
+# G8 progress — periodic CUDA model families
 
-G8 items 1 (grand potential, constant mobility) and 2 (generated variable
-mobility) are implemented and checked. The remaining families (ThermalPhaseField,
-FissionGas, periodic PoreMigration) are still open and still refuse CUDA
-execution.
+Constant- and variable-mobility grand potential and `ThermalPhaseField` have
+CUDA implementations. G8 remains open: see the remaining gates below.
 
 ## What changed
 
@@ -14,8 +12,8 @@ execution.
 - `tools/codegen_free_energy.py` emits real CUDA companions for every
   constant-mobility grand-potential declaration (`gp_fixture*`, `gp_mms`,
   `kks_two_phase`): pointwise density with the pointwise `chi(phi)` inversion,
-  Helmholtz bulk, recovered `mu`, and MMS sources. `gp_varmob` still emits the
-  unsupported stub because it needs device gradients/flux.
+   Helmholtz bulk, recovered `mu`, and MMS sources. `gp_varmob` uses the
+   derivative and flux hooks described below.
 - CLI `phase_field_run --execution cuda` now registers derived `mu` in frames for
   grand-potential models; the derived array is recomputed per frame from the same
   staged state.
@@ -31,8 +29,8 @@ execution.
 - `gpu.gp_cli_io_{2d,3d}_{r2c,c2c}`: **4/4 PASS**. Real VTK frames carry
   `u0,u1,mu`; frame `mu` matches `(c-c_eq(phi))/chi(phi)` to `<1e-12`; HDF5
   checkpoints restart bit-exactly on Host and CUDA.
-- `gpu.distributed_failures_np2` and `gpu.cli_refusals`: PASS with `gp_varmob`
-  as the coordinated unsupported-model refusal.
+- CLI refusal and distributed model-preflight checks passed in the targeted
+  regressions; `gp_varmob` is no longer an unsupported model.
 - `codegen.baseline_identical`: PASS after re-recording the baseline for the
   intended additive CUDA companion emission (CPU `free_energy_*` hashes are in the
   same baseline and unchanged in content; the recorded set now includes the new
@@ -50,8 +48,10 @@ execution.
   zero and `Nhat` was off by ~4%. The captures are now fixed-size
   `Kokkos::Array`s (pinned by the flux comparison below).
 - `gpu.step_assembly_2d/3d` now also compares every gradient slab and every
-  flux slab against Host, and asserts the global k = 0 coefficient of a
-  flux field's `Nhat` is exactly zero. Measured: `nhat=7.55e-15` (2D),
+  flux slab against Host, and bounds the global k = 0 coefficient of the
+  complete composition `Nhat` to roundoff. This includes the FFT of the
+  reference density and is not a check of exact zero for the divergence
+  alone. Measured: `nhat=7.55e-15` (2D),
   `1.32e-13` (3D); `flux=1.34e-17`/`1.47e-17`; `grad=2.78e-16`/`5.00e-16`;
   `zero_mode=0`/`3.33e-16`.
 - `gpu.gp_cli_io_{2d,3d}_{r2c,c2c}` now run `gp_fixture` AND `gp_varmob`:
@@ -59,8 +59,44 @@ execution.
   Host/CUDA restarts, and every frame's `mu` within `2.8e-17` of the
   constitutive inversion.
 
+### Item 3 — periodic ThermalPhaseField
+
+- The hand-written companion owns immutable runtime parameters and passes
+  typed values into CUDA kernels. Its fixed-T force, `-A lap H` reference
+  density, and `alpha(phi) grad T` flux run on resident fields in 2D and 3D.
+  As on Host, the bulk diagnostic is the barrier density, not the complete
+  thermodynamic free energy.
+- `gpu.step_assembly_2d/3d`: both FFT kinds compare symbols, complete
+  gradients/densities/fluxes and complete short trajectories against Host.
+  Device `T` and `alpha` agree within `1.51e-15` scaled; six-step relative
+  enthalpy drift is at most `4.06e-16`. The independent linearized discrete
+  trajectory is within `3.58e-13` absolute over 20 steps; the fixture uses
+  nonzero latent heat and unequal conductivity. The device stages and
+  diagnostics do not transfer field buffers.
+- `gpu.thermal_distributed_2d/3d`: 2D at np=2 and 3D at np=4 (one z plane
+  per rank), both FFT kinds and both transport selections, on one GV100.
+  Eight-step complete fields agree with serial Host within `1.71e-15`
+  scaled. Staged CUDA-to-Host HDF5 readback is bit-exact. The real parallel
+  VTK reader checks that both frames carry the current `T` and `alpha` and
+  that the assembled final `phi` and `H` match the HDF5 arrays exactly.
+  Derived frame arrays are computed from staged Host fields; residency is
+  checked separately via the device derived hooks.
+- `gpu.distributed_failures_np2` checks a rank-local parameter mismatch:
+  all ranks refuse before creating the FFT plan. Open MPI emitted a
+  `cuMemHostRegister` warning in aware-mode tests; correctness passed,
+  which is not evidence of registered-buffer transport or speedup.
+- The targeted GPU-tree regression passed 16 runtime/codegen checks and
+  the warning-clean Doxygen check (rerun after documenting the internal
+  launchers). The CPU-only tree passed `thermal.phase_field`,
+  `m3.grand_potential_equilibrium`, `m3.varmob` and the codegen baseline.
+  Only the CUDA registry and the `gp_varmob` companion hashes changed
+  (value-owned dispatch and unused flux temporary cleanup, respectively).
+
 ## Not established
 
-ThermalPhaseField, FissionGas and periodic PoreMigration remain unported and
-refuse CUDA construction (`gpu.distributed_failures_*` pins the coordinated
-refusal of a hand-written model).
+The tests above do not independently pin the CUDA constant-mobility
+equilibrium/reference-split gates or the variable-mobility analytic operator
+gate.
+
+FissionGas and periodic PoreMigration remain unported and refuse CUDA
+construction (`gpu.distributed_failures_*` pins a coordinated refusal).

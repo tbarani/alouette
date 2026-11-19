@@ -40,8 +40,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
   using WriteViews = Kokkos::Array<FieldOps::View, n>;
   static const CudaThermodynamics ops = [] {
     CudaThermodynamics bound{
-      Pointwise::nc, Pointwise::kappa, Pointwise::stabilization,
-      [](int a, const Field<double>& k2, ComplexField& l, ComplexField& p) {
+      Pointwise::nc, Pointwise::kappa, Pointwise::stabilization, {},
+      [](const void*, int a, const Field<double>& k2, ComplexField& l, ComplexField& p) {
         if (a < 0 || a >= n) throw std::out_of_range("CUDA thermodynamics: symbol field index");
         if (&l == &p || l.shape3() != k2.shape3() || p.shape3() != k2.shape3()) {
           throw std::invalid_argument("CUDA thermodynamics: incompatible symbol fields");
@@ -77,7 +77,7 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
         FieldOps::device_written(l);
         FieldOps::device_written(p);
       },
-      [](const ConstFields& u, const Fields& out) {
+      [](const void*, const ConstFields& u, const Fields& out) {
         if (out.size() != n) throw std::invalid_argument("CUDA thermodynamics: density count");
         const auto& first = out.front().get();
         validate<n>(u, out, first.shape3());
@@ -98,7 +98,7 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
         exec.fence();
         for (const auto& field : out) FieldOps::device_written(field.get());
       },
-      [](const ConstFields& u, Field<double>& out) {
+      [](const void*, const ConstFields& u, Field<double>& out) {
         const std::array outputs{std::ref(out)};
         validate<n>(u, outputs, out.shape3());
         ReadViews in;
@@ -120,7 +120,7 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
       nullptr,
     };
     if constexpr (requires { &Pointwise::rhs3; }) {
-      bound.density3 = [](const ConstFields& u, const ConstFields& grad,
+      bound.density3 = [](const void*, const ConstFields& u, const ConstFields& grad,
                           const ConstFields& lap, const Fields& out) {
         if (out.size() != n) throw std::invalid_argument("CUDA thermodynamics: density count");
         const auto& first = out.front().get();
@@ -167,7 +167,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
       };
     }
     if constexpr (requires { &Pointwise::flux; }) {
-      bound.flux = [](const ConstFields& u, const ConstFields& grad, Fields& J) {
+      bound.flux = [](const void*, const ConstFields& u, const ConstFields& grad,
+                      Fields& J) {
         if (J.size() != grad.size() || grad.size() % static_cast<std::size_t>(n) != 0)
           throw std::invalid_argument("CUDA thermodynamics: flux layout");
         const int dim = static_cast<int>(grad.size() / static_cast<std::size_t>(n));
@@ -203,7 +204,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
       };
     }
     if constexpr (requires { &Pointwise::mu; }) {
-      bound.derived = [](const std::string& name, const ConstFields& u, Field<double>& out) {
+      bound.derived = [](const void*, const std::string& name, const ConstFields& u,
+                         Field<double>& out) {
         if (name != "mu") return false;
         const auto& first = u.front().get();
         validate<n>(u, std::array{std::ref(out)}, first.shape3());
@@ -223,7 +225,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
       };
     }
     if constexpr (requires { &Pointwise::source; }) {
-      bound.source = [](int a, const SpectralGrid& grid, double t, Field<double>& out) {
+      bound.source = [](const void*, int a, const SpectralGrid& grid, double t,
+                        Field<double>& out) {
         if (a < 0 || a >= n) throw std::out_of_range("CUDA thermodynamics: source field index");
         FieldOps::check(out);
         const auto [nx, ny, nz] = out.shape3();

@@ -6,7 +6,9 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/models/PoreMigration.h"
 #include "alouette/models/ThermalPhaseField.h"
+#include "../src/models/CudaThermodynamics.h"
 #include "free_energy_registry.h"
 
 #include <algorithm>
@@ -35,6 +37,8 @@ class Probe final : public StabilizedSemiImplicit {
   const auto& band(int a) const { return ubl_[a]; }
   const auto& density(int a) const { return nloc_[a]; }
   const auto& explicit_term(int a) const { return nhat_[a]; }
+  const auto& linear(int a) const { return Lhat_[a]; }
+  const auto& nonlinear(int a) const { return Phat_[a]; }
   const auto& source(int a) const { return src_[a]; }
   std::size_t flux_count() const { return flux_.size(); }
   bool need_derivs() const { return need_derivs_; }
@@ -50,7 +54,7 @@ void require(bool ok, std::string_view what) {
 
 struct Errors {
   double uhat{}, band{}, density{}, nhat{}, source{}, output{}, mass{}, energy{};
-  double flux{}, grad{}, zero_mode{};
+  double flux{}, grad{}, zero_mode{}, thermal_derived{}, thermal_enthalpy{};
 };
 
 template <class T>
@@ -111,7 +115,15 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   const std::array lengths{8.5, 7.4, 5.3};
   // Deliberately bogus incoming slab origins: the actual serial FFT box wins.
   const SpectralGrid grid(nx, ny, nz, lengths[0], lengths[1], lengths[2], 2, 1, 1);
-  const auto model = generated::make_model(std::string(name));
+  const bool thermal = name == "thermal";
+  std::unique_ptr<Model> model;
+  if (thermal) {
+    model = std::make_unique<ThermalPhaseField>(ThermalPhaseFieldParams{
+        .alpha_alpha = 1.6, .alpha_beta = 0.35, .latent = 0.52, .melting = 1.3,
+        .cp = 1.75, .W = 0.91, .kappa = 0.26, .L_phi = 0.73, .stabilization = 0.3});
+  } else {
+    model = generated::make_model(std::string(name));
+  }
   Probe host(grid, *model, kDt, nullptr, fft);
   Probe device(grid, *model, kDt, nullptr, fft, ExecutionKind::Cuda);
   require(host.execution() == ExecutionKind::Host && device.execution() == ExecutionKind::Cuda,
@@ -169,30 +181,31 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   no_bulk_transfers([&] { device.prepare(kStageTime); });
   if (host.flux_count() != 0) {
     for (int a = 0; a < model->n_fields(); ++a)
-      for (int c = 0; c < 2; ++c)
+      for (int c = 0; c < (nz == 1 ? 2 : 3); ++c)
         worst.grad = std::max(worst.grad, compare(host.gradient(a, c), device.gradient(a, c), "gradient"));
     for (std::size_t b = 0; b < host.flux_count(); ++b) {
       worst.flux = std::max(worst.flux, compare(host.flux(static_cast<int>(b)),
                                                  device.flux(static_cast<int>(b)), "flux"));
     }
   }
-  // Structural conservation (audit F02): the flux divergence's global k = 0
-  // coefficient is exactly zero, so for a source-free model every field whose
-  // density also vanishes at k = 0 keeps a zero zero-mode in Nhat.
-  if (host.flux_count() != 0 && !model->has_source()) {
+  // The complete explicit term includes the transformed reference density.
+  // Its constant mode is zero up to roundoff, unlike the divergence alone.
+  if (name == "gp_varmob") {
     for (int a = 0; a < model->n_fields(); ++a) {
       // Only the fields that opt into the flux hook: an Allen-Cahn force has a
       // nonzero mean by design, so its zero mode is not required to vanish.
       if (!model->has_flux(a)) continue;
-      auto& hat = const_cast<Probe&>(device).explicit_term(a);
+      const auto& hat = device.explicit_term(a);
       Field<std::complex<double>> readback("nhat0", hat.extent(0), hat.extent(1), hat.extent(2));
       readback.copy_from(hat);
       const double magnitude = std::abs(readback.host(0, 0, 0));
-      require(magnitude < 1e-15, "flux divergence moved the global zero mode");
+      require(magnitude < 1e-15, "composition Nhat zero mode");
       worst.zero_mode = std::max(worst.zero_mode, magnitude);
     }
   }
   for (int a = 0; a < model->n_fields(); ++a) {
+    compare(host.linear(a), device.linear(a), "linear symbol");
+    compare(host.nonlinear(a), device.nonlinear(a), "nonlinear symbol");
     worst.uhat = std::max(worst.uhat, compare(host.transformed(a), device.transformed(a), "uhat"));
     worst.band = std::max(worst.band, compare(host.band(a), device.band(a), "band-limited state"));
     worst.density = std::max(worst.density, compare(host.density(a), device.density(a), "density"));
@@ -244,6 +257,92 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   no_bulk_transfers([&] { energy = device.lyapunov(); });
   worst.energy = std::max(worst.energy, scaled_error(energy, host.lyapunov()));
   require(worst.energy < kTolerance, "updated Host/CUDA energy mismatch");
+
+  if (thermal) {
+    const double initial_enthalpy = 0.21 * volume;
+    for (int step = 1; step < 6; ++step) {
+      host.step();
+      no_bulk_transfers([&] { device.step(); });
+    }
+    for (int a = 0; a < model->n_fields(); ++a)
+      worst.output = std::max(worst.output, compare(host.field(a), device.field(a),
+                                                   "thermal trajectory"));
+    StateDiagnostics enthalpy;
+    no_bulk_transfers([&] { enthalpy = device.state_diagnostics(1); });
+    const double drift = scaled_error(enthalpy.mass, initial_enthalpy);
+    require(enthalpy.finite && drift < kTolerance, "thermal enthalpy changed");
+    worst.thermal_enthalpy = std::max(worst.thermal_enthalpy, drift);
+
+    const auto hooks = detail::cuda_handwritten(*model);
+    require(hooks.has_value(), "missing thermal derived hooks");
+    const ConstFields inputs{std::cref(device.field(0)), std::cref(device.field(1))};
+    const ConstFields host_inputs{std::cref(host.field(0)), std::cref(host.field(1))};
+    Field<double> recovered("thermal-derived-device", nx, ny, nz, FieldResidency::Cuda);
+    Field<double> reference("thermal-derived-host", nx, ny, nz);
+    for (const auto* label : {"T", "alpha"}) {
+      require(model->derived_field(label, host_inputs, reference), "missing Host thermal field");
+      no_bulk_transfers([&] {
+        require(hooks->derived_field(label, inputs, recovered), "missing CUDA thermal field");
+      });
+      worst.thermal_derived = std::max(worst.thermal_derived, compare(reference, recovered, label));
+    }
+  }
+}
+
+// Linearize the two PDEs about phi=1/2 and T=Tm. Compare to the discrete
+// update, not to the continuum exponential; the implicit denominators differ.
+double thermal_mode(FftKind fft, int nz) {
+  constexpr double length = 2 * std::numbers::pi;
+  constexpr double eps = 2e-6;
+  constexpr double hp = 1.5;
+  constexpr double tolerance = 1e-10;
+  const ThermalPhaseFieldParams p{
+      .alpha_alpha = 1.6, .alpha_beta = 0.35, .latent = 0.52, .melting = 1.3,
+      .cp = 1.75, .W = 0.0, .kappa = 0.26, .L_phi = 0.73, .stabilization = 0.3};
+  const ThermalPhaseField model(p);
+  const SpectralGrid grid(12, 9, nz, length, length, length);
+  Probe cuda(grid, model, kDt, nullptr, fft, ExecutionKind::Cuda);
+  const double H0 = p.cp * p.melting - 0.5 * p.latent;
+  const auto cos_mode = [nz](int j, int k) {
+    return std::cos(length * (nz == 1 ? j / 9.0 : static_cast<double>(k) / nz));
+  };
+  double v = eps, h = -eps / 3;
+  Field<double> phi("mode_phi", 12, 9, nz), H("mode_H", 12, 9, nz);
+  for (int k = 0; k < nz; ++k)
+    for (int j = 0; j < 9; ++j)
+      for (int i = 0; i < 12; ++i) {
+        phi.host(i,j,k) = 0.5 + v * cos_mode(j,k);
+        H.host(i,j,k) = H0 + h * cos_mode(j,k);
+      }
+  cuda.field(0).copy_from(phi);
+  cuda.field(1).copy_from(H);
+  const double A = 0.5 * (p.alpha_alpha + p.alpha_beta) / p.cp;
+  double worst = 0;
+  for (int step = 0; step < 20; ++step) {
+    // k²=1 for this single harmonic. The H part of the explicit flux
+    // cancels the reference subtraction at linear order.
+    const double dT = (h + p.latent * hp * v) / p.cp;
+    const double next_v = ((1 + kDt * p.stabilization) * v -
+        kDt * p.L_phi * p.latent * hp / p.melting * dT) /
+        (1 + kDt * (p.stabilization + p.L_phi * p.kappa));
+    const double next_h = (h - kDt * A * p.latent * hp * v) / (1 + kDt * A);
+    v = next_v;
+    h = next_h;
+    no_bulk_transfers([&] { cuda.step(); });
+    phi.copy_from(cuda.field(0));
+    H.copy_from(cuda.field(1));
+    for (int k = 0; k < nz; ++k)
+      for (int j = 0; j < 9; ++j)
+        for (int i = 0; i < 12; ++i) {
+          const double mode = cos_mode(j,k);
+          const double e = std::max(std::abs(phi.host(i,j,k) - (0.5 + v * mode)),
+                                    std::abs(H.host(i,j,k) - (H0 + h * mode)));
+          require(e < tolerance, "thermal discrete linearized trajectory");
+          worst = std::max(worst, e);
+        }
+  }
+  require(std::abs(v - eps) > 100 * tolerance, "thermal linearized fixture barely evolves");
+  return worst;
 }
 
 template <class Error, class Fn>
@@ -260,9 +359,9 @@ void must_refuse(Fn run, std::string_view reason) {
 
 void check_refusals_and_nonfinite() {
   const SpectralGrid grid(12, 9, 6.0, 5.0);
-  const alouette::ThermalPhaseField gp;
+  const PoreMigration unsupported;
   must_refuse<std::invalid_argument>([&] {
-    Probe solver(grid, gp, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
+    Probe solver(grid, unsupported, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   }, "unsupported model");
   const auto ch = generated::make_model("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
@@ -292,6 +391,7 @@ int main(int argc, char** argv) {
   try {
     const auto nz = mode == "3" ? 6 : 1;
     Errors errors;
+    double thermal_linear = 0;
     for (auto fft : {FftKind::R2C, FftKind::C2C}) {
       for (auto shape : {Shape{12,9,nz}, Shape{9,11,nz}}) {
         check_step(shape, fft, "spinodal_ch", true, true, errors);
@@ -302,6 +402,8 @@ int main(int argc, char** argv) {
       check_step({12,9,nz}, fft, "grain_growth", false, true, errors);
       check_step({12,9,nz}, fft, "gp_fixture", false, true, errors);
       check_step({12,9,nz}, fft, "gp_varmob", false, true, errors);
+      check_step({12,9,nz}, fft, "thermal", false, true, errors);
+      thermal_linear = std::max(thermal_linear, thermal_mode(fft, nz));
     }
     if (nz == 1) check_refusals_and_nonfinite();
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
@@ -310,7 +412,10 @@ int main(int argc, char** argv) {
               << " source=" << errors.source << " output=" << errors.output
               << " mass=" << errors.mass << " energy=" << errors.energy
               << " flux=" << errors.flux << " grad=" << errors.grad
-              << " zero_mode=" << errors.zero_mode << '\n';
+              << " zero_mode=" << errors.zero_mode
+              << " thermal_derived=" << errors.thermal_derived
+              << " thermal_enthalpy=" << errors.thermal_enthalpy
+              << " thermal_linear=" << thermal_linear << '\n';
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     status = 1;

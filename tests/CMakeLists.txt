@@ -359,6 +359,17 @@ if(MPIEXEC_EXECUTABLE)
     foreach(tail 2d_c2c 3d_r2c 3d_c2c)
       set_tests_properties(gpu.gp_cli_io_${tail} PROPERTIES FIXTURES_REQUIRED gpu_gp_2d)
     endforeach()
+    foreach(dim 2 3)
+      math(EXPR nranks "2 * (${dim} - 1)")
+      add_test(NAME gpu.thermal_distributed_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+        "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_io.py"
+        "${MPIEXEC_EXECUTABLE}" $<TARGET_FILE:test_cuda_distributed> ${dim} ${nranks})
+      set_tests_properties(gpu.thermal_distributed_${dim}d PROPERTIES
+        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endforeach()
+    set_tests_properties(gpu.thermal_distributed_2d PROPERTIES FIXTURES_SETUP gpu_thermal_2d)
+    set_tests_properties(gpu.thermal_distributed_3d PROPERTIES FIXTURES_REQUIRED gpu_thermal_2d)
   endif()
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)

@@ -31,10 +31,10 @@ class CudaStep {
    * \param kind Requested FFT representation.
    * \param plan Prepared CUDA FFT.
    */
-  CudaStep(const SpectralGrid& grid, const CudaThermodynamics& hooks,
+  CudaStep(const SpectralGrid& grid, CudaThermodynamics hooks,
            FftKind kind, CudaFft&& plan);
 
-  const CudaThermodynamics& model; ///< Device hooks for the selected generated model.
+  const CudaThermodynamics model; ///< Device hooks and POD pack for the selected model.
   mutable CudaFft fft;            ///< Synchronous plan, also used by const diagnostics.
   const bool hermitian;           ///< True for the half spectrum along x.
   Real k2;                        ///< Local squared wavenumbers, also used to generate symbols.

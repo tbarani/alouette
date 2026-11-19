@@ -128,10 +128,18 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       break;
     case ExecutionKind::Cuda: {
 #ifdef ALOUETTE_HAVE_GPU
-      const detail::CudaThermodynamics* hooks = nullptr;
+      std::optional<detail::CudaThermodynamics> hooks;
       std::string physics;
       cuda_guard("CUDA model preflight", [&] {
-        hooks = &detail::cuda_thermodynamics(model);
+        // Hand-written families first: their factory is the one that can carry a
+        // runtime parameter pack. The generated registry is the loud fallback.
+        hooks = detail::cuda_handwritten(model);
+        if (!hooks) hooks = detail::cuda_thermodynamics(model);
+        if (model.needs_gradients() ? hooks->density3 == nullptr : hooks->density == nullptr)
+          throw std::invalid_argument("CUDA thermodynamics: missing required density hook");
+        for (int a = 0; a < model.n_fields(); ++a)
+          if (model.has_flux(a) && hooks->flux == nullptr)
+            throw std::invalid_argument("CUDA thermodynamics: missing required flux hook");
         if (distributed_cuda_) physics = canonical_physics_definition(model.physics_definition());
       });
       if (distributed_cuda_) {
@@ -164,7 +172,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       grid_.oy0 = out_low[1];
       grid_.oz0 = out_low[2];
       cuda_guard("CUDA spectral metadata allocation", [&] {
-        cuda_ = std::make_unique<detail::CudaStep>(grid_, *hooks, kind, std::move(plan));
+        cuda_ = std::make_unique<detail::CudaStep>(grid_, std::move(*hooks), kind, std::move(plan));
       });
       residency = FieldResidency::Cuda;
       break;
@@ -248,7 +256,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     for (int a = 0; a < nf; ++a) {
       detail::CudaStep::zero(u_[a]);
       cuda_->state.emplace_back(std::cref(u_[a]));
-      cuda_->model.symbols(a, cuda_->k2, Lhat_[a], Phat_[a]);
+      cuda_->model.symbols(cuda_->model.parameters.get(), a, cuda_->k2, Lhat_[a], Phat_[a]);
     }
   }
 #endif
@@ -642,10 +650,11 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
     cuda_guard("CUDA nonlinear density", [&] {
-      if (need_derivs_ && cuda_->model.density3 != nullptr)
-        cuda_->model.density3(cuda_->band, derivs_.grad, derivs_.lap, cuda_->density);
+      if (need_derivs_)
+        cuda_->model.density3(cuda_->model.parameters.get(), cuda_->band, derivs_.grad,
+                             derivs_.lap, cuda_->density);
       else
-        cuda_->model.density(cuda_->band, cuda_->density);
+        cuda_->model.density(cuda_->model.parameters.get(), cuda_->band, cuda_->density);
     });
   } else
 #endif
@@ -690,7 +699,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       cuda_guard("CUDA flux density", [&] {
         if (cuda_->model.flux == nullptr)
           throw std::logic_error("CUDA model declares has_flux but has no device flux hook");
-        cuda_->model.flux(cuda_->band, derivs_.grad, J);
+        cuda_->model.flux(cuda_->model.parameters.get(), cuda_->band, derivs_.grad, J);
       });
     } else
 #endif
@@ -747,7 +756,9 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     for (int a = 0; a < nf; ++a) {
 #ifdef ALOUETTE_HAVE_GPU
       if (cuda_) {
-        cuda_guard("CUDA source", [&] { cuda_->model.source(a, grid_, t, src_[a]); });
+        cuda_guard("CUDA source", [&] {
+          cuda_->model.source(cuda_->model.parameters.get(), a, grid_, t, src_[a]);
+        });
       } else
 #endif
       model_->source(a, grid_, t, src_[a]);
@@ -852,7 +863,7 @@ double StabilizedSemiImplicit::lyapunov() const {
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
     cuda_guard("CUDA Lyapunov bulk", [&] {
-      cuda_->model.bulk(cuda_->state, *lyap_bulk_);
+      cuda_->model.bulk(cuda_->model.parameters.get(), cuda_->state, *lyap_bulk_);
       const auto [bulk, finite] = detail::CudaStep::sum_finite(*lyap_bulk_);
       local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
     });
