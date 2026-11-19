@@ -46,6 +46,8 @@ class FieldOps {
   friend class ::alouette::CudaFft;
   friend struct CudaThermodynamics;
   friend struct ThermalHooks;
+  friend struct FissionHooks;
+  friend struct PoreHooks;
   friend class CudaStep;
   using View = Kokkos::View<double*, Kokkos::CudaSpace>;
   using ComplexView = Kokkos::View<cufftDoubleComplex*, Kokkos::CudaSpace>;

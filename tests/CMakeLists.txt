@@ -359,6 +359,16 @@ if(MPIEXEC_EXECUTABLE)
     foreach(tail 2d_c2c 3d_r2c 3d_c2c)
       set_tests_properties(gpu.gp_cli_io_${tail} PROPERTIES FIXTURES_REQUIRED gpu_gp_2d)
     endforeach()
+    # G8: the hand-written fission-gas model through the same staged frame,
+    # derived-array and checkpoint paths, serial 2D, both FFT kinds.
+    add_executable(test_cuda_fission_io test_cuda_fission_io.cxx)
+    target_link_libraries(test_cuda_fission_io PRIVATE alouette_core)
+    add_test(NAME gpu.fission_io_2d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+      "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_fission_io.py"
+      $<TARGET_FILE:test_cuda_fission_io>)
+    set_tests_properties(gpu.fission_io_2d PROPERTIES
+      TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     foreach(dim 2 3)
       math(EXPR nranks "2 * (${dim} - 1)")
       add_test(NAME gpu.thermal_distributed_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
@@ -853,7 +863,7 @@ add_dependencies(test_pore_migration alouette_core)
 target_include_directories(test_pore_migration PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 foreach(gate IN ITEMS constitutive kernel_vs_callable psi_diffusion
-                          thermal_smoke)
+                          thermal_smoke nonfinite_result_refusal)
   add_test(NAME pore_migration.${gate} COMMAND test_pore_migration ${gate})
   set_tests_properties(pore_migration.${gate} PROPERTIES TIMEOUT 300)
 endforeach()

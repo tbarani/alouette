@@ -131,7 +131,9 @@ endif()
 # device code is instantiated in consumer TUs. Host storage/execution is explicit
 # and independent of Kokkos' default device type, in both build configurations.
 if(ALOUETTE_HAVE_GPU)
-  target_sources(alouette_core PRIVATE models/CudaThermalPhaseField.cxx)
+  target_sources(alouette_core PRIVATE models/CudaThermalPhaseField.cxx
+                                       models/CudaFissionGas.cxx
+                                       models/CudaPoreMigration.cxx)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
   target_link_libraries(alouette_core PUBLIC CUDA::cudart)
   if(UNIX)
@@ -234,6 +236,38 @@ add_custom_command(
 target_sources(alouette_core PRIVATE models/FissionGas.cxx
                                      "${ALOUETTE_FISSION_THERMO_H}"
                                      "${ALOUETTE_FISSION_INTERP_H}")
+if(ALOUETTE_HAVE_GPU)
+  # Additive device companions. They include the Host generated headers for
+  # the shared POD structs and reuse the SAME symbolic expressions; the Host
+  # headers above are emitted byte-identically and nothing selects them from
+  # the solver. The fission-gas model still refuses CUDA construction until
+  # its own gates land.
+  set(cuda_fission_thermo_h
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/cuda_fission_gas_thermodynamics.h")
+  set(cuda_fission_interp_h
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/cuda_fission_gas_interpolation.h")
+  add_custom_command(
+    OUTPUT "${cuda_fission_thermo_h}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+            "${cuda_fission_thermo_h}" --device
+    DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+    COMMENT "codegen CUDA fission-gas thermodynamics"
+    VERBATIM)
+  add_custom_command(
+    OUTPUT "${cuda_fission_interp_h}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
+            "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+            "${cuda_fission_interp_h}" --device
+    DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+            "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+    COMMENT "codegen CUDA fission-gas interpolation and force"
+    VERBATIM)
+  target_sources(alouette_core PRIVATE "${cuda_fission_thermo_h}"
+                                       "${cuda_fission_interp_h}")
+endif()
 
 # Executable ---------------------------------------------------------------
 # fission_gas_run.cxx is the stage-5 fission-gas command's own TU

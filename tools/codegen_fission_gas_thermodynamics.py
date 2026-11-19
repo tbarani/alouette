@@ -46,7 +46,7 @@ def species_expressions():
     return dict(zip(names, derived)), symbols
 
 
-def generate():
+def generate(device=False):
     """Return a C++20 header; all thermodynamic derivatives are symbolic."""
     expressions, _ = species_expressions()
     ordered = [expressions[name] for name in
@@ -56,7 +56,8 @@ def generate():
     body = '\n'.join('  const double %s = %s;' % (s, sp.ccode(e))
                      for s, e in temporaries)
     result = ',\n    '.join(sp.ccode(e) for e in values)
-    return HEADER.replace('@BODY@', body).replace('@RESULT@', result)
+    template = DEVICE_HEADER if device else HEADER
+    return template.replace('@BODY@', body).replace('@RESULT@', result)
 
 
 HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
@@ -127,6 +128,54 @@ inline SpeciesState evaluate_species(double h, double c, double va, double km,
 }  // namespace alouette::fission_gas
 '''
 
+DEVICE_HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file cuda_fission_gas_thermodynamics.h
+ * \brief GENERATED device parabolic thermodynamics; do not edit by hand.
+ * \author Tommaso Barani
+ */
+#pragma once
+#include "fission_gas_thermodynamics.h"
+#include <Kokkos_Core.hpp>
+#include <Kokkos_MathematicalFunctions.hpp>
+
+namespace alouette::fission_gas::device {
+/**
+ * \brief Recover the species state without throwing or mutating output on refusal.
+ * \param h Bubble weight in [0,1].
+ * \param c Total species site fraction.
+ * \param va Reference atomic volume.
+ * \param km Matrix curvature.
+ * \param kb Bubble curvature.
+ * \param cm Matrix equilibrium fraction.
+ * \param cb Bubble equilibrium fraction.
+ * \param out Recovered state on success.
+ * \return Whether inputs and computed quantities are admissible.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_species(
+    double h, double c, double va, double km, double kb, double cm, double cb,
+    SpeciesState& out) {
+  const double inputs[]{h, c, va, km, kb, cm, cb};
+  for (double value : inputs)
+    if (!Kokkos::isfinite(value)) return false;
+  if (h < 0 || h > 1 || va <= 0 || km <= 0 || kb <= 0) return false;
+@BODY@
+  const SpeciesState state{
+    @RESULT@
+  };
+  const double results[]{state.mu, state.chi, state.matrix_c, state.bubble_c,
+                         state.matrix_omega, state.bubble_omega, state.helmholtz,
+                         state.mu_c, state.mu_h};
+  for (double value : results)
+    if (!Kokkos::isfinite(value)) return false;
+  if (state.chi <= 0 || state.mu_c <= 0) return false;
+  out = state;
+  return true;
+}
+}  // namespace alouette::fission_gas::device
+'''
+
 
 def main():
     """Write the generated header to the explicitly requested build location."""
@@ -134,9 +183,10 @@ def main():
         description="Generate the separable parabolic fission-gas "
                     "thermodynamics kernel.")
     parser.add_argument('output', type=Path)
+    parser.add_argument('--device', action='store_true')
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(generate(), encoding='utf-8')
+    args.output.write_text(generate(device=args.device), encoding='utf-8')
 
 
 if __name__ == '__main__':

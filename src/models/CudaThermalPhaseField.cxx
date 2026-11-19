@@ -240,7 +240,18 @@ std::optional<CudaThermodynamics> ThermalHooks::build(const Model& model) {
 }
 
 std::optional<CudaThermodynamics> cuda_handwritten(const Model& model) {
-  return ThermalHooks::build(model);
+  if (auto hooks = ThermalHooks::build(model)) return hooks;
+  // The fission-gas companion provides every hook its model declares: the
+  // symbols, the bulk Helmholtz density, the pointwise density, the derived
+  // fields and the inventory flux (has_flux() is true for the two inventory
+  // fields, so the flux hook is required by the solver's preflight).
+  if (auto hooks = cuda_fission_gas(model)) return hooks;
+  // The pore-migration companion is complete for the frozen periodic problem
+  // only: symbols, bulk, derivative-aware density, flux and the seven
+  // non-affine derived names ("Theta" is not among them). Its factory refuses
+  // the evolving-temperature, potential-primary and held-gradient modes, so
+  // those variants stop at preflight instead of running a partial model.
+  return cuda_pore_migration(model);
 }
 
 }  // namespace alouette::detail

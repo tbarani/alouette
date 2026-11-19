@@ -12,6 +12,7 @@
 #include "alouette/fft/CudaFft.h"
 #include "alouette/io/Output.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/models/FissionGas.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/models/PoreMigration.h"
 #include "free_energy_registry.h"
@@ -52,6 +53,26 @@ void must_refuse(Fn run, std::string_view reason) {
   }
   throw std::runtime_error("expected a coordinated refusal containing: " +
                            std::string(reason));
+}
+
+// A coordinated refusal must name the FIRST failing rank and the failing
+// operation: a local throw that only one rank saw cannot satisfy both, so this
+// is what separates a collective guard from a stranded peer.
+template <class Fn>
+void must_refuse_at(int expected_rank, Fn run, std::string_view label) {
+  try {
+    run();
+  } catch (const std::runtime_error& error) {
+    const std::string message = error.what();
+    require(message.find("rank " + std::to_string(expected_rank) + ":") !=
+                std::string::npos,
+            message);
+    require(message.find(std::string(label)) != std::string::npos, message);
+    return;
+  }
+  throw std::runtime_error("expected a coordinated refusal containing: " +
+                           std::string(label) + " from rank " +
+                           std::to_string(expected_rank));
 }
 
 std::string uuid_text(const Runtime::CudaPlacement& p) {
@@ -281,14 +302,19 @@ void check_collective_failures(int np) {
   void* comm = Runtime::mpi_comm();
   const SpectralGrid good(24, 12, 8.0, 6.0);
   const auto ch = generated::make_model("spinodal_ch");
-  const alouette::PoreMigration unsupported;
+  // The frozen and transient periodic companions are dispatched; only a
+  // variant they do not port is refused, and the factory must name the mode.
+  alouette::PoreMigrationParams affine;
+  affine.evolve_temperature = true;
+  affine.imposed_gradient = 1.0;
+  const alouette::PoreMigration unsupported(affine);
   // One rank only has the unsupported model: the refusal must be identical on
   // every rank before any rank enters the next collective FFT.
   must_refuse<std::runtime_error>([&] {
     const auto& model = rank == np - 1 ? static_cast<const Model&>(unsupported) : *ch;
     StabilizedSemiImplicit s(good, model, kDt, comm,
                               FftKind::R2C, ExecutionKind::Cuda);
-  }, "unsupported model");
+  }, "affine");
   must_refuse<std::runtime_error>([&] {
     const ThermalPhaseField thermal(ThermalPhaseFieldParams{
         .latent = rank == np - 1 ? 0.4 : 0.2});
@@ -307,6 +333,26 @@ void check_collective_failures(int np) {
   must_refuse<std::runtime_error>([&] {
     CudaFft plan(FftKind::R2C, std::array{0, 12, 1}, comm);
   }, "positive");
+  // A rank-local zero state makes the fission bulk's switching denominator Q
+  // vanish. lyapunov() evaluates the bulk density on the UNFILTERED state, so
+  // this is deterministic on the failing rank (unlike a filtered step) and the
+  // cuda_guard must coordinate the refusal, naming rank np-1 and the operation,
+  // before any FFT collective is entered. The solver is deliberately handed the
+  // documented nullptr default (resolve to Runtime::mpi_comm() at construction)
+  // rather than an explicit communicator, so the default path itself must still
+  // broadcast the failure from the intended rank.
+  must_refuse_at(np - 1, [&] {
+    const FissionGas fission(FissionGas::kim_parameters(1));
+    StabilizedSemiImplicit s(good, fission, kDt, nullptr /* world default */,
+                             FftKind::R2C, ExecutionKind::Cuda);
+    // The passing ranks need a VALID state, otherwise every rank fails and the
+    // first failing rank would be 0 rather than the intended np-1.
+    const auto [nx, ny, nz] = s.field(0).shape3();
+    Field<double> state("bulk state", nx, ny, nz);
+    std::fill_n(state.data(), state.size(), rank == np - 1 ? 0.0 : 0.3);
+    for (int a = 0; a < s.n_fields(); ++a) s.field(a).copy_from(state);
+    s.lyapunov();
+  }, "Helmholtz density refused a cell");
   if (rank == 0) std::cout << "PASS coordinated distributed CUDA refusals np=" << np << '\n';
 }
 

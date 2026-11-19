@@ -349,9 +349,16 @@ def cxx(expression, mapping):
     return code
 
 
-def generate():
+def generate(device=False):
     """Return the C++20 header for the switching, barrier and force.
 
+    The Host and device headers are two renderings of ONE symbolic
+    derivation: the emitted expressions, their order and their arithmetic
+    are identical, and only the validation/status plumbing differs. The
+    device variant is emitted only into a separate CUDA header, so the
+    Host header's bytes and API are unchanged.
+
+    :param device Select the device (Kokkos) header instead of the Host one.
     :return: The header text.
     """
     h_expr, h_bubble, h_other = derive_switching()
@@ -378,17 +385,32 @@ def generate():
         'cg_helmholtz_gas': 'gas_state.helmholtz',
         'cg_helmholtz_vacancy': 'vacancy_state.helmholtz',
     }
-    body = INTERPOLATION_BODY
+    if device:
+        # The device kernels compute into local scratch and commit only on
+        # success, so the caller's buffers are untouched by a refusal. The
+        # emitted expressions are the SAME text: only the two scratch names
+        # differ.
+        mapping = dict(mapping)
+        mapping['cg_barrier_partial'] = 'dbarrier_local[k]'
+        mapping['cg_switching_partial'] = 'h_local[k]'
+        body_template = DEVICE_INTERPOLATION_BODY
+        composite_template = DEVICE_COMPOSITE_BODY
+        header = DEVICE_HEADER
+    else:
+        body_template = INTERPOLATION_BODY
+        composite_template = COMPOSITE_BODY
+        header = HEADER
+    body = body_template
     for name, text in (('H', h_expr), ('H_BUBBLE', h_bubble),
                        ('H_OTHER', h_other), ('SINGLE', single),
                        ('SINGLE_D', single_d), ('PAIR', pair),
                        ('PAIR_DX', pair_dx), ('PAIR_DY', pair_dy)):
         body = body.replace('@' + name + '@', cxx(text, mapping))
-    composite = COMPOSITE_BODY
+    composite = composite_template
     for name, text in (('FORCE', force), ('OMEGA_DENSITY', omega_density),
                        ('HELMHOLTZ_DENSITY', helmholtz_density)):
         composite = composite.replace('@' + name + '@', cxx(text, mapping))
-    return HEADER.replace('@INTERPOLATION@', body).replace('@COMPOSITE@',
+    return header.replace('@INTERPOLATION@', body).replace('@COMPOSITE@',
                                                             composite)
 
 
@@ -684,15 +706,233 @@ inline CompositeState evaluate_composite(
 '''
 
 
+DEVICE_INTERPOLATION_BODY = r'''  // The cap is checked BEFORE any pointer is dereferenced: a caller that
+  // hands a count above the cap cannot make the kernel read past its own
+  // scratch. The local derivative arrays are filled only by this function,
+  // and the outputs are committed after every check, so a refusal leaves
+  // the caller's buffers untouched. (The Host kernel throws instead; the
+  // arithmetic between the checks is the same generated text.)
+  if (count < 2 || count > kDeviceMaxPhases)
+    return false;
+  for (std::size_t i = 0; i < count; ++i)
+    if (!Kokkos::isfinite(eta[i]))
+      return false;
+  if (!Kokkos::isfinite(barrier_coeff))
+    return false;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!Kokkos::isfinite(gamma[i * count + i]))
+      return false;
+    if (gamma[i * count + i] != 0.0)
+      return false;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (!Kokkos::isfinite(gamma[i * count + j]))
+        return false;
+      if (gamma[i * count + j] != gamma[j * count + i])
+        return false;
+    }
+  }
+  double q = 0.0;
+  for (std::size_t i = 0; i < count; ++i)
+    q += eta[i] * eta[i];
+  if (q == 0.0)
+    return false;
+  InterpolationState state;
+  state.q = q;
+  state.h = @H@;
+  double h_local[kDeviceMaxPhases];
+  double dbarrier_local[kDeviceMaxPhases];
+  for (std::size_t k = 0; k < count; ++k)
+    h_local[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
+  // The bracket of Eq. (1), exactly as on Host: the single-term pass
+  // ASSIGNS dbarrier_local, the pair pass accumulates on written values.
+  double barrier_inner = kBarrierConstant;
+  for (std::size_t i = 0; i < count; ++i) {
+    barrier_inner += @SINGLE@;
+    dbarrier_local[i] = @SINGLE_D@;
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    for (std::size_t j = i + 1; j < count; ++j) {
+      const double interaction = gamma[i * count + j];
+      barrier_inner += @PAIR@;
+      dbarrier_local[i] += @PAIR_DX@;
+      dbarrier_local[j] += @PAIR_DY@;
+    }
+  }
+  state.barrier = barrier_coeff * barrier_inner;
+  for (std::size_t k = 0; k < count; ++k)
+    dbarrier_local[k] *= barrier_coeff;
+  if (!Kokkos::isfinite(state.h) || !Kokkos::isfinite(state.barrier))
+    return false;
+  for (std::size_t k = 0; k < count; ++k)
+    if (!Kokkos::isfinite(h_local[k]) || !Kokkos::isfinite(dbarrier_local[k]))
+      return false;
+  out_state = state;
+  for (std::size_t k = 0; k < count; ++k) {
+    out_h_eta[k] = h_local[k];
+    out_dbarrier_deta[k] = dbarrier_local[k];
+  }
+  return true;'''
+
+
+DEVICE_COMPOSITE_BODY = r'''  InterpolationState state;
+  double h_local[kDeviceMaxPhases];
+  double dbarrier_local[kDeviceMaxPhases];
+  if (!evaluate_interpolation(eta, count, gamma, barrier_coeff, state,
+                              h_local, dbarrier_local))
+    return false;
+  SpeciesState gas_state;
+  SpeciesState vacancy_state;
+  if (!evaluate_species(state.h, c_gas, va, gas.k_matrix, gas.k_bubble,
+                        gas.c_matrix_eq, gas.c_bubble_eq, gas_state))
+    return false;
+  if (!evaluate_species(state.h, c_vacancy, va, vacancy.k_matrix,
+                        vacancy.k_bubble, vacancy.c_matrix_eq,
+                        vacancy.c_bubble_eq, vacancy_state))
+    return false;
+  CompositeState result;
+  result.q = state.q;
+  result.h = state.h;
+  result.barrier = state.barrier;
+  result.omega_matrix = gas_state.matrix_omega + vacancy_state.matrix_omega;
+  result.omega_bubble = gas_state.bubble_omega + vacancy_state.bubble_omega;
+  const double omega_gap = (gas_state.bubble_omega - gas_state.matrix_omega)
+                           + (vacancy_state.bubble_omega
+                              - vacancy_state.matrix_omega);
+  double force_local[kDeviceMaxPhases];
+  for (std::size_t k = 0; k < count; ++k)
+    force_local[k] = @FORCE@;
+  result.omega_density = @OMEGA_DENSITY@;
+  result.helmholtz_density = @HELMHOLTZ_DENSITY@;
+  result.gas = gas_state;
+  result.vacancy = vacancy_state;
+  if (!Kokkos::isfinite(result.omega_matrix)
+      || !Kokkos::isfinite(result.omega_bubble)
+      || !Kokkos::isfinite(result.omega_density)
+      || !Kokkos::isfinite(result.helmholtz_density))
+    return false;
+  for (std::size_t k = 0; k < count; ++k)
+    if (!Kokkos::isfinite(force_local[k]))
+      return false;
+  out_result = result;
+  for (std::size_t k = 0; k < count; ++k) {
+    out_h_eta[k] = h_local[k];
+    out_dbarrier_deta[k] = dbarrier_local[k];
+    out_eta_force[k] = force_local[k];
+  }
+  return true;'''
+
+
+DEVICE_HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file cuda_fission_gas_interpolation.h
+ * \brief GENERATED device switching, barrier, force and densities; do not edit.
+ * \author Tommaso Barani
+ *
+ * The device companions of `fission_gas_interpolation.h`. Both headers are
+ * rendered from the SAME symbolic derivation and carry the same emitted
+ * arithmetic; only the failure channel differs: the Host kernel throws,
+ * the device kernels return a status and leave every output untouched on
+ * refusal (no exception crosses a Kokkos parallel region).
+ *
+ * The caller owns the per-cell scratch. `eta` must hold `count` entries,
+ * the interaction table `count * count`, and `out_h_eta`,
+ * `out_dbarrier_deta` and `out_eta_force` at least `count` entries each.
+ * `count` above kDeviceMaxPhases is refused before any read, so the
+ * bounded scratch of the device function cannot be overrun through it.
+ */
+#pragma once
+#include "fission_gas_interpolation.h"
+#include "cuda_fission_gas_thermodynamics.h"
+#include <cstddef>
+#include <Kokkos_Core.hpp>
+#include <Kokkos_MathematicalFunctions.hpp>
+
+namespace alouette::fission_gas::device {
+/**
+ * \brief The largest order-parameter count the device scratch carries.
+ *
+ * It mirrors `FissionGas::max_phases`; the gate pins the equality with a
+ * static assertion, so a model-cap change that forgets this constant fails
+ * to compile rather than truncating a kernel's scratch.
+ */
+inline constexpr std::size_t kDeviceMaxPhases = 64;
+
+/**
+ * \brief Device switching weight, barrier and their partials.
+ *
+ * The same pointwise algebra as the Host `evaluate_interpolation`, with a
+ * status instead of exceptions and no output mutation on refusal.
+ *
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, in [2, kDeviceMaxPhases].
+ * \param gamma The interaction table, count x count, row major, symmetric
+ *        with a zero diagonal.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param out_state Output: the switching and barrier state.
+ * \param out_h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param out_dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \return True on success; false for a non-finite input, an out-of-range
+ *         count, a malformed interaction table, Q = 0 or a non-finite
+ *         result, with every output left untouched.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_interpolation(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
+    double* out_dbarrier_deta) {
+@INTERPOLATION@
+}
+
+/**
+ * \brief Device pointwise force and the two energy densities.
+ *
+ * The same pointwise algebra as the Host `evaluate_composite`: the barrier
+ * partial plus the switching derivative times the grand-potential gap, with
+ * the phase grand potentials at fixed chemical potential. The species
+ * states come from the device `evaluate_species`.
+ *
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, in [2, kDeviceMaxPhases].
+ * \param gamma The interaction table, count x count, row major, symmetric
+ *        with a zero diagonal.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param gas The parameters of the gas species.
+ * \param vacancy The parameters of the vacancy species.
+ * \param c_gas The gas site fraction.
+ * \param c_vacancy The vacancy site fraction.
+ * \param va The atomic volume [m^3].
+ * \param out_result Output: the composite pointwise state.
+ * \param out_h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param out_dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \param out_eta_force Output: the pointwise force, count entries.
+ * \return True on success; false for any refusal of the interpolation or
+ *         species kernels or a non-finite result, with every output left
+ *         untouched.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_composite(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, const SpeciesParameters& gas,
+    const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
+    double va, CompositeState& out_result, double* out_h_eta,
+    double* out_dbarrier_deta, double* out_eta_force) {
+@COMPOSITE@
+}
+}  // namespace alouette::fission_gas::device
+'''
+
+
 def main():
     """Write the generated header to the explicitly requested build location."""
     parser = argparse.ArgumentParser(
         description="Generate the fission-gas switching function, barrier and "
                     "pointwise force.")
     parser.add_argument('output', type=Path)
+    parser.add_argument('--device', action='store_true')
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(generate(), encoding='utf-8')
+    args.output.write_text(generate(device=args.device), encoding='utf-8')
 
 
 if __name__ == '__main__':

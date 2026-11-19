@@ -718,7 +718,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
           // coefficient of i*k_c is exactly zero, so the assembled divergence
           // conserves structurally on any grid (audit F02).
           cuda_guard("CUDA flux divergence", [&] {
-            cuda_->copy_filtered(*work_hat_, *work_hat_, true);
+            cuda_->copy_filtered(*work_hat_, *work_hat_, dealias_);
             cuda_->multiply_ik_inplace(c, *work_hat_);
             detail::CudaStep::add(nhat_[a], *work_hat_);
           });

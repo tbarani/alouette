@@ -906,6 +906,81 @@ double concentration_amplitude(const alouette::StabilizedSemiImplicit& solver) {
   return 2.0 * global / static_cast<double>(nxp * nyp);
 }
 
+// ---------------------------------------------------------------------------
+// Gate: a non-finite COMPUTED right-hand side is refused before the write.
+// ---------------------------------------------------------------------------
+// 2026-11-19 hostile-overshoot finding: the frozen branch used to check only
+// the incoming state, so a diverging run committed a NaN density (hence a
+// NaN state) for one full step; the next call's state check then fired.
+// The gate below builds the same diverging fixture the GPU probe used
+// (phi overshooting both wells, dt too large for the unclamped quartic) and
+// pins that step 1 already refuses with the computed-result message.
+void gate_nonfinite_result_refusal() {
+  std::printf("CASE pore_migration.nonfinite_result_refusal\n");
+  constexpr int N = 16;
+  const alouette::PoreMigrationParams params =
+      alouette::PoreMigration::nondim_parameters();
+  const alouette::PoreMigration model(params);
+  const alouette::SpectralGrid grid(N, 12, kTwoPi, kTwoPi);
+  alouette::StabilizedSemiImplicit solver(grid, model, 0.017);
+  solver.set_dealiasing(false);
+  for (int j = 0; j < solver.field(0).extent(1); ++j) {
+    for (int i = 0; i < solver.field(0).extent(0); ++i) {
+      const double x = kTwoPi * i / N;
+      const double y = kTwoPi * j / 12;
+      const double phi = 0.5 + 0.62 * std::cos(x) + 0.38 * std::sin(y);
+      const double T = 0.8 + 0.12 * std::cos(y) + 0.05 * std::sin(x);
+      solver.field(0).host(i, j) = phi;
+      solver.field(1).host(i, j) = T;
+      solver.field(2).host(i, j) = model.rho_eq(phi, T);
+    }
+  }
+  // Step until the refusal (the Host probe measured the runaway at step 4:
+  // the computed density overflows while the incoming state is still finite,
+  // so the old state-only check could not fire yet).
+  std::vector<std::vector<double>> last_good;
+  for (int a = 0; a < solver.n_fields(); ++a)
+    last_good.push_back(
+        std::vector<double>(solver.field(a).data(),
+                            solver.field(a).data() + solver.field(a).size()));
+  bool threw = false;
+  int refused_step = -1;
+  std::string message;
+  for (int step = 1; step <= 6; ++step) {
+    try {
+      solver.step();
+    } catch (const std::runtime_error& error) {
+      threw = true;
+      refused_step = step;
+      message = error.what();
+      break;
+    }
+    for (int a = 0; a < solver.n_fields(); ++a)
+      last_good[static_cast<std::size_t>(a)].assign(
+          solver.field(a).data(),
+          solver.field(a).data() + solver.field(a).size());
+  }
+  check_true("a diverging run is refused within six steps", threw);
+  check_true("the refusal happens before overflow (step <= 5)",
+             refused_step > 0 && refused_step <= 5);
+  // guarded_cells deliberately replaces the inner message, so the visible
+  // contract is the hook that refused -- the explicit right-hand side, whose
+  // frozen branch now also checks its computed result -- not the wording.
+  check_true("the refusal comes from the explicit right-hand side",
+             message.find("the explicit right-hand side") != std::string::npos);
+  // The refused step must not have mutated the state: it equals the last
+  // successfully completed step byte-for-byte (the density refusal fires
+  // inside compute_nhat, before apply_update).
+  bool untouched = true;
+  for (int a = 0; a < solver.n_fields(); ++a) {
+    const auto& f = solver.field(a);
+    for (std::size_t q = 0; q < f.size(); ++q)
+      untouched = untouched && f.data()[q] == last_good[static_cast<std::size_t>(a)][q];
+  }
+  check_true("the refused step left the state untouched", untouched);
+  std::printf("\n");
+}
+
 void gate_psi_diffusion() {
   std::printf("CASE pore_migration.psi_diffusion\n");
   constexpr int N = 32;
@@ -1112,6 +1187,10 @@ static int run(const char* gate) {
   }
   if (selected.empty() || selected == "kernel_vs_callable") {
     gate_kernel_vs_callable();
+    ++ran;
+  }
+  if (selected.empty() || selected == "nonfinite_result_refusal") {
+    gate_nonfinite_result_refusal();
     ++ran;
   }
   if (selected.empty() || selected == "psi_diffusion") {

@@ -88,4 +88,39 @@ CudaThermodynamics cuda_thermodynamics(const Model& model);
  */
 std::optional<CudaThermodynamics> cuda_handwritten(const Model& model);
 
+/**
+ * \brief Build the fission-gas companion, complete enough for dispatch.
+ *
+ * Every hook the model requires exists: the symbols, the bulk Helmholtz
+ * density, the pointwise density (the model declares needs_gradients(), so the
+ * solver uses the derivative-aware one), the derived fields and the two
+ * inventory fluxes. `cuda_handwritten` selects it after the thermal companion,
+ * so a FissionGas CUDA run is no longer refused at preflight.
+ *
+ * \param model CPU model to match.
+ * \return Device hooks for the exact FissionGas type, or no match.
+ * \throws std::invalid_argument For a FissionGas carrying a manufactured
+ *         (MMS) source callback, which has no device representation.
+ */
+std::optional<CudaThermodynamics> cuda_fission_gas(const Model& model);
+
+/**
+ * \brief Build the frozen periodic PoreMigration companion.
+ *
+ * The rho-primary, frozen-temperature, periodic problem is complete: the
+ * linear symbols, the bulk free-energy density, the derivative-aware pointwise
+ * density, the density flux and the seven non-affine derived names (`psi`,
+ * `mu`, `T`, `rho_eq`, `chi`, `M_psi`, `rho`; `Theta` belongs to the affine
+ * mode and is not answered). `cuda_handwritten` selects it after the thermal
+ * and fission-gas companions, so such a run is no longer refused at preflight.
+ * The evolving-temperature, potential-primary and held-gradient modes are
+ * refused by the factory.
+ *
+ * \param model CPU model to match.
+ * \return Device hooks for the exact PoreMigration type, or no match.
+ * \throws std::invalid_argument For `evolve_temperature`, `evolve_potential`,
+ *         a non-zero `imposed_gradient`, or an unexpected field layout.
+ */
+std::optional<CudaThermodynamics> cuda_pore_migration(const Model& model);
+
 }  // namespace alouette::detail
