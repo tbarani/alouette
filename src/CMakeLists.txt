@@ -36,6 +36,7 @@ add_library(alouette_core
   time/JointPoreOperator.cxx
   time/BoundaryPoreJointStep.cxx
   time/StabilizedSemiImplicit.cxx
+  time/CudaStep.cxx
   time/WorkloadReport.cxx
   models/ThermalPhaseField.cxx
   models/PhysicsIdentity.cxx

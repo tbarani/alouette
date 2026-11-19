@@ -57,6 +57,7 @@ void require_same(const std::string& text, MPI_Comm comm, void* opaque) {
 }  // namespace
 
 std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json) const {
+  require_host_io("run_manifest");
   // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
   int size = 1;

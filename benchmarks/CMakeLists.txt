@@ -19,6 +19,9 @@ if(ALOUETTE_WITH_GPU)
   target_link_libraries(gpu_field_benchmark PRIVATE Kokkos::kokkos CUDA::cudart)
   set_property(TARGET gpu_field_benchmark APPEND PROPERTY
     BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  # First assembled-step timing, separate from field microbenchmarks and CTest.
+  add_executable(gpu_step_benchmark gpu_step_benchmark.cxx)
+  target_link_libraries(gpu_step_benchmark PRIVATE alouette_core)
 endif()
 
 # --- 01a: spinodal decomposition (Marlin / PFHub Benchmark 1a) ---------------

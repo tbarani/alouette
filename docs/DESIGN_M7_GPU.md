@@ -616,6 +616,11 @@ Exercise `S=0` and nonzero S, nonzero/zero modes, filter boundary modes, c2c/r2c
 odd/even grids, then 3D. Include a deliberately wrong global offset/filter
 negative control in the test reference.
 
+**Implementation and evidence:** [G4 exit record](evidence/gpu_2026-11-18/G4_PROGRESS.md).
+The explicit C++ execution overload selects the resident stabilized stage on
+one MPI rank. Existing constructors still select Host. CLI, Python, output
+and checkpoint integration are not part of this gate.
+
 ### G5 — first periodic physics closure, no MPI performance claims
 
 **Files:** integration tests and a cross-executable Host/CUDA comparator.

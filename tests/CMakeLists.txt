@@ -59,6 +59,15 @@ if(ALOUETTE_WITH_GPU)
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   endforeach()
   set_tests_properties(gpu.thermodynamics_3d PROPERTIES DEPENDS gpu.thermodynamics_2d)
+  add_executable(test_cuda_step test_cuda_step.cxx)
+  target_link_libraries(test_cuda_step PRIVATE alouette_core)
+  foreach(dim 2 3)
+    add_test(NAME gpu.step_assembly_${dim}d COMMAND test_cuda_step ${dim})
+    set_tests_properties(gpu.step_assembly_${dim}d PROPERTIES
+      TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endforeach()
+  set_tests_properties(gpu.step_assembly_3d PROPERTIES DEPENDS gpu.step_assembly_2d)
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
   # nvcc makes the toolkit directory an implicit link directory, so CMake may
@@ -237,6 +246,11 @@ if(MPIEXEC_EXECUTABLE)
     add_test(NAME gpu.fft_refuses_mpi
       COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_fft> --refuse-mpi)
     set_tests_properties(gpu.fft_refuses_mpi PROPERTIES
+      TIMEOUT 60 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_test(NAME gpu.step_refuses_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_step> --refuse-mpi)
+    set_tests_properties(gpu.step_refuses_mpi PROPERTIES
       TIMEOUT 60 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   endif()

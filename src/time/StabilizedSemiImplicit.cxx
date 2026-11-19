@@ -7,6 +7,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "CudaStep.h"
+#include "StabilizedMath.h"
 
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
@@ -26,20 +28,15 @@
 
 namespace alouette {
 
-namespace {
-
-// 2/3-rule dealiasing: keep modes with |m| <= N/3, i.e. zero |m| when
-// kDealiasFactor * |m| > N (the "two thirds" of the spectrum).
-constexpr int kDealiasFactor = 3;
-
-// Signed FFT frequency of index n (n = 0..N-1), for even or odd N.
-int signed_mode(int n, int N) { return (n < (N + 1) / 2) ? n : n - N; }
-
-}  // namespace
-
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt,
                                                void* mpi_comm, FftKind kind)
+    : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind, ExecutionKind::Host) {}
+
+StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
+                                               const Model& model, double dt,
+                                               void* mpi_comm, FftKind kind,
+                                               ExecutionKind exec)
     : grid_(grid), model_(&model), dt_(dt) {
   // Resolve the communicator ONCE. nullptr is the documented default and means
   // "today's world behaviour", so every existing caller is byte-identical: the
@@ -88,26 +85,39 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // The kind is the caller's choice (docs/DESIGN_R2C.md D7/A5) and selects
   // the transform, not the physics: for r2c the SPECTRAL box is halved along x
   // (Nx/2+1 stored modes), so the two extents are read separately below.
-  fft_ = make_heffte_backend(kind, grid_.Nx, grid_.Ny, grid_.Nz, mpi_comm_);
-  const int nx = fft_->inbox_high()[0] - fft_->inbox_low()[0] + 1;
-  const int ny = fft_->inbox_high()[1] - fft_->inbox_low()[1] + 1;
-  const int nz = fft_->inbox_high()[2] - fft_->inbox_low()[2] + 1;
-  // The OUTBOX origin (docs/DESIGN_R2C.md D2/A1): x is never split, so under
-  // r2c outbox_low() == inbox_low() on every rank. Reading the spectral
-  // offsets from the OUTBOX makes that equality an assumption the backend
-  // checks (HeffteBackendR2C refuses a process grid that splits x), not
-  // something this code silently relies on. For c2c the two boxes coincide.
-  const std::array<int, 3> out_low = fft_->outbox_low();
+  std::array<int, 3> real_shape{}, spectral_shape{}, out_low{};
+  FieldResidency residency = FieldResidency::Host;
+  switch (exec) {
+    case ExecutionKind::Host:
+      fft_ = make_heffte_backend(kind, grid_.Nx, grid_.Ny, grid_.Nz, mpi_comm_);
+      out_low = fft_->outbox_low();
+      for (int c = 0; c < 3; ++c) {
+        real_shape[c] = fft_->inbox_high()[c] - fft_->inbox_low()[c] + 1;
+        spectral_shape[c] = fft_->outbox_high()[c] - out_low[c] + 1;
+      }
+      break;
+    case ExecutionKind::Cuda:
+#ifdef ALOUETTE_HAVE_GPU
+      // The serial CUDA plan owns the whole grid, regardless of the origins
+      // of the caller's grid copy. Resolve them before uploading the modes.
+      grid_.ox0 = grid_.oy0 = grid_.oz0 = 0;
+      cuda_ = std::make_unique<detail::CudaStep>(grid_, model, kind, mpi_comm_);
+      real_shape = cuda_->fft.real_shape();
+      spectral_shape = cuda_->fft.spectral_shape();
+      residency = FieldResidency::Cuda;
+      break;
+#else
+      throw std::invalid_argument("StabilizedSemiImplicit: CUDA requires ALOUETTE_WITH_GPU=ON");
+#endif
+    default:
+      throw std::invalid_argument("StabilizedSemiImplicit: unknown execution kind");
+  }
+  // Under r2c the outbox and inbox origins coincide (checked by the backend).
   grid_.ox0 = out_low[0];
   grid_.oy0 = out_low[1];
   grid_.oz0 = out_low[2];
-  // The SPECTRAL extents. For c2c these equal (nx, ny, nz); for r2c snx is
-  // Nx/2+1. Every spectral buffer and loop below uses these (amendment A2:
-  // iterating the REAL extents over a half-spectrum buffer is the likeliest
-  // implementation bug of the whole change).
-  const int snx = fft_->outbox_high()[0] - out_low[0] + 1;
-  const int sny = fft_->outbox_high()[1] - out_low[1] + 1;
-  const int snz = fft_->outbox_high()[2] - out_low[2] + 1;
+  const auto [nx, ny, nz] = real_shape;
+  const auto [snx, sny, snz] = spectral_shape;
 
   u_.reserve(static_cast<std::size_t>(nf));
   ubl_.reserve(static_cast<std::size_t>(nf));
@@ -122,19 +132,34 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     const std::string tag = std::to_string(a);
     // The real buffers are the LOCAL pencil slab, not the global grid; the
     // spectral buffers are the OUTBOX slab (halved along x under r2c).
-    u_.emplace_back("u_" + tag, nx, ny, nz);
-    ubl_.emplace_back("ubl_" + tag, nx, ny, nz);
-    nloc_.emplace_back("nloc_" + tag, nx, ny, nz);
-    src_.emplace_back("src_" + tag, nx, ny, nz);
-    uhat_.emplace_back("uhat_" + tag, snx, sny, snz);
-    nhat_.emplace_back("nhat_" + tag, snx, sny, snz);
-    Lhat_.emplace_back("Lhat_" + tag, snx, sny, snz);
-    Phat_.emplace_back("Phat_" + tag, snx, sny, snz);
+    u_.emplace_back("u_" + tag, nx, ny, nz, residency);
+    ubl_.emplace_back("ubl_" + tag, nx, ny, nz, residency);
+    nloc_.emplace_back("nloc_" + tag, nx, ny, nz, residency);
+    src_.emplace_back("src_" + tag, nx, ny, nz, residency);
+    uhat_.emplace_back("uhat_" + tag, snx, sny, snz, residency);
+    nhat_.emplace_back("nhat_" + tag, snx, sny, snz, residency);
+    Lhat_.emplace_back("Lhat_" + tag, snx, sny, snz, residency);
+    Phat_.emplace_back("Phat_" + tag, snx, sny, snz, residency);
     S_.push_back(model.stabilization(a));
   }
 
   work_hat_ =
-      std::make_unique<Field<std::complex<double>>>("work_hat", snx, sny, snz);
+      std::make_unique<Spectrum>("work_hat", snx, sny, snz, residency);
+
+  derivs_.n_fields = nf;
+  derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->band = ubl_view();
+    cuda_->density = nloc_view();
+    for (int a = 0; a < nf; ++a) {
+      detail::CudaStep::zero(u_[a]);
+      cuda_->state.emplace_back(std::cref(u_[a]));
+      cuda_->model.symbols(a, cuda_->k2, Lhat_[a], Phat_[a]);
+    }
+    return;  // Generated CUDA models have neither derivative nor flux hooks.
+  }
+#endif
   in_cplx_ =
       std::make_unique<Field<std::complex<double>>>("in_cplx", snx, sny, snz);
 
@@ -142,14 +167,12 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // extra inverse transform per component per field per stage, and every
   // constant-coefficient model would pay it for nothing.
   need_derivs_ = model.needs_gradients();
-  derivs_.n_fields = nf;
   // 2D is Nz == 1, and the z-derivative of anything is then identically zero.
   // The GLOBAL Nz decides, NOT this rank's slab depth: `nz` is the backend's
   // local box, so a decomposition that leaves ONE z-plane per rank would
   // otherwise allocate only x/y gradients while the spectral Laplacian kept the
   // z wavenumbers -- every z chain-rule term of a derivative-taking model
   // silently dropped (audit F01, pinned by thermal.phase_field_3d).
-  derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
   if (need_derivs_) {
     grad_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
     lap_.reserve(static_cast<std::size_t>(nf));
@@ -264,7 +287,10 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   const std::size_t nf = static_cast<std::size_t>(report.n_fields);
   report.state_real_bytes = 4 * nf * real_bytes;
   report.state_spectral_bytes = 4 * nf * spectral_bytes;
-  report.shared_spectral_bytes = 2 * spectral_bytes;
+  report.shared_spectral_bytes = (1 + static_cast<int>(in_cplx_ != nullptr)) * spectral_bytes;
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) report.shared_spectral_bytes += cuda_->metadata_bytes();
+#endif
   report.derivative_bytes = (grad_.size() + lap_.size()) * real_bytes;
   report.flux_bytes = flux_.size() * real_bytes;
   report.scheme_history_bytes = scheme_history_bytes();
@@ -316,6 +342,12 @@ void StabilizedSemiImplicit::apply_dealias(
   if (!dealias_) {
     return;
   }
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->copy_filtered(f, f, true);
+    return;
+  }
+#endif
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
@@ -329,12 +361,9 @@ void StabilizedSemiImplicit::apply_dealias(
   const int oy = low[1];
   const int oz = low[2];
   Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-    const int mx = signed_mode(ox + ijk.i, grid_.Nx);
-    const int my = signed_mode(oy + ijk.j, grid_.Ny);
-    const int mz = signed_mode(oz + ijk.k, grid_.Nz);
-    if (kDealiasFactor * std::abs(mx) > grid_.Nx ||
-        kDealiasFactor * std::abs(my) > grid_.Ny ||
-        kDealiasFactor * std::abs(mz) > grid_.Nz) {
+    if (detail::filtered_mode(ox + ijk.i, grid_.Nx) ||
+        detail::filtered_mode(oy + ijk.j, grid_.Ny) ||
+        detail::filtered_mode(oz + ijk.k, grid_.Nz)) {
       f.host(ijk.i, ijk.j, ijk.k) = std::complex<double>(0.0, 0.0);
     }
   });
@@ -382,8 +411,28 @@ void StabilizedSemiImplicit::forward_state() {
     // FFTW's r2c executor otherwise rewrites the input it is handed on a
     // single-pencil line -- pinned by fft.r2c_input_preserved). This used to
     // stage through a solver-owned copy while that guarantee was missing.
-    fft_->forward(u_[a].data(), uhat_[a].data());
+    forward(u_[a], uhat_[a]);
   }
+}
+
+void StabilizedSemiImplicit::forward(const Field<double>& in, Spectrum& out) const {
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->fft.forward(in, out);
+    return;
+  }
+#endif
+  fft_->forward(in.data(), out.data());
+}
+
+void StabilizedSemiImplicit::inverse(const Spectrum& in, Field<double>& out) const {
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->fft.inverse(in, out);
+    return;
+  }
+#endif
+  fft_->inverse(in.data(), out.data());
 }
 
 void StabilizedSemiImplicit::compute_derivs(
@@ -442,11 +491,18 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // Band-limited copies used to evaluate the nonlinear term.
   for (int a = 0; a < nf; ++a) {
     const Field<std::complex<double>>& uh = uhat_[a];
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-      work_hat_->host(ijk.i, ijk.j, ijk.k) = uh.host(ijk.i, ijk.j, ijk.k);
-    });
-    apply_dealias(*work_hat_);
-    fft_->inverse(work_hat_->data(), ubl_[a].data());
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      cuda_->copy_filtered(uh, *work_hat_, dealias_);
+    } else
+#endif
+    {
+      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+        work_hat_->host(ijk.i, ijk.j, ijk.k) = uh.host(ijk.i, ijk.j, ijk.k);
+      });
+      apply_dealias(*work_hat_);
+    }
+    inverse(*work_hat_, ubl_[a]);
 
     // Derivatives of the SAME band-limited field the model is shown, taken from
     // the already-dealiased spectrum in work_hat_ (read-only here). Computing
@@ -460,6 +516,11 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // Local nonlinear densities n_a(u). The derivative-taking overload is used
   // only when the model asked for it; its base implementation forwards to the
   // two-argument one, so both paths are the same code for every existing model.
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->model.density(cuda_->band, cuda_->density);
+  } else
+#endif
   if (need_derivs_) {
     model_->explicit_rhs(ubl_view(), derivs_, nloc_view());
   } else {
@@ -468,9 +529,15 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 
   // Spectral explicit term Nhat_a = P_a . FFT(n_a).
   for (int a = 0; a < nf; ++a) {
-    fft_->forward(nloc_[a].data(), nhat_[a].data());
+    forward(nloc_[a], nhat_[a]);
     apply_dealias(nhat_[a]);
     const Field<std::complex<double>>& pa = Phat_[a];
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      detail::CudaStep::multiply(nhat_[a], pa);
+      continue;
+    }
+#endif
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
       nhat_[a].host(ijk.i, ijk.j, ijk.k) *= pa.host(ijk.i, ijk.j, ijk.k);
     });
@@ -524,9 +591,20 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 
   if (model_->has_source()) {
     for (int a = 0; a < nf; ++a) {
+#ifdef ALOUETTE_HAVE_GPU
+      if (cuda_) {
+        cuda_->model.source(a, grid_, t, src_[a]);
+      } else
+#endif
       model_->source(a, grid_, t, src_[a]);
-      fft_->forward(src_[a].data(), work_hat_->data());
+      forward(src_[a], *work_hat_);
       const Field<std::complex<double>>& sh = *work_hat_;
+#ifdef ALOUETTE_HAVE_GPU
+      if (cuda_) {
+        detail::CudaStep::add(nhat_[a], sh);
+        continue;
+      }
+#endif
       Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
         nhat_[a].host(ijk.i, ijk.j, ijk.k) += sh.host(ijk.i, ijk.j, ijk.k);
       });
@@ -537,7 +615,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 void StabilizedSemiImplicit::inverse_state() {
   const int nf = n_fields();
   for (int a = 0; a < nf; ++a) {
-    fft_->inverse(uhat_[a].data(), u_[a].data());
+    inverse(uhat_[a], u_[a]);
   }
 }
 
@@ -553,14 +631,21 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   const int nz = snz();
   for (int a = 0; a < nf; ++a) {
     const double S = S_[a];
-    const double inv1 = 1.0 + S * h;
     const Field<std::complex<double>>& la = Lhat_[a];
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      detail::CudaStep::update(uhat_[a], nhat_[a], la, h, S);
+      continue;
+    }
+#endif
+    const detail::StabilizedMath formula{h, S, 1.0 + S * h};
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-      const std::complex<double> num =
-          inv1 * uhat_[a].host(ijk.i, ijk.j, ijk.k) +
-          h * nhat_[a].host(ijk.i, ijk.j, ijk.k);
-      const double den = 1.0 + h * (S - la.host(ijk.i, ijk.j, ijk.k).real());
-      uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
+      auto& state = uhat_[a].host(ijk.i, ijk.j, ijk.k);
+      const auto density = nhat_[a].host(ijk.i, ijk.j, ijk.k);
+      const std::complex<double> num{formula.numerator(state.real(), density.real()),
+                                     formula.numerator(state.imag(), density.imag())};
+      const double den = formula.denominator(la.host(ijk.i, ijk.j, ijk.k).real());
+      state = num / den;
     });
   }
 }
@@ -574,12 +659,13 @@ void StabilizedSemiImplicit::ensure_lyapunov_scratch() const {
   const int snx = this->snx();
   const int sny = this->sny();
   const int snz = this->snz();
+  const auto residency = u_.front().residency();
   if (!lyap_bulk_) {
-    lyap_bulk_ = std::make_unique<Field<double>>("lyap_bulk", nx, ny, nz);
+    lyap_bulk_ = std::make_unique<Field<double>>("lyap_bulk", nx, ny, nz, residency);
   }
   if (!lyap_hat_) {
     lyap_hat_ =
-        std::make_unique<Field<std::complex<double>>>("lyap_hat", snx, sny, snz);
+        std::make_unique<Spectrum>("lyap_hat", snx, sny, snz, residency);
   }
 }
 
@@ -607,6 +693,39 @@ double StabilizedSemiImplicit::lyapunov() const {
 
   // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  double local_bulk = 0.0;
+  double local_grad = 0.0;
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_->model.bulk(cuda_->state, *lyap_bulk_);
+    const auto [bulk, finite] = detail::CudaStep::sum_finite(*lyap_bulk_);
+    local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
+    for (int a = 0; a < n_fields(); ++a) {
+      const auto kappa = cuda_->model.kappa[a];
+      if (kappa == 0.0) continue;
+      forward(u_[a], *lyap_hat_);
+      local_grad += cuda_->gradient_sum(grid_, *lyap_hat_, kappa);
+    }
+  } else
+#endif
+  host_lyapunov_sums(local_bulk, local_grad);
+
+  // One packed MPI reduction. The Host path retains its serial local summation
+  // order; CUDA's device-local reduction can differ in the last bits.
+  double local[2] = {local_bulk, local_grad};
+  double global[2] = {0.0, 0.0};
+  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double bulk = global[0];
+  const double grad = global[1];
+
+  const double dV = grid_.dx * grid_.dy * grid_.dz;
+  const double cells =
+      static_cast<double>(grid_.Nx) * static_cast<double>(grid_.Ny) *
+      static_cast<double>(grid_.Nz);
+  return bulk * dV + grad * (dV / cells);
+}
+
+void StabilizedSemiImplicit::host_lyapunov_sums(double& local_bulk, double& local_grad) const {
   const int nx = lnx();
   const int ny = lny();
   const int nz = lnz();
@@ -616,7 +735,6 @@ double StabilizedSemiImplicit::lyapunov() const {
   const int sny = this->sny();
   const int snz = this->snz();
   const int nf = n_fields();
-
   ConstFields v;
   v.reserve(u_.size());
   for (const auto& f : u_) {
@@ -628,7 +746,6 @@ double StabilizedSemiImplicit::lyapunov() const {
   // The local sums are SERIAL on purpose: they accumulate into a single double,
   // which a Kokkos parallel_for over an OpenMP host space would race on. (The
   // elementwise writes above are safe under parallel_for; reductions are not.)
-  double local_bulk = 0.0;
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
@@ -649,7 +766,6 @@ double StabilizedSemiImplicit::lyapunov() const {
   // the cells normalisation below stays the REAL Nx*Ny*Nz count (heFFTe's
   // scale::full uses the real count).
   const bool hermitian = (fft_->half_axis() == 0);
-  double local_grad = 0.0;
   for (int a = 0; a < nf; ++a) {
     const double kappa = model_->gradient_coeff(a);
     if (kappa == 0.0) {
@@ -679,26 +795,44 @@ double StabilizedSemiImplicit::lyapunov() const {
       }
     }
   }
+}
 
-  // ONE packed reduction for the two independent scalars. MPI_SUM is applied
-  // per element, so each value is bitwise identical to the old separate
-  // reductions; the collective count drops from two to one. The local sums stay
-  // serial on purpose (a parallel reduction would change the last bits; the
-  // reproducibility policy is stated in the audit note).
-  double local[2] = {local_bulk, local_grad};
-  double global[2] = {0.0, 0.0};
-  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, comm);
-  const double bulk = global[0];
-  const double grad = global[1];
+StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
+  double sum = 0.0;
+  bool finite = true;
+  core::collective_guard(mpi_comm_, "state diagnostics", [&] {
+    const auto& state = field(a);
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      const auto local = detail::CudaStep::sum_finite(state);
+      sum = local.first;
+      finite = local.second;
+      return;
+    }
+#endif
+    const auto* values = state.data();
+    for (std::size_t i = 0; i < state.size(); ++i) {
+      if (std::isfinite(values[i])) sum += values[i];
+      else finite = false;
+    }
+  });
+  const double local[] = {sum, finite ? 0.0 : 1.0};
+  double global[2]{};
+  // Sanctioned opaque MPI boundary, consistent with lyapunov().
+  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, reinterpret_cast<MPI_Comm>(mpi_comm_));
+  finite = global[1] == 0.0;
+  return {finite ? global[0] * (grid_.dx * grid_.dy * grid_.dz)
+                 : std::numeric_limits<double>::quiet_NaN(), finite};
+}
 
-  const double dV = grid_.dx * grid_.dy * grid_.dz;
-  const double cells =
-      static_cast<double>(grid_.Nx) * static_cast<double>(grid_.Ny) *
-      static_cast<double>(grid_.Nz);
-  return bulk * dV + grad * (dV / cells);
+void StabilizedSemiImplicit::require_host_io(const char* where) const {
+  if (cuda_) {
+    throw std::logic_error(std::string(where) + ": CUDA I/O is not supported at G4");
+  }
 }
 
 void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
+  require_host_io("save_checkpoint");
   std::vector<NamedField> fields;
   fields.reserve(u_.size());
   for (std::size_t a = 0; a < u_.size(); ++a) {
@@ -755,6 +889,7 @@ void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
 
 CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     const std::string& path, const CheckpointRestartOptions& options) {
+  require_host_io("load_checkpoint");
   std::vector<Field<double>*> fields;
   fields.reserve(u_.size());
   for (Field<double>& f : u_) {

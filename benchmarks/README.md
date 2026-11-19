@@ -25,6 +25,11 @@ cross-validation**. Commands, methodology and first measurements are in
 [`FIELD_TIMING.md`](../docs/evidence/gpu_2026-11-18/FIELD_TIMING.md).
 Run it on a quiet machine, not concurrently with tests/builds.
 
+`gpu_step_benchmark` (also CUDA-build only) measures the entire resident
+stabilized Cahn–Hilliard step, including its FFTs, against the same Host
+step. Its [G4 measurement record](../docs/evidence/gpu_2026-11-18/G4_PROGRESS.md)
+separates this output-free, single-rank result from production runtime.
+
 ## Cross-validation scope
 
 Case 01 is checked: its reference codes agree to 0.3% through the linear regime.

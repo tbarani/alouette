@@ -67,7 +67,7 @@ struct SolverWorkload {
   std::size_t state_real_bytes = 0;
   /// Bytes in the four complex spectral buffers per field.
   std::size_t state_spectral_bytes = 0;
-  /// Bytes in the two shared complex scratch fields.
+  /// Bytes in shared spectral scratch, including cached CUDA spectral metadata when present.
   std::size_t shared_spectral_bytes = 0;
   /// Bytes in the gradient and Laplacian slabs (zero without gradients).
   std::size_t derivative_bytes = 0;

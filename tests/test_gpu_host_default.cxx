@@ -99,6 +99,16 @@ void check_solver(const int nz, const alouette::FftKind kind) {
   auto model = generated::make_model("spinodal_ch");
   const SpectralGrid grid(8, 6, nz, 8.0, 6.0, 4.0);
   StabilizedSemiImplicit solver(grid, *model, 0.01, nullptr, kind);
+  require(solver.execution() == ExecutionKind::Host, "default solver chose CUDA");
+#ifndef ALOUETTE_HAVE_GPU
+  bool refused = false;
+  try {
+    StabilizedSemiImplicit unsupported(grid, *model, 0.01, nullptr, kind, ExecutionKind::Cuda);
+  } catch (const std::invalid_argument& error) {
+    refused = std::string(error.what()).find("ALOUETTE_WITH_GPU=ON") != std::string::npos;
+  }
+  require(refused, "CUDA-only execution did not refuse in a CPU build");
+#endif
   auto& field = solver.field(0);
   for (std::size_t i = 0; i < field.size(); ++i) {
     field.host_data()[i] = kInitial;

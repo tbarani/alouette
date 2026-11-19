@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
@@ -21,6 +22,14 @@
 #include <vector>
 
 namespace alouette {
+
+namespace detail { class CudaStep; }
+
+/// Collective diagnostics of one real field.
+struct StateDiagnostics {
+  double mass{};   ///< Physical integral, or NaN when the field is not finite.
+  bool finite{};   ///< True if every cell on the communicator is finite.
+};
 
 /**
  * \brief Stabilized semi-implicit spectral integrator: the DEFAULT scheme and
@@ -59,8 +68,8 @@ namespace alouette {
  *
  * Ownership: the solver owns its FFT backend (RAII) and copies of the state
  * fields, and it works on a COPY of the grid -- grid() is this rank's
- * authoritative layout. Nothing here is Kokkos-facing: all elementwise work
- * goes through Field<T>::host and Runtime::for_each_3d.
+ * authoritative layout. The default Host path and the opt-in CUDA path use
+ * the same stage driver; CUDA has no Kokkos-facing public API.
  *
  * FLUX-DIVERGENCE TERMS (audit F02, docs/DESIGN_THERMAL_FLUX_TRANSPORT.md). A
  * model may declare, per field, `has_flux(a)`: the integrator then evaluates
@@ -114,8 +123,26 @@ class StabilizedSemiImplicit {
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
                          double dt, void* mpi_comm = nullptr,
                          FftKind kind = FftKind::R2C);
+
+  /**
+   * \brief Construct with explicit execution selection.
+   * \param grid Global periodic box.
+   * \param model Borrowed model (CUDA requires a generated CH/AC companion).
+   * \param dt Positive finite time step.
+   * \param mpi_comm Solver communicator; nullptr uses Runtime's world.
+   * \param kind Real-to-complex half spectrum or full complex spectrum.
+   * \param execution Host or opt-in single-rank CUDA for the stabilized scheme.
+   */
+  StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
+                         double dt, void* mpi_comm, FftKind kind,
+                         ExecutionKind execution);
   /// Virtual destructor: the class is a polymorphic base.
   virtual ~StabilizedSemiImplicit();
+
+  /// \return The execution choice resolved at construction.
+  ExecutionKind execution() const noexcept {
+    return cuda_ ? ExecutionKind::Cuda : ExecutionKind::Host;
+  }
 
   /// Deleted: the solver owns its FFT backend, so it is not copyable.
   StabilizedSemiImplicit(const StabilizedSemiImplicit&) = delete;
@@ -323,6 +350,13 @@ class StabilizedSemiImplicit {
    *         reduction is global.
    */
   double lyapunov() const;
+
+  /**
+   * \brief Compute finite-state status and mass without gathering field data.
+   * \param a Field index, the same on all ranks.
+   * \return Collective diagnostics over the solver communicator.
+   */
+  StateDiagnostics state_diagnostics(int a) const;
 
   /**
    * \brief Collective checkpoint/restart of the full solver state: every field
@@ -645,6 +679,14 @@ class StabilizedSemiImplicit {
   std::vector<double> S_;
 
  private:
+  using Spectrum = Field<std::complex<double>>;
+  void forward(const Field<double>& in, Spectrum& out) const;
+  void inverse(const Spectrum& in, Field<double>& out) const;
+  void require_host_io(const char* where) const;
+  void host_lyapunov_sums(double& bulk, double& grad) const;
+
+  std::unique_ptr<detail::CudaStep> cuda_;
+
   /**
    * \brief Lazily allocate the scratch for the spectral Lyapunov evaluation:
    *        the bulk density (real, inbox-sized) and one transform buffer
