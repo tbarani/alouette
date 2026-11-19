@@ -58,6 +58,13 @@ CUDA implementations. G8 remains open: see the remaining gates below.
   **4/4 PASS**, Host-vs-CUDA six-step trajectory `<= 2.36e-16`, bit-exact
   Host/CUDA restarts, and every frame's `mu` within `2.8e-17` of the
   constitutive inversion.
+- `gpu.step_assembly_2d/3d` independently checks the composition operator on
+  resolved periodic modes: uniform coexistence `mu=0.1` on a nonuniform phase
+  state, the same non-equilibrium state at two constant reference diffusivities
+  (`0.0625` and `0.5`), and variable mobility against the analytic
+  `M lap(mu) + grad(M) . grad(mu)`. Every assembled spectral coefficient agrees
+  with the independently sampled reference to `1.00e-15` in 2D and `4.38e-16`
+  in 3D, with both FFTs.
 
 ### Item 3 — periodic ThermalPhaseField
 
@@ -94,9 +101,10 @@ CUDA implementations. G8 remains open: see the remaining gates below.
 
 ## Not established
 
-The tests above do not independently pin the CUDA constant-mobility
-equilibrium/reference-split gates or the variable-mobility analytic operator
-gate.
+The equilibrium leg checks local equilibrium recovery and stationary
+composition transport; it is not an interface-profile validation. The
+reference-split leg checks cancellation in the spatial operator, not a
+finite-dt convergence study.
 
 FissionGas and periodic PoreMigration remain unported and refuse CUDA
 construction (`gpu.distributed_failures_*` pins a coordinated refusal).

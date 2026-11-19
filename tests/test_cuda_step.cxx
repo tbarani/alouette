@@ -345,6 +345,100 @@ double thermal_mode(FftKind fft, int nz) {
   return worst;
 }
 
+// Precompute a manufactured state whose exact c, mu and div(M grad mu)
+// contain only harmonics 0..4, all strictly below the 2/3 cutoff.
+double gp_operator(FftKind fft, bool three_d) {
+  constexpr double period = 2 * std::numbers::pi;
+  constexpr int points = 18;
+  constexpr double equilibrium_mu = 0.1;
+  constexpr double concentration_beta = 0.2;
+  constexpr double concentration_gap = 0.5;
+  constexpr double mobility = 0.05;
+  const Shape shape{points, 9, three_d ? points : 1};
+  const auto [nx, ny, nz] = shape;
+  const SpectralGrid grid(nx, ny, nz, period, period, period);
+  struct Case {
+    const char* model;
+    double dref;
+    bool variable;
+    bool equilibrium;
+  };
+  double worst = 0;
+  for (const auto spec : {Case{"gp_fixture", 0.0625, false, true},
+                          Case{"gp_fixture", 0.0625, false, false},
+                          Case{"gp_fixture_dref", 0.5, false, false},
+                          Case{"gp_varmob", 0.0625, true, false}}) {
+    const auto model = generated::make_model(spec.model);
+    Probe cuda(grid, *model, kDt, nullptr, fft, ExecutionKind::Cuda);
+    Field<double> phi("phi", nx, ny, nz), c("c", nx, ny, nz);
+    std::array<double, points> values{}, exact_rhs{};
+    double rhs_peak = 0;
+    for (int i = 0; i < points; ++i) {
+      const double x = period * i / points;
+      const double v = 0.45 + 0.14 * std::cos(x);
+      const double dx_v = -0.14 * std::sin(x);
+      const double h = v * v * (3 - 2 * v);
+      const double dx_h = 6 * v * (1 - v) * dx_v;
+      const double delta_mu = spec.equilibrium ? 0.0 : 0.02 + 0.035 * std::sin(x);
+      const double dx_mu = spec.equilibrium ? 0.0 : 0.035 * std::cos(x);
+      const double lap_mu = spec.equilibrium ? 0.0 : -0.035 * std::sin(x);
+      const double M = mobility * (spec.variable ? 1 - 0.5 * h : 1);
+      const double dx_M = spec.variable ? -0.5 * mobility * dx_h : 0;
+      values[i] = concentration_beta + concentration_gap * h + (1.2 - 0.4 * h) * delta_mu;
+      exact_rhs[i] = M * lap_mu + dx_M * dx_mu;
+      rhs_peak = std::max(rhs_peak, std::abs(exact_rhs[i]));
+    }
+    for (int k = 0; k < nz; ++k)
+      for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+          const int sample = three_d ? k : i;
+          phi.host(i,j,k) = 0.45 + 0.14 * std::cos(period * sample / points);
+          c.host(i,j,k) = values[sample];
+        }
+    cuda.field(0).copy_from(phi);
+    cuda.field(1).copy_from(c);
+    if (spec.equilibrium) {
+      Field<double> mu("recovered mu", nx, ny, nz, FieldResidency::Cuda);
+      const ConstFields state{std::cref(cuda.field(0)), std::cref(cuda.field(1))};
+      const auto hooks = detail::cuda_thermodynamics(*model);
+      no_bulk_transfers([&] { require(hooks.derived_field("mu", state, mu), "missing GP mu"); });
+      phi.copy_from(mu);
+      for (std::size_t i = 0; i < phi.size(); ++i)
+        require(std::abs(phi.data()[i] - equilibrium_mu) < kTolerance, "GP coexistence mu");
+    } else {
+      require(rhs_peak > 1e-3, "GP manufactured operator fixture is too weak");
+    }
+    no_bulk_transfers([&] { cuda.prepare(kStageTime); });
+    const auto [sx, sy, sz] = cuda.explicit_term(1).shape3();
+    Field<Complex> n("nhat", sx, sy, sz), u("chat", sx, sy, sz), l("Lhat", sx, sy, sz);
+    n.copy_from(cuda.explicit_term(1));
+    u.copy_from(cuda.transformed(1));
+    l.copy_from(cuda.linear(1));
+    const double cells = static_cast<double>(nx) * ny * nz;
+    for (int k = 0; k < sz; ++k)
+      for (int j = 0; j < sy; ++j)
+        for (int i = 0; i < sx; ++i) {
+          const int mode = three_d ? k : i;
+          Complex expected{};
+          if (j == 0 && (three_d ? i == 0 : k == 0)) {
+            for (int q = 0; q < points; ++q)
+              expected += exact_rhs[q] * std::polar(1.0, -period * mode * q / points) /
+                          static_cast<double>(points);
+            // The below-cut reference terms cancel; the applied L still
+            // carries the declared diffusivity (including the 8x fixture).
+            if (mode <= 4)
+              require(std::abs(l.host(i,j,k) + spec.dref * mode * mode) < kTolerance,
+                      "GP reference diffusivity symbol");
+          }
+          const auto assembled = (l.host(i,j,k) * u.host(i,j,k) + n.host(i,j,k)) / cells;
+          const double error = std::abs(assembled - expected);
+          require(error < kTolerance, "GP manufactured composition operator");
+          worst = std::max(worst, error);
+        }
+  }
+  return worst;
+}
+
 template <class Error, class Fn>
 void must_refuse(Fn run, std::string_view reason) {
   try {
@@ -391,7 +485,7 @@ int main(int argc, char** argv) {
   try {
     const auto nz = mode == "3" ? 6 : 1;
     Errors errors;
-    double thermal_linear = 0;
+    double thermal_linear = 0, grand_potential_operator = 0;
     for (auto fft : {FftKind::R2C, FftKind::C2C}) {
       for (auto shape : {Shape{12,9,nz}, Shape{9,11,nz}}) {
         check_step(shape, fft, "spinodal_ch", true, true, errors);
@@ -404,6 +498,7 @@ int main(int argc, char** argv) {
       check_step({12,9,nz}, fft, "gp_varmob", false, true, errors);
       check_step({12,9,nz}, fft, "thermal", false, true, errors);
       thermal_linear = std::max(thermal_linear, thermal_mode(fft, nz));
+      grand_potential_operator = std::max(grand_potential_operator, gp_operator(fft, nz > 1));
     }
     if (nz == 1) check_refusals_and_nonfinite();
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
@@ -415,7 +510,8 @@ int main(int argc, char** argv) {
               << " zero_mode=" << errors.zero_mode
               << " thermal_derived=" << errors.thermal_derived
               << " thermal_enthalpy=" << errors.thermal_enthalpy
-              << " thermal_linear=" << thermal_linear << '\n';
+              << " thermal_linear=" << thermal_linear
+              << " gp_operator=" << grand_potential_operator << '\n';
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     status = 1;
