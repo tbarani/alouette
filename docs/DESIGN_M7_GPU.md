@@ -720,7 +720,10 @@ Implement in separate commits/releases:
 2. **Generated variable mobility:** derivative computation, flux buffers and
    spectral divergence. Add after `P`, filter components consistently and
    enforce zero divergence mode. Never replace flux-divergence with the
-   expanded pointwise form.
+   expanded pointwise form. **Implemented and checked** (same G8 record):
+   device `rhs3`/`flux` hooks, resident gradients, per-component dealiased
+   `sum_c i k_c FT(J_c)`, and an exact-zero k = 0 assertion in
+   `gpu.step_assembly_*`.
 3. **ThermalPhaseField:** device fixed-T force, enthalpy inversion, flux transport,
    latent sign and reference subtraction. Check the existing scheme's own
    linearized trajectory and enthalpy bookkeeping.
