@@ -116,7 +116,90 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
       },
       nullptr,
       nullptr,
+      nullptr,
+      nullptr,
     };
+    if constexpr (requires { &Pointwise::rhs3; }) {
+      bound.density3 = [](const ConstFields& u, const ConstFields& grad,
+                          const ConstFields& lap, const Fields& out) {
+        if (out.size() != n) throw std::invalid_argument("CUDA thermodynamics: density count");
+        const auto& first = out.front().get();
+        validate<n>(u, out, first.shape3());
+        if (lap.size() != static_cast<std::size_t>(n) ||
+            grad.size() % static_cast<std::size_t>(n) != 0)
+          throw std::invalid_argument("CUDA thermodynamics: derivative layout");
+        const int dim = static_cast<int>(grad.size() / static_cast<std::size_t>(n));
+        for (const auto& g : grad) {
+          FieldOps::check(g.get());
+          if (g.get().shape3() != first.shape3())
+            throw std::invalid_argument("CUDA thermodynamics: gradient shape");
+        }
+        for (const auto& l : lap) {
+          FieldOps::check(l.get());
+          if (l.get().shape3() != first.shape3())
+            throw std::invalid_argument("CUDA thermodynamics: Laplacian shape");
+        }
+        ReadViews in;
+        WriteViews rhs;
+        Kokkos::Array<FieldOps::View::const_type, n> lap_views;
+        for (int a = 0; a < n; ++a) {
+          in[a] = FieldOps::view(u[a].get(), true);
+          rhs[a] = FieldOps::view(out[a].get(), false);
+          lap_views[a] = FieldOps::view(lap[static_cast<std::size_t>(a)].get(), true);
+        }
+        std::vector<FieldOps::View::const_type> grad_views(grad.size());
+        for (std::size_t b = 0; b < grad.size(); ++b)
+          grad_views[b] = FieldOps::view(grad[b].get(), true);
+        const Kokkos::Cuda exec;
+        Kokkos::parallel_for("alouette_cuda_density3", Range(exec, 0, first.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          double values[n], result[n], lap_values[n];
+          for (int a = 0; a < n; ++a) values[a] = in[a](i);
+          for (int a = 0; a < n; ++a) lap_values[a] = lap_views[a](i);
+          double grad_values[n * 3];
+          for (int b = 0; b < n * dim; ++b) grad_values[b] = grad_views[b](i);
+          Pointwise::rhs3(values, grad_values, lap_values, result, dim);
+          for (int a = 0; a < n; ++a) rhs[a](i) = result[a];
+        });
+        exec.fence();
+        for (const auto& field : out) FieldOps::device_written(field.get());
+      };
+    }
+    if constexpr (requires { &Pointwise::flux; }) {
+      bound.flux = [](const ConstFields& u, const ConstFields& grad, Fields& J) {
+        if (J.size() != grad.size() || grad.size() % static_cast<std::size_t>(n) != 0)
+          throw std::invalid_argument("CUDA thermodynamics: flux layout");
+        const int dim = static_cast<int>(grad.size() / static_cast<std::size_t>(n));
+        const auto& first = u.front().get();
+        validate<n>(u, J, first.shape3());
+        for (const auto& g : grad) {
+          FieldOps::check(g.get());
+          if (g.get().shape3() != first.shape3())
+            throw std::invalid_argument("CUDA thermodynamics: gradient shape");
+        }
+        ReadViews in;
+        for (int a = 0; a < n; ++a) in[a] = FieldOps::view(u[a].get(), true);
+        std::vector<FieldOps::View::const_type> grad_views(grad.size());
+        std::vector<FieldOps::View> out_views(J.size());
+        for (std::size_t b = 0; b < grad.size(); ++b) {
+          grad_views[b] = FieldOps::view(grad[b].get(), true);
+          out_views[b] = FieldOps::view(J[b].get(), false);
+        }
+        const Kokkos::Cuda exec;
+        Kokkos::parallel_for("alouette_cuda_flux", Range(exec, 0, first.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          double values[n];
+          for (int a = 0; a < n; ++a) values[a] = in[a](i);
+          double grad_values[n * 3];
+          for (int b = 0; b < n * dim; ++b) grad_values[b] = grad_views[b](i);
+          double flux_values[n * 3];
+          Pointwise::flux(values, grad_values, flux_values, dim);
+          for (int b = 0; b < n * dim; ++b) out_views[b](i) = flux_values[b];
+        });
+        exec.fence();
+        for (const auto& field : J) FieldOps::device_written(field.get());
+      };
+    }
     if constexpr (requires { &Pointwise::mu; }) {
       bound.derived = [](const std::string& name, const ConstFields& u, Field<double>& out) {
         if (name != "mu") return false;

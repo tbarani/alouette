@@ -213,9 +213,38 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   derivs_.n_fields = nf;
   derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
 #ifdef ALOUETTE_HAVE_GPU
+  need_derivs_ = model.needs_gradients();
+  bool any_flux = false;
+  for (int a = 0; a < nf; ++a) any_flux = any_flux || model.has_flux(a);
   if (cuda_) {
+    in_cplx_ = std::make_unique<Spectrum>("in_cplx", snx, sny, snz, residency);
+    if (need_derivs_) {
+      grad_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
+      lap_.reserve(static_cast<std::size_t>(nf));
+      for (int a = 0; a < nf; ++a) {
+        for (int c = 0; c < derivs_.dim; ++c)
+          grad_.emplace_back("grad_" + std::to_string(a) + "_" + std::to_string(c),
+                             nx, ny, nz, residency);
+        lap_.emplace_back("lap_" + std::to_string(a), nx, ny, nz, residency);
+      }
+      for (const Field<double>& g : grad_) derivs_.grad.push_back(std::cref(g));
+      for (const Field<double>& l : lap_) derivs_.lap.push_back(std::cref(l));
+      for (Field<double>& g : grad_) detail::CudaStep::zero(g);
+      for (Field<double>& l : lap_) detail::CudaStep::zero(l);
+    }
+    if (any_flux) {
+      flux_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
+      for (int b = 0; b < nf; ++b)
+        for (int c = 0; c < derivs_.dim; ++c)
+          flux_.emplace_back("flux_" + std::to_string(b) + "_" + std::to_string(c),
+                             nx, ny, nz, residency);
+      for (Field<double>& f : flux_) detail::CudaStep::zero(f);
+    }
     cuda_->band = ubl_view();
     cuda_->density = nloc_view();
+    cuda_->grad = derivs_.grad;
+    cuda_->lap = derivs_.lap;
+    cuda_->flux = flux_view();
     for (int a = 0; a < nf; ++a) {
       detail::CudaStep::zero(u_[a]);
       cuda_->state.emplace_back(std::cref(u_[a]));
@@ -224,7 +253,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   }
 #endif
   });
-  if (cuda_) return;  // Generated CUDA models have neither derivative nor flux hooks.
+  if (cuda_) return;  // Device derivative/flux buffers were allocated above.
   in_cplx_ =
       std::make_unique<Field<std::complex<double>>>("in_cplx", snx, sny, snz);
 
@@ -516,6 +545,21 @@ void StabilizedSemiImplicit::inverse(const Spectrum& in, Field<double>& out) con
 
 void StabilizedSemiImplicit::compute_derivs(
     int a, const Field<std::complex<double>>& src_hat) {
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_guard("CUDA Laplacian derivative", [&] {
+      cuda_->laplacian_symbol(src_hat, *in_cplx_);
+    });
+    inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
+    for (int c = 0; c < derivs_.dim; ++c) {
+      cuda_guard("CUDA gradient derivative", [&] {
+        cuda_->derivative_symbol(c, src_hat, *in_cplx_);
+      });
+      inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
+    }
+    return;
+  }
+#endif
   // SPECTRAL extents: src_hat and in_cplx_ are outbox buffers (halved along x
   // under r2c), while the results lap_/grad_ are real and inbox-sized.
   const int nx = snx();
@@ -597,7 +641,12 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // two-argument one, so both paths are the same code for every existing model.
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_guard("CUDA nonlinear density", [&] { cuda_->model.density(cuda_->band, cuda_->density); });
+    cuda_guard("CUDA nonlinear density", [&] {
+      if (need_derivs_ && cuda_->model.density3 != nullptr)
+        cuda_->model.density3(cuda_->band, derivs_.grad, derivs_.lap, cuda_->density);
+      else
+        cuda_->model.density(cuda_->band, cuda_->density);
+    });
   } else
 #endif
   if (need_derivs_) {
@@ -636,6 +685,15 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // (flux_ is empty: no buffers, no transforms, byte-identical path).
   if (!flux_.empty()) {
     Fields J = flux_view();
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      cuda_guard("CUDA flux density", [&] {
+        if (cuda_->model.flux == nullptr)
+          throw std::logic_error("CUDA model declares has_flux but has no device flux hook");
+        cuda_->model.flux(cuda_->band, derivs_.grad, J);
+      });
+    } else
+#endif
     model_->flux_density(ubl_view(), derivs_, J);
     for (int a = 0; a < nf; ++a) {
       if (!model_->has_flux(a)) {
@@ -644,6 +702,20 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       for (int c = 0; c < derivs_.dim; ++c) {
         const Field<double>& jc =
             flux_[static_cast<std::size_t>(a) * derivs_.dim + c];
+#ifdef ALOUETTE_HAVE_GPU
+        if (cuda_) {
+          forward(jc, *work_hat_);
+          // Per-component dealias BEFORE the i k_c multiply (D3); the k=0
+          // coefficient of i*k_c is exactly zero, so the assembled divergence
+          // conserves structurally on any grid (audit F02).
+          cuda_guard("CUDA flux divergence", [&] {
+            cuda_->copy_filtered(*work_hat_, *work_hat_, true);
+            cuda_->multiply_ik_inplace(c, *work_hat_);
+            detail::CudaStep::add(nhat_[a], *work_hat_);
+          });
+          continue;
+        }
+#endif
         fft_->forward(jc.data(), work_hat_->data());
         // Per-component dealias BEFORE the i k_c multiply: the truncation mask
         // commutes with the diagonal i k_c symbol, so this is exactly

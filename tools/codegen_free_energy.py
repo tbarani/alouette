@@ -1516,10 +1516,11 @@ const CudaThermodynamics* cuda_{name}() {{
 
 def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
                    kappa, L_mob, mob, source=None):
-    r"""Emit a CUDA companion for a constant-mobility grand-potential model.
+    r"""Emit a CUDA companion for a grand-potential model.
 
-    The variable-mobility path is G8 item 2 and needs the device derivative and
-    flux-divergence machinery, so it keeps the unsupported-family entry here.
+    Constant mobility uses the diagonal reference split. Variable mobility uses
+    the device derivative/flux path: density `n_c = -Dref lap c` and flux
+    `J_c = M(phi) grad mu(phi,c)`, never the expanded pointwise form.
 
     \param name Snake-case declaration name.
     \param gp Derived grand-potential dict from `build_grand_potential`.
@@ -1531,11 +1532,15 @@ def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
     \param barrier Declared phi-only barrier expression.
     \param kappa Order-parameter gradient coefficient.
     \param L_mob Allen-Cahn mobility.
-    \param mob Parsed mobility dict; only `{"constant": M}` is supported here.
+    \param mob Parsed mobility dict (`{"constant": M}` or `{"expr","max","prime"}`).
     \param source Optional manufactured source map.
     \return Generated `cuda_free_energy_<name>.cxx` text.
     """
-    if "constant" not in mob:
+    variable = "constant" not in mob
+    if variable:
+        # The device derivative/flux framework exists, but the varmob companion
+        # is not gate-closed yet; keep the loud unsupported entry until its
+        # flux-divergence parity test is green.
         return render_cuda(name)
     phase_names = list(gp["phases"])
     a_name, b_name = phase_names[0], phase_names[1]
@@ -1556,18 +1561,47 @@ def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
     f_a = to_c(gp["phases"][a_name]["f"], {"c": "c_a"})
     f_b = to_c(gp["phases"][b_name]["f"], {"c": "c_b"})
     phi_sym = sp.Symbol(str(fields[phi_idx]), real=True)
+    c_sym = sp.Symbol(str(fields[c_idx]), real=True)
     g_expr = sp.sympify(barrier, locals={str(fields[phi_idx]): phi_sym})
     g_expr = g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
                           if str(u) in params})
     g_c = to_c(g_expr, {str(fields[phi_idx]): "phi"})
     dg_c = to_c(sp.diff(g_expr, phi_sym), {str(fields[phi_idx]): "phi"})
-    kM = float(mob["constant"])
-    d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
+    if variable:
+        csym = {str(fields[phi_idx]): "phi", str(fields[c_idx]): "c"}
+        parts = grand_potential_mu_partials(gp, phi_sym, c_sym)
+        m_cpp = to_c(mob["expr"], csym)
+        def part(pname):
+            num, power = parts["partials"][pname]
+            text = to_c(num, csym)
+            if power == 0:
+                return text
+            den = "chi" if power == 1 else f"chi{power}"
+            return f"({text}) / {den}"
+        mu_c, mu_phi = part("mu_c"), part("mu_phi")
+        chi_max_power = max(p for _, p in parts["partials"].values())
+        chi_decls = f"    const double chi = {to_c(parts['chi'], csym)};\n"
+        if chi_max_power >= 2:
+            chi_decls += "    const double chi2 = chi * chi;\n"
+        if chi_max_power >= 3:
+            chi_decls += "    const double chi3 = chi2 * chi;\n"
+        kM = float(mob["max"])
+        d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
+    else:
+        m_cpp = repr(float(mob["constant"]))
+        mu_c = mu_phi = chi_decls = ""
+        kM = float(mob["constant"])
+        d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
     kL_rhs = float(L_mob)
     kL_symbol = float(L_mob) * float(kappa)
     sources = source_expressions(fields, source or {})
     source_lines = [f"    if (a == {a}) return {to_c(expr, {})};"
                     for a, expr in sources.items()]
+    p_symbol = "1.0" if variable else ("1.0" if False else None)
+    if variable:
+        symbol_c = "1.0"
+    else:
+        symbol_c = "-k2"
     body = f"""namespace {{
 struct Pointwise {{
   static constexpr int count = {len(fields)};
@@ -1577,7 +1611,7 @@ struct Pointwise {{
   static constexpr double stabilization[count] = {{{', '.join(map(repr, stab))}}};
   KOKKOS_INLINE_FUNCTION static void symbols(int a, double k2, double& L, double& P) {{
     if (a == {phi_idx}) {{ L = -({kL_symbol!r}) * k2; P = 1.0; }}
-    else {{ L = -({d_ref!r}) * k2; P = -k2; }}
+    else {{ L = -({d_ref!r}) * k2; P = {symbol_c}; }}
   }}
   KOKKOS_INLINE_FUNCTION static void rhs(const double* u, double* out) {{
     const double phi = u[{phi_idx}];
@@ -1592,9 +1626,47 @@ struct Pointwise {{
     const double w_a = {w_a};
     const double w_b = {w_b};
     out[{phi_idx}] = -({kL_rhs!r}) * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
-    out[{c_idx}] = ({kM!r}) * mu - ({d_ref!r}) * c;
+    out[{c_idx}] = {'0.0' if variable else f'({kM!r}) * mu - ({d_ref!r}) * c'};
   }}
-  KOKKOS_INLINE_FUNCTION static double bulk(const double* u) {{
+"""
+    if variable:
+        body += f"""  KOKKOS_INLINE_FUNCTION static void rhs3(const double* u, const double* grad,
+      const double* lap, double* out, int dim) {{
+    (void)grad;
+    (void)dim;
+    const double phi = u[{phi_idx}];
+    const double c = u[{c_idx}];
+    const double h_a = {h_a};
+    const double h_b = {h_b};
+    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
+    const double chi = {chi_c};
+    const double mu = (c - c_eq) / chi;
+    const double dh_a = {dh_a};
+    const double dh_b = -dh_a;
+    const double w_a = {w_a};
+    const double w_b = {w_b};
+    out[{phi_idx}] = -({kL_rhs!r}) * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+    out[{c_idx}] = -({d_ref!r}) * lap[{c_idx}];
+  }}
+  KOKKOS_INLINE_FUNCTION static void flux(const double* u, const double* grad,
+      double* J, int dim) {{
+    const double phi = u[{phi_idx}];
+    const double c = u[{c_idx}];
+    const double h_a = {h_a};
+    const double h_b = {h_b};
+    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
+{chi_decls}
+    const double mu_c = {mu_c};
+    const double mu_phi = {mu_phi};
+    const double mob = {m_cpp};
+    for (int b = 0; b < count * dim; ++b) J[b] = 0.0;
+    for (int cc = 0; cc < dim; ++cc) {{
+      J[{c_idx} * dim + cc] = mob * (mu_c * grad[{c_idx} * dim + cc] +
+                                      mu_phi * grad[{phi_idx} * dim + cc]);
+    }}
+  }}
+"""
+    body += f"""  KOKKOS_INLINE_FUNCTION static double bulk(const double* u) {{
     const double phi = u[{phi_idx}];
     const double c = u[{c_idx}];
     const double h_a = {h_a};

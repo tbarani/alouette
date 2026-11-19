@@ -38,9 +38,13 @@ class CudaStep {
   mutable CudaFft fft;            ///< Synchronous plan, also used by const diagnostics.
   const bool hermitian;           ///< True for the half spectrum along x.
   Real k2;                        ///< Local squared wavenumbers, also used to generate symbols.
+  Real kx, ky, kz;                ///< Local signed wavenumbers for spectral derivatives.
   ConstFields state;               ///< Cached state references used by the bulk diagnostic.
   ConstFields band;                ///< Cached band-limited inputs for density.
+  ConstFields grad;                ///< Cached gradient references (layout a*dim+c).
+  ConstFields lap;                 ///< Cached Laplacian references.
   Fields density;                  ///< Cached density output references.
+  Fields flux;                     ///< Cached flux output references (layout a*dim+c).
 
   /// \return Bytes of owned device spectral metadata, excluding the FFT.
   std::size_t metadata_bytes() const;
@@ -71,6 +75,28 @@ class CudaStep {
    * \param p Generated nonlinear symbol with zero imaginary part.
    */
   static void multiply(Spectrum& target, const Spectrum& p);
+
+  /**
+   * \brief Write `dst = -k^2 src` over the spectral slab.
+   * \param src Input spectrum.
+   * \param dst Output spectrum; may alias src.
+   */
+  void laplacian_symbol(const Spectrum& src, Spectrum& dst) const;
+
+  /**
+   * \brief Write `dst = i k_axis src` over the spectral slab.
+   * \param axis 0, 1 or 2.
+   * \param src Input spectrum.
+   * \param dst Output spectrum; may alias src.
+   */
+  void derivative_symbol(int axis, const Spectrum& src, Spectrum& dst) const;
+
+  /**
+   * \brief Apply `i k_axis` in place; the k=0 coefficient is exactly zero.
+   * \param axis 0, 1 or 2.
+   * \param buf Spectrum to modify.
+   */
+  void multiply_ik_inplace(int axis, Spectrum& buf) const;
 
   /**
    * \brief Add a spectrum without filtering it.

@@ -35,6 +35,11 @@ struct CudaThermodynamics {
   void (*source)(int, const SpectralGrid&, double, Field<double>&);
   /// Optional recovered derived field ("mu"); null when the family provides none.
   bool (*derived)(const std::string&, const ConstFields&, Field<double>&) = nullptr;
+  /// Optional derivative-aware density; null when the family is derivative-free.
+  void (*density3)(const ConstFields&, const ConstFields& grad, const ConstFields& lap,
+                   const Fields&) = nullptr;
+  /// Optional pointwise flux; null when the family has no flux hook.
+  void (*flux)(const ConstFields&, const ConstFields& grad, Fields&) = nullptr;
   /**
    * \brief Query a derived field.
    * \param name Requested derived-field name.

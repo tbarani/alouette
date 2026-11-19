@@ -25,25 +25,37 @@ CudaStep::CudaStep(const SpectralGrid& grid, const CudaThermodynamics& hooks,
       hermitian(kind == FftKind::R2C),
       k2("cuda_k_squared", fft.spectral_shape()[0], fft.spectral_shape()[1],
          fft.spectral_shape()[2], FieldResidency::Cuda),
+      kx("cuda_kx", k2.extent(0), k2.extent(1), k2.extent(2), FieldResidency::Cuda),
+      ky("cuda_ky", k2.extent(0), k2.extent(1), k2.extent(2), FieldResidency::Cuda),
+      kz("cuda_kz", k2.extent(0), k2.extent(1), k2.extent(2), FieldResidency::Cuda),
       mask_("cuda_dealias_mask", k2.size()) {
   const auto [nx, ny, nz] = fft.spectral_shape();
   Real host_k2("host_k_squared", nx, ny, nz);
+  Real host_kx("host_kx", nx, ny, nz), host_ky("host_ky", nx, ny, nz),
+      host_kz("host_kz", nx, ny, nz);
   auto mask = Kokkos::create_mirror_view(mask_);
   for (int k = 0; k < nz; ++k)
     for (int j = 0; j < ny; ++j)
       for (int i = 0; i < nx; ++i) {
         const auto flat = (static_cast<std::size_t>(k) * ny + j) * nx + i;
         host_k2.data()[flat] = grid.ksq(i, j, k);
+        host_kx.data()[flat] = grid.kx[static_cast<std::size_t>(grid.global_i(i))];
+        host_ky.data()[flat] = grid.ky[static_cast<std::size_t>(grid.global_j(j))];
+        host_kz.data()[flat] = grid.kz[static_cast<std::size_t>(grid.global_k(k))];
         mask(flat) = !(filtered_mode(grid.global_i(i), grid.Nx) ||
                        filtered_mode(grid.global_j(j), grid.Ny) ||
                        filtered_mode(grid.global_k(k), grid.Nz));
       }
   k2.copy_from(host_k2);
+  kx.copy_from(host_kx);
+  ky.copy_from(host_ky);
+  kz.copy_from(host_kz);
   Kokkos::deep_copy(mask_, mask);
 }
 
 std::size_t CudaStep::metadata_bytes() const {
-  return k2.size() * sizeof(double) + mask_.size() * sizeof(Mask::value_type);
+  return (k2.size() + kx.size() + ky.size() + kz.size()) * sizeof(double) +
+         mask_.size() * sizeof(Mask::value_type);
 }
 
 void CudaStep::zero(Real& field) { FieldOps::fill(field, 0.0); }
@@ -87,6 +99,51 @@ void CudaStep::multiply(Spectrum& target, const Spectrum& p) {
   });
   exec.fence();
   FieldOps::device_written(target);
+}
+
+void CudaStep::laplacian_symbol(const Spectrum& src, Spectrum& dst) const {
+  FieldOps::check(src);
+  FieldOps::check(dst);
+  if (src.shape3() != k2.shape3() || dst.shape3() != k2.shape3())
+    throw std::invalid_argument("CUDA Laplacian symbol: unexpected spectrum shape");
+  const FieldOps::ComplexView::const_type in = FieldOps::view(src, true);
+  const auto out = FieldOps::view(dst, false);
+  const FieldOps::View::const_type squared = FieldOps::view(k2, true);
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_for("alouette_cuda_laplacian_symbol", Range(exec, 0, src.size()),
+                       KOKKOS_LAMBDA(std::size_t i) {
+    const double factor = -squared(i);
+    const auto v = in(i);
+    out(i) = {factor * v.x, factor * v.y};
+  });
+  exec.fence();
+  FieldOps::device_written(dst);
+}
+
+void CudaStep::derivative_symbol(int axis, const Spectrum& src, Spectrum& dst) const {
+  if (axis < 0 || axis > 2) throw std::out_of_range("CUDA derivative axis");
+  FieldOps::check(src);
+  FieldOps::check(dst);
+  if (src.shape3() != k2.shape3() || dst.shape3() != k2.shape3())
+    throw std::invalid_argument("CUDA derivative symbol: unexpected spectrum shape");
+  const FieldOps::ComplexView::const_type in = FieldOps::view(src, true);
+  const auto out = FieldOps::view(dst, false);
+  const FieldOps::View::const_type ktab = axis == 0 ? FieldOps::view(kx, true)
+                                      : axis == 1 ? FieldOps::view(ky, true)
+                                                  : FieldOps::view(kz, true);
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_for("alouette_cuda_derivative_symbol", Range(exec, 0, src.size()),
+                       KOKKOS_LAMBDA(std::size_t i) {
+    const double k = ktab(i);
+    const auto v = in(i);
+    out(i) = {-k * v.y, k * v.x};
+  });
+  exec.fence();
+  FieldOps::device_written(dst);
+}
+
+void CudaStep::multiply_ik_inplace(int axis, Spectrum& buf) const {
+  derivative_symbol(axis, buf, buf);
 }
 
 void CudaStep::add(Spectrum& target, const Spectrum& source) {

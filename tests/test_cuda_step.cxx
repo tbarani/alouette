@@ -35,6 +35,8 @@ class Probe final : public StabilizedSemiImplicit {
   const auto& density(int a) const { return nloc_[a]; }
   const auto& explicit_term(int a) const { return nhat_[a]; }
   const auto& source(int a) const { return src_[a]; }
+  std::size_t flux_count() const { return flux_.size(); }
+  bool need_derivs() const { return need_derivs_; }
 };
 
 void require(bool ok, std::string_view what) {
