@@ -18,6 +18,9 @@
 
 namespace alouette {
 
+/// Primary memory location; ordinary Fields default to Host.
+enum class FieldResidency { Host, Cuda };
+
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
 }  // namespace detail
@@ -28,8 +31,7 @@ struct FieldImpl;  // opaque; defined in Field.cxx
  * Movable and deep-copyable. The element type is restricted to the two types
  * the FFT layer can carry, which is enforced by explicit instantiation in
  * Field.cxx rather than by a static assertion.
- * Storage is explicitly host-resident, including CUDA-capable builds; compiling
- * device support must not change legacy field ownership or pointer semantics.
+ * Legacy constructors remain host-resident, including CUDA-capable builds.
  *
  * \tparam T Element type: `double` or `std::complex<double>`.
  */
@@ -55,27 +57,51 @@ class Field {
    */
   Field(const std::string& name, int Nx, int Ny, int Nz);
 
+  /**
+   * \brief Allocate zero-initialized storage at the requested residency.
+   * \param name Label used for backend debugging output.
+   * \param Nx Extent along the fast axis.
+   * \param Ny Extent along the middle axis.
+   * \param Nz Extent along the slow axis.
+   * \param residency Primary memory location. CUDA currently supports real fields only.
+   * \throws std::invalid_argument On negative extents or unsupported residency.
+   */
+  Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency residency);
+
   ~Field();
 
-  /// Move construction: the source is left empty.
-  Field(Field&&) noexcept;
+  /// \brief Move construction: the source is left empty.
+  /// \param other The field to move from.
+  Field(Field&& other) noexcept;
   /**
    * \brief Move assignment: the source is left empty.
+   * \param other The field to move from.
    * \return `*this`.
    */
-  Field& operator=(Field&&) noexcept;
+  Field& operator=(Field&& other) noexcept;
 
   /**
    * \brief Deep copy: the destination gets its own storage.
    * \param other The field to copy.
    */
-  Field(const Field&);
+  Field(const Field& other);
   /**
    * \brief Deep copy: the destination gets its own storage.
    * \param other The field to copy.
    * \return `*this`.
    */
-  Field& operator=(const Field&);
+  Field& operator=(const Field& other);
+
+  /// \return The primary memory location (Host for a moved-from field).
+  FieldResidency residency() const noexcept;
+
+  /**
+   * \brief Synchronously copy into existing storage without reallocating either field.
+   * \param other Source field with the same local shape; residency may differ.
+   * \throws std::invalid_argument On a shape mismatch.
+   * \throws std::logic_error If either field is moved from.
+   */
+  void copy_from(const Field& other);
 
   /**
    * \brief Element access on host storage, 2D form.
@@ -108,9 +134,9 @@ class Field {
   /// \copydoc host(int,int,int)
   const T& host(int i, int j, int k) const;
 
-   /// Synchronization compatibility hook; current host storage needs no copy.
+   /// Legacy synchronization hook; no-op for Host, refuses CUDA.
   void sync_host();
-   /// Synchronization compatibility hook; does not migrate storage to CUDA.
+   /// Legacy synchronization hook; no-op for Host, refuses CUDA.
   void sync_device();
 
   /**
@@ -122,11 +148,12 @@ class Field {
   int extent(int dim) const;
 
   /**
-   * \brief Raw contiguous storage.
+   * \brief Raw contiguous host storage.
    *
    * \warning Implementation detail: use only for FFT plumbing and I/O inside
-   *          `alouette::*`. Current ordinary Fields always own host memory.
+   *          `alouette::*`. Use explicit copies for CUDA fields.
    * \return Pointer to the first element.
+   * \throws std::logic_error On CUDA residency or a moved-from field.
    */
   T* data();
   /// \copydoc data()
@@ -135,14 +162,11 @@ class Field {
   /**
    * \brief Raw contiguous storage, restricted to host-side consumers.
    *
-   * This is the safe, host-mirror-only counterpart of data(). It applies the
-   * same refusal host() does (`check_host_accessible`), so it can never hand
-   * out a device pointer. The M8 Python binding uses it for live zero-copy
-   * views. CUDA-capable builds retain host storage by default; a future
-   * explicit device residency must preserve this accessor's refusal contract.
+   * Like data(), this applies the same refusal as host(), so it never hands
+   * out a device pointer. The M8 Python binding uses it for live zero-copy views.
    *
    * \return Pointer to the first element, valid on the host.
-   * \throws std::logic_error If the storage is not host-accessible.
+   * \throws std::logic_error On CUDA residency or a moved-from field.
    * \see tests/test_field_contract.cxx (ctest `field.access_contract`)
    *      for the check on this contract.
    */
@@ -196,10 +220,7 @@ class Field {
   /// tested, which is the whole reason the hazard survived this long.
   void require_2d() const;
 
-  /// Refuses to hand out a host reference to storage that is not host memory.
-  ///
-  /// On this CPU build it never fires; on a device build it turns what would be
-  /// a device-pointer dereference on the host into a clear error.
+   /// Refuses CUDA and moved-from storage.
   void check_host_accessible() const;
 
   int Nx_{0};

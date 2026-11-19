@@ -26,7 +26,13 @@ add_test(NAME gpu.configure_contract
           ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_contract.py
           ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(gpu.configure_contract PROPERTIES TIMEOUT 60)
+add_executable(test_gpu_field_storage test_gpu_field_storage.cxx)
+target_link_libraries(test_gpu_field_storage PRIVATE alouette_core)
+add_test(NAME field.residency COMMAND test_gpu_field_storage)
+set_tests_properties(field.residency PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 if(ALOUETTE_WITH_GPU)
+  set_tests_properties(field.residency PROPERTIES LABELS gpu RESOURCE_LOCK alouette_gpu)
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
   # nvcc makes the toolkit directory an implicit link directory, so CMake may

@@ -16,6 +16,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace alouette {
@@ -51,22 +52,7 @@ std::size_t field_live_allocations() noexcept {
 }
 
 /**
- * \brief Opaque backing store for Field: a type-erased view plus the two facts
- *        the accessors need.
- *
- * `host_accessible` is the MEMORY SPACE's answer, not ours: on a CPU build the
- * view lives in host memory and `host()` is a direct reference; on a device
- * build it does not, and `host()` must refuse rather than dereference device
- * memory.
- *
- * The constructor/destructor maintain the process-wide allocation counters.
- * They live here, not on Field, so a move (which transfers the unique_ptr)
- * does not count as a new allocation and a deep copy (which creates a new
- * FieldImpl) does.
- *
- * (This struct used to store Nx/Ny/Nz as well, duplicating Field's own extents.
- * They were written and never read -- state that could only ever drift -- so
- * they are gone.)
+ * \brief Opaque backing store; one logical allocation regardless of residency.
  */
 struct FieldImpl {
   FieldImpl() noexcept { count_field_allocation(); }
@@ -74,31 +60,23 @@ struct FieldImpl {
   FieldImpl(const FieldImpl&) = delete;
   FieldImpl& operator=(const FieldImpl&) = delete;
 
-  void* ptr{nullptr};            ///< First element of the view (device memory
-                                 ///< on a device build).
-  std::shared_ptr<void> owner;   ///< Keeps the Kokkos view alive.
-  bool host_accessible{true};    ///< May the host dereference `ptr` directly?
+  FieldResidency residency{FieldResidency::Host};  ///< Primary memory location.
+  void* ptr{nullptr};            ///< Host pointer only, never a device pointer.
+  std::shared_ptr<void> owner;   ///< Keeps the Host view alive.
+#ifdef ALOUETTE_HAVE_GPU
+  Kokkos::View<double*, Kokkos::CudaSpace> real_device;
+#endif
 };
 
 namespace {
 
-// Ordinary public Fields are host-resident irrespective of compiled device
-// capability. Device storage will require explicit residency selection.
 // A flat View makes the x-fastest offset independent of backend layout defaults.
 template <typename T>
 struct ViewFor {
   using view_type = Kokkos::View<T*, Kokkos::HostSpace>;
 
-  // True when the host may dereference the backing store directly.
-  static constexpr bool host_accessible =
-      Kokkos::SpaceAccessibility<Kokkos::HostSpace,
-                                 typename view_type::memory_space>::accessible;
-
   static void* make(std::shared_ptr<void>& owner, const std::string& name,
-                    int Nx, int Ny, int Nz) {
-    const auto count = static_cast<std::size_t>(Nx) *
-                       static_cast<std::size_t>(Ny) *
-                       static_cast<std::size_t>(Nz);
+                    std::size_t count) {
     // Host complex storage owns actual std::complex objects, rather than
     // aliasing Kokkos::complex objects through a different pointer type.
     auto v = std::make_shared<view_type>(name, count);
@@ -136,11 +114,34 @@ Field<T>::Field(const std::string& name, int Nx, int Ny)
 
 template <typename T>
 Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz)
+    : Field(name, Nx, Ny, Nz, FieldResidency::Host) {}
+
+template <typename T>
+Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency residency)
     : Nx_(Nx), Ny_(Ny), Nz_(Nz) {
   detail::check_extents(Nx, Ny, Nz);
-  impl_ = std::make_unique<detail::FieldImpl>();
-  impl_->host_accessible = detail::ViewFor<T>::host_accessible;
-  impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, Nx, Ny, Nz);
+  if (residency == FieldResidency::Host) {
+    impl_ = std::make_unique<detail::FieldImpl>();
+    impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, size());
+    return;
+  }
+  if (residency != FieldResidency::Cuda) {
+    throw std::invalid_argument("Field: unknown residency");
+  }
+#ifdef ALOUETTE_HAVE_GPU
+  if constexpr (std::is_same_v<T, double>) {
+    if (!Kokkos::is_initialized()) {
+      throw std::logic_error("Field: initialize Runtime before allocating CUDA storage");
+    }
+    impl_ = std::make_unique<detail::FieldImpl>();
+    impl_->real_device = decltype(impl_->real_device)(name, size());
+    impl_->residency = residency;
+  } else {
+    throw std::invalid_argument("Field: CUDA complex storage is not supported yet");
+  }
+#else
+  throw std::invalid_argument("Field: CUDA residency requires ALOUETTE_WITH_GPU=ON");
+#endif
 }
 
 template <typename T>
@@ -157,23 +158,25 @@ std::size_t Field<T>::live_allocations() {
 }
 
 template <typename T>
-Field<T>::Field(Field&&) noexcept = default;
+Field<T>::Field(Field&& other) noexcept
+    : Nx_(std::exchange(other.Nx_, 0)), Ny_(std::exchange(other.Ny_, 0)),
+      Nz_(std::exchange(other.Nz_, 1)), impl_(std::move(other.impl_)) {}
 
 template <typename T>
-Field<T>& Field<T>::operator=(Field&&) noexcept = default;
+Field<T>& Field<T>::operator=(Field&& other) noexcept {
+  if (this != &other) {
+    impl_ = std::move(other.impl_);
+    Nx_ = std::exchange(other.Nx_, 0);
+    Ny_ = std::exchange(other.Ny_, 0);
+    Nz_ = std::exchange(other.Nz_, 1);
+  }
+  return *this;
+}
 
 template <typename T>
 Field<T>::Field(const Field& other)
-    : Nx_(other.Nx_), Ny_(other.Ny_), Nz_(other.Nz_) {
-  impl_ = std::make_unique<detail::FieldImpl>();
-  impl_->host_accessible = detail::ViewFor<T>::host_accessible;
-  impl_->ptr =
-      detail::ViewFor<T>::make(impl_->owner, "field_copy", Nx_, Ny_, Nz_);
-  const std::size_t n =
-      static_cast<std::size_t>(Nx_) * static_cast<std::size_t>(Ny_) *
-      static_cast<std::size_t>(Nz_);
-  std::copy_n(static_cast<const T*>(other.impl_->ptr), n,
-              static_cast<T*>(impl_->ptr));
+    : Field("field_copy", other.Nx_, other.Ny_, other.Nz_, other.residency()) {
+  copy_from(other);
 }
 
 template <typename T>
@@ -186,16 +189,55 @@ Field<T>& Field<T>::operator=(const Field& other) {
   return *this;
 }
 
+template <typename T>
+FieldResidency Field<T>::residency() const noexcept {
+  return impl_ ? impl_->residency : FieldResidency::Host;
+}
+
+template <typename T>
+void Field<T>::copy_from(const Field& other) {
+  if (!impl_ || !other.impl_) {
+    throw std::logic_error("Field::copy_from: moved-from field");
+  }
+  if (shape3() != other.shape3()) {
+    throw std::invalid_argument("Field::copy_from: local shapes differ");
+  }
+  if (this == &other || size() == 0) return;
+  const bool dst_host = residency() == FieldResidency::Host;
+  const bool src_host = other.residency() == FieldResidency::Host;
+  if (dst_host && src_host) {
+    std::copy_n(other.data(), size(), data());
+    return;
+  }
+#ifdef ALOUETTE_HAVE_GPU
+  if constexpr (std::is_same_v<T, double>) {
+    using Host = Kokkos::View<double*, Kokkos::HostSpace,
+                              Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    using ConstHost = Kokkos::View<const double*, Kokkos::HostSpace,
+                                   Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    if (dst_host) {
+      Kokkos::deep_copy(Host(data(), size()), other.impl_->real_device);
+    } else if (src_host) {
+      Kokkos::deep_copy(impl_->real_device, ConstHost(other.data(), size()));
+    } else {
+      Kokkos::deep_copy(impl_->real_device, other.impl_->real_device);
+    }
+    return;
+  }
+#endif
+  throw std::logic_error("Field::copy_from: unsupported CUDA storage");
+}
+
 // Guards. Both are cheap (a predictable branch) and both exist because the
 // failure they prevent is SILENT: a wrong element, or a device pointer
 // dereferenced on the host.
 template <typename T>
 void Field<T>::check_host_accessible() const {
-  if (!impl_->host_accessible) {
-    throw std::logic_error(
-        "Field::host(): the backing store is not host-accessible, so it cannot "
-        "be read on the host. There is no host mirror yet -- see the "
-        "host/device contract in Field.h.");
+  if (!impl_) {
+    throw std::logic_error("Field: moved-from field has no storage");
+  }
+  if (residency() != FieldResidency::Host) {
+    throw std::logic_error("Field: CUDA storage is not host-accessible; use an explicit copy");
   }
 }
 
@@ -237,12 +279,11 @@ const T& Field<T>::host(int i, int j, int k) const {
                                                                    j, k)];
 }
 
-// M0 CPU build: the backing store is host memory, so these are no-ops.
 template <typename T>
-void Field<T>::sync_host() {}
+void Field<T>::sync_host() { check_host_accessible(); }
 
 template <typename T>
-void Field<T>::sync_device() {}
+void Field<T>::sync_device() { check_host_accessible(); }
 
 template <typename T>
 int Field<T>::extent(int dim) const {
@@ -260,11 +301,13 @@ int Field<T>::extent(int dim) const {
 
 template <typename T>
 T* Field<T>::data() {
+  check_host_accessible();
   return static_cast<T*>(impl_->ptr);
 }
 
 template <typename T>
 const T* Field<T>::data() const {
+  check_host_accessible();
   return static_cast<const T*>(impl_->ptr);
 }
 
@@ -274,13 +317,11 @@ const T* Field<T>::data() const {
 // zero-copy numpy view from reading device memory once M7 lands.
 template <typename T>
 T* Field<T>::host_data() {
-  check_host_accessible();
   return data();
 }
 
 template <typename T>
 const T* Field<T>::host_data() const {
-  check_host_accessible();
   return data();
 }
 
