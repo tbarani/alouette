@@ -40,6 +40,12 @@ if(ALOUETTE_WITH_GPU)
   set_tests_properties(gpu.fft_complex_storage PROPERTIES
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  add_executable(test_cuda_fft test_cuda_fft.cxx)
+  target_link_libraries(test_cuda_fft PRIVATE alouette_core)
+  add_test(NAME gpu.fft_field_contract COMMAND test_cuda_fft)
+  set_tests_properties(gpu.fft_field_contract PROPERTIES
+    TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
   # nvcc makes the toolkit directory an implicit link directory, so CMake may
@@ -213,6 +219,14 @@ target_link_libraries(test_m2_np_invariance PRIVATE alouette_core)
 add_dependencies(test_m2_np_invariance alouette_core)
 if(MPIEXEC_EXECUTABLE)
   set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" -x OMP_NUM_THREADS=1)
+  if(ALOUETTE_WITH_GPU)
+    # Shared-GPU initialization only; neither rank may construct a plan.
+    add_test(NAME gpu.fft_refuses_mpi
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_fft> --refuse-mpi)
+    set_tests_properties(gpu.fft_refuses_mpi PROPERTIES
+      TIMEOUT 60 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)
   set_tests_properties(models.physics_identity_np2 PROPERTIES TIMEOUT 90 LABELS mpi)

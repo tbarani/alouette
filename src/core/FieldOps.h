@@ -11,6 +11,9 @@
 
 #ifdef ALOUETTE_HAVE_GPU
 #include <Kokkos_Core.hpp>
+#include <cufft.h>
+
+namespace alouette { class CudaFft; }
 
 namespace alouette::detail {
 
@@ -40,9 +43,15 @@ class FieldOps {
   static double sum_squares(const Field<double>& field);
 
  private:
+  friend class ::alouette::CudaFft;
   using View = Kokkos::View<double*, Kokkos::CudaSpace>;
+  using ComplexView = Kokkos::View<cufftDoubleComplex*, Kokkos::CudaSpace>;
+  static void check(const Field<double>& field);
+  static void check(const Field<std::complex<double>>& field);
   static View view(const Field<double>& field, bool preserve);
+  static ComplexView view(const Field<std::complex<double>>& field, bool preserve);
   static void device_written(Field<double>& field) noexcept;
+  static void device_written(Field<std::complex<double>>& field) noexcept;
 };
 
 }  // namespace alouette::detail

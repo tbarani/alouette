@@ -226,14 +226,33 @@ void check_extents(int Nx, int Ny, int Nz) {
 }  // namespace detail
 
 #ifdef ALOUETTE_HAVE_GPU
+void detail::FieldOps::check(const Field<double>& field) {
+  field.require_cuda_staging();
+}
+
+void detail::FieldOps::check(const Field<std::complex<double>>& field) {
+  field.require_cuda_staging();
+}
+
 detail::FieldOps::View detail::FieldOps::view(const Field<double>& field, bool preserve) {
   auto& storage = field.impl_->cuda<double>();
   if (preserve) storage.ensure_device();
   return storage.device;
 }
 
+detail::FieldOps::ComplexView detail::FieldOps::view(
+    const Field<std::complex<double>>& field, bool preserve) {
+  auto& storage = field.impl_->cuda<std::complex<double>>();
+  if (preserve) storage.ensure_device();
+  return storage.device;
+}
+
 void detail::FieldOps::device_written(Field<double>& field) noexcept {
   field.impl_->cuda<double>().current = Current::Device;
+}
+
+void detail::FieldOps::device_written(Field<std::complex<double>>& field) noexcept {
+  field.impl_->cuda<std::complex<double>>().current = Current::Device;
 }
 #endif
 
