@@ -53,6 +53,7 @@ _ALOUETTE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # The build directory: first argument, else ALOUETTE_BUILD_DIR, else `build`.
 _ALOUETTE_BUILD="${1:-${ALOUETTE_BUILD_DIR:-build}}"
+[[ "$_ALOUETTE_BUILD" = /* ]] || _ALOUETTE_BUILD="${_ALOUETTE_ROOT}/${_ALOUETTE_BUILD}"
 
 # --- locate spack -----------------------------------------------------------
 _ALOUETTE_SPACK_BIN=""
@@ -94,7 +95,7 @@ unset _ALOUETTE_ACT
 export CMAKE_PREFIX_PATH="${_ALOUETTE_ROOT}/.spack-env/view${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}"
 
 # --- the built Python module (M8): `import alouette` from anywhere ----------
-export PYTHONPATH="${_ALOUETTE_ROOT}/${_ALOUETTE_BUILD}/python${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="${_ALOUETTE_BUILD}/python${PYTHONPATH:+:${PYTHONPATH}}"
 
 # --- OMP_NUM_THREADS: default 1 only when the caller did not choose ---------
 _ALOUETTE_OMP_NOTE=""
@@ -108,9 +109,9 @@ if [ ! -e "${_ALOUETTE_ROOT}/.spack-env/view" ]; then
   echo "envAlouette: WARNING: ${_ALOUETTE_ROOT}/.spack-env/view is missing;" >&2
   echo "  install the environment first:  cd ${_ALOUETTE_ROOT} && spack install" >&2
 fi
-if [ ! -d "${_ALOUETTE_ROOT}/${_ALOUETTE_BUILD}" ]; then
+if [ ! -d "${_ALOUETTE_BUILD}" ]; then
   echo "envAlouette: note: '${_ALOUETTE_BUILD}' is not configured yet -- configure with:" >&2
-  echo "  cmake -S \"${_ALOUETTE_ROOT}\" -B \"${_ALOUETTE_ROOT}/${_ALOUETTE_BUILD}\" -DCMAKE_BUILD_TYPE=Release" >&2
+  echo "  cmake -S \"${_ALOUETTE_ROOT}\" -B \"${_ALOUETTE_BUILD}\" -DCMAKE_BUILD_TYPE=Release" >&2
 fi
 echo "envAlouette: ready -- root ${_ALOUETTE_ROOT}, build '${_ALOUETTE_BUILD}', $(python3 --version 2>/dev/null || echo 'python3 not found')${_ALOUETTE_OMP_NOTE}"
 

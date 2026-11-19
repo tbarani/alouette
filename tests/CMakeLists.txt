@@ -21,6 +21,11 @@ add_test(NAME gpu.configure_refusal
           ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_refusal.py
           ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(gpu.configure_refusal PROPERTIES TIMEOUT 120)
+add_test(NAME gpu.configure_contract
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+          ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_contract.py
+          ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(gpu.configure_contract PROPERTIES TIMEOUT 60)
 if(ALOUETTE_WITH_GPU)
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)

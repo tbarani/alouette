@@ -2,7 +2,7 @@
 
 **Branch:** `feature/m7-gpu`  
 **Starting commit:** `45e4102a0ba67fa98976f286df8606ce0c6fc2d8`  
-**Status:** partial G0, not a GPU solver release or a closed baseline.
+**Status:** G0 passed; no GPU solver validation. The exit record is below.
 
 The existing draft `DESIGN_M7_GPU.md`, its index entry and M7 status amendment
 were present before the implementation branch was created. No user work was
@@ -136,7 +136,7 @@ negative experiment. This establishes the CUDA-enabled dependency runtime's
 visible-device requirement even with alouette's GPU option OFF; it does not
 establish CUDA-independent Host deployment.
 
-## Open gates
+## Open gates at the initial qualification
 
 - Complete Host build succeeded, including Python, after the two compiler/link
   fixes. First serial phase: 192/193 passed; the only failure was missing Doxygen
@@ -188,3 +188,57 @@ Remaining permission blockers in this session: reading `configureAlouette.sh`
 was denied, as was creating `/tmp/opencode/alouette-cpu-g0/spack.yaml`.
 Neither operation was bypassed. Script semantics and the CPU-only dependency
 matrix remain unverified. G0 is still open; G1 has not started.
+
+## Full host baseline and configure-wrapper contract
+
+The restarted two-phase run completed at `d63539a`, using CUDA-enabled
+dependencies with `ALOUETTE_WITH_GPU=OFF`: **311/311 passed** (195/195
+non-MPI-labelled in 239.18 s, 116/116 MPI-labelled in 1174.45 s).
+`build/m7-g0-suite.log` is the build-tree log. This establishes the Host
+regression baseline, not a CUDA-independent deployment.
+
+Once script access became available, the wrapper was updated to handle
+`--help` before Spack activation, refuse unknown switches and duplicate
+directories, resolve both absolute and repository-relative paths, and pass
+Python ON/OFF explicitly. Wrapper-owned settings win over forwarded CMake
+definitions. A cached incompatible compiler is refused before activation,
+without rewriting or deleting the build tree. The new `gpu.configure_contract`
+fixture passed directly with stubbed activation and CMake; real configuration
+and CPU-only dependency checks are separate from that fixture.
+
+The real wrapper successfully reconfigured `build/` (GPU option OFF) and
+`build-gpu/` (`--gpu`) on the CUDA-enabled dependency stack using absolute
+paths. In `build-gpu`, `gpu.configure_contract`, `gpu.configure_refusal`,
+`gpu.runtime_smoke`, `gpu.host_default` and `docs.doxygen_clean` passed
+**5/5** in 4.80 s. The real wrapper also refused `./configureAlouette.sh
+"$PWD/build" --gpu` with exit 2 and reported the cached `/usr/bin/c++`
+compiler. The two CPU-only dependency legs are still pending.
+
+The first isolated Spack install completed but did **not** qualify as
+CUDA-independent: `openmpi~cuda` resolved `hwloc+cuda`, which introduced the
+CUDA toolkit transitively. The named test environment is being reconcretized
+with an explicit `hwloc~cuda` root constraint. No repository dependency
+specification was changed for this experiment.
+
+## G0 exit record
+
+The isolated `alouette-cpu-g0` environment rebuilt with `hwloc~cuda`;
+`spack -e alouette-cpu-g0 find -c -d --format '{name}'` contained no `cuda`.
+The final Spack hashes were `7and3bl` (hwloc), `kyhebi6` (OpenMPI), `3tgfeze`
+(HDF5), `lvbibis` (FFTW), `72jq3kh` (heFFTe) and `khn5zrr` (Kokkos).
+The CPU-only legs used fresh CMake trees under
+`/tmp/opencode/alouette-cpu-g0/matrix.Nu6TqY`, with the CPU Spack view as
+`CMAKE_PREFIX_PATH` and first on `PATH`, Python and MGIS disabled, and both
+`LD_LIBRARY_PATH` and `PYTHONPATH` unset.
+
+| Dependencies | GPU option | Result |
+|---|---|---|
+| CUDA-enabled | OFF | Wrapper configured `build/`; full Host baseline 311/311 at `d63539a`, before the additional wrapper contract test. |
+| CUDA-enabled | ON | Wrapper configured `build-gpu/`; targeted configure, runtime, host-default and Doxygen checks 5/5. |
+| CUDA-free | OFF | Configured with `CMAKE_DISABLE_FIND_PACKAGE_CUDAToolkit=TRUE`. Built `test_gpu_host_default` and `test_field_contract`; `ldd` on the host-default executable showed no CUDA, cuFFT or unresolved libraries. With `CUDA_VISIBLE_DEVICES=''`, both runtime tests and both configure tests passed (4/4, 1.98 s). |
+| CUDA-free | ON | Configuration refused as expected: “the Kokkos found via CMAKE_PREFIX_PATH has no CUDA backend enabled.” |
+
+This closes the G0 configure matrix, wrapper contract, runtime smoke,
+host-default check, and complete Host baseline. The CUDA-free run was targeted,
+not a second full suite. G1 device storage, sanitizer qualification, device
+mapping and all GPU solver physics and performance validation remain separate.
