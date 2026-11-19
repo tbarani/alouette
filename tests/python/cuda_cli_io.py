@@ -209,8 +209,9 @@ def refusal(cli, root, launcher, compiled):
             if launcher:
                 check("requires a visible CUDA device", [*base, "--execution", "cuda"], hidden,
                       [launcher, "-np", "2"])
-            check("unsupported model", ["--model", str(root / "free_energies" / "gp_varmob.json"),
-                                       "--execution", "cuda"])
+            unknown = Path(tmp) / "unknown_model.json"
+            unknown.write_text(json.dumps({"name": "not_a_declared_model"}))
+            check("unknown model name", ["--model", str(unknown), "--execution", "cuda"])
     print("PASS runtime-free help and refusal before output")
 
 

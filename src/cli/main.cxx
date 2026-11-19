@@ -495,13 +495,19 @@ int main(int argc, char** argv) {
 
     std::string name;
     std::unique_ptr<alouette::Model> model;
-    alouette::core::collective_guard(alouette::Runtime::mpi_comm(),
-                                     "phase_field_run physics validation", [&] {
-      name = spec.value("name", "");
-      model = make_model(name);
-      if (!model) throw std::invalid_argument("unknown model name " + name);
-      alouette::validate_physics_definition(*model, spec.dump());
-    });
+    try {
+      alouette::core::collective_guard(alouette::Runtime::mpi_comm(),
+                                       "phase_field_run physics validation", [&] {
+        name = spec.value("name", "");
+        model = make_model(name);
+        if (!model) throw std::invalid_argument("unknown model name " + name);
+        alouette::validate_physics_definition(*model, spec.dump());
+      });
+    } catch (const std::runtime_error& e) {
+      // A usage/configuration refusal stays a usage error (exit 2), even after
+      // the coordinated reduction rethrows it as a runtime_error.
+      throw std::invalid_argument(e.what());
+    }
 
     // Grid: from the JSON "grid" object, else defaults.
     int Nx = 64, Ny = 64, Nz = 1;

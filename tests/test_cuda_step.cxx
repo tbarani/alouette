@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/models/ThermalPhaseField.h"
 #include "free_energy_registry.h"
 
 #include <algorithm>
@@ -37,6 +38,10 @@ class Probe final : public StabilizedSemiImplicit {
   const auto& source(int a) const { return src_[a]; }
   std::size_t flux_count() const { return flux_.size(); }
   bool need_derivs() const { return need_derivs_; }
+  const auto& flux(int b) const { return flux_[static_cast<std::size_t>(b)]; }
+  const auto& gradient(int a, int c) const {
+    return grad_[static_cast<std::size_t>(a) * derivs_.dim + c];
+  }
 };
 
 void require(bool ok, std::string_view what) {
@@ -45,6 +50,7 @@ void require(bool ok, std::string_view what) {
 
 struct Errors {
   double uhat{}, band{}, density{}, nhat{}, source{}, output{}, mass{}, energy{};
+  double flux{}, grad{}, zero_mode{};
 };
 
 template <class T>
@@ -161,6 +167,31 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
 
   host.prepare(kStageTime);
   no_bulk_transfers([&] { device.prepare(kStageTime); });
+  if (host.flux_count() != 0) {
+    for (int a = 0; a < model->n_fields(); ++a)
+      for (int c = 0; c < 2; ++c)
+        worst.grad = std::max(worst.grad, compare(host.gradient(a, c), device.gradient(a, c), "gradient"));
+    for (std::size_t b = 0; b < host.flux_count(); ++b) {
+      worst.flux = std::max(worst.flux, compare(host.flux(static_cast<int>(b)),
+                                                 device.flux(static_cast<int>(b)), "flux"));
+    }
+  }
+  // Structural conservation (audit F02): the flux divergence's global k = 0
+  // coefficient is exactly zero, so for a source-free model every field whose
+  // density also vanishes at k = 0 keeps a zero zero-mode in Nhat.
+  if (host.flux_count() != 0 && !model->has_source()) {
+    for (int a = 0; a < model->n_fields(); ++a) {
+      // Only the fields that opt into the flux hook: an Allen-Cahn force has a
+      // nonzero mean by design, so its zero mode is not required to vanish.
+      if (!model->has_flux(a)) continue;
+      auto& hat = const_cast<Probe&>(device).explicit_term(a);
+      Field<std::complex<double>> readback("nhat0", hat.extent(0), hat.extent(1), hat.extent(2));
+      readback.copy_from(hat);
+      const double magnitude = std::abs(readback.host(0, 0, 0));
+      require(magnitude < 1e-15, "flux divergence moved the global zero mode");
+      worst.zero_mode = std::max(worst.zero_mode, magnitude);
+    }
+  }
   for (int a = 0; a < model->n_fields(); ++a) {
     worst.uhat = std::max(worst.uhat, compare(host.transformed(a), device.transformed(a), "uhat"));
     worst.band = std::max(worst.band, compare(host.band(a), device.band(a), "band-limited state"));
@@ -229,9 +260,9 @@ void must_refuse(Fn run, std::string_view reason) {
 
 void check_refusals_and_nonfinite() {
   const SpectralGrid grid(12, 9, 6.0, 5.0);
-  const auto gp = generated::make_model("gp_varmob");
+  const alouette::ThermalPhaseField gp;
   must_refuse<std::invalid_argument>([&] {
-    Probe solver(grid, *gp, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
+    Probe solver(grid, gp, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   }, "unsupported model");
   const auto ch = generated::make_model("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
@@ -270,13 +301,16 @@ int main(int argc, char** argv) {
       check_step({9,11,nz}, fft, "mms_ac", false, true, errors);
       check_step({12,9,nz}, fft, "grain_growth", false, true, errors);
       check_step({12,9,nz}, fft, "gp_fixture", false, true, errors);
+      check_step({12,9,nz}, fft, "gp_varmob", false, true, errors);
     }
     if (nz == 1) check_refusals_and_nonfinite();
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
               << " uhat=" << errors.uhat << " band=" << errors.band
               << " density=" << errors.density << " nhat=" << errors.nhat
               << " source=" << errors.source << " output=" << errors.output
-              << " mass=" << errors.mass << " energy=" << errors.energy << '\n';
+              << " mass=" << errors.mass << " energy=" << errors.energy
+              << " flux=" << errors.flux << " grad=" << errors.grad
+              << " zero_mode=" << errors.zero_mode << '\n';
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     status = 1;

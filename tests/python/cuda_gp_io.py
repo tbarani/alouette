@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 ## \file
-# \brief Verify CUDA grand-potential CLI frames, recovered mu, and restart.
+# \brief Verify CUDA grand-potential frames, recovered mu, restart and trajectory.
 # \author Tommaso Barani
 
 import argparse
@@ -15,6 +15,9 @@ import xml.etree.ElementTree as ET
 
 DT = 0.02
 STEPS = 4
+SHORT_STEPS = 6
+TOL = 1e-10
+MODELS = ("gp_fixture", "gp_varmob")
 CA, CB, CHI_A, CHI_B = 0.62, 0.08, 0.8, 1.2
 
 
@@ -23,13 +26,17 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def run(args, out, ckpt, execution, restart=None, steps=STEPS):
-    command = [args.cli, "phase_field_run", "--model", str(args.model), "--steps", str(steps),
-               "--dt", str(DT), "--out", str(out), "--fft", args.fft,
-               "--snapshot-every", "2", "--checkpoint", str(ckpt), "--execution", execution]
+def command(cli, model, out, ckpt, execution, fft, steps, restart=None):
+    args = [cli, "phase_field_run", "--model", str(model), "--steps", str(steps),
+            "--dt", str(DT), "--out", str(out), "--fft", fft,
+            "--snapshot-every", "2", "--checkpoint", str(ckpt), "--execution", execution]
     if restart:
-        command += ["--restart", str(restart)]
-    proc = subprocess.run(command, text=True, capture_output=True, timeout=120)
+        args += ["--restart", str(restart)]
+    return args
+
+
+def run(args):
+    proc = subprocess.run(args, text=True, capture_output=True, timeout=120)
     require(proc.returncode == 0, f"failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
     return proc
 
@@ -41,23 +48,38 @@ def main():
     parser.add_argument("--dimension", type=int, choices=(2, 3), default=2)
     parser.add_argument("--fft", choices=("r2c", "c2c"), default="r2c")
     args = parser.parse_args()
-    spec = json.loads((args.root / "free_energies" / "gp_fixture.json").read_text())
     nz = 1 if args.dimension == 2 else 4
-    spec["grid"] = {"Nx": 24, "Ny": 18, "Nz": nz, "Lx": 6.0, "Ly": 5.0, "Lz": 3.0 if nz > 1 else 1.0}
     with tempfile.TemporaryDirectory(prefix="g8_gp_", dir=Path.cwd()) as tmp:
         work = Path(tmp)
-        args.model = work / "gp.json"
-        args.model.write_text(json.dumps(spec))
-        run(args, work / "cuda", work / "cuda.h5", "cuda")
-        run(args, work / "host_exact", work / "host_exact.h5", "host", restart=work / "cuda.h5", steps=0)
-        run(args, work / "cuda_exact", work / "cuda_exact.h5", "cuda", restart=work / "cuda.h5", steps=0)
+        models = {}
+        for name in MODELS:
+            spec = json.loads((args.root / "free_energies" / f"{name}.json").read_text())
+            spec["grid"] = {"Nx": 24, "Ny": 18, "Nz": nz, "Lx": 6.0, "Ly": 5.0,
+                            "Lz": 3.0 if nz > 1 else 1.0}
+            path = work / f"{name}.json"
+            path.write_text(json.dumps(spec))
+            models[name] = path
+            run(command(args.cli, path, work / f"{name}_cuda", work / f"{name}_cuda.h5",
+                        "cuda", args.fft, STEPS))
+            run(command(args.cli, path, work / f"{name}_host_exact",
+                        work / f"{name}_host_exact.h5", "host", args.fft, 0,
+                        restart=work / f"{name}_cuda.h5"))
+            run(command(args.cli, path, work / f"{name}_cuda_exact",
+                        work / f"{name}_cuda_exact.h5", "cuda", args.fft, 0,
+                        restart=work / f"{name}_cuda.h5"))
+            # Short trajectory: the same deterministic CLI initial condition on
+            # both executors, same clock, compared field by field.
+            run(command(args.cli, path, work / f"{name}_traj_cuda", work / f"{name}_traj_cuda.h5",
+                        "cuda", args.fft, SHORT_STEPS))
+            run(command(args.cli, path, work / f"{name}_traj_host", work / f"{name}_traj_host.h5",
+                        "host", args.fft, SHORT_STEPS))
         env = {k: v for k, v in os.environ.items()
                if k not in ("LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME")}
-        subprocess.run(["/usr/bin/python3", __file__, "verify", str(work), str(args.dimension)],
-                       env=env, check=True)
+        subprocess.run(["/usr/bin/python3", __file__, "verify", str(work), str(args.dimension),
+                        *MODELS], env=env, check=True)
 
 
-def verify(work, dimension):
+def verify(work, dimension, *models):
     import h5py
     import numpy as np
     import vtk
@@ -67,45 +89,55 @@ def verify(work, dimension):
     shape = (24, 18, nz)
 
     def read(label):
+        # A --steps 0 --restart run restores the stored clock and does not advance
+        # it, so the exact legs carry the checkpoint's time, not zero.
+        expected = SHORT_STEPS * DT if "_traj_" in label else STEPS * DT
         with h5py.File(work / f"{label}.h5", "r") as f:
             require(set(f) == {"u0", "u1"}, f"{label}: datasets {set(f)}")
             require(tuple(int(f.attrs[f"n{a}"]) for a in "xyz") == shape, f"{label}: shape")
-            require(abs(float(f.attrs["time"]) - STEPS * DT) < 1e-14,
-                    f"{label}: time {float(f.attrs['time'])}")
+            require(abs(float(f.attrs["time"]) - expected) < 1e-14, f"{label}: time")
             return np.stack([f["u0"][:], f["u1"][:]])
 
-    cuda = read("cuda")
-    require(read("host_exact").tobytes() == cuda.tobytes(), "Host restart changed CUDA GP bits")
-    require(read("cuda_exact").tobytes() == cuda.tobytes(), "CUDA GP restart changed bits")
-    print("PASS HDF5: GP checkpoint exact across Host and CUDA restarts")
-
-    out = work / "cuda"
-    entries = ET.parse(out / "gp_fixture.pvd").findall("./Collection/DataSet")
-    require(len(entries) == 2, "expected two frames")
+    worst_traj = 0.0
     worst_mu = 0.0
-    for entry in entries:
-        reader = vtk.vtkXMLImageDataReader()
-        reader.SetFileName(str(out / entry.get("file")))
-        reader.Update()
-        point = reader.GetOutput().GetPointData()
-        require(point.GetNumberOfArrays() == 3, "expected u0,u1,mu")
-        names = [point.GetArrayName(i) for i in range(3)]
-        require(names == ["u0", "u1", "mu"], names)
-        u0 = vtk_to_numpy(point.GetArray("u0"))
-        u1 = vtk_to_numpy(point.GetArray("u1"))
-        mu = vtk_to_numpy(point.GetArray("mu"))
-        h = u0 * u0 * (3 - 2 * u0)
-        c_eq = h * CA + (1 - h) * CB
-        chi = h * CHI_A + (1 - h) * CHI_B
-        expected = (u1 - c_eq) / chi
-        worst_mu = max(worst_mu, float(np.max(np.abs(mu - expected))))
-        require(worst_mu < 1e-12, f"frame mu wrong: {worst_mu:.3e}")
-        require(np.isfinite(mu).all(), "nonfinite mu")
-    print(f"PASS real VTK: two GP frames carry u0,u1,mu; max mu formula error {worst_mu:.3e}")
+    for name in models:
+        cuda = read(f"{name}_cuda")
+        require(read(f"{name}_host_exact").tobytes() == cuda.tobytes(),
+                f"{name}: Host restart changed CUDA bits")
+        require(read(f"{name}_cuda_exact").tobytes() == cuda.tobytes(),
+                f"{name}: CUDA restart changed bits")
+        error = float(np.max(np.abs(read(f"{name}_traj_cuda") -
+                                    read(f"{name}_traj_host"))))
+        require(error < TOL, f"{name}: short trajectory differs by {error:.3e}")
+        worst_traj = max(worst_traj, error)
+
+        out = work / f"{name}_cuda"
+        entries = ET.parse(out / f"{name}.pvd").findall("./Collection/DataSet")
+        require(len(entries) == 2, f"{name}: expected two frames")
+        for entry in entries:
+            reader = vtk.vtkXMLImageDataReader()
+            reader.SetFileName(str(out / entry.get("file")))
+            reader.Update()
+            point = reader.GetOutput().GetPointData()
+            names = [point.GetArrayName(i) for i in range(point.GetNumberOfArrays())]
+            require(names == ["u0", "u1", "mu"], f"{name}: arrays {names}")
+            u0 = vtk_to_numpy(point.GetArray("u0"))
+            u1 = vtk_to_numpy(point.GetArray("u1"))
+            mu = vtk_to_numpy(point.GetArray("mu"))
+            h = u0 * u0 * (3 - 2 * u0)
+            expected = (u1 - (h * CA + (1 - h) * CB)) / (h * CHI_A + (1 - h) * CHI_B)
+            frame = float(np.max(np.abs(mu - expected)))
+            require(frame < 1e-12, f"{name}: frame mu error {frame:.3e}")
+            require(np.isfinite(mu).all(), f"{name}: nonfinite mu")
+            worst_mu = max(worst_mu, frame)
+    print(f"PASS HDF5: {len(models)} GP model(s) restart bit-exactly on Host and CUDA")
+    print(f"PASS trajectory: Host-vs-CUDA field error {worst_traj:.3e} "
+          f"(constant and variable mobility, {SHORT_STEPS} steps)")
+    print(f"PASS real VTK: every GP frame carries u0,u1,mu; max mu error {worst_mu:.3e}")
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "verify":
-        verify(Path(sys.argv[2]), sys.argv[3])
+        verify(Path(sys.argv[2]), sys.argv[3], *sys.argv[4:])
     else:
         main()

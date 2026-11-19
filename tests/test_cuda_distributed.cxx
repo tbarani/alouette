@@ -11,6 +11,7 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/CudaFft.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/models/ThermalPhaseField.h"
 #include "free_energy_registry.h"
 
 #include <mpi.h>
@@ -223,11 +224,11 @@ void check_collective_failures(int np) {
   void* comm = Runtime::mpi_comm();
   const SpectralGrid good(24, 12, 8.0, 6.0);
   const auto ch = generated::make_model("spinodal_ch");
-  const auto gp = generated::make_model("gp_varmob");
+  const alouette::ThermalPhaseField gp;
   // One rank only has the unsupported model: the refusal must be identical on
   // every rank before any rank enters the next collective FFT.
   must_refuse<std::runtime_error>([&] {
-    StabilizedSemiImplicit s(good, rank == np - 1 ? *gp : *ch, kDt, comm,
+    StabilizedSemiImplicit s(good, rank == np - 1 ? static_cast<const alouette::Model&>(gp) : *ch, kDt, comm,
                               FftKind::R2C, ExecutionKind::Cuda);
   }, "unsupported model");
   // One rank disagrees on the global grid or transport: coordinated refusal.

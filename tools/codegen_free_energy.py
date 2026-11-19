@@ -1537,11 +1537,6 @@ def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
     \return Generated `cuda_free_energy_<name>.cxx` text.
     """
     variable = "constant" not in mob
-    if variable:
-        # The device derivative/flux framework exists, but the varmob companion
-        # is not gate-closed yet; keep the loud unsupported entry until its
-        # flux-divergence parity test is green.
-        return render_cuda(name)
     phase_names = list(gp["phases"])
     a_name, b_name = phase_names[0], phase_names[1]
     smu = {str(MU): "mu"}

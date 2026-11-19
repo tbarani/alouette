@@ -371,11 +371,13 @@ void check_registry() {
     auto model = generated::make_model(name);
     // Constant-mobility GP companions are supported; variable mobility still needs
     // the device derivative/flux framework and stays refused.
-    const bool supported = name != "gp_varmob";
+    const bool supported = true;
     try {
       const auto& ops = detail::cuda_thermodynamics(*model);
       require(supported, "unsupported model accepted");
       require(static_cast<bool>(ops.source) == model->has_source(), "registry source mismatch");
+      if (name == "gp_varmob")
+        require(ops.density3 != nullptr && ops.flux != nullptr, "varmob device hooks missing");
     } catch (const std::invalid_argument& error) {
       require(!supported && std::string_view(error.what()).find("unsupported model " + name)
                                  != std::string_view::npos, "unexpected registry refusal");

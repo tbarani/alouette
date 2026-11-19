@@ -147,7 +147,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           rhs[a] = FieldOps::view(out[a].get(), false);
           lap_views[a] = FieldOps::view(lap[static_cast<std::size_t>(a)].get(), true);
         }
-        std::vector<FieldOps::View::const_type> grad_views(grad.size());
+        // Fixed-size capture: a std::vector cannot cross into a device lambda.
+        Kokkos::Array<FieldOps::View::const_type, n * 3> grad_views;
         for (std::size_t b = 0; b < grad.size(); ++b)
           grad_views[b] = FieldOps::view(grad[b].get(), true);
         const Kokkos::Cuda exec;
@@ -179,8 +180,9 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
         }
         ReadViews in;
         for (int a = 0; a < n; ++a) in[a] = FieldOps::view(u[a].get(), true);
-        std::vector<FieldOps::View::const_type> grad_views(grad.size());
-        std::vector<FieldOps::View> out_views(J.size());
+        // Fixed-size captures: a std::vector cannot cross into a device lambda.
+        Kokkos::Array<FieldOps::View::const_type, n * 3> grad_views;
+        Kokkos::Array<FieldOps::View, n * 3> out_views;
         for (std::size_t b = 0; b < grad.size(); ++b) {
           grad_views[b] = FieldOps::view(grad[b].get(), true);
           out_views[b] = FieldOps::view(J[b].get(), false);
