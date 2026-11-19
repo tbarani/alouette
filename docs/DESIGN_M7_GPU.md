@@ -640,6 +640,11 @@ O(1) cases, independent analytic tests, no illegal access and no bulk host
 copies in an output-free warmed step. Record reduction differences separately.
 If the requested bound fails, investigate before changing it.
 
+**Implementation and evidence:** [G5 exit record](evidence/gpu_2026-11-18/G5_PROGRESS.md).
+The independent CPU-only and CUDA builds passed 2D then 3D for both FFT
+kinds, with worst short-horizon field difference `1.155e-14`. This closes
+single-rank periodic CH/AC physics, not I/O or distributed execution.
+
 ### G6 — usable periodic C++/CLI output and restart
 
 **Files:** CLI argument plumbing, `io/Output.*`, `vti/pvti/Checkpoint.*`,

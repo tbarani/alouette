@@ -32,7 +32,32 @@ target_link_libraries(test_gpu_field_storage PRIVATE alouette_core)
 add_test(NAME field.residency COMMAND test_gpu_field_storage)
 set_tests_properties(field.residency PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+add_executable(test_periodic_physics test_periodic_physics.cxx)
+target_link_libraries(test_periodic_physics PRIVATE alouette_core)
 if(ALOUETTE_WITH_GPU)
+  set(ALOUETTE_G5_HOST_WORKER "" CACHE FILEPATH
+    "Optional test_periodic_physics executable from an independent CPU-only build")
+  set(g5_host "$<TARGET_FILE:test_periodic_physics>")
+  if(ALOUETTE_G5_HOST_WORKER)
+    set(g5_host "${ALOUETTE_G5_HOST_WORKER}")
+  endif()
+  foreach(dim 2 3)
+    foreach(fft r2c c2c)
+      set(g5_test gpu.periodic_physics_${dim}d_${fft})
+      add_test(NAME ${g5_test}
+        COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+          ${CMAKE_CURRENT_SOURCE_DIR}/python/periodic_physics_compare.py
+          "${g5_host}" $<TARGET_FILE:test_periodic_physics> ${dim} ${fft})
+      set_tests_properties(${g5_test} PROPERTIES
+        TIMEOUT 300 LABELS gpu RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      if(dim EQUAL 2)
+        set_tests_properties(${g5_test} PROPERTIES FIXTURES_SETUP gpu_periodic_2d)
+      else()
+        set_tests_properties(${g5_test} PROPERTIES FIXTURES_REQUIRED gpu_periodic_2d)
+      endif()
+    endforeach()
+  endforeach()
   set_tests_properties(field.residency PROPERTIES LABELS gpu RESOURCE_LOCK alouette_gpu)
   add_executable(test_gpu_fft_complex test_gpu_fft_complex.cxx)
   target_link_libraries(test_gpu_fft_complex PRIVATE alouette_core CUDA::cufft)
