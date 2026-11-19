@@ -161,6 +161,59 @@ void CudaStep::add(Spectrum& target, const Spectrum& source) {
   FieldOps::device_written(target);
 }
 
+void CudaStep::copy_spectrum(const Spectrum& source, Spectrum& destination) {
+  FieldOps::check(source);
+  FieldOps::check(destination);
+  if (source.shape3() != destination.shape3())
+    throw std::invalid_argument("CUDA spectrum copy: shapes differ");
+  destination.copy_from(source);
+}
+
+void CudaStep::abm_combine(Spectrum& state, const Spectrum& previous,
+                           const Spectrum& current, const Spectrum& linear,
+                           const Spectrum* history, int entries,
+                           const double* weights, double h) {
+  constexpr int kMaxEntries = 5;
+  if (entries < 1 || entries > kMaxEntries)
+    throw std::invalid_argument("CUDA ABM update: entries must be 1..5");
+  if ((entries > 1) && history == nullptr)
+    throw std::invalid_argument("CUDA ABM update: missing history");
+  FieldOps::check(state);
+  FieldOps::check(previous);
+  FieldOps::check(current);
+  FieldOps::check(linear);
+  if (state.shape3() != previous.shape3() || state.shape3() != current.shape3() ||
+      state.shape3() != linear.shape3())
+    throw std::invalid_argument("CUDA ABM update: state shapes differ");
+  Kokkos::Array<double, kMaxEntries> w{};
+  for (int i = 0; i < entries; ++i) w[i] = weights[i];
+  Kokkos::Array<FieldOps::ComplexView::const_type, kMaxEntries - 1> hv{};
+  for (int i = 1; i < entries; ++i) {
+    FieldOps::check(history[i - 1]);
+    if (history[i - 1].shape3() != state.shape3())
+      throw std::invalid_argument("CUDA ABM update: history shape differs");
+    hv[i - 1] = FieldOps::view(history[i - 1], true);
+  }
+  const auto u = FieldOps::view(state, false);
+  const FieldOps::ComplexView::const_type prev = FieldOps::view(previous, true);
+  const FieldOps::ComplexView::const_type now = FieldOps::view(current, true);
+  const FieldOps::ComplexView::const_type lin = FieldOps::view(linear, true);
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_for("alouette_cuda_abm_combine", Range(exec, 0, state.size()),
+                       KOKKOS_LAMBDA(std::size_t i) {
+    double nr = prev(i).x + h * w[0] * now(i).x;
+    double ni = prev(i).y + h * w[0] * now(i).y;
+    for (int q = 1; q < entries; ++q) {
+      nr += h * w[q] * hv[q - 1](i).x;
+      ni += h * w[q] * hv[q - 1](i).y;
+    }
+    const double den = 1.0 - h * lin(i).x;
+    u(i) = {nr / den, ni / den};
+  });
+  exec.fence();
+  FieldOps::device_written(state);
+}
+
 void CudaStep::update(Spectrum& state, const Spectrum& density, const Spectrum& linear,
                       double h, double s) {
   FieldOps::check(state);

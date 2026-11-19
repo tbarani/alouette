@@ -106,6 +106,36 @@ class CudaStep {
   static void add(Spectrum& target, const Spectrum& source);
 
   /**
+   * \brief Copy one spectrum into existing storage; allocates nothing.
+   * \param source Input spectrum.
+   * \param destination Destination spectrum of the same shape.
+   */
+  static void copy_spectrum(const Spectrum& source, Spectrum& destination);
+
+  /**
+   * \brief One AB/AM weighted update on device.
+   *
+   * Computes `state = (previous + h * (w[0]*current + sum_i w[i]*history[i-1]))`
+   * divided by `1 - h*linear.real`, componentwise. The weights are copied into
+   * a fixed-size device-capturable array and the history views are
+   * materialized before launch, so no host vector of Fields crosses into the
+   * kernel.
+   *
+   * \param state Advanced spectrum; may differ from `previous`.
+   * \param previous The u^n the corrector re-applies from.
+   * \param current The current Nhat (N^n or N^{n+1}).
+   * \param linear Linear symbol Lhat.
+   * \param history Most-recent-first history; may be null when entries == 1.
+   * \param entries Number of weights, 1..5.
+   * \param weights Host weights; copied by value into the kernel launch.
+   * \param h Stage step.
+   */
+  static void abm_combine(Spectrum& state, const Spectrum& previous,
+                          const Spectrum& current, const Spectrum& linear,
+                          const Spectrum* history, int entries,
+                          const double* weights, double h);
+
+  /**
    * \brief Apply the shared stabilized update componentwise.
    * \param state Spectrum to advance.
    * \param density Explicit spectral term.

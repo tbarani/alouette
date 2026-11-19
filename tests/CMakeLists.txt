@@ -136,6 +136,15 @@ if(ALOUETTE_WITH_GPU)
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   endforeach()
   set_tests_properties(gpu.step_assembly_3d PROPERTIES DEPENDS gpu.step_assembly_2d)
+  add_executable(test_cuda_abm test_cuda_abm.cxx)
+  target_link_libraries(test_cuda_abm PRIVATE alouette_core)
+  foreach(dim 2 3)
+    add_test(NAME gpu.abm_${dim}d COMMAND test_cuda_abm ${dim})
+    set_tests_properties(gpu.abm_${dim}d PROPERTIES
+      TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endforeach()
+  set_tests_properties(gpu.abm_3d PROPERTIES DEPENDS gpu.abm_2d)
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
   # nvcc makes the toolkit directory an implicit link directory, so CMake may
@@ -360,15 +369,19 @@ if(MPIEXEC_EXECUTABLE)
       set_tests_properties(gpu.gp_cli_io_${tail} PROPERTIES FIXTURES_REQUIRED gpu_gp_2d)
     endforeach()
     # G8: the hand-written fission-gas model through the same staged frame,
-    # derived-array and checkpoint paths, serial 2D, both FFT kinds.
+    # derived-array and checkpoint paths, serial 2D/3D, both FFT kinds.
     add_executable(test_cuda_fission_io test_cuda_fission_io.cxx)
     target_link_libraries(test_cuda_fission_io PRIVATE alouette_core)
-    add_test(NAME gpu.fission_io_2d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-      "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_fission_io.py"
-      $<TARGET_FILE:test_cuda_fission_io>)
-    set_tests_properties(gpu.fission_io_2d PROPERTIES
-      TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    foreach(dim 2 3)
+      add_test(NAME gpu.fission_io_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+        "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_fission_io.py"
+        $<TARGET_FILE:test_cuda_fission_io> ${dim})
+      set_tests_properties(gpu.fission_io_${dim}d PROPERTIES
+        TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endforeach()
+    set_tests_properties(gpu.fission_io_2d PROPERTIES FIXTURES_SETUP gpu_fission_2d)
+    set_tests_properties(gpu.fission_io_3d PROPERTIES FIXTURES_REQUIRED gpu_fission_2d)
     foreach(dim 2 3)
       math(EXPR nranks "2 * (${dim} - 1)")
       add_test(NAME gpu.thermal_distributed_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
@@ -380,6 +393,19 @@ if(MPIEXEC_EXECUTABLE)
     endforeach()
     set_tests_properties(gpu.thermal_distributed_2d PROPERTIES FIXTURES_SETUP gpu_thermal_2d)
     set_tests_properties(gpu.thermal_distributed_3d PROPERTIES FIXTURES_REQUIRED gpu_thermal_2d)
+    foreach(tail 2d_np2 2d_np4 3d_np4)
+      string(SUBSTRING ${tail} 0 1 dim)
+      string(SUBSTRING ${tail} 5 1 nranks)
+      add_test(NAME gpu.pore_distributed_${tail} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+        "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_pore_io.py"
+        "${MPIEXEC_EXECUTABLE}" $<TARGET_FILE:test_cuda_distributed> ${dim} ${nranks})
+      set_tests_properties(gpu.pore_distributed_${tail} PROPERTIES
+        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endforeach()
+    set_tests_properties(gpu.pore_distributed_2d_np2 PROPERTIES FIXTURES_SETUP gpu_pore_2d)
+    set_tests_properties(gpu.pore_distributed_2d_np4 gpu.pore_distributed_3d_np4
+      PROPERTIES FIXTURES_REQUIRED gpu_pore_2d)
   endif()
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)

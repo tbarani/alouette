@@ -86,6 +86,26 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
                         FftKind kind = FftKind::R2C);
 
   /**
+   * \brief Construct with explicit execution selection.
+   *
+   * Host is unchanged and remains the default through the constructor above.
+   * CUDA keeps the multistep history and the u^n copy in existing device
+   * Field storage; no host vector of Fields is handed to a kernel.
+   *
+   * \param grid Global periodic box.
+   * \param model Model to integrate; CUDA requires a supported companion.
+   * \param dt Positive finite time step.
+   * \param mpi_comm Solver communicator; nullptr uses Runtime's world.
+   * \param kind r2c or c2c transform.
+   * \param execution Host or opt-in CUDA.
+   * \param transport CUDA MPI buffer policy (must be Staged for Host).
+   */
+  AdamsBashforthMoulton(const SpectralGrid2D& grid, const Model& model,
+                        double dt, void* mpi_comm, FftKind kind,
+                        ExecutionKind execution,
+                        CudaTransport transport = CudaTransport::Staged);
+
+  /**
    * \brief Adams-Bashforth predictor order, 1..kMaxOrder. Default 2.
    *
    * Order k selects the ABk rule (k samples: the current value plus k - 1

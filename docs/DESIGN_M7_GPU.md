@@ -709,14 +709,16 @@ crossed np=4→np=1/np=2/Host bit-exactly. No scaling or multi-GPU claim is made
 
 ### G8 — remaining periodic model families
 
-Implement in separate commits/releases:
+**Closed for periodic stabilized stepping, opt-in CUDA.** See the
+[G8 exit record](evidence/gpu_2026-11-18/G8_PROGRESS.md) for measured
+results and scope. Implemented and checked by family:
 
 1. **Grand potential, constant mobility:** unequal susceptibilities, kernel
    constitutive inversion and non-equilibrium states; recovered μ, Helmholtz,
    equilibrium and reference-split checks. **Implemented:**
-    [G8 partial record](evidence/gpu_2026-11-18/G8_PROGRESS.md); constant-M GP
-    companions are checked in 2D/3D for both FFT kinds, with device `mu` in
-    frames and bit-exact Host/CUDA restart.
+    constant-M GP companions are checked in 2D/3D for both FFT kinds, with
+    a resident `mu` check, `mu` in staged frames and bit-exact Host/CUDA
+    restart.
 2. **Generated variable mobility:** derivative computation, flux buffers and
    spectral divergence. Add after `P`, filter components consistently and
    enforce zero divergence mode. Never replace flux-divergence with the
@@ -729,13 +731,19 @@ Implement in separate commits/releases:
    latent sign and reference subtraction. Check the existing scheme's own
    linearized trajectory and enthalpy bookkeeping. **Checked** from C++ in
    2D/3D for both FFT kinds, with staged I/O and shared-device MPI; see the
-   [G8 partial record](evidence/gpu_2026-11-18/G8_PROGRESS.md).
+   [G8 exit record](evidence/gpu_2026-11-18/G8_PROGRESS.md).
 4. **FissionGas:** both generated thermodynamics/interpolation paths,
    POD species/interaction packs, bounded scratch and non-throwing statuses.
-   Preserve factory values, output overwrite semantics and collective refusals.
+   Factory values, output overwrite semantics and collective refusals are
+   checked. Serial 2D/3D tests cover coupled trajectories, independent
+   diffusion modes, staged frames and restart for both FFT kinds.
 5. **Periodic PoreMigration:** code/callable parity, clamped constitutive
    interpolation, unclamped dynamics, full fixed-ψ `rho_phi`, thermal rate term,
-   affine geometry/Θ/chain-rule flux and collective validation.
+   affine geometry/Θ/chain-rule flux and collective validation. Frozen and
+   free transient thermal cases are checked in 2D/3D, affine in 2D only.
+   Both FFT kinds pass complete-field, staged-frame and restart checks.
+   The affine CUDA companion requires caller-supplied per-rank geometry
+   before construction; staged output uses callbacks on staged Host fields.
 
 For each family: symbol → density → flux → source/derived/bulk → one-step
 assembly → analytic operator test → short trajectory → MPI refusal → I/O.
@@ -748,6 +756,12 @@ not something CUDA is assumed to cure. Do not claim a production SI migration
 rate simply because a kernel is faster.
 
 ### G9 — ABM without history drift
+
+**Closed for opt-in CUDA ABM stepping.** See the
+[G9 exit record](evidence/gpu_2026-11-18/G9_PROGRESS.md). The CUDA history and
+`u^n` copy are pre-allocated device Fields; updates use fixed-size capturable
+weight/view arrays and existing-storage copies. Host remains the default and
+its pinned ABM gates pass unchanged.
 
 **Files:** `time/AdamsBashforthMoulton.*`, history-copy ops, ABM tests.
 

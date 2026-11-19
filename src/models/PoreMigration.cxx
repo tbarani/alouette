@@ -866,22 +866,18 @@ void PoreMigration::explicit_rhs(const ConstFields& u, const FieldDerivatives& d
       // The frozen concentration density: exactly the M-a..M-c expression,
       // with no new term evaluated (the flag's guards keep this branch
       // arithmetic-identical to the committed model).
-      N[2].get().host(i, j, k) =
+      const double density_rho =
           -d_ref * d.laplacian(2).host(i, j, k) +
           source_coeff * rate_phi_full;
-      // 2026-11-19 hostile-fixture finding: the frozen branch checked only
-      // the incoming state, so a diverging run could commit a non-finite
-      // DENSITY (hence a NaN state) for one full step before the next call's
-      // state check fired -- the Host probe wrote max|rho| = NaN at step 4
-      // and refused at step 5, while the CUDA companion (which checks its
-      // computed result) refused during step 4. Refuse here, before the
-      // write, exactly as the thermal branch below already does.
+      // Finite state values can overflow the nonlinear density. Refuse
+      // before the solver transforms this scratch density or updates state.
       if (!std::isfinite(rate_phi) || !std::isfinite(rho_phi_full) ||
-          !std::isfinite(N[2].get().host(i, j, k))) {
+          !std::isfinite(density_rho)) {
         throw std::runtime_error(
             "a computed frozen right-hand side is not finite (rate, rho_phi "
             "or density)");
       }
+      N[2].get().host(i, j, k) = density_rho;
     } else {
       const double cp = heat_capacity(phi);
       const double kcond = conductivity(phi);

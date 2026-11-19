@@ -74,6 +74,7 @@ double compare(const Field<T>& host, const Field<T>& device, std::string_view la
   for (std::size_t i = 0; i < host.size(); ++i) {
     const auto scale = std::max(1.0, std::abs(host.data()[i]));
     const double error = std::abs(staged.data()[i] - host.data()[i]) / scale;
+    require(std::isfinite(error), label);
     if (error > worst) {
       worst = error;
       worst_index = i;
@@ -641,20 +642,33 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
 // The temperature carries no dynamics in this mode: its linear symbol and its
 // explicit term must vanish and the evolved T must stay at the initial profile
 // to roundoff.
-void check_pore(FftKind fft, bool transient, Errors& worst) {
+void check_pore(FftKind fft, int mode, int nz, Errors& worst) {
   constexpr int nx = 16;
   constexpr int ny = 12;
   constexpr double length = 2 * std::numbers::pi;
   constexpr double kFrozenTolerance = 1e-13;
+  const bool transient = mode >= 1;
+  const bool affine = mode == 2;
+  const int dim = nz == 1 ? 2 : 3;
   auto params = PoreMigration::nondim_parameters();
   params.stabilization = 0.25;
   params.mobility = 0.05;
   params.evolve_temperature = transient;
-  const PoreMigration model(params);
+  if (affine) params.imposed_gradient = 0.05;
+  PoreMigration model(params);
+  if (affine) {
+    PoreGeometryLayout layout;
+    layout.origin_y = 0.0;
+    layout.dy = length / ny;
+    layout.ly = length;
+    layout.local_y0 = 0;
+    layout.ny = ny;
+    model.set_geometry(layout);
+  }
   require(model.n_fields() == 3 && model.n_nonconserved() == 2,
           "unexpected frozen PoreMigration layout");
   // Deliberately bogus incoming slab origins: the actual serial FFT box wins.
-  const SpectralGrid grid(nx, ny, 1, length, length, length, 2, 1, 1);
+  const SpectralGrid grid(nx, ny, nz, length, length, length, 2, 1, 1);
   Probe host(grid, model, kDt, nullptr, fft);
   Probe device(grid, model, kDt, nullptr, fft, ExecutionKind::Cuda);
   require(host.execution() == ExecutionKind::Host && device.execution() == ExecutionKind::Cuda,
@@ -666,27 +680,31 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   host.set_time(kStageTime);
   device.set_time(kStageTime);
 
-  Field<double> phi("pore_phi", nx, ny, 1), temperature("pore_T", nx, ny, 1);
-  Field<double> rho("pore_rho", nx, ny, 1);
+  Field<double> phi("pore_phi", nx, ny, nz), temperature("pore_T", nx, ny, nz);
+  Field<double> rho("pore_rho", nx, ny, nz);
   int above = 0, below = 0;
-  for (int j = 0; j < ny; ++j)
+  for (int k = 0; k < nz; ++k)
+    for (int j = 0; j < ny; ++j)
     for (int i = 0; i < nx; ++i) {
       const double x = length * i / nx;
       const double y = length * j / ny;
+      const double z = length * k / nz;
       // Overshoot of both phase bounds by design in the frozen leg (range
       // [-0.5, 1.5]); the transient leg uses the stable profile so the
       // conduction trajectory does not run away.
-      const double value = transient ? 0.5 + 0.08 * std::cos(x) + 0.05 * std::sin(y)
-                                     : 0.5 + 0.62 * std::cos(x) + 0.38 * std::sin(y);
-      const double temp = transient ? 0.8 + 0.06 * std::cos(y) + 0.03 * std::sin(x)
-                                    : 0.8 + 0.12 * std::cos(y) + 0.05 * std::sin(x);
+      const double value = (transient ? 0.5 + 0.08 * std::cos(x) + 0.05 * std::sin(y)
+                                      : 0.5 + 0.62 * std::cos(x) + 0.38 * std::sin(y)) +
+                           0.04 * std::sin(z);
+      const double temp = (transient ? 0.8 + 0.06 * std::cos(y) + 0.03 * std::sin(x)
+                                     : 0.8 + 0.12 * std::cos(y) + 0.05 * std::sin(x)) +
+                          0.025 * std::sin(z + z);
       require(temp > 0.0, "pore fixture temperature is not positive");
-      phi.host(i, j, 0) = value;
-      temperature.host(i, j, 0) = temp;
+      phi.host(i, j, k) = value;
+      temperature.host(i, j, k) = temp;
       // Positive everywhere (rho_eq is) and off equilibrium everywhere, while
       // small enough that the Allen-Cahn reaction stays a smooth O(1) rate.
-      rho.host(i, j, 0) = model.rho_eq(value, temp) *
-                          (1.0 + 0.05 * std::cos(2.0 * x) * std::sin(y));
+      rho.host(i, j, k) = model.rho_eq(value, temp) *
+                          (1.0 + 0.05 * std::cos(2.0 * x) * std::sin(y + z));
       above += value >= 1.0;
       below += value <= 0.0;
     }
@@ -707,11 +725,11 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
     inputs.emplace_back(std::cref(device.field(a)));
     host_inputs.emplace_back(std::cref(host.field(a)));
   }
-  Field<double> recovered("pore-derived-device", nx, ny, 1, FieldResidency::Cuda);
-  Field<double> reference("pore-derived-host", nx, ny, 1);
-  Field<double> derived_T("pore-T-device", nx, ny, 1);
-  Field<double> derived_rho_eq("pore-rho_eq-device", nx, ny, 1);
-  Field<double> derived_mobility("pore-M_psi-device", nx, ny, 1);
+  Field<double> recovered("pore-derived-device", nx, ny, nz, FieldResidency::Cuda);
+  Field<double> reference("pore-derived-host", nx, ny, nz);
+  Field<double> derived_T("pore-T-device", nx, ny, nz);
+  Field<double> derived_rho_eq("pore-rho_eq-device", nx, ny, nz);
+  Field<double> derived_mobility("pore-M_psi-device", nx, ny, nz);
   auto compare_derived = [&] {
     for (const auto* label : {"psi", "mu", "T", "rho_eq", "chi", "M_psi", "rho"}) {
       require(model.derived_field(label, host_inputs, reference),
@@ -730,22 +748,47 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   };
   compare_derived();
 
+  // "Theta" exists only in the affine mode: answered there (and checked
+  // against the Host's own derived Theta below), refused in the free modes.
+  {
+    Field<double> theta_dev("pore-theta-device", nx, ny, nz, FieldResidency::Cuda);
+    Field<double> theta_host("pore-theta-host", nx, ny, nz);
+    bool device_has = false;
+    if (affine)
+      no_bulk_transfers([&] { device_has = hooks->derived_field("Theta", inputs, theta_dev); });
+    else
+      device_has = hooks->derived_field("Theta", inputs, theta_dev);
+    const bool host_has = model.derived_field("Theta", host_inputs, theta_host);
+    require(device_has == affine && host_has == affine, "Theta availability differs");
+    if (affine) {
+      worst.pore_derived = std::max(worst.pore_derived,
+                                    compare(theta_host, theta_dev, "Theta"));
+      const auto staged = theta_dev.read_host();
+      // Closed-form anchor: Theta = T - G (y - Ly/2) at the global row.
+      double anchor = 0.0;
+      for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+          const double y = length * j / ny;
+          const double expect = temperature.host(i, j, 0) - 0.05 * (y - 0.5 * length);
+          anchor = std::max(anchor, std::abs(staged.values()[j * nx + i] - expect));
+        }
+      require(anchor < kTolerance, "affine Theta closed-form anchor");
+      worst.pore_clamp = std::max(worst.pore_clamp, anchor);
+    }
+  }
+
   // The constitutional clamp, anchored on closed forms rather than on the Host
   // companion: at phi >= 1 the solid fraction pins to one, so rho_eq is
   // rhos_tilde and M_psi vanishes (1 - clamp(q,0,1) = 0); at phi <= 0 the
   // vapor branch pins, so rho_eq is rho_vap_eq(T) and M_psi its gas value.
   // Frozen leg only: it needs the overshoot fixture.
   if (!transient) {
-  Field<double> phi_now("pore_phi_now", nx, ny, 1), T_now("pore_T_now", nx, ny, 1);
-  phi_now.copy_from(device.field(0));
-  T_now.copy_from(device.field(1));
-  double clamp_gap = 0.0;
-  for (int j = 0; j < ny; ++j)
-    for (int i = 0; i < nx; ++i) {
-      const double value = phi_now.host(i, j, 0);
-      const double temp = T_now.host(i, j, 0);
-      const double rho_eq = derived_rho_eq.host(i, j, 0);
-      const double mobility = derived_mobility.host(i, j, 0);
+    double clamp_gap = 0.0;
+    for (std::size_t i = 0; i < phi.size(); ++i) {
+      const double value = phi.data()[i];
+      const double temp = temperature.data()[i];
+      const double rho_eq = derived_rho_eq.data()[i];
+      const double mobility = derived_mobility.data()[i];
       if (value >= 1.0) {
         clamp_gap = std::max(clamp_gap, std::abs(rho_eq - params.rhos_tilde));
         clamp_gap = std::max(clamp_gap, std::abs(mobility));
@@ -756,16 +799,16 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
             mobility, params.xi * params.diffusivity_vapor * vapor / params.gas_constant));
       }
     }
-  require(clamp_gap < kTolerance, "clamped constitutional law outside [0, 1]");
-  worst.pore_clamp = std::max(worst.pore_clamp, clamp_gap);
+    require(clamp_gap < kTolerance, "clamped constitutional law outside [0, 1]");
+    worst.pore_clamp = std::max(worst.pore_clamp, clamp_gap);
   }
 
   host.prepare(kStageTime);
   no_bulk_transfers([&] { device.prepare(kStageTime); });
-  require(host.flux_count() == static_cast<std::size_t>(model.n_fields() * 2),
+  require(host.flux_count() == static_cast<std::size_t>(model.n_fields() * dim),
           "PoreMigration flux layout");
   for (int a = 0; a < model.n_fields(); ++a)
-    for (int c = 0; c < 2; ++c)
+    for (int c = 0; c < dim; ++c)
       worst.grad = std::max(worst.grad,
                             compare(host.gradient(a, c), device.gradient(a, c), "pore gradient"));
   for (std::size_t b = 0; b < host.flux_count(); ++b)
@@ -789,9 +832,8 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   // transform-rounding envelope (see spectrum_diff above). The failure report
   // also splits the residual across the two-thirds cutoff, where a
   // masking-policy disagreement lives.
-  const Shape shape{nx, ny, 1};
-  const std::array<double, 3> length_xyz{length, length, 1.0};
-  const int dim = static_cast<int>(host.flux_count()) / model.n_fields();
+  const Shape shape{nx, ny, nz};
+  const std::array<double, 3> length_xyz{length, length, length};
   auto check_nhat = [&](bool filtering) {
     host.set_dealiasing(filtering);
     device.set_dealiasing(filtering);
@@ -801,7 +843,7 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
     bool failed = false;
     double worst_margin = 0.0;
     for (int a = 0; a < model.n_fields(); ++a) {
-      Field<double> density_delta("pore-density-delta", nx, ny, 1);
+      Field<double> density_delta("pore-density-delta", nx, ny, nz);
       double density_delta_l1 = 0.0;
       const double density_l1 = measured_delta(host.density(a), device.density(a),
                                                density_delta, density_delta_l1);
@@ -810,7 +852,7 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
       std::vector<double> flux_delta_l1;
       if (model.has_flux(a)) {
         for (int c = 0; c < dim; ++c) {
-          flux_deltas.emplace_back("pore-flux-delta", nx, ny, 1);
+          flux_deltas.emplace_back("pore-flux-delta", nx, ny, nz);
           double component_l1 = 0.0;
           flux_l1.push_back(measured_delta(host.flux(a * dim + c),
                                            device.flux(a * dim + c),
@@ -841,10 +883,10 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   host.prepare(kStageTime);
   no_bulk_transfers([&] { device.prepare(kStageTime); });
   // Teeth: the fixture's gradients and concentration flux are far from zero.
-  Field<double> gradient_phi("pore_grad_phi", nx, ny, 1);
-  Field<double> flux_rho("pore_flux_rho", nx, ny, 1);
-  gradient_phi.copy_from(device.gradient(0, 1));
-  flux_rho.copy_from(device.flux(2 * 2 + 0));
+  Field<double> gradient_phi("pore_grad_phi", nx, ny, nz);
+  Field<double> flux_rho("pore_flux_rho", nx, ny, nz);
+  gradient_phi.copy_from(device.gradient(0, dim - 1));
+  flux_rho.copy_from(device.flux(2 * dim + dim - 1));
   require(peak(gradient_phi) > 1e-2, "pore fixture has no phi gradient");
   require(peak(flux_rho) > 1e-4, "pore fixture has no concentration flux");
 
@@ -872,16 +914,18 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   // above: that one overshoots both phase bounds, and its explicit rate with
   // dt = 0.017 is too large for a five-step comparison. This state stays near
   // the barrier top with a small off-equilibrium concentration modulation.
-  for (int j = 0; j < ny; ++j)
+  for (int k = 0; k < nz; ++k)
+    for (int j = 0; j < ny; ++j)
     for (int i = 0; i < nx; ++i) {
       const double x = length * i / nx;
       const double y = length * j / ny;
-      const double value = 0.5 + 0.08 * std::cos(x) + 0.05 * std::sin(y);
-      const double temp = 0.8 + 0.06 * std::cos(y) + 0.03 * std::sin(x);
-      phi.host(i, j, 0) = value;
-      temperature.host(i, j, 0) = temp;
-      rho.host(i, j, 0) = model.rho_eq(value, temp) *
-                          (1.0 + 0.005 * std::cos(2.0 * x) * std::sin(y));
+      const double z = length * k / nz;
+      const double value = 0.5 + 0.08 * std::cos(x) + 0.05 * std::sin(y) + 0.04 * std::sin(z);
+      const double temp = 0.8 + 0.06 * std::cos(y) + 0.03 * std::sin(x) + 0.025 * std::sin(z);
+      phi.host(i, j, k) = value;
+      temperature.host(i, j, k) = temp;
+      rho.host(i, j, k) = model.rho_eq(value, temp) *
+                          (1.0 + 0.005 * std::cos(2.0 * x) * std::sin(y + z));
     }
   host.field(0).copy_from(phi);
   host.field(1).copy_from(temperature);
@@ -892,16 +936,6 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
     host.step();
     no_bulk_transfers([&] { device.step(); });
     for (int a = 0; a < model.n_fields(); ++a) {
-      {
-        Field<double> staged("ladder", nx, ny, 1);
-        staged.copy_from(device.field(a));
-        double probe = 0.0;
-        for (std::size_t q = 0; q < staged.size(); ++q)
-          probe = std::max(probe, std::abs(staged.data()[q] - host.field(a).data()[q]) /
-                                      std::max(1.0, std::abs(host.field(a).data()[q])));
-        std::cout << "LADDER step=" << (step + 1) << " field=" << a
-                  << " worst_scaled=" << probe << '\n';
-      }
       worst.output = std::max(worst.output,
                               compare(host.field(a), device.field(a), "pore trajectory",
                                       5e-11));
@@ -916,7 +950,7 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   require(device.time() == host.time(), "PoreMigration CUDA clock differs");
   // The trajectory must have moved: a companion that quietly froze the state
   // would pass every comparison above.
-  Field<double> phi_end("pore_phi_end", nx, ny, 1);
+  Field<double> phi_end("pore_phi_end", nx, ny, nz);
   phi_end.copy_from(device.field(0));
   double moved = 0.0;
   for (std::size_t i = 0; i < phi_end.size(); ++i)
@@ -926,7 +960,7 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   // Temperature bookkeeping per mode: frozen means the evolved field sits at
   // its initial profile to ROUNDOFF (a pure FFT round trip); transient means
   // it genuinely diffuses, so both executors must have MOVED it.
-  Field<double> T_end("pore_T_end", nx, ny, 1);
+  Field<double> T_end("pore_T_end", nx, ny, nz);
   T_end.copy_from(device.field(1));
   double t_moved = 0.0;
   for (std::size_t i = 0; i < T_end.size(); ++i)
@@ -959,6 +993,85 @@ void check_pore(FftKind fft, bool transient, Errors& worst) {
   }
   require(mobility_floor >= 0.0 && peak(derived_mobility) > 1e-4,
           "derived M_psi lost its clamped positivity");
+  const double host_bulk_gradient = host.lyapunov();
+  double cuda_bulk_gradient = 0;
+  no_bulk_transfers([&] { cuda_bulk_gradient = device.lyapunov(); });
+  const double energy_error = scaled_error(cuda_bulk_gradient, host_bulk_gradient);
+  require(energy_error < kTolerance, "PoreMigration bulk/gradient diagnostic differs");
+  worst.energy = std::max(worst.energy, energy_error);
+}
+
+// A pure axis mode with k²=1 on [0,2π). The exact split RHS is
+// (Dref-D) u_hat and the update divides by 1+dt Dref. Comparing both the stage
+// and the complete evolving field distinguishes an incorrect split from a
+// stale/frozen state. No Host kernel or FFT defines the oracle.
+double diffusion_mode(const Model& model, int field, const std::vector<double>& means,
+                      double diffusivity, double reference, FftKind fft, int nz) {
+  constexpr int nx = 12, ny = 9;
+  constexpr double length = 2 * std::numbers::pi;
+  constexpr double initial_amplitude = 0.03;
+  constexpr int steps = 5;
+  const SpectralGrid grid(nx, ny, nz, length, length, length);
+  Probe device(grid, model, kDt, nullptr, fft, ExecutionKind::Cuda);
+  const auto mode = [nz](int j, int k) {
+    return std::cos(length * (nz == 1 ? static_cast<double>(j) / ny
+                                      : static_cast<double>(k) / nz));
+  };
+  Field<double> values("analytic diffusion", nx, ny, nz);
+  auto fill_mode = [&](double mean, double amplitude) {
+    for (int k = 0; k < nz; ++k)
+      for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i)
+          values.host(i, j, k) = mean + amplitude * mode(j, k);
+  };
+  for (int a = 0; a < model.n_fields(); ++a) {
+    fill_mode(means.at(a), a == field ? initial_amplitude : 0.0);
+    device.field(a).copy_from(values);
+  }
+  no_bulk_transfers([&] { device.prepare(0.0); });
+  const auto& term = device.explicit_term(field);
+  const auto [sx, sy, sz] = term.shape3();
+  Field<Complex> stage("analytic nonlinear spectrum", sx, sy, sz);
+  const double coeff = (reference - diffusivity) * (nx * ny * nz) * initial_amplitude / 2;
+  require(std::abs(coeff) > 1e-3, "analytic diffusion fixture must exercise the split");
+  stage.host(0, nz == 1 ? 1 : 0, nz == 1 ? 0 : 1) = coeff;
+  stage.host(0, nz == 1 ? ny - 1 : 0, nz == 1 ? 0 : nz - 1) = coeff;
+  double worst = compare(stage, term, "analytic diffusion RHS");
+  double amplitude = initial_amplitude;
+  for (int step = 0; step < steps; ++step) {
+    amplitude *= (1 + kDt * (reference - diffusivity)) / (1 + kDt * reference);
+    no_bulk_transfers([&] { device.step(); });
+    fill_mode(means.at(field), amplitude);
+    worst = std::max(worst, compare(values, device.field(field), "analytic diffusion trajectory"));
+  }
+  return worst;
+}
+
+void check_handwritten_diffusion(FftKind fft, int nz) {
+  auto p = PoreMigration::nondim_parameters();
+  p.mobility = 0.0;
+  p.reference_diffusivity_rho = 0.37;
+  p.reference_diffusivity_T = 1.1;
+  // In the pure vapour the model gives M_psi / (T chi) = xi D_v and
+  // k/c = xi kappa_g/cp_g. Turning off the phase rate decouples heat.
+  const double rho = diffusion_mode(PoreMigration(p), 2, {0.0, 0.8, 0.25},
+      p.xi * p.diffusivity_vapor, p.reference_diffusivity_rho, fft, nz);
+  p.evolve_temperature = true;
+  const double temperature = diffusion_mode(PoreMigration(p), 1, {0.0, 0.8, 0.25},
+      p.xi * p.kappa_g / p.cp_g, p.reference_diffusivity_T, fft, nz);
+  // At a uniform phase, chi * d(mu)/dc = 1/Va for both species, so
+  // their physical diffusion coefficients are exactly the parameters.
+  auto f = fission_gas_fixture(0.0);
+  f.mobility = 0.0;
+  const FissionGas gas(f);
+  const double gas_error = diffusion_mode(gas, 3, {1.0, 0.0, 0.0, 0.31, 0.38},
+      f.diffusivity_gas, f.reference_diffusivity_gas, fft, nz);
+  const double vacancy_error = diffusion_mode(gas, 4, {1.0, 0.0, 0.0, 0.31, 0.38},
+      f.diffusivity_vacancy, f.reference_diffusivity_vacancy, fft, nz);
+  std::cout << "PASS analytic CUDA diffusion " << (nz == 1 ? "2D " : "3D ")
+            << (fft == FftKind::R2C ? "r2c" : "c2c") << " pore rho=" << rho
+            << " T=" << temperature << " fission gas=" << gas_error
+            << " vacancy=" << vacancy_error << '\n';
 }
 
 // Linearize the two PDEs about phi=1/2 and T=Tm. Compare to the discrete
@@ -1137,16 +1250,20 @@ void check_refusals_and_nonfinite() {
     const FissionGas gas(mms);
     Probe solver(grid, gas, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   }, "manufactured (MMS) source");
-  // The frozen AND transient periodic PoreMigration companions are
-  // dispatched, so the refusal fixture is a mode they do not port: the
-  // factory must still name the mode rather than let a partial companion run.
+  // An affine CUDA companion must have a layout before construction.
   PoreMigrationParams affine;
   affine.evolve_temperature = true;
   affine.imposed_gradient = 1.0;
-  const PoreMigration unsupported(affine);
+  const PoreMigration missing_layout(affine);
+  must_refuse<std::invalid_argument>([&] {
+    Probe solver(grid, missing_layout, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
+  }, "PoreMigration::set_geometry");
+  auto potential = PoreMigration::nondim_parameters();
+  potential.evolve_potential = true;
+  const PoreMigration unsupported(potential);
   must_refuse<std::invalid_argument>([&] {
     Probe solver(grid, unsupported, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
-  }, "affine");
+  }, "potential-primary");
   const auto ch = generated::make_model("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
@@ -1192,14 +1309,36 @@ int main(int argc, char** argv) {
       // 3D shape carries z waves so the assembly cannot hide a 2D kernel.
       check_step({12,9,nz}, fft, "fission_gas", false, true, errors);
       check_step({12,9,nz}, fft, "fission_gas", false, true, errors, 0.05);
-      if (nz == 1) {
-        check_pore(fft, false, errors);
-        check_pore(fft, true, errors);
-      }
+      check_pore(fft, 0, nz, errors);
+      check_pore(fft, 1, nz, errors);
+      if (nz == 1) check_pore(fft, 2, nz, errors);
+      check_handwritten_diffusion(fft, nz);
       thermal_linear = std::max(thermal_linear, thermal_mode(fft, nz));
       grand_potential_operator = std::max(grand_potential_operator, gp_operator(fft, nz > 1));
     }
     if (nz == 1) check_refusals_and_nonfinite();
+    if (nz > 1) {
+      // The affine held-gradient mode is 2D-only by specification: a 3D
+      // GLOBAL grid must be refused at the first kernel call. The matching
+      // one-plane-per-rank case is covered by the distributed test.
+      for (auto fft : {FftKind::R2C, FftKind::C2C}) {
+        PoreMigrationParams affine;
+        affine.evolve_temperature = true;
+        affine.imposed_gradient = 0.05;
+        PoreMigration model(affine);
+        PoreGeometryLayout layout;
+        layout.origin_y = 0.0;
+        layout.dy = 1.0;
+        layout.ly = 6.0;
+        layout.local_y0 = 0;
+        layout.ny = 9;
+        model.set_geometry(layout);
+        const SpectralGrid grid(12, 9, nz, 8.0, 7.0, 5.0);
+        Probe device(grid, model, kDt, nullptr, fft, ExecutionKind::Cuda);
+        must_refuse<std::runtime_error>([&] { device.prepare(kStageTime); },
+                                        "2D only");
+      }
+    }
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
               << " uhat=" << errors.uhat << " band=" << errors.band
               << " density=" << errors.density << " nhat=" << errors.nhat

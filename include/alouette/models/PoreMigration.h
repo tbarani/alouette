@@ -433,10 +433,11 @@ class PoreMigration : public Model {
   /**
    * \brief Hand the caller's geometry to a held-gradient run.
    *
-   * Required before the first kernel evaluation whenever
+   * Required before the first Host kernel evaluation (before solver
+   * construction for CUDA, where the companion captures it) whenever
    * `evolve_temperature` and `imposed_gradient != 0` (the affine mode): the
    * model forms `Theta = T_periodic - imposed_gradient (y - Ly/2)` from it.
-   * The layout is copied by value; the model never reads it afterwards.
+   * The layout is copied by value; the caller's object is not borrowed.
    * Setting the SAME layout again is idempotent (a solver loop may re-set
    * it); a second, DIFFERENT layout ON THIS MODEL is refused.
    *
@@ -444,11 +445,10 @@ class PoreMigration : public Model {
    * performs no reduction): the geometry is caller-owned, so a rank whose
    * argument is invalid must be coordinated by the CALLER, or one rank will
    * unwind while its peers enter the next collective. The model does NOT
-   * compare its layout with any other rank's: a rank whose `local_y0`/`ny`
-   * disagree with its own field is caught later, collectively, at kernel
-   * evaluation (`require_affine_kernel`), because the setter cannot see the
-   * fields. Building one layout per rank from `solver.local_y0()` and the
-   * local extent (as the CLI does) is the caller's contract.
+   * compare its layout with any other rank's. A mismatch between `ny` and
+   * the local field extent is refused collectively during kernel evaluation.
+   * Supplying `local_y0` and `ny` for the selected FFT partition is the
+   * caller's contract; the kernels cannot infer a global row from a local field.
    *
    * \param layout The caller-owned layout descriptor.
    * \throws std::invalid_argument If `ly`, `dy` or `ny` is not positive, if
@@ -461,6 +461,11 @@ class PoreMigration : public Model {
    * \return True after the first `set_geometry` call.
    */
   bool has_geometry() const;
+  /**
+   * \brief The caller-owned geometry layout, for companions that must read it.
+   * \return The layout set by `set_geometry`; default-constructed when unset.
+   */
+  const PoreGeometryLayout& geometry() const { return geometry_; }
 
   /**
    * \brief The SLOTH/PoroMigration test1 coefficient set (the SI defaults).

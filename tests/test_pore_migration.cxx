@@ -23,6 +23,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -907,62 +908,43 @@ double concentration_amplitude(const alouette::StabilizedSemiImplicit& solver) {
 }
 
 // ---------------------------------------------------------------------------
-// Gate: a non-finite COMPUTED right-hand side is refused before the write.
+// Gate: a non-finite computed density is refused before the state update.
 // ---------------------------------------------------------------------------
-// 2026-11-19 hostile-overshoot finding: the frozen branch used to check only
-// the incoming state, so a diverging run committed a NaN density (hence a
-// NaN state) for one full step; the next call's state check then fired.
-// The gate below builds the same diverging fixture the GPU probe used
-// (phi overshooting both wells, dt too large for the unclamped quartic) and
-// pins that step 1 already refuses with the computed-result message.
+// A finite, uniform input at equilibrium has zero spectral derivatives and
+// no thermodynamic driving force. The unclamped polynomials yield a finite
+// phase rate but overflow their product in the concentration density.
 void gate_nonfinite_result_refusal() {
   std::printf("CASE pore_migration.nonfinite_result_refusal\n");
   constexpr int N = 16;
+  constexpr double phi = 1e50, temperature = 0.8;
   const alouette::PoreMigrationParams params =
       alouette::PoreMigration::nondim_parameters();
   const alouette::PoreMigration model(params);
   const alouette::SpectralGrid grid(N, 12, kTwoPi, kTwoPi);
   alouette::StabilizedSemiImplicit solver(grid, model, 0.017);
   solver.set_dealiasing(false);
-  for (int j = 0; j < solver.field(0).extent(1); ++j) {
-    for (int i = 0; i < solver.field(0).extent(0); ++i) {
-      const double x = kTwoPi * i / N;
-      const double y = kTwoPi * j / 12;
-      const double phi = 0.5 + 0.62 * std::cos(x) + 0.38 * std::sin(y);
-      const double T = 0.8 + 0.12 * std::cos(y) + 0.05 * std::sin(x);
-      solver.field(0).host(i, j) = phi;
-      solver.field(1).host(i, j) = T;
-      solver.field(2).host(i, j) = model.rho_eq(phi, T);
-    }
-  }
-  // Step until the refusal (the Host probe measured the runaway at step 4:
-  // the computed density overflows while the incoming state is still finite,
-  // so the old state-only check could not fire yet).
+  solver.set_time(0.61);
+  const double time_before = solver.time();
+  const double rho = model.rho_eq(phi, temperature);
+  const double rate_phi = -params.mobility * model.double_well_prime(phi);
+  const double coefficient = model.rho_phi(phi, rho, temperature) -
+      model.interpolation_prime(phi) * (params.xi * params.rhos_tilde);
+  check_true("finite state and phase rate, overflowing concentration density",
+             std::isfinite(rho) && std::isfinite(rate_phi) &&
+             std::isfinite(coefficient) && std::isinf(coefficient * rate_phi));
+  const double initial[] = {phi, temperature, rho};
   std::vector<std::vector<double>> last_good;
-  for (int a = 0; a < solver.n_fields(); ++a)
-    last_good.push_back(
-        std::vector<double>(solver.field(a).data(),
-                            solver.field(a).data() + solver.field(a).size()));
-  bool threw = false;
-  int refused_step = -1;
-  std::string message;
-  for (int step = 1; step <= 6; ++step) {
-    try {
-      solver.step();
-    } catch (const std::runtime_error& error) {
-      threw = true;
-      refused_step = step;
-      message = error.what();
-      break;
-    }
-    for (int a = 0; a < solver.n_fields(); ++a)
-      last_good[static_cast<std::size_t>(a)].assign(
-          solver.field(a).data(),
-          solver.field(a).data() + solver.field(a).size());
+  for (int a = 0; a < solver.n_fields(); ++a) {
+    auto& f = solver.field(a);
+    std::fill_n(f.data(), f.size(), initial[a]);
+    last_good.emplace_back(f.data(), f.data() + f.size());
   }
-  check_true("a diverging run is refused within six steps", threw);
-  check_true("the refusal happens before overflow (step <= 5)",
-             refused_step > 0 && refused_step <= 5);
+  std::string message;
+  try {
+    solver.step();
+  } catch (const std::runtime_error& error) {
+    message = error.what();
+  }
   // guarded_cells deliberately replaces the inner message, so the visible
   // contract is the hook that refused -- the explicit right-hand side, whose
   // frozen branch now also checks its computed result -- not the wording.
@@ -974,10 +956,12 @@ void gate_nonfinite_result_refusal() {
   bool untouched = true;
   for (int a = 0; a < solver.n_fields(); ++a) {
     const auto& f = solver.field(a);
-    for (std::size_t q = 0; q < f.size(); ++q)
-      untouched = untouched && f.data()[q] == last_good[static_cast<std::size_t>(a)][q];
+    untouched = untouched &&
+        std::memcmp(f.data(), last_good[static_cast<std::size_t>(a)].data(),
+                    f.size() * sizeof(double)) == 0;
   }
-  check_true("the refused step left the state untouched", untouched);
+  check_true("the refused step left the evolved bytes untouched", untouched);
+  check_true("the refused step did not advance time", solver.time() == time_before);
   std::printf("\n");
 }
 

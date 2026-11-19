@@ -559,6 +559,19 @@ class StabilizedSemiImplicit {
   Fields flux_view();
 
   /**
+   * \brief The CUDA step helper, or null on the Host path.
+   *
+   * Scheme overrides use this to keep their own device buffers resident; the
+   * helper is an implementation detail and never escapes the time module.
+   *
+   * \return The solver's CUDA helper, or nullptr when executing on Host.
+   */
+  detail::CudaStep* cuda_step() noexcept;
+  /// Whether the solver is executing on the opt-in CUDA path.
+  /// \return True when a CUDA helper exists.
+  bool cuda_execution() const noexcept;
+
+  /**
    * \brief Local extent of the state fields along axis 0.
    * \return nx of this rank's pencil, or 0 if the model has no fields.
    */

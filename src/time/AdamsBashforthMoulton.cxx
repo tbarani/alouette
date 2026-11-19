@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/AdamsBashforthMoulton.h"
+#include "CudaStep.h"
 
 #include "alouette/core/Runtime.h"
 
@@ -60,28 +61,44 @@ void check_order(int order, const char* what) {
   }
 }
 
+// Allocate the pre-sized spectral history and u^n copy in the execution's own
+// residency. The slots are allocated once here; updates copy into them.
+void allocate_history(std::vector<std::vector<Field<std::complex<double>>>>& hist,
+                      std::vector<Field<std::complex<double>>>& un, int fields,
+                      int snx, int sny, int snz, FieldResidency residency) {
+  hist.reserve(static_cast<std::size_t>(fields));
+  for (int a = 0; a < fields; ++a) {
+    hist.emplace_back();
+    hist.back().reserve(static_cast<std::size_t>(AdamsBashforthMoulton::kMaxOrder - 1));
+    for (int i = 0; i < AdamsBashforthMoulton::kMaxOrder - 1; ++i) {
+      hist.back().emplace_back("nhist", snx, sny, snz, residency);
+    }
+  }
+  un.reserve(static_cast<std::size_t>(fields));
+  for (int a = 0; a < fields; ++a) {
+    un.emplace_back("un", snx, sny, snz, residency);
+  }
+}
+
 }  // namespace
 
 AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
                                              const Model& model, double dt,
                                              void* mpi_comm, FftKind kind)
     : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind) {
-  // One history slot per field per past step we can need. Every slot is
-  // SPECTRAL, so it is sized from the outbox (halved along x under r2c).
-  hist_.reserve(static_cast<std::size_t>(n_fields()));
-  for (int a = 0; a < n_fields(); ++a) {
-    hist_.emplace_back();
-    hist_.back().reserve(static_cast<std::size_t>(kMaxOrder - 1));
-    for (int i = 0; i < kMaxOrder - 1; ++i) {
-      hist_.back().emplace_back("nhist", snx(), sny(), snz());
-    }
-  }
+  allocate_history(hist_, un_, n_fields(), snx(), sny(), snz(),
+                   FieldResidency::Host);
+}
 
-  // u^n, kept for the corrector. Spectral as well.
-  un_.reserve(static_cast<std::size_t>(n_fields()));
-  for (int a = 0; a < n_fields(); ++a) {
-    un_.emplace_back("un", snx(), sny(), snz());
-  }
+AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
+                                              const Model& model, double dt,
+                                              void* mpi_comm, FftKind kind,
+                                              ExecutionKind execution,
+                                              CudaTransport transport)
+    : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind, execution, transport) {
+  allocate_history(hist_, un_, n_fields(), snx(), sny(), snz(),
+                   execution == ExecutionKind::Cuda ? FieldResidency::Cuda
+                                                    : FieldResidency::Host);
 }
 
 void AdamsBashforthMoulton::set_predictor_order(int order) {
@@ -154,6 +171,44 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     hist_len_ = 0;
   }
 
+#ifdef ALOUETTE_HAVE_GPU
+  if (detail::CudaStep* cuda = cuda_step()) {
+    (void)cuda;
+    // Device-resident ABM: same order caps, history invalidation, stage-end
+    // source and restart policy as the Host path below. Every operation copies
+    // into pre-allocated spectral Fields; no host vector crosses a kernel.
+    for (int a = 0; a < nf; ++a)
+      detail::CudaStep::copy_spectrum(uhat_[a], un_[a]);
+
+    for (int a = 0; a < nf; ++a) {
+      const int order = std::min(hist_len_, pred_order_ - 1);
+      detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                                    hist_[a].data(), order + 1, kBeta[order], h);
+    }
+
+    const int cap = kMaxOrder - 1;
+    if (hist_len_ < cap) ++hist_len_;
+    for (int a = 0; a < nf; ++a) {
+      for (int i = hist_len_ - 1; i > 0; --i)
+        detail::CudaStep::copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
+                                        hist_[a][static_cast<std::size_t>(i)]);
+      detail::CudaStep::copy_spectrum(nhat_[a], hist_[a][0]);
+    }
+
+    for (int it = 0; it < corr_steps_; ++it) {
+      inverse_state();
+      forward_state();
+      compute_nhat(t + h);
+      const int order = std::min(1 + hist_len_, corr_order_);
+      for (int a = 0; a < nf; ++a) {
+        detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                                      hist_[a].data(), order, kAlpha[order - 1], h);
+      }
+    }
+    return;
+  }
+#endif
+
   // Keep u^n: the corrector re-applies the update from u^n, not from the
   // predicted value.
   for (int a = 0; a < nf; ++a) {
@@ -200,10 +255,10 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   }
   for (int a = 0; a < nf; ++a) {
     for (int i = hist_len_ - 1; i > 0; --i) {
-      hist_[a][static_cast<std::size_t>(i)] =
-          hist_[a][static_cast<std::size_t>(i - 1)];
+      hist_[a][static_cast<std::size_t>(i)].copy_from(
+          hist_[a][static_cast<std::size_t>(i - 1)]);
     }
-    hist_[a][0] = nhat_[a];
+    hist_[a][0].copy_from(nhat_[a]);
   }
 
   // ---- Adams-Moulton corrector (optional) -------------------------------

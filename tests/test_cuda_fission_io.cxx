@@ -31,7 +31,6 @@ constexpr double kDt = 0.011;
 constexpr int kSteps = 4;
 constexpr int kNx = 16;
 constexpr int kNy = 11;
-constexpr int kNz = 1;
 constexpr double kLx = 6.0;
 constexpr double kLy = 5.0;
 constexpr double kTolerance = 1e-10;
@@ -75,7 +74,7 @@ FissionGasParams fixture() {
 
 // Positive order parameters and inventories on a global-index sinusoid: Q > 0
 // (the switching denominator) and every species inversion stays in its
-// positive-susceptibility branch. The z coordinate vanishes on this 2D box.
+// positive-susceptibility branch. The z coordinate vanishes in 2D.
 void fill(StabilizedSemiImplicit& solver) {
   const auto [nx, ny, nz] = solver.field(0).shape3();
   const SpectralGrid& grid = solver.grid();
@@ -92,7 +91,7 @@ void fill(StabilizedSemiImplicit& solver) {
           const double z = 2.0 * std::numbers::pi * gz / grid.Nz;
           const double base = a < 3 ? 0.62 - 0.24 * a : 0.31 + 0.07 * (a - 3);
           const double amplitude = a < 3 ? 0.06 : 0.03;
-          host.host(i, j, k) = base + amplitude * std::sin((1 + a) * x + 0.4 * z) *
+          host.host(i, j, k) = base + amplitude * std::sin((1 + a) * x + z) *
                                           std::cos((2.0 - 0.5 * a) * y);
         }
     solver.field(a).copy_from(host);
@@ -187,12 +186,12 @@ void compare_resident(const FissionGas& model, const StabilizedSemiImplicit& sol
 // A self-describing binary sidecar: a text header plus the seven arrays in
 // kDerived order, C order (nz, ny, nx), so the Python verifier can compare the
 // real VTK frame values against this same-step Host-callable reference.
-void write_reference(const std::string& path, double time,
+void write_reference(const std::string& path, double time, int nz,
                      const std::vector<std::vector<double>>& columns) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   require(out.good(), "cannot open the derived reference sidecar");
   out << "ALOUETTE-FISSION-DERIVED 1\n"
-      << columns.size() << ' ' << kNx << ' ' << kNy << ' ' << kNz << '\n'
+      << columns.size() << ' ' << kNx << ' ' << kNy << ' ' << nz << '\n'
       << std::setprecision(17) << time << '\n';
   for (const auto name : kDerived) out << name << ' ';
   out << '\n';
@@ -204,14 +203,15 @@ void write_reference(const std::string& path, double time,
 }
 
 /**
- * \brief One serial 2D FFT kind: frames, seven derived arrays, restart.
+ * \brief One serial FFT kind: frames, seven derived arrays, restart.
  * \param directory Output directory for this kind.
  * \param kind FFT kind under test.
  * \param model The fission-gas model (borrowed for the whole run).
+ * \param nz Number of z planes (one in 2D).
  * \return The worst resident-vs-Host derived error.
  */
-double run_kind(const std::string& directory, FftKind kind, const FissionGas& model) {
-  const SpectralGrid grid(kNx, kNy, kNz, kLx, kLy, 1.0);
+double run_kind(const std::string& directory, FftKind kind, const FissionGas& model, int nz) {
+  const SpectralGrid grid(kNx, kNy, nz, kLx, kLy, nz == 1 ? 1.0 : 4.0);
   StabilizedSemiImplicit device(grid, model, kDt, nullptr, kind, ExecutionKind::Cuda);
   require(device.execution() == ExecutionKind::Cuda, "CUDA execution was not selected");
   require(device.field(0).residency() == FieldResidency::Cuda, "state did not reside on CUDA");
@@ -226,12 +226,12 @@ double run_kind(const std::string& directory, FftKind kind, const FissionGas& mo
   for (const auto name : kDerived) out.add_derived(std::string(name), model, fields);
 
   out.write(device.time());
-  write_reference(directory + "/derived_f0.bin", device.time(),
+  write_reference(directory + "/derived_f0.bin", device.time(), nz,
                   derived_reference(model, device));
   for (int step = 0; step < kSteps; ++step) device.step();
   out.write(device.time());
   const auto reference = derived_reference(model, device);
-  write_reference(directory + "/derived_f1.bin", device.time(), reference);
+  write_reference(directory + "/derived_f1.bin", device.time(), nz, reference);
 
   double worst = 0.0;
   compare_resident(model, device, reference, worst);
@@ -264,11 +264,14 @@ double run_kind(const std::string& directory, FftKind kind, const FissionGas& mo
 /**
  * \brief Run the serial staged-I/O fission-gas gate for both FFT kinds.
  * \param argc Argument count.
- * \param argv Output directory.
+ * \param argv Output directory and dimension (2 or 3).
  * \return Zero on success.
  */
 int main(int argc, char** argv) {
-  if (argc != 2) return 2;
+  if (argc != 3) return 2;
+  const std::string_view dimension(argv[2]);
+  if (dimension != "2" && dimension != "3") return 2;
+  const int nz = dimension == "2" ? 1 : 5;
   Runtime::init(argc, argv);
   int status = 0;
   try {
@@ -276,9 +279,9 @@ int main(int argc, char** argv) {
     double worst = 0.0;
     for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
       const std::string label = kind == FftKind::R2C ? "r2c" : "c2c";
-      worst = std::max(worst, run_kind(std::string(argv[1]) + "/" + label, kind, model));
+      worst = std::max(worst, run_kind(std::string(argv[1]) + "/" + label, kind, model, nz));
     }
-    std::cout << "PASS serial 2D FissionGas CUDA staged I/O: r2c+c2c frames carry "
+    std::cout << "PASS serial " << dimension << "D FissionGas CUDA staged I/O: r2c+c2c frames carry "
               << model.n_fields() << " evolved fields and " << kDerived.size()
               << " fresh derived fields; Host and CUDA checkpoints byte-exact; "
                  "resident-vs-Host derived error "

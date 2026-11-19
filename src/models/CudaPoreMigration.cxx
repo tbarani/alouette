@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file CudaPoreMigration.cxx
- * \brief Device companion for the frozen periodic PoreMigration model.
+ * \brief Device companion for periodic rho-primary PoreMigration.
  * \author Tommaso Barani
  */
 #include "CudaThermodynamics.h"
@@ -28,7 +28,7 @@ namespace {
 using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
 using DeviceView = Kokkos::View<double*, Kokkos::CudaSpace>;
 
-/// The frozen rho-primary layout: phi, frozen T and rho.
+/// The rho-primary layout: phi, periodic T and rho.
 inline constexpr std::size_t kFields = 3;
 /// The two non-conserved fields of that layout.
 inline constexpr int kNonconserved = 2;
@@ -39,7 +39,7 @@ inline constexpr std::size_t kMaxSlabs = kFields * 3;
  * \brief One cell's requested derived field, by name.
  *
  * The values match the Host `PoreMigration::derived_field` branches; "Theta"
- * is deliberately absent because this companion is non-affine.
+ * is available only in affine mode.
  */
 enum DerivedKind : int {
   kPsi = 0,
@@ -48,16 +48,17 @@ enum DerivedKind : int {
   kRhoEq = 3,
   kChi = 4,
   kMobility = 5,
-  kRho = 6
+  kRho = 6,
+  kTheta = 7
 };
 
 /**
- * \brief Evaluate one derived field from the frozen, non-affine state.
+ * \brief Evaluate one derived field.
  * \param law Device constitutive algebra.
  * \param kind Requested kind.
  * \param phi Order parameter.
  * \param rho Conserved concentration.
- * \param T Temperature [K] (the field itself: non-affine).
+ * \param T Temperature [K], selected by the caller for the requested field.
  * \return The derived value, exactly as the Host branch computes it.
  */
 KOKKOS_INLINE_FUNCTION double derived_value(const CudaPoreConstitutive& law,
@@ -76,6 +77,10 @@ KOKKOS_INLINE_FUNCTION double derived_value(const CudaPoreConstitutive& law,
       return law.susceptibility(phi, T);
     case kMobility:
       return law.potential_mobility(phi, T);
+    case kTheta:
+      // Only meaningful in the affine mode, where T is Theta; the caller
+      // (the derived hook) only selects this kind when affine is set.
+      return T;
     default:
       // The density mode's field 2 IS rho; a potential-primary state is
       // refused by the factory, so there is no rho_of inversion here.
@@ -96,9 +101,38 @@ struct Context {
   double reference_diffusivity_rho;  ///< Resolved D_ref of the concentration.
   double reference_diffusivity_T;    ///< Resolved A_T of the temperature.
   bool thermal;                      ///< evolve_temperature, resolved once.
+  /// Affine held-gradient mode (2D only): the physical temperature is
+  /// Theta = T - G (y - Ly/2) with y from the caller-owned geometry. The
+  /// partition-dependent local_y0 is baked in per rank at construction.
+  bool affine{};
+  double imposed_gradient{};
+  double origin_y{};
+  double dy{};
+  double ly{};
+  int local_y0{};
+  int layout_ny{};
   std::array<double, kFields> kappa{};          ///< Gradient coefficients.
   std::array<double, kFields> stabilization{};  ///< Stabilization coefficients.
 };
+
+/**
+ * \brief The physical temperature at a cell, Host affine_temperature verbatim.
+ * \param G Imposed mean gradient.
+ * \param origin_y Global y origin of the layout.
+ * \param dy Cell height.
+ * \param ly Global length in y.
+ * \param local_y0 This rank's first global row.
+ * \param T_periodic The evolved periodic temperature field value.
+ * \param local_j This cell's local y index.
+ * \return Theta = T - G (origin_y + (local_y0 + local_j) dy - Ly/2).
+ */
+KOKKOS_INLINE_FUNCTION double affine_theta(double G, double origin_y, double dy,
+                                           double ly, int local_y0,
+                                           double T_periodic, int local_j) {
+  const double y = origin_y +
+                   static_cast<double>(local_y0 + local_j) * dy;
+  return T_periodic - G * (y - 0.5 * ly);
+}
 static_assert(std::is_trivially_copyable_v<CudaPoreConstitutive>,
               "the device constitutive helper must remain trivially copyable");
 
@@ -133,26 +167,23 @@ static_assert(std::is_trivially_copyable_v<FluxPointers>);
 
 }  // namespace
 
-/// Frozen periodic PoreMigration launchers with private FieldOps access.
+/// Periodic PoreMigration launchers with private FieldOps access.
 struct PoreHooks {
   /**
    * \brief Construct one companion with its own immutable parameter storage.
    *
-   * Only the frozen rho-primary, periodic problem is representable. The
-   * not-yet-ported modes are refused here rather than at a kernel boundary, so
-   * a caller that reaches the factory gets a clear refusal before any device
-   * state exists.
+   * The companion supports frozen and evolving periodic temperature,
+   * including the 2D affine held-gradient mode with a supplied layout.
    *
    * \param model CPU model to match.
    * \return Hooks for the exact PoreMigration type, or no match.
-   * \throws std::invalid_argument For an evolving temperature, the
-   *         potential-primary mode, a held mean gradient, or an unexpected
-   *         field layout.
+   * \throws std::invalid_argument For potential-primary mode, incompatible
+   *         affine settings, or an unexpected field layout.
    */
   static std::optional<CudaThermodynamics> build(const Model& model);
 
  private:
-  /// Validate the frozen phi/T/rho state, its residency and its shape.
+  /// Validate the phi/T/rho state, its residency and its shape.
   static void require_state(const ConstFields& state, const char* what);
   /// Validate one writable output against the read state.
   static void require_output(Field<double>& out, const ConstFields& state,
@@ -360,13 +391,18 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
   if (q.evolve_potential)
     throw std::invalid_argument(
         "CUDA PoreMigration: the potential-primary mode is not ported");
-  if (q.imposed_gradient != 0.0)
+  const bool affine = q.evolve_temperature && q.imposed_gradient != 0.0;
+  if (q.imposed_gradient != 0.0 && !q.evolve_temperature)
     throw std::invalid_argument(
-        "CUDA PoreMigration: the affine (held-gradient) mode is not ported");
+        "CUDA PoreMigration: imposed_gradient requires evolve_temperature");
+  if (affine && !pore.has_geometry())
+    throw std::invalid_argument(
+        "CUDA PoreMigration: the affine held-gradient mode requires "
+        "PoreMigration::set_geometry");
   if (pore.n_fields() != static_cast<int>(kFields) ||
       pore.n_nonconserved() != kNonconserved)
     throw std::invalid_argument(
-        "CUDA PoreMigration: the frozen rho-primary layout must be phi/T/rho");
+        "CUDA PoreMigration: the rho-primary layout must be phi/T/rho");
 
   auto owned = std::make_shared<Context>();
   owned->law.params = q;
@@ -375,6 +411,17 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
   owned->reference_diffusivity_rho = pore.reference_diffusivity_rho();
   owned->reference_diffusivity_T = pore.reference_diffusivity_T();
   owned->thermal = q.evolve_temperature;
+  owned->affine = affine;
+  if (affine) {
+    // Copy this rank's immutable layout from the model.
+    const auto& layout = pore.geometry();
+    owned->imposed_gradient = q.imposed_gradient;
+    owned->origin_y = layout.origin_y;
+    owned->dy = layout.dy;
+    owned->ly = layout.ly;
+    owned->local_y0 = layout.local_y0;
+    owned->layout_ny = layout.ny;
+  }
   if (owned->thermal && !std::isfinite(owned->reference_diffusivity_T))
     throw std::invalid_argument(
         "CUDA PoreMigration: the temperature equation's reference diffusivity "
@@ -471,7 +518,7 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
       nullptr,  // no manufactured source
       [](const void* context, const std::string& name, const ConstFields& state,
          Field<double>& out) {
-        // Only the names the Host model answers in its FREE (non-affine) mode.
+         // Match the Host's derived-field names.
         // "Theta" is refused with every unknown name: it spells a physical
         // temperature this companion cannot form (no held gradient), and a
         // second spelling of T would be a trap, not a convenience.
@@ -490,13 +537,34 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           kind = kMobility;
         } else if (name == "rho") {
           kind = kRho;
+        } else if (name == "Theta") {
+          kind = kTheta;
         } else {
           return false;
         }
         const auto& c = *static_cast<const Context*>(context);
         const CudaPoreConstitutive law = c.law;
+        const bool affine = c.affine;
+        // "Theta" is the affine mode's physical temperature; in the free mode
+        // the field itself is T and the name is not answered (a second
+        // spelling would be a trap, exactly as on the Host).
+        if (kind == kTheta && !affine) return false;
         require_state(state, "a derived field");
         require_output(out, state, "a derived field");
+        if (affine) {
+          const auto shape = state[0].get().shape3();
+          if (shape[2] > 1 || c.layout_ny != shape[1])
+            throw std::runtime_error(
+                "CUDA PoreMigration: the affine derived field needs a 2D slab "
+                "whose y extent matches the layout");
+        }
+        const double grad_G = c.imposed_gradient;
+        const double origin_y = c.origin_y;
+        const double geom_dy = c.dy;
+        const double geom_ly = c.ly;
+        const int local_y0 = c.local_y0;
+        const int nx = state[0].get().extent(0);
+        const int ny = state[0].get().extent(1);
         std::array<DeviceView, kFields> state_views;
         const CellPointers inputs = input_pointers(state, state_views);
         const auto destination = FieldOps::view(out, false);
@@ -509,19 +577,32 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           const double phi = inputs.state[0][i];
           const double T = inputs.state[1][i];
           const double rho = inputs.state[2][i];
-          // The free path evaluates the thermodynamics on the field itself, so
-          // a non-finite state or a non-positive temperature would return a
-          // plausible but meaningless number; refuse it, as the density does.
+          // The free path evaluates the thermodynamics on the field itself,
+          // the affine one on Theta; a non-finite state or a non-positive
+          // temperature would return a plausible but meaningless number.
+          const int local_j = static_cast<int>((i / static_cast<std::size_t>(nx)) %
+                                               static_cast<std::size_t>(ny));
+          const double T_cell =
+              affine ? affine_theta(grad_G, origin_y, geom_dy, geom_ly,
+                                    local_y0, T, local_j)
+                     : T;
           if (!Kokkos::isfinite(phi) || !Kokkos::isfinite(T) ||
               !Kokkos::isfinite(rho)) {
             bad = 1;
             return;
           }
-          if (!(T > 0.0)) {
+          // The Host free path does not validate here; the affine path
+          // requires both temperatures positive (a non-positive Theta would
+          // return a plausible but meaningless array).
+          if (affine &&
+              (!(T > 0.0) || !Kokkos::isfinite(T_cell) || !(T_cell > 0.0))) {
             bad = 1;
             return;
           }
-          const double value = derived_value(law, kind, phi, rho, T);
+          // "T" is the evolved periodic field itself in BOTH modes; every
+          // thermodynamic field uses Theta in the affine mode.
+          const double value =
+              derived_value(law, kind, phi, rho, kind == kTemperature ? T : T_cell);
           if (!Kokkos::isfinite(value)) {
             bad = 1;
             return;
@@ -544,7 +625,35 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         const double reference = c.reference_diffusivity_rho;
         const double reference_T = c.reference_diffusivity_T;
         const bool thermal = c.thermal;
+        const bool affine = c.affine;
+        const double grad_G = c.imposed_gradient;
+        const double origin_y = c.origin_y;
+        const double geom_dy = c.dy;
+        const double geom_ly = c.ly;
+        const int local_y0 = c.local_y0;
+        const int layout_ny = c.layout_ny;
         require_density(out, state, grad, lap, "the density");
+        // Host require_affine_kernel, per call: uniform verdicts, coordinated
+        // by the solver's cuda_guard before the next collective.
+        if (affine) {
+          const auto shape = state[0].get().shape3();
+          const int dim = static_cast<int>(grad.size() / kFields);
+          if (dim != 2)
+            throw std::runtime_error(
+                "CUDA PoreMigration: the affine held-gradient mode is 2D only "
+                "(a 3D GLOBAL grid was found)");
+          if (shape[2] > 1)
+            throw std::runtime_error(
+                "CUDA PoreMigration: the affine held-gradient mode is 2D only "
+                "(a local nz > 1 was found)");
+          if (layout_ny != shape[1])
+            throw std::runtime_error(
+                "CUDA PoreMigration: the layout.ny (" +
+                std::to_string(layout_ny) + ") disagrees with this rank's local "
+                "y extent (" + std::to_string(shape[1]) + ")");
+        }
+        const int nx = state[0].get().extent(0);
+        const int ny = state[0].get().extent(1);
         // The gradients are validated for layout and residency; the transient
         // branch additionally reads grad phi and grad T, the frozen one only
         // the two Laplacians below.
@@ -574,9 +683,16 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             bad = 1;
             return;
           }
-          // The frozen path evaluates the thermodynamics on the field itself;
-          // it must be positive, exactly as on the Host.
-          if (!(T > 0.0)) {
+          // The frozen/free path evaluates the thermodynamics on the field
+          // itself; the affine path on Theta. Both temperatures must be
+          // positive, exactly as on the Host.
+          const int local_j = static_cast<int>((i / static_cast<std::size_t>(nx)) %
+                                               static_cast<std::size_t>(ny));
+          const double T_cell =
+              affine ? affine_theta(grad_G, origin_y, geom_dy, geom_ly,
+                                    local_y0, T, local_j)
+                     : T;
+          if (!(T > 0.0) || !Kokkos::isfinite(T_cell) || !(T_cell > 0.0)) {
             bad = 1;
             return;
           }
@@ -590,18 +706,19 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           // Transient branch adds (Host lines 872-937): the latent source, the
           // two pointwise remainders of div(F)/c = div(F/c) + (F.grad c)/c^2,
           // and the (rho_T - theta_ref) d_t T coupling.
-          const double psi = law.psi_of(phi, rho, T);
+          const double psi = law.psi_of(phi, rho, T_cell);
           const double mobility = law.params.mobility;
           const double rate_phi =
               -mobility * law.double_well_prime(phi) +
-              mobility * law.interpolation_prime(phi) * law.params.rhos * T *
-                  (psi - law.psi_eq(T));
+              mobility * law.interpolation_prime(phi) * law.params.rhos *
+                  T_cell * (psi - law.psi_eq(T_cell));
           const double rate_phi_full =
               rate_phi + mobility * law.lambda() * lap_phi(i);
           const double latent_coeff =
               law.interpolation_prime(phi) *
               (law.params.xi * law.params.rhos_tilde);
-          const double source_coeff = law.rho_phi(phi, rho, T) - latent_coeff;
+          const double source_coeff =
+              law.rho_phi(phi, rho, T_cell) - latent_coeff;
           double density_T = 0.0;
           double density_rho =
               -reference * lap_rho(i) + source_coeff * rate_phi_full;
@@ -623,10 +740,11 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             double f_dot_grad_c = 0.0;
             double gradk_dot_dT = 0.0;
             for (int axis = 0; axis < dim; ++axis) {
-              // E = 0 in the free (non-affine) mode; the affine branch is
-              // refused by the factory, so no gradient shift is added.
+              // E = (0, -G, 0) in the affine mode: the held mean gradient
+              // along y. grad Theta = grad T + E.
+              const double e_c = (affine && axis == 1) ? -grad_G : 0.0;
               const double a_c = gradients.gradient[static_cast<std::size_t>(
-                  1 * dim + axis)][i];
+                  1 * dim + axis)][i] + e_c;
               const double f_c = kcond * a_c;
               const double gphi = gradients.gradient[static_cast<std::size_t>(
                   0 * dim + axis)][i];
@@ -643,7 +761,8 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             const double rate_T_full =
                 (kcond * lap_T(i) + gradk_dot_dT + latent) / cp;
             const double thermal_source =
-                (law.rho_T(phi, rho, T) - law.theta_ref(phi, psi, T)) *
+                (law.rho_T(phi, rho, T_cell) -
+                 law.theta_ref(phi, psi, T_cell)) *
                 rate_T_full;
             density_rho += thermal_source;
             if (!Kokkos::isfinite(cp) || !Kokkos::isfinite(kcond) ||
@@ -678,10 +797,35 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         const auto& c = *static_cast<const Context*>(context);
         const CudaPoreConstitutive law = c.law;
         const bool thermal = c.thermal;
+        const bool affine = c.affine;
+        const double grad_G = c.imposed_gradient;
+        const double origin_y = c.origin_y;
+        const double geom_dy = c.dy;
+        const double geom_ly = c.ly;
+        const int local_y0 = c.local_y0;
+        const int layout_ny = c.layout_ny;
         // The FULL `n_fields * dim` set arrives (Model::flux_density), indexed
         // `a * dim + c`; the count and the shapes fix the dimension.
         require_flux(J, state, grad, "the density flux");
         const int dim = static_cast<int>(grad.size() / kFields);
+        // Host require_affine_kernel in the flux hook, per call.
+        if (affine) {
+          const auto shape = state[0].get().shape3();
+          if (dim != 2)
+            throw std::runtime_error(
+                "CUDA PoreMigration: the affine held-gradient mode is 2D only "
+                "(a 3D GLOBAL grid was found)");
+          if (shape[2] > 1)
+            throw std::runtime_error(
+                "CUDA PoreMigration: the affine held-gradient mode is 2D only "
+                "(a local nz > 1 was found)");
+          if (layout_ny != shape[1])
+            throw std::runtime_error(
+                "CUDA PoreMigration: the layout.ny disagrees with this rank's "
+                "local y extent");
+        }
+        const int nx = state[0].get().extent(0);
+        const int ny = state[0].get().extent(1);
         std::array<DeviceView, kFields> state_views;
         std::array<DeviceView, kMaxSlabs> gradient_views;
         std::array<DeviceView, kMaxSlabs> flux_views;
@@ -702,30 +846,42 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             bad = 1;
             return;
           }
-          // The free (non-affine) mode evaluates the thermodynamics on the
-          // field itself, so it must be positive exactly as on the Host.
-          if (!(T > 0.0)) {
+          // The free mode evaluates the thermodynamics on the field itself;
+          // the affine mode on Theta. Both temperatures must be positive.
+          const int local_j = static_cast<int>((i / static_cast<std::size_t>(nx)) %
+                                               static_cast<std::size_t>(ny));
+          const double T_cell =
+              affine ? affine_theta(grad_G, origin_y, geom_dy, geom_ly,
+                                    local_y0, T, local_j)
+                     : T;
+          if (!(T > 0.0) || !Kokkos::isfinite(T_cell) || !(T_cell > 0.0)) {
             bad = 1;
             return;
           }
-          // This is the Host explicit_rhs rho-primary flux, term by term:
+          // This is the Host flux_density rho-primary flux, term by term:
           //   J_c = M_psi grad psi with
-          //   grad psi = dpsi_drho grad rho + dpsi_dphi grad phi + dpsi_dT grad T.
-          // The reference split's -D_ref grad rho is NOT part of the flux.
-          const double mobility = law.potential_mobility(phi, T);
-          const double d_rho = law.dpsi_drho(phi, T);
-          const double d_phi = law.dpsi_dphi(phi, rho, T);
-          const double d_T = law.dpsi_dT(phi, rho, T);
+          //   grad psi = dpsi_drho grad rho + dpsi_dphi grad phi
+          //              + dpsi_dT grad Theta,
+          // where grad Theta = grad T in the free mode and grad T + E in the
+          // affine one (E = (0, -G, 0)). The reference split's -D_ref grad rho
+          // is NOT part of the flux.
+          const double mobility = law.potential_mobility(phi, T_cell);
+          const double d_rho = law.dpsi_drho(phi, T_cell);
+          const double d_phi = law.dpsi_dphi(phi, rho, T_cell);
+          const double d_T = law.dpsi_dT(phi, rho, T_cell);
           for (int axis = 0; axis < dim; ++axis) {
             const std::size_t slot =
                 static_cast<std::size_t>(2 * dim + axis);
+            const double e_c = (affine && axis == 1) ? -grad_G : 0.0;
+            const double grad_theta =
+                pointers.gradient[static_cast<std::size_t>(dim + axis)][i] +
+                e_c;
             const double value =
                 mobility *
                 (d_rho * pointers.gradient[slot][i] +
                  d_phi *
                      pointers.gradient[static_cast<std::size_t>(axis)][i] +
-                 d_T *
-                     pointers.gradient[static_cast<std::size_t>(dim + axis)][i]);
+                 d_T * grad_theta);
             if (!Kokkos::isfinite(value)) {
               bad = 1;
               return;
@@ -741,9 +897,12 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             const double kcond = law.conductivity(phi);
             const double cp = law.heat_capacity(phi);
             for (int axis = 0; axis < dim; ++axis) {
+              // J_{1,c} = k/c (grad T + E)_c, E = (0, -G, 0) in affine mode.
+              const double e_c = (affine && axis == 1) ? -grad_G : 0.0;
               const double j_t =
                   kcond *
-                      pointers.gradient[static_cast<std::size_t>(dim + axis)][i] /
+                      (pointers.gradient[static_cast<std::size_t>(dim + axis)][i] +
+                       e_c) /
                   cp;
               if (!Kokkos::isfinite(j_t) || !Kokkos::isfinite(cp) ||
                   !Kokkos::isfinite(kcond)) {

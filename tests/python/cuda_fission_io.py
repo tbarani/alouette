@@ -11,7 +11,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-NX, NY, NZ = 16, 11, 1
+NX, NY = 16, 11
 ATOMIC_VOLUME = 0.5  # the C++ fixture's value; rho_g/rho_v are c / Va
 EVOLVED = tuple(f"u{a}" for a in range(5))
 DERIVED = ("mu_g", "mu_v", "chi_g", "chi_v", "h", "rho_g", "rho_v")
@@ -42,13 +42,13 @@ def read_reference(path, shape):
     return time, values.reshape(count, nz, ny, nx)
 
 
-def verify(work):
+def verify(work, dimension):
     import h5py
     import numpy as np
     import vtk
     from vtk.util.numpy_support import vtk_to_numpy
 
-    shape = (NX, NY, NZ)
+    shape = (NX, NY, 1 if dimension == "2" else 5)
     for fft in ("r2c", "c2c"):
         directory = work / fft
         with h5py.File(directory / "fission.h5", "r") as checkpoint:
@@ -126,17 +126,17 @@ def verify(work):
     print("PASS FissionGas CUDA staged I/O: r2c and c2c frames validated by the real reader")
 
 
-def main(executable):
+def main(executable, dimension):
     with tempfile.TemporaryDirectory(prefix="g8_fission_", dir=Path.cwd()) as work:
-        subprocess.run([executable, work], check=True, timeout=120)
+        subprocess.run([executable, work, dimension], check=True, timeout=120)
         clean = {key: value for key, value in os.environ.items()
                  if key not in ("LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME")}
-        subprocess.run(["/usr/bin/python3", __file__, "verify", work],
+        subprocess.run(["/usr/bin/python3", __file__, "verify", work, dimension],
                        env=clean, check=True)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "verify":
-        verify(Path(sys.argv[2]))
+        verify(Path(sys.argv[2]), sys.argv[3])
     else:
-        main(sys.argv[1])
+        main(*sys.argv[1:])

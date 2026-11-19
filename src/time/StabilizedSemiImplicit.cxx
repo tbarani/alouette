@@ -784,6 +784,14 @@ void StabilizedSemiImplicit::inverse_state() {
   }
 }
 
+detail::CudaStep* StabilizedSemiImplicit::cuda_step() noexcept {
+  return cuda_.get();
+}
+
+bool StabilizedSemiImplicit::cuda_execution() const noexcept {
+  return cuda_ != nullptr;
+}
+
 void StabilizedSemiImplicit::apply_update(double h, double) {
   // The stage time is unused by the base rule: the manufactured source was
   // already folded into nhat_ by compute_nhat(t). It is in the signature for
