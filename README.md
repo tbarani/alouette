@@ -223,6 +223,8 @@ default build and **289/289** with MGIS.
 
 - [Documentation index](docs/README.md): numerical methods, design decisions,
   verification records, and limitations.
+- [Unified theory](docs/THEORY_ALOUETTE.md) and [user manual](docs/USER_MANUAL.md):
+  the whole code in two pages, linking the detailed notes.
 - [Adding a free energy](examples/10_new_free_energy/README.md): declare a
   model in [`free_energies/`](free_energies/) and rebuild. SymPy generates the
   derivatives for these JSON-defined models.
