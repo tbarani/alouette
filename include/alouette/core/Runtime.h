@@ -79,6 +79,17 @@ class Runtime {
   /// \return True after explicit rank-to-device placement.
   static bool cuda_configured() noexcept;
 
+  /**
+   * \brief Number of visible CUDA devices, for capability queries.
+   *
+   * Query-only: safe before `init()` and does not select a device. Returns 0
+   * in a build without GPU support, and -1 when the CUDA runtime query itself
+   * fails (the caller reports that as "unknown", never as "available").
+   *
+   * \return Visible device count, 0 without GPU support, or -1 on query error.
+   */
+  static int cuda_device_count();
+
   /// \return Actual CUDA ordinal and UUID; local rank is -1 without explicit placement.
   static CudaPlacement cuda_placement();
 

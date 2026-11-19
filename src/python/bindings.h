@@ -17,6 +17,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -207,14 +208,39 @@ class PySolver {
    *              Hermitian half spectrum along x) or "c2c" (full complex
    *              spectrum). Anything else is refused with a ValueError-shaped
    *              std::invalid_argument; there is no silent fallback.
-   * \throws std::invalid_argument On dt <= 0, an unknown scheme or an
-   *              unknown fft kind.
+   * \param device Execution device: "host" (default) or opt-in "cuda".
+   * \param transport CUDA MPI buffer policy: "staged" (default) or "aware";
+   *              refused with device="host" when not "staged".
+   * \param comm Optional mpi4py communicator (e.g. a `Comm.Split` result).
+   *              Its `.handle` is the MPI_Comm integer; the existing opaque
+   *              `void*` boundary carries it to the C++ solver, so every
+   *              collective (FFT, gather, checkpoint, output) uses that
+   *              subcommunicator, not MPI_COMM_WORLD. None means world.
+   * \throws std::invalid_argument On dt <= 0, an unknown scheme, fft kind,
+   *              device or transport, or CUDA requested in a non-GPU build.
    */
   PySolver(alouette::SpectralGrid grid, const alouette::Model& model,
            double dt, const std::string& scheme,
-           const std::string& fft = "c2c")
+           const std::string& fft = "c2c",
+           const std::string& device = "host",
+           const std::string& transport = "staged",
+           pybind11::object comm = pybind11::none())
       : grid_(grid), model_(&model) {
     alouette::python::require_init("Solver");
+    // mpi4py communicator handle -> the sanctioned opaque MPI_Comm boundary.
+    // None keeps the documented world default byte-identical.
+    void* mpi_comm = nullptr;
+    if (!comm.is_none()) {
+      if (!pybind11::hasattr(comm, "handle")) {
+        throw std::invalid_argument(
+            "Solver: comm must be an mpi4py communicator with a .handle");
+      }
+      const auto handle = comm.attr("handle").cast<std::int64_t>();
+      if (handle <= 0) {
+        throw std::invalid_argument("Solver: comm.handle is not a live MPI_Comm");
+      }
+      mpi_comm = reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
+    }
     if (!(dt > 0.0)) {
       throw std::invalid_argument("Solver: dt must be > 0");
     }
@@ -227,12 +253,41 @@ class PySolver {
       throw std::invalid_argument("Solver: unknown fft '" + fft +
                                   "' (expected 'c2c' or 'r2c')");
     }
+    alouette::ExecutionKind execution = alouette::ExecutionKind::Host;
+    if (device == "host" || device.empty()) {
+      execution = alouette::ExecutionKind::Host;
+    } else if (device == "cuda") {
+#ifdef ALOUETTE_HAVE_GPU
+      execution = alouette::ExecutionKind::Cuda;
+#else
+      throw std::invalid_argument(
+          "Solver: device='cuda' requires a build with ALOUETTE_WITH_GPU=ON");
+#endif
+    } else {
+      throw std::invalid_argument(
+          "Solver: unknown device '" + device + "' (expected 'host' or 'cuda')");
+    }
+    alouette::CudaTransport cuda_transport = alouette::CudaTransport::Staged;
+    if (transport == "staged" || transport.empty()) {
+      cuda_transport = alouette::CudaTransport::Staged;
+    } else if (transport == "aware") {
+      cuda_transport = alouette::CudaTransport::Aware;
+    } else {
+      throw std::invalid_argument(
+          "Solver: unknown cuda transport '" + transport +
+          "' (expected 'staged' or 'aware')");
+    }
+    if (execution == alouette::ExecutionKind::Host &&
+        cuda_transport != alouette::CudaTransport::Staged) {
+      throw std::invalid_argument(
+          "Solver: cuda transport 'aware' requires device='cuda'");
+    }
     if (scheme == "stabilized" || scheme.empty()) {
       solver_ = std::make_unique<alouette::StabilizedSemiImplicit>(
-          grid_, model, dt, nullptr, kind);
+          grid_, model, dt, mpi_comm, kind, execution, cuda_transport);
     } else if (scheme == "abm") {
       solver_ = std::make_unique<alouette::AdamsBashforthMoulton>(
-          grid_, model, dt, nullptr, kind);
+          grid_, model, dt, mpi_comm, kind, execution, cuda_transport);
     } else {
       throw std::invalid_argument(
           "Solver: unknown scheme '" + scheme +

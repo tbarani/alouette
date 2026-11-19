@@ -1614,6 +1614,41 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/embedding_contract.py)
   set_tests_properties(m8.embedding_contract PROPERTIES TIMEOUT 300)
 
+  # G10: explicit Python CUDA selection, owned snapshots/setters/gather,
+  # refusals, staged output, checkpoint and CLI mirror. Serial first, then
+  # the shared-device np=2 leg.
+  if(ALOUETTE_WITH_GPU)
+    add_test(NAME gpu.python_cuda_binding
+      COMMAND ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_cuda_binding.py
+              $<TARGET_FILE:alouette> ${CMAKE_CURRENT_BINARY_DIR}/g10_python)
+    set_tests_properties(gpu.python_cuda_binding PROPERTIES
+      TIMEOUT 240 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_test(NAME gpu.python_cuda_binding_np2
+      COMMAND ${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_cuda_binding.py
+              $<TARGET_FILE:alouette> ${CMAKE_CURRENT_BINARY_DIR}/g10_python_np2)
+    set_tests_properties(gpu.python_cuda_binding_np2 PROPERTIES
+      TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_test(NAME gpu.python_cuda_subcomm_np4
+      COMMAND ${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 4
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_subcommunicator.py
+              ${CMAKE_CURRENT_BINARY_DIR}/g10_python_subcomm)
+    set_tests_properties(gpu.python_cuda_subcomm_np4 PROPERTIES
+      TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+
   # examples.python_smoke: a ROT ALARM for the Python mirrors of the C++
   # examples (HANDOVER_M8.md section 11). The C++ examples cannot rot
   # against the library because they are build targets; the Python mirrors

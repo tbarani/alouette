@@ -22,6 +22,7 @@
 #include <mpi.h>
 
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -57,12 +58,54 @@ py::array_t<double> field_view(PySolver& solver, int a) {
         std::to_string(solver.solver().n_fields()) + ")");
   }
   auto& f = solver.solver().field(a);
+  if (f.residency() == FieldResidency::Cuda) {
+    throw std::runtime_error(
+        "Solver.field: a live numpy view exposes Host storage only; a CUDA "
+        "solver has no device-pointer view. Use snapshot(a) for an owned "
+        "copy, set_field(a, u) / set_field_local(a, u) to write.");
+  }
   const std::array<int, 3> shape = f.shape3();
   // C-order (default): shape (Nz, Ny, Nx), element strides (1, Nx, Nx*Ny).
   // This is exactly the storage layout (LayoutLeft, i + Nx*(j + Ny*k)),
   // so no copy is needed.
   return py::array_t<double>({shape[2], shape[1], shape[0]}, f.host_data(),
                              py::cast(solver));
+}
+
+/**
+ * \brief Owned snapshot of one field, valid on Host and CUDA.
+ *
+ * Host keeps its zero-copy field() view; this is the CUDA-safe read path and
+ * also the explicit-copy path for callers that want an array independent of
+ * the solver. The result owns its memory: mutating it cannot change solver
+ * state.
+ *
+ * \param solver The Python solver wrapper.
+ * \param a Field index; validated collectively so one rank's bad index cannot
+ *          strand its peers at the next collective.
+ * \return Owned C-contiguous (Nz, Ny, Nx) float64 array.
+ */
+py::array_t<double> snapshot_field(PySolver& solver, int a) {
+  void* const opaque = solver.solver().mpi_comm();
+  alouette::core::collective_guard(opaque, "", [&] {
+    if (a < 0 || a >= solver.solver().n_fields()) {
+      throw std::out_of_range(
+          "Solver.snapshot: index " + std::to_string(a) + " out of range [0, " +
+          std::to_string(solver.solver().n_fields()) + ")");
+    }
+  });
+  const auto& f = solver.solver().field(a);
+  const std::array<int, 3> shape = f.shape3();
+  py::array_t<double> out({shape[2], shape[1], shape[0]});
+  if (f.residency() == FieldResidency::Cuda) {
+    auto lease = f.read_host();
+    std::memcpy(out.mutable_data(), lease.values().data(),
+                static_cast<std::size_t>(out.size()) * sizeof(double));
+  } else {
+    std::memcpy(out.mutable_data(), f.host_data(),
+                static_cast<std::size_t>(out.size()) * sizeof(double));
+  }
+  return out;
 }
 
 // ---- transfer layer ------------------------------------------------------
@@ -99,7 +142,17 @@ py::object gather_field(PySolver& solver, int a) {
 
   const alouette::SpectralGrid& g = solver.grid();
   const auto& f = solver.solver().field(a);
+  // CUDA state is staged into a reusable-shaped Host buffer for the payload;
+  // Host keeps the direct pointer (no copy).
   const std::array<int, 3> shape3 = f.shape3();
+  Field<double> staged("gather staging", shape3[0], shape3[1], shape3[2]);
+  const double* payload = nullptr;
+  if (f.residency() == FieldResidency::Cuda) {
+    staged.copy_from(f);
+    payload = staged.host_data();
+  } else {
+    payload = f.host_data();
+  }
   const int lnx = shape3[0];
   const int lny = shape3[1];
   const int lnz = shape3[2];
@@ -158,8 +211,7 @@ py::object gather_field(PySolver& solver, int a) {
 
   if (rank != 0) {
     // The partition guard above proved this slab fits MPI's int count.
-    MPI_Send(f.host_data(), static_cast<int>(f.size()), MPI_DOUBLE, 0, 1,
-             comm);
+    MPI_Send(payload, static_cast<int>(f.size()), MPI_DOUBLE, 0, 1, comm);
     return py::none();
   }
 
@@ -179,7 +231,7 @@ py::object gather_field(PySolver& solver, int a) {
       }
     }
   };
-  copy_box(f.host_data(), g.ox0, g.oy0, g.oz0, lnx, lny, lnz);
+  copy_box(payload, g.ox0, g.oy0, g.oz0, lnx, lny, lnz);
   std::vector<double> buf;
   for (int r = 1; r < np; ++r) {
     const int* h = &headers[static_cast<std::size_t>(r) * 6];
@@ -218,33 +270,47 @@ py::object gather_field(PySolver& solver, int a) {
  * untouched: nothing below the check is reached.
  */
 void set_field(PySolver& solver, int a, py::array_t<double> u) {
-  if (u.ndim() != 3) {
-    throw std::invalid_argument(
-        "Solver.set_field: expected a 3-D array (Nz, Ny, Nx); got a " +
-        std::to_string(u.ndim()) + "-D array");
-  }
-  if (a < 0 || a >= solver.solver().n_fields()) {
-    throw std::out_of_range(
-        "Solver.set_field: index " + std::to_string(a) + " out of range");
-  }
+  // The replicated-global convention means every rank supplies the same array,
+  // but a rank that does not must still refuse uniformly before the next
+  // collective. collective_failure reduces the first failing rank's message;
+  // the exception KIND stays the value-shaped one (invalid_argument /
+  // out_of_range), so the M8 exception mapping is preserved at np=1 too.
+  void* const opaque = solver.solver().mpi_comm();
   const alouette::SpectralGrid& g = solver.grid();
-  const std::array<int, 3> global_shape = {g.Nz, g.Ny, g.Nx};
-  const std::array<int, 3> given_shape = {
-      static_cast<int>(u.shape(0)),
-      static_cast<int>(u.shape(1)),
-      static_cast<int>(u.shape(2))};
-  if (given_shape[0] != global_shape[0] ||
-      given_shape[1] != global_shape[1] ||
-      given_shape[2] != global_shape[2]) {
-    throw std::invalid_argument(
-        "Solver.set_field: array shape (" + std::to_string(given_shape[0]) +
-        ", " + std::to_string(given_shape[1]) + ", " +
-        std::to_string(given_shape[2]) + ") does not match the global grid "
-        "shape (Nz, Ny, Nx) = (" + std::to_string(global_shape[0]) + ", " +
-        std::to_string(global_shape[1]) + ", " +
-        std::to_string(global_shape[2]) +
-        "). The binding requires the SAME global array on every rank; "
-        "refusing to truncate or resample.");
+  int failure_kind = 0;  // 0 ok, 1 invalid_argument, 2 out_of_range
+  std::string why;
+  if (u.ndim() != 3) {
+    failure_kind = 1;
+    why = "Solver.set_field: expected a 3-D array (Nz, Ny, Nx); got a " +
+          std::to_string(u.ndim()) + "-D array";
+  } else if (a < 0 || a >= solver.solver().n_fields()) {
+    failure_kind = 2;
+    why = "Solver.set_field: index " + std::to_string(a) + " out of range";
+  } else {
+    const std::array<int, 3> global_shape = {g.Nz, g.Ny, g.Nx};
+    const std::array<int, 3> given_shape = {
+        static_cast<int>(u.shape(0)),
+        static_cast<int>(u.shape(1)),
+        static_cast<int>(u.shape(2))};
+    if (given_shape[0] != global_shape[0] ||
+        given_shape[1] != global_shape[1] ||
+        given_shape[2] != global_shape[2]) {
+      failure_kind = 1;
+      why = "Solver.set_field: array shape (" + std::to_string(given_shape[0]) +
+            ", " + std::to_string(given_shape[1]) + ", " +
+            std::to_string(given_shape[2]) + ") does not match the global grid "
+            "shape (Nz, Ny, Nx) = (" + std::to_string(global_shape[0]) + ", " +
+            std::to_string(global_shape[1]) + ", " +
+            std::to_string(global_shape[2]) +
+            "). The binding requires the SAME global array on every rank; "
+            "refusing to truncate or resample.";
+    }
+  }
+  const std::string refusal =
+      alouette::core::collective_failure(failure_kind == 0, why, opaque);
+  if (!refusal.empty()) {
+    if (failure_kind == 2) throw std::out_of_range(refusal);
+    throw std::invalid_argument(refusal);
   }
   // Accept any strided float64 array with the right shape; the
   // unchecked view handles the strides.
@@ -253,6 +319,21 @@ void set_field(PySolver& solver, int a, py::array_t<double> u) {
   const int lnx = f.extent(0);
   const int lny = f.extent(1);
   const int lnz = f.extent(2);
+  if (f.residency() == FieldResidency::Cuda) {
+    // Transactional staging: fill the host edit, then commit uploads it.
+    auto edit = f.overwrite_host();
+    auto dst = edit.values();
+    for (int k = 0; k < lnz; ++k) {
+      for (int j = 0; j < lny; ++j) {
+        for (int i = 0; i < lnx; ++i) {
+          dst[i + lnx * (j + lny * static_cast<std::size_t>(k))] =
+              src(g.oz0 + k, g.oy0 + j, g.ox0 + i);
+        }
+      }
+    }
+    edit.commit();
+    return;
+  }
   auto* dst = f.host_data();
   for (int k = 0; k < lnz; ++k) {
     for (int j = 0; j < lny; ++j) {
@@ -316,6 +397,20 @@ void set_field_local(PySolver& solver, int a, py::array_t<double> u) {
   const int lnx = f.extent(0);
   const int lny = f.extent(1);
   const int lnz = f.extent(2);
+  if (f.residency() == FieldResidency::Cuda) {
+    auto edit = f.overwrite_host();
+    auto dst = edit.values();
+    for (int k = 0; k < lnz; ++k) {
+      for (int j = 0; j < lny; ++j) {
+        for (int i = 0; i < lnx; ++i) {
+          dst[i + lnx * (j + lny * static_cast<std::size_t>(k))] =
+              src(k, j, i);
+        }
+      }
+    }
+    edit.commit();
+    return;
+  }
   auto* dst = f.host_data();
   for (int k = 0; k < lnz; ++k) {
     for (int j = 0; j < lny; ++j) {
@@ -440,9 +535,21 @@ py::array_t<double> derived_field(const alouette::Model& model,
         std::to_string(model.n_fields()) + " field(s) but the solver carries " +
         std::to_string(solver.solver().n_fields()) + " field(s)");
   }
+  // CUDA state is staged to Host scratch first: Model::derived_field is a Host
+  // callback and must never see a device Field. The returned array is owned.
+  std::vector<alouette::Field<double>> staged;
   std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
+  const bool cuda = solver.solver().execution() == ExecutionKind::Cuda;
   for (int a = 0; a < solver.solver().n_fields(); ++a) {
-    us.push_back(std::cref(solver.solver().field(a)));
+    if (cuda) {
+      staged.emplace_back("derived staging", solver.solver().field(a).extent(0),
+                          solver.solver().field(a).extent(1),
+                          solver.solver().field(a).extent(2));
+      staged.back().copy_from(solver.solver().field(a));
+      us.push_back(std::cref(staged.back()));
+    } else {
+      us.push_back(std::cref(solver.solver().field(a)));
+    }
   }
   const auto& f0 = solver.solver().field(0);
   alouette::Field<double> scratch(name, f0.extent(0), f0.extent(1),
@@ -479,32 +586,45 @@ void register_py_solver(py::module_& m) {
       m, "Solver",
       "A phase-field solver over a Grid, driven by a Model. One Python "
       "class over the two C++ schemes: scheme='stabilized' (default) or "
-      "scheme='abm', and over the two transform kinds fft='r2c' (default) "
-      "or fft='c2c'. Step / advance / lyapunov / save_checkpoint are "
+      "scheme='abm', over the two transform kinds fft='r2c' (default) "
+      "or fft='c2c', and over the execution device='host' (default) or "
+      "device='cuda'. Step / advance / lyapunov / save_checkpoint are "
       "COLLECTIVE: every rank must call them.\n\n"
-      "Field access: solver.field(a) returns a LIVE zero-copy numpy view "
-      "of shape (Nz, Ny, Nx); writing through it changes the solver's "
-      "state. set_field(a, u) scatters a global array into every rank's "
-      "slab (the SAME global array on every rank). gather(a) returns "
-      "the global array on rank 0, None elsewhere.\n\n"
+      "Field access: on device='host', solver.field(a) returns a LIVE "
+      "zero-copy numpy view of shape (Nz, Ny, Nx); writing through it "
+      "changes the solver's state. On device='cuda' there is no live view: "
+      "use snapshot(a) for an owned copy. set_field(a, u) scatters a global "
+      "array into every rank's slab (the SAME global array on every rank). "
+      "gather(a) returns the global array on rank 0, None elsewhere.\n\n"
       "Refuses (RuntimeError) until alouette.init() has been called.")
       .def(py::init([](const alouette::SpectralGrid& grid,
                        const alouette::Model& model, double dt,
-                       const std::string& scheme, const std::string& fft) {
-             return std::make_unique<PySolver>(grid, model, dt, scheme, fft);
+                       const std::string& scheme, const std::string& fft,
+                       const std::string& device, const std::string& transport,
+                       py::object comm) {
+             return std::make_unique<PySolver>(grid, model, dt, scheme, fft,
+                                               device, transport, comm);
            }),
            py::arg("grid"), py::arg("model"), py::arg("dt"),
            py::arg("scheme") = std::string("stabilized"),
            py::arg("fft") = std::string("r2c"),
+           py::arg("device") = std::string("host"),
+           py::arg("transport") = std::string("staged"),
+           py::arg("comm") = py::none(),
            // 1 = self, 2 = grid, 3 = model: the solver keeps the MODEL
            // alive. (This was keep_alive<1, 2> -- it kept the grid, not
            // the model; caught in the review of the third check before any
            // test depended on it.)
            py::keep_alive<1, 3>(),
+           py::keep_alive<1, 9>(),  // a subcommunicator must outlive the solver
            "Construct a solver. dt must be > 0. scheme is 'stabilized' "
            "(default) or 'abm'; fft is 'r2c' (default, Hermitian half "
-           "spectrum along x) or 'c2c' (full complex spectrum). The model "
-           "must outlive the solver (enforced by keep_alive).");
+           "spectrum along x) or 'c2c' (full complex spectrum); device is "
+           "'host' (default) or opt-in 'cuda'; transport is 'staged' "
+           "(default) or 'aware' and only meaningful with device='cuda'. "
+           "comm is None (MPI_COMM_WORLD) or an mpi4py communicator such as a "
+           "Comm.Split result; every collective then uses that communicator. "
+           "The model and comm must outlive the solver (keep_alive).");
 }
 
 /**
@@ -526,6 +646,11 @@ void bind_solver(py::module_& m) {
       .def("n_fields",
            [](const PySolver& s) { return s.solver().n_fields(); },
            "Total field count.")
+      .def("execution",
+           [](const PySolver& s) {
+             return s.solver().execution() == ExecutionKind::Cuda ? "cuda" : "host";
+           },
+           "The resolved execution device: 'host' (default) or 'cuda'.")
       .def("time", [](const PySolver& s) { return s.solver().time(); },
            "Current physical time.")
       .def("dt", [](const PySolver& s) { return s.solver().dt(); },
@@ -557,8 +682,14 @@ void bind_solver(py::module_& m) {
       .def("field", &field_view, py::arg("a"),
            py::keep_alive<0, 1>(),  // the view (return) keeps self (solver) alive
            "LIVE zero-copy numpy view of field `a`, shape (Nz, Ny, Nx) "
-           "C-order. Writing through the view changes the solver's "
-           "state. The view cannot outlive the solver.")
+           "C-order. HOST only: writing through the view changes the solver's "
+           "state. The view cannot outlive the solver. A CUDA solver refuses "
+           "this call; use snapshot(a).")
+      .def("snapshot", &snapshot_field, py::arg("a"),
+           "COLLECTIVE index validation. OWNED numpy copy of field `a`, shape "
+           "(Nz, Ny, Nx) C-contiguous float64, valid on Host and CUDA. "
+           "Mutating the result never changes the solver; on CUDA the values "
+           "are staged from device storage.")
       .def("set_field", &set_field, py::arg("a"), py::arg("u"),
            "Scatter a global array (shape (Nz, Ny, Nx), dtype float64) "
            "into every rank's local slab -- the same convention as "

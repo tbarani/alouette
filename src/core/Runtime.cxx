@@ -131,6 +131,16 @@ Runtime::CudaPlacement Runtime::configure_cuda(void* mpi_comm, bool allow_shared
 
 bool Runtime::cuda_configured() noexcept { return g_cuda.ordinal >= 0; }
 
+int Runtime::cuda_device_count() {
+#ifdef ALOUETTE_HAVE_GPU
+  int count = 0;
+  if (cudaGetDeviceCount(&count) != cudaSuccess) return -1;
+  return count;
+#else
+  return 0;
+#endif
+}
+
 Runtime::CudaPlacement Runtime::cuda_placement() {
 #ifdef ALOUETTE_HAVE_GPU
   auto result = g_cuda;

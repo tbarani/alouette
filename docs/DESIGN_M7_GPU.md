@@ -783,6 +783,16 @@ high-order full stiff integration: the current scheme remains first order.
 
 ### G10 — Python and user-facing capabilities
 
+**Closed for the periodic CUDA Solver/OutputSeries surface.** See the
+[G10 exit record](evidence/gpu_2026-11-18/G10_PROGRESS.md). Python gains
+`cuda_available()`, `cuda_capabilities()`, `configure_cuda()`, and
+`Solver(..., device="host"|"cuda", transport="staged"|"aware")`; Host remains
+the default and keeps its zero-copy `field()` view. CUDA refuses live views and
+uses owned `snapshot()`, staged `set_field`/`set_field_local`/`gather`, staged
+model-derived output and checkpoint transfer. `comm=` accepts an mpi4py
+subcommunicator, transfer exceptions are coordinated, and the surface imports
+no CuPy.
+
 **Files:** `src/python/{bindings,solver,output,module,thermalcell,boundary_pore}.*`
 as each bound service becomes supported; Python tests.
 

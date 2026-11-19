@@ -419,5 +419,8 @@ and this module's docstring were updated to name `ThermalCell` among the
 counted classes.
 
 Still open, as scoped: M8b (Python-defined models, packaging, stubs, `init_from_spec`
-unification) and the M7 coupling (the zero-copy story rests on host-accessible storage;
-`host_data()`'s refusal is the tripwire).
+unification) and the M7 coupling. **G10 amendment (2026-11-19):** the periodic
+CUDA `Solver`/`OutputSeries` surface is bound with explicit `device=` selection,
+capability/placement queries, owned CUDA snapshots and staged setters/gather;
+Host keeps the zero-copy view and remains the default. See
+`docs/evidence/gpu_2026-11-18/G10_PROGRESS.md`.

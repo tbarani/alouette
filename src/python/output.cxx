@@ -55,10 +55,13 @@ class PyOutputSeries {
     for (int a = 0; a < solver.solver().n_fields(); ++a) {
       derived_views_.push_back(std::cref(solver.solver().field(a)));
     }
+    // The solver's OWN communicator, so a solver on a subcommunicator writes
+    // its mosaic over that communicator (the C++ API takes the same opaque
+    // handle the solver resolves).
     series_ = std::make_unique<alouette::OutputSeries>(
         directory, label,
         alouette::output_grid(solver.solver().grid()),
-        alouette::Runtime::mpi_comm());
+        solver.solver().mpi_comm());
     alouette::python::live_object_inc();
   }
 
