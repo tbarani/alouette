@@ -30,6 +30,18 @@ namespace {
 /// Process-wide backing-store allocation counters (Field<T> instrumentation).
 std::atomic<std::size_t> g_field_total_allocations{0};
 std::atomic<std::size_t> g_field_live_allocations{0};
+std::atomic<std::size_t> g_host_bytes{0};
+std::atomic<std::size_t> g_device_bytes{0};
+std::atomic<std::size_t> g_staging_bytes{0};
+
+void resize_accounting(std::atomic<std::size_t>& counter, std::size_t old_size,
+                       std::size_t new_size) noexcept {
+  if (new_size >= old_size) {
+    counter.fetch_add(new_size - old_size, std::memory_order_relaxed);
+  } else {
+    counter.fetch_sub(old_size - new_size, std::memory_order_relaxed);
+  }
+}
 #ifdef ALOUETTE_HAVE_GPU
 struct TransferCounter {
   std::atomic<std::size_t> calls{0};
@@ -80,6 +92,9 @@ struct CudaStorage {
                                     Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
 
   CudaStorage(const std::string& name, std::size_t count) : device(name, count) {}
+  ~CudaStorage() {
+    resize_accounting(g_staging_bytes, staging.size() * sizeof(T), 0);
+  }
 
   Kokkos::View<Native*, Kokkos::CudaSpace> device;
   std::vector<T> staging;
@@ -113,7 +128,9 @@ struct CudaStorage {
 
   void ensure_host() {
     if (current != Current::Device) return;
+    const auto old_size = staging.size();
     staging.resize(device.extent(0));
+    resize_accounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
     download(staging.data());
     current = Current::Both;
   }
@@ -122,6 +139,13 @@ struct CudaStorage {
     if (current != Current::Host) return;
     upload(staging.data());
     current = Current::Both;
+  }
+
+  void publish(const std::vector<T>& values) {
+    const auto old_size = staging.size();
+    staging = values;
+    resize_accounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
+    current = Current::Host;
   }
 };
 }  // namespace
@@ -132,7 +156,11 @@ struct CudaStorage {
  */
 struct FieldImpl {
   FieldImpl() noexcept { count_field_allocation(); }
-  ~FieldImpl() { count_field_release(); }
+  ~FieldImpl() {
+    resize_accounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
+                      primary_bytes, 0);
+    count_field_release();
+  }
   FieldImpl(const FieldImpl&) = delete;
   FieldImpl& operator=(const FieldImpl&) = delete;
 
@@ -140,6 +168,17 @@ struct FieldImpl {
   void* ptr{nullptr};            ///< Host pointer only, never a device pointer.
   std::shared_ptr<void> owner;   ///< Keeps the typed storage alive.
   bool leased{false};           ///< Exclusive staging lease in progress.
+  std::size_t primary_bytes{};  ///< Counted logical primary payload, not allocator capacity.
+
+  /**
+   * \brief Account for a newly constructed primary allocation.
+   * \param bytes Its logical payload size.
+   */
+  void account_primary(std::size_t bytes) noexcept {
+    primary_bytes = bytes;
+    resize_accounting(residency == FieldResidency::Host ? g_host_bytes : g_device_bytes,
+                      0, bytes);
+  }
 #ifdef ALOUETTE_HAVE_GPU
   template <class T>
   CudaStorage<T>& cuda() const { return *static_cast<CudaStorage<T>*>(owner.get()); }
@@ -208,6 +247,12 @@ FieldTransfers field_transfers() noexcept {
 #endif
 }
 
+FieldStorageBytes field_storage_bytes() noexcept {
+  return {detail::g_host_bytes.load(std::memory_order_relaxed),
+          detail::g_device_bytes.load(std::memory_order_relaxed),
+          detail::g_staging_bytes.load(std::memory_order_relaxed)};
+}
+
 template <typename T>
 Field<T>::Field(const std::string& name, int Nx, int Ny)
     : Field(name, Nx, Ny, 1) {}
@@ -223,6 +268,7 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
   if (residency == FieldResidency::Host) {
     impl_ = std::make_shared<detail::FieldImpl>();
     impl_->ptr = detail::ViewFor<T>::make(impl_->owner, name, size());
+    impl_->account_primary(size() * sizeof(T));
     return;
   }
   if (residency != FieldResidency::Cuda) {
@@ -235,6 +281,7 @@ Field<T>::Field(const std::string& name, int Nx, int Ny, int Nz, FieldResidency 
   impl_ = std::make_shared<detail::FieldImpl>();
   impl_->owner = std::make_shared<detail::CudaStorage<T>>(name, size());
   impl_->residency = residency;
+  impl_->account_primary(size() * sizeof(typename detail::CudaStorage<T>::Native));
 #else
   throw std::invalid_argument("Field: CUDA residency requires ALOUETTE_WITH_GPU=ON");
 #endif
@@ -366,9 +413,7 @@ void Field<T>::HostEdit::commit() {
   if (!impl_) throw std::logic_error("Field: edit already committed");
 #ifdef ALOUETTE_HAVE_GPU
   // Scratch never becomes a writable alias of the authoritative staging copy.
-  auto& storage = impl_->cuda<T>();
-  storage.staging = scratch_;
-  storage.current = detail::Current::Host;
+  impl_->cuda<T>().publish(scratch_);
   impl_->leased = false;
   impl_.reset();
 #else

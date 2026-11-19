@@ -36,6 +36,16 @@ struct FieldTransfers {
 /// \return Transfer counters for explicit Field copies and staging, not backend traffic.
 FieldTransfers field_transfers() noexcept;
 
+/// Live, process-wide Field payload bytes, excluding allocator and scratch overhead.
+struct FieldStorageBytes {
+  std::size_t host{};     ///< Primary Host field payloads.
+  std::size_t device{};   ///< Primary CUDA field payloads.
+  std::size_t staging{};  ///< Cached host mirrors for CUDA fields, including stale mirrors.
+};
+
+/// \return Current logical storage bytes; excludes leases and conversion scratch.
+FieldStorageBytes field_storage_bytes() noexcept;
+
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
 class FieldOps;

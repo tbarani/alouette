@@ -1,4 +1,4 @@
-# G1 progress — explicit real-field storage
+# G1 exit record — explicit field storage
 
 G0 closed at `62645b8`. This first G1 slice does not change solver execution.
 Existing constructors still select Host. Explicit CUDA construction supports
@@ -77,5 +77,12 @@ counts and payload bytes in each direction. CUDA selection **5/5 passed**
 and Compute Sanitizer memcheck of `test_gpu_field_storage` reported
 **0 errors** with the complex path included.
 
-Separate accounting for owned storage bytes by residency and staging remains
-to be added; copy accounting reports transfer payloads, not live allocations.
+Separate accounting now distinguishes live primary Host and CUDA payloads
+from cached host staging for CUDA fields. The counters report logical payload
+bytes, not allocator capacity, transactional scratch or conversion scratch.
+The test checks that staging is lazy, uncommitted scratch is not counted,
+moving storage preserves the accounting, and all counters return to their
+initial values on destruction. Final targeted regressions: CUDA **5/5**
+(5.30 s), CUDA-free with GPUs hidden **3/3** (1.18 s), and Compute Sanitizer
+memcheck **0 errors**. This closes G1; the standalone CUDA FFT backend (G2)
+and GPU solver execution remain separate.

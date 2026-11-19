@@ -259,6 +259,38 @@ void check_shape(int nz) {
 
 void check_storage() {
   const auto before = Field<double>::live_allocations();
+  const auto bytes_before = alouette::field_storage_bytes();
+  {
+    constexpr std::size_t kCount = 7 * 5 * 3;
+    Field<double> host("account_host", 7, 5, 3);
+    const auto primary = alouette::field_storage_bytes();
+    require(primary.host == bytes_before.host + kCount * sizeof(double) &&
+                primary.device == bytes_before.device &&
+                primary.staging == bytes_before.staging,
+            "incorrect primary Host storage accounting");
+#ifdef ALOUETTE_HAVE_GPU
+    using Complex = std::complex<double>;
+    Field<Complex> cuda("account_device", 7, 5, 3, FieldResidency::Cuda);
+    const auto allocated = alouette::field_storage_bytes();
+    require(allocated.device == bytes_before.device + kCount * 2 * sizeof(double) &&
+                allocated.staging == bytes_before.staging && allocated.host == primary.host,
+            "incorrect CUDA allocation or staging was not lazy");
+    {
+      auto edit = cuda.overwrite_host();
+      edit.values().front() = {1.0, -1.0};
+      require(alouette::field_storage_bytes().staging == bytes_before.staging,
+              "counted uncommitted scratch as staging");
+      edit.commit();
+    }
+    auto moved = std::move(cuda);
+    auto read = moved.read_host();
+    const auto staged = alouette::field_storage_bytes();
+    require(read.values().front() == Complex{1.0, -1.0} &&
+                staged.staging == bytes_before.staging + kCount * sizeof(Complex) &&
+                staged.device == allocated.device,
+            "incorrect staging accounting or move changed residency");
+#endif
+  }
 #ifdef ALOUETTE_HAVE_GPU
   check_shape(1);
   check_staging(1);
@@ -287,6 +319,9 @@ void check_storage() {
     Field<double> negative("negative", 7, -1, 1, FieldResidency::Cuda);
   });
   require(Field<double>::live_allocations() == before, "leaked Field storage");
+  const auto bytes_after = alouette::field_storage_bytes();
+  require(bytes_before.host == bytes_after.host && bytes_before.device == bytes_after.device &&
+              bytes_before.staging == bytes_after.staging, "leaked accounted bytes");
 }
 }  // namespace
 
