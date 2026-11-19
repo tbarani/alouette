@@ -19,8 +19,9 @@ namespace {
 using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
 }
 
-CudaStep::CudaStep(const SpectralGrid& grid, const Model& cpu, FftKind kind, void* comm)
-    : model(cuda_thermodynamics(cpu)), fft(kind, {grid.Nx, grid.Ny, grid.Nz}, comm),
+CudaStep::CudaStep(const SpectralGrid& grid, const CudaThermodynamics& hooks,
+                   FftKind kind, CudaFft&& plan)
+    : model(hooks), fft(std::move(plan)),
       hermitian(kind == FftKind::R2C),
       k2("cuda_k_squared", fft.spectral_shape()[0], fft.spectral_shape()[1],
          fft.spectral_shape()[2], FieldResidency::Cuda),

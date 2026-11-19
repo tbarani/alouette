@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file test_cuda_distributed.cxx
+ * \brief G7: distributed CUDA FFT correctness on a shared device.
+ * \author Tommaso Barani
+ */
+#include "alouette/core/Collective.h"
+#include "alouette/core/Execution.h"
+#include "alouette/core/Runtime.h"
+#include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/CudaFft.h"
+#include "alouette/time/StabilizedSemiImplicit.h"
+#include "free_energy_registry.h"
+
+#include <mpi.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace alouette;
+constexpr double kDt = 0.011;
+constexpr int kSteps = 8;
+constexpr double kFieldTolerance = 1e-11;
+constexpr double kEnergyTolerance = 1e-10;
+
+void require(bool ok, std::string_view what) {
+  if (!ok) throw std::runtime_error(std::string(what));
+}
+
+template <class Error, class Fn>
+void must_refuse(Fn run, std::string_view reason) {
+  try {
+    run();
+  } catch (const Error& error) {
+    require(std::string_view(error.what()).find(reason) != std::string_view::npos,
+            error.what());
+    return;
+  }
+  throw std::runtime_error("expected a coordinated refusal containing: " +
+                           std::string(reason));
+}
+
+std::string uuid_text(const Runtime::CudaPlacement& p) {
+  constexpr char hex[] = "0123456789abcdef";
+  std::string out = "GPU-";
+  for (std::size_t b = 0; b < p.uuid.size(); ++b) {
+    if (b == 4 || b == 6 || b == 8 || b == 10) out.push_back('-');
+    out.push_back(hex[p.uuid[b] >> 4]);
+    out.push_back(hex[p.uuid[b] & 0xf]);
+  }
+  return out;
+}
+
+// Deterministic global-index initial condition; local slabs must use global
+// coordinates or every rank would fill a different part of the same field.
+void fill(StabilizedSemiImplicit& solver) {
+  const auto [nx, ny, nz] = solver.field(0).shape3();
+  Field<double> host("ic", nx, ny, nz);
+  const SpectralGrid& g = solver.grid();
+  for (int k = 0; k < nz; ++k)
+    for (int j = 0; j < ny; ++j)
+      for (int i = 0; i < nx; ++i) {
+        const int gx = solver.local_x0() + i;
+        const int gy = solver.local_y0() + j;
+        const int gz = solver.local_z0() + k;
+        host.host(i, j, k) =
+            0.21 + 0.08 * std::sin(2.0 * std::numbers::pi * gx / g.Nx) *
+                       std::cos(2.0 * std::numbers::pi * gy / g.Ny) +
+                   0.05 * std::cos(2.0 * std::numbers::pi * (gx + 2 * gy) / g.Nx) *
+                       std::sin(2.0 * std::numbers::pi * gz / std::max(1, g.Nz));
+      }
+  solver.field(0).copy_from(host);
+}
+
+// Reassemble COMPLETE fields on the gather root, not means: a slab offset bug
+// can preserve every local mean while placing rows in the wrong place.
+std::vector<double> gather_field(StabilizedSemiImplicit& solver, int a, void* comm_opaque,
+                                 bool& root_out) {
+  const MPI_Comm comm = reinterpret_cast<MPI_Comm>(comm_opaque);
+  int rank = 0, np = 1;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &np);
+  const SpectralGrid& g = solver.grid();
+  const auto [nx, ny, nz] = solver.field(a).shape3();
+  Field<double> staged("gather", nx, ny, nz);
+  staged.copy_from(solver.field(a));
+  const std::array<int, 6> local_header{solver.local_x0(), solver.local_y0(),
+                                        solver.local_z0(), nx, ny, nz};
+  std::vector<int> headers(static_cast<std::size_t>(np) * 6);
+  MPI_Allgather(local_header.data(), 6, MPI_INT, headers.data(), 6, MPI_INT, comm);
+  core::collective_guard(comm_opaque, "distributed gather partition", [&] {
+    long long cells = 0;
+    for (int r = 0; r < np; ++r) {
+      const int* h = headers.data() + static_cast<std::size_t>(r) * 6;
+      require(h[0] >= 0 && h[1] >= 0 && h[2] >= 0 && h[3] > 0 && h[4] > 0 && h[5] > 0,
+              "empty slab in distributed CUDA decomposition");
+      require(static_cast<long long>(h[0]) + h[3] <= g.Nx &&
+              static_cast<long long>(h[1]) + h[4] <= g.Ny &&
+              static_cast<long long>(h[2]) + h[5] <= g.Nz,
+              "slab outside global grid");
+      cells += static_cast<long long>(h[3]) * h[4] * h[5];
+    }
+    require(cells == static_cast<long long>(g.Nx) * g.Ny * g.Nz,
+            "slabs do not cover the global grid exactly once");
+  });
+  root_out = rank == 0;
+  if (rank != 0) {
+    MPI_Send(staged.data(), static_cast<int>(staged.size()), MPI_DOUBLE, 0, 7, comm);
+    return {};
+  }
+  std::vector<double> global(static_cast<std::size_t>(g.Nx) * g.Ny * g.Nz);
+  auto place = [&](const double* src, const int* h) {
+    for (int k = 0; k < h[5]; ++k)
+      for (int j = 0; j < h[4]; ++j)
+        for (int i = 0; i < h[3]; ++i)
+          global[static_cast<std::size_t>(h[0] + i) +
+                 static_cast<std::size_t>(g.Nx) *
+                     (static_cast<std::size_t>(h[1] + j) +
+                      static_cast<std::size_t>(g.Ny) * (h[2] + k))] =
+              src[static_cast<std::size_t>(i) +
+                  static_cast<std::size_t>(h[3]) *
+                      (static_cast<std::size_t>(j) +
+                       static_cast<std::size_t>(h[4]) * k)];
+  };
+  place(staged.data(), local_header.data());
+  std::vector<double> buffer;
+  for (int r = 1; r < np; ++r) {
+    const int* h = headers.data() + static_cast<std::size_t>(r) * 6;
+    buffer.resize(static_cast<std::size_t>(h[3]) * h[4] * h[5]);
+    MPI_Recv(buffer.data(), static_cast<int>(buffer.size()), MPI_DOUBLE, r, 7, comm,
+             MPI_STATUS_IGNORE);
+    place(buffer.data(), h);
+  }
+  return global;
+}
+
+double compare_global(const std::vector<double>& a, const std::vector<double>& b,
+                      std::string_view what) {
+  require(a.size() == b.size(), "gathered field sizes differ");
+  double worst = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const double error = std::abs(a[i] - b[i]) / std::max(1.0, std::abs(b[i]));
+    worst = std::max(worst, error);
+  }
+  require(worst < kFieldTolerance, what);
+  return worst;
+}
+
+struct RunResult { double field_error = 0.0, energy_error = 0.0; };
+
+RunResult check_case(std::array<int, 3> shape, FftKind kind, CudaTransport transport,
+                     void* comm, const Model& model) {
+  const SpectralGrid grid(shape[0], shape[1], shape[2], 7.1, 5.3,
+                          shape[2] == 1 ? 1.0 : 4.7);
+  // The serial CUDA reference decomposes over MPI_COMM_SELF and therefore owns
+  // the whole global grid; it is the G4/G6-qualified path, not a second solver.
+  StabilizedSemiImplicit reference(grid, model, kDt, reinterpret_cast<void*>(MPI_COMM_SELF),
+                                    kind, ExecutionKind::Cuda);
+  StabilizedSemiImplicit device(grid, model, kDt, comm, kind, ExecutionKind::Cuda, transport);
+  // Same decomposition boxes and rank layout as the Host backend: the CUDA plan
+  // is built from the identical external pencil routine, not a private layout.
+  StabilizedSemiImplicit host(grid, model, kDt, comm, kind, ExecutionKind::Host);
+  require(device.local_x0() == host.local_x0() && device.local_y0() == host.local_y0() &&
+          device.local_z0() == host.local_z0(),
+          "CUDA and Host real origins differ");
+  require(device.field(0).shape3() == host.field(0).shape3(),
+          "CUDA and Host real shapes differ");
+  fill(reference);
+  fill(device);
+  for (int n = 0; n < kSteps; ++n) {
+    reference.step();
+    device.step();
+  }
+  bool root = false;
+  const auto got = gather_field(device, 0, comm, root);
+  bool reference_root = false;
+  const auto want = gather_field(reference, 0, reinterpret_cast<void*>(MPI_COMM_SELF),
+                                 reference_root);
+  RunResult result;
+  // Only the gather root holds the complete distributed field; broadcast the
+  // verdict so a mismatch refuses on every rank instead of unwinding one.
+  if (root)
+    result.field_error = compare_global(got, want, "distributed CUDA field differs from serial CUDA");
+  MPI_Bcast(&result.field_error, 1, MPI_DOUBLE, 0, reinterpret_cast<MPI_Comm>(comm));
+  require(result.field_error < kFieldTolerance,
+          "distributed CUDA field differs from serial CUDA");
+  const double energy_error = std::abs(device.lyapunov() - reference.lyapunov()) /
+                              std::max(1.0, std::abs(reference.lyapunov()));
+  require(energy_error < kEnergyTolerance, "distributed CUDA Lyapunov differs");
+  result.energy_error = energy_error;
+  return result;
+}
+
+void check_distributed(int np, std::array<int, 3> shape, FftKind kind) {
+  const auto model = generated::make_model("spinodal_ch");
+  RunResult staged, aware;
+  void* comm = Runtime::mpi_comm();
+  staged = check_case(shape, kind, CudaTransport::Staged, comm, *model);
+  aware = check_case(shape, kind, CudaTransport::Aware, comm, *model);
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  if (rank == 0) {
+    std::cout << "PASS distributed CUDA " << shape[0] << 'x' << shape[1] << 'x'
+              << shape[2] << ' ' << (kind == FftKind::R2C ? "r2c" : "c2c")
+              << " np=" << np
+              << " field staged=" << staged.field_error << " aware=" << aware.field_error
+              << " energy=" << aware.energy_error << '\n';
+  }
+}
+
+void check_collective_failures(int np) {
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  void* comm = Runtime::mpi_comm();
+  const SpectralGrid good(24, 12, 8.0, 6.0);
+  const auto ch = generated::make_model("spinodal_ch");
+  const auto gp = generated::make_model("gp_fixture");
+  // One rank only has the unsupported model: the refusal must be identical on
+  // every rank before any rank enters the next collective FFT.
+  must_refuse<std::runtime_error>([&] {
+    StabilizedSemiImplicit s(good, rank == np - 1 ? *gp : *ch, kDt, comm,
+                              FftKind::R2C, ExecutionKind::Cuda);
+  }, "unsupported model");
+  // One rank disagrees on the global grid or transport: coordinated refusal.
+  must_refuse<std::runtime_error>([&] {
+    const SpectralGrid local = rank == np - 1 ? SpectralGrid(20, 12, 8.0, 6.0) : good;
+    StabilizedSemiImplicit s(local, *ch, kDt, comm, FftKind::R2C, ExecutionKind::Cuda);
+  }, "disagree");
+  must_refuse<std::runtime_error>([&] {
+    const auto bad = rank == np - 1 ? static_cast<CudaTransport>(9) : CudaTransport::Staged;
+    StabilizedSemiImplicit s(good, *ch, kDt, comm, FftKind::R2C, ExecutionKind::Cuda, bad);
+  }, "disagree");
+  // A malformed plan shape on one rank must not strand the plan builder.
+  must_refuse<std::runtime_error>([&] {
+    CudaFft plan(FftKind::R2C, std::array{0, 12, 1}, comm);
+  }, "positive");
+  if (rank == 0) std::cout << "PASS coordinated distributed CUDA refusals np=" << np << '\n';
+}
+
+void check_split_communicators(int np) {
+  if (np < 2) return;
+  int rank = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  // Even/odd split: two independent subcommunicators run on the same device.
+  MPI_Comm sub;
+  MPI_Comm_split(MPI_COMM_WORLD, rank % 2, rank, &sub);
+  void* opaque = reinterpret_cast<void*>(sub);
+  const std::array<int, 3> shape{20, 10, 1};
+  const auto model = generated::make_model("spinodal_ch");
+  const auto result = check_case(shape, FftKind::R2C, CudaTransport::Staged, opaque, *model);
+  int sub_rank = 0;
+  MPI_Comm_rank(sub, &sub_rank);
+  if (sub_rank == 0)
+    std::cout << "PASS split communicator CUDA isolation color=" << rank % 2
+              << " field=" << result.field_error << '\n';
+  MPI_Comm_free(&sub);
+}
+
+}  // namespace
+
+/**
+ * \brief Run a distributed CUDA case, failure leg, or split-communicator leg.
+ * \param argc Argument count.
+ * \param argv Mode: `2d`, `3d_z`, `3d_2axis`, `failures`, `split`.
+ * \return Zero on success.
+ */
+int main(int argc, char** argv) {
+  const std::string_view mode = argc > 1 ? argv[1] : "2d";
+  MPI_Init(&argc, &argv);
+  int rank = 0, np = 1;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &np);
+  int status = 0;
+  try {
+    // G7 task 1: explicit rank-to-device mapping BEFORE Kokkos initialization,
+    // with the shared-GV100 correctness mode selected by the test scheduler.
+    const auto placement = Runtime::configure_cuda(Runtime::mpi_comm(), true);
+    Runtime::init(argc, argv);
+    if (rank == 0)
+      std::cout << "CUDA placement rank=0 ordinal=" << placement.ordinal
+                << " local_rank=" << placement.local_rank
+                << " uuid=" << uuid_text(placement) << '\n';
+    if (mode == "2d") {
+      for (auto kind : {FftKind::R2C, FftKind::C2C})
+        check_distributed(np, {34, 18, 1}, kind);
+    } else if (mode == "3d_z") {
+      for (auto kind : {FftKind::R2C, FftKind::C2C})
+        check_distributed(np, {16, 10, 4}, kind);  // one z plane per rank at np=4
+    } else if (mode == "3d_2axis") {
+      for (auto kind : {FftKind::R2C, FftKind::C2C})
+        check_distributed(np, {12, 6, 2}, kind);    // two-axis y/z split at np=4
+    } else if (mode == "failures") {
+      check_collective_failures(np);
+    } else if (mode == "split") {
+      check_split_communicators(np);
+    } else {
+      throw std::invalid_argument("unknown mode; expected 2d, 3d_z, 3d_2axis, failures or split");
+    }
+  } catch (const std::exception& e) {
+    std::cerr << "FAIL rank " << rank << ": " << e.what() << '\n';
+    status = 1;
+  }
+  Runtime::finalize();
+  MPI_Finalize();
+  return status;
+}

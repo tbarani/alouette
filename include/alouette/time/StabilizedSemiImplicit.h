@@ -131,11 +131,12 @@ class StabilizedSemiImplicit {
    * \param dt Positive finite time step.
    * \param mpi_comm Solver communicator; nullptr uses Runtime's world.
    * \param kind Real-to-complex half spectrum or full complex spectrum.
-   * \param execution Host or opt-in single-rank CUDA for the stabilized scheme.
+   * \param execution Host or opt-in CUDA for the stabilized scheme.
+   * \param transport CUDA MPI buffer policy (must be Staged for Host).
    */
   StabilizedSemiImplicit(const SpectralGrid2D& grid, const Model& model,
                          double dt, void* mpi_comm, FftKind kind,
-                         ExecutionKind execution);
+                         ExecutionKind execution, CudaTransport transport = CudaTransport::Staged);
   /// Virtual destructor: the class is a polymorphic base.
   virtual ~StabilizedSemiImplicit();
 
@@ -686,6 +687,9 @@ class StabilizedSemiImplicit {
   void host_lyapunov_sums(double& bulk, double& grad) const;
 
   std::unique_ptr<detail::CudaStep> cuda_;
+  CudaTransport cuda_transport_ = CudaTransport::Staged;
+  bool distributed_cuda_ = false;
+  template<class Fn> void cuda_guard(const char* action, Fn&& local) const;
 
   /**
    * \brief Lazily allocate the scratch for the spectral Lyapunov evaluation:

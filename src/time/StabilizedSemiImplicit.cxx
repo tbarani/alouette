@@ -31,6 +31,12 @@
 
 namespace alouette {
 
+template<class Fn>
+void StabilizedSemiImplicit::cuda_guard(const char* action, Fn&& local) const {
+  if (distributed_cuda_) core::collective_guard(mpi_comm_, action, std::forward<Fn>(local));
+  else local();
+}
+
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt,
                                                void* mpi_comm, FftKind kind)
@@ -39,8 +45,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt,
                                                void* mpi_comm, FftKind kind,
-                                               ExecutionKind exec)
-    : grid_(grid), model_(&model), dt_(dt) {
+                                               ExecutionKind exec, CudaTransport transport)
+    : grid_(grid), model_(&model), dt_(dt), cuda_transport_(transport) {
   // Resolve the communicator ONCE. nullptr is the documented default and means
   // "today's world behaviour", so every existing caller is byte-identical: the
   // same Runtime::mpi_comm() value is used, at the same points, as before this
@@ -49,6 +55,26 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   // the FFT backend, lyapunov()'s reductions and both checkpoint paths --
   // follows this member rather than re-reading the world communicator.
   mpi_comm_ = (mpi_comm != nullptr) ? mpi_comm : Runtime::mpi_comm();
+#ifdef ALOUETTE_HAVE_GPU
+  // Check execution before branching into mutually incompatible plan collectives.
+  // Sanctioned opaque MPI boundary.
+  const auto comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  int ranks = 1;
+  MPI_Comm_size(comm, &ranks);
+  if (ranks > 1) {
+    const std::array local{static_cast<int>(exec), static_cast<int>(transport)};
+    auto root = local;
+    MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0, comm);
+    core::collective_guard(mpi_comm_, "solver execution agreement", [&] {
+      if (local != root) throw std::invalid_argument("ranks disagree on execution or transport");
+    });
+    distributed_cuda_ = exec == ExecutionKind::Cuda;
+  }
+#endif
+  if (exec == ExecutionKind::Host && transport != CudaTransport::Staged)
+    throw std::invalid_argument("CUDA transport requires CUDA execution");
+  int nf = 0;
+  cuda_guard("solver model preflight", [&] {
   // `dt <= 0` alone accepts +inf, and `!(dt > 0)` alone accepts NaN (all NaN
   // comparisons are false); either degenerates every update silently, so
   // finiteness is checked explicitly (audit "Additional concerns" 1).
@@ -56,7 +82,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     throw std::invalid_argument(
         "StabilizedSemiImplicit: dt must be positive and finite");
   }
-  const int nf = model.n_fields();
+  nf = model.n_fields();
   if (nf <= 0) {
     throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
   }
@@ -76,6 +102,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       }
     }
   }
+  });
 
   // The FFT backend owns the pencil decomposition. Its LOCAL box is the only
   // authority on how much data this rank holds; the grid is told where that
@@ -99,19 +126,52 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
         spectral_shape[c] = fft_->outbox_high()[c] - out_low[c] + 1;
       }
       break;
-    case ExecutionKind::Cuda:
+    case ExecutionKind::Cuda: {
 #ifdef ALOUETTE_HAVE_GPU
-      // The serial CUDA plan owns the whole grid, regardless of the origins
-      // of the caller's grid copy. Resolve them before uploading the modes.
-      grid_.ox0 = grid_.oy0 = grid_.oz0 = 0;
-      cuda_ = std::make_unique<detail::CudaStep>(grid_, model, kind, mpi_comm_);
-      real_shape = cuda_->fft.real_shape();
-      spectral_shape = cuda_->fft.spectral_shape();
+      const detail::CudaThermodynamics* hooks = nullptr;
+      std::string physics;
+      cuda_guard("CUDA model preflight", [&] {
+        hooks = &detail::cuda_thermodynamics(model);
+        if (distributed_cuda_) physics = canonical_physics_definition(model.physics_definition());
+      });
+      if (distributed_cuda_) {
+        const std::array local{grid_.Lx, grid_.Ly, grid_.Lz, dt_};
+        auto reference = local;
+        MPI_Bcast(reference.data(), static_cast<int>(reference.size()), MPI_DOUBLE, 0, comm);
+        int length = 0;
+        cuda_guard("CUDA model agreement", [&] {
+          if (physics.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::invalid_argument("physics definition exceeds MPI count limit");
+          length = static_cast<int>(physics.size());
+          if (local != reference) throw std::invalid_argument("ranks disagree on grid lengths or dt");
+        });
+        MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+        auto root = std::string{};
+        cuda_guard("CUDA model agreement buffer", [&] {
+          root = physics;
+          root.resize(static_cast<std::size_t>(length));
+        });
+        MPI_Bcast(root.data(), length, MPI_CHAR, 0, comm);
+        cuda_guard("CUDA model agreement", [&] {
+          if (physics != root) throw std::invalid_argument("physics differs between ranks");
+        });
+      }
+      CudaFft plan(kind, {grid_.Nx, grid_.Ny, grid_.Nz}, mpi_comm_, transport);
+      real_shape = plan.real_shape();
+      spectral_shape = plan.spectral_shape();
+      out_low = plan.origin();
+      grid_.ox0 = out_low[0];
+      grid_.oy0 = out_low[1];
+      grid_.oz0 = out_low[2];
+      cuda_guard("CUDA spectral metadata allocation", [&] {
+        cuda_ = std::make_unique<detail::CudaStep>(grid_, *hooks, kind, std::move(plan));
+      });
       residency = FieldResidency::Cuda;
       break;
 #else
       throw std::invalid_argument("StabilizedSemiImplicit: CUDA requires ALOUETTE_WITH_GPU=ON");
 #endif
+    }
     default:
       throw std::invalid_argument("StabilizedSemiImplicit: unknown execution kind");
   }
@@ -122,6 +182,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   const auto [nx, ny, nz] = real_shape;
   const auto [snx, sny, snz] = spectral_shape;
 
+  cuda_guard("CUDA solver buffers", [&] {
   u_.reserve(static_cast<std::size_t>(nf));
   ubl_.reserve(static_cast<std::size_t>(nf));
   nloc_.reserve(static_cast<std::size_t>(nf));
@@ -160,9 +221,10 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       cuda_->state.emplace_back(std::cref(u_[a]));
       cuda_->model.symbols(a, cuda_->k2, Lhat_[a], Phat_[a]);
     }
-    return;  // Generated CUDA models have neither derivative nor flux hooks.
   }
 #endif
+  });
+  if (cuda_) return;  // Generated CUDA models have neither derivative nor flux hooks.
   in_cplx_ =
       std::make_unique<Field<std::complex<double>>>("in_cplx", snx, sny, snz);
 
@@ -396,6 +458,7 @@ void StabilizedSemiImplicit::advance(double h, double t) {
   // the manufactured source, so one bad call silently corrupts every field.
   // The clock is NOT touched here: advance is the low-level stage primitive,
   // step() is the clock-advancing one.
+  cuda_guard("CUDA step preflight", [&] {
   if (!(h > 0.0) || !std::isfinite(h)) {
     throw std::invalid_argument(
         "StabilizedSemiImplicit::advance: h must be positive and finite");
@@ -404,12 +467,17 @@ void StabilizedSemiImplicit::advance(double h, double t) {
     throw std::invalid_argument(
         "StabilizedSemiImplicit::advance: t must be finite");
   }
+#ifdef ALOUETTE_HAVE_GPU
+  if (distributed_cuda_)
+    for (const auto& f : u_) detail::CudaStep::check_restart_field(f);
+#endif
+  });
   forward_state();
   compute_nhat(t);
   // t is the stage START. apply_update also receives it so a corrector can
   // evaluate time-dependent terms at the stage END t + h, which the outer
   // clock time_ cannot give during substeps (audit F06).
-  apply_update(h, t);
+  cuda_guard("CUDA spectral update", [&] { apply_update(h, t); });
   inverse_state();
 }
 
@@ -504,7 +572,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     const Field<std::complex<double>>& uh = uhat_[a];
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
-      cuda_->copy_filtered(uh, *work_hat_, dealias_);
+      cuda_guard("CUDA band filter", [&] { cuda_->copy_filtered(uh, *work_hat_, dealias_); });
     } else
 #endif
     {
@@ -529,7 +597,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // two-argument one, so both paths are the same code for every existing model.
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_->model.density(cuda_->band, cuda_->density);
+    cuda_guard("CUDA nonlinear density", [&] { cuda_->model.density(cuda_->band, cuda_->density); });
   } else
 #endif
   if (need_derivs_) {
@@ -541,14 +609,17 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // Spectral explicit term Nhat_a = P_a . FFT(n_a).
   for (int a = 0; a < nf; ++a) {
     forward(nloc_[a], nhat_[a]);
-    apply_dealias(nhat_[a]);
     const Field<std::complex<double>>& pa = Phat_[a];
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
-      detail::CudaStep::multiply(nhat_[a], pa);
+      cuda_guard("CUDA nonlinear spectrum", [&] {
+        apply_dealias(nhat_[a]);
+        detail::CudaStep::multiply(nhat_[a], pa);
+      });
       continue;
     }
 #endif
+    apply_dealias(nhat_[a]);
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
       nhat_[a].host(ijk.i, ijk.j, ijk.k) *= pa.host(ijk.i, ijk.j, ijk.k);
     });
@@ -604,7 +675,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     for (int a = 0; a < nf; ++a) {
 #ifdef ALOUETTE_HAVE_GPU
       if (cuda_) {
-        cuda_->model.source(a, grid_, t, src_[a]);
+        cuda_guard("CUDA source", [&] { cuda_->model.source(a, grid_, t, src_[a]); });
       } else
 #endif
       model_->source(a, grid_, t, src_[a]);
@@ -612,7 +683,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       const Field<std::complex<double>>& sh = *work_hat_;
 #ifdef ALOUETTE_HAVE_GPU
       if (cuda_) {
-        detail::CudaStep::add(nhat_[a], sh);
+        cuda_guard("CUDA source assembly", [&] { detail::CudaStep::add(nhat_[a], sh); });
         continue;
       }
 #endif
@@ -700,7 +771,7 @@ double StabilizedSemiImplicit::lyapunov() const {
   // the solver's: the default path resolves to exactly Runtime::mpi_comm(),
   // while a serial micro handle (MPI_COMM_SELF) reduces over itself and never
   // touches the macro communicator.
-  ensure_lyapunov_scratch();
+  cuda_guard("CUDA Lyapunov buffers", [&] { ensure_lyapunov_scratch(); });
 
   // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
@@ -708,14 +779,18 @@ double StabilizedSemiImplicit::lyapunov() const {
   double local_grad = 0.0;
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_->model.bulk(cuda_->state, *lyap_bulk_);
-    const auto [bulk, finite] = detail::CudaStep::sum_finite(*lyap_bulk_);
-    local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
+    cuda_guard("CUDA Lyapunov bulk", [&] {
+      cuda_->model.bulk(cuda_->state, *lyap_bulk_);
+      const auto [bulk, finite] = detail::CudaStep::sum_finite(*lyap_bulk_);
+      local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
+    });
     for (int a = 0; a < n_fields(); ++a) {
       const auto kappa = cuda_->model.kappa[a];
       if (kappa == 0.0) continue;
       forward(u_[a], *lyap_hat_);
-      local_grad += cuda_->gradient_sum(grid_, *lyap_hat_, kappa);
+      cuda_guard("CUDA Lyapunov gradient", [&] {
+        local_grad += cuda_->gradient_sum(grid_, *lyap_hat_, kappa);
+      });
     }
   } else
 #endif
@@ -942,18 +1017,24 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     // Validation, device allocations, uploads, and all metadata allocations
     // must finish before publishing any state. The CUDA stage caches references
     // to these Field handles; keep their addresses stable.
-    for (const auto& f : staging) {
-      if (!std::all_of(f.data(), f.data() + f.size(), [](double x) { return std::isfinite(x); }))
-        throw std::runtime_error("read_checkpoint: nonfinite CUDA restart payload");
-    }
+    cuda_guard("CUDA restart payload", [&] {
+      for (const auto& f : staging) {
+        if (!std::all_of(f.data(), f.data() + f.size(), [](double x) { return std::isfinite(x); }))
+          throw std::runtime_error("read_checkpoint: nonfinite CUDA restart payload");
+      }
+    });
     std::vector<Field<double>> candidates;
-    candidates.reserve(u_.size());
-    for (std::size_t a = 0; a < u_.size(); ++a) {
-      candidates.emplace_back("u_" + std::to_string(a), lnx(), lny(), lnz(), FieldResidency::Cuda);
-      candidates.back().copy_from(staging[a]);
-    }
-    auto recorded = info;
-    auto recorded_path = path;
+    CheckpointInfo recorded;
+    std::string recorded_path;
+    cuda_guard("CUDA restart candidates", [&] {
+      candidates.reserve(u_.size());
+      for (std::size_t a = 0; a < u_.size(); ++a) {
+        candidates.emplace_back("u_" + std::to_string(a), lnx(), lny(), lnz(), FieldResidency::Cuda);
+        candidates.back().copy_from(staging[a]);
+      }
+      recorded = info;
+      recorded_path = path;
+    });
     static_assert(std::is_nothrow_swappable_v<Field<double>>);
     static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
     for (std::size_t a = 0; a < u_.size(); ++a) std::swap(u_[a], candidates[a]);

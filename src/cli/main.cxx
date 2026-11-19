@@ -23,43 +23,67 @@
 #include <nlohmann/json.hpp>
 
 #include <mpi.h>
-#ifdef ALOUETTE_HAVE_GPU
-#include <cuda_runtime_api.h>
-#endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
 
-// For explicit CUDA, reject unsupported rank counts and missing devices
-// before Kokkos initializes. Runtime borrows this MPI instance.
+// Establish CLI argument agreement before selecting the backend. Runtime
+// borrows this MPI instance; help and version bypass both runtimes.
 class PhaseFieldRuntime {
  public:
-  void start(int& argc, char**& argv, alouette::ExecutionKind execution) {
-#ifdef ALOUETTE_HAVE_GPU
-    if (execution == alouette::ExecutionKind::Cuda) {
-      MPI_Init(&argc, &argv);
-      owns_mpi_ = true;
-      int ranks = 0;
-      MPI_Comm_size(MPI_COMM_WORLD, &ranks);
-      if (ranks != 1) throw std::invalid_argument("--execution cuda currently requires a single-rank run");
-      int devices = 0;
-      if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0)
-        throw std::invalid_argument("--execution cuda requires a visible CUDA device");
+  void start_mpi(int& argc, char**& argv) {
+    MPI_Init(&argc, &argv);
+    owns_mpi_ = true;
+    int ranks = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &ranks);
+    if (ranks == 1) return;
+    void* comm = alouette::Runtime::mpi_comm();
+    try {
+      std::string local, root;
+      int length = 0;
+      alouette::core::collective_guard(comm, "phase_field_run arguments", [&] {
+        for (int i = 1; i < argc; ++i) local.append(argv[i]).push_back('\0');
+        if (local.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+          throw std::invalid_argument("arguments exceed MPI count limit");
+        length = static_cast<int>(local.size());
+      });
+      MPI_Bcast(&length, 1, MPI_INT, 0, MPI_COMM_WORLD);
+      alouette::core::collective_guard(comm, "phase_field_run argument buffer", [&] {
+        root = local;
+        root.resize(static_cast<std::size_t>(length));
+      });
+      MPI_Bcast(root.data(), length, MPI_CHAR, 0, MPI_COMM_WORLD);
+      alouette::core::collective_guard(comm, "phase_field_run arguments", [&] {
+        if (local != root)
+          throw std::invalid_argument("ranks must use identical CLI arguments (including --execution)");
+      });
+    } catch (const std::runtime_error& e) {
+      throw std::invalid_argument(e.what());
     }
-#else
-    (void)execution;
-#endif
+  }
+
+  void start(int& argc, char**& argv, alouette::ExecutionKind execution, bool share_cuda) {
+    if (execution == alouette::ExecutionKind::Cuda) {
+      try {
+        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(), share_cuda);
+      } catch (const std::runtime_error& e) {
+        throw std::invalid_argument(e.what());
+      }
+    }
     alouette::Runtime::init(argc, argv);
     started_ = true;
   }
@@ -94,6 +118,8 @@ void usage(FILE* stream = stderr) {
                "            --fft c2c|r2c             (transform kind, default "
                "r2c)\n"
                "            --execution host|cuda     (default host; CUDA %s)\n"
+               "            --cuda-transport staged|aware (CUDA MPI buffers, default staged)\n"
+               "            --cuda-share-device       (allow shared GPUs for correctness tests)\n"
                "            --snapshot-bulk-energy    (include bulk_energy in frames)\n"
                "            --report                  (print the solver "
                "workload/memory report)\n"
@@ -111,7 +137,7 @@ void usage(FILE* stream = stderr) {
                 "[--ly m] [--steps N] [--dt s]\n"
                 "                              [--out dir] [--snapshot-every "
                  "N] [--checkpoint f] [--restart f]\n",
-               alouette::cuda_execution_compiled() ? "compiled, single rank" : "not compiled");
+               alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
@@ -343,6 +369,7 @@ int main(int argc, char** argv) {
   int rc = 0;
   PhaseFieldRuntime runtime;
   try {
+    runtime.start_mpi(argc, argv);
     std::string command;
     std::string model_json;
     std::string out_dir = "out";
@@ -356,6 +383,8 @@ int main(int argc, char** argv) {
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
     std::string execution_name = "host";
+    std::string transport_name;
+    bool share_cuda = false;
     bool snapshot_bulk_energy = false;
     bool report = false;
     bool report_only = false;
@@ -396,6 +425,10 @@ int main(int argc, char** argv) {
         fft_name = next("--fft");
       } else if (arg == "--execution") {
         execution_name = next("--execution");
+      } else if (arg == "--cuda-transport") {
+        transport_name = next("--cuda-transport");
+      } else if (arg == "--cuda-share-device") {
+        share_cuda = true;
       } else if (arg == "--snapshot-bulk-energy") {
         snapshot_bulk_energy = true;
       } else if (arg == "--report") {
@@ -443,7 +476,14 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("unknown --execution value '" + execution_name + "' (expected host or cuda)");
     }
 
-    runtime.start(argc, argv, execution);
+    auto transport = alouette::CudaTransport::Staged;
+    if (transport_name == "aware") transport = alouette::CudaTransport::Aware;
+    else if (!transport_name.empty() && transport_name != "staged")
+      throw std::invalid_argument("unknown --cuda-transport (expected staged or aware)");
+    const bool device = execution == alouette::ExecutionKind::Cuda;
+    if (!device && (share_cuda || !transport_name.empty()))
+      throw std::invalid_argument("CUDA options require --execution cuda");
+    runtime.start(argc, argv, execution, share_cuda);
     std::ifstream in(model_json);
     const auto open_error = alouette::core::collective_failure(
         static_cast<bool>(in), "cannot open model JSON " + model_json, alouette::Runtime::mpi_comm());
@@ -453,26 +493,21 @@ int main(int argc, char** argv) {
       in >> spec;
     });
 
-    const std::string name = spec.value("name", "");
-    auto model = make_model(name);
-    if (!model) {
-      std::fprintf(stderr, "unknown model name %s\n", name.c_str());
-      std::fprintf(stderr, "available:");
-      for (const std::string& n : alouette::generated::model_names()) {
-        std::fprintf(stderr, " %s", n.c_str());
-      }
-      std::fprintf(stderr, "\n");
-      return 2;
-    }
-
+    std::string name;
+    std::unique_ptr<alouette::Model> model;
     alouette::core::collective_guard(alouette::Runtime::mpi_comm(),
                                      "phase_field_run physics validation", [&] {
+      name = spec.value("name", "");
+      model = make_model(name);
+      if (!model) throw std::invalid_argument("unknown model name " + name);
       alouette::validate_physics_definition(*model, spec.dump());
     });
 
     // Grid: from the JSON "grid" object, else defaults.
     int Nx = 64, Ny = 64, Nz = 1;
     double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI, Lz = 1.0;
+    std::optional<alouette::SpectralGrid> input_grid;
+    alouette::core::collective_guard(alouette::Runtime::mpi_comm(), "phase_field_run grid", [&] {
     if (spec.contains("grid")) {
       const auto& g = spec["grid"];
       Nx = g.value("Nx", Nx);
@@ -482,9 +517,11 @@ int main(int argc, char** argv) {
       Ly = g.value("Ly", Ly);
       Lz = g.value("Lz", Lz);
     }
-    alouette::SpectralGrid grid(Nx, Ny, Nz, Lx, Ly, Lz);
+    input_grid.emplace(Nx, Ny, Nz, Lx, Ly, Lz);
+    });
+    const auto& grid = *input_grid;
 
-    alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind, execution);
+    alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind, execution, transport);
     const auto transfers_before_io = alouette::field_transfers();
     alouette::CheckpointInfo restart_info;
     nlohmann::json initialization;
@@ -493,10 +530,10 @@ int main(int argc, char** argv) {
       // initial condition must NOT be laid down on top of it.
       restart_info = solver.load_checkpoint(restart_path, restart_options);
       initialization = {{"initializer", "checkpoint"}, {"path", restart_path}};
-    } else if (name == "grain_growth") {
-      initialization = init_grain(solver);
     } else {
-      initialization = init_from_spec(solver, spec, seed);
+      alouette::core::collective_guard(solver.mpi_comm(), "phase_field_run initialization", [&] {
+        initialization = name == "grain_growth" ? init_grain(solver) : init_from_spec(solver, spec, seed);
+      });
     }
 
     // Source-derived preflight (docs/DESIGN_WORKLOAD_REPORT.md). Every rank
@@ -583,11 +620,12 @@ int main(int argc, char** argv) {
         {"checkpoint_every", checkpoint_every}};
     const std::string manifest_path = out_dir + "/run_manifest.json";
     solver.write_run_manifest(manifest_path, run_context.dump());
-    const bool device = execution == alouette::ExecutionKind::Cuda;
     const bool writes_frames = snap_every > 0 && steps >= snap_every;
-    if (!device || writes_frames) {
-      for (int a = 0; a < solver.n_fields(); ++a) series.add("u" + std::to_string(a), solver.field(a));
-    }
+    alouette::core::collective_guard(solver.mpi_comm(), "phase_field_run snapshot fields", [&] {
+      if (!device || writes_frames) {
+        for (int a = 0; a < solver.n_fields(); ++a) series.add("u" + std::to_string(a), solver.field(a));
+      }
+    });
 
     // Derived fields go into the SAME frames. A grand-potential run evolves the
     // COMPOSITION and recovers the chemical potential from it, so `mu` is not a
@@ -598,12 +636,14 @@ int main(int argc, char** argv) {
     for (int a = 0; a < solver.n_fields(); ++a) {
       derived_views.push_back(std::cref(solver.field(a)));
     }
-    if (snapshot_bulk_energy && writes_frames) {
-      series.add_derived("bulk_energy", derived_views, [&model](const auto& fields, auto& out) {
-        model->bulk_density(fields, out);
-        return true;
-      });
-    }
+    alouette::core::collective_guard(solver.mpi_comm(), "phase_field_run snapshot bulk", [&] {
+      if (snapshot_bulk_energy && writes_frames) {
+        series.add_derived("bulk_energy", derived_views, [&model](const auto& fields, auto& out) {
+          model->bulk_density(fields, out);
+          return true;
+        });
+      }
+    });
     // Current CUDA companions are generated CH/AC; none provide mu or c hooks.
     if (!device) {
       for (const char* derived : {"mu", "c"}) {
@@ -709,10 +749,16 @@ int main(int argc, char** argv) {
     run_context["completed_steps"] = completed_steps;
     if (device) {
       const auto transfers = alouette::field_transfers();
+      const std::array<unsigned long long, 3> local_io = {series.staging_bytes(),
+          transfers.host_to_device_bytes - transfers_before_io.host_to_device_bytes,
+          transfers.device_to_host_bytes - transfers_before_io.device_to_host_bytes};
+      auto global_io = local_io;
+      MPI_Allreduce(local_io.data(), global_io.data(), static_cast<int>(local_io.size()),
+                    MPI_UNSIGNED_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
       run_context["field_io"] = {
-          {"snapshot_staging_bytes", series.staging_bytes()},
-          {"host_to_device_bytes", transfers.host_to_device_bytes - transfers_before_io.host_to_device_bytes},
-          {"device_to_host_bytes", transfers.device_to_host_bytes - transfers_before_io.device_to_host_bytes}};
+          {"snapshot_staging_bytes", global_io[0]},
+          {"host_to_device_bytes", global_io[1]},
+          {"device_to_host_bytes", global_io[2]}};
     }
     solver.write_run_manifest(manifest_path, run_context.dump());
   } catch (const ReportOnlyExit&) {

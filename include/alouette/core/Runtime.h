@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 
 namespace alouette {
 
@@ -60,6 +61,27 @@ void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
  */
 class Runtime {
  public:
+  /// CUDA placement for the current process.
+  struct CudaPlacement {
+    int ordinal = -1; ///< Ordinal within the process's visible devices.
+    int local_rank = -1; ///< Rank on the shared-memory node of the placement communicator.
+    std::array<unsigned char, 16> uuid{}; ///< Physical device UUID.
+  };
+
+  /**
+   * \brief Select and verify CUDA placement collectively before Runtime::init.
+   * \param mpi_comm Live opaque MPI communicator; MPI must already be initialized.
+   * \param allow_shared Allow ranks on a node to select the same GPU (correctness testing).
+   * \return This rank's selection, also used by the subsequent Kokkos initialization.
+   */
+  static CudaPlacement configure_cuda(void* mpi_comm, bool allow_shared = false);
+
+  /// \return True after explicit rank-to-device placement.
+  static bool cuda_configured() noexcept;
+
+  /// \return Actual CUDA ordinal and UUID; local rank is -1 without explicit placement.
+  static CudaPlacement cuda_placement();
+
   /**
    * \brief Initialise MPI, then the backend. Safe to call once per process.
    *

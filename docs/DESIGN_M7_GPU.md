@@ -698,6 +698,15 @@ Compare complete reassembled fields, not rank-independent means alone.
 **Not closable here:** separate-GPU execution, inter-node GPU transport,
 GPUDirect RDMA, multi-GPU weak/strong scaling.
 
+**Implementation and evidence:** [G7 exit record](evidence/gpu_2026-11-18/G7_PROGRESS.md).
+`Runtime::configure_cuda` maps node-local rank to a visible device ordinal/UUID
+before Kokkos init. Distributed `CudaFft` plans reuse the Host external pencil
+boxes, so 2D uneven slabs, 3D one-z-plane/rank and the two-axis 3D split have the
+same boxes and ceilings as Host; staged and CUDA-aware transports were both run on
+the shared GV100 at np=2,4. Complete reassembled fields matched serial CUDA within
+`3.33e-16`, `.pvti` output was read by the real parallel VTK reader, and HDF5 state
+crossed np=4→np=1/np=2/Host bit-exactly. No scaling or multi-GPU claim is made.
+
 ### G8 — remaining periodic model families
 
 Implement in separate commits/releases:

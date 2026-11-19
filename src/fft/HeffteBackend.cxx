@@ -9,6 +9,7 @@
  */
 
 #include "alouette/fft/HeffteBackend.h"
+#include "PencilBoxes.h"
 
 #include <heffte.h>
 #include <mpi.h>
@@ -75,7 +76,7 @@ std::array<int, 3> choose_proc_grid(const heffte::box3d<int>& world, int np,
 //
 // The plan is built with the same box for inbox and outbox, so the spectral
 // buffer keeps the real-space shape and no transpose is exposed to callers.
-pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
+auto c2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     throw std::invalid_argument(
         "HeffteBackendC2C: Nx, Ny and Nz must be positive");
@@ -140,8 +141,8 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
     throw std::runtime_error(
         "HeffteBackendC2C: this rank has no pencil in the decomposition");
   }
-  return pencil_fft_t(pencils[static_cast<std::size_t>(rank)],
-                      pencils[static_cast<std::size_t>(rank)], comm);
+  const auto& local = pencils[static_cast<std::size_t>(rank)];
+  return std::pair{local, local};
 }
 
 // Build the pencil decomposition of a global (Nx, Ny, Nz) grid and return the
@@ -153,7 +154,7 @@ pencil_fft_t make_pencil_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
 // piece would move the low corner and disagree with heFFTe's
 // `world_in.r2c(dir) == world_out` plan assertion (which is an `assert`, so in
 // Release a wrong outbox is a wrong answer, not a diagnostic).
-pencil_r2c_fft_t make_pencil_r2c_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
+auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   if (Nx <= 0 || Ny <= 0 || Nz <= 0) {
     throw std::invalid_argument(
         "HeffteBackendR2C: Nx, Ny and Nz must be positive");
@@ -245,10 +246,29 @@ pencil_r2c_fft_t make_pencil_r2c_fft(int Nx, int Ny, int Nz, void* mpi_comm) {
         "be split");
   }
 
-  return pencil_r2c_fft_t(real_box, complex_box, /*r2c_direction=*/0, comm);
+  return std::pair{real_box, complex_box};
 }
 
+pencil_fft_t make_pencil_fft(int nx, int ny, int nz, void* comm) {
+  const auto [in, out] = c2c_boxes(nx, ny, nz, comm);
+  // Opaque MPI boundary.
+  return pencil_fft_t(in, out, reinterpret_cast<MPI_Comm>(comm));
+}
+
+pencil_r2c_fft_t make_pencil_r2c_fft(int nx, int ny, int nz, void* comm) {
+  const auto [in, out] = r2c_boxes(nx, ny, nz, comm);
+  // Opaque MPI boundary.
+  return pencil_r2c_fft_t(in, out, 0, reinterpret_cast<MPI_Comm>(comm));
+}
 }  // namespace
+
+std::pair<heffte::box3d<int>, heffte::box3d<int>>
+detail::pencil_boxes(FftKind kind, std::array<int, 3> shape, void* comm) {
+  const auto [nx, ny, nz] = shape;
+  if (kind == FftKind::R2C) return r2c_boxes(nx, ny, nz, comm);
+  if (kind == FftKind::C2C) return c2c_boxes(nx, ny, nz, comm);
+  throw std::invalid_argument("unknown FFT kind");
+}
 
 HeffteBackendC2C::HeffteBackendC2C(int Nx, int Ny, int Nz, void* mpi_comm)
     : Nx_(Nx), Ny_(Ny), Nz_(Nz), fft_(make_pencil_fft(Nx, Ny, Nz, mpi_comm)) {

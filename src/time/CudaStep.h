@@ -25,13 +25,14 @@ class CudaStep {
   using Mask = Kokkos::View<unsigned char*, Kokkos::CudaSpace>; ///< Cached spectral mask.
 
   /**
-   * \brief Prepare a single-rank plan and upload its spectral metadata.
-   * \param grid Resolved periodic grid, with zero origins on the single rank.
-   * \param model Model used to select the generated device hooks.
+   * \brief Adopt a plan and upload its spectral metadata.
+   * \param grid Periodic grid with the plan's global origins.
+   * \param hooks Generated device hooks for the selected model.
    * \param kind Requested FFT representation.
-   * \param comm Solver communicator.
+   * \param plan Prepared CUDA FFT.
    */
-  CudaStep(const SpectralGrid& grid, const Model& model, FftKind kind, void* comm);
+  CudaStep(const SpectralGrid& grid, const CudaThermodynamics& hooks,
+           FftKind kind, CudaFft&& plan);
 
   const CudaThermodynamics& model; ///< Device hooks for the selected generated model.
   mutable CudaFft fft;            ///< Synchronous plan, also used by const diagnostics.

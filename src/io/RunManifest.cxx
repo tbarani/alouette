@@ -96,6 +96,9 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
             {"forward_normalization", "none"}, {"inverse_normalization", "global_cell_count"}}},
         {"build", Json::parse(build_info_json())}, {"driver", driver},
         {"restart", nullptr}, {"state_payload_included", false}};
+    if (device)
+      manifest["fft"]["mpi_transport"] = size == 1 ? "none" :
+          (cuda_transport_ == CudaTransport::Aware ? "aware" : "staged");
     if (!restart_path_.empty()) {
       manifest["restart"] = {{"path", restart_path_}, {"restored_time", restart_info_.time},
           {"timestep_changed", restart_info_.timestep_changed},
@@ -112,13 +115,23 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
 
   // Per-rank facts remain explicit; do not present rank zero's concurrency as
   // that of every rank. No arbitrary environment variables or hostnames copied.
-  constexpr int kRankValues = 10;
-  const std::array<int, kRankValues> local = {
+  constexpr int kUuidBytes = 16;
+  constexpr int kDeviceOrdinal = 10;
+  constexpr int kLocalRank = 11;
+  constexpr int kUuidStart = 12;
+  constexpr int kRankValues = kUuidStart + kUuidBytes;
+  std::array<int, kRankValues> local = {
       local_x0(), local_y0(), local_z0(), u_[0].extent(0), u_[0].extent(1), u_[0].extent(2),
       snx(), sny(), snz(), concurrency};
   std::vector<int> layouts;
   core::collective_guard(mpi_comm_, "run manifest layouts", [&] {
     layouts.resize(static_cast<std::size_t>(size) * kRankValues);
+    if (device) {
+      const auto placement = Runtime::cuda_placement();
+      local[kDeviceOrdinal] = placement.ordinal;
+      local[kLocalRank] = placement.local_rank;
+      for (int b = 0; b < kUuidBytes; ++b) local[kUuidStart + b] = placement.uuid[b];
+    }
   });
   MPI_Allgather(local.data(), kRankValues, MPI_INT, layouts.data(), kRankValues, MPI_INT, comm);
   std::string result;
@@ -132,6 +145,20 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
       ranks.push_back({{"rank", r}, {"real_origin_xyz", {p[0], p[1], p[2]}},
           {"real_shape_xyz", {p[3], p[4], p[5]}},
           {"spectral_shape_xyz", {p[6], p[7], p[8]}}, {"execution_concurrency", p[9]}});
+      if (device) {
+        constexpr char hex[] = "0123456789abcdef";
+        std::string uuid = "GPU-";
+        for (int b = 0; b < kUuidBytes; ++b) {
+          if (b == 4 || b == 6 || b == 8 || b == 10) uuid.push_back('-');
+          const auto byte = p[kUuidStart + b];
+          uuid.push_back(hex[byte >> 4]);
+          uuid.push_back(hex[byte & 0xf]);
+        }
+        ranks.back()["cuda_device_ordinal"] = p[kDeviceOrdinal];
+        ranks.back()["cuda_local_rank"] = p[kLocalRank];
+        ranks.back()["cuda_uuid"] = uuid;
+        ranks.back()["spectral_origin_xyz"] = {p[0], p[1], p[2]};
+      }
     }
     manifest["runtime"] = {{"mpi_size", size},
         {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},

@@ -247,9 +247,9 @@ void check_refusals_and_nonfinite() {
 }  // namespace
 
 /**
- * \brief Run the single-step CUDA assembly gate or its two-rank refusal leg.
+ * \brief Run the single-step CUDA assembly gate.
  * \param argc Argument count forwarded to Runtime.
- * \param argv First argument selects the dimension or MPI refusal.
+ * \param argv First argument selects the dimension.
  * \return Zero on success.
  */
 int main(int argc, char** argv) {
@@ -257,32 +257,23 @@ int main(int argc, char** argv) {
   Runtime::init(argc, argv);
   int status = 0;
   try {
-    if (mode == "--refuse-mpi") {
-      const auto ch = generated::make_model("spinodal_ch");
-      const SpectralGrid grid(12, 9, 6.0, 5.0);
-      must_refuse<std::invalid_argument>([&] {
-        Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
-      }, "single-rank");
-      std::cout << "PASS coordinated scope: single-rank CUDA plan refused\n";
-    } else {
-      const auto nz = mode == "3" ? 6 : 1;
-      Errors errors;
-      for (auto fft : {FftKind::R2C, FftKind::C2C}) {
-        for (auto shape : {Shape{12,9,nz}, Shape{9,11,nz}}) {
-          check_step(shape, fft, "spinodal_ch", true, true, errors);
-          check_step(shape, fft, "spinodal_ch", false, true, errors);
-        }
-        check_step({12,9,nz}, fft, "spinodal_ch", false, false, errors);
-        check_step({9,11,nz}, fft, "mms_ac", false, true, errors);
-        check_step({12,9,nz}, fft, "grain_growth", false, true, errors);
+    const auto nz = mode == "3" ? 6 : 1;
+    Errors errors;
+    for (auto fft : {FftKind::R2C, FftKind::C2C}) {
+      for (auto shape : {Shape{12,9,nz}, Shape{9,11,nz}}) {
+        check_step(shape, fft, "spinodal_ch", true, true, errors);
+        check_step(shape, fft, "spinodal_ch", false, true, errors);
       }
-      if (nz == 1) check_refusals_and_nonfinite();
-      std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
-                << " uhat=" << errors.uhat << " band=" << errors.band
-                << " density=" << errors.density << " nhat=" << errors.nhat
-                << " source=" << errors.source << " output=" << errors.output
-                << " mass=" << errors.mass << " energy=" << errors.energy << '\n';
+      check_step({12,9,nz}, fft, "spinodal_ch", false, false, errors);
+      check_step({9,11,nz}, fft, "mms_ac", false, true, errors);
+      check_step({12,9,nz}, fft, "grain_growth", false, true, errors);
     }
+    if (nz == 1) check_refusals_and_nonfinite();
+    std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"
+              << " uhat=" << errors.uhat << " band=" << errors.band
+              << " density=" << errors.density << " nhat=" << errors.nhat
+              << " source=" << errors.source << " output=" << errors.output
+              << " mass=" << errors.mass << " energy=" << errors.energy << '\n';
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     status = 1;

@@ -310,17 +310,41 @@ add_dependencies(test_m2_np_invariance alouette_core)
 if(MPIEXEC_EXECUTABLE)
   set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" -x OMP_NUM_THREADS=1)
   if(ALOUETTE_WITH_GPU)
-    # Shared-GPU initialization only; neither rank may construct a plan.
-    add_test(NAME gpu.fft_refuses_mpi
-      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_fft> --refuse-mpi)
-    set_tests_properties(gpu.fft_refuses_mpi PROPERTIES
-      TIMEOUT 60 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-    add_test(NAME gpu.step_refuses_mpi
-      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_step> --refuse-mpi)
-    set_tests_properties(gpu.step_refuses_mpi PROPERTIES
-      TIMEOUT 60 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_executable(test_cuda_distributed test_cuda_distributed.cxx)
+    target_link_libraries(test_cuda_distributed PRIVATE alouette_core)
+    foreach(mode 2d 3d_z 3d_2axis failures split)
+      foreach(nranks 2 4)
+        add_test(NAME gpu.distributed_${mode}_np${nranks}
+          COMMAND ${ALOUETTE_MPIRUN} -np ${nranks} $<TARGET_FILE:test_cuda_distributed> ${mode})
+        set_tests_properties(gpu.distributed_${mode}_np${nranks} PROPERTIES
+          TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+          ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      endforeach()
+    endforeach()
+    set_tests_properties(gpu.distributed_2d_np2 PROPERTIES FIXTURES_SETUP gpu_dist_2d)
+    foreach(tail 3d_z_np2 3d_2axis_np2 failures_np2 split_np2
+                  2d_np4 3d_z_np4 3d_2axis_np4 failures_np4 split_np4)
+      set_tests_properties(gpu.distributed_${tail} PROPERTIES FIXTURES_REQUIRED gpu_dist_2d)
+    endforeach()
+    set(g7_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_distributed_io.py")
+    set(g7_host "$<TARGET_FILE:alouette>")
+    if(ALOUETTE_G6_HOST_CLI)
+      set(g7_host "${ALOUETTE_G6_HOST_CLI}")
+    endif()
+    foreach(dim 2 3)
+      foreach(fft r2c c2c)
+        add_test(NAME gpu.distributed_cli_${dim}d_${fft} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+          "${g7_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} --host-cli "${g7_host}"
+          --launcher "${MPIEXEC_EXECUTABLE}" --dimension ${dim} --fft ${fft})
+        set_tests_properties(gpu.distributed_cli_${dim}d_${fft} PROPERTIES
+          TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+          ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      endforeach()
+    endforeach()
+    set_tests_properties(gpu.distributed_cli_2d_r2c PROPERTIES FIXTURES_SETUP gpu_dist_cli)
+    foreach(tail 2d_c2c 3d_r2c 3d_c2c)
+      set_tests_properties(gpu.distributed_cli_${tail} PROPERTIES FIXTURES_REQUIRED gpu_dist_cli)
+    endforeach()
   endif()
   add_test(NAME models.physics_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_identity>)

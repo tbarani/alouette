@@ -48,20 +48,6 @@ struct AllocationProbe {
   AllocationProbe& operator=(const AllocationProbe&) = delete;
 };
 
-void check_multi_rank_refusal() {
-  int ranks = 0;
-  MPI_Comm_size(MPI_COMM_WORLD, &ranks);
-  require(ranks == 2, "refusal gate must run with two ranks");
-  try {
-    CudaFft plan(FftKind::R2C, {8, 5, 1}, alouette::Runtime::mpi_comm());
-  } catch (const std::invalid_argument& error) {
-    require(std::string_view(error.what()).find("single-rank") != std::string_view::npos,
-            "unexpected multi-rank refusal reason");
-    return;
-  }
-  throw std::runtime_error("multi-rank CUDA FFT unexpectedly accepted");
-}
-
 template <class T>
 Field<T> make_field(const char* name, const Shape& shape, FieldResidency residency) {
   return {name, shape[0], shape[1], shape[2], residency};
@@ -174,17 +160,12 @@ void check_transforms(FftKind kind, const Shape& shape) {
  * \return Zero on success.
  */
 int main(int argc, char** argv) {
-  const bool multi_rank = argc == 2 && std::string_view(argv[1]) == "--refuse-mpi";
   alouette::Runtime::init(argc, argv);
   int result = 0;
   try {
-    if (multi_rank) {
-      check_multi_rank_refusal();
-    } else {
-      for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
-        for (const Shape shape : {Shape{8, 1, 1}, Shape{7, 5, 1}, Shape{8, 5, 3}}) {
-          check_transforms(kind, shape);
-        }
+    for (const auto kind : {FftKind::R2C, FftKind::C2C}) {
+      for (const Shape shape : {Shape{8, 1, 1}, Shape{7, 5, 1}, Shape{8, 5, 3}}) {
+        check_transforms(kind, shape);
       }
     }
     std::cout << "PASS CUDA FFT Field contract\n";

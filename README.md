@@ -158,6 +158,12 @@ The checkpoint can be read by either execution backend. For a 3D run, set
 `Nz` and `Lz` in the model declaration's `grid` object. See the
 [G6 validation record](docs/evidence/gpu_2026-11-18/G6_PROGRESS.md).
 
+Distributed CUDA runs reuse the same Host pencil decomposition. On one shared GPU
+(correctness testing only, no scaling claim), prefix with `mpirun -np 4` and add
+`--execution cuda --cuda-share-device`; `--cuda-transport staged|aware` selects the
+heFFTe reshape buffer policy (default `staged`). See the
+[G7 validation record](docs/evidence/gpu_2026-11-18/G7_PROGRESS.md).
+
 ### Try the mixed-boundary pore solver
 
 ```bash

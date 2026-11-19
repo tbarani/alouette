@@ -7,10 +7,16 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Runtime.h"
+#include "alouette/core/Collective.h"
 
 #include <mpi.h>
 
 #include <Kokkos_Core.hpp>
+#ifdef ALOUETTE_HAVE_GPU
+#include <cuda_runtime_api.h>
+#include <algorithm>
+#include <vector>
+#endif
 
 namespace alouette {
 
@@ -48,8 +54,95 @@ bool g_owns_kokkos = false;
 // finalize remains a legal no-op path. (Found by m8.embedding_contract, whose
 // cycling case aborted inside Kokkos::initialize.)
 bool g_torn_down = false;
+Runtime::CudaPlacement g_cuda;
 
+#ifdef ALOUETTE_HAVE_GPU
+class NodeComm {
+ public:
+  explicit NodeComm(MPI_Comm parent) {
+    int rank = 0;
+    MPI_Comm_rank(parent, &rank);
+    MPI_Comm_split_type(parent, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &comm);
+  }
+  ~NodeComm() { MPI_Comm_free(&comm); }
+  NodeComm(const NodeComm&) = delete;
+  NodeComm& operator=(const NodeComm&) = delete;
+  MPI_Comm comm = MPI_COMM_NULL;
+};
+
+void require_cuda(cudaError_t status, const char* action) {
+  if (status != cudaSuccess)
+    throw std::runtime_error(std::string(action) + ": " + cudaGetErrorString(status));
+}
+
+void read_uuid(Runtime::CudaPlacement& placement) {
+  cudaDeviceProp prop{};
+  require_cuda(cudaGetDeviceProperties(&prop, placement.ordinal), "CUDA device properties");
+  static_assert(sizeof(prop.uuid.bytes) == std::tuple_size_v<decltype(placement.uuid)>);
+  std::copy_n(prop.uuid.bytes, placement.uuid.size(), placement.uuid.begin());
+}
+#endif
 }  // namespace
+
+Runtime::CudaPlacement Runtime::configure_cuda(void* mpi_comm, bool allow_shared) {
+#ifdef ALOUETTE_HAVE_GPU
+  if (!mpi_comm) throw std::invalid_argument("configure_cuda: MPI communicator required");
+  // Sanctioned opaque MPI boundary.
+  const auto comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  core::collective_guard(mpi_comm, "CUDA placement", [&] {
+    if (Kokkos::is_initialized() || Kokkos::is_finalized())
+      throw std::invalid_argument("configure_cuda must precede Kokkos initialization");
+  });
+  NodeComm node(comm);
+  CudaPlacement placement;
+  MPI_Comm_rank(node.comm, &placement.local_rank);
+  int local_size = 0;
+  MPI_Comm_size(node.comm, &local_size);
+  std::vector<decltype(placement.uuid)> uuids;
+  core::collective_guard(mpi_comm, "CUDA placement", [&] {
+    int count = 0;
+    if (cudaGetDeviceCount(&count) != cudaSuccess || count == 0)
+      throw std::invalid_argument("execution cuda requires a visible CUDA device");
+    // A scheduler may expose only one device per process. Ordinal zero then
+    // means that device, and the UUID exchange distinguishes binding from sharing.
+    if (!allow_shared && count > 1 && placement.local_rank >= count)
+      throw std::invalid_argument("not enough visible CUDA devices for local ranks");
+    placement.ordinal = placement.local_rank % count;
+    read_uuid(placement);
+    uuids.resize(static_cast<std::size_t>(local_size));
+  });
+  const int bytes = static_cast<int>(placement.uuid.size());
+  MPI_Allgather(placement.uuid.data(), bytes, MPI_UNSIGNED_CHAR, uuids.data(),
+                bytes, MPI_UNSIGNED_CHAR, node.comm);
+  core::collective_guard(mpi_comm, "CUDA placement", [&] {
+    if (!allow_shared && std::count(uuids.begin(), uuids.end(), placement.uuid) != 1)
+      throw std::invalid_argument("CUDA device already assigned on this node; "
+                                  "shared-device testing must be explicitly enabled");
+    require_cuda(cudaSetDevice(placement.ordinal), "CUDA device selection");
+  });
+  g_cuda = placement;
+  return placement;
+#else
+  (void)mpi_comm;
+  (void)allow_shared;
+  throw std::invalid_argument("configure_cuda requires ALOUETTE_WITH_GPU=ON");
+#endif
+}
+
+bool Runtime::cuda_configured() noexcept { return g_cuda.ordinal >= 0; }
+
+Runtime::CudaPlacement Runtime::cuda_placement() {
+#ifdef ALOUETTE_HAVE_GPU
+  auto result = g_cuda;
+  require_cuda(cudaGetDevice(&result.ordinal), "CUDA current device");
+  if (cuda_configured() && result.ordinal != g_cuda.ordinal)
+    throw std::runtime_error("current CUDA device disagrees with Runtime placement");
+  read_uuid(result);
+  return result;
+#else
+  throw std::invalid_argument("cuda_placement requires ALOUETTE_WITH_GPU=ON");
+#endif
+}
 
 void Runtime::init(int& argc, char**& argv) {
   if (g_initialized) {
@@ -90,7 +183,13 @@ void Runtime::init(int& argc, char**& argv) {
     g_owns_mpi = true;
   }
   if (!Kokkos::is_initialized()) {
-    Kokkos::initialize(argc, argv);
+    if (cuda_configured()) {
+      Kokkos::InitializationSettings settings;
+      settings.set_device_id(g_cuda.ordinal);
+      Kokkos::initialize(settings);
+    } else {
+      Kokkos::initialize(argc, argv);
+    }
     g_owns_kokkos = true;
   }
   g_initialized = true;

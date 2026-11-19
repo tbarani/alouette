@@ -207,7 +207,7 @@ def refusal(cli, root, launcher, compiled):
         else:
             check("requires a visible CUDA device", [*base, "--execution", "cuda"], hidden)
             if launcher:
-                check("requires a single-rank run", [*base, "--execution", "cuda"], hidden,
+                check("requires a visible CUDA device", [*base, "--execution", "cuda"], hidden,
                       [launcher, "-np", "2"])
             check("unsupported model", ["--model", str(root / "free_energies" / "gp_fixture.json"),
                                        "--execution", "cuda"])

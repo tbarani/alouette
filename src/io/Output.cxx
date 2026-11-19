@@ -163,7 +163,6 @@ OutputSeries& OutputSeries::add(const std::string& name,
     }
   }
   if (field.residency() == FieldResidency::Cuda) {
-    if (np_ != 1) throw std::invalid_argument("OutputSeries: CUDA staging requires one rank");
     const auto [nx, ny, nz] = field.shape3();
     for (const auto& entry : staged_) {
       if (entry.source == &field) {
@@ -319,11 +318,18 @@ std::string OutputSeries::frame_path(int frame) const {
 void OutputSeries::write() { write(static_cast<double>(frame_)); }
 
 void OutputSeries::write(double time) {
-  if (fields_.empty()) {
-    throw std::runtime_error(
-        "OutputSeries::write: no fields registered; call add() first");
-  }
-  for (const auto& entry : staged_) entry.host->copy_from(*entry.source);
+  MPI_Comm comm = as_comm(mpi_comm_);
+  auto stage = [&] {
+    if (fields_.empty()) {
+      throw std::runtime_error(
+          "OutputSeries::write: no fields registered; call add() first");
+    }
+    for (const auto& entry : staged_) entry.host->copy_from(*entry.source);
+  };
+  // Sanctioned opaque boundary: refuse a local staging error before halo exchange.
+  if (np_ > 1)
+    core::collective_guard(reinterpret_cast<void*>(comm), "snapshot staging", stage);
+  else stage();
   // Refresh every computed field FIRST. This is the whole reason the series
   // owns these buffers: a caller-owned one can go stale between writes, and a
   // stale array looks exactly like a physical one.
@@ -336,7 +342,6 @@ void OutputSeries::write(double time) {
   // throws the first failing rank's message. The per-entry placement also
   // makes the refusal's CALL sequence uniform: the remaining providers are
   // not called on any rank (pre-fix, the failing rank alone skipped them).
-  MPI_Comm comm = as_comm(mpi_comm_);
   for (const DerivedEntry& d : derived_) {
     // The 2026-11-09 audit, A03: a provider that THROWS (a C++ callable, a
     // Python callback raising, or a non-boolean return whose bool cast
