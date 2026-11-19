@@ -15,4 +15,13 @@ enum class ExecutionKind {
   Cuda,  ///< Explicit device execution; rejected by unsupported services.
 };
 
+/// \return Whether CUDA execution was compiled in, not whether a device is visible.
+inline constexpr bool cuda_execution_compiled() noexcept {
+#ifdef ALOUETTE_HAVE_GPU
+  return true;
+#else
+  return false;
+#endif
+}
+
 }  // namespace alouette

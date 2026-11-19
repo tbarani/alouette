@@ -682,7 +682,7 @@ class StabilizedSemiImplicit {
   using Spectrum = Field<std::complex<double>>;
   void forward(const Field<double>& in, Spectrum& out) const;
   void inverse(const Spectrum& in, Field<double>& out) const;
-  void require_host_io(const char* where) const;
+  FftKind fft_kind() const noexcept;
   void host_lyapunov_sums(double& bulk, double& grad) const;
 
   std::unique_ptr<detail::CudaStep> cuda_;

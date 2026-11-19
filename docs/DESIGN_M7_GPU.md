@@ -666,6 +666,12 @@ restart continuation, cross-device continuation within the registered bound,
 malformed-file refusal with accepted device fields/time unchanged.
 ABM restart is still governed by its existing history-reset permission.
 
+**Implementation and evidence:** [G6 exit record](evidence/gpu_2026-11-18/G6_PROGRESS.md).
+The opt-in single-rank CLI passed VTK snapshot and HDF5 restart checks
+for both FFT kinds in 2D and 3D. Saved-state transfers and same-device
+continuation were bit-exact; worst cross-device continuation error was
+`1.554e-15` as printed by the verifier.
+
 **Release boundary:** a useful serial periodic CH/AC CUDA implementation.
 
 ### G7 — distributed CUDA correctness and device mapping

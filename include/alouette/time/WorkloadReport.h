@@ -22,18 +22,21 @@ namespace alouette {
  *
  * WHAT IS COUNTED. The real state buffers (`u`, the band-limited copy, the
  * nonlinear density and the source), the four spectral buffers per field,
- * the two shared spectral scratch fields, the derivative slabs and the flux
+ * the shared spectral scratch/metadata, the derivative slabs and the flux
  * slabs the constructor actually allocated, plus the scheme's own history
  * (the ABM history is the only extra allocation today). The transform counts
  * follow the same source: one forward and one inverse per field for the state,
  * one inverse for the band-limited field, one forward for the nonlinearity,
  * `dim + 1` inverses per field when the model declares gradients, and `dim`
- * forwards per field that declares a flux. A corrector iteration repeats the
+ * forwards per field that declares a flux, and one forward per field when
+ * a model has an analytic source. A corrector iteration repeats the
  * whole advance, so it multiplies the per-advance counts.
  *
  * WHAT IS NOT COUNTED. heFFTe's plans and internal workspace, MPI buffers,
  * allocator overhead, output and checkpoint staging, the model's own storage,
- * and any caller-owned array. Those are real costs; the measured RSS gate in
+ * and any caller-owned array. CUDA explicitly allocated FFT workspace and
+ * restart/transfer payloads are reported separately, not added to the total.
+ * Those are real costs; the measured RSS gate in
  * `tests/test_workload_report.cxx` reports the envelope they add rather than
  * pretending this estimate is the process footprint.
  *
@@ -75,6 +78,16 @@ struct SolverWorkload {
   std::size_t flux_bytes = 0;
   /// Bytes in the scheme's own history (ABM only today).
   std::size_t scheme_history_bytes = 0;
+  /// Solver field residency ("host" or "cuda").
+  std::string execution = "host";
+  /// Explicit CUDA FFT scratch and workspace, separate from total_bytes().
+  std::size_t cuda_fft_workspace_bytes = 0;
+  /// Logical bytes in all live state fields, or one full-state transfer on CUDA.
+  std::size_t state_payload_bytes = 0;
+  /// Peak additional Host payload while staging a CUDA checkpoint read.
+  std::size_t cuda_restart_host_staging_bytes = 0;
+  /// Additional CUDA payload allocated before publishing a restored state.
+  std::size_t cuda_restart_candidate_bytes = 0;
 
   /// State forwards per advance (one per field).
   std::size_t state_forward = 0;
@@ -88,6 +101,8 @@ struct SolverWorkload {
   std::size_t derivative_inverse = 0;
   /// Flux forwards per advance (`dim` per field with a flux).
   std::size_t flux_forward = 0;
+  /// Analytic source forwards per advance.
+  std::size_t source_forward = 0;
 
   /**
    * \brief Total solver-owned bytes, the sum of the six byte categories.
@@ -96,7 +111,7 @@ struct SolverWorkload {
   std::size_t total_bytes() const;
   /**
    * \brief Transforms in one `advance()` call, without corrector iterations.
-   * \return The sum of the six transform categories.
+   * \return The sum of the transform categories.
    */
   std::size_t transforms_per_advance() const;
   /**

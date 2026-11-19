@@ -446,8 +446,12 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
   void* const opaque_comm = reinterpret_cast<void*>(comm);
-  core::collective_guard(opaque_comm, "write_checkpoint integration", [&] {
+  core::collective_guard(opaque_comm, "write_checkpoint preflight", [&] {
     validate_integration(integration);
+    for (const auto& f : fields) {
+      if (f.data && f.data->residency() != FieldResidency::Host)
+        throw std::invalid_argument("fields must be staged on Host");
+    }
   });
 
   // F07 INTERPLAY. Every refusal in this function is decided from the CALLER's
@@ -615,8 +619,12 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   MPI_Comm comm = as_comm(mpi_comm);
   // Sanctioned opaque MPI boundary, including the nullptr -> WORLD fallback.
   void* const opaque_comm = reinterpret_cast<void*>(comm);
-  core::collective_guard(opaque_comm, "read_checkpoint integration", [&] {
+  core::collective_guard(opaque_comm, "read_checkpoint preflight", [&] {
     validate_integration(expected_integration);
+    for (const auto* f : fields) {
+      if (!f || f->residency() != FieldResidency::Host)
+        throw std::invalid_argument("destinations must be non-null Host fields");
+    }
   });
 
   if (fields.empty()) {
@@ -771,9 +779,9 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
 
   // ---- stage every dataset in buffers WE own, then commit (audit F09) -----
   // Reading straight into the caller's fields made a failure on dataset k
-  // leave datasets 0..k-1 already overwritten. The staging buffers are host
-  // memory like the fields on this build (the same assumption the write path
-  // makes; a device build would need a mirrored copy here).
+  // leave datasets 0..k-1 already overwritten. The low-level HDF5 API uses
+  // Host fields; the CUDA solver supplies staged destinations and publishes
+  // separate device candidates only after this transaction returns.
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
   const std::size_t slab_cells =
       empty ? 1

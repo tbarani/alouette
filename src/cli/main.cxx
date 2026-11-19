@@ -23,7 +23,11 @@
 #include <nlohmann/json.hpp>
 
 #include <mpi.h>
+#ifdef ALOUETTE_HAVE_GPU
+#include <cuda_runtime_api.h>
+#endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +40,39 @@
 #include <vector>
 
 namespace {
+
+// For explicit CUDA, reject unsupported rank counts and missing devices
+// before Kokkos initializes. Runtime borrows this MPI instance.
+class PhaseFieldRuntime {
+ public:
+  void start(int& argc, char**& argv, alouette::ExecutionKind execution) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (execution == alouette::ExecutionKind::Cuda) {
+      MPI_Init(&argc, &argv);
+      owns_mpi_ = true;
+      int ranks = 0;
+      MPI_Comm_size(MPI_COMM_WORLD, &ranks);
+      if (ranks != 1) throw std::invalid_argument("--execution cuda currently requires a single-rank run");
+      int devices = 0;
+      if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0)
+        throw std::invalid_argument("--execution cuda requires a visible CUDA device");
+    }
+#else
+    (void)execution;
+#endif
+    alouette::Runtime::init(argc, argv);
+    started_ = true;
+  }
+
+  ~PhaseFieldRuntime() {
+    if (started_) alouette::Runtime::finalize();
+    if (owns_mpi_) MPI_Finalize();
+  }
+
+ private:
+  bool owns_mpi_ = false;
+  bool started_ = false;
+};
 
 std::unique_ptr<alouette::Model> make_model(const std::string& name) {
   // Generated: see tools/codegen_registry.py. The hand-written version this
@@ -56,6 +93,8 @@ void usage(FILE* stream = stderr) {
                "            --checkpoint-every N      (write every N steps)\n"
                "            --fft c2c|r2c             (transform kind, default "
                "r2c)\n"
+               "            --execution host|cuda     (default host; CUDA %s)\n"
+               "            --snapshot-bulk-energy    (include bulk_energy in frames)\n"
                "            --report                  (print the solver "
                "workload/memory report)\n"
                "            --report-only             (print it and exit "
@@ -71,7 +110,8 @@ void usage(FILE* stream = stderr) {
                 "  alouette boundary_pore_run [--nx N] [--ny N] [--lx m] "
                 "[--ly m] [--steps N] [--dt s]\n"
                 "                              [--out dir] [--snapshot-every "
-                "N] [--checkpoint f] [--restart f]\n");
+                 "N] [--checkpoint f] [--restart f]\n",
+               alouette::cuda_execution_compiled() ? "compiled, single rank" : "not compiled");
 }
 
 // Deterministic, decomposition-independent pseudo-random value at the GLOBAL
@@ -81,10 +121,11 @@ void usage(FILE* stream = stderr) {
 // over the local slab: with a pencil decomposition each rank owns a different
 // slab, so a sequential generator would hand every rank a different sequence
 // and the run would change with np.
-double noise_at(int i, int j, unsigned seed) {
+double noise_at(int i, int j, int k, unsigned seed) {
   unsigned int h = 0x9E3779B9u ^ (seed * 0x85EBCA6Bu);
   h ^= static_cast<unsigned int>(i) * 0x85EBCA6Bu;
   h ^= static_cast<unsigned int>(j) * 0xC2B2AE35u;
+  h ^= static_cast<unsigned int>(k) * 0x27D4EB2Fu;
   h *= 0x27D4EB2Fu;
   h ^= h >> 15;
   return -0.1 + 0.2 * (static_cast<double>(h & 0xFFFFFFu) / 16777216.0);
@@ -142,12 +183,15 @@ nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
 
   const int x0 = s.local_x0();
   const int y0 = s.local_y0();
+  const auto [nx, ny, nz] = s.field(0).shape3();
   nlohmann::json resolved = {{"initializer", "global_index_noise_or_uniform_v1"},
                             {"seed", seed}, {"fields", nlohmann::json::object()}};
+  std::unique_ptr<alouette::Field<double>> staging;
+  if (s.execution() == alouette::ExecutionKind::Cuda) {
+    staging = std::make_unique<alouette::Field<double>>("initial_condition", nx, ny, nz);
+  }
   for (int a = 0; a < s.n_fields(); ++a) {
-    alouette::Field<double>& f = s.field(a);
-    const int nx = f.extent(0);
-    const int ny = f.extent(1);
+    auto& f = staging ? *staging : s.field(a);
 
     // Fall back to the generic noise when the declaration says nothing, so
     // existing declarations behave exactly as they did.
@@ -170,15 +214,16 @@ nlohmann::json init_from_spec(alouette::StabilizedSemiImplicit& s,
     resolved["fields"][names[static_cast<std::size_t>(a)]] = kind == "uniform"
         ? nlohmann::json{{"kind", kind}, {"value", value}}
         : nlohmann::json{{"kind", kind}, {"mean", mean}, {"amplitude", amp}};
-    for (int j = 0; j < ny; ++j) {
-      for (int i = 0; i < nx; ++i) {
-        // noise_at returns [-0.1, 0.1); rescale to [-1, 1) so `amplitude` means
-        // what it says.
-        f.host(i, j) = (kind == "uniform")
-                           ? value
-                           : mean + amp * (noise_at(x0 + i, y0 + j, seed) / 0.1);
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          // noise_at returns [-0.1, 0.1); preserve the historical 2D initializer.
+          f.host(i, j, k) = (kind == "uniform") ? value :
+              mean + amp * (noise_at(x0+i, y0+j, s.local_z0()+k, seed) / 0.1);
+        }
       }
     }
+    if (staging) s.field(a).copy_from(*staging);
   }
   return resolved;
 }
@@ -190,24 +235,39 @@ nlohmann::json init_grain(alouette::StabilizedSemiImplicit& s) {
   const alouette::SpectralGrid& g = s.grid();
   const double cx = 0.5 * g.Lx;
   const double cy = 0.5 * g.Ly;
-  const double R0 = 0.25 * std::min(g.Lx, g.Ly);
+  const bool three_d = g.Nz > 1;
+  const double cz = 0.5 * g.Lz;
+  const double R0 = 0.25 * (three_d ? std::min({g.Lx, g.Ly, g.Lz}) : std::min(g.Lx, g.Ly));
   const double w = std::sqrt(2.0);
-  alouette::Field<double>& p0 = s.field(0);
-  alouette::Field<double>& p1 = s.field(1);
   const int x0 = s.local_x0();
   const int y0 = s.local_y0();
-  const int nx = p0.extent(0);
-  const int ny = p0.extent(1);
-  for (int j = 0; j < ny; ++j) {
-    for (int i = 0; i < nx; ++i) {
-      const double x = (x0 + i) * g.dx - cx;
-      const double y = (y0 + j) * g.dy - cy;
-      const double r = std::sqrt(x * x + y * y);
-      const double inside = 0.5 * (1.0 - std::tanh((r - R0) / w));
-      p0.host(i, j) = inside;
-      p1.host(i, j) = 1.0 - inside;
+  const auto [nx, ny, nz] = s.field(0).shape3();
+  std::unique_ptr<alouette::Field<double>> host0, host1;
+  if (s.execution() == alouette::ExecutionKind::Cuda) {
+    host0 = std::make_unique<alouette::Field<double>>("grain_inside", nx, ny, nz);
+    host1 = std::make_unique<alouette::Field<double>>("grain_outside", nx, ny, nz);
+  }
+  auto& p0 = host0 ? *host0 : s.field(0);
+  auto& p1 = host1 ? *host1 : s.field(1);
+  for (int k = 0; k < nz; ++k) {
+    const double z = three_d ? (s.local_z0() + k) * g.dz - cz : 0.0;
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const double x = (x0 + i) * g.dx - cx;
+        const double y = (y0 + j) * g.dy - cy;
+        const double r = three_d ? std::sqrt(x*x + y*y + z*z) : std::sqrt(x*x + y*y);
+        const double inside = 0.5 * (1.0 - std::tanh((r - R0) / w));
+        p0.host(i, j, k) = inside;
+        p1.host(i, j, k) = 1.0 - inside;
+      }
     }
   }
+  if (host0) {
+    s.field(0).copy_from(*host0);
+    s.field(1).copy_from(*host1);
+  }
+  if (three_d) return {{"initializer", "spherical_grain_tanh_v1"},
+                      {"center_xyz", {cx, cy, cz}}, {"radius", R0}, {"width", w}};
   return {{"initializer", "circular_grain_tanh_v1"},
           {"center_xy", {cx, cy}}, {"radius", R0}, {"width", w}};
 }
@@ -276,13 +336,12 @@ int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "boundary_pore_run") {
     return boundary_pore_run_main(argc, argv);
   }
-  alouette::Runtime::init(argc, argv);
-
   // Internal control-flow marker for --report-only: unwinding destroys the
   // solver (and its Kokkos views) before the finalize below.
   struct ReportOnlyExit {};
 
   int rc = 0;
+  PhaseFieldRuntime runtime;
   try {
     std::string command;
     std::string model_json;
@@ -296,6 +355,8 @@ int main(int argc, char** argv) {
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
+    std::string execution_name = "host";
+    bool snapshot_bulk_energy = false;
     bool report = false;
     bool report_only = false;
 
@@ -333,6 +394,10 @@ int main(int argc, char** argv) {
         checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
+      } else if (arg == "--execution") {
+        execution_name = next("--execution");
+      } else if (arg == "--snapshot-bulk-energy") {
+        snapshot_bulk_energy = true;
       } else if (arg == "--report") {
         report = true;
       } else if (arg == "--report-only") {
@@ -348,7 +413,6 @@ int main(int argc, char** argv) {
 
     if (command != "phase_field_run" || model_json.empty()) {
       usage();
-      alouette::Runtime::finalize();
       return command.empty() ? 0 : 2;
     }
 
@@ -368,18 +432,26 @@ int main(int argc, char** argv) {
     } else if (fft_name != "c2c") {
       std::fprintf(stderr, "unknown --fft value '%s' (expected c2c or r2c)\n",
                    fft_name.c_str());
-      alouette::Runtime::finalize();
       return 2;
+    }
+    auto execution = alouette::ExecutionKind::Host;
+    if (execution_name == "cuda") {
+      if (!alouette::cuda_execution_compiled())
+        throw std::invalid_argument("--execution cuda requires ALOUETTE_WITH_GPU=ON");
+      execution = alouette::ExecutionKind::Cuda;
+    } else if (execution_name != "host") {
+      throw std::invalid_argument("unknown --execution value '" + execution_name + "' (expected host or cuda)");
     }
 
+    runtime.start(argc, argv, execution);
     std::ifstream in(model_json);
-    if (!in) {
-      std::fprintf(stderr, "cannot open model JSON %s\n", model_json.c_str());
-      alouette::Runtime::finalize();
-      return 2;
-    }
+    const auto open_error = alouette::core::collective_failure(
+        static_cast<bool>(in), "cannot open model JSON " + model_json, alouette::Runtime::mpi_comm());
+    if (!open_error.empty()) throw std::invalid_argument(open_error);
     nlohmann::json spec;
-    in >> spec;
+    alouette::core::collective_guard(alouette::Runtime::mpi_comm(), "read model JSON", [&] {
+      in >> spec;
+    });
 
     const std::string name = spec.value("name", "");
     auto model = make_model(name);
@@ -390,7 +462,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, " %s", n.c_str());
       }
       std::fprintf(stderr, "\n");
-      alouette::Runtime::finalize();
       return 2;
     }
 
@@ -400,18 +471,21 @@ int main(int argc, char** argv) {
     });
 
     // Grid: from the JSON "grid" object, else defaults.
-    int Nx = 64, Ny = 64;
-    double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI;
+    int Nx = 64, Ny = 64, Nz = 1;
+    double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI, Lz = 1.0;
     if (spec.contains("grid")) {
       const auto& g = spec["grid"];
       Nx = g.value("Nx", Nx);
       Ny = g.value("Ny", Ny);
+      Nz = g.value("Nz", Nz);
       Lx = g.value("Lx", Lx);
       Ly = g.value("Ly", Ly);
+      Lz = g.value("Lz", Lz);
     }
-    alouette::SpectralGrid2D grid(Nx, Ny, Lx, Ly);
+    alouette::SpectralGrid grid(Nx, Ny, Nz, Lx, Ly, Lz);
 
-    alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind);
+    alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind, execution);
+    const auto transfers_before_io = alouette::field_transfers();
     alouette::CheckpointInfo restart_info;
     nlohmann::json initialization;
     if (!restart_path.empty()) {
@@ -461,6 +535,7 @@ int main(int argc, char** argv) {
       std::printf(
           "alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
           name.c_str(), Nx, Ny, dt, steps);
+      std::printf("  execution       = %s (Nz=%d)\n", execution_name.c_str(), Nz);
       std::printf("  compiled physics = %s\n",
                   alouette::physics_fingerprint(model->physics_definition()).c_str());
       if (!restart_path.empty()) {
@@ -503,12 +578,15 @@ int main(int argc, char** argv) {
     nlohmann::json run_context = {{"command", "phase_field_run"},
         {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
         {"initialization", initialization}, {"output_directory", out_dir},
-        {"snapshot_every", snap_every}, {"checkpoint_path", checkpoint_path},
+        {"snapshot_every", snap_every}, {"snapshot_bulk_energy", snapshot_bulk_energy},
+        {"checkpoint_path", checkpoint_path},
         {"checkpoint_every", checkpoint_every}};
     const std::string manifest_path = out_dir + "/run_manifest.json";
     solver.write_run_manifest(manifest_path, run_context.dump());
-    for (int a = 0; a < solver.n_fields(); ++a) {
-      series.add("u" + std::to_string(a), solver.field(a));
+    const bool device = execution == alouette::ExecutionKind::Cuda;
+    const bool writes_frames = snap_every > 0 && steps >= snap_every;
+    if (!device || writes_frames) {
+      for (int a = 0; a < solver.n_fields(); ++a) series.add("u" + std::to_string(a), solver.field(a));
     }
 
     // Derived fields go into the SAME frames. A grand-potential run evolves the
@@ -520,17 +598,23 @@ int main(int argc, char** argv) {
     for (int a = 0; a < solver.n_fields(); ++a) {
       derived_views.push_back(std::cref(solver.field(a)));
     }
-    for (const char* derived : {"mu", "c"}) {
-      const alouette::Field<double>& f0 = solver.field(0);
-      alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
-                                    f0.extent(2));
-      // Ask the model first: a name it does not answer to must not become an
-      // empty array in every frame.
-      if (model->derived_field(derived, derived_views, probe)) {
-        series.add_derived(derived, *model, derived_views);
-        if (rank == 0) {
-          std::printf("  frame array     = %s (derived, recomputed per frame)\n",
-                      derived);
+    if (snapshot_bulk_energy && writes_frames) {
+      series.add_derived("bulk_energy", derived_views, [&model](const auto& fields, auto& out) {
+        model->bulk_density(fields, out);
+        return true;
+      });
+    }
+    // Current CUDA companions are generated CH/AC; none provide mu or c hooks.
+    if (!device) {
+      for (const char* derived : {"mu", "c"}) {
+        const auto [nx, ny, nz] = solver.field(0).shape3();
+        alouette::Field<double> probe(derived, nx, ny, nz);
+        // Do not register an array the model does not provide.
+        if (model->derived_field(derived, derived_views, probe)) {
+          series.add_derived(derived, *model, derived_views);
+          if (rank == 0) {
+            std::printf("  frame array     = %s (derived, recomputed per frame)\n", derived);
+          }
         }
       }
     }
@@ -563,20 +647,17 @@ int main(int argc, char** argv) {
       std::printf("  Lyapunov F      = %.12g\n", F);
     }
     for (int a = 0; a < solver.n_fields(); ++a) {
-      // Global reduction, not a loop to the JSON's Nx/Ny: this rank holds only
-      // its own slab, so indexing past the local extent is a heap overrun.
-      double local_sum = 0.0;
-      const auto& f = solver.field(a);
-      const int lnx = f.extent(0);
-      const int lny = f.extent(1);
-      for (int j = 0; j < lny; ++j) {
-        for (int i = 0; i < lnx; ++i) {
-          local_sum += f.host(i, j);
-        }
+      double mean = 0.0;
+      if (device) {
+        mean = solver.state_diagnostics(a).mass / (grid.Lx * grid.Ly * grid.Lz);
+      } else {
+        const auto& f = solver.field(a);
+        double local_sum = 0.0;
+        for (std::size_t i = 0; i < f.size(); ++i) local_sum += f.data()[i];
+        double total = 0.0;
+        MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+        mean = total / (static_cast<double>(Nx) * Ny * Nz);
       }
-      double total = 0.0;
-      MPI_Allreduce(&local_sum, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-      const double mean = total / (static_cast<double>(Nx) * static_cast<double>(Ny));
       if (rank == 0) {
         std::printf("  field %d mean    = %.12g%s\n", a, mean,
                     model->conserves_mass(a) ? " (conserved)" : "");
@@ -592,7 +673,7 @@ int main(int argc, char** argv) {
     // grand-potential models -- the one quantity a grand-potential run most
     // needs to see, silently absent. Both names are now offered, and the
     // conserved one is labelled as such so a reader can tell them apart.
-    {
+    if (!device) {
       alouette::ConstFields us;
       for (int a = 0; a < model->n_fields(); ++a) {
         us.push_back(std::cref(solver.field(a)));
@@ -620,13 +701,19 @@ int main(int argc, char** argv) {
                       MPI_COMM_WORLD);
         if (rank == 0) {
           std::printf("  derived %-7s mean = %.12g\n", derived,
-                      total_d / (static_cast<double>(Nx) *
-                                 static_cast<double>(Ny)));
+                       total_d / (static_cast<double>(Nx) * Ny * Nz));
         }
       }
     }
     run_context["status"] = "completed";
     run_context["completed_steps"] = completed_steps;
+    if (device) {
+      const auto transfers = alouette::field_transfers();
+      run_context["field_io"] = {
+          {"snapshot_staging_bytes", series.staging_bytes()},
+          {"host_to_device_bytes", transfers.host_to_device_bytes - transfers_before_io.host_to_device_bytes},
+          {"device_to_host_bytes", transfers.device_to_host_bytes - transfers_before_io.device_to_host_bytes}};
+    }
     solver.write_run_manifest(manifest_path, run_context.dump());
   } catch (const ReportOnlyExit&) {
     // --report-only: the solver and model have been destroyed by unwinding.
@@ -647,6 +734,5 @@ int main(int argc, char** argv) {
     rc = 1;
   }
 
-  alouette::Runtime::finalize();
   return rc;
 }

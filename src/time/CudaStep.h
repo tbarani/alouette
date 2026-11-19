@@ -51,6 +51,12 @@ class CudaStep {
   static void zero(Real& field);
 
   /**
+   * \brief Verify a live state field may be replaced by a restart candidate.
+   * \param field CUDA field, with no active host lease.
+   */
+  static void check_restart_field(const Real& field);
+
+  /**
    * \brief Copy into existing storage and optionally apply the cached mask.
    * \param in Input spectrum; may alias out.
    * \param out Destination spectrum.

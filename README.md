@@ -139,6 +139,25 @@ Open `out_spinodal/spinodal_ch.pvd` in ParaView. For MPI, put `mpirun -np 4`
 before `./build/src/alouette`, use a separate output directory, and keep
 `OMP_NUM_THREADS=1` to avoid launching a full team of threads on each rank.
 
+### Run periodic CH/AC on one CUDA device
+
+With an `ALOUETTE_WITH_GPU=ON` build and a visible device:
+
+```bash
+source envAlouette.sh build-gpu
+./build-gpu/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+    --execution cuda --steps 20 --dt 0.01 --snapshot-every 10 \
+    --snapshot-bulk-energy --out out_cuda --checkpoint out_cuda/state.h5
+```
+
+`--execution host` remains the default. CUDA in `phase_field_run` supports
+single-rank stabilized periodic CH/AC with either FFT kind; it does not yet
+support distributed FFTs, ABM, or CUDA execution from Python. To restart,
+pass `--restart out_cuda/state.h5` and use the same model, grid and timestep.
+The checkpoint can be read by either execution backend. For a 3D run, set
+`Nz` and `Lz` in the model declaration's `grid` object. See the
+[G6 validation record](docs/evidence/gpu_2026-11-18/G6_PROGRESS.md).
+
 ### Try the mixed-boundary pore solver
 
 ```bash

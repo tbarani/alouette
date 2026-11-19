@@ -233,9 +233,6 @@ void check_refusals_and_nonfinite() {
   }, "unsupported model");
   const auto ch = generated::make_model("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
-  must_refuse<std::logic_error>([&] { solver.save_checkpoint("not_written.h5"); }, "CUDA I/O");
-  must_refuse<std::logic_error>([&] { solver.load_checkpoint("not_read.h5"); }, "CUDA I/O");
-  must_refuse<std::logic_error>([&] { solver.run_manifest(); }, "CUDA I/O");
   for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
                          std::numeric_limits<double>::infinity()}) {
     Field<double> bad("nonfinite_input", 12, 9);

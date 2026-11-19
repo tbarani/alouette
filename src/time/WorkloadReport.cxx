@@ -29,7 +29,7 @@ std::size_t SolverWorkload::total_bytes() const {
 
 std::size_t SolverWorkload::transforms_per_advance() const {
   return state_forward + band_limit_inverse + nonlinear_forward +
-         state_inverse + derivative_inverse + flux_forward;
+         state_inverse + derivative_inverse + flux_forward + source_forward;
 }
 
 std::size_t SolverWorkload::transforms_per_step() const {
@@ -45,6 +45,7 @@ std::string format_workload_report(const SolverWorkload& report) {
   out << std::fixed << std::setprecision(3);
   out << "alouette solver workload report\n";
   out << "  scheme              = " << report.scheme << "\n";
+  out << "  execution           = " << report.execution << "\n";
   out << "  fields              = " << report.n_fields
       << " (derivative dim " << report.derivative_dim << ", gradients "
       << (report.needs_gradients ? "yes" : "no") << ", flux fields "
@@ -58,7 +59,7 @@ std::string format_workload_report(const SolverWorkload& report) {
       << report.band_limit_inverse << ", nonlinear fwd "
       << report.nonlinear_forward << ", state inv " << report.state_inverse
       << ", derivative inv " << report.derivative_inverse << ", flux fwd "
-      << report.flux_forward << ")\n";
+      << report.flux_forward << ", source fwd " << report.source_forward << ")\n";
   out << "  transforms/step     = " << report.transforms_per_step()
       << " (substeps " << report.substeps << ", corrector iterations "
       << report.corrector_steps << ")\n";
@@ -76,6 +77,12 @@ std::string format_workload_report(const SolverWorkload& report) {
       << mib(report.flux_bytes) << " MiB)\n";
   out << "    scheme history    = " << report.scheme_history_bytes << " bytes ("
       << mib(report.scheme_history_bytes) << " MiB)\n";
+  if (report.execution == "cuda") {
+    out << "  CUDA FFT scratch    = " << report.cuda_fft_workspace_bytes << " bytes (separate)\n"
+        << "  full state payload  = " << report.state_payload_bytes << " bytes per full-state transfer\n"
+        << "  CUDA restart extra  = " << report.cuda_restart_host_staging_bytes
+        << " Host + " << report.cuda_restart_candidate_bytes << " device bytes (separate peak payloads)\n";
+  }
   out << "  excluded            = heFFTe plans/workspace, MPI buffers, "
          "allocator overhead,\n";
   out << "                        output/checkpoint staging, model-owned "
@@ -88,6 +95,7 @@ std::string workload_report_json(const SolverWorkload& report) {
   json["schema"] = "alouette-solver-workload";
   json["schema_version"] = 1;
   json["scheme"] = report.scheme;
+  json["execution"] = report.execution;
   json["fields"] = report.n_fields;
   json["derivative_dim"] = report.derivative_dim;
   json["needs_gradients"] = report.needs_gradients;
@@ -104,6 +112,11 @@ std::string workload_report_json(const SolverWorkload& report) {
                    {"flux", report.flux_bytes},
                    {"scheme_history", report.scheme_history_bytes},
                    {"total", report.total_bytes()}};
+  json["separate_payload_bytes"] = {
+      {"state", report.state_payload_bytes},
+      {"cuda_fft_workspace", report.cuda_fft_workspace_bytes},
+      {"cuda_restart_host_staging", report.cuda_restart_host_staging_bytes},
+      {"cuda_restart_candidate", report.cuda_restart_candidate_bytes}};
   json["transforms_per_advance"] = {
       {"state_forward", report.state_forward},
       {"band_limit_inverse", report.band_limit_inverse},
@@ -111,6 +124,7 @@ std::string workload_report_json(const SolverWorkload& report) {
       {"state_inverse", report.state_inverse},
       {"derivative_inverse", report.derivative_inverse},
       {"flux_forward", report.flux_forward},
+      {"source_forward", report.source_forward},
       {"total", report.transforms_per_advance()}};
   json["transforms_per_step"] = report.transforms_per_step();
   json["excluded"] = {"heffte_plan_and_workspace", "mpi_buffers",

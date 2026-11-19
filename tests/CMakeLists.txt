@@ -34,6 +34,12 @@ set_tests_properties(field.residency PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 add_executable(test_periodic_physics test_periodic_physics.cxx)
 target_link_libraries(test_periodic_physics PRIVATE alouette_core)
+set(g6_cli_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_cli_io.py")
+if(NOT ALOUETTE_WITH_GPU)
+  add_test(NAME cli.cuda_disabled COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+    "${g6_cli_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR})
+  set_tests_properties(cli.cuda_disabled PROPERTIES TIMEOUT 60)
+endif()
 if(ALOUETTE_WITH_GPU)
   set(ALOUETTE_G5_HOST_WORKER "" CACHE FILEPATH
     "Optional test_periodic_physics executable from an independent CPU-only build")
@@ -58,6 +64,43 @@ if(ALOUETTE_WITH_GPU)
       endif()
     endforeach()
   endforeach()
+  set(ALOUETTE_G6_HOST_CLI "" CACHE FILEPATH
+    "Optional alouette executable from an independent CPU-only build")
+  set(g6_host "$<TARGET_FILE:alouette>")
+  if(ALOUETTE_G6_HOST_CLI)
+    set(g6_host "${ALOUETTE_G6_HOST_CLI}")
+  endif()
+  add_executable(test_cuda_restart_transaction test_cuda_restart_transaction.cxx)
+  target_link_libraries(test_cuda_restart_transaction PRIVATE alouette_core HDF5::HDF5)
+  foreach(dim 2 3)
+    foreach(fft r2c c2c)
+      set(g6_cli gpu.cli_io_${dim}d_${fft})
+      set(g6_tx gpu.restart_transaction_${dim}d_${fft})
+      add_test(NAME ${g6_cli} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+        "${g6_cli_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR}
+        --host-cli "${g6_host}" --dimension ${dim} --fft ${fft})
+      add_test(NAME ${g6_tx} COMMAND test_cuda_restart_transaction
+        "${CMAKE_CURRENT_BINARY_DIR}/cuda_tx_${dim}d_${fft}" ${dim} ${fft})
+      set_tests_properties(${g6_cli} ${g6_tx} PROPERTIES
+        TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      if(dim EQUAL 2)
+        set_tests_properties(${g6_cli} ${g6_tx} PROPERTIES FIXTURES_SETUP gpu_io_2d)
+      else()
+        set_tests_properties(${g6_cli} ${g6_tx} PROPERTIES FIXTURES_REQUIRED gpu_io_2d)
+      endif()
+    endforeach()
+  endforeach()
+  set(g6_launcher)
+  set(g6_labels gpu)
+  if(MPIEXEC_EXECUTABLE)
+    set(g6_launcher --launcher "${MPIEXEC_EXECUTABLE}")
+    set(g6_labels "gpu;mpi")
+  endif()
+  add_test(NAME gpu.cli_refusals COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+    "${g6_cli_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} --compiled ${g6_launcher})
+  set_tests_properties(gpu.cli_refusals PROPERTIES TIMEOUT 90 LABELS "${g6_labels}"
+    RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   set_tests_properties(field.residency PROPERTIES LABELS gpu RESOURCE_LOCK alouette_gpu)
   add_executable(test_gpu_fft_complex test_gpu_fft_complex.cxx)
   target_link_libraries(test_gpu_fft_complex PRIVATE alouette_core CUDA::cufft)

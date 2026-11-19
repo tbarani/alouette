@@ -357,6 +357,7 @@ py::dict workload_report_dict(const PySolver& solver) {
   transforms["state_inverse"] = report.state_inverse;
   transforms["derivative_inverse"] = report.derivative_inverse;
   transforms["flux_forward"] = report.flux_forward;
+  transforms["source_forward"] = report.source_forward;
   transforms["total"] = report.transforms_per_advance();
 
   py::list excluded;
@@ -371,6 +372,13 @@ py::dict workload_report_dict(const PySolver& solver) {
   result["schema"] = "alouette-solver-workload";
   result["schema_version"] = 1;
   result["scheme"] = report.scheme;
+  result["execution"] = report.execution;
+  py::dict separate;
+  separate["state"] = report.state_payload_bytes;
+  separate["cuda_fft_workspace"] = report.cuda_fft_workspace_bytes;
+  separate["cuda_restart_host_staging"] = report.cuda_restart_host_staging_bytes;
+  separate["cuda_restart_candidate"] = report.cuda_restart_candidate_bytes;
+  result["separate_payload_bytes"] = separate;
   result["fields"] = report.n_fields;
   result["derivative_dim"] = report.derivative_dim;
   result["needs_gradients"] = report.needs_gradients;

@@ -162,8 +162,57 @@ OutputSeries& OutputSeries::add(const std::string& name,
           "OutputSeries::add: all fields must share the same extents");
     }
   }
-  fields_.push_back({name, &field});
+  if (field.residency() == FieldResidency::Cuda) {
+    if (np_ != 1) throw std::invalid_argument("OutputSeries: CUDA staging requires one rank");
+    const auto [nx, ny, nz] = field.shape3();
+    for (const auto& entry : staged_) {
+      if (entry.source == &field) {
+        fields_.push_back({name, entry.host.get()});
+        return *this;
+      }
+    }
+    auto host = std::make_unique<Field<double>>(name, nx, ny, nz);
+    staged_.push_back({&field, std::move(host)});
+    fields_.push_back({name, staged_.back().host.get()});
+  } else {
+    fields_.push_back({name, &field});
+  }
   return *this;
+}
+
+std::size_t OutputSeries::staging_bytes() const noexcept {
+  std::size_t bytes = 0;
+  for (const auto& entry : staged_) bytes += entry.host->size() * sizeof(double);
+  return bytes;
+}
+
+ConstFields OutputSeries::host_inputs(const ConstFields& inputs, bool refresh) const {
+  ConstFields views;
+  views.reserve(inputs.size());
+  for (const auto& ref : inputs) {
+    const auto& field = ref.get();
+    if (field.residency() == FieldResidency::Host) {
+      views.emplace_back(field);
+      continue;
+    }
+    bool found = false;
+    for (const auto& entry : staged_) {
+      if (entry.source != &field) continue;
+      if (refresh) entry.host->copy_from(field);
+      views.emplace_back(*entry.host);
+      found = true;
+      break;
+    }
+    if (!found) throw std::invalid_argument("OutputSeries: derived CUDA input must be registered by add()");
+  }
+  return views;
+}
+
+OutputSeries& OutputSeries::add_derived(const std::string& name, const ConstFields& inputs,
+                                        StagedFieldProvider provider) {
+  if (!provider) throw std::invalid_argument("OutputSeries::add_derived: provider must not be empty");
+  return add_derived(name, [views = host_inputs(inputs, false), provider = std::move(provider)]
+                     (Field<double>& out) { return provider(views, out); });
 }
 
 OutputSeries& OutputSeries::add_derived(const std::string& name,
@@ -247,13 +296,14 @@ OutputSeries& OutputSeries::add_derived(const std::string& name,
     }
   }
   Field<double> probe("probe", like.extent(0), like.extent(1), like.extent(2));
-  if (!model.derived_field(name, u, probe)) {
+  auto views = host_inputs(u, true);
+  if (!model.derived_field(name, views, probe)) {
     throw std::invalid_argument(
         "OutputSeries::add_derived: the model '" + model.name() +
         "' does not provide the derived field '" + name + "'");
   }
-  return add_derived(name, [&model, &u, name](Field<double>& out) {
-    return model.derived_field(name, u, out);
+  return add_derived(name, [&model, views = std::move(views), name](Field<double>& out) {
+    return model.derived_field(name, views, out);
   });
 }
 
@@ -273,6 +323,7 @@ void OutputSeries::write(double time) {
     throw std::runtime_error(
         "OutputSeries::write: no fields registered; call add() first");
   }
+  for (const auto& entry : staged_) entry.host->copy_from(*entry.source);
   // Refresh every computed field FIRST. This is the whole reason the series
   // owns these buffers: a caller-owned one can go stale between writes, and a
   // stale array looks exactly like a physical one.

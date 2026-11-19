@@ -78,7 +78,7 @@ struct CheckpointInfo {
  *
  * \param path     Destination file, replaced atomically on success.
  * \param grid     The decomposition to record; see the note above.
- * \param fields   This rank's local slabs: at least one, all one shape.
+ * \param fields   This rank's Host local slabs: at least one, all one shape.
  * \param time     Simulation time to store alongside the state.
  * \param model    Model name recorded in the header and checked on restart.
  * \param mpi_comm Opaque communicator, or nullptr for MPI_COMM_WORLD.
@@ -99,8 +99,10 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
                       const CheckpointIntegration& integration = {});
 
 /**
- * \brief Read a checkpoint into `fields`, which must already be this rank's
- *        local slabs (i.e. the solver's own fields).
+ * \brief Read a checkpoint into this rank's local Host slabs.
+ *
+ * For a CUDA solver, use its restart API to stage and commit the restored data
+ * rather than passing device fields directly to this low-level reader.
  *
  * COLLECTIVE: every rank must call it. Because the file records the GLOBAL
  * grid and each reader selects its own hyperslab, a checkpoint written on one

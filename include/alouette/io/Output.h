@@ -161,7 +161,8 @@ class OutputSeries {
    * The label is the array name written into the file. Returns *this so
    * calls can be chained.
    *
-   * The Field is borrowed and must outlive the series.
+   * The Field is borrowed and must outlive the series. CUDA fields are
+   * accepted on one rank and copied to a reusable Host buffer at each write.
    *
    * \param name  Array name inside the frame files.
    * \param field The solver's own field (this rank's local slab).
@@ -204,6 +205,22 @@ class OutputSeries {
    */
   OutputSeries& add_derived(const std::string& name, FieldProvider provider);
 
+  /// Computes an array from current, Host-accessible frame inputs.
+  using StagedFieldProvider = std::function<bool(const ConstFields&, Field<double>&)>;
+
+  /**
+   * \brief Register a computation using the same staged values as ordinary frame arrays.
+   * \param name Frame array label.
+   * \param inputs Borrowed fields, in provider order; CUDA inputs must be registered by add().
+   * \param provider Called after ordinary fields are staged, before the frame is written.
+   * \return This series.
+   */
+  OutputSeries& add_derived(const std::string& name, const ConstFields& inputs,
+                            StagedFieldProvider provider);
+
+  /// \return Bytes of reusable Host buffers for ordinary CUDA frame arrays.
+  std::size_t staging_bytes() const noexcept;
+
   /**
    * \brief Register a field the MODEL derives, by name.
    *
@@ -211,8 +228,8 @@ class OutputSeries {
    * a plain Cahn-Hilliard one, or any other name the model answers to. See
    * `Model::derived_field`.
    *
-   * `model` and `u` are borrowed and must outlive the series -- the same
-   * contract `add()` has for the fields it is given.
+   * The model and the fields in `u` must outlive the series. CUDA fields
+   * must already be registered as ordinary arrays via add().
    *
    * \param name  Key passed to `Model::derived_field`.
    * \param model The model, which must provide `name`.
@@ -318,6 +335,13 @@ class OutputSeries {
 
   /// The registered arrays, in the order they are written.
   std::vector<NamedField> fields_;
+
+  struct StagedEntry {
+    const Field<double>* source;
+    std::unique_ptr<Field<double>> host;
+  };
+  std::vector<StagedEntry> staged_;
+  ConstFields host_inputs(const ConstFields& inputs, bool refresh) const;
 
   /// A computed field: its buffer, and how to fill it.
   struct DerivedEntry {

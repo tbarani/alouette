@@ -97,6 +97,16 @@ CudaFft::CudaFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm)
 
 CudaFft::~CudaFft() = default;
 
+std::size_t CudaFft::workspace_bytes() const noexcept {
+#ifdef ALOUETTE_HAVE_GPU
+  return impl_->real_scratch.size() * sizeof(double) +
+      (impl_->spectral_scratch.size() + impl_->inverse_scratch.size() +
+       impl_->workspace.size()) * sizeof(cufftDoubleComplex);
+#else
+  return 0;
+#endif
+}
+
 void CudaFft::forward(const Field<double>& in, Field<std::complex<double>>& out) {
 #ifdef ALOUETTE_HAVE_GPU
   if (in.shape3() != real_shape_ || out.shape3() != spectral_shape_) {

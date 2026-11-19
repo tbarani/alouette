@@ -57,7 +57,15 @@ void require_same(const std::string& text, MPI_Comm comm, void* opaque) {
 }  // namespace
 
 std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json) const {
-  require_host_io("run_manifest");
+  const bool device = execution() == ExecutionKind::Cuda;
+  const char* execution_space = Kokkos::DefaultHostExecutionSpace::name();
+  int concurrency = Kokkos::DefaultHostExecutionSpace().concurrency();
+#ifdef ALOUETTE_HAVE_GPU
+  if (device) {
+    execution_space = Kokkos::Cuda::name();
+    concurrency = Kokkos::Cuda().concurrency();
+  }
+#endif
   // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
   int size = 1;
@@ -83,8 +91,8 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
             {"spacing_xyz", {grid_.dx, grid_.dy, grid_.dz}},
             {"boundary", "periodic"}, {"array_order", "zyx_x_fastest"}}},
         {"integration", integration_json(metadata)},
-        {"fft", {{"implementation", "heffte_fftw"},
-            {"representation", fft_->half_axis() == 0 ? "r2c" : "c2c"},
+         {"fft", {{"implementation", device ? "heffte_cufft" : "heffte_fftw"},
+             {"representation", fft_kind() == FftKind::R2C ? "r2c" : "c2c"},
             {"forward_normalization", "none"}, {"inverse_normalization", "global_cell_count"}}},
         {"build", Json::parse(build_info_json())}, {"driver", driver},
         {"restart", nullptr}, {"state_payload_included", false}};
@@ -107,7 +115,7 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   constexpr int kRankValues = 10;
   const std::array<int, kRankValues> local = {
       local_x0(), local_y0(), local_z0(), u_[0].extent(0), u_[0].extent(1), u_[0].extent(2),
-      snx(), sny(), snz(), Kokkos::DefaultHostExecutionSpace().concurrency()};
+      snx(), sny(), snz(), concurrency};
   std::vector<int> layouts;
   core::collective_guard(mpi_comm_, "run manifest layouts", [&] {
     layouts.resize(static_cast<std::size_t>(size) * kRankValues);
@@ -127,7 +135,8 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
     }
     manifest["runtime"] = {{"mpi_size", size},
         {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},
-        {"execution_space", Kokkos::DefaultHostExecutionSpace::name()}, {"ranks", ranks}};
+        {"execution", device ? "cuda" : "host"}, {"field_residency", device ? "cuda" : "host"},
+        {"execution_space", execution_space}, {"ranks", ranks}};
     result = manifest.dump(2) + "\n";
   });
   // MPI library strings may be rank-local. Return the root's complete report

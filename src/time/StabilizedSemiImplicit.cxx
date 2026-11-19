@@ -17,6 +17,7 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -24,6 +25,8 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace alouette {
@@ -285,11 +288,18 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   const std::size_t spectral_bytes =
       report.local_spectral_modes * sizeof(std::complex<double>);
   const std::size_t nf = static_cast<std::size_t>(report.n_fields);
+  report.state_payload_bytes = nf * real_bytes;
   report.state_real_bytes = 4 * nf * real_bytes;
   report.state_spectral_bytes = 4 * nf * spectral_bytes;
   report.shared_spectral_bytes = (1 + static_cast<int>(in_cplx_ != nullptr)) * spectral_bytes;
 #ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) report.shared_spectral_bytes += cuda_->metadata_bytes();
+  if (cuda_) {
+    report.shared_spectral_bytes += cuda_->metadata_bytes();
+    report.execution = "cuda";
+    report.cuda_fft_workspace_bytes = cuda_->fft.workspace_bytes();
+    report.cuda_restart_host_staging_bytes = 2 * report.state_payload_bytes;
+    report.cuda_restart_candidate_bytes = report.state_payload_bytes;
+  }
 #endif
   report.derivative_bytes = (grad_.size() + lap_.size()) * real_bytes;
   report.flux_bytes = flux_.size() * real_bytes;
@@ -307,6 +317,7 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
       need_derivs_ ? nf * static_cast<std::size_t>(derivs_.dim + 1) : 0;
   report.flux_forward = static_cast<std::size_t>(report.flux_fields) *
                         static_cast<std::size_t>(derivs_.dim);
+  report.source_forward = model_->has_source() ? nf : 0;
   return report;
 }
 
@@ -825,19 +836,28 @@ StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
                  : std::numeric_limits<double>::quiet_NaN(), finite};
 }
 
-void StabilizedSemiImplicit::require_host_io(const char* where) const {
-  if (cuda_) {
-    throw std::logic_error(std::string(where) + ": CUDA I/O is not supported at G4");
-  }
+FftKind StabilizedSemiImplicit::fft_kind() const noexcept {
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) return cuda_->hermitian ? FftKind::R2C : FftKind::C2C;
+#endif
+  return fft_->half_axis() == 0 ? FftKind::R2C : FftKind::C2C;
 }
 
 void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
-  require_host_io("save_checkpoint");
+  std::vector<Field<double>> staging;
   std::vector<NamedField> fields;
-  fields.reserve(u_.size());
-  for (std::size_t a = 0; a < u_.size(); ++a) {
-    fields.push_back({"u" + std::to_string(a), &u_[a]});
-  }
+  core::collective_guard(mpi_comm_, "checkpoint write buffers", [&] {
+    fields.reserve(u_.size());
+    if (cuda_) staging.reserve(u_.size());
+    for (std::size_t a = 0; a < u_.size(); ++a) {
+      const auto name = "u" + std::to_string(a);
+      if (cuda_) {
+        staging.emplace_back(name, lnx(), lny(), lnz());
+        staging.back().copy_from(u_[a]);
+      }
+      fields.push_back({name, cuda_ ? &staging.back() : &u_[a]});
+    }
+  });
   std::string physics;
   core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
     const std::string definition = model_->physics_definition();
@@ -889,12 +909,21 @@ void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
 
 CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     const std::string& path, const CheckpointRestartOptions& options) {
-  require_host_io("load_checkpoint");
+  std::vector<Field<double>> staging;
   std::vector<Field<double>*> fields;
-  fields.reserve(u_.size());
-  for (Field<double>& f : u_) {
-    fields.push_back(&f);
-  }
+  core::collective_guard(mpi_comm_, "checkpoint read buffers", [&] {
+    fields.reserve(u_.size());
+    if (cuda_) staging.reserve(u_.size());
+    for (auto& f : u_) {
+#ifdef ALOUETTE_HAVE_GPU
+      if (cuda_) {
+        detail::CudaStep::check_restart_field(f);
+        staging.emplace_back("restart_host", lnx(), lny(), lnz());
+      }
+#endif
+      fields.push_back(cuda_ ? &staging.back() : &f);
+    }
+  });
   // The model-name check moved INSIDE read_checkpoint, where it runs on the
   // file's metadata BEFORE any dataset is read: a wrong-model file can no
   // longer overwrite the live fields and then throw (audit F09). Physics
@@ -908,6 +937,33 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
   CheckpointInfo info =
       read_checkpoint(path, output_grid(grid_), fields, model_->name(),
                       mpi_comm_, physics, integration_metadata(), options);
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    // Validation, device allocations, uploads, and all metadata allocations
+    // must finish before publishing any state. The CUDA stage caches references
+    // to these Field handles; keep their addresses stable.
+    for (const auto& f : staging) {
+      if (!std::all_of(f.data(), f.data() + f.size(), [](double x) { return std::isfinite(x); }))
+        throw std::runtime_error("read_checkpoint: nonfinite CUDA restart payload");
+    }
+    std::vector<Field<double>> candidates;
+    candidates.reserve(u_.size());
+    for (std::size_t a = 0; a < u_.size(); ++a) {
+      candidates.emplace_back("u_" + std::to_string(a), lnx(), lny(), lnz(), FieldResidency::Cuda);
+      candidates.back().copy_from(staging[a]);
+    }
+    auto recorded = info;
+    auto recorded_path = path;
+    static_assert(std::is_nothrow_swappable_v<Field<double>>);
+    static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
+    for (std::size_t a = 0; a < u_.size(); ++a) std::swap(u_[a], candidates[a]);
+    time_ = info.time;
+    restart_info_ = std::move(recorded);
+    restart_options_ = options;
+    restart_path_ = std::move(recorded_path);
+    return info;
+  }
+#endif
   time_ = info.time;
   reset_checkpoint_history();
   restart_info_ = info;

@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/BuildInfo.h"
+#include "alouette/core/Execution.h"
 #include "BuildStamp.h"
 
 #include <nlohmann/json.hpp>
@@ -26,6 +27,7 @@ std::string build_info_json() {
       {"configured_dependencies", {{"kokkos", build_stamp::kokkos_version},
           {"heffte", build_stamp::heffte_version}, {"hdf5", build_stamp::hdf5_version}}},
       {"features", {{"mgis", build_stamp::mgis},
+          {"cuda_execution", cuda_execution_compiled()},
           {"python_bindings_requested", build_stamp::python}}},
       {"binary_digest", nullptr}, {"reproducible_build_certified", false}}.dump();
 }

@@ -29,6 +29,9 @@ class CudaFft {
   /// \return Spectral extents (x, y, z); x is shortened for r2c.
   std::array<int, 3> spectral_shape() const noexcept { return spectral_shape_; }
 
+  /// \return Bytes of explicit device scratch/workspace, excluding opaque plan allocations.
+  std::size_t workspace_bytes() const noexcept;
+
   /**
    * \brief Compute an unnormalized forward transform without modifying the input.
    * \param in Real CUDA field of shape real_shape().

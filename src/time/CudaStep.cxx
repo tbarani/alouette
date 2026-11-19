@@ -47,6 +47,8 @@ std::size_t CudaStep::metadata_bytes() const {
 
 void CudaStep::zero(Real& field) { FieldOps::fill(field, 0.0); }
 
+void CudaStep::check_restart_field(const Real& field) { FieldOps::check(field); }
+
 void CudaStep::copy_filtered(const Spectrum& in, Spectrum& out, bool filter) const {
   if (!filter) {
     out.copy_from(in);
