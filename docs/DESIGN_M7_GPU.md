@@ -584,6 +584,10 @@ coefficients, NaN-prefilled outputs, MMS source coordinates including offsets,
 2D then 3D. Compile all declarations or explicitly refuse unsupported generated
 families; do not leave the registry claiming universal support.
 
+**Implementation and evidence:** [G3 exit record](evidence/gpu_2026-11-18/G3_PROGRESS.md).
+The internal companion takes an already resident local `k²` field for the two
+symbols. Producing and caching that field in the solver is G4, not G3.
+
 ### G4 — device spectral operations and stabilized step plumbing
 
 **Files:** `core/SpectralGrid.*`, internal spectral metadata/ops,

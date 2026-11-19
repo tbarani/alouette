@@ -151,7 +151,7 @@ if(NOT ALOUETTE_FREE_ENERGIES)
   message(FATAL_ERROR "No free-energy JSONs found in free_energies/.")
 endif()
 foreach(fe_json IN LISTS ALOUETTE_FREE_ENERGIES)
-  alouette_codegen_free_energy("${fe_json}")
+  alouette_codegen_free_energy(alouette_core "${fe_json}")
 endforeach()
 
 # The model registry, generated from the same declarations. The CLI used to
@@ -162,8 +162,14 @@ endforeach()
 set(ALOUETTE_REGISTRY_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(ALOUETTE_REGISTRY_H "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.h")
 set(ALOUETTE_REGISTRY_CXX "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.cxx")
+set(registry_outputs "${ALOUETTE_REGISTRY_H}" "${ALOUETTE_REGISTRY_CXX}")
+if(ALOUETTE_HAVE_GPU)
+  list(APPEND registry_outputs "${ALOUETTE_REGISTRY_DIR}/cuda_free_energy_registry.cxx")
+  set(registry_cuda_flag --cuda)
+  target_include_directories(alouette_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/models")
+endif()
 add_custom_command(
-  OUTPUT "${ALOUETTE_REGISTRY_H}" "${ALOUETTE_REGISTRY_CXX}"
+  OUTPUT ${registry_outputs}
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${ALOUETTE_REGISTRY_DIR}"
   # ALOUETTE_CODEGEN_PYTHON is the codegen interpreter discovered by
   # cmake/AlouetteCodegen.cmake: the registry generator reads the same
@@ -171,13 +177,12 @@ add_custom_command(
   # C++-only configure, where no Python3 discovery runs at all.
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
           "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
-          "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
+          ${registry_cuda_flag} "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
   DEPENDS ${ALOUETTE_FREE_ENERGIES}
           "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
   COMMENT "codegen model registry"
   VERBATIM)
-target_sources(alouette_core PRIVATE "${ALOUETTE_REGISTRY_CXX}"
-                                     "${ALOUETTE_REGISTRY_H}")
+target_sources(alouette_core PRIVATE ${registry_outputs})
 
 set(ALOUETTE_TEST6_H "${CMAKE_CURRENT_BINARY_DIR}/generated/pore_test6_generated.h")
 add_custom_command(

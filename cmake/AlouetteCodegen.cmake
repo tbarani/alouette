@@ -9,9 +9,9 @@
 # CSE, and emits C++ that implements a `Model` subclass.
 #
 # Each JSON is wired into the build by
-#   alouette_codegen_free_energy(<path-to-json>)
+#   alouette_codegen_free_energy(<target> <path-to-json>)
 # which must be called from the same directory scope that defines the
-# `alouette_core` target (src/CMakeLists.txt) so the generated .cxx can be
+# target so the generated .cxx can be
 # attached to it. The generated files land in
 # <current-binary-dir>/generated and are compiled into alouette_core.
 
@@ -67,7 +67,7 @@ set(ALOUETTE_CODEGEN_SCRIPT
   "${CMAKE_SOURCE_DIR}/tools/codegen_free_energy.py"
   CACHE FILEPATH "Path to the codegen script")
 
-function(alouette_codegen_free_energy json_path)
+function(alouette_codegen_free_energy target json_path)
   if(NOT IS_ABSOLUTE "${json_path}")
     set(json_path "${CMAKE_CURRENT_SOURCE_DIR}/${json_path}")
   endif()
@@ -76,19 +76,24 @@ function(alouette_codegen_free_energy json_path)
   set(out_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
   set(out_h "${out_dir}/free_energy_${json_name}.h")
   set(out_cxx "${out_dir}/free_energy_${json_name}.cxx")
+  set(outputs "${out_h}" "${out_cxx}")
+  if(ALOUETTE_HAVE_GPU)
+    list(APPEND outputs "${out_dir}/cuda_free_energy_${json_name}.cxx")
+    set(cuda_flag --cuda)
+  endif()
 
   # The real generated files are the OUTPUT. Listing the header as well as the
   # .cxx gives CMake a complete dependency graph (and lets consumers depend on
   # the header). No stamp files: the outputs are the artifacts.
   add_custom_command(
-    OUTPUT "${out_h}" "${out_cxx}"
+    OUTPUT ${outputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
     COMMAND "${ALOUETTE_CODEGEN_PYTHON}" "${ALOUETTE_CODEGEN_SCRIPT}"
-            "${json_path}" "${out_dir}"
+            "${json_path}" "${out_dir}" ${cuda_flag}
     DEPENDS "${json_path}" "${ALOUETTE_CODEGEN_SCRIPT}"
     COMMENT "codegen free energy: ${json_name}"
     VERBATIM)
 
   # Attaching both generated files to the target wires the custom command in.
-  target_sources(alouette_core PRIVATE "${out_cxx}" "${out_h}")
+  target_sources(${target} PRIVATE ${outputs})
 endfunction()

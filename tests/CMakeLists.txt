@@ -46,6 +46,19 @@ if(ALOUETTE_WITH_GPU)
   set_tests_properties(gpu.fft_field_contract PROPERTIES
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  add_executable(test_cuda_thermodynamics test_cuda_thermodynamics.cxx)
+  target_link_libraries(test_cuda_thermodynamics PRIVATE alouette_core)
+  target_include_directories(test_cuda_thermodynamics PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  include(AlouetteCodegen)
+  alouette_codegen_free_energy(test_cuda_thermodynamics reference/m7_unequal.json)
+  foreach(dim 2 3)
+    add_test(NAME gpu.thermodynamics_${dim}d COMMAND test_cuda_thermodynamics ${dim})
+    set_tests_properties(gpu.thermodynamics_${dim}d PROPERTIES
+      TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endforeach()
+  set_tests_properties(gpu.thermodynamics_3d PROPERTIES DEPENDS gpu.thermodynamics_2d)
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
   target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
   # nvcc makes the toolkit directory an implicit link directory, so CMake may
