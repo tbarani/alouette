@@ -226,7 +226,8 @@ composition transport; it is not an interface-profile validation. The
 reference-split leg checks cancellation in the spatial operator, not a
 finite-dt convergence study.
 
-The affine mode is 2D-only. Potential-primary and mixed-boundary CUDA
-remain out of scope. These nondimensional checks do not establish a
+The periodic affine mode is 2D-only. Potential-primary and mixed-boundary
+CUDA were outside G8; the separate mixed-boundary solver later gained
+[CUDA JointTest6](G12_PROGRESS.md). These nondimensional checks do not establish a
 production SI migration rate. Shared-device correctness does not establish
 separate-GPU, inter-node, GPUDirect or scaling behavior.

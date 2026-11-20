@@ -1,7 +1,10 @@
 # Implementation handoff: transform-based boundary conditions and AMR-test5 pore physics
 
 **Audience:** the colleague implementing this work in alouette.  
-**Status:** implementation specification/proposal, NOT an implemented capability.  
+**Status:** historical implementation proposal. For delivered capabilities see
+the [theory manual](THEORY_ALOUETTE.md#5-mixed-boundary-heat-conduction) and
+[G12 evidence](evidence/gpu_2026-11-18/G12_PROGRESS.md).
+
 **Date:** 2026-11-13.  
 **Immediate task:** implement and verify the mixed-boundary steady heat solver;
 then integrate it into a boundary-aware pore solver, without changing the

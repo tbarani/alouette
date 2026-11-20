@@ -1,5 +1,9 @@
 # Native Python boundary-pore example — 2026-11-17
 
+> Historical Host binding record. See the [G12 evidence](evidence/gpu_2026-11-18/G12_PROGRESS.md)
+> for CUDA and the completed long preset, and the
+> [user manual](USER_MANUAL.md#5-mixed-boundary-workflow) for current instructions.
+
 User request: develop a Python version of the 25 µm-diameter, 100×600 µm
 mixed-boundary test as an example. The long C++ run was subsequently stopped
 at the user's request; implementation resumed on explicit authorization.

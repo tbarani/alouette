@@ -1,93 +1,66 @@
 # Documentation index
 
-Which document is authoritative for what. Read in this order.
+Start with the [user manual](USER_MANUAL.md) for running Alouette or the
+[theory manual](THEORY_ALOUETTE.md) for choosing and understanding a solver.
+The [examples](../examples/README.md) contain runnable inputs. The
+[implementation guide](IMPLEMENTATION.md) and [contributor notes](../AGENTS.md)
+cover extending and testing the code.
 
-| Document | Authority | Status |
+## Current scope and evidence
+
+| Area | Current scope | Evidence and remaining limits |
 |---|---|---|
-| [`../AGENTS.md`](../AGENTS.md) | Orientation. Measured environment facts, build/test commands, the gotchas that cost real time, and the enforced code patterns. Start here. | live |
-| [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) | **The implementation contract.** Milestones M0–M8 with numbered exit checks, the locked decisions, and the numerics. If code and this document disagree, one of them is a bug. | live |
-| [`DESIGN_M7_GPU.md`](DESIGN_M7_GPU.md) | Source-grounded GPU implementation strategy: opt-in execution, storage/coherence, typed kernels, cuFFT, generated models, MPI/I/O/Python, built-in homogenization and the separate mixed-BC pore port; incremental stages, acceptance gates and evidence protocol. | [G7 shared-device distributed CUDA correctness](evidence/gpu_2026-11-18/G7_PROGRESS.md) checked at np=2,4; [G8 closed for periodic stabilized stepping](evidence/gpu_2026-11-18/G8_PROGRESS.md): both grand-potential mobility paths, `ThermalPhaseField`, `FissionGas` and rho-primary `PoreMigration`. [G9 closed for CUDA ABM stepping](evidence/gpu_2026-11-18/G9_PROGRESS.md); [G10 closed for the Python CUDA Solver/OutputSeries surface](evidence/gpu_2026-11-18/G10_PROGRESS.md); [G12 mixed-boundary JointTest6 and Example 18 timing](evidence/gpu_2026-11-18/G12_PROGRESS.md). G11, G13 and separate-GPU scaling remain open. |
-| [`THEORY_FFT.md`](THEORY_FFT.md) | The Fourier spectral layer: DFT conventions and the signed-mode ordering, why diagonal operators are exact, the r2c half spectrum (Nyquist rule, x-never-split invariant, rank ceiling, the heFFTe input-clobber hazard), MPI pencil reshapes, dealiasing, Parseval/Lyapunov weights. | live |
-| [`THEORY_PHASE_FIELD.md`](THEORY_PHASE_FIELD.md) | The phase-field models and their time integration: CH / multi-OP AC / grand-potential KKS / thermal / fission gas, the stabilized semi-implicit scheme vs ABM, the reference split for variable coefficients, flux-divergence conservation. | live |
-| [`THEORY_HOMOGENIZATION.md`](THEORY_HOMOGENIZATION.md) | Homogenization theory: the Lippmann–Schwinger fixed point, WillotFD vs classical Green operators, the derived harmonic face rule, Anderson, the M4/M5 cell problems, the M6 composite pipeline, voxel input. | live |
-| [`THEORY_ALOUETTE.md`](THEORY_ALOUETTE.md) | Unified theory for the whole code: scope/non-goals, all model equations, the periodic spectral vs mixed-boundary FV split, time integration, layout/MPI/collectives, backends, and how correctness is established. Links the per-area `THEORY_*.md` notes. | live |
-| [`USER_MANUAL.md`](USER_MANUAL.md) | User manual for the whole code: environment/build options, CLI commands, examples, Python module and CUDA selection, inputs, outputs/inspection/restart, MPI+GPU notes, tests, troubleshooting and support limits. | live |
-| [`IMPLEMENTATION.md`](IMPLEMENTATION.md) | Implementation guide: module map, file/license conventions, build and test, the verification philosophy, I/O/checkpoint/Python/coupling summaries. | live |
-| [`PHILOSOPHY.md`](PHILOSOPHY.md) | How and why the project is built this way: gates-over-trust, kernel-vs-callable comparisons, same-bookkeeping references, loud collective-safe refusals, docs-as-record, measured environment, licensing, standing rules. | live |
-| [`HEFFTE_LIMITATION.md`](HEFFTE_LIMITATION.md) | The `np` ceiling, measured, plus the two residual gaps it leaves: `.pvti` cannot yet write a two-axis decomposition, and 2D stays capped at `min(Nx, Ny)`. | live, gaps open |
-| [`PLAN_PERFORMANCE_PORE_AND_CORE_2026-11-17.md`](PLAN_PERFORMANCE_PORE_AND_CORE_2026-11-17.md) | Performance plan and acceptance gates for workspace reuse, caching, fused operators, MPI communication, and solver changes. | P0–P4b slices, P5 halo-only/fused Jacobian, P7 packed Schur and heat reductions, P8 opt-in CGS2, and P9 controls and spectral Schur trial landed on `perf/pore-core-2026-11-17`. Default solver policies unchanged. [Full 10,000-step comparison](evidence/performance_2026-11-17/FULL_CASE_C082C45_VALIDATION.md): **1.58× observed** with more host contention on baseline; **277/277 default**, **289/289 MGIS**. See the plan for open work. |
-| [`DESIGN_M3_GRAND_POTENTIAL.md`](DESIGN_M3_GRAND_POTENTIAL.md) | M3 design note. What grand-potential needs from the `Model` interface and the free-energy schema, the matched-susceptibility restriction that makes the μ operator exactly diagonal, the deliberate non-goals, and the layered validation strategy. | **approved**, decisions in §7 |
-| [`DESIGN_MOBILITY_CEILING.md`](DESIGN_MOBILITY_CEILING.md) | Design note for the thermal/phase-field mobility ceiling. Revision 2. Separates the two observations (racing at `L_phi=3`, NaN at `>=10`), gives three candidate mechanisms, withdraws the first draft's saturation argument (a saturating two-leg gain predicts the same saturation) and its `P=4.2` numbers (the mobility relation is invalid at that drift number), and specifies E1a/E1b/E1c plus a direct linear test, to run BEFORE any scheme change. | **resolved by revision 6**: the ceiling was the latent SIGN (see `DESIGN_THERMAL_LATENT_SIGN.md`); the sections are kept as the record of the investigation |
-| [`DESIGN_THERMAL_LATENT_SIGN.md`](DESIGN_THERMAL_LATENT_SIGN.md) | The latent-heat sign defect: `enthalpy()` carried `+S_L h(phi)` where the internal energy requires `-S_L h(phi)`, so freezing cooled the system and closed the positive feedback documented as the "mobility ceiling". Derivation from the model's own free energy, three independent confirmations (the adiabatic run, the Stefan jump condition, the commit that slipped), the exact fix, the blast radius, and §10's executed outcome (probe stable at `L_phi = 100`; the Stefan case's NEW open item is a front stall, measured). | **fixed, gates re-pinned**; §10 records the outcome and the remaining open item |
-| [`DESIGN_M3_VARIABLE_MOBILITY.md`](DESIGN_M3_VARIABLE_MOBILITY.md) | SP-03 design: variable mobility `M(phi)` in the grand-potential model. The structural fact that the correction cannot ride the existing density (`P_c = -k^2` would apply a Laplacian to it), the two code paths, and why the pointwise form agrees with the exact form only to the DISCRETISATION level, which is why the pinned constant-M gates stay closed and the variable path is additive. | **implemented and gated** (`m3.varmob`); §8 records the outcome and the two things the gate caught |
-| [`DESIGN_M8_PYTHON.md`](DESIGN_M8_PYTHON.md) | M8 design note. The Python interface: the in-process SPMD embedding decision, the transfer layer (`set_field`/`gather`), the shutdown contract (strict explicit finalize, best-effort atexit, ownership-based), the type surface, and the per-gate validation references. | **implemented and gated** (`m8.*`); §8 records the outcome, the §4.4 amendment and the four defects the gates caught |
-| [`DESIGN_M4_HOMOGENIZATION.md`](DESIGN_M4_HOMOGENIZATION.md) | M4 design note. The scalar steady thermal cell problem as the Green-operator pilot: the Willot FD operator (derived, with the half-cell phases), the harmonic-face rule *derived from the laminate exactness* (not taste), the physical wave-number bookkeeping (operator AND monitor, the pixel-unit monitor was a bug on anisotropic grids, see the §10 postscript), no dealiasing, Anderson with global reductions, the pre-registered gate table with teeth, and the split placement (`thermal/` for M4, `mechanics/` reserved for M5, the shared Anderson in `core/`). | **implemented and gated** (`m4.*`); §10 records the measured outcome, the pinning and the six review catches |
-| [`DESIGN_M5_ELASTICITY.md`](DESIGN_M5_ELASTICITY.md) | M5 design note. The steady tensor cell problem: the voxel-centred interface sampling (derived, the v3 theorem: zero interface corrections, the harmonic-face structure REJECTED), the structural Green-operator assembly (the naive (1/4)-stored form wrong by 2x on every shear column), the kind-independent monitor (the laminate PROVABLY cannot referee the eq. (24) transposition class), the D10–D14 MGIS design (materials/, the optional CMake link, OFF means nothing, the borrowed-buffer adapter contract, the s0/s1 restart discipline), the pre-registered gate table with its refutations RECORDED (the checkerboard v1 → the v2, the contrast saturation re-pin, the Newton v1 implementability, the sign record), and the `homogenization/` umbrella amendment (D1). | **implemented and gated** (`m5.*`, plus `mgis.adapter_contract` and the five MGIS/nonlinear gates under `ALOUETTE_WITH_MGIS=ON`); §10 records the executed outcome, the measured headline numbers and the ten review catches |
-| [`DESIGN_M6_PIPELINE.md`](DESIGN_M6_PIPELINE.md) | M6 design note. The microstructure → effective-properties pipeline: the post-hoc contract (the phase field drives the properties, never the reverse; the solvers unchanged as solvers), the rank-one laminate composite voxel (the coexistence pair + the lever rule, R1: the naive `[0,1]` reading is the M3-kernel failure class, and the spectral normal, NO halo), the four scalar maps measured against the DERIVED order, the two must-fix review catches (R1 the coexistence pair; R2 the HS envelope that fails its own first run on the graded mapped field), the measured claim shape (a constant-factor improvement, not a higher convergence order, not fewer iterations, and the map-vs-map iteration move, the R6 record), the deferred thermal tensor (a voxel-centered thermal variant, a new scheme), and BM4's complete deferred specification (appendix A). | **implemented and gated** (`m6.*`, six gates, both trees); §10 records the executed outcome (the factors 13.99/8.50 against the ≥2× floor, the three-way `C*` agreement at 1.5e-16), the review and implementation catches |
-| [`DESIGN_VOXEL_INPUT.md`](DESIGN_VOXEL_INPUT.md) | The voxelized-microstructure input (the Mérope path **and the grayscale-PNG path**): both formats specified byte-by-byte from their sources (every fact cited), the frozen API (`read_structure`, `read_png_gray`, `PhaseMap`, `fill_local`), the refusals, the fixture-provenance discipline (hand-authored bytes, validated by the real VTK legacy reader and by PIL respectively), and the Python-exposure amendment (§10: the bound surface, D9–D12, the slice-proof gate). | **implemented, gated and bound** (`voxel.*`); §11 records the executed outcome, §12 the PNG amendment and its measured outcome |
-| [`DESIGN_R2C.md`](DESIGN_R2C.md) | The Hermitian r2c half spectrum for the FFT layer: the two `FftBackend` kinds (r2c default since 2026-11-09, c2c one flag away via `FftKind`), the x-never-split invariant that keeps `SpectralGrid` unchanged, the `(Nx/2+1, Ny, Nz)` outbox, the Hermitian Parseval weights (never double the Nyquist column), the recomputed rank ceiling, the heFFTe 2.4.1 facts (r2c API, `scale::full` on the real count, issue #88), the pre-registered gate table and worth-it bar. | **implemented and gated** (`fft.r2c_*`, `r2c.*`, `m4.r2c_*`, `m6.r2c_normal`, `m2.r2c_*`; verificator PASS on lane A); §10 records the executed outcome and the default-flip verdict |
-| [`DESIGN_PORE_MIGRATION.md`](DESIGN_PORE_MIGRATION.md) | The pore-migration port, M-a onwards: the PoroMigration `2D_amr/test1` thermal-coupled case restated in the spectral convention (the AC source's two concentration differences and the key collision that implements them, the two-parabola constitutive law and its exact inverse), the three-field layout `(phi, T, rho)` and why `rho` is evolved rather than `psi`, the term-by-term hook map with the flux form and the `D_ref = D_v/2` split, the periodic translation of the FEM Dirichlet data (a frozen smooth `T0(y)`), the AMR-to-uniform grid arithmetic, the measured stiffness numbers and the linearisation, the G0-G9 gate table, the affine held-gradient mode (`PoreGeometryLayout`, the thermodynamics at `Theta`, the seam-isolation comparison and why its original budget claim is UNRESOLVED), and the file map of M-a to M-d plus the affine phase. | **M-a..M-d plus the affine held-gradient mode implemented and gated** (33 `pore_migration.*` gates; M-d closed 2026-11-11 with the design review ora-1 in two rounds BEFORE implementation and the implementation review ora-2, incl. fix-9's faithful `psi`->`rho` transform, fix-10's full `rho_phi` derivative, and M-d's `T` equation + the `(rho_T - theta_ref) d_t T` source; G5's laminate slope ratio measured at 1.1e-7 relative; the affine mode (§11 item 10) added 2026-11-11: G7-G9 + the rank trio + the two MPI refusal regressions (`affine_{global_3d,collective}`); the seam gate's matched-time numbers are explicitly amended regression checks and its full-interface budget claim is UNRESOLVED; suite 226/226 at the M-d close, before phase 1 and the subsequent eleven additions) |
-| [`DESIGN_THERMAL_FLUX_TRANSPORT.md`](DESIGN_THERMAL_FLUX_TRANSPORT.md) | The F02 remediation design: the thermal transport in flux-divergence form (conservation exact by construction, the divergence's k=0 is zero for any aliasing in the flux), the optional per-field `Model::has_flux`/`flux_density` hook (non-pure, throwing default, post-`P_a` contract), the thermal instantiation with the mandatory CASE 2 rewrite, the variable-mobility stage 2 (with its test restructures and the codegen containment criterion), the permanent in-test expanded-form assembly that keeps the old failure demonstrable, the operator-level resolved-grid leg, and the re-validation matrix. | **fully landed (both stages, 2026-10-18; §10 records the outcome incl. the refuted D-DEMO-2 prediction and the stage-2 varmob conversion); campaign landed (146/146 default / 152/152 MGIS)** |
-| [`DESIGN_AAGESEN_UO2.md`](DESIGN_AAGESEN_UO2.md) | The fission-gas contract: the Aagesen et al. (2019) model as read off the original (the switching weight, the barrier with its ONE scalar coefficient multiplying the whole bracket, the grand-potential thermodynamics, the conservative inventory form), the source verification against Kim et al. (2022) AND against the 2019 original, the stage-by-stage gate list, and the stage-2 amendments (the fixed-mu versus fixed-c identity, the refusal surface, the Q = 0 collective requirement). | **stages 1-5 implemented and gated** (`fission_gas.*` in the default suite); stage 6 open |
-| [`DESIGN_STAGE4_INTERFACE.md`](DESIGN_STAGE4_INTERFACE.md) | The stage-4 interface design and outcome: the source re-read that corrected the barrier, the exact gamma = 3/2 planar solution, the general-gamma geodesic reference, the bubble-on-a-grain-boundary Gibbs-Thomson closure, the dihedral angle, the width convergence, and the measured numbers. | **implemented and gated** (`fission_gas.interface`, `fission_gas.bubble_gb`) |
-| [`DESIGN_STAGE5_MULTID.md`](DESIGN_STAGE5_MULTID.md) | The stage-5 design: 3D/MPI decomposition equivalence, the one-plane slab, the checkpoint/restart coverage for the five-field model, the CLI registration, and the landing record of the Python binding and its gate coming early (with the example that needed them). | **implemented and gated (2026-10-30)**: `fission_gas.three_d`, `rank_invariance_{1,2,4}`, `checkpoint`, `cli`, plus the early `fission_gas.python` |
-| [`DESIGN_FISSION_GAS_PDE.md`](DESIGN_FISSION_GAS_PDE.md) | The stage-3 design for the fission-gas model: the hook-by-hook wiring (the flux-divergence transport, the production in the density path, the reference split), the unit and scale convention, the review outcome, the measured hot path, and the stage-3 gate list with what it does not close. | **stage 3 landed** (the model in the core, the gate in the default suite); the performance pass and stage 6 open (stages 4 and 5 landed, the CLI included) |
-| [`DESIGN_SLOTH_COUPLING.md`](DESIGN_SLOTH_COUPLING.md) | The SLOTH / alouette double-scale (FE²) interface: the two lanes (thermal homogenization of an evolving spinodal microstructure; intragranular fission gas against SLOTH's intergranular `test1`), the verified integration surface on both codes (SLOTH's coefficient callback cannot see the element or quadrature point, the `MfemCoefficient` direction, the H1-only property fields; alouette's host-owned-MPI `Runtime` and the M4 unit-load contract), the C ABI, the material-point map and the pre-step manager (why the micro solve is not inside the assembly), the additive SLOTH hook (R2) vs the kernel-free field route (R1), the OpenMPI 5.0.10 unification measured as concretizable, the licensing consequence (the combined work is GPL-3.0-or-later), and the staged gates S0-S5. | **S0-S3b all CLOSED** (exit records in its §6: S0/S1 2026-10-23, S2/S3 2026-10-24, S3b 2026-10-25, S3a 2026-10-26; ABI v2 frozen); the alouette side (ABI header + `t.*` gates + this note) was merged into `main` on 2026-10-30 from branch `sloth-coupling`; the FE² driver app lives in the separate `guepier` repo, which pins alouette `d6a8790` / ABI v2. S4 (Lane F) remains blocked on its re-scope |
-| [`DESIGN_SLOTH_COUPLING_TEMPERATURE.md`](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) | The Lane T temperature amendment (2026-10-22, council-reviewed and must-fix-folded 2026-10-25): the three selectable cases (T0 the mandatory baseline; T-lambda, declared phase-conductivity laws `lambda_i(T)`; T-feedback, the Arrhenius effective clock on the unchanged source-free CH), the ABI v2 case matrix with the T0 preservation requirement, the admissibility and transactional-refusal discipline, the lagged schedule with the frozen-coefficient tangent and the k = 1 resolve cadence, the dual-clock restart contract with heterogeneous per-point clocks, the physical scale-separation screen with its committed artifact and mechanical mechanism-only label, the nine proposed gates, the claim-to-gate matrix and the S3a/S3b staging. | **EXECUTED** (S3a 2026-10-26, S3b 2026-10-25; exit records in `DESIGN_SLOTH_COUPLING.md` §6); supersedes the temperature-independence of `DESIGN_SLOTH_COUPLING.md` sections 1.1/3.2-3.3/3.5/3.7/4/6 for its cases; T0 remains the baseline |
-| [`AUDIT_FFT_AND_PHYSICS.md`](AUDIT_FFT_AND_PHYSICS.md) | Physics / FFT / deployment audit. Reproduced baseline, the FFT conventions, and the F1–F5 findings. | F1–F5 closed |
-| [`AUDIT_2026-11-09.md`](AUDIT_2026-11-09.md) | Independent code audit against commit `8903118`, written as an implementation brief: twelve findings (A01 to A12) with location, mechanism, measured evidence, required fix and the check that must pin it, plus the implementation order and the coverage limits. Every finding was missed by the suite at the baseline commit. | **findings implemented** in `c40f79d` through `3648270`; see the resolution ledger and coverage plan rows below |
-| [`PLAN_AUDIT_2026-11-09_COVERAGE.md`](PLAN_AUDIT_2026-11-09_COVERAGE.md) | Action plan for audit §16: evidence reconciliation, real-MGIS MPI failures, local versus external coupling coverage, independent fission-gas reference review, controlled performance measurements, hardware blockers and documentation accuracy. Records the post-fix evidence and the stale audit status above. | **executed 2026-11-10**; P0/P1/P3/P4 closed with durable evidence, P2 partial (ABI and runtime pass, exact scalar goldens blocked at last ulp), P5 hardware-blocked |
-| [`PLAN_AUDIT_2026-11-09_REMAINING_WORK.md`](PLAN_AUDIT_2026-11-09_REMAINING_WORK.md) | Handover plan for the remaining locally feasible work after the first verification pass: P4 protocol and timing triage, P2 guepier revision-pair validation, final-suite chronology. | **executed 2026-11-10**; outcomes in the audit execution update and the evidence tree |
-| [`AUDIT_2026-11-09_RESOLUTION.md`](AUDIT_2026-11-09_RESOLUTION.md) | Dated resolution ledger for A01–A12: closure commits, recorded regression checks, saved post-fix suite totals with their volatile-log limits, P1 verification, P2 local claim map and external result, P3 reference and review records, P4 performance report, and remaining qualifications. | recorded 2026-11-10; final post-fix suites 204/204 default and 216/216 MGIS; P2 partial; does not rewrite the historical audit |
-| [`evidence/audit_2026-11-09/MANIFEST.md`](evidence/audit_2026-11-09/MANIFEST.md) | Durable index of the audit evidence logs and lane manifests (`p4/`, `p2/`, `final_postfix/`) with sha256 pins. | current 2026-11-10; uncommitted with the rest of the audit work |
-| [`evidence/validation_2026-11-16/REPORT.md`](evidence/validation_2026-11-16/REPORT.md) | Full default and MGIS suite results on `audit/physics-identity`, the ALOUETTE-MONO-1 hash root cause (FMA/libm/toolchain), and the same-toolchain byte-contract disposition. | current 2026-11-16; one known byte-pin qualification, explained |
+| Periodic phase field | Host; specific model families and integrators also qualified on CUDA | [Conformance audit](M3_CONFORMANCE_AUDIT.md), [G8 periodic models](evidence/gpu_2026-11-18/G8_PROGRESS.md), [G9 ABM](evidence/gpu_2026-11-18/G9_PROGRESS.md) |
+| Periodic homogenization and property mapping | Host thermal and elastic cells; optional Host MGIS | [Thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic](DESIGN_M5_ELASTICITY.md), [pipeline](DESIGN_M6_PIPELINE.md); CUDA G11 was skipped |
+| Mixed-boundary heat and pore | 2D Cartesian. Host legacy and joint schedules; opt-in CUDA `JointTest6` | [G12 checks and full Example 18 run](evidence/gpu_2026-11-18/G12_PROGRESS.md). No AMR, arbitrary boundaries, or physical validation implied. |
+| Python and output | Host and qualified CUDA solver surfaces; owned copies on CUDA; VTK and HDF5 | [G10 Python](evidence/gpu_2026-11-18/G10_PROGRESS.md), [G12 boundary Python](evidence/gpu_2026-11-18/G12_PROGRESS.md); supported two-axis `.pvti` has a real-reader check |
+| Scale and coupling | MPI decomposition, shared-device CUDA correctness and frozen C coupling ABI v2 | [Rank bounds](HEFFTE_LIMITATION.md), [G7 distributed CUDA](evidence/gpu_2026-11-18/G7_PROGRESS.md), [coupling](DESIGN_SLOTH_COUPLING.md). Separate-device/inter-node GPU scaling, G13, and ≥1024-rank weak scaling are unqualified. |
 
-## How the documentation is organised
+See the [branch recheck](evidence/gpu_2026-11-18/BRANCH_RECHECK.md) for the
+targeted Host/CUDA regressions and the executed manual recipes.
 
-The [compiled physics identity contract](DESIGN_PHYSICS_IDENTITY.md) records the
-implementation for generated and built-in handwritten models: declaration validation, format-4 physical
-and numerical checkpoint identity, explicit timestep/history/legacy permissions,
-global affine-map identity, and the remaining exact-ABM-continuation work.
+## Methods and contracts
 
-The [resolved run manifest contract](DESIGN_RUN_MANIFEST.md) covers automatic
-CLI manifests, C++/Python configuration snapshots, restart reports and limited
-embedded build provenance. It distinguishes resolved facts from caller context
-and explicitly does not certify reproducible builds or archive field state.
+| Topic | Reference pages |
+|---|---|
+| Fourier methods and integration | [FFT theory](THEORY_FFT.md), [phase-field theory](THEORY_PHASE_FIELD.md), [r2c](DESIGN_R2C.md), [heFFTe limits](HEFFTE_LIMITATION.md) |
+| Grand potential and variable coefficients | [Grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md), [variable mobility](DESIGN_M3_VARIABLE_MOBILITY.md), [flux-divergence transport](DESIGN_THERMAL_FLUX_TRANSPORT.md), [thermal latent sign](DESIGN_THERMAL_LATENT_SIGN.md) |
+| Fission gas | [Constitutive laws](DESIGN_AAGESEN_UO2.md), [transport PDE](DESIGN_FISSION_GAS_PDE.md), [interfaces](DESIGN_STAGE4_INTERFACE.md), [3D and persistence](DESIGN_STAGE5_MULTID.md) |
+| Pore formulations | [Periodic pore migration](DESIGN_PORE_MIGRATION.md), [joint equations](DESIGN_PORE_TEST6_DISCRETE_MATCH.md), [joint solver](DESIGN_W04_TEST6_JOINT_NEWTON.md), [initialization](DESIGN_BOUNDARY_PORE_INITIALIZATION.md), [boundary Python](DESIGN_BOUNDARY_PORE_PYTHON.md) |
+| Homogenization and inputs | [Homogenization theory](THEORY_HOMOGENIZATION.md), [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic/MGIS](DESIGN_M5_ELASTICITY.md), [mapping pipeline](DESIGN_M6_PIPELINE.md), [VTK/PNG input](DESIGN_VOXEL_INPUT.md) |
+| Frontends and runtime | [CLI contract](DESIGN_CLI_CONTRACT.md), [Python design](DESIGN_M8_PYTHON.md), [GPU design and qualification](DESIGN_M7_GPU.md), [workload report](DESIGN_WORKLOAD_REPORT.md) |
+| Run and restart identity | [Physics and numerical identity](DESIGN_PHYSICS_IDENTITY.md), [resolved run manifest](DESIGN_RUN_MANIFEST.md) |
+| Project and coupling | [Development contract](DEVELOPMENT_PLAN.md), [verification philosophy](PHILOSOPHY.md), [SLOTH/guepier coupling ABI](DESIGN_SLOTH_COUPLING.md), [temperature-dependent coupling](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) |
 
-The [CLI usability contract](DESIGN_CLI_CONTRACT.md) records shared strict numeric
-parsing, no-runtime help/version, README corrections and the separately deferred
-allocation-free preflight/dry-run work.
+## Historical records
 
-The [workload report contract](DESIGN_WORKLOAD_REPORT.md) records the source-derived
-per-solver storage and transform accounting, its C++/Python/CLI surface, the costs it
-deliberately excludes (heFFTe workspace, MPI, allocator, output staging, model storage)
-and the predicted-versus-measured peak-RSS gate.
+These preserve proposals, baselines, wrong turns and measured outcomes as
+of their stated revisions. Do not use an old “not implemented,” suite count,
+machine description, or scaling figure as a statement about a current build.
 
-Since 2026-11-09 every `.h`, `.cxx`, `.py` and `.sh` file opens with the two
-SPDX/copyright lines and a minimal Doxygen header (`\file`, a one-line `\brief`,
-`\author Tommaso Barani`). The design rationale lives in the `docs/` notes mapped in
-this file, not in the file header. Function-level doc comments keep their full
-`\param` documentation. That split is deliberate: the header is the stable record,
-the notes carry why a decision was made and what was measured, and the function
-docs let a reader who has only the code tell a guard apart from an accident.
+- **Audits:** [FFT and physics](AUDIT_FFT_AND_PHYSICS.md);
+  [Nov 9 audit](AUDIT_2026-11-09.md), its [resolution](AUDIT_2026-11-09_RESOLUTION.md),
+  [coverage plan](PLAN_AUDIT_2026-11-09_COVERAGE.md),
+  [handover](PLAN_AUDIT_2026-11-09_REMAINING_WORK.md), and
+  [evidence](evidence/audit_2026-11-09/MANIFEST.md);
+  [Nov 13 usability/GPU audit](AUDIT_USABILITY_PERFORMANCE_GPU_2026-11-13.md);
+  [Nov 16 validation](evidence/validation_2026-11-16/REPORT.md).
+- **Boundary and pore development:** [original handoff](HANDOFF_NONPERIODIC_BC.md),
+  [staggered schedule](DESIGN_BC_PORE_SCHEDULE_2026-11-16.md),
+  [Nov 16 status and corrections](STATUS_NONPERIODIC_BC_2026-11-16.md),
+  [test5 alignment](DESIGN_PORE_TEST5_ALIGNMENT.md) and
+  [discrete audit](DESIGN_PORE_TEST5_DISCRETE_MATCH.md),
+  [test6 probe](DESIGN_W03_TEST6_PROBE.md),
+  [alignment roadmap](ROADMAP_PORE_SLOTH_ALIGNMENT.md),
+  [pore onset](PORE_ONSET_2026-11-12.md), and
+  [joint demonstration protocol](DESIGN_PORE_JOINT_DEMONSTRATION.md).
+- **Thermal investigation:** the [old mobility-ceiling hypothesis](DESIGN_MOBILITY_CEILING.md)
+  was resolved by the [latent-sign correction](DESIGN_THERMAL_LATENT_SIGN.md).
+- **Performance:** [pore/core plan](PLAN_PERFORMANCE_PORE_AND_CORE_2026-11-17.md)
+  and [historical 32-rank comparison](evidence/performance_2026-11-17/FULL_CASE_C082C45_VALIDATION.md).
+  This is not the matched configuration of the full CUDA Example 18 run.
 
-Build the API docs with:
-
-```bash
-doxygen Doxyfile          # writes build/doxygen/html/ (gitignored)
-doxygen Doxyfile 2>&1 | grep -i warning   # the intent is zero
-```
-
-A file header carries `\author Tommaso Barani`.
-
-## What belongs where
-
-- A **measured fact about this machine or this toolchain** (versions, spack quirks, the VTK
-  reader's behaviour, the heFFTe segfault) goes in `AGENTS.md` if it changes how you work, and
-  otherwise into the source comment at the site it affects.
-- A **decision about the physics or the numerics** goes in `DEVELOPMENT_PLAN.md`, and in the
-  code.
-- **Anything that was measured and could regress** gets a test that pins it, plus a comment. A
-  precisely because a comment asserted something the code no longer did.
-- **History** (what was tried, what was wrong, what was retracted) is kept, and marked as history
-  edited paragraph.
+Generate the API reference with `doxygen Doxyfile` (output:
+`build/doxygen/html/`) and check warnings with `./scripts/check_docs.sh`.
+Keep user instructions in the manual, method explanations in the theory
+pages, and measured results with their inputs in evidence records.

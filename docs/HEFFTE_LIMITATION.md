@@ -119,7 +119,8 @@ layout.
   `Nx·Ny·Nz / max(Nx,Ny,Nz)`. For a `256³` grid that is 65536 ranks rather than
   256. For a *thin* grid, the case that actually hurt, `512 × 512 × 32` now
   admits 16384 ranks instead of 32.
-* 2D gains nothing, and cannot: the bound is `min(Nx, Ny)`.
+* A two-axis physical split does not raise the 2D reshape ceiling;
+  the bound is `min(Nx, Ny)` for `c2c`, lower for `r2c` as above.
 * **The ≥1024-rank weak-scaling check** remains open for the hardware reason
   alone. It still must not be claimed: there is no machine here with that many
   cores, and this box has 4.
@@ -144,7 +145,8 @@ layout.
    not `rank ± 1`; a non-Cartesian box list is refused rather than written with
    a hole. Pinned by `m2.pvti_multiaxis_np8` (32x32x4, np=8, read back by the
    real VTK reader; the piece extents show shared layers in both y and z).
-2. 2D is still capped at `min(Nx, Ny)`, and no layout change can help. Only a
+2. 2D is still capped at `min(Nx, Ny)` for `c2c` and `min(floor(Nx/2)+1, Ny)`
+   for the default `r2c`. No layout change can remove the whole-line bound. Only a
    backend that does not reshape into whole lines could.
 
 ## 7. How to know it changed

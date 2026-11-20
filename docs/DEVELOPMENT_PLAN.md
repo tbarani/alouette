@@ -28,7 +28,7 @@ research extensions (M3+). Every milestone is checked; do not treat M0–M8 as o
 | Acceleration | **Anderson on `div τ`**, with **global** `MPI_Allreduce` inner products |
 | Thermal | **Steady-state thermal homogenization**, done **before** elasticity (scalar pilot) |
 | Behaviours | **MFront via MGIS**, installed via spack **in M0** (fail early) |
-| Boundary conditions | **Periodic for the original phase-field/homogenization paths.** User-requested opt-in Cartesian 2D mixed-BC heat/pore extension: `HANDOFF_NONPERIODIC_BC.md`; grid/transforms/steady heat and a transactional staggered pore driver with CLI/checkpoint/output are implemented. Python bindings and physical test5 validation remain open; see `STATUS_NONPERIODIC_BC_2026-11-16.md`. Existing periodic paths remain unchanged. |
+| Boundary conditions | **Periodic for the Fourier evolution and homogenization paths.** The separate Cartesian 2D mixed-boundary path provides steady conduction, Host staggered pore evolution, and `JointTest6` pore evolution on Host or opt-in CUDA. See the [user manual](USER_MANUAL.md#5-mixed-boundary-workflow) and [G12 evidence](evidence/gpu_2026-11-18/G12_PROGRESS.md); the script-density demonstration does not establish AMR reference validation. |
 | Output | **ParaView**: `.vti` / `.pvti` / `.pvd` from M0; scalable I/O path for thousands of cores |
 | Prereqs | **Managed by spack to the maximum extent** |
 | License | **GPL-3.0-or-later** (enacted: `LICENSE` + SPDX headers). FFTW3 (GPLv2+) forces GPL; Kokkos (Apache-2.0) is GPLv3-compatible but not GPLv2, which pins the version |
@@ -309,9 +309,9 @@ never create one.
 measured bounds, residual gaps. Pinned by `tests/test_heffte_rank_ceiling.cxx`
 (`m2.rank_ceiling_refused`) and `tests/test_m2_multiaxis.cxx` (`m2.multiaxis`).
 
-**Two residual gaps**, both in the write-up: a two-axis run cannot yet write `.pvti` (the
-one-layer halo assumes a single split axis, so the writer refuses rather than emit a mosaic
-with a hole), and 2D remains capped at `min(Nx, Ny)`.
+**Current bounds and output:** supported two-axis runs now write `.pvti`
+(`m2.pvti_multiaxis_np8`). The 2D limit is `min(Nx, Ny)` for `c2c` and
+`min(floor(Nx/2)+1, Ny)` for the default `r2c`; see [rank bounds](HEFFTE_LIMITATION.md).
 
 **Consequence for the ≥1024-rank weak-scaling check:** it stays open for the hardware reason
 alone, and still must not be claimed. This box has 4 physical cores.
@@ -421,16 +421,16 @@ alone, and still must not be claimed. This box has 4 physical cores.
 
 ### M7. GPU path (heFFTe backends)
 
-**2026-11-18 status amendment:** a Quadro GV100 is now available for single-GPU
-development; the earlier hardware-blocked wording is historical. GPU solver
-support is still unvalidated. The source-grounded, incremental implementation
-proposal is [`DESIGN_M7_GPU.md`](DESIGN_M7_GPU.md), including the separate
-mixed-boundary heat/pore workstream. Its stages do not replace the exit check
-below. Multi-GPU scaling and the ≥1024-rank checks remain unestablished.
+**Status on the M7 feature branch:** the earlier hardware block is historical.
+See [GPU design and qualification](DESIGN_M7_GPU.md) for the periodic and
+separate mixed-boundary CUDA paths tested on a GV100. G11 was skipped
+(homogenization remains Host-only); G13, multi-GPU scaling and ≥1024-rank
+weak scaling remain unestablished.
 
 - heFFTe `+cuda`/`+rocm`; Kokkos CUDA/HIP for elementwise ops; audit host-pointer escapes.
-- **Check (open until hardware):** CPU Kokkos backend reproduces M2; with hardware, GPU
-  matches CPU < 1e-10, speedup reported. **Never claim GPU support before this runs.**
+- **Exit-check intent:** CPU Kokkos reproduces M2; compare supported GPU
+  results to CPU within `1e-10` and report matched-case performance.
+  Qualification is per case; do not generalize to untested paths or rank layouts.
 
 ### M8. Python interface, **pulled forward to the next active milestone** (amended 2026-10)
 
@@ -549,9 +549,9 @@ alouette.finalize()            # finalises only what init() actually started
   extension point). Models stay build-time codegen: adding a free energy remains
   "drop a JSON in `free_energies/`, rebuild"; Python-*defined* models are M8b. No
   pip/PyPI packaging (import from the build tree via `PYTHONPATH`; packaging is
-  M8b). No GPU awareness: the binding must **refuse** non-host-accessible
-  storage, and the M7 `Field` host-mirror rewrite will revisit the zero-copy
-  story. No new C++ physics; thermal/mechanics extend the module when they land.
+  M8b). The original v1 binding was Host-only. The M7 extension retains
+  Host-only live views and adds CUDA copies for the supported solvers
+  ([user manual](USER_MANUAL.md#4-python-shapes-ownership-and-stepping)).
 
 #### Phasing (serial checked before parallel, like 2D before 3D)
 

@@ -10,17 +10,17 @@ microstructure → effective-properties pipeline. Design records:
 
 ## 1. The cell problem and the Lippmann–Schwinger fixed point
 
-Both cell solvers solve a steady periodic problem on a voxel grid,
-`div(σ(x)) = 0` with `⟨ε⟩ = E` (or `div(λ∇θ) = -div(λ E)` for the scalar case),
-by the **direct Lippmann–Schwinger fixed point**: pick a reference operator
-`L₀ = -λ₀k²` (midpoint of the field's extremes by default; unconditionally
-stable for two phases, so stability is free and Anderson buys speed), then iterate
-
-```
-ε̂^{n+1} = Ĝ₀ * ( -i k · σ̂ⁿ )   with the mean mode pinned: ε̂(0) = N·E
-```
-
-so `⟨ε⟩ = E` exactly at every iteration (`m4.mean_gradient`, 3.4e-15 worst).
+Both cell solvers use a **Lippmann–Schwinger fixed point**. Split the local
+response into a homogeneous reference part and a polarization. In the
+thermal problem let `g = E + D₊θ`, `J = λ_face g`, and
+`P = (λ_face−λ₀)g`, where `D₊` is the forward face difference. Equilibrium
+`D₋·J = 0` gives `λ₀ D₋·D₊θ = −D₋·P`. At each iteration, assemble `P` from
+the current `g`, invert the reference equation spectrally only for nonzero
+modes, and form the next compatible `g`. The x, y and z face differences
+use their own physical spacings. In mechanics the polarization is
+`σ − C₀:ε` and the tensor Green operator gives the compatible strain update.
+The mean mode is pinned to the total sample count times `E` in both cases.
+For a check of the thermal mean load see `m4.mean_gradient`.
 The fixed point of this iteration with the **discrete** Green operator IS the
 discrete network; that is the point of the WillotFD operator (below) rather
 than the continuum one.
@@ -36,11 +36,11 @@ than the continuum one.
   network, and the voxel-aligned laminate's series limit is **exact** under the
   derived harmonic face rule (`m4.laminate_2d` pins 8.7e-12; the arithmetic rule
   misses by 3.2e-2). The face rule is derived, not stylistic.
-- Two wave-number bookkeepings are kept separate on purpose: the operator and
-  the effective properties use **physical** symbols (`k = 2πn/L`, so results are
-  in physical units); the stopping monitor (Willot's η₁, L2 form) uses
-  **pixel-unit** symbols, so it is a dimensionless, literature-comparable number.
-  Mixing them was a real bug on anisotropic grids (`m4.anisotropic_monitor`).
+- The thermal stopping monitor uses **physical backward-difference symbols**
+  consistent with the discrete flux. It reports the RMS divergence divided
+  by the magnitude of the mean current; if coordinates carry length units
+  this ratio has inverse-length units. The old pixel-unit monitor could
+  stall at an exact fixed point on anisotropic grids (`m4.anisotropic_monitor`).
 - `k = 0` carries the load: the operator's symbols vanish there and the rank
   owning global mode (0,0,0) pins `ε̂(0) = N·E` after every operator application.
 

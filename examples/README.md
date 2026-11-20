@@ -90,26 +90,18 @@ OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/parallel_output out_np4 600
 backend otherwise runs `nproc` threads in EVERY rank. (Kokkos prints an
 `OMP_PROC_BIND` advisory at startup either way; it is harmless.)
 
-The 2D rank ceiling is `np <= min(Nx, Ny)`; a two-axis decomposition cannot be
-written to `.pvti` yet. Both are in `docs/HEFFTE_LIMITATION.md`.
+The periodic 2D ceiling is `min(Ny, floor(Nx/2)+1)` for default `r2c` or
+`min(Ny,Nx)` for `c2c`. Supported two-axis 3D layouts also write `.pvti`.
+See the [rank and output notes](../docs/USER_MANUAL.md#7-mpi-cuda-and-output-conventions).
 
 ## Python mirrors
 
-Every C++ example has a Python mirror (`<name>.py` in the same directory) that
-reproduces the same workflow through the `alouette` module, same model, grid,
-dt and printed diagnostics. Three examples are **Python-only** and have no C++
-program: `11_python_bindings` (the binding tour) and `17_pore_morphology` (the
-shape diagnostics, whose subject is numpy reductions and a CSV), and
-`18_boundary_pore` (the native mixed-boundary driver); for those the
-script IS the example. Three qualification notes. (`12_thermal_cell`'s
-mirror prints the physics but writes no frame: the Python `OutputSeries` binds
-Solver fields, and the cell is not a Solver, the mirror's header says why.
-`13_mechanics_cell` has no mirror yet: it is **deferred by design note D14**
-(the CLI and the Python binding are not in M5's exit check, and the binding has
-no `LocalLaw`/`MgisLaw` analogue today). The smoke entry below enumerates
-`examples/*/*.py`, so an absent mirror is simply not enumerated, never a
-failure.) They need the spack-env Python (the only supported interpreter) and
-the built module on `PYTHONPATH`:
+Many C++ examples have a Python mirror (`<name>.py` in the same directory).
+`11_python_bindings`, `17_pore_morphology` and `18_boundary_pore` are
+Python-only. The `12_thermal_cell` mirror prints the response but writes no
+frame because the periodic `OutputSeries` binds evolution solver fields.
+`13_mechanics_cell` and `14_effective_properties` have no Python mirror.
+Use the environment Python and the matching built module on `PYTHONPATH`:
 
 ```bash
 export PYTHONPATH=$PWD/build/python

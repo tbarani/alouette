@@ -1,166 +1,326 @@
-# Alouette: unified theory of the models and numerical methods
+# Alouette theory manual
 
-**Audience:** a user or contributor who wants the *what and why* of the whole
-code before picking an entry point. The detailed per-area theory lives in
-[`THEORY_FFT.md`](THEORY_FFT.md), [`THEORY_PHASE_FIELD.md`](THEORY_PHASE_FIELD.md)
-and [`THEORY_HOMOGENIZATION.md`](THEORY_HOMOGENIZATION.md); the operational
-instructions are in [`USER_MANUAL.md`](USER_MANUAL.md). **Status:** live.
+This chapter explains what the solvers approximate, how to interpret their
+outputs, and which checks support those interpretations. Use the
+[user manual](USER_MANUAL.md) to run them and the [documentation index](README.md)
+for derivations and historical evidence.
 
-Alouette has two numerical families that must not be confused:
+## 1. Choose the mathematical problem before the solver
 
-1. the **periodic Fourier-spectral solver** for phase-field microstructure
-   evolution and FFT-based homogenization; and
-2. the **separate cell-centred finite-volume solver** for 2D mixed-boundary
-   heat conduction and the boundary-pore driver.
+| Problem | Unknowns | Spatial discretization | What to measure |
+|---|---|---|---|
+| Periodic microstructure evolution | A model-specific vector of phase, composition, or thermal variables | Fourier pseudospectral on a uniform box | Mass where conserved; energy only for the applicable closed gradient flow; model-specific observables |
+| Periodic homogenization | A zero-mean fluctuation about an imposed macroscopic load | FFT-accelerated discrete cell problem on a voxel grid | Mean response and load-by-load convergence |
+| Mixed-boundary conduction | Cell temperature | Conservative finite volumes on a 2D rectangle | True linear residual and outward heat balance |
+| Mixed-boundary pore evolution | Phase and potential, followed by a steady temperature update and concentration recovery | Cell-centred finite volumes; no periodic wrap | Nonlinear residuals, thermal and potential budgets, and pore position and shape |
 
-They share `core` (`Field`, `Runtime`, collectives, grids), `io`, and the
-verification philosophy, but not the derivative operators or the boundary
-contract.
+The FFTs have different roles. In periodic phase field they differentiate the
+solution. In homogenization they apply a discrete reference Green operator.
+In mixed-boundary heat they invert a **constant-coefficient preconditioner**;
+the variable-coefficient operator itself is a face-flux stencil. Selecting
+another transform does not turn a periodic model into a boundary solver.
 
----
+## 2. Periodic spatial discretization
 
-## 1. Scope and non-goals
+### Grid, normalization, and differentiation
 
-In scope:
+Along an axis of length `L`, the periodic samples are `x_j=j L/N` for
+`j=0,…,N−1`. The endpoint at `L` is not an extra sample. A periodic 2D problem
+is stored with `Nz=1`; there is no derivative in that direction.
 
-- 2D and 3D periodic phase-field evolution: Cahn–Hilliard, multi-order-parameter
-  Allen–Cahn, grand-potential (KKS/Plapp), coupled thermal/phase-field,
-  fission-gas, and periodic pore migration.
-- Steady periodic homogenization: scalar thermal (`M4`), tensor elastic (`M5`,
-  built-in laws and optional MFront/MGIS), and the microstructure →
-  effective-properties pipeline (`M6`).
-- Opt-in Cartesian 2D mixed-boundary steady heat and the `BoundaryPoreSolver`
-  pore driver, including the `JointTest6` schedule.
-- C++ CLI, C++ API, and the spack-env Python module.
+For the forward transform `û_k = Σ_j u_j exp(−2πijk/N)`, the inverse carries
+`1/N` (in 3D, the inverse uses the product of the three lengths in **samples**).
+The signed integer mode `m` corresponds to a physical wavenumber `2πm/L`.
+For example, if `u(x)=cos(2πmx/L)`, then `∇²u=−(2πm/L)²u`. A spectral
+Laplacian thus multiplies by `−|k|²`; a fourth-order diffusion operator
+multiplies by `−|k|⁴` times its physical coefficient. For an odd derivative on an
+even grid, the Nyquist mode needs the real-sample convention; a naive complex
+multiplier can violate Hermitian symmetry.
 
-Explicit non-goals: fracture/damage; arbitrary Robin or curved boundaries;
-axisymmetric pore physics (the Cartesian test6 path is not cylindrical);
-AMR; MGIS in the default build; multi-GPU or inter-node scaling claims; the
-≥1024-rank weak-scaling check remains unestablished and must not be claimed.
+The default `r2c` stores only `Nx/2+1` x modes (integer division). `c2c` stores
+the whole complex box. Both represent the same sampled real fields. In a
+Parseval sum for `r2c`, weight the x zero column and, for even `Nx`, the x
+Nyquist column by one. Weight the others by two to account for their omitted
+partners. For example, the squared gradient integral is
+`(ΔV/Ntotal) Σ_k w_k |k|² |û_k|²`. This computes the periodic discrete
+functional, not the energy of an arbitrary continuum field between samples.
+A nonperiodic initial profile can have a jump across the periodic seam.
 
----
+On MPI ranks, the storage box is local but every wavenumber and coordinate is
+computed from its **global** index. The transform reshapes pencils to complete
+whole lines along each axis; the phase-field stencil does not exchange
+finite-volume halos. See [Fourier theory](THEORY_FFT.md),
+[r2c design](DESIGN_R2C.md), and [rank limits](HEFFTE_LIMITATION.md).
 
-## 2. Mathematical models
+### Nonlinear products and fluxes
 
-### 2.1 Periodic phase-field models
+Products formed on the collocation grid create modes above its resolution.
+Those modes can fold back into the retained band. The legacy two-thirds
+truncation/filtering limits this effect; it is **not an alias-free evaluation
+of cubic products**. Use the reported filter policy when comparing runs and
+repeat a sensitive result at finer resolution. A smooth picture is not an
+aliasing check.
 
-The periodic solver evolves mixed conserved/non-conserved fields with a
-gradient-flow structure `∂_t u_a = -L_a δF/δu_a`. Free energies are declared in
-`free_energies/*.json` and differentiated by sympy at build time; derivatives
-are never hand-coded for those models.
+For constant mobility, applying `−|k|²` to the transform of `M μ` implements
+`∇·(M∇μ)`. For spatially variable mobility,
+`∇²(Mμ) ≠ ∇·(M∇μ)`. The conservative route forms `J = M∇μ` pointwise and
+then transforms the flux and takes its divergence. A spectral divergence
+has zero mean regardless of aliasing in the flux. This says nothing about
+conservation if the equation also has production or other density sources.
 
-| Model | Equation | Notes |
-|---|---|---|
-| Cahn–Hilliard | `∂c/∂t = ∇·(M ∇(f′(c) − κ∇²c))`, `L(k) = −Mκk⁴` | conserved; Helmholtz `F` decreases for closed gradient flows |
-| Multi-OP Allen–Cahn | `∂φ_a/∂t = −M_a(∂f/∂φ_a − κ_a∇²φ_a)`, `L_a(k)=−M_aκ_ak²` | grain growth; teeth for energy checks come from AC |
-| Grand-potential KKS | conserved `c`/potential variable with `μ = ∂f/∂c`, `c = −∂ω/∂μ` | Ω is **not** the monotone functional; check the declared Helmholtz/Lyapunov functional |
-| Coupled thermal/phase-field | `dφ/dt = −L_φ(df/dφ\|_T − κ∇²φ)`, `dH/dt = div(α(φ)∇T)`, `T=(H+S_L h(φ))/c_p` | `h(φ)=φ²(3−2φ)`; latent sign is `H = c_p T − S_L h(φ)` (`DESIGN_THERMAL_LATENT_SIGN.md`) |
-| Fission gas | hand-written 5-field Aagesen/Kim model | own codegen path for thermodynamics; SI drivers; stages 1–5 gated |
-| Periodic pore migration | `PoreMigration` `(φ,T,ρ)` rho-primary spectral port | SI; periodic translation of the reference's Dirichlet data; affine held-gradient mode is 2D-only |
+## 3. Periodic model equations
 
-The Lyapunov functional is assembled spectrally from the model's
-`bulk_density` and `gradient_coeff`: `F = ∫f dV + Σ_a (κ_a/2)∫|∇u_a|²dV`, exact
-by Parseval for the backend's unnormalised forward transform. Do not judge a
-coupled or externally forced system by an undeclared functional.
+### Closed gradient flows
 
-### 2.2 Mixed-boundary heat and pore
-
-The non-periodic path uses a **cell-centred** rectangle
-(`core::BoundaryGrid`): cell centres are `x_i=x0+(i+1/2)hx`,
-`y_j=y0+(j+1/2)hy`; boundary data live on faces half a cell outside the samples.
-The steady heat problem is
+For local bulk density `f(u)` and gradient coefficients `κ_a`, write
 
 ```text
--div(k(x) grad T) = S(x),
-T = T_face on Dirichlet faces,   k grad T . n = 0 on insulated faces.
+F[u] = ∫ [ f(u) + Σ_a (κ_a/2) |∇u_a|² ] dV .
+μ_a  = δF/δu_a = ∂f/∂u_a − κ_a ∇²u_a .
 ```
 
-Both faces of an axis share one kind; the v1 lift is one-dimensional, so
-Dirichlet data on both axes is refused. The finite-volume operator uses
-harmonic interior face conductances `2 k_c k_n/(k_c+k_n)` (the exact series of
-two half-cell resistances) and half-cell Dirichlet closures `2 k_c/h²`. The
-solve is for `T = ell + theta`, where `ell` is the linear Dirichlet lift and
-`A_hom(theta) = S + b_bc − A_hom(ell)`; for variable `k` the lift residual is
-kept, it is not dropped. The preconditioner is the constant-coefficient operator
-`P = k0 A_unit` with `k0` the global midpoint of the conductivity extremes,
-inverted with DCT-II/DST-II real transforms; PCG accepts on the true
-unpreconditioned volume-weighted residual.
+- **Cahn–Hilliard:** `∂_t c = ∇·(M∇μ)`. The periodic boundary eliminates the
+  net flux and, for `M ≥ 0`, the continuous energy rate is
+  `−∫ M |∇μ|² dV`. Constant `M` gives the implicit spectral contribution
+  `−Mκ|k|⁴`. The mean composition should be conserved in a source-free run.
+- **Allen–Cahn:** `∂_t φ_a = −M_a μ_a`. The continuous energy rate is
+  `−Σ_a ∫ M_a μ_a² dV`; there is no independent conservation law for each
+  order parameter. The implicit contribution is `−M_aκ_a|k|²`.
 
-The `BoundaryPoreSolver` driver keeps seven state fields — accepted
-`phi,T,psi,rho` and histories `phi_old,T_old,psi_old` — and is transactional:
-a failed subsolve changes nothing. `JointTest6` solves the `(phi,psi)`
-increment system with damped Newton (Armijo `1e-4`) and right-preconditioned
-flexible GMRES (two-pass MGS by default, opt-in packed CGS2; true-residual
-acceptance), using the sympy-generated four-block Jacobian from
-`tools/codegen_pore_test6.py` + `tools/pore_test6_laws.json`. It then solves
-steady heat with latent source `H_evap xi rho_s_tilde (phi_new−phi_n)/dt`
-(no `p'`), and reconstructs raw-mixture `rho`. The legacy `LaggedV1` scheme
-remains available and is the default enum value; its arithmetic is unchanged.
+The JSON input specifies `f`, field types, and coefficients. SymPy emits the
+local derivatives at build time; the solver supplies the gradients. The two
+energy laws above do **not** prove that any time step is monotone.
 
-### 2.3 Homogenization
+### Grand potential and local equilibrium
 
-Both periodic cell solvers solve `div σ = 0` with `⟨ε⟩ = E` on a voxel grid by
-the direct Lippmann–Schwinger fixed point with the WillotFD Green operator (the
-exact inverse of the 5/7-point scheme; the classical Moulinec–Suquet operator
-is kept only as a checked negative control that diverges at high contrast).
-Anderson AA(5) accelerates with **global** `MPI_Allreduce` inner products. The
-mean mode `k=0` carries the load: `ε̂(0)=N·E` is pinned after every operator
-application, so `⟨ε⟩=E` exactly. The M6 pipeline is post-hoc: phase field →
-property map → cell solvers; interface voxels use the rank-one laminate rule
-with the lever rule over the coexistence pair and the spectral normal.
+Each phase has its own free energy and composition, but local equilibrium
+shares `μ = ∂f_i/∂c_i`. The Legendre transform is
+`ω_i(μ)=f_i(c_i)−μc_i`, with `c_i=−∂ω_i/∂μ`. For parabolas at constant
+per-phase susceptibility, `c_i=c_i,eq+χ_i μ` for the zero-reference-potential
+convention. The weighted mixture gives `c=c_eq(φ)+χ(φ) μ`. The solver evolves
+`c` and inverts this *pointwise*; unequal `χ_i` do not require a separate
+spatial solver. `mu` is a derived field. The grand potential is not the
+closed-system monotonicity check: use the model's declared functional.
 
----
+For constant `M`, `L_c=−D_ref |k|²` and `N_c=−|k|² FT(Mμ−D_ref c)`
+sum to the desired diffusion independently of `D_ref`. Changing `D_ref`
+can change time-discretization error even though the unsplit spatial
+equation is unchanged. Variable `M` instead requires the flux hook described
+above. See [grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md) and
+[variable mobility](DESIGN_M3_VARIABLE_MOBILITY.md).
 
-## 3. Numerical methods in one place
+### Coupled models
 
-- **Space, periodic path:** FFT spectral derivatives; default r2c half spectrum
-  with x never split and the Nyquist column never doubled (`THEORY_FFT.md`);
-  2/3-rule dealiasing on nonlinear terms.
-- **Time, periodic path:** default stabilized semi-implicit
-  `ûⁿ⁺¹ = [(1+S dt)ûⁿ + dt N̂ⁿ]/[1+dt(S−L̂)]`. `S` damps the nonlinear term and
-  is a heuristic, not an unconditional stability switch. ABM is available and
-  first-order in practice; it discards history when `dt`/substeps change.
-- **Variable coefficients:** a diagonal spectral operator cannot express
-  `∇·(a(u)∇v)`; the framework computes gradients spectrally and applies the
-  pointwise operator with the Zhu/Chen/Shen/Tikare reference split, or uses the
-  flux-divergence hook for exactly conservative transport.
-- **Mixed boundary:** cell-centred FV stencils, non-wrapping halos, DCT-II/DST-II
-  reference inverse, distributed Alltoallv transposes with global mode offsets,
-  PCG for heat, FGMRES + block Schur preconditioner for the joint system.
-- **Codegen:** JSON free energies → sympy → C++ (`tools/codegen_free_energy.py`),
-  pinned by `tests/reference/codegen_baseline.txt`; test6 laws via
-  `tools/codegen_pore_test6.py` so host and CUDA compile the same laws.
+- **`ThermalPhaseField`:** evolve phase at fixed-temperature
+  `∂f/∂φ|_T` and transport the conserved enthalpy
+  `H=c_pT−S_L h(φ)` with `∂_tH=∇·(α(φ)∇T)`.
+  Here `h=φ²(3−2φ)` and `T=(H+S_L h)/c_p`. For positive `S_L`,
+  increasing solid fraction at fixed enthalpy raises temperature. This sign
+  matters dynamically. Neither the thermal evolution nor fixed-temperature
+  relaxation implies that the reported phase-field energy is a Lyapunov
+  functional for the combined system. See the
+  [latent sign](DESIGN_THERMAL_LATENT_SIGN.md) and
+  [flux discretization](DESIGN_THERMAL_FLUX_TRANSPORT.md).
+- **`FissionGas`:** let `h=η_b²/Σ_i η_i²` be the bubble weight (`Σ_i η_i²`
+  must be positive), `B` the multi-order-parameter barrier, and `ω_b,ω_m`
+  the species-summed bubble and matrix grand potentials. The phase force
+  gives `∂_tη_i = L[κ∇²η_i − ∂_iB − ∂_ih (ω_b−ω_m)]` with one shared `κ`.
+  For gas and vacancies `s`, let `c_s, μ_s, χ_s` be inventory, potential,
+  and susceptibility. Transport is
+  `∂_tc_s = ∇·(V_a D_s χ_s ∇μ_s) + V_a s_s0 (1−h)`.
+  `V_a` is the atomic volume and `s_s0` the production coefficient.
+  Compare the inventory change to the integrated source, not to zero.
+  A separate generator supplies the parabolas and interpolation derivatives;
+  see the [constitutive laws](DESIGN_AAGESEN_UO2.md) and
+  [transport equations](DESIGN_FISSION_GAS_PDE.md).
+- **Periodic `PoreMigration`:** the rho-primary formulation evolves `(φ,T,ρ)`
+  with `ψ=μ/T` recovered algebraically. For `ρ=ρ_eq+C(ψ−ψ_eq)`, the
+  transformed equation has `∂_tρ = ∇·(M_ψ∇ψ) + (ρ_φ−b)∂_tφ +
+  (ρ_T−θ_ref)∂_tT`, with partial derivatives taken at fixed `ψ`.
+  The flux alone is conservative; the source terms can change total `ρ`.
+  A frozen periodic profile, a transient periodic temperature, and the
+  2D affine held-gradient formulation are distinct choices. In the last
+  case the stored periodic temperature is not the physical `Theta` used
+  for constitutive calculations. See [periodic pore theory](DESIGN_PORE_MIGRATION.md).
 
-## 4. Data layout, MPI and collectives
+## 4. Time integration and error control
 
-`Field<T>` owns local slab storage behind a backend-free interface. Periodic
-fields are pencils of the global spectral grid; ask the solver for
-`local_x0/y0/z0` and fill ICs from **global** indices. The boundary grid has
-two block layouts: rows `(nx, local_ny)` for fields/stencils and columns
-`(local_nx, ny)` for transform lines; neither wraps and `np <= min(nx, ny)`.
+The default periodic scheme splits each mode into `L û + N̂(u)` and treats
+only `L` and the stabilizing increment implicitly:
 
-Every reduction, norm and solve is global (`MPI_Allreduce`), never a per-rank
-sum. A rank-local refusal that precedes a collective goes through
-`core::collective_failure`/`collective_guard`, so every rank throws the same
-message instead of deadlocking. Under `mpirun`, set `OMP_NUM_THREADS=1`.
+```text
+û_new = [(1 + dt S) û_old + dt N̂(u_old)] / [1 + dt (S − L)] .
+```
 
-## 5. Execution backends
+For `L = −λ`, pure linear amplification is
+`1 − dt λ/[1 + dt (S+λ)]`. Thus increasing `S` weakens linear damping, even
+though it restrains nonlinear increments. This is not a proof of
+unconditional nonlinear stability. The optional Adams–Bashforth–Moulton
+scheme uses multistep explicit-source history but backward Euler for the
+linear part; the checked scheme is first order. A change to the effective
+inner timestep resets that history; an ABM checkpoint does not save it.
 
-Host is the default everywhere. CUDA is opt-in via an `ALOUETTE_WITH_GPU=ON`
-build (`build-gpu`) and explicit selection (`--execution cuda`,
-`device="cuda"`). Qualified on one Quadro GV100: periodic stabilized/ABM
-families and Python surface (G8–G10) plus the mixed-boundary `JointTest6` path
-and Example 18 (G12); see `docs/evidence/gpu_2026-11-18/G*.md`. Multi-rank CUDA
-on one device is a correctness mode (`--cuda-share-device` /
-`--cuda-allow-shared`), not a scaling result. MGIS laws explicitly reject CUDA
-execution. No multi-GPU claim is made.
+An outer step of size `dt` with `n` substeps uses an inner step `dt/n`.
+Compare discretizations at the **same physical final time**, not the same
+step count. First vary the time step at fixed geometry and mesh, then vary
+the grid at fixed physical interface width and a sufficiently small time
+step. A Krylov or Newton tolerance tests an algebraic equation at a given
+resolution; tighter tolerances alone do not refine a trajectory.
 
-## 6. How correctness is established
+## 5. Mixed-boundary heat conduction
 
-Checks are the contract: ctest entries per gate, independent dense oracles for
-tiny systems, finite-difference Jacobian sweeps, analytic transform modes,
-real-VTK-reader output checks, transactional restart/refusal checks, and gold
-samples that print computed versus reference. A check that only prints PASS is
-not enough. The recurring rules: compare kernels against independent
-references, derive references from the same bookkeeping as the measurement, and
-never turn an untested surface into `passed`.
+On `BoundaryGrid`, `x_i=x_0+(i+½)h_x` and `y_j=y_0+(j+½)h_y`.
+Temperatures are sampled at centres; prescribed data live at faces.
+`BoundaryConduction` solves `−∇·(k∇T)=S` with one insulated axis and one
+Dirichlet axis. Conductivities must be positive. An ungauged all-insulated
+box is singular and not supported; this API also does not solve
+both-Dirichlet-axis or arbitrary face-type problems.
+
+For an interior face the resistance per unit face measure is
+`(h/2)/k_c+(h/2)/k_n`. Dividing the resulting flux by cell measure yields a
+stencil term `k_face(T_c−T_n)/h²` with `k_face=2 k_c k_n/(k_c+k_n)`.
+A Dirichlet face is only `h/2` away, giving `2 k_c(T_c−T_face)/h²`.
+An insulated face contributes zero. Interior face contributions cancel when
+summing over cells, including between ranks. With flux positive outward,
+`∑_faces q_out A = ∑_cells S ΔV` is the discrete heat balance, up to the
+linear solve residual. In this 2D formulation integrated heat is per unit
+out-of-plane depth (`W/m`). No mean source is subtracted.
+
+The homogeneous operator `A` is positive definite for these boundaries.
+With a cell-centred linear lift `ℓ` matching the reservoirs, PCG solves
+`Aθ=S+b_bc−Aℓ` and recovers `T=ℓ+θ`. Constant conductivity and zero source
+make the lift exact; variable conductivity requires keeping `b_bc−Aℓ`.
+The preconditioner uses frozen `k_ref=(k_min+k_max)/2` over the global grid.
+For axis size `N`, the unit operator's modes are cosine (insulated) and
+sine (Dirichlet), with eigenvalues
+`4 sin²(π m/(2N))/h²` for `m=0,…,N−1` and `m=1,…,N`, respectively.
+The inverse divides by `k_ref` times the sum of the two axis eigenvalues.
+These are finite-volume eigenvalues, not squared continuum Fourier
+wavenumbers. Host uses FFTW; CUDA uses cuFFT even/odd extensions. MPI
+transposes physical row slabs to coefficient column slabs and back;
+finite-volume face exchanges do **not** wrap at the physical ends.
+
+## 6. Mixed-boundary pore evolution
+
+`BoundaryPoreSolver` has a legacy staggered `LaggedV1` path (`φ → T → ψ`)
+and `JointTest6` (`(φ,ψ) → T → ρ`). They are different discrete equations,
+not different optimizations of one step. Both apply zero phase flux on all
+faces and use bottom/top temperature and equilibrium-potential reservoirs;
+x faces are insulated for heat and potential. `ρ` is reconstructed, not
+solved with a separate reservoir condition.
+
+For `JointTest6`, at entry let `T_a=T^n`, `T_b=T^(n−1)`. The unknown increments
+are `u=φ−φ_n` and `v=ψ−ψ_n`, with `ψ=μ/T`. Write `A_k` for the
+positive diffusion stencil including its relevant boundary data. The
+residuals have the structure
+
+```text
+Rφ = u/dt + M[λ A_unit φ + W′(φ) − h′(φ) ρ_s T_a (ψ−ψ_eq(T_a))]
+Rψ = C(φ_n,T_a) v/dt + A_m ψ + L(φ) u/dt + θ(φ,ψ,T_a)(T_a−T_b)/dt
+```
+
+Here `W=ωφ²(1−φ)²`, `λ=3σε/2`, `ω=12σ/ε`,
+`h=φ³(10−15φ+6φ²)`, and `L=ξρ̃_s h′(φ)`. The generated capacity and mobility
+use a bounded phase fraction; the phase is not clipped and the final mixture
+uses raw `h`. Capacity is frozen at **accepted** phase, not differentiated
+with respect to the phase increment. The diffusion-mobility derivative also
+acts on Dirichlet-face flux. The [equation audit](DESIGN_PORE_TEST6_DISCRETE_MATCH.md)
+and [joint Newton record](DESIGN_W04_TEST6_JOINT_NEWTON.md) specify all four
+Jacobian blocks.
+
+The system is generally nonsymmetric. It uses damped Newton, fixed row
+scalings and separate normalized RMS tests for phase and potential.
+Right-preconditioned flexible GMRES checks the actual linear residual,
+independently of the inexact inner Schur PCG solve. Two-pass modified
+Gram–Schmidt and Jacobi inner Schur preconditioning are defaults; CGS2 and the
+spectral inner Schur preconditioner are distinct opt-ins. The production
+**heat** preconditioner remains spectral regardless of the Schur choice.
+
+After Newton, steady heat uses
+`S=ΔH ξρ̃_s(φ_new−φ_n)/dt` with the stored phase increment and **no `h′`**.
+Concentration then uses `(φ_new,ψ_new,T_new)`. There is no second potential
+solve after heat, and the potential history term uses the **previous**
+temperature increment, not the one just computed. A failed subsolve does not
+publish trial fields or time. This is why restart needs all accepted fields
+and histories and why fresh fixed-phase heat preparation preserves the
+analytic temperature as `T_b`. Preparation does not advance time or relax
+phase. See [initialization](DESIGN_BOUNDARY_PORE_INITIALIZATION.md).
+
+For a moving pore, the diffuse centroid, threshold-cell area and interpolated
+`φ=0.5` polygon statistics are distinct measurements. A fixed contour seed
+must remain inside the same loop throughout the sequence. Numerical
+agreement between backends, even in a long run, is not validation against an
+experiment or an external code.
+
+## 7. Periodic homogenization and property mapping
+
+In the thermal cell problem, impose a mean gradient `E` and compute a
+zero-mean periodic correction `∇θ`, so
+`∇·[k(x)(E+∇θ)]=0`. With the solver's positive-gradient convention, the
+column of effective conductivity for `E=e_j` is `⟨k(E+∇θ)⟩`. Physical heat
+flux is the negative of that quantity. For an aligned laminate the
+parallel response is the arithmetic mean and the through-layer response is
+the harmonic mean. The harmonic face rule represents two half-voxel
+resistances in series and preserves this discrete benchmark.
+
+The mechanics analog imposes mean strain `E`, enforces
+`∇·σ=0`, and averages the resulting stress. With a linear law the mean stress
+is a column of `C*` for each unit loading; for a history-dependent law it
+is a response to the prescribed loading path, not automatically a constant
+elastic tensor. Check the component convention before interpreting shear.
+
+The FFT applies a reference Green operator to a discrete residual. The
+constant mode carries the applied mean load; reference choices affect
+convergence. The thermal discrete operator uses the finite-difference
+network; mechanics uses the Willot HEX1 construction. The classical
+continuum symbols are not interchangeable diagnostics for these discrete
+systems. Anderson acceleration uses global reductions. The
+[homogenization chapter](THEORY_HOMOGENIZATION.md) describes each operator,
+load sweep and reference test.
+
+The effective-properties pipeline is **one-way**: evolve phase, construct
+voxel properties, then solve the cell problem at each chosen snapshot. At
+an interface the phase fraction can be inferred by the lever rule on the
+coexistence interval `(c1,c2)`; it is not automatically the raw field clipped
+to `[0,1]`. The laminate approximation uses that fraction and a spectral
+normal to model subvoxel layering. It changes the material assignment, not
+the equilibrium solver or the phase trajectory.
+
+## 8. What execution and verification can change
+
+MPI partitions and CUDA execution are computational choices, not physical
+parameters. Reductions, transform implementations and tolerance crossings
+can shift floating-point rounding, so distinguish bit-identical checkpoints
+from trajectories that agree within tolerance. A small-grid dense oracle
+tests assembly; a refinement study tests discretization; a matching
+reference experiment or calculation tests physics. None is a substitute for
+the others. For example:
+
+| Evidence | What it answers | What it does not answer |
+|---|---|---|
+| `fft.spectral_derivative`, `fft.roundtrip` | Signed modes, normalization, and a sampled derivative | Accuracy of a nonlinear interface trajectory |
+| `m3.reference_split`, `m3.varmob` | Cancellation of the reference split; transport at variable mobility and conservation | Whether an arbitrary mobility law or grid is physically appropriate |
+| `m4.laminate_2d`, `m4.anisotropic_monitor` | Discrete series/parallel response and a physically consistent stopping monitor | Accuracy of any unresolved voxel geometry |
+| `gpu.bc_example18` and mixed-boundary oracles | Backend agreement, assembly, readable output, and restart on the checked fixtures | A mesh-converged migration rate or agreement with AMR reference physics |
+
+Practical next steps: [build and run](USER_MANUAL.md), follow the
+[examples](../examples/README.md), or consult the
+[implementation guide](IMPLEMENTATION.md) for extension points.
+
+## References and benchmarks
+
+- S. G. Kim, W. T. Kim and T. Suzuki, *Phase-field model for binary alloys*,
+  Phys. Rev. E **60**, 7186 (1999).
+- M. Plapp, *Unified derivation of phase-field models for alloy
+  solidification from a grand-potential functional*, Phys. Rev. E **84**,
+  031601 (2011).
+- L. K. Aagesen et al., *Grand-potential-based phase-field model for multiple
+  phases, grains, and chemical components*, Phys. Rev. E **98**, 023309 (2018).
+- Aagesen, Schwen and Tonks, *Phase-field modeling of fission gas bubble
+  growth on grain boundaries and triple junctions in UO₂ nuclear fuel*,
+  Comput. Mater. Sci. **161**, 35 (2019).
+- Zhang, Warren and Voorhees, *Nonequilibrium thermodynamic foundation of
+  the grand-potential phase field model*, Phys. Rev. E **111**, L022104 (2025).
+- [Cross-code benchmarks](../benchmarks/README.md): PFHub/CHiMaD and Marlin
+  (formerly Swift). Marlin supplies reference cases and the ABM scheme, not
+  a runtime dependency.

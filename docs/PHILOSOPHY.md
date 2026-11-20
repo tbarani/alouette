@@ -49,7 +49,7 @@ functionals; check the leading sign of every derivative you write down.
 `DEVELOPMENT_PLAN.md` is the implementation contract. Design notes
 (`docs/DESIGN_*.md`) are approved before code and carry the executed outcome in
 their §10, including the refuted predictions and the review catches. Never
-claim an unrun check (≥1024 ranks, GPU) or mark untested surface as passed; record
+claim an unrun check (such as ≥1024 ranks or multi-GPU scaling) or mark untested surface as passed; record
 it as `untested` with its reason.
 
 ## 6. Documentation is the record of *why*

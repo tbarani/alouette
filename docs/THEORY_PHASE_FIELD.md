@@ -10,10 +10,11 @@ formulates and integrates it. Design records per model live in the
 
 ## 1. The gradient-flow structure
 
-All the microstructure models here are (or reduce to) gradient flows
-`∂_t u_a = -L_a δF/δu_a` (conserved `L_a = M_a(-∇²)`-type, non-conserved
-`L_a = -M_a`). In Fourier space a constant-coefficient `L` is a diagonal symbol
-`L̂(k)`, and the free energy splits into a local bulk density `f(u)` (codegen'd
+Closed CH and AC use `∂_t u_a = -K_a δF/δu_a`, with positive kinetic
+operator `K_a = −∇·(M_a∇)` for CH and `K_a = M_a` for AC. This is distinct
+from the nonpositive implicit time-step symbol `L̂(k)`. Coupled models with
+production, heat transport or external forcing need separate budgets.
+The free energy splits into a local bulk density `f(u)` (codegen'd
 from the JSON declarations; derivatives are **never hand-coded**) plus a
 gradient term `Σ_a (κ_a/2)|∇u_a|²`. The Lyapunov functional
 `F = ∫f dV + Σ_a (κ_a/2)∫|∇u_a|² dV` is evaluated **spectrally and exactly**
@@ -66,7 +67,8 @@ scheme) is available but is first order regardless of `predictor_order` (the
 backward-Euler linear term caps it) and discards its history whenever `dt` or
 the substep count changes; keep the stabilized scheme as default.
 `set_dt`/`set_substeps` exist so benchmark runners can mirror another code's
-schedule. 2/3-rule dealiasing is mandatory on the nonlinear terms.
+schedule. The default legacy two-thirds filter is not exact cubic
+dealiasing; see [FFT filter details](THEORY_FFT.md#5-dealiasing).
 
 Variable coefficients (see `THEORY_FFT.md` §2) use the reference split; the
 flux hook (`Model::has_flux`/`flux_density`) carries the conservative transport.

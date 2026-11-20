@@ -121,5 +121,32 @@ temperature, `1.14e-13` in potential and `1.71e-19` in concentration; the three
 history arrays were also compared. This coarse run is a workflow comparison,
 not a physical validation.
 
-No full 10,000-step run or separate-GPU scaling run is implied by the pilots.
-Multi-rank CUDA tests on this host share one device and are correctness checks.
+## Completed single-GPU Example 18 run
+
+```bash
+python examples/18_boundary_pore/boundary_pore.py \
+  --device cuda --preset long --out out_boundary_pore_cuda_full
+/usr/bin/python3 -E scripts/pore_joint_report.py out_boundary_pore_cuda_full --no-reflect
+```
+
+One process on one Quadro GV100 completed **10,000 steps** on `400×2400`
+at `dt=1e-8 s` to `t=1e-4 s` (exit 0). End-to-end wall time was
+**1:22:39**; the mean solver-step wall time was **0.48386 s**. Peak **Host**
+RSS was **414,848 kB** (not device memory). The output directory occupied
+about **2.6 GiB** with 41 frames, diagnostics and the final checkpoint.
+
+The real VTK reader opened **41/41** frames. In the unreflected `φ=0.5`
+contour the net y displacement was **−22.5057 µm**, relative area change
+**−0.1139%**, and final width/height **0.935206**. The diffuse centroid
+instead moved **−22.4932 µm**. The maximum absolute heat balance error was
+`2.33e-10 W/m`, and the maximum absolute potential budget error was
+`4.37e-26 mol/(m s)`. Contour selection used no fixed seed: the pore moved
+away from its original position. These quantities come from the local
+`diagnostics.csv`, `contour_summary.json` and the process timing record.
+
+The long run is a script-density demonstration, not validation against the
+reference AMR physics or a spatial refinement study. The final checkpoint
+was saved but not separately restarted for this run; restart qualification
+comes from the shorter G12 tests. There is no matched full-length Host
+timing. Multi-rank CUDA tests on this host share one device and establish
+communication correctness, not multi-GPU scaling.

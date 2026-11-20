@@ -3,9 +3,10 @@
 **Date:** 2026-11-18  
 **Source baseline inspected:** `45e4102a0ba67fa98976f286df8606ce0c6fc2d8`
 (upstream `1d78659` plus the local environment/configuration commits).  
-**Status:** proposed implementation plan, **not an implementation or a GPU
-validation report**. No acceptance check below is recorded as passed by this
-document. Recheck the baseline after pulling further changes.
+**Status:** original implementation plan with subsequent delivery notes.
+The source baseline and planned matrix below are historical. For current
+support and executed checks use the [documentation index](README.md#current-scope-and-evidence).
+G11 was skipped and homogenization remains Host-only; G13 remains unqualified.
 
 ## 0. Decision summary
 
@@ -151,9 +152,9 @@ Do not change the frozen C header. For C++ libraries, source compatibility does
 not imply binary compatibility: record new exported symbols and rebuild C++
 consumers as required; do not claim the entire C++ ABI is frozen.
 
-### 2.2 Initial support matrix
+### 2.2 Original qualification matrix
 
-At the first periodic release:
+The rows describe planned gates, not current availability:
 
 | Service | Host | CUDA |
 |---|---|---|
@@ -163,7 +164,7 @@ At the first periodic release:
 | MPI over the solver's communicator | Preserve | G7, after serial closure |
 | GP/variable mobility and handwritten models | Preserve | G8, one family at a time |
 | ABM | Preserve | G9 |
-| Thermal/mechanical cells and composite pipeline | Preserve | G11, built-in laws only |
+| Thermal/mechanical cells and composite pipeline | Preserve | G11 skipped; not implemented |
 | Mixed-BC heat/pore | Preserve | G12 separate release |
 | Python live host field view | Preserve | Refuse; explicit copies at G10 |
 | MGIS, frozen coupling ABI | Preserve where dependencies exist | Not offered |
@@ -812,6 +813,10 @@ Tasks:
 subcommunicators, explicit finalization refusals, and no implicit CuPy dependency.
 
 ### G11 — built-in homogenization and effective-properties pipeline
+
+**Skipped.** The work order below is a proposal, not an implementation or a
+qualification record. Thermal and mechanical cells and the property pipeline
+remain Host-only.
 
 Order and affected files:
 

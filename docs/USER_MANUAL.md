@@ -1,265 +1,351 @@
 # Alouette user manual
 
-**Audience:** someone who wants to build alouette, run a model, inspect output,
-restart a run, or use the Python module. For the *why* of the equations and
-schemes see [`THEORY_ALOUETTE.md`](THEORY_ALOUETTE.md) and the per-area
-`THEORY_*.md` notes; for design decisions and measured outcomes see
-`docs/README.md`. **Status:** live.
+This is the workflow reference for running Alouette. For the equations and
+discretizations, see the [theory manual](THEORY_ALOUETTE.md). For individual
+drivers, start with the [runnable examples](../examples/README.md).
 
----
+## 1. Select the workflow
 
-## 1. What you are running
-
-Alouette is a C++20 toolkit with an optional Python module. It simulates
-microstructure evolution and computes effective properties:
-
-| Workflow | Entry points | Docs |
+| Goal | Use | Do not confuse it with |
 |---|---|---|
-| Periodic phase-field evolution (CH, multi-OP AC, grand-potential, thermal, fission-gas, periodic pore) | `alouette phase_field_run`, `pore_migration_run`, `fission_gas_run`, `examples/01..17`, Python `Solver` | `README.md`, `examples/README.md`, `THEORY_PHASE_FIELD.md` |
-| Periodic homogenization (thermal/elastic cells, M6 pipeline, voxel input) | `examples/12..14`, Python `ThermalCell`, `voxel` functions | `THEORY_HOMOGENIZATION.md`, `DESIGN_VOXEL_INPUT.md` |
-| Mixed-boundary 2D heat/pore (`BoundaryPoreSolver`, `JointTest6`) | `alouette boundary_pore_run`, `examples/18_boundary_pore/boundary_pore.py`, Python `BoundaryPoreSolver` | `examples/18_boundary_pore/README.md`, `STATUS_NONPERIODIC_BC_2026-11-16.md` |
+| Evolve a periodic microstructure | `phase_field_run`, Python `Solver`, or a periodic example | A box with imposed face values |
+| Run a coupled SI fission-gas or periodic pore model | `fission_gas_run` / `pore_migration_run`, examples 15–17 | The mixed-boundary pore case; periodic thermal profiles have different boundary semantics |
+| Apply physical thermal and potential reservoirs to a pore | `boundary_pore_run` (Host) or Python Example 18 (`JointTest6`, Host or CUDA) | Periodic `PoreMigration` or an axisymmetric solver |
+| Measure effective material properties | `thermal_cell`, `mechanics_cell`, `effective_properties`, or Python `ThermalCell` | Advancing the microstructure inside the cell solve |
 
-Run everything from the repository root unless a command says otherwise.
+Use the model's units throughout. Generated examples usually use
+nondimensional parameters; the fission-gas and pore application examples
+use SI. Keep a copy of the inputs, the actual command, and the resolved
+manifest alongside data from any run you intend to reproduce.
 
-## 2. Environment and build
+## 2. Install, configure, and build
 
-Dependencies are managed by Spack; never plan on `apt`. On this host spack is at
-`~/projects/spack` and on `PATH`; elsewhere set `ALOUETTE_SPACK_ROOT`.
+Run these commands from the checkout root. Use the repository's
+[Spack environment](../spack.yaml); if `spack` is not on `PATH`, point
+`ALOUETTE_SPACK_ROOT` at the installation root for the repository scripts.
+Install dependencies from a terminal: the CUDA runfile in the supplied
+environment needs a tty. The [environment notes](../AGENTS.md) document the
+toolchain, cuFFT/Kokkos requirements, and MGIS package discovery.
 
 ```bash
-# one-time per checkout
+# One-time dependency installation:
 spack -e . install
 
-# each shell: activate env, view-first dependency paths, build-tree Python
-source ./envAlouette.sh            # or: source ./envAlouette.sh build-gpu
-
-# one-command configure wrappers (they source envAlouette.sh and run cmake)
-./configureAlouette.sh             # host build/          (ALOUETTE_WITH_GPU=OFF)
-./configureAlouette.sh build-gpu --gpu    # CUDA build build-gpu/
-./configureAlouette.sh build-mgis --mgis  # separate MGIS tree (ALOUETTE_WITH_MGIS=ON)
-# extra args after -- go to cmake; ALOUETTE_BUILD_TYPE sets the build type
-
+# Configure and build the Host tree:
+./configureAlouette.sh
+source ./envAlouette.sh build
 cmake --build build -j8
-cmake --build build --target run-ctest        # serial bulk, then MPI-labelled entries
-ctest --test-dir build -R '^m3\.' --output-on-failure   # one family
-./scripts/check_docs.sh                # Doxygen must be warning-clean
-```
-
-Build options that matter:
-
-- `ALOUETTE_WITH_GPU` (default **OFF**): CUDA build. ON requires a `+cuda`
-  Kokkos/CUDA toolchain and links `CUDA::cudart`/`CUDA::cufft`.
-- `ALOUETTE_WITH_MGIS` (default **OFF**, separate tree): MFront/MGIS adapter.
-  OFF means nothing MGIS-related exists.
-- `ALOUETTE_BUILD_PYTHON` (default **ON**): pybind11 module; needs the env
-  Python/pybind11/numpy. `-DALOUETTE_BUILD_PYTHON=OFF` is the C++-only build.
-- `ALOUETTE_CODEGEN_PYTHON`: interpreter for build-time sympy codegen.
-
-After editing any `CMakeLists.txt`, re-run the configure step before building a
-new target.
-
-## 3. CLI
-
-```bash
-./build/src/alouette --help
 ./build/src/alouette --version
-./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
-    --steps 2000 --dt 0.05 --snapshot-every 50 --out out
-./scripts/verify_vti.sh out
-paraview out/spinodal_ch.pvd
 ```
 
-Commands:
+`envAlouette.sh` sets the dependency paths, `PYTHONPATH`, and default
+`OMP_NUM_THREADS=1`; it does not compile. Source it again in every new shell.
+Use the matching environment's MPI launcher and Python. Do not mix activation
+scripts from different dependency environments in one shell.
 
-| Command | Purpose | Minimal example |
+| Build | Configuration | What to remember |
 |---|---|---|
-| `phase_field_run` | periodic generated/hand-written models from a JSON declaration | above; `--fft r2c|c2c` (default r2c), `--execution host|cuda`, `--checkpoint`, `--restart`, `--report` |
-| `fission_gas_run` | SI fission-gas driver from a params JSON | `alouette fission_gas_run --params examples/15_fission_gas/...json --steps 20 --dt ... --out out_fg` |
-| `pore_migration_run` | periodic SI pore migration | `alouette pore_migration_run --params <json> --steps N --dt dt --substeps n --out out_pm` |
-| `boundary_pore_run` | mixed-boundary 2D heat/pore | `alouette boundary_pore_run --scheme joint-test6 --nx 40 --ny 240 --lx 1e-4 --ly 6e-4 --radius 1.25e-5 --steps 5 --dt 1e-10 --out out_pore` |
+| Host | `./configureAlouette.sh` | `ALOUETTE_WITH_GPU=OFF` by default. A truly GPU-independent installation also needs CPU-only **dependencies**. |
+| CUDA | `./configureAlouette.sh build-gpu --gpu` | Selects the CUDA toolchain; build in a fresh directory when changing compilers. Use `source ./envAlouette.sh build-gpu` in the run shell. |
+| MFront/MGIS | `./configureAlouette.sh build-mgis --mgis` | Enable/install TFEL and MGIS in the dependency environment first. This is a separate Host workflow. |
+| C++ only | `./configureAlouette.sh build -- -DALOUETTE_BUILD_PYTHON=OFF` | Disables pybind11, not SymPy code generation. `ALOUETTE_CODEGEN_PYTHON` selects the interpreter used by the generator. |
 
-`boundary_pore_run` has the largest flag set: geometry (`--nx/--ny/--lx/--ly/--x0/--y0/--radius/--center-x-frac/--center-y-frac/--temp/--gradt`), run (`--steps/--dt/--snapshot-every/--out/--checkpoint/--checkpoint-every/--restart`), solver (`--scheme lagged-v1|joint-test6`, `--max-iter/--rtol/--atol`, joint `--newton-*`, `--krylov-*`, `--fgmres-cgs2`, `--line-search-max-backtracks`, `--schur-*`), initialization (`--initialization analytic` only today; `test5-precalc` refuses, `--prepare-heat 0|1`, `--initialization-frames`), and physics (`--mobility`, `--thickness`, `--rhos-tilde`). Run `alouette boundary_pore_run --help` for the exact list.
+The wrapper passes arguments after `--` to CMake. Reconfigure when adding a
+target or changing build options. `cmake --build build --target run-ctest`
+runs the two-phase suite; for a focused check use, for example,
+`ctest --test-dir build -R '^bc\.' --output-on-failure`.
 
-CLI rules: numeric flags consume the whole token and refuse trailing junk,
-overflow, NaN/Inf; usage/config errors exit `2`, a failed run exits `1`. All
-three drivers write `<out>/run_manifest.json`. Under MPI put `mpirun -np N`
-before the executable and keep `OMP_NUM_THREADS=1`; use a new `--out` directory
-per run (existing output is refused).
-
-## 4. Examples
-
-`examples/` is the readable suite; each directory has a `README.md` and usually
-a Python mirror. They are **examples, not checks**. Start with
-`examples/README.md`, then e.g.:
+## 3. First periodic run: CLI, output, restart
 
 ```bash
-./build/examples/spinodal_decomposition out_try 300
-OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/parallel_output out_np4 600
-./scripts/verify_vti.sh out_np4
-export PYTHONPATH=$PWD/build/python
-python examples/01_spinodal_decomposition/spinodal_decomposition.py
+./build/src/alouette phase_field_run --help
+./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+  --steps 100 --dt 0.05 --snapshot-every 20 --out out_ch \
+  --checkpoint out_ch/state.h5
+./scripts/verify_vti.sh out_ch
+paraview out_ch/spinodal_ch.pvd
 ```
 
-Example 18 is the mixed-boundary pore driver:
+The model file identifies a **compiled** free-energy law and can include
+run inputs such as `grid` and `initial_condition`. For 3D, use `Nz` and `Lz`
+in the grid declaration. Changing a compiled physical parameter, field list
+or energy formula requires a rebuild; it is not a run-time override. To add
+one, follow [Example 10](../examples/10_new_free_energy/README.md), validate
+the declaration with `python tools/codegen_free_energy.py path.json --check`,
+put it in `free_energies/`, and rebuild. `alouette.model_names()` lists
+compiled names from Python. The handwritten coupled models are not selected
+by adding a free-energy JSON.
+
+To continue the run, keep the model, grid and step size and give the next
+segment its own output directory:
 
 ```bash
-# Host smoke
-OMP_NUM_THREADS=1 python examples/18_boundary_pore/boundary_pore.py --out out_bp_smoke
+./build/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+  --restart out_ch/state.h5 --steps 40 --dt 0.05 \
+  --snapshot-every 20 --out out_ch_next
+```
 
-# One GPU, one process (no mpirun): select the CUDA build and --device cuda
-source envAlouette.sh build-gpu
+`--fft r2c` is the default; `--fft c2c` requests the full complex spectrum.
+`--report` displays solver buffer and transform counts. Even `--report-only`
+constructs the solver, so it is not an allocation-free memory check.
+`--snapshot-bulk-energy` adds the local bulk density to frames, not the
+gradient contribution to the total energy. The
+[workload report contract](DESIGN_WORKLOAD_REPORT.md) lists exclusions.
+
+Use the dedicated commands for SI application models:
+
+```bash
+./build/src/alouette fission_gas_run --help
+./build/src/alouette pore_migration_run --help
+./build/examples/fission_gas
+./build/examples/pore_migration
+```
+
+The commands take a model-specific `--params` JSON, not a free-energy
+declaration. The [fission-gas](../examples/15_fission_gas/README.md) and
+[periodic pore](../examples/16_pore_migration/README.md) examples explain
+the coefficients and initialization. For a CLI fixture see
+[`scripts/check_fission_gas_cli.sh`](../scripts/check_fission_gas_cli.sh) or
+[`scripts/check_pore_migration_cli.sh`](../scripts/check_pore_migration_cli.sh).
+The example timesteps and windows are purpose-specific; do not extrapolate
+a short machinery demonstration into a validated migration rate.
+
+For an explicit single-device periodic smoke run, activate `build-gpu`
+in its own shell and add `--execution cuda`:
+
+```bash
+./build-gpu/src/alouette phase_field_run --model free_energies/spinodal_ch.json \
+  --execution cuda --steps 20 --dt 0.05 --snapshot-every 10 --out out_ch_cuda
+```
+
+For published cross-code cases rather than workflow examples, see the
+[benchmarks](../benchmarks/README.md) and their comparison criteria.
+
+## 4. Python: shapes, ownership, and stepping
+
+Use the Python interpreter from the environment that built the extension.
+Run this example serially, or save it and launch the same script on each
+rank with MPI:
+
+```python
+import alouette
+import numpy as np
+
+def run():
+    model = alouette.Model("spinodal_ch")
+    grid = alouette.Grid(nx=64, ny=64, lx=2*np.pi, ly=2*np.pi)
+    solver = alouette.Solver(grid, model, dt=0.05)
+    axis = np.arange(64) * (2*np.pi / 64)
+    # First index below is y, last index is x.
+    c = 0.25 + 0.02 * np.cos(axis[:, None]) * np.cos(2*axis[None, :])
+    solver.set_field(0, c[None, :, :])
+    out = alouette.OutputSeries("out_py_ch", "spinodal", solver)
+    out.add("phi", 0)
+    out.write(solver.time())
+    for _ in range(20):
+        solver.step()
+    energy = solver.lyapunov()  # collective, including on non-root ranks
+    if alouette.rank() == 0:
+        print(solver.time(), energy)
+    out.write(solver.time())
+
+alouette.init()
+run()  # release writer, solver, and views before finalization
+alouette.finalize()
+```
+
+| API | Data contract |
+|---|---|
+| Periodic `set_field(a, array)` | Same global `(Nz, Ny, Nx)` array on every rank; `Nz=1` in 2D |
+| Periodic `set_field_local(a, array)` | Local `(lnz, lny, lnx)` only; calculate coordinates using `local_x0()`, `local_y0()`, `local_z0()` |
+| Periodic `field(a)` / `snapshot(a)` | `field` is a live local **Host** view and refuses CUDA; `snapshot` is an owned local copy |
+| Mixed-boundary `set_initial_state_local(phi,T,psi)` | Local `(1, local_ny, nx)` arrays, evaluated at cell centres with `grid.local_y0` |
+| Mixed-boundary `field(name)` / `snapshot_local()` | Owned copies on both backends. The latter includes histories and time. Restore reconstructs concentration. |
+| `gather(...)` | Explicit global array on rank zero, `None` elsewhere; collective and requires global memory on root |
+
+Use `OutputSeries.add_derived("mu", model)` when the **model supplies**
+that derived field (for instance `gp_fixture`). Derived arrays are recomputed
+when the frame is written; a caller-owned buffer updated on a different
+schedule can silently show stale values. `BoundaryPoreOutput` is the
+mixed-boundary writer and registers `phi`, `T`, `psi`, and `rho`.
+
+`alouette.init()` initializes MPI and Kokkos; do not wrap it in a root-only
+guard. If mpi4py already owns MPI, Alouette borrows it. `finalize()` refuses
+while runtime-owning objects or their views remain alive; an owned teardown
+cannot be followed by another initialization in the same process. See
+[Example 11](../examples/11_python_bindings/README.md).
+
+The periodic `Solver` defaults to `scheme="stabilized"` and `device="host"`;
+`scheme="abm"` opts into ABM. A checkpoint records scheme and filter. Python
+`load_checkpoint` returns stored integration settings and flags for any
+permitted change. `allow_timestep_change`, `allow_history_reset`, and
+`allow_unverified_integration` are separate permissions; none bypasses
+physics, scheme, or filter verification. ABM restart resets omitted history,
+so identical primary fields at the restart boundary do not establish an
+identical ABM continuation. See [checkpoint identity](DESIGN_PHYSICS_IDENTITY.md).
+
+## 5. Mixed-boundary workflow
+
+### Python Example 18 (Host and CUDA)
+
+```bash
+source ./envAlouette.sh build
+python examples/18_boundary_pore/boundary_pore.py --out out_bp_smoke
+```
+
+The default `40×240`, five-step case checks the workflow, not spatial
+convergence. The long preset selects `400×2400`, `dt=1e-8 s`, 10,000 steps,
+frames every 250 and checkpoints every 1000. It is a 25 µm-diameter **full**
+pore in a 100×600 µm Cartesian rectangle with fixed 2030/1970 K ends.
+The initial analytic temperature is followed by a steady fixed-phase
+heat initialization. This changes temperature and potential but does not
+advance time or perform phase relaxation.
+
+On one GPU, launch one process (no `mpirun`):
+
+```bash
+source ./envAlouette.sh build-gpu
 OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
   python examples/18_boundary_pore/boundary_pore.py \
   --device cuda --preset long --steps 20 --out out_bp_cuda_pilot
 ```
 
-`--preset long` is `400×2400`, `dt=1e-8 s`, 10,000 steps to `1e-4 s`, frames
-every 250, checkpoints every 1000. On the measured GV100 pilot this cost about
-`0.484 s/step`; remove `--steps 20` for the full run. `--device host` is the
-default; `--cuda-allow-shared` is only for multi-rank tests on one GPU.
+After checking the pilot, use a new directory and omit `--steps 20` to run
+the full preset. The [measured full run](evidence/gpu_2026-11-18/G12_PROGRESS.md)
+is a reference for approximate disk use and elapsed time on the GV100, not
+a guarantee on other hardware. For a custom script use `BoundaryGrid`,
+`BoundaryPoreStepParams` with `scheme=BoundaryPoreScheme.JointTest6`, and
+`BoundaryPoreSolver(grid, model, params, device="cuda")`. Use `prepare_heat()`
+only for fresh initial state when that preparation is wanted.
 
-## 5. Python module
-
-Use the spack-env Python and the built module:
-
-```bash
-export PYTHONPATH=$PWD/build/python
-OMP_NUM_THREADS=1 python examples/11_python_bindings/run.py
-```
-
-Core pattern:
-
-```python
-import alouette, numpy as np
-alouette.init()                                   # MPI (no-op if mpi4py owns it), then Kokkos
-model  = alouette.Model("spinodal_ch")            # generated registry; or ThermalPhaseField/FissionGas/PoreMigration
-grid   = alouette.Grid(nx=64, ny=64, lx=2*np.pi, ly=2*np.pi)
-solver = alouette.Solver(grid, model, dt=0.05)    # scheme="stabilized" default; device="host" default
-solver.set_field(0, np.full((1, 64, 64), 0.3))    # GLOBAL (Nz, Ny, Nx), same array on every rank
-view   = solver.field(0)                          # live view on Host; owned snapshot on CUDA
-for _ in range(100): solver.step()
-print(solver.lyapunov())                          # collective
-out = alouette.OutputSeries("out_py", "run", solver)
-out.add("phi", 0).add_derived("mu", model)        # model-derived arrays refresh per frame
-out.write(solver.time())
-del out, solver, model, grid
-alouette.finalize()                               # strict: refuses while objects are alive
-```
-
-Rules that cost time when missed:
-
-- **SPMD exactly like the C++ tests.** `mpirun -x OMP_NUM_THREADS=1 -np 4 python
-  script.py` runs one interpreter per rank; `step`, `lyapunov`, `gather`,
-  `write`, `save_checkpoint` are collective. Branch only around the *use* of
-  results, never around the calls.
-- **One periodic array convention `(Nz, Ny, Nx)`** for `field()` views,
-  `set_field`, `gather`, and checkpoints; 2D is `Nz=1`. `gather` returns the
-  global array on rank 0 and `None` elsewhere; `set_field_local` takes this
-  rank's slab.
-- The **boundary pore** path is different on purpose: arrays are LOCAL
-  `(1, local_ny, nx)`, `field(name)`/`snapshot_local()` are owned copies, and
-  `set_initial_state_local`/`restore_state_local`/`prepare_heat`/
-  `save_checkpoint`/`load_checkpoint` are collective. Use
-  `alouette.BoundaryGrid(nx, ny, lx, ly[, x0, y0])`,
-  `alouette.BoundaryPoreStepParams`,
-  `alouette.BoundaryPoreSolver(grid, model, params[, device="cuda"])`.
-- CUDA from Python: `alouette.cuda_available()`/`cuda_capabilities()` are
-  query-only; call `alouette.configure_cuda(allow_shared=...)` after MPI is up
-  and **before** `alouette.init()` for explicit placement; then pass
-  `device="cuda"` to `Solver`/`BoundaryPoreSolver`. On CUDA there is no live
-  numpy view of a periodic solver field: use `snapshot(a)`; boundary-pore
-  `field()` is always an owned copy.
-- Never hand Python a raw device pointer; use the bound accessors.
-
-## 6. Inputs
-
-- **Free energies:** drop a JSON in `free_energies/` and rebuild; CMake globs
-  the directory and regenerates the model registry. Validate without building
-  with `python3 tools/codegen_free_energy.py free_energies/<name>.json --check`.
-  The codegen output is pinned by sha256
-  (`scripts/check_codegen_baseline.sh`); an intended change re-records the
-  baseline with `--update` and says why in the commit.
-- **Params JSON:** `fission_gas_run` and `pore_migration_run` take a params
-  JSON; see `examples/15_fission_gas` and `examples/16_pore_migration` for
-  complete, provenance-labelled files.
-- **Voxel microstructures:** `read_structure` (VTK legacy, Mérope semantics)
-  and `read_png_gray` (grayscale label image), `PhaseMap`, then
-  `ThermalCell`/cell solvers. Formats and refusals are specified in
-  `DESIGN_VOXEL_INPUT.md`.
-
-## 7. Outputs, inspection, restart
-
-Each run writes an `out_*` directory (gitignored; never overwrite):
-
-- `.vti` serial or `.pvti` mosaic + per-rank `.vti` pieces, plus one `.pvd`
-  collector. ASCII `.vti` only; `.pvti` pieces share one point layer.
-- fields registered with `OutputSeries::add` / `add_derived`; the boundary
-  drivers write `phi/T/psi/rho` frames.
-- `diagnostics.csv` for the pore drivers (time, centroid, area, residuals,
-  latent heat, heat balance, potential budget, Newton/FGMRES counts, step wall).
-- `run_manifest.json` (resolved settings; not a reproducible-build
-  certificate), and for boundary initialization `initialization.json`.
-- `checkpoint.h5`: one parallel-HDF5 file. Boundary-pore checkpoints carry all
-  seven fields plus time and a full physics/control fingerprint; loads are
-  transactional and refuse mismatched identity before mutating state.
-
-Inspect:
+### Host CLI: explicit geometry and numerics
 
 ```bash
-./scripts/verify_vti.sh out                 # the REAL VTK reader, not a text scan
-paraview out/spinodal_ch.pvd
-scripts/pore_joint_report.py out_boundary_pore --no-reflect   # full-pore contour metrics
-scripts/compare_pore_joint_checkpoints.py a/checkpoint.h5 b/checkpoint.h5
-h5dump -H out/state.h5                       # spack env ships h5dump
+./build/src/alouette boundary_pore_run --scheme joint-test6 \
+  --nx 40 --ny 240 --lx 1e-4 --ly 6e-4 --radius 1.25e-5 \
+  --center-x-frac 0.5 --center-y-frac 0.8333333333333333 \
+  --temp 2000 --gradt 1e5 --rhos-tilde 5e-6 \
+  --prepare-heat 1 --newton-atol 1e-16 --steps 5 --dt 1e-10 \
+  --out out_boundary_host --checkpoint out_boundary_host/checkpoint.h5
 ```
 
-Restart requires matching model/physics/scheme/timestep identity unless an
-explicit `--restart-allow-*` permission applies; ABM history reset is a separate
-acknowledged policy. Boundary-pore restart: use the same grid/model/controls
-and a **new** output directory; never repeat `--prepare-heat` on restart.
+Lengths are in metres. The CLI takes **radius**, Example 18 **diameter**.
+`--temp` refers to the box midpoint; `--gradt` sets the two ends to
+`temp ± gradt Ly/2`. The defaults of the Host CLI are a right-wall **half-pore**
+(`--center-x-frac 1`), the legacy `lagged-v1` schedule, and no heat
+preparation. In joint mode, omitting `--rhos-tilde` uses the solid density,
+not Example 18's script-density value. Omitted joint phase mobility is
+computed from density and thickness. Do not compare the default CLI and
+Example 18 as if they had identical inputs.
 
-## 8. Parallel and GPU notes
+Use `--initialization-frames 1` with a fresh run to inspect preparation
+stages. `test5-precalc` is currently refused. `--max-iter`, `--rtol`, `--atol`
+control PCG; `--newton-*` and `--krylov-*` control the joint solve. Scalar
+stabilization and `--potential-theta` concern the legacy path. Keep the
+default two-pass MGS and Jacobi inner Schur solve for baseline comparisons;
+`--fgmres-cgs2 1` and `--schur-pc spectral` are study options, not guaranteed
+speedups. See the [mixed-boundary equations](THEORY_ALOUETTE.md#6-mixed-boundary-pore-evolution).
 
-- Periodic 2D rank ceiling: `np <= min(Nx, Ny)`; 3D is `np <= min(Ny·Nz,
-  Nx·Nz, Nx·Ny)` (heFFTe reshape bound; `docs/HEFFTE_LIMITATION.md`). Never let
-  a decomposition create an empty pencil.
-- Always `OMP_NUM_THREADS=1` under `mpirun`; Kokkos' OpenMP backend otherwise
-  spawns `nproc` threads in every rank.
-- The distributed writers need a one-axis split for `.pvti`; a two-axis 3D
-  decomposition currently refuses rather than writing a mosaic with a hole.
-- CUDA: build `build-gpu` with `ALOUETTE_WITH_GPU=ON`, select explicitly
-  (`--execution cuda` / `device="cuda"`), keep Host as default. Qualified
-  surfaces on one GV100 are the periodic G8–G10 families and the
-  mixed-boundary `JointTest6`/Example 18 G12 path (see
-  `docs/evidence/gpu_2026-11-18/`). Multi-rank on one GPU is a shared-device
-  correctness mode only. MGIS rejects CUDA. No multi-GPU/inter-node claim.
-
-## 9. Tests and developer checks
+### Resume and analyze
 
 ```bash
-cmake --build build --target run-ctest                 # default two-phase suite
-ctest --test-dir build -R '^bc\.' --output-on-failure  # focused family
-ctest --test-dir build-gpu -R '^gpu\.bc_' --output-on-failure
-./scripts/check_docs.sh                                # Doxygen warning-clean
-git diff --check && git ls-files '*.cpp' '*.hpp'       # must be empty
-python3 tools/codegen_free_energy.py free_energies/<name>.json --check
+# Same long-preset inputs and timestep, with a new output directory.
+python examples/18_boundary_pore/boundary_pore.py \
+  --device cuda --preset long --steps 250 \
+  --restart out_bp_cuda_pilot/checkpoint.h5 --out out_bp_cuda_next
+./scripts/verify_vti.sh out_bp_cuda_next
+/usr/bin/python3 -E scripts/pore_joint_report.py out_bp_cuda_next --no-reflect
 ```
 
-MPI-labelled ctest entries run sequentially by default in `run-ctest`; adding an
-MPI test means adding `LABELS mpi`. GPU entries use `RESOURCE_LOCK alouette_gpu`
-and must not run concurrently with other GPU jobs. Examples have
-`examples.python_smoke` as a rot alarm, not a physics check.
+`--steps` means additional accepted steps, not an absolute target. Keep grid,
+material and step controls matching the checkpoint fingerprint. Restart
+loads past temperatures and potentials; it does not repeat initialization.
+Displacement in `diagnostics.csv` is relative to the start of each segment,
+so join runs using their absolute centroid and time. Do not use a periodic
+checkpoint for this solver.
 
-## 10. Troubleshooting
+The contour command uses a Python installation with VTK, NumPy and
+Matplotlib. On this machine that is `/usr/bin/python3`; `-E` keeps it from
+loading the activated Spack Python's packages via `PYTHONPATH`.
+`--no-reflect` is for full pores. The default contour reflection is for
+a wall-attached half-pore. With one closed contour per frame, omit `--seed`;
+a fixed seed can stop selecting a translated pore once it leaves the loop.
+Compare like diagnostics: threshold-cell area is not contour area, and a
+diffuse-weight centroid is not a contour centroid.
 
-| Symptom | Likely cause / fix |
+## 6. Homogenization and voxel data
+
+```bash
+./build/examples/thermal_cell
+./build/examples/mechanics_cell
+./build/examples/effective_properties --help
+```
+
+1. For [thermal homogenization](../examples/12_thermal_cell/README.md), supply
+   a periodic voxel cell or use the built-in fixture. Mérope VTK legacy and
+   grayscale PNG inputs carry **phase IDs**, not conductivities. Map each ID
+   with `PhaseMap` to its conductivity; check dimensions, spacing and phase
+   fractions before solving. The Python thermal binding exposes
+   `read_structure`, `read_png_gray`, and `ThermalCell`.
+2. Sweep unit loads and record one effective-tensor **column per load**. Report
+   the residual and iteration count for each column. Compare an aligned
+   laminate to arithmetic (parallel) and harmonic (normal) limits.
+3. Use the [C++ mechanics example](../examples/13_mechanics_cell/README.md)
+   for elastic response. Optional MFront/MGIS laws require the MGIS Host tree;
+   the elastic cell does not have a matching Python binding.
+4. Use [Example 14](../examples/14_effective_properties/README.md) to map phase
+   snapshots to properties either in-process or from checkpoints. Give the
+   map the actual coexistence values of your model. A phase field ranging
+   between `−1` and `+1` is not a `[0,1]` fraction.
+
+See [voxel input](DESIGN_VOXEL_INPUT.md) and
+[homogenization theory](THEORY_HOMOGENIZATION.md) for formats, load conventions,
+and limitations of the cell solvers. Homogenization is Host-only.
+
+## 7. MPI, CUDA and output conventions
+
+- **MPI:** Start with `OMP_NUM_THREADS=1 mpirun -np 4 ...`. Every rank makes
+  the collective calls (`step`, `gather`, `lyapunov`, checkpoint I/O, frame
+  writes). Guard printing and the use of results—not the calls themselves.
+- **Periodic rank limit:** Set `X=Nx` for `c2c`, `X=floor(Nx/2)+1` for `r2c`.
+  The reshape bound is `np ≤ min(Ny*Nz, X*Nz, X*Ny)`; in 2D this is
+  `min(Ny,X)`. Mixed-boundary grids instead require `np ≤ min(nx,ny)`.
+  These are legal-layout constraints, not recommended job sizes.
+- **Periodic CUDA:** Use `Solver(..., device="cuda")` for qualified models, or
+  `--execution cuda` with `phase_field_run` for qualified generated models.
+  The dedicated fission-gas, periodic pore and boundary-pore CLI commands do
+  not expose a CUDA execution flag. `cuda_capabilities()` queries availability
+  without selecting a GPU. For explicit distributed Python placement, bring
+  up MPI (e.g. through mpi4py), call `configure_cuda(...)` collectively,
+  then call `alouette.init()`.
+- **Distributed CUDA:** Shared-device multi-rank runs are correctness checks.
+  For periodic heFFTe transposes, the default MPI policy stages through Host;
+  `transport="aware"` (CLI `--cuda-transport aware`) needs CUDA-aware MPI.
+  The mixed-boundary GPU transform transposes require CUDA-aware MPI; their
+  physical face exchanges stage rows. Do not infer multi-GPU scaling.
+- **Files:** Use a fresh output directory; not all frontends protect existing
+  files. `.pvd` indexes the time series; `.vti` stores serial frames and
+  `.pvti` indexes distributed pieces. Supported one- and two-axis pieces
+  overlap on boundary layers; use the VTK reader instead of concatenating
+  arrays and double-counting cells. HDF5 is for restart, VTK for analysis.
+- **Provenance:** `run_manifest.json`, where emitted, records resolved
+  inputs, not a reproducible-build certificate. The boundary CLI also
+  writes `initialization.json`; Example 18 records solver-step wall times
+  separately from initialization, diagnostics, and output.
+
+## 8. Troubleshooting and checking results
+
+| Symptom | First check |
 |---|---|
-| Hang under `mpirun` | A rank-local throw before a collective, or a collective called inside `if (rank==0)`. Use `core::collective_failure`/`collective_guard`; every rank must call collectives. |
-| Slow/oversubscribed MPI run | Forgot `OMP_NUM_THREADS=1`; Kokkos spawns threads per rank. |
-| `np` refusal | Periodic 2D `np<=min(Nx,Ny)`; boundary grid `np<=min(nx,ny)`; empty pencils are not transformable. |
-| Unknown model / CLI flag | Model registry is generated from `free_energies/`; run `alouette --help`; numeric flags refuse trailing junk. |
-| Output directory refused | Examples never overwrite; choose a new `--out`. |
-| Restart refused | Fingerprint mismatch (model, grid, dt, scheme, controls). Boundary checkpoints also carry all histories; pre-Schur files only load with the documented original settings. |
-| CUDA refused | Build is `ALOUETTE_WITH_GPU=OFF`, no device, or the surface is not in the qualified list; check `alouette.cuda_capabilities()` / build configuration. |
-| VTK reader rejects output | Always verify with `scripts/verify_vti.sh`; `.pvti` pieces must share one layer and use bare relative filenames. |
-| Codegen changed unexpectedly | `codegen.baseline_identical` failed; an intended change must re-record `tests/reference/codegen_baseline.txt` with `--update` and a reason in the commit. |
+| `import alouette` fails or loads an old build | Source `envAlouette.sh` with the intended tree; check `python -c 'import alouette; print(alouette.__file__)'`. |
+| CUDA refused | Check the build and device visibility, then the model and frontend support in the [GPU design](DESIGN_M7_GPU.md). |
+| MPI hangs or every process reports rank zero | Check launcher/library consistency and whether all ranks enter the same collective calls. |
+| VTK loads pieces but the image has seams | Open the `.pvti` or `.pvd` collector and use `scripts/verify_vti.sh`; confirm coverage and shared layers. |
+| Restart refused | Compare resolved physics, grid, scheme/filter, and timestep; do not edit the fingerprint to force acceptance. |
+| Newton/PCG fails or the field becomes nonfinite | Keep the last accepted checkpoint and log. Reproduce on a short segment and check initial state, physical coefficients, mesh/step resolution and true residual before changing tolerances. |
+| Unexpected movement or effective property | Check SI vs nondimensional inputs, initial/boundary coordinates, phase-ID mapping and observable definitions. Repeat a refinement comparison at the same physical time. |
+
+Start with a small check before a long run, inspect model-appropriate
+balances, and compare solver time separately from end-to-end time. Open the
+[verification and evidence index](README.md) before citing a performance or
+physical validation claim.

@@ -57,11 +57,10 @@ snapshots, ParaView frames and checkpoints explicitly stage to host. With MPI,
 the transform transposes require CUDA-aware MPI. `--cuda-allow-shared` is for
 testing several ranks on one GPU, not a performance recommendation.
 
-On one GV100 the 400×2400 run reached step 250 in **2 min 8 s** end to end,
-averaging **0.484 s per solver step**. At that rate, the full 10,000-step case
-would take about **81 minutes plus output**, provided the iteration cost stays
-similar. Remove `--steps 20` to request the full run. See the
-[matched Host/CUDA pilot and qualification](../../docs/evidence/gpu_2026-11-18/G12_PROGRESS.md).
+Remove `--steps 20` to request the full run. On one GV100, the full
+400×2400, 10,000-step preset completed in **1:22:39** with 41 readable
+frames. See the [G12 run record and matched short pilot](../../docs/evidence/gpu_2026-11-18/G12_PROGRESS.md)
+for measurements and their limits. There is no matched full-length Host timing.
 
 ## Overnight configuration (Host)
 

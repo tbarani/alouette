@@ -26,7 +26,7 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
 - `models/`: generated models from `free_energies/*.json` via sympy
   (`tools/codegen_free_energy.py`, output pinned by sha256 in
   `tests/reference/codegen_baseline.txt`), plus hand-written `Model` subclasses
-  for new KINDS of PDE (`ThermalPhaseField`, `FissionGas`). Adding a free energy
+  for new kinds of PDE (`ThermalPhaseField`, `FissionGas`, `PoreMigration`). Adding a free energy
   is adding a JSON; adding a kind of PDE is a new class behind the interface.
   Never touch the integrator or the FFT layer to add a model.
 - `homogenization/`: `thermal/` (M4), `mechanics/` (M5), `composite/` (M6,
@@ -36,10 +36,14 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   dealiasing, source, exact spectral Lyapunov; step driver
   `forward_state → compute_nhat → apply_update → inverse_state` with
   `apply_update` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
-  scheme, overrides only `apply_update`).
+  scheme). The separate `BoundaryPoreSolver` uses physical finite-volume faces
+  and a heat solver in `src/thermal/`, not periodic Fourier differentiation.
+- CUDA paths are opt-in and use typed device storage, device kernels and FFT
+  plans. Periodic and mixed-boundary paths have separate operator assembly
+  and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).
 - `io/`: hand-written ParaView `.vti`/`.pvti`/`.pvd` (ASCII only, measured
-  against the real VTK 9.2 reader; `.pvti` pieces share one point layer; a
-  two-axis decomposition is refused), HDF5 checkpoint/restart (one parallel
+  against the real VTK reader; supported one- and two-axis `.pvti` pieces
+  share a point layer along split axes), HDF5 checkpoint/restart (one parallel
   HDF5 file, global `(nz,ny,nx)` datasets, transactional validation on read),
   voxel/PNG input. The user-facing post-processing API is `OutputSeries`
   (`add`/`add_derived`: the series owns the buffer and refills it in `write()`,
@@ -48,7 +52,7 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   pybind11, no `pybind11.h` outside `src/python/`, no Heffte in the module),
   `coupling/` (the frozen C ABI v2 for the SLOTH/guepier FE² coupling).
 
-3D is the general case; 2D is `Nz = 1` and stays bit-identical.
+For the periodic solver, 2D uses `Nz = 1`. The mixed-boundary grid is 2D only.
 
 ## 2. File and license conventions (enforced before any commit)
 
@@ -74,20 +78,17 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
 
 ## 3. Build and test
 
-- One-time per shell: spack env activation (`envAlouette.sh [build-dir]` at the
-  repo root does spack activation + view-first `CMAKE_PREFIX_PATH` + `PYTHONPATH`
-  + `OMP_NUM_THREADS=1` default; `ALOUETTE_SPACK_ROOT` if spack is not on PATH).
-- `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8`,
-  then `cmake --build build --target run-ctest` (the two-phase default: serial
-  bulk 4-at-a-time, then `mpi`-labelled entries sequentially; adding an MPI
-  test means adding `LABELS mpi`). `OMP_NUM_THREADS=1` for the whole suite.
-- MGIS variant: separate tree `build-mgis` with `-DALOUETTE_WITH_MGIS=ON`.
+- Follow the [build recipes](USER_MANUAL.md#2-install-configure-and-build).
+  `run-ctest` runs the non-MPI phase in parallel, then the MPI phase
+  sequentially by default. Adding an MPI test means adding `LABELS mpi`.
+  Use `OMP_NUM_THREADS=1` for the whole suite.
 - Free-energy codegen runs at build time (py-sympy); output pinned by sha256
   (`scripts/check_codegen_baseline.sh`; an intended change re-records with
   `--update` and says why in the commit).
-- Examples live in `examples/` (built by default, not checks), each with a
-  Python mirror; `examples.python_smoke` rot-checks the mirrors.
-- Current counts (2026-11-09): default tree 188/188, MGIS tree 194/194.
+- Examples live in `examples/`; some are Python-only or C++-only.
+  `examples.python_smoke` exercises the registered Python workflows.
+  Use `ctest --test-dir build -N` for the configured inventory; historical
+  pass counts belong in dated evidence, not in setup instructions.
 
 ## 4. Verification philosophy (the checks)
 
@@ -105,8 +106,8 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   catch. Compare like functionals.
 - Verify VTK output with the real reader (`scripts/verify_vti.sh`, itself
   self-tested), voxel/PNG fixtures against the real VTK reader and PIL.
-- Never claim the ≥1024-rank check or GPU support (no GPU, 4 physical cores
-  here). Record untested surface as `untested` with its reason, never as passed.
+- Name the backend, solver, configuration and check supporting a claim.
+  Multi-GPU scaling and ≥1024-rank weak scaling remain unestablished.
 
 ## 5. I/O, checkpoint, Python, coupling in one paragraph each
 

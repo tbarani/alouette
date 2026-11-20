@@ -114,10 +114,11 @@ diagonal `i k_c` symbols, so dealiasing each flux component before the
 which is what makes the flux-divergence form *structurally* conservative (the
 `k = 0` coefficient of a divergence is zero for any aliasing).
 
-**Scope of the rule** (A08 of the 2026-11-09 audit). The 2/3 rule is exact for
-a *quadratic* product: two retained modes reach at most `2N/3`, whose alias
-sits at `N/3`, outside the retained band. The `a(u) grad v` flux products are
-quadratic when `a` is linear, so they are covered exactly. The rule is **not**
+**Scope of the rule** (A08 of the 2026-11-09 audit). With both operands
+strictly within `|m| < N/3`, quadratic products cannot alias back into that
+strict band. The legacy mask retains equality when `N` is divisible by
+three, so `N/3 + N/3` can alias to `−N/3`. Filtering a product also cannot
+undo aliases already created by unfiltered operands. The rule is **not**
 exact Galerkin truncation for a cubic or non-polynomial nonlinearity. Three
 retained modes reach `N`, and the sample-level alias folds back into the
 retained band: on `N = 24`, `u = cos(7x)` puts `(1/4) cos(21x)` into a cubic
