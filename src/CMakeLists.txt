@@ -14,6 +14,7 @@ add_library(alouette_core
   core/Collective.cxx
   core/BoundaryGrid.cxx
   homogenization/thermal/GreenOperator.cxx
+  homogenization/CellFft.cxx
   homogenization/thermal/ThermalCell.cxx
   homogenization/mechanics/GreenOperator.cxx
   homogenization/mechanics/MechanicsCell.cxx

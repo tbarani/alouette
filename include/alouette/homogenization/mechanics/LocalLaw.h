@@ -9,6 +9,7 @@
 #pragma once
 
 #include "alouette/core/Field.h"
+#include "alouette/core/Execution.h"
 
 #include <stdexcept>
 #include <vector>
@@ -35,6 +36,13 @@ inline constexpr int kStrainComponents = 6;
 class LocalLaw {
  public:
   virtual ~LocalLaw() = default;
+
+  /// \brief Whether stress can execute with the requested buffer residency.
+  /// \param execution Requested execution kind.
+  /// \return By default, Host only (including MGIS).
+  virtual bool supports_execution(ExecutionKind execution) const noexcept {
+    return execution == ExecutionKind::Host;
+  }
 
   /**
    * \brief Evaluate the stress on the whole local slab.

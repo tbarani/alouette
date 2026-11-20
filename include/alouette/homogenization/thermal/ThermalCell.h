@@ -9,6 +9,7 @@
 #pragma once
 
 #include "alouette/core/Anderson.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
@@ -19,6 +20,7 @@
 #include <vector>
 
 namespace alouette {
+namespace detail { class CellFft; }
 namespace homogenization {
 namespace thermal {
 
@@ -65,6 +67,8 @@ class ThermalCell {
    *                       It changes only the transform and the spectral
    *                       buffer sizing; the fixed point, the operator and
    *                       the physics are identical.
+   * \param execution      Host by default; CUDA keeps the iterate and Anderson history on device.
+   * \param transport      Distributed CUDA transpose transport.
    * \throws std::invalid_argument On non-positive extents, on a non-finite
    *         explicit lambda_ref, on a lambda_voxels voxel that is not
    *         positive and finite, or on a multi-axis decomposition (v1). The
@@ -84,7 +88,15 @@ class ThermalCell {
               FaceRule face_rule = FaceRule::HarmonicMean,
               double lambda_ref = std::numeric_limits<double>::quiet_NaN(),
               bool use_anderson = true,
-              FftKind fft_kind = FftKind::R2C);
+              FftKind fft_kind = FftKind::R2C,
+              ExecutionKind execution = ExecutionKind::Host,
+              CudaTransport transport = CudaTransport::Staged);
+  ~ThermalCell();
+  /// Transfer ownership of the cell workspace.
+  ThermalCell(ThermalCell&&) noexcept;
+  /// \brief Replace the workspace by moving another cell.
+  /// \return This cell.
+  ThermalCell& operator=(ThermalCell&&) noexcept;
 
   /// The dimensionality (2 or 3).
   int d() const;
@@ -128,7 +140,7 @@ class ThermalCell {
    * unchanged (the 2026-11-09 audit, A01).
    *
    * \param max_iter  Maximum outer iterations.
-   * \param eta_tol   Convergence tolerance on the monitor eta (dimensionless;
+   * \param eta_tol   Convergence tolerance on the monitor eta (inverse length;
    *                  see the design note's section 3(c)).
    * \return true if the monitor reached eta_tol within max_iter, from a
    *         projected iterate.
@@ -218,7 +230,7 @@ class ThermalCell {
   int my_rank_;
   int split_axis_;  // 0, 1, 2 for single-axis split; -1 for np=1
 
-  std::unique_ptr<FftBackend> fft_;
+  std::unique_ptr<detail::CellFft> fft_;
 
   // The Green operator (owns the d^2 symbol fields and d residual fields).
   std::unique_ptr<GreenOperator> green_op_;
@@ -271,10 +283,12 @@ class ThermalCell {
   // Helpers.
   void exchange_halo();                                   // construction-time
   void compute_face_conductances();                       // construction-time
+  void compute_cuda_faces(const Field<double>& voxels);    // construction-time
   void assemble_polarisation();                           // per-iteration
   void apply_operator_with_E_mode();                      // per-iteration
   void run_fft_pair();                                    // per-iteration
   void compute_lambda_star_and_mean_current();            // post-solve
+  std::array<double, 3> mean_currents() const;
 };
 
 }  // namespace thermal

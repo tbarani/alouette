@@ -300,7 +300,27 @@ diffuse-weight centroid is not a contour centroid.
 
 See [voxel input](DESIGN_VOXEL_INPUT.md) and
 [homogenization theory](THEORY_HOMOGENIZATION.md) for formats, load conventions,
-and limitations of the cell solvers. Homogenization is Host-only.
+and limitations of the cell solvers.
+
+For a short CUDA property-tracking run, activate `build-gpu` and use:
+
+```bash
+./build-gpu/examples/effective_properties --execution cuda --steps 4 \
+  --snapshot-every 2 --checkpoint-every 4 --out out_props_cuda
+./scripts/verify_vti.sh out_props_cuda
+./build-gpu/examples/effective_properties --execution cuda \
+  --from-checkpoint out_props_cuda/effective_properties_000004.h5
+```
+
+In C++, pass trailing `ExecutionKind::Cuda` after the FFT kind when
+constructing `ThermalCell`, `MechanicsCell` or `PhaseFieldMap`. For a CUDA
+map, pass a CUDA phase field and use the returned CUDA property field
+directly in the cell. `LaminateLaw` follows the geometry's residency;
+it must match the mechanics cell. `gradient()` and `strain()` return
+CUDA fields with explicit `Field::read_host()`/`copy_from()` access, not
+Host pointers. The Python `ThermalCell`, MGIS laws and `solve_newton()`
+remain Host-only. The C++ thermal face precompute still requires one
+split axis at most. See the [G11 test scope](evidence/gpu_2026-11-18/G11_PROGRESS.md).
 
 ## 7. MPI, CUDA and output conventions
 

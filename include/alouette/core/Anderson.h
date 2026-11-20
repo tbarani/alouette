@@ -21,9 +21,8 @@ namespace core {
  * A physics-agnostic fixed-point accelerator: the driver supplies the
  * iterate, its image under the fixed-point map, and the residual, and this
  * class owns the history and the small constrained least-squares solve.
- * The rationale (the reduction budget, the KKT solve, the stagnation
- * policy) is in the file header above; the per-method contracts are on
- * the methods.
+ * The history stays in the selected residency. The small globally reduced
+ * Gram matrix and constrained least-squares solve stay on the host.
  */
 class Anderson {
  public:
@@ -37,10 +36,12 @@ class Anderson {
    * \param mpi_comm  The MPI communicator (opaque void*, reinterpreted to
    *                  MPI_Comm in the .cxx -- the sanctioned boundary that
    *                  keeps mpi.h out of public headers).
+   * \param residency Storage for the history and all step operands.
    * \throws std::invalid_argument On non-positive extents, on d < 1, on
-   *         m_history < 1, or on a null communicator.
+   *         m_history < 1 or its square exceeding an MPI count, or on a null communicator.
    */
-  Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm);
+  Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm,
+           FieldResidency residency = FieldResidency::Host);
 
   /**
    * \brief The AA(m) parameter.
@@ -75,7 +76,8 @@ class Anderson {
    * `g_of_x` holds the proposed next iterate g(x^k) (same layout), and
    * `residual` holds the newest fixed-point residual f^k = g(x^k) - x^k.
    * On exit, `iterate` holds the mixed next iterate x^{k+1}: if the history
-   * is full, the constrained LS combination; if not, simply g(x^k).
+    * has at least two usable entries, the constrained LS combination;
+    * otherwise, simply g(x^k).
    *
    * The history buffers are updated from copies of g_of_x and residual.
    *
@@ -87,7 +89,8 @@ class Anderson {
    * \return The squared L2 norm of the supplied residual, globally reduced
    *         (house rule 8). The driver uses this for stagnation detection
    *         and as the convergence monitor's raw value.
-   * \throws std::invalid_argument If the field counts or shapes disagree.
+   * \throws std::invalid_argument If any rank supplies an invalid operand
+   *         (including wrong residency or active CUDA staging).
    */
   double step(const std::vector<Field<double>*>& iterate,
               const std::vector<Field<double>*>& g_of_x,
@@ -98,6 +101,7 @@ class Anderson {
   int d_;
   int nx_, ny_, nz_;
   void* comm_;  // MPI_Comm as void*; cast in the .cxx
+  FieldResidency residency_;
 
   // History: hist_g_[slot][a] = g(x) for axis a; same for hist_f_. The rows
   // are allocated ONCE at construction and never resized: the history is
@@ -141,7 +145,7 @@ class Anderson {
   // Solve the (k+1) x (k+1) KKT system for the constrained LS and write
   // x_{k+1} = sum alpha_j hist_g_[slot(j)] back into `iterate`. Caller
   // guarantees 2 <= live_ <= m().
-  void mix(std::vector<Field<double>*> iterate);
+  void mix(const std::vector<Field<double>*>& iterate);
 };
 
 }  // namespace core

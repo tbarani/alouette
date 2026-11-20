@@ -83,3 +83,27 @@ code would be testing the wrong thing.
 
 The reference files here are copied from the Marlin repository at the URLs
 recorded inside each file (`"_source"`). They were fetched, not retyped.
+## CUDA homogenization timing
+
+`gpu_cell_benchmark` is built with `ALOUETTE_WITH_GPU=ON`. Use the same
+binary for the Host and CUDA timings. It times two converged loads on a
+voxel disk similar to Examples 12 and 13. Each process does one unreported
+warm-up, then reports separate setup, load preparation, and solve times.
+Rows include the iteration count, maximum residual and both responses; record
+those before interpreting a speedup. Output and checkpointing are excluded.
+
+```bash
+source envAlouette.sh build-gpu
+cmake --build build-gpu --target gpu_cell_benchmark
+export OMP_NUM_THREADS=1 OMP_PROC_BIND=false
+for physics in thermal elastic; do
+  for n in 64 256 512; do
+    for backend in host cuda; do
+      ./build-gpu/benchmarks/gpu_cell_benchmark "$backend" "$physics" "$n" 3
+    done
+  done
+done
+```
+
+Use an idle device and report the Host thread count, GPU model, build type,
+and whether the quoted ratio is for solve-only or setup plus both loads.

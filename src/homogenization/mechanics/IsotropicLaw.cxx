@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/mechanics/IsotropicLaw.h"
+#include "../../core/FieldOps.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -67,6 +68,20 @@ void check_positive_finite(double value, int i, int j, int k,
   }
 }
 
+std::shared_ptr<const Field<double>> upload_if_needed(const Field<double>& src, ExecutionKind execution) {
+  if (execution == ExecutionKind::Host) {
+    (void)src.data();
+    return {};
+  }
+  if (execution != ExecutionKind::Cuda || !cuda_execution_compiled())
+    throw std::invalid_argument("IsotropicLaw: unsupported execution kind");
+  if (src.residency() == FieldResidency::Cuda) return {};
+  auto uploaded = std::make_shared<Field<double>>("CUDA isotropic coefficient",
+      src.extent(0), src.extent(1), src.extent(2), FieldResidency::Cuda);
+  uploaded->copy_from(src);
+  return uploaded;
+}
+
 }  // namespace
 
 /**
@@ -82,8 +97,11 @@ void check_positive_finite(double value, int i, int j, int k,
  *         non-positive or non-finite lambda or mu.
  */
 IsotropicLaw::IsotropicLaw(const Field<double>& lambda_voxels,
-                           const Field<double>& mu_voxels)
-    : lambda_(lambda_voxels), mu_(mu_voxels) {
+                           const Field<double>& mu_voxels, ExecutionKind execution)
+    : uploaded_lambda_(upload_if_needed(lambda_voxels, execution)),
+      uploaded_mu_(upload_if_needed(mu_voxels, execution)),
+      lambda_(uploaded_lambda_ ? *uploaded_lambda_ : lambda_voxels),
+      mu_(uploaded_mu_ ? *uploaded_mu_ : mu_voxels) {
   if (lambda_voxels.extent(0) != mu_voxels.extent(0) ||
       lambda_voxels.extent(1) != mu_voxels.extent(1) ||
       lambda_voxels.extent(2) != mu_voxels.extent(2)) {
@@ -92,6 +110,16 @@ IsotropicLaw::IsotropicLaw(const Field<double>& lambda_voxels,
         shape_of(lambda_voxels) + " but mu_voxels has local shape " +
         shape_of(mu_voxels));
   }
+
+#ifdef ALOUETTE_HAVE_GPU
+  if (execution == ExecutionKind::Cuda) {
+    if (!(detail::FieldOps::positive_extrema(lambda_)[0] > 0.0))
+      throw std::invalid_argument("IsotropicLaw: lambda_voxels must be positive and finite");
+    if (!(detail::FieldOps::positive_extrema(mu_)[0] > 0.0))
+      throw std::invalid_argument("IsotropicLaw: mu_voxels must be positive and finite");
+    return;
+  }
+#endif
 
   const int nx = lambda_voxels.extent(0);
   const int ny = lambda_voxels.extent(1);
@@ -105,6 +133,11 @@ IsotropicLaw::IsotropicLaw(const Field<double>& lambda_voxels,
       }
     }
   }
+}
+
+bool IsotropicLaw::supports_execution(ExecutionKind execution) const noexcept {
+  return execution == (lambda_.residency() == FieldResidency::Cuda
+                          ? ExecutionKind::Cuda : ExecutionKind::Host);
 }
 
 /**
@@ -133,6 +166,44 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
         " stress components, got " + std::to_string(strain.size()) + " and " +
         std::to_string(sigma.size()));
   }
+
+#ifdef ALOUETTE_HAVE_GPU
+  if (lambda_.residency() == FieldResidency::Cuda) {
+    using detail::FieldOps;
+    using ConstView = FieldOps::View::const_type;
+    Kokkos::Array<ConstView, kStrainComponents> e{};
+    Kokkos::Array<FieldOps::View, kStrainComponents> s{};
+    for (int a = 0; a < kStrainComponents; ++a) {
+      FieldOps::check(strain[a]);
+      FieldOps::check(sigma[a]);
+      e[a] = FieldOps::view(strain[a], true);
+      s[a] = FieldOps::view(sigma[a], false);
+    }
+    using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+    const Kokkos::Cuda exec;
+    std::size_t bad = 0;
+    Kokkos::parallel_reduce("isotropic strain validation", Range(exec, 0, lambda_.size()),
+        KOKKOS_LAMBDA(std::size_t i, std::size_t& acc) {
+      for (int a = 0; a < kStrainComponents; ++a)
+        if (!Kokkos::isfinite(e[a](i))) { ++acc; break; }
+    }, bad);
+    if (bad != 0) throw std::runtime_error("IsotropicLaw: CUDA strain is not finite");
+    FieldOps::check(lambda_);
+    FieldOps::check(mu_);
+    const ConstView lambda = FieldOps::view(lambda_, true);
+    const ConstView mu = FieldOps::view(mu_, true);
+    Kokkos::parallel_for("isotropic stress", Range(exec, 0, lambda_.size()),
+        KOKKOS_LAMBDA(std::size_t i) {
+      const double ltr = lambda(i) * (e[0](i) + e[1](i) + e[2](i));
+      const double two_mu = kShearFactor * mu(i);
+      for (int a = 0; a < kStrainComponents; ++a)
+        s[a](i) = two_mu * e[a](i) + (a < kNormalComponents ? ltr : 0.0);
+    });
+    exec.fence();
+    for (auto& out : sigma) FieldOps::device_written(out);
+    return;
+  }
+#endif
 
   const int nx = lambda_.extent(0);
   const int ny = lambda_.extent(1);
@@ -206,7 +277,9 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
  *        documentation in IsotropicLaw.h).
  * \return Always true.
  */
-bool IsotropicLaw::supports_tangent() const { return true; }
+bool IsotropicLaw::supports_tangent() const {
+  return lambda_.residency() == FieldResidency::Host;
+}
 
 /**
  * \brief Pointwise `sigma = C(x) : eps` plus the exact per-voxel tangent
@@ -229,6 +302,7 @@ void IsotropicLaw::stress_and_tangent(
     const std::vector<Field<double>>& strain,
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) {
+  if (!supports_tangent()) throw std::logic_error("IsotropicLaw: CUDA tangent is not supported");
   const int nx = lambda_.extent(0);
   const int ny = lambda_.extent(1);
   const int nz = lambda_.extent(2);

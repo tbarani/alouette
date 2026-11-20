@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/mechanics/GreenOperator.h"
+#include "../../core/FieldOps.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace alouette {
@@ -21,6 +23,16 @@ namespace homogenization {
 namespace mechanics {
 
 namespace {
+
+#ifdef ALOUETTE_HAVE_GPU
+using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using DeviceZ = Kokkos::complex<double>;
+/// Annotation for the shared Host and CUDA spectral kernels.
+#define ALOUETTE_CELL_INLINE KOKKOS_INLINE_FUNCTION
+#else
+/// Annotation for the shared spectral kernels in a Host-only build.
+#define ALOUETTE_CELL_INLINE inline
+#endif
 
 // pi as a named constant: M_PI is not defined under strict -std=c++20
 // (CMAKE_CXX_EXTENSIONS is OFF in this project), and a bare literal is a
@@ -94,11 +106,13 @@ static_assert(pair_table_agrees(0) && pair_table_agrees(1) &&
               "(TFEL order xx, yy, zz, xy, xz, yz)");
 
 // Signed FFT frequency of an index n (n = 0..N-1). The M4 form, verbatim.
-int signed_mode(int n, int N) { return (n < (N + 1) / 2) ? n : n - N; }
+ALOUETTE_CELL_INLINE int signed_mode(int n, int N) {
+  return (n <= (N - 1) / 2) ? n : n - N;
+}
 
 // sin(pi n / N) for a signed mode index n (|n| <= N/2).
-double sin_pi_n_over_N(int n_signed, int N) {
-  return std::sin(kPi * static_cast<double>(n_signed) /
+ALOUETTE_CELL_INLINE double sin_pi_n_over_N(int n_signed, int N) {
+  return ::sin(kPi * static_cast<double>(n_signed) /
                   static_cast<double>(N));
 }
 
@@ -108,16 +122,23 @@ double sin_pi_n_over_N(int n_signed, int N) {
 //   real = -2 sin^2(pi n/N)/h, imag = +sin(2 pi n/N)/h.
 // q_m h_m = 2 pi n/N (h_m = L_m/N_m), so the signed mode index and h
 // carry the whole symbol -- exactly the construction the M4 checks pin.
-std::complex<double> willot_k(int n_signed, int N, double h) {
+template <class Z>
+ALOUETTE_CELL_INLINE Z willot_k(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
-  return {-2.0 * s * s / h, std::sin(2.0 * kPi * n_signed / N) / h};
+  return {-2.0 * s * s / h, ::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 // Willot backward-difference symbol k*_m = conj(k_m) (physical units):
 //   real = -2 sin^2(pi n/N)/h, imag = -sin(2 pi n/N)/h.
-std::complex<double> willot_kstar(int n_signed, int N, double h) {
+template <class Z>
+ALOUETTE_CELL_INLINE Z willot_kstar(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
-  return {-2.0 * s * s / h, -std::sin(2.0 * kPi * n_signed / N) / h};
+  return {-2.0 * s * s / h, -::sin(2.0 * kPi * n_signed / N) / h};
+}
+
+std::complex<double> host_willot_kstar(int n_signed, int N, double h) {
+  const double s = sin_pi_n_over_N(n_signed, N);
+  return {-2.0 * s * s / h, -::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 // inv = a^{-1} for a GENERAL complex n x n matrix (n <= kMaxInvertSize),
@@ -130,34 +151,42 @@ std::complex<double> willot_kstar(int n_signed, int N, double h) {
 // policy, no second convention. Returns false when a pivot is negligible
 // relative to the largest entry of a -- unreachable for these matrices
 // (see kMinRelativePivot); the caller refuses loudly instead of using it.
-bool invert_square(const std::complex<double> a[], int n,
-                   std::complex<double> inv[]) {
-  std::complex<double> m[kMaxInvertSize][2 * kMaxInvertSize];
+template <int Max, class Z>
+ALOUETTE_CELL_INLINE bool invert_square(const Z a[], int n, Z inv[]) {
+#if defined(__CUDA_ARCH__)
+  if constexpr (std::is_same_v<Z, std::complex<double>>) return false;
+  else
+#endif
+  {
+  using std::abs;
+  Z m[Max][2 * Max];
   double scale = 0.0;
   for (int r = 0; r < n; ++r) {
     for (int c = 0; c < n; ++c) {
       m[r][c] = a[n * r + c];
-      m[r][n + c] = (r == c) ? std::complex<double>(1.0, 0.0)
-                             : std::complex<double>(0.0, 0.0);
-      scale = std::max(scale, std::abs(m[r][c]));
+      m[r][n + c] = (r == c) ? Z(1.0, 0.0) : Z(0.0, 0.0);
+      const double magnitude = abs(m[r][c]);
+      if (magnitude > scale) scale = magnitude;
     }
   }
   for (int col = 0; col < n; ++col) {
     int pivot = col;
     for (int r = col + 1; r < n; ++r) {
-      if (std::abs(m[r][col]) > std::abs(m[pivot][col])) {
+      if (abs(m[r][col]) > abs(m[pivot][col])) {
         pivot = r;
       }
     }
-    if (std::abs(m[pivot][col]) <= kMinRelativePivot * scale) {
+    if (!(abs(m[pivot][col]) > kMinRelativePivot * scale)) {
       return false;
     }
     if (pivot != col) {
       for (int c = 0; c < 2 * n; ++c) {
-        std::swap(m[col][c], m[pivot][c]);
+        const Z entry = m[col][c];
+        m[col][c] = m[pivot][c];
+        m[pivot][c] = entry;
       }
     }
-    const std::complex<double> d = m[col][col];
+    const Z d = m[col][col];
     for (int c = 0; c < 2 * n; ++c) {
       m[col][c] /= d;
     }
@@ -165,8 +194,8 @@ bool invert_square(const std::complex<double> a[], int n,
       if (r == col) {
         continue;
       }
-      const std::complex<double> f = m[r][col];
-      if (f == std::complex<double>(0.0, 0.0)) {
+      const Z f = m[r][col];
+      if (f == Z(0.0, 0.0)) {
         continue;
       }
       for (int c = 0; c < 2 * n; ++c) {
@@ -180,6 +209,7 @@ bool invert_square(const std::complex<double> a[], int n,
     }
   }
   return true;
+  }
 }
 
 // S = (C0)^{-1} in the TFEL stored convention (true shear components),
@@ -209,7 +239,7 @@ void reference_compliance(double lambda0, double mu0, double s[6][6]) {
     }
   }
   std::complex<double> inv[36];
-  if (!invert_square(c0, 6, inv)) {
+  if (!invert_square<kMaxInvertSize>(c0, 6, inv)) {
     // Unreachable: det = (2 mu0)^2 (3 lambda0 + 2 mu0) * (2 mu0)^3 > 0
     // for the constructor-validated references. Loud, never a garbage
     // compliance.
@@ -229,7 +259,7 @@ void reference_compliance(double lambda0, double mu0, double s[6][6]) {
 // True when the GLOBAL mode index along some even axis is the Nyquist
 // index N_m/2 (q_m = pi/h_m): the Continuum kind's declared convention
 // applies there, and only there.
-bool is_nyquist_mode(const int global[3], const int dims[3]) {
+ALOUETTE_CELL_INLINE bool is_nyquist_mode(const int global[3], const int dims[3]) {
   for (int m = 0; m < kCartesianAxes; ++m) {
     if (dims[m] % 2 == 0 && global[m] == dims[m] / 2) {
       return true;
@@ -302,32 +332,40 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
  * \param q      The physical wave numbers at that global mode.
  * \param tau    The polarisation mode (6 true-shear components).
  * \param out    OUT: the correction mode (6 true-shear components).
- * \throws std::runtime_error If the reference acoustic tensor is singular
- *         (unreachable for positive lambda0/mu0; loud, never garbage).
+ * \tparam Z Complex number type for the target execution space.
+ * \return False if the reference acoustic tensor could not be inverted.
  */
-void symbol_action(const SymbolContext& ctx, const int global[3],
-                   const double q[3], const std::complex<double> tau[6],
-                   std::complex<double> out[6]) {
+template <class Z>
+ALOUETTE_CELL_INLINE bool try_symbol_action(const SymbolContext& ctx, const int global[3],
+                                           const double q[3], const Z tau[6], Z out[6]) {
+#if defined(__CUDA_ARCH__)
+  if constexpr (std::is_same_v<Z, std::complex<double>>) return false;
+  else
+#endif
+  {
+  constexpr int pairs[kSymComponents][2] = {
+    {0,0}, {1,1}, {2,2}, {0,1}, {0,2}, {1,2}
+  };
   // The difference symbols of the kind at this mode.
-  std::complex<double> km[3];
-  std::complex<double> ksm[3];
+  Z km[3];
+  Z ksm[3];
   if (ctx.kind == GreenOperatorKind::WillotHEX1) {
     for (int m = 0; m < kCartesianAxes; ++m) {
       const int n = signed_mode(global[m], ctx.dims[m]);
-      km[m] = willot_k(n, ctx.dims[m], ctx.h[m]);
-      ksm[m] = willot_kstar(n, ctx.dims[m], ctx.h[m]);
+      km[m] = willot_k<Z>(n, ctx.dims[m], ctx.h[m]);
+      ksm[m] = willot_kstar<Z>(n, ctx.dims[m], ctx.h[m]);
     }
   } else {
     for (int m = 0; m < kCartesianAxes; ++m) {
-      km[m] = std::complex<double>(0.0, q[m]);
-      ksm[m] = std::complex<double>(0.0, -q[m]);
+      km[m] = Z(0.0, q[m]);
+      ksm[m] = Z(0.0, -q[m]);
     }
   }
 
   // |k|^2 = k . k* = sum_m |k_m|^2 (real; exactly 0 at the DC mode).
   double ksq = 0.0;
   for (int m = 0; m < kCartesianAxes; ++m) {
-    ksq += std::norm(km[m]);
+    ksq += km[m].real() * km[m].real() + km[m].imag() * km[m].imag();
   }
 
   // ---- the k = 0 mode: zero, explicitly, BEFORE any division. The
@@ -335,9 +373,9 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
   // is what makes <eps> = E exact.
   if (ksq == 0.0) {
     for (int a = 0; a < kSymComponents; ++a) {
-      out[a] = std::complex<double>(0.0, 0.0);
+      out[a] = Z(0.0, 0.0);
     }
-    return;
+    return true;
   }
 
   // ---- the Continuum Nyquist convention (the control's DECLARED
@@ -347,13 +385,13 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
   if (ctx.kind == GreenOperatorKind::Continuum &&
       is_nyquist_mode(global, ctx.dims)) {
     for (int a = 0; a < kSymComponents; ++a) {
-      std::complex<double> corr{0.0, 0.0};
+      Z corr{0.0, 0.0};
       for (int b = 0; b < kSymComponents; ++b) {
         corr -= ctx.compliance[a][b] * tau[b];
       }
       out[a] = corr;
     }
-    return;
+    return true;
   }
 
   // ---- the equilibrium right-hand side, THROUGH THE DISPLACEMENT:
@@ -361,10 +399,9 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
   // The stored set reconstructs the FULL symmetric tau (each shear
   // component enters BOTH b rows); getting this fold wrong is the 2x trap
   // of the file header.
-  std::complex<double> b[3] = {};
+  Z b[3] = {};
   for (int c = 0; c < kSymComponents; ++c) {
-    const int i = kComponentCartesian[c][0];
-    const int j = kComponentCartesian[c][1];
+    const int i = pairs[c][0], j = pairs[c][1];
     b[i] += ksm[j] * tau[c];
     if (i != j) {
       b[j] += ksm[i] * tau[c];
@@ -374,7 +411,7 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
   // ---- the reference acoustic tensor A (the BACKWARD symbol on the
   // stress slot -- the recorded deviation from the printed eq. (24) pair):
   // A_ik = lambda0 k*_i k_k + mu0 (delta_ik |k|^2 + k_i k*_k).
-  std::complex<double> a[9];
+  Z a[9];
   for (int p = 0; p < kCartesianAxes; ++p) {
     for (int s = 0; s < kCartesianAxes; ++s) {
       a[3 * p + s] = ctx.lambda0 * ksm[p] * km[s] +
@@ -384,18 +421,13 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
 
   // NOT symmetric for the HEX1 symbols (A_pn = conj(A_np), but
   // A_pn != A_np): a general complex 3x3 inverse, partial pivoting.
-  std::complex<double> ainv[9];
-  if (!invert_square(a, 3, ainv)) {
-    throw std::runtime_error(
-        "GreenOperator: singular reference acoustic tensor at global mode (" +
-        std::to_string(global[0]) + ", " + std::to_string(global[1]) + ", " +
-        std::to_string(global[2]) + ")");
-  }
+  Z ainv[9];
+  if (!invert_square<kCartesianAxes>(a, 3, ainv)) return false;
 
   // u = -A^{-1} b (A u = -b).
-  std::complex<double> u[3] = {};
+  Z u[3] = {};
   for (int i = 0; i < kCartesianAxes; ++i) {
-    std::complex<double> acc{0.0, 0.0};
+    Z acc{0.0, 0.0};
     for (int m = 0; m < kCartesianAxes; ++m) {
       acc += ainv[3 * i + m] * b[m];
     }
@@ -406,11 +438,23 @@ void symbol_action(const SymbolContext& ctx, const int global[3],
   // displacement gradient (the 1/4 of eq. 24 obtained without any
   // stored-contraction bookkeeping).
   for (int c = 0; c < kSymComponents; ++c) {
-    const int i = kComponentCartesian[c][0];
-    const int j = kComponentCartesian[c][1];
+    const int i = pairs[c][0], j = pairs[c][1];
     out[c] = 0.5 * (km[i] * u[j] + km[j] * u[i]);
   }
+  return true;
+  }
 }
+
+void symbol_action(const SymbolContext& ctx, const int global[3], const double q[3],
+                   const std::complex<double> tau[6], std::complex<double> out[6]) {
+  if (!try_symbol_action(ctx, global, q, tau, out))
+    throw std::runtime_error(
+        "GreenOperator: singular reference acoustic tensor at global mode (" +
+        std::to_string(global[0]) + ", " + std::to_string(global[1]) + ", " +
+        std::to_string(global[2]) + ")");
+}
+
+#undef ALOUETTE_CELL_INLINE
 
 }  // namespace
 
@@ -523,6 +567,50 @@ void GreenOperator::apply_operator(
   SymbolContext ctx;
   build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
 
+#ifdef ALOUETTE_HAVE_GPU
+  if (tau_hat[0].residency() == FieldResidency::Cuda) {
+    using detail::FieldOps;
+    using View = FieldOps::ComplexView;
+    Kokkos::Array<View::const_type, kSymComponents> in{};
+    Kokkos::Array<View, kSymComponents> out{};
+    for (int a = 0; a < kSymComponents; ++a) {
+      FieldOps::check(tau_hat[a]);
+      FieldOps::check(eps_corr_hat[a]);
+      in[a] = FieldOps::view(tau_hat[a], true);
+      out[a] = FieldOps::view(eps_corr_hat[a], false);
+    }
+    const int nx = nx_, ny = ny_;
+    const Kokkos::Array<int, 3> origin{off[0], off[1], off[2]};
+    const Kokkos::Array<double, 3> dk{2.0*kPi/grid_.Lx, 2.0*kPi/grid_.Ly, 2.0*kPi/grid_.Lz};
+    const Kokkos::Cuda exec;
+    std::size_t bad = 0;
+    Kokkos::parallel_reduce("elastic Green", Range(exec, 0, in[0].size()),
+        KOKKOS_LAMBDA(std::size_t index, std::size_t& count) {
+      const int global[3] = {
+          origin[0] + static_cast<int>(index % nx),
+          origin[1] + static_cast<int>(index / nx % ny),
+          origin[2] + static_cast<int>(index / nx / ny)};
+      const double q[3] = {dk[0]*signed_mode(global[0],ctx.dims[0]),
+                           dk[1]*signed_mode(global[1],ctx.dims[1]),
+                           dk[2]*signed_mode(global[2],ctx.dims[2])};
+      DeviceZ input[kSymComponents], output[kSymComponents];
+      for (int a = 0; a < kSymComponents; ++a) {
+        const auto v = in[a](index);
+        input[a] = DeviceZ(v.x, v.y);
+      }
+      if (!try_symbol_action(ctx, global, q, input, output)) {
+        ++count;
+        return;
+      }
+      for (int a = 0; a < kSymComponents; ++a)
+        out[a](index) = {output[a].real(), output[a].imag()};
+    }, bad);
+    for (auto& out_field : eps_corr_hat) FieldOps::device_written(out_field);
+    if (bad != 0) throw std::runtime_error("GreenOperator: singular CUDA reference acoustic tensor");
+    return;
+  }
+#endif
+
   std::complex<double>* out[6];
   const std::complex<double>* tau[6];
   for (int a = 0; a < kSymComponents; ++a) {
@@ -628,6 +716,58 @@ double GreenOperator::residual_norm2_local(
   const bool even_nx = (grid_.Nx % 2 == 0);
   const int nyquist_x = grid_.Nx / 2;
   double acc = 0.0;
+#ifdef ALOUETTE_HAVE_GPU
+  if (eps_hat[0].residency() == FieldResidency::Cuda) {
+    using detail::FieldOps;
+    using In = FieldOps::ComplexView::const_type;
+    Kokkos::Array<In, kSymComponents> eps{}, tau{};
+    for (int a = 0; a < kSymComponents; ++a) {
+      FieldOps::check(eps_hat[a]);
+      FieldOps::check(tau_hat[a]);
+      eps[a] = FieldOps::view(eps_hat[a], true);
+      tau[a] = FieldOps::view(tau_hat[a], true);
+    }
+    const Kokkos::Array<int, 3> origin{off[0], off[1], off[2]};
+    const Kokkos::Array<int, 3> global_shape{dims[0], dims[1], dims[2]};
+    const Kokkos::Array<double, 3> spacing{h[0], h[1], h[2]};
+    const int nx = nx_, ny = ny_, axes = d_;
+    const double lambda = lambda0_, two_mu = kIsotropicShearFactor * mu0_;
+    const Kokkos::Array<Kokkos::Array<int, 3>, 3> pair{{
+        {kPairToComponent[0][0], kPairToComponent[0][1], kPairToComponent[0][2]},
+        {kPairToComponent[1][0], kPairToComponent[1][1], kPairToComponent[1][2]},
+        {kPairToComponent[2][0], kPairToComponent[2][1], kPairToComponent[2][2]}}};
+    Kokkos::parallel_reduce("elastic divergence", Range(0, eps[0].size()),
+        KOKKOS_LAMBDA(std::size_t index, double& sum) {
+      const int global[3] = {
+          origin[0] + static_cast<int>(index % nx),
+          origin[1] + static_cast<int>(index / nx % ny),
+          origin[2] + static_cast<int>(index / nx / ny)};
+      DeviceZ kstar[3], e[kSymComponents], t[kSymComponents];
+      for (int j = 0; j < axes; ++j)
+        kstar[j] = willot_kstar<DeviceZ>(signed_mode(global[j], global_shape[j]),
+                                       global_shape[j], spacing[j]);
+      for (int a = 0; a < kSymComponents; ++a) {
+        const auto u = eps[a](index), v = tau[a](index);
+        e[a] = DeviceZ(u.x, u.y);
+        t[a] = DeviceZ(v.x, v.y);
+      }
+      const DeviceZ trace = lambda * (e[0] + e[1] + e[2]);
+      const bool paired = half_spectrum && global[0] != 0 &&
+                          !(even_nx && global[0] == nyquist_x);
+      for (int i = 0; i < kCartesianAxes; ++i) {
+        DeviceZ r{};
+        for (int j = 0; j < axes; ++j) {
+          const int a = pair[i][j];
+          const DeviceZ sigma = (i == j ? trace : DeviceZ{}) + two_mu * e[a] + t[a];
+          r += kstar[j] * sigma;
+        }
+        sum += (paired ? kHermitianPairWeight : kSelfConjugateWeight) *
+               (r.real() * r.real() + r.imag() * r.imag());
+      }
+    }, acc);
+    return acc;
+  }
+#endif
   for (int kk = 0; kk < nz_; ++kk) {
     for (int jj = 0; jj < ny_; ++jj) {
       for (int ii = 0; ii < nx_; ++ii) {
@@ -645,7 +785,7 @@ double GreenOperator::residual_norm2_local(
         std::complex<double> ksm[3];
         for (int m = 0; m < kCartesianAxes; ++m) {
           const int n = signed_mode(global[m], dims[m]);
-          ksm[m] = willot_kstar(n, dims[m], h[m]);
+          ksm[m] = host_willot_kstar(n, dims[m], h[m]);
         }
 
         std::complex<double> e[kSymComponents];

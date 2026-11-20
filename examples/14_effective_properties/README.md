@@ -6,9 +6,28 @@ every snapshot the field is turned into a material-property field that the
 **unchanged** M4 `ThermalCell` homogenizes. The output is a $\lambda^\*(t)$
 table: two unit loads per snapshot, one row per snapshot. Two workflows run the
 same pipeline: in-process (the default) and the **two-run checkpoint form**
-(`--checkpoint-every`, then `--from-checkpoint`), whose rows agree bit-exactly.
+(`--checkpoint-every`, then `--from-checkpoint`), which give the same
+snapshot result at matching numerical settings.
 The coupling is deliberately **one-directional**: the property never feeds back
 into the evolution.
+
+## Try the CUDA pipeline
+
+```bash
+source envAlouette.sh build-gpu
+./build-gpu/examples/effective_properties --execution cuda --steps 4 \
+  --snapshot-every 2 --checkpoint-every 4 --out out_properties_cuda
+./scripts/verify_vti.sh out_properties_cuda
+./build-gpu/examples/effective_properties --execution cuda \
+  --from-checkpoint out_properties_cuda/effective_properties_000004.h5
+```
+
+Host stays the default. CUDA covers CH evolution, geometry, mapping and
+both thermal loads. The example uploads its deterministic initial
+conditions and stages VTK/HDF5 data as needed, but does not stage between
+mapping and the cell. `--cuda-allow-shared` is for MPI correctness checks
+with ranks sharing one GPU; it is not a scaling recommendation. See the
+[G11 qualification](../../docs/evidence/gpu_2026-11-18/G11_PROGRESS.md).
 
 ## The physics
 

@@ -22,6 +22,8 @@ if(ALOUETTE_WITH_GPU)
   # First assembled-step timing, separate from field microbenchmarks and CTest.
   add_executable(gpu_step_benchmark gpu_step_benchmark.cxx)
   target_link_libraries(gpu_step_benchmark PRIVATE alouette_core)
+  add_executable(gpu_cell_benchmark gpu_cell_benchmark.cxx)
+  target_link_libraries(gpu_cell_benchmark PRIVATE alouette_core)
 endif()
 
 # --- 01a: spinodal decomposition (Marlin / PFHub Benchmark 1a) ---------------

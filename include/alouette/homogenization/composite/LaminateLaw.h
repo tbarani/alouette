@@ -33,7 +33,8 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
    * \param geometry The interface geometry (this snapshot's; the fractions
    *                 and the normals; borrowed, read-only, must outlive the
    *                 law only through the constructor -- C* is assembled
-   *                 here and the geometry is not retained).
+   *                 here and the geometry is not retained). The geometry's
+   *                 residency selects Host or CUDA assembly and stress.
    * \param lambda1, mu1  Phase 1's isotropic Lamé coefficients.
    * \param lambda2, mu2  Phase 2's isotropic Lamé coefficients.
    * \throws std::invalid_argument On non-physical Lamé coefficients (the
@@ -44,6 +45,8 @@ class LaminateLaw : public homogenization::mechanics::LocalLaw {
    */
   LaminateLaw(const InterfaceGeometry& geometry, double lambda1, double mu1,
               double lambda2, double mu2);
+
+  bool supports_execution(ExecutionKind execution) const noexcept override;
 
   /**
    * \brief The pointwise laminate stress: `sigma_a = C*_{ab}(x) eps_b`.

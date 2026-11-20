@@ -745,9 +745,12 @@ struct ElasticRun {
  * \return The measured stiffness and the per-load evidence.
  */
 ElasticRun run_law(const SpectralGrid& grid, LaminateLaw& law) {
+  const bool cuda = law.supports_execution(alouette::ExecutionKind::Cuda);
   MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), law,
-                     GreenOperatorKind::WillotHEX1, kRef0, kRef0);
-  const m5ref::LoadControls controls{kMaxIter, kEtaTol};
+                     GreenOperatorKind::WillotHEX1, kRef0, kRef0, true,
+                     alouette::FftKind::R2C,
+                     cuda ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host);
+  const m5ref::LoadControls controls{kMaxIter, kEtaTol, cuda ? 0.0 : m5ref::kNoiseAmplitude};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
   ElasticRun out;
   out.cstar = sweep.stiffness;
@@ -767,9 +770,11 @@ ElasticRun run_law(const SpectralGrid& grid, LaminateLaw& law) {
  */
 ElasticRun run_fields(const SpectralGrid& grid, const Field<double>& lambda,
                       const Field<double>& mu) {
+  const bool cuda = lambda.residency() == alouette::FieldResidency::Cuda;
   MechanicsCell cell(grid, alouette::Runtime::mpi_comm(), lambda, mu,
-                     GreenOperatorKind::WillotHEX1, kRef0, kRef0);
-  const m5ref::LoadControls controls{kMaxIter, kEtaTol};
+                     GreenOperatorKind::WillotHEX1, kRef0, kRef0, true, alouette::FftKind::R2C,
+                     cuda ? alouette::ExecutionKind::Cuda : alouette::ExecutionKind::Host);
+  const m5ref::LoadControls controls{kMaxIter, kEtaTol, cuda ? 0.0 : m5ref::kNoiseAmplitude};
   const m5ref::SweepResult sweep = m5ref::sweep_stiffness(cell, controls);
   ElasticRun out;
   out.cstar = sweep.stiffness;
@@ -824,9 +829,11 @@ struct LaminateLegRow {
  * \param n       The box side.
  * \param profile The fraction profile (the pinned one-sided profile for leg A,
  *                the symmetric one for the A2 control).
+ * \param execution Host or CUDA execution.
  * \return The leg's measured row.
  */
-LaminateLegRow run_laminate_leg(int n, const m6ref::FractionProfile& profile) {
+LaminateLegRow run_laminate_leg(int n, const m6ref::FractionProfile& profile,
+    alouette::ExecutionKind execution = alouette::ExecutionKind::Host) {
   LaminateLegRow row;
   row.n = n;
   m6ref::TiltedLaminateSpec spec;
@@ -839,8 +846,13 @@ LaminateLegRow run_laminate_leg(int n, const m6ref::FractionProfile& profile) {
   Field<double> phi("phi", n, n);
   m6ref::fill_phi(phi, fx.field, m6ref::SlabOffset{});
   PhaseFieldMap map(grid, alouette::Runtime::mpi_comm(), fx.wells.c1,
-                    fx.wells.c2);
-  const InterfaceGeometry geometry = map.compute(phi);
+                    fx.wells.c2, alouette::FftKind::R2C, execution);
+  const InterfaceGeometry geometry = [&] {
+    if (execution == alouette::ExecutionKind::Host) return map.compute(phi);
+    Field<double> device("tilted laminate", n, n, 1, alouette::FieldResidency::Cuda);
+    device.copy_from(phi);
+    return map.compute(device);
+  }();
   row.band = geometry.band_voxels;
   row.fallback = geometry.fallback_voxels;
   row.mean_fraction = fx.mean_fraction;
@@ -1305,8 +1317,15 @@ int main(int argc, char** argv) {
     rc = vt::run_mode();
   } else if (mode == "elastic") {
     rc = el::run_mode();
+  } else if (mode == "elastic_cuda") {
+    const auto cuda = alouette::ExecutionKind::Cuda;
+    const auto a = el::run_laminate_leg(el::kLegAN[0], m6ref::pinned_fraction_profile(), cuda);
+    const auto a2 = el::run_laminate_leg(el::kA2N[0], m6ref::symmetric_fraction_profile(), cuda);
+    el::print_laminate_leg("CUDA legA", a, false);
+    el::print_laminate_leg("CUDA legA2", a2, false);
+    rc = el::check_leg_a(a) + el::check_leg_a2(a2) != 0 ? 1 : 0;
   } else {
-    std::fprintf(stderr, "usage: %s {vs_threshold|elastic}\n",
+    std::fprintf(stderr, "usage: %s {vs_threshold|elastic|elastic_cuda}\n",
                  argc > 0 ? argv[0] : "test_m6_composite");
   }
   alouette::Runtime::finalize();

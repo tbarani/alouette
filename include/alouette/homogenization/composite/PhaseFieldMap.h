@@ -11,6 +11,7 @@
 #pragma once
 
 #include "alouette/core/Field.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
 
@@ -18,8 +19,7 @@
 
 namespace alouette {
 
-class FftBackend;  // the FFT interface (alouette::FftBackend, the library type —
-                   // it lives in fft/FftBackend.h but inside namespace alouette)
+namespace detail { class CellFft; }
 
 namespace homogenization {
 namespace composite {
@@ -98,11 +98,15 @@ class PhaseFieldMap {
    *                 `FftKind::C2C` (the full complex spectrum). The spectral
    *                 gradient is the same convention either way; only the
    *                 transform and the scratch sizing change.
+   * \param execution Host by default; CUDA returns CUDA-resident geometry and properties.
+   * \param transport Distributed CUDA transpose transport.
    * \throws std::invalid_argument On non-positive extents or `c1 >= c2` (a
    *         construction bug, refused loudly — never a silent clamp).
    */
   PhaseFieldMap(const SpectralGrid& grid, void* mpi_comm, double c1, double c2,
-                FftKind kind = FftKind::R2C);
+                FftKind kind = FftKind::R2C,
+                ExecutionKind execution = ExecutionKind::Host,
+                CudaTransport transport = CudaTransport::Staged);
 
   /// Non-copyable (the owned backend); movable.
   PhaseFieldMap(const PhaseFieldMap&) = delete;
@@ -118,7 +122,8 @@ class PhaseFieldMap {
   /**
    * \brief One precompute pass over the snapshot field.
    *
-   * \param phi The phase field (the local slab, the caller's; read-only).
+   * \param phi The phase field (the local slab, the caller's; read-only,
+   *            matching the map's execution residency).
    * \return The interface geometry (the lever fraction, the normal, the
    *         counted monitors).
    * \throws std::invalid_argument On a field whose extents disagree with the
@@ -174,7 +179,7 @@ class PhaseFieldMap {
   /// extents for c2c, `Nx/2+1` along x for r2c -- docs/DESIGN_R2C.md A2).
   int sx_, sy_, sz_;
   /// The FFT backend (owned; the spectral gradient's transforms).
-  std::unique_ptr<FftBackend> fft_;
+  std::unique_ptr<detail::CellFft> fft_;
 };
 
 }  // namespace composite

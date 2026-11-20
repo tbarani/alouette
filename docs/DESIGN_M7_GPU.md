@@ -6,7 +6,8 @@
 **Status:** original implementation plan with subsequent delivery notes.
 The source baseline and planned matrix below are historical. For current
 support and executed checks use the [documentation index](README.md#current-scope-and-evidence).
-G11 was skipped and homogenization remains Host-only; G13 remains unqualified.
+G11 was initially deferred and is now implemented for the built-in C++ paths;
+see [G11 qualification](evidence/gpu_2026-11-18/G11_PROGRESS.md). G13 remains unqualified.
 
 ## 0. Decision summary
 
@@ -164,7 +165,7 @@ The rows describe planned gates, not current availability:
 | MPI over the solver's communicator | Preserve | G7, after serial closure |
 | GP/variable mobility and handwritten models | Preserve | G8, one family at a time |
 | ABM | Preserve | G9 |
-| Thermal/mechanical cells and composite pipeline | Preserve | G11 skipped; not implemented |
+| Thermal/mechanical cells and composite pipeline | Preserve | G11 (built-in fixed point only) |
 | Mixed-BC heat/pore | Preserve | G12 separate release |
 | Python live host field view | Preserve | Refuse; explicit copies at G10 |
 | MGIS, frozen coupling ABI | Preserve where dependencies exist | Not offered |
@@ -814,8 +815,15 @@ subcommunicators, explicit finalization refusals, and no implicit CuPy dependenc
 
 ### G11 — built-in homogenization and effective-properties pipeline
 
-**Skipped.** The work order below is a proposal, not an implementation or a
-qualification record. Thermal and mechanical cells and the property pipeline
+**Implemented after G12.** See the [G11 record](evidence/gpu_2026-11-18/G11_PROGRESS.md)
+for the executed matrix. Host remains the default. The shared Field-aware
+plan dispatches to Host heFFTe or `CudaFft`; the latter uses the selected
+MPI transpose transport. Thermal faces use a device-packed, construction-only
+Host-staged halo on the existing single-axis layouts. Thermal Green symbols
+are assembled once by the common Host formulas and uploaded. Mechanics
+evaluates its acoustic tensor on device using the same assembly as the Host
+operator. The built-in isotropic and laminate stress kernels are device-resident.
+Python thermal homogenization, mechanics Newton, MGIS and the coupling ABI
 remain Host-only.
 
 Order and affected files:

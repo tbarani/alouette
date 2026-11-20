@@ -237,6 +237,27 @@ target_link_libraries(test_anderson_history PRIVATE alouette_core)
 add_dependencies(test_anderson_history alouette_core)
 add_test(NAME anderson.history COMMAND test_anderson_history)
 set_tests_properties(anderson.history PROPERTIES TIMEOUT 120)
+if(ALOUETTE_WITH_GPU)
+  add_executable(test_cuda_anderson test_cuda_anderson.cxx)
+  target_link_libraries(test_cuda_anderson PRIVATE alouette_core)
+  add_executable(test_cuda_thermal_cell test_cuda_thermal_cell.cxx)
+  target_link_libraries(test_cuda_thermal_cell PRIVATE alouette_core)
+  add_executable(test_cuda_mechanics_cell test_cuda_mechanics_cell.cxx)
+  target_link_libraries(test_cuda_mechanics_cell PRIVATE alouette_core)
+  add_executable(test_cuda_composite test_cuda_composite.cxx)
+  target_link_libraries(test_cuda_composite PRIVATE alouette_core)
+  add_test(NAME gpu.homogenization_anderson COMMAND test_cuda_anderson)
+  add_test(NAME gpu.homogenization_thermal_2d COMMAND test_cuda_thermal_cell 2d)
+  add_test(NAME gpu.homogenization_thermal_3d COMMAND test_cuda_thermal_cell 3d)
+  add_test(NAME gpu.homogenization_mechanics_2d COMMAND test_cuda_mechanics_cell 2d)
+  add_test(NAME gpu.homogenization_mechanics_3d COMMAND test_cuda_mechanics_cell 3d)
+  add_test(NAME gpu.homogenization_composite COMMAND test_cuda_composite)
+  set_tests_properties(gpu.homogenization_anderson gpu.homogenization_thermal_2d
+    gpu.homogenization_thermal_3d gpu.homogenization_mechanics_2d
+    gpu.homogenization_mechanics_3d gpu.homogenization_composite PROPERTIES
+    TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 
 # --- M1 phase-field gates ---------------------------------------------------
 
@@ -319,6 +340,23 @@ add_dependencies(test_m2_np_invariance alouette_core)
 if(MPIEXEC_EXECUTABLE)
   set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" -x OMP_NUM_THREADS=1)
   if(ALOUETTE_WITH_GPU)
+    add_test(NAME gpu.homogenization_anderson_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_anderson>)
+    add_test(NAME gpu.homogenization_thermal_2d_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_thermal_cell> 2d)
+    add_test(NAME gpu.homogenization_thermal_3d_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_thermal_cell> 3d)
+    add_test(NAME gpu.homogenization_mechanics_2d_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_mechanics_cell> 2d)
+    add_test(NAME gpu.homogenization_mechanics_3d_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_mechanics_cell> 3d)
+    add_test(NAME gpu.homogenization_composite_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_composite>)
+    set_tests_properties(gpu.homogenization_anderson_np2 gpu.homogenization_thermal_2d_np2
+      gpu.homogenization_thermal_3d_np2 gpu.homogenization_mechanics_2d_np2
+      gpu.homogenization_mechanics_3d_np2 gpu.homogenization_composite_np2 PROPERTIES
+      TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     add_executable(test_cuda_distributed test_cuda_distributed.cxx)
     target_link_libraries(test_cuda_distributed PRIVATE alouette_core)
     foreach(mode 2d 3d_z 3d_2axis failures split)
@@ -2145,6 +2183,12 @@ target_include_directories(test_m6_composite PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME m6.composite_vs_threshold COMMAND test_m6_composite vs_threshold)
 add_test(NAME m6.elastic_composite COMMAND test_m6_composite elastic)
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.homogenization_composite_anchor COMMAND test_m6_composite elastic_cuda)
+  set_tests_properties(gpu.homogenization_composite_anchor PROPERTIES
+    TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 set_tests_properties(m6.composite_vs_threshold m6.elastic_composite
   PROPERTIES TIMEOUT 1800)
 

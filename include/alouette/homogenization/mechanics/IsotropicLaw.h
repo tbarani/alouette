@@ -9,6 +9,8 @@
 
 #include "alouette/homogenization/mechanics/LocalLaw.h"
 
+#include <memory>
+
 namespace alouette {
 namespace homogenization {
 namespace mechanics {
@@ -17,7 +19,8 @@ namespace mechanics {
  * \brief The built-in isotropic constitutive law.
  *
  * Evaluates sigma = C(x) : eps pointwise from the per-voxel Lamé fields.
- * The fields are borrowed (read-only) and must outlive the law.
+ * Host execution borrows the fields. CUDA borrows CUDA inputs and copies
+ * Host inputs once at construction; borrowed fields must outlive the law.
  */
 class IsotropicLaw : public LocalLaw {
  public:
@@ -25,12 +28,16 @@ class IsotropicLaw : public LocalLaw {
    * \brief Construct the law from the per-voxel Lamé coefficients.
    * \param lambda_voxels The first Lamé coefficient per voxel (local slab).
    * \param mu_voxels     The shear modulus per voxel (local slab).
+   * \param execution     Execution and residency of stress operands.
    * \throws std::invalid_argument On extent mismatch between the two
    *         fields, or on any non-positive or non-finite coefficient
    *         (a non-physical stiffness is a loud refusal, not a NaN that
    *         propagates into a plausible-looking C*).
    */
-  IsotropicLaw(const Field<double>& lambda_voxels, const Field<double>& mu_voxels);
+  IsotropicLaw(const Field<double>& lambda_voxels, const Field<double>& mu_voxels,
+               ExecutionKind execution = ExecutionKind::Host);
+
+  bool supports_execution(ExecutionKind execution) const noexcept override;
 
   /**
    * \brief Pointwise sigma = C(x) : eps over the local slab.
@@ -48,7 +55,7 @@ class IsotropicLaw : public LocalLaw {
    * The isotropic stiffness is its own exact tangent, constant per voxel,
    * so this law serves the D13 Newton driver's v1 homogeneous scope.
    *
-   * \return Always true.
+   * \return True for Host; CUDA supports the fixed point only.
    */
   bool supports_tangent() const override;
 
@@ -77,6 +84,7 @@ class IsotropicLaw : public LocalLaw {
                           std::vector<Field<double>>& tangent) override;
 
  private:
+  std::shared_ptr<const Field<double>> uploaded_lambda_, uploaded_mu_;
   const Field<double>& lambda_;
   const Field<double>& mu_;
 };

@@ -10,6 +10,7 @@
 
 #include "alouette/core/Anderson.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
 #include "alouette/homogenization/mechanics/GreenOperator.h"
@@ -21,6 +22,7 @@
 #include <vector>
 
 namespace alouette {
+namespace detail { class CellFft; }
 namespace homogenization {
 namespace mechanics {
 
@@ -61,9 +63,11 @@ class MechanicsCell {
    *                       or `FftKind::C2C` (the full complex spectrum).
    *                       It changes only the transform, the spectral buffer
    *                       sizing and the residual monitor's mode weights.
+   * \param execution      Host by default; CUDA runs the fixed point on device.
+   * \param transport      Distributed CUDA transpose transport.
    * \throws std::invalid_argument On non-positive extents or a non-finite
    *         explicit reference (caller arguments, decided identically on
-   *         every rank), or a multi-axis decomposition (v1, as M4).
+   *         every rank).
    * \throws std::runtime_error On a voxel-field slab mismatch, a reference
    *         that is not positive and finite, or a non-physical Lamé value:
    *         these read THIS rank's voxel data, so the refusal is coordinated
@@ -78,7 +82,9 @@ class MechanicsCell {
                 double lambda_ref = kAutoMidpoint,
                 double mu_ref = kAutoMidpoint,
                 bool use_anderson = true,
-                FftKind fft_kind = FftKind::R2C);
+                FftKind fft_kind = FftKind::R2C,
+                ExecutionKind execution = ExecutionKind::Host,
+                CudaTransport transport = CudaTransport::Staged);
 
   /**
    * \brief Construct with an explicit local law (the MGIS path, or a
@@ -95,14 +101,24 @@ class MechanicsCell {
    * \param lambda_ref The reference lambda0 (must be positive, finite).
    * \param mu_ref    The reference mu0 (must be positive, finite).
    * \param use_anderson Mix with AA(m).
-   * \param fft_kind  Which FFT the backend implements (default `C2C`; see the
+   * \param fft_kind  Which FFT the backend implements (default `R2C`; see the
    *                  (lambda, mu) constructor).
+   * \param execution Execution kind; the law must explicitly support it.
+   * \param transport Distributed CUDA transpose transport.
    * \throws std::invalid_argument As above, and on non-positive references.
    */
   MechanicsCell(const SpectralGrid& grid, void* mpi_comm, LocalLaw& law,
                 GreenOperatorKind kind, double lambda_ref, double mu_ref,
                 bool use_anderson = true,
-                FftKind fft_kind = FftKind::R2C);
+                FftKind fft_kind = FftKind::R2C,
+                ExecutionKind execution = ExecutionKind::Host,
+                CudaTransport transport = CudaTransport::Staged);
+  ~MechanicsCell();
+  /// Transfer ownership of the cell workspace.
+  MechanicsCell(MechanicsCell&&) noexcept;
+  /// \brief Replace the workspace by moving another cell.
+  /// \return This cell.
+  MechanicsCell& operator=(MechanicsCell&&) noexcept;
 
   /// The dimensionality (2 or 3).
   int d() const;
@@ -293,7 +309,7 @@ class MechanicsCell {
   std::unique_ptr<LocalLaw> owned_law_;
   LocalLaw* law_;
 
-  std::unique_ptr<FftBackend> fft_;
+  std::unique_ptr<detail::CellFft> fft_;
   std::unique_ptr<GreenOperator> green_op_;
 
   // Real-space state: the iterate (6), the stress (6), the polarisation

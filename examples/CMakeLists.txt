@@ -33,5 +33,12 @@ alouette_add_example(data_driven_run        09_data_driven_run)
 alouette_add_example(thermal_cell           12_thermal_cell)
 alouette_add_example(mechanics_cell         13_mechanics_cell)
 alouette_add_example(effective_properties  14_effective_properties)
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME gpu.homogenization_pipeline_example
+           COMMAND effective_properties --execution cuda --steps 4 --snapshot-every 2)
+  set_tests_properties(gpu.homogenization_pipeline_example PROPERTIES
+    TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 alouette_add_example(fission_gas            15_fission_gas)
 alouette_add_example(pore_migration         16_pore_migration)

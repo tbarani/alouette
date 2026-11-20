@@ -6,13 +6,16 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Anderson.h"
+#include "alouette/core/Collective.h"
+#include "FieldOps.h"
 
 #include <mpi.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -32,6 +35,44 @@ constexpr double kNoResidualNorm2 = -1.0;
 /// checks the solved system's residual against this relative tolerance and
 /// falls back to the newest entry when the solve is inaccurate.
 constexpr double kKktBackwardTolerance = 1e-10;
+
+#ifdef ALOUETTE_HAVE_GPU
+constexpr int kFusedHistory = 5;   // Both cell solvers use AA(5).
+constexpr int kFusedComponents = 6;
+using CudaRange = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using Rows = Kokkos::Array<const double*, kFusedHistory*kFusedComponents>;
+
+struct CudaGram {
+  using value_type = double[];
+  int value_count, history;
+  std::size_t cells;
+  Rows residual;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t j, double* out) const {
+    const auto axis = j / cells, cell = j % cells;
+    const auto row = axis * history;
+    double sample[kFusedHistory];
+    for (int a = 0; a < history; ++a) sample[a] = residual[row+a][cell];
+    int p = 0;
+    for (int a = 0; a < history; ++a)
+      for (int b = a; b < history; ++b) out[p++] += sample[a]*sample[b];
+  }
+};
+
+struct CudaMix {
+  Rows image;
+  Kokkos::Array<double*, kFusedComponents> iterate;
+  Kokkos::Array<double, kFusedHistory> coefficient;
+  std::size_t cells;
+  int history;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t j) const {
+    const auto axis = j / cells, cell = j % cells;
+    const auto row = axis * history;
+    double value = 0.0;
+    for (int a = 0; a < history; ++a) value += coefficient[a]*image[row+a][cell];
+    iterate[axis][cell] = value;
+  }
+};
+#endif
 
 /**
  * \brief Solve a dense linear system A x = b in place.
@@ -140,6 +181,10 @@ double local_squared_norm(const std::vector<Field<double>*>& v) {
 void copy_fields(const std::vector<Field<double>*>& src,
                  const std::vector<Field<double>*>& dst) {
   for (std::size_t ax = 0; ax < src.size(); ++ax) {
+    if (src[ax]->residency() == FieldResidency::Cuda) {
+      dst[ax]->copy_from(*src[ax]);
+      continue;
+    }
     const double* sp = src[ax]->data();
     double* dp = dst[ax]->data();
     const std::size_t n = src[ax]->size();
@@ -162,6 +207,10 @@ void copy_fields(const std::vector<Field<double>*>& src,
 void copy_into_history(const std::vector<Field<double>*>& src,
                        std::vector<Field<double>>& dst) {
   for (std::size_t ax = 0; ax < src.size(); ++ax) {
+    if (src[ax]->residency() == FieldResidency::Cuda) {
+      dst[ax].copy_from(*src[ax]);
+      continue;
+    }
     const double* sp = src[ax]->data();
     double* dp = dst[ax].data();
     const std::size_t n = src[ax]->size();
@@ -185,16 +234,21 @@ void copy_into_history(const std::vector<Field<double>*>& src,
  * \param nx   Expected extent along axis 0.
  * \param ny   Expected extent along axis 1.
  * \param nz   Expected extent along axis 2.
+ * \param residency Expected residency.
  * \param what Operand name, used in the exception message.
  * \throws std::invalid_argument On a field-count or slab-extent mismatch.
  */
 void validate_operand(const std::vector<Field<double>*>& v, int d, int nx,
-                      int ny, int nz, const char* what) {
-  if (static_cast<int>(v.size()) != d) {
+                      int ny, int nz, FieldResidency residency, const char* what) {
+  if (v.size() != static_cast<std::size_t>(d)) {
     throw std::invalid_argument(std::string("Anderson::step: ") + what +
                                 " must hold d() fields");
   }
   for (const Field<double>* f : v) {
+    if (!f || f->residency() != residency) {
+      throw std::invalid_argument(std::string("Anderson::step: ") + what +
+                                  " field is null or has the wrong residency");
+    }
     if (f->extent(0) != nx || f->extent(1) != ny || f->extent(2) != nz) {
       throw std::invalid_argument(std::string("Anderson::step: ") + what +
                                   " field has the wrong slab extents");
@@ -219,16 +273,18 @@ void validate_operand(const std::vector<Field<double>*>& v, int d, int nx,
  * in Anderson.h: repeating them here would create a second parameter section
  * for the same argument, which Doxygen reports as a warning.
  */
-Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm)
-    : m_(m_history), d_(d), nx_(nx), ny_(ny), nz_(nz), comm_(mpi_comm) {
+Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm,
+                   FieldResidency residency)
+    : m_(m_history), d_(d), nx_(nx), ny_(ny), nz_(nz), comm_(mpi_comm),
+      residency_(residency) {
   if (nx_ <= 0 || ny_ <= 0 || nz_ <= 0) {
     throw std::invalid_argument("Anderson: extents must be positive");
   }
   if (d_ < 1) {
     throw std::invalid_argument("Anderson: d must be >= 1");
   }
-  if (m_ < 1) {
-    throw std::invalid_argument("Anderson: m_history must be >= 1");
+  if (m_ < 1 || m_ > std::numeric_limits<int>::max() / m_) {
+    throw std::invalid_argument("Anderson: m_history must be positive and its square fit an MPI count");
   }
   if (comm_ == nullptr) {
     throw std::invalid_argument("Anderson: mpi_comm must not be null");
@@ -245,8 +301,8 @@ Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm)
           "aa_g_" + std::to_string(j) + "_" + std::to_string(ax);
       const std::string tag_f =
           "aa_f_" + std::to_string(j) + "_" + std::to_string(ax);
-      g_row.emplace_back(tag_g, nx_, ny_, nz_);
-      f_row.emplace_back(tag_f, nx_, ny_, nz_);
+      g_row.emplace_back(tag_g, nx_, ny_, nz_, residency_);
+      f_row.emplace_back(tag_f, nx_, ny_, nz_, residency_);
     }
     hist_g_.push_back(std::move(g_row));
     hist_f_.push_back(std::move(f_row));
@@ -298,17 +354,40 @@ void Anderson::reset() {
 double Anderson::step(const std::vector<Field<double>*>& iterate,
                       const std::vector<Field<double>*>& g_of_x,
                       const std::vector<Field<double>*>& residual) {
-  validate_operand(iterate, d_, nx_, ny_, nz_, "iterate");
-  validate_operand(g_of_x, d_, nx_, ny_, nz_, "g_of_x");
-  validate_operand(residual, d_, nx_, ny_, nz_, "residual");
-
-  // ONE collective for the norm: the local squared norm (a serial sum; see
-  // local_squared_norm) reduced globally, so the value does not depend on the
-  // decomposition (house rule 8).
+  // Pack the preflight verdict with the local norm to keep one collective
+  // on the successful path. Refuse everywhere before changing history.
+  std::array<double, 2> local{};
+  std::string reason;
+  try {
+    validate_operand(iterate, d_, nx_, ny_, nz_, residency_, "iterate");
+    validate_operand(g_of_x, d_, nx_, ny_, nz_, residency_, "g_of_x");
+    validate_operand(residual, d_, nx_, ny_, nz_, residency_, "residual");
+#ifdef ALOUETTE_HAVE_GPU
+    if (residency_ == FieldResidency::Cuda) {
+      for (auto it = iterate.begin(); it != iterate.end(); ++it) {
+        if (std::find(iterate.begin(), it, *it) != it)
+          throw std::invalid_argument("Anderson::step: CUDA iterate components must be distinct");
+      }
+      for (const auto* operands : {&iterate, &g_of_x, &residual})
+        for (const auto* field : *operands) detail::FieldOps::check(*field);
+      for (const auto* f : residual) local[0] += detail::FieldOps::sum_squares(*f);
+    } else
+#endif
+    {
+      local[0] = local_squared_norm(residual);
+    }
+  } catch (const std::exception& error) {
+    reason = error.what();
+    local[1] = 1.0;
+  }
   MPI_Comm comm = reinterpret_cast<MPI_Comm>(comm_);
-  const double local_norm2 = local_squared_norm(residual);
-  double norm2 = 0.0;
-  MPI_Allreduce(&local_norm2, &norm2, 1, MPI_DOUBLE, MPI_SUM, comm);
+  std::array<double, 2> global{};
+  MPI_Allreduce(local.data(), global.data(), static_cast<int>(local.size()),
+                MPI_DOUBLE, MPI_SUM, comm);
+  if (global[1] != 0.0) {
+    throw std::invalid_argument(collective_failure(local[1] == 0.0, reason, comm_));
+  }
+  const double norm2 = global[0];
 
   // Circular history: advance to the next physical slot and overwrite it.
   // When the history is full this is the oldest entry, so nothing is shifted,
@@ -369,7 +448,7 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
  * 0..live_-1 are the live_-most recent entries (newest first) and all of them
  * have been written.
  */
-void Anderson::mix(std::vector<Field<double>*> iterate) {
+void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   const int k = live_;
   const std::size_t k_size = static_cast<std::size_t>(k);
   const std::size_t kk = k_size * k_size;
@@ -379,8 +458,43 @@ void Anderson::mix(std::vector<Field<double>*> iterate) {
   // upper triangle is accumulated; the lower triangle is mirrored before the
   // collective because the products are commutative.
   std::fill(packed_.begin(), packed_.begin() + kk, 0.0);
+#ifdef ALOUETTE_HAVE_GPU
+  const bool fused = residency_ == FieldResidency::Cuda && k <= kFusedHistory &&
+                     d_ <= kFusedComponents;
+  if (fused) {
+    const auto cells = hist_f_[0][0].size();
+    CudaGram op{k*(k+1)/2, k, cells, {}};
+    for (int ax = 0; ax < d_; ++ax)
+      for (int a = 0; a < k; ++a)
+        op.residual[ax*k+a] = detail::FieldOps::view(hist_f_[slot(a)][ax], true).data();
+    std::array<double, kFusedHistory*(kFusedHistory+1)/2> triangle{};
+    Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>
+        output(triangle.data(), op.value_count);
+    Kokkos::parallel_reduce("Anderson Gram", CudaRange(0, cells*d_), op, output);
+    int p = 0;
+    for (int a = 0; a < k; ++a)
+      for (int b = a; b < k; ++b) packed_[a*k+b] = triangle[p++];
+  } else
+#endif
   for (int ax = 0; ax < d_; ++ax) {
     const std::size_t ad = static_cast<std::size_t>(ax);
+#ifdef ALOUETTE_HAVE_GPU
+    if (residency_ == FieldResidency::Cuda) {
+      const auto field = [&](std::size_t j) -> const Field<double>& {
+        return hist_f_[static_cast<std::size_t>(slot(static_cast<int>(j)))][ad];
+      };
+      for (std::size_t a = 0; a < k_size; ++a) {
+        for (std::size_t b = a; b < k_size; b += 2) {
+          const bool paired = b + 1 < k_size;
+          const auto sums = detail::FieldOps::dot_pair(field(a), field(b),
+                                                       field(paired ? b + 1 : b));
+          packed_[a * k_size + b] += sums[0];
+          if (paired) packed_[a * k_size + b + 1] += sums[1];
+        }
+      }
+      continue;
+    }
+#endif
     for (std::size_t a = 0; a < k_size; ++a) {
       fp_[a] =
           hist_f_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]
@@ -428,7 +542,10 @@ void Anderson::mix(std::vector<Field<double>*> iterate) {
   sol_[k_size] = 1.0;
   std::copy_n(kkt_.begin(), nn, kkt_orig_.begin());
 
-  bool usable = solve_in_place(kkt_, sol_, n);
+  const auto finite = [](double x) { return std::isfinite(x); };
+  bool usable = std::all_of(kkt_.begin(), kkt_.begin() + nn, finite) &&
+                solve_in_place(kkt_, sol_, n) &&
+                std::all_of(sol_.begin(), sol_.begin() + n_size, finite);
   if (usable) {
     // Backward-error check on the SOLVED system: ||A x - b||_inf against
     // ||A||_inf ||x||_inf n + ||b||_inf. This is scale-aware and does not
@@ -452,23 +569,53 @@ void Anderson::mix(std::vector<Field<double>*> iterate) {
                sol_[static_cast<std::size_t>(j)];
       }
       const double rhs = (i == k) ? 1.0 : 0.0;
-      max_r = std::max(max_r, std::fabs(row - rhs));
+      max_r = std::isfinite(row) ? std::max(max_r, std::fabs(row - rhs))
+                                 : std::numeric_limits<double>::infinity();
     }
     const double denom = max_a * max_x * static_cast<double>(n) + 1.0;
-    usable = max_r <= kKktBackwardTolerance * denom;
+    usable = std::isfinite(denom) && max_r <= kKktBackwardTolerance * denom;
   }
   if (!usable) {
     // Singular or inaccurate KKT solve: mix nothing. alpha = (1, 0, ..., 0)
     // is the newest g(x) alone -- always a legal fixed-point step, never worse
     // than not mixing.
-    std::fill(sol_.begin(), sol_.begin() + n_size, 0.0);
-    sol_[0] = 1.0;
+    auto& newest = hist_g_[static_cast<std::size_t>(head_)];
+    for (std::size_t ax = 0; ax < newest.size(); ++ax)
+      iterate[ax]->copy_from(newest[ax]);
+    return;
   }
 
   // x^{k+1} = sum_{a < k} alpha_a g(x_{slot(a)}), alpha from the first k
   // entries.
+#ifdef ALOUETTE_HAVE_GPU
+  if (fused) {
+    const auto cells = iterate[0]->size();
+    CudaMix op{{}, {}, {}, cells, k};
+    for (int a = 0; a < k; ++a) op.coefficient[a] = sol_[a];
+    for (int ax = 0; ax < d_; ++ax) {
+      op.iterate[ax] = detail::FieldOps::view(*iterate[ax], false).data();
+      for (int a = 0; a < k; ++a)
+        op.image[ax*k+a] = detail::FieldOps::view(hist_g_[slot(a)][ax], true).data();
+    }
+    const Kokkos::Cuda exec;
+    Kokkos::parallel_for("Anderson mix", CudaRange(exec, 0, cells*d_), op);
+    exec.fence();
+    for (auto* f : iterate) detail::FieldOps::device_written(*f);
+    return;
+  }
+#endif
   for (int ax = 0; ax < d_; ++ax) {
     const std::size_t ad = static_cast<std::size_t>(ax);
+#ifdef ALOUETTE_HAVE_GPU
+    if (residency_ == FieldResidency::Cuda) {
+      auto& dst = *iterate[ad];
+      detail::FieldOps::fill(dst, 0.0);
+      for (std::size_t a = 0; a < k_size; ++a)
+        detail::FieldOps::axpy(dst, sol_[a],
+            hist_g_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]);
+      continue;
+    }
+#endif
     for (std::size_t a = 0; a < k_size; ++a) {
       gp_[a] =
           hist_g_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]

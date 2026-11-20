@@ -15,6 +15,10 @@
 #include <cufft.h>
 
 namespace alouette { class CudaFft; }
+namespace alouette::core { class Anderson; }
+namespace alouette::homogenization::thermal { class GreenOperator; class ThermalCell; }
+namespace alouette::homogenization::mechanics { class GreenOperator; class MechanicsCell; class IsotropicLaw; }
+namespace alouette::homogenization::composite { class PhaseFieldMap; class LaminateLaw; }
 
 namespace alouette::detail {
 
@@ -62,8 +66,31 @@ class FieldOps {
   /// \return True if every entry is finite.
   static bool finite(const Field<double>& x);
 
+  /// \brief Rank-local extrema, treating any nonpositive or nonfinite entry as zero.
+  /// \param x Device field.
+  /// \return Minimum and maximum.
+  static std::array<double, 2> positive_extrema(const Field<double>& x);
+
+  /// \brief Sum a field on this rank.
+  /// \param x Device field.
+  /// \return Sum (not globally reduced).
+  static double sum(const Field<double>& x);
+
+  /// \brief Overwrite a nonempty spectrum's first value.
+  /// \param spectrum Device spectrum.
+  /// \param dc Real DC coefficient.
+  static void set_dc(Field<std::complex<double>>& spectrum, double dc);
+
  private:
   friend class ::alouette::CudaFft;
+  friend class ::alouette::core::Anderson;
+  friend class ::alouette::homogenization::thermal::GreenOperator;
+  friend class ::alouette::homogenization::thermal::ThermalCell;
+  friend class ::alouette::homogenization::mechanics::GreenOperator;
+  friend class ::alouette::homogenization::mechanics::MechanicsCell;
+  friend class ::alouette::homogenization::mechanics::IsotropicLaw;
+  friend class ::alouette::homogenization::composite::PhaseFieldMap;
+  friend class ::alouette::homogenization::composite::LaminateLaw;
   friend struct CudaThermodynamics;
   friend struct ThermalHooks;
   friend struct FissionHooks;

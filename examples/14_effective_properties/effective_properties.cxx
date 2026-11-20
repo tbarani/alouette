@@ -81,8 +81,6 @@ constexpr int kMaxIter = 20000;
 /// large enough that a clean start cannot be mistaken for a converged solve.
 constexpr double kCellNoiseAmplitude = 0.3;
 
-/// pi; a local constant because strict -std=c++20 has no M_PI.
-constexpr double kPi = 3.14159265358979323846;
 /// 2 pi; same reason.
 constexpr double kTwoPi = 6.283185307179586;
 
@@ -112,6 +110,8 @@ class UsageError : public std::runtime_error {
  * 1000 steps with a snapshot every 100. `--help` prints the grammar and exits 0.
  */
 struct Options {
+  alouette::ExecutionKind execution = alouette::ExecutionKind::Host;
+  bool allow_shared = false;
   /// The scalar composite map (D3); default Reuss.
   alouette::homogenization::composite::ScalarMap map =
       alouette::homogenization::composite::ScalarMap::ReussMixture;
@@ -256,6 +256,8 @@ void print_usage() {
       "                     when given, else the current directory\n"
       "  --from-checkpoint  the two-run workflow's second half: load ONE\n"
       "                     checkpoint, map it, solve and print its row\n"
+      "  --execution        host (default) or cuda; applies to the whole pipeline\n"
+      "  --cuda-allow-shared allow MPI ranks to share a GPU (correctness tests only)\n"
       "  --help             this text\n",
       kSteps, kDt, kSnapshotEvery, kLambda1, kLambda2);
 }
@@ -288,6 +290,13 @@ Options parse_args(int argc, char** argv) {
     };
     if (arg == "--map") {
       parse_map(value("--map"), opt.map, opt.map_name);
+    } else if (arg == "--execution") {
+      const auto what = value("--execution");
+      if (what == "cuda") opt.execution = alouette::ExecutionKind::Cuda;
+      else if (what == "host") opt.execution = alouette::ExecutionKind::Host;
+      else throw UsageError("--execution expects host or cuda");
+    } else if (arg == "--cuda-allow-shared") {
+      opt.allow_shared = true;
     } else if (arg == "--steps") {
       opt.steps = parse_positive_long(value("--steps"), "--steps");
       opt.steps_given = true;
@@ -329,6 +338,8 @@ Options parse_args(int argc, char** argv) {
     }
   }
 
+  if (opt.allow_shared && opt.execution != alouette::ExecutionKind::Cuda)
+    throw UsageError("--cuda-allow-shared requires --execution cuda");
   if (!opt.from_checkpoint.empty()) {
     if (!opt.out_dir.empty()) {
       throw UsageError(
@@ -468,14 +479,19 @@ void check_slab_alignment(const alouette::StabilizedSemiImplicit& solver,
  * \param nx   Global x extent (the wave's period).
  * \param ny   Global y extent.
  * \param nz   Global z extent (1: the z factor is exactly 1.0).
+ * \param loaded_axis The unit-load axis, used to seed CUDA gradients.
  */
 void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell,
-                     int gx0, int gy0, int gz0, int nx, int ny, int nz) {
+                     int gx0, int gy0, int gz0, int nx, int ny, int nz, int loaded_axis) {
   for (int a = 0; a < cell.d(); ++a) {
     alouette::Field<double>& eps = cell.gradient(a);
     const int lnx = eps.extent(0);
     const int lny = eps.extent(1);
     const int lnz = eps.extent(2);
+    std::unique_ptr<alouette::Field<double>> seed;
+    if (eps.residency() == alouette::FieldResidency::Cuda)
+      seed = std::make_unique<alouette::Field<double>>("gradient IC", lnx, lny, lnz);
+    auto& target = seed ? *seed : eps;
     for (int k = 0; k < lnz; ++k) {
       for (int j = 0; j < lny; ++j) {
         for (int i = 0; i < lnx; ++i) {
@@ -484,7 +500,8 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell,
                   ? 1.0
                   : std::sin(kTwoPi * static_cast<double>(gz0 + k) /
                              static_cast<double>(nz));
-          eps.host(i, j, k) +=
+          if (seed) target.host(i, j, k) = a == loaded_axis ? 1.0 : 0.0;
+          target.host(i, j, k) +=
               kCellNoiseAmplitude *
               std::sin(kTwoPi * static_cast<double>(gx0 + i) /
                        static_cast<double>(nx)) *
@@ -494,7 +511,14 @@ void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell,
         }
       }
     }
+    if (seed) eps.copy_from(*seed);
   }
+}
+
+double mean_phi(const alouette::StabilizedSemiImplicit& solver) {
+  if (solver.execution() == alouette::ExecutionKind::Cuda)
+    return solver.state_diagnostics(0).mass / (kLx * kLy);
+  return alouette_examples::global_mean(solver.field(0), solver.grid());
 }
 
 /**
@@ -721,9 +745,7 @@ SnapshotRow analyse_snapshot(
   // fraction -- a different quantity, which moves with the band fraction under
   // coarsening. Comparing the wrong functional is how a real invariant gets
   // read as a 1e-4 drift (AGENTS.md: same bookkeeping on both sides).
-  const double mean_phi =
-      alouette_examples::global_mean(solver.field(0), solver.grid());
-  row.f2_lever = (mean_phi - kC1) / (kC2 - kC1);
+  row.f2_lever = (mean_phi(solver) - kC1) / (kC2 - kC1);
   const double cells = static_cast<double>(kNx) * static_cast<double>(kNy);
   row.band_voxels = geometry.band_voxels;
   row.fallback_voxels = geometry.fallback_voxels;
@@ -738,14 +760,18 @@ SnapshotRow analyse_snapshot(
   // The cell is REBUILT per snapshot: ThermalCell takes its conductivity at
   // construction and has no field-update path (the recorded v1 form, R14c).
   alouette::homogenization::thermal::ThermalCell cell(
-      solver.grid(), alouette::Runtime::mpi_comm(), lambda_frame);
+      solver.grid(), alouette::Runtime::mpi_comm(), lambda_frame,
+      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
+      alouette::homogenization::thermal::FaceRule::HarmonicMean,
+      std::numeric_limits<double>::quiet_NaN(), true, alouette::FftKind::R2C, opt.execution);
   for (int j = 0; j < 2; ++j) {
     std::array<double, 3> E{0.0, 0.0, 0.0};
     E[static_cast<std::size_t>(j)] = 1.0;
     cell.set_applied_gradient(E);
     perturb_iterate(cell, solver.local_x0(), solver.local_y0(),
-                    solver.local_z0(), kNx, kNy, 1);
-    cell.solve(kMaxIter, kEtaTol);
+                    solver.local_z0(), kNx, kNy, 1, j);
+    if (!cell.solve(kMaxIter, kEtaTol))
+      throw std::runtime_error("thermal load exhausted its iteration budget");
     for (int i = 0; i < 2; ++i) {
       row.lambda_star[i][j] = cell.effective(i, j);
     }
@@ -774,14 +800,22 @@ int run_pipeline(const Options& opt) {
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
 
   // ---- 3. solver ----------------------------------------------------------
-  alouette::StabilizedSemiImplicit solver(grid, model, opt.dt);
+  alouette::StabilizedSemiImplicit solver(grid, model, opt.dt, nullptr,
+                                         alouette::FftKind::R2C, opt.execution);
 
   // ---- 4. initial state ---------------------------------------------------
   // Noise around phi = 0, inside the spinodal and inside the coexistence band
   // {|phi| < 1}: at t = 0 every voxel is an interface voxel.
-  alouette_examples::fill_noise(solver.field(0), solver.local_x0(),
-                                solver.local_y0(), 0.0, kNoiseAmplitude,
-                                kSeed);
+  auto& phi = solver.field(0);
+  if (phi.residency() == alouette::FieldResidency::Cuda) {
+    alouette::Field<double> seed("phase IC", phi.extent(0), phi.extent(1), phi.extent(2));
+    alouette_examples::fill_noise(seed, solver.local_x0(), solver.local_y0(),
+                                  0.0, kNoiseAmplitude, kSeed);
+    phi.copy_from(seed);
+  } else {
+    alouette_examples::fill_noise(phi, solver.local_x0(), solver.local_y0(),
+                                  0.0, kNoiseAmplitude, kSeed);
+  }
 
   // The D6/R14b alignment check: the probe is built with the SAME factory the
   // precompute and the cell use, then compared with the solver's own offsets.
@@ -792,14 +826,14 @@ int run_pipeline(const Options& opt) {
   // The precompute owns its FFT backend, constructed once and reused for every
   // snapshot (only the cell is rebuilt per snapshot).
   alouette::homogenization::composite::PhaseFieldMap map(
-      grid, alouette::Runtime::mpi_comm(), kC1, kC2);
+      grid, alouette::Runtime::mpi_comm(), kC1, kC2, alouette::FftKind::R2C, opt.execution);
 
   const int local_nx = solver.field(0).extent(0);
   const int local_ny = solver.field(0).extent(1);
   const int local_nz = solver.field(0).extent(2);
   alouette::Field<double> lambda_frame("lambda_frame", local_nx, local_ny,
-                                       local_nz);
-  alouette::Field<double> f2_frame("f2_frame", local_nx, local_ny, local_nz);
+                                       local_nz, phi.residency());
+  alouette::Field<double> f2_frame("f2_frame", local_nx, local_ny, local_nz, phi.residency());
 
   // ---- 5. output ----------------------------------------------------------
   // The frames are the VISUALIZATION output: `phi` (the evolved microstructure),
@@ -821,8 +855,7 @@ int run_pipeline(const Options& opt) {
   // Collectives BEFORE the guard: lyapunov() reduces across ranks, so every
   // rank must call it.
   const double F0 = solver.lyapunov();
-  const double mean0 =
-      alouette_examples::global_mean(solver.field(0), solver.grid());
+  const double mean0 = mean_phi(solver);
 
   // ---- 6. time loop -------------------------------------------------------
   print_table_header(opt.map_name);
@@ -889,8 +922,7 @@ int run_pipeline(const Options& opt) {
 
   // ---- 7. final report ----------------------------------------------------
   const double F1 = solver.lyapunov();
-  const double mean1 =
-      alouette_examples::global_mean(solver.field(0), solver.grid());
+  const double mean1 = mean_phi(solver);
 
   if (alouette_examples::is_rank0()) {
     std::printf("\n-- invariants and the series' endpoints\n");
@@ -970,7 +1002,8 @@ int run_pipeline(const Options& opt) {
 int run_from_checkpoint(const Options& opt) {
   alouette::generated::FreeEnergy_spinodal_ch model;
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
-  alouette::StabilizedSemiImplicit solver(grid, model, opt.dt);
+  alouette::StabilizedSemiImplicit solver(grid, model, opt.dt, nullptr,
+                                         alouette::FftKind::R2C, opt.execution);
   solver.load_checkpoint(opt.from_checkpoint);
 
   const SlabBox slab = probe_slab(kNx, kNy, 1);
@@ -978,11 +1011,10 @@ int run_from_checkpoint(const Options& opt) {
   print_characteristics(opt, slab, opt.from_checkpoint);
 
   const double F = solver.lyapunov();
-  const double mean =
-      alouette_examples::global_mean(solver.field(0), solver.grid());
+  const double mean = mean_phi(solver);
 
   alouette::homogenization::composite::PhaseFieldMap map(
-      grid, alouette::Runtime::mpi_comm(), kC1, kC2);
+      grid, alouette::Runtime::mpi_comm(), kC1, kC2, alouette::FftKind::R2C, opt.execution);
 
   const int local_nx = solver.field(0).extent(0);
   const int local_ny = solver.field(0).extent(1);
@@ -1007,9 +1039,8 @@ int run_from_checkpoint(const Options& opt) {
     std::printf(
         "\n   the two-run workflow's second half: ONE checkpoint -> the "
         "precompute -> the map -> two cell solves -> the row above.\n   The "
-        "in-process run's row at the same step reproduces this one "
-        "bit-exactly (the checkpoint is the m2-validated read path, design "
-        "note D6).\n");
+        "in-process run's row at the same step should agree when the "
+        "map, phase properties and execution match (design note D6).\n");
     std::printf(
         "   choose the SAME --map and --lambdas as the run that wrote the "
         "file; the frames are never read back (there is no .vti reader).\n");
@@ -1032,17 +1063,26 @@ int run_from_checkpoint(const Options& opt) {
  * \return 0 on success, 2 on a usage error, 1 if the run threw.
  */
 int main(int argc, char** argv) {
-  alouette::Runtime::init(argc, argv);
-
+  bool own_mpi = false;
   int rc = 0;
   try {
     const Options opt = parse_args(argc, argv);
     if (opt.help) {
       print_usage();
-    } else if (!opt.from_checkpoint.empty()) {
-      rc = run_from_checkpoint(opt);
     } else {
-      rc = run_pipeline(opt);
+      if (opt.execution == alouette::ExecutionKind::Cuda) {
+        if (!alouette::cuda_execution_compiled())
+          throw UsageError("--execution cuda requires ALOUETTE_WITH_GPU=ON");
+        int initialized = 0;
+        MPI_Initialized(&initialized);
+        if (!initialized) {
+          MPI_Init(&argc, &argv);
+          own_mpi = true;
+        }
+        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(), opt.allow_shared);
+      }
+      alouette::Runtime::init(argc, argv);
+      rc = opt.from_checkpoint.empty() ? run_pipeline(opt) : run_from_checkpoint(opt);
     }
   } catch (const UsageError& e) {
     std::fprintf(stderr, "effective_properties: %s\n", e.what());
@@ -1056,5 +1096,6 @@ int main(int argc, char** argv) {
   }
 
   alouette::Runtime::finalize();
+  if (own_mpi) MPI_Finalize();
   return rc;
 }

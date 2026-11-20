@@ -103,5 +103,40 @@ bool FieldOps::finite(const Field<double>& x) {
   return bad == 0;
 }
 
+std::array<double, 2> FieldOps::positive_extrema(const Field<double>& x) {
+  check(x);
+  const View::const_type src = view(x, true);
+  using MinMax = Kokkos::MinMax<double>;
+  MinMax::value_type result{};
+  Kokkos::parallel_reduce("alouette::positive_extrema", Range(0, x.size()),
+      KOKKOS_LAMBDA(std::size_t i, MinMax::value_type& r) {
+    const double v = src(i);
+    const double safe = v > 0.0 && Kokkos::isfinite(v) ? v : 0.0;
+    if (safe < r.min_val) r.min_val = safe;
+    if (safe > r.max_val) r.max_val = safe;
+  }, MinMax(result));
+  return {result.min_val, result.max_val};
+}
+
+double FieldOps::sum(const Field<double>& x) {
+  check(x);
+  const View::const_type src = view(x, true);
+  double result = 0.0;
+  Kokkos::parallel_reduce("alouette::field_sum", Range(0, x.size()),
+      KOKKOS_LAMBDA(std::size_t i, double& r) { r += src(i); }, result);
+  return result;
+}
+
+void FieldOps::set_dc(Field<std::complex<double>>& spectrum, double dc) {
+  check(spectrum);
+  if (spectrum.size() == 0) throw std::invalid_argument("FieldOps::set_dc: empty spectrum");
+  const auto dst = view(spectrum, true);
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_for("alouette::set_dc", Range(exec, 0, 1),
+      KOKKOS_LAMBDA(std::size_t) { dst(0) = {dc, 0.0}; });
+  exec.fence();
+  device_written(spectrum);
+}
+
 }  // namespace alouette::detail
 #endif

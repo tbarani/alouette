@@ -423,9 +423,9 @@ alone, and still must not be claimed. This box has 4 physical cores.
 
 **Status on the M7 feature branch:** the earlier hardware block is historical.
 See [GPU design and qualification](DESIGN_M7_GPU.md) for the periodic and
-separate mixed-boundary CUDA paths tested on a GV100. G11 was skipped
-(homogenization remains Host-only); G13, multi-GPU scaling and ≥1024-rank
-weak scaling remain unestablished.
+separate mixed-boundary CUDA paths tested on a GV100. G11 adds opt-in CUDA
+for the built-in thermal and elastic fixed points and property mapping.
+G13, multi-GPU scaling and ≥1024-rank weak scaling remain unestablished.
 
 - heFFTe `+cuda`/`+rocm`; Kokkos CUDA/HIP for elementwise ops; audit host-pointer escapes.
 - **Exit-check intent:** CPU Kokkos reproduces M2; compare supported GPU

@@ -62,13 +62,15 @@ class GreenOperator {
    *                  spectrum, 0 for the r2c half along x). It selects the
    *                  weights of the residual-monitor L2 sum only; the
    *                  operator symbols are the same either way.
+   * \param residency Storage for symbols and spectral operands.
    * \throws std::invalid_argument On non-positive local extents, on
    *         d not in {2, 3}, on a grid with non-positive global extents,
    *         on half_axis not in {-1, 0}, or on lambda0 not positive and
    *         finite.
    */
   GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid, int d,
-                GreenOperatorKind kind, double lambda0, int half_axis = -1);
+                GreenOperatorKind kind, double lambda0, int half_axis = -1,
+                FieldResidency residency = FieldResidency::Host);
 
   /**
    * \brief The operator kind actually assembled.
@@ -128,7 +130,7 @@ class GreenOperator {
    *
    * The L2 norm of the convergence monitor is then
    *   eta = sqrt(Sum_q |r_hat|^2) / (N_cells * ||`<J>`||_2) ,
-   * a dimensionless number (Parseval under the unnormalised forward
+   * an inverse-length ratio (Parseval under the unnormalised forward
    * transform: Sum_x |r|^2 = (1/N) Sum_q |r_hat|^2). The caller does the
    * Allreduce over the local sum and the normalisation.
    *

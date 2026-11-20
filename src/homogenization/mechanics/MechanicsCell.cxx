@@ -14,6 +14,8 @@
 
 #include "alouette/core/CellSupport.h"
 #include "alouette/core/Collective.h"
+#include "../CellFft.h"
+#include "../../core/FieldOps.h"
 
 #include <mpi.h>
 
@@ -62,6 +64,35 @@ constexpr int kTangentComponents = kSymComponents * kSymComponents;
 /// compliance is built with, so C0 and K share one convention by
 /// construction.
 constexpr double kIsotropicShearFactor = 2.0;
+
+#ifdef ALOUETTE_HAVE_GPU
+using detail::FieldOps;
+using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using Real = Kokkos::View<double*, Kokkos::CudaSpace>;
+
+struct ElasticPolarization {
+  Kokkos::Array<Real, kSymComponents> strain, stress, dst;
+  double lambda, two_mu;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i) const {
+    const double trace = strain[0](i) + strain[1](i) + strain[2](i);
+    for (int a = 0; a < kSymComponents; ++a)
+      dst[a](i) = stress[a](i) - (lambda * (a < kNormalComponents ? trace : 0.0) +
+                                  two_mu * strain[a](i));
+  }
+};
+#endif
+
+double mean_component(const Field<double>& field, void* comm, double ntot) {
+#ifdef ALOUETTE_HAVE_GPU
+  if (field.residency() == FieldResidency::Cuda) {
+    const double local = FieldOps::sum(field);
+    double global = 0.0;
+    MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, reinterpret_cast<MPI_Comm>(comm));
+    return global / ntot;
+  }
+#endif
+  return core::cell::global_mean(field, comm, ntot);
+}
 
 /// The v1 Newton driver's tangent-constancy floor (the D13 homogeneous
 /// scope). MEASURED: a homogeneous law -- the built-in isotropic law on
@@ -278,7 +309,8 @@ void check_tangent_constancy(const std::vector<Field<double>>& tangent,
 /// private init helper, so the shared construction path lives in the
 /// file-local builders below.)
 struct Skeleton {
-  std::unique_ptr<FftBackend> fft;
+  std::unique_ptr<detail::CellFft> fft;
+  FieldResidency residency{FieldResidency::Host};
   std::array<int, 3> low{0, 0, 0};
   /// The OUTBOX low corner (the spectral buffers' global origin; it equals
   /// `low` on every rank under the D2 invariant, x is never split).
@@ -307,13 +339,15 @@ struct Skeleton {
  * \param grid     The caller's grid (global extents and lengths).
  * \param mpi_comm The communicator (opaque `void*`).
  * \param fft_kind Which transform the backend implements.
+ * \param execution Execution backend.
+ * \param transport CUDA transpose transport.
  * \return The skeleton: the backend, the real and spectral extents, the
  *         half-spectrum axis and the rank info.
  * \throws std::invalid_argument On a null communicator or non-positive
  *         global extents.
  */
 Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
-                        FftKind fft_kind) {
+                        FftKind fft_kind, ExecutionKind execution, CudaTransport transport) {
   if (mpi_comm == nullptr) {
     throw std::invalid_argument("MechanicsCell: mpi_comm must not be null");
   }
@@ -326,18 +360,16 @@ Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
   Skeleton s;
   MPI_Comm_rank(comm, &s.my_rank);
   MPI_Comm_size(comm, &s.n_ranks);
-  s.fft = make_heffte_backend(fft_kind, grid.Nx, grid.Ny, grid.Nz, mpi_comm);
+  s.fft = std::make_unique<detail::CellFft>(fft_kind, std::array{grid.Nx, grid.Ny, grid.Nz},
+                                            mpi_comm, execution, transport);
+  s.residency = s.fft->residency();
   s.half_axis = s.fft->half_axis();
-  s.low = s.fft->inbox_low();
-  const std::array<int, 3> high = s.fft->inbox_high();
-  s.nx = high[0] - s.low[0] + 1;
-  s.ny = high[1] - s.low[1] + 1;
-  s.nz = high[2] - s.low[2] + 1;
-  s.out_low = s.fft->outbox_low();
-  const std::array<int, 3> out_high = s.fft->outbox_high();
-  s.snx = out_high[0] - s.out_low[0] + 1;
-  s.sny = out_high[1] - s.out_low[1] + 1;
-  s.snz = out_high[2] - s.out_low[2] + 1;
+  s.low = s.fft->origin();
+  const auto real = s.fft->real_shape();
+  s.nx = real[0]; s.ny = real[1]; s.nz = real[2];
+  s.out_low = s.fft->spectral_origin();
+  const auto spectral = s.fft->spectral_shape();
+  s.snx = spectral[0]; s.sny = spectral[1]; s.snz = spectral[2];
   return s;
 }
 
@@ -398,8 +430,16 @@ double resolve_reference(const Field<double>& voxels, double ref,
                          void* mpi_comm, const char* field_name,
                          const char* ref_name) {
   if (std::isnan(ref)) {
-    const std::array<double, 2> extremes =
-        core::cell::global_minmax(voxels, mpi_comm);
+    std::array<double, 2> extremes{};
+#ifdef ALOUETTE_HAVE_GPU
+    if (voxels.residency() == FieldResidency::Cuda) {
+      extremes = FieldOps::positive_extrema(voxels);
+      const auto comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+      MPI_Allreduce(MPI_IN_PLACE, extremes.data(), 1, MPI_DOUBLE, MPI_MIN, comm);
+      MPI_Allreduce(MPI_IN_PLACE, extremes.data()+1, 1, MPI_DOUBLE, MPI_MAX, comm);
+    } else
+#endif
+      extremes = core::cell::global_minmax(voxels, mpi_comm);
     const double midpoint = 0.5 * (extremes[0] + extremes[1]);
     if (!(midpoint > 0.0) || !std::isfinite(midpoint)) {
       throw std::invalid_argument(
@@ -477,19 +517,20 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
   ws.fp_residual.reserve(static_cast<std::size_t>(kSymComponents));
   for (int a = 0; a < kSymComponents; ++a) {
     const std::string tag = std::to_string(a);
-    ws.eps.emplace_back("eps_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
-    ws.sigma.emplace_back("sigma_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
-    ws.tau.emplace_back("tau_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
+    const auto r = skeleton.residency;
+    ws.eps.emplace_back("eps_" + tag, skeleton.nx, skeleton.ny, skeleton.nz, r);
+    ws.sigma.emplace_back("sigma_" + tag, skeleton.nx, skeleton.ny, skeleton.nz, r);
+    ws.tau.emplace_back("tau_" + tag, skeleton.nx, skeleton.ny, skeleton.nz, r);
     // The spectral fields are sized from the OUTBOX (docs/DESIGN_R2C.md A2).
     ws.eps_hat.emplace_back("eps_hat_" + tag, skeleton.snx, skeleton.sny,
-                            skeleton.snz);
+                            skeleton.snz, r);
     ws.tau_hat.emplace_back("tau_hat_" + tag, skeleton.snx, skeleton.sny,
-                            skeleton.snz);
+                            skeleton.snz, r);
     ws.corr_hat.emplace_back("corr_hat_" + tag, skeleton.snx, skeleton.sny,
-                             skeleton.snz);
-    ws.g_eps.emplace_back("g_eps_" + tag, skeleton.nx, skeleton.ny, skeleton.nz);
+                             skeleton.snz, r);
+    ws.g_eps.emplace_back("g_eps_" + tag, skeleton.nx, skeleton.ny, skeleton.nz, r);
     ws.fp_residual.emplace_back("fp_residual_" + tag, skeleton.nx, skeleton.ny,
-                                skeleton.nz);
+                                skeleton.nz, r);
   }
 
   // The per-iteration buffers start clean. eps_ = 0 is the "no load yet"
@@ -505,7 +546,7 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
                                std::complex<double>(0.0, 0.0);
                          });
   };
-  for (int a = 0; a < kSymComponents; ++a) {
+  for (int a = 0; a < kSymComponents && skeleton.residency == FieldResidency::Host; ++a) {
     zero_real(ws.eps[static_cast<std::size_t>(a)]);
     zero_real(ws.sigma[static_cast<std::size_t>(a)]);
     zero_real(ws.tau[static_cast<std::size_t>(a)]);
@@ -525,7 +566,7 @@ Workspace build_workspace(const SpectralGrid& grid, const Skeleton& skeleton,
     // iterate carries all six symmetric components, the zeros included.
     ws.anderson = std::make_unique<core::Anderson>(
         skeleton.nx, skeleton.ny, skeleton.nz, kSymComponents, kAndersonM,
-        mpi_comm);
+        mpi_comm, skeleton.residency);
   }
   return ws;
 }
@@ -557,7 +598,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
                              const Field<double>& mu_voxels,
                              GreenOperatorKind kind, double lambda_ref,
                              double mu_ref, bool use_anderson,
-                             FftKind fft_kind)
+                             FftKind fft_kind, ExecutionKind execution, CudaTransport transport)
     : mpi_comm_(mpi_comm),
       d_((grid.Nz > 1) ? 3 : 2),
       kind_(kind),
@@ -577,7 +618,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       n_ranks_(1),
       my_rank_(0),
       law_(nullptr) {
-  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind);
+  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind, execution, transport);
   nx_ = skel.nx;
   ny_ = skel.ny;
   nz_ = skel.nz;
@@ -596,6 +637,14 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
   core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
     check_field_slab(lambda_voxels, "lambda_voxels", nx_, ny_, nz_);
     check_field_slab(mu_voxels, "mu_voxels", nx_, ny_, nz_);
+    for (const auto* voxels : {&lambda_voxels, &mu_voxels}) {
+#ifdef ALOUETTE_HAVE_GPU
+      if (execution == ExecutionKind::Cuda && voxels->residency() == FieldResidency::Cuda)
+        FieldOps::check(*voxels);
+      else
+#endif
+        (void)voxels->data();
+    }
   });
   core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
     lambda0_ = resolve_reference(lambda_voxels, lambda_ref, mpi_comm_,
@@ -610,7 +659,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
   // refusal is rank-local data too, so it is coordinated before the operator
   // is built.
   core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
-    owned_law_ = std::make_unique<IsotropicLaw>(lambda_voxels, mu_voxels);
+    owned_law_ = std::make_unique<IsotropicLaw>(lambda_voxels, mu_voxels, execution);
   });
   law_ = owned_law_.get();
 
@@ -652,7 +701,8 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
 MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
                              LocalLaw& law, GreenOperatorKind kind,
                              double lambda_ref, double mu_ref,
-                             bool use_anderson, FftKind fft_kind)
+                             bool use_anderson, FftKind fft_kind,
+                             ExecutionKind execution, CudaTransport transport)
     : mpi_comm_(mpi_comm),
       d_((grid.Nz > 1) ? 3 : 2),
       kind_(kind),
@@ -672,7 +722,12 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       n_ranks_(1),
       my_rank_(0),
       law_(&law) {
-  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind);
+  if (!mpi_comm_) throw std::invalid_argument("MechanicsCell: mpi_comm must not be null");
+  core::collective_guard(mpi_comm_, "MechanicsCell: law execution", [&] {
+    if (!law.supports_execution(execution))
+      throw std::invalid_argument("constitutive law does not support requested execution");
+  });
+  Skeleton skel = build_skeleton(grid, mpi_comm_, fft_kind, execution, transport);
   nx_ = skel.nx;
   ny_ = skel.ny;
   nz_ = skel.nz;
@@ -712,6 +767,10 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
   anderson_ = std::move(ws.anderson);
 }
 
+MechanicsCell::~MechanicsCell() = default;
+MechanicsCell::MechanicsCell(MechanicsCell&&) noexcept = default;
+MechanicsCell& MechanicsCell::operator=(MechanicsCell&&) noexcept = default;
+
 /**
  * \brief The dimensionality (2 or 3).
  * \return 2 when the grid is a single plane, 3 otherwise.
@@ -750,10 +809,14 @@ void MechanicsCell::set_applied_strain(
   // DESIGN_R2C.md D3): no embed staging slot is needed.
   for (int a = 0; a < kSymComponents; ++a) {
     Field<double>& xa = eps_[static_cast<std::size_t>(a)];
+#ifdef ALOUETTE_HAVE_GPU
+    if (fft_->residency() == FieldResidency::Cuda) FieldOps::fill(xa, E_[a]);
+    else
+#endif
     Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
       xa.host(c.i, c.j, c.k) = E_[static_cast<std::size_t>(a)];
     });
-    fft_->forward(xa.data(), eps_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(xa, eps_hat_[a]);
   }
 
   // The mixed sequence is load-specific: a fresh load must not inherit the
@@ -784,6 +847,8 @@ void MechanicsCell::set_applied_strain(
  *         slab (the v1 homogeneous scope).
  */
 bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
+  if (fft_->residency() == FieldResidency::Cuda)
+    throw std::invalid_argument("MechanicsCell::solve_newton: CUDA supports the fixed point only");
   if (load_component_ < 0) {
     throw std::runtime_error(
         "MechanicsCell::solve_newton: no applied strain -- call "
@@ -803,7 +868,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
   // The OUTBOX low corner: the spectral buffers' global origin, and the only
   // rank that owns global mode (0,0,0) starts here (docs/DESIGN_R2C.md
   // A1/A3; x is never split, so it equals the inbox one).
-  const std::array<int, 3> low = fft_->outbox_low();
+  const auto low = fft_->spectral_origin();
 
   // The same defensive re-transform as solve(): strain(int) is writable and
   // the check fixtures deliberately start from a noisy iterate, so eps_hat_
@@ -811,8 +876,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
   // evaluation, or the monitor and the polarisation would describe two
   // different iterates.
   for (int a = 0; a < kSymComponents; ++a) {
-    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                  eps_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(eps_[a], eps_hat_[a]);
   }
 
   // The per-voxel tangent: 36 local-slab fields, allocated once per call.
@@ -968,8 +1032,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     // consumed by the inverse above). The explicit re-transform keeps the
     // monitor's invariant BIT-level exact rather than round-trip-approximate.
     for (int a = 0; a < kSymComponents; ++a) {
-      fft_->inverse(corr_hat_[static_cast<std::size_t>(a)].data(),
-                    g_eps_[static_cast<std::size_t>(a)].data());
+      fft_->inverse(corr_hat_[a], g_eps_[a]);
     }
     for (int a = 0; a < kSymComponents; ++a) {
       Field<double>& xa = eps_[static_cast<std::size_t>(a)];
@@ -979,8 +1042,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
       });
     }
     for (int a = 0; a < kSymComponents; ++a) {
-      fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                    eps_hat_[static_cast<std::size_t>(a)].data());
+      fft_->forward(eps_[a], eps_hat_[a]);
     }
   }
 
@@ -1028,8 +1090,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   // defensively (six forward transforms, once per solve): the monitor and the
   // polarisation must describe one and the same iterate.
   for (int a = 0; a < kSymComponents; ++a) {
-    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                  eps_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(eps_[a], eps_hat_[a]);
   }
 
   for (int it = 0; it < max_iter; ++it) {
@@ -1054,7 +1115,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
     // shears). Each mean is one global reduction (house rule 8).
     double stress_norm2 = 0.0;
     for (int a = 0; a < kSymComponents; ++a) {
-      const double m = core::cell::global_mean(
+      const double m = mean_component(
           sigma_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
       stress_norm2 += m * m;
     }
@@ -1085,13 +1146,19 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
 
     if (anderson_) {
       for (int a = 0; a < kSymComponents; ++a) {
-        fft_->inverse(eps_hat_[static_cast<std::size_t>(a)].data(),
-                      g_eps_[static_cast<std::size_t>(a)].data());
+        fft_->inverse(eps_hat_[a], g_eps_[a]);
       }
       for (int a = 0; a < kSymComponents; ++a) {
         const Field<double>& g = g_eps_[static_cast<std::size_t>(a)];
         const Field<double>& x = eps_[static_cast<std::size_t>(a)];
         Field<double>& f = fp_residual_[static_cast<std::size_t>(a)];
+#ifdef ALOUETTE_HAVE_GPU
+        if (fft_->residency() == FieldResidency::Cuda) {
+          f.copy_from(g);
+          FieldOps::axpy(f, -1.0, x);
+          continue;
+        }
+#endif
         Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
           f.host(c.i, c.j, c.k) =
               g.host(c.i, c.j, c.k) - x.host(c.i, c.j, c.k);
@@ -1114,15 +1181,13 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
       // Re-establish the invariant: before the next monitor reads eps_hat_ it
       // must be the transform of the new eps_.
       for (int a = 0; a < kSymComponents; ++a) {
-        fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                      eps_hat_[static_cast<std::size_t>(a)].data());
+        fft_->forward(eps_[a], eps_hat_[a]);
       }
     } else {
       // The inverse re-establishes the invariant for free: eps is IFFT of the
       // transformed state, exactly.
       for (int a = 0; a < kSymComponents; ++a) {
-        fft_->inverse(eps_hat_[static_cast<std::size_t>(a)].data(),
-                      eps_[static_cast<std::size_t>(a)].data());
+        fft_->inverse(eps_hat_[a], eps_[a]);
       }
     }
   }
@@ -1184,6 +1249,21 @@ void MechanicsCell::assemble_polarisation() {
   // (the 2026-11-09 audit, A03).
   core::collective_guard(mpi_comm_, "MechanicsCell::assemble_polarisation",
                          [&] { law_->stress(eps_, sigma_); });
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    ElasticPolarization op{{}, {}, {}, lambda0_, kIsotropicShearFactor * mu0_};
+    for (int a = 0; a < kSymComponents; ++a) {
+      op.strain[a] = FieldOps::view(eps_[a], true);
+      op.stress[a] = FieldOps::view(sigma_[a], true);
+      op.dst[a] = FieldOps::view(tau_[a], false);
+    }
+    const Kokkos::Cuda exec;
+    Kokkos::parallel_for("elastic polarization", Range(exec, 0, tau_[0].size()), op);
+    exec.fence();
+    for (auto& field : tau_) FieldOps::device_written(field);
+    return;
+  }
+#endif
   assemble_tau_from_sigma(nx_, ny_, nz_, lambda0_, mu0_, eps_, sigma_, tau_);
 }
 
@@ -1197,6 +1277,18 @@ void MechanicsCell::assemble_polarisation() {
  * owning global mode (0,0,0) write `Ntot * E` into every component.
  */
 void MechanicsCell::apply_operator_with_E_mode() {
+  const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
+                      static_cast<double>(Nz_);
+  const auto origin = fft_->spectral_origin();
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    core::collective_guard(mpi_comm_, "MechanicsCell: CUDA Green operator",
+                           [&] { green_op_->apply_operator(tau_hat_, eps_hat_); });
+    if (origin == std::array{0, 0, 0})
+      for (int a = 0; a < kSymComponents; ++a) FieldOps::set_dc(eps_hat_[a], ntot * E_[a]);
+    return;
+  }
+#endif
   green_op_->apply_operator(tau_hat_, corr_hat_);
   // Both buffers are SPECTRAL: the copy runs over the outbox extents
   // (docs/DESIGN_R2C.md A2), not the real slab.
@@ -1207,10 +1299,7 @@ void MechanicsCell::apply_operator_with_E_mode() {
       dst.host(c.i, c.j, c.k) = src.host(c.i, c.j, c.k);
     });
   }
-  const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
-                      static_cast<double>(Nz_);
-  core::cell::inject_mean_mode(fft_->outbox_low(), eps_hat_, E_.data(),
-                               kSymComponents, ntot);
+  core::cell::inject_mean_mode(origin, eps_hat_, E_.data(), kSymComponents, ntot);
 }
 
 /**
@@ -1224,8 +1313,7 @@ void MechanicsCell::apply_operator_with_E_mode() {
  */
 void MechanicsCell::run_fft_pair() {
   for (int a = 0; a < kSymComponents; ++a) {
-    fft_->forward(tau_[static_cast<std::size_t>(a)].data(),
-                  tau_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(tau_[a], tau_hat_[a]);
   }
 }
 
@@ -1241,9 +1329,9 @@ void MechanicsCell::compute_means() {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
   for (int a = 0; a < kSymComponents; ++a) {
-    mean_stress_[static_cast<std::size_t>(a)] = core::cell::global_mean(
+    mean_stress_[static_cast<std::size_t>(a)] = mean_component(
         sigma_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
-    mean_strain_[static_cast<std::size_t>(a)] = core::cell::global_mean(
+    mean_strain_[static_cast<std::size_t>(a)] = mean_component(
         eps_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
   }
 }

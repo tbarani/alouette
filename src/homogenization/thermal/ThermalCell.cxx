@@ -9,6 +9,8 @@
 
 #include "alouette/core/CellSupport.h"
 #include "alouette/core/Collective.h"
+#include "../CellFft.h"
+#include "../../core/FieldOps.h"
 
 #include <mpi.h>
 
@@ -27,6 +29,34 @@ namespace homogenization {
 namespace thermal {
 
 namespace {
+
+#ifdef ALOUETTE_HAVE_GPU
+using detail::FieldOps;
+using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using Real = Kokkos::View<double*, Kokkos::CudaSpace>;
+
+struct PackFirstFace {
+  Real src, dst;
+  std::size_t stride;
+  int extent;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t q) const {
+    dst(q) = src((q / stride) * stride * extent + q % stride);
+  }
+};
+
+struct ThermalPolarization {
+  Real conductivity, gradient, dst;
+  double reference;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i) const {
+    dst(i) = (conductivity(i) - reference) * gradient(i);
+  }
+};
+
+struct CurrentSum {
+  Real l, e;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, double& s) const { s += l(i) * e(i); }
+};
+#endif
 
 /// The AA(m) history depth (D7: five residual pairs is the design default).
 constexpr int kAndersonM = 5;
@@ -95,6 +125,9 @@ std::string first_non_physical_voxel(const Field<double>& voxels) {
  * \param rule  Which face rule to apply.
  * \return The bond conductance.
  */
+#ifdef ALOUETTE_HAVE_GPU
+KOKKOS_INLINE_FUNCTION
+#endif
 double face_conductance(double left, double right, FaceRule rule) {
   if (rule == FaceRule::ArithmeticMean) {
     return 0.5 * (left + right);
@@ -105,6 +138,27 @@ double face_conductance(double left, double right, FaceRule rule) {
   }
   return 2.0 * left * right / sum;
 }
+
+#ifdef ALOUETTE_HAVE_GPU
+struct FaceConductance {
+  Real src, ghost, dst;
+  std::size_t stride;
+  int extent;
+  bool split;
+  FaceRule rule;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i) const {
+    const std::size_t axis_index = (i / stride) % extent;
+    double next;
+    if (axis_index + 1 < static_cast<std::size_t>(extent))
+      next = src(i + stride);
+    else if (split)
+      next = ghost((i / (stride * extent)) * stride + i % stride);
+    else
+      next = src(i - axis_index * stride);
+    dst(i) = face_conductance(src(i), next, rule);
+  }
+};
+#endif
 
 /**
  * \brief The global mean currents `<J_i> = <lambda_face_i * eps_i>`.
@@ -212,7 +266,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
                          const Field<double>& lambda_voxels,
                          GreenOperatorKind kind, FaceRule face_rule,
                          double lambda_ref, bool use_anderson,
-                         FftKind fft_kind)
+                         FftKind fft_kind, ExecutionKind execution, CudaTransport transport)
     : mpi_comm_(mpi_comm),
       d_((grid.Nz > 1) ? 3 : 2),
       kind_(kind),
@@ -246,17 +300,15 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // data (docs/DESIGN_R2C.md A1/A2: under an r2c transform the spectral box
   // is halved along x, and its low corner still equals the inbox one because
   // x is never split). Build it first: every extent below is its box.
-  fft_ = make_heffte_backend(fft_kind, Nx_, Ny_, Nz_, mpi_comm_);
-  const std::array<int, 3> low = fft_->inbox_low();
-  const std::array<int, 3> high = fft_->inbox_high();
-  nx_ = high[0] - low[0] + 1;
-  ny_ = high[1] - low[1] + 1;
-  nz_ = high[2] - low[2] + 1;
-  const std::array<int, 3> s_low = fft_->outbox_low();
-  const std::array<int, 3> s_high = fft_->outbox_high();
-  sx_ = s_high[0] - s_low[0] + 1;
-  sy_ = s_high[1] - s_low[1] + 1;
-  sz_ = s_high[2] - s_low[2] + 1;
+  fft_ = std::make_unique<detail::CellFft>(fft_kind, std::array{Nx_, Ny_, Nz_},
+                                           mpi_comm_, execution, transport);
+  const auto low = fft_->origin();
+  const auto s_low = fft_->spectral_origin();
+  const auto real = fft_->real_shape();
+  const auto spectral = fft_->spectral_shape();
+  const auto residency = fft_->residency();
+  nx_ = real[0]; ny_ = real[1]; nz_ = real[2];
+  sx_ = spectral[0]; sy_ = spectral[1]; sz_ = spectral[2];
 
   // The conductivity must be exactly this rank's slab: a field built on the
   // global grid would be silently misindexed at np > 1. The check reads THIS
@@ -274,6 +326,11 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
           ") but this rank's backend slab is (" + std::to_string(nx_) + ", " +
           std::to_string(ny_) + ", " + std::to_string(nz_) + ")");
     }
+    if (residency == FieldResidency::Host) (void)lambda_voxels.data();
+#ifdef ALOUETTE_HAVE_GPU
+    else if (lambda_voxels.residency() == FieldResidency::Cuda) FieldOps::check(lambda_voxels);
+    else (void)lambda_voxels.data();
+#endif
   });
 
   // A05 (the 2026-11-09 audit): refuse a non-physical conductivity voxel
@@ -282,8 +339,15 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // every rank throws the SAME std::invalid_argument. It runs
   // unconditionally: an explicit positive lambda_ref does not make a
   // negative, zero or NaN voxel physical.
-  const std::string local_bad_lambda =
-      first_non_physical_voxel(lambda_voxels);
+  std::string local_bad_lambda;
+  std::array<double, 2> mm{};
+#ifdef ALOUETTE_HAVE_GPU
+  if (lambda_voxels.residency() == FieldResidency::Cuda) {
+    mm = FieldOps::positive_extrema(lambda_voxels);
+    if (!(mm[0] > 0.0)) local_bad_lambda = "ThermalCell: non-physical CUDA conductivity voxel";
+  } else
+#endif
+    local_bad_lambda = first_non_physical_voxel(lambda_voxels);
   const std::string lambda_refusal = core::collective_failure(
       local_bad_lambda.empty(), local_bad_lambda, mpi_comm_);
   if (!lambda_refusal.empty()) {
@@ -303,8 +367,12 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // the caller pinned one. Both extents are GLOBAL reductions (in the
   // core::cell helper): a rank-local midpoint would differ from rank to rank
   // and the operator would not be one operator anymore.
-  const std::array<double, 2> mm =
-      alouette::core::cell::global_minmax(lambda_voxels, mpi_comm_);
+  if (lambda_voxels.residency() == FieldResidency::Host) {
+    mm = alouette::core::cell::global_minmax(lambda_voxels, mpi_comm_);
+  } else {
+    MPI_Allreduce(MPI_IN_PLACE, mm.data(), 1, MPI_DOUBLE, MPI_MIN, comm);
+    MPI_Allreduce(MPI_IN_PLACE, mm.data() + 1, 1, MPI_DOUBLE, MPI_MAX, comm);
+  }
   if (std::isnan(lambda_ref)) {
     lambda0_ = 0.5 * (mm[0] + mm[1]);
     if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
@@ -321,7 +389,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   }
 
   green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
-                                              lambda0_, fft_->half_axis());
+                                               lambda0_, fft_->half_axis(), residency);
 
   // Split-axis detection (D9). The offsets above are THIS rank's; their
   // maximum over the communicator names the axes the decomposition spans.
@@ -358,15 +426,18 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   fp_residual_.reserve(d_);
   for (int a = 0; a < d_; ++a) {
     const std::string tag = std::to_string(a);
-    lambda_face_.emplace_back("lambda_face_" + tag, nx_, ny_, nz_);
-    P_.emplace_back("P_" + tag, nx_, ny_, nz_);
-    eps_.emplace_back("eps_" + tag, nx_, ny_, nz_);
-    eps_hat_.emplace_back("eps_hat_" + tag, sx_, sy_, sz_);
-    P_hat_.emplace_back("P_hat_" + tag, sx_, sy_, sz_);
-    g_eps_.emplace_back("g_eps_" + tag, nx_, ny_, nz_);
-    fp_residual_.emplace_back("fp_residual_" + tag, nx_, ny_, nz_);
+    lambda_face_.emplace_back("lambda_face_" + tag, nx_, ny_, nz_, residency);
+    P_.emplace_back("P_" + tag, nx_, ny_, nz_, residency);
+    eps_.emplace_back("eps_" + tag, nx_, ny_, nz_, residency);
+    eps_hat_.emplace_back("eps_hat_" + tag, sx_, sy_, sz_, residency);
+    P_hat_.emplace_back("P_hat_" + tag, sx_, sy_, sz_, residency);
+    g_eps_.emplace_back("g_eps_" + tag, nx_, ny_, nz_, residency);
+    fp_residual_.emplace_back("fp_residual_" + tag, nx_, ny_, nz_, residency);
   }
 
+  if (residency == FieldResidency::Cuda) {
+    compute_cuda_faces(lambda_voxels);
+  } else {
   // Ghost slices (D9): depth 1 along their own axis, the local slab extent
   // along the other two. Only the split axis's pair is ever read; the others
   // are allocated so the per-axis indexing stays uniform.
@@ -412,13 +483,18 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   lambda_face_[0] = lambda_voxels;
   exchange_halo();
   compute_face_conductances();
+  }
 
   if (use_anderson) {
     anderson_ = std::make_unique<alouette::core::Anderson>(nx_, ny_, nz_, d_,
                                                            kAndersonM,
-                                                           mpi_comm_);
+                                                            mpi_comm_, residency);
   }
 }
+
+ThermalCell::~ThermalCell() = default;
+ThermalCell::ThermalCell(ThermalCell&&) noexcept = default;
+ThermalCell& ThermalCell::operator=(ThermalCell&&) noexcept = default;
 
 /**
  * \brief The dimensionality (2 or 3).
@@ -449,12 +525,15 @@ void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
   // eps_hat = FFT(eps) with the d forward transforms: write the component
   // first, then transform it.
   for (int a = 0; a < d_; ++a) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (fft_->residency() == FieldResidency::Cuda) FieldOps::fill(eps_[a], E_[a]);
+    else
+#endif
     Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
       eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) =
           E_[static_cast<std::size_t>(a)];
     });
-    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                  eps_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(eps_[a], eps_hat_[a]);
   }
 
   // The mixed sequence is load-specific: a fresh load must not inherit the
@@ -489,8 +568,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   // defensively (d forward transforms, once per solve): the monitor and the
   // polarisation must describe one and the same iterate.
   for (int a = 0; a < d_; ++a) {
-    fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                  eps_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(eps_[a], eps_hat_[a]);
   }
 
   for (int it = 0; it < max_iter; ++it) {
@@ -506,8 +584,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     double r2 = 0.0;
     MPI_Allreduce(&local_r2, &r2, 1, MPI_DOUBLE, MPI_SUM, comm);
 
-    const std::array<double, 3> jmean =
-        global_mean_currents(lambda_face_, eps_, d_, ntot, comm);
+    const auto jmean = mean_currents();
     for (int a = 0; a < 3; ++a) {
       mean_current_[a] = jmean[a];
     }
@@ -544,12 +621,19 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
 
     if (anderson_) {
       for (int a = 0; a < d_; ++a) {
-        fft_->inverse(eps_hat_[a].data(), g_eps_[a].data());
+        fft_->inverse(eps_hat_[a], g_eps_[a]);
       }
       for (int a = 0; a < d_; ++a) {
         const Field<double>& g = g_eps_[static_cast<std::size_t>(a)];
         const Field<double>& x = eps_[static_cast<std::size_t>(a)];
         Field<double>& f = fp_residual_[static_cast<std::size_t>(a)];
+#ifdef ALOUETTE_HAVE_GPU
+        if (fft_->residency() == FieldResidency::Cuda) {
+          f.copy_from(g);
+          FieldOps::axpy(f, -1.0, x);
+          continue;
+        }
+#endif
         Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
           f.host(c.i, c.j, c.k) =
               g.host(c.i, c.j, c.k) - x.host(c.i, c.j, c.k);
@@ -572,14 +656,13 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
       // Re-establish the invariant: before the next monitor reads eps_hat_ it
       // must be the transform of the new eps_.
       for (int a = 0; a < d_; ++a) {
-        fft_->forward(eps_[static_cast<std::size_t>(a)].data(),
-                      eps_hat_[static_cast<std::size_t>(a)].data());
+        fft_->forward(eps_[a], eps_hat_[a]);
       }
     } else {
       // The inverse re-establishes the invariant for free: eps is IFFT of the
       // transformed state, exactly.
       for (int a = 0; a < d_; ++a) {
-        fft_->inverse(eps_hat_[a].data(), eps_[a].data());
+        fft_->inverse(eps_hat_[a], eps_[a]);
       }
     }
   }
@@ -725,6 +808,62 @@ void ThermalCell::compute_face_conductances() {
   }
 }
 
+void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
+#ifdef ALOUETTE_HAVE_GPU
+  std::unique_ptr<Field<double>> uploaded;
+  if (voxels.residency() == FieldResidency::Host) {
+    uploaded = std::make_unique<Field<double>>("conductivity", nx_, ny_, nz_,
+                                               FieldResidency::Cuda);
+    uploaded->copy_from(voxels);
+  }
+  const auto src = FieldOps::view(uploaded ? *uploaded : voxels, true);
+  const auto shape = fft_->real_shape();
+  const std::array<std::size_t, 3> strides{
+      1, static_cast<std::size_t>(nx_), static_cast<std::size_t>(nx_) * ny_};
+  FieldOps::View ghost;
+  if (split_axis_ >= 0) {
+    // Only the first face is needed by the predecessor. The packed face,
+    // not the entire conductivity slab, travels through host MPI buffers.
+    const std::size_t stride = strides[split_axis_];
+    const int extent = shape[split_axis_];
+    const std::size_t count = src.size() / extent;
+    core::collective_guard(mpi_comm_, "ThermalCell: face packing", [&] {
+      if (count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::invalid_argument("face size exceeds an MPI count");
+    });
+    FieldOps::View send("thermal first face", count);
+    ghost = FieldOps::View("thermal plus face", count);
+    Kokkos::parallel_for("thermal halo pack", Range(0, count),
+                         PackFirstFace{src, send, stride, extent});
+    auto send_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, send);
+    auto recv_host = Kokkos::create_mirror_view(ghost);
+    const int prev = (my_rank_ + n_ranks_ - 1) % n_ranks_;
+    const int next = (my_rank_ + 1) % n_ranks_;
+    MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+    const int n_face = static_cast<int>(count);
+    MPI_Sendrecv(send_host.data(), n_face, MPI_DOUBLE, prev, kTagFirstSlice,
+                 recv_host.data(), n_face, MPI_DOUBLE, next, kTagFirstSlice,
+                 comm, MPI_STATUS_IGNORE);
+    Kokkos::deep_copy(ghost, recv_host);
+  }
+  const auto rule = face_rule_;
+  const Kokkos::Cuda exec;
+  for (int a = 0; a < d_; ++a) {
+    const auto dst = FieldOps::view(lambda_face_[a], false);
+    const std::size_t stride = strides[a];
+    const int extent = shape[a];
+    const bool split = a == split_axis_;
+    Kokkos::parallel_for("thermal face conductivity", Range(exec, 0, src.size()),
+                         FaceConductance{src, ghost, dst, stride, extent, split, rule});
+    exec.fence();
+    FieldOps::device_written(lambda_face_[a]);
+  }
+#else
+  (void)voxels;
+  throw std::logic_error("ThermalCell: CUDA was not compiled");
+#endif
+}
+
 /**
  * \brief Assemble the real-space polarisation `P_a = (lambda_face_a - lambda0)
  *        * eps_a`, pointwise (one pass per iteration).
@@ -734,6 +873,20 @@ void ThermalCell::assemble_polarisation() {
     const Field<double>& lf = lambda_face_[static_cast<std::size_t>(a)];
     const Field<double>& x = eps_[static_cast<std::size_t>(a)];
     Field<double>& p = P_[static_cast<std::size_t>(a)];
+#ifdef ALOUETTE_HAVE_GPU
+    if (fft_->residency() == FieldResidency::Cuda) {
+      const auto conductivity = FieldOps::view(lf, true);
+      const auto gradient = FieldOps::view(x, true);
+      const auto dst = FieldOps::view(p, false);
+      const double reference = lambda0_;
+      const Kokkos::Cuda exec;
+      Kokkos::parallel_for("thermal polarization", Range(exec, 0, dst.size()),
+                           ThermalPolarization{conductivity, gradient, dst, reference});
+      exec.fence();
+      FieldOps::device_written(p);
+      continue;
+    }
+#endif
     Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
       p.host(c.i, c.j, c.k) =
           (lf.host(c.i, c.j, c.k) - lambda0_) * x.host(c.i, c.j, c.k);
@@ -755,9 +908,16 @@ void ThermalCell::apply_operator_with_E_mode() {
   // The OUTBOX low corner: it is the low corner of the spectral buffers, and
   // mode (0,0,0) lives in the box that starts at the global origin. It
   // equals the inbox one under the D2 invariant (x is never split).
-  const std::array<int, 3> low = fft_->outbox_low();
+  const auto low = fft_->spectral_origin();
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    if (low != std::array{0, 0, 0}) return;
+    for (int a = 0; a < d_; ++a) FieldOps::set_dc(eps_hat_[a], ntot * E_[a]);
+    return;
+  }
+#endif
   alouette::core::cell::inject_mean_mode(low, eps_hat_, E_.data(), d_, ntot);
 }
 
@@ -771,8 +931,7 @@ void ThermalCell::apply_operator_with_E_mode() {
  */
 void ThermalCell::run_fft_pair() {
   for (int a = 0; a < d_; ++a) {
-    fft_->forward(P_[static_cast<std::size_t>(a)].data(),
-                  P_hat_[static_cast<std::size_t>(a)].data());
+    fft_->forward(P_[a], P_hat_[a]);
   }
 }
 
@@ -785,17 +944,34 @@ void ThermalCell::run_fft_pair() {
  * caller fills the matrix by sweeping the loads; the header documents that).
  */
 void ThermalCell::compute_lambda_star_and_mean_current() {
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
-  const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
-                      static_cast<double>(Nz_);
-  const std::array<double, 3> jmean =
-      global_mean_currents(lambda_face_, eps_, d_, ntot, comm);
+  const auto jmean = mean_currents();
   for (int a = 0; a < 3; ++a) {
     mean_current_[a] = jmean[a];
   }
   for (int i = 0; i < d_; ++i) {
     lambda_star_[i * 3 + applied_j_] = mean_current_[i];
   }
+}
+
+std::array<double, 3> ThermalCell::mean_currents() const {
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
+                      static_cast<double>(Nz_);
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    std::array<double, 3> sum{};
+    for (int a = 0; a < d_; ++a) {
+      const auto l = FieldOps::view(lambda_face_[a], true);
+      const auto e = FieldOps::view(eps_[a], true);
+      Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
+                              CurrentSum{l, e}, sum[a]);
+    }
+    MPI_Allreduce(MPI_IN_PLACE, sum.data(), d_, MPI_DOUBLE, MPI_SUM, comm);
+    for (auto& s : sum) s /= ntot;
+    return sum;
+  }
+#endif
+  return global_mean_currents(lambda_face_, eps_, d_, ntot, comm);
 }
 
 }  // namespace thermal
