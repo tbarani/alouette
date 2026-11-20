@@ -6,6 +6,7 @@
  *        solver (the last stage of the MEROPE pipeline) on the Python surface.
  * \author Tommaso Barani
  */
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
@@ -22,6 +23,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -116,6 +118,48 @@ alouette::FftKind parse_fft_kind(const std::string& fft) {
 }
 
 /**
+ * \brief Parse the `device` string into an execution kind.
+ *
+ * \param device The Python string: "host" or "cuda".
+ * \return The matching execution kind.
+ * \throws std::invalid_argument On any other string, or on "cuda" in a build
+ *         without ALOUETTE_WITH_GPU=ON.
+ */
+alouette::ExecutionKind parse_device(const std::string& device) {
+  if (device.empty() || device == "host") {
+    return alouette::ExecutionKind::Host;
+  }
+  if (device == "cuda") {
+#ifdef ALOUETTE_HAVE_GPU
+    return alouette::ExecutionKind::Cuda;
+#else
+    throw std::invalid_argument(
+        "ThermalCell: device='cuda' requires a build with ALOUETTE_WITH_GPU=ON");
+#endif
+  }
+  throw std::invalid_argument("ThermalCell: unknown device '" + device +
+                              "' (expected 'host' or 'cuda')");
+}
+
+/**
+ * \brief Parse the CUDA transpose transport string.
+ *
+ * \param transport The Python string: "staged" or "aware".
+ * \return The matching transport.
+ * \throws std::invalid_argument On any other string.
+ */
+alouette::CudaTransport parse_transport(const std::string& transport) {
+  if (transport.empty() || transport == "staged") {
+    return alouette::CudaTransport::Staged;
+  }
+  if (transport == "aware") {
+    return alouette::CudaTransport::Aware;
+  }
+  throw std::invalid_argument("ThermalCell: unknown cuda transport '" +
+                              transport + "' (expected 'staged' or 'aware')");
+}
+
+/**
  * \brief The Python-visible ThermalCell wrapper.
  *
  * Owns the C++ cell (which owns its own FFT backend, Green operator and
@@ -148,6 +192,9 @@ class PyThermalCell {
    * \param use_anderson  Mix with AA(5) on the fixed-point residual.
    * \param fft           The FFT kind: "c2c" or "r2c" (docs/DESIGN_R2C.md
    *                      A5); an empty string means the "r2c" default.
+   * \param device        Execution device: "host" (default) or "cuda".
+   * \param transport     CUDA MPI buffer policy: "staged" (default) or
+   *                      "aware"; "aware" requires device="cuda".
    * \throws std::runtime_error If alouette.init() has not been called.
    * \throws std::invalid_argument On a wrong array rank/shape, an unknown
    *         kind/face_rule/fft, or a rank count the single-axis slice cannot
@@ -156,12 +203,20 @@ class PyThermalCell {
   PyThermalCell(alouette::SpectralGrid grid, py::array_t<double> lambda,
                 const std::string& kind, const std::string& face_rule,
                 const std::optional<double>& lambda_ref, bool use_anderson,
-                const std::string& fft)
-      : grid_(std::move(grid)) {
+                const std::string& fft, const std::string& device,
+                const std::string& transport)
+      : grid_(std::move(grid)),
+        execution_(parse_device(device)) {
     require_init("ThermalCell");
     const alouette::homogenization::thermal::GreenOperatorKind op = parse_kind(kind);
     const alouette::homogenization::thermal::FaceRule rule = parse_face_rule(face_rule);
     const alouette::FftKind fft_kind = parse_fft_kind(fft);
+    const alouette::CudaTransport cuda_transport = parse_transport(transport);
+    if (execution_ == alouette::ExecutionKind::Host &&
+        cuda_transport != alouette::CudaTransport::Staged) {
+      throw std::invalid_argument(
+          "ThermalCell: cuda transport 'aware' requires device='cuda'");
+    }
 
     // ---- the array contract (the set_field convention) -------------------
     if (lambda.ndim() != kAxes) {
@@ -244,12 +299,22 @@ class PyThermalCell {
     }
 
     // ---- the cell (COLLECTIVE: every rank reaches this together) ---------
+    // The binding always slices on Host from the replicated global NumPy
+    // array; a CUDA cell receives one explicit upload of this rank's slab.
+    alouette::Field<double> input = std::move(lam_local);
+    if (execution_ == alouette::ExecutionKind::Cuda) {
+      alouette::Field<double> uploaded("lambda_voxels_cuda", input.extent(0),
+                                      input.extent(1), input.extent(2),
+                                      alouette::FieldResidency::Cuda);
+      uploaded.copy_from(input);
+      input = std::move(uploaded);
+    }
     const double ref = lambda_ref.has_value()
                            ? *lambda_ref
                            : std::numeric_limits<double>::quiet_NaN();
     cell_ = std::make_unique<alouette::homogenization::thermal::ThermalCell>(
-        grid_, alouette::Runtime::mpi_comm(), lam_local, op, rule, ref,
-        use_anderson, fft_kind);
+        grid_, alouette::Runtime::mpi_comm(), input, op, rule, ref,
+        use_anderson, fft_kind, execution_, cuda_transport);
     // LAST: the C++ cell is fully built, so the destructor that will
     // decrement is guaranteed to run -- a throw above must not leak a count.
     live_object_inc();
@@ -376,9 +441,19 @@ class PyThermalCell {
    */
   alouette::homogenization::thermal::ThermalCell& cell() { return *cell_; }
 
+  /**
+   * \brief The resolved execution device.
+   * \return "host" (default) or "cuda".
+   */
+  std::string execution() const {
+    return execution_ == alouette::ExecutionKind::Cuda ? "cuda" : "host";
+  }
+
  private:
   /// Copy of the grid the cell was built on (the PySolver precedent).
   alouette::SpectralGrid grid_;
+  /// Resolved execution device.
+  alouette::ExecutionKind execution_ = alouette::ExecutionKind::Host;
   /// The C++ cell; owns its FFT backend, operator and accelerator.
   std::unique_ptr<alouette::homogenization::thermal::ThermalCell> cell_;
 };
@@ -386,11 +461,9 @@ class PyThermalCell {
 /**
  * \brief The LIVE zero-copy view of one axis of the cell's iterate.
  *
- * The `Solver.field()` pattern: C-order `(Nz, Ny, Nx)` over the field's own
- * `(Nx, Ny, Nz)` storage (the same layout, so no copy), with the cell as the
- * base object so the view keeps it alive. Writing through the view writes
- * the cell's iterate -- the check fixtures' noisy initial condition, written
- * from Python before solve().
+ * Host-only, by the same rule as `Solver.field()`: a live NumPy view cannot
+ * expose CUDA storage. A CUDA cell refuses here and offers
+ * `gradient_snapshot()` / `set_gradient()` instead.
  *
  * \param cell The Python cell wrapper.
  * \param axis The iterate's axis: 0, 1 or 2.
@@ -399,6 +472,7 @@ class PyThermalCell {
  * \throws std::out_of_range If axis is outside 0..2.
  * \throws std::invalid_argument From the C++ layer if axis lies outside
  *         this cell's dimension (a 2D cell has no axis 2).
+ * \throws std::runtime_error On a CUDA cell.
  */
 py::array_t<double> gradient_view(PyThermalCell& cell, int axis) {
   if (axis < 0 || axis >= kAxes) {
@@ -408,9 +482,92 @@ py::array_t<double> gradient_view(PyThermalCell& cell, int axis) {
         "iterate has two components)");
   }
   alouette::Field<double>& f = cell.cell().gradient(axis);
+  if (f.residency() == alouette::FieldResidency::Cuda) {
+    throw std::runtime_error(
+        "ThermalCell.gradient: a live numpy view exposes Host storage only; "
+        "use gradient_snapshot(axis) and set_gradient(axis, values) on a "
+        "CUDA cell");
+  }
   const std::array<int, 3> shape = f.shape3();
   return py::array_t<double>({shape[2], shape[1], shape[0]}, f.host_data(),
                              py::cast(cell));
+}
+
+/**
+ * \brief Owned snapshot of one iterate axis, valid on Host and CUDA.
+ *
+ * \param cell The Python cell wrapper.
+ * \param axis The iterate's axis.
+ * \return Owned C-contiguous (Nz, Ny, Nx) float64 local-slab array.
+ * \throws std::out_of_range If axis is outside 0..2.
+ */
+py::array_t<double> gradient_snapshot(PyThermalCell& cell, int axis) {
+  if (axis < 0 || axis >= kAxes) {
+    throw std::out_of_range(
+        "ThermalCell.gradient_snapshot: axis " + std::to_string(axis) +
+        " is outside 0..2");
+  }
+  auto& f = cell.cell().gradient(axis);
+  const std::array<int, 3> shape = f.shape3();
+  py::array_t<double> out({shape[2], shape[1], shape[0]});
+  if (f.residency() == alouette::FieldResidency::Cuda) {
+    auto lease = f.read_host();
+    std::memcpy(out.mutable_data(), lease.values().data(),
+                static_cast<std::size_t>(out.size()) * sizeof(double));
+  } else {
+    std::memcpy(out.mutable_data(), f.host_data(),
+                static_cast<std::size_t>(out.size()) * sizeof(double));
+  }
+  return out;
+}
+
+/**
+ * \brief Overwrite one iterate axis from a local-slab NumPy array.
+ *
+ * The array shape is `(Nz, Ny, Nx)` of THIS rank's slab, the same convention
+ * as `gradient_snapshot()` and `Solver.set_field_local()`. On CUDA the write
+ * is published with one explicit host-to-device copy.
+ *
+ * \param cell  The Python cell wrapper.
+ * \param axis  The iterate's axis.
+ * \param value The local-slab values, shape (Nz, Ny, Nx).
+ * \throws std::out_of_range If axis is outside 0..2.
+ * \throws std::invalid_argument On a wrong rank/shape.
+ */
+void set_gradient(PyThermalCell& cell, int axis, py::array_t<double> value) {
+  if (axis < 0 || axis >= kAxes) {
+    throw std::out_of_range(
+        "ThermalCell.set_gradient: axis " + std::to_string(axis) +
+        " is outside 0..2");
+  }
+  auto& f = cell.cell().gradient(axis);
+  if (value.ndim() != kAxes) {
+    throw std::invalid_argument(
+        "ThermalCell.set_gradient: expected a 3-D (Nz, Ny, Nx) local array");
+  }
+  const std::array<int, 3> shape = f.shape3();
+  const std::array<py::ssize_t, 3> want =
+      {shape[2], shape[1], shape[0]};
+  const std::array<py::ssize_t, 3> got =
+      {value.shape(0), value.shape(1), value.shape(2)};
+  if (got != want) {
+    throw std::invalid_argument(
+        "ThermalCell.set_gradient: expected local shape (" +
+        std::to_string(want[0]) + ", " + std::to_string(want[1]) + ", " +
+        std::to_string(want[2]) + ") but got (" +
+        std::to_string(got[0]) + ", " + std::to_string(got[1]) + ", " +
+        std::to_string(got[2]) + ")");
+  }
+  if (f.residency() == alouette::FieldResidency::Cuda) {
+    auto edit = f.overwrite_host();
+    auto dst = edit.values();
+    std::memcpy(dst.data(), value.data(),
+                static_cast<std::size_t>(value.size()) * sizeof(double));
+    edit.commit();
+  } else {
+    std::memcpy(f.host_data(), value.data(),
+                static_cast<std::size_t>(value.size()) * sizeof(double));
+  }
 }
 
 }  // namespace
@@ -448,18 +605,20 @@ void bind_thermal_cell(py::module_& m) {
       "alouette.init().\n"
       "\n"
       "One column of lambda* per solve: set_applied_gradient(j), solve(...), "
-      "then effective(i, j). gradient(axis) returns a LIVE zero-copy view of "
-      "this rank's iterate (writing through it perturbs the iteration, and "
-      "it keeps the cell alive).\n"
+      "then effective(i, j). On device='host', gradient(axis) returns a LIVE "
+      "zero-copy view of this rank's iterate; on device='cuda' use "
+      "gradient_snapshot(axis) for an owned copy and set_gradient(axis, a) "
+      "to write the local slab.\n"
       "\n"
       "A live ThermalCell blocks alouette.finalize() until it is dropped.")
       .def(py::init([](alouette::SpectralGrid grid, py::array_t<double> lam,
                        const std::string& kind, const std::string& face_rule,
                        const std::optional<double>& lambda_ref,
-                       bool use_anderson, const std::string& fft) {
+                       bool use_anderson, const std::string& fft,
+                       const std::string& device, const std::string& transport) {
              return std::make_unique<PyThermalCell>(
                  std::move(grid), std::move(lam), kind, face_rule, lambda_ref,
-                 use_anderson, fft);
+                 use_anderson, fft, device, transport);
            }),
            py::arg("grid"), py::arg("lam"),
            py::arg("kind") = std::string("willot_fd"),
@@ -467,6 +626,8 @@ void bind_thermal_cell(py::module_& m) {
            py::arg("lambda_ref") = py::none(),
            py::arg("use_anderson") = true,
            py::arg("fft") = std::string("r2c"),
+           py::arg("device") = std::string("host"),
+           py::arg("transport") = std::string("staged"),
            "Construct the cell solver. COLLECTIVE: every rank must call it "
            "with the same grid, the same global lambda array and the same "
            "options.\n"
@@ -484,10 +645,12 @@ void bind_thermal_cell(py::module_& m) {
            "design default; turn it OFF for the bit-exact rank-invariance "
            "recipe, where the Gram matrix's MPI_SUM order must not enter the "
            "iterates).\n"
-           "fft: the FFT kind, 'c2c' (default; the full complex spectrum) or "
-           "'r2c' (the Hermitian half spectrum along x: the spectral scratch "
-           "is Nx/2+1 wide and the residual monitor applies the Hermitian "
-           "mode weights; the fixed point and lambda* are the same).\n"
+           "fft: the FFT kind, 'r2c' (default; the Hermitian half spectrum "
+           "along x) or 'c2c' (the full complex spectrum).\n"
+           "device: 'host' (default) or opt-in 'cuda'. The global lambda is "
+           "uploaded once per rank on CUDA; solve stays device-resident.\n"
+           "transport: 'staged' (default) or 'aware' CUDA MPI transpose "
+           "buffers; 'aware' requires device='cuda' and CUDA-aware MPI.\n"
            "\n"
            "Refuses (ValueError) a lambda whose shape is not the grid's "
            "(Nz, Ny, Nx), an unknown kind/face_rule/fft, an np that does not "
@@ -529,14 +692,24 @@ void bind_thermal_cell(py::module_& m) {
       .def("mean_current", &PyThermalCell::mean_current, py::arg("axis"),
            "The global mean current <J_axis> after the last solve() "
            "(globally reduced). Refuses (IndexError) an axis outside 0..2.")
+      .def("execution", &PyThermalCell::execution,
+           "The resolved execution device: 'host' (default) or 'cuda'.")
       .def("gradient", &gradient_view, py::arg("axis"),
            py::keep_alive<0, 1>(),  // the view (return) keeps self alive
-           "LIVE zero-copy view of this rank's iterate along `axis`, shape "
-           "(Nz, Ny, Nx) C-order over the local slab: writing through it "
-           "perturbs the iteration (the m4 checks' noisy initial condition, "
-           "written from Python). The view cannot outlive the cell. Refuses "
-           "(IndexError) an axis outside 0..2 and (ValueError) an axis "
-           "outside this cell's dimension.");
+           "LIVE zero-copy Host view of this rank's iterate along `axis`, "
+           "shape (Nz, Ny, Nx) C-order over the local slab: writing through "
+           "it perturbs the iteration. The view cannot outlive the cell. "
+           "Refuses (IndexError) an axis outside 0..2, (ValueError) an axis "
+           "outside this cell's dimension, and (RuntimeError) on a CUDA cell.")
+      .def("gradient_snapshot", &gradient_snapshot, py::arg("axis"),
+           "Owned (Nz, Ny, Nx) float64 copy of this rank's iterate along "
+           "`axis`; valid on Host and CUDA. Refuses (IndexError) an axis "
+           "outside 0..2.")
+      .def("set_gradient", &set_gradient, py::arg("axis"), py::arg("values"),
+           "Overwrite this rank's iterate along `axis` from a local-slab "
+           "(Nz, Ny, Nx) float64 array; on CUDA this is one explicit "
+           "host-to-device copy. Refuses (IndexError) an axis outside 0..2 "
+           "and (ValueError) a wrong array rank or local shape.");
 }
 
 }  // namespace python

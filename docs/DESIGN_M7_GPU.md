@@ -823,8 +823,8 @@ Host-staged halo on the existing single-axis layouts. Thermal Green symbols
 are assembled once by the common Host formulas and uploaded. Mechanics
 evaluates its acoustic tensor on device using the same assembly as the Host
 operator. The built-in isotropic and laminate stress kernels are device-resident.
-Python thermal homogenization, mechanics Newton, MGIS and the coupling ABI
-remain Host-only.
+Python `ThermalCell` accepts `device="cuda"`; mechanics Newton, MGIS and the
+coupling ABI remain Host-only.
 
 Order and affected files:
 

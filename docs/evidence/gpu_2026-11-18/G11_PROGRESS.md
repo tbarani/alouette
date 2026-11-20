@@ -4,8 +4,8 @@ G11 was deferred during G12 and then implemented on `feature/m7-gpu`. Host
 remains the default. The opt-in C++ scope is periodic thermal homogenization,
 mechanics fixed-point iteration with built-in isotropic or laminate laws,
 and phase-field geometry and property mapping. Both periodic transform
-kinds are supported. The C ABI, MGIS, mechanics Newton and Python
-`ThermalCell` remain Host-only.
+kinds are supported. The C ABI, MGIS and mechanics Newton remain Host-only.
+The Python `ThermalCell` also accepts `device="cuda"` in a GPU build.
 
 ## Residency and numerical contract
 
@@ -67,6 +67,7 @@ The tests use the GV100 in one-rank and shared-device two-rank mode.
 | Negative controls and layout | The thermal classical control does not reach the physical discrete tolerance in 350 steps; the elastic continuum control ends at about `0.0671` after 150 steps. Plain seven-step fields at `np=2` agree with a CUDA `MPI_COMM_SELF` solve to `1e-12` on the 2D test fixtures. |
 | Mapping | Tilted analytic normal errors below `2e-13`; all four scalar rules and the exact Nyquist fallback are checked. The 2D tilted elastic fixture gives `C*[xy,xy] = 3.97327488372`. |
 | M6 accuracy anchor | Repeated the 64² tilted graded laminate and symmetric control against the independent direct laminate stiffness: error reduction over threshold `6105×` and `63.8×`, respectively, both within the original M6 gates. |
+| Python surface | `gpu.homogenization_thermal_python{,_np2}` build the bound `ThermalCell` with `device="cuda"`, refuse a live CUDA view, exercise `gradient_snapshot`/`set_gradient` with the noisy-iterate discipline, and solve the 32² laminate on one and two ranks. Worst Host/CUDA/analytic scaled error was `1.133e-11` at np=1 and `9.584e-12` at np=2. |
 
 The CUDA solve/composite transfer checks count full-Field copies; these
 are not MPI transfer measurements. No separate-device, inter-node, large
@@ -74,10 +75,12 @@ rank-count, MGIS, or driver-free deployment result follows from this work.
 
 ## Regression suites
 
-- `ctest --test-dir build-gpu -R '^(gpu\.|field\.residency$|anderson\.history$|docs\.doxygen_clean$)' --output-on-failure`
+- Before the Python surface landed, the broader selection
+  `ctest --test-dir build-gpu -R '^(gpu\.|field\.residency$|anderson\.history$|docs\.doxygen_clean$)' --output-on-failure`
   passed **84/84** (80 GPU-named tests plus the Field residency, Host Anderson,
-  and Doxygen entries), including the 13 G11 homogenization tests and the
-  registered Example 14 CUDA smoke.
+  and Doxygen entries). After adding the two Python thermal-cell entries,
+  `ctest --test-dir build-gpu -R '^gpu\.homogenization_' --output-on-failure`
+  passed **16/16**, including the Example 14 CUDA pipeline smoke.
 - With `ALOUETTE_WITH_GPU=OFF`, the 50-test homogenization regression
   selection `^(anderson\.history|m[456]\.|voxel\.png_thermal_cell|voxel\.thermal_cell)`
   passed **50/50**.

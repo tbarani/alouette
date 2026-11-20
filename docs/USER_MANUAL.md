@@ -286,7 +286,8 @@ diffuse-weight centroid is not a contour centroid.
    grayscale PNG inputs carry **phase IDs**, not conductivities. Map each ID
    with `PhaseMap` to its conductivity; check dimensions, spacing and phase
    fractions before solving. The Python thermal binding exposes
-   `read_structure`, `read_png_gray`, and `ThermalCell`.
+   `read_structure`, `read_png_gray`, and `ThermalCell`; the cell accepts
+   `device="cuda"` in a GPU build (see below).
 2. Sweep unit loads and record one effective-tensor **column per load**. Report
    the residual and iteration count for each column. Compare an aligned
    laminate to arithmetic (parallel) and harmonic (normal) limits.
@@ -318,9 +319,12 @@ map, pass a CUDA phase field and use the returned CUDA property field
 directly in the cell. `LaminateLaw` follows the geometry's residency;
 it must match the mechanics cell. `gradient()` and `strain()` return
 CUDA fields with explicit `Field::read_host()`/`copy_from()` access, not
-Host pointers. The Python `ThermalCell`, MGIS laws and `solve_newton()`
-remain Host-only. The C++ thermal face precompute still requires one
-split axis at most. See the [G11 test scope](evidence/gpu_2026-11-18/G11_PROGRESS.md).
+Host pointers. In Python, `ThermalCell(..., device="cuda")` uploads the
+replicated global lambda once per rank; use `gradient_snapshot(axis)` and
+`set_gradient(axis, values)` instead of a live view on CUDA. MGIS laws and
+`solve_newton()` remain Host-only. The thermal face precompute still
+requires one split axis at most. See the
+[G11 test scope](evidence/gpu_2026-11-18/G11_PROGRESS.md).
 
 ## 7. MPI, CUDA and output conventions
 

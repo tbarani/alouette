@@ -1703,6 +1703,23 @@ if(ALOUETTE_HAS_PYTHON)
     set_tests_properties(gpu.python_cuda_subcomm_np4 PROPERTIES
       TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_test(NAME gpu.homogenization_thermal_python
+      COMMAND ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_cell.py)
+    set_tests_properties(gpu.homogenization_thermal_python PROPERTIES
+      TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    add_test(NAME gpu.homogenization_thermal_python_np2
+      COMMAND ${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_cell.py)
+    set_tests_properties(gpu.homogenization_thermal_python_np2 PROPERTIES
+      TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   endif()
 
   # examples.python_smoke: a ROT ALARM for the Python mirrors of the C++
