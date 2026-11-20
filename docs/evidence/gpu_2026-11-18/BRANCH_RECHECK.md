@@ -19,7 +19,7 @@ or `source envAlouette.sh build`) with `OMP_NUM_THREADS=1` and
 dependency environment; OFF is not a driver-free deployment check.
 
 ```sh
-# Exit 8: 140/141 passed, including all 65 gpu.*.
+# Exit 8: 140/141 passed, including all 67 tests named gpu.*.
 ctest --test-dir build-gpu -R '^(gpu\.|bc\.|codegen\.|m8\.|fission_gas\.)' --output-on-failure
 # Exit 0: 2/2, after correcting the snippet test.
 ctest --test-dir build-gpu -R '^(m8\.readme_smoke|docs\.doxygen_clean)$' --output-on-failure
