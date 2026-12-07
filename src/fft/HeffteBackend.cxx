@@ -9,6 +9,7 @@
  */
 
 #include "alouette/fft/HeffteBackend.h"
+#include "../core/MpiComm.h"
 #include "PencilBoxes.h"
 
 #include <heffte.h>
@@ -82,9 +83,8 @@ auto c2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
         "HeffteBackendC2C: Nx, Ny and Nz must be positive");
   }
 
-  // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
-  // in the FFT interface (keeps mpi.h out of public headers).
-  const MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  // Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
+  const MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);
@@ -160,7 +160,7 @@ auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
         "HeffteBackendR2C: Nx, Ny and Nz must be positive");
   }
 
-  const MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  const MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);
@@ -252,13 +252,13 @@ auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
 pencil_fft_t make_pencil_fft(int nx, int ny, int nz, void* comm) {
   const auto [in, out] = c2c_boxes(nx, ny, nz, comm);
   // Opaque MPI boundary.
-  return pencil_fft_t(in, out, reinterpret_cast<MPI_Comm>(comm));
+  return pencil_fft_t(in, out, core::to_mpi_comm(comm));
 }
 
 pencil_r2c_fft_t make_pencil_r2c_fft(int nx, int ny, int nz, void* comm) {
   const auto [in, out] = r2c_boxes(nx, ny, nz, comm);
   // Opaque MPI boundary.
-  return pencil_r2c_fft_t(in, out, 0, reinterpret_cast<MPI_Comm>(comm));
+  return pencil_r2c_fft_t(in, out, 0, core::to_mpi_comm(comm));
 }
 }  // namespace
 

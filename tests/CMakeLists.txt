@@ -14,20 +14,40 @@
 # and the wall-time gate m2.strong_scale needs a quiet machine. ADDING AN
 # MPI TEST MEANS ADDING THE LABEL.
 
+if(MPI_CXX_LIBRARY_VERSION_STRING MATCHES "Open MPI")
+  set(_alouette_default_mpirun_flags "-x;OMP_NUM_THREADS=1")
+  set(_alouette_default_oversubscribe "--oversubscribe")
+else()
+  set(_alouette_default_mpirun_flags "")
+  set(_alouette_default_oversubscribe "")
+endif()
+set(ALOUETTE_MPIRUN_FLAGS "${_alouette_default_mpirun_flags}" CACHE STRING
+    "Launcher flags prepended to MPIEXEC_EXECUTABLE in CTest")
+set(ALOUETTE_MPI_OVERSUBSCRIBE_FLAG "${_alouette_default_oversubscribe}" CACHE STRING
+    "Optional oversubscribe launcher flag for high-rank tests")
+
+if(MPIEXEC_EXECUTABLE)
+  set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" ${ALOUETTE_MPIRUN_FLAGS})
+else()
+  set(ALOUETTE_MPIRUN "")
+endif()
+
 # G0 qualifies the dependency/runtime boundary independently of alouette_core:
 # the current solver is not device-ready merely because this test succeeds.
 add_test(NAME gpu.configure_refusal
   COMMAND ${ALOUETTE_CODEGEN_PYTHON}
           ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_refusal.py
-          ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(gpu.configure_refusal PROPERTIES TIMEOUT 120)
+          ${CMAKE_COMMAND} ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(gpu.configure_refusal PROPERTIES
+  TIMEOUT 120 LABELS gpu SKIP_RETURN_CODE 77)
 add_test(NAME gpu.configure_contract
   COMMAND ${ALOUETTE_CODEGEN_PYTHON}
           ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_contract.py
-          ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(gpu.configure_contract PROPERTIES TIMEOUT 60)
+          ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(gpu.configure_contract PROPERTIES
+  TIMEOUT 60 LABELS gpu SKIP_RETURN_CODE 77)
 add_executable(test_gpu_field_storage test_gpu_field_storage.cxx)
-target_include_directories(test_gpu_field_storage PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(test_gpu_field_storage PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test_gpu_field_storage PRIVATE alouette_core)
 add_test(NAME field.residency COMMAND test_gpu_field_storage)
 set_tests_properties(field.residency PROPERTIES
@@ -37,8 +57,9 @@ target_link_libraries(test_periodic_physics PRIVATE alouette_core)
 set(g6_cli_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_cli_io.py")
 if(NOT ALOUETTE_WITH_GPU)
   add_test(NAME cli.cuda_disabled COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-    "${g6_cli_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR})
-  set_tests_properties(cli.cuda_disabled PROPERTIES TIMEOUT 60)
+    "${g6_cli_script}" $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR})
+  set_tests_properties(cli.cuda_disabled PROPERTIES
+    TIMEOUT 60 SKIP_RETURN_CODE 77)
 endif()
 if(ALOUETTE_WITH_GPU)
   set(ALOUETTE_G5_HOST_WORKER "" CACHE FILEPATH
@@ -55,7 +76,7 @@ if(ALOUETTE_WITH_GPU)
           ${CMAKE_CURRENT_SOURCE_DIR}/python/periodic_physics_compare.py
           "${g5_host}" $<TARGET_FILE:test_periodic_physics> ${dim} ${fft})
       set_tests_properties(${g5_test} PROPERTIES
-        TIMEOUT 300 LABELS gpu RESOURCE_LOCK alouette_gpu
+        TIMEOUT 300 LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
         ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
       if(dim EQUAL 2)
         set_tests_properties(${g5_test} PROPERTIES FIXTURES_SETUP gpu_periodic_2d)
@@ -77,11 +98,14 @@ if(ALOUETTE_WITH_GPU)
       set(g6_cli gpu.cli_io_${dim}d_${fft})
       set(g6_tx gpu.restart_transaction_${dim}d_${fft})
       add_test(NAME ${g6_cli} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-        "${g6_cli_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR}
+        "${g6_cli_script}" $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR}
         --host-cli "${g6_host}" --dimension ${dim} --fft ${fft})
       add_test(NAME ${g6_tx} COMMAND test_cuda_restart_transaction
         "${CMAKE_CURRENT_BINARY_DIR}/cuda_tx_${dim}d_${fft}" ${dim} ${fft})
-      set_tests_properties(${g6_cli} ${g6_tx} PROPERTIES
+      set_tests_properties(${g6_cli} PROPERTIES
+        TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      set_tests_properties(${g6_tx} PROPERTIES
         TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
         ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
       if(dim EQUAL 2)
@@ -98,9 +122,10 @@ if(ALOUETTE_WITH_GPU)
     set(g6_labels "gpu;mpi")
   endif()
   add_test(NAME gpu.cli_refusals COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-    "${g6_cli_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} --compiled ${g6_launcher})
+    "${g6_cli_script}" $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR} --compiled ${g6_launcher})
   set_tests_properties(gpu.cli_refusals PROPERTIES TIMEOUT 90 LABELS "${g6_labels}"
-    RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   set_tests_properties(field.residency PROPERTIES LABELS gpu RESOURCE_LOCK alouette_gpu)
   add_executable(test_gpu_fft_complex test_gpu_fft_complex.cxx)
   target_link_libraries(test_gpu_fft_complex PRIVATE alouette_core CUDA::cufft)
@@ -117,7 +142,7 @@ if(ALOUETTE_WITH_GPU)
   add_executable(test_cuda_thermodynamics test_cuda_thermodynamics.cxx)
   target_link_libraries(test_cuda_thermodynamics PRIVATE alouette_core)
   target_include_directories(test_cuda_thermodynamics PRIVATE
-    "${CMAKE_SOURCE_DIR}/src/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    "${PROJECT_SOURCE_DIR}/src/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
   include(AlouetteCodegen)
   alouette_codegen_free_energy(test_cuda_thermodynamics reference/m7_unequal.json)
   foreach(dim 2 3)
@@ -159,6 +184,36 @@ if(ALOUETTE_WITH_GPU)
   set_tests_properties(gpu.host_default PROPERTIES
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+  # Serial GP and FissionGas CUDA staged I/O gates (no MPI required).
+  set(g8_gp_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_gp_io.py")
+  foreach(dim 2 3)
+    foreach(fft r2c c2c)
+      add_test(NAME gpu.gp_cli_io_${dim}d_${fft} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+        "${g8_gp_script}" $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR} --dimension ${dim} --fft ${fft})
+      set_tests_properties(gpu.gp_cli_io_${dim}d_${fft} PROPERTIES
+        TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endforeach()
+  endforeach()
+  set_tests_properties(gpu.gp_cli_io_2d_r2c PROPERTIES FIXTURES_SETUP gpu_gp_2d)
+  foreach(tail 2d_c2c 3d_r2c 3d_c2c)
+    set_tests_properties(gpu.gp_cli_io_${tail} PROPERTIES FIXTURES_REQUIRED gpu_gp_2d)
+  endforeach()
+  # G8: the hand-written fission-gas model through the same staged frame,
+  # derived-array and checkpoint paths, serial 2D/3D, both FFT kinds.
+  add_executable(test_cuda_fission_io test_cuda_fission_io.cxx)
+  target_link_libraries(test_cuda_fission_io PRIVATE alouette_core)
+  foreach(dim 2 3)
+    add_test(NAME gpu.fission_io_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
+      "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_fission_io.py"
+      $<TARGET_FILE:test_cuda_fission_io> ${dim})
+    set_tests_properties(gpu.fission_io_${dim}d PROPERTIES
+      TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endforeach()
+  set_tests_properties(gpu.fission_io_2d PROPERTIES FIXTURES_SETUP gpu_fission_2d)
+  set_tests_properties(gpu.fission_io_3d PROPERTIES FIXTURES_REQUIRED gpu_fission_2d)
 endif()
 
 add_executable(test_fft_roundtrip
@@ -168,13 +223,13 @@ add_test(NAME fft.roundtrip COMMAND test_fft_roundtrip)
 set_tests_properties(fft.roundtrip PROPERTIES TIMEOUT 60)
 
 add_executable(test_cli_arguments test_cli_arguments.cxx ../src/cli/Arguments.cxx)
-target_include_directories(test_cli_arguments PRIVATE ${CMAKE_SOURCE_DIR}/src/cli)
+target_include_directories(test_cli_arguments PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
 add_test(NAME cli.arguments COMMAND test_cli_arguments)
 set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
 add_test(NAME cli.contract
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_contract.py
-          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR})
-set_tests_properties(cli.contract PROPERTIES TIMEOUT 180)
+          $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR})
+set_tests_properties(cli.contract PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
 
 add_executable(test_spectral_derivative
   test_spectral_derivative.cxx)
@@ -257,11 +312,16 @@ if(ALOUETTE_WITH_GPU)
     gpu.homogenization_mechanics_3d gpu.homogenization_composite PROPERTIES
     TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  add_test(NAME gpu.homogenization_pipeline_example
+           COMMAND $<TARGET_FILE:effective_properties> --execution cuda --steps 4 --snapshot-every 2)
+  set_tests_properties(gpu.homogenization_pipeline_example PROPERTIES
+    TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
 # --- M1 phase-field gates ---------------------------------------------------
 
-function(alouette_add_pf_test tname)
+function(alouette_add_pf_target tname)
   add_executable(${tname} ${tname}.cxx)
   target_link_libraries(${tname} PRIVATE alouette_core)
   add_dependencies(${tname} alouette_core)
@@ -269,6 +329,10 @@ function(alouette_add_pf_test tname)
   # sympy cross-check table).
   target_include_directories(${tname} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+endfunction()
+
+function(alouette_add_pf_test tname)
+  alouette_add_pf_target(${tname})
   add_test(NAME ${tname} COMMAND ${tname})
 endfunction()
 
@@ -338,7 +402,6 @@ add_executable(test_m2_np_invariance test_m2_np_invariance.cxx)
 target_link_libraries(test_m2_np_invariance PRIVATE alouette_core)
 add_dependencies(test_m2_np_invariance alouette_core)
 if(MPIEXEC_EXECUTABLE)
-  set(ALOUETTE_MPIRUN "${MPIEXEC_EXECUTABLE}" -x OMP_NUM_THREADS=1)
   if(ALOUETTE_WITH_GPU)
     add_test(NAME gpu.homogenization_anderson_np2
       COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_cuda_anderson>)
@@ -381,10 +444,10 @@ if(MPIEXEC_EXECUTABLE)
     foreach(dim 2 3)
       foreach(fft r2c c2c)
         add_test(NAME gpu.distributed_cli_${dim}d_${fft} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-          "${g7_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} --host-cli "${g7_host}"
+          "${g7_script}" $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR} --host-cli "${g7_host}"
           --launcher "${MPIEXEC_EXECUTABLE}" --dimension ${dim} --fft ${fft})
         set_tests_properties(gpu.distributed_cli_${dim}d_${fft} PROPERTIES
-          TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+          TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
           ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
       endforeach()
     endforeach()
@@ -392,41 +455,13 @@ if(MPIEXEC_EXECUTABLE)
     foreach(tail 2d_c2c 3d_r2c 3d_c2c)
       set_tests_properties(gpu.distributed_cli_${tail} PROPERTIES FIXTURES_REQUIRED gpu_dist_cli)
     endforeach()
-    set(g8_gp_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_gp_io.py")
-    foreach(dim 2 3)
-      foreach(fft r2c c2c)
-        add_test(NAME gpu.gp_cli_io_${dim}d_${fft} COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-          "${g8_gp_script}" $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} --dimension ${dim} --fft ${fft})
-        set_tests_properties(gpu.gp_cli_io_${dim}d_${fft} PROPERTIES
-          TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
-          ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-      endforeach()
-    endforeach()
-    set_tests_properties(gpu.gp_cli_io_2d_r2c PROPERTIES FIXTURES_SETUP gpu_gp_2d)
-    foreach(tail 2d_c2c 3d_r2c 3d_c2c)
-      set_tests_properties(gpu.gp_cli_io_${tail} PROPERTIES FIXTURES_REQUIRED gpu_gp_2d)
-    endforeach()
-    # G8: the hand-written fission-gas model through the same staged frame,
-    # derived-array and checkpoint paths, serial 2D/3D, both FFT kinds.
-    add_executable(test_cuda_fission_io test_cuda_fission_io.cxx)
-    target_link_libraries(test_cuda_fission_io PRIVATE alouette_core)
-    foreach(dim 2 3)
-      add_test(NAME gpu.fission_io_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-        "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_fission_io.py"
-        $<TARGET_FILE:test_cuda_fission_io> ${dim})
-      set_tests_properties(gpu.fission_io_${dim}d PROPERTIES
-        TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
-        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-    endforeach()
-    set_tests_properties(gpu.fission_io_2d PROPERTIES FIXTURES_SETUP gpu_fission_2d)
-    set_tests_properties(gpu.fission_io_3d PROPERTIES FIXTURES_REQUIRED gpu_fission_2d)
     foreach(dim 2 3)
       math(EXPR nranks "2 * (${dim} - 1)")
       add_test(NAME gpu.thermal_distributed_${dim}d COMMAND ${ALOUETTE_CODEGEN_PYTHON}
         "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_io.py"
         "${MPIEXEC_EXECUTABLE}" $<TARGET_FILE:test_cuda_distributed> ${dim} ${nranks})
       set_tests_properties(gpu.thermal_distributed_${dim}d PROPERTIES
-        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
         ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endforeach()
     set_tests_properties(gpu.thermal_distributed_2d PROPERTIES FIXTURES_SETUP gpu_thermal_2d)
@@ -438,7 +473,7 @@ if(MPIEXEC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_pore_io.py"
         "${MPIEXEC_EXECUTABLE}" $<TARGET_FILE:test_cuda_distributed> ${dim} ${nranks})
       set_tests_properties(gpu.pore_distributed_${tail} PROPERTIES
-        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
         ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endforeach()
     set_tests_properties(gpu.pore_distributed_2d_np2 PROPERTIES FIXTURES_SETUP gpu_pore_2d)
@@ -476,8 +511,6 @@ if(MPIEXEC_EXECUTABLE)
   add_test(NAME checkpoint.integration_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_checkpoint_integration>)
   set_tests_properties(checkpoint.integration_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
-else()
-  set(ALOUETTE_MPIRUN "")
 endif()
 add_test(NAME m2.np_match_serial_1 COMMAND $<TARGET_FILE:test_m2_np_invariance>)
 add_test(NAME m2.np_match_serial_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
@@ -488,7 +521,7 @@ add_test(NAME m2.np_match_serial_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
 # so Open MPI's default slot count refuses an 8-rank launch. Correctness is
 # what is gated here; the scaling gate is separate and is honest about the
 # 4-core reality.
-add_test(NAME m2.np_match_serial_8 COMMAND ${ALOUETTE_MPIRUN} --oversubscribe
+add_test(NAME m2.np_match_serial_8 COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG}
          -np 8 $<TARGET_FILE:test_m2_np_invariance>)
 foreach(np 1 2 4 8)
   set_tests_properties(m2.np_match_serial_${np} PROPERTIES TIMEOUT 600
@@ -518,9 +551,9 @@ add_executable(test_m2_pvti_multiaxis test_m2_pvti_multiaxis.cxx)
 target_link_libraries(test_m2_pvti_multiaxis PRIVATE alouette_core)
 add_dependencies(test_m2_pvti_multiaxis alouette_core)
 add_test(NAME m2.pvti_multiaxis_np8
-         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+         COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
                  $<TARGET_FILE:test_m2_pvti_multiaxis>
-                 ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh
+                 ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh
                  out_pvti_multiaxis_np8)
 set_tests_properties(m2.pvti_multiaxis_np8 PROPERTIES TIMEOUT 300
   LABELS mpi)
@@ -630,7 +663,7 @@ set_tests_properties(test_checkpoint PROPERTIES TIMEOUT 600 LABELS mpi)
 # pins the guard (WILL_FAIL: the command is expected to exit non-zero).
 add_test(NAME codegen.rejects_unknown_symbol
   COMMAND ${Python3_EXECUTABLE}
-          ${CMAKE_SOURCE_DIR}/tools/codegen_free_energy.py
+          ${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py
           ${CMAKE_CURRENT_SOURCE_DIR}/reference/bad_helmholtz.json
           ${CMAKE_CURRENT_BINARY_DIR}/gen_bad)
 set_tests_properties(codegen.rejects_unknown_symbol PROPERTIES WILL_FAIL TRUE)
@@ -645,7 +678,7 @@ add_executable(test_heffte_rank_ceiling test_heffte_rank_ceiling.cxx)
 target_link_libraries(test_heffte_rank_ceiling PRIVATE alouette_core)
 add_dependencies(test_heffte_rank_ceiling alouette_core)
 add_test(NAME m2.rank_ceiling_refused
-         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+         COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
                  $<TARGET_FILE:test_heffte_rank_ceiling>)
 set_tests_properties(m2.rank_ceiling_refused PROPERTIES TIMEOUT 120
   LABELS mpi)
@@ -662,7 +695,7 @@ add_test(NAME io.verify_vti_script
                  $<TARGET_FILE:test_io_output> ${MPIEXEC_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti.sh)
 set_tests_properties(io.verify_vti_script PROPERTIES TIMEOUT 300
-  LABELS mpi)
+  LABELS mpi SKIP_RETURN_CODE 77)
 
 # --- Field access contract --------------------------------------------------
 # host(i, j) is the 2D accessor and must REFUSE on a 3D field (it used to
@@ -674,15 +707,16 @@ target_link_libraries(test_field_contract PRIVATE alouette_core)
 add_executable(test_gpu_host_default test_gpu_host_default.cxx)
 target_link_libraries(test_gpu_host_default PRIVATE alouette_core)
 add_dependencies(test_gpu_host_default alouette_core)
-add_test(NAME runtime.host_default COMMAND test_gpu_host_default)
-set_tests_properties(runtime.host_default PROPERTIES
-  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(NOT ALOUETTE_WITH_GPU)
+  add_test(NAME runtime.host_default COMMAND test_gpu_host_default)
+  set_tests_properties(runtime.host_default PROPERTIES
+    TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 if(ALOUETTE_WITH_GPU)
   set_property(TARGET test_field_contract APPEND PROPERTY
     BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
   set_property(TARGET test_gpu_host_default APPEND PROPERTY
     BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
-  set_tests_properties(runtime.host_default PROPERTIES RESOURCE_LOCK alouette_gpu)
 endif()
 add_dependencies(test_field_contract alouette_core)
 add_test(NAME field.access_contract COMMAND test_field_contract)
@@ -710,7 +744,7 @@ add_test(NAME m2.multiaxis_np1 COMMAND test_m2_multiaxis)
 # two-axis fallback -- which is the point of the test. --oversubscribe because
 # this box has 4 physical cores; without it mpirun refuses to start.
 add_test(NAME m2.multiaxis_np8
-         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
+         COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
                  $<TARGET_FILE:test_m2_multiaxis>)
 set_tests_properties(m2.multiaxis_np1 m2.multiaxis_np8 PROPERTIES TIMEOUT 300
   LABELS mpi)
@@ -722,7 +756,8 @@ set_tests_properties(m2.multiaxis_np1 m2.multiaxis_np8 PROPERTIES TIMEOUT 300
 # not installed, so it cannot break a machine without it.
 add_test(NAME docs.doxygen_clean
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_docs.sh)
-set_tests_properties(docs.doxygen_clean PROPERTIES TIMEOUT 300)
+set_tests_properties(docs.doxygen_clean PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # --- codegen additivity gate ------------------------------------------------
 # Proves the free-energy codegen still emits byte-identical code for the
@@ -731,7 +766,8 @@ set_tests_properties(docs.doxygen_clean PROPERTIES TIMEOUT 300)
 # schema change is additive" is a claim that rots. SKIPs cleanly without sympy.
 add_test(NAME codegen.baseline_identical
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_baseline.sh)
-set_tests_properties(codegen.baseline_identical PROPERTIES TIMEOUT 300)
+set_tests_properties(codegen.baseline_identical PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # --- the fission-gas codegen baseline --------------------------------------
 # The fission-gas generators are a SECOND codegen path, and the generated
@@ -739,7 +775,8 @@ set_tests_properties(codegen.baseline_identical PROPERTIES TIMEOUT 300)
 # Without a hash, a silent change in what they emit is a green run.
 add_test(NAME fission_gas.codegen_baseline
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_fission_gas_baseline.sh)
-set_tests_properties(fission_gas.codegen_baseline PROPERTIES TIMEOUT 300)
+set_tests_properties(fission_gas.codegen_baseline PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # --- grand-potential codegen refusals ---------------------------------------
 # The interesting logic in the M3 schema is what it REFUSES: a non-invertible
@@ -748,7 +785,8 @@ set_tests_properties(fission_gas.codegen_baseline PROPERTIES TIMEOUT 300)
 # is a claim about behaviour, so each gets a case that must trip it.
 add_test(NAME codegen.grand_potential_refusals
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_codegen_refusals.sh)
-set_tests_properties(codegen.grand_potential_refusals PROPERTIES TIMEOUT 300)
+set_tests_properties(codegen.grand_potential_refusals PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # --- M3: grand-potential local equilibrium ----------------------------------
 # Exact values derived independently with sympy: the common-tangent mu* = 1/2
@@ -794,7 +832,8 @@ set_tests_properties(m3.interface_equilibrium PROPERTIES TIMEOUT 300)
 add_test(NAME cli.initial_condition
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_initial_condition.sh
                  $<TARGET_FILE:alouette>)
-set_tests_properties(cli.initial_condition PROPERTIES TIMEOUT 300)
+set_tests_properties(cli.initial_condition PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # --- the specification's grand-potential fixture -----------------------------
 # Unequal susceptibilities (chi_a = 0.8, chi_b = 1.2), deliberately, "to expose
@@ -803,7 +842,8 @@ set_tests_properties(cli.initial_condition PROPERTIES TIMEOUT 300)
 # This pins both halves; invert it when M3b lands.
 add_test(NAME gp.fixture_valid_and_blocked
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_gp_fixture.sh)
-set_tests_properties(gp.fixture_valid_and_blocked PROPERTIES TIMEOUT 120)
+set_tests_properties(gp.fixture_valid_and_blocked PROPERTIES
+  TIMEOUT 120 SKIP_RETURN_CODE 77)
 
 # --- spec section 5: grand-potential thermodynamics (TH-01..TH-05) -----------
 # The model's CALLABLE thermodynamics against analytic values, with a
@@ -825,13 +865,14 @@ set_tests_properties(m3.thermodynamics PROPERTIES TIMEOUT 120)
 add_test(NAME m3.reference_split
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_reference_split.sh
                  $<TARGET_FILE:alouette>)
-set_tests_properties(m3.reference_split PROPERTIES TIMEOUT 600)
+set_tests_properties(m3.reference_split PROPERTIES
+  TIMEOUT 600 SKIP_RETURN_CODE 77)
 
 # --- spec §7 CP-02/03/04: the coupling, isolated -----------------------------
 # Homogeneous transformation against an independent RK4 scalar ODE, zero
 # mobility, and a frozen order parameter. Plus the regression for the
 # unequal-chi constitutive defect these exposed.
-alouette_add_pf_test(test_m3_coupling)
+alouette_add_pf_target(test_m3_coupling)
 add_test(NAME m3.coupling COMMAND test_m3_coupling)
 set_tests_properties(m3.coupling PROPERTIES TIMEOUT 300)
 
@@ -839,14 +880,14 @@ set_tests_properties(m3.coupling PROPERTIES TIMEOUT 300)
 # phi and c driven together against a known answer, with the forcing derived
 # twice (sympy in the declaration, closed form in the test) so a derivation or
 # emitter error cannot hide.
-alouette_add_pf_test(test_m3_mms)
+alouette_add_pf_target(test_m3_mms)
 add_test(NAME m3.mms COMMAND test_m3_mms)
 set_tests_properties(m3.mms PROPERTIES TIMEOUT 600)
 
 # --- spec §10 CO-02: free-energy directional derivatives ---------------------
 # F is the DECLARED Lyapunov (omega + mu c = sum h_p f_p(c_p) identically), so
 # this checks the solver's own energy against its own derivatives.
-alouette_add_pf_test(test_m3_energy)
+alouette_add_pf_target(test_m3_energy)
 add_test(NAME m3.energy_derivatives COMMAND test_m3_energy)
 set_tests_properties(m3.energy_derivatives PROPERTIES TIMEOUT 300)
 
@@ -854,19 +895,21 @@ set_tests_properties(m3.energy_derivatives PROPERTIES TIMEOUT 300)
 add_test(NAME m3.io_pa
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/check_m3_io_pa.sh
                  $<TARGET_FILE:alouette>)
-set_tests_properties(m3.io_pa PROPERTIES TIMEOUT 600)
+set_tests_properties(m3.io_pa PROPERTIES
+  TIMEOUT 600 LABELS mpi SKIP_RETURN_CODE 77)
 
 # --- spec §13: the machine-readable verification report ----------------------
 add_test(NAME m3.report
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/report_m3.sh
-                 ${CMAKE_BINARY_DIR})
-set_tests_properties(m3.report PROPERTIES TIMEOUT 1200)
+                 ${PROJECT_BINARY_DIR})
+set_tests_properties(m3.report PROPERTIES
+  TIMEOUT 1200 LABELS mpi SKIP_RETURN_CODE 77)
 
 # --- derived fields in the frames (spec D2) ---------------------------------
 # `mu` is not a solver field, so add() cannot take it. Checks that it is in the
 # file, that its VALUES match an independent constitutive inversion, and that it
 # is REFRESHED per frame -- a stale buffer is indistinguishable from physics.
-alouette_add_pf_test(test_io_derived_field)
+alouette_add_pf_target(test_io_derived_field)
 add_test(NAME io.derived_field COMMAND test_io_derived_field)
 set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)
 
@@ -876,7 +919,7 @@ set_tests_properties(io.derived_field PROPERTIES TIMEOUT 300)
 # derivatives and the operator becomes pointwise. Gated against an independently
 # transcribed closed form, with the manufactured fields chosen so the 2/3-rule
 # dealiasing is a no-op and the comparison is exact to roundoff.
-alouette_add_pf_test(test_m3_varcoeff)
+alouette_add_pf_target(test_m3_varcoeff)
 add_test(NAME m3.varcoeff COMMAND test_m3_varcoeff)
 set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
 
@@ -890,7 +933,7 @@ set_tests_properties(m3.varcoeff PROPERTIES TIMEOUT 300)
 # fixture and the non-uniform state. The kernel is compared against an
 # independently transcribed closed form, to roundoff, and the one-step k = 0
 # identity pins the conservation structure of both paths.
-alouette_add_pf_test(test_m3_varmob)
+alouette_add_pf_target(test_m3_varmob)
 add_test(NAME m3.varmob COMMAND test_m3_varmob)
 set_tests_properties(m3.varmob PROPERTIES TIMEOUT 300)
 
@@ -898,7 +941,7 @@ set_tests_properties(m3.varmob PROPERTIES TIMEOUT 300)
 # The model this whole extension exists for: enthalpy form (so the latent heat is
 # expressible at all), Moelans interpolation for alpha(phi), and the derivatives
 # supplied by the framework to make div(alpha grad T) pointwise.
-alouette_add_pf_test(test_thermal_phase_field)
+alouette_add_pf_target(test_thermal_phase_field)
 add_test(NAME thermal.phase_field COMMAND test_thermal_phase_field)
 set_tests_properties(thermal.phase_field PROPERTIES TIMEOUT 300)
 
@@ -1070,11 +1113,11 @@ add_executable(test_boundary_pore_reference_step test_boundary_pore_reference_st
 target_link_libraries(test_boundary_pore_reference_step PRIVATE alouette_core)
 add_test(NAME pore_migration.test6_step
   COMMAND ${ALOUETTE_CODEGEN_PYTHON}
-          ${CMAKE_SOURCE_DIR}/scripts/compare_pore_sloth_step.py self-test
+          ${PROJECT_SOURCE_DIR}/scripts/compare_pore_sloth_step.py self-test
           $<TARGET_FILE:test_boundary_pore_reference_step>
           ${CMAKE_CURRENT_BINARY_DIR}/test6_step_exports)
 set_tests_properties(pore_migration.test6_step PROPERTIES TIMEOUT 180
-  ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  SKIP_RETURN_CODE 77 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 
 add_executable(test_joint_pore test_joint_pore.cxx)
 target_link_libraries(test_joint_pore PRIVATE alouette_core)
@@ -1082,14 +1125,18 @@ add_test(NAME bc.joint_test6 COMMAND test_joint_pore)
 set_tests_properties(bc.joint_test6 PROPERTIES TIMEOUT 180 ENVIRONMENT "OMP_NUM_THREADS=1")
 if(ALOUETTE_WITH_GPU)
   add_test(NAME gpu.bc_joint_1 COMMAND test_joint_pore cuda)
-  set_tests_properties(gpu.bc_joint_1 PROPERTIES LABELS gpu)
-  foreach(np 2 4)
-    add_test(NAME gpu.bc_joint_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore> cuda)
-    set_tests_properties(gpu.bc_joint_${np} PROPERTIES LABELS "gpu;mpi")
-  endforeach()
-  set_tests_properties(gpu.bc_joint_1 gpu.bc_joint_2 gpu.bc_joint_4 PROPERTIES
-    TIMEOUT 240 RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(gpu.bc_joint_1 PROPERTIES
+    TIMEOUT 240 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(MPIEXEC_EXECUTABLE)
+    foreach(np 2 4)
+      add_test(NAME gpu.bc_joint_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore> cuda)
+      set_tests_properties(gpu.bc_joint_${np} PROPERTIES
+        TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endforeach()
+  endif()
 endif()
 foreach(np IN ITEMS 2 3 4)
   add_test(NAME bc.joint_test6_mpi_${np}
@@ -1097,15 +1144,17 @@ foreach(np IN ITEMS 2 3 4)
   set_tests_properties(bc.joint_test6_mpi_${np} PROPERTIES TIMEOUT 180 LABELS mpi)
 endforeach()
 add_test(NAME bc.joint_test6_si_oracle
-  COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_SOURCE_DIR}/tests/python/joint_pore_oracle.py
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${PROJECT_SOURCE_DIR}/tests/python/joint_pore_oracle.py
           $<TARGET_FILE:test_joint_pore> ${CMAKE_CURRENT_BINARY_DIR}/joint_si_operator.json)
-set_tests_properties(bc.joint_test6_si_oracle PROPERTIES TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1")
+set_tests_properties(bc.joint_test6_si_oracle PROPERTIES
+  TIMEOUT 120 SKIP_RETURN_CODE 77 ENVIRONMENT "OMP_NUM_THREADS=1")
 if(ALOUETTE_WITH_GPU)
   add_test(NAME gpu.bc_joint_si_oracle
     COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/python/joint_pore_oracle.py
             $<TARGET_FILE:test_joint_pore> ${CMAKE_CURRENT_BINARY_DIR}/cuda_joint_si_operator.json --cuda)
   set_tests_properties(gpu.bc_joint_si_oracle PROPERTIES TIMEOUT 120
-    LABELS gpu RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
 # The equation-transformation gate (fix-9): the concentration source and the
@@ -1151,9 +1200,10 @@ endforeach()
 # unknown-key refusal. The script is owned by the CLI lane; this only registers
 # it, in the fission_gas.cli shape.
 add_test(NAME pore_migration.cli
-  COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_pore_migration_cli.sh
-          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(pore_migration.cli PROPERTIES TIMEOUT 300)
+  COMMAND ${PROJECT_SOURCE_DIR}/scripts/check_pore_migration_cli.sh
+          $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(pore_migration.cli PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # The SI initial state at a step INSIDE the measured explicit bound. The
 # reference step dt = 1e-9 with four substeps is OUTSIDE it in the SI set
@@ -1354,18 +1404,20 @@ set_tests_properties(fission_gas.checkpoint PROPERTIES TIMEOUT 600)
 # reader, the seven derived arrays, the bit-exact restart leg and the
 # config refusal.
 add_test(NAME fission_gas.cli
-  COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_fission_gas_cli.sh
-          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(fission_gas.cli PROPERTIES TIMEOUT 600)
+  COMMAND ${PROJECT_SOURCE_DIR}/scripts/check_fission_gas_cli.sh
+          $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(fission_gas.cli PROPERTIES
+  TIMEOUT 600 SKIP_RETURN_CODE 77)
 
 # A10 (the 2026-11-09 audit): phase_field_run refuses an unknown argument and
 # a value flag at end of argv, with exit 2 and the usage text on stderr, the
 # contract fission_gas_run already had. The script runs a valid one-step case
 # first as a positive control.
 add_test(NAME cli.phase_field_run
-  COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_phase_field_cli.sh
-          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(cli.phase_field_run PROPERTIES TIMEOUT 300)
+  COMMAND ${PROJECT_SOURCE_DIR}/scripts/check_phase_field_cli.sh
+          $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(cli.phase_field_run PROPERTIES
+  TIMEOUT 300 SKIP_RETURN_CODE 77)
 
 # P4 (2026-11-10): `--fft c2c` must actually select FftKind::C2C in BOTH CLI
 # front ends. The check discriminates the backend on a 4x8 grid at np=4: the
@@ -1376,10 +1428,11 @@ set_tests_properties(cli.phase_field_run PROPERTIES TIMEOUT 300)
 # CLI as the script's optional fourth argument (ctest passes none).
 add_test(NAME cli.fft_selection
   COMMAND ${CMAKE_COMMAND} -E env "MPI_LAUNCHER=${ALOUETTE_MPIRUN}"
-          ${CMAKE_SOURCE_DIR}/scripts/check_cli_fft_selection.sh
-          $<TARGET_FILE:alouette> ${CMAKE_SOURCE_DIR}
+          ${PROJECT_SOURCE_DIR}/scripts/check_cli_fft_selection.sh
+          $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR}
           ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(cli.fft_selection PROPERTIES TIMEOUT 300 LABELS mpi)
+set_tests_properties(cli.fft_selection PROPERTIES
+  TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
 
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
@@ -1445,7 +1498,7 @@ endforeach()
 # problem against the similarity solution, with the five diagnostics and the
 # failure partition pre-registered in docs/M3_CONFORMANCE_AUDIT.md section 5.
 # Serial on purpose: the grid is Ny = 1, so the 2D rank ceiling is 1.
-alouette_add_pf_test(test_stefan)
+alouette_add_pf_target(test_stefan)
 add_test(NAME stefan.validation COMMAND test_stefan)
 set_tests_properties(stefan.validation PROPERTIES TIMEOUT 1200)
 
@@ -1458,7 +1511,7 @@ target_link_libraries(test_stefan_probe PRIVATE alouette_core)
 # E2 of docs/DESIGN_MOBILITY_CEILING.md: the coupled model is linearly unstable
 # above a critical mobility, and the unstable eigenvalue belongs to the
 # SEMI-DISCRETE OPERATOR, so no time scheme can remove it.
-alouette_add_pf_test(test_latent_stability)
+alouette_add_pf_target(test_latent_stability)
 add_test(NAME latent_stability COMMAND test_latent_stability)
 
 # --- M8.0: environment + build wiring probe ---------------------------------
@@ -1471,49 +1524,56 @@ add_test(NAME latent_stability COMMAND test_latent_stability)
 # we skip the registration entirely so a C++-only checkout stays green.
 if(ALOUETTE_HAS_PYTHON)
   add_test(NAME m8.readme_smoke
-    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
       ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/readme_smoke.py
-      ${CMAKE_SOURCE_DIR})
-  set_tests_properties(m8.readme_smoke PROPERTIES TIMEOUT 90)
+      ${PROJECT_SOURCE_DIR})
+  set_tests_properties(m8.readme_smoke PROPERTIES
+    TIMEOUT 90 SKIP_RETURN_CODE 77)
   add_test(NAME build.provenance_fallback
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/build_provenance.py
-            ${CMAKE_SOURCE_DIR} ${CMAKE_COMMAND})
-  set_tests_properties(build.provenance_fallback PROPERTIES TIMEOUT 90)
+            ${PROJECT_SOURCE_DIR} ${CMAKE_COMMAND})
+  set_tests_properties(build.provenance_fallback PROPERTIES
+    TIMEOUT 90 SKIP_RETURN_CODE 77)
   add_test(NAME m8.run_manifest
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/run_manifest.py
             $<TARGET_FILE:alouette>)
-  set_tests_properties(m8.run_manifest PROPERTIES TIMEOUT 180)
+  set_tests_properties(m8.run_manifest PROPERTIES
+    TIMEOUT 180 SKIP_RETURN_CODE 77)
   add_test(NAME m8.checkpoint_integration
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/checkpoint_integration.py
             $<TARGET_FILE:alouette>)
-  set_tests_properties(m8.checkpoint_integration PROPERTIES TIMEOUT 180)
+  set_tests_properties(m8.checkpoint_integration PROPERTIES
+    TIMEOUT 180 SKIP_RETURN_CODE 77)
   add_test(NAME m8.physics_identity
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/physics_identity.py
             $<TARGET_FILE:alouette>)
-  set_tests_properties(m8.physics_identity PROPERTIES TIMEOUT 180)
+  set_tests_properties(m8.physics_identity PROPERTIES
+    TIMEOUT 180 SKIP_RETURN_CODE 77)
   add_test(NAME m8.env_pairing
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/env_pairing.py)
-  set_tests_properties(m8.env_pairing PROPERTIES TIMEOUT 60)
+  set_tests_properties(m8.env_pairing PROPERTIES
+    TIMEOUT 60 SKIP_RETURN_CODE 77)
 
   # M8.1 gate 1: the binding contract (imports, refusals, the zero-copy
   # proof, keep-alive, exception mapping, the init-required guard).
   add_test(NAME m8.binding_contract
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/binding_contract.py)
-  set_tests_properties(m8.binding_contract PROPERTIES TIMEOUT 120)
+  set_tests_properties(m8.binding_contract PROPERTIES
+    TIMEOUT 120 SKIP_RETURN_CODE 77)
 
   # M8.1 gate 2: serial equivalence against a C++ anchor driver.
   # test_m8_anchor is a HELPER binary, not its own gate: it prints the
@@ -1524,11 +1584,12 @@ if(ALOUETTE_HAS_PYTHON)
 
   add_test(NAME m8.serial_equivalence
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/serial_equivalence.py
             $<TARGET_FILE:test_m8_anchor>)
-  set_tests_properties(m8.serial_equivalence PROPERTIES TIMEOUT 300)
+  set_tests_properties(m8.serial_equivalence PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
 
   # The hand-written FissionGas model's binding: the C++ anchor writes the
   # IC and the final five fields as raw doubles and %a diagnostics; the
@@ -1541,30 +1602,32 @@ if(ALOUETTE_HAS_PYTHON)
   add_dependencies(test_fission_gas_anchor alouette_core)
   add_test(NAME fission_gas.python
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/fission_gas_equivalence.py
             $<TARGET_FILE:test_fission_gas_anchor>)
-  set_tests_properties(fission_gas.python PROPERTIES TIMEOUT 300)
+  set_tests_properties(fission_gas.python PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
 
   foreach(np 1 2)
     add_test(NAME pore_migration.potential_python_${np}
       COMMAND ${ALOUETTE_MPIRUN} -np ${np} ${CMAKE_COMMAND} -E env
-        "PYTHONPATH=${CMAKE_BINARY_DIR}/python" ${Python3_EXECUTABLE}
+        "PYTHONPATH=${PROJECT_BINARY_DIR}/python" ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_potential.py)
     set_tests_properties(pore_migration.potential_python_${np}
-      PROPERTIES TIMEOUT 120 LABELS mpi)
+      PROPERTIES TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
   endforeach()
 
   # M8.1 gate 3: the CLI is reproduced from Python (same declaration,
   # same grid/dt/steps). The CLI path is passed in as argv[1].
   add_test(NAME m8.cli_reproduction
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_reproduction.py
             $<TARGET_FILE:alouette>)
-  set_tests_properties(m8.cli_reproduction PROPERTIES TIMEOUT 300)
+  set_tests_properties(m8.cli_reproduction PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
 
   # The CLI workload preflight: `--report-only` is byte-reproducible and
   # writes no output; `--report` keeps the accounting during a real run. The
@@ -1573,62 +1636,66 @@ if(ALOUETTE_HAS_PYTHON)
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_workload_report.py
             $<TARGET_FILE:alouette>)
-  set_tests_properties(cli.workload_report PROPERTIES TIMEOUT 120)
+  set_tests_properties(cli.workload_report PROPERTIES
+    TIMEOUT 120 SKIP_RETURN_CODE 77)
 
   # M8.2 gate 4: np-invariance of set_field/gather/lyapunov from Python.
   # ctest gives no ordering guarantee, so the np=1 entry is a FIXTURE that
   # writes the anchor (global field + scalars); np=2/4 require it.
   add_test(NAME m8.rank_invariance_1
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py --anchor)
   set_tests_properties(m8.rank_invariance_1 PROPERTIES
-    TIMEOUT 300 FIXTURES_SETUP m8_np1_anchor LABELS mpi)
+    TIMEOUT 300 FIXTURES_SETUP m8_np1_anchor LABELS mpi SKIP_RETURN_CODE 77)
   foreach(np 2 4)
     add_test(NAME m8.rank_invariance_${np}
       COMMAND ${ALOUETTE_MPIRUN} -np ${np}
               ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
               ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py)
     set_tests_properties(m8.rank_invariance_${np} PROPERTIES
-      TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor LABELS mpi)
+      TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor LABELS mpi SKIP_RETURN_CODE 77)
   endforeach()
 
   # The local transfer path: each rank supplies only its own slab, and a
   # rank-local bad index/shape is a coordinated refusal on every rank.
   add_test(NAME m8.transfer_local_1
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
-  set_tests_properties(m8.transfer_local_1 PROPERTIES TIMEOUT 120)
+  set_tests_properties(m8.transfer_local_1 PROPERTIES
+    TIMEOUT 120 SKIP_RETURN_CODE 77)
   add_test(NAME m8.transfer_local_2
     COMMAND ${ALOUETTE_MPIRUN} -np 2
             ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
-  set_tests_properties(m8.transfer_local_2 PROPERTIES TIMEOUT 120 LABELS mpi)
+  set_tests_properties(m8.transfer_local_2 PROPERTIES
+    TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
 
   # M8.2 gate 5: ParaView frames written from Python, verified by the REAL
   # VTK reader (scripts/verify_vti.sh, which is itself tested).
   # argv[1] is the output directory (relative to the ctest CWD, build/tests).
   add_test(NAME m8.io_from_python_1
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np1)
-  set_tests_properties(m8.io_from_python_1 PROPERTIES TIMEOUT 300)
+  set_tests_properties(m8.io_from_python_1 PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
   add_test(NAME m8.io_from_python_4
     COMMAND ${ALOUETTE_MPIRUN} -np 4
             ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np4)
   set_tests_properties(m8.io_from_python_4 PROPERTIES TIMEOUT 300
-    LABELS mpi)
+    LABELS mpi SKIP_RETURN_CODE 77)
 
   # A03 (the 2026-11-09 audit): a Python derived provider that RAISES (or
   # returns a non-boolean) on one rank is refused, collectively, on every
@@ -1638,11 +1705,11 @@ if(ALOUETTE_HAS_PYTHON)
   add_test(NAME m8.output_provider_throw
     COMMAND ${ALOUETTE_MPIRUN} -np 2
             ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/output_provider_throw.py)
   set_tests_properties(m8.output_provider_throw PROPERTIES TIMEOUT 120
-    LABELS mpi)
+    LABELS mpi SKIP_RETURN_CODE 77)
 
   # M8.2 gate 6: checkpoint/restart from Python, including the cross-np leg
   # (the script shells out to mpirun itself, like tests/test_checkpoint.cxx).
@@ -1650,12 +1717,12 @@ if(ALOUETTE_HAS_PYTHON)
   if(MPIEXEC_EXECUTABLE)
     add_test(NAME m8.checkpoint_from_python
       COMMAND ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
               ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/checkpoint_from_python.py
               ${MPIEXEC_EXECUTABLE})
     set_tests_properties(m8.checkpoint_from_python PROPERTIES TIMEOUT 600
-      LABELS mpi)
+      LABELS mpi SKIP_RETURN_CODE 77)
   endif()
 
   # M8.2 gate 7: the embedding/shutdown contract (docs/DESIGN_M8_PYTHON.md
@@ -1665,10 +1732,11 @@ if(ALOUETTE_HAS_PYTHON)
   # foreign-MPI teardown, and externally finalised MPI.)
   add_test(NAME m8.embedding_contract
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/embedding_contract.py)
-  set_tests_properties(m8.embedding_contract PROPERTIES TIMEOUT 300)
+  set_tests_properties(m8.embedding_contract PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
 
   # G10: explicit Python CUDA selection, owned snapshots/setters/gather,
   # refusals, staged output, checkpoint and CLI mirror. Serial first, then
@@ -1676,50 +1744,52 @@ if(ALOUETTE_HAS_PYTHON)
   if(ALOUETTE_WITH_GPU)
     add_test(NAME gpu.python_cuda_binding
       COMMAND ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
               ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_cuda_binding.py
               $<TARGET_FILE:alouette> ${CMAKE_CURRENT_BINARY_DIR}/g10_python)
     set_tests_properties(gpu.python_cuda_binding PROPERTIES
-      TIMEOUT 240 LABELS gpu RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-    add_test(NAME gpu.python_cuda_binding_np2
-      COMMAND ${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 2
-              ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
-              ${Python3_EXECUTABLE}
-              ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_cuda_binding.py
-              $<TARGET_FILE:alouette> ${CMAKE_CURRENT_BINARY_DIR}/g10_python_np2)
-    set_tests_properties(gpu.python_cuda_binding_np2 PROPERTIES
-      TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-    add_test(NAME gpu.python_cuda_subcomm_np4
-      COMMAND ${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 4
-              ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
-              ${Python3_EXECUTABLE}
-              ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_subcommunicator.py
-              ${CMAKE_CURRENT_BINARY_DIR}/g10_python_subcomm)
-    set_tests_properties(gpu.python_cuda_subcomm_np4 PROPERTIES
-      TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+      TIMEOUT 240 LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     add_test(NAME gpu.homogenization_thermal_python
       COMMAND ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
               ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_cell.py)
     set_tests_properties(gpu.homogenization_thermal_python PROPERTIES
-      TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu
+      TIMEOUT 180 LABELS gpu RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-    add_test(NAME gpu.homogenization_thermal_python_np2
-      COMMAND ${MPIEXEC_EXECUTABLE} -x OMP_NUM_THREADS=1 -np 2
-              ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
-              ${Python3_EXECUTABLE}
-              ${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_cell.py)
-    set_tests_properties(gpu.homogenization_thermal_python_np2 PROPERTIES
-      TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    if(MPIEXEC_EXECUTABLE)
+      add_test(NAME gpu.python_cuda_binding_np2
+        COMMAND ${ALOUETTE_MPIRUN} -np 2
+                ${CMAKE_COMMAND} -E env
+                "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_cuda_binding.py
+                $<TARGET_FILE:alouette> ${CMAKE_CURRENT_BINARY_DIR}/g10_python_np2)
+      set_tests_properties(gpu.python_cuda_binding_np2 PROPERTIES
+        TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      add_test(NAME gpu.python_cuda_subcomm_np4
+        COMMAND ${ALOUETTE_MPIRUN} -np 4
+                ${CMAKE_COMMAND} -E env
+                "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/python/g10_subcommunicator.py
+                ${CMAKE_CURRENT_BINARY_DIR}/g10_python_subcomm)
+      set_tests_properties(gpu.python_cuda_subcomm_np4 PROPERTIES
+        TIMEOUT 240 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+      add_test(NAME gpu.homogenization_thermal_python_np2
+        COMMAND ${ALOUETTE_MPIRUN} -np 2
+                ${CMAKE_COMMAND} -E env
+                "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_thermal_cell.py)
+      set_tests_properties(gpu.homogenization_thermal_python_np2 PROPERTIES
+        TIMEOUT 180 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endif()
   endif()
 
   # examples.python_smoke: a ROT ALARM for the Python mirrors of the C++
@@ -1729,12 +1799,13 @@ if(ALOUETTE_HAS_PYTHON)
   # step override and checks EXIT CODES only. Not a physics gate.
   add_test(NAME examples.python_smoke
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             "OMP_NUM_THREADS=1"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/examples_smoke.py
-            ${CMAKE_SOURCE_DIR})
-  set_tests_properties(examples.python_smoke PROPERTIES TIMEOUT 600)
+            ${PROJECT_SOURCE_DIR})
+  set_tests_properties(examples.python_smoke PROPERTIES
+    TIMEOUT 600 SKIP_RETURN_CODE 77)
 
   # pore_migration.morphology_example: the PYTHON-ONLY example
   # (examples/17_pore_morphology has no C++ program) end to end. The driver
@@ -1747,12 +1818,12 @@ if(ALOUETTE_HAS_PYTHON)
   # geometry/morphology TestCases).
   add_test(NAME pore_migration.morphology_example
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             "OMP_NUM_THREADS=1"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/test_pore_morphology_example.py)
   set_tests_properties(pore_migration.morphology_example PROPERTIES
-    TIMEOUT 60)
+    TIMEOUT 60 SKIP_RETURN_CODE 77)
 
   # pore_migration.morphology_failure_2: the rank-0 FAILURE-PATH regression
   # under np = 2 (ora-8). A diagnostic failure (a degenerate mask) or an
@@ -1765,13 +1836,13 @@ if(ALOUETTE_HAS_PYTHON)
   if(MPIEXEC_EXECUTABLE)
     add_test(NAME pore_migration.morphology_failure_2
       COMMAND ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
               "OMP_NUM_THREADS=1"
               ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/test_pore_morphology_example.py
               failure-mpi ${MPIEXEC_EXECUTABLE})
     set_tests_properties(pore_migration.morphology_failure_2 PROPERTIES
-      TIMEOUT 120 LABELS mpi)
+      TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
   endif()
 
   # --- the voxel-input Python gates (DESIGN_VOXEL_INPUT.md sec 10) -----------
@@ -1781,11 +1852,12 @@ if(ALOUETTE_HAS_PYTHON)
   # precedent, green in phase 1), so it carries NO mpi label.
   add_test(NAME voxel.python_binding
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             "OMP_NUM_THREADS=1"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py contract)
-  set_tests_properties(voxel.python_binding PROPERTIES TIMEOUT 600)
+  set_tests_properties(voxel.python_binding PROPERTIES
+    TIMEOUT 600 SKIP_RETURN_CODE 77)
 
   # voxel.python_rank_invariance: the binding's SLICE PROOF (design sec 10,
   # D9) -- a wrong rank/size slicing is invisible at np=1 and must break
@@ -1795,24 +1867,24 @@ if(ALOUETTE_HAS_PYTHON)
   # ordering must hold within phase 2 of the two-phase default suite run.
   add_test(NAME voxel.python_rank_invariance_1
     COMMAND ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             "OMP_NUM_THREADS=1"
             ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py anchor
             ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
   set_tests_properties(voxel.python_rank_invariance_1 PROPERTIES
-    FIXTURES_SETUP voxel_py_anchor TIMEOUT 300 LABELS mpi)
+    FIXTURES_SETUP voxel_py_anchor TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
   foreach(np 2 4)
     add_test(NAME voxel.python_rank_invariance_${np}
       COMMAND ${ALOUETTE_MPIRUN} -np ${np}
               ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${CMAKE_BINARY_DIR}/python"
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
               ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py compare
               ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
     set_tests_properties(voxel.python_rank_invariance_${np} PROPERTIES
       FIXTURES_REQUIRED voxel_py_anchor RUN_SERIAL TRUE TIMEOUT 300
-      LABELS mpi)
+      LABELS mpi SKIP_RETURN_CODE 77)
   endforeach()
 endif()
 
@@ -2260,7 +2332,7 @@ target_include_directories(test_voxel_cross_read PRIVATE
 # REAL-Merope fixture (tests/reference/merope_zone64/). The gate compares
 # the hand-authored fixture AND the real file against the real VTK reader.
 add_test(NAME voxel.vtk_cross_read COMMAND test_voxel_cross_read
-  ${CMAKE_SOURCE_DIR}/scripts/verify_voxel_vtk.sh
+  ${PROJECT_SOURCE_DIR}/scripts/verify_voxel_vtk.sh
   ${CMAKE_CURRENT_SOURCE_DIR}/reference/merope_zone64/Zone.vtk)
 set_tests_properties(voxel.vtk_cross_read PROPERTIES TIMEOUT 120)
 
@@ -2276,10 +2348,10 @@ add_dependencies(test_voxel_png alouette_core)
 target_include_directories(test_voxel_png PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME voxel.png_read COMMAND test_voxel_png png_read
-  ${CMAKE_SOURCE_DIR}/scripts/verify_png_gray.py
+  ${PROJECT_SOURCE_DIR}/scripts/verify_png_gray.py
   ${CMAKE_CURRENT_SOURCE_DIR}/reference/png)
 add_test(NAME voxel.png_thermal_cell COMMAND test_voxel_png png_thermal_cell
-  ${CMAKE_SOURCE_DIR}/scripts/verify_png_gray.py
+  ${PROJECT_SOURCE_DIR}/scripts/verify_png_gray.py
   ${CMAKE_CURRENT_SOURCE_DIR}/reference/png)
 set_tests_properties(voxel.png_read voxel.png_thermal_cell
   PROPERTIES TIMEOUT 300)
@@ -2423,22 +2495,22 @@ if(ALOUETTE_WITH_GPU)
   add_test(NAME gpu.bc_stencil_1 COMMAND test_cuda_boundary_stencil)
   add_test(NAME gpu.bc_real_transform_1 COMMAND test_cuda_boundary_stencil transform)
   add_test(NAME gpu.bc_fgmres_1 COMMAND test_cuda_boundary_stencil fgmres)
-  set_tests_properties(gpu.bc_stencil_1 gpu.bc_real_transform_1 gpu.bc_fgmres_1 PROPERTIES LABELS gpu)
-  foreach(np 2 4)
-    add_test(NAME gpu.bc_stencil_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil>)
-    add_test(NAME gpu.bc_real_transform_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil> transform)
-    add_test(NAME gpu.bc_fgmres_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil> fgmres)
-    set_tests_properties(gpu.bc_stencil_${np} gpu.bc_real_transform_${np} gpu.bc_fgmres_${np}
-      PROPERTIES LABELS "gpu;mpi")
-  endforeach()
-  set_tests_properties(gpu.bc_stencil_1 gpu.bc_stencil_2 gpu.bc_stencil_4
-    gpu.bc_real_transform_1 gpu.bc_real_transform_2 gpu.bc_real_transform_4 PROPERTIES
-    TIMEOUT 120 RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
-  set_tests_properties(gpu.bc_fgmres_1 gpu.bc_fgmres_2 gpu.bc_fgmres_4 PROPERTIES
-    TIMEOUT 120 RESOURCE_LOCK alouette_gpu ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  set_tests_properties(gpu.bc_stencil_1 gpu.bc_real_transform_1 gpu.bc_fgmres_1 PROPERTIES
+    TIMEOUT 120 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(MPIEXEC_EXECUTABLE)
+    foreach(np 2 4)
+      add_test(NAME gpu.bc_stencil_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil>)
+      add_test(NAME gpu.bc_real_transform_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil> transform)
+      add_test(NAME gpu.bc_fgmres_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_cuda_boundary_stencil> fgmres)
+      set_tests_properties(gpu.bc_stencil_${np} gpu.bc_real_transform_${np} gpu.bc_fgmres_${np}
+        PROPERTIES TIMEOUT 120 LABELS "gpu;mpi" RESOURCE_LOCK alouette_gpu
+        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endforeach()
+  endif()
 endif()
 
 add_executable(test_boundary_distributed test_boundary_distributed.cxx)
@@ -2489,11 +2561,11 @@ endforeach()
 # distinct mixed-BC checkpoint identity, verified by the real VTK reader.
 add_test(NAME bc.pore_io
   COMMAND test_boundary_pore io bc_pore_io_serial
-          ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh)
+          ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh)
 set_tests_properties(bc.pore_io PROPERTIES TIMEOUT 300)
 add_test(NAME bc.pore_io_mpi
   COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore> io
-          bc_pore_io_mpi ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh)
+          bc_pore_io_mpi ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh)
 set_tests_properties(bc.pore_io_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
 
 # Step-8 first slice: the new path's own CLI command. The run writes frames and
@@ -2507,9 +2579,9 @@ add_test(NAME bc.pore_cli
 set_tests_properties(bc.pore_cli PROPERTIES TIMEOUT 300
   FIXTURES_SETUP bc_pore_cli_out)
 add_test(NAME bc.pore_cli_verify
-  COMMAND ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_out)
+  COMMAND ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_out)
 set_tests_properties(bc.pore_cli_verify PROPERTIES TIMEOUT 120
-  FIXTURES_REQUIRED bc_pore_cli_out)
+  SKIP_RETURN_CODE 77 FIXTURES_REQUIRED bc_pore_cli_out)
 add_test(NAME bc.pore_cli_restart
   COMMAND $<TARGET_FILE:alouette> boundary_pore_run --nx 12 --ny 16
           --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 1 --dt 1e-10
@@ -2524,9 +2596,9 @@ add_test(NAME bc.pore_cli_mpi
 set_tests_properties(bc.pore_cli_mpi PROPERTIES TIMEOUT 300 LABELS mpi
   FIXTURES_SETUP bc_pore_cli_mpi_out)
 add_test(NAME bc.pore_cli_mpi_verify
-  COMMAND ${CMAKE_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_mpi_out)
+  COMMAND ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_mpi_out)
 set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
-  FIXTURES_REQUIRED bc_pore_cli_mpi_out)
+  SKIP_RETURN_CODE 77 FIXTURES_REQUIRED bc_pore_cli_mpi_out)
 
 if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
   if(ALOUETTE_WITH_GPU)
@@ -2534,32 +2606,101 @@ if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore_cuda.py ${MPIEXEC_EXECUTABLE})
     set_tests_properties(gpu.bc_example18 PROPERTIES TIMEOUT 180 LABELS "gpu;mpi"
-      RESOURCE_LOCK alouette_gpu
-      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false;PYTHONPATH=${CMAKE_BINARY_DIR}/python")
+      RESOURCE_LOCK alouette_gpu SKIP_RETURN_CODE 77
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false;PYTHONPATH=${PROJECT_BINARY_DIR}/python")
   endif()
   add_test(NAME bc.pore_contour_metrics
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_contour_metrics.py)
+  set_tests_properties(bc.pore_contour_metrics PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME bc.initialization_local
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore_initialization.py
             $<TARGET_FILE:alouette>)
   set_tests_properties(bc.initialization_local PROPERTIES TIMEOUT 120
-    ENVIRONMENT "OMP_NUM_THREADS=1")
+    SKIP_RETURN_CODE 77 ENVIRONMENT "OMP_NUM_THREADS=1")
   add_test(NAME bc.pore_cli_diagnostics
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore_cli.py
             $<TARGET_FILE:alouette> ${MPIEXEC_EXECUTABLE})
   set_tests_properties(bc.pore_cli_diagnostics PROPERTIES TIMEOUT 150 LABELS mpi
-    ENVIRONMENT "OMP_NUM_THREADS=1")
+    SKIP_RETURN_CODE 77 ENVIRONMENT "OMP_NUM_THREADS=1")
 
   foreach(np 1 2 3 4)
     add_test(NAME bc.pore_python_${np}
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore.py
               --cli $<TARGET_FILE:alouette> --mpirun ${MPIEXEC_EXECUTABLE} --np ${np})
     set_tests_properties(bc.pore_python_${np} PROPERTIES TIMEOUT 300
-      ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${CMAKE_BINARY_DIR}/python")
+      SKIP_RETURN_CODE 77
+      ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${PROJECT_BINARY_DIR}/python")
     if(np GREATER 1)
       set_tests_properties(bc.pore_python_${np} PROPERTIES LABELS mpi)
     endif()
   endforeach()
 endif()
+
+# Ensure every MPI test gets OMP_NUM_THREADS=1 even when using a non-OpenMPI launcher.
+get_property(_alouette_all_tests DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY TESTS)
+foreach(_t IN LISTS _alouette_all_tests)
+  get_test_property(_t_labels "${_t}" LABELS)
+  if(_t_labels MATCHES "(^|;)mpi(;|$)")
+    get_test_property(_t_env "${_t}" ENVIRONMENT)
+    if(NOT _t_env OR NOT _t_env MATCHES "OMP_NUM_THREADS=")
+      set_property(TEST "${_t}" APPEND PROPERTY ENVIRONMENT "OMP_NUM_THREADS=1")
+    endif()
+  endif()
+endforeach()
+
+# --- CTest execution tiers: smoke (fast PR) and nightly (slow >60s) --------
+foreach(_smoke_test IN ITEMS
+    fft.roundtrip
+    fft.spectral_derivative
+    io.vti
+    codegen.double_well
+    models.physics_identity
+    checkpoint.integration
+    models.handwritten_identity
+    io.run_manifest
+    solver.workload_report
+    anderson.history
+    cli.arguments
+    t.abi
+    t.abi_v2
+    t.offline_batch
+    m4.rank_invariance_1
+    m5.rank_invariance_1
+    m5.iterate_mean_guard
+    m6.scalar_maps
+    m8.binding_contract
+    bc.joint_test6
+    voxel.png_read)
+  if(TEST "${_smoke_test}")
+    set_property(TEST "${_smoke_test}" APPEND PROPERTY LABELS smoke)
+  endif()
+endforeach()
+
+# Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
+# benchmarks/CMakeLists.txt (processed after tests/).
+foreach(_nightly_test IN ITEMS
+    pore_migration.si_window_scan
+    pore_migration.migration
+    pore_migration.affine_migration
+    pore_migration.equilibrium
+    pore_migration.conduction
+    pore_migration.loading
+    pore_migration.affine_seam
+    pore_migration.refined_filter
+    m5.classical_negative_control
+    m5.three_d
+    m5.three_d_2
+    m5.checkerboard
+    m6.elastic_composite
+    m3.report
+    m5.nonlinear_laminate
+    m5.newton_quadratic
+    m5.j2_uniaxial
+    benchmark.1a_run
+    benchmark.2a_run)
+  if(TEST "${_nightly_test}")
+    set_property(TEST "${_nightly_test}" APPEND PROPERTY LABELS nightly)
+  endif()
+endforeach()

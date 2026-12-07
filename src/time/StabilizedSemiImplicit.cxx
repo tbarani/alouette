@@ -12,6 +12,7 @@
 
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/io/Checkpoint.h"
 #include "alouette/models/PhysicsIdentity.h"
 
@@ -52,7 +53,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 #ifdef ALOUETTE_HAVE_GPU
   // Check execution before branching into mutually incompatible plan collectives.
   // Sanctioned opaque MPI boundary.
-  const auto comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  const auto comm = core::to_mpi_comm(mpi_comm_);
   int ranks = 1;
   MPI_Comm_size(comm, &ranks);
   if (ranks > 1) {
@@ -865,7 +866,7 @@ double StabilizedSemiImplicit::lyapunov() const {
   cuda_guard("CUDA Lyapunov buffers", [&] { ensure_lyapunov_scratch(); });
 
   // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   double local_bulk = 0.0;
   double local_grad = 0.0;
 #ifdef ALOUETTE_HAVE_GPU
@@ -996,7 +997,7 @@ StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
   const double local[] = {sum, finite ? 0.0 : 1.0};
   double global[2]{};
   // Sanctioned opaque MPI boundary, consistent with lyapunov().
-  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, reinterpret_cast<MPI_Comm>(mpi_comm_));
+  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, core::to_mpi_comm(mpi_comm_));
   finite = global[1] == 0.0;
   return {finite ? global[0] * (grid_.dx * grid_.dy * grid_.dz)
                  : std::numeric_limits<double>::quiet_NaN(), finite};
@@ -1033,7 +1034,7 @@ void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
   // HDF5 attributes are global: never let rank-dependent model coefficients
   // produce an apparently verified recovery point with one rank's metadata.
   // Sanctioned opaque communicator boundary; mpi.h stays out of the public API.
-  MPI_Comm comm = mpi_comm_ ? reinterpret_cast<MPI_Comm>(mpi_comm_) : MPI_COMM_WORLD;
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
     if (physics.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error("checkpoint physics identity exceeds MPI count range");

@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/Collective.h"
+#include "MpiComm.h"
 
 #include <mpi.h>
 
@@ -18,7 +19,7 @@ namespace core {
 
 std::string collective_failure(bool local_ok, const std::string& message,
                                void* mpi_comm) {
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  MPI_Comm comm = to_mpi_comm(mpi_comm);
 
   // Did ANY rank fail? MPI_MAX doubles as the boolean OR.
   const int failed_local = local_ok ? 0 : 1;

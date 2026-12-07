@@ -7,6 +7,7 @@
  */
 #include "CudaFlexibleGmres.h"
 #include "FieldOps.h"
+#include "MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <algorithm>
@@ -82,7 +83,7 @@ void subtract_projections(const View& w, const Basis::const_type& basis,
 struct CudaFlexibleGmres::Impl {
   Impl(const std::array<int, 3>& s, int cap, void* communicator)
       : shape(s), capacity(cap), opaque(communicator),
-        comm(reinterpret_cast<MPI_Comm>(communicator)) {  // Opaque handle value.
+        comm(core::to_mpi_comm(communicator)) {  // Opaque handle value.
     core::collective_guard(opaque, "CUDA FGMRES workspace", [&] {
       if (cap < 1 || cap > std::numeric_limits<int>::max() / kProjectionTiles)
         throw std::invalid_argument("invalid basis capacity");

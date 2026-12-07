@@ -8,6 +8,7 @@
 #include "alouette/core/Anderson.h"
 #include "alouette/core/Collective.h"
 #include "FieldOps.h"
+#include "MpiComm.h"
 
 #include <mpi.h>
 
@@ -380,7 +381,7 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
     reason = error.what();
     local[1] = 1.0;
   }
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(comm_);
+  MPI_Comm comm = to_mpi_comm(comm_);
   std::array<double, 2> global{};
   MPI_Allreduce(local.data(), global.data(), static_cast<int>(local.size()),
                 MPI_DOUBLE, MPI_SUM, comm);
@@ -456,7 +457,7 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   const int k = live_;
   const std::size_t k_size = static_cast<std::size_t>(k);
   const std::size_t kk = k_size * k_size;
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(comm_);
+  MPI_Comm comm = to_mpi_comm(comm_);
 
   // Packed local Gram partial sums, entry (a, b) at index a*k + b. Only the
   // upper triangle is accumulated; the lower triangle is mirrored before the

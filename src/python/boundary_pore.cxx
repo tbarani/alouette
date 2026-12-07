@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "bindings.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Collective.h"
 #include "alouette/io/BoundaryPoreIO.h"
@@ -40,7 +41,7 @@ using Array = py::array_t<double, py::array::c_style | py::array::forcecast>;
 
 MPI_Comm mpi(const BoundaryGrid& grid) {
   // Sanctioned opaque communicator boundary, not a data-pointer cast.
-  return reinterpret_cast<MPI_Comm>(grid.communicator());
+  return core::to_mpi_comm(grid.communicator());
 }
 
 void check(const BoundaryGrid& grid, bool ok, const std::string& message) {

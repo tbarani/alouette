@@ -1,0 +1,80 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 22,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "host-release",
+      "displayName": "Host Release",
+      "description": "Host-only Release build",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ALOUETTE_WITH_GPU": "OFF",
+        "ALOUETTE_WITH_MGIS": "OFF"
+      }
+    },
+    {
+      "name": "host-debug",
+      "displayName": "Host Debug",
+      "description": "Host-only Debug build",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "ALOUETTE_WITH_GPU": "OFF",
+        "ALOUETTE_WITH_MGIS": "OFF"
+      }
+    },
+    {
+      "name": "host-asan",
+      "displayName": "Host ASan/UBSan",
+      "description": "Host-only RelWithDebInfo build with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ALOUETTE_WITH_GPU": "OFF",
+        "ALOUETTE_WITH_MGIS": "OFF",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "host-mgis",
+      "displayName": "Host MGIS Release",
+      "description": "Host Release build with MFront/MGIS constitutive interface",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ALOUETTE_WITH_GPU": "OFF",
+        "ALOUETTE_WITH_MGIS": "ON"
+      }
+    },
+    {
+      "name": "gpu-release",
+      "displayName": "GPU CUDA Release",
+      "description": "CUDA GPU Release build (requires +cuda Kokkos environment and nvcc_wrapper)",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ALOUETTE_WITH_GPU": "ON",
+        "ALOUETTE_WITH_MGIS": "OFF"
+      }
+    },
+    {
+      "name": "shared-cpp-only",
+      "displayName": "Shared C++ Only",
+      "description": "Shared library C++-only Release build without Python bindings or tests",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ALOUETTE_WITH_GPU": "OFF",
+        "ALOUETTE_WITH_MGIS": "OFF",
+        "ALOUETTE_BUILD_PYTHON": "OFF",
+        "BUILD_SHARED_LIBS": "ON",
+        "BUILD_TESTING": "OFF"
+      }
+    }
+  ]
+}

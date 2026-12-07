@@ -14,6 +14,7 @@
 #include "alouette/homogenization/thermal/ThermalCell.h"
 
 #include "bindings.h"
+#include "../core/MpiComm.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -243,7 +244,7 @@ class PyThermalCell {
     }
 
     // ---- the decomposition contract --------------------------------------
-    MPI_Comm comm = reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm());
+    MPI_Comm comm = alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
     int rank = 0;
     int np = 1;
     MPI_Comm_rank(comm, &rank);

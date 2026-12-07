@@ -9,6 +9,7 @@
 #include "alouette/thermal/BoundaryConduction.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -228,7 +229,7 @@ void BoundaryConduction::pad_y_slab(const double* slab,
   std::copy(slab, slab + row * static_cast<std::size_t>(local_ny),
             padded.begin() + static_cast<std::ptrdiff_t>(row));
   if (local_ny < 1 || nx < 1) return;
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   const int below = (rank == 0) ? MPI_PROC_NULL : rank - 1;
@@ -414,7 +415,7 @@ std::pair<double,double> weighted_dot2(const core::BoundaryGrid& grid,
   local[1] *= measure;
   double global[2] = {0.0, 0.0};
   MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM,
-                reinterpret_cast<MPI_Comm>(grid.communicator()));
+                core::to_mpi_comm(grid.communicator()));
   return {global[0], global[1]};
 }
 
@@ -431,7 +432,7 @@ double BoundaryConduction::weighted_inner(const Field<double>& a,
   local *= grid_.cell_measure();
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   return global;
 }
 
@@ -535,9 +536,9 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
   double local_min = *std::min_element(k_.host_data(), k_.host_data() + k_.size());
   double local_max = *std::max_element(k_.host_data(), k_.host_data() + k_.size());
   MPI_Allreduce(&local_min, &k_min_, 1, MPI_DOUBLE, MPI_MIN,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   MPI_Allreduce(&local_max, &k_max_, 1, MPI_DOUBLE, MPI_MAX,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   k0_ = 0.5 * (k_min_ + k_max_);
 
   const int nx = grid_.nx();
@@ -722,7 +723,7 @@ double BoundaryConduction::source_integral() const {
   local *= grid_.cell_measure();
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   return global;
 }
 
@@ -783,7 +784,7 @@ double BoundaryConduction::boundary_heat_out(int face) const {
   }
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   return global;
 }
 

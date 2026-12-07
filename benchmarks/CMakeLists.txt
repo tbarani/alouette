@@ -40,29 +40,31 @@ add_dependencies(alouette_2a alouette_core)
 # Short runs so the drivers are built and exercised by CI. The scientific
 # comparison is run by hand (benchmarks/README.md) because it needs the
 # reference curves and is not a pass/fail check for the solver.
-find_program(ALOUETTE_PYTHON NAMES python3)
-if(ALOUETTE_PYTHON)
-  add_test(NAME benchmark.1a_smoke
-           COMMAND ${ALOUETTE_PYTHON}
-                   ${CMAKE_CURRENT_SOURCE_DIR}/check_run.py
-                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_1a.csv)
-  set_tests_properties(benchmark.1a_smoke PROPERTIES
-    FIXTURES_REQUIRED benchmark_1a_run)
-  add_test(NAME benchmark.1a_run
-           COMMAND $<TARGET_FILE:alouette_1a>
-                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_1a.csv 0.05 5)
-  set_tests_properties(benchmark.1a_run PROPERTIES
-    FIXTURES_SETUP benchmark_1a_run TIMEOUT 600)
+if(BUILD_TESTING)
+  find_program(ALOUETTE_PYTHON NAMES python3)
+  if(ALOUETTE_PYTHON)
+    add_test(NAME benchmark.1a_smoke
+             COMMAND ${ALOUETTE_PYTHON}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/check_run.py
+                     ${CMAKE_CURRENT_BINARY_DIR}/smoke_1a.csv)
+    set_tests_properties(benchmark.1a_smoke PROPERTIES
+      FIXTURES_REQUIRED benchmark_1a_run SKIP_RETURN_CODE 77)
+    add_test(NAME benchmark.1a_run
+             COMMAND $<TARGET_FILE:alouette_1a>
+                     ${CMAKE_CURRENT_BINARY_DIR}/smoke_1a.csv 0.05 5)
+    set_tests_properties(benchmark.1a_run PROPERTIES
+      FIXTURES_SETUP benchmark_1a_run TIMEOUT 600 LABELS nightly)
 
-  add_test(NAME benchmark.2a_smoke
-           COMMAND ${ALOUETTE_PYTHON}
-                   ${CMAKE_CURRENT_SOURCE_DIR}/check_run.py
-                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_2a.csv)
-  set_tests_properties(benchmark.2a_smoke PROPERTIES
-    FIXTURES_REQUIRED benchmark_2a_run)
-  add_test(NAME benchmark.2a_run
-           COMMAND $<TARGET_FILE:alouette_2a>
-                   ${CMAKE_CURRENT_BINARY_DIR}/smoke_2a.csv 0.01 1)
-  set_tests_properties(benchmark.2a_run PROPERTIES
-    FIXTURES_SETUP benchmark_2a_run TIMEOUT 900)
+    add_test(NAME benchmark.2a_smoke
+             COMMAND ${ALOUETTE_PYTHON}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/check_run.py
+                     ${CMAKE_CURRENT_BINARY_DIR}/smoke_2a.csv)
+    set_tests_properties(benchmark.2a_smoke PROPERTIES
+      FIXTURES_REQUIRED benchmark_2a_run SKIP_RETURN_CODE 77)
+    add_test(NAME benchmark.2a_run
+             COMMAND $<TARGET_FILE:alouette_2a>
+                     ${CMAKE_CURRENT_BINARY_DIR}/smoke_2a.csv 0.01 1)
+    set_tests_properties(benchmark.2a_run PROPERTIES
+      FIXTURES_SETUP benchmark_2a_run TIMEOUT 900 LABELS nightly)
+  endif()
 endif()

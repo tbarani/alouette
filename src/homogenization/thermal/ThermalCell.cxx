@@ -11,6 +11,7 @@
 #include "alouette/core/Collective.h"
 #include "../CellFft.h"
 #include "../../core/FieldOps.h"
+#include "../../core/MpiComm.h"
 
 #include <mpi.h>
 
@@ -183,7 +184,7 @@ std::array<double, 3> global_mean_currents(
   std::array<double, 3> out{0.0, 0.0, 0.0};
   // The sanctioned MPI_Comm <-> void* boundary, in reverse (CellSupport.h):
   // the helper owns the reduction, this wrapper only adapts the call.
-  void* const opaque_comm = reinterpret_cast<void*>(comm);
+  void* const opaque_comm = core::from_mpi_comm(comm);
   for (int a = 0; a < d; ++a) {
     const std::size_t au = static_cast<std::size_t>(a);
     out[au] = alouette::core::cell::global_mean_product(
@@ -291,7 +292,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   if (Nx_ <= 0 || Ny_ <= 0 || Nz_ <= 0) {
     throw std::invalid_argument("ThermalCell: grid extents must be positive");
   }
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   MPI_Comm_rank(comm, &my_rank_);
   MPI_Comm_size(comm, &n_ranks_);
 
@@ -557,7 +558,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
         "ThermalCell::solve: no applied gradient -- call "
         "set_applied_gradient() first");
   }
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
 
@@ -723,7 +724,7 @@ void ThermalCell::exchange_halo() {
   if (split_axis_ < 0 || n_ranks_ <= 1) {
     return;  // np = 1: no exchange, all axes are fully local
   }
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   const int axis = split_axis_;
   const int na = (axis == 0) ? nx_ : ((axis == 1) ? ny_ : nz_);
   const int n_face = (nx_ * ny_ * nz_) / na;
@@ -839,7 +840,7 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
     auto recv_host = Kokkos::create_mirror_view(ghost);
     const int prev = (my_rank_ + n_ranks_ - 1) % n_ranks_;
     const int next = (my_rank_ + 1) % n_ranks_;
-    MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+    MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
     const int n_face = static_cast<int>(count);
     MPI_Sendrecv(send_host.data(), n_face, MPI_DOUBLE, prev, kTagFirstSlice,
                  recv_host.data(), n_face, MPI_DOUBLE, next, kTagFirstSlice,
@@ -954,7 +955,7 @@ void ThermalCell::compute_lambda_star_and_mean_current() {
 }
 
 std::array<double, 3> ThermalCell::mean_currents() const {
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
 #ifdef ALOUETTE_HAVE_GPU

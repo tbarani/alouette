@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "CudaPhysicalRows.h"
+#include "MpiComm.h"
 
 #include <limits>
 #include <mpi.h>
@@ -35,7 +36,7 @@ void CudaPhysicalRows::exchange(std::initializer_list<Component> components) con
   const auto last = nx * (grid_.local_ny() - 1);
   const int low = grid_.rank() == 0 ? MPI_PROC_NULL : grid_.rank() - 1;
   const int high = grid_.rank() + 1 == grid_.size() ? MPI_PROC_NULL : grid_.rank() + 1;
-  const auto comm = reinterpret_cast<MPI_Comm>(grid_.communicator());  // Opaque handle value.
+  const auto comm = core::to_mpi_comm(grid_.communicator());  // Opaque handle value.
   const std::pair<std::size_t, std::size_t> used{0, count};
   const Kokkos::Cuda exec;
   auto shift = [&](std::size_t row, int dest, int src, std::size_t halo_row) {

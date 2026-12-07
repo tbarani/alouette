@@ -9,6 +9,7 @@
 #include "alouette/io/pvti.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/io/vti.h"
 
 #include <mpi.h>
@@ -153,9 +154,8 @@ void write_pvti_mosaic(const std::string& pvti_path,
                        int slab_z0, double origin_x, double origin_y,
                        double origin_z, double dx, double dy, double dz,
                        void* mpi_comm) {
-  // reinterpreting because this is the documented void* <-> MPI_Comm boundary
-  // (keeps mpi.h out of the public headers).
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  // Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   int rank = 0;
   int np = 1;
   MPI_Comm_rank(comm, &rank);

@@ -11,6 +11,7 @@
 
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/homogenization/thermal/ThermalCell.h"
@@ -1084,7 +1085,7 @@ alouette_micro* alouette_micro_create(const alouette_micro_config* config,
         (mpi_comm != nullptr) ? mpi_comm : alouette::Runtime::mpi_comm();
     int comm_size = 0;
     // The sanctioned MPI_Comm <-> void* boundary, in reverse.
-    MPI_Comm_size(reinterpret_cast<MPI_Comm>(comm), &comm_size);
+    MPI_Comm_size(alouette::core::to_mpi_comm(comm), &comm_size);
     if (comm_size != 1) {
       write_c_string(
           err, err_len,

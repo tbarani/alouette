@@ -44,10 +44,16 @@ add_library(alouette_core
   models/PoreMigration.cxx
   coupling/alouette_micro.cxx
 )
+add_library(alouette::core ALIAS alouette_core)
+set_target_properties(alouette_core PROPERTIES
+  VERSION ${PROJECT_VERSION}
+  SOVERSION ${PROJECT_VERSION_MAJOR}
+  EXPORT_NAME core
+)
 
 # Recheck Git on each build, not only on configure. configure_file preserves
 # the generated header's timestamp unless its content changes.
-configure_file("${CMAKE_SOURCE_DIR}/cmake/BuildStamp.cmake.in"
+configure_file("${PROJECT_SOURCE_DIR}/cmake/BuildStamp.cmake.in"
                "${CMAKE_CURRENT_BINARY_DIR}/BuildStamp.cmake" @ONLY)
 add_custom_target(alouette_build_stamp
   COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_BINARY_DIR}/BuildStamp.cmake"
@@ -71,7 +77,10 @@ target_link_libraries(alouette_core
     # CMakeLists: heFFTe's linkage is not a public-transitive promise.
     # PRIVATE because fftw3.h stays out of the public headers entirely --
     # RealTransform.h carries an opaque pimpl, exactly like Field.h.
-    alouette_fftw3
+    # Link the resolved library path directly rather than the non-exported
+    # alouette_fftw3 target so install(EXPORT AlouetteTargets ...) succeeds for
+    # both static and shared builds.
+    "${FFTW3_LIBRARY}"
     # zlib, for the PNG reader (io/png.cxx): the deflate primitive the PNG
     # spec mandates -- NOT an image library. Measured: libhdf5.so's
     # DT_NEEDED already loads libz.so.1, so no new library enters the
@@ -84,8 +93,11 @@ target_link_libraries(alouette_core
 
 target_include_directories(alouette_core
   PUBLIC
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_BINARY_DIR}/generated
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+  PRIVATE
+    "${FFTW3_INCLUDE_DIR}"
 )
 
 # The M6 composite-voxel module (docs/DESIGN_M6_PIPELINE.md D1): the
@@ -155,7 +167,7 @@ endif()
 include(AlouetteCodegen)
 
 file(GLOB ALOUETTE_FREE_ENERGIES CONFIGURE_DEPENDS
-     "${CMAKE_SOURCE_DIR}/free_energies/*.json")
+     "${PROJECT_SOURCE_DIR}/free_energies/*.json")
 if(NOT ALOUETTE_FREE_ENERGIES)
   message(FATAL_ERROR "No free-energy JSONs found in free_energies/.")
 endif()
@@ -185,10 +197,10 @@ add_custom_command(
   # free-energy JSONs (and imports sympy), and it must keep working in a
   # C++-only configure, where no Python3 discovery runs at all.
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-          "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
           ${registry_cuda_flag} "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
   DEPENDS ${ALOUETTE_FREE_ENERGIES}
-          "${CMAKE_SOURCE_DIR}/tools/codegen_registry.py"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
   COMMENT "codegen model registry"
   VERBATIM)
 target_sources(alouette_core PRIVATE ${registry_outputs})
@@ -198,9 +210,9 @@ add_custom_command(
   OUTPUT "${ALOUETTE_TEST6_H}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-          "${CMAKE_SOURCE_DIR}/tools/codegen_pore_test6.py" "${ALOUETTE_TEST6_H}"
-  DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_pore_test6.py"
-          "${CMAKE_SOURCE_DIR}/tools/pore_test6_laws.json"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_pore_test6.py" "${ALOUETTE_TEST6_H}"
+  DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_pore_test6.py"
+          "${PROJECT_SOURCE_DIR}/tools/pore_test6_laws.json"
   COMMENT "codegen test6 joint constitutive derivatives"
   VERBATIM)
 target_sources(alouette_core PRIVATE "${ALOUETTE_TEST6_H}")
@@ -223,9 +235,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E make_directory
           "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-          "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
           "${ALOUETTE_FISSION_THERMO_H}"
-  DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+  DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
   COMMENT "codegen fission-gas thermodynamics"
   VERBATIM)
 add_custom_command(
@@ -233,10 +245,10 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E make_directory
           "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-          "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
           "${ALOUETTE_FISSION_INTERP_H}"
-  DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
-          "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+  DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
   COMMENT "codegen fission-gas interpolation and force"
   VERBATIM)
 target_sources(alouette_core PRIVATE models/FissionGas.cxx
@@ -256,19 +268,19 @@ if(ALOUETTE_HAVE_GPU)
     OUTPUT "${cuda_fission_thermo_h}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
     COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-            "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+            "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
             "${cuda_fission_thermo_h}" --device
-    DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+    DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
     COMMENT "codegen CUDA fission-gas thermodynamics"
     VERBATIM)
   add_custom_command(
     OUTPUT "${cuda_fission_interp_h}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
     COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-            "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+            "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
             "${cuda_fission_interp_h}" --device
-    DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
-            "${CMAKE_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
+    DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
+            "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
     COMMENT "codegen CUDA fission-gas interpolation and force"
     VERBATIM)
   target_sources(alouette_core PRIVATE "${cuda_fission_thermo_h}"
@@ -295,3 +307,17 @@ add_dependencies(alouette alouette_core)
 add_executable(alouette_offline_batch offline/batch.cxx)
 target_link_libraries(alouette_offline_batch PRIVATE alouette_core)
 add_dependencies(alouette_offline_batch alouette_core)
+
+# Install & export ---------------------------------------------------------
+install(TARGETS alouette_core alouette alouette_offline_batch
+  EXPORT AlouetteTargets
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/alouette"
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT AlouetteTargets
+  FILE AlouetteTargets.cmake
+  NAMESPACE alouette::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Alouette)

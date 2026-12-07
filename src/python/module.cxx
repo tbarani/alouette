@@ -9,6 +9,7 @@
 #include "alouette/core/Runtime.h"
 
 #include "bindings.h"
+#include "../core/MpiComm.h"
 #include "free_energy_registry.h"
 
 #include <pybind11/pybind11.h>
@@ -69,7 +70,7 @@ namespace {
 // boundary, the mirror of Runtime::mpi_comm's cast in the other
 // direction.
 MPI_Comm world() {
-  return reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm());
+  return alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
 }
 
 }  // namespace

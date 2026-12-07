@@ -11,6 +11,7 @@
 #include "../fft/CudaRealTransform.h"
 #include "../models/CudaPoreConstitutive.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "pore_test6_generated.h"
 
 #include <cmath>
@@ -291,7 +292,7 @@ bool valid_diagonal(CV a) {
 /// \cond INTERNAL
 struct CudaJointPoreOperator::Impl {
   Impl(const core::BoundaryGrid& g, const PoreMigration& model, const time::BoundaryPoreStepParams& p)
-      : grid(g), comm(reinterpret_cast<MPI_Comm>(g.communicator())),  // Opaque handle.
+      : grid(g), comm(core::to_mpi_comm(g.communicator())),  // Opaque handle.
         controls(p), law{model.params()}, n(std::size_t(g.nx()) * g.local_ny()),
         layout{g.nx(), g.local_ny(), g.local_y0(), g.ny(), 1 / (g.hx() * g.hx()), 1 / (g.hy() * g.hy())},
         ml(model.params().mobility * model.lambda()), bot(model.psi_eq(p.t_bottom)),

@@ -8,6 +8,7 @@
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/core/Collective.h"
+#include "MpiComm.h"
 
 #include <mpi.h>
 
@@ -88,7 +89,7 @@ Runtime::CudaPlacement Runtime::configure_cuda(void* mpi_comm, bool allow_shared
 #ifdef ALOUETTE_HAVE_GPU
   if (!mpi_comm) throw std::invalid_argument("configure_cuda: MPI communicator required");
   // Sanctioned opaque MPI boundary.
-  const auto comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  const auto comm = core::to_mpi_comm(mpi_comm);
   core::collective_guard(mpi_comm, "CUDA placement", [&] {
     if (Kokkos::is_initialized() || Kokkos::is_finalized())
       throw std::invalid_argument("configure_cuda must precede Kokkos initialization");
@@ -243,9 +244,8 @@ bool Runtime::usable() {
 }
 
 void* Runtime::mpi_comm() {
-  // reinterpreting because this is the documented MPI_Comm <-> void* boundary
-  // that keeps mpi.h out of the public headers.
-  return reinterpret_cast<void*>(MPI_COMM_WORLD);
+  // Documented MPI_Comm <-> void* boundary keeping mpi.h out of public headers.
+  return core::from_mpi_comm(MPI_COMM_WORLD);
 }
 
 }  // namespace alouette

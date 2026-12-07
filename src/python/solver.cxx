@@ -14,6 +14,7 @@
 #include "alouette/time/AdamsBashforthMoulton.h"
 
 #include "bindings.h"
+#include "../core/MpiComm.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -124,7 +125,7 @@ py::object gather_field(PySolver& solver, int a) {
   // The solver's own communicator, not a fresh world lookup: a solver built
   // on a subcommunicator must gather over that communicator.
   void* const opaque = solver.solver().mpi_comm();
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(opaque);
+  MPI_Comm comm = alouette::core::to_mpi_comm(opaque);
   int rank = 0, np = 1;
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &np);

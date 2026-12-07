@@ -8,6 +8,7 @@
 #pragma once
 
 #include "alouette/core/Runtime.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/Model.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
@@ -238,12 +239,12 @@ class PySolver {
             "Solver: comm must be an mpi4py communicator with a .handle");
       }
       const auto handle = comm.attr("handle").cast<std::int64_t>();
-      const auto raw_comm =
-          reinterpret_cast<MPI_Comm>(static_cast<std::uintptr_t>(handle));
-      if (handle == 0 || raw_comm == MPI_COMM_NULL) {
+      const auto raw_comm = alouette::core::mpi_comm_from_handle(handle);
+      if (raw_comm == MPI_COMM_NULL ||
+          (std::is_pointer_v<MPI_Comm> && handle == 0)) {
         throw std::invalid_argument("Solver: comm.handle is not a live MPI_Comm");
       }
-      mpi_comm = reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
+      mpi_comm = alouette::core::from_mpi_comm(raw_comm);
     }
     if (!(dt > 0.0)) {
       throw std::invalid_argument("Solver: dt must be > 0");

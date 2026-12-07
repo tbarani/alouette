@@ -6,8 +6,13 @@
 function(alouette_check_cuda_compiler)
   include(CheckCXXSourceCompiles)
   set(CMAKE_REQUIRED_LIBRARIES Kokkos::kokkos CUDA::cudart)
-  # Recheck after compiler launcher, architecture or package changes.
-  unset(ALOUETTE_CUDA_KERNEL_COMPILES CACHE)
+  # Recheck after compiler, architecture or failed previous probe changes.
+  set(_probe_key "${CMAKE_CXX_COMPILER}|${Kokkos_ARCH}")
+  if(NOT DEFINED ALOUETTE_CUDA_PROBE_KEY
+     OR NOT ALOUETTE_CUDA_PROBE_KEY STREQUAL _probe_key
+     OR NOT ALOUETTE_CUDA_KERNEL_COMPILES)
+    unset(ALOUETTE_CUDA_KERNEL_COMPILES CACHE)
+  endif()
   check_cxx_source_compiles([=[
     #include <Kokkos_Core.hpp>
     int main(int argc, char** argv) {
@@ -20,10 +25,12 @@ function(alouette_check_cuda_compiler)
     }
   ]=] ALOUETTE_CUDA_KERNEL_COMPILES)
   if(NOT ALOUETTE_CUDA_KERNEL_COMPILES)
+    unset(ALOUETTE_CUDA_PROBE_KEY CACHE)
     message(FATAL_ERROR
       "ALOUETTE_WITH_GPU=ON requires a compiler/launcher that compiles Kokkos "
       "CUDA kernels. Inspect CMakeFiles/CMakeConfigureLog.yaml. Configure a "
       "fresh directory with ./configureAlouette.sh build-gpu --gpu; do not "
       "change the compiler in an existing build directory.")
   endif()
+  set(ALOUETTE_CUDA_PROBE_KEY "${_probe_key}" CACHE INTERNAL "CUDA compiler probe key")
 endfunction()

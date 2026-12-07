@@ -8,6 +8,7 @@
 #include "alouette/time/BoundaryPoreSolver.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/fft/DistributedRealTransform.h"
 #include "pore_test6_generated.h"
@@ -43,7 +44,7 @@ double weighted_inner(const core::BoundaryGrid& g, const Field<double>& a,
   local *= g.cell_measure();
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM,
-                reinterpret_cast<MPI_Comm>(g.communicator()));
+                core::to_mpi_comm(g.communicator()));
   return global;
 }
 
@@ -62,7 +63,7 @@ ExecutionKind resolve_execution(const core::BoundaryGrid& g, ExecutionKind execu
                                 BoundaryPoreScheme scheme) {
   const int local = static_cast<int>(execution);
   int lo, hi;
-  const auto comm = reinterpret_cast<MPI_Comm>(g.communicator());  // Opaque MPI handle value.
+  const auto comm = core::to_mpi_comm(g.communicator());  // Opaque MPI handle value.
   MPI_Allreduce(&local, &lo, 1, MPI_INT, MPI_MIN, comm);
   MPI_Allreduce(&local, &hi, 1, MPI_INT, MPI_MAX, comm);
   if (lo != hi) throw std::invalid_argument("BoundaryPoreSolver: backends differ across ranks");
@@ -120,7 +121,7 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
       step_.dt, static_cast<double>(step_.max_iter), step_.rtol, step_.atol,
       step_.stabilization, step_.t_bottom, step_.t_top};
   double lo[kControlCount], hi[kControlCount];
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
   MPI_Allreduce(controls, lo, kControlCount, MPI_DOUBLE, MPI_MIN, comm);
   MPI_Allreduce(controls, hi, kControlCount, MPI_DOUBLE, MPI_MAX, comm);
   if (!std::equal(lo, lo + kControlCount, hi)) {
@@ -247,7 +248,7 @@ std::array<double, 4> BoundaryPoreSolver::pore_moments() const {
       local[2] += w * grid_.y_center(grid_.local_y0() + j);
       if (f < 0.5) local[3] += grid_.cell_measure();
     }
-  const auto comm = reinterpret_cast<MPI_Comm>(grid_.communicator());  // Opaque handle.
+  const auto comm = core::to_mpi_comm(grid_.communicator());  // Opaque handle.
   MPI_Allreduce(local.data(), global.data(), 4, MPI_DOUBLE, MPI_SUM, comm);
   return global;
 }
@@ -322,7 +323,7 @@ void BoundaryPoreSolver::set_dt(double dt) {
       core::collective_failure(ok, "dt must be positive and finite", grid_.communicator());
   if (!refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + refusal);
   double mn = dt, mx = dt;
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
   MPI_Allreduce(&dt, &mn, 1, MPI_DOUBLE, MPI_MIN, comm);
   MPI_Allreduce(&dt, &mx, 1, MPI_DOUBLE, MPI_MAX, comm);
   refusal = core::collective_failure(mn == mx, "dt differs across ranks",
@@ -388,7 +389,7 @@ void BoundaryPoreSolver::restore_state(const BoundaryPoreState& state) {
       core::collective_failure(ok, why, grid_.communicator());
   if (!refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + refusal);
   double min_time = 0.0, max_time = 0.0;
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
   MPI_Allreduce(&state.time, &min_time, 1, MPI_DOUBLE, MPI_MIN, comm);
   MPI_Allreduce(&state.time, &max_time, 1, MPI_DOUBLE, MPI_MAX, comm);
   if (min_time != max_time) {
@@ -425,7 +426,7 @@ void BoundaryPoreSolver::pad_y_slab(const double* slab,
   padded.assign(row * static_cast<std::size_t>(local_ny + 2), 0.0);
   std::copy(slab, slab + row * static_cast<std::size_t>(local_ny),
             padded.begin() + static_cast<std::ptrdiff_t>(row));
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
   int rank = grid_.rank();
   const int below = (rank == 0) ? MPI_PROC_NULL : rank - 1;
   const int above = (rank == grid_.size() - 1) ? MPI_PROC_NULL : rank + 1;
@@ -530,9 +531,9 @@ int BoundaryPoreSolver::pcg_solve(const Field<double>& k, const Field<double>& m
   double kmax = *std::max_element(k.host_data(), k.host_data() + k.size());
   double kmin_global = 0.0, kmax_global = 0.0;
   MPI_Allreduce(&kmin, &kmin_global, 1, MPI_DOUBLE, MPI_MIN,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   MPI_Allreduce(&kmax, &kmax_global, 1, MPI_DOUBLE, MPI_MAX,
-                reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                core::to_mpi_comm(grid_.communicator()));
   kmin = kmin_global;
   kmax = kmax_global;
   const double k0 = 0.5 * (kmin + kmax);
@@ -749,9 +750,9 @@ void BoundaryPoreSolver::step() {
     }
     double cmin_global = 0.0, cmax_global = 0.0;
     MPI_Allreduce(&cmin, &cmin_global, 1, MPI_DOUBLE, MPI_MIN,
-                  reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                  core::to_mpi_comm(grid_.communicator()));
     MPI_Allreduce(&cmax, &cmax_global, 1, MPI_DOUBLE, MPI_MAX,
-                  reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                  core::to_mpi_comm(grid_.communicator()));
     cmin = cmin_global;
     cmax = cmax_global;
     double cap_local = 0.0, phase_local = 0.0, thermal_local = 0.0;
@@ -810,7 +811,7 @@ void BoundaryPoreSolver::step() {
                              thermal_local * cell};
     double global_terms[4] = {0, 0, 0, 0};
     MPI_Allreduce(local_terms, global_terms, 4, MPI_DOUBLE, MPI_SUM,
-                  reinterpret_cast<MPI_Comm>(grid_.communicator()));
+                  core::to_mpi_comm(grid_.communicator()));
     pot_flux = global_terms[0];
     pot_capacity = global_terms[1];
     pot_phase = global_terms[2];

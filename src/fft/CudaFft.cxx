@@ -11,6 +11,7 @@
 
 #ifdef ALOUETTE_HAVE_GPU
 #include "../core/FieldOps.h"
+#include "../core/MpiComm.h"
 #include "PencilBoxes.h"
 #include "alouette/core/Collective.h"
 #include <heffte.h>
@@ -96,7 +97,7 @@ CudaFft::CudaFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
     throw std::invalid_argument("CudaFft: initialize Runtime and provide a communicator");
   }
   // Opaque communicator boundary keeps mpi.h out of the public FFT API.
-  const MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  const MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   int ranks = 0;
   MPI_Comm_size(comm, &ranks);
   if (ranks > 1) {

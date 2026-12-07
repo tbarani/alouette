@@ -7,6 +7,7 @@
  */
 #include "CellFft.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 
 #include <mpi.h>
 
@@ -29,7 +30,7 @@ CellFft::CellFft(FftKind kind, std::array<int, 3> shape, void* comm,
   auto root = local;
   // Keep ranks from entering incompatible Host and CUDA plan collectives.
   MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_INT, 0,
-            reinterpret_cast<MPI_Comm>(comm));
+            core::to_mpi_comm(comm));
   const auto disagreement = core::collective_failure(local == root,
       "Cell FFT: ranks disagree on grid extents, execution, FFT kind or transport", comm);
   if (!disagreement.empty()) throw std::invalid_argument(disagreement);

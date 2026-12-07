@@ -7,6 +7,7 @@
  */
 #include "CudaRealTransform.h"
 #include "../core/FieldOps.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/Collective.h"
 
 #include <algorithm>
@@ -166,7 +167,7 @@ void divide_modes(const Kokkos::Cuda& exec, const View& modes, const ConstView& 
 /// \cond INTERNAL
 struct CudaRealTransform::Impl {
   Impl(const core::BoundaryGrid& g, RealBasis bx, RealBasis by)
-      : grid(g), comm(reinterpret_cast<MPI_Comm>(g.communicator())),  // Opaque MPI handle.
+      : grid(g), comm(core::to_mpi_comm(g.communicator())),  // Opaque MPI handle.
         basis_x(bx), basis_y(by) {
     if (g.size() > 1) {
       bool aware = false;

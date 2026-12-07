@@ -8,6 +8,7 @@
 #include "alouette/io/Checkpoint.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/Runtime.h"
 
 #include <hdf5.h>
@@ -26,10 +27,9 @@ namespace alouette {
 
 namespace {
 
-// reinterpreting because this is the documented void* <-> MPI_Comm boundary
-// (keeps mpi.h out of the public headers).
+// Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
 MPI_Comm as_comm(void* comm) {
-  return (comm == nullptr) ? MPI_COMM_WORLD : reinterpret_cast<MPI_Comm>(comm);
+  return core::to_mpi_comm(comm);
 }
 
 // Format 1 was binary; 2 was HDF5 without identity; 3 added physics identity;
@@ -445,7 +445,7 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   MPI_Comm comm = as_comm(mpi_comm);
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
-  void* const opaque_comm = reinterpret_cast<void*>(comm);
+  void* const opaque_comm = core::from_mpi_comm(comm);
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
@@ -632,7 +632,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const std::string& compatible_model) {
   MPI_Comm comm = as_comm(mpi_comm);
   // Sanctioned opaque MPI boundary, including the nullptr -> WORLD fallback.
-  void* const opaque_comm = reinterpret_cast<void*>(comm);
+  void* const opaque_comm = core::from_mpi_comm(comm);
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
@@ -771,7 +771,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
       physics_matches,
       "read_checkpoint: compiled physics mismatch or unavailable identity; "
       "legacy checkpoints cannot verify generated-model coefficients",
-      reinterpret_cast<void*>(comm));  // sanctioned opaque MPI boundary
+      core::from_mpi_comm(comm));  // sanctioned opaque MPI boundary
   if (!physics_error.empty()) throw std::runtime_error(physics_error);
 
   core::collective_guard(opaque_comm, "read_checkpoint integration", [&] {

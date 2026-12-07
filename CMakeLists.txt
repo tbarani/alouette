@@ -165,11 +165,17 @@ set_target_properties(alouette_fftw3 PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES "${FFTW3_INCLUDE_DIR}")
 
 # Local CMake modules (AlouetteCodegen.cmake)
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+
+# Standard installation directories and package config helpers
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 # Testing must be enabled before the subdirectories register their tests.
 include(CTest)
-enable_testing()
+if(BUILD_TESTING)
+  enable_testing()
+endif()
 
 # Codegen --------------------------------------------------------------------
 # tools/codegen_free_energy.py reads free_energies/*.json and emits
@@ -213,13 +219,33 @@ if(ALOUETTE_BUILD_PYTHON)
   # input and both cache values survive the configure -- so a tree whose
   # cache already holds other Python3 paths is left to the operator's
   # explicit choice rather than silently overridden.
-  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view")
-    set(Python3_INCLUDE_DIRS
-      "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/include/python3.14"
-      CACHE PATH "Python3 include directory (checkout-local spack view)")
-    set(Python3_LIBRARY
-      "${CMAKE_CURRENT_SOURCE_DIR}/.spack-env/view/lib/libpython3.14.so"
-      CACHE FILEPATH "Python3 library (checkout-local spack view)")
+  if(EXISTS "${PROJECT_SOURCE_DIR}/.spack-env/view")
+    file(GLOB _alouette_py_inc_candidates LIST_DIRECTORIES true
+         "${PROJECT_SOURCE_DIR}/.spack-env/view/include/python3.*")
+    list(SORT _alouette_py_inc_candidates)
+    set(_alouette_py_inc "")
+    foreach(_cand IN LISTS _alouette_py_inc_candidates)
+      if(IS_DIRECTORY "${_cand}" AND NOT _cand MATCHES "-config$")
+        set(_alouette_py_inc "${_cand}")
+        break()
+      endif()
+    endforeach()
+    if(NOT _alouette_py_inc AND _alouette_py_inc_candidates)
+      list(GET _alouette_py_inc_candidates 0 _alouette_py_inc)
+    endif()
+    if(_alouette_py_inc)
+      set(Python3_INCLUDE_DIRS "${_alouette_py_inc}"
+        CACHE PATH "Python3 include directory (checkout-local spack view)")
+    endif()
+
+    file(GLOB _alouette_py_lib_candidates
+         "${PROJECT_SOURCE_DIR}/.spack-env/view/lib/libpython3.*.so")
+    list(SORT _alouette_py_lib_candidates)
+    if(_alouette_py_lib_candidates)
+      list(GET _alouette_py_lib_candidates 0 _alouette_py_lib)
+      set(Python3_LIBRARY "${_alouette_py_lib}"
+        CACHE FILEPATH "Python3 library (checkout-local spack view)")
+    endif()
   endif()
 
   find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
@@ -276,7 +302,7 @@ if(ALOUETTE_WITH_MGIS)
     message(FATAL_ERROR
       "ALOUETTE_WITH_MGIS is ON but behaviours/*.mfront is empty")
   endif()
-  set(ALOUETTE_BEHAVIOURS_DIR ${CMAKE_BINARY_DIR}/behaviours)
+  set(ALOUETTE_BEHAVIOURS_DIR ${PROJECT_BINARY_DIR}/behaviours)
   set(ALOUETTE_BEHAVIOUR_STAMPS "")
   foreach(bh ${ALOUETTE_BEHAVIOUR_SOURCES})
     get_filename_component(bname ${bh} NAME_WE)
@@ -343,7 +369,7 @@ if(ALOUETTE_WITH_GPU)
   # "ARCH is being set twice").
   set(ALOUETTE_HAVE_GPU TRUE)
   message(STATUS
-    "GPU capability build (solver port pending): Kokkos arches ${Kokkos_ARCH}, "
+    "GPU capability build: Kokkos arches ${Kokkos_ARCH}, "
     "CUDAToolkit ${CUDAToolkit_VERSION}, compiler ${CMAKE_CXX_COMPILER}")
 else()
   set(ALOUETTE_HAVE_GPU FALSE)
@@ -351,7 +377,9 @@ endif()
 
 # Subdirectories -------------------------------------------------------------
 add_subdirectory(src)
-add_subdirectory(tests)
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()
 
 # Benchmark cases reproduced from external codes for cross-validation.
 # Built by default (they are small), but registered as ctest tests only for the
@@ -380,23 +408,42 @@ endif()
 # only on a host with slots to spare and with that gate in mind. The label
 # contract lives in tests/CMakeLists.txt: every entry that involves MPI ranks
 # at any point carries LABELS mpi -- adding an MPI test means adding the label.
-cmake_host_system_information(RESULT _alouette_physical_cores
-                              QUERY NUMBER_OF_PHYSICAL_CORES)
-cmake_host_system_information(RESULT _alouette_logical_cores
-                              QUERY NUMBER_OF_LOGICAL_CORES)
-if(NOT _alouette_physical_cores OR _alouette_physical_cores LESS 1)
-  set(_alouette_physical_cores 4)
+if(BUILD_TESTING)
+  cmake_host_system_information(RESULT _alouette_physical_cores
+                                QUERY NUMBER_OF_PHYSICAL_CORES)
+  cmake_host_system_information(RESULT _alouette_logical_cores
+                                QUERY NUMBER_OF_LOGICAL_CORES)
+  if(NOT _alouette_physical_cores OR _alouette_physical_cores LESS 1)
+    set(_alouette_physical_cores 4)
+  endif()
+  if(_alouette_logical_cores AND _alouette_physical_cores GREATER _alouette_logical_cores)
+    set(_alouette_physical_cores ${_alouette_logical_cores})
+  endif()
+  set(ALOUETTE_CTEST_JOBS "${_alouette_physical_cores}" CACHE STRING
+      "Parallel ctest jobs for the serial phase of run-ctest (default: physical cores)")
+  set(ALOUETTE_CTEST_MPI_JOBS "1" CACHE STRING
+      "Parallel ctest jobs for the MPI phase of run-ctest (default: 1, sequential)")
+  add_custom_target(run-ctest
+    COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
+            ${CMAKE_CTEST_COMMAND} -j${ALOUETTE_CTEST_JOBS} -LE mpi --output-on-failure
+    COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
+            ${CMAKE_CTEST_COMMAND} -j${ALOUETTE_CTEST_MPI_JOBS} -L mpi --output-on-failure
+    USES_TERMINAL)
 endif()
-if(_alouette_logical_cores AND _alouette_physical_cores GREATER _alouette_logical_cores)
-  set(_alouette_physical_cores ${_alouette_logical_cores})
-endif()
-set(ALOUETTE_CTEST_JOBS "${_alouette_physical_cores}" CACHE STRING
-    "Parallel ctest jobs for the serial phase of run-ctest (default: physical cores)")
-set(ALOUETTE_CTEST_MPI_JOBS "1" CACHE STRING
-    "Parallel ctest jobs for the MPI phase of run-ctest (default: 1, sequential)")
-add_custom_target(run-ctest
-  COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
-          ${CMAKE_CTEST_COMMAND} -j${ALOUETTE_CTEST_JOBS} -LE mpi --output-on-failure
-  COMMAND ${CMAKE_COMMAND} -E env OMP_NUM_THREADS=1
-          ${CMAKE_CTEST_COMMAND} -j${ALOUETTE_CTEST_MPI_JOBS} -L mpi --output-on-failure
-  USES_TERMINAL)
+
+# Package config -------------------------------------------------------------
+configure_package_config_file(
+  "${PROJECT_SOURCE_DIR}/cmake/AlouetteConfigTemplate.cmake"
+  "${PROJECT_BINARY_DIR}/AlouetteConfig.cmake"
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Alouette
+)
+write_basic_package_version_file(
+  "${PROJECT_BINARY_DIR}/AlouetteConfigVersion.cmake"
+  VERSION ${PROJECT_VERSION}
+  COMPATIBILITY SameMajorVersion
+)
+install(FILES
+  "${PROJECT_BINARY_DIR}/AlouetteConfig.cmake"
+  "${PROJECT_BINARY_DIR}/AlouetteConfigVersion.cmake"
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Alouette
+)

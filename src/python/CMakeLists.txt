@@ -45,7 +45,7 @@ target_link_libraries(alouette_py
 
 set_target_properties(alouette_py PROPERTIES
   OUTPUT_NAME alouette
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python"
+  LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/python"
 )
 
 # The binding TUs include <pybind11/...> headers. They must also see the
@@ -59,7 +59,10 @@ set_target_properties(alouette_py PROPERTIES
 # rather than the view. The actual headers live in the view at
 # .spack-env/view/include/python3.14/, and pybind11/numpy.h needs them.
 # Force the module's include path and library to the view's locations.
-target_include_directories(alouette_py PRIVATE
-  ${CMAKE_BINARY_DIR}/../.spack-env/view/include/python3.14)
-target_link_directories(alouette_py PRIVATE
-  ${CMAKE_BINARY_DIR}/../.spack-env/view/lib)
+target_include_directories(alouette_py PRIVATE ${Python3_INCLUDE_DIRS})
+if(Python3_LIBRARY_DIRS)
+  target_link_directories(alouette_py PRIVATE ${Python3_LIBRARY_DIRS})
+elseif(EXISTS "${PROJECT_SOURCE_DIR}/.spack-env/view/lib")
+  target_link_directories(alouette_py PRIVATE
+    "${PROJECT_SOURCE_DIR}/.spack-env/view/lib")
+endif()

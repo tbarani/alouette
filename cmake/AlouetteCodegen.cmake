@@ -64,7 +64,7 @@ if(NOT Python3_EXECUTABLE)
 endif()
 
 set(ALOUETTE_CODEGEN_SCRIPT
-  "${CMAKE_SOURCE_DIR}/tools/codegen_free_energy.py"
+  "${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py"
   CACHE FILEPATH "Path to the codegen script")
 
 function(alouette_codegen_free_energy target json_path)

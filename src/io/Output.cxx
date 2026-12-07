@@ -8,6 +8,7 @@
 #include "alouette/io/Output.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/io/pvti.h"
 #include "alouette/io/vti.h"
 
@@ -26,12 +27,9 @@ namespace alouette {
 namespace {
 
 // The house's opaque-communicator convention: `nullptr` means a single-rank
-// run on MPI_COMM_WORLD. Recomputed wherever the F07 check needs a
-// communicator; reinterpreting because this is the documented void* <->
-// MPI_Comm boundary (keeps mpi.h out of the public headers).
+// run on MPI_COMM_WORLD. Keeps mpi.h out of the public headers.
 MPI_Comm as_comm(void* mpi_comm) {
-  return (mpi_comm == nullptr) ? MPI_COMM_WORLD
-                               : reinterpret_cast<MPI_Comm>(mpi_comm);
+  return core::to_mpi_comm(mpi_comm);
 }
 
 // Zero-padded frame index so lexicographic order == chronological order.
@@ -125,7 +123,7 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   }
   const std::string failure =
       core::collective_failure(local_ok, local_message,
-                               reinterpret_cast<void*>(comm));
+                               core::from_mpi_comm(comm));
   if (!failure.empty()) {
     throw std::runtime_error(failure);
   }
@@ -143,7 +141,7 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   }
   const std::string pvd_failure =
       core::collective_failure(pvd_ok, pvd_message,
-                               reinterpret_cast<void*>(comm));
+                               core::from_mpi_comm(comm));
   if (!pvd_failure.empty()) {
     throw std::runtime_error(pvd_failure);
   }
@@ -341,7 +339,7 @@ void OutputSeries::write(double time) {
   };
   // Sanctioned opaque boundary: refuse a local staging error before halo exchange.
   if (np_ > 1)
-    core::collective_guard(reinterpret_cast<void*>(comm), "snapshot staging", stage);
+    core::collective_guard(core::from_mpi_comm(comm), "snapshot staging", stage);
   else stage();
   // Refresh every computed field FIRST. This is the whole reason the series
   // owns these buffers: a caller-owned one can go stale between writes, and a
@@ -378,7 +376,7 @@ void OutputSeries::write(double time) {
     }
     const std::string failure =
         core::collective_failure(local_ok, local_message,
-                                 reinterpret_cast<void*>(comm));
+                                 core::from_mpi_comm(comm));
     if (!failure.empty()) {
       throw std::runtime_error(failure);
     }

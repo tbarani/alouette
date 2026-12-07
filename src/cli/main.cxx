@@ -11,6 +11,7 @@
 #include "Arguments.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
+#include "../core/MpiComm.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/io/vti.h"
@@ -559,7 +560,7 @@ int main(int argc, char** argv) {
       workload = solver.workload_report();
       local_report_bytes =
           static_cast<unsigned long long>(workload.total_bytes());
-      MPI_Comm report_comm = reinterpret_cast<MPI_Comm>(solver.mpi_comm());
+      MPI_Comm report_comm = alouette::core::to_mpi_comm(solver.mpi_comm());
       MPI_Comm_size(report_comm, &report_ranks);
       MPI_Allreduce(&local_report_bytes, &min_report_bytes, 1,
                     MPI_UNSIGNED_LONG_LONG, MPI_MIN, report_comm);

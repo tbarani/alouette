@@ -7,6 +7,7 @@
  */
 #include "alouette/fft/DistributedRealTransform.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -177,7 +178,7 @@ void DistributedRealTransform::to_columns(const double* rows,
   // The sanctioned opaque boundary (house rule 5): the MPI handle VALUE carried
   // as `void*`, never the address of an `MPI_Comm` variable. An address-of-handle
   // error aborted an earlier pore harness in this tree.
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
 
   // Source `s` (= this rank) holds rows [y0_s, y0_s + ny_s) x all nx columns and
   // hands rank r the sub-range [x0_r, x0_r + nx_r) of each of its rows:
@@ -214,7 +215,7 @@ void DistributedRealTransform::to_columns(const double* rows,
 void DistributedRealTransform::to_rows(const double* columns, double* rows) const {
   check_alias(columns, column_size_, rows, row_size_, "to_rows");
   const int size = grid_.size();
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
 
   // The roles swap, and the displacements are DERIVED AGAIN rather than turned
   // around. Source r (= this rank) sends rank s the rows of s x its own columns:

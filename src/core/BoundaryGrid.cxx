@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/BoundaryGrid.h"
+#include "MpiComm.h"
 
 #include <cmath>
 #include <limits>
@@ -70,7 +71,7 @@ BoundaryGrid::BoundaryGrid(int nx, int ny, double lx, double ly,
   hx_ = lx_ / static_cast<double>(nx_);
   hy_ = ly_ / static_cast<double>(ny_);
 
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = to_mpi_comm(mpi_comm_);
   MPI_Comm_rank(comm, &rank_);
   MPI_Comm_size(comm, &size_);
 

@@ -7,6 +7,7 @@
  */
 #include "alouette/time/JointPoreOperator.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/fft/DistributedRealTransform.h"
 #include "pore_test6_generated.h"
 #include <algorithm>
@@ -129,7 +130,7 @@ struct JointPoreOperator::Impl {
   double dot(const Vec& a,const Vec& b) const {
     double local=0,global=0;
     for (std::size_t c=0;c<n;++c) local+=a[c]*b[c];
-    MPI_Allreduce(&local,&global,1,MPI_DOUBLE,MPI_SUM,reinterpret_cast<MPI_Comm>(g.communicator()));
+    MPI_Allreduce(&local,&global,1,MPI_DOUBLE,MPI_SUM,core::to_mpi_comm(g.communicator()));
     if (!std::isfinite(global)) throw std::runtime_error("JointPoreOperator: nonfinite inner product");
     return global;
   }
@@ -142,7 +143,7 @@ struct JointPoreOperator::Impl {
       local[0]+=a[i]*b[i];
       local[1]+=c[i]*d[i];
     }
-    MPI_Allreduce(local,global,2,MPI_DOUBLE,MPI_SUM,reinterpret_cast<MPI_Comm>(g.communicator()));
+    MPI_Allreduce(local,global,2,MPI_DOUBLE,MPI_SUM,core::to_mpi_comm(g.communicator()));
     if (!std::isfinite(global[0]) || !std::isfinite(global[1]))
       throw std::runtime_error("JointPoreOperator: nonfinite packed inner product");
     return {global[0],global[1]};
@@ -156,7 +157,7 @@ struct JointPoreOperator::Impl {
     if (ny<1) return;
     const int below=g.rank()==0?MPI_PROC_NULL:g.rank()-1;
     const int above=g.rank()+1==g.size()?MPI_PROC_NULL:g.rank()+1;
-    const auto comm=reinterpret_cast<MPI_Comm>(g.communicator());
+    const auto comm=core::to_mpi_comm(g.communicator());
     MPI_Sendrecv(v.data(),nx,MPI_DOUBLE,below,0,
                  p.above.data(),nx,MPI_DOUBLE,above,0,comm,MPI_STATUS_IGNORE);
     MPI_Sendrecv(v.data()+static_cast<std::size_t>(nx)*(ny-1),nx,MPI_DOUBLE,above,0,
@@ -172,7 +173,7 @@ struct JointPoreOperator::Impl {
     if (ny<1) return;
     const int below=g.rank()==0?MPI_PROC_NULL:g.rank()-1;
     const int above=g.rank()+1==g.size()?MPI_PROC_NULL:g.rank()+1;
-    const auto comm=reinterpret_cast<MPI_Comm>(g.communicator());
+    const auto comm=core::to_mpi_comm(g.communicator());
     s_send2.resize(static_cast<std::size_t>(2*nx));
     s_recv2.resize(static_cast<std::size_t>(2*nx));
     std::copy(a.data(),a.data()+nx,s_send2.begin());
@@ -203,7 +204,7 @@ struct JointPoreOperator::Impl {
     if (ny<1) return;
     const int below=g.rank()==0?MPI_PROC_NULL:g.rank()-1;
     const int above=g.rank()+1==g.size()?MPI_PROC_NULL:g.rank()+1;
-    const auto comm=reinterpret_cast<MPI_Comm>(g.communicator());
+    const auto comm=core::to_mpi_comm(g.communicator());
     s_send3.resize(static_cast<std::size_t>(3*nx));
     s_recv3.resize(static_cast<std::size_t>(3*nx));
     std::copy(a.data(),a.data()+nx,s_send3.begin());
@@ -556,7 +557,7 @@ void JointPoreOperator::linearize(const Vec& u) {
       mmin=std::min(mmin,a.m[c]);mmax=std::max(mmax,a.m[c]);
     }
     double gmin[2]={smin,mmin},gmax[2]={smax,mmax},lo[2],hi[2];
-    const auto comm=reinterpret_cast<MPI_Comm>(a.g.communicator());
+    const auto comm=core::to_mpi_comm(a.g.communicator());
     MPI_Allreduce(gmin,lo,2,MPI_DOUBLE,MPI_MIN,comm);
     MPI_Allreduce(gmax,hi,2,MPI_DOUBLE,MPI_MAX,comm);
     a.schur_mass_ref=0.5*(lo[0]+hi[0]);
@@ -678,7 +679,7 @@ std::pair<double,double> JointPoreOperator::norms(const Vec& r) const {
   const auto& a=*impl_;a.check(r,2*a.n);
   double local[2]={0,0},total[2];
   for (std::size_t c=0;c<a.n;++c) {local[0]+=r[c]*r[c];local[1]+=r[a.n+c]*r[a.n+c];}
-  MPI_Allreduce(local,total,2,MPI_DOUBLE,MPI_SUM,reinterpret_cast<MPI_Comm>(a.g.communicator()));
+  MPI_Allreduce(local,total,2,MPI_DOUBLE,MPI_SUM,core::to_mpi_comm(a.g.communicator()));
   const double count=static_cast<double>(a.g.nx())*a.g.ny();
   return {std::sqrt(total[0]/count),std::sqrt(total[1]/count)};
 }

@@ -7,6 +7,7 @@
  */
 #include "CudaBoundaryConduction.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,7 @@ void apply_diagonal_inverse(const ConstView& r, const ConstView& d, const View& 
 
 MPI_Comm comm(const core::BoundaryGrid& g) {
   // BoundaryGrid carries the MPI handle as an opaque value.
-  return reinterpret_cast<MPI_Comm>(g.communicator());
+  return core::to_mpi_comm(g.communicator());
 }
 }  // namespace
 

@@ -8,6 +8,7 @@
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <Kokkos_Core.hpp>
@@ -67,7 +68,7 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   }
 #endif
   // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   int size = 1;
   MPI_Comm_size(comm, &size);
   Json manifest;
@@ -187,7 +188,7 @@ void StabilizedSemiImplicit::write_run_manifest(const std::string& path,
                                                 const std::string& driver_json) const {
   const std::string text = run_manifest(driver_json);
   // Sanctioned opaque MPI communicator boundary.
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   require_same(path, comm, mpi_comm_);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);

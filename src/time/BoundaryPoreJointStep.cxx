@@ -8,6 +8,7 @@
 #include "alouette/time/BoundaryPoreSolver.h"
 #include "alouette/time/JointPoreOperator.h"
 #include "alouette/core/FlexibleGmres.h"
+#include "../core/MpiComm.h"
 #include "pore_test6_generated.h"
 #include <algorithm>
 #include <cmath>
@@ -173,7 +174,7 @@ void BoundaryPoreSolver::step_joint_test6() {
     terms[2]+=q.L*increment[c]/step_.dt*grid_.cell_measure();
     terms[3]+=q.theta*(Ta-Tb)/step_.dt*grid_.cell_measure();
   }
-  MPI_Allreduce(terms,total,4,MPI_DOUBLE,MPI_SUM,reinterpret_cast<MPI_Comm>(grid_.communicator()));
+  MPI_Allreduce(terms,total,4,MPI_DOUBLE,MPI_SUM,core::to_mpi_comm(grid_.communicator()));
   p.budgets=MPI_Wtime()-t0;
   if (!std::isfinite(time_+step_.dt)) throw std::runtime_error("JointTest6: clock overflow");
   t0=MPI_Wtime();

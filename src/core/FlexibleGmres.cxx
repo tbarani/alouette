@@ -7,6 +7,7 @@
  */
 #include "alouette/core/FlexibleGmres.h"
 #include "alouette/core/Collective.h"
+#include "MpiComm.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -17,7 +18,7 @@ namespace {
 double dot(const KrylovVector& a, const KrylovVector& b, void* comm) {
   double sum=0, global=0;
   for (std::size_t c=0;c<a.size();++c) sum+=a[c]*b[c];
-  MPI_Allreduce(&sum,&global,1,MPI_DOUBLE,MPI_SUM,reinterpret_cast<MPI_Comm>(comm));
+  MPI_Allreduce(&sum,&global,1,MPI_DOUBLE,MPI_SUM,to_mpi_comm(comm));
   if (!std::isfinite(global)) throw std::runtime_error("FGMRES: nonfinite dot product");
   return global;
 }
@@ -31,7 +32,7 @@ void dot_pack(const KrylovVector& w, const std::vector<KrylovVector>& basis,
     out[i] = s;
   }
   MPI_Allreduce(MPI_IN_PLACE, out, count, MPI_DOUBLE, MPI_SUM,
-                reinterpret_cast<MPI_Comm>(comm));
+                to_mpi_comm(comm));
   for (int i = 0; i < count; ++i)
     if (!std::isfinite(out[i])) throw std::runtime_error("FGMRES: nonfinite packed projection");
 }
@@ -62,8 +63,8 @@ int flexible_gmres(const KrylovAction& apply, const KrylovAction& precondition,
   double controls[4]={static_cast<double>(p.restart),static_cast<double>(p.max_iter),p.rtol,
                      p.cgs2?1.0:0.0};
   double lo[4],hi[4];
-  MPI_Allreduce(controls,lo,4,MPI_DOUBLE,MPI_MIN,reinterpret_cast<MPI_Comm>(comm));
-  MPI_Allreduce(controls,hi,4,MPI_DOUBLE,MPI_MAX,reinterpret_cast<MPI_Comm>(comm));
+  MPI_Allreduce(controls,lo,4,MPI_DOUBLE,MPI_MIN,to_mpi_comm(comm));
+  MPI_Allreduce(controls,hi,4,MPI_DOUBLE,MPI_MAX,to_mpi_comm(comm));
   if (!std::equal(lo,lo+4,hi)) throw std::invalid_argument("FGMRES: rank-disagreeing controls");
   const auto n=rhs.size();
   const int m=std::min(p.restart,p.max_iter);

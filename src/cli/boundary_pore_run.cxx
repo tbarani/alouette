@@ -9,6 +9,7 @@
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
+#include "../core/MpiComm.h"
 #include "alouette/io/BoundaryPoreIO.h"
 #include "alouette/io/Output.h"
 #include "alouette/models/PoreMigration.h"
@@ -382,7 +383,7 @@ void boundary_pore_run_help() { usage(stdout); }
  */
 int boundary_pore_run_main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(alouette::Runtime::mpi_comm());
+  MPI_Comm comm = alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   int rc = 0;

@@ -7,6 +7,7 @@
  */
 #include "CudaBoundaryStencil.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,7 +88,7 @@ CudaBoundaryStencil::CudaBoundaryStencil(const core::BoundaryGrid& grid,
         static_cast<double>(faces_.x_faces), static_cast<double>(faces_.y_faces),
         faces_.left, faces_.right, faces_.bottom, faces_.top};
     double lo[6], hi[6];
-    const auto comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+    const auto comm = core::to_mpi_comm(grid_.communicator());
     MPI_Allreduce(local, lo, 6, MPI_DOUBLE, MPI_MIN, comm);
     MPI_Allreduce(local, hi, 6, MPI_DOUBLE, MPI_MAX, comm);
     if (!std::equal(lo, lo + 6, hi))

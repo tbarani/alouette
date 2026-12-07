@@ -16,6 +16,7 @@
 #include "alouette/core/Collective.h"
 #include "../CellFft.h"
 #include "../../core/FieldOps.h"
+#include "../../core/MpiComm.h"
 
 #include <mpi.h>
 
@@ -89,7 +90,7 @@ double mean_component(const Field<double>& field, void* comm, double ntot) {
   if (field.residency() == FieldResidency::Cuda) {
     const double local = FieldOps::sum(field);
     double global = 0.0;
-    MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, reinterpret_cast<MPI_Comm>(comm));
+    MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, core::to_mpi_comm(comm));
     return global / ntot;
   }
 #endif
@@ -398,7 +399,7 @@ Skeleton build_skeleton(const SpectralGrid& grid, void* mpi_comm,
   }
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): mpi.h stays out
   // of the public headers.
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   Skeleton s;
   MPI_Comm_rank(comm, &s.my_rank);
   MPI_Comm_size(comm, &s.n_ranks);
@@ -471,7 +472,7 @@ void check_field_slab(const Field<double>& voxels, const char* name, int nx,
 double resolve_reference(const Field<double>& voxels, double ref,
                          void* mpi_comm, const char* field_name,
                          const char* ref_name) {
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   const int local_auto = std::isnan(ref) ? 1 : 0;
   int min_auto = local_auto;
   int max_auto = local_auto;
@@ -948,7 +949,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
         "INTEGRATION_CONSISTENT_TANGENT_OPERATOR");
   }
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5).
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
   // The OUTBOX low corner: the spectral buffers' global origin, and the only
@@ -1165,7 +1166,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
         "set_applied_strain() first");
   }
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5).
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
 

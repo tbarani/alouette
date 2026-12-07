@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/core/CellSupport.h"
+#include "MpiComm.h"
 
 #include <mpi.h>
 
@@ -47,7 +48,7 @@ void inject_mean_mode(const std::array<int, 3>& low,
  *        `MPI_Allreduce`.
  */
 double global_mean(const Field<double>& f, void* mpi_comm, double ntot) {
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  MPI_Comm comm = to_mpi_comm(mpi_comm);
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);
@@ -80,7 +81,7 @@ double global_mean_product(const Field<double>& a, const Field<double>& b,
         "cell::global_mean_product: the two fields must have the same "
         "extents");
   }
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  MPI_Comm comm = to_mpi_comm(mpi_comm);
   const int nx = a.extent(0);
   const int ny = a.extent(1);
   const int nz = a.extent(2);
@@ -106,7 +107,7 @@ double global_mean_product(const Field<double>& a, const Field<double>& b,
  * point is defined by stops being one operator.
  */
 std::array<double, 2> global_minmax(const Field<double>& f, void* mpi_comm) {
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  MPI_Comm comm = to_mpi_comm(mpi_comm);
   const int nx = f.extent(0);
   const int ny = f.extent(1);
   const int nz = f.extent(2);

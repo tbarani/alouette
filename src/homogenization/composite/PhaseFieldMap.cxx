@@ -9,6 +9,7 @@
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "../CellFft.h"
 #include "../../core/FieldOps.h"
+#include "../../core/MpiComm.h"
 
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
@@ -532,7 +533,7 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
 
   // The monitors are GLOBAL (house rule 8): the results JSON records one count
   // per snapshot, and a per-rank count would differ from rank to rank.
-  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm_);
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   long band_global = 0;
   long fallback_global = 0;
   MPI_Allreduce(&band_voxels, &band_global, 1, MPI_LONG, MPI_SUM, comm);

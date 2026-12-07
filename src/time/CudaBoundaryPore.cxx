@@ -8,6 +8,7 @@
 #include "CudaBoundaryPore.h"
 #include "../models/CudaPoreConstitutive.h"
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "pore_test6_generated.h"
 
 #include <algorithm>
@@ -104,7 +105,7 @@ std::pair<double, double> conductivity_range(CV k, void* opaque) {
         if (k(c) > s.max_val) s.max_val = k(c);
       }, Kokkos::MinMax<double>(local));
   double lo = 0.0, hi = 0.0;
-  const auto comm = reinterpret_cast<MPI_Comm>(opaque);  // Opaque MPI handle.
+  const auto comm = core::to_mpi_comm(opaque);  // Opaque MPI handle.
   MPI_Allreduce(&local.min_val, &lo, 1, MPI_DOUBLE, MPI_MIN, comm);
   MPI_Allreduce(&local.max_val, &hi, 1, MPI_DOUBLE, MPI_MAX, comm);
   return {lo, hi};
@@ -176,7 +177,7 @@ std::array<double, N> global_reduction(const core::BoundaryGrid& g, Index count,
   std::array<double, N> local{}, total{};
   Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> sums(local.data(), local.size());
   Kokkos::parallel_reduce(label, Range(0, count), k, sums);
-  const auto comm = reinterpret_cast<MPI_Comm>(g.communicator());  // Opaque MPI handle.
+  const auto comm = core::to_mpi_comm(g.communicator());  // Opaque MPI handle.
   MPI_Allreduce(local.data(), total.data(), static_cast<int>(N), MPI_DOUBLE, MPI_SUM, comm);
   return total;
 }
