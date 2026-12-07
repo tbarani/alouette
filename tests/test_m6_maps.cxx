@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <string>
 
 #include "gold.h"
@@ -794,6 +795,71 @@ int run_leg_b(void* comm) {
 }
 
 /**
+ * \brief Regression check for `PhaseFieldMap::compute()` at 1 ULP below `c2`.
+ *
+ * Evaluates `PhaseFieldMap::compute()` on a smooth periodic profile with a
+ * voxel set to `std::nextafter(c2, c1)` where the spectral gradient is
+ * nonzero, asserting that `compute()` does not throw, yields `f2 == 1.0`,
+ * zero normal `(0, 0, 0)`, zero fallback count, and finite outputs everywhere.
+ *
+ * \param comm The MPI communicator (opaque, from `Runtime::mpi_comm()`).
+ * \return The number of failed checks.
+ */
+int run_nextafter_edge_regression(void* comm) {
+  int failures = 0;
+  std::printf("\n== regression: PhaseFieldMap::compute() at nextafter(c2, c1) "
+              "==\n");
+  constexpr int kN = 16;
+  constexpr double kC1 = -1.0;
+  constexpr double kC2 = 1.0;
+  constexpr int kEdgeI = 3;
+  constexpr int kEdgeJ = 0;
+
+  const SpectralGrid grid(kN, kN, static_cast<double>(kN),
+                          static_cast<double>(kN));
+  Field<double> phi("phi_nextafter_edge", kN, kN);
+  for (int j = 0; j < kN; ++j) {
+    for (int i = 0; i < kN; ++i) {
+      phi.host(i, j) =
+          std::sin(kTwoPi * static_cast<double>(i) / static_cast<double>(kN));
+    }
+  }
+  phi.host(kEdgeI, kEdgeJ) = std::nextafter(kC2, kC1);
+
+  PhaseFieldMap map(grid, comm, kC1, kC2);
+  try {
+    const InterfaceGeometry geometry = map.compute(phi);
+    failures += check(geometry.fallback_voxels == 0,
+                      "nextafter(c2, c1): smooth interface must not trigger "
+                      "sub-floor gradient fallback");
+    failures += check(geometry.f2.host(kEdgeI, kEdgeJ) == 1.0,
+                      "nextafter(c2, c1): lever fraction must clamp to 1.0");
+    failures += check(geometry.nx.host(kEdgeI, kEdgeJ) == 0.0 &&
+                          geometry.ny.host(kEdgeI, kEdgeJ) == 0.0 &&
+                          geometry.nz.host(kEdgeI, kEdgeJ) == 0.0,
+                      "nextafter(c2, c1): clamped edge voxel must have zero "
+                      "normal (0, 0, 0)");
+
+    bool all_finite = true;
+    for (int j = 0; j < kN; ++j) {
+      for (int i = 0; i < kN; ++i) {
+        all_finite = all_finite && std::isfinite(geometry.f2.host(i, j)) &&
+                     std::isfinite(geometry.nx.host(i, j)) &&
+                     std::isfinite(geometry.ny.host(i, j)) &&
+                     std::isfinite(geometry.nz.host(i, j));
+      }
+    }
+    failures += check(all_finite,
+                      "nextafter(c2, c1): all InterfaceGeometry outputs must "
+                      "be finite");
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: nextafter(c2, c1) threw: %s\n", e.what());
+    ++failures;
+  }
+  return failures;
+}
+
+/**
  * \brief Test body: the reference self-check, then the two legs.
  * \return 0 on success, non-zero if any check failed.
  */
@@ -812,6 +878,7 @@ int run() {
   failures += run_leg_a(comm);
   failures += run_r10_order();
   failures += run_leg_b(comm);
+  failures += run_nextafter_edge_regression(comm);
 
   if (failures != 0) {
     std::fprintf(stderr, "FAIL: m6.scalar_maps: %d check(s) failed\n",

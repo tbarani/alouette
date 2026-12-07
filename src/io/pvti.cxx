@@ -8,6 +8,7 @@
  */
 #include "alouette/io/pvti.h"
 
+#include "alouette/core/Collective.h"
 #include "alouette/io/vti.h"
 
 #include <mpi.h>
@@ -259,6 +260,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
   std::vector<Field<double>> ext;
   ext.reserve(fields.size());
   std::vector<double> halo_z(static_cast<std::size_t>(nx) * ny, 0.0);
+  std::vector<double> send_y(static_cast<std::size_t>(nx) * ext_nz, 0.0);
   std::vector<double> halo_y(static_cast<std::size_t>(nx) * ext_nz, 0.0);
 
   for (std::size_t a = 0; a < fields.size(); ++a) {
@@ -296,7 +298,14 @@ void write_pvti_mosaic(const std::string& pvti_path,
     // carries its own z halo. The corner element arrives with this second
     // exchange.
     if (y_send != MPI_PROC_NULL || y_recv != MPI_PROC_NULL) {
-      if (MPI_Sendrecv(ext[a].data(), nx * ext_nz, MPI_DOUBLE, y_send,
+      if (y_send != MPI_PROC_NULL) {
+        for (int k = 0; k < ext_nz; ++k) {
+          for (int i = 0; i < nx; ++i) {
+            send_y[static_cast<std::size_t>(k) * nx + i] = ext[a].host(i, 0, k);
+          }
+        }
+      }
+      if (MPI_Sendrecv(send_y.data(), nx * ext_nz, MPI_DOUBLE, y_send,
                        kHaloTag + 1, halo_y.data(), nx * ext_nz, MPI_DOUBLE,
                        y_recv, kHaloTag + 1, comm, MPI_STATUS_IGNORE) !=
           MPI_SUCCESS) {
@@ -325,41 +334,43 @@ void write_pvti_mosaic(const std::string& pvti_path,
   for (std::size_t a = 0; a < fields.size(); ++a) {
     ext_named.push_back({fields[a].name, &ext[a]});
   }
-  write_vti_slab_arrays(piece_path, ext_named, global_nx, global_ny, global_nz,
-                        slab_x0, slab_y0, slab_z0, origin_x, origin_y, origin_z,
-                        dx, dy, dz);
+  core::collective_guard(mpi_comm, "write_pvti_mosaic", [&] {
+    write_vti_slab_arrays(piece_path, ext_named, global_nx, global_ny,
+                          global_nz, slab_x0, slab_y0, slab_z0, origin_x,
+                          origin_y, origin_z, dx, dy, dz);
 
-  if (rank == 0) {
-    std::vector<std::string> names;
-    names.reserve(fields.size());
-    for (const NamedField& f : fields) {
-      names.push_back(f.name);
+    if (rank == 0) {
+      std::vector<std::string> names;
+      names.reserve(fields.size());
+      for (const NamedField& f : fields) {
+        names.push_back(f.name);
+      }
+      std::vector<PvtiPiece> pieces;
+      for (int r = 0; r < np; ++r) {
+        const Box& b = boxes[static_cast<std::size_t>(r)];
+        const int ry = find_neighbour(r, 1, +1);
+        const int rz = find_neighbour(r, 2, +1);
+        PvtiPiece p;
+        p.x0 = b.x0;
+        p.x1 = b.x0 + b.nx - 1;
+        p.y0 = b.y0;
+        p.y1 = b.y0 + b.ny - 1 + (ry >= 0 ? 1 : 0);
+        p.z0 = b.z0;
+        p.z1 = b.z0 + b.nz - 1 + (rz >= 0 ? 1 : 0);
+        p.source = piece_prefix + "_r" + std::to_string(r) + ".vti";
+        pieces.push_back(p);
+      }
+      // The collector form follows the GRID, not the split: a 3D grid needs
+      // the 3D WholeExtent even when it is split only along y.
+      if (global_nz > 1) {
+        write_pvti_3d(pvti_path, names, global_nx, global_ny, global_nz,
+                      origin_x, origin_y, origin_z, dx, dy, dz, pieces);
+      } else {
+        write_pvti_2d(pvti_path, names, global_nx, global_ny, origin_x,
+                      origin_y, dx, dy, pieces);
+      }
     }
-    std::vector<PvtiPiece> pieces;
-    for (int r = 0; r < np; ++r) {
-      const Box& b = boxes[static_cast<std::size_t>(r)];
-      const int ry = find_neighbour(r, 1, +1);
-      const int rz = find_neighbour(r, 2, +1);
-      PvtiPiece p;
-      p.x0 = b.x0;
-      p.x1 = b.x0 + b.nx - 1;
-      p.y0 = b.y0;
-      p.y1 = b.y0 + b.ny - 1 + (ry >= 0 ? 1 : 0);
-      p.z0 = b.z0;
-      p.z1 = b.z0 + b.nz - 1 + (rz >= 0 ? 1 : 0);
-      p.source = piece_prefix + "_r" + std::to_string(r) + ".vti";
-      pieces.push_back(p);
-    }
-    // The collector form follows the GRID, not the split: a 3D grid needs the
-    // 3D WholeExtent even when it is split only along y.
-    if (global_nz > 1) {
-      write_pvti_3d(pvti_path, names, global_nx, global_ny, global_nz, origin_x,
-                    origin_y, origin_z, dx, dy, dz, pieces);
-    } else {
-      write_pvti_2d(pvti_path, names, global_nx, global_ny, origin_x, origin_y,
-                    dx, dy, pieces);
-    }
-  }
+  });
 
   // Guarantee the contract callers rely on: when this returns, the whole frame
   // is on disk. Without it, rank 0 can return from writing the collector and

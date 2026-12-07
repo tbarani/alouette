@@ -313,6 +313,7 @@ int pore_migration_run_main(int argc, char** argv);
 int boundary_pore_run_main(int argc, char** argv);
 void fission_gas_run_help();
 void pore_migration_run_help();
+void boundary_pore_run_help();
 
 /**
  * \brief CLI entry point: parse the subcommand and arguments, then run.
@@ -336,6 +337,7 @@ int main(int argc, char** argv) {
       (std::string(argv[2]) == "--help" || std::string(argv[2]) == "-h")) {
     if (command_name == "fission_gas_run") fission_gas_run_help();
     else if (command_name == "pore_migration_run") pore_migration_run_help();
+    else if (command_name == "boundary_pore_run") boundary_pore_run_help();
     else usage(stdout);
     return 0;
   }

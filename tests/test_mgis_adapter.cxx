@@ -756,33 +756,24 @@ int run_refusals(const std::string& elasticity_lib,
       });
 
   // The Elasticity boundary: no default material properties, so an EMPTY
-  // map constructs and the FIRST integration throws (documented upstream:
-  // MFront does not validate the material properties at load).
+  // map is rejected directly in the MgisLaw constructor (required behaviour.mps
+  // validation).
   std::printf("\n-- the Elasticity no-defaults boundary\n");
   try {
     alouette::materials::MgisLaw law(
         kNx, kNy, kNz, elasticity_lib, "Elasticity",
         alouette::materials::MgisHypothesis::Tridimensional, 1.0, {},
         kTemperature);
-    std::printf("      constructor with an EMPTY property map: OK "
-                "(documented: no load-time check)\n");
-    auto strain =
-        make_components("strain", [](int, int, int, int) { return 0.0; });
-    auto sigma = make_components(
-        "sigma", [](int, int, int, int) { return 0.0; });
-    law.stress(strain, sigma);
     failures += check(false,
-                      "(g) the Elasticity first integrate with an empty map "
-                      "MUST throw (upstream boundary)");
+                      "(g) the Elasticity constructor with an empty map "
+                      "MUST throw");
   } catch (const std::exception& error) {
     const std::string message = error.what();
-    const bool named =
-        message.find("no variable named 'YoungModulus' declared") !=
-        std::string::npos;
-    std::printf("      first integrate THREW: %s\n", message.c_str());
+    const bool named = message.find("YoungModulus") != std::string::npos;
+    std::printf("      constructor THREW: %s\n", message.c_str());
     failures += check(named,
-                      "(g) the Elasticity first integrate refuses with the "
-                      "YoungModulus message (upstream boundary)");
+                      "(g) the Elasticity constructor refuses with the "
+                      "YoungModulus message");
   }
   return failures;
 }

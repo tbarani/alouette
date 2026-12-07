@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "alouette/core/Collective.h"
 #include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
@@ -19,6 +20,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace alouette {
@@ -572,6 +574,21 @@ class StabilizedSemiImplicit {
   bool cuda_execution() const noexcept;
 
   /**
+   * \brief Run a rank-local operation under the distributed CUDA collective guard.
+   * \tparam Fn Nullary callable type.
+   * \param action Operation name reported if any rank throws.
+   * \param local Rank-local callable.
+   */
+  template <class Fn>
+  void cuda_guard(const char* action, Fn&& local) const {
+    if (distributed_cuda_) {
+      core::collective_guard(mpi_comm_, action, std::forward<Fn>(local));
+    } else {
+      local();
+    }
+  }
+
+  /**
    * \brief Local extent of the state fields along axis 0.
    * \return nx of this rank's pencil, or 0 if the model has no fields.
    */
@@ -702,7 +719,6 @@ class StabilizedSemiImplicit {
   std::unique_ptr<detail::CudaStep> cuda_;
   CudaTransport cuda_transport_ = CudaTransport::Staged;
   bool distributed_cuda_ = false;
-  template<class Fn> void cuda_guard(const char* action, Fn&& local) const;
 
   /**
    * \brief Lazily allocate the scratch for the spectral Lyapunov evaluation:

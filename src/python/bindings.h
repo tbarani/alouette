@@ -17,6 +17,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 
+#include <mpi.h>
+
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -236,7 +238,9 @@ class PySolver {
             "Solver: comm must be an mpi4py communicator with a .handle");
       }
       const auto handle = comm.attr("handle").cast<std::int64_t>();
-      if (handle <= 0) {
+      const auto raw_comm =
+          reinterpret_cast<MPI_Comm>(static_cast<std::uintptr_t>(handle));
+      if (handle == 0 || raw_comm == MPI_COMM_NULL) {
         throw std::invalid_argument("Solver: comm.handle is not a live MPI_Comm");
       }
       mpi_comm = reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
@@ -249,7 +253,9 @@ class PySolver {
     alouette::FftKind kind = alouette::FftKind::R2C;
     if (fft == "r2c") {
       kind = alouette::FftKind::R2C;
-    } else if (fft != "c2c") {
+    } else if (fft == "c2c") {
+      kind = alouette::FftKind::C2C;
+    } else {
       throw std::invalid_argument("Solver: unknown fft '" + fft +
                                   "' (expected 'c2c' or 'r2c')");
     }

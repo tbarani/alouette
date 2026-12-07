@@ -8,7 +8,9 @@
 #include "CudaBoundaryStencil.h"
 #include "alouette/core/Collective.h"
 
+#include <algorithm>
 #include <cmath>
+#include <mpi.h>
 #include <stdexcept>
 
 namespace alouette::detail {
@@ -80,6 +82,17 @@ CudaBoundaryStencil::CudaBoundaryStencil(const core::BoundaryGrid& grid,
     for (auto value : {faces_.left, faces_.right, faces_.bottom, faces_.top})
       if (!std::isfinite(value)) throw std::invalid_argument("nonfinite face value");
   });
+  if (grid_.size() > 1) {
+    const double local[6] = {
+        static_cast<double>(faces_.x_faces), static_cast<double>(faces_.y_faces),
+        faces_.left, faces_.right, faces_.bottom, faces_.top};
+    double lo[6], hi[6];
+    const auto comm = reinterpret_cast<MPI_Comm>(grid_.communicator());
+    MPI_Allreduce(local, lo, 6, MPI_DOUBLE, MPI_MIN, comm);
+    MPI_Allreduce(local, hi, 6, MPI_DOUBLE, MPI_MAX, comm);
+    if (!std::equal(lo, lo + 6, hi))
+      throw std::invalid_argument("CudaBoundaryStencil: boundary faces differ across ranks");
+  }
   set_conductivity(conductivity);
 }
 

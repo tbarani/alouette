@@ -177,33 +177,37 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     // Device-resident ABM: same order caps, history invalidation, stage-end
     // source and restart policy as the Host path below. Every operation copies
     // into pre-allocated spectral Fields; no host vector crosses a kernel.
-    for (int a = 0; a < nf; ++a)
-      detail::CudaStep::copy_spectrum(uhat_[a], un_[a]);
+    cuda_guard("CUDA ABM predictor", [&] {
+      for (int a = 0; a < nf; ++a)
+        detail::CudaStep::copy_spectrum(uhat_[a], un_[a]);
 
-    for (int a = 0; a < nf; ++a) {
-      const int order = std::min(hist_len_, pred_order_ - 1);
-      detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
-                                    hist_[a].data(), order + 1, kBeta[order], h);
-    }
+      for (int a = 0; a < nf; ++a) {
+        const int order = std::min(hist_len_, pred_order_ - 1);
+        detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                                      hist_[a].data(), order + 1, kBeta[order], h);
+      }
 
-    const int cap = kMaxOrder - 1;
-    if (hist_len_ < cap) ++hist_len_;
-    for (int a = 0; a < nf; ++a) {
-      for (int i = hist_len_ - 1; i > 0; --i)
-        detail::CudaStep::copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
-                                        hist_[a][static_cast<std::size_t>(i)]);
-      detail::CudaStep::copy_spectrum(nhat_[a], hist_[a][0]);
-    }
+      const int cap = kMaxOrder - 1;
+      if (hist_len_ < cap) ++hist_len_;
+      for (int a = 0; a < nf; ++a) {
+        for (int i = hist_len_ - 1; i > 0; --i)
+          detail::CudaStep::copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
+                                          hist_[a][static_cast<std::size_t>(i)]);
+        detail::CudaStep::copy_spectrum(nhat_[a], hist_[a][0]);
+      }
+    });
 
     for (int it = 0; it < corr_steps_; ++it) {
       inverse_state();
       forward_state();
       compute_nhat(t + h);
-      const int order = std::min(1 + hist_len_, corr_order_);
-      for (int a = 0; a < nf; ++a) {
-        detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
-                                      hist_[a].data(), order, kAlpha[order - 1], h);
-      }
+      cuda_guard("CUDA ABM corrector", [&] {
+        const int order = std::min(1 + hist_len_, corr_order_);
+        for (int a = 0; a < nf; ++a) {
+          detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                                        hist_[a].data(), order, kAlpha[order - 1], h);
+        }
+      });
     }
     return;
   }

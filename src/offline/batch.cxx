@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -304,16 +305,16 @@ MacroDump parse_dump(const std::string& path) {
     }
   }
 
+  int n_steps = 0;
   {
     std::istringstream stream = next_or_fail("'n_steps'");
     const std::string where = reader.where();
     require_keyword(stream, "n_steps", where);
-    const int n_steps = require_int(stream, where, "n_steps");
+    n_steps = require_int(stream, where, "n_steps");
     require_end(stream, where);
     if (n_steps < 1) {
       fail(where + ": n_steps must be at least 1");
     }
-    dump.steps.resize(static_cast<std::size_t>(n_steps));
   }
 
   {
@@ -339,11 +340,17 @@ MacroDump parse_dump(const std::string& path) {
     }
   }
 
-  const std::size_t samples_per_step =
-      static_cast<std::size_t>(dump.n_material_points) *
-      static_cast<std::size_t>(dump.n_qp);
-  for (std::size_t s = 0; s < dump.steps.size(); ++s) {
-    MacroStep& step = dump.steps[s];
+  const std::size_t n_mp = static_cast<std::size_t>(dump.n_material_points);
+  const std::size_t n_qp = static_cast<std::size_t>(dump.n_qp);
+  if (n_qp > std::numeric_limits<std::size_t>::max() / n_mp) {
+    fail(reader.where() + ": n_material_points * n_qp overflows size_t");
+  }
+  const std::size_t samples_per_step = n_mp * n_qp;
+
+  // Stream steps and rows without pre-resizing to declared header counts so a
+  // short/crafted header fails immediately at EOF rather than OOMing.
+  for (int s = 0; s < n_steps; ++s) {
+    MacroStep step;
     {
       std::istringstream stream = next_or_fail("a 'step' line");
       const std::string where = reader.where();
@@ -354,7 +361,7 @@ MacroDump parse_dump(const std::string& path) {
       require_keyword(stream, "dt", where);
       step.dt = require_double(stream, where, "dt");
       require_end(stream, where);
-      if (index != static_cast<int>(s)) {
+      if (index != s) {
         fail(where + ": step index " + std::to_string(index) +
              " is out of order (expected " + std::to_string(s) + ")");
       }
@@ -365,12 +372,11 @@ MacroDump parse_dump(const std::string& path) {
         fail(where + ": dt must be positive");
       }
     }
-    step.samples.resize(samples_per_step);
     for (std::size_t r = 0; r < samples_per_step; ++r) {
       std::istringstream stream = next_or_fail("a 'qp' row");
       const std::string where = reader.where();
       require_keyword(stream, "qp", where);
-      MacroSample& sample = step.samples[r];
+      MacroSample sample;
       sample.element = require_int(stream, where, "element");
       sample.qp = require_int(stream, where, "qp");
       sample.x = require_double(stream, where, "x");
@@ -384,10 +390,8 @@ MacroDump parse_dump(const std::string& path) {
       // The documented row order is (element, qp) row-major. Enforcing it is
       // what makes "a row is missing" detectable at all: a coverage set would
       // accept a file that repeats one point and drops another.
-      const std::size_t expected_element =
-          r / static_cast<std::size_t>(dump.n_qp);
-      const std::size_t expected_qp =
-          r % static_cast<std::size_t>(dump.n_qp);
+      const std::size_t expected_element = r / n_qp;
+      const std::size_t expected_qp = r % n_qp;
       if (sample.element != static_cast<int>(expected_element) ||
           sample.qp != static_cast<int>(expected_qp)) {
         fail(where + ": row out of order: got element " +
@@ -397,7 +401,9 @@ MacroDump parse_dump(const std::string& path) {
              std::to_string(expected_qp) +
              " (rows are ordered step, element, qp)");
       }
+      step.samples.push_back(sample);
     }
+    dump.steps.push_back(std::move(step));
   }
 
   if (reader.next(line)) {
@@ -898,6 +904,9 @@ void run(const BatchOptions& options) {
       state.gradient[0] = mean[0];
       state.gradient[1] = mean[1];
       state.gradient[2] = mean[2];
+      // ABI T0 invariant: make_handle() selects AL_MICRO_CASE_T0 (isothermal),
+      // which refuses any non-zero state.temperature even when the S1 dump
+      // carries a nominal column (e.g. 300 K).
       state.temperature = 0.0;
       state.time = step.time;
       state.dt = step.dt;

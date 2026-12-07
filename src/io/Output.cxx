@@ -131,8 +131,21 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   }
   MPI_Barrier(comm);
 
+  bool pvd_ok = true;
+  std::string pvd_message;
   if (rank_ == 0) {
-    pvd_ = std::make_unique<PvdWriter>(collector_path());
+    try {
+      pvd_ = std::make_unique<PvdWriter>(collector_path());
+    } catch (const std::exception& e) {
+      pvd_ok = false;
+      pvd_message = e.what();
+    }
+  }
+  const std::string pvd_failure =
+      core::collective_failure(pvd_ok, pvd_message,
+                               reinterpret_cast<void*>(comm));
+  if (!pvd_failure.empty()) {
+    throw std::runtime_error(pvd_failure);
   }
 }
 

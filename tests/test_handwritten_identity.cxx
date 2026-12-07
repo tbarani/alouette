@@ -254,8 +254,30 @@ void affine() {
   refuses(manufactured, path, "manufactured_source");
 
   ThermalPhaseFieldParams thermal;
-  if (rank == size - 1) thermal.W = std::numeric_limits<double>::quiet_NaN();
-  ThermalPhaseField invalid(thermal);
+  thermal.W = std::numeric_limits<double>::quiet_NaN();
+  bool ctor_refused = false;
+  try {
+    ThermalPhaseField bad_ctor(thermal);
+  } catch (const std::invalid_argument&) {
+    ctor_refused = true;
+  }
+  require(ctor_refused, "ThermalPhaseField accepted non-finite W");
+
+  class BadIdentityThermal : public ThermalPhaseField {
+   public:
+    BadIdentityThermal(int rank, int size) : rank_(rank), size_(size) {}
+    std::string physics_definition() const override {
+      if (rank_ == size_ - 1) {
+        throw std::invalid_argument("non-finite coefficient");
+      }
+      return ThermalPhaseField::physics_definition();
+    }
+
+   private:
+    int rank_;
+    int size_;
+  };
+  BadIdentityThermal invalid(rank, size);
   StabilizedSemiImplicit invalid_solver(grid, invalid, 0.01);
   refuses(invalid_solver, path, "non-finite coefficient", true);
 }

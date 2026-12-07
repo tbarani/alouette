@@ -22,22 +22,31 @@ namespace alouette {
 
 ThermalPhaseField::ThermalPhaseField(ThermalPhaseFieldParams params)
     : p_(params) {
-  if (p_.alpha_alpha < 0.0 || p_.alpha_beta < 0.0) {
+  if (!std::isfinite(p_.alpha_alpha) || !(p_.alpha_alpha >= 0.0) ||
+      !std::isfinite(p_.alpha_beta) || !(p_.alpha_beta >= 0.0)) {
     throw std::invalid_argument(
-        "ThermalPhaseField: thermal diffusivities must not be negative");
+        "ThermalPhaseField: thermal diffusivities must be finite and not negative");
   }
-  if (p_.kappa < 0.0) {
-    throw std::invalid_argument("ThermalPhaseField: kappa must not be negative");
-  }
-  if (p_.L_phi < 0.0) {
+  if (!std::isfinite(p_.kappa) || !(p_.kappa >= 0.0)) {
     throw std::invalid_argument(
-        "ThermalPhaseField: L_phi must not be negative");
+        "ThermalPhaseField: kappa must be finite and not negative");
   }
-  if (p_.cp <= 0.0) {
-    throw std::invalid_argument("ThermalPhaseField: c_p must be positive");
+  if (!std::isfinite(p_.L_phi) || !(p_.L_phi >= 0.0)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField: L_phi must be finite and not negative");
   }
-  if (p_.melting <= 0.0) {
-    throw std::invalid_argument("ThermalPhaseField: T_m must be positive");
+  if (!std::isfinite(p_.cp) || !(p_.cp > 0.0)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField: c_p must be finite and positive");
+  }
+  if (!std::isfinite(p_.melting) || !(p_.melting > 0.0)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField: T_m must be finite and positive");
+  }
+  if (!std::isfinite(p_.latent) || !std::isfinite(p_.W) ||
+      !std::isfinite(p_.stabilization)) {
+    throw std::invalid_argument(
+        "ThermalPhaseField: latent, W, and stabilization must be finite");
   }
 }
 

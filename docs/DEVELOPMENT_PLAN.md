@@ -37,39 +37,46 @@ research extensions (M3+). Every milestone is checked; do not treat M0–M8 as o
 
 ## 2. Verified environment constraints
 
-Note (2026-11-10): these bullets are the original 2026-10 snapshot. The current
-measured environment facts are in `AGENTS.md` (spack 1.1.0 at
-`/home/tommy/school_milano/spack`, 4 physical cores, `tfel`/`mgis` on the
-development branches); where the two differ, `AGENTS.md` wins.
+The authoritative current environment facts and dependency specs live in
+`AGENTS.md` and the root [`spack.yaml`](../spack.yaml); where this early
+2026-10 planning snapshot differs, `AGENTS.md` and `spack.yaml` win.
 
 - `libfftw3-dev` absent; `sudo` needs a password. Never plan on apt: **spack is the
   dependency manager**.
 - MKL exists and its single-node FFTW3 API works, but exports **zero `fftw_mpi_*`**
   symbols. With heFFTe + spack FFTW3 as the FFT stack, **MKL is not needed for FFT**
   (optional heFFTe backend only).
-- **No GPU** of any kind; M7's GPU check stays open until hardware exists.
-- **This box has 8 cores**; the thousands-of-cores target can only be validated on HPC.
-- spack 1.0.1 at `/home/tommy/project_bis/spack`; builtin repo has `kokkos`, `heffte`,
-  `fftw`, `mgis`, `tfel`, `py-sympy`, `openmpi`. **Not in spack: `kokkos-fft`,
-  `kokkos-kernels`.**
+- **GPU status:** the original 2026-10 box had no GPU; the current `tb263902`
+  host carries one NVIDIA Quadro GV100 (`sm_70`, CUDA 12.9.1). M7 CUDA milestones
+  `G0`–`G12` are implemented in opt-in `build-gpu/`, while `G13` qualification and
+  multi-GPU/HPC scaling remain open (see `AGENTS.md` and `docs/DESIGN_M7_GPU.md`).
+- **Core count:** the original box had 4 physical (8 logical) cores; the current
+  `tb263902` host has 24 physical (48 logical) cores. The thousands-of-cores target
+  can only be validated on HPC.
+- Spack builtin repo provides `kokkos`, `heffte`, `fftw`, `mgis`, `tfel`,
+  `py-sympy`, `openmpi`. **Not in spack: `kokkos-fft`, `kokkos-kernels`.**
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
-- g++ 13.3, cmake 3.28.6, OpenMPI 4.1.8, Python 3.14.5 in the spack env (the
-  system 3.12 exists but has no numpy), sympy 1.14. Re-measured per `AGENTS.md`:
-  the 4.1.6 / 3.28.3 / 3.12 previously listed here were never re-measured.
+- Measured toolchain in the Spack view: g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8,
+  Python 3.14.5 (the system Python lacks numpy), sympy 1.14.0, HDF5 1.14.6.
 
 ## 3. Prerequisites: spack environment (single source of truth)
+
+The root [`spack.yaml`](../spack.yaml) is the single source of truth for active
+dependency specs (including CUDA/OpenMPI/Kokkos/heFFTe variants and optional
+`tfel`/`mgis`). Illustrative baseline spec list (no trailing colons in Spack
+1.0+ YAML; ROCm variant is `~rocm`, not `~hip`):
 
 ```yaml
 # spack.yaml  (spack env create alouette spack.yaml)
 spack:
   specs:
-    - cmake@3.28:
+    - cmake@3.28
     - openmpi@4.1
-    - kokkos@4.5: +openmp ~cuda ~hip ~sycl
+    - kokkos@4 +openmp ~cuda ~rocm ~sycl
     - fftw@3.3.10 +mpi +openmp
-    - heffte@2.4.1 +fftw ~cuda ~mkl
-    - tfel@5:            # MFront code generator
-    - mgis@3:            # MFrontGenericInterfaceSupport (needs C++20)
+    - heffte@2.4.1 +fftw ~cuda ~mkl ~rocm
+    - tfel@master        # MFront code generator (optional; see spack.yaml)
+    - mgis@master        # MFrontGenericInterfaceSupport (optional; see spack.yaml)
     - nlohmann-json      # runtime input parsing
     - py-sympy           # free-energy codegen (build-time)
     - py-pybind11@3      # M8 Python bindings; 3.x because the env Python is 3.14

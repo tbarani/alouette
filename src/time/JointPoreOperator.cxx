@@ -592,6 +592,16 @@ void JointPoreOperator::jacobian(const Vec& v,Vec& out,bool scaled) const {
   // accepted-potential/increment halos were frozen by `linearize`.
   a.pad_three(a.s_f,a.s_psi_dir,a.s_dm,
               a.s_f_padded,a.s_psi_padded,a.s_dm_padded);
+  if (!a.cached_dv_valid) {
+    a.s_dv.assign(a.inc.begin()+a.n,a.inc.end());
+    a.pad(a.s_dv,a.cached_dv_padded);
+    a.cached_dv_valid=true;
+  }
+  if (!a.cached_psin_valid) {
+    a.s_psin.assign(a.state.psi.host_data(),a.state.psi.host_data()+a.n);
+    a.pad(a.s_psin,a.cached_psin_padded);
+    a.cached_psin_valid=true;
+  }
   a.fused_block_action(a.s_psi_dir,a.s_psin,a.s_dv,a.s_dm,
                        a.s_f_padded,a.s_psi_padded,
                        a.cached_psin_padded,a.cached_dv_padded,a.s_dm_padded,
@@ -607,6 +617,7 @@ void JointPoreOperator::jacobian(const Vec& v,Vec& out,bool scaled) const {
 
 void JointPoreOperator::precondition(const Vec& rhs,Vec& out) const {
   const auto& a=*impl_;a.check(rhs,2*a.n);
+  if (!a.linearized) throw std::logic_error("JointPoreOperator: linearize before precondition");
   ++a.stats.preconditioner_applications;
   a.s_pr.resize(a.n);a.s_px.assign(a.n,0.0);a.s_pz.resize(a.n);a.s_pdir.resize(a.n);
   a.s_pb.resize(a.n);a.s_pap.resize(a.n);a.s_pinv.resize(a.n);

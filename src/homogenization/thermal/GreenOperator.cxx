@@ -8,6 +8,7 @@
 #include "alouette/homogenization/thermal/GreenOperator.h"
 #include "../../core/FieldOps.h"
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <stdexcept>
@@ -167,13 +168,14 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
               ? grid.kz[static_cast<std::size_t>(off[2] + k)]
               : 0.0;
           const double q[3] = {qx, qy, qz};
+          const double qsq = qx * qx + qy * qy + qz * qz;
           for (int ii = 0; ii < d_; ++ii) {
             for (int jj = 0; jj < d_; ++jj) {
               if (at_zero) {
                 sym_op_[ii][jj].host(i, j, k) = {0.0, 0.0};
               } else {
                 sym_op_[ii][jj].host(i, j, k) =
-                    std::complex<double>(q[ii] * q[jj] / (lambda0_ * ksq),
+                    std::complex<double>(q[ii] * q[jj] / (lambda0_ * qsq),
                                          0.0);
               }
             }
@@ -201,6 +203,24 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
 void GreenOperator::apply_operator(
     const std::vector<Field<std::complex<double>>>& P_hat,
     std::vector<Field<std::complex<double>>>& eps_corr_hat) const {
+  const std::size_t n_axes = static_cast<std::size_t>(d_);
+  if (P_hat.size() != n_axes || eps_corr_hat.size() != n_axes) {
+    throw std::invalid_argument(
+        "GreenOperator::apply_operator: expected " + std::to_string(d_) +
+        " polarisation and correction fields, got " +
+        std::to_string(P_hat.size()) + " and " +
+        std::to_string(eps_corr_hat.size()));
+  }
+  const std::array<int, 3> expected = sym_op_[0][0].shape3();
+  for (int a = 0; a < d_; ++a) {
+    const std::size_t idx = static_cast<std::size_t>(a);
+    if (P_hat[idx].shape3() != expected ||
+        eps_corr_hat[idx].shape3() != expected) {
+      throw std::invalid_argument(
+          "GreenOperator::apply_operator: every field must carry the "
+          "configured local spectral slab extents (nx, ny, nz)");
+    }
+  }
 #ifdef ALOUETTE_HAVE_GPU
   if (sym_op_[0][0].residency() == FieldResidency::Cuda) {
     using detail::FieldOps;
@@ -260,6 +280,23 @@ void GreenOperator::apply_operator(
 double GreenOperator::residual_norm2_local(
     const std::vector<Field<std::complex<double>>>& eps_hat,
     const std::vector<Field<std::complex<double>>>& P_hat) const {
+  const std::size_t n_axes = static_cast<std::size_t>(d_);
+  if (eps_hat.size() != n_axes || P_hat.size() != n_axes) {
+    throw std::invalid_argument(
+        "GreenOperator::residual_norm2_local: expected " + std::to_string(d_) +
+        " gradient and polarisation fields, got " +
+        std::to_string(eps_hat.size()) + " and " +
+        std::to_string(P_hat.size()));
+  }
+  const std::array<int, 3> expected = sym_res_[0].shape3();
+  for (int a = 0; a < d_; ++a) {
+    const std::size_t idx = static_cast<std::size_t>(a);
+    if (eps_hat[idx].shape3() != expected || P_hat[idx].shape3() != expected) {
+      throw std::invalid_argument(
+          "GreenOperator::residual_norm2_local: every field must carry the "
+          "configured local spectral slab extents (nx, ny, nz)");
+    }
+  }
   const int nx = sym_res_[0].extent(0);
   const int ny = sym_res_[0].extent(1);
   const int nz = sym_res_[0].extent(2);

@@ -1548,6 +1548,74 @@ void run_t_lambda_clock_invariance() {
   alouette_micro_destroy(handle);
 }
 
+/**
+ * \brief Terminal handles short-circuit before pointer/kind checks and
+ *        preserve the root-cause `last_error`.
+ *
+ * Regression check for the check ordering across all handle-taking entry
+ * points: once a handle becomes terminal (here via FissionGas's Q = 0 guard),
+ * passing NULL pointers or calling wrong-kind queries must return
+ * `AL_MICRO_ESTATE` without overwriting `last_error`.
+ */
+void run_terminal_preserves_last_error() {
+  alouette_micro_config config = phase_field_config();
+  config.model = "fission_gas";
+  config.phases = 2;
+  config.coexistence[0] = 0.0;
+  config.coexistence[1] = 1.0;
+  config.clock_scale = 1e-6;
+  alouette_micro* handle =
+      create_handle(config, "the terminal-check fission_gas create failed");
+  if (handle == nullptr) {
+    return;
+  }
+
+  accept_state(handle, 0.0, 0.0, 1.0);
+  expect("Q = 0 advance marks handle terminal", alouette_micro_advance(handle),
+         AL_MICRO_ESTATE, handle, "fission-gas");
+  const std::string root_cause = last_error_of(handle);
+  check(!root_cause.empty(),
+        "the terminal fission_gas refusal left an empty last_error");
+
+  auto check_terminal_call = [&](const char* label, int code) {
+    check(code == AL_MICRO_ESTATE,
+          std::string(label) + ": expected AL_MICRO_ESTATE (" +
+              std::to_string(AL_MICRO_ESTATE) + "), got " +
+              std::to_string(code));
+    check(last_error_of(handle) == root_cause,
+          std::string(label) +
+              ": terminal call overwrote root-cause last_error (got '" +
+              last_error_of(handle) + "', expected '" + root_cause + "')");
+  };
+
+  check_terminal_call("terminal set_macro_state(nullptr)",
+                      alouette_micro_set_macro_state(handle, nullptr));
+  check_terminal_call(
+      "terminal set_microstructure(nullptr)",
+      alouette_micro_set_microstructure(handle, nullptr, 0, nullptr));
+  check_terminal_call("terminal tau(nullptr)",
+                      alouette_micro_tau(handle, nullptr));
+  check_terminal_call("terminal field(nullptr)",
+                      alouette_micro_field(handle, nullptr, nullptr, nullptr));
+  check_terminal_call("terminal property_field(nullptr)",
+                      alouette_micro_property_field(handle, nullptr, nullptr,
+                                                    nullptr, nullptr));
+  check_terminal_call("terminal exchange(nullptr)",
+                      alouette_micro_exchange(handle, nullptr));
+  check_terminal_call("terminal save(nullptr)",
+                      alouette_micro_save(handle, nullptr));
+  check_terminal_call("terminal load(nullptr)",
+                      alouette_micro_load(handle, nullptr));
+  check_terminal_call("terminal solve()", alouette_micro_solve(handle));
+  check_terminal_call("terminal effective(nullptr)",
+                      alouette_micro_effective(handle, nullptr));
+  check_terminal_call("terminal flux(nullptr)",
+                      alouette_micro_flux(handle, nullptr));
+  check_terminal_call("terminal advance()", alouette_micro_advance(handle));
+
+  alouette_micro_destroy(handle);
+}
+
 }  // namespace
 
 /**
@@ -1579,6 +1647,7 @@ int main() {
   run_property_case_invariance();
   run_checkpoint_tau_round_trip();
   run_t_lambda_clock_invariance();
+  run_terminal_preserves_last_error();
 
   check(alouette_micro_finalize() == AL_MICRO_OK,
         "finalize with no live handles failed");

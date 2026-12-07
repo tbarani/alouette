@@ -31,12 +31,6 @@
 
 namespace alouette {
 
-template<class Fn>
-void StabilizedSemiImplicit::cuda_guard(const char* action, Fn&& local) const {
-  if (distributed_cuda_) core::collective_guard(mpi_comm_, action, std::forward<Fn>(local));
-  else local();
-}
-
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt,
                                                void* mpi_comm, FftKind kind)
@@ -140,6 +134,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
         for (int a = 0; a < model.n_fields(); ++a)
           if (model.has_flux(a) && hooks->flux == nullptr)
             throw std::invalid_argument("CUDA thermodynamics: missing required flux hook");
+        if (model.has_source() && hooks->source == nullptr)
+          throw std::invalid_argument("CUDA thermodynamics: missing required source hook");
         if (distributed_cuda_) physics = canonical_physics_definition(model.physics_definition());
       });
       if (distributed_cuda_) {
@@ -514,7 +510,7 @@ void StabilizedSemiImplicit::advance(double h, double t) {
   // t is the stage START. apply_update also receives it so a corrector can
   // evaluate time-dependent terms at the stage END t + h, which the outer
   // clock time_ cannot give during substeps (audit F06).
-  cuda_guard("CUDA spectral update", [&] { apply_update(h, t); });
+  apply_update(h, t);
   inverse_state();
 }
 
@@ -798,6 +794,16 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   // subclasses whose corrector evaluates the source at the stage END t + h
   // (audit F06). Named parameters live in the header.
   const int nf = n_fields();
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) {
+    cuda_guard("CUDA spectral update", [&] {
+      for (int a = 0; a < nf; ++a) {
+        detail::CudaStep::update(uhat_[a], nhat_[a], Lhat_[a], h, S_[a]);
+      }
+    });
+    return;
+  }
+#endif
   // uhat_, nhat_ and Lhat_ are all spectral: outbox extents.
   const int nx = snx();
   const int ny = sny();
@@ -805,12 +811,6 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   for (int a = 0; a < nf; ++a) {
     const double S = S_[a];
     const Field<std::complex<double>>& la = Lhat_[a];
-#ifdef ALOUETTE_HAVE_GPU
-    if (cuda_) {
-      detail::CudaStep::update(uhat_[a], nhat_[a], la, h, S);
-      continue;
-    }
-#endif
     const detail::StabilizedMath formula{h, S, 1.0 + S * h};
     Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
       auto& state = uhat_[a].host(ijk.i, ijk.j, ijk.k);
@@ -1130,6 +1130,7 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
     for (std::size_t a = 0; a < u_.size(); ++a) std::swap(u_[a], candidates[a]);
     time_ = info.time;
+    reset_checkpoint_history();
     restart_info_ = std::move(recorded);
     restart_options_ = options;
     restart_path_ = std::move(recorded_path);

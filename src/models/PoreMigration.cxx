@@ -1338,8 +1338,12 @@ std::string PoreMigration::physics_definition() const {
     throw std::invalid_argument("PoreMigration physics identity: non-finite resolved split");
   }
   nlohmann::json spec = {
-      {"name", name()}, {"formulation", "pore_rho_full_chain_rule_continuum_rates_v1"},
-      {"fields", {"phi", affine ? "T_periodic" : "T", "rho"}},
+      {"name", name()},
+      {"formulation", p_.evolve_potential
+           ? "pore_psi_potential_primary_v1"
+           : "pore_rho_full_chain_rule_continuum_rates_v1"},
+      {"fields", {"phi", affine ? "T_periodic" : "T",
+                  p_.evolve_potential ? "psi" : "rho"}},
       {"temperature_mode", affine ? "affine_y_2d_v1" :
           (p_.evolve_temperature ? "periodic_conduction_v1" : "frozen_field_v1")},
       {"clamp_policy", "constitutive_and_transport_clamped_dynamics_unclamped_v1"},
@@ -1355,6 +1359,7 @@ std::string PoreMigration::physics_definition() const {
           {"imposed_gradient", p_.imposed_gradient}, {"kappa_s", p_.kappa_s},
           {"kappa_g", p_.kappa_g}, {"cp_s", p_.cp_s}, {"cp_g", p_.cp_g},
           {"evolve_temperature", p_.evolve_temperature},
+          {"evolve_potential", p_.evolve_potential},
           {"reference_diffusivity_rho", d_rho}, {"reference_diffusivity_T", d_T}}}};
   if (affine) {
     // Rank-local offsets/extents describe the partition, not the physical map.

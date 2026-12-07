@@ -203,8 +203,10 @@ std::string declared_names(const std::vector<mgis::behaviour::Variable>& variabl
  * \param properties The per-voxel property fields keyed by their MGIS names.
  * \throws std::runtime_error If a name is not a declared material property
  *         of the behaviour (the name and the declared list are quoted).
- * \throws std::invalid_argument If a field's extents are not the slab's, or
- *         a declared property is not scalar (a Field carries scalars).
+ * \throws std::invalid_argument If a field's extents are not the slab's,
+ *         a declared property is not scalar (a Field carries scalars), any
+ *         property voxel is non-finite, or a declared material property is
+ *         missing from `properties`.
  */
 void write_material_properties(
     mgis::behaviour::MaterialStateManager& state,
@@ -235,7 +237,15 @@ void write_material_properties(
     for (int k = 0; k != nz; ++k) {
       for (int j = 0; j != ny; ++j) {
         for (int i = 0; i != nx; ++i, ++point) {
-          values[point] = static_cast<mgis::real>(field.host(i, j, k));
+          const double value = field.host(i, j, k);
+          if (!std::isfinite(value)) {
+            throw std::invalid_argument(
+                "MgisLaw: non-finite material property '" + name +
+                "' at voxel (i=" + std::to_string(i) + ", j=" +
+                std::to_string(j) + ", k=" + std::to_string(k) +
+                "): value " + std::to_string(value));
+          }
+          values[point] = static_cast<mgis::real>(value);
         }
       }
     }
@@ -246,6 +256,14 @@ void write_material_properties(
         state, name, std::span<mgis::real>(values),
         mgis::behaviour::MaterialStateManager::LOCAL_STORAGE,
         mgis::behaviour::MaterialStateManager::UPDATE);
+  }
+  for (const auto& mp : behaviour.mps) {
+    if (properties.find(mp.name) == properties.end()) {
+      throw std::invalid_argument(
+          "MgisLaw: missing required material property '" + mp.name +
+          "' for behaviour '" + behaviour.behaviour + "'; declared: " +
+          declared_names(behaviour.mps));
+    }
   }
 }
 
@@ -414,6 +432,22 @@ MgisLaw::MgisLaw(int nx, int ny, int nz, const std::string& library_path,
                    static_cast<std::size_t>(nx_) *
                    static_cast<std::size_t>(ny_) *
                    static_cast<std::size_t>(nz_))) {
+  if (behaviour_.btype !=
+      mgis::behaviour::Behaviour::STANDARDSTRAINBASEDBEHAVIOUR) {
+    throw std::invalid_argument(
+        "MgisLaw: behaviour '" + behaviour_.behaviour +
+        "' is not a standard small-strain behaviour (btype = " +
+        std::to_string(static_cast<int>(behaviour_.btype)) +
+        "); finite-strain and non-strain-based behaviours are unsupported");
+  }
+  if (behaviour_.symmetry != mgis::behaviour::Behaviour::ISOTROPIC &&
+      behaviour_.symmetry != mgis::behaviour::Behaviour::ORTHOTROPIC) {
+    throw std::invalid_argument(
+        "MgisLaw: behaviour '" + behaviour_.behaviour +
+        "' has unsupported material symmetry (symmetry = " +
+        std::to_string(static_cast<int>(behaviour_.symmetry)) +
+        "; expected ISOTROPIC or ORTHOTROPIC)");
+  }
   if (!is_physical_time_step(dt_)) {
     throw std::runtime_error("MgisLaw: non-physical time step " +
                              std::to_string(dt_) +
@@ -552,6 +586,7 @@ void MgisLaw::pack_gradients(const std::vector<Field<double>>& strain) const {
  * world uses only its own block (design note section 9).
  *
  * \param sigma OUT: the six per-voxel stress components.
+ * \throws std::runtime_error If any unpacked stress entry is non-finite.
  */
 void MgisLaw::unpack_forces(std::vector<Field<double>>& sigma) const {
   const auto stride =
@@ -561,6 +596,25 @@ void MgisLaw::unpack_forces(std::vector<Field<double>>& sigma) const {
   const bool plane_strain =
       hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
   std::size_t point = 0;
+  for (int k = 0; k != nz_; ++k) {
+    for (int j = 0; j != ny_; ++j) {
+      for (int i = 0; i != nx_; ++i, ++point) {
+        const auto base = point * stride;
+        for (int c = 0; c != ng_; ++c) {
+          const double value =
+              static_cast<double>(forces[base + static_cast<std::size_t>(c)]);
+          if (!std::isfinite(value)) {
+            throw std::runtime_error(
+                "MgisLaw: non-finite stress component " + std::to_string(c) +
+                " at voxel (i=" + std::to_string(i) + ", j=" +
+                std::to_string(j) + ", k=" + std::to_string(k) +
+                "): value " + std::to_string(value));
+          }
+        }
+      }
+    }
+  }
+  point = 0;
   for (int k = 0; k != nz_; ++k) {
     for (int j = 0; j != ny_; ++j) {
       for (int i = 0; i != nx_; ++i, ++point) {
@@ -593,11 +647,40 @@ void MgisLaw::unpack_forces(std::vector<Field<double>>& sigma) const {
  *                rebuilt when its size is not 36.
  * \throws std::invalid_argument If a pre-sized tangent field's extents
  *         disagree with the slab.
+ * \throws std::runtime_error If any unpacked stress or tangent entry is
+ *         non-finite.
  */
 void MgisLaw::unpack_forces_and_tangent(
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) const {
   unpack_forces(sigma);
+  const auto kstride = static_cast<std::size_t>(manager_.K_stride);
+  const mgis::real* const K = manager_.K.data();
+  const bool plane_strain =
+      hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
+  std::size_t point = 0;
+  for (int k = 0; k != nz_; ++k) {
+    for (int j = 0; j != ny_; ++j) {
+      for (int i = 0; i != nx_; ++i, ++point) {
+        const auto base = point * kstride;
+        for (int a = 0; a != kStrainComponentCount; ++a) {
+          for (int b = 0; b != kStrainComponentCount; ++b) {
+            if (!plane_strain || (a < ng_ && b < ng_)) {
+              const double value = static_cast<double>(
+                  K[base + static_cast<std::size_t>(a * ng_ + b)]);
+              if (!std::isfinite(value)) {
+                throw std::runtime_error(
+                    "MgisLaw: non-finite tangent entry K(" + std::to_string(a) +
+                    ", " + std::to_string(b) + ") at voxel (i=" +
+                    std::to_string(i) + ", j=" + std::to_string(j) + ", k=" +
+                    std::to_string(k) + "): value " + std::to_string(value));
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   if (tangent.size() != static_cast<std::size_t>(kTangentComponentCount)) {
     tangent.clear();
     tangent.reserve(kTangentComponentCount);
@@ -611,11 +694,7 @@ void MgisLaw::unpack_forces_and_tangent(
                          "tangent component " + std::to_string(a));
     }
   }
-  const auto kstride = static_cast<std::size_t>(manager_.K_stride);
-  const mgis::real* const K = manager_.K.data();
-  const bool plane_strain =
-      hypothesis_ == mgis::behaviour::Hypothesis::PLANESTRAIN;
-  std::size_t point = 0;
+  point = 0;
   for (int k = 0; k != nz_; ++k) {
     for (int j = 0; j != ny_; ++j) {
       for (int i = 0; i != nx_; ++i, ++point) {

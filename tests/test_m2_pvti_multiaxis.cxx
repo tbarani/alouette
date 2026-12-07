@@ -98,6 +98,23 @@ static int run(const std::string& script, const std::string& out_dir) {
     solver.step();
   }
 
+  // Distinct analytical 3D marker field so every voxel of every .vti piece
+  // (including the y-halo seam for k >= 1, the z-halo seam, and the (ny, nz)
+  // corner) is verified against f(gi, gj, gk) = 10000*gk + 100*gj + gi.
+  alouette::Field<double> exact("exact", lnx, lny, lnz);
+  for (int k = 0; k < lnz; ++k) {
+    for (int j = 0; j < lny; ++j) {
+      for (int i = 0; i < lnx; ++i) {
+        const int gi = x0 + i;
+        const int gj = y0 + j;
+        const int gk = z0 + k;
+        exact.host(i, j, k) = 10000.0 * static_cast<double>(gk) +
+                              100.0 * static_cast<double>(gj) +
+                              static_cast<double>(gi);
+      }
+    }
+  }
+
   // The two-axis path is the point of the test: np > Nz must split both y and
   // z. Fail loudly rather than silently testing the single-axis path.
   int failures = 0;
@@ -115,6 +132,7 @@ static int run(const std::string& script, const std::string& out_dir) {
                              alouette::output_grid(solver.grid()),
                              alouette::Runtime::mpi_comm());
   out.add("u0", solver.field(0));
+  out.add("exact", exact);
   out.write(solver.time());
   const std::string frame = out.frame_path(0);
 
@@ -185,6 +203,107 @@ static int run(const std::string& script, const std::string& out_dir) {
       std::printf("ok    two-axis mosaic: %zu pieces, y sum %lld > %d, "
                   "z sum %lld > %d\n",
                   extents.size(), y_sum, kNy, z_sum, kNz);
+    }
+
+    // 3. Verify (a) the full stitched mosaic via vtkXMLPImageDataReader and
+    //    (b) EVERY .vti piece XML (<Piece Extent>, <DataArray Name="exact">
+    //    element count, and every voxel including the y-halo seam for k >= 1,
+    //    the z-halo seam, and the (ny, nz) corner) matches 10000*gk + 100*gj + gi.
+    const std::string piece_cmd =
+        "env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME "
+        "/usr/bin/python3 - \"" +
+        frame + "\" \"" + std::to_string(kNx) + "\" \"" +
+        std::to_string(kNy) + "\" \"" + std::to_string(kNz) + "\" <<'PY'\n"
+        "import os, re, sys, vtk\n"
+        "import xml.etree.ElementTree as ET\n"
+        "pvti_path = sys.argv[1]\n"
+        "nx_g, ny_g, nz_g = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])\n"
+        "pvti_dir = os.path.dirname(pvti_path)\n"
+        "pr = vtk.vtkXMLPImageDataReader()\n"
+        "pr.SetFileName(pvti_path)\n"
+        "pr.Update()\n"
+        "pimg = pr.GetOutput()\n"
+        "if pimg is None or pimg.GetNumberOfPoints() != nx_g * ny_g * nz_g:\n"
+        "    print('FAIL: stitched mosaic point count mismatch on', pvti_path)\n"
+        "    sys.exit(1)\n"
+        "pext = pimg.GetExtent()\n"
+        "if pext != (0, nx_g - 1, 0, ny_g - 1, 0, nz_g - 1):\n"
+        "    print(f'FAIL: stitched mosaic extent {pext} != {(0, nx_g - 1, 0, ny_g - 1, 0, nz_g - 1)}')\n"
+        "    sys.exit(1)\n"
+        "parr = pimg.GetPointData().GetArray('exact')\n"
+        "if parr is None:\n"
+        "    print('FAIL: stitched mosaic missing exact array')\n"
+        "    sys.exit(1)\n"
+        "for gk in range(nz_g):\n"
+        "    for gj in range(ny_g):\n"
+        "        for gi in range(nx_g):\n"
+        "            pid = pimg.ComputePointId([gi, gj, gk])\n"
+        "            got = parr.GetTuple1(pid)\n"
+        "            want = 10000.0 * gk + 100.0 * gj + gi\n"
+        "            if abs(got - want) > 1e-12:\n"
+        "                print(f'FAIL: mosaic ({gi},{gj},{gk}): got {got}, want {want}')\n"
+        "                sys.exit(1)\n"
+        "txt = open(pvti_path, encoding='utf-8').read()\n"
+        "pieces = re.findall(\n"
+        "    r'<Piece\\s+Extent=\"(-?\\d+) (-?\\d+) (-?\\d+) (-?\\d+) (-?\\d+) (-?\\d+)\"\\s+Source=\"([^\"]+)\"',\n"
+        "    txt)\n"
+        "if not pieces:\n"
+        "    print('FAIL: no pieces with Source found in', pvti_path)\n"
+        "    sys.exit(1)\n"
+        "checked_voxels = 0\n"
+        "saw_y_seam_k_ge_1 = False\n"
+        "saw_z_seam = False\n"
+        "saw_corner = False\n"
+        "for sx0, sx1, sy0, sy1, sz0, sz1, src in pieces:\n"
+        "    x0, x1, y0, y1, z0, z1 = map(int, (sx0, sx1, sy0, sy1, sz0, sz1))\n"
+        "    vti_path = os.path.join(pvti_dir, src) if pvti_dir else src\n"
+        "    root = ET.parse(vti_path).getroot()\n"
+        "    piece = root.find('.//ImageData/Piece')\n"
+        "    if piece is None or 'Extent' not in piece.attrib:\n"
+        "        print('FAIL: missing Piece Extent in', vti_path)\n"
+        "        sys.exit(1)\n"
+        "    ext = tuple(int(v) for v in piece.attrib['Extent'].split())\n"
+        "    if ext != (x0, x1, y0, y1, z0, z1):\n"
+        "        print(f'FAIL: {src} <Piece Extent> {ext} != {(x0, x1, y0, y1, z0, z1)}')\n"
+        "        sys.exit(1)\n"
+        "    da = piece.find(\"./PointData/DataArray[@Name='exact']\")\n"
+        "    if da is None:\n"
+        "        print(f'FAIL: {src} missing exact DataArray')\n"
+        "        sys.exit(1)\n"
+        "    vals = [float(t) for t in (da.text or '').split()]\n"
+        "    nx_p, ny_p, nz_p = x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1\n"
+        "    if len(vals) != nx_p * ny_p * nz_p:\n"
+        "        print(f'FAIL: {src} exact count {len(vals)} != {nx_p * ny_p * nz_p}')\n"
+        "        sys.exit(1)\n"
+        "    has_y_halo = (y1 < ny_g - 1)\n"
+        "    has_z_halo = (z1 < nz_g - 1)\n"
+        "    if has_y_halo and z1 >= 1:\n"
+        "        saw_y_seam_k_ge_1 = True\n"
+        "    if has_z_halo:\n"
+        "        saw_z_seam = True\n"
+        "    if has_y_halo and has_z_halo:\n"
+        "        saw_corner = True\n"
+        "    for gk in range(z0, z1 + 1):\n"
+        "        for gj in range(y0, y1 + 1):\n"
+        "            for gi in range(x0, x1 + 1):\n"
+        "                idx = ((gk - z0) * ny_p + (gj - y0)) * nx_p + (gi - x0)\n"
+        "                got = vals[idx]\n"
+        "                want = 10000.0 * gk + 100.0 * gj + gi\n"
+        "                if abs(got - want) > 1e-12:\n"
+        "                    print(f'FAIL: {src} ({gi},{gj},{gk}): got {got}, want {want}')\n"
+        "                    sys.exit(1)\n"
+        "                checked_voxels += 1\n"
+        "if not (saw_y_seam_k_ge_1 and saw_z_seam and saw_corner):\n"
+        "    print(f'FAIL: missing two-axis seam coverage: y_k>=1={saw_y_seam_k_ge_1}, z={saw_z_seam}, corner={saw_corner}')\n"
+        "    sys.exit(1)\n"
+        "print(f'ok    verified stitched mosaic and {checked_voxels} voxels across {len(pieces)} .vti pieces (including y(k>=1), z, and corner seams)')\n"
+        "PY\n";
+    const int piece_status = std::system(piece_cmd.c_str());
+    if (piece_status != 0) {
+      std::fprintf(stderr,
+                   "FAIL: per-piece .vti voxel verification failed (status %d)\n",
+                   piece_status);
+      ++failures;
     }
   }
 

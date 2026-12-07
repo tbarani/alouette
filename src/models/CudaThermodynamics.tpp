@@ -129,6 +129,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
             grad.size() % static_cast<std::size_t>(n) != 0)
           throw std::invalid_argument("CUDA thermodynamics: derivative layout");
         const int dim = static_cast<int>(grad.size() / static_cast<std::size_t>(n));
+        if (dim < 1 || dim > 3)
+          throw std::invalid_argument("CUDA thermodynamics: derivative dim must be in 1..3");
         for (const auto& g : grad) {
           FieldOps::check(g.get());
           if (g.get().shape3() != first.shape3())
@@ -172,6 +174,8 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
         if (J.size() != grad.size() || grad.size() % static_cast<std::size_t>(n) != 0)
           throw std::invalid_argument("CUDA thermodynamics: flux layout");
         const int dim = static_cast<int>(grad.size() / static_cast<std::size_t>(n));
+        if (dim < 1 || dim > 3)
+          throw std::invalid_argument("CUDA thermodynamics: derivative dim must be in 1..3");
         const auto& first = u.front().get();
         validate<n>(u, J, first.shape3());
         for (const auto& g : grad) {

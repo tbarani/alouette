@@ -142,9 +142,35 @@ struct alouette_micro {
   double lambda_star[9]{};
   /// The last recorded refusal message (the first failure is preserved).
   std::string last_error;
+  /// Static fallback message used when recording `last_error` runs out of memory.
+  const char* fallback_last_error{nullptr};
 };
 
 namespace {
+
+/**
+ * \brief Copy a C-string message into a caller's fixed-size buffer,
+ *        NUL-terminated.
+ * \param out    The caller's buffer, or NULL.
+ * \param length Capacity in bytes; a non-positive value writes nothing.
+ * \param text   The message to copy (truncated to `length - 1` bytes), or NULL.
+ */
+void write_c_string(char* out, int length, const char* text) noexcept {
+  if (out == nullptr || length <= 0) {
+    return;
+  }
+  if (text == nullptr) {
+    out[0] = '\0';
+    return;
+  }
+  const std::size_t capacity = static_cast<std::size_t>(length) - 1;
+  const std::size_t text_len = std::strlen(text);
+  const std::size_t count = (text_len < capacity) ? text_len : capacity;
+  if (count > 0) {
+    std::memcpy(out, text, count);
+  }
+  out[count] = '\0';
+}
 
 /**
  * \brief Copy a message into a caller's fixed-size buffer, NUL-terminated.
@@ -152,7 +178,7 @@ namespace {
  * \param length Capacity in bytes; a non-positive value writes nothing.
  * \param text   The message to copy (truncated to `length - 1` bytes).
  */
-void write_c_string(char* out, int length, const std::string& text) {
+void write_c_string(char* out, int length, const std::string& text) noexcept {
   if (out == nullptr || length <= 0) {
     return;
   }
@@ -433,6 +459,39 @@ std::string validate_case_config(const alouette_micro_config& config) {
 }
 
 /**
+ * \brief Record an error message on the handle without throwing.
+ *
+ * Falls back to a static literal pointer if `std::string` allocation throws.
+ *
+ * \param handle   The handle, or NULL (the message is then dropped).
+ * \param prefix   Optional prefix string, or NULL.
+ * \param detail   Optional detail string, or NULL.
+ * \param fallback Static literal fallback if allocation fails.
+ */
+void record_error_noexcept(alouette_micro* handle, const char* prefix,
+                           const char* detail,
+                           const char* fallback) noexcept {
+  if (handle == nullptr) {
+    return;
+  }
+  try {
+    std::string message;
+    if (prefix != nullptr) {
+      message.append(prefix);
+    }
+    if (detail != nullptr) {
+      message.append(detail);
+    }
+    handle->last_error = std::move(message);
+    handle->fallback_last_error = nullptr;
+  } catch (...) {
+    handle->last_error.clear();
+    handle->fallback_last_error =
+        (fallback != nullptr) ? fallback : "internal error";
+  }
+}
+
+/**
  * \brief Record a message on the handle and return a refusal code.
  *
  * The root cause is preserved on a TERMINAL handle: callers short-circuit
@@ -444,11 +503,57 @@ std::string validate_case_config(const alouette_micro_config& config) {
  * \param message The message to record.
  * \return `code`.
  */
-int refuse(alouette_micro* handle, int code, const std::string& message) {
+int refuse(alouette_micro* handle, int code,
+           const std::string& message) noexcept {
   if (handle != nullptr) {
-    handle->last_error = message;
+    try {
+      handle->last_error = message;
+      handle->fallback_last_error = nullptr;
+    } catch (...) {
+      handle->last_error.clear();
+      handle->fallback_last_error = "refusal message allocation failed";
+    }
   }
   return code;
+}
+
+/**
+ * \brief Record a static C-string message on the handle without throwing.
+ * \param handle  The handle, or NULL (the message is then dropped).
+ * \param code    The refusal code to return.
+ * \param message The message to record, or NULL.
+ * \return `code`.
+ */
+int refuse(alouette_micro* handle, int code, const char* message) noexcept {
+  if (handle != nullptr) {
+    try {
+      handle->last_error = (message != nullptr) ? message : "";
+      handle->fallback_last_error = nullptr;
+    } catch (...) {
+      handle->last_error.clear();
+      handle->fallback_last_error =
+          (message != nullptr) ? message : "refusal message allocation failed";
+    }
+  }
+  return code;
+}
+
+/**
+ * \brief Record an internal failure, mark the handle terminal and return
+ *        AL_MICRO_EINTERNAL.
+ * \param handle   The handle, or NULL.
+ * \param prefix   Optional prefix string, or NULL.
+ * \param detail   Optional detail string, or NULL.
+ * \param fallback Static literal fallback if allocation fails.
+ * \return AL_MICRO_EINTERNAL.
+ */
+int refuse_internal(alouette_micro* handle, const char* prefix,
+                    const char* detail, const char* fallback) noexcept {
+  if (handle != nullptr) {
+    handle->terminal = true;
+    record_error_noexcept(handle, prefix, detail, fallback);
+  }
+  return AL_MICRO_EINTERNAL;
 }
 
 /**
@@ -458,12 +563,30 @@ int refuse(alouette_micro* handle, int code, const std::string& message) {
  * \param message The message to record.
  * \return AL_MICRO_EINTERNAL.
  */
-int refuse_internal(alouette_micro* handle, const std::string& message) {
+int refuse_internal(alouette_micro* handle,
+                    const std::string& message) noexcept {
   if (handle != nullptr) {
-    handle->last_error = message;
     handle->terminal = true;
+    try {
+      handle->last_error = message;
+      handle->fallback_last_error = nullptr;
+    } catch (...) {
+      handle->last_error.clear();
+      handle->fallback_last_error = "internal error (allocation failed)";
+    }
   }
   return AL_MICRO_EINTERNAL;
+}
+
+/**
+ * \brief Record a static internal failure message, mark the handle terminal and
+ *        return AL_MICRO_EINTERNAL.
+ * \param handle  The handle, or NULL.
+ * \param message The static literal message to record.
+ * \return AL_MICRO_EINTERNAL.
+ */
+int refuse_internal(alouette_micro* handle, const char* message) noexcept {
+  return refuse_internal(handle, message, nullptr, message);
 }
 
 /**
@@ -878,111 +1001,145 @@ bool parse_evolved_name(const char* name, int n_fields, int* index) {
 extern "C" {
 
 int alouette_micro_init(void) {
-  if (g_state == kStateFinalized) {
-    // Kokkos 4.7 cannot be re-initialised, and a second MPI_Init after an
-    // owned MPI_Finalize is erroneous: the refusal is the contract, not a
-    // limitation to work around.
-    return AL_MICRO_ERUNTIME;
-  }
-  if (g_state == kStateLive) {
-    return alouette::Runtime::usable() ? AL_MICRO_OK : AL_MICRO_ERUNTIME;
-  }
   try {
+    if (g_state == kStateFinalized) {
+      // Kokkos 4.7 cannot be re-initialised, and a second MPI_Init after an
+      // owned MPI_Finalize is erroneous: the refusal is the contract, not a
+      // limitation to work around.
+      return AL_MICRO_ERUNTIME;
+    }
+    if (g_state == kStateLive) {
+      return alouette::Runtime::usable() ? AL_MICRO_OK : AL_MICRO_ERUNTIME;
+    }
     // The no-argument overload: the host owns argc/argv (it has none to lend).
     alouette::Runtime::init();
+    if (!alouette::Runtime::usable()) {
+      return AL_MICRO_ERUNTIME;
+    }
+    g_state = kStateLive;
+    return AL_MICRO_OK;
+  } catch (const std::exception&) {
+    return AL_MICRO_ERUNTIME;
   } catch (...) {
     // No message surface exists on init; the code carries the fact.
     return AL_MICRO_ERUNTIME;
   }
-  if (!alouette::Runtime::usable()) {
-    return AL_MICRO_ERUNTIME;
-  }
-  g_state = kStateLive;
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_finalize(void) {
-  if (g_state != kStateLive) {
-    // Never initialised through this surface, or already finalised: both are
-    // no-ops (the second is the documented idempotence).
+  try {
+    if (g_state != kStateLive) {
+      // Never initialised through this surface, or already finalised: both are
+      // no-ops (the second is the documented idempotence).
+      return AL_MICRO_OK;
+    }
+    if (g_live_handles > 0) {
+      return AL_MICRO_ESTATE;
+    }
+    alouette::Runtime::finalize();
+    g_state = kStateFinalized;
     return AL_MICRO_OK;
+  } catch (const std::exception&) {
+    return AL_MICRO_ERUNTIME;
+  } catch (...) {
+    return AL_MICRO_ERUNTIME;
   }
-  if (g_live_handles > 0) {
-    return AL_MICRO_ESTATE;
-  }
-  alouette::Runtime::finalize();
-  g_state = kStateFinalized;
-  return AL_MICRO_OK;
 }
 
 alouette_micro* alouette_micro_create(const alouette_micro_config* config,
                                       void* mpi_comm, char* err, int err_len) {
-  auto fail = [err, err_len](const std::string& message) -> alouette_micro* {
-    write_c_string(err, err_len, message);
-    return nullptr;
-  };
-  if (config == nullptr) {
-    return fail("alouette_micro_create: config must not be NULL");
-  }
-  if (g_state != kStateLive) {
-    return fail(
-        "alouette_micro_create: the runtime is not initialized; call "
-        "alouette_micro_init after the host's MPI_Init (and never after "
-        "alouette_micro_finalize)");
-  }
-  if (!alouette::Runtime::usable()) {
-    // The host may have finalised MPI (or the backend) behind the ABI's back.
-    // Without this guard MPI_Comm_size below would be a use-after-finalize
-    // instead of a refusal; every other mutating entry point already checks.
-    return fail(
-        "alouette_micro_create: the runtime is not usable (was MPI or the "
-        "backend torn down behind the ABI?)");
-  }
-  const std::string invalid = validate_config(*config);
-  if (!invalid.empty()) {
-    return fail("alouette_micro_create: " + invalid);
-  }
-  void* const comm =
-      (mpi_comm != nullptr) ? mpi_comm : alouette::Runtime::mpi_comm();
-  int comm_size = 0;
-  // The sanctioned MPI_Comm <-> void* boundary, in reverse.
-  MPI_Comm_size(reinterpret_cast<MPI_Comm>(comm), &comm_size);
-  if (comm_size != 1) {
-    return fail(
-        "alouette_micro_create: S0 handles are serial: the communicator must "
-        "have exactly one rank (the adapter passes MPI_COMM_SELF)");
-  }
-
-  auto handle = std::unique_ptr<alouette_micro>(new alouette_micro());
-  handle->config = *config;
-  handle->model_name =
-      (config->model != nullptr) ? std::string(config->model) : std::string();
-  if (config->n_parameters > 0 && config->parameters != nullptr) {
-    handle->parameters.assign(config->parameters,
-                              config->parameters + config->n_parameters);
-  }
-  // The handle owns copies; clearing the borrowed pointers keeps the stored
-  // configuration from dangling once the caller frees its storage.
-  handle->config.model = nullptr;
-  handle->config.parameters = nullptr;
-  handle->mpi_comm = comm;
-
   try {
-    if (config->kind == AL_MICRO_THERMAL) {
-      build_thermal(*handle);
-    } else {
-      build_phase_field(*handle);
+    auto fail = [err, err_len](const std::string& message) -> alouette_micro* {
+      write_c_string(err, err_len, message);
+      return nullptr;
+    };
+    if (config == nullptr) {
+      write_c_string(err, err_len,
+                     "alouette_micro_create: config must not be NULL");
+      return nullptr;
     }
+    if (g_state != kStateLive) {
+      write_c_string(
+          err, err_len,
+          "alouette_micro_create: the runtime is not initialized; call "
+          "alouette_micro_init after the host's MPI_Init (and never after "
+          "alouette_micro_finalize)");
+      return nullptr;
+    }
+    if (!alouette::Runtime::usable()) {
+      // The host may have finalised MPI (or the backend) behind the ABI's back.
+      // Without this guard MPI_Comm_size below would be a use-after-finalize
+      // instead of a refusal; every other mutating entry point already checks.
+      write_c_string(
+          err, err_len,
+          "alouette_micro_create: the runtime is not usable (was MPI or the "
+          "backend torn down behind the ABI?)");
+      return nullptr;
+    }
+    const std::string invalid = validate_config(*config);
+    if (!invalid.empty()) {
+      return fail("alouette_micro_create: " + invalid);
+    }
+    void* const comm =
+        (mpi_comm != nullptr) ? mpi_comm : alouette::Runtime::mpi_comm();
+    int comm_size = 0;
+    // The sanctioned MPI_Comm <-> void* boundary, in reverse.
+    MPI_Comm_size(reinterpret_cast<MPI_Comm>(comm), &comm_size);
+    if (comm_size != 1) {
+      write_c_string(
+          err, err_len,
+          "alouette_micro_create: S0 handles are serial: the communicator must "
+          "have exactly one rank (the adapter passes MPI_COMM_SELF)");
+      return nullptr;
+    }
+
+    auto handle = std::unique_ptr<alouette_micro>(new alouette_micro());
+    handle->config = *config;
+    handle->model_name =
+        (config->model != nullptr) ? std::string(config->model) : std::string();
+    if (config->n_parameters > 0 && config->parameters != nullptr) {
+      handle->parameters.assign(config->parameters,
+                                config->parameters + config->n_parameters);
+    }
+    // The handle owns copies; clearing the borrowed pointers keeps the stored
+    // configuration from dangling once the caller frees its storage.
+    handle->config.model = nullptr;
+    handle->config.parameters = nullptr;
+    handle->mpi_comm = comm;
+
+    try {
+      if (config->kind == AL_MICRO_THERMAL) {
+        build_thermal(*handle);
+      } else {
+        build_phase_field(*handle);
+      }
+    } catch (const std::exception& error) {
+      return fail(std::string("alouette_micro_create: ") + error.what());
+    } catch (...) {
+      write_c_string(
+          err, err_len,
+          "alouette_micro_create: a non-standard exception crossed the "
+          "model/FFT construction");
+      return nullptr;
+    }
+    ++g_live_handles;
+    write_c_string(err, err_len, "");
+    return handle.release();
   } catch (const std::exception& error) {
-    return fail(std::string("alouette_micro_create: ") + error.what());
+    try {
+      write_c_string(err, err_len,
+                     std::string("alouette_micro_create: ") + error.what());
+    } catch (...) {
+      write_c_string(err, err_len,
+                     "alouette_micro_create: unexpected std::exception");
+    }
+    return nullptr;
   } catch (...) {
-    return fail(
-        "alouette_micro_create: a non-standard exception crossed the "
-        "model/FFT construction");
+    write_c_string(
+        err, err_len,
+        "alouette_micro_create: a non-standard exception crossed creation");
+    return nullptr;
   }
-  ++g_live_handles;
-  write_c_string(err, err_len, "");
-  return handle.release();
 }
 
 int alouette_micro_set_microstructure(alouette_micro* handle,
@@ -995,90 +1152,105 @@ int alouette_micro_set_microstructure(alouette_micro* handle,
     // The root cause stays in last_error (see refuse()).
     return AL_MICRO_ESTATE;
   }
-  if (field == nullptr || dims == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_microstructure: field and dims must not "
-                  "be NULL");
-  }
-  const alouette_micro_config& config = handle->config;
-  if (n_dims != config.dim) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_microstructure: n_dims must equal the "
-                  "config's dim (got " +
-                      std::to_string(n_dims) + ", expected " +
-                      std::to_string(config.dim) + ")");
-  }
-  bool shape_ok = false;
-  if (config.dim == 2) {
-    shape_ok = (dims[0] == config.ny && dims[1] == config.nx);
-  } else {
-    shape_ok = (dims[0] == config.nz && dims[1] == config.ny &&
-                dims[2] == config.nx);
-  }
-  if (!shape_ok) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_microstructure: dims must be {ny, nx} "
-                  "(dim 2) or {nz, ny, nx} (dim 3), matching the config");
-  }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_set_microstructure: the runtime is not "
-                  "usable (was MPI or the backend torn down behind the "
-                  "handle?)");
-  }
-  const std::size_t total = static_cast<std::size_t>(config.nx) * config.ny *
-                            config.nz;
+  try {
+    if (field == nullptr || dims == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_microstructure: field and dims must "
+                    "not be NULL");
+    }
+    const alouette_micro_config& config = handle->config;
+    if (n_dims != config.dim) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_microstructure: n_dims must equal the "
+                    "config's dim (got " +
+                        std::to_string(n_dims) + ", expected " +
+                        std::to_string(config.dim) + ")");
+    }
+    bool shape_ok = false;
+    if (config.dim == 2) {
+      shape_ok = (dims[0] == config.ny && dims[1] == config.nx);
+    } else {
+      shape_ok = (dims[0] == config.nz && dims[1] == config.ny &&
+                  dims[2] == config.nx);
+    }
+    if (!shape_ok) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_microstructure: dims must be {ny, nx} "
+                    "(dim 2) or {nz, ny, nx} (dim 3), matching the config");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_set_microstructure: the runtime is not "
+                    "usable (was MPI or the backend torn down behind the "
+                    "handle?)");
+    }
+    const std::size_t total =
+        static_cast<std::size_t>(config.nx) * config.ny * config.nz;
 
-  if (config.kind == AL_MICRO_THERMAL) {
-    for (std::size_t n = 0; n < total; ++n) {
-      if (!std::isfinite(field[n]) || !(field[n] > 0.0)) {
+    if (config.kind == AL_MICRO_THERMAL) {
+      for (std::size_t n = 0; n < total; ++n) {
+        if (!std::isfinite(field[n]) || !(field[n] > 0.0)) {
+          return refuse(handle, AL_MICRO_EINVAL,
+                        "alouette_micro_set_microstructure: the conductivity "
+                        "must be finite and positive (voxel " +
+                            std::to_string(n) + " is " +
+                            format_double(field[n]) + ")");
+        }
+      }
+      try {
+        std::unique_ptr<alouette::homogenization::thermal::ThermalCell>
+            rebuilt = make_thermal_cell(*handle, field);
+        handle->cell = std::move(rebuilt);
+      } catch (const std::exception& error) {
+        return refuse_internal(
+            handle,
+            "alouette_micro_set_microstructure: the cell rebuild failed: ",
+            error.what(),
+            "alouette_micro_set_microstructure: the cell rebuild failed");
+      } catch (...) {
+        return refuse_internal(
+            handle,
+            "alouette_micro_set_microstructure: a non-standard exception "
+            "crossed the cell rebuild");
+      }
+      // A rebuilt cell has no solution: a cached lambda* would be the previous
+      // microstructure's answer, which is a wrong answer that looks plausible.
+      handle->has_solution = false;
+      for (double& entry : handle->lambda_star) {
+        entry = 0.0;
+      }
+      return AL_MICRO_OK;
+    }
+
+    const int n_fields = handle->solver->n_fields();
+    const std::size_t values = static_cast<std::size_t>(n_fields) * total;
+    for (std::size_t n = 0; n < values; ++n) {
+      if (!std::isfinite(field[n])) {
         return refuse(handle, AL_MICRO_EINVAL,
-                      "alouette_micro_set_microstructure: the conductivity "
-                      "must be finite and positive (voxel " +
-                          std::to_string(n) + " is " +
+                      "alouette_micro_set_microstructure: the state must be "
+                      "finite (field " +
+                          std::to_string(n / total) + ", voxel " +
+                          std::to_string(n % total) + " is " +
                           format_double(field[n]) + ")");
       }
     }
-    try {
-      std::unique_ptr<alouette::homogenization::thermal::ThermalCell>
-          rebuilt = make_thermal_cell(*handle, field);
-      handle->cell = std::move(rebuilt);
-    } catch (const std::exception& error) {
-      return refuse_internal(
-          handle,
-          std::string("alouette_micro_set_microstructure: the cell rebuild "
-                      "failed: ") +
-              error.what());
+    for (int a = 0; a < n_fields; ++a) {
+      alouette::Field<double>& destination = handle->solver->field(a);
+      import_c_order(field + static_cast<std::size_t>(a) * total, destination);
     }
-    // A rebuilt cell has no solution: a cached lambda* would be the previous
-    // microstructure's answer, which is a wrong answer that looks plausible.
-    handle->has_solution = false;
-    for (double& entry : handle->lambda_star) {
-      entry = 0.0;
-    }
+    // A re-initialization restarts the micro clock; the macro clock is the
+    // caller's and is untouched.
+    handle->solver->set_time(0.0);
     return AL_MICRO_OK;
+  } catch (const std::exception& error) {
+    return refuse_internal(
+        handle, "alouette_micro_set_microstructure: ", error.what(),
+        "alouette_micro_set_microstructure: unexpected std::exception");
+  } catch (...) {
+    return refuse_internal(
+        handle,
+        "alouette_micro_set_microstructure: unexpected non-standard exception");
   }
-
-  const int n_fields = handle->solver->n_fields();
-  const std::size_t values = static_cast<std::size_t>(n_fields) * total;
-  for (std::size_t n = 0; n < values; ++n) {
-    if (!std::isfinite(field[n])) {
-      return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_set_microstructure: the state must be "
-                    "finite (field " +
-                        std::to_string(n / total) + ", voxel " +
-                        std::to_string(n % total) + " is " +
-                        format_double(field[n]) + ")");
-    }
-  }
-  for (int a = 0; a < n_fields; ++a) {
-    alouette::Field<double>& destination = handle->solver->field(a);
-    import_c_order(field + static_cast<std::size_t>(a) * total, destination);
-  }
-  // A re-initialization restarts the micro clock; the macro clock is the
-  // caller's and is untouched.
-  handle->solver->set_time(0.0);
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_set_macro_state(alouette_micro* handle,
@@ -1086,371 +1258,441 @@ int alouette_micro_set_macro_state(alouette_micro* handle,
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (state == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_macro_state: state must not be NULL");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  for (int axis = 0; axis < 3; ++axis) {
-    if (!std::isfinite(state->gradient[axis])) {
+  try {
+    if (state == nullptr) {
       return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_set_macro_state: the gradient must be "
-                    "finite (component " +
-                        std::to_string(axis) + " is " +
-                        format_double(state->gradient[axis]) + ")");
+                    "alouette_micro_set_macro_state: state must not be NULL");
     }
-  }
-  for (int species = 0; species < 2; ++species) {
-    if (!std::isfinite(state->chemical_potential[species])) {
-      return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_set_macro_state: the chemical potentials "
-                    "must be finite (species " +
-                        std::to_string(species) + " is " +
-                        format_double(state->chemical_potential[species]) +
-                        ")");
-    }
-  }
-  if (!std::isfinite(state->temperature)) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_macro_state: temperature must be finite");
-  }
-  if (!std::isfinite(state->time) || state->time < 0.0) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_macro_state: time must be finite and >= "
-                  "0 (got " +
-                      format_double(state->time) + ")");
-  }
-  if (!std::isfinite(state->dt) || !(state->dt > 0.0)) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_set_macro_state: dt must be positive and "
-                  "finite (got " +
-                      format_double(state->dt) + ")");
-  }
-  if (handle->config.case_selector == AL_MICRO_CASE_T0) {
-    if (state->temperature != 0.0) {
-      // The v1 refusal, unchanged: a non-zero temperature asks for the
-      // T-lambda/T-feedback cases, which a T0 handle does not implement.
-      // Ignoring it would be a wrong answer that looks plausible.
-      return refuse(handle, AL_MICRO_ESTATE,
-                    "alouette_micro_set_macro_state: a non-zero macro "
-                    "temperature selects the T-lambda/T-feedback cases, which S0 "
-                    "refuses by design (T0 only; "
-                    "docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md sections 4 and 7)");
-    }
-  } else {
-    const alouette_micro_config& config = handle->config;
-    if (state->temperature == 0.0) {
-      return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_set_macro_state: macro temperature is "
-                    "unset (zero); " +
-                        case_name(config.case_selector) +
-                        " requires a value inside the declared interval [" +
-                        format_double(config.t_min) + ", " +
-                        format_double(config.t_max) + "] K");
-    }
-    if (state->temperature < config.t_min ||
-        state->temperature > config.t_max) {
-      return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_set_macro_state: the macro temperature " +
-                        format_double(state->temperature) +
-                        " K is outside the declared interval [" +
-                        format_double(config.t_min) + ", " +
-                        format_double(config.t_max) + "] K of " +
-                        case_name(config.case_selector) +
-                        "; there is no clamping and no extrapolation");
-    }
-    if (config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
-      const double rate =
-          clock_rate(config.arrhenius_a, config.t_ref, state->temperature);
-      const double delta_tau = config.clock_scale * rate * state->dt;
-      if (!std::isfinite(delta_tau) || !(delta_tau > 0.0)) {
+    for (int axis = 0; axis < 3; ++axis) {
+      if (!std::isfinite(state->gradient[axis])) {
         return refuse(handle, AL_MICRO_EINVAL,
-                      "alouette_micro_set_macro_state: the effective increment "
-                      "clock_scale * r(T) * dt is not positive and finite (got " +
-                          format_double(delta_tau) +
-                          "); an underflow to zero is refused, never silently "
-                          "accepted");
-      }
-      const long long substeps = effective_substeps(config, delta_tau);
-      if (substeps <= 0) {
-        return refuse(handle, AL_MICRO_EINVAL,
-                      "alouette_micro_set_macro_state: the effective substep "
-                      "ceiling ceil(Delta_tau / h_tau_max) is not representable "
-                      "(Delta_tau = " +
-                          format_double(delta_tau) + ", h_tau_max = " +
-                          format_double(config.h_tau_max) + ")");
-      }
-      if (substeps > static_cast<long long>(config.n_sub_max)) {
-        return refuse(handle, AL_MICRO_EINVAL,
-                      "alouette_micro_set_macro_state: the effective substep "
-                      "count " +
-                          std::to_string(substeps) + " exceeds n_sub_max = " +
-                          std::to_string(config.n_sub_max) +
-                          " for Delta_tau = " + format_double(delta_tau) +
-                          "; request a smaller macro step (the resource cap is "
-                          "refused, never silently weakened)");
+                      "alouette_micro_set_macro_state: the gradient must be "
+                      "finite (component " +
+                          std::to_string(axis) + " is " +
+                          format_double(state->gradient[axis]) + ")");
       }
     }
+    for (int species = 0; species < 2; ++species) {
+      if (!std::isfinite(state->chemical_potential[species])) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_set_macro_state: the chemical potentials "
+                      "must be finite (species " +
+                          std::to_string(species) + " is " +
+                          format_double(state->chemical_potential[species]) +
+                          ")");
+      }
+    }
+    if (!std::isfinite(state->temperature)) {
+      return refuse(
+          handle, AL_MICRO_EINVAL,
+          "alouette_micro_set_macro_state: temperature must be finite");
+    }
+    if (!std::isfinite(state->time) || state->time < 0.0) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_macro_state: time must be finite and "
+                    ">= 0 (got " +
+                        format_double(state->time) + ")");
+    }
+    if (!std::isfinite(state->dt) || !(state->dt > 0.0)) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_set_macro_state: dt must be positive and "
+                    "finite (got " +
+                        format_double(state->dt) + ")");
+    }
+    if (handle->config.case_selector == AL_MICRO_CASE_T0) {
+      if (state->temperature != 0.0) {
+        // The v1 refusal, unchanged: a non-zero temperature asks for the
+        // T-lambda/T-feedback cases, which a T0 handle does not implement.
+        // Ignoring it would be a wrong answer that looks plausible.
+        return refuse(
+            handle, AL_MICRO_ESTATE,
+            "alouette_micro_set_macro_state: a non-zero macro temperature "
+            "selects the T-lambda/T-feedback cases, which S0 refuses by design "
+            "(T0 only; docs/DESIGN_SLOTH_COUPLING_TEMPERATURE.md sections 4 "
+            "and 7)");
+      }
+    } else {
+      const alouette_micro_config& config = handle->config;
+      if (state->temperature == 0.0) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_set_macro_state: macro temperature is "
+                      "unset (zero); " +
+                          case_name(config.case_selector) +
+                          " requires a value inside the declared interval [" +
+                          format_double(config.t_min) + ", " +
+                          format_double(config.t_max) + "] K");
+      }
+      if (state->temperature < config.t_min ||
+          state->temperature > config.t_max) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_set_macro_state: the macro temperature " +
+                          format_double(state->temperature) +
+                          " K is outside the declared interval [" +
+                          format_double(config.t_min) + ", " +
+                          format_double(config.t_max) + "] K of " +
+                          case_name(config.case_selector) +
+                          "; there is no clamping and no extrapolation");
+      }
+      if (config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
+        const double rate =
+            clock_rate(config.arrhenius_a, config.t_ref, state->temperature);
+        const double delta_tau = config.clock_scale * rate * state->dt;
+        if (!std::isfinite(delta_tau) || !(delta_tau > 0.0)) {
+          return refuse(
+              handle, AL_MICRO_EINVAL,
+              "alouette_micro_set_macro_state: the effective increment "
+              "clock_scale * r(T) * dt is not positive and finite (got " +
+                  format_double(delta_tau) +
+                  "); an underflow to zero is refused, never silently "
+                  "accepted");
+        }
+        const long long substeps = effective_substeps(config, delta_tau);
+        if (substeps <= 0) {
+          return refuse(
+              handle, AL_MICRO_EINVAL,
+              "alouette_micro_set_macro_state: the effective substep ceiling "
+              "ceil(Delta_tau / h_tau_max) is not representable (Delta_tau = " +
+                  format_double(delta_tau) + ", h_tau_max = " +
+                  format_double(config.h_tau_max) + ")");
+        }
+        if (substeps > static_cast<long long>(config.n_sub_max)) {
+          return refuse(
+              handle, AL_MICRO_EINVAL,
+              "alouette_micro_set_macro_state: the effective substep count " +
+                  std::to_string(substeps) + " exceeds n_sub_max = " +
+                  std::to_string(config.n_sub_max) +
+                  " for Delta_tau = " + format_double(delta_tau) +
+                  "; request a smaller macro step (the resource cap is "
+                  "refused, never silently weakened)");
+        }
+      }
+    }
+    handle->macro = *state;
+    handle->has_macro = true;
+    return AL_MICRO_OK;
+  } catch (const std::exception& error) {
+    return refuse_internal(
+        handle, "alouette_micro_set_macro_state: ", error.what(),
+        "alouette_micro_set_macro_state: unexpected std::exception");
+  } catch (...) {
+    return refuse_internal(
+        handle,
+        "alouette_micro_set_macro_state: unexpected non-standard exception");
   }
-  handle->macro = *state;
-  handle->has_macro = true;
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_advance(alouette_micro* handle) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_advance: only AL_MICRO_PHASE_FIELD advances "
-                  "a phase field; the thermal kind has no phase field to "
-                  "advance (it is solved, not integrated)");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (!handle->has_macro) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_advance: no macro state; call "
-                  "alouette_micro_set_macro_state first");
-  }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_advance: the runtime is not usable (was MPI "
-                  "or the backend torn down behind the handle?)");
-  }
-  // The T0/T-lambda effective increment: the v1 expression, UNCHANGED. The
-  // archived T0 trajectory (FNV 0x4170ce4ef95557a7) and the manager's
-  // per-step memcmps depend on it, and the T-lambda matrix row requires that
-  // temperature never touches the clock or the substep schedule.
-  double delta_tau =
-      handle->config.clock_scale * handle->macro.dt;
-  if (handle->config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
-    // T-feedback: the effective clock rides on r(T) at the ACCEPTED macro
-    // temperature (the lagged, old-temperature coupling). The reference
-    // model's mobility is NOT scaled again: r multiplies the whole increment.
-    const double rate = clock_rate(handle->config.arrhenius_a,
-                                   handle->config.t_ref,
-                                   handle->macro.temperature);
-    delta_tau = handle->config.clock_scale * rate * handle->macro.dt;
-  }
-  if (!std::isfinite(delta_tau) || !(delta_tau > 0.0)) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_advance: clock_scale * dt is not positive "
-                  "and finite (got " +
-                      format_double(delta_tau) + ")");
-  }
-  int substeps = handle->config.n_sub;
-  if (handle->config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
-    // The substep policy follows the effective step. set_macro_state already
-    // validated the same count transactionally; the checks stay here so a
-    // cap violation can never reach the solver even if that contract drifts.
-    const long long needed = effective_substeps(handle->config, delta_tau);
-    if (needed <= 0) {
-      return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_advance: the effective substep ceiling "
-                    "ceil(Delta_tau / h_tau_max) is not representable "
-                    "(Delta_tau = " +
-                        format_double(delta_tau) + ", h_tau_max = " +
-                        format_double(handle->config.h_tau_max) + ")");
-    }
-    if (needed > static_cast<long long>(handle->config.n_sub_max)) {
-      return refuse(handle, AL_MICRO_EINVAL,
-                    "alouette_micro_advance: the effective substep count " +
-                        std::to_string(needed) + " exceeds n_sub_max = " +
-                        std::to_string(handle->config.n_sub_max) +
-                        " for Delta_tau = " + format_double(delta_tau) +
-                        "; request a smaller macro step (the resource cap is "
-                        "refused, never silently weakened)");
-    }
-    // needed <= n_sub_max and n_sub_max is an int: the cast cannot truncate.
-    substeps = static_cast<int>(needed);
-  }
   try {
-    // The case's effective increment, then the declared substep budget: one
-    // step() of dt = Delta_tau performs `substeps` updates of
-    // Delta_tau/substeps and advances the micro clock by Delta_tau. A naked
-    // advance() would bypass the clock and the substep policy.
-    handle->solver->set_dt(delta_tau);
-    handle->solver->set_substeps(substeps);
-    handle->solver->step();
+    if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_advance: only AL_MICRO_PHASE_FIELD "
+                    "advances a phase field; the thermal kind has no phase "
+                    "field to advance (it is solved, not integrated)");
+    }
+    if (!handle->has_macro) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_advance: no macro state; call "
+                    "alouette_micro_set_macro_state first");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_advance: the runtime is not usable (was "
+                    "MPI or the backend torn down behind the handle?)");
+    }
+    // The T0/T-lambda effective increment: the v1 expression, UNCHANGED. The
+    // archived T0 trajectory (FNV 0x4170ce4ef95557a7) and the manager's
+    // per-step memcmps depend on it, and the T-lambda matrix row requires that
+    // temperature never touches the clock or the substep schedule.
+    double delta_tau = handle->config.clock_scale * handle->macro.dt;
+    if (handle->config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
+      // T-feedback: the effective clock rides on r(T) at the ACCEPTED macro
+      // temperature (the lagged, old-temperature coupling). The reference
+      // model's mobility is NOT scaled again: r multiplies the whole increment.
+      const double rate = clock_rate(handle->config.arrhenius_a,
+                                     handle->config.t_ref,
+                                     handle->macro.temperature);
+      delta_tau = handle->config.clock_scale * rate * handle->macro.dt;
+    }
+    if (!std::isfinite(delta_tau) || !(delta_tau > 0.0)) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_advance: clock_scale * dt is not positive "
+                    "and finite (got " +
+                        format_double(delta_tau) + ")");
+    }
+    int substeps = handle->config.n_sub;
+    if (handle->config.case_selector == AL_MICRO_CASE_T_FEEDBACK) {
+      // The substep policy follows the effective step. set_macro_state already
+      // validated the same count transactionally; the checks stay here so a
+      // cap violation can never reach the solver even if that contract drifts.
+      const long long needed = effective_substeps(handle->config, delta_tau);
+      if (needed <= 0) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_advance: the effective substep ceiling "
+                      "ceil(Delta_tau / h_tau_max) is not representable "
+                      "(Delta_tau = " +
+                          format_double(delta_tau) + ", h_tau_max = " +
+                          format_double(handle->config.h_tau_max) + ")");
+      }
+      if (needed > static_cast<long long>(handle->config.n_sub_max)) {
+        return refuse(handle, AL_MICRO_EINVAL,
+                      "alouette_micro_advance: the effective substep count " +
+                          std::to_string(needed) + " exceeds n_sub_max = " +
+                          std::to_string(handle->config.n_sub_max) +
+                          " for Delta_tau = " + format_double(delta_tau) +
+                          "; request a smaller macro step (the resource cap is "
+                          "refused, never silently weakened)");
+      }
+      // needed <= n_sub_max and n_sub_max is an int: the cast cannot truncate.
+      substeps = static_cast<int>(needed);
+    }
+    try {
+      // The case's effective increment, then the declared substep budget: one
+      // step() of dt = Delta_tau performs `substeps` updates of
+      // Delta_tau/substeps and advances the micro clock by Delta_tau. A naked
+      // advance() would bypass the clock and the substep policy.
+      handle->solver->set_dt(delta_tau);
+      handle->solver->set_substeps(substeps);
+      handle->solver->step();
+    } catch (const std::exception& error) {
+      // A model refusal (the FissionGas Q = 0 guard, for example) arrives with
+      // the model's own message, including its SELF-comm "rank 0:" prefix.
+      handle->terminal = true;
+      record_error_noexcept(
+          handle, nullptr, error.what(),
+          "alouette_micro_advance: model refusal (message allocation failed)");
+      return AL_MICRO_ESTATE;
+    } catch (...) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_advance: a non-standard exception crossed the step");
+    }
+    return AL_MICRO_OK;
   } catch (const std::exception& error) {
-    // A model refusal (the FissionGas Q = 0 guard, for example) arrives with
-    // the model's own message, including its SELF-comm "rank 0:" prefix.
-    handle->last_error = error.what();
-    handle->terminal = true;
-    return AL_MICRO_ESTATE;
+    return refuse_internal(
+        handle, "alouette_micro_advance: ", error.what(),
+        "alouette_micro_advance: unexpected std::exception");
   } catch (...) {
     return refuse_internal(
-        handle,
-        "alouette_micro_advance: a non-standard exception crossed the step");
+        handle, "alouette_micro_advance: unexpected non-standard exception");
   }
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_tau(alouette_micro* handle, double* tau) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_tau: only AL_MICRO_PHASE_FIELD has a micro "
-                  "clock; the thermal kind is solved, not integrated, so it "
-                  "has no tau");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (tau == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_tau: the output must not be NULL");
+  try {
+    if (tau == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_tau: the output must not be NULL");
+    }
+    if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_tau: only AL_MICRO_PHASE_FIELD has a micro "
+                    "clock; the thermal kind is solved, not integrated, so it "
+                    "has no tau");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_tau: the runtime is not usable (was MPI or "
+                    "the backend torn down behind the handle?)");
+    }
+    // The ACTUAL solver clock: the readback the restart and the manager's
+    // per-point clock compare against, never a commanded accumulation. Once
+    // r(T) varies the two differ, which is why this export exists.
+    *tau = handle->solver->time();
+    return AL_MICRO_OK;
+  } catch (const std::exception& error) {
+    return refuse_internal(handle, "alouette_micro_tau: ", error.what(),
+                           "alouette_micro_tau: unexpected std::exception");
+  } catch (...) {
+    return refuse_internal(
+        handle, "alouette_micro_tau: unexpected non-standard exception");
   }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_tau: the runtime is not usable (was MPI or "
-                  "the backend torn down behind the handle?)");
-  }
-  // The ACTUAL solver clock: the readback the restart and the manager's
-  // per-point clock compare against, never a commanded accumulation. Once
-  // r(T) varies the two differ, which is why this export exists.
-  *tau = handle->solver->time();
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_solve(alouette_micro* handle) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_THERMAL) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_solve: only AL_MICRO_THERMAL has a steady "
-                  "cell problem; the phase-field response queries are the S2 "
-                  "scope");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_solve: the runtime is not usable (was MPI "
-                  "or the backend torn down behind the handle?)");
-  }
   try {
-    for (int j = 0; j < handle->d; ++j) {
-      std::array<double, 3> load{0.0, 0.0, 0.0};
-      load[static_cast<std::size_t>(j)] = 1.0;
-      handle->cell->set_applied_gradient(load);
-      if (!handle->cell->solve(kThermalSolveMaxIter, kThermalSolveEtaTol)) {
-        throw std::runtime_error(
-            "the fixed point did not converge within " +
-            std::to_string(kThermalSolveMaxIter) +
-            " iterations; the cached response would be wrong, so the handle "
-            "is terminal");
-      }
-      for (int i = 0; i < handle->d; ++i) {
-        handle->lambda_star[i * 3 + j] =
-            handle->cell->effective(i, j);
-      }
+    if (handle->config.kind != AL_MICRO_THERMAL) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_solve: only AL_MICRO_THERMAL has a steady "
+                    "cell problem; the phase-field response queries are the S2 "
+                    "scope");
     }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_solve: the runtime is not usable (was MPI "
+                    "or the backend torn down behind the handle?)");
+    }
+    try {
+      for (int j = 0; j < handle->d; ++j) {
+        std::array<double, 3> load{0.0, 0.0, 0.0};
+        load[static_cast<std::size_t>(j)] = 1.0;
+        handle->cell->set_applied_gradient(load);
+        if (!handle->cell->solve(kThermalSolveMaxIter, kThermalSolveEtaTol)) {
+          throw std::runtime_error(
+              "the fixed point did not converge within " +
+              std::to_string(kThermalSolveMaxIter) +
+              " iterations; the cached response would be wrong, so the handle "
+              "is terminal");
+        }
+        for (int i = 0; i < handle->d; ++i) {
+          handle->lambda_star[i * 3 + j] = handle->cell->effective(i, j);
+        }
+      }
+    } catch (const std::exception& error) {
+      handle->terminal = true;
+      handle->has_solution = false;
+      record_error_noexcept(handle, "alouette_micro_solve: ", error.what(),
+                            "alouette_micro_solve: cell solve failed");
+      return AL_MICRO_ERUNTIME;
+    } catch (...) {
+      handle->has_solution = false;
+      return refuse_internal(
+          handle,
+          "alouette_micro_solve: a non-standard exception crossed the cell "
+          "solve");
+    }
+    handle->has_solution = true;
+    return AL_MICRO_OK;
   } catch (const std::exception& error) {
-    handle->last_error = std::string("alouette_micro_solve: ") + error.what();
-    handle->terminal = true;
     handle->has_solution = false;
-    return AL_MICRO_ERUNTIME;
+    return refuse_internal(handle, "alouette_micro_solve: ", error.what(),
+                           "alouette_micro_solve: unexpected std::exception");
   } catch (...) {
+    handle->has_solution = false;
     return refuse_internal(
-        handle,
-        "alouette_micro_solve: a non-standard exception crossed the cell "
-        "solve");
+        handle, "alouette_micro_solve: unexpected non-standard exception");
   }
-  handle->has_solution = true;
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_effective(alouette_micro* handle, double* lambda_star) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_THERMAL) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_effective: only AL_MICRO_THERMAL has an "
-                  "effective conductivity");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (lambda_star == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_effective: the output must not be NULL");
-  }
-  if (!handle->has_solution) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_effective: no completed solve; call "
-                  "alouette_micro_solve first");
-  }
-  for (int i = 0; i < handle->d; ++i) {
-    for (int j = 0; j < handle->d; ++j) {
-      lambda_star[i * handle->d + j] = handle->lambda_star[i * 3 + j];
+  try {
+    if (lambda_star == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_effective: the output must not be NULL");
     }
+    if (handle->config.kind != AL_MICRO_THERMAL) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_effective: only AL_MICRO_THERMAL has an "
+                    "effective conductivity");
+    }
+    if (!handle->has_solution) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_effective: no completed solve; call "
+                    "alouette_micro_solve first");
+    }
+    for (int i = 0; i < handle->d; ++i) {
+      for (int j = 0; j < handle->d; ++j) {
+        lambda_star[i * handle->d + j] = handle->lambda_star[i * 3 + j];
+      }
+    }
+    return AL_MICRO_OK;
+  } catch (const std::exception& error) {
+    return refuse_internal(
+        handle, "alouette_micro_effective: ", error.what(),
+        "alouette_micro_effective: unexpected std::exception");
+  } catch (...) {
+    return refuse_internal(
+        handle, "alouette_micro_effective: unexpected non-standard exception");
   }
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_flux(alouette_micro* handle, double* flux) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_THERMAL) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_flux: only AL_MICRO_THERMAL has a mean "
-                  "current");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (flux == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_flux: the output must not be NULL");
-  }
-  if (!handle->has_solution) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_flux: no completed solve; call "
-                  "alouette_micro_solve first");
-  }
-  if (!handle->has_macro) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_flux: no macro state; call "
-                  "alouette_micro_set_macro_state first");
-  }
-  for (int i = 0; i < handle->d; ++i) {
-    double sum = 0.0;
-    for (int j = 0; j < handle->d; ++j) {
-      sum += handle->lambda_star[i * 3 + j] *
-             handle->macro.gradient[j];
+  try {
+    if (flux == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_flux: the output must not be NULL");
     }
-    flux[i] = sum;
+    if (handle->config.kind != AL_MICRO_THERMAL) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_flux: only AL_MICRO_THERMAL has a mean "
+                    "current");
+    }
+    if (!handle->has_solution) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_flux: no completed solve; call "
+                    "alouette_micro_solve first");
+    }
+    if (!handle->has_macro) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_flux: no macro state; call "
+                    "alouette_micro_set_macro_state first");
+    }
+    for (int i = 0; i < handle->d; ++i) {
+      double sum = 0.0;
+      for (int j = 0; j < handle->d; ++j) {
+        sum += handle->lambda_star[i * 3 + j] * handle->macro.gradient[j];
+      }
+      flux[i] = sum;
+    }
+    return AL_MICRO_OK;
+  } catch (const std::exception& error) {
+    return refuse_internal(handle, "alouette_micro_flux: ", error.what(),
+                           "alouette_micro_flux: unexpected std::exception");
+  } catch (...) {
+    return refuse_internal(
+        handle, "alouette_micro_flux: unexpected non-standard exception");
   }
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_exchange(alouette_micro* handle, double* exchange) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (exchange == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_exchange: the output must not be NULL");
+  if (handle->terminal) {
+    return AL_MICRO_ESTATE;
   }
-  // Lane F scope. No reservoir term exists in S0, so the output is NOT
-  // touched: a fabricated zero would be indistinguishable from a converged
-  // "no exchange".
-  return refuse(handle, AL_MICRO_ESTATE,
-                "alouette_micro_exchange: the Lane F reservoir exchange is S4 "
-                "scope; S0 implements no reservoir term, so the stored "
-                "chemical potentials drive nothing");
+  try {
+    if (exchange == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_exchange: the output must not be NULL");
+    }
+    // Lane F scope. No reservoir term exists in S0, so the output is NOT
+    // touched: a fabricated zero would be indistinguishable from a converged
+    // "no exchange".
+    return refuse(handle, AL_MICRO_ESTATE,
+                  "alouette_micro_exchange: the Lane F reservoir exchange is S4 "
+                  "scope; S0 implements no reservoir term, so the stored "
+                  "chemical potentials drive nothing");
+  } catch (const std::exception& error) {
+    return refuse_internal(
+        handle, "alouette_micro_exchange: ", error.what(),
+        "alouette_micro_exchange: unexpected std::exception");
+  } catch (...) {
+    return refuse_internal(
+        handle, "alouette_micro_exchange: unexpected non-standard exception");
+  }
 }
 
 int alouette_micro_field(alouette_micro* handle, const char* name, double* data,
@@ -1458,66 +1700,76 @@ int alouette_micro_field(alouette_micro* handle, const char* name, double* data,
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_field: only AL_MICRO_PHASE_FIELD carries "
-                  "fields (the thermal kind has an effective response, not a "
-                  "state)");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (name == nullptr || data == nullptr || dims == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_field: name, data and dims must not be NULL");
-  }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_field: the runtime is not usable (was MPI "
-                  "or the backend torn down behind the handle?)");
-  }
-  alouette::StabilizedSemiImplicit& solver = *handle->solver;
-  const int n_fields = solver.n_fields();
-  int index = 0;
-  if (parse_evolved_name(name, n_fields, &index)) {
-    export_c_order(solver.field(index), data, dims);
-    return AL_MICRO_OK;
-  }
-
-  // A derived field is COLLECTIVE on the model's communicator (the FissionGas
-  // contract), which is the handle's communicator: MPI_COMM_SELF for S0.
-  alouette::ConstFields view;
-  view.reserve(static_cast<std::size_t>(n_fields));
-  for (int a = 0; a < n_fields; ++a) {
-    view.emplace_back(solver.field(a));
-  }
-  const alouette::Field<double>& sample = solver.field(0);
-  alouette::Field<double> derived("alouette_micro_derived",
-                                  sample.extent(0), sample.extent(1),
-                                  sample.extent(2));
-  bool provided = false;
   try {
-    provided = handle->model->derived_field(name, view, derived);
+    if (name == nullptr || data == nullptr || dims == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_field: name, data and dims must not be "
+                    "NULL");
+    }
+    if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_field: only AL_MICRO_PHASE_FIELD carries "
+                    "fields (the thermal kind has an effective response, not a "
+                    "state)");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_field: the runtime is not usable (was MPI "
+                    "or the backend torn down behind the handle?)");
+    }
+    alouette::StabilizedSemiImplicit& solver = *handle->solver;
+    const int n_fields = solver.n_fields();
+    int index = 0;
+    if (parse_evolved_name(name, n_fields, &index)) {
+      export_c_order(solver.field(index), data, dims);
+      return AL_MICRO_OK;
+    }
+
+    // A derived field is COLLECTIVE on the model's communicator (the FissionGas
+    // contract), which is the handle's communicator: MPI_COMM_SELF for S0.
+    alouette::ConstFields view;
+    view.reserve(static_cast<std::size_t>(n_fields));
+    for (int a = 0; a < n_fields; ++a) {
+      view.emplace_back(solver.field(a));
+    }
+    const alouette::Field<double>& sample = solver.field(0);
+    alouette::Field<double> derived("alouette_micro_derived",
+                                    sample.extent(0), sample.extent(1),
+                                    sample.extent(2));
+    bool provided = false;
+    try {
+      provided = handle->model->derived_field(name, view, derived);
+    } catch (const std::exception& error) {
+      record_error_noexcept(
+          handle, "alouette_micro_field: the model refused the derived field: ",
+          error.what(),
+          "alouette_micro_field: the model refused the derived field");
+      return AL_MICRO_ESTATE;
+    } catch (...) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_field: a non-standard exception crossed the derived "
+          "field");
+    }
+    if (!provided) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_field: unknown field name '" +
+                        std::string(name) +
+                        "': not an evolved field (`u<i>`) and the model "
+                        "answers no derived field by that name");
+    }
+    export_c_order(derived, data, dims);
+    return AL_MICRO_OK;
   } catch (const std::exception& error) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  std::string("alouette_micro_field: the model refused the "
-                              "derived field: ") +
-                      error.what());
+    return refuse_internal(handle, "alouette_micro_field: ", error.what(),
+                           "alouette_micro_field: unexpected std::exception");
   } catch (...) {
     return refuse_internal(
-        handle,
-        "alouette_micro_field: a non-standard exception crossed the derived "
-        "field");
+        handle, "alouette_micro_field: unexpected non-standard exception");
   }
-  if (!provided) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_field: unknown field name '" +
-                      std::string(name) +
-                      "': not an evolved field (`u<i>`) and the model answers "
-                      "no derived field by that name");
-  }
-  export_c_order(derived, data, dims);
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_property_field(alouette_micro* handle, double* data,
@@ -1526,218 +1778,268 @@ int alouette_micro_property_field(alouette_micro* handle, double* data,
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  const int case_id = handle->config.case_selector;
-  if (!is_temperature_case(case_id)) {
-    // A T0 or Lane F handle keeps its own threshold mechanism: this query does
-    // not replace it, and serving one here would silently move that
-    // fingerprint.
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_property_field: the property query is the "
-                  "temperature cases' surface; this handle is " +
-                      case_name(case_id) +
-                      " and keeps its own threshold map (the T0 fingerprint "
-                      "does not move)");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (data == nullptr || dims == nullptr || band_voxels == nullptr ||
-      fallback_voxels == nullptr) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_property_field: data, dims, band_voxels and "
-                  "fallback_voxels must not be NULL");
-  }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_property_field: the runtime is not usable "
-                  "(was MPI or the backend torn down behind the handle?)");
-  }
-  if (!handle->has_macro) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_property_field: no macro state; call "
-                  "alouette_micro_set_macro_state first (its accepted "
-                  "temperature is the law's only input)");
-  }
-  const alouette_micro_config& config = handle->config;
-  // The phase values come from THIS handle's law at the ACCEPTED macro
-  // temperature. The caller never supplies them: a second transcription of the
-  // law on the caller's side is the mirror bug class this query exists to
-  // avoid.
-  const double temperature = handle->macro.temperature;
-  const double lambda_1 =
-      law_value(config.lambda_1_ref, config.b_1, config.t_ref, temperature);
-  const double lambda_2 =
-      law_value(config.lambda_2_ref, config.b_2, config.t_ref, temperature);
-  if (!std::isfinite(lambda_1) || !(lambda_1 > 0.0) ||
-      !std::isfinite(lambda_2) || !(lambda_2 > 0.0)) {
-    // set_macro_state validated the full declared interval, so reaching this
-    // is a library defect, not a caller error: name it as one and stop.
-    return refuse_internal(
-        handle,
-        "alouette_micro_property_field: the phase conductivities at T = " +
-            format_double(temperature) +
-            " are not finite and positive (" + format_double(lambda_1) + ", " +
-            format_double(lambda_2) +
-            "); set_macro_state validated the declared interval, so this is an "
-            "internal defect");
-  }
-  if (!handle->property_map) {
-    // LAZY: a T0 handle never builds a second FFT backend. The pair was
-    // validated at create (c2 > c1), so a construction throw is an internal
-    // defect, not a caller refusal.
-    try {
-      handle->property_map = std::make_unique<
-          alouette::homogenization::composite::PhaseFieldMap>(
-          handle->solver->grid(), handle->mpi_comm, config.coexistence[0],
-          config.coexistence[1]);
-    } catch (const std::exception& error) {
+  try {
+    if (data == nullptr || dims == nullptr || band_voxels == nullptr ||
+        fallback_voxels == nullptr) {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_property_field: data, dims, band_voxels "
+                    "and fallback_voxels must not be NULL");
+    }
+    const int case_id = handle->config.case_selector;
+    if (!is_temperature_case(case_id)) {
+      // A T0 or Lane F handle keeps its own threshold mechanism: this query
+      // does not replace it, and serving one here would silently move that
+      // fingerprint.
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_property_field: the property query is the "
+                    "temperature cases' surface; this handle is " +
+                        case_name(case_id) +
+                        " and keeps its own threshold map (the T0 fingerprint "
+                        "does not move)");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_property_field: the runtime is not usable "
+                    "(was MPI or the backend torn down behind the handle?)");
+    }
+    if (!handle->has_macro) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_property_field: no macro state; call "
+                    "alouette_micro_set_macro_state first (its accepted "
+                    "temperature is the law's only input)");
+    }
+    const alouette_micro_config& config = handle->config;
+    // The phase values come from THIS handle's law at the ACCEPTED macro
+    // temperature. The caller never supplies them: a second transcription of
+    // the law on the caller's side is the mirror bug class this query exists to
+    // avoid.
+    const double temperature = handle->macro.temperature;
+    const double lambda_1 =
+        law_value(config.lambda_1_ref, config.b_1, config.t_ref, temperature);
+    const double lambda_2 =
+        law_value(config.lambda_2_ref, config.b_2, config.t_ref, temperature);
+    if (!std::isfinite(lambda_1) || !(lambda_1 > 0.0) ||
+        !std::isfinite(lambda_2) || !(lambda_2 > 0.0)) {
+      // set_macro_state validated the full declared interval, so reaching this
+      // is a library defect, not a caller error: name it as one and stop.
       return refuse_internal(
           handle,
-          std::string("alouette_micro_property_field: the property map "
-                      "construction failed: ") +
-              error.what());
+          "alouette_micro_property_field: the phase conductivities at T = " +
+              format_double(temperature) +
+              " are not finite and positive (" + format_double(lambda_1) +
+              ", " + format_double(lambda_2) +
+              "); set_macro_state validated the declared interval, so this is "
+              "an internal defect");
+    }
+    if (!handle->property_map) {
+      // LAZY: a T0 handle never builds a second FFT backend. The pair was
+      // validated at create (c2 > c1), so a construction throw is an internal
+      // defect, not a caller refusal.
+      try {
+        handle->property_map = std::make_unique<
+            alouette::homogenization::composite::PhaseFieldMap>(
+            handle->solver->grid(), handle->mpi_comm, config.coexistence[0],
+            config.coexistence[1]);
+      } catch (const std::exception& error) {
+        return refuse_internal(
+            handle,
+            "alouette_micro_property_field: the property map construction "
+            "failed: ",
+            error.what(),
+            "alouette_micro_property_field: the property map construction "
+            "failed");
+      } catch (...) {
+        return refuse_internal(
+            handle,
+            "alouette_micro_property_field: a non-standard exception crossed "
+            "the property map construction");
+      }
+    }
+    // `spinodal_ch`'s field 0 IS the conserved phi (no non-conserved fields),
+    // and the temperature cases are validated to that model at create.
+    std::unique_ptr<alouette::Field<double>> property;
+    try {
+      const alouette::homogenization::composite::InterfaceGeometry geometry =
+          handle->property_map->compute(handle->solver->field(0));
+      const alouette::homogenization::composite::ScalarMap map =
+          static_cast<alouette::homogenization::composite::ScalarMap>(
+              config.map_id);
+      property = std::make_unique<alouette::Field<double>>(
+          handle->property_map->scalar_property(geometry, map, lambda_1,
+                                                lambda_2));
+      // The M6 monitors are GLOBAL (the map reduces them): transfer them as
+      // they are, never recomputed here.
+      *band_voxels = static_cast<long long>(geometry.band_voxels);
+      *fallback_voxels = static_cast<long long>(geometry.fallback_voxels);
+    } catch (const std::exception& error) {
+      // The evolved field failed the map's own coordinated validations. Mirror
+      // the advance model-exception path: the caller-supplied state produced
+      // it, and the handle may now hold a state the query cannot serve.
+      handle->terminal = true;
+      record_error_noexcept(
+          handle,
+          "alouette_micro_property_field: the property map refused the evolved "
+          "field: ",
+          error.what(),
+          "alouette_micro_property_field: the property map refused the evolved "
+          "field");
+      return AL_MICRO_ESTATE;
     } catch (...) {
       return refuse_internal(
           handle,
           "alouette_micro_property_field: a non-standard exception crossed the "
-          "property map construction");
+          "property map");
     }
-  }
-  // `spinodal_ch`'s field 0 IS the conserved phi (no non-conserved fields),
-  // and the temperature cases are validated to that model at create.
-  std::unique_ptr<alouette::Field<double>> property;
-  try {
-    const alouette::homogenization::composite::InterfaceGeometry geometry =
-        handle->property_map->compute(handle->solver->field(0));
-    const alouette::homogenization::composite::ScalarMap map =
-        static_cast<alouette::homogenization::composite::ScalarMap>(
-            config.map_id);
-    property = std::make_unique<alouette::Field<double>>(
-        handle->property_map->scalar_property(geometry, map, lambda_1,
-                                              lambda_2));
-    // The M6 monitors are GLOBAL (the map reduces them): transfer them as they
-    // are, never recomputed here.
-    *band_voxels = static_cast<long long>(geometry.band_voxels);
-    *fallback_voxels = static_cast<long long>(geometry.fallback_voxels);
+    try {
+      export_c_order(*property, data, dims);
+    } catch (const std::exception& error) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_property_field: exporting the local slab failed: ",
+          error.what(),
+          "alouette_micro_property_field: exporting the local slab failed");
+    } catch (...) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_property_field: a non-standard exception crossed the "
+          "slab export");
+    }
+    return AL_MICRO_OK;
   } catch (const std::exception& error) {
-    // The evolved field failed the map's own coordinated validations. Mirror
-    // the advance model-exception path: the caller-supplied state produced it,
-    // and the handle may now hold a state the query cannot serve.
-    handle->last_error =
-        std::string("alouette_micro_property_field: the property map refused "
-                    "the evolved field: ") +
-        error.what();
-    handle->terminal = true;
-    return AL_MICRO_ESTATE;
+    return refuse_internal(
+        handle, "alouette_micro_property_field: ", error.what(),
+        "alouette_micro_property_field: unexpected std::exception");
   } catch (...) {
     return refuse_internal(
         handle,
-        "alouette_micro_property_field: a non-standard exception crossed the "
-        "property map");
+        "alouette_micro_property_field: unexpected non-standard exception");
   }
-  try {
-    export_c_order(*property, data, dims);
-  } catch (const std::exception& error) {
-    return refuse_internal(
-        handle, std::string("alouette_micro_property_field: exporting the "
-                            "local slab failed: ") +
-                    error.what());
-  } catch (...) {
-    return refuse_internal(
-        handle,
-        "alouette_micro_property_field: a non-standard exception crossed the "
-        "slab export");
-  }
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_save(alouette_micro* handle, const char* path) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_save: the thermal kind has no checkpoint in "
-                  "S0; the solver checkpoint is the phase-field path");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (path == nullptr || path[0] == '\0') {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_save: path must not be NULL or empty");
-  }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_save: the runtime is not usable");
-  }
   try {
-    handle->solver->save_checkpoint(path);
+    if (path == nullptr || path[0] == '\0') {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_save: path must not be NULL or empty");
+    }
+    if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_save: the thermal kind has no checkpoint "
+                    "in S0; the solver checkpoint is the phase-field path");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_save: the runtime is not usable");
+    }
+    try {
+      handle->solver->save_checkpoint(path);
+    } catch (const std::exception& error) {
+      record_error_noexcept(handle, "alouette_micro_save: ", error.what(),
+                            "alouette_micro_save: checkpoint write failed");
+      return AL_MICRO_ERUNTIME;
+    } catch (...) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_save: a non-standard exception crossed the "
+          "checkpoint write");
+    }
+    return AL_MICRO_OK;
   } catch (const std::exception& error) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  std::string("alouette_micro_save: ") + error.what());
+    return refuse_internal(handle, "alouette_micro_save: ", error.what(),
+                           "alouette_micro_save: unexpected std::exception");
   } catch (...) {
     return refuse_internal(
-        handle,
-        "alouette_micro_save: a non-standard exception crossed the checkpoint "
-        "write");
+        handle, "alouette_micro_save: unexpected non-standard exception");
   }
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_load(alouette_micro* handle, const char* path) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
-    return refuse(handle, AL_MICRO_ESTATE,
-                  "alouette_micro_load: the thermal kind has no checkpoint in "
-                  "S0; the solver checkpoint is the phase-field path");
-  }
   if (handle->terminal) {
     return AL_MICRO_ESTATE;
   }
-  if (path == nullptr || path[0] == '\0') {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  "alouette_micro_load: path must not be NULL or empty");
-  }
-  if (!alouette::Runtime::usable()) {
-    return refuse(handle, AL_MICRO_ERUNTIME,
-                  "alouette_micro_load: the runtime is not usable");
-  }
   try {
-    // The solver's restore is transactional: a rejected file leaves the live
-    // fields byte-identical, so a refused load does not make the handle
-    // terminal.
-    // ABI v2 assigns its effective dt/substeps on EVERY advance. A fresh
-    // handle has a placeholder dt, not a requested continuation schedule.
-    // Preserve that frozen contract with a narrow timestep-only permission;
-    // physics, scheme/filter, history and legacy-verification guards stay on.
-    alouette::CheckpointRestartOptions options;
-    options.allow_timestep_change = true;
-    handle->solver->load_checkpoint(path, options);
+    if (path == nullptr || path[0] == '\0') {
+      return refuse(handle, AL_MICRO_EINVAL,
+                    "alouette_micro_load: path must not be NULL or empty");
+    }
+    if (handle->config.kind != AL_MICRO_PHASE_FIELD) {
+      return refuse(handle, AL_MICRO_ESTATE,
+                    "alouette_micro_load: the thermal kind has no checkpoint "
+                    "in S0; the solver checkpoint is the phase-field path");
+    }
+    if (!alouette::Runtime::usable()) {
+      return refuse(handle, AL_MICRO_ERUNTIME,
+                    "alouette_micro_load: the runtime is not usable");
+    }
+    try {
+      // The solver's restore is transactional: a rejected file leaves the live
+      // fields byte-identical, so a refused load does not make the handle
+      // terminal.
+      // ABI v2 assigns its effective dt/substeps on EVERY advance. A fresh
+      // handle has a placeholder dt, not a requested continuation schedule.
+      // Preserve that frozen contract with a narrow timestep-only permission;
+      // physics, scheme/filter, history and legacy-verification guards stay on.
+      alouette::CheckpointRestartOptions options;
+      options.allow_timestep_change = true;
+      handle->solver->load_checkpoint(path, options);
+    } catch (const std::exception& error) {
+      record_error_noexcept(
+          handle,
+          "alouette_micro_load: the checkpoint file was refused: ",
+          error.what(),
+          "alouette_micro_load: the checkpoint file was refused");
+      return AL_MICRO_EINVAL;
+    } catch (...) {
+      return refuse_internal(
+          handle,
+          "alouette_micro_load: a non-standard exception crossed the "
+          "checkpoint read");
+    }
+    return AL_MICRO_OK;
   } catch (const std::exception& error) {
-    return refuse(handle, AL_MICRO_EINVAL,
-                  std::string("alouette_micro_load: the checkpoint file was "
-                              "refused: ") +
-                      error.what());
+    return refuse_internal(handle, "alouette_micro_load: ", error.what(),
+                           "alouette_micro_load: unexpected std::exception");
   } catch (...) {
     return refuse_internal(
-        handle,
-        "alouette_micro_load: a non-standard exception crossed the checkpoint "
-        "read");
+        handle, "alouette_micro_load: unexpected non-standard exception");
   }
-  return AL_MICRO_OK;
 }
 
 int alouette_micro_last_error(alouette_micro* handle, char* err, int err_len) {
   if (handle == nullptr) {
     return AL_MICRO_EINVAL;
   }
-  if (err != nullptr && err_len > 0) {
-    write_c_string(err, err_len, handle->last_error);
+  try {
+    if (err != nullptr && err_len > 0) {
+      if (handle->fallback_last_error != nullptr) {
+        write_c_string(err, err_len, handle->fallback_last_error);
+      } else {
+        write_c_string(err, err_len, handle->last_error);
+      }
+    }
+    return AL_MICRO_OK;
+  } catch (const std::exception&) {
+    write_c_string(err, err_len,
+                   "alouette_micro_last_error: unexpected std::exception");
+    return AL_MICRO_EINTERNAL;
+  } catch (...) {
+    write_c_string(
+        err, err_len,
+        "alouette_micro_last_error: unexpected non-standard exception");
+    return AL_MICRO_EINTERNAL;
   }
-  return AL_MICRO_OK;
 }
 
 void alouette_micro_destroy(alouette_micro* handle) {
@@ -1747,7 +2049,11 @@ void alouette_micro_destroy(alouette_micro* handle) {
   if (g_live_handles > 0) {
     --g_live_handles;
   }
-  delete handle;
+  try {
+    delete handle;
+  } catch (const std::exception&) {
+  } catch (...) {
+  }
 }
 
 const char* alouette_micro_version(void) {

@@ -388,6 +388,10 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
     throw std::invalid_argument(collective_failure(local[1] == 0.0, reason, comm_));
   }
   const double norm2 = global[0];
+  if (!std::isfinite(norm2)) {
+    reset();
+    throw std::runtime_error("Anderson::step: non-finite residual norm");
+  }
 
   // Circular history: advance to the next physical slot and overwrite it.
   // When the history is full this is the oldest entry, so nothing is shifted,

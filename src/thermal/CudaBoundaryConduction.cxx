@@ -8,6 +8,7 @@
 #include "CudaBoundaryConduction.h"
 #include "alouette/core/Collective.h"
 
+#include <algorithm>
 #include <cmath>
 #include <mpi.h>
 #include <stdexcept>
@@ -83,6 +84,14 @@ CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
       throw std::invalid_argument("expected positive cap and atol and nonnegative finite rtol");
     if (!FieldOps::finite(source)) throw std::invalid_argument("nonfinite volumetric source");
   });
+  if (grid_.size() > 1) {
+    const double local[3] = {static_cast<double>(cap), rtol, atol};
+    double lo[3], hi[3];
+    MPI_Allreduce(local, lo, 3, MPI_DOUBLE, MPI_MIN, comm(grid_));
+    MPI_Allreduce(local, hi, 3, MPI_DOUBLE, MPI_MAX, comm(grid_));
+    if (!std::equal(lo, lo + 3, hi))
+      throw std::invalid_argument("CudaBoundaryConduction: solver controls differ across ranks");
+  }
   stencil_.rhs(source, rhs_);
   stencil_.apply(lift_, ap_);
   FieldOps::axpy(rhs_, -1.0, ap_);

@@ -196,6 +196,7 @@ target_sources(alouette_core PRIVATE ${registry_outputs})
 set(ALOUETTE_TEST6_H "${CMAKE_CURRENT_BINARY_DIR}/generated/pore_test6_generated.h")
 add_custom_command(
   OUTPUT "${ALOUETTE_TEST6_H}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
           "${CMAKE_SOURCE_DIR}/tools/codegen_pore_test6.py" "${ALOUETTE_TEST6_H}"
   DEPENDS "${CMAKE_SOURCE_DIR}/tools/codegen_pore_test6.py"

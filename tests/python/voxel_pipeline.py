@@ -929,6 +929,25 @@ def run_contract():
             check_rel(label + " lambda*[{0}][{0}]".format(axis),
                       float(cell.effective(axis, axis)), reference,
                       LAMINATE_REL_TOL)
+    # Verify set_gradient honours non-contiguous / Fortran-order arrays rather
+    # than memcpying raw unstrided bytes.
+    local_shape = (NZ, NY // _np, NX)
+    c_ref = np.arange(int(np.prod(local_shape)),
+                      dtype=np.float64).reshape(local_shape)
+    f_arr = np.asfortranarray(c_ref)
+    check(not f_arr.flags["C_CONTIGUOUS"] and f_arr.flags["F_CONTIGUOUS"],
+          "set_gradient Fortran-order probe is F-contiguous, not C-contiguous")
+    cell.set_gradient(0, f_arr)
+    check(np.array_equal(cell.gradient_snapshot(0), f_arr),
+          "set_gradient copies Fortran-order array values accurately")
+    nc_base = np.zeros((NZ, NY // _np, NX + 1), dtype=np.float64)
+    nc_arr = nc_base[:, :, :NX]
+    nc_arr[...] = c_ref + 0.5
+    check(not nc_arr.flags["C_CONTIGUOUS"] and not nc_arr.flags["F_CONTIGUOUS"],
+          "set_gradient strided probe is non-contiguous")
+    cell.set_gradient(1, nc_arr)
+    check(np.array_equal(cell.gradient_snapshot(1), nc_arr),
+          "set_gradient copies strided non-contiguous array values accurately")
     # The summary (finish) runs in main, AFTER the final collective
     # finalize(), so its verdict covers every check including that one.
 

@@ -6,6 +6,6 @@
   "phase": "M*(diff(W,f)-diff(h,f)*rs*T*(psi-eq))",
   "history": "xi*rsl*diff(h,f)",
   "theta": "1.5*z*rv/T+psi*s*rv/(k*R*T)",
-  "rho": "h*rsl+(1-h)*rv+(psi-eq)*rv/R*(1-h+h/k)",
+  "rho": "s*rsl+z*rv+(psi-eq)*rv/R*(z+s/k)",
   "harmonic": "2*a*b/(a+b)"
 }

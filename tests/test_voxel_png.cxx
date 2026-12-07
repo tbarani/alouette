@@ -781,6 +781,123 @@ int check_gray_is_id(const std::string& dir) {
   return fails;
 }
 
+/// Compute the PNG / IEEE 802.3 CRC-32 checksum over `length` bytes.
+/// \param data Pointer to the chunk type followed by chunk payload.
+/// \param length Number of bytes in `type || data`.
+/// \return The 32-bit CRC checksum.
+std::uint32_t png_crc32(const unsigned char* data, std::size_t length) {
+  std::uint32_t crc = 0xFFFFFFFFu;
+  for (std::size_t i = 0; i < length; ++i) {
+    crc ^= static_cast<std::uint32_t>(data[i]);
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc & 1u) != 0u ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    }
+  }
+  return crc ^ 0xFFFFFFFFu;
+}
+
+/// Append a 32-bit unsigned integer in big-endian byte order.
+/// \param out Destination byte buffer.
+/// \param value Value to encode.
+void append_be32(std::vector<unsigned char>& out, std::uint32_t value) {
+  out.push_back(static_cast<unsigned char>((value >> 24) & 0xFFu));
+  out.push_back(static_cast<unsigned char>((value >> 16) & 0xFFu));
+  out.push_back(static_cast<unsigned char>((value >> 8) & 0xFFu));
+  out.push_back(static_cast<unsigned char>(value & 0xFFu));
+}
+
+/// Append one PNG chunk (length, type, data, and IEEE CRC-32).
+/// \param out Destination byte buffer.
+/// \param type Four-character chunk type.
+/// \param data Chunk payload bytes.
+void append_png_chunk(std::vector<unsigned char>& out, const char (&type)[5],
+                      const std::vector<unsigned char>& data) {
+  append_be32(out, static_cast<std::uint32_t>(data.size()));
+  const std::size_t crc_start = out.size();
+  for (std::size_t i = 0; i < 4; ++i) {
+    out.push_back(static_cast<unsigned char>(type[i]));
+  }
+  out.insert(out.end(), data.begin(), data.end());
+  const std::uint32_t crc =
+      png_crc32(out.data() + crc_start, out.size() - crc_start);
+  append_be32(out, crc);
+}
+
+/// RAII guard that removes a temporary file on scope exit.
+struct TempFileGuard {
+  std::string path;  ///< File path to remove.
+  ~TempFileGuard() {
+    if (!path.empty()) {
+      std::remove(path.c_str());
+    }
+  }
+};
+
+/// Verify that a tiny valid-CRC PNG claiming 100000x100000 grayscale pixels
+/// triggers the inflated-size guard immediately (`std::runtime_error`)
+/// without attempting a multi-gigabyte allocation.
+/// \return 0 when refused as `std::runtime_error` naming the size limit, 1 else.
+int check_ihdr_oom_bomb_refusal() {
+  const std::string path = "test_voxel_png_oom_bomb.png";
+  TempFileGuard cleanup{path};
+
+  std::vector<unsigned char> png = {0x89u, 0x50u, 0x4Eu, 0x47u,
+                                    0x0Du, 0x0Au, 0x1Au, 0x0Au};
+  std::vector<unsigned char> ihdr;
+  ihdr.reserve(13);
+  append_be32(ihdr, 100000u);  // width
+  append_be32(ihdr, 100000u);  // height
+  ihdr.push_back(8u);          // bit depth 8
+  ihdr.push_back(0u);          // color type 0 (grayscale)
+  ihdr.push_back(0u);          // compression 0
+  ihdr.push_back(0u);          // filter 0
+  ihdr.push_back(0u);          // interlace 0
+  append_png_chunk(png, "IHDR", ihdr);
+  append_png_chunk(png, "IDAT", {0x78u, 0x9Cu});
+  append_png_chunk(png, "IEND", {});
+
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    for (const unsigned char byte : png) {
+      out.put(static_cast<char>(byte));
+    }
+    out.flush();
+    if (!out) {
+      std::printf("  REFUSED %-57s FAIL\n",
+                  "crafted 100000x100000 IHDR OOM bomb");
+      std::printf("            could not write temporary fixture %s\n",
+                  path.c_str());
+      return 1;
+    }
+  }
+
+  bool threw_runtime_error = false;
+  std::string message;
+  try {
+    (void)alouette::voxel::read_png_gray(path);
+  } catch (const std::runtime_error& e) {
+    threw_runtime_error = true;
+    message = e.what();
+  } catch (const std::exception& e) {
+    message = e.what();
+  }
+
+  std::string stripped = message;
+  strip_path(stripped, path);
+  const bool named =
+      stripped.find("inflated") != std::string::npos &&
+      stripped.find("maximum") != std::string::npos;
+  const bool ok = threw_runtime_error && named;
+  std::printf("  REFUSED %-57s %s\n",
+              "crafted 100000x100000 IHDR OOM bomb (valid CRCs)",
+              ok ? "ok" : "FAIL");
+  std::printf("            runtime_error=%s reason=%s message=\"%s\"\n",
+              threw_runtime_error ? "yes" : "no",
+              named ? "named" : "NOT NAMED",
+              message.empty() ? "(the file was ACCEPTED)" : message.c_str());
+  return ok ? 0 : 1;
+}
+
 /// The nine malformed fixtures: each must be refused, with the reason named.
 /// \param dir The fixture directory.
 /// \return Number of failed checks.
@@ -826,6 +943,7 @@ int check_refusals(const std::string& dir) {
                            dir + "/generate.py",
                            "a non-PNG file (the signature is checked first)",
                            {"signature", "not a PNG"});
+  fails += check_ihdr_oom_bomb_refusal();
   return fails;
 }
 

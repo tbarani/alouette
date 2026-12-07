@@ -56,10 +56,19 @@ struct GeometryPass {
         fraction = v > mid ? 1.0 : 0.0;
       } else {
         fraction = (v - lo) / width;
-        x = a / norm; y = b / norm; z = c / norm;
-        if (!(fraction > 0.0 && fraction < 1.0) ||
-            !(Kokkos::abs(x*x + y*y + z*z - 1.0) <= tolerance))
+        if (!Kokkos::isfinite(fraction)) {
           ++count[2];
+        } else if (fraction <= 0.0) {
+          fraction = 0.0;
+          x = 0.0; y = 0.0; z = 0.0;
+        } else if (fraction >= 1.0) {
+          fraction = 1.0;
+          x = 0.0; y = 0.0; z = 0.0;
+        } else {
+          x = a / norm; y = b / norm; z = c / norm;
+          if (!(Kokkos::abs(x*x + y*y + z*z - 1.0) <= tolerance))
+            ++count[2];
+        }
       }
     }
     f(i) = fraction; nx(i) = x; ny(i) = y; nz(i) = z;
@@ -470,27 +479,39 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
             fraction = (value > midpoint) ? 1.0 : 0.0;
           } else {
             fraction = (value - c1_) / width;
-            if (!(fraction > 0.0 && fraction < 1.0)) {
+            if (!std::isfinite(fraction)) {
               throw std::runtime_error(
                   "PhaseFieldMap::compute: phi(" + std::to_string(i) + ", " +
                   std::to_string(j) + ", " + std::to_string(k) +
                   ") is inside the band but its lever fraction is " +
                   std::to_string(fraction) +
-                  " (outside (0, 1)): the band definition and the coexistence "
+                  " (not finite): the band definition and the coexistence "
                   "pair are inconsistent -- a construction bug, refused");
             }
-            nx = gx / magnitude;
-            ny = gy / magnitude;
-            nz = gz / magnitude;
-            const double norm2 = nx * nx + ny * ny + nz * nz;
-            if (!(std::abs(norm2 - 1.0) <= kUnitNormalTolerance)) {
-              throw std::runtime_error(
-                  "PhaseFieldMap::compute: the normal at (" +
-                  std::to_string(i) + ", " + std::to_string(j) + ", " +
-                  std::to_string(k) + ") has |n|^2 = " +
-                  std::to_string(norm2) +
-                  " (not unit): the gradient convention is inconsistent -- a "
-                  "construction bug, refused");
+            if (fraction <= 0.0) {
+              fraction = 0.0;
+              nx = 0.0;
+              ny = 0.0;
+              nz = 0.0;
+            } else if (fraction >= 1.0) {
+              fraction = 1.0;
+              nx = 0.0;
+              ny = 0.0;
+              nz = 0.0;
+            } else {
+              nx = gx / magnitude;
+              ny = gy / magnitude;
+              nz = gz / magnitude;
+              const double norm2 = nx * nx + ny * ny + nz * nz;
+              if (!(std::abs(norm2 - 1.0) <= kUnitNormalTolerance)) {
+                throw std::runtime_error(
+                    "PhaseFieldMap::compute: the normal at (" +
+                    std::to_string(i) + ", " + std::to_string(j) + ", " +
+                    std::to_string(k) + ") has |n|^2 = " +
+                    std::to_string(norm2) +
+                    " (not unit): the gradient convention is inconsistent -- a "
+                    "construction bug, refused");
+              }
             }
           }
         } else {
@@ -574,6 +595,20 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
     }
   }
 
+  // The map must be one of the four named rules; an out-of-range enum value is
+  // a caller bug refused up front (the kernel cannot throw).
+  switch (map) {
+    case ScalarMap::Threshold:
+    case ScalarMap::HInterpolation:
+    case ScalarMap::ReussMixture:
+    case ScalarMap::VoigtMixture:
+      break;
+    default:
+      throw std::invalid_argument(
+          "PhaseFieldMap::scalar_property: unknown ScalarMap value " +
+          std::to_string(static_cast<int>(map)));
+  }
+
 #ifdef ALOUETTE_HAVE_GPU
   if (residency == FieldResidency::Cuda) {
     FieldOps::check(geometry.f2);
@@ -594,20 +629,6 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
     return property;
   }
 #endif
-
-  // The map must be one of the four named rules; an out-of-range enum value is
-  // a caller bug refused up front (the kernel cannot throw).
-  switch (map) {
-    case ScalarMap::Threshold:
-    case ScalarMap::HInterpolation:
-    case ScalarMap::ReussMixture:
-    case ScalarMap::VoigtMixture:
-      break;
-    default:
-      throw std::invalid_argument(
-          "PhaseFieldMap::scalar_property: unknown ScalarMap value " +
-          std::to_string(static_cast<int>(map)));
-  }
 
   // The fraction is the geometry's contract; a value outside [0, 1] (or a NaN)
   // means the geometry did not come from compute()'s band definition.

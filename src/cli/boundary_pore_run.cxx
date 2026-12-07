@@ -225,8 +225,8 @@ alouette::time::BoundaryPoreProfile profile_delta(
   return d;
 }
 
-void usage() {
-  std::fprintf(stderr,
+void usage(FILE* stream = stderr) {
+  std::fprintf(stream,
                "usage: alouette boundary_pore_run [--nx N] [--ny N] [--lx m] "
                "[--ly m] [--x0 m] [--y0 m]\n"
                "          [--radius m] [--center-y-frac f] [--center-x-frac f] [--temp K] "
@@ -370,6 +370,9 @@ Config parse(int argc, char** argv) {
 }
 
 }  // namespace
+
+/** \brief Print command help without initializing the runtime. */
+void boundary_pore_run_help() { usage(stdout); }
 
 /**
  * \brief The `boundary_pore_run` command entry point (owns its Runtime).

@@ -151,9 +151,8 @@ PYBIND11_MODULE(alouette, m) {
         MPI_Initialized(&mpi_up);
         if (!mpi_up) {
           throw std::runtime_error(
-              "alouette.configure_cuda requires MPI to be up (alouette.init() "
-              "or mpi4py.MPI.Init()) and must be called BEFORE alouette.init() "
-              "installs the backend");
+              "alouette.configure_cuda requires MPI to be initialized first "
+              "(e.g. via mpi4py.MPI before alouette.init() installs the backend)");
         }
         const auto placement =
             alouette::Runtime::configure_cuda(world(), allow_shared);

@@ -427,6 +427,35 @@ int main(int argc, char** argv) {
     lines.push_back("qp 0 0 0.25 0.25 0 0.3 0 0 300");
     refusal_case(binary, "trailing content", lines, base_args(dump, table));
   }
+  {
+    const std::vector<std::string> lines = {
+        "alouette-macro-dump 1",
+        "dim 2",
+        "extent 1 1 1",
+        "n_steps 2000000000",
+        "n_material_points 1",
+        "n_qp 1",
+    };
+    refusal_case(binary, "truncated header with huge n_steps", lines,
+                 base_args(dump, table));
+    std::filesystem::remove(dump);
+    std::filesystem::remove(table);
+  }
+  {
+    const std::vector<std::string> lines = {
+        "alouette-macro-dump 1",
+        "dim 2",
+        "extent 1 1 1",
+        "n_steps 1",
+        "n_material_points 1000000",
+        "n_qp 1000000",
+        "step 0 time 0 dt 0.1",
+    };
+    refusal_case(binary, "truncated header with huge n_material_points * n_qp",
+                 lines, base_args(dump, table));
+    std::filesystem::remove(dump);
+    std::filesystem::remove(table);
+  }
 
   std::printf("%s\n", g_failures == 0 ? "PASS" : "FAIL");
   return g_failures == 0 ? 0 : 1;

@@ -47,8 +47,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "gold.h"
 #include "m5_frozen_tangent_law.h"
@@ -217,6 +219,65 @@ int run_newton_leg() {
   return failures;
 }
 
+/**
+ * \brief Verify IsotropicLaw owns copies of its Lame fields after temporaries die.
+ * \return The number of failed checks.
+ */
+int run_isotropic_owned_copy_leg() {
+  using alouette::homogenization::mechanics::IsotropicLaw;
+  std::unique_ptr<IsotropicLaw> law;
+  {
+    Field<double> lambda("tmp_lambda", kN, kN);
+    Field<double> mu("tmp_mu", kN, kN);
+    fill_laminate(lambda, mu);
+    law = std::make_unique<IsotropicLaw>(lambda, mu);
+    for (int j = 0; j < kN; ++j) {
+      for (int i = 0; i < kN; ++i) {
+        lambda.host(i, j, 0) = 1.0e9;
+        mu.host(i, j, 0) = 1.0e9;
+      }
+    }
+  }
+  std::vector<Field<double>> strain;
+  std::vector<Field<double>> sigma;
+  strain.reserve(kStrainComponents);
+  sigma.reserve(kStrainComponents);
+  for (int a = 0; a < kStrainComponents; ++a) {
+    strain.emplace_back("tmp_eps_" + std::to_string(a), kN, kN);
+    sigma.emplace_back("tmp_sig_" + std::to_string(a), kN, kN);
+  }
+  constexpr std::array<double, kStrainComponents> kEps = {
+      0.01, -0.004, 0.002, 0.003, -0.001, 0.005};
+  for (int a = 0; a < kStrainComponents; ++a) {
+    for (int j = 0; j < kN; ++j) {
+      for (int i = 0; i < kN; ++i) {
+        strain[static_cast<std::size_t>(a)].host(i, j, 0) =
+            kEps[static_cast<std::size_t>(a)];
+      }
+    }
+  }
+  law->stress(strain, sigma);
+  const double tr = kEps[0] + kEps[1] + kEps[2];
+  double max_err = 0.0;
+  for (int j = 0; j < kN; ++j) {
+    for (int i = 0; i < kN; ++i) {
+      const double lam = (i >= kSplit) ? kLam2 : kLam1;
+      const double mu = lam;
+      for (int a = 0; a < 3; ++a) {
+        const double expected = lam * tr + 2.0 * mu * kEps[static_cast<std::size_t>(a)];
+        max_err = std::max(max_err,
+            std::abs(sigma[static_cast<std::size_t>(a)].host(i, j, 0) - expected));
+      }
+      for (int a = 3; a < kStrainComponents; ++a) {
+        const double expected = 2.0 * mu * kEps[static_cast<std::size_t>(a)];
+        max_err = std::max(max_err,
+            std::abs(sigma[static_cast<std::size_t>(a)].host(i, j, 0) - expected));
+      }
+    }
+  }
+  return gold::check_le("isotropic.owned_copy_err", max_err, 1e-13);
+}
+
 }  // namespace
 
 /**
@@ -239,6 +300,9 @@ int main(int argc, char** argv) {
   }
   if (mode == "both" || mode == "newton") {
     failures += run_newton_leg();
+  }
+  if (mode == "both") {
+    failures += run_isotropic_owned_copy_leg();
   }
   if (mode != "both" && mode != "solve" && mode != "newton") {
     std::fprintf(stderr, "usage: %s [both|solve|newton]\n",

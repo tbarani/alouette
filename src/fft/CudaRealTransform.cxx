@@ -10,7 +10,9 @@
 #include "alouette/core/Collective.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <mpi.h>
 #if defined(OMPI_MAJOR_VERSION)
@@ -78,10 +80,13 @@ class LineBatch {
                                 &complex_embed, 1, n_ + 1, CUFFT_D2Z, batch_, &fbytes), "plan D2Z");
     cufft_check(cufftMakePlanMany(backward_.get(), 1, &length, &complex_embed, 1, n_ + 1,
                                 &real_embed, 1, m_, CUFFT_Z2D, batch_, &bbytes), "plan Z2D");
-    work_ = Kokkos::View<unsigned char*, Kokkos::CudaSpace>(
-        Kokkos::view_alloc(Kokkos::WithoutInitializing, "boundary cuFFT work"), std::max(fbytes, bbytes));
-    cufft_check(cufftSetWorkArea(forward_.get(), work_.data()), "set D2Z work area");
-    cufft_check(cufftSetWorkArea(backward_.get(), work_.data()), "set Z2D work area");
+    const std::size_t work_bytes = std::max(fbytes, bbytes);
+    if (work_bytes > 0) {
+      work_ = Kokkos::View<unsigned char*, Kokkos::CudaSpace>(
+          Kokkos::view_alloc(Kokkos::WithoutInitializing, "boundary cuFFT work"), work_bytes);
+      cufft_check(cufftSetWorkArea(forward_.get(), work_.data()), "set D2Z work area");
+      cufft_check(cufftSetWorkArea(backward_.get(), work_.data()), "set Z2D work area");
+    }
   }
 
   // Public within this private TU so NVCC can take the extended lambda's parent address.
@@ -231,6 +236,7 @@ struct CudaRealTransform::Impl {
     } else {
       core::collective_guard(grid.communicator(), "CUDA real x batch", [&] {
         x->forward(exec, in, row);
+        exec.fence();
       });
       transpose(false);
     }
@@ -243,6 +249,7 @@ struct CudaRealTransform::Impl {
     } else {
       core::collective_guard(grid.communicator(), "CUDA real inverse y batch", [&] {
         y->inverse(exec, in, col);
+        exec.fence();
       });
       transpose(true);
     }
@@ -311,6 +318,16 @@ void CudaRealTransform::apply_inverse(const Field<double>& rhs, Field<double>& o
         !std::isfinite(mass + scale * impl_->eigenvalue(g.nx() - 1, g.ny() - 1)))
       throw std::invalid_argument("zero or nonfinite reference diagonal");
   });
+  if (g.size() > 1) {
+    const std::array<double, 2> params{mass, scale};
+    std::array<double, 2> lo{}, hi{};
+    MPI_Allreduce(params.data(), lo.data(), 2, MPI_DOUBLE, MPI_MIN, impl_->comm);
+    MPI_Allreduce(params.data(), hi.data(), 2, MPI_DOUBLE, MPI_MAX, impl_->comm);
+    if (lo != hi) {
+      throw std::invalid_argument(
+          "CudaRealTransform::apply_inverse: mass or scale differs across ranks");
+    }
+  }
   impl_->reference_inverse(FieldOps::view(rhs, true), FieldOps::view(out, false), mass, scale);
   impl_->exec.fence();
   FieldOps::device_written(out);

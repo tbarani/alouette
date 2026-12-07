@@ -235,9 +235,9 @@ def build_grand_potential(spec, params, fields):
     gp = spec["grand_potential"]
     phases = gp.get("phases", {})
     interp = gp.get("interpolation", {})
-    if len(phases) < 2:
+    if len(phases) != 2:
         raise CodegenError(
-            "grand_potential needs at least two phases, got {}.".format(
+            "grand_potential requires exactly two phases, got {}.".format(
                 len(phases)))
     if set(interp) != set(phases):
         raise CodegenError(
@@ -352,8 +352,43 @@ def build_grand_potential(spec, params, fields):
            "chi": ref_chi, "chi_matched": chi_matched,
            "composition_field": gp.get("composition_field", "mu")}
     if "reference_diffusivity" in gp:
-        out["reference_diffusivity"] = float(gp["reference_diffusivity"])
+        raw_dref = gp["reference_diffusivity"]
+        if isinstance(raw_dref, bool):
+            raise CodegenError(
+                "grand_potential: reference_diffusivity {!r} must be numeric.".format(
+                    raw_dref))
+        try:
+            dref = float(raw_dref)
+        except (TypeError, ValueError) as e:
+            raise CodegenError(
+                "grand_potential: reference_diffusivity {!r} must be numeric ({}).".format(
+                    raw_dref, e))
+        if not math.isfinite(dref) or dref <= 0.0:
+            raise CodegenError(
+                "grand_potential: reference_diffusivity must be finite and "
+                "positive, got {!r}.".format(raw_dref))
+        out["reference_diffusivity"] = dref
     return out
+
+
+def _validate_constant_mobility(value, source_label):
+    r"""Validate that a constant mobility is numeric, finite and non-negative."""
+    if isinstance(value, bool):
+        raise CodegenError(
+            "grand_potential: mobility {} {!r} must be numeric.".format(
+                source_label, value))
+    try:
+        mval = float(value)
+    except (TypeError, ValueError) as e:
+        raise CodegenError(
+            "grand_potential: mobility {} {!r} is not numeric ({}).".format(
+                source_label, value, e))
+    if not math.isfinite(mval) or mval < 0.0:
+        raise CodegenError(
+            "grand_potential: the mobility must be finite and non-negative; "
+            "got {!r} (a mobility must not be negative or non-finite).".format(
+                mval))
+    return mval
 
 
 def parse_grand_potential_mobility(decl, params, phi_sym):
@@ -390,9 +425,10 @@ def parse_grand_potential_mobility(decl, params, phi_sym):
             mobility that is negative somewhere on `[0, 1]`.
     """
     if not isinstance(decl, str):
-        return {"constant": float(decl)}
+        return {"constant": _validate_constant_mobility(decl, "declaration")}
     if decl in params:
-        return {"constant": float(params[decl])}
+        return {"constant": _validate_constant_mobility(
+            params[decl], f"parameter {decl!r}")}
     try:
         expr = sp.sympify(decl, locals={str(phi_sym): phi_sym})
     except sp.SympifyError as e:
@@ -413,12 +449,16 @@ def parse_grand_potential_mobility(decl, params, phi_sym):
     expr = sp.expand(expr.subs(
         {u: sp.Rational(str(float(params[str(u)]))) for u in unknown}))
     if phi_sym not in expr.free_symbols:
-        return {"constant": float(expr)}
+        return {"constant": _validate_constant_mobility(
+            expr, f"expression {decl!r}")}
     # The mobility multiplies a gradient, so a negative value would silently
     # INVERT the transport. Refused rather than carried, like a non-positive
     # susceptibility. The scan is on the nominal range of the order parameter.
     samples = [float(expr.subs(phi_sym, sp.Rational(t, 1000)))
                for t in range(1001)]
+    if any(not math.isfinite(s) for s in samples):
+        raise CodegenError(
+            "grand_potential: the mobility is non-finite somewhere on phi in [0, 1].")
     if min(samples) < 0.0:
         raise CodegenError(
             "grand_potential: the mobility is negative somewhere on phi in "
@@ -1993,6 +2033,10 @@ def main():
                                                  params.get("M", 1.0)))
             stab = [resolve(params, stab_spec.get(f, params.get("S", 4.0)))
                     for f in fields]
+            kappas_gp = [kappa if f == phi_field else 0.0 for f in fields]
+            m_c = float(mob["constant"]) if "constant" in mob else float(mob["max"])
+            mobilities_gp = [L_mob if f == phi_field else m_c for f in fields]
+            validate_coefficients(fields, kappas_gp, mobilities_gp, stab)
             cname = f"FreeEnergy_{name}"
             # Render BEFORE the --check branch: the emitter is where the
             # two-phase restrictions and the unsupported-node refusals live, so
@@ -2001,6 +2045,12 @@ def main():
             header, cpp = render_grand_potential(
                 name, cname, fields, nc, ncon, gp, params, stab, barrier, kappa,
                 L_mob, mob, source=spec.get("source"))
+            cuda_cpp = None
+            if args.cuda:
+                cuda_cpp = render_cuda_gp(
+                    name, gp, params, fields, fields.index(phi_field),
+                    fields.index(gp["composition_field"]), stab, barrier, kappa,
+                    L_mob, mob, source=spec.get("source"))
         except (CodegenError, ValueError) as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
@@ -2034,10 +2084,7 @@ def main():
             f.write(cpp)
         if args.cuda:
             with open(os.path.join(args.out_dir, f"cuda_free_energy_{name}.cxx"), "w") as f:
-                f.write(render_cuda_gp(
-                    name, gp, params, fields, fields.index(phi_field),
-                    fields.index(gp["composition_field"]), stab, barrier, kappa,
-                    L_mob, mob, source=spec.get("source")))
+                f.write(cuda_cpp)
         return 0
 
     bulk_str = spec.get("helmholtz", spec.get("bulk"))

@@ -94,7 +94,9 @@ def generate(output):
               "#undef ALOUETTE_TEST6_INLINE"]
     # CUDA provides its device overloads in the global namespace. Keep the
     # symbolic expressions identical in the Host and CUDA builds.
-    Path(output).write_text(("\n".join(lines)+"\n").replace("std::pow", "::pow"))
+    out_path = Path(output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(("\n".join(lines)+"\n").replace("std::pow", "::pow"))
 
 
 if __name__ == "__main__":

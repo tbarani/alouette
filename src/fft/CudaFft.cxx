@@ -143,6 +143,7 @@ CudaFft::CudaFft(CudaFft&&) noexcept = default;
 
 std::size_t CudaFft::workspace_bytes() const noexcept {
 #ifdef ALOUETTE_HAVE_GPU
+  if (!impl_) return 0;
   return impl_->real_scratch.size() * sizeof(double) +
       (impl_->spectral_scratch.size() + impl_->inverse_scratch.size() +
        impl_->workspace.size()) * sizeof(cufftDoubleComplex);
@@ -153,6 +154,7 @@ std::size_t CudaFft::workspace_bytes() const noexcept {
 
 void CudaFft::forward(const Field<double>& in, Field<std::complex<double>>& out) {
 #ifdef ALOUETTE_HAVE_GPU
+  if (!impl_) throw std::logic_error("CudaFft: moved-from object");
   using Access = detail::FieldOps;
   decltype(Access::view(out, false)) output;
   const auto& exec = impl_->exec;
@@ -188,6 +190,7 @@ void CudaFft::forward(const Field<double>& in, Field<std::complex<double>>& out)
 
 void CudaFft::inverse(const Field<std::complex<double>>& in, Field<double>& out) {
 #ifdef ALOUETTE_HAVE_GPU
+  if (!impl_) throw std::logic_error("CudaFft: moved-from object");
   using Access = detail::FieldOps;
   decltype(Access::view(out, false)) output;
   const auto& exec = impl_->exec;

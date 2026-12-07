@@ -446,70 +446,67 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
   void* const opaque_comm = reinterpret_cast<void*>(comm);
+  int lnx = 0;
+  int lny = 0;
+  int lnz = 0;
   core::collective_guard(opaque_comm, "write_checkpoint preflight", [&] {
     validate_integration(integration);
-    for (const auto& f : fields) {
-      if (f.data && f.data->residency() != FieldResidency::Host)
+    if (fields.empty()) {
+      throw std::invalid_argument("write_checkpoint: no fields to save");
+    }
+    if (grid.global_nx <= 0 || grid.global_ny <= 0 || grid.global_nz <= 0) {
+      throw std::invalid_argument(
+          "write_checkpoint: global extents must be > 0");
+    }
+    const Field<double>* first = fields.front().data;
+    if (first == nullptr) {
+      throw std::invalid_argument("write_checkpoint: null field");
+    }
+    for (const NamedField& f : fields) {
+      if (f.data == nullptr) {
+        throw std::invalid_argument("write_checkpoint: null field '" + f.name +
+                                    "'");
+      }
+      if (f.data->residency() != FieldResidency::Host) {
         throw std::invalid_argument("fields must be staged on Host");
+      }
+      if (f.data->extent(0) != first->extent(0) ||
+          f.data->extent(1) != first->extent(1) ||
+          f.data->extent(2) != first->extent(2)) {
+        throw std::invalid_argument(
+            "write_checkpoint: all fields must share one slab shape");
+      }
+    }
+    lnx = first->extent(0);
+    lny = first->extent(1);
+    lnz = first->extent(2);
+    if (grid.local_x0 < 0 || grid.local_y0 < 0 || grid.local_z0 < 0 ||
+        grid.local_x0 + lnx > grid.global_nx ||
+        grid.local_y0 + lny > grid.global_ny ||
+        grid.local_z0 + lnz > grid.global_nz) {
+      throw std::invalid_argument(
+          "write_checkpoint: the local slab does not fit the global grid");
     }
   });
 
-  // F07 INTERPLAY. Every refusal in this function is decided from the CALLER's
-  // own fields and grid -- the empty-fields check, the null-field checks, the
-  // shared-slab-shape check and the slab-fits-the-grid bound -- so on a
-  // well-formed job every rank sees the same values and the throw is
-  // deterministic across the communicator: either every rank throws, or none
-  // does, and no rank skips a collective H5Fcreate/H5Dwrite alone. This is the
-  // write-side counterpart of `read_checkpoint`'s file-metadata decisions, and
-  // it is deliberately NOT converted to a coordinated check: a caller that
-  // hands different grids or fields to different ranks has broken the SPMD
-  // contract itself (the same boundary the read side records). The HDF5 calls
-  // below are collective, so the validations above them must come first -- as
-  // they do.
-  if (fields.empty()) {
-    throw std::invalid_argument("write_checkpoint: no fields to save");
-  }
-  if (grid.global_nx <= 0 || grid.global_ny <= 0 || grid.global_nz <= 0) {
-    throw std::invalid_argument("write_checkpoint: global extents must be > 0");
-  }
-  const Field<double>* first = fields.front().data;
-  if (first == nullptr) {
-    throw std::invalid_argument("write_checkpoint: null field");
-  }
-  for (const NamedField& f : fields) {
-    if (f.data == nullptr) {
-      throw std::invalid_argument("write_checkpoint: null field '" + f.name +
-                                  "'");
-    }
-    if (f.data->extent(0) != first->extent(0) ||
-        f.data->extent(1) != first->extent(1) ||
-        f.data->extent(2) != first->extent(2)) {
-      throw std::invalid_argument(
-          "write_checkpoint: all fields must share one slab shape");
-    }
-  }
-  const int lnx = first->extent(0);
-  const int lny = first->extent(1);
-  const int lnz = first->extent(2);
-  if (grid.local_x0 + lnx > grid.global_nx ||
-      grid.local_y0 + lny > grid.global_ny ||
-      grid.local_z0 + lnz > grid.global_nz) {
-    throw std::invalid_argument(
-        "write_checkpoint: the local slab does not fit the global grid");
-  }
-
+  // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
+  // every rank has passed the preflight guard above.
   H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
             H5Pclose);
   check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
         "enable parallel file access");
+
   // A09 (the 2026-11-09 audit): never truncate the destination in place. The
   // previous recovery point survives an interrupted save because the new file
   // is written to a sibling temporary and renamed over `path` at the end.
   const std::string tmp = path + ".tmp";
-  H5Id file(require(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
-                              fapl.get()),
-                    "create " + tmp),
+  H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),
             H5Fclose);
+  const std::string create_failure = core::collective_failure(
+      file.get() >= 0, "checkpoint: HDF5 failed to create " + tmp, opaque_comm);
+  if (!create_failure.empty()) {
+    throw std::runtime_error(create_failure);
+  }
 
   // ---- metadata, as attributes on the root group ------------------------
   write_int_attr(file.get(), "format_version", kFormatVersion);
@@ -536,38 +533,55 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   const hsize_t dims[3] = {static_cast<hsize_t>(grid.global_nz),
                            static_cast<hsize_t>(grid.global_ny),
                            static_cast<hsize_t>(grid.global_nx)};
-  H5Id fspace(require(H5Screate_simple(3, dims, nullptr),
-                      "create the dataspace"),
-              H5Sclose);
-  H5Id mspace = slab_memory_space(lnx, lny, lnz);
-  select_slab(fspace.get(), grid, lnx, lny, lnz);
+  H5Id fspace;
+  H5Id mspace;
+  H5Id dxpl;
+  core::collective_guard(opaque_comm, "write_checkpoint", [&] {
+    fspace = H5Id(
+        require(H5Screate_simple(3, dims, nullptr), "create the dataspace"),
+        H5Sclose);
+    mspace = slab_memory_space(lnx, lny, lnz);
+    select_slab(fspace.get(), grid, lnx, lny, lnz);
 
-  H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-            H5Pclose);
-  check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-        "enable collective transfer");
+    dxpl = H5Id(
+        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+        H5Pclose);
+    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+          "enable collective transfer");
+  });
 
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
   const double dummy = 0.0;
   for (std::size_t a = 0; a < fields.size(); ++a) {
-    H5Id dset(require(H5Dcreate2(file.get(),
-                                 field_dataset(static_cast<int>(a)).c_str(),
-                                 H5T_NATIVE_DOUBLE, fspace.get(), H5P_DEFAULT,
-                                 H5P_DEFAULT, H5P_DEFAULT),
-                     "create a dataset"),
+    H5Id dset(H5Dcreate2(file.get(),
+                         field_dataset(static_cast<int>(a)).c_str(),
+                         H5T_NATIVE_DOUBLE, fspace.get(), H5P_DEFAULT,
+                         H5P_DEFAULT, H5P_DEFAULT),
               H5Oclose);
+    const std::string dcreate_failure = core::collective_failure(
+        dset.get() >= 0, "checkpoint: HDF5 failed to create a dataset",
+        opaque_comm);
+    if (!dcreate_failure.empty()) {
+      throw std::runtime_error(dcreate_failure);
+    }
     const void* buf = empty ? static_cast<const void*>(&dummy)
                             : static_cast<const void*>(fields[a].data->data());
-    check(H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
-                   dxpl.get(), buf),
-          "write a dataset");
+    const herr_t write_status =
+        H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
+                 dxpl.get(), buf);
     // A09 (the 2026-11-09 audit): close each dataset explicitly and refuse a
-    // failed flush. The guard reduces a one-rank failure BEFORE the next
-    // iteration's collective H5Dcreate2.
+    // failed flush. Close the dataset collectively BEFORE reducing write_status
+    // so a one-rank write failure never leaves peers in unbalanced H5Oclose.
     const std::string close_what =
         "close dataset " + field_dataset(static_cast<int>(a));
     core::collective_guard(opaque_comm, "write_checkpoint",
                            [&] { dset.close(close_what.c_str()); });
+    const std::string write_failure = core::collective_failure(
+        write_status >= 0, "checkpoint: HDF5 failed to write a dataset",
+        opaque_comm);
+    if (!write_failure.empty()) {
+      throw std::runtime_error(write_failure);
+    }
   }
 
   // A09 (the 2026-11-09 audit): close the file explicitly and refuse a failed
@@ -619,141 +633,134 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   MPI_Comm comm = as_comm(mpi_comm);
   // Sanctioned opaque MPI boundary, including the nullptr -> WORLD fallback.
   void* const opaque_comm = reinterpret_cast<void*>(comm);
+  int lnx = 0;
+  int lny = 0;
+  int lnz = 0;
   core::collective_guard(opaque_comm, "read_checkpoint preflight", [&] {
     validate_integration(expected_integration);
+    if (fields.empty()) {
+      throw std::invalid_argument("read_checkpoint: no fields to fill");
+    }
     for (const auto* f : fields) {
-      if (!f || f->residency() != FieldResidency::Host)
+      if (!f || f->residency() != FieldResidency::Host) {
         throw std::invalid_argument("destinations must be non-null Host fields");
+      }
+      if (f->extent(0) != fields.front()->extent(0) ||
+          f->extent(1) != fields.front()->extent(1) ||
+          f->extent(2) != fields.front()->extent(2)) {
+        throw std::runtime_error(
+            "read_checkpoint: all fields must share one slab shape");
+      }
+    }
+    lnx = fields.front()->extent(0);
+    lny = fields.front()->extent(1);
+    lnz = fields.front()->extent(2);
+    if (grid.local_x0 < 0 || grid.local_y0 < 0 || grid.local_z0 < 0) {
+      throw std::runtime_error(
+          "read_checkpoint: negative local slab offset");
     }
   });
 
-  if (fields.empty()) {
-    throw std::invalid_argument("read_checkpoint: no fields to fill");
-  }
-
-  // F07 INTERPLAY. Every refusal in this function is decided either from the
-  // FILE's metadata (identical on every rank that reads the same file) or from
-  // the CALLER's own grid/fields (also identical across a well-formed job), so
-  // the throw is deterministic across the communicator: either every rank
-  // throws, or none does, and no rank skips a collective H5Dread alone. The
-  // rank-local numeric-validation policy is a separate, deferred lane (audit
-  // F07); this function is not refactored to it.
-
+  // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
+  // every rank has passed the preflight guard above.
   H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
             H5Pclose);
   check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
         "enable parallel file access");
+
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
-  if (file.get() < 0) {
-    throw std::runtime_error("read_checkpoint: cannot open " + path +
-                             " for reading");
+  const std::string open_failure = core::collective_failure(
+      file.get() >= 0,
+      "read_checkpoint: cannot open " + path + " for reading", opaque_comm);
+  if (!open_failure.empty()) {
+    throw std::runtime_error(open_failure);
   }
 
   CheckpointInfo info;
-  const int version = read_int_attr(file.get(), "format_version");
-  if (version != kFormatVersion && version != kPhysicsIdentityVersion &&
-      version != kLegacyHdf5Version) {
-    throw std::runtime_error("read_checkpoint: unsupported format version " +
-                             std::to_string(version) + " (this build reads " +
-                             std::to_string(kFormatVersion) + ")");
-  }
-  info.nx = read_int_attr(file.get(), "nx");
-  info.ny = read_int_attr(file.get(), "ny");
-  info.nz = read_int_attr(file.get(), "nz");
-  info.lx = read_double_attr(file.get(), "lx");
-  info.ly = read_double_attr(file.get(), "ly");
-  info.lz = read_double_attr(file.get(), "lz");
-  info.time = read_double_attr(file.get(), "time");
-  info.model = read_string_attr(file.get(), "model");
-  if (version >= kPhysicsIdentityVersion) {
-    info.physics_definition = read_string_attr(file.get(), "physics_definition");
-  }
-  if (version == kFormatVersion) info.integration = read_integration(file.get());
-  info.n_fields = read_int_attr(file.get(), "n_fields");
-
-  // ---- metadata validation, before any of it drives a loop (audit F08) ----
-  if (info.nx <= 0 || info.ny <= 0 || info.nz <= 0) {
-    throw std::runtime_error(
-        "read_checkpoint: non-positive global extents in the file (" +
-        std::to_string(info.nx) + "x" + std::to_string(info.ny) + "x" +
-        std::to_string(info.nz) + ") -- the file is malformed");
-  }
-  if (!std::isfinite(info.lx) || !std::isfinite(info.ly) ||
-      !std::isfinite(info.lz) || !std::isfinite(info.time)) {
-    throw std::runtime_error(
-        "read_checkpoint: non-finite domain length or time in the file (lx=" +
-        std::to_string(info.lx) + ", ly=" + std::to_string(info.ly) +
-        ", lz=" + std::to_string(info.lz) +
-        ", time=" + std::to_string(info.time) + ") -- the file is malformed");
-  }
-  if (info.n_fields < 1 || info.n_fields > kMaxFields) {
-    throw std::runtime_error("read_checkpoint: field count " +
-                             std::to_string(info.n_fields) +
-                             " is outside 1.." +
-                             std::to_string(kMaxFields) +
-                             " -- the file is malformed");
-  }
-  for (int a = 0; a < info.n_fields; ++a) {
-    info.field_names.push_back(read_string_attr(
-        file.get(), ("field_name_" + std::to_string(a)).c_str()));
-  }
-
-  // ---- validation: refuse a restart that would be silently wrong ---------
-  if (info.nx != grid.global_nx || info.ny != grid.global_ny ||
-      info.nz != grid.global_nz) {
-    throw std::runtime_error(
-        "read_checkpoint: grid mismatch (file " + std::to_string(info.nx) + "x" +
-        std::to_string(info.ny) + "x" + std::to_string(info.nz) + ", solver " +
-        std::to_string(grid.global_nx) + "x" +
-        std::to_string(grid.global_ny) + "x" +
-        std::to_string(grid.global_nz) + ")");
-  }
-  check_close("domain length Lx", info.lx, grid.lx);
-  check_close("domain length Ly", info.ly, grid.ly);
-  check_close("domain length Lz", info.lz, grid.lz);
-  if (info.n_fields != static_cast<int>(fields.size())) {
-    throw std::runtime_error(
-        "read_checkpoint: field-count mismatch (file has " +
-        std::to_string(info.n_fields) + ", solver has " +
-        std::to_string(fields.size()) + ")");
-  }
-  for (Field<double>* f : fields) {
-    if (f == nullptr) {
-      throw std::runtime_error("read_checkpoint: null field");
+  core::collective_guard(opaque_comm, "", [&] {
+    const int version = read_int_attr(file.get(), "format_version");
+    if (version != kFormatVersion && version != kPhysicsIdentityVersion &&
+        version != kLegacyHdf5Version) {
+      throw std::runtime_error("read_checkpoint: unsupported format version " +
+                               std::to_string(version) + " (this build reads " +
+                               std::to_string(kFormatVersion) + ")");
     }
-    if (f->extent(0) != fields.front()->extent(0) ||
-        f->extent(1) != fields.front()->extent(1) ||
-        f->extent(2) != fields.front()->extent(2)) {
+    info.nx = read_int_attr(file.get(), "nx");
+    info.ny = read_int_attr(file.get(), "ny");
+    info.nz = read_int_attr(file.get(), "nz");
+    info.lx = read_double_attr(file.get(), "lx");
+    info.ly = read_double_attr(file.get(), "ly");
+    info.lz = read_double_attr(file.get(), "lz");
+    info.time = read_double_attr(file.get(), "time");
+    info.model = read_string_attr(file.get(), "model");
+    if (version >= kPhysicsIdentityVersion) {
+      info.physics_definition =
+          read_string_attr(file.get(), "physics_definition");
+    }
+    if (version == kFormatVersion) info.integration = read_integration(file.get());
+    info.n_fields = read_int_attr(file.get(), "n_fields");
+
+    // ---- metadata validation, before any of it drives a loop (audit F08) ----
+    if (info.nx <= 0 || info.ny <= 0 || info.nz <= 0) {
       throw std::runtime_error(
-          "read_checkpoint: all fields must share one slab shape");
+          "read_checkpoint: non-positive global extents in the file (" +
+          std::to_string(info.nx) + "x" + std::to_string(info.ny) + "x" +
+          std::to_string(info.nz) + ") -- the file is malformed");
     }
-  }
+    if (!std::isfinite(info.lx) || !std::isfinite(info.ly) ||
+        !std::isfinite(info.lz) || !std::isfinite(info.time)) {
+      throw std::runtime_error(
+          "read_checkpoint: non-finite domain length or time in the file (lx=" +
+          std::to_string(info.lx) + ", ly=" + std::to_string(info.ly) +
+          ", lz=" + std::to_string(info.lz) +
+          ", time=" + std::to_string(info.time) + ") -- the file is malformed");
+    }
+    if (info.n_fields < 1 || info.n_fields > kMaxFields) {
+      throw std::runtime_error("read_checkpoint: field count " +
+                               std::to_string(info.n_fields) +
+                               " is outside 1.." +
+                               std::to_string(kMaxFields) +
+                               " -- the file is malformed");
+    }
+    for (int a = 0; a < info.n_fields; ++a) {
+      info.field_names.push_back(read_string_attr(
+          file.get(), ("field_name_" + std::to_string(a)).c_str()));
+    }
 
-  const int lnx = fields.front()->extent(0);
-  const int lny = fields.front()->extent(1);
-  const int lnz = fields.front()->extent(2);
-  if (grid.local_x0 + lnx > grid.global_nx ||
-      grid.local_y0 + lny > grid.global_ny ||
-      grid.local_z0 + lnz > grid.global_nz) {
-    throw std::runtime_error(
-        "read_checkpoint: the local slab does not fit the global grid");
-  }
+    // ---- validation: refuse a restart that would be silently wrong ---------
+    if (info.nx != grid.global_nx || info.ny != grid.global_ny ||
+        info.nz != grid.global_nz) {
+      throw std::runtime_error(
+          "read_checkpoint: grid mismatch (file " + std::to_string(info.nx) +
+          "x" + std::to_string(info.ny) + "x" + std::to_string(info.nz) +
+          ", solver " + std::to_string(grid.global_nx) + "x" +
+          std::to_string(grid.global_ny) + "x" +
+          std::to_string(grid.global_nz) + ")");
+    }
+    check_close("domain length Lx", info.lx, grid.lx);
+    check_close("domain length Ly", info.ly, grid.ly);
+    check_close("domain length Lz", info.lz, grid.lz);
+    if (info.n_fields != static_cast<int>(fields.size())) {
+      throw std::runtime_error(
+          "read_checkpoint: field-count mismatch (file has " +
+          std::to_string(info.n_fields) + ", solver has " +
+          std::to_string(fields.size()) + ")");
+    }
+    if (grid.local_x0 + lnx > grid.global_nx ||
+        grid.local_y0 + lny > grid.global_ny ||
+        grid.local_z0 + lnz > grid.global_nz) {
+      throw std::runtime_error(
+          "read_checkpoint: the local slab does not fit the global grid");
+    }
 
-  // ---- the model is checked with every dataset still unread --------------
-  // (audit F09). This is the F09 fix: it used to live in the caller, AFTER
-  // read_checkpoint had already overwritten the live fields, so a wrong-model
-  // file left new data under the old clock. It deliberately precedes any
-  // H5Dread, and it sits AFTER the structural checks on purpose: for a file
-  // that is both the wrong model AND structurally incompatible (a different
-  // field count), the structural defect is the more specific report, and the
-  // m8 checkpoint test pins that ordering. An empty recorded name means the
-  // file predates this field and is accepted.
-  if (!info.model.empty() && !expected_model.empty() &&
-      info.model != expected_model && info.model != compatible_model) {
-    throw std::runtime_error("read_checkpoint: '" + path + "' holds model '" +
-                             info.model + "' but this solver runs '" +
-                             expected_model + "'");
-  }
+    // ---- the model is checked with every dataset still unread --------------
+    if (!info.model.empty() && !expected_model.empty() &&
+        info.model != expected_model && info.model != compatible_model) {
+      throw std::runtime_error("read_checkpoint: '" + path + "' holds model '" +
+                               info.model + "' but this solver runs '" +
+                               expected_model + "'");
+    }
+  });
 
   // Every reader participates in this guard even if only one rank's expected
   // definition differs. Do not let its peers enter a collective dataset read.
@@ -771,46 +778,66 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
     validate_restart(info, expected_integration, options);
   });
 
-  H5Id mspace = slab_memory_space(lnx, lny, lnz);
-  H5Id dxpl(require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
-            H5Pclose);
-  check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
-        "enable collective transfer");
-
-  // ---- stage every dataset in buffers WE own, then commit (audit F09) -----
-  // Reading straight into the caller's fields made a failure on dataset k
-  // leave datasets 0..k-1 already overwritten. The low-level HDF5 API uses
-  // Host fields; the CUDA solver supplies staged destinations and publishes
-  // separate device candidates only after this transaction returns.
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
   const std::size_t slab_cells =
       empty ? 1
             : static_cast<std::size_t>(lnx) * static_cast<std::size_t>(lny) *
                   static_cast<std::size_t>(lnz);
-  std::vector<std::vector<double>> staging(
-      static_cast<std::size_t>(info.n_fields),
-      std::vector<double>(slab_cells, 0.0));
+  H5Id mspace;
+  H5Id dxpl;
+  std::vector<std::vector<double>> staging;
+  core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+    mspace = slab_memory_space(lnx, lny, lnz);
+    dxpl = H5Id(
+        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+        H5Pclose);
+    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+          "enable collective transfer");
+    // ---- stage every dataset in buffers WE own, then commit (audit F09) ---
+    staging.assign(static_cast<std::size_t>(info.n_fields),
+                   std::vector<double>(slab_cells, 0.0));
+  });
+
   double dummy = 0.0;
   for (int a = 0; a < info.n_fields; ++a) {
     const std::string dname = field_dataset(a);
     H5Id dset(H5Dopen2(file.get(), dname.c_str(), H5P_DEFAULT), H5Oclose);
-    if (dset.get() < 0) {
-      throw std::runtime_error("read_checkpoint: missing dataset " + dname);
+    const std::string dopen_failure = core::collective_failure(
+        dset.get() >= 0, "read_checkpoint: missing dataset " + dname,
+        opaque_comm);
+    if (!dopen_failure.empty()) {
+      throw std::runtime_error(dopen_failure);
     }
-    H5Id fspace(
-        require(H5Dget_space(dset.get()), "get the dataspace of " + dname),
-        H5Sclose);
-    validate_field_dataset_space(fspace.get(), dname, info.nx, info.ny,
-                                 info.nz);
-    select_slab(fspace.get(), grid, lnx, lny, lnz);
+    H5Id fspace;
+    core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+      fspace = H5Id(
+          require(H5Dget_space(dset.get()), "get the dataspace of " + dname),
+          H5Sclose);
+      validate_field_dataset_space(fspace.get(), dname, info.nx, info.ny,
+                                   info.nz);
+      select_slab(fspace.get(), grid, lnx, lny, lnz);
+    });
     void* buf = empty
                     ? static_cast<void*>(&dummy)
                     : static_cast<void*>(staging[static_cast<std::size_t>(a)]
                                              .data());
-    check(H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
-                  dxpl.get(), buf),
-          "read dataset " + dname);
+    const herr_t read_status =
+        H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
+                dxpl.get(), buf);
+    core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+      dset.close(("close dataset " + dname).c_str());
+    });
+    const std::string read_failure = core::collective_failure(
+        read_status >= 0, "checkpoint: HDF5 failed to read dataset " + dname,
+        opaque_comm);
+    if (!read_failure.empty()) {
+      throw std::runtime_error(read_failure);
+    }
   }
+
+  core::collective_guard(opaque_comm, "read_checkpoint", [&] {
+    file.close("close the checkpoint file");
+  });
 
   // Every dataset has been read, so this commit cannot fail halfway through.
   if (!empty) {

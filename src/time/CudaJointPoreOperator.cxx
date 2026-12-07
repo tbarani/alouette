@@ -305,7 +305,9 @@ struct CudaJointPoreOperator::Impl {
         diagonal("joint Schur diagonal", n), west("joint west faces", n),
         south("joint south faces", n + g.nx()), hp(halo()), hq(halo()), hm(halo()),
         hdm(halo()), hfrozen(halo()), hpsi(halo()), hinc(halo()),
-        b(slab()), r(slab()), z(slab()), x(slab()), dir(slab()), ap(slab()) {
+        b(slab()), r(slab()), z(slab()), x(slab()), dir(slab()), ap(slab()),
+        f_owned("joint accepted phase", n), psi_owned("joint accepted potential", n),
+        T_owned("joint accepted temperature", n), Th_owned("joint temperature history", n) {
     if (p.schur_pc == time::SchurPreconditioner::Spectral)
       spectral = std::make_unique<CudaRealTransform>(grid, fft::RealBasis::CosineII, fft::RealBasis::SineII);
   }
@@ -370,7 +372,7 @@ struct CudaJointPoreOperator::Impl {
   View C, sq, phase, mob, m, dpsi, dm, A, B, G, D, schur, inv, diagonal, west, south;
   View hp, hq, hm, hdm, hfrozen, hpsi, hinc;
   Field<double> b, r, z, x, dir, ap;
-  CV f, psi, T, Th;
+  View f_owned, psi_owned, T_owned, Th_owned;
   std::unique_ptr<CudaRealTransform> spectral;
   time::JointPoreStats stats;
   bool begun = false, linearized = false;
@@ -395,16 +397,18 @@ void CudaJointPoreOperator::begin(const Field<double>& f, const Field<double>& p
           extrema(FieldOps::view(Th, true)).first > 0.0))
       throw std::invalid_argument("nonpositive temperature or temperature history");
   });
-  a.f = FieldOps::view(f, true);
-  a.psi = FieldOps::view(psi, true);
-  a.T = FieldOps::view(T, true);
-  a.Th = FieldOps::view(Th, true);
+  const Kokkos::Cuda exec;
+  Kokkos::deep_copy(exec, a.f_owned, FieldOps::view(f, true));
+  Kokkos::deep_copy(exec, a.psi_owned, FieldOps::view(psi, true));
+  Kokkos::deep_copy(exec, a.T_owned, FieldOps::view(T, true));
+  Kokkos::deep_copy(exec, a.Th_owned, FieldOps::view(Th, true));
+  exec.fence();
   a.stats = {};
   a.controls.dt = dt;
   a.linearized = false;
   launch("CUDA joint entry coefficients", a.n,
-         Setup{a.f, a.psi, a.T, a.temp, a.C, a.sq, a.law, dt, 2 * (a.layout.ix + a.layout.iy)});
-  a.exchange({{a.psi, 0, a.hpsi}});
+         Setup{a.f_owned, a.psi_owned, a.T_owned, a.temp, a.C, a.sq, a.law, dt, 2 * (a.layout.ix + a.layout.iy)});
+  a.exchange({{a.psi_owned, 0, a.hpsi}});
   a.begun = true;
 }
 
@@ -414,11 +418,11 @@ void CudaJointPoreOperator::residual(const Field<double>& u, Field<double>& out,
   ++a.stats.residual_evaluations;
   const auto v = FieldOps::view(u, true);
   launch("CUDA joint trial coefficients", a.n,
-         Trial{a.f, a.psi, v, a.temp, a.phase, a.mob, a.trial_coef, a.law, a.n, false});
+         Trial{a.f_owned, a.psi_owned, v, a.temp, a.phase, a.mob, a.trial_coef, a.law, a.n, false});
   a.exchange({{a.phase, 0, a.hp}, {a.mob, 0, a.hm}, {v, a.n, a.hq}});
   launch("CUDA joint residual", a.n,
-         Residual{{a.phase, a.hp}, {a.psi, a.hpsi}, {v, a.hq, a.n}, {a.mob, a.hm}, v,
-                  a.C, a.sq, a.T, a.Th, a.trial_coef, FieldOps::view(out, false), a.layout,
+         Residual{{a.phase, a.hp}, {a.psi_owned, a.hpsi}, {v, a.hq, a.n}, {a.mob, a.hm}, v,
+                  a.C, a.sq, a.T_owned, a.Th_owned, a.trial_coef, FieldOps::view(out, false), a.layout,
                   a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
   FieldOps::device_written(out);
   a.finite_output(out);
@@ -433,9 +437,9 @@ void CudaJointPoreOperator::linearize(const Field<double>& u) {
   a.linearized = false;
   const auto v = FieldOps::view(u, true);
   launch("CUDA joint frozen coefficients", a.n,
-         Trial{a.f, a.psi, v, a.temp, a.phase, a.m, a.coef, a.law, a.n, true});
+         Trial{a.f_owned, a.psi_owned, v, a.temp, a.phase, a.m, a.coef, a.law, a.n, true});
   launch("CUDA joint local Jacobian", a.n,
-         LocalJacobian{v, a.C, a.T, a.Th, a.coef, a.A, a.B, a.G, a.D, a.schur, a.controls.dt});
+         LocalJacobian{v, a.C, a.T_owned, a.Th_owned, a.coef, a.A, a.B, a.G, a.D, a.schur, a.controls.dt});
   launch("CUDA joint freeze potential delta", a.n, CopyPotential{v, a.dpsi, a.n});
   a.exchange({{a.m, 0, a.hfrozen}, {a.dpsi, 0, a.hinc}});
   launch("CUDA joint frozen faces", a.n,
@@ -451,6 +455,9 @@ void CudaJointPoreOperator::linearize(const Field<double>& u) {
     MPI_Allreduce(h, high, 2, MPI_DOUBLE, MPI_MAX, a.comm);
     a.mass_ref = 0.5 * (low[0] + high[0]);
     a.scale_ref = 0.5 * (low[1] + high[1]);
+    if (!(a.mass_ref > 0.0 || a.scale_ref > 0.0) ||
+        !std::isfinite(a.mass_ref) || !std::isfinite(a.scale_ref))
+      throw std::runtime_error("CudaJointPoreOperator: spectral Schur reference is singular");
   }
   a.linearized = true;
 }
@@ -464,7 +471,7 @@ void CudaJointPoreOperator::jacobian(const Field<double>& v, Field<double>& out,
   launch("CUDA joint mobility derivative", a.n, MobilityDirection{in, a.coef, a.dm});
   a.exchange({{in, 0, a.hp}, {in, a.n, a.hq}, {a.dm, 0, a.hdm}});
   launch("CUDA joint Jacobian", a.n,
-         Jacobian{{in, a.hp}, {in, a.hq, a.n}, {a.dm, a.hdm}, {a.m, a.hfrozen}, {a.psi, a.hpsi},
+         Jacobian{{in, a.hp}, {in, a.hq, a.n}, {a.dm, a.hdm}, {a.m, a.hfrozen}, {a.psi_owned, a.hpsi},
                   {a.dpsi, a.hinc}, a.A, a.B, a.G, a.D, a.sq, a.west, a.south,
                   FieldOps::view(out, false), a.layout, a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
   FieldOps::device_written(out);

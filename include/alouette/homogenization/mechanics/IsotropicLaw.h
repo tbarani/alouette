@@ -9,8 +9,6 @@
 
 #include "alouette/homogenization/mechanics/LocalLaw.h"
 
-#include <memory>
-
 namespace alouette {
 namespace homogenization {
 namespace mechanics {
@@ -19,8 +17,8 @@ namespace mechanics {
  * \brief The built-in isotropic constitutive law.
  *
  * Evaluates sigma = C(x) : eps pointwise from the per-voxel Lamé fields.
- * Host execution borrows the fields. CUDA borrows CUDA inputs and copies
- * Host inputs once at construction; borrowed fields must outlive the law.
+ * Copies both fields into owned storage matching the requested execution
+ * residency at construction, so caller fields need not outlive the law.
  */
 class IsotropicLaw : public LocalLaw {
  public:
@@ -84,9 +82,8 @@ class IsotropicLaw : public LocalLaw {
                           std::vector<Field<double>>& tangent) override;
 
  private:
-  std::shared_ptr<const Field<double>> uploaded_lambda_, uploaded_mu_;
-  const Field<double>& lambda_;
-  const Field<double>& mu_;
+  Field<double> lambda_;
+  Field<double> mu_;
 };
 
 }  // namespace mechanics

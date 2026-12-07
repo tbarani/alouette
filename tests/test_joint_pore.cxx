@@ -237,6 +237,16 @@ void run(int ny, ExecutionKind exec) {
   };
   Actions op(g,m,p,state,exec);op.residual(u,out,false);
   check(error(global_inc(out),dense_residual(g,m,p,s,global_inc(u)))<1e-11,"production residual vs independent dense FV");
+  {
+    Vec pre_out;
+    bool caught_logic = false;
+    try {
+      op.precondition(out, pre_out);
+    } catch (const std::logic_error&) {
+      caught_logic = true;
+    }
+    check(caught_logic, "precondition before linearize throws std::logic_error");
+  }
   op.linearize(u);
   for (int field=0;field<2;++field) {
     for (std::size_t c=0;c<2*n;++c) v[c]=(c/n==static_cast<std::size_t>(field))?std::cos((c%n+g.nx()*g.local_y0())*.3):0;
@@ -280,6 +290,25 @@ void run(int ny, ExecutionKind exec) {
     check(equal_finite(scratch,expected),"relinearization refreshes all Jacobian caches");
     op.precondition(v,scratch);fresh.precondition(v,expected);
     check(equal_finite(scratch,expected),"relinearization refreshes all Schur caches");
+  }
+  {
+    // Unscaled Jacobian must stay invariant across an interleaved residual()
+    // at a noticeably different iterate u_different.
+    Vec u0 = u, u_different = u, v_both(2*n), J0, res, J1;
+    for (std::size_t c = 0; c < n; ++c) {
+      v_both[c] = std::cos(static_cast<double>(c + g.nx()*g.local_y0()) * 0.3);
+      v_both[n+c] = std::sin(static_cast<double>(c + g.nx()*g.local_y0()) * 0.5 + 0.4);
+      u_different[c] += 0.08 * std::cos(static_cast<double>(c + 1) * 0.7);
+      u_different[n+c] += 0.04 * std::sin(static_cast<double>(c + 1) * 0.9);
+    }
+    op.linearize(u0);
+    op.jacobian(v_both, J0, false);
+    op.residual(u_different, res, false);
+    op.jacobian(v_both, J1, false);
+    const bool finite = std::all_of(J1.begin(), J1.end(),
+                                    [](double x) { return std::isfinite(x); });
+    check(finite && error(J1, J0) < 1e-14,
+          "interleaved residual at different state preserves unscaled Jacobian");
   }
   // Dense Newton and heat at TWO steps distinguish previous from new heat.
   for (int step=0;step<2;++step) {

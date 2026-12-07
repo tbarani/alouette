@@ -68,18 +68,27 @@ void check_positive_finite(double value, int i, int j, int k,
   }
 }
 
-std::shared_ptr<const Field<double>> upload_if_needed(const Field<double>& src, ExecutionKind execution) {
-  if (execution == ExecutionKind::Host) {
-    (void)src.data();
-    return {};
-  }
-  if (execution != ExecutionKind::Cuda || !cuda_execution_compiled())
+FieldResidency validate_construction_inputs(const Field<double>& lambda_voxels,
+                                            const Field<double>& mu_voxels,
+                                            ExecutionKind execution) {
+  if (execution != ExecutionKind::Host &&
+      (execution != ExecutionKind::Cuda || !cuda_execution_compiled())) {
     throw std::invalid_argument("IsotropicLaw: unsupported execution kind");
-  if (src.residency() == FieldResidency::Cuda) return {};
-  auto uploaded = std::make_shared<Field<double>>("CUDA isotropic coefficient",
-      src.extent(0), src.extent(1), src.extent(2), FieldResidency::Cuda);
-  uploaded->copy_from(src);
-  return uploaded;
+  }
+  if (lambda_voxels.extent(0) != mu_voxels.extent(0) ||
+      lambda_voxels.extent(1) != mu_voxels.extent(1) ||
+      lambda_voxels.extent(2) != mu_voxels.extent(2)) {
+    throw std::invalid_argument(
+        "IsotropicLaw: lambda_voxels has local shape " +
+        shape_of(lambda_voxels) + " but mu_voxels has local shape " +
+        shape_of(mu_voxels));
+  }
+  if (execution == ExecutionKind::Host) {
+    (void)lambda_voxels.data();
+    (void)mu_voxels.data();
+    return FieldResidency::Host;
+  }
+  return FieldResidency::Cuda;
 }
 
 }  // namespace
@@ -98,18 +107,15 @@ std::shared_ptr<const Field<double>> upload_if_needed(const Field<double>& src, 
  */
 IsotropicLaw::IsotropicLaw(const Field<double>& lambda_voxels,
                            const Field<double>& mu_voxels, ExecutionKind execution)
-    : uploaded_lambda_(upload_if_needed(lambda_voxels, execution)),
-      uploaded_mu_(upload_if_needed(mu_voxels, execution)),
-      lambda_(uploaded_lambda_ ? *uploaded_lambda_ : lambda_voxels),
-      mu_(uploaded_mu_ ? *uploaded_mu_ : mu_voxels) {
-  if (lambda_voxels.extent(0) != mu_voxels.extent(0) ||
-      lambda_voxels.extent(1) != mu_voxels.extent(1) ||
-      lambda_voxels.extent(2) != mu_voxels.extent(2)) {
-    throw std::invalid_argument(
-        "IsotropicLaw: lambda_voxels has local shape " +
-        shape_of(lambda_voxels) + " but mu_voxels has local shape " +
-        shape_of(mu_voxels));
-  }
+    : lambda_("isotropic_lambda", lambda_voxels.extent(0),
+              lambda_voxels.extent(1), lambda_voxels.extent(2),
+              validate_construction_inputs(lambda_voxels, mu_voxels, execution)),
+      mu_("isotropic_mu", mu_voxels.extent(0), mu_voxels.extent(1),
+          mu_voxels.extent(2),
+          execution == ExecutionKind::Cuda ? FieldResidency::Cuda
+                                           : FieldResidency::Host) {
+  lambda_.copy_from(lambda_voxels);
+  mu_.copy_from(mu_voxels);
 
 #ifdef ALOUETTE_HAVE_GPU
   if (execution == ExecutionKind::Cuda) {
@@ -121,15 +127,15 @@ IsotropicLaw::IsotropicLaw(const Field<double>& lambda_voxels,
   }
 #endif
 
-  const int nx = lambda_voxels.extent(0);
-  const int ny = lambda_voxels.extent(1);
-  const int nz = lambda_voxels.extent(2);
+  const int nx = lambda_.extent(0);
+  const int ny = lambda_.extent(1);
+  const int nz = lambda_.extent(2);
   for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        check_positive_finite(lambda_voxels.host(i, j, k), i, j, k,
+        check_positive_finite(lambda_.host(i, j, k), i, j, k,
                               "lambda_voxels");
-        check_positive_finite(mu_voxels.host(i, j, k), i, j, k, "mu_voxels");
+        check_positive_finite(mu_.host(i, j, k), i, j, k, "mu_voxels");
       }
     }
   }
@@ -165,6 +171,26 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
         " strain and " + std::to_string(n_components) +
         " stress components, got " + std::to_string(strain.size()) + " and " +
         std::to_string(sigma.size()));
+  }
+
+  const int nx = lambda_.extent(0);
+  const int ny = lambda_.extent(1);
+  const int nz = lambda_.extent(2);
+  for (int a = 0; a < kStrainComponents; ++a) {
+    const Field<double>& s = strain[static_cast<std::size_t>(a)];
+    if (s.extent(0) != nx || s.extent(1) != ny || s.extent(2) != nz) {
+      throw std::invalid_argument(
+          "IsotropicLaw::stress: strain_" + std::to_string(a) +
+          " has local shape " + shape_of(s) + " but the Lame fields are " +
+          shape_of(lambda_));
+    }
+    const Field<double>& out = sigma[static_cast<std::size_t>(a)];
+    if (out.extent(0) != nx || out.extent(1) != ny || out.extent(2) != nz) {
+      throw std::invalid_argument(
+          "IsotropicLaw::stress: sigma_" + std::to_string(a) +
+          " has local shape " + shape_of(out) + " but the Lame fields are " +
+          shape_of(lambda_));
+    }
   }
 
 #ifdef ALOUETTE_HAVE_GPU
@@ -204,26 +230,6 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
     return;
   }
 #endif
-
-  const int nx = lambda_.extent(0);
-  const int ny = lambda_.extent(1);
-  const int nz = lambda_.extent(2);
-  for (int a = 0; a < kStrainComponents; ++a) {
-    const Field<double>& s = strain[static_cast<std::size_t>(a)];
-    if (s.extent(0) != nx || s.extent(1) != ny || s.extent(2) != nz) {
-      throw std::invalid_argument(
-          "IsotropicLaw::stress: strain_" + std::to_string(a) +
-          " has local shape " + shape_of(s) + " but the Lame fields are " +
-          shape_of(lambda_));
-    }
-    const Field<double>& out = sigma[static_cast<std::size_t>(a)];
-    if (out.extent(0) != nx || out.extent(1) != ny || out.extent(2) != nz) {
-      throw std::invalid_argument(
-          "IsotropicLaw::stress: sigma_" + std::to_string(a) +
-          " has local shape " + shape_of(out) + " but the Lame fields are " +
-          shape_of(lambda_));
-    }
-  }
 
   // The loud finiteness validation of the seam contract (LocalLaw.h).
   // Serial, so the throw never escapes a parallel region (see the file
@@ -275,7 +281,7 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
  * \brief Whether this law can produce the consistent tangent: yes --
  *        the isotropic stiffness is its own exact tangent (declaration
  *        documentation in IsotropicLaw.h).
- * \return Always true.
+ * \return True when Host-resident; false on CUDA.
  */
 bool IsotropicLaw::supports_tangent() const {
   return lambda_.residency() == FieldResidency::Host;

@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -264,7 +265,8 @@ void RealLineTransform::execute(const double* in, double* out,
   if (in == nullptr || out == nullptr) {
     throw std::invalid_argument("RealLineTransform: null batch pointer");
   }
-  if (in < out + span_ && out < in + span_) {
+  if (std::less<const double*>{}(in, out + span_) &&
+      std::less<const double*>{}(out, in + span_)) {
     throw std::invalid_argument(
         "RealLineTransform: the input and output batches overlap; this "
         "transform keeps its input read-only and cannot do that in place");

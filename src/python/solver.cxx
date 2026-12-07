@@ -540,6 +540,8 @@ py::array_t<double> derived_field(const alouette::Model& model,
   std::vector<alouette::Field<double>> staged;
   std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
   const bool cuda = solver.solver().execution() == ExecutionKind::Cuda;
+  staged.reserve(static_cast<std::size_t>(solver.solver().n_fields()));
+  us.reserve(static_cast<std::size_t>(solver.solver().n_fields()));
   for (int a = 0; a < solver.solver().n_fields(); ++a) {
     if (cuda) {
       staged.emplace_back("derived staging", solver.solver().field(a).extent(0),

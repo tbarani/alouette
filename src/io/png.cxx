@@ -69,6 +69,13 @@ constexpr std::size_t kZlibBlockSize = std::size_t{1} << 30;
 constexpr std::uint32_t kMaxIntExtent =
     static_cast<std::uint32_t>(std::numeric_limits<int>::max());
 
+/// Upper bound on an input PNG file size (refuses OOM before reading).
+constexpr std::size_t kMaxPngFileBytes = 256ULL * 1024 * 1024;
+
+/// Upper bound on the inflated raw scanline buffer (refuses crafted IHDR OOM
+/// bombs).
+constexpr std::size_t kMaxPngInflatedBytes = 512ULL * 1024 * 1024;
+
 // ---- small helpers -------------------------------------------------------
 
 /// One big-endian 32-bit field (chunk lengths, CRCs, IHDR extents).
@@ -378,21 +385,46 @@ std::vector<std::uint16_t> assemble_ids(const std::vector<unsigned char>& raw,
 // ---- the reader -----------------------------------------------------------
 
 VoxelStructure read_png_gray(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
   if (!in) {
     throw std::runtime_error("read_png_gray: cannot open " + path +
                              " for reading");
   }
   const std::string context = file_context(path);
 
+  const std::ifstream::pos_type end_pos = in.tellg();
+  if (end_pos < 0) {
+    throw std::runtime_error("read_png_gray: cannot determine size of " +
+                             path);
+  }
+  const std::uintmax_t file_bytes = static_cast<std::uintmax_t>(end_pos);
+  if (file_bytes > kMaxPngFileBytes) {
+    throw std::runtime_error(
+        context + ": PNG file size (" + std::to_string(file_bytes) +
+        " bytes) exceeds maximum allowed (" +
+        std::to_string(kMaxPngFileBytes) + " bytes)");
+  }
+  in.seekg(0, std::ios::beg);
+  if (!in) {
+    throw std::runtime_error("read_png_gray: seek error on " + path);
+  }
+
   // The whole file in memory: the framing refusals (a length beyond the
   // bytes that are there, trailing bytes after IEND) are decidable only
   // against the file's real extent.
+  std::vector<unsigned char> bytes;
+  bytes.reserve(static_cast<std::size_t>(file_bytes));
   const std::istreambuf_iterator<char> first(in);
   const std::istreambuf_iterator<char> last;
-  const std::vector<unsigned char> bytes(first, last);
+  bytes.assign(first, last);
   if (in.bad()) {
     throw std::runtime_error("read_png_gray: read error on " + path);
+  }
+  if (bytes.size() > kMaxPngFileBytes) {
+    throw std::runtime_error(
+        context + ": PNG file size (" + std::to_string(bytes.size()) +
+        " bytes) exceeds maximum allowed (" +
+        std::to_string(kMaxPngFileBytes) + " bytes)");
   }
 
   if (bytes.size() < kSignature.size() ||
@@ -604,6 +636,13 @@ VoxelStructure read_png_gray(const std::string& path) {
   const std::size_t inflated_size =
       checked_mul(rowbytes + 1, static_cast<std::size_t>(height), context,
                   "the inflated image size");
+  if (inflated_size > kMaxPngInflatedBytes) {
+    throw std::runtime_error(
+        context + ": the inflated image size (" +
+        std::to_string(inflated_size) +
+        " bytes) exceeds maximum allowed (" +
+        std::to_string(kMaxPngInflatedBytes) + " bytes)");
+  }
 
   std::vector<unsigned char> raw = inflate_image(idat, inflated_size, context);
   unfilter_rows(raw, height, rowbytes, sample_bytes, context);

@@ -534,7 +534,9 @@ py::array_t<double> gradient_snapshot(PyThermalCell& cell, int axis) {
  * \throws std::out_of_range If axis is outside 0..2.
  * \throws std::invalid_argument On a wrong rank/shape.
  */
-void set_gradient(PyThermalCell& cell, int axis, py::array_t<double> value) {
+void set_gradient(
+    PyThermalCell& cell, int axis,
+    py::array_t<double, py::array::c_style | py::array::forcecast> value) {
   if (axis < 0 || axis >= kAxes) {
     throw std::out_of_range(
         "ThermalCell.set_gradient: axis " + std::to_string(axis) +

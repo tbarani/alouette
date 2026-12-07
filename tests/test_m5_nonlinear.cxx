@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -772,6 +773,93 @@ int run_newton() {
     m5ref::perturb_iterate(c3, m5ref::kNoiseAmplitude);
     failures += expect_refusal("strain-dependent tangent",
                                [&] { c3.solve_newton(1, 0.0); });
+  }
+
+  // --- (d) owned-copy lifetime safety on temporary Lame fields -----------
+  std::printf("[newton] (d) IsotropicLaw owned-copy lifetime safety\n");
+  {
+    std::unique_ptr<IsotropicLaw> law;
+    const auto expected_lambda = [](int i, int j, int k) {
+      return 2.5 + 0.4 * static_cast<double>(i) +
+             0.15 * static_cast<double>(j) + 0.1 * static_cast<double>(k);
+    };
+    const auto expected_mu = [](int i, int j, int k) {
+      return 1.2 + 0.25 * static_cast<double>(i) +
+             0.1 * static_cast<double>(j) + 0.05 * static_cast<double>(k);
+    };
+    {
+      Field<double> lambda_voxels("tmp_lambda", nx, ny, nz);
+      Field<double> mu_voxels("tmp_mu", nx, ny, nz);
+      for (int k = 0; k < nz; ++k) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            lambda_voxels.host(i, j, k) = expected_lambda(i, j, k);
+            mu_voxels.host(i, j, k) = expected_mu(i, j, k);
+          }
+        }
+      }
+      law = std::make_unique<IsotropicLaw>(lambda_voxels, mu_voxels);
+      // Mutate and let the temporary fields go out of scope to verify deep copy.
+      for (int k = 0; k < nz; ++k) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            lambda_voxels.host(i, j, k) = 1.0e9;
+            mu_voxels.host(i, j, k) = 1.0e9;
+          }
+        }
+      }
+    }
+
+    std::vector<Field<double>> strain;
+    std::vector<Field<double>> sigma;
+    strain.reserve(kSymComponents);
+    sigma.reserve(kSymComponents);
+    for (int a = 0; a < kSymComponents; ++a) {
+      strain.emplace_back("tmp_strain_" + std::to_string(a), nx, ny, nz);
+      sigma.emplace_back("tmp_sigma_" + std::to_string(a), nx, ny, nz);
+    }
+    constexpr std::array<double, kSymComponents> kTestStrain = {
+        0.012, -0.005, 0.003, 0.004, -0.002, 0.006};
+    for (int a = 0; a < kSymComponents; ++a) {
+      const double val = kTestStrain[static_cast<std::size_t>(a)];
+      for (int k = 0; k < nz; ++k) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            strain[static_cast<std::size_t>(a)].host(i, j, k) = val;
+          }
+        }
+      }
+    }
+
+    law->stress(strain, sigma);
+
+    const double tr = kTestStrain[0] + kTestStrain[1] + kTestStrain[2];
+    double max_err = 0.0;
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const double lam = expected_lambda(i, j, k);
+          const double mu = expected_mu(i, j, k);
+          for (int a = 0; a < 3; ++a) {
+            const double analytic =
+                lam * tr + 2.0 * mu * kTestStrain[static_cast<std::size_t>(a)];
+            max_err = std::max(
+                max_err,
+                std::abs(sigma[static_cast<std::size_t>(a)].host(i, j, k) -
+                         analytic));
+          }
+          for (int a = 3; a < kSymComponents; ++a) {
+            const double analytic =
+                2.0 * mu * kTestStrain[static_cast<std::size_t>(a)];
+            max_err = std::max(
+                max_err,
+                std::abs(sigma[static_cast<std::size_t>(a)].host(i, j, k) -
+                         analytic));
+          }
+        }
+      }
+    }
+    failures += gold::check_le("newton.isotropic_owned_copy_err", max_err, 1e-13);
   }
   return failures;
 }

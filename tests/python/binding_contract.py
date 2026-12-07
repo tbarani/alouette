@@ -200,6 +200,9 @@ expect_raises(RuntimeError, alouette.size,
               "size() before init() raises RuntimeError")
 expect_raises(RuntimeError, lambda: alouette.Solver(grid, model, dt=DT),
               "Solver() before init() raises RuntimeError")
+expect_raises(RuntimeError, alouette.configure_cuda,
+              "configure_cuda() before MPI init raises RuntimeError",
+              msg_all=("mpi4py.MPI", "before alouette.init()"))
 
 # --- 2. init ----------------------------------------------------------------
 try:
@@ -363,6 +366,34 @@ check(_report["excluded"] and
       "workload_report names the excluded costs")
 check(solver.workload_report() == _report,
       "workload_report is deterministic")
+
+# --- 9c. fft="c2c" selects full complex spectrum (not silent r2c) --------
+_c2c_solver = alouette.Solver(grid, model, dt=DT, fft="c2c")
+_c2c_report = _c2c_solver.workload_report()
+check(_c2c_report["local_spectral_modes"] == NX * NY,
+      "Solver(..., fft='c2c') uses full complex spectrum (Nx * Ny modes)",
+      "got {0}, expected {1}".format(_c2c_report["local_spectral_modes"],
+                                     NX * NY))
+check(_c2c_solver.run_manifest()["fft"]["representation"] == "c2c",
+      "Solver(..., fft='c2c') records representation='c2c' in run_manifest()")
+expect_raises(ValueError,
+              lambda: alouette.Solver(grid, model, dt=DT, fft="bogus"),
+              "Solver(..., fft='bogus') raises ValueError",
+              msg_all=("unknown fft", "bogus"))
+del _c2c_solver
+
+# --- 9d. Solver(..., comm=MPI.COMM_NULL) raises ValueError ------------------
+# In OpenMPI, MPI_COMM_NULL is a non-null pointer (handle != 0), so a naive
+# `handle <= 0` check misses it. Keep rc.initialize/finalize False so alouette
+# retains MPI ownership through the final finalize() in step 12b.
+import mpi4py
+mpi4py.rc.initialize = False
+mpi4py.rc.finalize = False
+from mpi4py import MPI
+expect_raises(ValueError,
+              lambda: alouette.Solver(grid, model, dt=DT, comm=MPI.COMM_NULL),
+              "Solver(..., comm=MPI.COMM_NULL) raises ValueError",
+              msg_all=("MPI_Comm",))
 
 # --- 10. keep_alive: the solver keeps its model alive -----------------------
 m2 = alouette.Model("spinodal_ch")

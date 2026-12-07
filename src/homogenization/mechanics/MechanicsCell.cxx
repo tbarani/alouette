@@ -19,10 +19,12 @@
 
 #include <mpi.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -279,12 +281,52 @@ void solve_dense_6x6(const std::complex<double> m[36],
  */
 void check_tangent_constancy(const std::vector<Field<double>>& tangent,
                              void* mpi_comm, double k_out[36]) {
+  std::string local_nonfinite;
+  for (int c = 0; c < kTangentComponents && local_nonfinite.empty(); ++c) {
+    const Field<double>& t = tangent[static_cast<std::size_t>(c)];
+    const int nx = t.extent(0);
+    const int ny = t.extent(1);
+    const int nz = t.extent(2);
+    for (int k = 0; k < nz && local_nonfinite.empty(); ++k) {
+      for (int j = 0; j < ny && local_nonfinite.empty(); ++j) {
+        for (int i = 0; i < nx; ++i) {
+          if (!std::isfinite(t.host(i, j, k))) {
+            local_nonfinite =
+                "MechanicsCell::solve_newton: the law's tangent contains a "
+                "non-finite value at K[" +
+                std::to_string(c / kSymComponents) + "," +
+                std::to_string(c % kSymComponents) + "](" +
+                std::to_string(i) + ", " + std::to_string(j) + ", " +
+                std::to_string(k) + ")";
+            break;
+          }
+        }
+      }
+    }
+  }
+  const std::string nonfinite_failure = core::collective_failure(
+      local_nonfinite.empty(), local_nonfinite, mpi_comm);
+  if (!nonfinite_failure.empty()) {
+    throw std::runtime_error(nonfinite_failure);
+  }
+
   for (int c = 0; c < kTangentComponents; ++c) {
     const Field<double>& t = tangent[static_cast<std::size_t>(c)];
     const std::array<double, 2> extremes =
         core::cell::global_minmax(t, mpi_comm);
     const double spread = extremes[1] - extremes[0];
-    if (spread > kNewtonTangentSpread) {
+    if (!std::isfinite(extremes[0]) || !std::isfinite(extremes[1]) ||
+        !std::isfinite(spread)) {
+      throw std::runtime_error(
+          "MechanicsCell::solve_newton: the law's tangent has non-finite "
+          "global extremes at K[" +
+          std::to_string(c / kSymComponents) + "," +
+          std::to_string(c % kSymComponents) + "]");
+    }
+    const double scale =
+        std::max(1.0, std::max(std::abs(extremes[0]), std::abs(extremes[1])));
+    const double floor = kNewtonTangentSpread * scale;
+    if (spread > floor) {
       // Scientific with full digit count: the spread/floor ratio is the
       // message's whole point, and the default formatting would print the
       // floor as "0.000000".
@@ -293,14 +335,14 @@ void check_tangent_constancy(const std::vector<Field<double>>& tangent,
       msg << "MechanicsCell::solve_newton: the law's tangent is not constant "
              "over the slab: K["
           << (c / kSymComponents) << "," << (c % kSymComponents)
-          << "] spreads " << spread << " (floor " << kNewtonTangentSpread
+          << "] spreads " << spread << " (floor " << floor
           << "). The v1 Newton driver is the HOMOGENEOUS scope (note D13): a "
              "spatially varying K makes J = I + G'(K - C0) a field product, "
              "not a per-mode system (the v2 Newton-Krylov composite driver, "
              "design note section 9)";
       throw std::runtime_error(msg.str());
     }
-    k_out[c] = t.host(0, 0, 0);
+    k_out[c] = (t.size() > 0) ? t.host(0, 0, 0) : extremes[0];
   }
 }
 
@@ -421,38 +463,84 @@ void check_field_slab(const Field<double>& voxels, const char* name, int nx,
  * \param ref_name   The reference's name, for both messages.
  * \return The resolved, validated reference.
  * \throws std::invalid_argument On a non-positive/non-finite explicit value,
- *         or a midpoint that is not positive and finite. The CALLER runs this
- *         through core::collective_guard (the midpoint path is a global
- *         reduction itself, and the reference refusal must not unwind one
- *         rank before the next collective).
+ *         a midpoint that is not positive and finite, or rank disagreement on
+ *         whether auto-midpoint is requested.
+ * \throws std::runtime_error If local voxel access/reduction fails on any rank
+ *         (coordinated through core::collective_failure before MPI_Allreduce).
  */
 double resolve_reference(const Field<double>& voxels, double ref,
                          void* mpi_comm, const char* field_name,
                          const char* ref_name) {
-  if (std::isnan(ref)) {
-    std::array<double, 2> extremes{};
+  MPI_Comm comm = reinterpret_cast<MPI_Comm>(mpi_comm);
+  const int local_auto = std::isnan(ref) ? 1 : 0;
+  int min_auto = local_auto;
+  int max_auto = local_auto;
+  MPI_Allreduce(&local_auto, &min_auto, 1, MPI_INT, MPI_MIN, comm);
+  MPI_Allreduce(&local_auto, &max_auto, 1, MPI_INT, MPI_MAX, comm);
+  if (min_auto != max_auto) {
+    throw std::invalid_argument(
+        std::string("MechanicsCell: ") + ref_name +
+        " must either be NaN (auto midpoint) on every rank or an explicit "
+        "value on every rank");
+  }
+
+  if (!std::isnan(ref)) {
+    std::string local_error;
+    if (!(ref > 0.0) || !std::isfinite(ref)) {
+      local_error = std::string("MechanicsCell: ") + ref_name +
+                    " must be positive and finite";
+    }
+    const std::string failure =
+        core::collective_failure(local_error.empty(), local_error, mpi_comm);
+    if (!failure.empty()) {
+      throw std::invalid_argument(failure);
+    }
+    return ref;
+  }
+
+  std::array<double, 2> local_extremes{
+      std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity()};
+  std::string local_error;
+  try {
 #ifdef ALOUETTE_HAVE_GPU
     if (voxels.residency() == FieldResidency::Cuda) {
-      extremes = FieldOps::positive_extrema(voxels);
-      const auto comm = reinterpret_cast<MPI_Comm>(mpi_comm);
-      MPI_Allreduce(MPI_IN_PLACE, extremes.data(), 1, MPI_DOUBLE, MPI_MIN, comm);
-      MPI_Allreduce(MPI_IN_PLACE, extremes.data()+1, 1, MPI_DOUBLE, MPI_MAX, comm);
+      local_extremes = FieldOps::positive_extrema(voxels);
     } else
 #endif
-      extremes = core::cell::global_minmax(voxels, mpi_comm);
-    const double midpoint = 0.5 * (extremes[0] + extremes[1]);
-    if (!(midpoint > 0.0) || !std::isfinite(midpoint)) {
-      throw std::invalid_argument(
-          std::string("the midpoint of the ") + field_name +
-          " extremes is not positive and finite; pass an explicit " + ref_name);
+    {
+      const int nx = voxels.extent(0);
+      const int ny = voxels.extent(1);
+      const int nz = voxels.extent(2);
+      for (int k = 0; k < nz; ++k) {
+        for (int j = 0; j < ny; ++j) {
+          for (int i = 0; i < nx; ++i) {
+            const double v = voxels.host(i, j, k);
+            if (v < local_extremes[0]) local_extremes[0] = v;
+            if (v > local_extremes[1]) local_extremes[1] = v;
+          }
+        }
+      }
     }
-    return midpoint;
+  } catch (const std::exception& error) {
+    local_error = std::string("MechanicsCell: ") + error.what();
   }
-  if (!(ref > 0.0) || !std::isfinite(ref)) {
-    throw std::invalid_argument(std::string(ref_name) +
-                                " must be positive and finite");
+  const std::string failure =
+      core::collective_failure(local_error.empty(), local_error, mpi_comm);
+  if (!failure.empty()) {
+    throw std::runtime_error(failure);
   }
-  return ref;
+
+  std::array<double, 2> extremes{};
+  MPI_Allreduce(&local_extremes[0], &extremes[0], 1, MPI_DOUBLE, MPI_MIN, comm);
+  MPI_Allreduce(&local_extremes[1], &extremes[1], 1, MPI_DOUBLE, MPI_MAX, comm);
+  const double midpoint = 0.5 * (extremes[0] + extremes[1]);
+  if (!(midpoint > 0.0) || !std::isfinite(midpoint)) {
+    throw std::invalid_argument(
+        std::string("MechanicsCell: the midpoint of the ") + field_name +
+        " extremes is not positive and finite; pass an explicit " + ref_name);
+  }
+  return midpoint;
 }
 
 /// The per-component workspace both constructors share (see Skeleton): the
@@ -646,12 +734,10 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
         (void)voxels->data();
     }
   });
-  core::collective_guard(mpi_comm_, "MechanicsCell", [&] {
-    lambda0_ = resolve_reference(lambda_voxels, lambda_ref, mpi_comm_,
-                                 "lambda_voxels", "lambda_ref");
-    mu0_ = resolve_reference(mu_voxels, mu_ref, mpi_comm_, "mu_voxels",
-                             "mu_ref");
-  });
+  lambda0_ = resolve_reference(lambda_voxels, lambda_ref, mpi_comm_,
+                               "lambda_voxels", "lambda_ref");
+  mu0_ = resolve_reference(mu_voxels, mu_ref, mpi_comm_, "mu_voxels",
+                           "mu_ref");
 
   // The built-in law is OWNED here (the header documents the ownership); its
   // constructor re-validates the voxel values (non-physical Lamé coefficients
