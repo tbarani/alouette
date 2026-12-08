@@ -6,6 +6,7 @@
  * \author Tommaso Barani
  */
 
+#include "Arguments.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
@@ -17,6 +18,7 @@
 #include "alouette/time/BoundaryPoreSolver.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -25,6 +27,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -86,6 +89,7 @@ struct Config {
   bool mobility_set = false;
   bool density_set = false;
   bool profile = false;
+  alouette::cli::ExecutionOptions exec;
 };
 
 long parse_long(const std::string& text, const char* flag) {
@@ -127,16 +131,22 @@ struct PoreStats {
 
 PoreStats pore_stats(const BoundaryGrid& g, const Field<double>& phi, MPI_Comm comm) {
   double sy = 0.0, sw = 0.0, area = 0.0;
-  for (int j = 0; j < g.local_ny(); ++j) {
-    const double yy = g.y_center(g.local_y0() + j);
-    for (int i = 0; i < g.nx(); ++i) {
-      const double v = phi.host(i, j);
-      const double w = std::max(0.5 - v, 0.0);
-      sy += yy * w;
-      sw += w;
-      if (v < 0.5) area += g.cell_measure();
+  const int nx = g.nx();
+  const int ny = g.local_ny();
+  alouette::cli::with_host_values(phi, [&](std::span<const double> phi_vals) {
+    for (int j = 0; j < ny; ++j) {
+      const double yy = g.y_center(g.local_y0() + j);
+      for (int i = 0; i < nx; ++i) {
+        const double v =
+            phi_vals[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) +
+                     static_cast<std::size_t>(i)];
+        const double w = std::max(0.5 - v, 0.0);
+        sy += yy * w;
+        sw += w;
+        if (v < 0.5) area += g.cell_measure();
+      }
     }
-  }
+  });
   double total[3] = {sy, sw, area};
   MPI_Allreduce(MPI_IN_PLACE, total, 3, MPI_DOUBLE, MPI_SUM, comm);
   PoreStats s;
@@ -144,6 +154,18 @@ PoreStats pore_stats(const BoundaryGrid& g, const Field<double>& phi, MPI_Comm c
   s.weight = total[1];
   s.area = total[2];
   return s;
+}
+
+PoreStats solver_pore_stats(const BoundaryPoreSolver& solver, MPI_Comm comm) {
+  if (solver.execution() == alouette::ExecutionKind::Cuda) {
+    const std::array<double, 4> moments = solver.pore_moments();
+    PoreStats s;
+    s.weight = moments[0];
+    s.centroid_y = moments[0] > 0.0 ? moments[2] / moments[0] : 0.0;
+    s.area = moments[3];
+    return s;
+  }
+  return pore_stats(solver.grid(), solver.phi(), comm);
 }
 
 nlohmann::json initialize_or_restart(const Config& c, BoundaryPoreSolver& solver,
@@ -167,9 +189,13 @@ nlohmann::json initialize_or_restart(const Config& c, BoundaryPoreSolver& solver
       if (c.initialization_frames) {
         const auto stats = pore_stats(grid, phi, comm);
         double departure = 0.0;
-        for (std::size_t i = 0; i < psi.size(); ++i)
-          departure = std::max(departure, std::abs(psi.host_data()[i] -
-                              solver.model().psi_eq(T.host_data()[i])));
+        alouette::cli::with_host_values(psi, [&](std::span<const double> psi_vals) {
+          alouette::cli::with_host_values(T, [&](std::span<const double> T_vals) {
+            for (std::size_t i = 0; i < psi.size(); ++i)
+              departure = std::max(departure, std::abs(psi_vals[i] -
+                                  solver.model().psi_eq(T_vals[i])));
+          });
+        });
         MPI_Allreduce(MPI_IN_PLACE, &departure, 1, MPI_DOUBLE, MPI_MAX, comm);
         stage.update({{"thresholded_area", stats.area},
                       {"diffuse_centroid_y", stats.centroid_y},
@@ -244,7 +270,11 @@ void usage(FILE* stream = stderr) {
                 "          [--fgmres-cgs2 0|1]                    (P8 opt-in; default 0)\n"
                 "          [--line-search-max-backtracks N] [--profile 0|1]\n"
                 "          [--schur-max-iter N] [--schur-rtol r]   (P9 opt-in; defaults 100, 1e-2)\n"
-                "          [--schur-pc jacobi|spectral]           (P9 opt-in; default jacobi)\n");
+                "          [--schur-pc jacobi|spectral]           (P9 opt-in; default jacobi)\n"
+                "          [--execution host|cuda]                (default host; CUDA %s, requires joint-test6)\n"
+                "          [--cuda-transport staged|aware]        (CUDA MPI buffers, default staged)\n"
+                "          [--cuda-share-device]                  (allow shared GPUs for correctness tests)\n",
+               alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 
 Config parse(int argc, char** argv) {
@@ -333,7 +363,15 @@ Config parse(int argc, char** argv) {
     }
     else if (arg == "--mobility") { c.params.mobility = parse_double(next(k, "--mobility"), "--mobility");c.mobility_set=true; }
     else if (arg == "--thickness") c.params.thickness = parse_double(next(k, "--thickness"), "--thickness");
+    else if (alouette::cli::try_parse_execution_flag(argc, argv, k, c.exec)) {}
     else throw std::invalid_argument("unknown argument '" + arg + "'");
+  }
+  alouette::cli::validate_execution_options(c.exec);
+  if (c.exec.execution == alouette::ExecutionKind::Cuda) {
+    if (c.joint.scheme != alouette::time::BoundaryPoreScheme::JointTest6)
+      throw std::invalid_argument("--execution cuda requires --scheme joint-test6");
+    if (c.exec.cuda_transport != alouette::CudaTransport::Staged)
+      throw std::invalid_argument("boundary_pore_run does not support --cuda-transport aware (use staged)");
   }
   if (c.nx < 1 || c.ny < 1) throw std::invalid_argument("nx and ny must be positive");
   if (!(c.lx > 0.0) || !(c.ly > 0.0) || !std::isfinite(c.lx) || !std::isfinite(c.ly))
@@ -382,13 +420,22 @@ void boundary_pore_run_help() { usage(stdout); }
  * \return 0 on success, 2 on usage/config error, 1 on a failed run.
  */
 int boundary_pore_run_main(int argc, char** argv) {
-  alouette::Runtime::init(argc, argv);
-  MPI_Comm comm = alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
   int rc = 0;
+  alouette::cli::CliRuntime runtime("boundary_pore_run");
+  auto current_rank = [] {
+    int mpi_up = 0, mpi_done = 0, rank = 0;
+    MPI_Initialized(&mpi_up);
+    MPI_Finalized(&mpi_done);
+    if (mpi_up && !mpi_done) MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    return rank;
+  };
   try {
+    runtime.start_mpi(argc, argv);
     const Config c = parse(argc, argv);
+    runtime.start(argc, argv, c.exec);
+    MPI_Comm comm = alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
+    int rank = 0;
+    MPI_Comm_rank(comm, &rank);
     BoundaryGrid grid(c.nx, c.ny, c.lx, c.ly, alouette::Runtime::mpi_comm(), c.x0, c.y0);
     PoreMigration model(c.params);
     BoundaryPoreStepParams sp=c.joint;
@@ -401,7 +448,7 @@ int boundary_pore_run_main(int argc, char** argv) {
     sp.atol = c.atol;
     sp.stabilization = c.stabilization;
     sp.potential_theta = c.potential_theta;
-    BoundaryPoreSolver solver(grid, model, sp);
+    BoundaryPoreSolver solver(grid, model, sp, c.exec.execution);
 
     const auto initial_report = initialize_or_restart(c, solver, comm);
 
@@ -422,6 +469,7 @@ int boundary_pore_run_main(int argc, char** argv) {
       if (rank==0) {
         nlohmann::json manifest={
           {"scheme","joint-test6-v1"},{"scope","alouette-only; no reference run or physical validation"},
+          {"execution", c.exec.execution == alouette::ExecutionKind::Cuda ? "cuda" : "host"},
           {"nx",c.nx},{"ny",c.ny},{"lx",c.lx},{"ly",c.ly},{"radius",c.radius},
           {"center_y_frac",c.center_y_frac},{"center_x_frac",c.center_x_frac},{"dt",c.dt},{"steps",c.steps},
           {"rhos",c.params.rhos},{"rhos_tilde",c.params.rhos_tilde},{"mobility",c.params.mobility},
@@ -441,7 +489,7 @@ int boundary_pore_run_main(int argc, char** argv) {
       const auto why=alouette::core::collective_failure(ok,"cannot write run_manifest.json",grid.communicator());
       if (!why.empty()) throw std::runtime_error(why);
     }
-    const PoreStats initial = pore_stats(grid, solver.phi(), comm);
+    const PoreStats initial = solver_pore_stats(solver, comm);
     std::ofstream csv;
     if (rank == 0) {
       csv.open(c.out + "/diagnostics.csv", std::ios::out | std::ios::trunc);
@@ -464,7 +512,7 @@ int boundary_pore_run_main(int argc, char** argv) {
       if (c.snapshot_every > 0 && (k + 1) % c.snapshot_every == 0) out.write(solver.time());
       if (!c.checkpoint.empty() && c.checkpoint_every > 0 && (k + 1) % c.checkpoint_every == 0)
         save_boundary_pore_checkpoint(solver, c.checkpoint, alouette::Runtime::mpi_comm());
-      const PoreStats st = pore_stats(grid, solver.phi(), comm);
+      const PoreStats st = solver_pore_stats(solver, comm);
       if (rank == 0) {
         std::printf("boundary_pore t=%.6e phi_res=%.3e T_res=%.3e psi_res=%.3e latent=%.6e heatbal=%.3e potbudget=%.3e centroid_y=%.9e disp_y=%.6e area=%.6e\n",
                     solver.time(), solver.phi_residual(), solver.temperature_residual(),
@@ -530,12 +578,11 @@ int boundary_pore_run_main(int argc, char** argv) {
                   c.nx, c.ny, c.out.c_str(), solver.time(), c.steps);
     }
   } catch (const std::invalid_argument& e) {
-    if (rank == 0) { std::fprintf(stderr, "alouette boundary_pore_run: %s\n", e.what()); usage(); }
+    if (current_rank() == 0) { std::fprintf(stderr, "alouette boundary_pore_run: %s\n", e.what()); usage(); }
     rc = 2;
   } catch (const std::exception& e) {
-    if (rank == 0) std::fprintf(stderr, "alouette boundary_pore_run: %s\n", e.what());
+    if (current_rank() == 0) std::fprintf(stderr, "alouette boundary_pore_run: %s\n", e.what());
     rc = 1;
   }
-  alouette::Runtime::finalize();
   return rc;
 }

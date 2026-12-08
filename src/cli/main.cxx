@@ -42,63 +42,6 @@
 
 namespace {
 
-// Establish CLI argument agreement before selecting the backend. Runtime
-// borrows this MPI instance; help and version bypass both runtimes.
-class PhaseFieldRuntime {
- public:
-  void start_mpi(int& argc, char**& argv) {
-    MPI_Init(&argc, &argv);
-    owns_mpi_ = true;
-    int ranks = 1;
-    MPI_Comm_size(MPI_COMM_WORLD, &ranks);
-    if (ranks == 1) return;
-    void* comm = alouette::Runtime::mpi_comm();
-    try {
-      std::string local, root;
-      int length = 0;
-      alouette::core::collective_guard(comm, "phase_field_run arguments", [&] {
-        for (int i = 1; i < argc; ++i) local.append(argv[i]).push_back('\0');
-        if (local.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-          throw std::invalid_argument("arguments exceed MPI count limit");
-        length = static_cast<int>(local.size());
-      });
-      MPI_Bcast(&length, 1, MPI_INT, 0, MPI_COMM_WORLD);
-      alouette::core::collective_guard(comm, "phase_field_run argument buffer", [&] {
-        root = local;
-        root.resize(static_cast<std::size_t>(length));
-      });
-      MPI_Bcast(root.data(), length, MPI_CHAR, 0, MPI_COMM_WORLD);
-      alouette::core::collective_guard(comm, "phase_field_run arguments", [&] {
-        if (local != root)
-          throw std::invalid_argument("ranks must use identical CLI arguments (including --execution)");
-      });
-    } catch (const std::runtime_error& e) {
-      throw std::invalid_argument(e.what());
-    }
-  }
-
-  void start(int& argc, char**& argv, alouette::ExecutionKind execution, bool share_cuda) {
-    if (execution == alouette::ExecutionKind::Cuda) {
-      try {
-        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(), share_cuda);
-      } catch (const std::runtime_error& e) {
-        throw std::invalid_argument(e.what());
-      }
-    }
-    alouette::Runtime::init(argc, argv);
-    started_ = true;
-  }
-
-  ~PhaseFieldRuntime() {
-    if (started_) alouette::Runtime::finalize();
-    if (owns_mpi_) MPI_Finalize();
-  }
-
- private:
-  bool owns_mpi_ = false;
-  bool started_ = false;
-};
-
 std::unique_ptr<alouette::Model> make_model(const std::string& name) {
   // Generated: see tools/codegen_registry.py. The hand-written version this
   // replaced had drifted out of sync with free_energies/, so five of nine
@@ -127,7 +70,7 @@ void usage(FILE* stream = stderr) {
                "            --report-only             (print it and exit "
                "before output)\n"
                "\n"
-               "other commands:\n"
+               "other commands (also accept --execution, --cuda-transport, --cuda-share-device):\n"
                "  alouette fission_gas_run --params <json> [--steps N] [--dt "
                "dt] [--out dir]\n"
                "  alouette pore_migration_run --params <json> [--steps N] "
@@ -370,7 +313,7 @@ int main(int argc, char** argv) {
   struct ReportOnlyExit {};
 
   int rc = 0;
-  PhaseFieldRuntime runtime;
+  alouette::cli::CliRuntime runtime("phase_field_run");
   try {
     runtime.start_mpi(argc, argv);
     std::string command;
@@ -385,9 +328,7 @@ int main(int argc, char** argv) {
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
-    std::string execution_name = "host";
-    std::string transport_name;
-    bool share_cuda = false;
+    alouette::cli::ExecutionOptions exec_opts;
     bool snapshot_bulk_energy = false;
     bool report = false;
     bool report_only = false;
@@ -426,12 +367,8 @@ int main(int argc, char** argv) {
         checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
-      } else if (arg == "--execution") {
-        execution_name = next("--execution");
-      } else if (arg == "--cuda-transport") {
-        transport_name = next("--cuda-transport");
-      } else if (arg == "--cuda-share-device") {
-        share_cuda = true;
+      } else if (alouette::cli::try_parse_execution_flag(argc, argv, k, exec_opts)) {
+        // handled by ExecutionOptions
       } else if (arg == "--snapshot-bulk-energy") {
         snapshot_bulk_energy = true;
       } else if (arg == "--report") {
@@ -470,23 +407,10 @@ int main(int argc, char** argv) {
                    fft_name.c_str());
       return 2;
     }
-    auto execution = alouette::ExecutionKind::Host;
-    if (execution_name == "cuda") {
-      if (!alouette::cuda_execution_compiled())
-        throw std::invalid_argument("--execution cuda requires ALOUETTE_WITH_GPU=ON");
-      execution = alouette::ExecutionKind::Cuda;
-    } else if (execution_name != "host") {
-      throw std::invalid_argument("unknown --execution value '" + execution_name + "' (expected host or cuda)");
-    }
-
-    auto transport = alouette::CudaTransport::Staged;
-    if (transport_name == "aware") transport = alouette::CudaTransport::Aware;
-    else if (!transport_name.empty() && transport_name != "staged")
-      throw std::invalid_argument("unknown --cuda-transport (expected staged or aware)");
+    const auto execution = exec_opts.execution;
+    const auto transport = exec_opts.cuda_transport;
     const bool device = execution == alouette::ExecutionKind::Cuda;
-    if (!device && (share_cuda || !transport_name.empty()))
-      throw std::invalid_argument("CUDA options require --execution cuda");
-    runtime.start(argc, argv, execution, share_cuda);
+    runtime.start(argc, argv, exec_opts);
     std::ifstream in(model_json);
     const auto open_error = alouette::core::collective_failure(
         static_cast<bool>(in), "cannot open model JSON " + model_json, alouette::Runtime::mpi_comm());
@@ -581,7 +505,7 @@ int main(int argc, char** argv) {
       std::printf(
           "alouette phase_field_run: model=%s grid=%dx%d dt=%g steps=%ld\n",
           name.c_str(), Nx, Ny, dt, steps);
-      std::printf("  execution       = %s (Nz=%d)\n", execution_name.c_str(), Nz);
+      std::printf("  execution       = %s (Nz=%d)\n", device ? "cuda" : "host", Nz);
       std::printf("  compiled physics = %s\n",
                   alouette::physics_fingerprint(model->physics_definition()).c_str());
       if (!restart_path.empty()) {
@@ -731,22 +655,39 @@ int main(int argc, char** argv) {
     // grand-potential models -- the one quantity a grand-potential run most
     // needs to see, silently absent. Both names are now offered, and the
     // conserved one is labelled as such so a reader can tell them apart.
-    if (!device) {
+    {
+      const auto [nx, ny, nz] = solver.field(0).shape3();
+      std::vector<alouette::Field<double>> host_state;
       alouette::ConstFields us;
-      for (int a = 0; a < model->n_fields(); ++a) {
-        us.push_back(std::cref(solver.field(a)));
+      bool host_copied = false;
+      if (device) {
+        // Probe with zeroed Host storage first so models without derived
+        // fields (e.g. spinodal_ch, grain_growth) incur zero D2H transfers.
+        host_state.reserve(static_cast<std::size_t>(model->n_fields()));
+        us.reserve(static_cast<std::size_t>(model->n_fields()));
+        for (int a = 0; a < model->n_fields(); ++a) {
+          host_state.emplace_back("derived_state", nx, ny, nz);
+          us.push_back(std::cref(host_state.back()));
+        }
+      } else {
+        us.reserve(static_cast<std::size_t>(model->n_fields()));
+        for (int a = 0; a < model->n_fields(); ++a) {
+          us.push_back(std::cref(solver.field(a)));
+        }
       }
-      const alouette::Field<double>& f0 = solver.field(0);
       for (const char* derived : {"mu", "c"}) {
-        alouette::Field<double> d(derived, f0.extent(0), f0.extent(1),
-                                  f0.extent(2));
+        alouette::Field<double> d(derived, nx, ny, nz);
         if (!model->derived_field(derived, us, d)) {
           continue;
         }
+        if (device && !host_copied) {
+          for (int a = 0; a < model->n_fields(); ++a) {
+            host_state[static_cast<std::size_t>(a)].copy_from(solver.field(a));
+          }
+          host_copied = true;
+          model->derived_field(derived, us, d);
+        }
         double local_d = 0.0;
-        const int nx = d.extent(0);
-        const int ny = d.extent(1);
-        const int nz = d.extent(2);
         for (int k = 0; k < nz; ++k) {
           for (int j = 0; j < ny; ++j) {
             for (int i = 0; i < nx; ++i) {

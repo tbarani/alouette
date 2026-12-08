@@ -6,11 +6,17 @@
  * \author Tommaso Barani
  */
 #include "Arguments.h"
+#include "alouette/core/Collective.h"
+#include "alouette/core/Runtime.h"
+
+#include <mpi.h>
 
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace alouette::cli {
 namespace {
@@ -55,4 +61,134 @@ double positive_double(const std::string& text, const char* flag) {
   }
   return value;
 }
+
+alouette::ExecutionKind parse_execution(const std::string& text, const char* flag) {
+  if (text == "cuda") {
+    if (!alouette::cuda_execution_compiled()) {
+      throw std::invalid_argument(std::string(flag) + " cuda requires ALOUETTE_WITH_GPU=ON");
+    }
+    return alouette::ExecutionKind::Cuda;
+  }
+  if (text == "host") {
+    return alouette::ExecutionKind::Host;
+  }
+  throw std::invalid_argument("unknown " + std::string(flag) + " value '" + text +
+                              "' (expected host or cuda)");
+}
+
+alouette::CudaTransport parse_cuda_transport(const std::string& text, const char* flag) {
+  if (text == "staged") {
+    return alouette::CudaTransport::Staged;
+  }
+  if (text == "aware") {
+    return alouette::CudaTransport::Aware;
+  }
+  throw std::invalid_argument("unknown " + std::string(flag) + " value '" + text +
+                              "' (expected staged or aware)");
+}
+
+bool try_parse_execution_flag(int argc, char** argv, int& index, ExecutionOptions& opts) {
+  const std::string arg = argv[index];
+  if (arg == "--execution") {
+    opts.execution = parse_execution(next_value(argc, argv, index, "--execution"), "--execution");
+    return true;
+  }
+  if (arg == "--cuda-transport") {
+    opts.cuda_transport =
+        parse_cuda_transport(next_value(argc, argv, index, "--cuda-transport"), "--cuda-transport");
+    opts.cuda_transport_set = true;
+    return true;
+  }
+  if (arg == "--cuda-share-device") {
+    opts.cuda_share_device = true;
+    return true;
+  }
+  return false;
+}
+
+void validate_execution_options(const ExecutionOptions& opts) {
+  if (opts.execution != alouette::ExecutionKind::Cuda &&
+      (opts.cuda_share_device || opts.cuda_transport_set ||
+       opts.cuda_transport != alouette::CudaTransport::Staged)) {
+    throw std::invalid_argument("CUDA options require --execution cuda");
+  }
+}
+
+CliRuntime::CliRuntime(std::string command_name)
+    : command_name_(std::move(command_name)) {}
+
+CliRuntime::~CliRuntime() {
+  if (started_) {
+    alouette::Runtime::finalize();
+  }
+  int mpi_done = 0;
+  MPI_Finalized(&mpi_done);
+  if (owns_mpi_ && mpi_done == 0) {
+    MPI_Finalize();
+  }
+}
+
+void CliRuntime::start_mpi(int& argc, char**& argv) {
+  int mpi_up = 0;
+  MPI_Initialized(&mpi_up);
+  if (mpi_up == 0) {
+    MPI_Init(&argc, &argv);
+    owns_mpi_ = true;
+  }
+  int ranks = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &ranks);
+  if (ranks == 1) {
+    return;
+  }
+  void* comm = alouette::Runtime::mpi_comm();
+  const std::string arg_scope = command_name_ + " arguments";
+  const std::string buf_scope = command_name_ + " argument buffer";
+  try {
+    std::string local;
+    std::string root;
+    int length = 0;
+    alouette::core::collective_guard(comm, arg_scope.c_str(), [&] {
+      for (int i = 1; i < argc; ++i) {
+        local.append(argv[i]).push_back('\0');
+      }
+      if (local.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("arguments exceed MPI count limit");
+      }
+      length = static_cast<int>(local.size());
+    });
+    MPI_Bcast(&length, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    alouette::core::collective_guard(comm, buf_scope.c_str(), [&] {
+      root = local;
+      root.resize(static_cast<std::size_t>(length));
+    });
+    MPI_Bcast(root.data(), length, MPI_CHAR, 0, MPI_COMM_WORLD);
+    alouette::core::collective_guard(comm, arg_scope.c_str(), [&] {
+      if (local != root) {
+        throw std::invalid_argument(
+            "ranks must use identical CLI arguments (including --execution)");
+      }
+    });
+  } catch (const std::runtime_error& e) {
+    throw std::invalid_argument(e.what());
+  }
+}
+
+void CliRuntime::start(int& argc, char**& argv, alouette::ExecutionKind execution,
+                       bool share_cuda) {
+  if (execution == alouette::ExecutionKind::Cuda) {
+    try {
+      alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(), share_cuda);
+    } catch (const std::runtime_error& e) {
+      throw std::invalid_argument(e.what());
+    }
+  }
+  alouette::Runtime::init(argc, argv);
+  started_ = true;
+}
+
+void CliRuntime::start(int& argc, char**& argv, const ExecutionOptions& opts) {
+  validate_execution_options(opts);
+  start(argc, argv, opts.execution, opts.cuda_share_device);
+}
+
 }  // namespace alouette::cli

@@ -214,6 +214,51 @@ if(ALOUETTE_WITH_GPU)
   endforeach()
   set_tests_properties(gpu.fission_io_2d PROPERTIES FIXTURES_SETUP gpu_fission_2d)
   set_tests_properties(gpu.fission_io_3d PROPERTIES FIXTURES_REQUIRED gpu_fission_2d)
+
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_fission_gas.json"
+"{
+  \"grid\": {\"Nx\": 16, \"Ny\": 16, \"Nz\": 1, \"Lx\": 12.0, \"Ly\": 12.0, \"Lz\": 1.0},
+  \"params\": {
+    \"grains\": 2, \"barrier_coeff\": 1.0, \"kappa\": 1.0,
+    \"interaction_bubble\": 0.922, \"interaction_grain\": 1.5,
+    \"mobility\": 1.0, \"stabilization\": 2.0, \"atomic_volume\": 1.0,
+    \"gas_curvature_matrix\": 1.0, \"gas_curvature_bubble\": 4.0,
+    \"gas_equilibrium_matrix\": 0.0, \"gas_equilibrium_bubble\": 0.5,
+    \"vacancy_curvature_matrix\": 1.0, \"vacancy_curvature_bubble\": 4.0,
+    \"vacancy_equilibrium_matrix\": 0.0, \"vacancy_equilibrium_bubble\": 0.5,
+    \"diffusivity_gas\": 0.0, \"diffusivity_vacancy\": 0.0,
+    \"production_gas\": 0.0, \"production_vacancy\": 0.0
+  },
+  \"initial_condition\": {\"kind\": \"bubble_gb\", \"radius\": 1.5},
+  \"output\": {\"label\": \"fission_gas_gpu_smoke\"}
+}
+")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_pore_migration.json"
+"{
+  \"nx\": 32, \"ny\": 32, \"lx\": 1.0e-5, \"ly\": 1.0e-5,
+  \"radius\": 2.5e-6, \"steps\": 2, \"dt\": 1.0e-12,
+  \"substeps\": 1, \"snapshot_every\": 1
+}
+")
+  add_test(NAME gpu.cli_fission_gas
+    COMMAND $<TARGET_FILE:alouette> fission_gas_run
+            --params "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_fission_gas.json"
+            --execution cuda --steps 2 --dt 0.01 --snapshot-every 1
+            --out "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_fission_gas_out")
+  add_test(NAME gpu.cli_pore_migration
+    COMMAND $<TARGET_FILE:alouette> pore_migration_run
+            --params "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_pore_migration.json"
+            --execution cuda --steps 2 --dt 1e-12 --substeps 1 --snapshot-every 1
+            --out "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_pore_migration_out")
+  add_test(NAME gpu.cli_boundary_pore
+    COMMAND $<TARGET_FILE:alouette> boundary_pore_run
+            --execution cuda --scheme joint-test6 --nx 12 --ny 16
+            --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 2 --dt 1e-10
+            --snapshot-every 1
+            --out "${CMAKE_CURRENT_BINARY_DIR}/gpu_cli_boundary_pore_out")
+  set_tests_properties(gpu.cli_fission_gas gpu.cli_pore_migration gpu.cli_boundary_pore
+    PROPERTIES TIMEOUT 90 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
 add_executable(test_fft_roundtrip
@@ -224,8 +269,14 @@ set_tests_properties(fft.roundtrip PROPERTIES TIMEOUT 60)
 
 add_executable(test_cli_arguments test_cli_arguments.cxx ../src/cli/Arguments.cxx)
 target_include_directories(test_cli_arguments PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
+target_link_libraries(test_cli_arguments PRIVATE alouette_core)
 add_test(NAME cli.arguments COMMAND test_cli_arguments)
 set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
+add_test(NAME cli.help
+  COMMAND ${ALOUETTE_CODEGEN_PYTHON} -c
+    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run'], ['pore_migration_run'], ['boundary_pore_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout for r in outs[1:])"
+    $<TARGET_FILE:alouette>)
+set_tests_properties(cli.help PROPERTIES TIMEOUT 30 LABELS smoke)
 add_test(NAME cli.contract
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/python/cli_contract.py
           $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR})

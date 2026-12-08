@@ -27,7 +27,9 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -366,9 +368,17 @@ void init_state(alouette::StabilizedSemiImplicit& solver,
   const alouette::SpectralGrid& g = solver.grid();
   const int x0 = solver.local_x0();
   const int y0 = solver.local_y0();
-  alouette::Field<double>& phi = solver.field(0);
-  alouette::Field<double>& temperature = solver.field(1);
-  alouette::Field<double>& rho = solver.field(2);
+  const bool device = solver.execution() == alouette::ExecutionKind::Cuda;
+  const auto [nx, ny, nz] = solver.field(0).shape3();
+  std::unique_ptr<alouette::Field<double>> host_phi, host_t, host_rho;
+  if (device) {
+    host_phi = std::make_unique<alouette::Field<double>>("pore_init_phi", nx, ny, nz);
+    host_t = std::make_unique<alouette::Field<double>>("pore_init_T", nx, ny, nz);
+    host_rho = std::make_unique<alouette::Field<double>>("pore_init_rho", nx, ny, nz);
+  }
+  alouette::Field<double>& phi = host_phi ? *host_phi : solver.field(0);
+  alouette::Field<double>& temperature = host_t ? *host_t : solver.field(1);
+  alouette::Field<double>& rho = host_rho ? *host_rho : solver.field(2);
   const double eps = model.params().thickness;
   const double gradient = model.params().imposed_gradient;
   for (int j = 0; j < phi.extent(1); ++j) {
@@ -388,6 +398,11 @@ void init_state(alouette::StabilizedSemiImplicit& solver,
       const double theta = t0 - gradient * (y - 0.5 * g.Ly);
       rho.host(i, j) = model.rho_eq(profile, theta);
     }
+  }
+  if (device) {
+    solver.field(0).copy_from(*host_phi);
+    solver.field(1).copy_from(*host_t);
+    solver.field(2).copy_from(*host_rho);
   }
 }
 
@@ -427,16 +442,30 @@ double initial_departure(const alouette::StabilizedSemiImplicit& solver,
   const alouette::Field<double>& phi = solver.field(0);
   const alouette::Field<double>& temperature = solver.field(1);
   const alouette::Field<double>& rho = solver.field(2);
+  const int nx = phi.extent(0);
+  const int ny = phi.extent(1);
   const double gradient = model.params().imposed_gradient;
   double local = 0.0;
-  for (int j = 0; j < phi.extent(1); ++j) {
-    const double y = g.dy * static_cast<double>(y0 + j);
-    for (int i = 0; i < phi.extent(0); ++i) {
-      const double theta = temperature.host(i, j) - gradient * (y - 0.5 * g.Ly);
-      const double psi = model.psi_of(phi.host(i, j), rho.host(i, j), theta);
-      local = std::max(local, std::abs(psi - model.psi_eq(theta)));
-    }
-  }
+  alouette::cli::with_host_values(phi, [&](std::span<const double> phi_vals) {
+    alouette::cli::with_host_values(temperature, [&](std::span<const double> temp_vals) {
+      alouette::cli::with_host_values(rho, [&](std::span<const double> rho_vals) {
+        for (int j = 0; j < ny; ++j) {
+          const double y = g.dy * static_cast<double>(y0 + j);
+          for (int i = 0; i < nx; ++i) {
+            const std::size_t idx =
+                static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) +
+                static_cast<std::size_t>(i);
+            const double ph = phi_vals[idx];
+            const double t_val = temp_vals[idx];
+            const double r_val = rho_vals[idx];
+            const double theta = t_val - gradient * (y - 0.5 * g.Ly);
+            const double psi = model.psi_of(ph, r_val, theta);
+            local = std::max(local, std::abs(psi - model.psi_eq(theta)));
+          }
+        }
+      });
+    });
+  });
   return global_max(local);
 }
 
@@ -447,7 +476,11 @@ void usage(FILE* stream = stderr) {
       "usage: alouette pore_migration_run --params <json> [--steps N] "
       "[--dt dt] [--substeps n]\n"
       "                                   [--out dir] [--snapshot-every N]\n"
-      "  optional: --fft c2c|r2c  (transform kind, default r2c)\n");
+      "  optional: --fft c2c|r2c             (transform kind, default r2c)\n"
+      "            --execution host|cuda     (default host; CUDA %s)\n"
+      "            --cuda-transport staged|aware (CUDA MPI buffers, default staged)\n"
+      "            --cuda-share-device       (allow shared GPUs for correctness tests)\n",
+      alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 
 }  // namespace
@@ -464,9 +497,10 @@ void pore_migration_run_help() { usage(stdout); }
  *         run.
  */
 int pore_migration_run_main(int argc, char** argv) {
-  alouette::Runtime::init(argc, argv);
   int rc = 0;
+  alouette::cli::CliRuntime runtime("pore_migration_run");
   try {
+    runtime.start_mpi(argc, argv);
     std::string params_json;
     std::optional<long> steps;
     std::optional<double> dt;
@@ -474,6 +508,7 @@ int pore_migration_run_main(int argc, char** argv) {
     std::optional<std::string> out_dir;
     std::optional<long> snap_every;
     std::string fft_name = "r2c";
+    alouette::cli::ExecutionOptions exec_opts;
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
@@ -496,14 +531,14 @@ int pore_migration_run_main(int argc, char** argv) {
         snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
+      } else if (alouette::cli::try_parse_execution_flag(argc, argv, k, exec_opts)) {
+        // handled by ExecutionOptions
       } else {
         throw std::invalid_argument("unknown argument '" + arg + "'");
       }
     }
     if (params_json.empty()) {
-      usage();
-      alouette::Runtime::finalize();
-      return 2;
+      throw std::invalid_argument("missing required --params <json>");
     }
 
     // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
@@ -515,6 +550,8 @@ int pore_migration_run_main(int argc, char** argv) {
       throw std::invalid_argument("unknown --fft value '" + fft_name +
                                   "' (expected c2c or r2c)");
     }
+
+    runtime.start(argc, argv, exec_opts);
 
     RunConfig cfg = read_config(params_json);
     // The command line overrides the JSON's run keys.
@@ -531,7 +568,9 @@ int pore_migration_run_main(int argc, char** argv) {
     alouette::SpectralGrid grid(cfg.nx, cfg.ny, 1, cfg.lx, cfg.ly, 1.0);
     alouette::PoreMigration model(cfg.params);
     alouette::StabilizedSemiImplicit solver(grid, model, cfg.dt, nullptr,
-                                            fft_kind);
+                                            fft_kind, exec_opts.execution,
+                                            exec_opts.cuda_transport);
+    const bool device = solver.execution() == alouette::ExecutionKind::Cuda;
     solver.set_substeps(cfg.substeps);
     // The affine (held-gradient) mode: a live imposed_gradient needs the
     // caller-owned geometry, because the physical temperature
@@ -616,17 +655,33 @@ int pore_migration_run_main(int argc, char** argv) {
             {"temp_ref", cfg.params.temp_ref}, {"grad_temp", cfg.params.grad_temp}}}};
     const std::string manifest_path = cfg.out + "/run_manifest.json";
     solver.write_run_manifest(manifest_path, run_context.dump());
-    series.add("phi", solver.field(0));
-    series.add("T", solver.field(1));
-    series.add("rho", solver.field(2));
-    for (const char* derived : {"psi", "mu", "rho_eq", "chi", "M_psi", "Theta"}) {
-      const alouette::Field<double>& f0 = solver.field(0);
-      alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
-                                    f0.extent(2));
-      // Ask the model first: a name it does not answer to must not become an
-      // empty array in every frame.
-      if (model.derived_field(derived, derived_views, probe)) {
-        series.add_derived(derived, model, derived_views);
+    const bool writes_frames = cfg.snapshot_every > 0 && cfg.steps >= cfg.snapshot_every;
+    if (!device || writes_frames) {
+      series.add("phi", solver.field(0));
+      series.add("T", solver.field(1));
+      series.add("rho", solver.field(2));
+      std::vector<alouette::Field<double>> host_state;
+      alouette::ConstFields host_views;
+      if (device) {
+        const auto [nx, ny, nz] = solver.field(0).shape3();
+        host_state.reserve(static_cast<std::size_t>(solver.n_fields()));
+        host_views.reserve(static_cast<std::size_t>(solver.n_fields()));
+        for (int a = 0; a < solver.n_fields(); ++a) {
+          host_state.emplace_back("probe_state", nx, ny, nz);
+          host_state.back().copy_from(solver.field(a));
+          host_views.push_back(std::cref(host_state.back()));
+        }
+      }
+      const alouette::ConstFields& probe_views = device ? host_views : derived_views;
+      for (const char* derived : {"psi", "mu", "rho_eq", "chi", "M_psi", "Theta"}) {
+        const alouette::Field<double>& f0 = solver.field(0);
+        alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
+                                      f0.extent(2));
+        // Ask the model first: a name it does not answer to must not become an
+        // empty array in every frame.
+        if (model.derived_field(derived, probe_views, probe)) {
+          series.add_derived(derived, model, derived_views);
+        }
       }
     }
 
@@ -645,12 +700,16 @@ int pore_migration_run_main(int argc, char** argv) {
     // phi, T, rho, in the model's fixed field layout.
     std::vector<double> means(static_cast<std::size_t>(solver.n_fields()), 0.0);
     for (int a = 0; a < solver.n_fields(); ++a) {
-      double local_sum = 0.0;
-      const alouette::Field<double>& f = solver.field(a);
-      for (int j = 0; j < f.extent(1); ++j)
-        for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j);
-      means[a] = global_sum(local_sum) /
-                 (static_cast<double>(cfg.nx) * static_cast<double>(cfg.ny));
+      if (device) {
+        means[a] = solver.state_diagnostics(a).mass / (cfg.lx * cfg.ly);
+      } else {
+        double local_sum = 0.0;
+        const alouette::Field<double>& f = solver.field(a);
+        for (int j = 0; j < f.extent(1); ++j)
+          for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j);
+        means[a] = global_sum(local_sum) /
+                   (static_cast<double>(cfg.nx) * static_cast<double>(cfg.ny));
+      }
     }
 
     // The pore's centroid, weight w = 1 - phi (the gas fraction). NODE
@@ -669,20 +728,27 @@ int pore_migration_run_main(int argc, char** argv) {
       const alouette::SpectralGrid& g = solver.grid();
       const int x0 = solver.local_x0();
       const int y0 = solver.local_y0();
-      for (int j = 0; j < phi.extent(1); ++j) {
-        const int gj = y0 + j;
-        const double y =
-            (gj == 0) ? 0.5 * g.Ly : static_cast<double>(gj) * g.dy;
-        for (int i = 0; i < phi.extent(0); ++i) {
-          const int gi = x0 + i;
-          const double x =
-              (gi == 0) ? 0.5 * g.Lx : static_cast<double>(gi) * g.dx;
-          const double w = 1.0 - phi.host(i, j);
-          local_w += w;
-          local_wx += w * x;
-          local_wy += w * y;
+      const int nx = phi.extent(0);
+      const int ny = phi.extent(1);
+      alouette::cli::with_host_values(phi, [&](std::span<const double> phi_vals) {
+        for (int j = 0; j < ny; ++j) {
+          const int gj = y0 + j;
+          const double y =
+              (gj == 0) ? 0.5 * g.Ly : static_cast<double>(gj) * g.dy;
+          for (int i = 0; i < nx; ++i) {
+            const int gi = x0 + i;
+            const double x =
+                (gi == 0) ? 0.5 * g.Lx : static_cast<double>(gi) * g.dx;
+            const double phi_val =
+                phi_vals[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) +
+                         static_cast<std::size_t>(i)];
+            const double w = 1.0 - phi_val;
+            local_w += w;
+            local_wx += w * x;
+            local_wy += w * y;
+          }
         }
-      }
+      });
     }
     const double pore_weight = global_sum(local_w);
     const double pore_x = global_sum(local_wx);
@@ -724,6 +790,5 @@ int pore_migration_run_main(int argc, char** argv) {
     std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
     rc = 1;
   }
-  alouette::Runtime::finalize();
   return rc;
 }
