@@ -120,7 +120,7 @@ KOKKOS_INLINE_FUNCTION bool evaluate_cell(
   const fission_gas::SpeciesParameters vacancy{
       physics.vacancy.curvature_matrix, physics.vacancy.curvature_bubble,
       physics.vacancy.equilibrium_matrix, physics.vacancy.equilibrium_bubble};
-  return fission_gas::device::evaluate_composite(
+  return fission_gas::device::evaluate_composite_unchecked(
       eta, static_cast<std::size_t>(count), gamma, physics.barrier_coeff, gas,
       vacancy, cells.state[count][index], cells.state[count + 1][index],
       physics.atomic_volume, composite, h_eta, dbarrier, force);
@@ -613,7 +613,7 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           double dbarrier[FissionGas::max_phases];
           for (int p = 0; p < n_eta; ++p) eta[p] = inputs.state[p][i];
           fission_gas::InterpolationState interpolation{};
-          if (!fission_gas::device::evaluate_interpolation(
+          if (!fission_gas::device::evaluate_interpolation_unchecked(
                   eta, static_cast<std::size_t>(n_eta), gamma.data(),
                   physics.barrier_coeff, interpolation, h_eta, dbarrier)) {
             bad = 1;

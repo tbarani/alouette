@@ -42,6 +42,9 @@ add_library(alouette_core
   models/ThermalPhaseField.cxx
   models/PhysicsIdentity.cxx
   models/PoreMigration.cxx
+  models/PoreMigrationAffine.cxx
+  models/PoreMigrationConstitutive.cxx
+  models/PoreMigrationDynamics.cxx
   coupling/alouette_micro.cxx
 )
 add_library(alouette::core ALIAS alouette_core)

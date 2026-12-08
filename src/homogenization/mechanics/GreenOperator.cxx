@@ -411,27 +411,41 @@ ALOUETTE_CELL_INLINE bool try_symbol_action(const SymbolContext& ctx, const int 
   // ---- the reference acoustic tensor A (the BACKWARD symbol on the
   // stress slot -- the recorded deviation from the printed eq. (24) pair):
   // A_ik = lambda0 k*_i k_k + mu0 (delta_ik |k|^2 + k_i k*_k).
-  Z a[9];
-  for (int p = 0; p < kCartesianAxes; ++p) {
-    for (int s = 0; s < kCartesianAxes; ++s) {
-      a[3 * p + s] = ctx.lambda0 * ksm[p] * km[s] +
-                     ctx.mu0 * ((p == s ? ksq : 0.0) + km[p] * ksm[s]);
-    }
+  // Exact closed-form rank-2 Hermitian Woodbury solve for A u = -b:
+  //   A = mu0 s I + lambda0 v v^H + mu0 w w^H
+  // with s = |k|^2, v = k*, w = k, gamma = sum_m km[m]^2,
+  // p1 = sum_m km[m] b[m], p2 = sum_m ksm[m] b[m].
+  const double s = ksq;
+  Z gamma{0.0, 0.0};
+  Z p1{0.0, 0.0};
+  Z p2{0.0, 0.0};
+  for (int m = 0; m < kCartesianAxes; ++m) {
+    gamma += km[m] * km[m];
+    p1 += km[m] * b[m];
+    p2 += ksm[m] * b[m];
   }
-
-  // NOT symmetric for the HEX1 symbols (A_pn = conj(A_np), but
-  // A_pn != A_np): a general complex 3x3 inverse, partial pivoting.
-  Z ainv[9];
-  if (!invert_square<kCartesianAxes>(a, 3, ainv)) return false;
+  const double gamma_sq =
+      gamma.real() * gamma.real() + gamma.imag() * gamma.imag();
+  const double d =
+      2.0 * (ctx.lambda0 + ctx.mu0) * s * s - ctx.lambda0 * gamma_sq;
+  const double abs_lambda0 = ctx.lambda0 < 0.0 ? -ctx.lambda0 : ctx.lambda0;
+  const double abs_mu0 = ctx.mu0 < 0.0 ? -ctx.mu0 : ctx.mu0;
+  const double d_abs = d < 0.0 ? -d : d;
+  const double denom = ctx.mu0 * s;
+  const double denom_abs = denom < 0.0 ? -denom : denom;
+  if (!(d_abs > kMinRelativePivot * (abs_lambda0 + abs_mu0) * s * s) ||
+      !(denom_abs > 0.0)) {
+    return false;
+  }
+  const Z gamma_conj(gamma.real(), -gamma.imag());
+  const Z c1 = (ctx.lambda0 * (2.0 * s * p1 - gamma * p2)) / d;
+  const Z c2 =
+      ((ctx.lambda0 + ctx.mu0) * s * p2 - ctx.lambda0 * gamma_conj * p1) / d;
 
   // u = -A^{-1} b (A u = -b).
-  Z u[3] = {};
-  for (int i = 0; i < kCartesianAxes; ++i) {
-    Z acc{0.0, 0.0};
-    for (int m = 0; m < kCartesianAxes; ++m) {
-      acc += ainv[3 * i + m] * b[m];
-    }
-    u[i] = -acc;
+  Z u[3];
+  for (int m = 0; m < kCartesianAxes; ++m) {
+    u[m] = -(b[m] - c1 * ksm[m] - c2 * km[m]) / denom;
   }
 
   // ---- eps_corr_(ij) = ( k_i u_j + k_j u_i ) / 2, the symmetrized

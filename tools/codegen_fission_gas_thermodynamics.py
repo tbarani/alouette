@@ -46,16 +46,72 @@ def species_expressions():
     return dict(zip(names, derived)), symbols
 
 
+def expand_powers(code):
+    """Rewrite pow(base, n) with a small integer exponent as a product.
+
+    SymPy's C printer emits pow() for every power, and pow(x, 2) in a hot
+    loop is a call the compiler has to see through. The exponents that occur
+    here are 2, 3 and 4, so the rewrite is exact. The product is wrapped in
+    parentheses, because the power may be a DENOMINATOR: "X/pow(q, 2)" must
+    become "X/(q*q)" and not "X/(q)*q", which divides by q and multiplies
+    it back and rounds differently.
+
+    :param code: The C++ text to rewrite.
+    :return: The rewritten text.
+    """
+    out = []
+    index = 0
+    while True:
+        position = code.find('pow(', index)
+        if position < 0:
+            out.append(code[index:])
+            return ''.join(out)
+        out.append(code[index:position])
+        depth = 0
+        cursor = position + 3
+        while cursor < len(code):
+            if code[cursor] == '(':
+                depth += 1
+            elif code[cursor] == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            cursor += 1
+        inner = code[position + 4:cursor]
+        depth = 0
+        split = len(inner)
+        for offset, character in enumerate(inner):
+            if character == '(':
+                depth += 1
+            elif character == ')':
+                depth -= 1
+            elif character == ',' and depth == 0:
+                split = offset
+                break
+        base = inner[:split].strip()
+        exponent = inner[split + 1:].strip()
+        if exponent in ('2', '3', '4'):
+            out.append('(' + '*'.join([base] * int(exponent)) + ')')
+        else:
+            out.append(code[position:cursor + 1])
+        index = cursor + 1
+
+
 def generate(device=False):
-    """Return a C++20 header; all thermodynamic derivatives are symbolic."""
+    """Return a C++20 header; all thermodynamic derivatives are symbolic.
+
+    :param device: Select the device (Kokkos) header instead of the Host one.
+    :return: The header text.
+    """
     expressions, _ = species_expressions()
     ordered = [expressions[name] for name in
                ['mu', 'chi', 'matrix_c', 'bubble_c', 'matrix_omega',
                 'bubble_omega', 'helmholtz', 'mu_c', 'mu_h']]
     temporaries, values = sp.cse(ordered, symbols=sp.numbered_symbols('t'))
-    body = '\n'.join('  const double %s = %s;' % (s, sp.ccode(e))
+    body = '\n'.join('  const double %s = %s;' %
+                     (s, expand_powers(sp.ccode(e)))
                      for s, e in temporaries)
-    result = ',\n    '.join(sp.ccode(e) for e in values)
+    result = ',\n    '.join(expand_powers(sp.ccode(e)) for e in values)
     template = DEVICE_HEADER if device else HEADER
     return template.replace('@BODY@', body).replace('@RESULT@', result)
 

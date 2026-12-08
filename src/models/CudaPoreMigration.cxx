@@ -9,6 +9,7 @@
 
 #include "alouette/models/PoreMigration.h"
 #include "../core/FieldOps.h"
+#include "PoreConstitutive.h"
 #include "CudaPoreConstitutive.h"
 
 #include <array>
@@ -706,29 +707,27 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           // Transient branch adds (Host lines 872-937): the latent source, the
           // two pointwise remainders of div(F)/c = div(F/c) + (F.grad c)/c^2,
           // and the (rho_T - theta_ref) d_t T coupling.
-          const double psi = law.psi_of(phi, rho, T_cell);
+          const ThermalPoint tp = evaluate_thermal_point(law.params, T_cell);
+          const CellThermo thermo =
+              evaluate_cell_thermo(law.params, tp, phi, rho);
           const double mobility = law.params.mobility;
           const double rate_phi =
               -mobility * law.double_well_prime(phi) +
               mobility * law.interpolation_prime(phi) * law.params.rhos *
-                  T_cell * (psi - law.psi_eq(T_cell));
+                  T_cell * (thermo.psi - tp.psi_eq);
           const double rate_phi_full =
               rate_phi + mobility * law.lambda() * lap_phi(i);
           const double latent_coeff =
               law.interpolation_prime(phi) *
               (law.params.xi * law.params.rhos_tilde);
-          const double source_coeff =
-              law.rho_phi(phi, rho, T_cell) - latent_coeff;
+          const double source_coeff = thermo.rho_phi - latent_coeff;
           double density_T = 0.0;
           double density_rho =
               -reference * lap_rho(i) + source_coeff * rate_phi_full;
           if (thermal) {
-            const double cp = law.heat_capacity(phi);
-            const double kcond = law.conductivity(phi);
-            // The PROPERTY interpolations clamp (D-1); the latent source keeps
-            // the unclamped p'.
-            const double pp_clamped =
-                (phi > 0.0 && phi < 1.0) ? law.interpolation_prime(phi) : 0.0;
+            const double cp = law.heat_capacity_from_p(thermo.p);
+            const double kcond = law.conductivity_from_p(thermo.p);
+            const double pp_clamped = thermo.pp;
             // The latent source keeps the UNCLAMPED p' (only the property
             // interpolations clamp, D-1's scope) and carries latent_scale =
             // xi * rhos_tilde WITHOUT its own p' factor (that lives in
@@ -761,9 +760,7 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             const double rate_T_full =
                 (kcond * lap_T(i) + gradk_dot_dT + latent) / cp;
             const double thermal_source =
-                (law.rho_T(phi, rho, T_cell) -
-                 law.theta_ref(phi, psi, T_cell)) *
-                rate_T_full;
+                (thermo.rho_T - thermo.theta_ref) * rate_T_full;
             density_rho += thermal_source;
             if (!Kokkos::isfinite(cp) || !Kokkos::isfinite(kcond) ||
                 !Kokkos::isfinite(latent) ||
@@ -865,10 +862,13 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           // where grad Theta = grad T in the free mode and grad T + E in the
           // affine one (E = (0, -G, 0)). The reference split's -D_ref grad rho
           // is NOT part of the flux.
-          const double mobility = law.potential_mobility(phi, T_cell);
-          const double d_rho = law.dpsi_drho(phi, T_cell);
-          const double d_phi = law.dpsi_dphi(phi, rho, T_cell);
-          const double d_T = law.dpsi_dT(phi, rho, T_cell);
+          const ThermalPoint tp = evaluate_thermal_point(law.params, T_cell);
+          const CellThermo thermo =
+              evaluate_cell_thermo(law.params, tp, phi, rho);
+          const double mobility = thermo.potential_mobility;
+          const double d_rho = thermo.dpsi_drho;
+          const double d_phi = thermo.dpsi_dphi;
+          const double d_T = thermo.dpsi_dT;
           for (int axis = 0; axis < dim; ++axis) {
             const std::size_t slot =
                 static_cast<std::size_t>(2 * dim + axis);
@@ -894,8 +894,8 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           // div(F/c) half of the conduction; the (F.grad c)/c^2 half and the
           // latent source stay in the density.
           if (thermal) {
-            const double kcond = law.conductivity(phi);
-            const double cp = law.heat_capacity(phi);
+            const double kcond = law.conductivity_from_p(thermo.p);
+            const double cp = law.heat_capacity_from_p(thermo.p);
             for (int axis = 0; axis < dim; ++axis) {
               // J_{1,c} = k/c (grad T + E)_c, E = (0, -G, 0) in affine mode.
               const double e_c = (affine && axis == 1) ? -grad_G : 0.0;

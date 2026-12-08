@@ -305,7 +305,7 @@ void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
           u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
       const double c_vacancy =
           u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-      const auto composite = alouette::fission_gas::evaluate_composite(
+      const auto composite = alouette::fission_gas::evaluate_composite_unchecked(
           eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
           p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
           p_.atomic_volume, h_eta, dbarrier, force);
@@ -363,7 +363,7 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
     const double c_gas = u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
     const double c_vacancy =
         u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-    const auto state = alouette::fission_gas::evaluate_interpolation(
+    const auto state = alouette::fission_gas::evaluate_interpolation_unchecked(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
         p_.barrier_coeff, h_eta, dbarrier);
     const auto gas_state = alouette::fission_gas::evaluate_species(

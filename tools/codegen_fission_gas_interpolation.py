@@ -275,57 +275,6 @@ def check_fixed_mu_identity():
                  'force at phase %d' % index)
 
 
-def expand_powers(code):
-    """Rewrite pow(base, n) with a small integer exponent as a product.
-
-    SymPy's C printer emits pow() for every power, and pow(x, 2) in a hot
-    loop is a call the compiler has to see through. The exponents that occur
-    here are 2, 3 and 4, so the rewrite is exact. The product is wrapped in
-    parentheses, because the power may be a DENOMINATOR: "X/pow(q, 2)" must
-    become "X/(q*q)" and not "X/(q)*q", which divides by q and multiplies
-    it back and rounds differently.
-
-    :param code The C++ text to rewrite.
-    :return: The rewritten text.
-    """
-    out = []
-    index = 0
-    while True:
-        position = code.find('pow(', index)
-        if position < 0:
-            out.append(code[index:])
-            return ''.join(out)
-        out.append(code[index:position])
-        depth = 0
-        cursor = position + 3
-        while cursor < len(code):
-            if code[cursor] == '(':
-                depth += 1
-            elif code[cursor] == ')':
-                depth -= 1
-                if depth == 0:
-                    break
-            cursor += 1
-        inner = code[position + 4:cursor]
-        depth = 0
-        split = len(inner)
-        for offset, character in enumerate(inner):
-            if character == '(':
-                depth += 1
-            elif character == ')':
-                depth -= 1
-            elif character == ',' and depth == 0:
-                split = offset
-                break
-        base = inner[:split].strip()
-        exponent = inner[split + 1:].strip()
-        if exponent in ('2', '3', '4'):
-            out.append('(' + '*'.join([base] * int(exponent)) + ')')
-        else:
-            out.append(code[position:cursor + 1])
-        index = cursor + 1
-
-
 def cxx(expression, mapping):
     """Return the C++ text of a SymPy expression.
 
@@ -334,11 +283,11 @@ def cxx(expression, mapping):
     integer powers are expanded into products, so the emitted arithmetic is
     plain multiplication and the compiler has nothing to optimise away.
 
-    :param expression The SymPy expression to print.
-    :param mapping The placeholder name to C++ text mapping.
+    :param expression: The SymPy expression to print.
+    :param mapping: The placeholder name to C++ text mapping.
     :return: The C++ text.
     """
-    code = expand_powers(sp.ccode(expression))
+    code = thermodynamics.expand_powers(sp.ccode(expression))
     # A leading 1.0 factor is noise from the float coefficients, and a
     # "1.0/" is a rational that reads better as the decimal it is.
     code = code.replace('1.0*', '').replace('(1.0/4.0)', '0.25')
@@ -426,24 +375,6 @@ INTERPOLATION_BODY = r'''  if (count < 2)
   if (!std::isfinite(barrier_coeff))
     throw std::invalid_argument(
         "fission-gas interpolation: non-finite barrier coefficient");
-  for (std::size_t i = 0; i < count; ++i) {
-    if (!std::isfinite(gamma[i * count + i]))
-      throw std::invalid_argument(
-          "fission-gas interpolation: non-finite interaction coefficient");
-    if (gamma[i * count + i] != 0.0)
-      throw std::invalid_argument(
-          "fission-gas interpolation: the interaction table must have a zero "
-          "diagonal");
-    for (std::size_t j = 0; j < i; ++j) {
-      if (!std::isfinite(gamma[i * count + j]))
-        throw std::invalid_argument(
-            "fission-gas interpolation: non-finite interaction coefficient");
-      if (gamma[i * count + j] != gamma[j * count + i])
-        throw std::invalid_argument(
-            "fission-gas interpolation: the interaction table must be "
-            "symmetric");
-    }
-  }
   double q = 0.0;
   for (std::size_t i = 0; i < count; ++i)
     q += eta[i] * eta[i];
@@ -494,8 +425,8 @@ INTERPOLATION_BODY = r'''  if (count < 2)
 
 
 COMPOSITE_BODY = r'''  const InterpolationState state =
-      evaluate_interpolation(eta, count, gamma, barrier_coeff, h_eta,
-                             dbarrier_deta);
+      evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff,
+                                       h_eta, dbarrier_deta);
   const SpeciesState gas_state =
       evaluate_species(state.h, c_gas, va, gas.k_matrix, gas.k_bubble,
                        gas.c_matrix_eq, gas.c_bubble_eq);
@@ -632,6 +563,65 @@ struct CompositeState {
 };
 
 /**
+ * \brief Validate the interaction table before an unchecked kernel call.
+ * \param gamma The interaction table, count x count, row major, symmetric
+ *        with a zero diagonal.
+ * \param count The number of order parameters, at least two.
+ * \throws std::invalid_argument If count < 2 or the interaction table is
+ *         non-finite, asymmetric, or has a non-zero diagonal.
+ */
+inline void validate_interaction_table(const double* gamma, std::size_t count) {
+  if (count < 2)
+    throw std::invalid_argument(
+        "fission-gas interpolation: at least two order parameters are "
+        "required (the bubble and one grain)");
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(gamma[i * count + i]))
+      throw std::invalid_argument(
+          "fission-gas interpolation: non-finite interaction coefficient");
+    if (gamma[i * count + i] != 0.0)
+      throw std::invalid_argument(
+          "fission-gas interpolation: the interaction table must have a zero "
+          "diagonal");
+    for (std::size_t j = 0; j < i; ++j) {
+      if (!std::isfinite(gamma[i * count + j]))
+        throw std::invalid_argument(
+            "fission-gas interpolation: non-finite interaction coefficient");
+      if (gamma[i * count + j] != gamma[j * count + i])
+        throw std::invalid_argument(
+            "fission-gas interpolation: the interaction table must be "
+            "symmetric");
+    }
+  }
+}
+
+/**
+ * \brief The switching weight, the barrier and their partials without
+ *        re-validating a previously checked interaction table.
+ *
+ * Callers that already validated `gamma` at model construction use this entry
+ * point to avoid repeating the `O(P^2)` table validation on every cell.
+ *
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, at least two.
+ * \param gamma The pre-validated interaction table, count x count, row major,
+ *        symmetric with a zero diagonal.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \return The switching and barrier state.
+ * \throws std::invalid_argument For a non-finite input, fewer than two
+ *         order parameters, or Q = 0.
+ * \throws std::overflow_error For a non-finite result.
+ */
+inline InterpolationState evaluate_interpolation_unchecked(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, double* h_eta, double* dbarrier_deta) {
+@INTERPOLATION@
+}
+
+/**
  * \brief The switching weight, the barrier and their partials.
  *
  * The pointwise algebra of the fission-gas model, with no spatial operator
@@ -665,7 +655,40 @@ struct CompositeState {
 inline InterpolationState evaluate_interpolation(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, double* h_eta, double* dbarrier_deta) {
-@INTERPOLATION@
+  validate_interaction_table(gamma, count);
+  return evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff,
+                                          h_eta, dbarrier_deta);
+}
+
+/**
+ * \brief The pointwise force and the two energy densities without
+ *        re-validating a previously checked interaction table.
+ *
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, at least two.
+ * \param gamma The pre-validated interaction table, count x count, row major,
+ *        symmetric with a zero diagonal.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param gas The parameters of the gas species.
+ * \param vacancy The parameters of the vacancy species.
+ * \param c_gas The gas site fraction.
+ * \param c_vacancy The vacancy site fraction.
+ * \param va The atomic volume [m^3].
+ * \param h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \param eta_force Output: the pointwise force, count entries.
+ * \return The composite pointwise state.
+ * \throws std::invalid_argument For the reasons of
+ *         evaluate_interpolation_unchecked() and of the stage-1 species kernel.
+ * \throws std::overflow_error For a non-finite result.
+ */
+inline CompositeState evaluate_composite_unchecked(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, const SpeciesParameters& gas,
+    const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
+    double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
+@COMPOSITE@
 }
 
 /**
@@ -700,7 +723,10 @@ inline CompositeState evaluate_composite(
     double barrier_coeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
-@COMPOSITE@
+  validate_interaction_table(gamma, count);
+  return evaluate_composite_unchecked(eta, count, gamma, barrier_coeff, gas,
+                                      vacancy, c_gas, c_vacancy, va, h_eta,
+                                      dbarrier_deta, eta_force);
 }
 }  // namespace alouette::fission_gas
 '''
@@ -719,18 +745,6 @@ DEVICE_INTERPOLATION_BODY = r'''  // The cap is checked BEFORE any pointer is de
       return false;
   if (!Kokkos::isfinite(barrier_coeff))
     return false;
-  for (std::size_t i = 0; i < count; ++i) {
-    if (!Kokkos::isfinite(gamma[i * count + i]))
-      return false;
-    if (gamma[i * count + i] != 0.0)
-      return false;
-    for (std::size_t j = 0; j < i; ++j) {
-      if (!Kokkos::isfinite(gamma[i * count + j]))
-        return false;
-      if (gamma[i * count + j] != gamma[j * count + i])
-        return false;
-    }
-  }
   double q = 0.0;
   for (std::size_t i = 0; i < count; ++i)
     q += eta[i] * eta[i];
@@ -777,8 +791,8 @@ DEVICE_INTERPOLATION_BODY = r'''  // The cap is checked BEFORE any pointer is de
 DEVICE_COMPOSITE_BODY = r'''  InterpolationState state;
   double h_local[kDeviceMaxPhases];
   double dbarrier_local[kDeviceMaxPhases];
-  if (!evaluate_interpolation(eta, count, gamma, barrier_coeff, state,
-                              h_local, dbarrier_local))
+  if (!evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff, state,
+                                        h_local, dbarrier_local))
     return false;
   SpeciesState gas_state;
   SpeciesState vacancy_state;
@@ -859,6 +873,56 @@ namespace alouette::fission_gas::device {
 inline constexpr std::size_t kDeviceMaxPhases = 64;
 
 /**
+ * \brief Validate the device interaction table before an unchecked kernel call.
+ * \param gamma The interaction table, count x count, row major, symmetric
+ *        with a zero diagonal.
+ * \param count The number of order parameters, in [2, kDeviceMaxPhases].
+ * \return True when count is in range and gamma is finite, symmetric, with a
+ *         zero diagonal.
+ */
+KOKKOS_INLINE_FUNCTION bool validate_interaction_table(const double* gamma,
+                                                       std::size_t count) {
+  if (count < 2 || count > kDeviceMaxPhases)
+    return false;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!Kokkos::isfinite(gamma[i * count + i]))
+      return false;
+    if (gamma[i * count + i] != 0.0)
+      return false;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (!Kokkos::isfinite(gamma[i * count + j]))
+        return false;
+      if (gamma[i * count + j] != gamma[j * count + i])
+        return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * \brief Device switching weight, barrier and their partials without
+ *        re-validating a previously checked interaction table.
+ *
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, in [2, kDeviceMaxPhases].
+ * \param gamma The pre-validated interaction table, count x count, row major,
+ *        symmetric with a zero diagonal.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param out_state Output: the switching and barrier state.
+ * \param out_h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param out_dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \return True on success; false for a non-finite input, an out-of-range
+ *         count, Q = 0 or a non-finite result, with every output left untouched.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_interpolation_unchecked(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
+    double* out_dbarrier_deta) {
+@INTERPOLATION@
+}
+
+/**
  * \brief Device switching weight, barrier and their partials.
  *
  * The same pointwise algebra as the Host `evaluate_interpolation`, with a
@@ -881,7 +945,43 @@ KOKKOS_INLINE_FUNCTION bool evaluate_interpolation(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
     double* out_dbarrier_deta) {
-@INTERPOLATION@
+  if (!validate_interaction_table(gamma, count))
+    return false;
+  return evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff,
+                                          out_state, out_h_eta,
+                                          out_dbarrier_deta);
+}
+
+/**
+ * \brief Device pointwise force and the two energy densities without
+ *        re-validating a previously checked interaction table.
+ *
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, in [2, kDeviceMaxPhases].
+ * \param gamma The pre-validated interaction table, count x count, row major,
+ *        symmetric with a zero diagonal.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param gas The parameters of the gas species.
+ * \param vacancy The parameters of the vacancy species.
+ * \param c_gas The gas site fraction.
+ * \param c_vacancy The vacancy site fraction.
+ * \param va The atomic volume [m^3].
+ * \param out_result Output: the composite pointwise state.
+ * \param out_h_eta Output: the partial derivative dh/deta_k, count entries.
+ * \param out_dbarrier_deta Output: the partial derivative dB/deta_k, count
+ *        entries.
+ * \param out_eta_force Output: the pointwise force, count entries.
+ * \return True on success; false for any refusal of the interpolation or
+ *         species kernels or a non-finite result, with every output left
+ *         untouched.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_composite_unchecked(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, const SpeciesParameters& gas,
+    const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
+    double va, CompositeState& out_result, double* out_h_eta,
+    double* out_dbarrier_deta, double* out_eta_force) {
+@COMPOSITE@
 }
 
 /**
@@ -917,7 +1017,12 @@ KOKKOS_INLINE_FUNCTION bool evaluate_composite(
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, CompositeState& out_result, double* out_h_eta,
     double* out_dbarrier_deta, double* out_eta_force) {
-@COMPOSITE@
+  if (!validate_interaction_table(gamma, count))
+    return false;
+  return evaluate_composite_unchecked(eta, count, gamma, barrier_coeff, gas,
+                                      vacancy, c_gas, c_vacancy, va,
+                                      out_result, out_h_eta, out_dbarrier_deta,
+                                      out_eta_force);
 }
 }  // namespace alouette::fission_gas::device
 '''
