@@ -25,6 +25,8 @@
 # that, under a pty on a GPU host -- AGENTS.md 2026-11-18) and it does not
 # build; afterwards: cmake --build <dir> -j8.
 
+set -euo pipefail
+
 usage() {
   cat <<'EOF'
 Usage: configureAlouette.sh [build-dir] [--gpu] [--mgis] [--no-python]
@@ -33,9 +35,10 @@ Usage: configureAlouette.sh [build-dir] [--gpu] [--mgis] [--no-python]
 Relative build paths resolve from the repository root. The positional path
 wins over ALOUETTE_BUILD_DIR; otherwise use build-gpu with --gpu, or build.
 ALOUETTE_BUILD_TYPE defaults to Release. Python defaults to ON.
-Pass extra CMake arguments after --. Wrapper options take precedence over
-extra -D settings for build type, GPU, MGIS and Python. Use CXX for a custom
-host compiler in a fresh tree; --gpu selects the view's nvcc_wrapper.
+Pass extra CMake arguments after --. Explicit wrapper flags (--gpu, --mgis,
+--no-python) take precedence over extra -D settings, while extra -D settings
+override wrapper defaults. Use CXX for a custom host compiler in a fresh tree;
+--gpu selects the view's nvcc_wrapper.
 EOF
 }
 
@@ -66,7 +69,7 @@ done
 
 # Compiler and source/build selection are wrapper-owned. Catch both forms of
 # -D assignment (one token and two tokens), before invoking any tools.
-for arg in "${EXTRA[@]}"; do
+for arg in ${EXTRA[@]+"${EXTRA[@]}"}; do
   case "$arg" in
     -S*|-B*|--preset*|--fresh|-DCMAKE_CXX_COMPILER=*|-DCMAKE_CXX_COMPILER:*|\
     CMAKE_CXX_COMPILER=*|CMAKE_CXX_COMPILER:*)
@@ -79,23 +82,43 @@ default_dir=build
 BUILD_DIR="${BUILD_DIR:-${ALOUETTE_BUILD_DIR:-$default_dir}}"
 [[ "$BUILD_DIR" = /* ]] || BUILD_DIR="$_REPO/$BUILD_DIR"
 
+cached_compiler=
+if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+  while IFS= read -r line; do
+    case "$line" in
+      CMAKE_CXX_COMPILER:*=*) cached_compiler="${line#*=}"; break ;;
+    esac
+  done < "$BUILD_DIR/CMakeCache.txt"
+fi
+
+wrapper="$_REPO/.spack-env/view/bin/nvcc_wrapper"
+is_nvcc_wrapper=0
+if [[ -n "$cached_compiler" ]]; then
+  if [[ "$cached_compiler" == "$wrapper" ]] ||
+     { [[ -e "$wrapper" ]] && [[ "$cached_compiler" -ef "$wrapper" ]]; } ||
+     [[ "$(basename "$cached_compiler")" == "nvcc_wrapper" ]]; then
+    is_nvcc_wrapper=1
+  fi
+fi
+
 COMPILER_ARGS=()
 if [[ "$GPU" = ON ]]; then
-  wrapper="$_REPO/.spack-env/view/bin/nvcc_wrapper"
-  if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
-    cached_compiler=
-    while IFS= read -r line; do
-      case "$line" in
-        CMAKE_CXX_COMPILER:*=*) cached_compiler="${line#*=}"; break ;;
-      esac
-    done < "$BUILD_DIR/CMakeCache.txt"
-    if [[ -n "$cached_compiler" && "$cached_compiler" != "$wrapper" &&
-          ! "$cached_compiler" -ef "$wrapper" ]]; then
-      fail "'$BUILD_DIR' uses '$cached_compiler'; choose a fresh GPU build directory"
-    fi
+  if [[ -n "$cached_compiler" && "$is_nvcc_wrapper" -eq 0 ]]; then
+    fail "'$BUILD_DIR' uses '$cached_compiler'; choose a fresh GPU build directory"
   fi
-  [[ -x "$wrapper" ]] || fail "nvcc_wrapper not found at '$wrapper'; install the GPU Spack environment"
+  if [[ ! -x "$wrapper" ]]; then
+    wrapper="$(command -v nvcc_wrapper 2>/dev/null || true)"
+  fi
+  [[ -n "$wrapper" && -x "$wrapper" ]] || fail "nvcc_wrapper not found at '$_REPO/.spack-env/view/bin/nvcc_wrapper'; install the GPU Spack environment"
+  if [[ -n "$cached_compiler" && "$cached_compiler" != "$wrapper" &&
+        ! "$cached_compiler" -ef "$wrapper" ]]; then
+    fail "'$BUILD_DIR' uses '$cached_compiler'; choose a fresh GPU build directory"
+  fi
   COMPILER_ARGS+=("-DCMAKE_CXX_COMPILER=$wrapper")
+else
+  if [[ -n "$cached_compiler" && "$is_nvcc_wrapper" -eq 1 ]]; then
+    fail "'$BUILD_DIR' uses '$cached_compiler'; choose a fresh host build directory"
+  fi
 fi
 
 # Env activation + view-first CMAKE_PREFIX_PATH + PYTHONPATH for THIS tree
@@ -103,14 +126,30 @@ fi
 # OMP_NUM_THREADS to 1 unless the caller set it).
 source "$_REPO/envAlouette.sh" "$BUILD_DIR" || { echo "configureAlouette: envAlouette.sh failed" >&2; exit 1; }
 
+DEFAULT_ARGS=(-DCMAKE_BUILD_TYPE="${ALOUETTE_BUILD_TYPE:-Release}")
+EXPLICIT_ARGS=()
+if [[ "$GPU" = ON ]]; then
+  EXPLICIT_ARGS+=(-DALOUETTE_WITH_GPU=ON)
+else
+  DEFAULT_ARGS+=(-DALOUETTE_WITH_GPU=OFF)
+fi
+if [[ "$MGIS" = ON ]]; then
+  EXPLICIT_ARGS+=(-DALOUETTE_WITH_MGIS=ON)
+else
+  DEFAULT_ARGS+=(-DALOUETTE_WITH_MGIS=OFF)
+fi
+if [[ "$PYTHON" = OFF ]]; then
+  EXPLICIT_ARGS+=(-DALOUETTE_BUILD_PYTHON=OFF)
+else
+  DEFAULT_ARGS+=(-DALOUETTE_BUILD_PYTHON=ON)
+fi
+
 CMAKE_ARGS=(
-  "${EXTRA[@]}"
   -S "$_REPO" -B "$BUILD_DIR"
-  -DCMAKE_BUILD_TYPE="${ALOUETTE_BUILD_TYPE:-Release}"
-  -DALOUETTE_WITH_GPU="$GPU"
-  -DALOUETTE_WITH_MGIS="$MGIS"
-  -DALOUETTE_BUILD_PYTHON="$PYTHON"
-  "${COMPILER_ARGS[@]}"
+  "${DEFAULT_ARGS[@]}"
+  ${EXTRA[@]+"${EXTRA[@]}"}
+  ${EXPLICIT_ARGS[@]+"${EXPLICIT_ARGS[@]}"}
+  ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"}
 )
 
 printf 'configureAlouette: cmake'

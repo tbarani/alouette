@@ -12,7 +12,7 @@ PY="${ALOUETTE_PYTHON:-.spack-env/view/bin/python3}"
 if [ ! -x "$PY" ]; then PY=python3; fi
 if ! "$PY" -c "import sympy" >/dev/null 2>&1; then
   echo "SKIP: $PY cannot import sympy"
-  exit 0
+  exit 77
 fi
 
 FIX="free_energies/gp_fixture.json"

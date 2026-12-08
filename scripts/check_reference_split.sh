@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BIN="${1:-./build/src/alouette}"
-if [ ! -x "$BIN" ]; then echo "SKIP: $BIN not built"; exit 0; fi
+if [ ! -x "$BIN" ]; then echo "SKIP: $BIN not built"; exit 77; fi
 
 fails=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT

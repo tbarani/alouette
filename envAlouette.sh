@@ -61,9 +61,11 @@ if [ -n "${ALOUETTE_SPACK_ROOT:-}" ] && [ -x "${ALOUETTE_SPACK_ROOT}/bin/spack" 
   _ALOUETTE_SPACK_BIN="${ALOUETTE_SPACK_ROOT}/bin/spack"
 elif command -v spack >/dev/null 2>&1; then
   _ALOUETTE_SPACK_BIN="$(command -v spack)"
-elif [ -x "${HOME}/school_milano/spack/bin/spack" ]; then
+elif [ -n "${HOME:-}" ] && [ -x "${HOME}/projects/spack/bin/spack" ]; then
+  _ALOUETTE_SPACK_BIN="${HOME}/projects/spack/bin/spack"
+elif [ -n "${HOME:-}" ] && [ -x "${HOME}/school_milano/spack/bin/spack" ]; then
   _ALOUETTE_SPACK_BIN="${HOME}/school_milano/spack/bin/spack"
-elif [ -x "${HOME}/project_bis/spack/bin/spack" ]; then
+elif [ -n "${HOME:-}" ] && [ -x "${HOME}/project_bis/spack/bin/spack" ]; then
   _ALOUETTE_SPACK_BIN="${HOME}/project_bis/spack/bin/spack"
 else
   echo "envAlouette: spack not found. Either put it on PATH or set" >&2
@@ -88,8 +90,15 @@ if [ -z "$_ALOUETTE_ACT" ]; then
   echo "  check that the environment exists and is installed (spack install)." >&2
   return 1 2>/dev/null || exit 1
 fi
+_ALOUETTE_RESTORE_NOUNSET=0
+case "$-" in
+  *u*) _ALOUETTE_RESTORE_NOUNSET=1; set +u ;;
+esac
 eval "$_ALOUETTE_ACT"
-unset _ALOUETTE_ACT
+if [ "$_ALOUETTE_RESTORE_NOUNSET" -eq 1 ]; then
+  set -u
+fi
+unset _ALOUETTE_ACT _ALOUETTE_RESTORE_NOUNSET
 
 # --- view-first CMAKE_PREFIX_PATH (configure needs it; zlib must not win) ---
 export CMAKE_PREFIX_PATH="${_ALOUETTE_ROOT}/.spack-env/view${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}"

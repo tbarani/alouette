@@ -14,8 +14,13 @@ RAW="$(mktemp)"; trap 'rm -f "$RAW"' EXIT
 export ALOUETTE_M3_RESULTS="$RAW"
 
 pass=0
+skip=0
 fail=0
 declare -a ROWS=()
+
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
 
 # record_shell <test_id> <command...>
 # Runs a shell check and records its status. The check's own output is kept so a
@@ -26,19 +31,22 @@ record_shell() {
   out=$("$@" 2>&1) || rc=$?
   if [ "$rc" -eq 0 ]; then
     st=pass; pass=$((pass + 1)); ROWS+=("$id|pass|-")
+  elif [ "$rc" -eq 77 ]; then
+    st=untested; skip=$((skip + 1)); ROWS+=("$id|untested|$*")
   else
     st=fail; fail=$((fail + 1)); ROWS+=("$id|fail|$*")
     echo "  FAIL  $id" >&2
     echo "$out" | tail -8 >&2
   fi
   printf '{"test_id":"%s","status":"%s","note":"shell check: %s"}\n' \
-    "$id" "$st" "$*" >>"$RAW"
+    "$id" "$st" "$(json_escape "$*")" >>"$RAW"
 }
 
 # record_bin <test_id> <binary>
 record_bin() {
   local id="$1" bin="$2"
   if [ ! -x "$bin" ]; then
+    skip=$((skip + 1))
     ROWS+=("$id|untested|not built")
     return
   fi
@@ -68,7 +76,7 @@ record_shell m3.io_pa           ./scripts/check_m3_io_pa.sh "$BIN"
 record_shell m3.fixture         ./scripts/check_gp_fixture.sh
 record_shell m3.codegen_refusals ./scripts/check_codegen_refusals.sh
 record_shell m3.codegen_baseline ./scripts/check_codegen_baseline.sh
-record_shell m3.initial_condition ./scripts/check_initial_condition.sh
+record_shell m3.initial_condition ./scripts/check_initial_condition.sh "$BIN"
 
 echo
 echo "=== M3 verification results ==="
@@ -78,31 +86,32 @@ for row in "${ROWS[@]}"; do
   printf '%-30s %s\n' "$id" "$status"
 done
 echo
-printf '%d passed, %d failed\n' "$pass" "$fail"
+printf '%d passed, %d skipped, %d failed\n' "$pass" "$skip" "$fail"
 
 # --- PA-03, and the rank ceiling: stated, never silently omitted -------------
 # SP-03 is NOT here any more: it is implemented and checked, and
 # test_m3_varmob emits its own record (m3.sp03_variable_mobility) with the
 # numbers it measured. A static entry would contradict it.
 cat >>"$RAW" <<'EOF'
-{"test_id":"m3.pa03_gpu","status":"untested","note":"spec PA-03: CPU/GPU agreement. There is no GPU in this environment and the GPU backend (milestone M7) is not implemented. Reported untested, NOT passed, per spec section 11."}
-{"test_id":"m3.weak_scaling_1024","status":"untested","note":"the >=1024-rank weak-scaling check. This box has 4 physical cores, and the decomposition is capped at np <= min(Ny*Nz, Nx*Nz, Nx*Ny) by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed."}
+{"test_id":"m3.pa03_gpu","status":"untested","note":"spec PA-03: CPU/GPU agreement is not executed by this host M3 report script (M7 opt-in CUDA support is implemented for G0-G12 and tested separately in ALOUETTE_WITH_GPU=ON builds; G13 full GPU qualification remains open). Reported untested, NOT passed, per spec section 11."}
+{"test_id":"m3.weak_scaling_1024","status":"untested","note":"the >=1024-rank weak-scaling check is not executed in this workstation report, and the decomposition is capped at np <= min(Ny*Nz, Nx*Nz, Nx*Ny) by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed."}
 EOF
 
 # --- the artefact ------------------------------------------------------------
+mkdir -p "$BUILD"
+rev_subj="$(git log -1 --format=%s 2>/dev/null || echo unknown)"
 {
   printf '{\n  "_meta": {\n'
   printf '    "revision": "%s",\n' "$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-  printf '    "revision_subject": "%s",\n' \
-    "$(git log -1 --format=%%s 2>/dev/null || echo unknown)"
+  printf '    "revision_subject": "%s",\n' "$(json_escape "$rev_subj")"
   printf '    "generated": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '    "build_type": "%s",\n' \
     "$(grep -m1 CMAKE_BUILD_TYPE:STRING "$BUILD/CMakeCache.txt" 2>/dev/null | cut -d= -f2 || echo unknown)"
-  printf '    "compiler": "%s",\n' "$(c++ --version 2>/dev/null | head -1 || echo unknown)"
-  printf '    "cmake": "%s",\n' "$(cmake --version 2>/dev/null | head -1 || echo unknown)"
-  printf '    "mpi": "%s",\n' "$(mpirun --version 2>/dev/null | head -1 || echo unknown)"
-  printf '    "python": "%s",\n' "$(python3 --version 2>/dev/null || echo unknown)"
-  printf '    "fft_backend": "heFFTe 2.4.1 + FFTW3 3.3.10 (c2c)",\n'
+  printf '    "compiler": "%s",\n' "$(json_escape "$(c++ --version 2>/dev/null | head -1 || echo unknown)")"
+  printf '    "cmake": "%s",\n' "$(json_escape "$(cmake --version 2>/dev/null | head -1 || echo unknown)")"
+  printf '    "mpi": "%s",\n' "$(json_escape "$(mpirun --version 2>/dev/null | head -1 || echo unknown)")"
+  printf '    "python": "%s",\n' "$(json_escape "$(python3 --version 2>/dev/null || echo unknown)")"
+  printf '    "fft_backend": "heFFTe 2.4.1 + FFTW3 3.3.10 (r2c default; c2c opt-in)",\n'
   printf '    "integrator": "StabilizedSemiImplicit (default)",\n'
   printf '    "model_representation": "phi-c (Option A): the conserved field is the composition c and mu is recovered pointwise",\n'
   printf '    "commands": {\n'
@@ -118,5 +127,9 @@ echo "wrote $BUILD/m3_results.json ($(wc -l <"$BUILD/m3_results.json") lines)"
 if [ "$fail" -ne 0 ]; then
   echo "FAIL: $fail check(s) failed"
   exit 1
+fi
+if [ "$pass" -eq 0 ] && [ "$skip" -gt 0 ]; then
+  echo "SKIP: all M3 checks were skipped ($skip skipped)"
+  exit 77
 fi
 echo "PASS: M3 verification report generated (spec §13)"

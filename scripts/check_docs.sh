@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 if ! command -v doxygen >/dev/null 2>&1; then
   echo "SKIP: doxygen is not installed; documentation not checked"
-  exit 0
+  exit 77
 fi
 
 warnings="$(doxygen Doxyfile 2>&1 | grep -i 'warning' || true)"

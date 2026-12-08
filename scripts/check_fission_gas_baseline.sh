@@ -19,7 +19,7 @@ if [ ! -x "$PY" ]; then
 fi
 if ! "$PY" -c "import sympy" >/dev/null 2>&1; then
   echo "SKIP: $PY cannot import sympy; fission-gas baseline not checked"
-  exit 0
+  exit 77
 fi
 
 tmp="$(mktemp -d)"

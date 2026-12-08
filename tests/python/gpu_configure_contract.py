@@ -80,13 +80,19 @@ def main():
                           "-DALOUETTE_BUILD_PYTHON=ON")
         assert build == absolute and "-DOTHER=a b" in args
         assert args.index("-DALOUETTE_BUILD_PYTHON=ON") < args.index("-DALOUETTE_BUILD_PYTHON=OFF")
+        build, args = run(str(absolute), "--", "-DALOUETTE_BUILD_PYTHON=OFF")
+        assert build == absolute
+        assert args.index("-DALOUETTE_BUILD_PYTHON=ON") < args.index("-DALOUETTE_BUILD_PYTHON=OFF")
         absolute.mkdir()
         cache = absolute / "CMakeCache.txt"
         original = "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/c++\n"
         cache.write_text(original)
         run(str(absolute), "--gpu", code=2, text="choose a fresh GPU build directory")
         assert cache.read_text() == original
-        cache.write_text(f"CMAKE_CXX_COMPILER:FILEPATH={wrapper}\n")
+        gpu_cached = f"CMAKE_CXX_COMPILER:FILEPATH={wrapper}\n"
+        cache.write_text(gpu_cached)
+        run(str(absolute), code=2, text="choose a fresh host build directory")
+        assert cache.read_text() == gpu_cached
         assert run(str(absolute), "--gpu")[0] == absolute
     print("PASS configure wrapper contract")
 

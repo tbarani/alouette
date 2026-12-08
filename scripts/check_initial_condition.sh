@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 BIN="${1:-./build/src/alouette}"
 if [ ! -x "$BIN" ]; then
   echo "SKIP: $BIN not built"
-  exit 0
+  exit 77
 fi
 
 tmp="$(mktemp -d)"
