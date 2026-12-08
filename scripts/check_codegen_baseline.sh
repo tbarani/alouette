@@ -25,11 +25,17 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 shopt -s nullglob
-jsons=(free_energies/*.json)
-if [ ${#jsons[@]} -eq 0 ]; then
+prod_jsons=(free_energies/*.json)
+test_jsons=(tests/free_energies/*.json)
+if [ ${#prod_jsons[@]} -eq 0 ]; then
   echo "FAIL: no declarations found in free_energies/"
   exit 1
 fi
+if [ ${#test_jsons[@]} -eq 0 ]; then
+  echo "FAIL: no declarations found in tests/free_energies/"
+  exit 1
+fi
+jsons=("${prod_jsons[@]}" "${test_jsons[@]}")
 
 for j in "${jsons[@]}"; do
   # A declaration the generator REFUSES produces no files. That is not a
@@ -41,7 +47,7 @@ for j in "${jsons[@]}"; do
     echo "note: $(basename "$j") is not emitted by the generator (skipped)"
   fi
 done
-"$PY" tools/codegen_registry.py --cuda "$tmp" "${jsons[@]}" >/dev/null
+"$PY" tools/codegen_registry.py --cuda "$tmp" "${prod_jsons[@]}" >/dev/null
 
 # Keep the existing CPU hash set unchanged. CUDA emission is text-only here:
 # a CPU-only build can check both sets of hashes without a CUDA toolchain.

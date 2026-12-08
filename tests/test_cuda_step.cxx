@@ -11,6 +11,7 @@
 #include "alouette/models/ThermalPhaseField.h"
 #include "../src/models/CudaThermodynamics.h"
 #include "free_energy_registry.h"
+#include "test_free_energy_registry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,11 @@ class Probe final : public StabilizedSemiImplicit {
 
 void require(bool ok, std::string_view what) {
   if (!ok) throw std::runtime_error(std::string(what));
+}
+
+std::unique_ptr<Model> make_any_model(const std::string& name) {
+  if (auto model = generated::make_model(name)) return model;
+  return test_generated::make_model(name);
 }
 
 struct Errors {
@@ -393,7 +399,7 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   } else if (fission) {
     model = std::make_unique<FissionGas>(fission_gas_fixture(production));
   } else {
-    model = generated::make_model(std::string(name));
+    model = make_any_model(std::string(name));
   }
   Probe host(grid, *model, kDt, nullptr, fft);
   Probe device(grid, *model, kDt, nullptr, fft, ExecutionKind::Cuda);
@@ -1153,7 +1159,7 @@ double gp_operator(FftKind fft, bool three_d) {
                           Case{"gp_fixture", 0.0625, false, false},
                           Case{"gp_fixture_dref", 0.5, false, false},
                           Case{"gp_varmob", 0.0625, true, false}}) {
-    const auto model = generated::make_model(spec.model);
+    const auto model = make_any_model(spec.model);
     Probe cuda(grid, *model, kDt, nullptr, fft, ExecutionKind::Cuda);
     Field<double> phi("phi", nx, ny, nz), c("c", nx, ny, nz);
     std::array<double, points> values{}, exact_rhs{};
@@ -1264,7 +1270,7 @@ void check_refusals_and_nonfinite() {
   must_refuse<std::invalid_argument>([&] {
     Probe solver(grid, unsupported, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   }, "potential-primary");
-  const auto ch = generated::make_model("spinodal_ch");
+  const auto ch = make_any_model("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
                          std::numeric_limits<double>::infinity()}) {

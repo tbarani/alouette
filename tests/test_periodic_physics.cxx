@@ -8,6 +8,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "free_energy_registry.h"
+#include "test_free_energy_registry.h"
 
 #include <mpi.h>
 
@@ -37,6 +38,11 @@ constexpr int kMassSteps = 10000;
 
 void require(bool ok, std::string_view message) {
   if (!ok) throw std::runtime_error(std::string(message));
+}
+
+std::unique_ptr<Model> make_any_model(const std::string& name) {
+  if (auto model = generated::make_model(name)) return model;
+  return test_generated::make_model(name);
 }
 
 struct Files {
@@ -76,7 +82,8 @@ void write_field(std::ofstream& out, const Field<double>& f) {
 template <class Init, class Run>
 void fixture(Files& files, ExecutionKind exec, FftKind fft, const SpectralGrid& g,
              std::string_view name, double dt, Init init, Run run) {
-  const auto model = generated::make_model(std::string(name));
+  const auto model = make_any_model(std::string(name));
+  require(static_cast<bool>(model), "unknown model");
   Field<double> staging("physics staging", g.Nx, g.Ny, g.Nz);
   if (files.seeding) {
     for (int a = 0; a < model->n_fields(); ++a) {

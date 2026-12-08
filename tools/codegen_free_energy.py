@@ -33,8 +33,18 @@ FUNC_MAP = {
     "Abs": "std::fabs",
 }
 
+DEVICE_FUNC_MAP = {
+    "exp": "Kokkos::exp",
+    "log": "Kokkos::log",
+    "sqrt": "Kokkos::sqrt",
+    "sin": "Kokkos::sin",
+    "cos": "Kokkos::cos",
+    "tanh": "Kokkos::tanh",
+    "Abs": "Kokkos::fabs",
+}
 
-def to_c(expr, sym_map):
+
+def to_c(expr, sym_map, device=False):
     r"""Render a sympy expression as a C++ double expression.
 
     `sym_map` maps a sympy symbol name to the C++ text that accesses it
@@ -43,6 +53,7 @@ def to_c(expr, sym_map):
 
     \param expr Sympy expression to render.
     \param sym_map Symbol name to the C++ text that reads it.
+    \param device Emit Kokkos device math functions instead of `std::`.
     \return The C++ source text evaluating expr.
     """
     if expr.is_Number:
@@ -54,26 +65,38 @@ def to_c(expr, sym_map):
     if expr.is_Symbol:
         return sym_map.get(expr.name, expr.name)
     if expr.is_Add:
-        return " + ".join(f"({to_c(a, sym_map)})" for a in expr.args)
+        return " + ".join(
+            f"({to_c(a, sym_map, device=device)})" for a in expr.args
+        )
     if expr.is_Mul:
-        return " * ".join(f"({to_c(a, sym_map)})" for a in expr.args)
+        return " * ".join(
+            f"({to_c(a, sym_map, device=device)})" for a in expr.args
+        )
     if expr.is_Pow:
         base, exp = expr.as_base_exp()
         if exp.is_Integer and 0 <= int(exp) <= 8:
+            n = int(exp)
+            if n == 0:
+                return "1.0"
             return "(" + " * ".join(
-                f"({to_c(base, sym_map)})" for _ in range(int(exp))
+                f"({to_c(base, sym_map, device=device)})" for _ in range(n)
             ) + ")"
-        return f"std::pow({to_c(base, sym_map)}, {to_c(exp, sym_map)})"
+        pow_fn = "Kokkos::pow" if device else "std::pow"
+        return (
+            f"{pow_fn}({to_c(base, sym_map, device=device)}, "
+            f"{to_c(exp, sym_map, device=device)})"
+        )
     name = type(expr).__name__
-    if name in FUNC_MAP:
-        return f"{FUNC_MAP[name]}({to_c(expr.args[0], sym_map)})"
+    fmap = DEVICE_FUNC_MAP if device else FUNC_MAP
+    if name in fmap:
+        return f"{fmap[name]}({to_c(expr.args[0], sym_map, device=device)})"
     raise ValueError(
         f"codegen: unsupported expression node {name!r} in {expr}. "
         "Simplify the free-energy expression or extend the codegen."
     )
 
 
-def cse_block(exprs, sym_map, indent):
+def cse_block(exprs, sym_map, indent, device=False, prefix="x"):
     r"""Return (declaration_lines, [rendered_exprs]) with shared CSE.
 
     Common subexpressions are lifted into `const double` temporaries so the
@@ -82,17 +105,21 @@ def cse_block(exprs, sym_map, indent):
     \param exprs Expressions to share subexpressions across.
     \param sym_map Symbol name to the C++ text that reads it.
     \param indent Leading whitespace for each generated declaration line.
+    \param device Emit Kokkos device math functions instead of `std::`.
+    \param prefix Symbol prefix for generated CSE temporaries.
     \return A (declaration_lines, rendered_exprs) pair, one rendered
             expression per entry of exprs.
     """
-    reps, reduced = sp.cse(exprs, optimizations="basic")
+    reps, reduced = sp.cse(
+        exprs, symbols=sp.numbered_symbols(prefix), optimizations="basic"
+    )
     if not isinstance(reduced, (list, tuple)):
         reduced = [reduced]
     lines = [
-        f"{indent}const double {sym} = {to_c(sub, sym_map)};"
+        f"{indent}const double {sym} = {to_c(sub, sym_map, device=device)};"
         for sym, sub in reps
     ]
-    return lines, [to_c(r, sym_map) for r in reduced]
+    return lines, [to_c(r, sym_map, device=device) for r in reduced]
 
 
 def resolve(params, value):
@@ -541,6 +568,225 @@ def grand_potential_mu_partials(gp, phi_sym, c_sym):
     return {"chi": chi, "c_eq": c_eq, "partials": partials}
 
 
+def _parse_gp_barrier(barrier_str, phi_sym, params):
+    r"""Parse and validate the phi-only grand-potential barrier expression.
+
+    \param barrier_str Declared barrier expression string.
+    \param phi_sym Order-parameter symbol.
+    \param params Declared parameter table.
+    \return Barrier expression with declared parameters substituted.
+    \raises ValueError If the barrier references any unknown symbol.
+    """
+    g_expr = sp.sympify(barrier_str, locals={str(phi_sym): phi_sym})
+    bad = sorted(
+        str(u) for u in g_expr.free_symbols
+        if u != phi_sym and str(u) not in params
+    )
+    if bad:
+        raise ValueError(
+            "grand_potential: 'helmholtz' barrier mentions {} which is neither "
+            "the order parameter {!r} nor a declared parameter.".format(
+                ", ".join(bad), str(phi_sym)))
+    return g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
+                        if str(u) in params})
+
+
+def _gp_rhs_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
+                      a_name, b_name, indent, device=False):
+    r"""Emit CSE-factored grand-potential RHS intermediates for Host or CUDA.
+
+    \param gp Derived grand-potential dictionary.
+    \param phi_field Order-parameter symbol or name.
+    \param g_expr Parsed barrier expression.
+    \param ca0_expr Zero-potential composition of phase a.
+    \param cb0_expr Zero-potential composition of phase b.
+    \param chi_a Susceptibility of phase a.
+    \param chi_b Susceptibility of phase b.
+    \param a_name Name of phase a.
+    \param b_name Name of phase b.
+    \param indent Leading whitespace for generated lines.
+    \param device Emit Kokkos device math functions instead of `std::`.
+    \return Pair `(lines, dg_c)` where `dg_c` evaluates `g'(phi)`.
+    """
+    phi_name = str(phi_field)
+    phi_sym = sp.Symbol(phi_name, real=True)
+    h_a_expr = gp["interpolation"][a_name]["h"]
+    h_b_expr = gp["interpolation"][b_name]["h"]
+    dh_a_expr = gp["interpolation"][a_name]["dh"]
+    dg_expr = sp.diff(g_expr, phi_sym)
+    w_a_expr = gp["phases"][a_name]["omega"]
+    w_b_expr = gp["phases"][b_name]["omega"]
+
+    phi_lines, phi_vals = cse_block(
+        [h_a_expr, h_b_expr, dh_a_expr, dg_expr],
+        {phi_name: "phi"}, indent, device=device, prefix="x",
+    )
+    ca0 = to_c(ca0_expr, {}, device=device)
+    cb0 = to_c(cb0_expr, {}, device=device)
+    w_lines, w_vals = cse_block(
+        [w_a_expr, w_b_expr], {str(MU): "mu"}, indent, device=device, prefix="xm"
+    )
+
+    lines = []
+    lines.extend(phi_lines)
+    lines.append(f"{indent}const double h_a = {phi_vals[0]};")
+    lines.append(f"{indent}const double h_b = {phi_vals[1]};")
+    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + h_b * ({cb0});")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    lines.append(f"{indent}const double mu = (c - c_eq) / chi;")
+    lines.append(f"{indent}const double dh_a = {phi_vals[2]};")
+    lines.append(f"{indent}const double dh_b = -dh_a;   // the interpolation is a partition of unity")
+    lines.extend(w_lines)
+    lines.append(f"{indent}const double w_a = {w_vals[0]};")
+    lines.append(f"{indent}const double w_b = {w_vals[1]};")
+    return lines, phi_vals[3]
+
+
+def _gp_bulk_cse_lines(gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
+                       a_name, b_name, indent, device=False):
+    r"""Emit CSE-factored grand-potential Helmholtz bulk density lines.
+
+    \param gp Derived grand-potential dictionary.
+    \param phi_field Order-parameter symbol or name.
+    \param g_expr Parsed barrier expression.
+    \param ca0_expr Zero-potential composition of phase a.
+    \param cb0_expr Zero-potential composition of phase b.
+    \param chi_a Susceptibility of phase a.
+    \param chi_b Susceptibility of phase b.
+    \param a_name Name of phase a.
+    \param b_name Name of phase b.
+    \param indent Leading whitespace for generated lines.
+    \param device Emit Kokkos device math functions instead of `std::`.
+    \return Pair `(lines, bulk_expr_cpp)` evaluating the Helmholtz bulk density.
+    """
+    phi_name = str(phi_field)
+    h_a_expr = gp["interpolation"][a_name]["h"]
+    h_b_expr = gp["interpolation"][b_name]["h"]
+    c_a_expr = gp["phases"][a_name]["c_of_mu"]
+    c_b_expr = gp["phases"][b_name]["c_of_mu"]
+    f_a_expr = gp["phases"][a_name]["f"]
+    f_b_expr = gp["phases"][b_name]["f"]
+
+    phi_lines, phi_vals = cse_block(
+        [h_a_expr, h_b_expr, g_expr],
+        {phi_name: "phi"}, indent, device=device, prefix="x",
+    )
+    ca0 = to_c(ca0_expr, {}, device=device)
+    cb0 = to_c(cb0_expr, {}, device=device)
+    c_lines, c_vals = cse_block(
+        [c_a_expr, c_b_expr], {str(MU): "mu"}, indent, device=device, prefix="xm"
+    )
+    fa_lines, fa_vals = cse_block(
+        [f_a_expr], {"c": "c_a"}, indent, device=device, prefix="xfa"
+    )
+    fb_lines, fb_vals = cse_block(
+        [f_b_expr], {"c": "c_b"}, indent, device=device, prefix="xfb"
+    )
+
+    lines = []
+    lines.extend(phi_lines)
+    lines.append(f"{indent}const double h_a = {phi_vals[0]};")
+    lines.append(f"{indent}const double h_b = {phi_vals[1]};")
+    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + h_b * ({cb0});")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    lines.append(f"{indent}const double mu = (c - c_eq) / chi;")
+    lines.extend(c_lines)
+    lines.append(f"{indent}const double c_a = {c_vals[0]};")
+    lines.append(f"{indent}const double c_b = {c_vals[1]};")
+    lines.extend(fa_lines)
+    lines.append(f"{indent}const double f_a = {fa_vals[0]};")
+    lines.extend(fb_lines)
+    lines.append(f"{indent}const double f_b = {fb_vals[0]};")
+    return lines, f"({phi_vals[2]}) + (h_a * f_a + h_b * f_b)"
+
+
+def _gp_mu_cse_lines(gp, phi_field, ca0_expr, cb0_expr, chi_a, chi_b,
+                     a_name, b_name, indent, device=False):
+    r"""Emit CSE-factored grand-potential chemical potential recovery lines.
+
+    \param gp Derived grand-potential dictionary.
+    \param phi_field Order-parameter symbol or name.
+    \param ca0_expr Zero-potential composition of phase a.
+    \param cb0_expr Zero-potential composition of phase b.
+    \param chi_a Susceptibility of phase a.
+    \param chi_b Susceptibility of phase b.
+    \param a_name Name of phase a.
+    \param b_name Name of phase b.
+    \param indent Leading whitespace for generated lines.
+    \param device Emit Kokkos device math functions instead of `std::`.
+    \return Pair `(lines, mu_expr_cpp)` evaluating `mu(phi, c)`.
+    """
+    phi_name = str(phi_field)
+    h_a_expr = gp["interpolation"][a_name]["h"]
+    h_b_expr = gp["interpolation"][b_name]["h"]
+    phi_lines, phi_vals = cse_block(
+        [h_a_expr, h_b_expr],
+        {phi_name: "phi"}, indent, device=device, prefix="x",
+    )
+    ca0 = to_c(ca0_expr, {}, device=device)
+    cb0 = to_c(cb0_expr, {}, device=device)
+
+    lines = []
+    lines.extend(phi_lines)
+    lines.append(f"{indent}const double h_a = {phi_vals[0]};")
+    lines.append(f"{indent}const double h_b = {phi_vals[1]};")
+    lines.append(f"{indent}const double c_eq = h_a * ({ca0}) + h_b * ({cb0});")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    return lines, "(c - c_eq) / chi"
+
+
+def _gp_flux_cse_lines(gp, phi_field, comp, mob, chi_a, chi_b,
+                       a_name, b_name, indent, device=False):
+    r"""Emit CSE-factored variable-mobility grand-potential flux lines.
+
+    \param gp Derived grand-potential dictionary.
+    \param phi_field Order-parameter symbol or name.
+    \param comp Composition field name.
+    \param mob Parsed variable-mobility dictionary.
+    \param chi_a Susceptibility of phase a.
+    \param chi_b Susceptibility of phase b.
+    \param a_name Name of phase a.
+    \param b_name Name of phase b.
+    \param indent Leading whitespace for generated lines.
+    \param device Emit Kokkos device math functions instead of `std::`.
+    \return Declaration lines binding `chi`, `mu_c`, `mu_phi`, and `mob`.
+    """
+    phi_sym = sp.Symbol(str(phi_field), real=True)
+    c_sym = sp.Symbol(str(comp), real=True)
+    csym = {str(phi_field): "phi", str(comp): "c"}
+    parts = grand_potential_mu_partials(gp, phi_sym, c_sym)
+    num_c, pow_c = parts["partials"]["mu_c"]
+    num_phi, pow_phi = parts["partials"]["mu_phi"]
+    h_a_expr = gp["interpolation"][a_name]["h"]
+    h_b_expr = gp["interpolation"][b_name]["h"]
+
+    cse_lines, cse_vals = cse_block(
+        [h_a_expr, h_b_expr, num_c, num_phi, mob["expr"]],
+        csym, indent, device=device, prefix="x",
+    )
+    chi_max_power = max(pow_c, pow_phi)
+
+    def ratio(val, power):
+        if power == 0:
+            return val
+        den = "chi" if power == 1 else f"chi{power}"
+        return f"({val}) / {den}"
+
+    lines = []
+    lines.extend(cse_lines)
+    lines.append(f"{indent}const double h_a = {cse_vals[0]};")
+    lines.append(f"{indent}const double h_b = {cse_vals[1]};")
+    lines.append(f"{indent}const double chi = h_a * ({chi_a!r}) + h_b * ({chi_b!r});")
+    if chi_max_power >= 2:
+        lines.append(f"{indent}const double chi2 = chi * chi;")
+    if chi_max_power >= 3:
+        lines.append(f"{indent}const double chi3 = chi2 * chi;")
+    lines.append(f"{indent}const double mu_c = {ratio(cse_vals[2], pow_c)};")
+    lines.append(f"{indent}const double mu_phi = {ratio(cse_vals[3], pow_phi)};")
+    lines.append(f"{indent}const double mob = {cse_vals[4]};")
+    return lines
+
+
 def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
                            stab, barrier_str, kappa, L_mob, mob,
                            state="phi-c", source=None):
@@ -649,29 +895,10 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     h_a = render(gp["interpolation"][a_name]["h"])
     h_b = render(gp["interpolation"][b_name]["h"])
     dh_a = render(gp["interpolation"][a_name]["dh"])
-    # f_a is a function of the COMPOSITION, rendered against the local c_a/c_b.
-    f_a = to_c(gp["phases"][a_name]["f"], {"c": "c_a"})
-    f_b = to_c(gp["phases"][b_name]["f"], {"c": "c_b"})
-    # c_eq(phi) = h_a ca + h_b cb, the composition at mu = 0. Its two phase
-    # compositions are CONSTANTS here, so the expression is phi-only.
-    ca0 = render(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))
-    cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
+    ca0_expr = gp["phases"][a_name]["c_of_mu"].subs(MU, 0)
+    cb0_expr = gp["phases"][b_name]["c_of_mu"].subs(MU, 0)
     chi_a = float(gp["phases"][a_name]["chi"])
     chi_b = float(gp["phases"][b_name]["chi"])
-    # chi(phi) = h_a chi_a + h_b chi_b, POINTWISE.
-    #
-    # This used to be the constant `chi_a`. That is correct only when the
-    # susceptibilities MATCH, and it is exactly the bug the specification's
-    # unequal-chi fixture was built to expose: with chi_a = 0.8, chi_b = 1.2 the
-    # kernel recovered mu = (c - c_eq)/0.8 while the callable
-    # `chemical_potential` recovered (c - c_eq)/chi(phi). The two disagreed, so
-    # the transport was driven by the wrong chemical potential -- and the
-    # callable round-trip test (TH-04) passed the whole time, because it used
-    # the callable. The kernel is what runs.
-    #
-    # The recovery is pointwise exact for unequal chi as well: it is the
-    # OPERATOR that needs matching chi, not the inversion.
-    chi_c = f"({h_a}) * ({chi_a!r}) + ({h_b}) * ({chi_b!r})"
     # The reference diffusivity: M / min(chi), i.e. the LARGEST diffusivity the
     # model can present, so the implicit part damps at least as fast as the true
     # transport everywhere. The split is exact for ANY value; this choice is for
@@ -684,35 +911,11 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     d_ref = float(gp.get("reference_diffusivity", m_ref / min(chi_a, chi_b)))
 
     phi_sym = sp.Symbol(str(phi_field), real=True)
-    g_expr = sp.sympify(barrier_str, locals={str(phi_field): phi_sym})
-    g_expr = g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
-                          if str(u) in params})
+    g_expr = _parse_gp_barrier(barrier_str, phi_sym, params)
     g_c = to_c(g_expr, {str(phi_field): "phi"})
     dg_c = to_c(sp.diff(g_expr, phi_sym), {str(phi_field): "phi"})
 
-    # ---- the mobility, and (on the variable path) the chain-rule partials ----
-    #
-    # The constant path needs neither: M is a number and mu's derivatives never
-    # appear. The variable path needs `M(phi)`, `mu_c` and `mu_phi` for the flux
-    # `J_c = M(phi)(mu_c grad c + mu_phi grad phi)` -- and nothing else: the
-    # expanded density that needed the second-order partials is history (audit
-    # F02). See parse_grand_potential_mobility and grand_potential_mu_partials
-    # for the derivation and the refusals.
     variable_mob = "constant" not in mob
-    mu_cpp = {}
-    chi_cpp = ""
-    m_cpp = ""
-    chi_max_power = 0
-    if variable_mob:
-        csym = {str(phi_field): "phi", str(comp): "c"}
-        mu_parts = grand_potential_mu_partials(
-            gp, phi_sym, sp.Symbol(str(comp), real=True))
-        chi_cpp = to_c(mu_parts["chi"], csym)
-        m_cpp = to_c(mob["expr"], csym)
-        mu_cpp = {pname: (to_c(mu_parts["partials"][pname][0], csym),
-                          mu_parts["partials"][pname][1])
-                  for pname in ("mu_c", "mu_phi")}
-        chi_max_power = max(power for _, power in mu_cpp.values())
 
     nf = len(fields)
     # The transport coefficients, as C++ literals.
@@ -805,28 +1008,35 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
             f"}}\n")
         var_mob_hdr = ""
 
+    ca0 = render(ca0_expr)
+    cb0 = render(cb0_expr)
+    rhs_cse_lines, rhs_dg_c = _gp_rhs_cse_lines(
+        gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
+        a_name, b_name, "    ", device=False,
+    )
+    rhs_cse_block = "\n".join(rhs_cse_lines)
+    bulk_cse_lines, bulk_expr_cpp = _gp_bulk_cse_lines(
+        gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
+        a_name, b_name, "    ", device=False,
+    )
+    bulk_cse_block = "\n".join(bulk_cse_lines)
+    mu_cse_lines, mu_expr_cpp = _gp_mu_cse_lines(
+        gp, phi_field, ca0_expr, cb0_expr, chi_a, chi_b,
+        a_name, b_name, "    ", device=False,
+    )
+    mu_cse_block = "\n".join(mu_cse_lines)
+
     # The two explicit_rhs definitions. The constant path's is the M3b text,
     # verbatim; the variable path's throws from the derivative-free overload (the
     # framework must not be able to call it -- the density NEEDS the gradients)
     # and writes the reference split's density half; its transport rides the
     # flux-divergence hook (audit F02).
     if variable_mob:
-        def mu_rhs(pname):
-            num, power = mu_cpp[pname]
-            if power == 0:
-                return num
-            den = "chi" if power == 1 else f"chi{power}"
-            return f"({num}) / {den}"
-
-        # The chi powers the two emitted partials actually use: mu_c = 1/chi,
-        # mu_phi = (...)/chi^2 for this schema. Emitting an unused chi3 would be
-        # an unused-variable warning, and warnings must stay clean so real ones
-        # stand out.
-        chi_decls = f"    const double chi = {chi_cpp};\n"
-        if chi_max_power >= 2:
-            chi_decls += "    const double chi2 = chi * chi;\n"
-        if chi_max_power >= 3:
-            chi_decls += "    const double chi3 = chi2 * chi;\n"
+        flux_cse_lines = _gp_flux_cse_lines(
+            gp, phi_field, comp, mob, chi_a, chi_b,
+            a_name, b_name, "    ", device=False,
+        )
+        flux_cse_block = "\n".join(flux_cse_lines)
 
         flux_defs = f"""bool {cname}::has_flux(int field) const {{ return field == {c_idx}; }}
 
@@ -853,10 +1063,8 @@ void {cname}::flux_density(const ConstFields& u, const FieldDerivatives& d,
     const int j = ijk.j;
     const int k = ijk.k;
     const double phi = u[{phi_idx}].get().host(i, j, k);
-    const double c = u[{c_idx}].get().host(i, j, k);
-{chi_decls}    const double mu_c = {mu_rhs("mu_c")};
-    const double mu_phi = {mu_rhs("mu_phi")};
-    const double mob = {m_cpp};
+    [[maybe_unused]] const double c = u[{c_idx}].get().host(i, j, k);
+{flux_cse_block}
     for (int cc = 0; cc < d.dim; ++cc) {{
       const double gc = d.d({c_idx}, cc).host(i, j, k);
       const double gphi = d.d({phi_idx}, cc).host(i, j, k);
@@ -893,18 +1101,12 @@ void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
 
     // Local recovery of the chemical potential. Closed form, no iteration, and
     // no clipping: for a parabolic f every real c is admissible.
-    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
-    const double mu = (c - c_eq) / ({chi_c});
-
-    const double dh_a = {dh_a};
-    const double dh_b = -dh_a;   // the interpolation is a partition of unity
-    const double w_a = {w_a};
-    const double w_b = {w_b};
+{rhs_cse_block}
 
     // Allen-Cahn rate, LOCAL part only: its gradient term is implicit and is
     // applied by the integrator through linear_symbol.
     N[{phi_idx}].get().host(i, j, k) =
-        -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+        -kL * (({rhs_dg_c}) + (dh_a * w_a + dh_b * w_b));
 
     // The composition's transport is a FLUX DIVERGENCE (flux_density): the
     // density is the reference split's subtraction half only,
@@ -943,18 +1145,12 @@ void {cname}::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
 
     // Local recovery of the chemical potential. Closed form, no iteration, and
     // no clipping: for a parabolic f every real c is admissible.
-    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
-    const double mu = (c - c_eq) / ({chi_c});
-
-    const double dh_a = {dh_a};
-    const double dh_b = -dh_a;   // the interpolation is a partition of unity
-    const double w_a = {w_a};
-    const double w_b = {w_b};
+{rhs_cse_block}
 
     // Allen-Cahn rate, LOCAL part only: its gradient term is implicit and is
     // applied by the integrator through linear_symbol.
     N[{phi_idx}].get().host(i, j, k) =
-        -kL * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+        -kL * (({rhs_dg_c}) + (dh_a * w_a + dh_b * w_b));
 
     // The composition's source, in the form that makes the transport EXACT for
     // any constant per-phase chi. The framework applies a DIAGONAL symbol to a
@@ -1190,19 +1386,12 @@ void {cname}::bulk_density(const ConstFields& u, Field<double>& out) const {{
     const int k = ijk.k;
     const double phi = u[{phi_idx}].get().host(i, j, k);
     const double c = u[{c_idx}].get().host(i, j, k);
-    const double c_eq = ({h_a}) * ({ca0}) + ({h_b}) * ({cb0});
-    const double mu = (c - c_eq) / ({chi_c});
     // The declared Lyapunov functional is the HELMHOLTZ free energy, assembled
     // from the PHASE free energies at their own compositions -- not the grand
     // potential, which is the wrong functional for a closed system (Zhang,
     // Warren & Voorhees, PRE 111, L022104 (2025)).
-    const double c_a = {c_a};
-    const double c_b = {c_b};
-    const double f_a = {f_a};
-    const double f_b = {f_b};
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    out.host(i, j, k) = ({g_c}) + (h_a * f_a + h_b * f_b);
+{bulk_cse_block}
+    out.host(i, j, k) = {bulk_expr_cpp};
     (void)mu;
   }});
 }}
@@ -1236,10 +1425,8 @@ bool {cname}::derived_field(const std::string& name, const ConstFields& u,
     const int k = ijk.k;
     const double phi = u[{phi_idx}].get().host(i, j, k);
     const double c = u[{c_idx}].get().host(i, j, k);
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
-    out.host(i, j, k) = (c - c_eq) / ({chi_c});
+{mu_cse_block}
+    out.host(i, j, k) = {mu_expr_cpp};
   }});
   return true;
 }}
@@ -1382,8 +1569,10 @@ def render_source_fn(cname, fields, source):
         lines.append("    (void)grid;  // the source depends on time only")
     lines.append("    double v = 0.0;")
     for a, expr in exprs.items():
+        src_lines, src_vals = cse_block([expr], sym_map, "      ")
         lines.append(f"    if (field == {a}) {{")
-        lines.append(f"      v = {to_c(expr, sym_map)};")
+        lines.extend(src_lines)
+        lines.append(f"      v = {src_vals[0]};")
         lines.append("    }")
     lines += [
         "    out.host(ijk.i, ijk.j, ijk.k) = v;",
@@ -1491,6 +1680,28 @@ def explicit_densities(derivs, mobilities, nc):
             for a, d in enumerate(derivs)]
 
 
+def render_cuda_source_lines(fields, source, indent="    "):
+    r"""Emit CSE-factored device `source` branches for CUDA companions.
+
+    \param fields Field names in interface order.
+    \param source Map of field name to manufactured expression, or None.
+    \param indent Leading whitespace for each generated `if` branch.
+    \return List of C++ lines inside `Pointwise::source`.
+    """
+    sources = source_expressions(fields, source or {})
+    lines = []
+    for a, expr in sources.items():
+        cse_lines, reduced = cse_block([expr], {}, indent + "  ", device=True)
+        if cse_lines:
+            lines.append(f"{indent}if (a == {a}) {{")
+            lines.extend(cse_lines)
+            lines.append(f"{indent}  return {reduced[0]};")
+            lines.append(f"{indent}}}")
+        else:
+            lines.append(f"{indent}if (a == {a}) return {reduced[0]};")
+    return lines
+
+
 def render_cuda(name, fields=None, nc=0, bulk=None, derivs=None,
                 kappas=None, mobilities=None, stabilization=None, source=None):
     """Emit an internal CUDA companion, or an unsupported-family entry."""
@@ -1499,12 +1710,13 @@ def render_cuda(name, fields=None, nc=0, bulk=None, derivs=None,
     if fields is not None:
         symbols = {field: f"u[{a}]" for a, field in enumerate(fields)}
         rhs_lines, rhs_values = cse_block(
-            explicit_densities(derivs, mobilities, nc), symbols, "    ")
-        bulk_lines, bulk_values = cse_block([bulk], symbols, "    ")
-        sources = source_expressions(fields, source or {})
-        source_lines = [
-            f"    if (a == {a}) return {to_c(expr, {})};"
-            for a, expr in sources.items()]
+            explicit_densities(derivs, mobilities, nc),
+            symbols, "    ", device=True,
+        )
+        bulk_lines, bulk_values = cse_block(
+            [bulk], symbols, "    ", device=True
+        )
+        source_lines = render_cuda_source_lines(fields, source)
         rhs_lines += [f"    out[{a}] = {v};" for a, v in enumerate(rhs_values)]
         bulk_lines.append(f"    return {bulk_values[0]};")
         lines = [
@@ -1543,7 +1755,7 @@ def render_cuda(name, fields=None, nc=0, bulk=None, derivs=None,
 // Generated by tools/codegen_free_energy.py; do not edit.
 #include "CudaThermodynamics.tpp"
 
-#include <cmath>
+#include <Kokkos_MathematicalFunctions.hpp>
 
 namespace alouette::detail {{
 {body}
@@ -1579,64 +1791,46 @@ def render_cuda_gp(name, gp, params, fields, phi_idx, c_idx, stab, barrier,
     variable = "constant" not in mob
     phase_names = list(gp["phases"])
     a_name, b_name = phase_names[0], phase_names[1]
-    smu = {str(MU): "mu"}
-    render = lambda expr: to_c(expr, smu)
-    c_a = render(gp["phases"][a_name]["c_of_mu"])
-    c_b = render(gp["phases"][b_name]["c_of_mu"])
-    w_a = render(gp["phases"][a_name]["omega"])
-    w_b = render(gp["phases"][b_name]["omega"])
-    h_a = render(gp["interpolation"][a_name]["h"])
-    h_b = render(gp["interpolation"][b_name]["h"])
-    dh_a = render(gp["interpolation"][a_name]["dh"])
-    ca0 = render(gp["phases"][a_name]["c_of_mu"].subs(MU, 0))
-    cb0 = render(gp["phases"][b_name]["c_of_mu"].subs(MU, 0))
+    phi_field = fields[phi_idx]
+    comp = fields[c_idx]
+    ca0_expr = gp["phases"][a_name]["c_of_mu"].subs(MU, 0)
+    cb0_expr = gp["phases"][b_name]["c_of_mu"].subs(MU, 0)
     chi_a = float(gp["phases"][a_name]["chi"])
     chi_b = float(gp["phases"][b_name]["chi"])
-    chi_c = f"({h_a}) * ({chi_a!r}) + ({h_b}) * ({chi_b!r})"
-    f_a = to_c(gp["phases"][a_name]["f"], {"c": "c_a"})
-    f_b = to_c(gp["phases"][b_name]["f"], {"c": "c_b"})
-    phi_sym = sp.Symbol(str(fields[phi_idx]), real=True)
-    c_sym = sp.Symbol(str(fields[c_idx]), real=True)
-    g_expr = sp.sympify(barrier, locals={str(fields[phi_idx]): phi_sym})
-    g_expr = g_expr.subs({u: float(params[str(u)]) for u in g_expr.free_symbols
-                          if str(u) in params})
-    g_c = to_c(g_expr, {str(fields[phi_idx]): "phi"})
-    dg_c = to_c(sp.diff(g_expr, phi_sym), {str(fields[phi_idx]): "phi"})
+    phi_sym = sp.Symbol(str(phi_field), real=True)
+    g_expr = _parse_gp_barrier(barrier, phi_sym, params)
+
+    rhs_cse_lines, rhs_dg_c = _gp_rhs_cse_lines(
+        gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
+        a_name, b_name, "    ", device=True,
+    )
+    rhs_cse_block = "\n".join(rhs_cse_lines)
+    bulk_cse_lines, bulk_expr_cpp = _gp_bulk_cse_lines(
+        gp, phi_field, g_expr, ca0_expr, cb0_expr, chi_a, chi_b,
+        a_name, b_name, "    ", device=True,
+    )
+    bulk_cse_block = "\n".join(bulk_cse_lines)
+    mu_cse_lines, mu_expr_cpp = _gp_mu_cse_lines(
+        gp, phi_field, ca0_expr, cb0_expr, chi_a, chi_b,
+        a_name, b_name, "    ", device=True,
+    )
+    mu_cse_block = "\n".join(mu_cse_lines)
+
     if variable:
-        csym = {str(fields[phi_idx]): "phi", str(fields[c_idx]): "c"}
-        parts = grand_potential_mu_partials(gp, phi_sym, c_sym)
-        m_cpp = to_c(mob["expr"], csym)
-        def part(pname):
-            num, power = parts["partials"][pname]
-            text = to_c(num, csym)
-            if power == 0:
-                return text
-            den = "chi" if power == 1 else f"chi{power}"
-            return f"({text}) / {den}"
-        mu_c, mu_phi = part("mu_c"), part("mu_phi")
-        chi_max_power = max(parts["partials"][name][1] for name in ("mu_c", "mu_phi"))
-        chi_decls = f"    const double chi = {to_c(parts['chi'], csym)};\n"
-        if chi_max_power >= 2:
-            chi_decls += "    const double chi2 = chi * chi;\n"
-        if chi_max_power >= 3:
-            chi_decls += "    const double chi3 = chi2 * chi;\n"
+        flux_cse_lines = _gp_flux_cse_lines(
+            gp, phi_field, comp, mob, chi_a, chi_b,
+            a_name, b_name, "    ", device=True,
+        )
+        flux_cse_block = "\n".join(flux_cse_lines)
         kM = float(mob["max"])
-        d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
     else:
-        m_cpp = repr(float(mob["constant"]))
-        mu_c = mu_phi = chi_decls = ""
+        flux_cse_block = ""
         kM = float(mob["constant"])
-        d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
+    d_ref = float(gp.get("reference_diffusivity", kM / min(chi_a, chi_b)))
     kL_rhs = float(L_mob)
     kL_symbol = float(L_mob) * float(kappa)
-    sources = source_expressions(fields, source or {})
-    source_lines = [f"    if (a == {a}) return {to_c(expr, {})};"
-                    for a, expr in sources.items()]
-    p_symbol = "1.0" if variable else ("1.0" if False else None)
-    if variable:
-        symbol_c = "1.0"
-    else:
-        symbol_c = "-k2"
+    source_lines = render_cuda_source_lines(fields, source)
+    symbol_c = "1.0" if variable else "-k2"
     body = f"""namespace {{
 struct Pointwise {{
   static constexpr int count = {len(fields)};
@@ -1651,16 +1845,8 @@ struct Pointwise {{
   KOKKOS_INLINE_FUNCTION static void rhs(const double* u, double* out) {{
     const double phi = u[{phi_idx}];
     const double c = u[{c_idx}];
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
-    const double chi = {chi_c};
-    const double mu = (c - c_eq) / chi;
-    const double dh_a = {dh_a};
-    const double dh_b = -dh_a;
-    const double w_a = {w_a};
-    const double w_b = {w_b};
-    out[{phi_idx}] = -({kL_rhs!r}) * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+{rhs_cse_block}
+    out[{phi_idx}] = -({kL_rhs!r}) * (({rhs_dg_c}) + (dh_a * w_a + dh_b * w_b));
     out[{c_idx}] = {'0.0' if variable else f'({kM!r}) * mu - ({d_ref!r}) * c'};
   }}
 """
@@ -1671,26 +1857,15 @@ struct Pointwise {{
     (void)dim;
     const double phi = u[{phi_idx}];
     const double c = u[{c_idx}];
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
-    const double chi = {chi_c};
-    const double mu = (c - c_eq) / chi;
-    const double dh_a = {dh_a};
-    const double dh_b = -dh_a;
-    const double w_a = {w_a};
-    const double w_b = {w_b};
-    out[{phi_idx}] = -({kL_rhs!r}) * (({dg_c}) + (dh_a * w_a + dh_b * w_b));
+{rhs_cse_block}
+    out[{phi_idx}] = -({kL_rhs!r}) * (({rhs_dg_c}) + (dh_a * w_a + dh_b * w_b));
     out[{c_idx}] = -({d_ref!r}) * lap[{c_idx}];
   }}
   KOKKOS_INLINE_FUNCTION static void flux(const double* u, const double* grad,
       double* J, int dim) {{
     const double phi = u[{phi_idx}];
-    const double c = u[{c_idx}];
-{chi_decls}
-    const double mu_c = {mu_c};
-    const double mu_phi = {mu_phi};
-    const double mob = {m_cpp};
+    [[maybe_unused]] const double c = u[{c_idx}];
+{flux_cse_block}
     for (int b = 0; b < count * dim; ++b) J[b] = 0.0;
     for (int cc = 0; cc < dim; ++cc) {{
       J[{c_idx} * dim + cc] = mob * (mu_c * grad[{c_idx} * dim + cc] +
@@ -1701,25 +1876,15 @@ struct Pointwise {{
     body += f"""  KOKKOS_INLINE_FUNCTION static double bulk(const double* u) {{
     const double phi = u[{phi_idx}];
     const double c = u[{c_idx}];
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
-    const double chi = {chi_c};
-    const double mu = (c - c_eq) / chi;
-    const double c_a = {c_a};
-    const double c_b = {c_b};
-    const double f_a = {f_a};
-    const double f_b = {f_b};
-    return ({g_c}) + (h_a * f_a + h_b * f_b);
+{bulk_cse_block}
+    (void)mu;
+    return {bulk_expr_cpp};
   }}
   KOKKOS_INLINE_FUNCTION static double mu(const double* u) {{
     const double phi = u[{phi_idx}];
     const double c = u[{c_idx}];
-    const double h_a = {h_a};
-    const double h_b = {h_b};
-    const double c_eq = h_a * ({ca0}) + h_b * ({cb0});
-    const double chi = {chi_c};
-    return (c - c_eq) / chi;
+{mu_cse_block}
+    return {mu_expr_cpp};
   }}
 """
     if source:
@@ -1742,7 +1907,7 @@ struct Pointwise {{
 // Generated by tools/codegen_free_energy.py; do not edit.
 #include "CudaThermodynamics.tpp"
 
-#include <cmath>
+#include <Kokkos_MathematicalFunctions.hpp>
 
 namespace alouette::detail {{
 {body}

@@ -32,6 +32,43 @@ else()
   set(ALOUETTE_MPIRUN "")
 endif()
 
+include(AlouetteCodegen)
+file(GLOB ALOUETTE_TEST_FREE_ENERGIES CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/free_energies/*.json")
+if(NOT ALOUETTE_TEST_FREE_ENERGIES)
+  message(FATAL_ERROR "No test free-energy JSONs found in tests/free_energies/.")
+endif()
+add_library(alouette_test_free_energies OBJECT)
+foreach(fe_json IN LISTS ALOUETTE_TEST_FREE_ENERGIES)
+  alouette_codegen_free_energy(alouette_test_free_energies "${fe_json}")
+endforeach()
+set(ALOUETTE_TEST_REGISTRY_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(ALOUETTE_TEST_REGISTRY_H "${ALOUETTE_TEST_REGISTRY_DIR}/test_free_energy_registry.h")
+set(ALOUETTE_TEST_REGISTRY_CXX "${ALOUETTE_TEST_REGISTRY_DIR}/test_free_energy_registry.cxx")
+set(test_registry_outputs "${ALOUETTE_TEST_REGISTRY_H}" "${ALOUETTE_TEST_REGISTRY_CXX}")
+set(test_registry_cuda_flag "")
+if(ALOUETTE_HAVE_GPU)
+  list(APPEND test_registry_outputs "${ALOUETTE_TEST_REGISTRY_DIR}/cuda_test_free_energy_registry.cxx")
+  set(test_registry_cuda_flag --cuda)
+  target_include_directories(alouette_test_free_energies PRIVATE
+    "${PROJECT_SOURCE_DIR}/src/models")
+endif()
+add_custom_command(
+  OUTPUT ${test_registry_outputs}
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${ALOUETTE_TEST_REGISTRY_DIR}"
+  COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
+          "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
+          ${test_registry_cuda_flag} --namespace test_generated
+          "${ALOUETTE_TEST_REGISTRY_DIR}" ${ALOUETTE_TEST_FREE_ENERGIES}
+  DEPENDS ${ALOUETTE_TEST_FREE_ENERGIES}
+          "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
+  COMMENT "codegen test model registry"
+  VERBATIM)
+target_sources(alouette_test_free_energies PRIVATE ${test_registry_outputs})
+target_link_libraries(alouette_test_free_energies PUBLIC alouette_core)
+target_include_directories(alouette_test_free_energies PUBLIC
+  "${ALOUETTE_TEST_REGISTRY_DIR}")
+
 # G0 qualifies the dependency/runtime boundary independently of alouette_core:
 # the current solver is not device-ready merely because this test succeeds.
 add_test(NAME gpu.configure_refusal
@@ -53,7 +90,7 @@ add_test(NAME field.residency COMMAND test_gpu_field_storage)
 set_tests_properties(field.residency PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 add_executable(test_periodic_physics test_periodic_physics.cxx)
-target_link_libraries(test_periodic_physics PRIVATE alouette_core)
+target_link_libraries(test_periodic_physics PRIVATE alouette_test_free_energies alouette_core)
 set(g6_cli_script "${CMAKE_CURRENT_SOURCE_DIR}/python/cuda_cli_io.py")
 if(NOT ALOUETTE_WITH_GPU)
   add_test(NAME cli.cuda_disabled COMMAND ${ALOUETTE_CODEGEN_PYTHON}
@@ -140,10 +177,9 @@ if(ALOUETTE_WITH_GPU)
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   add_executable(test_cuda_thermodynamics test_cuda_thermodynamics.cxx)
-  target_link_libraries(test_cuda_thermodynamics PRIVATE alouette_core)
+  target_link_libraries(test_cuda_thermodynamics PRIVATE alouette_test_free_energies alouette_core)
   target_include_directories(test_cuda_thermodynamics PRIVATE
     "${PROJECT_SOURCE_DIR}/src/models" "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  include(AlouetteCodegen)
   alouette_codegen_free_energy(test_cuda_thermodynamics reference/m7_unequal.json)
   foreach(dim 2 3)
     add_test(NAME gpu.thermodynamics_${dim}d COMMAND test_cuda_thermodynamics ${dim})
@@ -153,7 +189,7 @@ if(ALOUETTE_WITH_GPU)
   endforeach()
   set_tests_properties(gpu.thermodynamics_3d PROPERTIES DEPENDS gpu.thermodynamics_2d)
   add_executable(test_cuda_step test_cuda_step.cxx)
-  target_link_libraries(test_cuda_step PRIVATE alouette_core)
+  target_link_libraries(test_cuda_step PRIVATE alouette_test_free_energies alouette_core)
   foreach(dim 2 3)
     add_test(NAME gpu.step_assembly_${dim}d COMMAND test_cuda_step ${dim})
     set_tests_properties(gpu.step_assembly_${dim}d PROPERTIES
@@ -296,7 +332,7 @@ set_tests_properties(io.vti PROPERTIES TIMEOUT 60)
 
 add_executable(test_codegen_double_well
   test_codegen_double_well.cxx)
-target_link_libraries(test_codegen_double_well PRIVATE alouette_core)
+target_link_libraries(test_codegen_double_well PRIVATE alouette_test_free_energies alouette_core)
 # The test #includes a codegen header; make sure alouette_core (and hence the
 # generator) is fully built before this target starts compiling.
 add_dependencies(test_codegen_double_well alouette_core)
@@ -374,7 +410,7 @@ endif()
 
 function(alouette_add_pf_target tname)
   add_executable(${tname} ${tname}.cxx)
-  target_link_libraries(${tname} PRIVATE alouette_core)
+  target_link_libraries(${tname} PRIVATE alouette_test_free_energies alouette_core)
   add_dependencies(${tname} alouette_core)
   # tests/reference holds the checked-in reference tables (gold.h, and the
   # sympy cross-check table).
@@ -450,7 +486,7 @@ set_tests_properties(test_ch_dt_convergence PROPERTIES TIMEOUT 300)
 # `nproc` (8) threads in EVERY rank, so `-np 4` would put 32 software threads
 # on 8 cores and the run would thrash rather than scale.
 add_executable(test_m2_np_invariance test_m2_np_invariance.cxx)
-target_link_libraries(test_m2_np_invariance PRIVATE alouette_core)
+target_link_libraries(test_m2_np_invariance PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_np_invariance alouette_core)
 if(MPIEXEC_EXECUTABLE)
   if(ALOUETTE_WITH_GPU)
@@ -582,7 +618,7 @@ endforeach()
 # Gate 4: parallel .pvti mosaic has no seams. Run at several np so the tiling
 # logic is exercised for uneven splits too.
 add_executable(test_m2_pvti test_m2_pvti.cxx)
-target_link_libraries(test_m2_pvti PRIVATE alouette_core)
+target_link_libraries(test_m2_pvti PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_pvti alouette_core)
 add_test(NAME m2.pvti_mosaic_1 COMMAND test_m2_pvti out_pvti_np1)
 add_test(NAME m2.pvti_mosaic_3 COMMAND ${ALOUETTE_MPIRUN} -np 3
@@ -599,7 +635,7 @@ endforeach()
 # the second) and the real VTK reader is the gate. --oversubscribe because this
 # box has 4 physical cores.
 add_executable(test_m2_pvti_multiaxis test_m2_pvti_multiaxis.cxx)
-target_link_libraries(test_m2_pvti_multiaxis PRIVATE alouette_core)
+target_link_libraries(test_m2_pvti_multiaxis PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_pvti_multiaxis alouette_core)
 add_test(NAME m2.pvti_multiaxis_np8
          COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
@@ -612,7 +648,7 @@ set_tests_properties(m2.pvti_multiaxis_np8 PROPERTIES TIMEOUT 300
 # Gate 3: strong scaling. The test is its own driver (it shells out to mpirun
 # for each rank count), so ctest must NOT wrap it in mpirun.
 add_executable(test_m2_strong_scale test_m2_strong_scale.cxx)
-target_link_libraries(test_m2_strong_scale PRIVATE alouette_core)
+target_link_libraries(test_m2_strong_scale PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_strong_scale alouette_core)
 add_test(NAME m2.strong_scale COMMAND test_m2_strong_scale)
 set_tests_properties(m2.strong_scale PROPERTIES TIMEOUT 900 LABELS mpi)
@@ -621,7 +657,7 @@ set_tests_properties(m2.strong_scale PROPERTIES TIMEOUT 900 LABELS mpi)
 # The user-facing snapshot API (io/Output.h): labels, output path, multi-array
 # frames, collector. Exercised single-rank and under the pencil decomposition.
 add_executable(test_io_output test_io_output.cxx)
-target_link_libraries(test_io_output PRIVATE alouette_core)
+target_link_libraries(test_io_output PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_io_output alouette_core)
 add_test(NAME io.output_series_1 COMMAND test_io_output out_output_test_np1)
 add_test(NAME io.output_series_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
@@ -635,14 +671,14 @@ endforeach()
 # in ParaView. Also runnable standalone:
 #   ./spinodal_demo [out_dir] [steps] [snapshot_every]
 add_executable(spinodal_demo test_spinodal_demo.cxx)
-target_link_libraries(spinodal_demo PRIVATE alouette_core)
+target_link_libraries(spinodal_demo PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(spinodal_demo alouette_core)
 add_test(NAME demo.spinodal_vti COMMAND spinodal_demo)
 set_tests_properties(demo.spinodal_vti PROPERTIES TIMEOUT 180)
 
 # --- M2: 3D ----------------------------------------------------------------
 add_executable(test_m2_3d test_m2_3d.cxx)
-target_link_libraries(test_m2_3d PRIVATE alouette_core)
+target_link_libraries(test_m2_3d PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_3d alouette_core)
 add_test(NAME m2.three_d_1 COMMAND test_m2_3d)
 add_test(NAME m2.three_d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
@@ -669,7 +705,7 @@ endforeach()
 # mosaic split along z) and checks the geometry and payload. The real VTK
 # reader check is scripts/verify_vti.sh.
 add_executable(test_io_output_3d test_io_output_3d.cxx)
-target_link_libraries(test_io_output_3d PRIVATE alouette_core)
+target_link_libraries(test_io_output_3d PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_io_output_3d alouette_core)
 add_test(NAME io.output_3d_1 COMMAND test_io_output_3d out_pvti_3d_np1)
 add_test(NAME io.output_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
@@ -726,7 +762,7 @@ set_tests_properties(codegen.rejects_unknown_symbol PROPERTIES WILL_FAIL TRUE)
 # 4x4x16 grid at the same np is accepted, so the refusal is shown to be specific.
 # SUPERSEDES test_heffte_empty_pencil.cxx, whose explanation was wrong.
 add_executable(test_heffte_rank_ceiling test_heffte_rank_ceiling.cxx)
-target_link_libraries(test_heffte_rank_ceiling PRIVATE alouette_core)
+target_link_libraries(test_heffte_rank_ceiling PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_heffte_rank_ceiling alouette_core)
 add_test(NAME m2.rank_ceiling_refused
          COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
@@ -788,7 +824,7 @@ set_tests_properties(runtime.init_contract PROPERTIES TIMEOUT 60)
 # run must go through the two-axis fallback. The test asserts the slab really was
 # split in two axes, then checks np-invariance against serial anchors.
 add_executable(test_m2_multiaxis test_m2_multiaxis.cxx)
-target_link_libraries(test_m2_multiaxis PRIVATE alouette_core)
+target_link_libraries(test_m2_multiaxis PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_multiaxis alouette_core)
 add_test(NAME m2.multiaxis_np1 COMMAND test_m2_multiaxis)
 # np=8 > Nz=4, so this run CANNOT use the single-axis split and must take the
@@ -2508,6 +2544,9 @@ file(GLOB ALOUETTE_R2C_GATES CONFIGURE_DEPENDS
 foreach(r2c_gate ${ALOUETTE_R2C_GATES})
   include(${r2c_gate})
 endforeach()
+if(TARGET test_r2c_solver)
+  target_link_libraries(test_r2c_solver PRIVATE alouette_test_free_energies)
+endif()
 
 # --- mixed-boundary gates (docs/HANDOFF_NONPERIODIC_BC.md) ------------------
 # The non-periodic path's own family. `bc.transform_eigenpairs` is the gate that

@@ -13,6 +13,7 @@
 #include "free_energy_gp_fixture.h"
 #include "free_energy_m7_unequal.h"
 #include "free_energy_registry.h"
+#include "test_free_energy_registry.h"
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,15 @@
 namespace alouette::detail {
 /// \return The generated companion for the test-only unequal-coefficient fixture.
 const CudaThermodynamics* cuda_m7_unequal();
+}
+
+namespace alouette::test_generated {
+/**
+ * \brief Look up device hooks for a test-only generated model.
+ * \param model CPU model to match.
+ * \return Its CUDA hooks.
+ */
+detail::CudaThermodynamics cuda_thermodynamics(const Model& model);
 }
 
 namespace {
@@ -74,6 +84,26 @@ struct FissionRowOutputs {
 };
 
 void require(bool ok, std::string_view message) {  if (!ok) throw std::runtime_error(std::string(message));
+}
+
+std::unique_ptr<Model> make_any_model(const std::string& name) {
+  if (auto model = generated::make_model(name)) return model;
+  return test_generated::make_model(name);
+}
+
+CudaThermodynamics any_cuda_thermodynamics(const Model& model) {
+  try {
+    return detail::cuda_thermodynamics(model);
+  } catch (const std::invalid_argument&) {
+    return test_generated::cuda_thermodynamics(model);
+  }
+}
+
+std::vector<std::string> all_model_names() {
+  auto names = generated::model_names();
+  const auto& extra = test_generated::model_names();
+  names.insert(names.end(), extra.begin(), extra.end());
+  return names;
 }
 
 void close(double actual, double expected, std::string_view hook) {
@@ -289,8 +319,8 @@ void check_builtin_sources(bool three_d) {
   auto readback = field<double>("MMS readback", shape);
   constexpr double t = 0.6;
   for (const std::string_view name : {"mms_ac", "mms_ch"}) {
-    const auto model = generated::make_model(std::string(name));
-    const auto& ops = detail::cuda_thermodynamics(*model);
+    const auto model = make_any_model(std::string(name));
+    const auto ops = any_cuda_thermodynamics(*model);
     require(ops.source != nullptr, "missing built-in source");
     prefill(output, readback, kNaN);
     resident([&] { ops.source(ops.parameters.get(), 0, box, t, output); });
@@ -410,13 +440,13 @@ void check_gp(bool three_d) {
 }
 
 void check_registry() {
-  for (const auto& name : generated::model_names()) {
-    auto model = generated::make_model(name);
+  for (const auto& name : all_model_names()) {
+    auto model = make_any_model(name);
     // Constant-mobility GP companions are supported; variable mobility still needs
     // the device derivative/flux framework and stays refused.
     const bool supported = true;
     try {
-      const auto& ops = detail::cuda_thermodynamics(*model);
+      const auto ops = any_cuda_thermodynamics(*model);
       require(supported, "unsupported model accepted");
       require(static_cast<bool>(ops.source) == model->has_source(), "registry source mismatch");
       if (name == "gp_varmob")

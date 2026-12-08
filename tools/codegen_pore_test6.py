@@ -11,10 +11,48 @@ from pathlib import Path
 import sys
 
 import sympy as sp
+from sympy.printing.cxx import CXX11CodePrinter
+from sympy.printing.precedence import PRECEDENCE
+
+
+class _PoreCodePrinter(CXX11CodePrinter):
+    r"""C++ expression printer expanding small integer powers to products."""
+
+    def _print_Pow(self, expr):
+        r"""Render integer powers in [-8, 8] without calling `pow`.
+
+        \param expr SymPy power expression.
+        \return C++ source text for the power expression.
+        """
+        base, exp = expr.as_base_exp()
+        if exp.is_Integer:
+            n = int(exp)
+            if n == 0:
+                return "1.0"
+            if 1 <= n <= 8:
+                b = self.parenthesize(base, PRECEDENCE["Mul"])
+                return "(" + " * ".join(b for _ in range(n)) + ")"
+            if -8 <= n <= -1:
+                b = self.parenthesize(base, PRECEDENCE["Mul"])
+                denom = " * ".join(b for _ in range(-n))
+                return f"(1.0 / ({denom}))" if -n > 1 else f"(1.0 / {b})"
+        return super()._print_Pow(expr)
+
+
+def _cxx(expr):
+    r"""Render a SymPy expression to C++ with small integer powers expanded.
+
+    \param expr SymPy expression to render.
+    \return C++ source string.
+    """
+    return _PoreCodePrinter().doprint(expr)
 
 
 def generate(output):
-    """Emit a standalone header; derivatives follow the clamped fraction branch."""
+    r"""Emit a standalone header; derivatives follow the clamped fraction branch.
+
+    \param output Path to the generated C++ header file.
+    """
     data = json.loads(Path(__file__).with_name("pore_test6_laws.json").read_text())
     f, psi, T, s, z, rv, R, k, xi, D, M, rs, rsl, omega, eq = sp.symbols(
         "f psi T s z rv R k xi D M rs rsl omega eq")
@@ -42,8 +80,9 @@ def generate(output):
         "#pragma once",
         '#include "alouette/models/PoreMigration.h"',
         "#include <cmath>",
-        "#if defined(__CUDACC__)",
-        "#define ALOUETTE_TEST6_INLINE __host__ __device__ inline",
+        "#ifdef ALOUETTE_HAVE_GPU",
+        "#include <Kokkos_Macros.hpp>",
+        "#define ALOUETTE_TEST6_INLINE KOKKOS_INLINE_FUNCTION",
         "#else",
         "#define ALOUETTE_TEST6_INLINE inline",
         "#endif",
@@ -65,17 +104,17 @@ def generate(output):
               "ALOUETTE_TEST6_INLINE Coeff evaluate_law(double f, double psi, const TemperatureData& temp,",
               "                                          const PoreMigrationParams& p, double omega) {",
               "  const double t=f<0.0 ? 0.0 : (f>1.0 ? 1.0 : f);",
-              "  const double h="+sp.cxxcode(sp.factor(h.subs(f, sp.Symbol("t"))))+";",
-              "  const double u=1-t, hc="+sp.cxxcode(sp.factor(h.subs(f, sp.Symbol("u"))))+";",
+              "  const double h="+_cxx(sp.factor(h.subs(f, sp.Symbol("t"))))+";",
+              "  const double u=1-t, hc="+_cxx(sp.factor(h.subs(f, sp.Symbol("u"))))+";",
               "  const double s=t>0.5 ? 1-hc : h, z=t>0.5 ? hc : 1-h;",
-              "  const double ds = (f>0 && f<1) ? "+sp.cxxcode(sp.factor(sp.diff(h, f)))+" : 0.0;",
+              "  const double ds = (f>0 && f<1) ? "+_cxx(sp.factor(sp.diff(h, f)))+" : 0.0;",
               "  const double T=temp.T;",
               "  const double rv=temp.rv, eq=temp.eq;",
               "  const double R=p.gas_constant, k=p.curvature_ratio, xi=p.xi;",
               "  const double D=p.diffusivity_vapor, M=p.mobility, rs=p.rhos, rsl=p.rhos_tilde;"]
     common, reduced = sp.cse([sp.factor(v) for v in outputs.values()])
-    lines += [f"  const double {symbol} = {sp.cxxcode(expression)};" for symbol, expression in common]
-    lines += ["  return {"+", ".join(sp.cxxcode(v) for v in reduced)+"};", "}",
+    lines += [f"  const double {symbol} = {_cxx(expression)};" for symbol, expression in common]
+    lines += ["  return {"+", ".join(_cxx(v) for v in reduced)+"};", "}",
               "inline Coeff evaluate(double f, double psi, const TemperatureData& temp, const PoreMigration& model) {",
               "  return evaluate_law(f, psi, temp, model.params(), model.omega());",
               "}",
@@ -86,17 +125,15 @@ def generate(output):
     a, b = sp.symbols("a b")
     harmonic = sp.sympify(data["harmonic"], locals={"a": a, "b": b})
     lines += ["ALOUETTE_TEST6_INLINE double harmonic(double a, double b) {",
-              "  return a+b>0 ? "+sp.cxxcode(harmonic)+" : 0.0;", "}",
+              "  return a+b>0 ? "+_cxx(harmonic)+" : 0.0;", "}",
               "ALOUETTE_TEST6_INLINE double harmonic_direction(double a, double b, double da, double db) {",
               "  if (a+b==0) return 0.0;",
-              "  return ("+sp.cxxcode(sp.factor(sp.diff(harmonic, a)))+")*da + ("+
-              sp.cxxcode(sp.factor(sp.diff(harmonic, b)))+")*db;", "}", "}",
+              "  return ("+_cxx(sp.factor(sp.diff(harmonic, a)))+")*da + ("+
+              _cxx(sp.factor(sp.diff(harmonic, b)))+")*db;", "}", "}",
               "#undef ALOUETTE_TEST6_INLINE"]
-    # CUDA provides its device overloads in the global namespace. Keep the
-    # symbolic expressions identical in the Host and CUDA builds.
     out_path = Path(output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(("\n".join(lines)+"\n").replace("std::pow", "::pow"))
+    out_path.write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

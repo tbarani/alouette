@@ -76,6 +76,19 @@ struct CudaThermodynamics {
 };
 
 /**
+ * \brief Callback type for registering extra CUDA model dispatchers.
+ * \param model CPU model to match.
+ * \return Device hooks when matched, or `std::nullopt`.
+ */
+using CudaThermodynamicsFallback = std::optional<CudaThermodynamics> (*)(const Model&);
+
+/**
+ * \brief Register an optional fallback dispatcher for external/test model registries.
+ * \param hook Dispatch callback returning hooks or `std::nullopt` when unmatched.
+ */
+void register_cuda_thermodynamics_fallback(CudaThermodynamicsFallback hook);
+
+/**
  * \brief Find a companion by concrete generated CPU type, not by model name.
  * \param model CPU model to match.
  * \return Its CUDA hooks.

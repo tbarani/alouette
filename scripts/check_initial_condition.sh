@@ -36,10 +36,10 @@ fi
 # --- 2. a bad kind is REFUSED, not silently defaulted -----------------------
 cat > "$tmp/bad.json" <<'JSON'
 {
-  "name": "double_well_ch",
+  "name": "spinodal_ch",
   "nonconserved": [],
   "conserved": ["phi"],
-  "parameters": {"kappa": 1.0, "M": 1.0, "S": 4.0},
+  "parameters": {"kappa": 0.125, "M": 1.0, "S": 2.0},
   "helmholtz": "(phi**2 - 1)**2 / 4",
   "gradient_coeff": {"phi": "kappa"},
   "mobility": {"phi": "M"},
