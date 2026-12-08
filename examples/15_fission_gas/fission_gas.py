@@ -4,9 +4,11 @@
 # \file fission_gas.py
 # \brief The Python mirror of examples/15_fission_gas: the coupled
 #       Allen-Cahn / grand-potential fission-gas model on two periodic grain
-#       boundaries, through the M8 binding.
+#       boundaries, through the M8 binding. Host by default; --device cuda
+#       selects the opt-in device path.
 # \author Tommaso Barani
 
+import argparse
 import math
 import sys
 
@@ -104,10 +106,21 @@ def initial_fields():
 def main(argv):
     """Run the mirror.
 
-    :param argv The command line; argv[1] (optional) is the step count.
+    :param argv The command line; the optional positional argument is the
+                 step count, and --device selects host or cuda.
     :return: The process exit status.
     """
-    steps = int(argv[1]) if len(argv) > 1 else 20
+    parser = argparse.ArgumentParser(
+        description="The Python mirror of examples/15_fission_gas.")
+    parser.add_argument("steps", nargs="?", type=int, default=20,
+                        help="number of solver steps (default 20)")
+    parser.add_argument("--device", choices=("host", "cuda"), default="host",
+                        help="execution backend (default host)")
+    args = parser.parse_args(argv[1:])
+    steps = args.steps
+    if steps <= 0:
+        sys.stderr.write("fission_gas.py: steps must be positive\n")
+        return 2
     alouette.init()
     if alouette.size() > 1:
         if alouette.rank() == 0:
@@ -135,7 +148,9 @@ def main(argv):
 
     model = alouette.FissionGas(**PARAMETERS)
     grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
-    solver = alouette.Solver(grid, model, dt=DT)
+    solver = alouette.Solver(grid, model, dt=DT, device=args.device)
+    if alouette.rank() == 0:
+        print("  execution: {0}".format(solver.execution()))
 
     fields = initial_fields()
     for a in range(3):

@@ -211,10 +211,45 @@ PYTHONPATH=$PWD/build/python python examples/15_fission_gas/fission_gas.py
 PYTHONPATH=$PWD/build/python python examples/15_fission_gas/fission_gas.py 5
 ```
 
+## One GPU
+
+Select the CUDA build explicitly; one process on one GPU needs no `mpirun`:
+
+```bash
+source envAlouette.sh build-gpu
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
+  ./build-gpu/examples/fission_gas out_fission_gas_cuda 20 20 --execution cuda
+./scripts/verify_vti.sh out_fission_gas_cuda
+
+OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
+  PYTHONPATH=$PWD/build-gpu/python \
+  python examples/15_fission_gas/fission_gas.py 20 --device cuda
+```
+
+Host remains the default. The CUDA path runs the same `FissionGas` model
+through the device companion qualified by `gpu.fission_io_2d/3d`,
+`gpu.step_assembly_2d/3d` and `gpu.cli_fission_gas`: the five evolved fields
+stay device-resident, VTK/HDF5 I/O stages them explicitly, and the seven
+derived arrays are recomputed for each frame from a staged Host copy (the
+device companion can also evaluate them; the frame provider is a Host
+callback). The C++ driver also stages the initial condition, the per-step
+production accounting and every diagnostic to Host; the Python mirror gets
+the same staging from `Solver(device="cuda")`, `gather()`/`set_field()` and
+`Model.derived_field()`. `--cuda-transport staged|aware` selects the
+distributed FFT transport policy (`staged` is the default; `aware` requires
+CUDA-aware MPI), and `--cuda-share-device` is for MPI correctness runs with
+several ranks on one GPU, not a performance recommendation. The Python
+mirror remains SERIAL-ONLY (see below), so use the C++ driver for `mpirun`.
+The Host and CUDA trajectories agree to roundoff (measured maximum relative
+difference ~1e-14 in every evolved field over 20 steps), and the production
+budget's residual stays at its printed roundoff level.
+
 The Python mirror reproduces the same configuration through
 `alouette.FissionGas`, passing every constructor keyword EXPLICITLY (the
 binding's defaults are Kim's 480 nm set), and writes
-`out_fission_gas_py/`. The mirror is SERIAL ONLY (np = 1): the binding
+`out_fission_gas_py/`. `--device cuda` selects the binding's CUDA solver;
+`--device host` (the default) is the same run as before. The mirror is SERIAL
+ONLY (np = 1): the binding
 returns the model's derived fields as the LOCAL slab, so the mirror's
 c construction cannot feed `set_field` at np > 1 until the stage-5 binding
 coverage lands, and it refuses `alouette.size() > 1` up front with that
