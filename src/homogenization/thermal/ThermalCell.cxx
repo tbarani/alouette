@@ -71,9 +71,6 @@ constexpr int kAndersonM = 5;
 /// converged answer is unchanged.
 constexpr int kFirstProjectedIteration = 1;
 
-/// MPI tag of the "last slice of my slab" ring shift (see exchange_halo).
-constexpr int kTagLastSlice = 101;
-
 /// MPI tag of the "first slice of my slab" ring shift (see exchange_halo).
 constexpr int kTagFirstSlice = 102;
 
@@ -440,10 +437,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     compute_cuda_faces(lambda_voxels);
   } else {
   // Ghost slices (D9): depth 1 along their own axis, the local slab extent
-  // along the other two. Only the split axis's pair is ever read; the others
+  // along the other two. Only the split axis's halo is ever read; the others
   // are allocated so the per-axis indexing stays uniform.
   halo_plus_.reserve(d_);
-  halo_minus_.reserve(d_);
   for (int a = 0; a < d_; ++a) {
     const int gx = (a == 0) ? 1 : nx_;
     const int gy = (a == 1) ? 1 : ny_;
@@ -451,8 +447,6 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     const std::string tag = std::to_string(a);
     halo_plus_.push_back(
         std::make_unique<Field<double>>("halo_plus_" + tag, gx, gy, gz));
-    halo_minus_.push_back(
-        std::make_unique<Field<double>>("halo_minus_" + tag, gx, gy, gz));
   }
 
   // The per-iteration buffers start clean. eps_ = 0 is the "no load yet"
@@ -711,12 +705,11 @@ Field<double>& ThermalCell::gradient(int axis) {
 }
 
 /**
- * \brief Exchange the one-layer ghost slices of the voxel conductivity along
+ * \brief Exchange the one-layer +a ghost slice of the voxel conductivity along
  *        the split axis (construction-time, D9).
  *
  * The seed read here is the constructor's copy in `lambda_face_[0]` (all the
  * face fields are still identical at this point). One ring shift fills
- * `halo_minus_` with the previous rank's LAST slice; the other fills
  * `halo_plus_` with the next rank's FIRST slice. At np = 1 there is no halo
  * at all: every axis is fully local and the faces wrap within the slab.
  */
@@ -734,31 +727,16 @@ void ThermalCell::exchange_halo() {
   // The construction-time seed (see the constructor).
   const Field<double>& src = lambda_face_[0];
 
-  std::vector<double> send_last(static_cast<std::size_t>(n_face));
-  std::vector<double> recv_last(static_cast<std::size_t>(n_face));
   std::vector<double> send_first(static_cast<std::size_t>(n_face));
   std::vector<double> recv_first(static_cast<std::size_t>(n_face));
-  pack_slice(src, axis, na - 1, send_last);
   pack_slice(src, axis, 0, send_first);
 
-  // Two ring shifts, each a SYMMETRIC exchange (send to one neighbour,
-  // receive from the other). That is the deadlock-free Sendrecv pattern: the
-  // message a rank receives is the one its partner sends in the SAME call,
-  // so all sends and receives pair up within one phase. Pairing the receives
-  // across the two calls instead (send to and receive from the same neighbour
-  // in one call) makes every rank's first call depend on its neighbour's
-  // second call, which hangs once the messages outgrow the eager protocol.
-  //
-  //   shift 1: my LAST  -> neighbour+, neighbour-'s LAST  -> halo_minus_
-  //   shift 2: my FIRST -> neighbour-, neighbour+'s FIRST -> halo_plus_
-  MPI_Sendrecv(send_last.data(), n_face, MPI_DOUBLE, nb_plus, kTagLastSlice,
-               recv_last.data(), n_face, MPI_DOUBLE, nb_minus, kTagLastSlice,
-               comm, MPI_STATUS_IGNORE);
+  // Deadlock-free symmetric ring shift:
+  //   my FIRST -> neighbour-, neighbour+'s FIRST -> halo_plus_
   MPI_Sendrecv(send_first.data(), n_face, MPI_DOUBLE, nb_minus, kTagFirstSlice,
                recv_first.data(), n_face, MPI_DOUBLE, nb_plus, kTagFirstSlice,
                comm, MPI_STATUS_IGNORE);
 
-  unpack_ghost(recv_last, *halo_minus_[static_cast<std::size_t>(axis)]);
   unpack_ghost(recv_first, *halo_plus_[static_cast<std::size_t>(axis)]);
 }
 

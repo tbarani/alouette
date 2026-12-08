@@ -31,6 +31,36 @@
 #include <vector>
 
 namespace alouette {
+namespace {
+
+void validate_step_args(void* mpi_comm, bool distributed_cuda,
+                        const std::vector<Field<double>>& u, double h,
+                        double t) {
+  auto check = [&] {
+    if (!(h > 0.0) || !std::isfinite(h)) {
+      throw std::invalid_argument(
+          "StabilizedSemiImplicit::advance: h must be positive and finite");
+    }
+    if (!std::isfinite(t)) {
+      throw std::invalid_argument(
+          "StabilizedSemiImplicit::advance: t must be finite");
+    }
+#ifdef ALOUETTE_HAVE_GPU
+    if (distributed_cuda) {
+      for (const auto& f : u) detail::CudaStep::check_restart_field(f);
+    }
+#else
+    (void)u;
+#endif
+  };
+  if (distributed_cuda) {
+    core::collective_guard(mpi_comm, "CUDA step preflight", check);
+  } else {
+    check();
+  }
+}
+
+}  // namespace
 
 StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
                                                const Model& model, double dt,
@@ -479,6 +509,26 @@ void StabilizedSemiImplicit::apply_dealias(
 void StabilizedSemiImplicit::step() {
   const int nsub = (substeps_ > 0) ? substeps_ : 1;
   const double h = dt_ / static_cast<double>(nsub);
+  if (nsub > 1 && fft_kind() == FftKind::R2C) {
+    // Hoist state FFTs out of the substep loop on R2C so intermediate substeps
+    // evolve uhat_ directly without round-tripping through u_. Keep C2C
+    // unhoisted so byte-stable MONO-1 schedules (FftKind::C2C under
+    // ALOUETTE_MONOTONE_STRICT=1) preserve exact FNV1a roundoff.
+    validate_step_args(mpi_comm_, distributed_cuda_, u_, h,
+                       time_ + static_cast<double>(nsub - 1) * h);
+    forward_state();
+    for (int s = 0; s < nsub; ++s) {
+      const double t = time_ + static_cast<double>(s) * h;
+      compute_nhat(t);
+      apply_update(h, t);
+    }
+    inverse_state();
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) Kokkos::Cuda().fence();
+#endif
+    time_ += dt_;
+    return;
+  }
   for (int s = 0; s < nsub; ++s) {
     advance(h, time_ + static_cast<double>(s) * h);
   }
@@ -492,20 +542,7 @@ void StabilizedSemiImplicit::advance(double h, double t) {
   // the manufactured source, so one bad call silently corrupts every field.
   // The clock is NOT touched here: advance is the low-level stage primitive,
   // step() is the clock-advancing one.
-  cuda_guard("CUDA step preflight", [&] {
-  if (!(h > 0.0) || !std::isfinite(h)) {
-    throw std::invalid_argument(
-        "StabilizedSemiImplicit::advance: h must be positive and finite");
-  }
-  if (!std::isfinite(t)) {
-    throw std::invalid_argument(
-        "StabilizedSemiImplicit::advance: t must be finite");
-  }
-#ifdef ALOUETTE_HAVE_GPU
-  if (distributed_cuda_)
-    for (const auto& f : u_) detail::CudaStep::check_restart_field(f);
-#endif
-  });
+  validate_step_args(mpi_comm_, distributed_cuda_, u_, h, t);
   forward_state();
   compute_nhat(t);
   // t is the stage START. apply_update also receives it so a corrector can
@@ -513,6 +550,9 @@ void StabilizedSemiImplicit::advance(double h, double t) {
   // clock time_ cannot give during substeps (audit F06).
   apply_update(h, t);
   inverse_state();
+#ifdef ALOUETTE_HAVE_GPU
+  if (cuda_) Kokkos::Cuda().fence();
+#endif
 }
 
 void StabilizedSemiImplicit::forward_state() {
@@ -552,14 +592,10 @@ void StabilizedSemiImplicit::compute_derivs(
     int a, const Field<std::complex<double>>& src_hat) {
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_guard("CUDA Laplacian derivative", [&] {
-      cuda_->laplacian_symbol(src_hat, *in_cplx_);
-    });
+    cuda_->laplacian_symbol(src_hat, *in_cplx_);
     inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
     for (int c = 0; c < derivs_.dim; ++c) {
-      cuda_guard("CUDA gradient derivative", [&] {
-        cuda_->derivative_symbol(c, src_hat, *in_cplx_);
-      });
+      cuda_->derivative_symbol(c, src_hat, *in_cplx_);
       inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
     }
     return;
@@ -621,7 +657,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     const Field<std::complex<double>>& uh = uhat_[a];
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
-      cuda_guard("CUDA band filter", [&] { cuda_->copy_filtered(uh, *work_hat_, dealias_); });
+      cuda_->copy_filtered(uh, *work_hat_, dealias_);
     } else
 #endif
     {
@@ -667,10 +703,8 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     const Field<std::complex<double>>& pa = Phat_[a];
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
-      cuda_guard("CUDA nonlinear spectrum", [&] {
-        apply_dealias(nhat_[a]);
-        detail::CudaStep::multiply(nhat_[a], pa);
-      });
+      apply_dealias(nhat_[a]);
+      detail::CudaStep::multiply(nhat_[a], pa);
       continue;
     }
 #endif
@@ -714,11 +748,9 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
           // Per-component dealias BEFORE the i k_c multiply (D3); the k=0
           // coefficient of i*k_c is exactly zero, so the assembled divergence
           // conserves structurally on any grid (audit F02).
-          cuda_guard("CUDA flux divergence", [&] {
-            cuda_->copy_filtered(*work_hat_, *work_hat_, dealias_);
-            cuda_->multiply_ik_inplace(c, *work_hat_);
-            detail::CudaStep::add(nhat_[a], *work_hat_);
-          });
+          cuda_->copy_filtered(*work_hat_, *work_hat_, dealias_);
+          cuda_->multiply_ik_inplace(c, *work_hat_);
+          detail::CudaStep::add(nhat_[a], *work_hat_);
           continue;
         }
 #endif
@@ -763,7 +795,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       const Field<std::complex<double>>& sh = *work_hat_;
 #ifdef ALOUETTE_HAVE_GPU
       if (cuda_) {
-        cuda_guard("CUDA source assembly", [&] { detail::CudaStep::add(nhat_[a], sh); });
+        detail::CudaStep::add(nhat_[a], sh);
         continue;
       }
 #endif
@@ -797,11 +829,9 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   const int nf = n_fields();
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_guard("CUDA spectral update", [&] {
-      for (int a = 0; a < nf; ++a) {
-        detail::CudaStep::update(uhat_[a], nhat_[a], Lhat_[a], h, S_[a]);
-      }
-    });
+    for (int a = 0; a < nf; ++a) {
+      detail::CudaStep::update(uhat_[a], nhat_[a], Lhat_[a], h, S_[a]);
+    }
     return;
   }
 #endif

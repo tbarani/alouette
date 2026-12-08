@@ -130,7 +130,7 @@ struct CudaFlexibleGmres::Impl {
   }
 
   double dot(const Field<double>& a, const Field<double>& b) const {
-    const double local = &a == &b ? FieldOps::sum_squares(a) : FieldOps::dot_pair(a, b, b)[0];
+    const double local = &a == &b ? FieldOps::sum_squares(a) : FieldOps::dot(a, b);
     double global = 0.0;
     MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, comm);
     if (!std::isfinite(global)) throw std::runtime_error("CUDA FGMRES: nonfinite dot product");

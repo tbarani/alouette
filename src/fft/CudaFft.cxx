@@ -173,15 +173,12 @@ void CudaFft::forward(const Field<double>& in, Field<std::complex<double>>& out)
                            KOKKOS_LAMBDA(std::size_t i) { scratch(i) = {input(i), 0.0}; });
     }
   });
-  impl_->preflight("CUDA FFT forward", [&] {
-    if (impl_->r2c) {
+  if (impl_->r2c) {
     impl_->r2c->forward(impl_->real_scratch.data(), output.data(), impl_->workspace.data());
-    } else {
-      impl_->c2c->forward(impl_->spectral_scratch.data(), output.data(), impl_->workspace.data());
-    }
-    exec.fence();
-    Access::device_written(out);
-  });
+  } else {
+    impl_->c2c->forward(impl_->spectral_scratch.data(), output.data(), impl_->workspace.data());
+  }
+  Access::device_written(out);
 #else
   (void)in;
   (void)out;
@@ -205,20 +202,17 @@ void CudaFft::inverse(const Field<std::complex<double>>& in, Field<double>& out)
     output = Access::view(out, false);
     Kokkos::deep_copy(exec, scratch, input);
   });
-  impl_->preflight("CUDA FFT inverse", [&] {
-    if (impl_->r2c) {
-      impl_->r2c->backward(scratch.data(), output.data(), impl_->workspace.data(),
-                           heffte::scale::full);
-    } else {
-      const auto inverse = impl_->inverse_scratch;
-      impl_->c2c->backward(scratch.data(), inverse.data(), impl_->workspace.data(),
-                           heffte::scale::full);
-      Kokkos::parallel_for("cuda_fft_extract", Range(exec, 0, out.size()),
-                           KOKKOS_LAMBDA(std::size_t i) { output(i) = inverse(i).x; });
-    }
-    exec.fence();
-    Access::device_written(out);
-  });
+  if (impl_->r2c) {
+    impl_->r2c->backward(scratch.data(), output.data(), impl_->workspace.data(),
+                         heffte::scale::full);
+  } else {
+    const auto inverse = impl_->inverse_scratch;
+    impl_->c2c->backward(scratch.data(), inverse.data(), impl_->workspace.data(),
+                         heffte::scale::full);
+    Kokkos::parallel_for("cuda_fft_extract", Range(exec, 0, out.size()),
+                         KOKKOS_LAMBDA(std::size_t i) { output(i) = inverse(i).x; });
+  }
+  Access::device_written(out);
 #else
   (void)in;
   (void)out;

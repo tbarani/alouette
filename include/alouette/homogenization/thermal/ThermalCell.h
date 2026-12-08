@@ -255,11 +255,10 @@ class ThermalCell {
   // former `in_cplx_` forward-embedding staging slot is gone with
   // `FftBackend::forward(double*, complex*)` (docs/DESIGN_R2C.md D3).
 
-  // Halo: the ghost row/plane along split_axis_ for the face precompute.
-  // Two per axis (the +a and -a ghosts), each sized to the local slab
-  // extent along the other two axes and depth 1 along the split axis.
+  // Halo: the +a ghost row/plane along split_axis_ for the face precompute,
+  // sized to the local slab extent along the other two axes and depth 1 along
+  // the split axis (one per axis for uniform indexing).
   std::vector<std::unique_ptr<Field<double>>> halo_plus_;
-  std::vector<std::unique_ptr<Field<double>>> halo_minus_;
 
   // Anderson (optional).
   std::unique_ptr<alouette::core::Anderson> anderson_;

@@ -198,8 +198,6 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     });
 
     for (int it = 0; it < corr_steps_; ++it) {
-      inverse_state();
-      forward_state();
       compute_nhat(t + h);
       cuda_guard("CUDA ABM corrector", [&] {
         const int order = std::min(1 + hist_len_, corr_order_);
@@ -275,10 +273,6 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   // at the stage END t + h -- NOT at time_ + h, which coincides with it only
   // during the first substep of a step() (audit F06).
   for (int it = 0; it < corr_steps_; ++it) {
-    for (int a = 0; a < nf; ++a) {
-      fft_->inverse(uhat_[a].data(), u_[a].data());
-    }
-    forward_state();
     compute_nhat(t + h);
 
     // The available history after the push above: hist_[a][0] is Nhat^n,

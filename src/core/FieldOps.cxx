@@ -32,7 +32,6 @@ void FieldOps::fill(Field<double>& field, double value) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("alouette::FieldOps::fill", Range(exec, 0, field.size()),
                        KOKKOS_LAMBDA(std::size_t i) { dst(i) = value; });
-  exec.fence();
   device_written(field);
 }
 
@@ -46,7 +45,6 @@ void FieldOps::axpy(Field<double>& y, double alpha, const Field<double>& x) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("alouette::FieldOps::axpy", Range(exec, 0, y.size()),
                        KOKKOS_LAMBDA(std::size_t i) { dst(i) += alpha * src(i); });
-  exec.fence();
   device_written(y);
 }
 
@@ -74,8 +72,23 @@ void FieldOps::combine(Field<double>& y, const Field<double>& x, double beta) {
       KOKKOS_LAMBDA(std::size_t i) {
         dst(i) = beta == 0.0 ? src(i) : src(i) + beta * dst(i);
       });
-  exec.fence();
   device_written(y);
+}
+
+double FieldOps::dot(const Field<double>& x, const Field<double>& y) {
+  check(x);
+  check(y);
+  if (x.shape3() != y.shape3()) throw std::invalid_argument("FieldOps::dot: local shapes differ");
+  if (x.size() == 0) return 0.0;
+  const View::const_type a = view(x, true);
+  const View::const_type b = view(y, true);
+  double result = 0.0;
+  const Kokkos::Cuda exec;
+  Kokkos::parallel_reduce(
+      "alouette::FieldOps::dot", Range(exec, 0, x.size()),
+      KOKKOS_LAMBDA(std::size_t i, double& sum) { sum += a(i) * b(i); }, result);
+  exec.fence();
+  return result;
 }
 
 std::array<double, 2> FieldOps::dot_pair(const Field<double>& x, const Field<double>& y,
@@ -134,7 +147,6 @@ void FieldOps::set_dc(Field<std::complex<double>>& spectrum, double dc) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("alouette::set_dc", Range(exec, 0, 1),
       KOKKOS_LAMBDA(std::size_t) { dst(0) = {dc, 0.0}; });
-  exec.fence();
   device_written(spectrum);
 }
 

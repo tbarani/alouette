@@ -346,7 +346,7 @@ struct CudaJointPoreOperator::Impl {
     return total;
   }
   double dot(const Field<double>& a, const Field<double>& b_) const {
-    double local = &a == &b_ ? FieldOps::sum_squares(a) : FieldOps::dot_pair(a, b_, b_)[0];
+    double local = &a == &b_ ? FieldOps::sum_squares(a) : FieldOps::dot(a, b_);
     double total = 0;
     MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, comm);
     if (!std::isfinite(total)) throw std::runtime_error("CUDA JointTest6: nonfinite inner product");

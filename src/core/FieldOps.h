@@ -53,6 +53,12 @@ class FieldOps {
   /// \param beta Coefficient on the previous destination.
   static void combine(Field<double>& y, const Field<double>& x, double beta);
 
+  /// \brief Compute a rank-local dot product.
+  /// \param x Left operand.
+  /// \param y Right operand.
+  /// \return The inner product, without MPI reduction.
+  static double dot(const Field<double>& x, const Field<double>& y);
+
   /// \brief Compute two rank-local dot products against the same left operand.
   /// \param x Left operand.
   /// \param y First right operand.

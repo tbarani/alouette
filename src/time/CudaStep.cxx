@@ -81,7 +81,6 @@ void CudaStep::copy_filtered(const Spectrum& in, Spectrum& out, bool filter) con
                        KOKKOS_LAMBDA(std::size_t i) {
     dst(i) = mask(i) ? src(i) : cufftDoubleComplex{0.0, 0.0};
   });
-  exec.fence();
   FieldOps::device_written(out);
 }
 
@@ -97,7 +96,6 @@ void CudaStep::multiply(Spectrum& target, const Spectrum& p) {
     dst(i).x *= factor;
     dst(i).y *= factor;
   });
-  exec.fence();
   FieldOps::device_written(target);
 }
 
@@ -116,7 +114,6 @@ void CudaStep::laplacian_symbol(const Spectrum& src, Spectrum& dst) const {
     const auto v = in(i);
     out(i) = {factor * v.x, factor * v.y};
   });
-  exec.fence();
   FieldOps::device_written(dst);
 }
 
@@ -138,7 +135,6 @@ void CudaStep::derivative_symbol(int axis, const Spectrum& src, Spectrum& dst) c
     const auto v = in(i);
     out(i) = {-k * v.y, k * v.x};
   });
-  exec.fence();
   FieldOps::device_written(dst);
 }
 
@@ -157,7 +153,6 @@ void CudaStep::add(Spectrum& target, const Spectrum& source) {
     dst(i).x += src(i).x;
     dst(i).y += src(i).y;
   });
-  exec.fence();
   FieldOps::device_written(target);
 }
 
@@ -210,7 +205,6 @@ void CudaStep::abm_combine(Spectrum& state, const Spectrum& previous,
     const double den = 1.0 - h * lin(i).x;
     u(i) = {nr / den, ni / den};
   });
-  exec.fence();
   FieldOps::device_written(state);
 }
 
@@ -230,7 +224,6 @@ void CudaStep::update(Spectrum& state, const Spectrum& density, const Spectrum& 
     u(i) = {formula.numerator(u(i).x, n(i).x) / den,
             formula.numerator(u(i).y, n(i).y) / den};
   });
-  exec.fence();
   FieldOps::device_written(state);
 }
 

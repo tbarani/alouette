@@ -60,7 +60,7 @@ void CudaBoundaryConduction::jacobi(const Field<double>& r, Field<double>& z) co
 }
 
 double CudaBoundaryConduction::inner(const Field<double>& a, const Field<double>& b) const {
-  const double sum = (&a == &b) ? FieldOps::sum_squares(a) : FieldOps::dot_pair(a, b, b)[0];
+  const double sum = (&a == &b) ? FieldOps::sum_squares(a) : FieldOps::dot(a, b);
   const double local = sum * grid_.cell_measure();
   double global = 0.0;
   MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, comm(grid_));
