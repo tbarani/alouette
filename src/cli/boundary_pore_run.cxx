@@ -7,6 +7,7 @@
  */
 
 #include "Arguments.h"
+#include "CliCommon.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
@@ -19,7 +20,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -49,8 +49,6 @@ using alouette::time::BoundaryPoreInitialization;
 using alouette::time::BoundaryPoreInitialConditions;
 using alouette::time::BoundaryPoreSolver;
 using alouette::time::BoundaryPoreStepParams;
-
-constexpr double kPi = 3.141592653589793238462643383279502884;
 
 struct Config {
   int nx = 40;
@@ -91,36 +89,6 @@ struct Config {
   bool profile = false;
   alouette::cli::ExecutionOptions exec;
 };
-
-long parse_long(const std::string& text, const char* flag) {
-  errno = 0;
-  char* end = nullptr;
-  const long value = std::strtol(text.c_str(), &end, 10);
-  if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE) {
-    throw std::invalid_argument(std::string(flag) +
-                                ": expected an integer, got '" + text + "'");
-  }
-  return value;
-}
-
-int parse_int(const std::string& text, const char* flag) {
-  const long v = parse_long(text, flag);
-  if (v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) {
-    throw std::invalid_argument(std::string(flag) + ": outside the int range");
-  }
-  return static_cast<int>(v);
-}
-
-double parse_double(const std::string& text, const char* flag) {
-  errno = 0;
-  char* end = nullptr;
-  const double value = std::strtod(text.c_str(), &end);
-  if (text.empty() || end == text.c_str() || *end != '\0' || errno == ERANGE) {
-    throw std::invalid_argument(std::string(flag) +
-                                ": expected a number, got '" + text + "'");
-  }
-  return value;
-}
 
 /// Global pore observables by volume-weighted reductions (no field gather).
 struct PoreStats {
@@ -277,92 +245,100 @@ void usage(FILE* stream = stderr) {
                alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 
+void usage_stderr() { usage(stderr); }
+
 Config parse(int argc, char** argv) {
   Config c;
-  auto next = [&](int& k, const char* name) -> std::string {
-    if (k + 1 >= argc) throw std::invalid_argument(std::string("missing value for ") + name);
-    return argv[++k];
-  };
   for (int k = 2; k < argc; ++k) {
     const std::string arg = argv[k];
-    if (arg == "--nx") c.nx = parse_int(next(k, "--nx"), "--nx");
-    else if (arg == "--ny") c.ny = parse_int(next(k, "--ny"), "--ny");
-    else if (arg == "--lx") c.lx = parse_double(next(k, "--lx"), "--lx");
-    else if (arg == "--ly") c.ly = parse_double(next(k, "--ly"), "--ly");
-    else if (arg == "--x0") c.x0 = parse_double(next(k, "--x0"), "--x0");
-    else if (arg == "--y0") c.y0 = parse_double(next(k, "--y0"), "--y0");
-    else if (arg == "--radius") c.radius = parse_double(next(k, "--radius"), "--radius");
-    else if (arg == "--center-y-frac") c.center_y_frac = parse_double(next(k, "--center-y-frac"), "--center-y-frac");
-    else if (arg == "--center-x-frac") c.center_x_frac = parse_double(next(k, "--center-x-frac"), "--center-x-frac");
-    else if (arg == "--temp") c.temp = parse_double(next(k, "--temp"), "--temp");
-    else if (arg == "--gradt") c.gradt = parse_double(next(k, "--gradt"), "--gradt");
-    else if (arg == "--steps") c.steps = parse_long(next(k, "--steps"), "--steps");
-    else if (arg == "--dt") c.dt = parse_double(next(k, "--dt"), "--dt");
-    else if (arg == "--snapshot-every") c.snapshot_every = parse_long(next(k, "--snapshot-every"), "--snapshot-every");
-    else if (arg == "--out") c.out = next(k, "--out");
-    else if (arg == "--checkpoint") c.checkpoint = next(k, "--checkpoint");
-    else if (arg == "--checkpoint-every") c.checkpoint_every = parse_long(next(k, "--checkpoint-every"), "--checkpoint-every");
-    else if (arg == "--restart") c.restart = next(k, "--restart");
-    else if (arg == "--max-iter") c.max_iter = parse_int(next(k, "--max-iter"), "--max-iter");
-    else if (arg == "--rtol") c.rtol = parse_double(next(k, "--rtol"), "--rtol");
-    else if (arg == "--atol") c.atol = parse_double(next(k, "--atol"), "--atol");
-    else if (arg == "--stabilization") c.stabilization = parse_double(next(k, "--stabilization"), "--stabilization");
+    auto next = [&](const char* name) -> std::string {
+      return alouette::cli::next_value(argc, argv, k, name);
+    };
+    if (arg == "--nx") c.nx = alouette::cli::positive_int(next("--nx"), "--nx");
+    else if (arg == "--ny") c.ny = alouette::cli::positive_int(next("--ny"), "--ny");
+    else if (arg == "--lx") c.lx = alouette::cli::positive_double(next("--lx"), "--lx");
+    else if (arg == "--ly") c.ly = alouette::cli::positive_double(next("--ly"), "--ly");
+    else if (arg == "--x0") c.x0 = alouette::cli::finite_double("--x0", next("--x0"));
+    else if (arg == "--y0") c.y0 = alouette::cli::finite_double("--y0", next("--y0"));
+    else if (arg == "--radius") c.radius = alouette::cli::positive_double(next("--radius"), "--radius");
+    else if (arg == "--center-y-frac") c.center_y_frac = alouette::cli::positive_double(next("--center-y-frac"), "--center-y-frac");
+    else if (arg == "--center-x-frac") c.center_x_frac = alouette::cli::positive_double(next("--center-x-frac"), "--center-x-frac");
+    else if (arg == "--temp") c.temp = alouette::cli::positive_double(next("--temp"), "--temp");
+    else if (arg == "--gradt") c.gradt = alouette::cli::finite_double("--gradt", next("--gradt"));
+    else if (arg == "--steps") c.steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
+    else if (arg == "--dt") c.dt = alouette::cli::positive_double(next("--dt"), "--dt");
+    else if (arg == "--snapshot-every") c.snapshot_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
+    else if (arg == "--out") c.out = next("--out");
+    else if (arg == "--checkpoint") c.checkpoint = next("--checkpoint");
+    else if (arg == "--checkpoint-every") c.checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
+    else if (arg == "--restart") c.restart = next("--restart");
+    else if (arg == "--max-iter") c.max_iter = alouette::cli::positive_int(next("--max-iter"), "--max-iter");
+    else if (arg == "--rtol") c.rtol = alouette::cli::nonnegative_double("--rtol", next("--rtol"));
+    else if (arg == "--atol") c.atol = alouette::cli::positive_double(next("--atol"), "--atol");
+    else if (arg == "--stabilization") c.stabilization = alouette::cli::nonnegative_double("--stabilization", next("--stabilization"));
     else if (arg == "--potential-theta") {
-      const std::string v = next(k, "--potential-theta");
+      const std::string v = next("--potential-theta");
       if (v == "lagged") c.potential_theta = alouette::time::PotentialTheta::Lagged;
       else if (v == "trial") c.potential_theta = alouette::time::PotentialTheta::Trial;
       else throw std::invalid_argument("--potential-theta: expected 'lagged' or 'trial', got '" + v + "'");
     }
     else if (arg == "--scheme") {
-      const auto v=next(k,"--scheme");
+      const auto v = next("--scheme");
       if (v=="joint-test6") c.joint.scheme=alouette::time::BoundaryPoreScheme::JointTest6;
       else if (v=="lagged-v1") c.joint.scheme=alouette::time::BoundaryPoreScheme::LaggedV1;
       else throw std::invalid_argument("--scheme: expected lagged-v1 or joint-test6");
     }
-    else if (arg == "--rhos-tilde") { c.params.rhos_tilde=parse_double(next(k,"--rhos-tilde"),"--rhos-tilde");c.density_set=true; }
+    else if (arg == "--rhos-tilde") { c.params.rhos_tilde = alouette::cli::positive_double(next("--rhos-tilde"), "--rhos-tilde"); c.density_set=true; }
     else if (arg == "--initialization") {
-      const auto v = next(k, "--initialization");
+      const auto v = next("--initialization");
       if (v == "analytic") c.initialization = BoundaryPoreInitialization::Analytic;
       else if (v == "test5-precalc") c.initialization = BoundaryPoreInitialization::Test5Precalc;
       else throw std::invalid_argument("--initialization: expected analytic or test5-precalc");
     }
     else if (arg == "--initialization-frames") {
-      const auto v = next(k, "--initialization-frames");
+      const auto v = next("--initialization-frames");
       if (v != "0" && v != "1") throw std::invalid_argument("--initialization-frames: expected 0 or 1");
       c.initialization_frames = v == "1";
     }
     else if (arg == "--prepare-heat") {
-      const auto v=next(k,"--prepare-heat");
+      const auto v = next("--prepare-heat");
       if (v!="0" && v!="1") throw std::invalid_argument("--prepare-heat: expected 0 or 1");
       c.prepare_heat=v=="1";
     }
     else if (arg == "--profile") {
-      const auto v=next(k,"--profile");
+      const auto v = next("--profile");
       if (v!="0" && v!="1") throw std::invalid_argument("--profile: expected 0 or 1");
       c.profile=v=="1";
     }
-    else if (arg == "--newton-max-iter") c.joint.newton_max_iter=parse_int(next(k,"--newton-max-iter"),"--newton-max-iter");
-    else if (arg == "--newton-rtol") c.joint.newton_rtol=parse_double(next(k,"--newton-rtol"),"--newton-rtol");
-    else if (arg == "--newton-atol") c.joint.newton_atol=parse_double(next(k,"--newton-atol"),"--newton-atol");
-    else if (arg == "--krylov-max-iter") c.joint.krylov_max_iter=parse_int(next(k,"--krylov-max-iter"),"--krylov-max-iter");
-    else if (arg == "--krylov-restart") c.joint.krylov_restart=parse_int(next(k,"--krylov-restart"),"--krylov-restart");
-    else if (arg == "--krylov-rtol") c.joint.krylov_rtol=parse_double(next(k,"--krylov-rtol"),"--krylov-rtol");
+    else if (arg == "--newton-max-iter") c.joint.newton_max_iter = alouette::cli::positive_int(next("--newton-max-iter"), "--newton-max-iter");
+    else if (arg == "--newton-rtol") c.joint.newton_rtol = alouette::cli::nonnegative_double("--newton-rtol", next("--newton-rtol"));
+    else if (arg == "--newton-atol") c.joint.newton_atol = alouette::cli::positive_double(next("--newton-atol"), "--newton-atol");
+    else if (arg == "--krylov-max-iter") c.joint.krylov_max_iter = alouette::cli::positive_int(next("--krylov-max-iter"), "--krylov-max-iter");
+    else if (arg == "--krylov-restart") c.joint.krylov_restart = alouette::cli::positive_int(next("--krylov-restart"), "--krylov-restart");
+    else if (arg == "--krylov-rtol") c.joint.krylov_rtol = alouette::cli::positive_double(next("--krylov-rtol"), "--krylov-rtol");
     else if (arg == "--fgmres-cgs2") {
-      const auto v=next(k,"--fgmres-cgs2");
+      const auto v = next("--fgmres-cgs2");
       if (v!="0" && v!="1") throw std::invalid_argument("--fgmres-cgs2: expected 0 or 1");
       c.joint.fgmres_cgs2=(v=="1");
     }
-    else if (arg == "--line-search-max-backtracks") c.joint.line_search_max_backtracks=parse_int(next(k,"--line-search-max-backtracks"),"--line-search-max-backtracks");
-    else if (arg == "--schur-max-iter") c.joint.schur_max_iter=parse_int(next(k,"--schur-max-iter"),"--schur-max-iter");
-    else if (arg == "--schur-rtol") c.joint.schur_rtol=parse_double(next(k,"--schur-rtol"),"--schur-rtol");
+    else if (arg == "--line-search-max-backtracks") {
+      const long backtracks = alouette::cli::nonnegative_long(
+          next("--line-search-max-backtracks"), "--line-search-max-backtracks");
+      if (backtracks > std::numeric_limits<int>::max()) {
+        throw std::invalid_argument("--line-search-max-backtracks: outside the int range");
+      }
+      c.joint.line_search_max_backtracks = static_cast<int>(backtracks);
+    }
+    else if (arg == "--schur-max-iter") c.joint.schur_max_iter = alouette::cli::positive_int(next("--schur-max-iter"), "--schur-max-iter");
+    else if (arg == "--schur-rtol") c.joint.schur_rtol = alouette::cli::positive_double(next("--schur-rtol"), "--schur-rtol");
     else if (arg == "--schur-pc") {
-      const auto v=next(k,"--schur-pc");
+      const auto v = next("--schur-pc");
       if (v=="jacobi") c.joint.schur_pc=alouette::time::SchurPreconditioner::Jacobi;
       else if (v=="spectral") c.joint.schur_pc=alouette::time::SchurPreconditioner::Spectral;
       else throw std::invalid_argument("--schur-pc: expected jacobi or spectral, got '" + v + "'");
     }
-    else if (arg == "--mobility") { c.params.mobility = parse_double(next(k, "--mobility"), "--mobility");c.mobility_set=true; }
-    else if (arg == "--thickness") c.params.thickness = parse_double(next(k, "--thickness"), "--thickness");
+    else if (arg == "--mobility") { c.params.mobility = alouette::cli::nonnegative_double("--mobility", next("--mobility")); c.mobility_set=true; }
+    else if (arg == "--thickness") c.params.thickness = alouette::cli::positive_double(next("--thickness"), "--thickness");
     else if (alouette::cli::try_parse_execution_flag(argc, argv, k, c.exec)) {}
     else throw std::invalid_argument("unknown argument '" + arg + "'");
   }
@@ -410,26 +386,12 @@ Config parse(int argc, char** argv) {
 
 }  // namespace
 
-/** \brief Print command help without initializing the runtime. */
+namespace alouette::cli {
+
 void boundary_pore_run_help() { usage(stdout); }
 
-/**
- * \brief The `boundary_pore_run` command entry point (owns its Runtime).
- * \param argc Argument count.
- * \param argv Arguments; argv[1] is the command name.
- * \return 0 on success, 2 on usage/config error, 1 on a failed run.
- */
 int boundary_pore_run_main(int argc, char** argv) {
-  int rc = 0;
-  alouette::cli::CliRuntime runtime("boundary_pore_run");
-  auto current_rank = [] {
-    int mpi_up = 0, mpi_done = 0, rank = 0;
-    MPI_Initialized(&mpi_up);
-    MPI_Finalized(&mpi_done);
-    if (mpi_up && !mpi_done) MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    return rank;
-  };
-  try {
+  return run_cli_driver("boundary_pore_run", usage_stderr, [&](CliRuntime& runtime) -> int {
     runtime.start_mpi(argc, argv);
     const Config c = parse(argc, argv);
     runtime.start(argc, argv, c.exec);
@@ -577,12 +539,8 @@ int boundary_pore_run_main(int argc, char** argv) {
       std::printf("alouette boundary_pore_run: grid=%dx%d out=%s t=%.6e steps=%ld\n",
                   c.nx, c.ny, c.out.c_str(), solver.time(), c.steps);
     }
-  } catch (const std::invalid_argument& e) {
-    if (current_rank() == 0) { std::fprintf(stderr, "alouette boundary_pore_run: %s\n", e.what()); usage(); }
-    rc = 2;
-  } catch (const std::exception& e) {
-    if (current_rank() == 0) std::fprintf(stderr, "alouette boundary_pore_run: %s\n", e.what());
-    rc = 1;
-  }
-  return rc;
+    return 0;
+  });
 }
+
+}  // namespace alouette::cli

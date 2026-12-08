@@ -10,25 +10,17 @@
 #include "alouette/core/Field.h"
 #include "alouette/io/Output.h"  // OutputGrid
 #include "alouette/io/vti.h"     // NamedField
+#include "alouette/time/IntegrationMetadata.h"
 
 #include <string>
 #include <vector>
 
 namespace alouette {
 
-/** \brief Versioned numerical configuration; version zero means unavailable. */
-struct CheckpointIntegration {
-  static constexpr int kCurrentVersion = 1;  ///< Implemented integration schema.
-  int version{0};  ///< Schema version; this build supports zero or one.
-  std::string scheme;  ///< stabilized_semi_implicit or adams_bashforth_moulton.
-  std::string filter;  ///< legacy_two_thirds_v1 or none.
-  double dt{0.0};  ///< Configured outer step; not a record of past advance() calls.
-  int substeps{0};  ///< Configured inner updates per outer step.
-  int predictor_order{0};  ///< AB order, or zero for the single-step scheme.
-  int corrector_order{0};  ///< AM order, or zero for the single-step scheme.
-  int corrector_steps{0};  ///< Corrector iteration count.
-  std::string history;  ///< not_required or omitted_reset_required.
-};
+class StabilizedSemiImplicit;
+
+/// Backward-compatible alias for IntegrationMetadata.
+using CheckpointIntegration = IntegrationMetadata;
 
 /** \brief Explicit restart permissions; none bypass physical identity checks. */
 struct CheckpointRestartOptions {
@@ -157,5 +149,27 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
                                const CheckpointIntegration& expected_integration = {},
                                const CheckpointRestartOptions& options = {},
                                const std::string& compatible_model = {});
+
+/**
+ * \brief Collectively save a solver's full state and provenance to `path`.
+ * \param solver Solver whose live fields, clock and metadata are checkpointed.
+ * \param path   Destination HDF5 file, replaced atomically on success.
+ * \throws std::runtime_error If ranks disagree on physics identity or HDF5 fails.
+ */
+void save_solver_checkpoint(const StabilizedSemiImplicit& solver,
+                            const std::string& path);
+
+/**
+ * \brief Collectively restore a solver's state and provenance from `path`.
+ * \param solver  Solver to validate, read into and update transactionally.
+ * \param path    HDF5 checkpoint file written by save_checkpoint / save_solver_checkpoint.
+ * \param options Explicit permissions for changed dt/substeps, omitted history,
+ *                or legacy unverified integration metadata.
+ * \return Stored metadata and flags for accepted numerical changes.
+ * \throws std::runtime_error On validation, HDF5 read or CUDA payload failure.
+ */
+CheckpointInfo load_solver_checkpoint(
+    StabilizedSemiImplicit& solver, const std::string& path,
+    const CheckpointRestartOptions& options = {});
 
 }  // namespace alouette

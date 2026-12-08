@@ -12,10 +12,13 @@
 #include "alouette/core/Field.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
+// Retained for callers relying on CheckpointInfo/CheckpointRestartOptions/write_checkpoint transitively.
 #include "alouette/io/Checkpoint.h"
 #include "alouette/models/Model.h"
+#include "alouette/time/IntegrationMetadata.h"
 #include "alouette/time/WorkloadReport.h"
 
+#include <array>
 #include <complex>
 #include <memory>
 #include <stdexcept>
@@ -146,6 +149,27 @@ class StabilizedSemiImplicit {
   ExecutionKind execution() const noexcept {
     return cuda_ ? ExecutionKind::Cuda : ExecutionKind::Host;
   }
+
+  /// \return The model being integrated.
+  const Model& model() const noexcept { return *model_; }
+
+  /// \return The FFT representation (R2C or C2C).
+  FftKind fft_kind() const noexcept;
+
+  /// \return The CUDA MPI transport policy resolved at construction.
+  CudaTransport cuda_transport() const noexcept { return cuda_transport_; }
+
+  /**
+   * \brief Local real-space slab shape `(nx, ny, nz)` on this rank.
+   * \return Three local real extents along axes 0, 1, 2.
+   */
+  std::array<int, 3> local_shape() const { return {lnx(), lny(), lnz()}; }
+
+  /**
+   * \brief Local spectral outbox shape `(snx, sny, snz)` on this rank.
+   * \return Three local spectral extents along axes 0, 1, 2.
+   */
+  std::array<int, 3> spectral_shape() const { return {snx(), sny(), snz()}; }
 
   /// Deleted: the solver owns its FFT backend, so it is not copyable.
   StabilizedSemiImplicit(const StabilizedSemiImplicit&) = delete;
@@ -283,7 +307,7 @@ class StabilizedSemiImplicit {
    *
    * \return The opaque `MPI_Comm` (never null).
    */
-  void* mpi_comm() const { return mpi_comm_; }
+  void* mpi_comm() const noexcept { return mpi_comm_; }
 
   /**
    * \brief Global index of this rank's local i = 0 cell. Convenience over
@@ -410,7 +434,44 @@ class StabilizedSemiImplicit {
    * \return Version-one scheme/filter/dt/substep/history metadata.
    * Subclasses with a different update must override this alongside apply_update.
    */
-  virtual CheckpointIntegration integration_metadata() const;
+  virtual IntegrationMetadata integration_metadata() const;
+
+  /// \return Path of the latest successful checkpoint restart, or empty.
+  const std::string& restart_path() const noexcept { return restart_path_; }
+  /// \return Metadata of the latest successful checkpoint restart.
+  const CheckpointInfo& restart_info() const noexcept { return restart_info_; }
+  /// \return Permissions passed to the latest successful checkpoint restart.
+  const CheckpointRestartOptions& restart_options() const noexcept {
+    return restart_options_;
+  }
+
+  /**
+   * \brief Copy the current solver state into Host fields for I/O services.
+   * \return One Host-resident field per model component (`u0`, `u1`, ...).
+   * \throws std::runtime_error If CUDA fields have active host leases or D2H fails.
+   */
+  std::vector<Field<double>> stage_host_state() const;
+
+  /**
+   * \brief Verify live state fields are eligible for transactional restart.
+   * \throws std::runtime_error If a CUDA state field holds an active host lease.
+   */
+  void check_restart_target() const;
+
+  /**
+   * \brief Transactionally commit Host-staged restart fields, clock and provenance.
+   * \param host_fields Host-resident fields matching `n_fields()` and `local_shape()`.
+   * \param time        Simulation time to publish on success.
+   * \param path        Source checkpoint path recorded in restart provenance.
+   * \param info        Validated checkpoint metadata to record.
+   * \param options     Restart permissions used for this load.
+   * \throws std::invalid_argument If field counts, shapes or residencies mismatch.
+   * \throws std::runtime_error If a CUDA payload contains non-finite values or upload fails.
+   */
+  void restore_host_state(const std::vector<Field<double>>& host_fields,
+                          double time, const std::string& path,
+                          const CheckpointInfo& info,
+                          const CheckpointRestartOptions& options);
 
   /** \brief Collectively describe the current resolved solver configuration.
    * \param driver_json Caller-owned context as a JSON object, isolated from facts.
@@ -713,7 +774,6 @@ class StabilizedSemiImplicit {
   using Spectrum = Field<std::complex<double>>;
   void forward(const Field<double>& in, Spectrum& out) const;
   void inverse(const Spectrum& in, Field<double>& out) const;
-  FftKind fft_kind() const noexcept;
   void host_lyapunov_sums(double& bulk, double& grad) const;
 
   std::unique_ptr<detail::CudaStep> cuda_;

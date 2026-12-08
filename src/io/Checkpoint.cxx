@@ -10,6 +10,8 @@
 #include "alouette/core/Collective.h"
 #include "../core/MpiComm.h"
 #include "alouette/core/Runtime.h"
+#include "alouette/models/PhysicsIdentity.h"
+#include "alouette/time/StabilizedSemiImplicit.h"
 
 #include <hdf5.h>
 #include <mpi.h>
@@ -19,6 +21,7 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -847,6 +850,84 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
     }
   }
 
+  return info;
+}
+
+void save_solver_checkpoint(const StabilizedSemiImplicit& solver,
+                            const std::string& path) {
+  const std::vector<Field<double>> staging = solver.stage_host_state();
+  std::vector<NamedField> fields;
+  fields.reserve(staging.size());
+  for (std::size_t a = 0; a < staging.size(); ++a) {
+    fields.push_back({"u" + std::to_string(a), &staging[a]});
+  }
+  void* const opaque_comm = solver.mpi_comm();
+  std::string physics;
+  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
+    const std::string definition = solver.model().physics_definition();
+    physics = definition.empty()
+                  ? std::string{}
+                  : canonical_physics_definition(definition);
+  });
+  // HDF5 attributes are global: never let rank-dependent model coefficients
+  // produce an apparently verified recovery point with one rank's metadata.
+  // Sanctioned opaque communicator boundary; mpi.h stays out of the public API.
+  MPI_Comm comm = as_comm(opaque_comm);
+  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
+    if (physics.size() >
+        static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error(
+          "checkpoint physics identity exceeds MPI count range");
+    }
+  });
+  int length = static_cast<int>(physics.size());
+  MPI_Bcast(&length, 1, MPI_INT, 0, comm);
+  std::string root_physics;
+  core::collective_guard(opaque_comm, "checkpoint physics identity buffer",
+                         [&] {
+                           root_physics = physics;
+                           root_physics.resize(static_cast<std::size_t>(length));
+                         });
+  MPI_Bcast(root_physics.data(), length, MPI_CHAR, 0, comm);
+  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
+    if (physics != root_physics) {
+      throw std::runtime_error(
+          "checkpoint physics identity differs between ranks");
+    }
+  });
+  write_checkpoint(path, output_grid(solver.grid()), fields, solver.time(),
+                   solver.model().name(), opaque_comm, physics,
+                   solver.integration_metadata());
+}
+
+CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
+                                      const std::string& path,
+                                      const CheckpointRestartOptions& options) {
+  solver.check_restart_target();
+  void* const opaque_comm = solver.mpi_comm();
+  const auto shape = solver.local_shape();
+  std::vector<Field<double>> staging;
+  std::vector<Field<double>*> fields;
+  core::collective_guard(opaque_comm, "checkpoint read buffers", [&] {
+    const int nf = solver.n_fields();
+    staging.reserve(static_cast<std::size_t>(nf));
+    fields.reserve(static_cast<std::size_t>(nf));
+    for (int a = 0; a < nf; ++a) {
+      staging.emplace_back("restart_host", shape[0], shape[1], shape[2]);
+      fields.push_back(&staging.back());
+    }
+  });
+  std::string physics;
+  core::collective_guard(opaque_comm, "checkpoint physics identity", [&] {
+    const std::string definition = solver.model().physics_definition();
+    physics = definition.empty()
+                  ? std::string{}
+                  : canonical_physics_definition(definition);
+  });
+  CheckpointInfo info = read_checkpoint(
+      path, output_grid(solver.grid()), fields, solver.model().name(),
+      opaque_comm, physics, solver.integration_metadata(), options);
+  solver.restore_host_state(staging, info.time, path, info, options);
   return info;
 }
 

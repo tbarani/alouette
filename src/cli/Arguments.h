@@ -54,6 +54,18 @@ unsigned unsigned_seed(const std::string& text, const char* flag);
  * \return The representable value; throws invalid_argument on refusal.
  */
 double positive_double(const std::string& text, const char* flag);
+/** \brief Parse a non-negative finite decimal/scientific double, locale independently.
+ * \param flag Option name for diagnostics.
+ * \param text Value token.
+ * \return The representable value; throws invalid_argument on refusal.
+ */
+double nonnegative_double(const char* flag, const std::string& text);
+/** \brief Parse a finite decimal/scientific double, locale independently.
+ * \param flag Option name for diagnostics.
+ * \param text Value token.
+ * \return The representable value; throws invalid_argument on refusal.
+ */
+double finite_double(const char* flag, const std::string& text);
 
 /** \brief Parse an execution backend token (`host` or `cuda`).
  * \param text Value token.

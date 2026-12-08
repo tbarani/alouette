@@ -7,11 +7,15 @@
  * \author Tommaso Barani
  */
 
+#include "Arguments.h"
+#include "CliCommon.h"
+#include "PeriodicRunner.h"
+#include "../core/MpiComm.h"
+#include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/Output.h"
 #include "alouette/models/PoreMigration.h"
-#include "Arguments.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
 #include <nlohmann/json.hpp>
@@ -19,12 +23,12 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -146,12 +150,8 @@ struct RunConfig {
 /// Read the flat params JSON: sloth_parameters()'s defaults, overridden key by
 /// key.
 RunConfig read_config(const std::string& path) {
-  std::ifstream in(path);
-  if (!in) {
-    throw std::invalid_argument("cannot open the params JSON '" + path + "'");
-  }
-  nlohmann::json spec;
-  in >> spec;
+  const nlohmann::json spec =
+      alouette::cli::collective_read_json(path, alouette::Runtime::mpi_comm());
   if (!spec.is_object()) {
     throw std::invalid_argument("the params JSON must be a JSON object");
   }
@@ -408,18 +408,19 @@ void init_state(alouette::StabilizedSemiImplicit& solver,
 
 /// The global sum of a per-rank contribution (house rule 8: a collective, so
 /// every rank must call it).
-double global_sum(double local) {
+double global_sum(double local, MPI_Comm comm) {
   double total = 0.0;
-  MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(&local, &total, 1, MPI_DOUBLE, MPI_SUM, comm);
   return total;
 }
 
 /// The global MAXIMUM of a per-rank contribution (house rule 8: a collective).
 /// \param local This rank's value.
+/// \param comm Active MPI communicator.
 /// \return The maximum over all ranks.
-double global_max(double local) {
+double global_max(double local, MPI_Comm comm) {
   double worst = 0.0;
-  MPI_Allreduce(&local, &worst, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  MPI_Allreduce(&local, &worst, 1, MPI_DOUBLE, MPI_MAX, comm);
   return worst;
 }
 
@@ -466,7 +467,7 @@ double initial_departure(const alouette::StabilizedSemiImplicit& solver,
       });
     });
   });
-  return global_max(local);
+  return global_max(local, alouette::core::to_mpi_comm(solver.mpi_comm()));
 }
 
 
@@ -483,23 +484,16 @@ void usage(FILE* stream = stderr) {
       alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 
+void usage_stderr() { usage(stderr); }
+
 }  // namespace
 
-/** \brief Print command help without initializing the runtime. */
+namespace alouette::cli {
+
 void pore_migration_run_help() { usage(stdout); }
 
-/**
- * \brief The pore_migration_run command entry point (owns its Runtime
- *        init/finalize; main.cxx dispatches here before its own init).
- * \param argc Argument count.
- * \param argv Argument vector.
- * \return 0 on success, 2 on a usage or configuration error, 1 on a failed
- *         run.
- */
 int pore_migration_run_main(int argc, char** argv) {
-  int rc = 0;
-  alouette::cli::CliRuntime runtime("pore_migration_run");
-  try {
+  return run_cli_driver("pore_migration_run", usage_stderr, [&](CliRuntime& runtime) -> int {
     runtime.start_mpi(argc, argv);
     std::string params_json;
     std::optional<long> steps;
@@ -508,30 +502,30 @@ int pore_migration_run_main(int argc, char** argv) {
     std::optional<std::string> out_dir;
     std::optional<long> snap_every;
     std::string fft_name = "r2c";
-    alouette::cli::ExecutionOptions exec_opts;
+    ExecutionOptions exec_opts;
 
     for (int k = 1; k < argc; ++k) {
       const std::string arg = argv[k];
       auto next = [&](const char* name) -> std::string {
-        return alouette::cli::next_value(argc, argv, k, name);
+        return next_value(argc, argv, k, name);
       };
       if (k == 1 && arg == "pore_migration_run") {
         // already the command
       } else if (arg == "--params") {
         params_json = next("--params");
       } else if (arg == "--steps") {
-        steps = alouette::cli::nonnegative_long(next("--steps"), "--steps");
+        steps = nonnegative_long(next("--steps"), "--steps");
       } else if (arg == "--dt") {
-        dt = alouette::cli::positive_double(next("--dt"), "--dt");
+        dt = positive_double(next("--dt"), "--dt");
       } else if (arg == "--substeps") {
-        substeps = alouette::cli::positive_int(next("--substeps"), "--substeps");
+        substeps = positive_int(next("--substeps"), "--substeps");
       } else if (arg == "--out") {
         out_dir = next("--out");
       } else if (arg == "--snapshot-every") {
-        snap_every = alouette::cli::nonnegative_long(next("--snapshot-every"), "--snapshot-every");
+        snap_every = nonnegative_long(next("--snapshot-every"), "--snapshot-every");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
-      } else if (alouette::cli::try_parse_execution_flag(argc, argv, k, exec_opts)) {
+      } else if (try_parse_execution_flag(argc, argv, k, exec_opts)) {
         // handled by ExecutionOptions
       } else {
         throw std::invalid_argument("unknown argument '" + arg + "'");
@@ -541,15 +535,7 @@ int pore_migration_run_main(int argc, char** argv) {
       throw std::invalid_argument("missing required --params <json>");
     }
 
-    // Transform kind (docs/DESIGN_R2C.md D7/A5): explicit, default r2c. An
-    // unknown value is refused before any grid or model is built.
-    alouette::FftKind fft_kind = alouette::FftKind::R2C;
-    if (fft_name == "c2c") {
-      fft_kind = alouette::FftKind::C2C;
-    } else if (fft_name != "r2c") {
-      throw std::invalid_argument("unknown --fft value '" + fft_name +
-                                  "' (expected c2c or r2c)");
-    }
+    const alouette::FftKind fft_kind = parse_fft_kind(fft_name);
 
     runtime.start(argc, argv, exec_opts);
 
@@ -570,6 +556,7 @@ int pore_migration_run_main(int argc, char** argv) {
     alouette::StabilizedSemiImplicit solver(grid, model, cfg.dt, nullptr,
                                             fft_kind, exec_opts.execution,
                                             exec_opts.cuda_transport);
+    const auto transfers_before_io = alouette::field_transfers();
     const bool device = solver.execution() == alouette::ExecutionKind::Cuda;
     solver.set_substeps(cfg.substeps);
     // The affine (held-gradient) mode: a live imposed_gradient needs the
@@ -589,10 +576,18 @@ int pore_migration_run_main(int argc, char** argv) {
       geometry.ny = solver.field(0).extent(1);
       model.set_geometry(geometry);
     }
-    init_state(solver, model, cfg);
+    try {
+      alouette::core::collective_guard(
+          solver.mpi_comm(), "pore_migration_run initialization", [&] {
+            init_state(solver, model, cfg);
+          });
+    } catch (const std::runtime_error& e) {
+      throw std::invalid_argument(e.what());
+    }
 
+    const MPI_Comm solver_comm = alouette::core::to_mpi_comm(solver.mpi_comm());
     int rank = 0;
-    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_rank(solver_comm, &rank);
     // Frame zero's constitutive consistency: every rank takes part (the
     // reduction is a collective), only rank 0 prints.
     const double departure = initial_departure(solver, model);
@@ -637,10 +632,7 @@ int pore_migration_run_main(int argc, char** argv) {
     // derived keys are the model's (`psi`, `mu`, `rho_eq`, `chi`, `M_psi`);
     // `T` is already the real field 1, so it is not repeated as a derived one.
     // The views outlive the series: add_derived BORROWS them (Output.h).
-    alouette::ConstFields derived_views;
-    for (int a = 0; a < solver.n_fields(); ++a) {
-      derived_views.push_back(std::cref(solver.field(a)));
-    }
+    const alouette::ConstFields derived_views = solver_state_views(solver);
     alouette::OutputSeries series(cfg.out, kDefaultLabel,
                                   alouette::output_grid(solver.grid()),
                                   alouette::Runtime::mpi_comm());
@@ -660,57 +652,21 @@ int pore_migration_run_main(int argc, char** argv) {
       series.add("phi", solver.field(0));
       series.add("T", solver.field(1));
       series.add("rho", solver.field(2));
-      std::vector<alouette::Field<double>> host_state;
-      alouette::ConstFields host_views;
-      if (device) {
-        const auto [nx, ny, nz] = solver.field(0).shape3();
-        host_state.reserve(static_cast<std::size_t>(solver.n_fields()));
-        host_views.reserve(static_cast<std::size_t>(solver.n_fields()));
-        for (int a = 0; a < solver.n_fields(); ++a) {
-          host_state.emplace_back("probe_state", nx, ny, nz);
-          host_state.back().copy_from(solver.field(a));
-          host_views.push_back(std::cref(host_state.back()));
-        }
-      }
-      const alouette::ConstFields& probe_views = device ? host_views : derived_views;
-      for (const char* derived : {"psi", "mu", "rho_eq", "chi", "M_psi", "Theta"}) {
-        const alouette::Field<double>& f0 = solver.field(0);
-        alouette::Field<double> probe(derived, f0.extent(0), f0.extent(1),
-                                      f0.extent(2));
-        // Ask the model first: a name it does not answer to must not become an
-        // empty array in every frame.
-        if (model.derived_field(derived, probe_views, probe)) {
-          series.add_derived(derived, model, derived_views);
-        }
-      }
+      constexpr std::array<const char*, 6> kDerivedCandidates = {
+          "psi", "mu", "rho_eq", "chi", "M_psi", "Theta"};
+      register_derived_fields(series, solver, model, derived_views,
+                              kDerivedCandidates, true);
     }
 
-    long completed_steps = 0;
-    for (long n = 0; n < cfg.steps; ++n) {
-      solver.step();
-      ++completed_steps;
-      if (cfg.snapshot_every > 0 && (n + 1) % cfg.snapshot_every == 0) {
-        series.write(solver.time());
-      }
-    }
+    const long completed_steps = run_periodic_loop(
+        solver, series, {cfg.steps, cfg.snapshot_every, "", 0});
 
     // Report. Every collective here (lyapunov and the per-field means) runs on
     // ALL ranks; only the printing is rank-0 guarded (house rule 8).
     const double interface_energy = solver.lyapunov();
     // phi, T, rho, in the model's fixed field layout.
-    std::vector<double> means(static_cast<std::size_t>(solver.n_fields()), 0.0);
-    for (int a = 0; a < solver.n_fields(); ++a) {
-      if (device) {
-        means[a] = solver.state_diagnostics(a).mass / (cfg.lx * cfg.ly);
-      } else {
-        double local_sum = 0.0;
-        const alouette::Field<double>& f = solver.field(a);
-        for (int j = 0; j < f.extent(1); ++j)
-          for (int i = 0; i < f.extent(0); ++i) local_sum += f.host(i, j);
-        means[a] = global_sum(local_sum) /
-                   (static_cast<double>(cfg.nx) * static_cast<double>(cfg.ny));
-      }
-    }
+    const std::vector<double> means =
+        compute_field_means(solver, solver.n_fields());
 
     // The pore's centroid, weight w = 1 - phi (the gas fraction). NODE
     // coordinates, `(x0 + i) dx` and `(y0 + j) dy`: the SAME convention
@@ -730,7 +686,7 @@ int pore_migration_run_main(int argc, char** argv) {
       const int y0 = solver.local_y0();
       const int nx = phi.extent(0);
       const int ny = phi.extent(1);
-      alouette::cli::with_host_values(phi, [&](std::span<const double> phi_vals) {
+      with_host_values(phi, [&](std::span<const double> phi_vals) {
         for (int j = 0; j < ny; ++j) {
           const int gj = y0 + j;
           const double y =
@@ -750,9 +706,9 @@ int pore_migration_run_main(int argc, char** argv) {
         }
       });
     }
-    const double pore_weight = global_sum(local_w);
-    const double pore_x = global_sum(local_wx);
-    const double pore_y = global_sum(local_wy);
+    const double pore_weight = global_sum(local_w, solver_comm);
+    const double pore_x = global_sum(local_wx, solver_comm);
+    const double pore_y = global_sum(local_wy, solver_comm);
 
     if (rank == 0) {
       std::printf("  t final        = %.12g s\n", solver.time());
@@ -774,21 +730,10 @@ int pore_migration_run_main(int argc, char** argv) {
     }
     run_context["status"] = "completed";
     run_context["completed_steps"] = completed_steps;
+    record_cuda_field_io(run_context, solver, series, transfers_before_io);
     solver.write_run_manifest(manifest_path, run_context.dump());
-  } catch (const std::invalid_argument& e) {
-    // A config/usage error is exit 2, like the rest of the CLI, with the
-    // usage text (main.cxx's own invalid_argument catch does the same).
-    std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
-    usage();
-    rc = 2;
-  } catch (const nlohmann::json::exception& e) {
-    // A malformed value in the params JSON is the user's config, not a failed
-    // run: the same exit 2 as an unknown key.
-    std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
-    rc = 2;
-  } catch (const std::exception& e) {
-    std::fprintf(stderr, "alouette pore_migration_run: %s\n", e.what());
-    rc = 1;
-  }
-  return rc;
+    return 0;
+  });
 }
+
+}  // namespace alouette::cli

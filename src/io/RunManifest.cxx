@@ -5,6 +5,7 @@
  * \brief Collective resolved configuration snapshots and atomic manifest writes.
  * \author Tommaso Barani
  */
+#include "alouette/io/RunManifest.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "alouette/core/BuildInfo.h"
 #include "alouette/core/Collective.h"
@@ -57,8 +58,9 @@ void require_same(const std::string& text, MPI_Comm comm, void* opaque) {
 }
 }  // namespace
 
-std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json) const {
-  const bool device = execution() == ExecutionKind::Cuda;
+std::string build_run_manifest(const StabilizedSemiImplicit& solver,
+                               const std::string& driver_json) {
+  const bool device = solver.execution() == ExecutionKind::Cuda;
   const char* execution_space = Kokkos::DefaultHostExecutionSpace::name();
   int concurrency = Kokkos::DefaultHostExecutionSpace().concurrency();
 #ifdef ALOUETTE_HAVE_GPU
@@ -68,51 +70,57 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   }
 #endif
   // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  void* const opaque_comm = solver.mpi_comm();
+  MPI_Comm comm = core::to_mpi_comm(opaque_comm);
   int size = 1;
   MPI_Comm_size(comm, &size);
   Json manifest;
   std::string common;
-  core::collective_guard(mpi_comm_, "run manifest configuration", [&] {
+  core::collective_guard(opaque_comm, "run manifest configuration", [&] {
     const auto driver = Json::parse(driver_json);
     if (!driver.is_object()) throw std::invalid_argument("manifest driver must be a JSON object");
-    const auto definition = model_->physics_definition();
-    const auto metadata = integration_metadata();
-    if (!std::isfinite(metadata.dt) || metadata.dt <= 0.0 || !std::isfinite(time_)) {
+    const auto& model = solver.model();
+    const auto& grid = solver.grid();
+    const double time = solver.time();
+    const auto definition = model.physics_definition();
+    const auto metadata = solver.integration_metadata();
+    if (!std::isfinite(metadata.dt) || metadata.dt <= 0.0 || !std::isfinite(time)) {
       throw std::invalid_argument("manifest requires finite time and positive finite dt");
     }
     manifest = {{"schema", "alouette-run-manifest"}, {"schema_version", 1},
-        {"snapshot_time", time_},
-        {"physics", {{"model", model_->name()}, {"verified", !definition.empty()},
+        {"snapshot_time", time},
+        {"physics", {{"model", model.name()}, {"verified", !definition.empty()},
             {"definition", definition.empty() ? Json(nullptr) :
                 Json::parse(canonical_physics_definition(definition))},
             {"fingerprint", physics_fingerprint(definition)}}},
-        {"grid", {{"shape_xyz", {grid_.Nx, grid_.Ny, grid_.Nz}},
-            {"length_xyz", {grid_.Lx, grid_.Ly, grid_.Lz}},
-            {"spacing_xyz", {grid_.dx, grid_.dy, grid_.dz}},
+        {"grid", {{"shape_xyz", {grid.Nx, grid.Ny, grid.Nz}},
+            {"length_xyz", {grid.Lx, grid.Ly, grid.Lz}},
+            {"spacing_xyz", {grid.dx, grid.dy, grid.dz}},
             {"boundary", "periodic"}, {"array_order", "zyx_x_fastest"}}},
         {"integration", integration_json(metadata)},
          {"fft", {{"implementation", device ? "heffte_cufft" : "heffte_fftw"},
-             {"representation", fft_kind() == FftKind::R2C ? "r2c" : "c2c"},
+             {"representation", solver.fft_kind() == FftKind::R2C ? "r2c" : "c2c"},
             {"forward_normalization", "none"}, {"inverse_normalization", "global_cell_count"}}},
         {"build", Json::parse(build_info_json())}, {"driver", driver},
         {"restart", nullptr}, {"state_payload_included", false}};
     if (device)
       manifest["fft"]["mpi_transport"] = size == 1 ? "none" :
-          (cuda_transport_ == CudaTransport::Aware ? "aware" : "staged");
-    if (!restart_path_.empty()) {
-      manifest["restart"] = {{"path", restart_path_}, {"restored_time", restart_info_.time},
-          {"timestep_changed", restart_info_.timestep_changed},
-          {"history_reset", restart_info_.history_reset},
-          {"integration_unverified", restart_info_.integration_unverified},
-          {"stored_integration", integration_json(restart_info_.integration)},
-          {"permissions", {{"allow_timestep_change", restart_options_.allow_timestep_change},
-              {"allow_history_reset", restart_options_.allow_history_reset},
-              {"allow_unverified_integration", restart_options_.allow_unverified_integration}}}};
+          (solver.cuda_transport() == CudaTransport::Aware ? "aware" : "staged");
+    if (!solver.restart_path().empty()) {
+      const auto& rinfo = solver.restart_info();
+      const auto& ropts = solver.restart_options();
+      manifest["restart"] = {{"path", solver.restart_path()}, {"restored_time", rinfo.time},
+          {"timestep_changed", rinfo.timestep_changed},
+          {"history_reset", rinfo.history_reset},
+          {"integration_unverified", rinfo.integration_unverified},
+          {"stored_integration", integration_json(rinfo.integration)},
+          {"permissions", {{"allow_timestep_change", ropts.allow_timestep_change},
+              {"allow_history_reset", ropts.allow_history_reset},
+              {"allow_unverified_integration", ropts.allow_unverified_integration}}}};
     }
     common = manifest.dump();
   });
-  require_same(common, comm, mpi_comm_);
+  require_same(common, comm, opaque_comm);
 
   // Per-rank facts remain explicit; do not present rank zero's concurrency as
   // that of every rank. No arbitrary environment variables or hostnames copied.
@@ -121,11 +129,14 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   constexpr int kLocalRank = 11;
   constexpr int kUuidStart = 12;
   constexpr int kRankValues = kUuidStart + kUuidBytes;
+  const auto real_shape = solver.local_shape();
+  const auto spec_shape = solver.spectral_shape();
   std::array<int, kRankValues> local = {
-      local_x0(), local_y0(), local_z0(), u_[0].extent(0), u_[0].extent(1), u_[0].extent(2),
-      snx(), sny(), snz(), concurrency};
+      solver.local_x0(), solver.local_y0(), solver.local_z0(),
+      real_shape[0], real_shape[1], real_shape[2],
+      spec_shape[0], spec_shape[1], spec_shape[2], concurrency};
   std::vector<int> layouts;
-  core::collective_guard(mpi_comm_, "run manifest layouts", [&] {
+  core::collective_guard(opaque_comm, "run manifest layouts", [&] {
     layouts.resize(static_cast<std::size_t>(size) * kRankValues);
     if (device) {
       const auto placement = Runtime::cuda_placement();
@@ -136,7 +147,7 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   });
   MPI_Allgather(local.data(), kRankValues, MPI_INT, layouts.data(), kRankValues, MPI_INT, comm);
   std::string result;
-  core::collective_guard(mpi_comm_, "run manifest serialization", [&] {
+  core::collective_guard(opaque_comm, "run manifest serialization", [&] {
     char mpi_version[MPI_MAX_LIBRARY_VERSION_STRING];
     int length = 0;
     MPI_Get_library_version(mpi_version, &length);
@@ -170,29 +181,31 @@ std::string StabilizedSemiImplicit::run_manifest(const std::string& driver_json)
   // MPI library strings may be rank-local. Return the root's complete report
   // consistently on all ranks, without claiming all libraries were compared.
   int length = 0;
-  core::collective_guard(mpi_comm_, "run manifest size", [&] {
+  core::collective_guard(opaque_comm, "run manifest size", [&] {
     if (result.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       throw std::runtime_error("manifest exceeds MPI count range");
     }
     length = static_cast<int>(result.size());
   });
   MPI_Bcast(&length, 1, MPI_INT, 0, comm);
-  core::collective_guard(mpi_comm_, "run manifest result buffer", [&] {
+  core::collective_guard(opaque_comm, "run manifest result buffer", [&] {
     result.resize(static_cast<std::size_t>(length));
   });
   MPI_Bcast(result.data(), length, MPI_CHAR, 0, comm);
   return result;
 }
 
-void StabilizedSemiImplicit::write_run_manifest(const std::string& path,
-                                                const std::string& driver_json) const {
-  const std::string text = run_manifest(driver_json);
+void write_run_manifest(const StabilizedSemiImplicit& solver,
+                        const std::string& path,
+                        const std::string& driver_json) {
+  const std::string text = build_run_manifest(solver, driver_json);
   // Sanctioned opaque MPI communicator boundary.
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
-  require_same(path, comm, mpi_comm_);
+  void* const opaque_comm = solver.mpi_comm();
+  MPI_Comm comm = core::to_mpi_comm(opaque_comm);
+  require_same(path, comm, opaque_comm);
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
-  core::collective_guard(mpi_comm_, "write run manifest", [&] {
+  core::collective_guard(opaque_comm, "write run manifest", [&] {
     if (path.empty()) throw std::invalid_argument("manifest path is empty");
     if (rank != 0) return;
     const std::filesystem::path destination(path);

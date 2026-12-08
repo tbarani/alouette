@@ -14,6 +14,7 @@
 #include "alouette/core/Collective.h"
 #include "../core/MpiComm.h"
 #include "alouette/io/Checkpoint.h"
+#include "alouette/io/RunManifest.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <mpi.h>
@@ -1181,109 +1182,68 @@ FftKind StabilizedSemiImplicit::fft_kind() const noexcept {
   return fft_->half_axis() == 0 ? FftKind::R2C : FftKind::C2C;
 }
 
-void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
+std::vector<Field<double>> StabilizedSemiImplicit::stage_host_state() const {
   std::vector<Field<double>> staging;
-  std::vector<NamedField> fields;
   core::collective_guard(mpi_comm_, "checkpoint write buffers", [&] {
-    fields.reserve(u_.size());
-    if (cuda_) staging.reserve(u_.size());
+    staging.reserve(u_.size());
     for (std::size_t a = 0; a < u_.size(); ++a) {
       const auto name = "u" + std::to_string(a);
-      if (cuda_) {
-        staging.emplace_back(name, lnx(), lny(), lnz());
-        staging.back().copy_from(u_[a]);
-      }
-      fields.push_back({name, cuda_ ? &staging.back() : &u_[a]});
-    }
-  });
-  std::string physics;
-  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
-    const std::string definition = model_->physics_definition();
-    physics = definition.empty() ? std::string{} :
-        canonical_physics_definition(definition);
-  });
-  // HDF5 attributes are global: never let rank-dependent model coefficients
-  // produce an apparently verified recovery point with one rank's metadata.
-  // Sanctioned opaque communicator boundary; mpi.h stays out of the public API.
-  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
-  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
-    if (physics.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-      throw std::runtime_error("checkpoint physics identity exceeds MPI count range");
-    }
-  });
-  int length = static_cast<int>(physics.size());
-  MPI_Bcast(&length, 1, MPI_INT, 0, comm);
-  std::string root_physics;
-  core::collective_guard(mpi_comm_, "checkpoint physics identity buffer", [&] {
-    root_physics = physics;
-    root_physics.resize(static_cast<std::size_t>(length));
-  });
-  MPI_Bcast(root_physics.data(), length, MPI_CHAR, 0, comm);
-  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
-    if (physics != root_physics) {
-      throw std::runtime_error("checkpoint physics identity differs between ranks");
-    }
-  });
-  write_checkpoint(path, output_grid(grid_), fields, time_, model_->name(),
-                   mpi_comm_, physics, integration_metadata());
-}
-
-void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
-  load_checkpoint(path, CheckpointRestartOptions{});
-}
-
-CheckpointIntegration StabilizedSemiImplicit::integration_metadata() const {
-  CheckpointIntegration data;
-  data.version = CheckpointIntegration::kCurrentVersion;
-  data.scheme = "stabilized_semi_implicit";
-  data.filter = dealias_ ? "legacy_two_thirds_v1" : "none";
-  data.dt = dt_;
-  data.substeps = substeps_;
-  data.history = "not_required";
-  return data;
-}
-
-void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
-
-CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
-    const std::string& path, const CheckpointRestartOptions& options) {
-  std::vector<Field<double>> staging;
-  std::vector<Field<double>*> fields;
-  core::collective_guard(mpi_comm_, "checkpoint read buffers", [&] {
-    fields.reserve(u_.size());
-    if (cuda_) staging.reserve(u_.size());
-    for (auto& f : u_) {
 #ifdef ALOUETTE_HAVE_GPU
       if (cuda_) {
-        detail::CudaStep::check_restart_field(f);
-        staging.emplace_back("restart_host", lnx(), lny(), lnz());
+        detail::CudaStep::check_restart_field(u_[a]);
       }
 #endif
-      fields.push_back(cuda_ ? &staging.back() : &f);
+      staging.emplace_back(name, lnx(), lny(), lnz());
+      staging.back().copy_from(u_[a]);
     }
   });
-  // The model-name check moved INSIDE read_checkpoint, where it runs on the
-  // file's metadata BEFORE any dataset is read: a wrong-model file can no
-  // longer overwrite the live fields and then throw (audit F09). Physics
-  // definitions now also protect coefficient and field-semantics identity.
-  std::string physics;
-  core::collective_guard(mpi_comm_, "checkpoint physics identity", [&] {
-    const std::string definition = model_->physics_definition();
-    physics = definition.empty() ? std::string{} :
-        canonical_physics_definition(definition);
+  return staging;
+}
+
+void StabilizedSemiImplicit::check_restart_target() const {
+  core::collective_guard(mpi_comm_, "checkpoint read buffers", [&] {
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      for (const auto& f : u_) {
+        detail::CudaStep::check_restart_field(f);
+      }
+    }
+#endif
   });
-  CheckpointInfo info =
-      read_checkpoint(path, output_grid(grid_), fields, model_->name(),
-                      mpi_comm_, physics, integration_metadata(), options);
+}
+
+void StabilizedSemiImplicit::restore_host_state(
+    const std::vector<Field<double>>& host_fields, double time,
+    const std::string& path, const CheckpointInfo& info,
+    const CheckpointRestartOptions& options) {
+  core::collective_guard(mpi_comm_, "restore_host_state preflight", [&] {
+    if (host_fields.size() != u_.size()) {
+      throw std::invalid_argument(
+          "restore_host_state: field count does not match solver");
+    }
+    for (std::size_t a = 0; a < u_.size(); ++a) {
+      if (host_fields[a].residency() != FieldResidency::Host) {
+        throw std::invalid_argument(
+            "restore_host_state: staged fields must be Host-resident");
+      }
+      if (host_fields[a].shape3() != u_[a].shape3()) {
+        throw std::invalid_argument(
+            "restore_host_state: staged field shape does not match solver");
+      }
+    }
+  });
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
     // Validation, device allocations, uploads, and all metadata allocations
     // must finish before publishing any state. The CUDA stage caches references
     // to these Field handles; keep their addresses stable.
     cuda_guard("CUDA restart payload", [&] {
-      for (const auto& f : staging) {
-        if (!std::all_of(f.data(), f.data() + f.size(), [](double x) { return std::isfinite(x); }))
-          throw std::runtime_error("read_checkpoint: nonfinite CUDA restart payload");
+      for (const auto& f : host_fields) {
+        if (!std::all_of(f.data(), f.data() + f.size(),
+                         [](double x) { return std::isfinite(x); })) {
+          throw std::runtime_error(
+              "read_checkpoint: nonfinite CUDA restart payload");
+        }
       }
     });
     std::vector<Field<double>> candidates;
@@ -1302,20 +1262,65 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     static_assert(std::is_nothrow_swappable_v<Field<double>>);
     static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
     for (std::size_t a = 0; a < u_.size(); ++a) std::swap(u_[a], candidates[a]);
-    time_ = info.time;
+    time_ = time;
     reset_checkpoint_history();
     restart_info_ = std::move(recorded);
     restart_options_ = options;
     restart_path_ = std::move(recorded_path);
-    return info;
+    return;
   }
 #endif
-  time_ = info.time;
+  CheckpointInfo recorded;
+  std::string recorded_path;
+  core::collective_guard(mpi_comm_, "restore_host_state metadata", [&] {
+    recorded = info;
+    recorded_path = path;
+  });
+  static_assert(std::is_nothrow_move_assignable_v<CheckpointInfo>);
+  for (std::size_t a = 0; a < u_.size(); ++a) {
+    u_[a].copy_from(host_fields[a]);
+  }
+  time_ = time;
   reset_checkpoint_history();
-  restart_info_ = info;
+  restart_info_ = std::move(recorded);
   restart_options_ = options;
-  restart_path_ = path;
-  return info;
+  restart_path_ = std::move(recorded_path);
+}
+
+void StabilizedSemiImplicit::save_checkpoint(const std::string& path) const {
+  save_solver_checkpoint(*this, path);
+}
+
+void StabilizedSemiImplicit::load_checkpoint(const std::string& path) {
+  load_solver_checkpoint(*this, path, CheckpointRestartOptions{});
+}
+
+IntegrationMetadata StabilizedSemiImplicit::integration_metadata() const {
+  IntegrationMetadata data;
+  data.version = IntegrationMetadata::kCurrentVersion;
+  data.scheme = "stabilized_semi_implicit";
+  data.filter = dealias_ ? "legacy_two_thirds_v1" : "none";
+  data.dt = dt_;
+  data.substeps = substeps_;
+  data.history = "not_required";
+  return data;
+}
+
+void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
+
+CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
+    const std::string& path, const CheckpointRestartOptions& options) {
+  return load_solver_checkpoint(*this, path, options);
+}
+
+std::string StabilizedSemiImplicit::run_manifest(
+    const std::string& driver_json) const {
+  return build_run_manifest(*this, driver_json);
+}
+
+void StabilizedSemiImplicit::write_run_manifest(
+    const std::string& path, const std::string& driver_json) const {
+  alouette::write_run_manifest(*this, path, driver_json);
 }
 
 }  // namespace alouette

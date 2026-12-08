@@ -33,6 +33,28 @@ T integer(const std::string& text, const char* flag, bool positive) {
   }
   return value;
 }
+enum class DoubleDomain { Finite, NonNegative, Positive };
+
+double parse_double_domain(const std::string& text, const char* flag, DoubleDomain domain) {
+  double value{};
+  const auto result = std::from_chars(text.data(), text.data() + text.size(), value,
+                                      std::chars_format::general);
+  bool ok = result.ec == std::errc{} && result.ptr == text.data() + text.size() &&
+            std::isfinite(value);
+  const char* description = "finite decimal number";
+  if (domain == DoubleDomain::Positive) {
+    ok = ok && value > 0.0;
+    description = "positive finite decimal number";
+  } else if (domain == DoubleDomain::NonNegative) {
+    ok = ok && value >= 0.0 && !std::signbit(value);
+    description = "non-negative finite decimal number";
+  }
+  if (!ok) {
+    throw std::invalid_argument(std::string(flag) + ": expected a " + description +
+                                ", got '" + text + "'");
+  }
+  return value;
+}
 }  // namespace
 
 std::string next_value(int argc, char** argv, int& index, const char* flag) {
@@ -51,15 +73,13 @@ unsigned unsigned_seed(const std::string& text, const char* flag) {
   return integer<unsigned>(text, flag, false);
 }
 double positive_double(const std::string& text, const char* flag) {
-  double value{};
-  const auto result = std::from_chars(text.data(), text.data() + text.size(), value,
-                                      std::chars_format::general);
-  if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
-      !std::isfinite(value) || value <= 0.0) {
-    throw std::invalid_argument(std::string(flag) +
-        ": expected a positive finite decimal number, got '" + text + "'");
-  }
-  return value;
+  return parse_double_domain(text, flag, DoubleDomain::Positive);
+}
+double nonnegative_double(const char* flag, const std::string& text) {
+  return parse_double_domain(text, flag, DoubleDomain::NonNegative);
+}
+double finite_double(const char* flag, const std::string& text) {
+  return parse_double_domain(text, flag, DoubleDomain::Finite);
 }
 
 alouette::ExecutionKind parse_execution(const std::string& text, const char* flag) {
