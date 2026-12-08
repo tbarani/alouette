@@ -10,6 +10,7 @@
 
 #include "alouette/fft/HeffteBackend.h"
 #include "../core/MpiComm.h"
+#include "FftwLock.h"
 #include "PencilBoxes.h"
 
 #include <heffte.h>
@@ -19,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -249,16 +251,20 @@ auto r2c_boxes(int Nx, int Ny, int Nz, void* mpi_comm) {
   return std::pair{real_box, complex_box};
 }
 
-pencil_fft_t make_pencil_fft(int nx, int ny, int nz, void* comm) {
+std::unique_ptr<pencil_fft_t> make_pencil_fft(int nx, int ny, int nz,
+                                              void* comm) {
   const auto [in, out] = c2c_boxes(nx, ny, nz, comm);
+  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
   // Opaque MPI boundary.
-  return pencil_fft_t(in, out, core::to_mpi_comm(comm));
+  return std::make_unique<pencil_fft_t>(in, out, core::to_mpi_comm(comm));
 }
 
-pencil_r2c_fft_t make_pencil_r2c_fft(int nx, int ny, int nz, void* comm) {
+std::unique_ptr<pencil_r2c_fft_t> make_pencil_r2c_fft(int nx, int ny, int nz,
+                                                      void* comm) {
   const auto [in, out] = r2c_boxes(nx, ny, nz, comm);
+  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
   // Opaque MPI boundary.
-  return pencil_r2c_fft_t(in, out, 0, core::to_mpi_comm(comm));
+  return std::make_unique<pencil_r2c_fft_t>(in, out, 0, core::to_mpi_comm(comm));
 }
 }  // namespace
 
@@ -275,29 +281,34 @@ HeffteBackendC2C::HeffteBackendC2C(int Nx, int Ny, int Nz, void* mpi_comm)
   const std::size_t local = static_cast<std::size_t>(size_inbox());
   forward_scratch_.assign(local, std::complex<double>(0.0, 0.0));
   real_scratch_.assign(local, std::complex<double>(0.0, 0.0));
-  workspace_.assign(fft_.size_workspace(), std::complex<double>(0.0, 0.0));
+  workspace_.assign(fft_->size_workspace(), std::complex<double>(0.0, 0.0));
+}
+
+HeffteBackendC2C::~HeffteBackendC2C() noexcept {
+  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+  fft_.reset();
 }
 
 int HeffteBackendC2C::half_axis() const { return -1; }
 
 std::array<int, 3> HeffteBackendC2C::inbox_low() const {
-  return {fft_.inbox().low[0], fft_.inbox().low[1], fft_.inbox().low[2]};
+  return {fft_->inbox().low[0], fft_->inbox().low[1], fft_->inbox().low[2]};
 }
 std::array<int, 3> HeffteBackendC2C::inbox_high() const {
-  return {fft_.inbox().high[0], fft_.inbox().high[1], fft_.inbox().high[2]};
+  return {fft_->inbox().high[0], fft_->inbox().high[1], fft_->inbox().high[2]};
 }
 int HeffteBackendC2C::size_inbox() const {
-  return static_cast<int>(fft_.inbox().count());
+  return static_cast<int>(fft_->inbox().count());
 }
 
 std::array<int, 3> HeffteBackendC2C::outbox_low() const {
-  return {fft_.outbox().low[0], fft_.outbox().low[1], fft_.outbox().low[2]};
+  return {fft_->outbox().low[0], fft_->outbox().low[1], fft_->outbox().low[2]};
 }
 std::array<int, 3> HeffteBackendC2C::outbox_high() const {
-  return {fft_.outbox().high[0], fft_.outbox().high[1], fft_.outbox().high[2]};
+  return {fft_->outbox().high[0], fft_->outbox().high[1], fft_->outbox().high[2]};
 }
 int HeffteBackendC2C::size_outbox() const {
-  return static_cast<int>(fft_.outbox().count());
+  return static_cast<int>(fft_->outbox().count());
 }
 
 void HeffteBackendC2C::forward(const double* in, std::complex<double>* out) {
@@ -307,14 +318,14 @@ void HeffteBackendC2C::forward(const double* in, std::complex<double>* out) {
   for (std::size_t i = 0; i < forward_scratch_.size(); ++i) {
     forward_scratch_[i] = std::complex<double>(in[i], 0.0);
   }
-  fft_.forward(forward_scratch_.data(), out, workspace_.data(),
-               heffte::scale::none);
+  fft_->forward(forward_scratch_.data(), out, workspace_.data(),
+                heffte::scale::none);
 }
 
 void HeffteBackendC2C::inverse(const std::complex<double>* in, double* out) {
   // heFFTe's `scale::full` applies the GLOBAL 1/(Nx*Ny*Nz) normalisation.
-  fft_.backward(in, real_scratch_.data(), workspace_.data(),
-                heffte::scale::full);
+  fft_->backward(in, real_scratch_.data(), workspace_.data(),
+                 heffte::scale::full);
   for (std::size_t i = 0; i < real_scratch_.size(); ++i) {
     out[i] = real_scratch_[i].real();
   }
@@ -332,29 +343,34 @@ HeffteBackendR2C::HeffteBackendR2C(int Nx, int Ny, int Nz, void* mpi_comm)
   // is given this copy instead of the caller's array. See forward().
   const std::size_t local = static_cast<std::size_t>(size_inbox());
   real_in_scratch_.assign(local, 0.0);
-  workspace_.assign(fft_.size_workspace(), std::complex<double>(0.0, 0.0));
+  workspace_.assign(fft_->size_workspace(), std::complex<double>(0.0, 0.0));
+}
+
+HeffteBackendR2C::~HeffteBackendR2C() noexcept {
+  std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
+  fft_.reset();
 }
 
 int HeffteBackendR2C::half_axis() const { return 0; }
 
 std::array<int, 3> HeffteBackendR2C::inbox_low() const {
-  return {fft_.inbox().low[0], fft_.inbox().low[1], fft_.inbox().low[2]};
+  return {fft_->inbox().low[0], fft_->inbox().low[1], fft_->inbox().low[2]};
 }
 std::array<int, 3> HeffteBackendR2C::inbox_high() const {
-  return {fft_.inbox().high[0], fft_.inbox().high[1], fft_.inbox().high[2]};
+  return {fft_->inbox().high[0], fft_->inbox().high[1], fft_->inbox().high[2]};
 }
 int HeffteBackendR2C::size_inbox() const {
-  return static_cast<int>(fft_.inbox().count());
+  return static_cast<int>(fft_->inbox().count());
 }
 
 std::array<int, 3> HeffteBackendR2C::outbox_low() const {
-  return {fft_.outbox().low[0], fft_.outbox().low[1], fft_.outbox().low[2]};
+  return {fft_->outbox().low[0], fft_->outbox().low[1], fft_->outbox().low[2]};
 }
 std::array<int, 3> HeffteBackendR2C::outbox_high() const {
-  return {fft_.outbox().high[0], fft_.outbox().high[1], fft_.outbox().high[2]};
+  return {fft_->outbox().high[0], fft_->outbox().high[1], fft_->outbox().high[2]};
 }
 int HeffteBackendR2C::size_outbox() const {
-  return static_cast<int>(fft_.outbox().count());
+  return static_cast<int>(fft_->outbox().count());
 }
 
 void HeffteBackendR2C::forward(const double* in, std::complex<double>* out) {
@@ -366,14 +382,14 @@ void HeffteBackendR2C::forward(const double* in, std::complex<double>* out) {
   // Pinned by `fft.r2c_input_preserved`.
   std::copy(in, in + real_in_scratch_.size(), real_in_scratch_.begin());
   // Real in, complex half-spectrum out, unnormalised exactly like the c2c plan.
-  fft_.forward(real_in_scratch_.data(), out, workspace_.data(),
-               heffte::scale::none);
+  fft_->forward(real_in_scratch_.data(), out, workspace_.data(),
+                heffte::scale::none);
 }
 
 void HeffteBackendR2C::inverse(const std::complex<double>* in, double* out) {
   // `scale::full` is 1/(Nx*Ny*Nz) of the REAL box (heFFTe's plan carries the
   // real index count), and backward writes doubles directly: no scratch.
-  fft_.backward(in, out, workspace_.data(), heffte::scale::full);
+  fft_->backward(in, out, workspace_.data(), heffte::scale::full);
 }
 
 std::unique_ptr<FftBackend> make_heffte_backend_c2c(int Nx, int Ny, int Nz,

@@ -225,7 +225,6 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
       for (int a = 0; a < kStrainComponents; ++a)
         s[a](i) = two_mu * e[a](i) + (a < kNormalComponents ? ltr : 0.0);
     });
-    exec.fence();
     for (auto& out : sigma) FieldOps::device_written(out);
     return;
   }

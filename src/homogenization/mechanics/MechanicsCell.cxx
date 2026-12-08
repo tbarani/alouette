@@ -83,18 +83,31 @@ struct ElasticPolarization {
                                   two_mu * strain[a](i));
   }
 };
+
+template <int N>
+struct CudaFieldSums {
+  using value_type = double[];
+  int value_count = N;
+  Kokkos::Array<Real::const_type, N> fields;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, double* out) const {
+    for (int a = 0; a < N; ++a) out[a] += fields[a](i);
+  }
+};
 #endif
 
-double mean_component(const Field<double>& field, void* comm, double ntot) {
-#ifdef ALOUETTE_HAVE_GPU
-  if (field.residency() == FieldResidency::Cuda) {
-    const double local = FieldOps::sum(field);
-    double global = 0.0;
-    MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, core::to_mpi_comm(comm));
-    return global / ntot;
+double local_field_sum(const Field<double>& field) {
+  const int nx = field.extent(0);
+  const int ny = field.extent(1);
+  const int nz = field.extent(2);
+  double local = 0.0;
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        local += field.host(i, j, k);
+      }
+    }
   }
-#endif
-  return core::cell::global_mean(field, comm, ntot);
+  return local;
 }
 
 /// The v1 Newton driver's tangent-constancy floor (the D13 homogeneous
@@ -890,6 +903,13 @@ void MechanicsCell::set_applied_strain(
   load_component_ = loaded;
   E_ = E;
 
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    core::collective_guard(mpi_comm_, "MechanicsCell::set_applied_strain", [&] {
+      for (int a = 0; a < kSymComponents; ++a) FieldOps::check(eps_[a]);
+    });
+  }
+#endif
   // Reset the iterate to eps = E, and re-establish the invariant
   // eps_hat = FFT(eps) with the six forward transforms: write the component
   // first, then transform it. The real field goes in directly (docs/
@@ -1006,14 +1026,18 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol) {
     // ---- the monitor: solve()'s block verbatim (the same operator-
     // independent residual, the same global reductions and normalizer);
     // the local sum is serial, every reduction is global (house rule 8).
-    const double local_r2 =
-        green_op_->residual_norm2_local(eps_hat_, tau_hat_);
-    double r2 = 0.0;
-    MPI_Allreduce(&local_r2, &r2, 1, MPI_DOUBLE, MPI_SUM, comm);
+    std::array<double, 1 + kSymComponents> packed{};
+    packed[0] = green_op_->residual_norm2_local(eps_hat_, tau_hat_);
+    for (int a = 0; a < kSymComponents; ++a) {
+      packed[1 + static_cast<std::size_t>(a)] =
+          local_field_sum(sigma_[static_cast<std::size_t>(a)]);
+    }
+    MPI_Allreduce(MPI_IN_PLACE, packed.data(), 1 + kSymComponents, MPI_DOUBLE,
+                  MPI_SUM, comm);
+    const double r2 = packed[0];
     double stress_norm2 = 0.0;
     for (int a = 0; a < kSymComponents; ++a) {
-      const double m = core::cell::global_mean(
-          sigma_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
+      const double m = packed[1 + static_cast<std::size_t>(a)] / ntot;
       stress_norm2 += m * m;
     }
     const double stress_norm = std::sqrt(stress_norm2);
@@ -1170,6 +1194,13 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
 
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    core::collective_guard(mpi_comm_, "MechanicsCell::solve", [&] {
+      for (int a = 0; a < kSymComponents; ++a) FieldOps::check(eps_[a]);
+    });
+  }
+#endif
   // The iterate is writable through strain(int): a caller that perturbed it
   // (the checks' noisy initial condition) leaves eps_hat_ stale -- it is still
   // the transform of the PRE-perturbation iterate, and the first monitor
@@ -1192,18 +1223,39 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
     // pair of the CURRENT iterate; the residual symbols live in the
     // GreenOperator, so the monitor is independent of the operator kind. The
     // local sum is a serial loop and every reduction is global (house rule 8).
-    const double local_r2 =
-        green_op_->residual_norm2_local(eps_hat_, tau_hat_);
-    double r2 = 0.0;
-    MPI_Allreduce(&local_r2, &r2, 1, MPI_DOUBLE, MPI_SUM, comm);
+    std::array<double, 1 + kSymComponents> packed{};
+    packed[0] = green_op_->residual_norm2_local(eps_hat_, tau_hat_);
+#ifdef ALOUETTE_HAVE_GPU
+    if (fft_->residency() == FieldResidency::Cuda) {
+      if (sigma_[0].size() > 0) {
+        CudaFieldSums<kSymComponents> sum_op{};
+        for (int a = 0; a < kSymComponents; ++a) {
+          FieldOps::check(sigma_[a]);
+          sum_op.fields[a] = FieldOps::view(sigma_[a], true);
+        }
+        Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
+            packed.data() + 1, kSymComponents);
+        Kokkos::parallel_reduce("mechanics mean stress",
+                                Range(0, sigma_[0].size()), sum_op, output);
+      }
+    } else
+#endif
+    {
+      for (int a = 0; a < kSymComponents; ++a) {
+        packed[1 + static_cast<std::size_t>(a)] =
+            local_field_sum(sigma_[static_cast<std::size_t>(a)]);
+      }
+    }
+    MPI_Allreduce(MPI_IN_PLACE, packed.data(), 1 + kSymComponents, MPI_DOUBLE,
+                  MPI_SUM, comm);
+    const double r2 = packed[0];
 
     // The normalizer: the L2 norm of the mean stress over the six components
     // (including sigma_zz -- a REACTION in a 2D run, not a zero -- and the
-    // shears). Each mean is one global reduction (house rule 8).
+    // shears), reduced in the same collective above.
     double stress_norm2 = 0.0;
     for (int a = 0; a < kSymComponents; ++a) {
-      const double m = mean_component(
-          sigma_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
+      const double m = packed[1 + static_cast<std::size_t>(a)] / ntot;
       stress_norm2 += m * m;
     }
     const double stress_norm = std::sqrt(stress_norm2);
@@ -1346,7 +1398,6 @@ void MechanicsCell::assemble_polarisation() {
     }
     const Kokkos::Cuda exec;
     Kokkos::parallel_for("elastic polarization", Range(exec, 0, tau_[0].size()), op);
-    exec.fence();
     for (auto& field : tau_) FieldOps::device_written(field);
     return;
   }
@@ -1369,8 +1420,7 @@ void MechanicsCell::apply_operator_with_E_mode() {
   const auto origin = fft_->spectral_origin();
 #ifdef ALOUETTE_HAVE_GPU
   if (fft_->residency() == FieldResidency::Cuda) {
-    core::collective_guard(mpi_comm_, "MechanicsCell: CUDA Green operator",
-                           [&] { green_op_->apply_operator(tau_hat_, eps_hat_); });
+    green_op_->apply_operator(tau_hat_, eps_hat_);
     if (origin == std::array{0, 0, 0})
       for (int a = 0; a < kSymComponents; ++a) FieldOps::set_dc(eps_hat_[a], ntot * E_[a]);
     return;
@@ -1415,11 +1465,39 @@ void MechanicsCell::run_fft_pair() {
 void MechanicsCell::compute_means() {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
+  std::array<double, 2 * kSymComponents> packed{};
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    if (sigma_[0].size() > 0) {
+      CudaFieldSums<2 * kSymComponents> sum_op{};
+      for (int a = 0; a < kSymComponents; ++a) {
+        FieldOps::check(sigma_[a]);
+        FieldOps::check(eps_[a]);
+        sum_op.fields[a] = FieldOps::view(sigma_[a], true);
+        sum_op.fields[kSymComponents + a] = FieldOps::view(eps_[a], true);
+      }
+      Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
+          packed.data(), 2 * kSymComponents);
+      Kokkos::parallel_reduce("mechanics final means",
+                              Range(0, sigma_[0].size()), sum_op, output);
+    }
+  } else
+#endif
+  {
+    for (int a = 0; a < kSymComponents; ++a) {
+      packed[static_cast<std::size_t>(a)] =
+          local_field_sum(sigma_[static_cast<std::size_t>(a)]);
+      packed[static_cast<std::size_t>(kSymComponents + a)] =
+          local_field_sum(eps_[static_cast<std::size_t>(a)]);
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, packed.data(), 2 * kSymComponents, MPI_DOUBLE,
+                MPI_SUM, core::to_mpi_comm(mpi_comm_));
   for (int a = 0; a < kSymComponents; ++a) {
-    mean_stress_[static_cast<std::size_t>(a)] = mean_component(
-        sigma_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
-    mean_strain_[static_cast<std::size_t>(a)] = mean_component(
-        eps_[static_cast<std::size_t>(a)], mpi_comm_, ntot);
+    mean_stress_[static_cast<std::size_t>(a)] =
+        packed[static_cast<std::size_t>(a)] / ntot;
+    mean_strain_[static_cast<std::size_t>(a)] =
+        packed[static_cast<std::size_t>(kSymComponents + a)] / ntot;
   }
 }
 

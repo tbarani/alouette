@@ -43,6 +43,62 @@ void check_mpi(int code, const char* who) {
   }
 }
 
+void to_columns_unchecked(const core::BoundaryGrid& grid,
+                          std::vector<double>& transpose_stage,
+                          const std::vector<int>& forward_send,
+                          const std::vector<int>& forward_sdispls,
+                          const std::vector<int>& forward_recv,
+                          const std::vector<int>& forward_rdispls,
+                          const double* rows, double* columns) {
+  const int size = grid.size();
+  MPI_Comm comm = core::to_mpi_comm(grid.communicator());
+  const int ny_s = grid.local_ny();
+  for (int r = 0; r < size; ++r) {
+    const int nx_r = core::BoundaryGrid::block_count(grid.nx(), size, r);
+    const int x0_r = core::BoundaryGrid::block_start(grid.nx(), size, r);
+    double* dst = transpose_stage.data() + forward_sdispls[r];
+    for (int jj = 0; jj < ny_s; ++jj) {
+      std::memcpy(dst + static_cast<std::size_t>(jj) * static_cast<std::size_t>(nx_r),
+                  rows + static_cast<std::size_t>(jj) *
+                             static_cast<std::size_t>(grid.nx()) +
+                             static_cast<std::size_t>(x0_r),
+                  static_cast<std::size_t>(nx_r) * sizeof(double));
+    }
+  }
+  check_mpi(MPI_Alltoallv(transpose_stage.data(), forward_send.data(), forward_sdispls.data(),
+                          MPI_DOUBLE, columns, forward_recv.data(), forward_rdispls.data(),
+                          MPI_DOUBLE, comm),
+            "to_columns");
+}
+
+void to_rows_unchecked(const core::BoundaryGrid& grid,
+                       std::vector<double>& transpose_stage,
+                       const std::vector<int>& reverse_send,
+                       const std::vector<int>& reverse_sdispls,
+                       const std::vector<int>& reverse_recv,
+                       const std::vector<int>& reverse_rdispls,
+                       const double* columns, double* rows) {
+  const int size = grid.size();
+  MPI_Comm comm = core::to_mpi_comm(grid.communicator());
+  check_mpi(MPI_Alltoallv(columns, reverse_send.data(), reverse_sdispls.data(), MPI_DOUBLE,
+                          transpose_stage.data(), reverse_recv.data(), reverse_rdispls.data(),
+                          MPI_DOUBLE, comm),
+            "to_rows");
+  for (int r = 0; r < size; ++r) {
+    const int nx_from = core::BoundaryGrid::block_count(grid.nx(), size, r);
+    const int x0_from = core::BoundaryGrid::block_start(grid.nx(), size, r);
+    const double* src = transpose_stage.data() + reverse_rdispls[r];
+    for (int jj = 0; jj < grid.local_ny(); ++jj) {
+      std::memcpy(rows + static_cast<std::size_t>(jj) *
+                             static_cast<std::size_t>(grid.nx()) +
+                             static_cast<std::size_t>(x0_from),
+                  src + static_cast<std::size_t>(jj) *
+                            static_cast<std::size_t>(nx_from),
+                  static_cast<std::size_t>(nx_from) * sizeof(double));
+    }
+  }
+}
+
 }  // namespace
 
 DistributedRealTransform::DistributedRealTransform(const core::BoundaryGrid& grid,
@@ -174,81 +230,18 @@ void DistributedRealTransform::inverse_columns(const double* in,
 void DistributedRealTransform::to_columns(const double* rows,
                                           double* columns) const {
   check_alias(rows, row_size_, columns, column_size_, "to_columns");
-  const int size = grid_.size();
   // The sanctioned opaque boundary (house rule 5): the MPI handle VALUE carried
-  // as `void*`, never the address of an `MPI_Comm` variable. An address-of-handle
-  // error aborted an earlier pore harness in this tree.
-  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
-
-  // Source `s` (= this rank) holds rows [y0_s, y0_s + ny_s) x all nx columns and
-  // hands rank r the sub-range [x0_r, x0_r + nx_r) of each of its rows:
-  //   sendcount[r] = ny_s * nx_r,   sdispls[r] = ny_s * x0_r.
-  // Rank r (= this rank) receives from s the rows of s x its OWN columns:
-  //   recvcount[s] = ny_s * nx_r,   rdispls[s] = y0_s * nx_r,
-  // which is exactly where that block sits in x-fastest column storage: the
-  // receive is contiguous and goes straight into the caller's buffer, and only
-  // the send packs. No Sendrecv pairing is involved, so the circular wait that
-  // the M4 halo exchange hit cannot arise: Alltoallv is one collective.
-  const int ny_s = grid_.local_ny();
-
-  // Pack the send side in x-fast order: `nx_r` contiguous doubles per row, which
-  // is the order the receiver's block already has.
-  for (int r = 0; r < size; ++r) {
-    const int nx_r = core::BoundaryGrid::block_count(grid_.nx(), size, r);
-    const int x0_r = core::BoundaryGrid::block_start(grid_.nx(), size, r);
-    double* dst = transpose_stage_.data() + forward_sdispls_[r];
-    for (int jj = 0; jj < ny_s; ++jj) {
-      std::memcpy(dst + static_cast<std::size_t>(jj) * static_cast<std::size_t>(nx_r),
-                  rows + static_cast<std::size_t>(jj) *
-                             static_cast<std::size_t>(grid_.nx()) +
-                             static_cast<std::size_t>(x0_r),
-                  static_cast<std::size_t>(nx_r) * sizeof(double));
-    }
-  }
-
-  check_mpi(MPI_Alltoallv(transpose_stage_.data(), forward_send_.data(), forward_sdispls_.data(),
-                          MPI_DOUBLE, columns, forward_recv_.data(), forward_rdispls_.data(),
-                          MPI_DOUBLE, comm),
-            "to_columns");
+  // as `void*`, never the address of an `MPI_Comm` variable.
+  // Source `s` (= this rank) sends ny_s * nx_r to rank r; receive is contiguous.
+  to_columns_unchecked(grid_, transpose_stage_, forward_send_, forward_sdispls_,
+                       forward_recv_, forward_rdispls_, rows, columns);
 }
 
 void DistributedRealTransform::to_rows(const double* columns, double* rows) const {
   check_alias(columns, column_size_, rows, row_size_, "to_rows");
-  const int size = grid_.size();
-  MPI_Comm comm = core::to_mpi_comm(grid_.communicator());
-
-  // The roles swap, and the displacements are DERIVED AGAIN rather than turned
-  // around. Source r (= this rank) sends rank s the rows of s x its own columns:
-  //   sendcount[s] = nx_r * ny_s,   sdispls[s] = nx_r * y0_s,
-  // a contiguous run of its own column slab (the destination blocks sit in
-  // ascending global-row order with no gap), so this direction packs nothing and
-  // sends the caller's buffer itself. Rank s (= this rank) receives
-  //   recvcount[r] = nx_r * ny_s,
-  // and here the symmetry breaks: that block is a sub-range of each of the
-  // receiver's rows, whose leading dimension is the GLOBAL `nx`, so no
-  // displacement makes it contiguous. It receives into a stage and scatters.
-  // Reusing the forward displacements — the tempting move, since the counts are
-  // identical — would fill the slab from the wrong columns and leave a field that
-  // is smooth, plausible and wrong everywhere except in the boundary rows.
-  check_mpi(MPI_Alltoallv(columns, reverse_send_.data(), reverse_sdispls_.data(), MPI_DOUBLE,
-                          transpose_stage_.data(), reverse_recv_.data(), reverse_rdispls_.data(),
-                          MPI_DOUBLE, comm),
-            "to_rows");
-
-  for (int r = 0; r < size; ++r) {
-    const int nx_from = core::BoundaryGrid::block_count(grid_.nx(), size, r);
-    const int x0_from = core::BoundaryGrid::block_start(grid_.nx(), size, r);
-    const double* src =
-        transpose_stage_.data() + reverse_rdispls_[r];
-    for (int jj = 0; jj < grid_.local_ny(); ++jj) {
-      std::memcpy(rows + static_cast<std::size_t>(jj) *
-                             static_cast<std::size_t>(grid_.nx()) +
-                             static_cast<std::size_t>(x0_from),
-                  src + static_cast<std::size_t>(jj) *
-                            static_cast<std::size_t>(nx_from),
-                  static_cast<std::size_t>(nx_from) * sizeof(double));
-    }
-  }
+  // The roles swap: send is contiguous, receive scatters from transpose_stage_.
+  to_rows_unchecked(grid_, transpose_stage_, reverse_send_, reverse_sdispls_,
+                    reverse_recv_, reverse_rdispls_, columns, rows);
 }
 
 void DistributedRealTransform::divide_diagonal(double* columns, double mass,
@@ -301,7 +294,9 @@ void DistributedRealTransform::forward(const double* rows, double* coeff) const 
   // here: a 26-unit round-trip error on an O(10) field, which is how this was
   // caught).
   line_x_->forward(rows, stage_rows_.data());
-  to_columns(stage_rows_.data(), stage_columns_a_.data());
+  to_columns_unchecked(grid_, transpose_stage_, forward_send_, forward_sdispls_,
+                       forward_recv_, forward_rdispls_, stage_rows_.data(),
+                       stage_columns_a_.data());
   line_y_->forward(stage_columns_a_.data(), coeff);
 }
 
@@ -310,7 +305,9 @@ void DistributedRealTransform::inverse(const double* coeff, double* rows) const 
   // The exact reverse: y first (the coefficient layout is where y lines are
   // complete), transpose, then x.
   line_y_->inverse(coeff, stage_columns_b_.data());
-  to_rows(stage_columns_b_.data(), stage_rows_.data());
+  to_rows_unchecked(grid_, transpose_stage_, reverse_send_, reverse_sdispls_,
+                    reverse_recv_, reverse_rdispls_, stage_columns_b_.data(),
+                    stage_rows_.data());
   line_x_->inverse(stage_rows_.data(), rows);
 }
 
@@ -329,11 +326,15 @@ void DistributedRealTransform::apply_inverse(const double* rhs, double* out,
   // `local_ny*nx` samples and `local_nx*ny` coefficients, and the only global
   // traffic is the two transposes.
   line_x_->forward(rhs, stage_rows_.data());
-  to_columns(stage_rows_.data(), stage_columns_a_.data());
+  to_columns_unchecked(grid_, transpose_stage_, forward_send_, forward_sdispls_,
+                       forward_recv_, forward_rdispls_, stage_rows_.data(),
+                       stage_columns_a_.data());
   line_y_->forward(stage_columns_a_.data(), stage_columns_b_.data());
   divide_diagonal(stage_columns_b_.data(), mass, scale);
   line_y_->inverse(stage_columns_b_.data(), stage_columns_a_.data());
-  to_rows(stage_columns_a_.data(), stage_rows_.data());
+  to_rows_unchecked(grid_, transpose_stage_, reverse_send_, reverse_sdispls_,
+                    reverse_recv_, reverse_rdispls_, stage_columns_a_.data(),
+                    stage_rows_.data());
   line_x_->inverse(stage_rows_.data(), out);
 }
 

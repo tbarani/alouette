@@ -32,7 +32,6 @@ void scale_copy(const View::const_type& src, const View& dst, double alpha) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("CUDA GMRES normalize", Range(exec, 0, dst.extent(0)),
       KOKKOS_LAMBDA(std::size_t i) { dst(i) = src(i) * alpha; });
-  exec.fence();
 }
 
 void local_projections(const View::const_type& w, const Basis::const_type& basis,
@@ -75,7 +74,6 @@ void subtract_projections(const View& w, const Basis::const_type& basis,
         for (int i = 0; i < count; ++i) v -= dots(i) * basis(i).data[c];
         w(c) = v;
       });
-  exec.fence();
 }
 }  // namespace
 
@@ -178,13 +176,17 @@ int CudaFlexibleGmres::solve(const Action& apply, const Action& precondition,
       throw std::invalid_argument("invalid controls or aliased rhs/solution");
     if (!apply || !precondition) throw std::invalid_argument("missing action");
   });
-  const double controls[4] = {static_cast<double>(p.restart), static_cast<double>(p.max_iter),
-                              p.rtol, p.cgs2 ? 1.0 : 0.0};
-  double lo[4], hi[4];
-  MPI_Allreduce(controls, lo, 4, MPI_DOUBLE, MPI_MIN, s.comm);
-  MPI_Allreduce(controls, hi, 4, MPI_DOUBLE, MPI_MAX, s.comm);
-  if (!std::equal(lo, lo + 4, hi))
-    throw std::invalid_argument("CUDA FGMRES: rank-disagreeing controls");
+  const double packed[8] = {
+      static_cast<double>(p.restart), static_cast<double>(p.max_iter),
+      p.rtol, p.cgs2 ? 1.0 : 0.0,
+      -static_cast<double>(p.restart), -static_cast<double>(p.max_iter),
+      -p.rtol, p.cgs2 ? -1.0 : 0.0};
+  double reduced[8]{};
+  MPI_Allreduce(packed, reduced, 8, MPI_DOUBLE, MPI_MIN, s.comm);
+  for (int i = 0; i < 4; ++i) {
+    if (reduced[i] != -reduced[4 + i])
+      throw std::invalid_argument("CUDA FGMRES: rank-disagreeing controls");
+  }
   core::FlexibleGmresStats tally;
   auto publish = [&](int total) {
     x.copy_from(*s.candidate);

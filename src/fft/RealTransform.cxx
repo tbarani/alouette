@@ -7,12 +7,14 @@
  * \author Tommaso Barani
  */
 #include "alouette/fft/RealTransform.h"
+#include "FftwLock.h"
 
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -158,11 +160,14 @@ struct RealLineTransformImpl {
 
   /// Release the plans, then the buffers.
   ~RealLineTransformImpl() {
-    if (forward_plan != nullptr) {
-      fftw_destroy_plan(forward_plan);
-    }
-    if (inverse_plan != nullptr) {
-      fftw_destroy_plan(inverse_plan);
+    if (forward_plan != nullptr || inverse_plan != nullptr) {
+      std::lock_guard<std::mutex> lock(fftw_planner_mutex());
+      if (forward_plan != nullptr) {
+        fftw_destroy_plan(forward_plan);
+      }
+      if (inverse_plan != nullptr) {
+        fftw_destroy_plan(inverse_plan);
+      }
     }
     if (in != nullptr) {
       fftw_free(in);
@@ -194,9 +199,13 @@ struct RealLineTransformImpl {
     // applies the SAME rank-long kind list to every line of the batch, which is
     // exactly what a per-axis transform needs (a per-line kind list is a
     // different question, and `kind` below is one element for rank 1).
-    fftw_plan plan =
-        fftw_plan_many_r2r(1, nvec, howmany, in, nullptr, istride, idist, out,
-                           nullptr, istride, idist, &kind, FFTW_ESTIMATE);
+    fftw_plan plan = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(fftw_planner_mutex());
+      plan = fftw_plan_many_r2r(1, nvec, howmany, in, nullptr, istride, idist,
+                                out, nullptr, istride, idist, &kind,
+                                FFTW_ESTIMATE);
+    }
     if (plan == nullptr) {
       throw std::runtime_error(
           "RealLineTransform: FFTW refused the plan (n = " + std::to_string(n) +

@@ -292,6 +292,35 @@ void check_storage() {
 #endif
   }
 #ifdef ALOUETTE_HAVE_GPU
+  {
+    constexpr std::size_t kCount = 7 * 5 * 3;
+    Field<double> staged_field("release_staging", 7, 5, 3, FieldResidency::Cuda);
+    {
+      auto edit = staged_field.overwrite_host();
+      std::fill(edit.values().begin(), edit.values().end(), 3.5);
+      edit.commit();
+    }
+    require(alouette::field_storage_bytes().staging == bytes_before.staging + kCount * sizeof(double),
+            "expected staging bytes after host commit");
+    alouette::detail::FieldOps::fill(staged_field, 2.0);
+    require(alouette::field_storage_bytes().staging == bytes_before.staging,
+            "device overwrite did not release host staging");
+    {
+      auto edit = staged_field.edit_host();
+      require(alouette::field_storage_bytes().staging == bytes_before.staging,
+              "edit_host on device-current field populated staging before commit");
+      require(edit.values().front() == 2.0, "edit_host lost device values");
+      edit.values().front() = 5.0;
+      edit.commit();
+    }
+    require(alouette::field_storage_bytes().staging == bytes_before.staging + kCount * sizeof(double),
+            "expected staging bytes after edit_host commit");
+    Field<double> host_src("host_src", 7, 5, 3);
+    std::fill_n(host_src.data(), host_src.size(), 9.0);
+    staged_field.copy_from(host_src);
+    require(alouette::field_storage_bytes().staging == bytes_before.staging,
+            "copy_from host did not release staging on device overwrite");
+  }
   check_shape(1);
   check_staging(1);
   check_device_ops(1);

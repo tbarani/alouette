@@ -46,6 +46,8 @@ struct CudaThermodynamics {
                    const ConstFields& lap, const Fields&) = nullptr;
   /// Optional pointwise flux; null when the family has no flux hook.
   void (*flux)(const void*, const ConstFields&, const ConstFields& grad, Fields&) = nullptr;
+  /// True when device hooks may throw rank-locally on invalid field values.
+  bool can_fail_locally = true;
   /**
    * \brief Query a derived field.
    * \param name Requested derived-field name.

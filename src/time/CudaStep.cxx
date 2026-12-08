@@ -239,7 +239,6 @@ std::pair<double, bool> CudaStep::sum_finite(const Real& field) {
     if (Kokkos::isfinite(value)) sum += value;
     else invalid = 1;
   }, Kokkos::Sum<double>(total), Kokkos::Max<int>(bad));
-  exec.fence();
   return {total, bad != 1};
 }
 
@@ -261,7 +260,6 @@ double CudaStep::gradient_sum(const SpectralGrid& grid, const Spectrum& field, d
     const auto h = spectrum(i);
     sum += weight * 0.5 * kappa * squared(i) * (h.x * h.x + h.y * h.y);
   }, total);
-  exec.fence();
   return total;
 }
 }  // namespace alouette::detail

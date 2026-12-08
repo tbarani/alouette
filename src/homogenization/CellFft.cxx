@@ -73,12 +73,12 @@ FieldResidency CellFft::residency() const noexcept {
 }
 
 void CellFft::forward(const Field<double>& in, Field<std::complex<double>>& out) {
-  if (cuda_) cuda_->forward(in, out);
+  if (cuda_) cuda_->forward_unchecked(in, out);
   else host_->forward(in.data(), out.data());
 }
 
 void CellFft::inverse(const Field<std::complex<double>>& in, Field<double>& out) {
-  if (cuda_) cuda_->inverse(in, out);
+  if (cuda_) cuda_->inverse_unchecked(in, out);
   else host_->inverse(in.data(), out.data());
 }
 

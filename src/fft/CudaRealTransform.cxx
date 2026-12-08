@@ -235,10 +235,7 @@ struct CudaRealTransform::Impl {
     if (grid.size() == 1) {
       x->forward(exec, in, row);
     } else {
-      core::collective_guard(grid.communicator(), "CUDA real x batch", [&] {
-        x->forward(exec, in, row);
-        exec.fence();
-      });
+      x->forward(exec, in, row);
       transpose(false);
     }
     y->forward(exec, grid.size() == 1 ? row : col, out);
@@ -248,10 +245,7 @@ struct CudaRealTransform::Impl {
     if (grid.size() == 1) {
       y->inverse(exec, in, row);
     } else {
-      core::collective_guard(grid.communicator(), "CUDA real inverse y batch", [&] {
-        y->inverse(exec, in, col);
-        exec.fence();
-      });
+      y->inverse(exec, in, col);
       transpose(true);
     }
     x->inverse(exec, row, out);
@@ -320,15 +314,23 @@ void CudaRealTransform::apply_inverse(const Field<double>& rhs, Field<double>& o
       throw std::invalid_argument("zero or nonfinite reference diagonal");
   });
   if (g.size() > 1) {
-    const std::array<double, 2> params{mass, scale};
-    std::array<double, 2> lo{}, hi{};
-    MPI_Allreduce(params.data(), lo.data(), 2, MPI_DOUBLE, MPI_MIN, impl_->comm);
-    MPI_Allreduce(params.data(), hi.data(), 2, MPI_DOUBLE, MPI_MAX, impl_->comm);
-    if (lo != hi) {
+    const std::array<double, 4> params{mass, scale, -mass, -scale};
+    std::array<double, 4> reduced{};
+    MPI_Allreduce(params.data(), reduced.data(), 4, MPI_DOUBLE, MPI_MIN, impl_->comm);
+    if (reduced[0] != -reduced[2] || reduced[1] != -reduced[3]) {
       throw std::invalid_argument(
           "CudaRealTransform::apply_inverse: mass or scale differs across ranks");
     }
   }
+  impl_->reference_inverse(FieldOps::view(rhs, true), FieldOps::view(out, false), mass, scale);
+  impl_->exec.fence();
+  FieldOps::device_written(out);
+}
+
+void CudaRealTransform::apply_inverse_unchecked(const Field<double>& rhs, Field<double>& out,
+                                                double mass, double scale) {
+  FieldOps::check(rhs);
+  FieldOps::check(out);
   impl_->reference_inverse(FieldOps::view(rhs, true), FieldOps::view(out, false), mass, scale);
   impl_->exec.fence();
   FieldOps::device_written(out);

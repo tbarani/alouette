@@ -57,7 +57,6 @@ double FieldOps::sum_squares(const Field<double>& field) {
   Kokkos::parallel_reduce(
       "alouette::FieldOps::sum_squares", Range(exec, 0, field.size()),
       KOKKOS_LAMBDA(std::size_t i, double& sum) { sum += src(i) * src(i); }, result);
-  exec.fence();
   return result;
 }
 
@@ -87,7 +86,6 @@ double FieldOps::dot(const Field<double>& x, const Field<double>& y) {
   Kokkos::parallel_reduce(
       "alouette::FieldOps::dot", Range(exec, 0, x.size()),
       KOKKOS_LAMBDA(std::size_t i, double& sum) { sum += a(i) * b(i); }, result);
-  exec.fence();
   return result;
 }
 

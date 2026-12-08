@@ -24,13 +24,71 @@
 #include <complex>
 #include <cstddef>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace alouette {
+namespace detail {
+namespace {
+
+struct AbmSourceCacheEntry {
+  double time = 0.0;
+  bool populated = false;
+  std::vector<Field<std::complex<double>>> hat;
+};
+
+struct AbmSourceCacheState {
+  std::mutex mutex;
+  std::unordered_map<const StabilizedSemiImplicit*, AbmSourceCacheEntry> entries;
+};
+
+AbmSourceCacheState& abm_source_cache_state() {
+  static AbmSourceCacheState state;
+  return state;
+}
+
+thread_local const StabilizedSemiImplicit* tls_source_cache_solver = nullptr;
+thread_local double tls_source_cache_time = 0.0;
+
+}  // namespace
+
+/**
+ * \brief Activate per-solver ABM corrector source caching for stage-end time `t`.
+ * \param solver Solver instance entering its corrector loop.
+ * \param t Stage-end physical time at which the source is cached.
+ */
+void begin_abm_source_cache(const StabilizedSemiImplicit* solver, double t) {
+  auto& state = abm_source_cache_state();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  auto& entry = state.entries[solver];
+  entry.time = t;
+  entry.populated = false;
+  tls_source_cache_solver = solver;
+  tls_source_cache_time = t;
+}
+
+/// \brief Deactivate the thread-local ABM corrector source cache scope.
+void end_abm_source_cache() noexcept {
+  tls_source_cache_solver = nullptr;
+}
+
+/**
+ * \brief Release any ABM source cache owned by `solver` on destruction.
+ * \param solver Solver instance being destroyed.
+ */
+void erase_abm_source_cache(const StabilizedSemiImplicit* solver) noexcept {
+  auto& state = abm_source_cache_state();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.entries.erase(solver);
+}
+
+}  // namespace detail
+
 namespace {
 
 void validate_step_args(void* mpi_comm, bool distributed_cuda,
@@ -385,7 +443,9 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   }
 }
 
-StabilizedSemiImplicit::~StabilizedSemiImplicit() = default;
+StabilizedSemiImplicit::~StabilizedSemiImplicit() {
+  detail::erase_abm_source_cache(this);
+}
 
 SolverWorkload StabilizedSemiImplicit::workload_report() const {
   SolverWorkload report;
@@ -509,29 +569,38 @@ void StabilizedSemiImplicit::apply_dealias(
 void StabilizedSemiImplicit::step() {
   const int nsub = (substeps_ > 0) ? substeps_ : 1;
   const double h = dt_ / static_cast<double>(nsub);
-  if (nsub > 1 && fft_kind() == FftKind::R2C) {
+  if (nsub > 1) {
     // Hoist state FFTs out of the substep loop on R2C so intermediate substeps
     // evolve uhat_ directly without round-tripping through u_. Keep C2C
     // unhoisted so byte-stable MONO-1 schedules (FftKind::C2C under
-    // ALOUETTE_MONOTONE_STRICT=1) preserve exact FNV1a roundoff.
+    // ALOUETTE_MONOTONE_STRICT=1) preserve exact FNV1a roundoff, while still
+    // hoisting step-argument validation out of the substep loop.
     validate_step_args(mpi_comm_, distributed_cuda_, u_, h,
                        time_ + static_cast<double>(nsub - 1) * h);
-    forward_state();
-    for (int s = 0; s < nsub; ++s) {
-      const double t = time_ + static_cast<double>(s) * h;
-      compute_nhat(t);
-      apply_update(h, t);
+    if (fft_kind() == FftKind::R2C) {
+      forward_state();
+      for (int s = 0; s < nsub; ++s) {
+        const double t = time_ + static_cast<double>(s) * h;
+        compute_nhat(t);
+        apply_update(h, t);
+      }
+      inverse_state();
+    } else {
+      for (int s = 0; s < nsub; ++s) {
+        const double t = time_ + static_cast<double>(s) * h;
+        forward_state();
+        compute_nhat(t);
+        apply_update(h, t);
+        inverse_state();
+      }
     }
-    inverse_state();
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) Kokkos::Cuda().fence();
 #endif
     time_ += dt_;
     return;
   }
-  for (int s = 0; s < nsub; ++s) {
-    advance(h, time_ + static_cast<double>(s) * h);
-  }
+  advance(h, time_);
   time_ += dt_;
 }
 
@@ -571,7 +640,7 @@ void StabilizedSemiImplicit::forward_state() {
 void StabilizedSemiImplicit::forward(const Field<double>& in, Spectrum& out) const {
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_->fft.forward(in, out);
+    cuda_->fft.forward_unchecked(in, out);
     return;
   }
 #endif
@@ -581,7 +650,7 @@ void StabilizedSemiImplicit::forward(const Field<double>& in, Spectrum& out) con
 void StabilizedSemiImplicit::inverse(const Spectrum& in, Field<double>& out) const {
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_->fft.inverse(in, out);
+    cuda_->fft.inverse_unchecked(in, out);
     return;
   }
 #endif
@@ -682,13 +751,18 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // two-argument one, so both paths are the same code for every existing model.
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
-    cuda_guard("CUDA nonlinear density", [&] {
+    auto eval_density = [&] {
       if (need_derivs_)
         cuda_->model.density3(cuda_->model.parameters.get(), cuda_->band, derivs_.grad,
-                             derivs_.lap, cuda_->density);
+                              derivs_.lap, cuda_->density);
       else
         cuda_->model.density(cuda_->model.parameters.get(), cuda_->band, cuda_->density);
-    });
+    };
+    if (cuda_->model.can_fail_locally) {
+      cuda_guard("CUDA nonlinear density", eval_density);
+    } else {
+      eval_density();
+    }
   } else
 #endif
   if (need_derivs_) {
@@ -727,11 +801,16 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     Fields J = flux_view();
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
-      cuda_guard("CUDA flux density", [&] {
+      auto eval_flux = [&] {
         if (cuda_->model.flux == nullptr)
           throw std::logic_error("CUDA model declares has_flux but has no device flux hook");
         cuda_->model.flux(cuda_->model.parameters.get(), cuda_->band, derivs_.grad, J);
-      });
+      };
+      if (cuda_->model.can_fail_locally) {
+        cuda_guard("CUDA flux density", eval_flux);
+      } else {
+        eval_flux();
+      }
     } else
 #endif
     model_->flux_density(ubl_view(), derivs_, J);
@@ -782,26 +861,79 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   }
 
   if (model_->has_source()) {
-    for (int a = 0; a < nf; ++a) {
+    detail::AbmSourceCacheEntry* cache_entry = nullptr;
+    if (detail::tls_source_cache_solver == this &&
+        detail::tls_source_cache_time == t) {
+      auto& state = detail::abm_source_cache_state();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      auto it = state.entries.find(this);
+      if (it != state.entries.end()) {
+        cache_entry = &it->second;
+      }
+    }
+    const bool use_cached = cache_entry != nullptr && cache_entry->populated;
+    if (use_cached) {
+      for (int a = 0; a < nf; ++a) {
+        const Field<std::complex<double>>& sh = cache_entry->hat[static_cast<std::size_t>(a)];
 #ifdef ALOUETTE_HAVE_GPU
-      if (cuda_) {
-        cuda_guard("CUDA source", [&] {
-          cuda_->model.source(cuda_->model.parameters.get(), a, grid_, t, src_[a]);
-        });
-      } else
+        if (cuda_) {
+          detail::CudaStep::add(nhat_[a], sh);
+          continue;
+        }
 #endif
+        Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
+          nhat_[a].host(ijk.i, ijk.j, ijk.k) += sh.host(ijk.i, ijk.j, ijk.k);
+        });
+      }
+      return;
+    }
+
+    if (cache_entry != nullptr && cache_entry->hat.empty()) {
+      const auto residency = uhat_[0].residency();
+      cache_entry->hat.reserve(static_cast<std::size_t>(nf));
+      for (int a = 0; a < nf; ++a) {
+        cache_entry->hat.emplace_back("abm_src_hat_" + std::to_string(a), nx, ny, nz, residency);
+      }
+    }
+
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_) {
+      auto eval_sources = [&] {
+        for (int a = 0; a < nf; ++a) {
+          cuda_->model.source(cuda_->model.parameters.get(), a, grid_, t, src_[a]);
+        }
+      };
+      if (cuda_->model.can_fail_locally) {
+        cuda_guard("CUDA source", eval_sources);
+      } else {
+        eval_sources();
+      }
+      for (int a = 0; a < nf; ++a) {
+        forward(src_[a], *work_hat_);
+        if (cache_entry != nullptr) {
+          cache_entry->hat[static_cast<std::size_t>(a)].copy_from(*work_hat_);
+        }
+        detail::CudaStep::add(nhat_[a], *work_hat_);
+      }
+      if (cache_entry != nullptr) {
+        cache_entry->populated = true;
+      }
+      return;
+    }
+#endif
+    for (int a = 0; a < nf; ++a) {
       model_->source(a, grid_, t, src_[a]);
       forward(src_[a], *work_hat_);
       const Field<std::complex<double>>& sh = *work_hat_;
-#ifdef ALOUETTE_HAVE_GPU
-      if (cuda_) {
-        detail::CudaStep::add(nhat_[a], sh);
-        continue;
+      if (cache_entry != nullptr) {
+        cache_entry->hat[static_cast<std::size_t>(a)].copy_from(sh);
       }
-#endif
       Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
         nhat_[a].host(ijk.i, ijk.j, ijk.k) += sh.host(ijk.i, ijk.j, ijk.k);
       });
+    }
+    if (cache_entry != nullptr) {
+      cache_entry->populated = true;
     }
   }
 }
@@ -893,7 +1025,9 @@ double StabilizedSemiImplicit::lyapunov() const {
   // the solver's: the default path resolves to exactly Runtime::mpi_comm(),
   // while a serial micro handle (MPI_COMM_SELF) reduces over itself and never
   // touches the macro communicator.
-  cuda_guard("CUDA Lyapunov buffers", [&] { ensure_lyapunov_scratch(); });
+  if (!lyap_bulk_ || !lyap_hat_) {
+    cuda_guard("CUDA Lyapunov buffers", [&] { ensure_lyapunov_scratch(); });
+  }
 
   // Reinterpreting because this is the documented void* <-> MPI_Comm boundary
   MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
@@ -910,9 +1044,7 @@ double StabilizedSemiImplicit::lyapunov() const {
       const auto kappa = cuda_->model.kappa[a];
       if (kappa == 0.0) continue;
       forward(u_[a], *lyap_hat_);
-      cuda_guard("CUDA Lyapunov gradient", [&] {
-        local_grad += cuda_->gradient_sum(grid_, *lyap_hat_, kappa);
-      });
+      local_grad += cuda_->gradient_sum(grid_, *lyap_hat_, kappa);
     }
   } else
 #endif
@@ -1008,26 +1140,35 @@ void StabilizedSemiImplicit::host_lyapunov_sums(double& local_bulk, double& loca
 StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
   double sum = 0.0;
   bool finite = true;
-  core::collective_guard(mpi_comm_, "state diagnostics", [&] {
+  bool ok = true;
+  std::string message;
+  try {
     const auto& state = field(a);
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
       const auto local = detail::CudaStep::sum_finite(state);
       sum = local.first;
       finite = local.second;
-      return;
-    }
+    } else
 #endif
-    const auto* values = state.data();
-    for (std::size_t i = 0; i < state.size(); ++i) {
-      if (std::isfinite(values[i])) sum += values[i];
-      else finite = false;
+    {
+      const auto* values = state.data();
+      for (std::size_t i = 0; i < state.size(); ++i) {
+        if (std::isfinite(values[i])) sum += values[i];
+        else finite = false;
+      }
     }
-  });
-  const double local[] = {sum, finite ? 0.0 : 1.0};
-  double global[2]{};
+  } catch (const std::exception& error) {
+    ok = false;
+    message = std::string("state diagnostics: ") + error.what();
+  }
+  const double local[] = {ok ? sum : 0.0, finite ? 0.0 : 1.0, ok ? 0.0 : 1.0};
+  double global[3]{};
   // Sanctioned opaque MPI boundary, consistent with lyapunov().
-  MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_SUM, core::to_mpi_comm(mpi_comm_));
+  MPI_Allreduce(local, global, 3, MPI_DOUBLE, MPI_SUM, core::to_mpi_comm(mpi_comm_));
+  if (global[2] != 0.0) {
+    throw std::runtime_error(core::collective_failure(ok, message, mpi_comm_));
+  }
   finite = global[1] == 0.0;
   return {finite ? global[0] * (grid_.dx * grid_.dy * grid_.dz)
                  : std::numeric_limits<double>::quiet_NaN(), finite};
@@ -1151,8 +1292,9 @@ CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     cuda_guard("CUDA restart candidates", [&] {
       candidates.reserve(u_.size());
       for (std::size_t a = 0; a < u_.size(); ++a) {
-        candidates.emplace_back("u_" + std::to_string(a), lnx(), lny(), lnz(), FieldResidency::Cuda);
-        candidates.back().copy_from(staging[a]);
+        candidates.emplace_back("u_" + std::to_string(a), lnx(), lny(), lnz(),
+                                FieldResidency::Cuda);
+        candidates.back().copy_from(host_fields[a]);
       }
       recorded = info;
       recorded_path = path;

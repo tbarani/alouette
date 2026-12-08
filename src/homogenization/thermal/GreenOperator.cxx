@@ -247,7 +247,6 @@ void GreenOperator::apply_operator(
         }
         out(i) = z;
       });
-      exec.fence();
       FieldOps::device_written(eps_corr_hat[a]);
     }
     return;

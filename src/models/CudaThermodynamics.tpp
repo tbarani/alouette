@@ -73,7 +73,6 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
             nonlinear(i) = {conserved ? -m * k : 1.0, 0.0};
           });
         }
-        exec.fence();
         FieldOps::device_written(l);
         FieldOps::device_written(p);
       },
@@ -95,7 +94,6 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           Pointwise::rhs(values, result);
           for (int a = 0; a < n; ++a) rhs[a](i) = result[a];
         });
-        exec.fence();
         for (const auto& field : out) FieldOps::device_written(field.get());
       },
       [](const void*, const ConstFields& u, Field<double>& out) {
@@ -111,7 +109,6 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           for (int a = 0; a < n; ++a) values[a] = in[a](i);
           bulk(i) = Pointwise::bulk(values);
         });
-        exec.fence();
         FieldOps::device_written(out);
       },
       nullptr,
@@ -164,7 +161,6 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           Pointwise::rhs3(values, grad_values, lap_values, result, dim);
           for (int a = 0; a < n; ++a) rhs[a](i) = result[a];
         });
-        exec.fence();
         for (const auto& field : out) FieldOps::device_written(field.get());
       };
     }
@@ -203,7 +199,6 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           Pointwise::flux(values, grad_values, flux_values, dim);
           for (int b = 0; b < n * dim; ++b) out_views[b](i) = flux_values[b];
         });
-        exec.fence();
         for (const auto& field : J) FieldOps::device_written(field.get());
       };
     }
@@ -223,7 +218,6 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           for (int a = 0; a < n; ++a) values[a] = in[a](i);
           output(i) = Pointwise::mu(values);
         });
-        exec.fence();
         FieldOps::device_written(out);
         return true;
       };
@@ -249,10 +243,10 @@ const CudaThermodynamics& CudaThermodynamics::bind() {
           const auto z = (oz + static_cast<int>(i / nx / ny)) * dz;
           output(i) = Pointwise::source(a, x, y, z, t);
         });
-        exec.fence();
         FieldOps::device_written(out);
       };
     }
+    bound.can_fail_locally = false;
     return bound;
   }();
   return ops;

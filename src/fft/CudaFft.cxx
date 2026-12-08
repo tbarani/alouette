@@ -49,6 +49,18 @@ bool has_cuda_mpi() {
   return false;
 #endif
 }
+
+void embed_real(const Kokkos::Cuda& exec, const Real::const_type& input,
+                const Complex& scratch, std::size_t count) {
+  Kokkos::parallel_for("cuda_fft_embed", Range(exec, 0, count),
+                       KOKKOS_LAMBDA(std::size_t i) { scratch(i) = {input(i), 0.0}; });
+}
+
+void extract_real(const Kokkos::Cuda& exec, const Complex::const_type& inverse,
+                  const Real& output, std::size_t count) {
+  Kokkos::parallel_for("cuda_fft_extract", Range(exec, 0, count),
+                       KOKKOS_LAMBDA(std::size_t i) { output(i) = inverse(i).x; });
+}
 }  // namespace
 
 struct CudaFft::Impl {
@@ -77,6 +89,60 @@ struct CudaFft::Impl {
   void preflight(const char* action, Fn&& local) const {
     if (distributed_comm) core::collective_guard(distributed_comm, action, std::forward<Fn>(local));
     else local();
+  }
+
+  void run_forward(const Field<double>& in, Field<std::complex<double>>& out,
+                   const std::array<int, 3>& real_shape,
+                   const std::array<int, 3>& spectral_shape, bool guarded) {
+    using Access = detail::FieldOps;
+    decltype(Access::view(out, false)) output;
+    auto prepare = [&] {
+      if (in.shape3() != real_shape || out.shape3() != spectral_shape)
+        throw std::invalid_argument("CudaFft::forward: field shapes do not match plan");
+      Access::check(in);
+      Access::check(out);
+      const Real::const_type input = Access::view(in, true);
+      output = Access::view(out, false);
+      if (r2c) Kokkos::deep_copy(exec, real_scratch, input);
+      else embed_real(exec, input, spectral_scratch, in.size());
+    };
+    if (guarded) preflight("CUDA FFT forward buffers", prepare);
+    else prepare();
+    if (r2c) {
+      r2c->forward(real_scratch.data(), output.data(), workspace.data());
+    } else {
+      c2c->forward(spectral_scratch.data(), output.data(), workspace.data());
+    }
+    Access::device_written(out);
+  }
+
+  void run_inverse(const Field<std::complex<double>>& in, Field<double>& out,
+                   const std::array<int, 3>& real_shape,
+                   const std::array<int, 3>& spectral_shape, bool guarded) {
+    using Access = detail::FieldOps;
+    decltype(Access::view(out, false)) output;
+    const auto scratch = spectral_scratch;
+    auto prepare = [&] {
+      if (in.shape3() != spectral_shape || out.shape3() != real_shape)
+        throw std::invalid_argument("CudaFft::inverse: field shapes do not match plan");
+      Access::check(in);
+      Access::check(out);
+      const Complex::const_type input = Access::view(in, true);
+      output = Access::view(out, false);
+      Kokkos::deep_copy(exec, scratch, input);
+    };
+    if (guarded) preflight("CUDA FFT inverse buffers", prepare);
+    else prepare();
+    if (r2c) {
+      r2c->backward(scratch.data(), output.data(), workspace.data(),
+                    heffte::scale::full);
+    } else {
+      const auto inverse = inverse_scratch;
+      c2c->backward(scratch.data(), inverse.data(), workspace.data(),
+                    heffte::scale::full);
+      extract_real(exec, inverse, output, out.size());
+    }
+    Access::device_written(out);
   }
 
   Kokkos::Cuda exec;
@@ -156,29 +222,7 @@ std::size_t CudaFft::workspace_bytes() const noexcept {
 void CudaFft::forward(const Field<double>& in, Field<std::complex<double>>& out) {
 #ifdef ALOUETTE_HAVE_GPU
   if (!impl_) throw std::logic_error("CudaFft: moved-from object");
-  using Access = detail::FieldOps;
-  decltype(Access::view(out, false)) output;
-  const auto& exec = impl_->exec;
-  impl_->preflight("CUDA FFT forward buffers", [&] {
-    if (in.shape3() != real_shape_ || out.shape3() != spectral_shape_)
-      throw std::invalid_argument("CudaFft::forward: field shapes do not match plan");
-    Access::check(in);
-    Access::check(out);
-    const Real::const_type input = Access::view(in, true);
-    output = Access::view(out, false);
-    if (impl_->r2c) Kokkos::deep_copy(exec, impl_->real_scratch, input);
-    else {
-      const auto scratch = impl_->spectral_scratch;
-      Kokkos::parallel_for("cuda_fft_embed", Range(exec, 0, in.size()),
-                           KOKKOS_LAMBDA(std::size_t i) { scratch(i) = {input(i), 0.0}; });
-    }
-  });
-  if (impl_->r2c) {
-    impl_->r2c->forward(impl_->real_scratch.data(), output.data(), impl_->workspace.data());
-  } else {
-    impl_->c2c->forward(impl_->spectral_scratch.data(), output.data(), impl_->workspace.data());
-  }
-  Access::device_written(out);
+  impl_->run_forward(in, out, real_shape_, spectral_shape_, true);
 #else
   (void)in;
   (void)out;
@@ -189,30 +233,29 @@ void CudaFft::forward(const Field<double>& in, Field<std::complex<double>>& out)
 void CudaFft::inverse(const Field<std::complex<double>>& in, Field<double>& out) {
 #ifdef ALOUETTE_HAVE_GPU
   if (!impl_) throw std::logic_error("CudaFft: moved-from object");
-  using Access = detail::FieldOps;
-  decltype(Access::view(out, false)) output;
-  const auto& exec = impl_->exec;
-  const auto scratch = impl_->spectral_scratch;
-  impl_->preflight("CUDA FFT inverse buffers", [&] {
-    if (in.shape3() != spectral_shape_ || out.shape3() != real_shape_)
-      throw std::invalid_argument("CudaFft::inverse: field shapes do not match plan");
-    Access::check(in);
-    Access::check(out);
-    const Complex::const_type input = Access::view(in, true);
-    output = Access::view(out, false);
-    Kokkos::deep_copy(exec, scratch, input);
-  });
-  if (impl_->r2c) {
-    impl_->r2c->backward(scratch.data(), output.data(), impl_->workspace.data(),
-                         heffte::scale::full);
-  } else {
-    const auto inverse = impl_->inverse_scratch;
-    impl_->c2c->backward(scratch.data(), inverse.data(), impl_->workspace.data(),
-                         heffte::scale::full);
-    Kokkos::parallel_for("cuda_fft_extract", Range(exec, 0, out.size()),
-                         KOKKOS_LAMBDA(std::size_t i) { output(i) = inverse(i).x; });
-  }
-  Access::device_written(out);
+  impl_->run_inverse(in, out, real_shape_, spectral_shape_, true);
+#else
+  (void)in;
+  (void)out;
+  throw std::logic_error("CudaFft: CUDA capability unavailable");
+#endif
+}
+
+void CudaFft::forward_unchecked(const Field<double>& in, Field<std::complex<double>>& out) {
+#ifdef ALOUETTE_HAVE_GPU
+  if (!impl_) throw std::logic_error("CudaFft: moved-from object");
+  impl_->run_forward(in, out, real_shape_, spectral_shape_, false);
+#else
+  (void)in;
+  (void)out;
+  throw std::logic_error("CudaFft: CUDA capability unavailable");
+#endif
+}
+
+void CudaFft::inverse_unchecked(const Field<std::complex<double>>& in, Field<double>& out) {
+#ifdef ALOUETTE_HAVE_GPU
+  if (!impl_) throw std::logic_error("CudaFft: moved-from object");
+  impl_->run_inverse(in, out, real_shape_, spectral_shape_, false);
 #else
   (void)in;
   (void)out;

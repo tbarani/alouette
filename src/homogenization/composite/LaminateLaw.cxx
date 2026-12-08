@@ -593,7 +593,6 @@ void LaminateLaw::stress(const std::vector<Field<double>>& strain,
         s[a](i) = value;
       }
     });
-    exec.fence();
     for (auto& out : sigma) FieldOps::device_written(out);
     return;
   }

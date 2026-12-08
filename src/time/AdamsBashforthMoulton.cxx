@@ -19,7 +19,27 @@
 
 namespace alouette {
 
+namespace detail {
+/// \cond INTERNAL
+void begin_abm_source_cache(const StabilizedSemiImplicit* solver, double t);
+void end_abm_source_cache() noexcept;
+/// \endcond
+}  // namespace detail
+
 namespace {
+
+struct SourceCacheGuard {
+  bool active = false;
+  SourceCacheGuard(bool enable, const StabilizedSemiImplicit* solver, double t)
+      : active(enable) {
+    if (active) detail::begin_abm_source_cache(solver, t);
+  }
+  ~SourceCacheGuard() {
+    if (active) detail::end_abm_source_cache();
+  }
+  SourceCacheGuard(const SourceCacheGuard&) = delete;
+  SourceCacheGuard& operator=(const SourceCacheGuard&) = delete;
+};
 
 // Standard Adams-Bashforth (predictor) weights, zero-padded. Row k is the
 // k-th order scheme; entry 0 multiplies Nhat^n, entry i multiplies Nhat^{n-i}.
@@ -177,35 +197,32 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     // Device-resident ABM: same order caps, history invalidation, stage-end
     // source and restart policy as the Host path below. Every operation copies
     // into pre-allocated spectral Fields; no host vector crosses a kernel.
-    cuda_guard("CUDA ABM predictor", [&] {
-      for (int a = 0; a < nf; ++a)
-        detail::CudaStep::copy_spectrum(uhat_[a], un_[a]);
+    for (int a = 0; a < nf; ++a)
+      detail::CudaStep::copy_spectrum(uhat_[a], un_[a]);
 
-      for (int a = 0; a < nf; ++a) {
-        const int order = std::min(hist_len_, pred_order_ - 1);
-        detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
-                                      hist_[a].data(), order + 1, kBeta[order], h);
-      }
+    for (int a = 0; a < nf; ++a) {
+      const int order = std::min(hist_len_, pred_order_ - 1);
+      detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                                    hist_[a].data(), order + 1, kBeta[order], h);
+    }
 
-      const int cap = kMaxOrder - 1;
-      if (hist_len_ < cap) ++hist_len_;
-      for (int a = 0; a < nf; ++a) {
-        for (int i = hist_len_ - 1; i > 0; --i)
-          detail::CudaStep::copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
-                                          hist_[a][static_cast<std::size_t>(i)]);
-        detail::CudaStep::copy_spectrum(nhat_[a], hist_[a][0]);
-      }
-    });
+    const int cap = kMaxOrder - 1;
+    if (hist_len_ < cap) ++hist_len_;
+    for (int a = 0; a < nf; ++a) {
+      for (int i = hist_len_ - 1; i > 0; --i)
+        detail::CudaStep::copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
+                                        hist_[a][static_cast<std::size_t>(i)]);
+      detail::CudaStep::copy_spectrum(nhat_[a], hist_[a][0]);
+    }
 
+    SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->has_source(), this, t + h);
     for (int it = 0; it < corr_steps_; ++it) {
       compute_nhat(t + h);
-      cuda_guard("CUDA ABM corrector", [&] {
-        const int order = std::min(1 + hist_len_, corr_order_);
-        for (int a = 0; a < nf; ++a) {
-          detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
-                                        hist_[a].data(), order, kAlpha[order - 1], h);
-        }
-      });
+      const int order = std::min(1 + hist_len_, corr_order_);
+      for (int a = 0; a < nf; ++a) {
+        detail::CudaStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                                      hist_[a].data(), order, kAlpha[order - 1], h);
+      }
     }
     return;
   }
@@ -272,6 +289,7 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   // re-apply the update from u^n with the AM weights. The source is evaluated
   // at the stage END t + h -- NOT at time_ + h, which coincides with it only
   // during the first substep of a step() (audit F06).
+  SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->has_source(), this, t + h);
   for (int it = 0; it < corr_steps_; ++it) {
     compute_nhat(t + h);
 

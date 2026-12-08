@@ -158,36 +158,26 @@ struct FaceConductance {
 };
 #endif
 
-/**
- * \brief The global mean currents `<J_i> = <lambda_face_i * eps_i>`.
- *
- * The elementwise product and the reduction are delegated to
- * `core::cell::global_mean_product`, which keeps the original serial loop
- * (k, then j, then i) and one `MPI_Allreduce` per axis: house rule 8 forbids
- * per-rank sums, and a `Runtime::for_each_3d` (a Kokkos parallel loop on an
- * OpenMP host build) would race on the accumulator. The wrapper itself keeps
- * its MPI_Comm signature and its 3-component shape for the two call sites.
- *
- * \param lambda_face Per-axis face conductances (local slab).
- * \param eps         Per-axis iterate (local slab, same shape).
- * \param d           Number of axes (2 or 3).
- * \param ntot        Global cell count `Nx*Ny*Nz`, as a double.
- * \param comm        The communicator to reduce over.
- * \return `<J_0>, <J_1>, <J_2>`; entries at or beyond `d` are 0.
- */
-std::array<double, 3> global_mean_currents(
-    const std::vector<Field<double>>& lambda_face,
-    const std::vector<Field<double>>& eps, int d, double ntot, MPI_Comm comm) {
-  std::array<double, 3> out{0.0, 0.0, 0.0};
-  // The sanctioned MPI_Comm <-> void* boundary, in reverse (CellSupport.h):
-  // the helper owns the reduction, this wrapper only adapts the call.
-  void* const opaque_comm = core::from_mpi_comm(comm);
+void local_host_current_sums(const std::vector<Field<double>>& lambda_face,
+                             const std::vector<Field<double>>& eps, int d,
+                             double* out) {
   for (int a = 0; a < d; ++a) {
     const std::size_t au = static_cast<std::size_t>(a);
-    out[au] = alouette::core::cell::global_mean_product(
-        lambda_face[au], eps[au], opaque_comm, ntot);
+    const Field<double>& lf = lambda_face[au];
+    const Field<double>& ep = eps[au];
+    const int nx = lf.extent(0);
+    const int ny = lf.extent(1);
+    const int nz = lf.extent(2);
+    double sum = 0.0;
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          sum += lf.host(i, j, k) * ep.host(i, j, k);
+        }
+      }
+    }
+    out[a] = sum;
   }
-  return out;
 }
 
 /**
@@ -368,8 +358,10 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   if (lambda_voxels.residency() == FieldResidency::Host) {
     mm = alouette::core::cell::global_minmax(lambda_voxels, mpi_comm_);
   } else {
-    MPI_Allreduce(MPI_IN_PLACE, mm.data(), 1, MPI_DOUBLE, MPI_MIN, comm);
-    MPI_Allreduce(MPI_IN_PLACE, mm.data() + 1, 1, MPI_DOUBLE, MPI_MAX, comm);
+    double packed[2] = {mm[0], -mm[1]};
+    MPI_Allreduce(MPI_IN_PLACE, packed, 2, MPI_DOUBLE, MPI_MIN, comm);
+    mm[0] = packed[0];
+    mm[1] = -packed[1];
   }
   if (std::isnan(lambda_ref)) {
     lambda0_ = 0.5 * (mm[0] + mm[1]);
@@ -395,9 +387,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // rather than silently haloed incompletely.
   int offset[3] = {low[0], low[1], low[2]};
   int offset_max[3] = {0, 0, 0};
-  for (int a = 0; a < 3; ++a) {
-    MPI_Allreduce(&offset[a], &offset_max[a], 1, MPI_INT, MPI_MAX, comm);
-  }
+  MPI_Allreduce(offset, offset_max, 3, MPI_INT, MPI_MAX, comm);
   int n_split_axes = 0;
   for (int a = 0; a < d_; ++a) {
     if (offset_max[a] > 0) {
@@ -516,6 +506,13 @@ void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
   applied_j_ = loaded_axis;
   E_ = E;
 
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    core::collective_guard(mpi_comm_, "ThermalCell::set_applied_gradient", [&] {
+      for (int a = 0; a < d_; ++a) FieldOps::check(eps_[a]);
+    });
+  }
+#endif
   // Reset the iterate to eps = E, and re-establish the invariant
   // eps_hat = FFT(eps) with the d forward transforms: write the component
   // first, then transform it.
@@ -556,6 +553,13 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
 
+#ifdef ALOUETTE_HAVE_GPU
+  if (fft_->residency() == FieldResidency::Cuda) {
+    core::collective_guard(mpi_comm_, "ThermalCell::solve", [&] {
+      for (int a = 0; a < d_; ++a) FieldOps::check(eps_[a]);
+    });
+  }
+#endif
   // The iterate is writable through gradient(int): a caller that perturbed it
   // (the checks' noisy initial condition) leaves eps_hat_ stale -- it is still
   // the transform of the PRE-perturbation iterate, and the first monitor
@@ -575,13 +579,29 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     // CURRENT iterate; the residual symbols live in the GreenOperator, so the
     // monitor is independent of the operator kind. The local sums are serial
     // loops and every reduction is global (house rule 8).
-    const double local_r2 = green_op_->residual_norm2_local(eps_hat_, P_hat_);
-    double r2 = 0.0;
-    MPI_Allreduce(&local_r2, &r2, 1, MPI_DOUBLE, MPI_SUM, comm);
+    double packed[4] = {0.0, 0.0, 0.0, 0.0};
+    packed[0] = green_op_->residual_norm2_local(eps_hat_, P_hat_);
+#ifdef ALOUETTE_HAVE_GPU
+    if (fft_->residency() == FieldResidency::Cuda) {
+      for (int a = 0; a < d_; ++a) {
+        const auto l = FieldOps::view(lambda_face_[a], true);
+        const auto e = FieldOps::view(eps_[a], true);
+        Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
+                                CurrentSum{l, e}, packed[1 + a]);
+      }
+    } else
+#endif
+    {
+      local_host_current_sums(lambda_face_, eps_, d_, packed + 1);
+    }
+    MPI_Allreduce(MPI_IN_PLACE, packed, 1 + d_, MPI_DOUBLE, MPI_SUM, comm);
+    const double r2 = packed[0];
 
-    const auto jmean = mean_currents();
-    for (int a = 0; a < 3; ++a) {
-      mean_current_[a] = jmean[a];
+    for (int a = 0; a < d_; ++a) {
+      mean_current_[static_cast<std::size_t>(a)] = packed[1 + a] / ntot;
+    }
+    for (int a = d_; a < 3; ++a) {
+      mean_current_[static_cast<std::size_t>(a)] = 0.0;
     }
 
     double jnorm2 = 0.0;
@@ -834,7 +854,6 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
     const bool split = a == split_axis_;
     Kokkos::parallel_for("thermal face conductivity", Range(exec, 0, src.size()),
                          FaceConductance{src, ghost, dst, stride, extent, split, rule});
-    exec.fence();
     FieldOps::device_written(lambda_face_[a]);
   }
 #else
@@ -861,7 +880,6 @@ void ThermalCell::assemble_polarisation() {
       const Kokkos::Cuda exec;
       Kokkos::parallel_for("thermal polarization", Range(exec, 0, dst.size()),
                            ThermalPolarization{conductivity, gradient, dst, reference});
-      exec.fence();
       FieldOps::device_written(p);
       continue;
     }
@@ -936,21 +954,25 @@ std::array<double, 3> ThermalCell::mean_currents() const {
   MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
   const double ntot = static_cast<double>(Nx_) * static_cast<double>(Ny_) *
                       static_cast<double>(Nz_);
+  std::array<double, 3> sum{};
 #ifdef ALOUETTE_HAVE_GPU
   if (fft_->residency() == FieldResidency::Cuda) {
-    std::array<double, 3> sum{};
     for (int a = 0; a < d_; ++a) {
       const auto l = FieldOps::view(lambda_face_[a], true);
       const auto e = FieldOps::view(eps_[a], true);
       Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
                               CurrentSum{l, e}, sum[a]);
     }
-    MPI_Allreduce(MPI_IN_PLACE, sum.data(), d_, MPI_DOUBLE, MPI_SUM, comm);
-    for (auto& s : sum) s /= ntot;
-    return sum;
-  }
+  } else
 #endif
-  return global_mean_currents(lambda_face_, eps_, d_, ntot, comm);
+  {
+    local_host_current_sums(lambda_face_, eps_, d_, sum.data());
+  }
+  MPI_Allreduce(MPI_IN_PLACE, sum.data(), d_, MPI_DOUBLE, MPI_SUM, comm);
+  for (int a = 0; a < d_; ++a) {
+    sum[static_cast<std::size_t>(a)] /= ntot;
+  }
+  return sum;
 }
 
 }  // namespace thermal

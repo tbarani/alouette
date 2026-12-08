@@ -53,6 +53,20 @@ class CudaFft {
    */
   void inverse(const Field<std::complex<double>>& in, Field<double>& out);
 
+  /**
+   * \brief Compute an unnormalized forward transform on pre-validated buffers.
+   * \param in Real CUDA field of shape real_shape().
+   * \param out Complex CUDA field of shape spectral_shape().
+   */
+  void forward_unchecked(const Field<double>& in, Field<std::complex<double>>& out);
+
+  /**
+   * \brief Compute the 1/N-normalized inverse on pre-validated buffers.
+   * \param in Complex CUDA field of shape spectral_shape().
+   * \param out Real CUDA field of shape real_shape().
+   */
+  void inverse_unchecked(const Field<std::complex<double>>& in, Field<double>& out);
+
  private:
   struct Impl;
   std::array<int, 3> real_shape_;

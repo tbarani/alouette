@@ -409,7 +409,6 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
         const auto v = in(i);
         out(i) = {-wave*v.y, wave*v.x};
       });
-      exec.fence();
       FieldOps::device_written(deriv_hat);
       fft_->inverse(deriv_hat, *grads[axis]);
       continue;
@@ -534,10 +533,11 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   // The monitors are GLOBAL (house rule 8): the results JSON records one count
   // per snapshot, and a per-rank count would differ from rank to rank.
   MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
-  long band_global = 0;
-  long fallback_global = 0;
-  MPI_Allreduce(&band_voxels, &band_global, 1, MPI_LONG, MPI_SUM, comm);
-  MPI_Allreduce(&fallback_voxels, &fallback_global, 1, MPI_LONG, MPI_SUM, comm);
+  long local_counts[2] = {band_voxels, fallback_voxels};
+  long global_counts[2] = {0, 0};
+  MPI_Allreduce(local_counts, global_counts, 2, MPI_LONG, MPI_SUM, comm);
+  const long band_global = global_counts[0];
+  const long fallback_global = global_counts[1];
 
   return InterfaceGeometry{std::move(f2),        std::move(normal_x),
                            std::move(normal_y),  std::move(normal_z),
@@ -625,7 +625,6 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
     const Kokkos::Cuda exec;
     Kokkos::parallel_for("scalar property map", Range(exec, 0, in.size()),
         KOKKOS_LAMBDA(std::size_t i) { out(i) = mapped_property(in(i), map, lambda1, lambda2); });
-    exec.fence();
     FieldOps::device_written(property);
     return property;
   }

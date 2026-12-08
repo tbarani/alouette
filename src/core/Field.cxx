@@ -11,6 +11,7 @@
 
 #include <Kokkos_Core.hpp>
 #ifdef ALOUETTE_HAVE_GPU
+#include <cuda_runtime.h>
 #include <cufft.h>
 #endif
 
@@ -106,9 +107,14 @@ struct CudaStorage {
     if constexpr (std::is_same_v<T, double>) {
       Kokkos::deep_copy(HostSpan(dest, n), device);
     } else {
-      Host native(Kokkos::view_alloc(Kokkos::WithoutInitializing, "complex_d2h"), n);
-      Kokkos::deep_copy(native, device);
-      for (std::size_t i = 0; i < n; ++i) dest[i] = T(native(i).x, native(i).y);
+      static_assert(sizeof(std::complex<double>) == sizeof(cufftDoubleComplex));
+      Kokkos::Cuda().fence();
+      const cudaError_t err = cudaMemcpy(dest, device.data(), n * sizeof(Native),
+                                         cudaMemcpyDeviceToHost);
+      if (err != cudaSuccess) {
+        throw std::runtime_error(std::string("Field: cudaMemcpy D2H failed: ") +
+                                 cudaGetErrorString(err));
+      }
     }
     g_d2h.record(n * sizeof(Native));
   }
@@ -119,11 +125,28 @@ struct CudaStorage {
     if constexpr (std::is_same_v<T, double>) {
       Kokkos::deep_copy(device, ConstHostSpan(src, n));
     } else {
-      Host native(Kokkos::view_alloc(Kokkos::WithoutInitializing, "complex_h2d"), n);
-      for (std::size_t i = 0; i < n; ++i) native(i) = {src[i].real(), src[i].imag()};
-      Kokkos::deep_copy(device, native);
+      static_assert(sizeof(std::complex<double>) == sizeof(cufftDoubleComplex));
+      Kokkos::Cuda().fence();
+      const cudaError_t err = cudaMemcpy(device.data(), src, n * sizeof(Native),
+                                         cudaMemcpyHostToDevice);
+      if (err != cudaSuccess) {
+        throw std::runtime_error(std::string("Field: cudaMemcpy H2D failed: ") +
+                                 cudaGetErrorString(err));
+      }
     }
     g_h2d.record(n * sizeof(Native));
+  }
+
+  void release_staging() noexcept {
+    if (!staging.empty()) {
+      resize_accounting(g_staging_bytes, staging.size() * sizeof(T), 0);
+      std::vector<T>{}.swap(staging);
+    }
+  }
+
+  void mark_device_written() noexcept {
+    release_staging();
+    current = Current::Device;
   }
 
   void ensure_host() {
@@ -141,9 +164,9 @@ struct CudaStorage {
     current = Current::Both;
   }
 
-  void publish(const std::vector<T>& values) {
+  void publish(std::vector<T>&& values) {
     const auto old_size = staging.size();
-    staging = values;
+    staging = std::move(values);
     resize_accounting(g_staging_bytes, old_size * sizeof(T), staging.size() * sizeof(T));
     current = Current::Host;
   }
@@ -248,11 +271,11 @@ detail::FieldOps::ComplexView detail::FieldOps::view(
 }
 
 void detail::FieldOps::device_written(Field<double>& field) noexcept {
-  field.impl_->cuda<double>().current = Current::Device;
+  field.impl_->cuda<double>().mark_device_written();
 }
 
 void detail::FieldOps::device_written(Field<std::complex<double>>& field) noexcept {
-  field.impl_->cuda<std::complex<double>>().current = Current::Device;
+  field.impl_->cuda<std::complex<double>>().mark_device_written();
 }
 #endif
 
@@ -385,14 +408,14 @@ void Field<T>::copy_from(const Field& other) {
   } else if (src_host) {
     auto& dst = impl_->cuda<T>();
     dst.upload(other.data());
-    dst.current = detail::Current::Device;
+    dst.mark_device_written();
   } else {
     auto& src = other.impl_->cuda<T>();
     auto& dst = impl_->cuda<T>();
     src.ensure_device();
     Kokkos::deep_copy(dst.device, src.device);
     detail::g_d2d.record(size() * sizeof(typename detail::CudaStorage<T>::Native));
-    dst.current = detail::Current::Device;
+    dst.mark_device_written();
   }
 #else
   throw std::logic_error("Field::copy_from: unsupported CUDA storage");
@@ -432,7 +455,7 @@ void Field<T>::HostEdit::commit() {
   if (!impl_) throw std::logic_error("Field: edit already committed");
 #ifdef ALOUETTE_HAVE_GPU
   // Scratch never becomes a writable alias of the authoritative staging copy.
-  impl_->cuda<T>().publish(scratch_);
+  impl_->cuda<T>().publish(std::move(scratch_));
   impl_->leased = false;
   impl_.reset();
 #else
@@ -465,7 +488,11 @@ typename Field<T>::HostEdit Field<T>::edit_host() {
   require_cuda_staging();
 #ifdef ALOUETTE_HAVE_GPU
   auto& storage = impl_->cuda<T>();
-  storage.ensure_host();
+  if (storage.current == detail::Current::Device) {
+    std::vector<T> scratch(size());
+    storage.download(scratch.data());
+    return HostEdit(impl_, std::move(scratch));
+  }
   return HostEdit(impl_, storage.staging);
 #else
   throw std::logic_error("Field: unsupported host edit");

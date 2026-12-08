@@ -71,6 +71,9 @@ class HeffteBackendC2C final : public FftBackend {
    */
   HeffteBackendC2C(int Nx, int Ny, int Nz, void* mpi_comm);
 
+  /// \brief Destroy the c2c backend, releasing its FFTW plan under the planner mutex.
+  ~HeffteBackendC2C() noexcept override;
+
   /**
    * \brief This backend always carries the full spectrum.
    * \return -1 (no Hermitian half axis).
@@ -151,7 +154,7 @@ class HeffteBackendC2C final : public FftBackend {
   int Nx_{0};  // global extents
   int Ny_{0};
   int Nz_{1};
-  fft_t fft_;
+  std::unique_ptr<fft_t> fft_;
   // Forward staging: the real input embedded as complex with zero imaginary
   // part. Size inbox().count().
   std::vector<std::complex<double>> forward_scratch_;
@@ -205,6 +208,9 @@ class HeffteBackendR2C final : public FftBackend {
    *         (structural; it never does by construction).
    */
   HeffteBackendR2C(int Nx, int Ny, int Nz, void* mpi_comm);
+
+  /// \brief Destroy the r2c backend, releasing its FFTW plan under the planner mutex.
+  ~HeffteBackendR2C() noexcept override;
 
   /**
    * \brief The Hermitian half spectrum lives along x.
@@ -300,7 +306,7 @@ class HeffteBackendR2C final : public FftBackend {
   int Nx_{0};  // global extents
   int Ny_{0};
   int Nz_{1};
-  r2c_fft_t fft_;
+  std::unique_ptr<r2c_fft_t> fft_;
   // Forward staging: the real input, copied here so heFFTe/FFTW never sees (or
   // rewrites) the caller's array. Size inbox().count(). See forward().
   std::vector<double> real_in_scratch_;

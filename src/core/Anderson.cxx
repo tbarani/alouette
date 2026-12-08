@@ -491,10 +491,15 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
       for (std::size_t a = 0; a < k_size; ++a) {
         for (std::size_t b = a; b < k_size; b += 2) {
           const bool paired = b + 1 < k_size;
-          const auto sums = detail::FieldOps::dot_pair(field(a), field(b),
-                                                       field(paired ? b + 1 : b));
-          packed_[a * k_size + b] += sums[0];
-          if (paired) packed_[a * k_size + b + 1] += sums[1];
+          if (paired) {
+            const auto sums = detail::FieldOps::dot_pair(field(a), field(b), field(b + 1));
+            packed_[a * k_size + b] += sums[0];
+            packed_[a * k_size + b + 1] += sums[1];
+          } else {
+            packed_[a * k_size + b] += (a == b)
+                ? detail::FieldOps::sum_squares(field(a))
+                : detail::FieldOps::dot(field(a), field(b));
+          }
         }
       }
       continue;
@@ -604,7 +609,6 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
     }
     const Kokkos::Cuda exec;
     Kokkos::parallel_for("Anderson mix", CudaRange(exec, 0, cells*d_), op);
-    exec.fence();
     for (auto* f : iterate) detail::FieldOps::device_written(*f);
     return;
   }

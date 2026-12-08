@@ -138,7 +138,6 @@ std::optional<CudaThermodynamics> ThermalHooks::build(const Model& model) {
           linear(i) = {-rate * k, 0.0};
           nonlinear(i) = {1.0, 0.0};
         });
-        exec.fence();
         FieldOps::device_written(l);
         FieldOps::device_written(n);
       },
@@ -155,7 +154,6 @@ std::optional<CudaThermodynamics> ThermalHooks::build(const Model& model) {
           const double v = phi(i);
           bulk(i) = W * v * v * (1.0 - v) * (1.0 - v);
         });
-        exec.fence();
         FieldOps::device_written(out);
       },
       nullptr,
@@ -173,7 +171,6 @@ std::optional<CudaThermodynamics> ThermalHooks::build(const Model& model) {
                              KOKKOS_LAMBDA(std::size_t i) {
           values(i) = want_T ? temperature(p, H(i), phi(i)) : conductivity(p, phi(i));
         });
-        exec.fence();
         FieldOps::device_written(out);
         return true;
       },
@@ -203,7 +200,6 @@ std::optional<CudaThermodynamics> ThermalHooks::build(const Model& model) {
           // H (not T), so H is the only correct field here.
           n1(i) = -reference * lap_H(i);
         });
-        exec.fence();
         for (const auto& field : out) FieldOps::device_written(field.get());
       },
       [](const void* context, const ConstFields& u, const ConstFields& grad, Fields& J) {
@@ -233,9 +229,9 @@ std::optional<CudaThermodynamics> ThermalHooks::build(const Model& model) {
             fluxes[dim + c](i) = alpha * gT;
           }
         });
-        exec.fence();
         for (const auto& field : J) FieldOps::device_written(field.get());
       },
+      false,
   };
 }
 
