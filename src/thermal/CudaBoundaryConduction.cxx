@@ -29,7 +29,6 @@ void apply_diagonal_inverse(const ConstView& r, const ConstView& d, const View& 
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("boundary Jacobi inverse", Range(exec, 0, z.extent(0)),
       KOKKOS_LAMBDA(std::size_t i) { z(i) = r(i) / d(i); });
-  exec.fence();
 }
 
 MPI_Comm comm(const core::BoundaryGrid& g) {
@@ -86,15 +85,15 @@ CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
     if (!FieldOps::finite(source)) throw std::invalid_argument("nonfinite volumetric source");
   });
   if (grid_.size() > 1) {
-    const double local[3] = {static_cast<double>(cap), rtol, atol};
-    double lo[3], hi[3];
-    MPI_Allreduce(local, lo, 3, MPI_DOUBLE, MPI_MIN, comm(grid_));
-    MPI_Allreduce(local, hi, 3, MPI_DOUBLE, MPI_MAX, comm(grid_));
-    if (!std::equal(lo, lo + 3, hi))
+    const double cap_d = static_cast<double>(cap);
+    const double packed[6] = {cap_d, rtol, atol, -cap_d, -rtol, -atol};
+    double reduced[6]{};
+    MPI_Allreduce(packed, reduced, 6, MPI_DOUBLE, MPI_MIN, comm(grid_));
+    if (reduced[0] != -reduced[3] || reduced[1] != -reduced[4] || reduced[2] != -reduced[5])
       throw std::invalid_argument("CudaBoundaryConduction: solver controls differ across ranks");
   }
   stencil_.rhs(source, rhs_);
-  stencil_.apply(lift_, ap_);
+  stencil_.apply_unchecked(lift_, ap_);
   FieldOps::axpy(rhs_, -1.0, ap_);
   const double rhs_norm = std::sqrt(inner(rhs_, rhs_));
   const double target = atol + rtol * rhs_norm;
@@ -128,7 +127,7 @@ CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
   double rz = start_direction();
   double residual = rhs_norm;
   for (int it = 0; it < cap; ++it) {
-    stencil_.apply(p_, ap_);
+    stencil_.apply_unchecked(p_, ap_);
     const double pap = inner(p_, ap_);
     if (!std::isfinite(pap) || pap <= 0.0)
       throw std::runtime_error("CUDA boundary conduction: PCG p.Ap breakdown at iteration " +
@@ -146,7 +145,7 @@ CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
     if (!std::isfinite(residual) || !std::isfinite(global[1]))
       throw std::runtime_error("CUDA boundary conduction: nonfinite preconditioned residual");
     if (residual <= target) {
-      stencil_.apply(x_, ap_);
+      stencil_.apply_unchecked(x_, ap_);
       FieldOps::combine(r_, rhs_, 0.0);
       FieldOps::axpy(r_, -1.0, ap_);
       residual = std::sqrt(inner(r_, r_));

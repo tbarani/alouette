@@ -72,11 +72,7 @@ std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
 
   // The demonstration retains the analytic temperature as T_b. No phase
   // solve or physical step is performed.
-  thermal::BoundaryData faces;
-  faces.y_faces = thermal::FaceKind::Dirichlet;
-  faces.bottom = step.t_bottom;
-  faces.top = step.t_top;
-  thermal::BoundaryConduction heat(grid, faces);
+  auto& heat = solver.joint_heat();
   Field<double> conductivity("prepare_k", grid.nx(), grid.local_ny());
   Field<double> zero("prepare_zero", grid.nx(), grid.local_ny());
   for (std::size_t c = 0; c < phi.size(); ++c) {

@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "alouette/core/BoundaryFaces.h"
 #include "alouette/core/BoundaryGrid.h"
 #include "alouette/core/Field.h"
 #include "alouette/fft/DistributedRealTransform.h"
@@ -20,54 +21,11 @@
 namespace alouette {
 namespace thermal {
 
-/**
- * \brief What one face of the rectangle imposes.
- *
- * \verbatim
- *   Insulated  Neumann, zero flux:  the face contributes NOTHING to the
- *            operator and there is no periodic wrap around it. This is the
- *            condition that makes a wall-attached pore a wall-attached pore:
- *            the reference AMR case's reflecting symmetry plane.
- *   Dirichlet  Prescribed temperature T_b on the face. The cell-centred closure
- *            is a HALF-cell distance: the face is h/2 from the sample, so the
- *            boundary row carries +2 k_c / h^2 on the diagonal and +2 k_c T_b /
- *            h^2 on the right. With one Dirichlet face a boundary row therefore
- *            reads (3 k u_0 - k u_1) / h^2, not (2 k u_0 - k u_1) / h^2, and a
- *            single-cell axis with Dirichlet data on both faces reads
- *            4 k u_0 / h^2. Those two rows are asserted in the checks.
- * \endverbatim
- */
-enum class FaceKind { Insulated, Dirichlet };
+/// What one face of the rectangle imposes; alias for `core::FaceKind`.
+using FaceKind = core::FaceKind;
 
-/**
- * \brief The four faces of one solve, as the two per-axis homogeneous kinds plus
- *        the prescribed temperatures.
- *
- * Both faces of an axis MUST share a kind: the transform that preconditioning
- * uses is a tensor product of one basis per axis, and a Dirichlet/Neumann pair
- * on the same axis has no simple product basis (docs/HANDOFF_NONPERIODIC_BC.md
- * section 4.2). A mixed-kind axis is refused, not silently homogenised.
- *
- * An insulated axis must not carry a non-zero prescribed temperature. There is
- * no "was it set?" state to query on a defaulted member, so a non-zero value on
- * an insulated face is refused instead: it is certainly a mistake, and silently
- * dropping a boundary condition is exactly the invisible wrong answer this
- * project has been bitten by.
- */
-struct BoundaryData {
-  /// Kind of both x faces (x = x_origin and x = x_origin + Lx).
-  FaceKind x_faces = FaceKind::Insulated;
-  /// Kind of both y faces (y = y_origin and y = y_origin + Ly).
-  FaceKind y_faces = FaceKind::Insulated;
-  /// Prescribed temperature on the x = x_origin face (Dirichlet x only).
-  double left = 0.0;
-  /// Prescribed temperature on the x = x_origin + Lx face (Dirichlet x only).
-  double right = 0.0;
-  /// Prescribed temperature on the y = y_origin face (Dirichlet y only).
-  double bottom = 0.0;
-  /// Prescribed temperature on the y = y_origin + Ly face (Dirichlet y only).
-  double top = 0.0;
-};
+/// The four faces of one solve; alias for `core::BoundaryData`.
+using BoundaryData = core::BoundaryData;
 
 /**
  * \brief The steady mixed-boundary conduction solve.
@@ -150,6 +108,15 @@ class BoundaryConduction {
    *         Dirichlet data on BOTH axes (the v1 lift is one-dimensional).
    */
   BoundaryConduction(core::BoundaryGrid grid, BoundaryData faces);
+  /// Release persistent solver workspace.
+  ~BoundaryConduction();
+  /// \brief Move-construct from another solver.
+  /// \param other Source solver.
+  BoundaryConduction(BoundaryConduction&& other) noexcept;
+  /// \brief Move-assign from another solver.
+  /// \param other Source solver.
+  /// \return `*this`.
+  BoundaryConduction& operator=(BoundaryConduction&& other) noexcept;
 
   /**
    * \brief Set the per-cell thermal conductivity (the local slab).
@@ -296,29 +263,7 @@ class BoundaryConduction {
   void apply_operator(const Field<double>& u, Field<double>& out) const;
 
  private:
-  /// The V-weighted discrete L2 norm `sqrt(sum v^2 * cell_measure)` (global).
-  double weighted_norm(const Field<double>& v) const;
-  /// The global volume-weighted inner product `<u, v>_V`.
-  double weighted_inner(const Field<double>& a, const Field<double>& b) const;
-  /// The lift `ell` evaluated on the local slab, using GLOBAL row indices.
-  void evaluate_lift(Field<double>& ell) const;
-  /// Fill `rhs` with `S + b_bc - A_hom(ell)` (local slab).
-  void assemble_right_hand_side(Field<double>& rhs) const;
-  /// Copy `slab` into a `(local_ny + 2)`-row buffer and exchange the two halo rows,
-/// with `MPI_PROC_NULL` at the physical top and bottom: that is the difference
-/// between a boundary row and a periodic wrap, and the serial path needs no
-/// separate code because both neighbours are then `MPI_PROC_NULL`.
-///
-/// Called for BOTH fields a y bond needs: the iterate (whose neighbour row is the
-/// bond's difference) AND the conductivity (whose neighbour value is the bond's
-/// face rule). Exchanging only the first is the defect the SPD and dense-oracle
-/// gates pin: the face rule then reads a TEMPERATURE as a CONDUCTIVITY, so the
-/// operator becomes nonlinear in the iterate, hence asymmetric, hence invalid for
-/// CG (measured: `p.Ap < 0`, and a matrix whose diagonal loses the bond term).
-///
-/// \param slab             The rank's own `(nx, local_ny)` slab, x-fastest.
-/// \param slab_with_halos  `(local_ny + 2)` rows: halo, slab, halo. Resized here.
-  void pad_y_slab(const double* slab, std::vector<double>& slab_with_halos) const;
+  struct Impl;
 
   core::BoundaryGrid grid_;
   BoundaryData faces_;
@@ -327,12 +272,7 @@ class BoundaryConduction {
   Field<double> k_;
   Field<double> source_;
   Field<double> temperature_;
-  /// Cached padded conductivity halo: `k_` is fixed across every PCG operator
-  /// application of one solve, so its halo is exchanged once per conductivity
-  /// update rather than once per iteration. Invalidated by `set_conductivity`.
-  mutable std::vector<double> k_padded_;
-  mutable bool k_padded_valid_ = false;
-  std::unique_ptr<fft::DistributedRealTransform> unit_transform_;
+  std::unique_ptr<Impl> impl_;
   double k0_ = 0.0;
   double k_min_ = 0.0;
   double k_max_ = 0.0;

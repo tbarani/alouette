@@ -74,7 +74,6 @@ template<class Action>
 void launch(const char* label, Index n, const Action& f) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for(label, Range(exec, 0, n), f);
-  exec.fence();
 }
 
 struct Setup {
@@ -353,7 +352,7 @@ struct CudaJointPoreOperator::Impl {
     return total;
   }
   void apply_z() {
-    if (spectral) spectral->apply_inverse(r, z, mass_ref, scale_ref);
+    if (spectral) spectral->apply_inverse_unchecked(r, z, mass_ref, scale_ref);
     else {
       launch("Schur Jacobi", n, SchurJacobi{FieldOps::view(r, true), diagonal, FieldOps::view(z, false)});
       FieldOps::device_written(z);
@@ -403,7 +402,6 @@ void CudaJointPoreOperator::begin(const Field<double>& f, const Field<double>& p
   Kokkos::deep_copy(exec, a.psi_owned, FieldOps::view(psi, true));
   Kokkos::deep_copy(exec, a.T_owned, FieldOps::view(T, true));
   Kokkos::deep_copy(exec, a.Th_owned, FieldOps::view(Th, true));
-  exec.fence();
   a.stats = {};
   a.controls.dt = dt;
   a.linearized = false;
@@ -450,12 +448,11 @@ void CudaJointPoreOperator::linearize(const Field<double>& u) {
   if (!why.empty()) throw std::runtime_error(why);
   if (a.spectral) {
     const auto s = extrema(a.schur), m = extrema(a.m);
-    const double l[2] = {s.first, m.first}, h[2] = {s.second, m.second};
-    double low[2], high[2];
-    MPI_Allreduce(l, low, 2, MPI_DOUBLE, MPI_MIN, a.comm);
-    MPI_Allreduce(h, high, 2, MPI_DOUBLE, MPI_MAX, a.comm);
-    a.mass_ref = 0.5 * (low[0] + high[0]);
-    a.scale_ref = 0.5 * (low[1] + high[1]);
+    const double packed[4] = {s.first, m.first, -s.second, -m.second};
+    double reduced[4]{};
+    MPI_Allreduce(packed, reduced, 4, MPI_DOUBLE, MPI_MIN, a.comm);
+    a.mass_ref = 0.5 * (reduced[0] - reduced[2]);
+    a.scale_ref = 0.5 * (reduced[1] - reduced[3]);
     if (!(a.mass_ref > 0.0 || a.scale_ref > 0.0) ||
         !std::isfinite(a.mass_ref) || !std::isfinite(a.scale_ref))
       throw std::runtime_error("CudaJointPoreOperator: spectral Schur reference is singular");
@@ -529,7 +526,8 @@ void CudaJointPoreOperator::precondition(const Field<double>& rhs, Field<double>
 
 std::pair<double, double> CudaJointPoreOperator::norms(const Field<double>& r) const {
   const auto& a = *impl_;
-  core::collective_guard(a.grid.communicator(), "CUDA joint norms", [&] { a.check(r, 2); });
+  if (!a.begun) throw std::logic_error("CUDA JointTest6: begin before norms");
+  a.check(r, 2);
   std::array<double, 2> local{};
   Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(local.data(), local.size());
   Kokkos::parallel_reduce("CUDA joint RMS", Range(0, a.n),

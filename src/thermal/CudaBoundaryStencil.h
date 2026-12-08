@@ -32,6 +32,10 @@ class CudaBoundaryStencil {
   /// \param input Resident iterate.
   /// \param output Distinct resident destination.
   void apply(const Field<double>& input, Field<double>& output);
+  /// \brief Apply the homogeneous operator without collective input validation.
+  /// \param input Pre-validated resident iterate matching the slab shape.
+  /// \param output Distinct pre-validated resident destination.
+  void apply_unchecked(const Field<double>& input, Field<double>& output);
   /// \brief Build the complete right-hand side before lift subtraction.
   /// \param source Resident volumetric source.
   /// \param output Distinct resident destination for source plus face forcing.

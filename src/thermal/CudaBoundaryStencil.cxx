@@ -84,15 +84,18 @@ CudaBoundaryStencil::CudaBoundaryStencil(const core::BoundaryGrid& grid,
       if (!std::isfinite(value)) throw std::invalid_argument("nonfinite face value");
   });
   if (grid_.size() > 1) {
-    const double local[6] = {
+    const double packed[12] = {
         static_cast<double>(faces_.x_faces), static_cast<double>(faces_.y_faces),
-        faces_.left, faces_.right, faces_.bottom, faces_.top};
-    double lo[6], hi[6];
+        faces_.left, faces_.right, faces_.bottom, faces_.top,
+        -static_cast<double>(faces_.x_faces), -static_cast<double>(faces_.y_faces),
+        -faces_.left, -faces_.right, -faces_.bottom, -faces_.top};
+    double reduced[12]{};
     const auto comm = core::to_mpi_comm(grid_.communicator());
-    MPI_Allreduce(local, lo, 6, MPI_DOUBLE, MPI_MIN, comm);
-    MPI_Allreduce(local, hi, 6, MPI_DOUBLE, MPI_MAX, comm);
-    if (!std::equal(lo, lo + 6, hi))
-      throw std::invalid_argument("CudaBoundaryStencil: boundary faces differ across ranks");
+    MPI_Allreduce(packed, reduced, 12, MPI_DOUBLE, MPI_MIN, comm);
+    for (int k = 0; k < 6; ++k) {
+      if (reduced[k] != -reduced[k + 6])
+        throw std::invalid_argument("CudaBoundaryStencil: boundary faces differ across ranks");
+    }
   }
   set_conductivity(conductivity);
 }
@@ -114,14 +117,16 @@ void CudaBoundaryStencil::check(const Field<double>& field) const {
 }
 
 void CudaBoundaryStencil::apply(const Field<double>& input, Field<double>& output) {
-  View u;
   core::collective_guard(grid_.communicator(), "CUDA boundary apply", [&] {
     check(input);
     check(output);
     if (&input == &output) throw std::invalid_argument("operator cannot apply in place");
-    u = FieldOps::view(input, true);
   });
-  rows_.exchange({{u, 0, u_halos_}});
+  apply_unchecked(input, output);
+}
+
+void CudaBoundaryStencil::apply_unchecked(const Field<double>& input, Field<double>& output) {
+  rows_.exchange({{FieldOps::view(input, true), 0, u_halos_}});
   evaluate(&input, output);
 }
 
@@ -144,7 +149,6 @@ void CudaBoundaryStencil::evaluate(const Field<double>* input, Field<double>& ou
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("boundary homogeneous stencil", Range(exec, 0, output.size()),
                        StencilAction{u, k, kh, uh, out, nx, ny, gy0, gy, ax, ay, xd, yd, diag});
-  exec.fence();
   FieldOps::device_written(output);
 }
 
@@ -172,7 +176,6 @@ void CudaBoundaryStencil::rhs(const Field<double>& source, Field<double>& output
         if (yd && j + 1 == gy) acc += 2.0 * k(c) * faces.top * ay;
         out(c) = acc;
       });
-  exec.fence();
   FieldOps::device_written(output);
 }
 
@@ -190,7 +193,6 @@ void CudaBoundaryStencil::lift(Field<double>& output) const {
                             : (static_cast<double>(y0 + c / nx) + 0.5) / ny;
         dst(c) = low + (high - low) * t;
       });
-  exec.fence();
   FieldOps::device_written(output);
 }
 }  // namespace alouette::detail

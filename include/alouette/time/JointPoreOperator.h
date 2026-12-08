@@ -6,8 +6,9 @@
  * \author Tommaso Barani
  */
 #pragma once
-#include "alouette/time/BoundaryPoreSolver.h"
 #include "alouette/core/FlexibleGmres.h"
+#include "alouette/models/PoreMigration.h"
+#include "alouette/time/BoundaryPoreTypes.h"
 #include <memory>
 
 namespace alouette::time {
@@ -35,6 +36,15 @@ struct JointPoreStats {
 class JointPoreOperator {
  public:
   /**
+   * \brief Construct persistent operator workspace for a fixed grid, model, and policy.
+   * \param grid   Distributed rectangle.
+   * \param model  Borrowed thermodynamics.
+   * \param params Uniform step controls (`dt` may be updated by `begin`).
+   */
+  JointPoreOperator(const core::BoundaryGrid& grid, const PoreMigration& model,
+                    const BoundaryPoreStepParams& params);
+
+  /**
    * \brief Freeze accepted fields and row scaling for one joint solve.
    * \param grid Distributed rectangle.
    * \param model Borrowed thermodynamics.
@@ -45,6 +55,17 @@ class JointPoreOperator {
                     const BoundaryPoreStepParams& params, const BoundaryPoreState& state);
   /// Release owned work buffers.
   ~JointPoreOperator();
+
+  /**
+   * \brief Bind a new step's accepted fields and time step without reallocating persistent plans/faces.
+   * \param phi       Accepted phase field slab.
+   * \param psi       Accepted potential slab.
+   * \param T         Accepted temperature slab (positive).
+   * \param T_history Previous temperature history slab (positive).
+   * \param dt        Current step size [s].
+   */
+  void begin(const Field<double>& phi, const Field<double>& psi,
+             const Field<double>& T, const Field<double>& T_history, double dt);
   /**
    * \brief Evaluate the nonlinear increment residual.
    * \param increment Local phase/potential increments.

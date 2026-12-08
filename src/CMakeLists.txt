@@ -13,6 +13,9 @@ add_library(alouette_core
   core/CellSupport.cxx
   core/Collective.cxx
   core/BoundaryGrid.cxx
+  core/SlabHalo2D.cxx
+  core/FVOperator2D.cxx
+  core/ConjugateGradient.cxx
   homogenization/thermal/GreenOperator.cxx
   homogenization/CellFft.cxx
   homogenization/thermal/ThermalCell.cxx
@@ -33,6 +36,7 @@ add_library(alouette_core
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
   time/BoundaryPoreSolver.cxx
+  time/BoundaryPoreLaggedStep.cxx
   time/BoundaryPoreInitialization.cxx
   time/JointPoreOperator.cxx
   time/BoundaryPoreJointStep.cxx

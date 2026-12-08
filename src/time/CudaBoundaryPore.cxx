@@ -5,9 +5,11 @@
  * \brief Transactional resident joint Newton, steady heat and raw-rho schedule.
  * \author Tommaso Barani
  */
+#include "alouette/time/BoundaryPoreSolver.h"
 #include "CudaBoundaryPore.h"
 #include "../models/CudaPoreConstitutive.h"
 #include "alouette/core/Collective.h"
+#include "alouette/core/NewtonKrylov.h"
 #include "../core/MpiComm.h"
 #include "pore_test6_generated.h"
 
@@ -63,7 +65,6 @@ void reconstruct(CV f, CV psi, CV T, View rho, CudaPoreConstitutive law) {
         rho(c) = gen::evaluate_law(f(c), psi(c), local_temperature(T(c), law),
                                    law.params, law.omega()).rho;
       });
-  exec.fence();
 }
 
 void prepare_heat(CV f, CV psi, CV increment, View phi_new, View psi_new,
@@ -80,21 +81,18 @@ void prepare_heat(CV f, CV psi, CV increment, View phi_new, View psi_new,
         conductivity(c) = law.conductivity(phi);
         latent(c) = alpha * (phi - f(c)) / dt;
       });
-  exec.fence();
 }
 
 void fixed_conductivity(CV phi, View k, CudaPoreConstitutive law) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("joint initial conductivity", Range(exec, 0, k.extent(0)),
       KOKKOS_LAMBDA(Index c) { k(c) = law.conductivity(phi(c)); });
-  exec.fence();
 }
 
 void equilibrium_potential(CV T, View psi, CudaPoreConstitutive law) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("joint initial potential", Range(exec, 0, psi.extent(0)),
       KOKKOS_LAMBDA(Index c) { psi(c) = law.psi_eq(T(c)); });
-  exec.fence();
 }
 
 std::pair<double, double> conductivity_range(CV k, void* opaque) {
@@ -104,11 +102,11 @@ std::pair<double, double> conductivity_range(CV k, void* opaque) {
         if (k(c) < s.min_val) s.min_val = k(c);
         if (k(c) > s.max_val) s.max_val = k(c);
       }, Kokkos::MinMax<double>(local));
-  double lo = 0.0, hi = 0.0;
+  const double packed[2] = {local.min_val, -local.max_val};
+  double reduced[2]{};
   const auto comm = core::to_mpi_comm(opaque);  // Opaque MPI handle.
-  MPI_Allreduce(&local.min_val, &lo, 1, MPI_DOUBLE, MPI_MIN, comm);
-  MPI_Allreduce(&local.max_val, &hi, 1, MPI_DOUBLE, MPI_MAX, comm);
-  return {lo, hi};
+  MPI_Allreduce(packed, reduced, 2, MPI_DOUBLE, MPI_MIN, comm);
+  return {reduced[0], -reduced[1]};
 }
 
 enum BudgetSlot : int { Flux, Capacity, Phase, History, Latent, BottomHeat, TopHeat, Count };
@@ -263,7 +261,7 @@ time::BoundaryPoreInitialHeat CudaBoundaryPore::prepare(time::BoundaryPoreSolver
   heat_.set_conductivity(k_);
   const auto [lo, hi] = conductivity_range(FieldOps::view(k_, true), g.communicator());
   const auto result = heat_.solve(latent_, temperature_, p.max_iter, p.rtol, p.atol,
-      [&](const auto& in, auto& out) { transform_.apply_inverse(in, out, 0.0, 0.5 * (lo + hi)); });
+      [&](const auto& in, auto& out) { transform_.apply_inverse_unchecked(in, out, 0.0, 0.5 * (lo + hi)); });
   const auto T = FieldOps::view(temperature_, true);
   const auto why = core::collective_failure(positive_temperature(T), "invalid prepared CUDA temperature",
                                             g.communicator());
@@ -318,57 +316,46 @@ void CudaBoundaryPore::step(time::BoundaryPoreSolver& s) {
   op_.begin(s.phi_, s.psi_, s.T_, s.T_old_, p.dt);
   FieldOps::fill(increment_, 0.0);
   prof.entry = MPI_Wtime() - t0;
-  t0 = MPI_Wtime();
-  op_.residual(increment_, residual_);
-  auto norms = op_.norms(residual_);
-  prof.initial_residual = MPI_Wtime() - t0;
-  const double fstop = p.newton_atol + p.newton_rtol * norms.first;
-  const double qstop = p.newton_atol + p.newton_rtol * norms.second;
-  auto merit = [&](const auto& n) { return std::hypot(n.first / fstop, n.second / qstop); };
-  auto converged = [&] { return norms.first <= fstop && norms.second <= qstop; };
-  int newton = 0, krylov = 0;
-  for (; newton < p.newton_max_iter && !converged(); ++newton) {
-    t0 = MPI_Wtime();
-    op_.linearize(increment_);
-    prof.linearize += MPI_Wtime() - t0;
-    FieldOps::fill(rhs_, 0);
-    FieldOps::axpy(rhs_, -1.0, residual_);
-    core::FlexibleGmresStats st;
-    t0 = MPI_Wtime();
-    krylov += gmres_.solve([&](const auto& v, auto& out) { op_.jacobian(v, out); },
-                            [&](const auto& v, auto& out) { op_.precondition(v, out); },
-                            rhs_, correction_, {p.krylov_restart, p.krylov_max_iter, p.krylov_rtol,
-                                                p.fgmres_cgs2}, &st);
-    prof.krylov += MPI_Wtime() - t0;
-    prof.fgmres_restarts += st.restarts;
-    prof.fgmres_true_residual_checks += st.true_residual_checks;
-    double alpha = 1.0;
-    bool accepted = false;
-    t0 = MPI_Wtime();
-    for (int bt = 0; bt <= p.line_search_max_backtracks; ++bt) {
-      FieldOps::combine(trial_, increment_, 0.0);
-      FieldOps::axpy(trial_, alpha, correction_);
-      op_.residual(trial_, trial_residual_);
-      ++prof.line_search_evaluations;
-      const auto next = op_.norms(trial_residual_);
-      if (merit(next) <= (1.0 - kArmijo * alpha) * merit(norms)) {
-        std::swap(increment_, trial_);
-        std::swap(residual_, trial_residual_);
-        norms = next;
-        accepted = true;
-        break;
-      }
-      alpha *= 0.5;
-    }
-    prof.line_search += MPI_Wtime() - t0;
-    if (!accepted) {
-      std::ostringstream msg;
-      msg << "CUDA JointTest6: Armijo line search exhausted at Newton " << newton
-          << " with normalized residuals " << norms.first << ',' << norms.second;
-      throw std::runtime_error(msg.str());
-    }
-  }
-  if (!converged()) throw std::runtime_error("CUDA JointTest6: Newton iteration cap exhausted");
+
+  core::NewtonKrylovParams nk_params;
+  nk_params.max_iter = p.newton_max_iter;
+  nk_params.rtol = p.newton_rtol;
+  nk_params.atol = p.newton_atol;
+  nk_params.line_search_max_backtracks = p.line_search_max_backtracks;
+  nk_params.armijo_c1 = kArmijo;
+  nk_params.label = "CUDA JointTest6";
+
+  core::NewtonKrylovWorkspace<Field<double>> nk_ws{
+      &residual_, &rhs_, &correction_, &trial_, &trial_residual_};
+
+  core::NewtonKrylovCallbacks callbacks{
+      [&](const Field<double>& u, Field<double>& out) { op_.residual(u, out); },
+      [&](const Field<double>& u) { op_.linearize(u); },
+      [&](const Field<double>& v, Field<double>& out) { op_.jacobian(v, out); },
+      [&](const Field<double>& v, Field<double>& out) { op_.precondition(v, out); },
+      [&](const Field<double>& r) { return op_.norms(r); },
+      [&](const auto& jac, const auto& prec, const Field<double>& rhs, Field<double>& corr) {
+        core::FlexibleGmresStats st;
+        const int it = gmres_.solve(
+            jac, prec, rhs, corr,
+            {p.krylov_restart, p.krylov_max_iter, p.krylov_rtol, p.fgmres_cgs2}, &st);
+        prof.fgmres_restarts += st.restarts;
+        prof.fgmres_true_residual_checks += st.true_residual_checks;
+        return it;
+      },
+      [&](Field<double>& y, double alpha, const Field<double>& x) { FieldOps::axpy(y, alpha, x); },
+      [&](const Field<double>& src, Field<double>& dst) { FieldOps::combine(dst, src, 0.0); }};
+
+  const core::NewtonKrylovStats nk_stats =
+      core::newton_krylov_solve(nk_params, increment_, nk_ws, callbacks);
+  prof.initial_residual = nk_stats.initial_residual_time;
+  prof.linearize = nk_stats.linearize_time;
+  prof.krylov = nk_stats.krylov_time;
+  prof.line_search = nk_stats.line_search_time;
+  prof.line_search_evaluations = nk_stats.line_search_evaluations;
+  const int newton = nk_stats.newton_iterations;
+  const int krylov = nk_stats.krylov_iterations;
+  const auto norms = nk_stats.final_norms;
 
   t0 = MPI_Wtime();
   prepare_heat(FieldOps::view(s.phi_, true), FieldOps::view(s.psi_, true),
@@ -381,7 +368,7 @@ void CudaBoundaryPore::step(time::BoundaryPoreSolver& s) {
   const auto kr = conductivity_range(FieldOps::view(k_, true), g.communicator());
   const double k0 = 0.5 * (kr.first + kr.second);
   const auto heat = heat_.solve(latent_, temperature_, p.max_iter, p.rtol, p.atol,
-      [&](const auto& in, auto& out) { transform_.apply_inverse(in, out, 0.0, k0); });
+      [&](const auto& in, auto& out) { transform_.apply_inverse_unchecked(in, out, 0.0, k0); });
   const auto t_error = core::collective_failure(positive_temperature(FieldOps::view(temperature_, true)),
                                                "nonpositive or nonfinite CUDA post-heat T", g.communicator());
   if (!t_error.empty()) throw std::runtime_error(t_error);
