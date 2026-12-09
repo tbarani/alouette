@@ -112,12 +112,14 @@ py::array_t<double> snapshot_field(PySolver& solver, int a) {
 // ---- transfer layer ------------------------------------------------------
 
 /**
- * \brief The collective gatherv: every rank sends its box, rank 0 gets
- *        the global array.
+ * \brief The collective gather: every rank sends its box, rank 0 gets the
+ *        global array.
  *
- * Pattern mirrors the checkpoint's hyperslab selection
- * (io/Checkpoint.cxx). Each rank reports its origin and extents; rank 0
- * computes counts and displacements and calls MPI_Gatherv.
+ * The partition is published once with MPI_Allgather and validated on every
+ * rank before the root allocates or any payload moves. Rank 0 copies its own
+ * box, then receives each peer in turn over MPI_Send/MPI_Recv (tag 1). This
+ * is a serialized gather, not MPI_Gatherv: correct and collective, but it
+ * does not scale to large rank counts.
  *
  * Non-rank-0 ranks return None.
  */

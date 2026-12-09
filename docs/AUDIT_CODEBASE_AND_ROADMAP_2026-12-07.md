@@ -188,3 +188,100 @@ The periodic core and the non-periodic boundary-pore stack remain two separate, 
 ### Phase 4 — Collapse the CUDA Fork into Real Portable Kokkos & Close Validation (6+ weeks)
 1. **Unify Host and GPU under `Kokkos::DefaultExecutionSpace`:** Replace the 24 `Cuda*` shadow files and `cufft`/`cuda_runtime_api` lock-in with single-source templated `Kokkos::View` + `KOKKOS_LAMBDA` kernels, single-source generated device+host physics, and backend-selectable heFFTe (`fftw`/`cufft`/`rocfft`), enabling HIP/SYCL portability and halving maintenance surface.
 2. **Close `G13` and open physics validations:** Full `build-gpu` `run-ctest` + Compute Sanitizer + multi-GPU scaling + `RESULTS.json`; true 2nd-order IMEX + adaptive `dt`; alias-free dealiasing policy; unblocked cross-code SLOTH `test6` validation (`W01`/`W03`); Stefan front-stall and FissionGas Stage 6.
+
+---
+
+## Addendum — Remediation Status at `bc7ea7c` (2026-12-09)
+
+**How to read this.** Sections 1–4 above are the historical record at `d606a8e` and are deliberately left unedited; several of their statements are now false because the work they demanded was done. This addendum reports what actually changed in the **15 commits `d606a8e..bc7ea7c`** (193 files, +24,050/−11,069), verified by reading HEAD, never from commit subjects.
+
+**Verification boundary.** The per-item verdicts below were first established by *static* reading of HEAD; the build-and-test evidence in the last subsection of this addendum then compiled and ran the tree, and confirms them. Scope of that evidence: **host-only**. This host has no GPU and no CUDA toolkit at all, so no `build-gpu` claim is possible here and `G13` stays untouched. The build also ran with `ALOUETTE_BUILD_PYTHON=OFF` (no `pybind11` available) and without MGIS, and with **gcc 11.4.0** rather than the documented 13.3.0. No timing or scaling claim is made. One gate is version-sensitive: `scripts/check_codegen_baseline.sh` fails on 18 pins under sympy 1.9 but passes under **sympy 1.14.0**, so its verdict depends on the ambient sympy rather than a pin — a latent weakness, not a regression.
+
+### Phase status
+
+| Phase | Verdict at `bc7ea7c` | Note |
+|---|---|---|
+| 0 — Stop the Bleeding | **~90% closed** | All 7 new M7 P0 bugs and 8 of 9 pre-existing corruption bugs fixed |
+| 1 — Build, CI, Test Tiers, Packaging | **~60%** | CMake + CTest + packaging done; CI and linting absent |
+| 2 — Sync Storms & De-bloat | **~75%** | The headline pathologies are gone; residual per-iteration collectives remain |
+| 3 — Python, I/O, Homogenization/MGIS | **half** | I/O and MGIS advanced substantially; Python parity untouched |
+| 4 — Collapse the CUDA Fork, Close `G13` | **not started** | Fork trimmed, not dismantled; branching grew |
+
+### Section 2A — new M7 bugs: all seven closed
+
+| # | Verdict | Evidence at HEAD |
+|---|---|---|
+| 1 | **FIXED** | `staged.reserve()`/`us.reserve()` before `emplace_back` — [`src/python/solver.cxx:544-552`](../src/python/solver.cxx#L544-L552) |
+| 2 | **FIXED** | `py::array_t<double, py::array::c_style \| py::array::forcecast>` — [`src/python/thermalcell.cxx:540`](../src/python/thermalcell.cxx#L540) |
+| 3 | **FIXED** | `reset_checkpoint_history()` now precedes the CUDA early `return` — [`src/time/StabilizedSemiImplicit.cxx:1284`](../src/time/StabilizedSemiImplicit.cxx#L1284) |
+| 4 | **FIXED** | `apply_update` is no longer wrapped in a collective guard; one step-boundary check remains — [`src/time/StabilizedSemiImplicit.cxx:586-621`](../src/time/StabilizedSemiImplicit.cxx#L586-L621) |
+| 5 | **FIXED** | Slab-shape validation now precedes the CUDA branch — [`src/homogenization/mechanics/IsotropicLaw.cxx:177-206`](../src/homogenization/mechanics/IsotropicLaw.cxx#L177-L206) |
+| 6 | **FIXED** | `if (model.has_source() && hooks->source == nullptr)` — [`src/time/StabilizedSemiImplicit.cxx:227`](../src/time/StabilizedSemiImplicit.cxx#L227) |
+| 7 | **FIXED** | `impl_` guards throw `moved-from object` ([`src/fft/CudaFft.cxx:213-258`](../src/fft/CudaFft.cxx#L213-L258)); `dim` bounded to 1..3 ([`src/models/CudaThermodynamics.tpp:129,173`](../src/models/CudaThermodynamics.tpp#L129)) |
+| 8 | **PARTIAL** | `ScalarMap` validated before dispatch, `GreenOperator` buffer/extent checks, `MPI_COMM_NULL` fixed ([`src/python/bindings.h:241-247`](../src/python/bindings.h#L241-L247)); transport incoherence survives — see Phase 4 |
+
+### Section 2B — pre-existing corruption: eight of nine closed
+
+| # | Verdict | Evidence at HEAD |
+|---|---|---|
+| 1 | **FIXED** | y-planes now packed strided `host(i, 0, k)` and unpacked to `host(i, ny, k)` — [`src/io/pvti.cxx:298-320`](../src/io/pvti.cxx#L298-L320); `test_m2_pvti_multiaxis.cxx` gained 119 lines of seam assertions |
+| 2 | **FIXED** | `else if (fft == "c2c") kind = FftKind::C2C;` — [`src/python/bindings.h:257-258`](../src/python/bindings.h#L257-L258) |
+| 3 | **FIXED** | `jacobian()` consults `cached_dv_valid`; `!a.linearized` guards both entry points — [`src/time/JointPoreOperator.cxx:603,613,634`](../src/time/JointPoreOperator.cxx#L603) |
+| 4 | **FIXED** | `Classical` now divides by `qsq` = `\|q\|²` — [`src/homogenization/thermal/GreenOperator.cxx:164-178`](../src/homogenization/thermal/GreenOperator.cxx#L164-L178) |
+| 5 | **FIXED** | `len(phases) != 2` rejected; `validate_coefficients()` now runs before both host and CUDA GP emitters — [`tools/codegen_free_energy.py:265-268,2204-2215`](../tools/codegen_free_energy.py#L265-L268) |
+| 6 | **FIXED** | `rho` rewritten in the clamped `s`/`z` fraction pair with derivatives on the clamped branch — [`tools/pore_test6_laws.json:2-9`](../tools/pore_test6_laws.json#L2-L9), [`tools/codegen_pore_test6.py:52,110`](../tools/codegen_pore_test6.py#L52) |
+| 7 | **FIXED** | Field 2 is `psi` when `evolve_potential`, and the flag is reported — [`src/models/PoreMigration.cxx:241-257`](../src/models/PoreMigration.cxx#L241-L257) |
+| 8 | **STILL LIVE (deliberate)** | `state.temperature = 0.0` with a T0 pin — [`src/offline/batch.cxx:910`](../src/offline/batch.cxx#L910). The ABI now supports `T_LAMBDA`/`T_FEEDBACK`, so the parsed `sample.temperature` is dead by pinning, not by a missing wire |
+| 9 | **FIXED** | `btype`/`symmetry` checked, required `mps` enforced, `sigma`/tangent/ESV inputs screened for finiteness — [`src/materials/MgisLaw.cxx:237-251`](../src/materials/MgisLaw.cxx#L237-L251); grew `MultiMaterialMgisLaw` |
+
+### Section 2C — deadlocks, UB, OOM: all seven closed
+
+| # | Verdict | Evidence at HEAD |
+|---|---|---|
+| 10 | **FIXED** | Strict band plus `fraction <= 0`/`>= 1` clamping replaces the 1-ULP throw, host and CUDA — [`src/homogenization/composite/PhaseFieldMap.cxx:481-500`](../src/homogenization/composite/PhaseFieldMap.cxx#L481-L500) |
+| 11 | **FIXED** | 17 of the 18 `extern "C"` entry points are wrapped in `try`/`catch(const std::exception&)`/`catch(...)`; the 18th, `alouette_micro_version`, returns a string literal and cannot throw. Handle-taking functions check `handle->terminal` before their first `refuse()` — [`src/coupling/alouette_micro.cxx:1002-2064`](../src/coupling/alouette_micro.cxx#L1002) |
+| 12 | **FIXED** | `IsotropicLaw` owns `Field<double> lambda_` instead of a reference — [`include/alouette/homogenization/mechanics/IsotropicLaw.h:86`](../include/alouette/homogenization/mechanics/IsotropicLaw.h#L86) |
+| 13 | **MOSTLY FIXED** | `core::collective_failure` now used in 33 sources, including `Checkpoint`, `pvti`/`Output`, `Anderson`, `BoundaryConduction`, `solver.cxx`, `MechanicsCell`; `potential_theta` joined rank agreement — [`src/time/BoundaryPoreSolver.cxx:119-125`](../src/time/BoundaryPoreSolver.cxx#L119-L125) |
+| 14 | **FIXED** | `png.cxx` is libpng-backed with file/inflated/chunk caps; `batch.cxx` streams instead of pre-resizing — [`src/io/png.cxx:35-38,130-131`](../src/io/png.cxx#L35-L38) |
+| 15 | **FIXED** | Per-command usage table ([`src/cli/main.cxx:579-585`](../src/cli/main.cxx#L579-L585)); `BuildStamp.cmake.in` uses boolean truthiness |
+| 16 | **FIXED** | `std::less<const double*>` for overlap ([`src/fft/RealTransform.cxx:277-278`](../src/fft/RealTransform.cxx#L277)); `isfinite` guards in `Anderson`, `MechanicsCell` spread, `ThermalPhaseField` |
+
+### Sections 3–4 — what moved and what did not
+
+**Closed:** workspace 19 GB → 96 MB; [`AGENTS.md`](../AGENTS.md) 129 KB/1,757 lines → 14,338 B/83 lines with the false "GPU not implemented" claims removed; `docs/DEVELOPMENT_PLAN.md`, [`scripts/report_m3.sh`](../scripts/report_m3.sh) and [`docs/DESIGN_M7_GPU.md`](DESIGN_M7_GPU.md) now state `G13` honestly; whole-tree `fence()` 65 → 24; per-step `MPI_Allreduce` reduced to one step-boundary check, with hot transforms on `forward_unchecked`/`inverse_unchecked` ([`src/time/StabilizedSemiImplicit.cxx:644-654`](../src/time/StabilizedSemiImplicit.cxx#L644-L654)); `dot_pair(a,b,b)[0]` replaced by single-pass `FieldOps::dot`; ABM's `2*nf` corrector FFTs removed; `GreenOperator` on closed-form Woodbury; `LaggedV1`/`JointStep` workspaces persisted; `ThermalCell` `halo_minus_` deleted; `Field` staging released; `FftwLock.h` added; `HaloExchanger`/`FVOperator2D`/`ConjugateGradient`/`NewtonKrylov` extracted; `PoreMigration` split (`.cxx` 1,368 → 268) and `BoundaryPoreSolver` split (`.h` 484 → 295, `.cxx` 853 → 473). Packaging: `install()`/`EXPORT`/`AlouetteConfig.cmake`/`SOVERSION` plus a shipped `FindFFTW3.cmake` and `find_dependency(FFTW3)` so the export names a target instead of a host path, `CMakePresets.json` (6 presets), `BUILD_TESTING` honored, `CMAKE_SOURCE_DIR` 57 → 4, `CMAKE_BINARY_DIR` 37 → 0, MPI launcher flags behind cache vars, `MpiComm.h` wrapper (95 → 2 raw casts in `src/`+`include/`, 12 in tests), `smoke`/`nightly` tiers, 68 `SKIP_RETURN_CODE` properties, `LABELS mpi` fixed on `m3.io_pa`/`m3.report`. I/O and MGIS: binary VTI, parallel HDF5 + XDMF 3.0, `.pvd` append/restart, ABM history checkpointing, parallel voxel reader, `MgisLaw` per-voxel temperature, and heterogeneous `MultiMaterialMgisLaw`.
+
+**Still open at `bc7ea7c`:**
+
+- **Phase 4 is untouched.** 24 `Cuda*` files (5,873 → 5,507 LOC), `#ifdef ALOUETTE_HAVE_GPU` **grew** 123 hits/29 files → 157/33, `Kokkos::Cuda`/`CudaSpace` **grew** 30 → 34 files (a vendor name now leaks into [`src/io/RunManifest.cxx:68`](../src/io/RunManifest.cxx#L68)), zero `Kokkos::DefaultExecutionSpace`, `<cufft.h>` still in [`FieldOps.h:15`](../src/core/FieldOps.h#L15), `CUDA::cudart` still `PUBLIC` ([`src/CMakeLists.txt:165`](../src/CMakeLists.txt#L165)), 20 `friend`s ([`FieldOps.h:91-110`](../src/core/FieldOps.h#L91-L110)), and the three-way transport split survives (`CudaFft` defaults `Staged`, `CudaRealTransform` refuses, `CudaPhysicalRows` always host-stages, `boundary_pore_run` advertises `aware` then throws).
+- **`G13` unclosed and unrefuted:** zero `RESULTS.json` anywhere, and these 15 commits added **zero** evidence files; the only recorded `build-gpu` run is `-R`-filtered and exited 8.
+- **Python parity:** zero `gil_scoped_release`; no `MechanicsCell`/`LaminateLaw`/`PhaseFieldMap`/`MgisLaw`/`Checkpoint` bindings and no ABM controls; `mpi4py comm=` still only on `Solver`; no `pyproject.toml`, no `.pyi`.
+- **CI and linting:** no `.github/`, no `.clang-format`, no `.clang-tidy`; `CMakePresets.json` has no `testPresets` and no CUDA-arch cache var.
+- **Test-suite residue:** `m3.report` still re-runs 8 `test_m3_*` binaries (now merely tiered `nightly` + `SKIP_RETURN_CODE 77`); `gpu.host_default`/`runtime.host_default` still execute the same binary; `field.residency` has `LABELS gpu` without the `gpu.` prefix; ~40 entries use `${ALOUETTE_MPIRUN}` unguarded.
+- **Deferred refactors:** `PoreMigration.h` 1,175 → 966 LOC; `RunManifest` still takes `StabilizedSemiImplicit&`; C2C inner loop still round-trips per substep ([`src/time/StabilizedSemiImplicit.cxx:592-597`](../src/time/StabilizedSemiImplicit.cxx#L592-L597)); flux slabs still `nf * dim`; only 6 of 16 fixture JSONs moved to `tests/free_energies/`; `sp.sympify()` still used.
+- **Residual sync:** one host-blocking fence per Schur iteration ([`src/fft/CudaRealTransform.cxx:330-335`](../src/fft/CudaRealTransform.cxx#L330-L335)) and two collectives per Jacobian/preconditioner call ([`src/time/CudaJointPoreOperator.cxx:416-524`](../src/time/CudaJointPoreOperator.cxx#L416)).
+- **Repo hygiene:** `docs/evidence/` still 57 MB with an 8.6 MB tracked `checkpoint.h5`; `HANDOVER_M8.md` still at root; `.gitignore` still lacks `.worktrees/`.
+
+### New findings not in this document
+
+1. **Non-relocatable install — FIXED the same day.** `install(EXPORT AlouetteTargets)` coexisted with a baked absolute `${FFTW3_LIBRARY}` link and a config with no `find_dependency(FFTW3)`, so a static install pinned the build-host Spack view. FFTW3 now resolves through [`cmake/FindFFTW3.cmake`](../cmake/FindFFTW3.cmake) — CMake ships no such module, and upstream's config is unusable here — which carries the documented heFFTe consistency guard and is installed beside `AlouetteConfig.cmake`. `alouette_core` links `FFTW3::FFTW3`, so a static export names `$<LINK_ONLY:FFTW3::FFTW3>` instead of a path. Verified on this host with CMake 3.22 through a provider/consumer pair, and then on the real tree: configure, build, `cmake --install`, and a downstream `find_package(Alouette)` against a **relocated** install tree that resolved `FFTW3_VERSION=3.3.10` and linked `libfftw3.so` (see *Build and test evidence*).
+2. **New I/O has no user surface.** `VtiBinary`/`Hdf5Xdmf` and `.pvd` `append`/`restart_time` exist only in C++: no `--format` CLI flag, and [`src/python/output.cxx`](../src/python/output.cxx) binds the 3-argument constructor, so CLI and Python runs always emit ascii.
+3. **Dependency without a consumer.** [`spack.yaml`](../spack.yaml) adds `py-scikit-build-core` while no `pyproject.toml` exists, and makes `libpng`/HDF5 hard `REQUIRED` (the tree was previously self-contained).
+4. **Version-sensitive gate — CONFIRMED.** `scripts/check_codegen_baseline.sh` falls back to system `python3` and is not sympy-version-pinned: on the real build it fails on 18 pins under sympy 1.9 and passes all three codegen gates under sympy 1.14.0. The gate should pin or verify the sympy version instead of silently trusting whatever `python3` is first on `PATH`.
+5. **Two stale doc lines were corrected in this pass** (`AGENTS.md`): the claim that `--execution` flags remain to be added to `fission_gas_run`/`pore_migration_run`/`boundary_pore_run` (they all have them via `cli::Arguments.h`), and the claim that `.vti` is ascii-only because of a "VTK 9.2 limitation" (ascii is now only the default). `src/python/solver.cxx`'s `gather_field` comment claimed `MPI_Gatherv`; the implementation is a serialized `MPI_Send`/`MPI_Recv` loop, now documented as such.
+
+### Build and test evidence (2026-12-09)
+
+The tree was configured, built, installed and consumed on this host — the first compile of `d606a8e..bc7ea7c`. Environment: gcc 11.4.0, CMake 3.22.1, OpenMPI 5.0.8, Kokkos 4.6.01 (`+openmp ~cuda`), heFFTe 2.4.1 (`~cuda+fftw`), FFTW 3.3.10 (`+mpi+openmp`), HDF5 1.14.6 (`+mpi`), nlohmann-json 3.11.3 — from a purpose-built Spack environment of 50 packages rooted outside `/home` (which is full). `ALOUETTE_WITH_GPU=OFF`, `ALOUETTE_BUILD_PYTHON=OFF`, no MGIS.
+
+| Step | Result |
+|---|---|
+| Configure | Clean. `-- Found FFTW3: …/fftw-3.3.10…/lib/libfftw3.so (found version "3.3.10")`. The `FFTW3_INCLUDE_DIR-ADVANCED:INTERNAL` cache entry proves the new `FindFFTW3.cmake` ran, not the `FFTW3Config.cmake` shipped inside the same Spack prefix |
+| Build | `libalouette_core.a` (5.3 MB), the `alouette` CLI and 130 test binaries; no diagnostic blocked it under gcc 11.4.0 |
+| Tests | `ctest -j8` → **284/284 passed, 0 failed** (770 s), including 109 `mpi` and 16 `nightly`. Under the ambient sympy 1.9 the three codegen gates fail; with sympy 1.14.0 on `PYTHONPATH` all three pass — the failure is the sympy version, nothing else |
+| Install + consume | `cmake --install` yields `lib/cmake/Alouette/{AlouetteConfig,AlouetteTargets,FindFFTW3}.cmake`; the export carries `$<LINK_ONLY:FFTW3::FFTW3>` and **no** build-host path. A downstream project configured against a **relocated** copy of that tree, resolved `FFTW3_VERSION=3.3.10` through `find_dependency(FFTW3)`, linked `libfftw3.so`, and ran |
+
+**What this does not establish:** anything GPU (no device or CUDA toolkit on this host, so `G0`–`G12` were not exercised and `G13` remains open), the Python bindings, MGIS, any `>=1024`-rank or multi-GPU scaling number, or any timing claim — `RESULTS.json` is still absent.
+
+### Recommended next action
+
+Phase 0 is done and Phase 2 delivered its headline wins; what remains is concentrated in two decisions rather than in bug-fixing. **Either commit to Phase 4** — one `Kokkos::DefaultExecutionSpace` source replacing the 24 `Cuda*` files and the `cufft`/`cuda_runtime_api` lock-in, which is the only route to HIP/SYCL and to halving the maintenance surface — **or retire it from the plan explicitly**, and accept the fork as the GPU architecture of record. Either way, `G13` closure with real evidence (full `build-gpu` `run-ctest`, Compute Sanitizer, `RESULTS.json`) gates every GPU claim the project makes and should be settled before any further GPU feature work.
