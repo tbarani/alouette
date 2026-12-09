@@ -1308,6 +1308,13 @@ IntegrationMetadata StabilizedSemiImplicit::integration_metadata() const {
 
 void StabilizedSemiImplicit::reset_checkpoint_history() noexcept {}
 
+CheckpointHistoryPayload StabilizedSemiImplicit::stage_checkpoint_history() const {
+  return {};
+}
+
+void StabilizedSemiImplicit::restore_checkpoint_history(
+    const CheckpointHistoryPayload& /*payload*/) {}
+
 CheckpointInfo StabilizedSemiImplicit::load_checkpoint(
     const std::string& path, const CheckpointRestartOptions& options) {
   return load_solver_checkpoint(*this, path, options);

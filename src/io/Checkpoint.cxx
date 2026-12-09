@@ -36,10 +36,12 @@ MPI_Comm as_comm(void* comm) {
 }
 
 // Format 1 was binary; 2 was HDF5 without identity; 3 added physics identity;
-// 4 adds versioned integration metadata and explicit restart permissions.
+// 4 adds versioned integration metadata and explicit restart permissions;
+// 5 adds collective ABM multistep history datasets and attributes.
 constexpr int kLegacyHdf5Version = 2;
 constexpr int kPhysicsIdentityVersion = 3;
-constexpr int kFormatVersion = 4;
+constexpr int kIntegrationMetadataVersion = 4;
+constexpr int kFormatVersion = 5;
 constexpr int kIntegrationVersion = CheckpointIntegration::kCurrentVersion;
 constexpr int kSchemaOneMaxAbmOrder = 5;
 
@@ -283,6 +285,10 @@ void check_close(const char* what, double got, double want) {
 
 std::string field_dataset(int a) { return "u" + std::to_string(a); }
 
+std::string abm_history_dataset(int s, int a) {
+  return "abm_hist_s" + std::to_string(s) + "_f" + std::to_string(a);
+}
+
 // The field count is bounded BEFORE it drives any loop or per-field attribute
 // read: a malformed `n_fields` of 2^30 would otherwise make the reader attempt
 // a billion attribute opens. 1024 is far above any model this project
@@ -367,7 +373,8 @@ void validate_integration(const CheckpointIntegration& data) {
   } else if (data.scheme == "adams_bashforth_moulton") {
     if (data.predictor_order < 1 || data.predictor_order > kSchemaOneMaxAbmOrder ||
         data.corrector_order < 1 || data.corrector_order > kSchemaOneMaxAbmOrder ||
-        data.corrector_steps < 0 || data.history != "omitted_reset_required") {
+        data.corrector_steps < 0 ||
+        (data.history != "omitted_reset_required" && data.history != "saved")) {
       throw std::runtime_error("checkpoint: malformed ABM integration metadata");
     }
   } else {
@@ -418,11 +425,12 @@ void validate_restart(CheckpointInfo& info, const CheckpointIntegration& expecte
           "allow_unverified_integration only after independently verifying legacy settings");
     }
   } else {
+    const bool abm = (expected.scheme == "adams_bashforth_moulton");
     if (stored.scheme != expected.scheme || stored.filter != expected.filter ||
         stored.predictor_order != expected.predictor_order ||
         stored.corrector_order != expected.corrector_order ||
         stored.corrector_steps != expected.corrector_steps ||
-        stored.history != expected.history) {
+        (!abm && stored.history != expected.history)) {
       throw std::runtime_error("checkpoint: integration scheme/filter/order mismatch");
     }
     info.timestep_changed = stored.dt != expected.dt ||
@@ -432,19 +440,32 @@ void validate_restart(CheckpointInfo& info, const CheckpointIntegration& expecte
                                "use allow_timestep_change to retain caller settings");
     }
   }
-  info.history_reset = expected.history == "omitted_reset_required";
-  if (info.history_reset && !options.allow_history_reset) {
-    throw std::runtime_error("checkpoint: ABM history was not saved; explicitly "
-                             "allow_history_reset to restart from AB1");
+  if (expected.scheme == "adams_bashforth_moulton") {
+    const bool can_restore =
+        (!info.integration_unverified && info.abm_hist_len > 0 &&
+         !info.timestep_changed && !options.allow_history_reset);
+    info.history_reset = !can_restore;
+    if (info.history_reset && !options.allow_history_reset) {
+      if (info.timestep_changed) {
+        throw std::runtime_error(
+            "checkpoint: ABM history cannot be reused across a timestep or "
+            "substep change; explicitly allow_history_reset to restart from AB1");
+      }
+      throw std::runtime_error(
+          "checkpoint: ABM history was not saved; explicitly "
+          "allow_history_reset to restart from AB1");
+    }
+  } else {
+    info.history_reset = false;
   }
 }
-}  // namespace
 
-void write_checkpoint(const std::string& path, const OutputGrid& grid,
-                      const std::vector<NamedField>& fields, double time,
-                      const std::string& model, void* mpi_comm,
-                      const std::string& physics_definition,
-                      const CheckpointIntegration& integration) {
+void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
+                           const std::vector<NamedField>& fields, double time,
+                           const std::string& model, void* mpi_comm,
+                           const std::string& physics_definition,
+                           const CheckpointIntegration& integration,
+                           const CheckpointHistoryPayload* history) {
   MPI_Comm comm = as_comm(mpi_comm);
   // The sanctioned MPI_Comm <-> void* boundary (house rule 5): the collective
   // helpers take the house's opaque communicator, which must not be null.
@@ -452,8 +473,10 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   int lnx = 0;
   int lny = 0;
   int lnz = 0;
+  const bool has_history = (history != nullptr && history->hist_len > 0);
+  CheckpointIntegration effective_integration = integration;
   core::collective_guard(opaque_comm, "write_checkpoint preflight", [&] {
-    validate_integration(integration);
+    validate_integration(effective_integration);
     if (fields.empty()) {
       throw std::invalid_argument("write_checkpoint: no fields to save");
     }
@@ -490,6 +513,32 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
       throw std::invalid_argument(
           "write_checkpoint: the local slab does not fit the global grid");
     }
+    if (has_history) {
+      if (history->hist_len > kSchemaOneMaxAbmOrder - 1 ||
+          !(history->last_h > 0.0) || !std::isfinite(history->last_h)) {
+        throw std::invalid_argument(
+            "write_checkpoint: invalid ABM history metadata");
+      }
+      const std::size_t want_slots =
+          static_cast<std::size_t>(history->hist_len) * fields.size();
+      if (history->real_slots.size() != want_slots) {
+        throw std::invalid_argument(
+            "write_checkpoint: ABM history slot count mismatch");
+      }
+      for (const Field<double>& slot : history->real_slots) {
+        if (slot.residency() != FieldResidency::Host ||
+            slot.extent(0) != lnx || slot.extent(1) != lny ||
+            slot.extent(2) != lnz) {
+          throw std::invalid_argument(
+              "write_checkpoint: ABM history slot residency or shape mismatch");
+        }
+      }
+      if (effective_integration.scheme == "adams_bashforth_moulton") {
+        effective_integration.history = "saved";
+      }
+    } else if (effective_integration.scheme == "adams_bashforth_moulton") {
+      effective_integration.history = "omitted_reset_required";
+    }
   });
 
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
@@ -522,7 +571,11 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   write_double_attr(file.get(), "time", time);
   write_string_attr(file.get(), "model", model);
   write_string_attr(file.get(), "physics_definition", physics_definition);
-  write_integration(file.get(), integration);
+  write_integration(file.get(), effective_integration);
+  write_int_attr(file.get(), "abm_hist_len",
+                 has_history ? history->hist_len : 0);
+  write_double_attr(file.get(), "abm_last_h",
+                    has_history ? history->last_h : -1.0);
   write_int_attr(file.get(), "n_fields", static_cast<int>(fields.size()));
   for (std::size_t a = 0; a < fields.size(); ++a) {
     write_string_attr(file.get(), ("field_name_" + std::to_string(a)).c_str(),
@@ -530,9 +583,6 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   }
 
   // ---- the data ---------------------------------------------------------
-  // Datasets are (nz, ny, nx) in C order, so the LAST axis is the contiguous
-  // one -- the field's own storage order (i fastest). No transpose, and in
-  // h5py a plane reads as d[k] with shape (ny, nx).
   const hsize_t dims[3] = {static_cast<hsize_t>(grid.global_nz),
                            static_cast<hsize_t>(grid.global_ny),
                            static_cast<hsize_t>(grid.global_nx)};
@@ -555,11 +605,10 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
 
   const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
   const double dummy = 0.0;
-  for (std::size_t a = 0; a < fields.size(); ++a) {
-    H5Id dset(H5Dcreate2(file.get(),
-                         field_dataset(static_cast<int>(a)).c_str(),
-                         H5T_NATIVE_DOUBLE, fspace.get(), H5P_DEFAULT,
-                         H5P_DEFAULT, H5P_DEFAULT),
+  auto write_one_dataset = [&](const std::string& dname,
+                               const Field<double>& src) {
+    H5Id dset(H5Dcreate2(file.get(), dname.c_str(), H5T_NATIVE_DOUBLE,
+                         fspace.get(), H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
               H5Oclose);
     const std::string dcreate_failure = core::collective_failure(
         dset.get() >= 0, "checkpoint: HDF5 failed to create a dataset",
@@ -568,15 +617,11 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
       throw std::runtime_error(dcreate_failure);
     }
     const void* buf = empty ? static_cast<const void*>(&dummy)
-                            : static_cast<const void*>(fields[a].data->data());
+                            : static_cast<const void*>(src.data());
     const herr_t write_status =
         H5Dwrite(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
                  dxpl.get(), buf);
-    // A09 (the 2026-11-09 audit): close each dataset explicitly and refuse a
-    // failed flush. Close the dataset collectively BEFORE reducing write_status
-    // so a one-rank write failure never leaves peers in unbalanced H5Oclose.
-    const std::string close_what =
-        "close dataset " + field_dataset(static_cast<int>(a));
+    const std::string close_what = "close dataset " + dname;
     core::collective_guard(opaque_comm, "write_checkpoint",
                            [&] { dset.close(close_what.c_str()); });
     const std::string write_failure = core::collective_failure(
@@ -585,20 +630,28 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
     if (!write_failure.empty()) {
       throw std::runtime_error(write_failure);
     }
+  };
+
+  for (std::size_t a = 0; a < fields.size(); ++a) {
+    write_one_dataset(field_dataset(static_cast<int>(a)), *fields[a].data);
+  }
+  if (has_history) {
+    const int nf = static_cast<int>(fields.size());
+    for (int s = 0; s < history->hist_len; ++s) {
+      for (int a = 0; a < nf; ++a) {
+        const std::size_t idx =
+            static_cast<std::size_t>(s) * static_cast<std::size_t>(nf) +
+            static_cast<std::size_t>(a);
+        write_one_dataset(abm_history_dataset(s, a), history->real_slots[idx]);
+      }
+    }
   }
 
-  // A09 (the 2026-11-09 audit): close the file explicitly and refuse a failed
-  // flush. H5Fclose on a collectively opened file is itself collective, so a
-  // one-rank failure is reduced here before anything else happens.
   core::collective_guard(opaque_comm, "write_checkpoint",
                          [&] { file.close("close the checkpoint file"); });
 
-  // Only after EVERY rank has closed the file may the temporary replace the
-  // destination.
   MPI_Barrier(comm);
 
-  // Rank 0 renames, and the verdict is reduced so every rank throws the same
-  // refusal when the rename fails.
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
   bool renamed = true;
@@ -623,6 +676,128 @@ void write_checkpoint(const std::string& path, const OutputGrid& grid,
   if (!rename_failure.empty()) {
     throw std::runtime_error(rename_failure);
   }
+}
+
+CheckpointHistoryPayload read_abm_history_datasets(
+    const std::string& path, const OutputGrid& grid, const CheckpointInfo& info,
+    int lnx, int lny, int lnz, void* mpi_comm) {
+  MPI_Comm comm = as_comm(mpi_comm);
+  void* const opaque_comm = core::from_mpi_comm(comm);
+
+  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
+            H5Pclose);
+  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
+        "enable parallel file access");
+
+  H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
+  const std::string open_failure = core::collective_failure(
+      file.get() >= 0,
+      "read_checkpoint: cannot open " + path + " for reading ABM history",
+      opaque_comm);
+  if (!open_failure.empty()) {
+    throw std::runtime_error(open_failure);
+  }
+
+  const bool empty = (lnx <= 0 || lny <= 0 || lnz <= 0);
+  const std::size_t slab_cells =
+      empty ? 1
+            : static_cast<std::size_t>(lnx) * static_cast<std::size_t>(lny) *
+                  static_cast<std::size_t>(lnz);
+  H5Id mspace;
+  H5Id dxpl;
+  CheckpointHistoryPayload payload;
+  payload.hist_len = info.abm_hist_len;
+  payload.last_h = info.abm_last_h;
+  const std::size_t total_slots =
+      static_cast<std::size_t>(info.abm_hist_len) *
+      static_cast<std::size_t>(info.n_fields);
+  core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+    mspace = slab_memory_space(lnx, lny, lnz);
+    dxpl = H5Id(
+        require(H5Pcreate(H5P_DATASET_XFER), "create a transfer list"),
+        H5Pclose);
+    check(H5Pset_dxpl_mpio(dxpl.get(), H5FD_MPIO_COLLECTIVE),
+          "enable collective transfer");
+    payload.real_slots.reserve(total_slots);
+    for (int s = 0; s < info.abm_hist_len; ++s) {
+      for (int a = 0; a < info.n_fields; ++a) {
+        if (empty) {
+          // Empty slab ranks still participate in collective reads with dummy buf.
+          payload.real_slots.emplace_back(abm_history_dataset(s, a), 1, 1, 1);
+        } else {
+          payload.real_slots.emplace_back(abm_history_dataset(s, a), lnx, lny,
+                                          lnz);
+        }
+      }
+    }
+  });
+
+  double dummy = 0.0;
+  for (int s = 0; s < info.abm_hist_len; ++s) {
+    for (int a = 0; a < info.n_fields; ++a) {
+      const std::string dname = abm_history_dataset(s, a);
+      H5Id dset(H5Dopen2(file.get(), dname.c_str(), H5P_DEFAULT), H5Oclose);
+      const std::string dopen_failure = core::collective_failure(
+          dset.get() >= 0, "read_checkpoint: missing dataset " + dname,
+          opaque_comm);
+      if (!dopen_failure.empty()) {
+        throw std::runtime_error(dopen_failure);
+      }
+      H5Id fspace;
+      core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+        fspace = H5Id(
+            require(H5Dget_space(dset.get()), "get the dataspace of " + dname),
+            H5Sclose);
+        validate_field_dataset_space(fspace.get(), dname, info.nx, info.ny,
+                                     info.nz);
+        select_slab(fspace.get(), grid, lnx, lny, lnz);
+      });
+      const std::size_t slot_idx =
+          static_cast<std::size_t>(s) * static_cast<std::size_t>(info.n_fields) +
+          static_cast<std::size_t>(a);
+      void* buf = empty ? static_cast<void*>(&dummy)
+                        : static_cast<void*>(payload.real_slots[slot_idx].data());
+      const herr_t read_status =
+          H5Dread(dset.get(), H5T_NATIVE_DOUBLE, mspace.get(), fspace.get(),
+                  dxpl.get(), buf);
+      core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+        dset.close(("close dataset " + dname).c_str());
+      });
+      const std::string read_failure = core::collective_failure(
+          read_status >= 0,
+          "checkpoint: HDF5 failed to read dataset " + dname, opaque_comm);
+      if (!read_failure.empty()) {
+        throw std::runtime_error(read_failure);
+      }
+      core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+        if (!empty) {
+          const double* p = payload.real_slots[slot_idx].data();
+          if (!std::all_of(p, p + slab_cells,
+                           [](double x) { return std::isfinite(x); })) {
+            throw std::runtime_error(
+                "read_checkpoint: nonfinite ABM history payload in dataset " +
+                dname);
+          }
+        }
+      });
+    }
+  }
+
+  core::collective_guard(opaque_comm, "read_checkpoint ABM history", [&] {
+    file.close("close the checkpoint file");
+  });
+  return payload;
+}
+
+}  // namespace
+
+void write_checkpoint(const std::string& path, const OutputGrid& grid,
+                      const std::vector<NamedField>& fields, double time,
+                      const std::string& model, void* mpi_comm,
+                      const std::string& physics_definition,
+                      const CheckpointIntegration& integration) {
+  write_checkpoint_impl(path, grid, fields, time, model, mpi_comm,
+                        physics_definition, integration, nullptr);
 }
 
 CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
@@ -682,8 +857,8 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
   CheckpointInfo info;
   core::collective_guard(opaque_comm, "", [&] {
     const int version = read_int_attr(file.get(), "format_version");
-    if (version != kFormatVersion && version != kPhysicsIdentityVersion &&
-        version != kLegacyHdf5Version) {
+    if (version != kFormatVersion && version != kIntegrationMetadataVersion &&
+        version != kPhysicsIdentityVersion && version != kLegacyHdf5Version) {
       throw std::runtime_error("read_checkpoint: unsupported format version " +
                                std::to_string(version) + " (this build reads " +
                                std::to_string(kFormatVersion) + ")");
@@ -700,7 +875,34 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
       info.physics_definition =
           read_string_attr(file.get(), "physics_definition");
     }
-    if (version == kFormatVersion) info.integration = read_integration(file.get());
+    if (version >= kIntegrationMetadataVersion) {
+      info.integration = read_integration(file.get());
+    }
+    if (version >= kFormatVersion) {
+      info.abm_hist_len = read_int_attr(file.get(), "abm_hist_len");
+      info.abm_last_h = read_double_attr(file.get(), "abm_last_h");
+      if (info.abm_hist_len < 0 ||
+          info.abm_hist_len > kSchemaOneMaxAbmOrder - 1) {
+        throw std::runtime_error(
+            "read_checkpoint: abm_hist_len out of range -- the file is malformed");
+      }
+      if (!std::isfinite(info.abm_last_h)) {
+        throw std::runtime_error(
+            "read_checkpoint: non-finite abm_last_h -- the file is malformed");
+      }
+      if (info.abm_hist_len > 0) {
+        if (!(info.abm_last_h > 0.0) ||
+            info.integration.scheme != "adams_bashforth_moulton" ||
+            info.integration.history != "saved") {
+          throw std::runtime_error(
+              "read_checkpoint: malformed ABM history metadata");
+        }
+      } else if (info.integration.scheme == "adams_bashforth_moulton" &&
+                 info.integration.history != "omitted_reset_required") {
+        throw std::runtime_error(
+            "read_checkpoint: malformed empty ABM history metadata");
+      }
+    }
     info.n_fields = read_int_attr(file.get(), "n_fields");
 
     // ---- metadata validation, before any of it drives a loop (audit F08) ----
@@ -895,9 +1097,10 @@ void save_solver_checkpoint(const StabilizedSemiImplicit& solver,
           "checkpoint physics identity differs between ranks");
     }
   });
-  write_checkpoint(path, output_grid(solver.grid()), fields, solver.time(),
-                   solver.model().name(), opaque_comm, physics,
-                   solver.integration_metadata());
+  const CheckpointHistoryPayload history = solver.stage_checkpoint_history();
+  write_checkpoint_impl(path, output_grid(solver.grid()), fields, solver.time(),
+                        solver.model().name(), opaque_comm, physics,
+                        solver.integration_metadata(), &history);
 }
 
 CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
@@ -924,10 +1127,18 @@ CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
                   ? std::string{}
                   : canonical_physics_definition(definition);
   });
+  const OutputGrid grid = output_grid(solver.grid());
   CheckpointInfo info = read_checkpoint(
-      path, output_grid(solver.grid()), fields, solver.model().name(),
-      opaque_comm, physics, solver.integration_metadata(), options);
-  solver.restore_host_state(staging, info.time, path, info, options);
+      path, grid, fields, solver.model().name(), opaque_comm, physics,
+      solver.integration_metadata(), options);
+  if (!info.history_reset && info.abm_hist_len > 0) {
+    const CheckpointHistoryPayload history = read_abm_history_datasets(
+        path, grid, info, shape[0], shape[1], shape[2], opaque_comm);
+    solver.restore_host_state(staging, info.time, path, info, options);
+    solver.restore_checkpoint_history(history);
+  } else {
+    solver.restore_host_state(staging, info.time, path, info, options);
+  }
   return info;
 }
 

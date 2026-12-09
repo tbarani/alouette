@@ -10,13 +10,16 @@
 #pragma once
 
 #include "alouette/core/Field.h"
+#include "alouette/core/SpectralGrid.h"
 #include "alouette/homogenization/mechanics/LocalLaw.h"
 
 #include "MGIS/Behaviour/Behaviour.hxx"
 #include "MGIS/Behaviour/Integrate.hxx"
 #include "MGIS/Behaviour/MaterialDataManager.hxx"
 
+#include <array>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,12 +33,20 @@ namespace materials {
 /// mgis.adapter_contract).
 enum class MgisHypothesis { Tridimensional, PlaneStrain };
 
+/// Stress measure used for finite-strain MFront behaviours.
+enum class MgisFiniteStrainStress { PK1, Cauchy, PK2 };
+
 /**
  * \brief The MFront/MGIS constitutive adapter over ONE 1:1 manager.
  *
  * The manager's integration points are the local slab's voxels, in the
  * Field's own storage order (x-fastest, the same layout the I/O layer
  * uses); the repack at this boundary is the only layout translation.
+ *
+ * Supports small-strain and finite-strain behaviours, per-voxel external
+ * state variables (including Temperature), internal state variable
+ * extraction/seeding, parallel HDF5 state checkpointing, and crystal
+ * orientation rotations (uniform or per-voxel).
  */
 class MgisLaw : public homogenization::mechanics::LocalLaw {
  public:
@@ -59,8 +70,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    *                             LOCAL-slab fields. An empty map serves a
    *                             behaviour whose defaults suffice.
    * \param temperature  The temperature written to the Temperature
-   *                     external state variable on every voxel (a
-   *                     constant; the per-voxel field is the v2).
+   *                     external state variable on every voxel.
    * \throws std::runtime_error On a failed library/behaviour load (the
    *         MGIS error, with the paths named), an unknown property name
    *         (mapped from the manager's span lookup, the name quoted), a
@@ -90,18 +100,211 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
   void commit();
 
   /**
+   * \brief Set a uniform temperature on the Temperature external state variable.
+   *
+   * \param temperature Temperature value (finite).
+   * \param update_s0   If true, write to both s1 and s0; otherwise write to s1 only.
+   * \throws std::invalid_argument If `temperature` is non-finite.
+   * \throws std::runtime_error If the behaviour declares no Temperature ESV.
+   */
+  void set_temperature(double temperature, bool update_s0 = false);
+
+  /**
+   * \brief Set a per-voxel temperature field on the Temperature external state variable.
+   *
+   * \param temperature Host-resident local-slab field of shape `(nx_, ny_, nz_)`.
+   * \param update_s0   If true, write to both s1 and s0; otherwise write to s1 only.
+   * \throws std::invalid_argument On shape mismatch, non-Host residency, or non-finite values.
+   * \throws std::runtime_error If the behaviour declares no Temperature ESV.
+   */
+  void set_temperature(const Field<double>& temperature, bool update_s0 = false);
+
+  /**
+   * \brief Set a uniform scalar value on an arbitrary external state variable.
+   *
+   * \param name      External state variable name declared by the behaviour.
+   * \param value     Scalar value (finite).
+   * \param update_s0 If true, write to both s1 and s0; otherwise write to s1 only.
+   * \throws std::invalid_argument If `value` is non-finite or the ESV is not scalar.
+   * \throws std::runtime_error If `name` is not declared in `behaviour_.esvs`.
+   */
+  void set_external_state_variable(const std::string& name, double value,
+                                   bool update_s0 = false);
+
+  /**
+   * \brief Set a per-voxel field on an arbitrary external state variable.
+   *
+   * \param name      External state variable name declared by the behaviour.
+   * \param field     Host-resident local-slab field of shape `(nx_, ny_, nz_)`.
+   * \param update_s0 If true, write to both s1 and s0; otherwise write to s1 only.
+   * \throws std::invalid_argument On shape mismatch, non-Host residency, non-finite values, or non-scalar ESV.
+   * \throws std::runtime_error If `name` is not declared in `behaviour_.esvs`.
+   */
+  void set_external_state_variable(const std::string& name,
+                                   const Field<double>& field,
+                                   bool update_s0 = false);
+
+  /**
+   * \brief List all declared internal state variable names in declaration order.
+   * \return Vector of ISV names.
+   */
+  std::vector<std::string> internal_state_variable_names() const;
+
+  /**
+   * \brief Query the number of scalar components of an internal state variable.
+   *
+   * \param name Internal state variable name.
+   * \return Component count under the active modelling hypothesis.
+   * \throws std::invalid_argument If `name` is not declared in `behaviour_.isvs`.
+   */
+  int internal_state_variable_components(const std::string& name) const;
+
+  /**
+   * \brief Extract one component of an internal state variable as a Host Field.
+   *
+   * \param name      Internal state variable name.
+   * \param component Zero-based component index.
+   * \param committed If true, read from committed state s0; otherwise read from s1.
+   * \return Host-resident Field of shape `(nx_, ny_, nz_)`.
+   * \throws std::invalid_argument If `name` is not declared.
+   * \throws std::out_of_range If `component` is out of bounds.
+   */
+  Field<double> internal_state_variable(const std::string& name,
+                                        int component = 0,
+                                        bool committed = false) const;
+
+  /**
+   * \brief Seed one component of an internal state variable from a Host Field.
+   *
+   * \param name           Internal state variable name.
+   * \param field          Host-resident local-slab field of shape `(nx_, ny_, nz_)`.
+   * \param component      Zero-based component index.
+   * \param also_commit_s0 If true, write to both s1 and s0; otherwise write to s1 only.
+   * \throws std::invalid_argument On unknown ISV, shape mismatch, non-Host residency, or non-finite values.
+   * \throws std::out_of_range If `component` is out of bounds.
+   */
+  void set_internal_state_variable(const std::string& name,
+                                   const Field<double>& field,
+                                   int component = 0,
+                                   bool also_commit_s0 = true);
+
+  /**
+   * \brief Collectively save committed s0 state to a parallel HDF5 checkpoint.
+   *
+   * Saves s0 internal state variables, s0 gradients, s0 thermodynamic forces,
+   * time step `dt_`, behaviour name, and hypothesis in `(nz, ny, nx)` C-order.
+   * Uses atomic `.tmp` + rename coordinated via `core::collective_failure`.
+   *
+   * \param path     Destination HDF5 file path.
+   * \param grid     Spectral grid carrying global extents and this rank's slab origin.
+   * \param mpi_comm Opaque MPI communicator (`nullptr` maps to `MPI_COMM_WORLD`).
+   * \throws std::invalid_argument On invalid grid/slab geometry.
+   * \throws std::runtime_error If HDF5 I/O or atomic rename fails on any rank.
+   */
+  void save_state(const std::string& path, const SpectralGrid& grid,
+                  void* mpi_comm) const;
+
+  /**
+   * \brief Collectively restore committed s0 state from a parallel HDF5 checkpoint.
+   *
+   * Validates metadata, behaviour name, hypothesis, grid dimensions, and dataset
+   * shapes and finiteness before mutating `dt_`, `s0`, or `s1`.
+   *
+   * \param path     Source HDF5 checkpoint file path.
+   * \param grid     Spectral grid carrying global extents and this rank's slab origin.
+   * \param mpi_comm Opaque MPI communicator (`nullptr` maps to `MPI_COMM_WORLD`).
+   * \throws std::runtime_error On file open/read error, metadata mismatch, or corrupt data.
+   */
+  void load_state(const std::string& path, const SpectralGrid& grid,
+                  void* mpi_comm);
+
+  /**
+   * \brief Set a uniform crystal rotation matrix mapping global to material frame.
+   *
+   * \verbatim
+   * v_material = R * v_global
+   * eps_material = R * eps_global * R^T
+   * sigma_global = R^T * sigma_material * R
+   * \endverbatim
+   *
+   * \param r_row_major Row-major 3x3 proper orthogonal matrix (`||R^T R - I||_inf < 1e-8`, `det(R) > 0`).
+   * \throws std::invalid_argument If entries are non-finite, non-orthogonal, `det(R) <= 0`,
+   *         or incompatible with `PlaneStrain`.
+   */
+  void set_rotation(const std::array<double, 9>& r_row_major);
+
+  /**
+   * \brief Set a per-voxel crystal rotation matrix field mapping global to material frame.
+   *
+   * \param r9_fields Nine Host-resident Fields `(R00, R01, R02, R10, R11, R12, R20, R21, R22)`
+   *                  of shape `(nx_, ny_, nz_)`, each voxel validated orthogonal with `det(R) > 0`.
+   * \throws std::invalid_argument On wrong field count, shape mismatch, non-orthogonal or improper rotation,
+   *         or incompatible out-of-plane rotation under `PlaneStrain`.
+   */
+  void set_rotation_field(const std::vector<Field<double>>& r9_fields);
+
+  /**
+   * \brief Convert per-voxel Bunge ZXZ Euler angles (radians) into 9 row-major rotation fields.
+   *
+   * Uses the standard Bunge ZXZ convention mapping global (sample) coordinates
+   * to material (crystal) coordinates:
+   * \verbatim
+   * R = Rz(phi2) * Rx(Phi) * Rz(phi1)
+   *   R00 =  cos(phi1)*cos(phi2) - sin(phi1)*sin(phi2)*cos(Phi)
+   *   R01 =  sin(phi1)*cos(phi2) + cos(phi1)*sin(phi2)*cos(Phi)
+   *   R02 =  sin(phi2)*sin(Phi)
+   *   R10 = -cos(phi1)*sin(phi2) - sin(phi1)*cos(phi2)*cos(Phi)
+   *   R11 = -sin(phi1)*sin(phi2) + cos(phi1)*cos(phi2)*cos(Phi)
+   *   R12 =  cos(phi2)*sin(Phi)
+   *   R20 =  sin(phi1)*sin(Phi)
+   *   R21 = -cos(phi1)*sin(Phi)
+   *   R22 =  cos(Phi)
+   * \endverbatim
+   *
+   * \param phi1 First Bunge angle (rotation about global Z), radians.
+   * \param Phi  Second Bunge angle (tilt about X'), radians.
+   * \param phi2 Third Bunge angle (rotation about crystal Z''), radians.
+   * \return Nine Host-resident Fields `(R00..R22)` in row-major order.
+   * \throws std::invalid_argument On shape mismatch, non-Host residency, or non-finite angles.
+   */
+  static std::vector<Field<double>> euler_bunge_to_rotation(
+      const Field<double>& phi1, const Field<double>& Phi,
+      const Field<double>& phi2);
+
+  /**
+   * \brief Whether the loaded behaviour is a finite-strain behaviour.
+   * \return True if `behaviour_.btype == STANDARDFINITESTRAINBEHAVIOUR`.
+   */
+  bool is_finite_strain() const noexcept;
+
+  /**
+   * \brief Configure the finite-strain stress measure and consistent tangent operator.
+   *
+   * Re-initializes the behaviour and manager with the requested option (`Cauchy`/`DSIG_DF`,
+   * `PK1`/`DPK1_DF`, or `PK2`/`DS_DEGL`), re-applying stored material properties and
+   * resetting committed/current state.
+   *
+   * \param stress_measure Target finite-strain stress measure.
+   * \throws std::logic_error If the behaviour is not a finite-strain behaviour.
+   */
+  void set_finite_strain_options(MgisFiniteStrainStress stress_measure);
+
+  /**
+   * \brief Active finite-strain stress measure (only meaningful when `is_finite_strain()`).
+   * \return Active `MgisFiniteStrainStress`.
+   */
+  MgisFiniteStrainStress finite_strain_stress() const noexcept {
+    return finite_strain_stress_;
+  }
+
+  /**
    * \brief Read-only access to the underlying manager -- the
    *        mgis.adapter_contract check's pointer-identity proof.
-   *
-   * The check verifies, on THIS object's own memory, that the spans handed
-   * to integrate() are the manager's storage (no copy between the repack
-   * and the integration), that the strides are the measured 6/6/36, and
-   * that the external state variables are set per point.
    *
    * \return The manager (borrowed, read-only by contract).
    */
   const mgis::behaviour::MaterialDataManager& manager() const {
-    return manager_;
+    return *manager_;
   }
 
   /// \brief The loaded behaviour's metadata (name, hypothesis, ...).
@@ -112,11 +315,16 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \brief The plain stress path (INTEGRATION_NO_TANGENT_OPERATOR):
    *        repack, integrate from s0, repack back. No tangent is paid for.
    *
+   * For finite-strain behaviours in `MgisFiniteStrainStress::Cauchy` mode,
+   * maps symmetric strain `eps` to `F = I + eps` and unpacks the symmetric
+   * Cauchy stress (dividing TFEL shear slots by sqrt(2)). Throws
+   * `std::logic_error` for finite-strain behaviours configured with `PK1` or `PK2`.
+   *
    * \param strain The per-voxel strain components (read-only, the
    *               caller's buffers).
    * \param sigma  OUT: the stress components (overwritten).
-   * \throws std::runtime_error On a failed integration or a non-finite
-   *         input (a loud refusal, never a silent value).
+   * \throws std::logic_error If finite-strain mode is `PK1` or `PK2`.
+   * \throws std::runtime_error On a failed integration or a non-finite input.
    */
   void stress(const std::vector<Field<double>>& strain,
               std::vector<Field<double>>& sigma) override;
@@ -133,42 +341,83 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    *        stress plus the 36-component per-voxel tangent K[a*6+b],
    *        sigma_a = K_ab eps_b on the TFEL TRUE shear components.
    *
+   * For finite-strain behaviours in `MgisFiniteStrainStress::Cauchy` mode,
+   * maps `F = I + eps` and contracts `DSIG_DF` with the symmetric variation
+   * of `F` wrt `eps`. Throws `std::logic_error` for `PK1` or `PK2`.
+   *
    * \param strain  The per-voxel strain components (read-only).
    * \param sigma   OUT: the stress components (overwritten).
    * \param tangent OUT: the 36 per-voxel tangent components (resized by
    *                the callee).
-   * \throws std::runtime_error On a failed integration or a non-finite
-   *         input.
+   * \throws std::logic_error If finite-strain mode is `PK1` or `PK2`.
+   * \throws std::runtime_error On a failed integration or a non-finite input.
    */
   void stress_and_tangent(const std::vector<Field<double>>& strain,
                           std::vector<Field<double>>& sigma,
                           std::vector<Field<double>>& tangent) override;
 
+  /**
+   * \brief Evaluate a finite-strain behaviour on the 9-component deformation gradient `F`.
+   *
+   * Components follow TFEL tensor ordering:
+   * `(xx, yy, zz, xy, yx, xz, zx, yz, zy)`.
+   *
+   * \param F9      Nine per-voxel deformation gradient fields.
+   * \param stress9 OUT: nine per-voxel stress fields in the same TFEL tensor order.
+   * \throws std::logic_error If the behaviour is not finite-strain.
+   * \throws std::invalid_argument On component count or slab shape mismatch.
+   * \throws std::runtime_error On non-finite input/output, PlaneStrain out-of-plane components, or failed integration.
+   */
+  void stress_finite_strain(const std::vector<Field<double>>& F9,
+                            std::vector<Field<double>>& stress9);
+
+  /**
+   * \brief Evaluate stress and 81-component consistent tangent `d(stress9[a])/d(F9[b])`.
+   *
+   * \param F9        Nine per-voxel deformation gradient fields in TFEL tensor order.
+   * \param stress9   OUT: nine per-voxel stress fields.
+   * \param tangent81 OUT: 81 per-voxel tangent fields `K[a*9 + b]` (resized by callee).
+   * \throws std::logic_error If the behaviour is not finite-strain.
+   * \throws std::invalid_argument On component count or slab shape mismatch.
+   * \throws std::runtime_error On non-finite input/output, PlaneStrain out-of-plane components, or failed integration.
+   */
+  void stress_and_tangent_finite_strain(const std::vector<Field<double>>& F9,
+                                        std::vector<Field<double>>& stress9,
+                                        std::vector<Field<double>>& tangent81);
+
  private:
-  // The repack at this boundary (the measured permutation): the manager's
-  // point-major spans written directly from/to the per-component Fields.
   void pack_gradients(const std::vector<Field<double>>& strain) const;
   void unpack_forces(std::vector<Field<double>>& sigma) const;
   void unpack_forces_and_tangent(std::vector<Field<double>>& sigma,
                                  std::vector<Field<double>>& tangent) const;
 
-  // The per-call common path (set the gradients, integrate, check the
-  // status) is the .cxx-local integrate_from_s0, called from BOTH
-  // non-const public paths: MGIS's integrate() takes a MUTABLE
-  // MaterialDataManager& (measured -- no const overload exists in MGIS
-  // master), so the shared path cannot be a const member. The earlier
-  // const-qualified declaration here was un-implementable (found by the
-  // adapter's implementation, 2026-10-17) and is REMOVED rather than
-  // de-constened: a declared-but-undefined private method is a latent
-  // trap, and the helper is file-local by design.
+  void pack_finite_gradients(const std::vector<Field<double>>& F9) const;
+  void unpack_finite_forces(std::vector<Field<double>>& stress9) const;
+  void unpack_finite_forces_and_tangent(const std::vector<Field<double>>& F9,
+                                        std::vector<Field<double>>& stress9,
+                                        std::vector<Field<double>>& tangent81) const;
+
+  void pack_sym_as_finite_gradients(const std::vector<Field<double>>& strain) const;
+  void unpack_finite_cauchy_as_sym(std::vector<Field<double>>& sigma) const;
+  void unpack_finite_cauchy_tangent_as_sym(std::vector<Field<double>>& sigma,
+                                           std::vector<Field<double>>& tangent) const;
 
   int nx_, ny_, nz_;
-  int ng_;  ///< the MGIS component count (6 Tridimensional, 4 PlaneStrain)
+  int ng_;  ///< the MGIS small-strain component count (6 Tridimensional, 4 PlaneStrain)
   mgis::behaviour::Hypothesis hypothesis_;
   double dt_;
   double temperature_;
+  std::string library_path_;
+  std::string behaviour_name_;
+  std::map<std::string, Field<double>> material_properties_;
+  MgisFiniteStrainStress finite_strain_stress_{MgisFiniteStrainStress::Cauchy};
   mgis::behaviour::Behaviour behaviour_;
-  mgis::behaviour::MaterialDataManager manager_;
+  std::unique_ptr<mgis::behaviour::MaterialDataManager> manager_;
+
+  bool has_rotation_{false};
+  bool rotation_is_field_{false};
+  std::array<double, 9> uniform_rotation_{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+  std::vector<std::array<double, 9>> field_rotations_;
 };
 
 }  // namespace materials

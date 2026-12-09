@@ -11,6 +11,7 @@ find_dependency(nlohmann_json 3)
 set(HDF5_PREFER_PARALLEL TRUE)
 find_dependency(HDF5 COMPONENTS C)
 find_dependency(ZLIB)
+find_dependency(PNG)
 
 set(ALOUETTE_WITH_GPU @ALOUETTE_WITH_GPU@)
 set(ALOUETTE_WITH_MGIS @ALOUETTE_WITH_MGIS@)

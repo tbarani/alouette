@@ -2,24 +2,23 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file png.cxx
- * \brief The hand-written 8/16-bit grayscale PNG decoder behind
- *        read_png_gray.
+ * \brief libpng-backed grayscale (1/2/4/8/16-bit) and indexed-palette PNG
+ *        reader behind read_png_gray.
  * \author Tommaso Barani
  */
 #include "alouette/io/png.h"
 
-#include <zlib.h>
+#include <png.h>
 
-#include <algorithm>
-#include <array>
+#include <bit>
+#include <csetjmp>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
-#include <iomanip>
 #include <iterator>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -30,359 +29,213 @@ namespace voxel {
 
 namespace {
 
-// ---- constants -----------------------------------------------------------
-
-/// The 8-byte PNG signature: fixed by the spec, checked whole.
-constexpr std::array<unsigned char, 8> kSignature = {0x89, 0x50, 0x4E, 0x47,
-                                                     0x0D, 0x0A, 0x1A, 0x0A};
-
-/// Per-chunk framing: a 4-byte big-endian length, a 4-byte type, the data,
-/// then a 4-byte big-endian CRC.
-constexpr std::size_t kLengthSize = 4;
-constexpr std::size_t kTypeSize = 4;
-constexpr std::size_t kCrcSize = 4;
-constexpr std::size_t kChunkHeaderSize = kLengthSize + kTypeSize;
-
-/// The PNG spec caps a chunk at 2^31 - 1 bytes.
-constexpr std::uint32_t kMaxChunkLength = 0x7FFFFFFFu;
-
-/// IHDR's data is exactly 13 bytes.
-constexpr std::size_t kIhdrDataSize = 13;
-
-/// The color type this reader accepts (grayscale) and the two depths.
-constexpr unsigned char kColorTypeGray = 0;
-constexpr unsigned char kBitDepth8 = 8;
-constexpr unsigned char kBitDepth16 = 16;
-
-/// The filter bytes the spec defines; anything above is a corrupt row.
-constexpr int kMaxFilter = 4;
-
-/// The low-byte mask of the mod-256 store.
-constexpr int kByteMask = 0xFF;
-
-/// The largest slice handed to zlib's uInt-length interface; the
-/// concatenated IDAT bytes and the pre-sized buffer are fed in slices, so no
-/// single zlib call can overflow its 32-bit counts.
-constexpr std::size_t kZlibBlockSize = std::size_t{1} << 30;
-
-/// The largest image extent the frozen `int` structure fields can carry.
-constexpr std::uint32_t kMaxIntExtent =
-    static_cast<std::uint32_t>(std::numeric_limits<int>::max());
-
-/// Upper bound on an input PNG file size (refuses OOM before reading).
+/// Largest input PNG file size accepted (guards before reading into memory).
 constexpr std::size_t kMaxPngFileBytes = 256ULL * 1024 * 1024;
 
-/// Upper bound on the inflated raw scanline buffer (refuses crafted IHDR OOM
-/// bombs).
+/// Largest inflated/unpacked image buffer accepted (guards crafted IHDR OOM bombs).
 constexpr std::size_t kMaxPngInflatedBytes = 512ULL * 1024 * 1024;
 
-// ---- small helpers -------------------------------------------------------
+/// Largest per-chunk memory allocation allowed inside libpng (ancillary chunks).
+constexpr png_alloc_size_t kMaxPngChunkMalloc = 8ULL * 1024 * 1024;
 
-/// One big-endian 32-bit field (chunk lengths, CRCs, IHDR extents).
-std::uint32_t read_be_u32(const unsigned char* bytes) {
-  return (static_cast<std::uint32_t>(bytes[0]) << 24) |
-         (static_cast<std::uint32_t>(bytes[1]) << 16) |
-         (static_cast<std::uint32_t>(bytes[2]) << 8) |
-         static_cast<std::uint32_t>(bytes[3]);
-}
+/// Largest extent representable in VoxelStructure (`int`).
+constexpr png_uint_32 kMaxIntExtent =
+    static_cast<png_uint_32>(std::numeric_limits<int>::max());
 
-/// A chunk type as printable text (a corrupt type could hold control bytes,
-/// and an error message must not garble the terminal).
-std::string chunk_type_text(const unsigned char* type) {
-  std::string text;
-  text.reserve(kTypeSize);
-  for (std::size_t i = 0; i < kTypeSize; ++i) {
-    const unsigned char c = type[i];
-    text.push_back((c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : '?');
-  }
-  return text;
-}
-
-/// `0x` plus 8 hex digits, for the CRC-mismatch message.
-std::string hex32(std::uint32_t value) {
-  std::ostringstream out;
-  out << "0x" << std::hex << std::setw(8) << std::setfill('0') << value;
-  return out.str();
-}
-
-/// Whether a 4-byte chunk type equals one of the spec's names.
-bool chunk_is(const unsigned char* type, const char (&name)[kTypeSize + 1]) {
-  for (std::size_t i = 0; i < kTypeSize; ++i) {
-    if (type[i] != static_cast<unsigned char>(name[i])) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/// The message prefix every refusal carries: operation, then the file.
 std::string file_context(const std::string& path) {
   return "read_png_gray: " + path;
 }
 
-/// The same prefix, located at the chunk whose length field starts at
-/// `offset` (byte 0 is the first signature byte).
-std::string chunk_context(const std::string& context, std::size_t offset,
-                          const unsigned char* type) {
-  return context + ": chunk at offset " + std::to_string(offset) + " (" +
-         chunk_type_text(type) + ")";
-}
-
-/// A size_t product that must not wrap: the dimensions come from the file,
-/// and a wrapped count would silently under-allocate.
-std::size_t checked_mul(std::size_t a, std::size_t b,
-                        const std::string& where, const char* what) {
+bool checked_mul_no_throw(std::size_t a, std::size_t b, std::size_t& out) {
   if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
-    throw std::runtime_error(where + ": " + what +
-                             " overflows the address space");
+    return false;
   }
-  return a * b;
+  out = a * b;
+  return true;
 }
 
-/// The spec's Paeth predictor; p is signed and may be negative, and the tie
-/// breaking is normative (pa is tested first, with <=).
-int paeth_predictor(int a, int b, int c) {
-  const int p = a + b - c;
-  const int pa = std::abs(p - a);
-  const int pb = std::abs(p - b);
-  const int pc = std::abs(p - c);
-  if (pa <= pb && pa <= pc) {
-    return a;
-  }
-  if (pb <= pc) {
-    return b;
-  }
-  return c;
-}
+struct PngDecodeState {
+  const unsigned char* data{nullptr};
+  std::size_t size{0};
+  std::size_t offset{0};
+  bool hit_eof{false};
+  bool in_idat_phase{false};
+  char error_msg[512]{};
 
-/// zlib's own description of a result code, with the numeric code.
-std::string zlib_message(const z_stream& stream, int result) {
-  const char* const detail =
-      (stream.msg != nullptr) ? stream.msg : zError(result);
-  return "zlib error " + std::to_string(result) + " (" + detail + ")";
-}
+  png_structp png_ptr{nullptr};
+  png_infop info_ptr{nullptr};
+  png_infop end_info{nullptr};
 
-/// RAII owner of the zlib inflate state (house rule 1: no manual cleanup on
-/// any path, including the throws).
-class InflateStream {
- public:
-  InflateStream() = default;
-  InflateStream(const InflateStream&) = delete;
-  InflateStream& operator=(const InflateStream&) = delete;
-  ~InflateStream() {
-    if (initialized_) {
-      inflateEnd(&stream_);
-    }
-  }
-
-  /// inflateInit with the RFC 1950 (zlib) wrapper the PNG spec mandates --
-  /// not raw deflate, not gzip.
-  void init(const std::string& context) {
-    if (inflateInit(&stream_) != Z_OK) {
-      throw std::runtime_error(context +
-                               ": inflateInit failed (zlib could not "
-                               "allocate its state)");
-    }
-    initialized_ = true;
-  }
-
-  /// The zlib state, for the inflate loop.
-  z_stream& get() { return stream_; }
-
- private:
-  z_stream stream_{};
-  bool initialized_ = false;
+  int width{0};
+  int height{0};
+  int bit_depth{0};
+  int color_type{0};
+  std::vector<unsigned char>* raw_pixels{nullptr};
+  std::vector<png_bytep>* row_ptrs{nullptr};
 };
 
-/// Inflate the concatenated IDAT bytes into EXACTLY `expected_size` bytes.
-///
-/// The output buffer is allocated once, at the size IHDR implies, and zlib
-/// never receives a differently sized one -- a decompression bomb cannot
-/// exceed the image it declares, because the image's own size is the
-/// allocation. An over-long stream stalls on the full buffer
-/// (Z_BUF_ERROR with the output exhausted); a short one ends with fewer
-/// bytes produced; both refusals report the two sizes.
-///
-/// `idat` is taken by MUTABLE reference because z_stream exposes `next_in`
-/// as `Bytef*` (non-const) even though inflate never writes through it; the
-/// house rule forbids const_cast, so the constness is dropped at the
-/// parameter, with this comment as the record.
-std::vector<unsigned char> inflate_image(std::vector<unsigned char>& idat,
-                                         std::size_t expected_size,
-                                         const std::string& context) {
-  if (idat.empty()) {
-    throw std::runtime_error(
-        context + ": the IDAT chunks carry no compressed data (a PNG image "
-                  "needs at least one non-empty IDAT)");
-  }
-  std::vector<unsigned char> raw(expected_size);
-  InflateStream inflater;
-  inflater.init(context);
-  z_stream& stream = inflater.get();
-
-  std::size_t in_pos = 0;   // IDAT bytes handed to zlib so far
-  std::size_t out_pos = 0;  // output bytes offered to zlib so far
-  std::size_t produced = 0;  // output bytes zlib actually wrote
-  while (true) {
-    if (stream.avail_in == 0 && in_pos < idat.size()) {
-      const std::size_t span = std::min(idat.size() - in_pos, kZlibBlockSize);
-      stream.next_in = idat.data() + in_pos;
-      stream.avail_in = static_cast<uInt>(span);
-      in_pos += span;
-    }
-    if (stream.avail_out == 0 && out_pos < expected_size) {
-      const std::size_t span =
-          std::min(expected_size - out_pos, kZlibBlockSize);
-      stream.next_out = raw.data() + out_pos;
-      stream.avail_out = static_cast<uInt>(span);
-      out_pos += span;
-    }
-    const int result = inflate(&stream, Z_NO_FLUSH);
-    produced = out_pos - stream.avail_out;
-    if (result == Z_STREAM_END) {
-      break;
-    }
-    if (result == Z_OK) {
-      continue;
-    }
-    if (result == Z_NEED_DICT) {
-      throw std::runtime_error(
-          context +
-          ": the zlib stream asks for a preset dictionary, which the PNG "
-          "spec forbids");
-    }
-    if (result == Z_BUF_ERROR) {
-      // No progress is possible: either the input is exhausted (the stream
-      // is truncated) or the output buffer is full (the stream wants to
-      // write past what IHDR declares). Input first -- a stream cut short
-      // is a truncated stream whether or not it had already filled the
-      // buffer.
-      if (stream.avail_in == 0 && in_pos == idat.size()) {
-        throw std::runtime_error(
-            context + ": the zlib stream is truncated: it ends after " +
-            std::to_string(produced) + " of the " +
-            std::to_string(expected_size) + " image bytes the IHDR size "
-            "implies");
-      }
-      if (stream.avail_out == 0) {
-        throw std::runtime_error(
-            context + ": the inflated data is longer than the image: the "
-            "stream has not ended after the " +
-            std::to_string(expected_size) +
-            " bytes the IHDR size implies");
-      }
-      throw std::runtime_error(context + ": zlib made no progress (" +
-                               zlib_message(stream, result) + ")");
-    }
-    if (result == Z_DATA_ERROR) {
-      throw std::runtime_error(context + ": corrupt zlib stream (" +
-                               zlib_message(stream, result) + ")");
-    }
-    throw std::runtime_error(context + ": inflate failed (" +
-                             zlib_message(stream, result) + ")");
-  }
-
-  // Z_STREAM_END: no leftover input, and exactly the declared size.
-  if (stream.avail_in != 0 || in_pos != idat.size()) {
-    throw std::runtime_error(
-        context +
-        ": trailing bytes after the end of the zlib stream (the IDAT chunks "
-        "hold more data than the stream consumes)");
-  }
-  if (produced != expected_size) {
-    throw std::runtime_error(
-        context + ": the zlib stream decompressed to " +
-        std::to_string(produced) + " bytes; the IHDR size implies exactly " +
-        std::to_string(expected_size));
-  }
-  return raw;
+void set_error(PngDecodeState* state, const char* msg) {
+  std::snprintf(state->error_msg, sizeof(state->error_msg), "%s", msg);
 }
 
-/// Reconstruct the raw samples IN PLACE, per the formulas transcribed in the
-/// file header; `rowbytes` is the row length in BYTES and `bpp` its
-/// per-pixel stride, which is 2 for 16-bit grayscale.
-void unfilter_rows(std::vector<unsigned char>& raw, int height,
-                   std::size_t rowbytes, std::size_t bpp,
-                   const std::string& context) {
-  const std::size_t stride = rowbytes + 1;  // filter byte, then the row
-  const std::size_t rows = static_cast<std::size_t>(height);
-  for (std::size_t y = 0; y < rows; ++y) {
-    const std::size_t base = stride * y;
-    const int filter = raw[base];
-    if (filter > kMaxFilter) {
-      throw std::runtime_error(
-          context + ": invalid filter byte " + std::to_string(filter) +
-          " in row " + std::to_string(y) +
-          " of the inflated image data (the spec defines 0..4)");
+void libpng_read_cb(png_structp png_ptr, png_bytep out, png_size_t length) {
+  auto* state = static_cast<PngDecodeState*>(png_get_io_ptr(png_ptr));
+  if (state == nullptr || length > state->size - state->offset) {
+    if (state != nullptr) {
+      state->hit_eof = true;
     }
-    unsigned char* const cur = raw.data() + base + 1;
-    const unsigned char* prior = nullptr;
-    if (y > 0) {
-      prior = raw.data() + base - stride + 1;
-    }
-    for (std::size_t x = 0; x < rowbytes; ++x) {
-      // a is the reconstructed byte one SAMPLE back (already unfiltered:
-      // this loop streams in place); b and c come from the unfiltered prior
-      // row. The conditionals are the spec's first-bpp-bytes/first-row
-      // zero rules.
-      const int a = (x >= bpp) ? static_cast<int>(cur[x - bpp]) : 0;
-      const int b = (prior != nullptr) ? static_cast<int>(prior[x]) : 0;
-      const int c = (prior != nullptr && x >= bpp)
-                        ? static_cast<int>(prior[x - bpp])
-                        : 0;
-      int predictor = 0;
-      if (filter == 0) {
-        predictor = 0;
-      } else if (filter == 1) {
-        predictor = a;
-      } else if (filter == 2) {
-        predictor = b;
-      } else if (filter == 3) {
-        // INT promotion before the divide: FLOOR division of the sum, and
-        // the sum must not wrap in byte type (the classic silent error).
-        predictor = (a + b) / 2;
-      } else {
-        predictor = paeth_predictor(a, b, c);
-      }
-      cur[x] = static_cast<unsigned char>(
-          (static_cast<int>(cur[x]) + predictor) & kByteMask);
-    }
+    png_error(png_ptr, "truncated chunk data (unexpected end of file)");
   }
+  std::memcpy(out, state->data + state->offset, length);
+  state->offset += length;
 }
 
-/// The gray payload as ids, x-fastest (`p = y * nx + x`). 16-bit samples are
-/// BIG-ENDIAN (the high byte is the earlier byte) and are assembled from the
-/// unfiltered bytes, as the sample boundary does not exist before
-/// reconstruction.
-std::vector<std::uint16_t> assemble_ids(const std::vector<unsigned char>& raw,
-                                        int width, int height,
-                                        std::size_t rowbytes,
-                                        unsigned char depth,
-                                        const std::string& where) {
-  const std::size_t nx = static_cast<std::size_t>(width);
-  const std::size_t rows = static_cast<std::size_t>(height);
-  const std::size_t stride = rowbytes + 1;
-  const std::size_t count =
-      checked_mul(nx, rows, where, "the voxel count");
-  std::vector<std::uint16_t> ids(count);
-  for (std::size_t y = 0; y < rows; ++y) {
-    const unsigned char* const row = raw.data() + stride * y + 1;
-    for (std::size_t x = 0; x < nx; ++x) {
-      if (depth == kBitDepth8) {
-        ids[y * nx + x] = static_cast<std::uint16_t>(row[x]);
-      } else {
-        const std::uint16_t high = static_cast<std::uint16_t>(row[2 * x]);
-        const std::uint16_t low = static_cast<std::uint16_t>(row[2 * x + 1]);
-        ids[y * nx + x] = static_cast<std::uint16_t>((high << 8) | low);
-      }
+void libpng_error_cb(png_structp png_ptr, png_const_charp msg) {
+  auto* state = static_cast<PngDecodeState*>(png_get_error_ptr(png_ptr));
+  if (state != nullptr && msg != nullptr) {
+    set_error(state, msg);
+  }
+  png_longjmp(png_ptr, 1);
+}
+
+void libpng_warning_cb(png_structp /*png_ptr*/, png_const_charp /*msg*/) {}
+
+class PngReadGuard {
+ public:
+  PngReadGuard() = default;
+  PngReadGuard(const PngReadGuard&) = delete;
+  PngReadGuard& operator=(const PngReadGuard&) = delete;
+  ~PngReadGuard() {
+    if (png_ptr != nullptr) {
+      png_destroy_read_struct(&png_ptr,
+                              info_ptr != nullptr ? &info_ptr : nullptr,
+                              end_info != nullptr ? &end_info : nullptr);
     }
   }
-  return ids;
+  png_structp png_ptr{nullptr};
+  png_infop info_ptr{nullptr};
+  png_infop end_info{nullptr};
+};
+
+// Isolated C-style helper holding setjmp() with NO non-trivial C++ locals so
+// libpng's longjmp cannot bypass C++ destructors.
+bool libpng_decode(PngDecodeState* s) {
+  if (setjmp(png_jmpbuf(s->png_ptr)) != 0) {
+    return false;
+  }
+
+  png_set_read_fn(s->png_ptr, s, libpng_read_cb);
+  png_set_user_limits(s->png_ptr, kMaxIntExtent, kMaxIntExtent);
+  png_set_chunk_malloc_max(s->png_ptr, kMaxPngChunkMalloc);
+
+  png_read_info(s->png_ptr, s->info_ptr);
+
+  png_uint_32 w = 0;
+  png_uint_32 h = 0;
+  int bd = 0;
+  int ct = 0;
+  int interlace = 0;
+  int compression = 0;
+  int filter_method = 0;
+  png_get_IHDR(s->png_ptr, s->info_ptr, &w, &h, &bd, &ct, &interlace,
+               &compression, &filter_method);
+
+  if (w == 0 || h == 0) {
+    set_error(s, "zero extents are refused");
+    return false;
+  }
+  if (w > kMaxIntExtent || h > kMaxIntExtent) {
+    set_error(s, "image extents exceed supported int range");
+    return false;
+  }
+
+  if (ct != PNG_COLOR_TYPE_GRAY && ct != PNG_COLOR_TYPE_PALETTE) {
+    if (ct == PNG_COLOR_TYPE_RGB) {
+      set_error(s, "an RGB color image is refused (color type 2); only "
+                   "grayscale or indexed-palette images are supported");
+    } else if (ct == PNG_COLOR_TYPE_GRAY_ALPHA) {
+      set_error(s, "a grayscale+alpha color image is refused (color type 4); "
+                   "only grayscale or indexed-palette images are supported");
+    } else if (ct == PNG_COLOR_TYPE_RGB_ALPHA) {
+      set_error(s, "an RGBA color image is refused (color type 6); only "
+                   "grayscale or indexed-palette images are supported");
+    } else {
+      set_error(s, "unsupported PNG color type");
+    }
+    return false;
+  }
+
+  if (ct == PNG_COLOR_TYPE_GRAY) {
+    if (bd != 1 && bd != 2 && bd != 4 && bd != 8 && bd != 16) {
+      set_error(s, "unsupported grayscale bit depth");
+      return false;
+    }
+  } else {
+    if (bd != 1 && bd != 2 && bd != 4 && bd != 8) {
+      set_error(s, "unsupported palette bit depth");
+      return false;
+    }
+  }
+
+  // OOM-bomb protection BEFORE unpacking or allocating row buffers.
+  const std::size_t packed_rowbytes = png_get_rowbytes(s->png_ptr, s->info_ptr);
+  std::size_t inflated_size = 0;
+  if (!checked_mul_no_throw(packed_rowbytes + 1, static_cast<std::size_t>(h),
+                            inflated_size) ||
+      inflated_size > kMaxPngInflatedBytes) {
+    set_error(s, "inflated image size exceeds maximum allowed");
+    return false;
+  }
+
+  const std::size_t sample_bytes = (bd == 16) ? std::size_t{2} : std::size_t{1};
+  std::size_t unpacked_rowbytes = 0;
+  std::size_t unpacked_bytes = 0;
+  if (!checked_mul_no_throw(static_cast<std::size_t>(w), sample_bytes,
+                            unpacked_rowbytes) ||
+      !checked_mul_no_throw(unpacked_rowbytes, static_cast<std::size_t>(h),
+                            unpacked_bytes) ||
+      unpacked_bytes > kMaxPngInflatedBytes) {
+    set_error(s, "inflated unpacked image size exceeds maximum allowed");
+    return false;
+  }
+
+  // Unpack 1/2/4-bit samples to 1 byte per pixel WITHOUT scaling (0..1, 0..3,
+  // 0..15) and keep palette images as raw indices (0..255).
+  if (bd < 8) {
+    png_set_packing(s->png_ptr);
+  }
+  if (bd == 16 && std::endian::native == std::endian::little) {
+    png_set_swap(s->png_ptr);
+  }
+
+  png_read_update_info(s->png_ptr, s->info_ptr);
+  if (png_get_channels(s->png_ptr, s->info_ptr) != 1 ||
+      png_get_rowbytes(s->png_ptr, s->info_ptr) != unpacked_rowbytes) {
+    set_error(s, "unexpected channel count or rowbytes after PNG transforms");
+    return false;
+  }
+
+  s->width = static_cast<int>(w);
+  s->height = static_cast<int>(h);
+  s->bit_depth = bd;
+  s->color_type = ct;
+
+  s->raw_pixels->resize(unpacked_bytes);
+  s->row_ptrs->resize(static_cast<std::size_t>(h));
+  for (png_uint_32 y = 0; y < h; ++y) {
+    (*s->row_ptrs)[static_cast<std::size_t>(y)] =
+        s->raw_pixels->data() + static_cast<std::size_t>(y) * unpacked_rowbytes;
+  }
+
+  // png_read_image handles both sequential and Adam7 interlaced passes.
+  s->in_idat_phase = true;
+  png_read_image(s->png_ptr, s->row_ptrs->data());
+  s->in_idat_phase = false;
+  png_read_end(s->png_ptr, s->end_info);
+  return true;
 }
 
 }  // namespace
-
-// ---- the reader -----------------------------------------------------------
 
 VoxelStructure read_png_gray(const std::string& path) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -394,8 +247,7 @@ VoxelStructure read_png_gray(const std::string& path) {
 
   const std::ifstream::pos_type end_pos = in.tellg();
   if (end_pos < 0) {
-    throw std::runtime_error("read_png_gray: cannot determine size of " +
-                             path);
+    throw std::runtime_error(context + ": cannot determine file size");
   }
   const std::uintmax_t file_bytes = static_cast<std::uintmax_t>(end_pos);
   if (file_bytes > kMaxPngFileBytes) {
@@ -406,19 +258,16 @@ VoxelStructure read_png_gray(const std::string& path) {
   }
   in.seekg(0, std::ios::beg);
   if (!in) {
-    throw std::runtime_error("read_png_gray: seek error on " + path);
+    throw std::runtime_error(context + ": seek error");
   }
 
-  // The whole file in memory: the framing refusals (a length beyond the
-  // bytes that are there, trailing bytes after IEND) are decidable only
-  // against the file's real extent.
   std::vector<unsigned char> bytes;
   bytes.reserve(static_cast<std::size_t>(file_bytes));
   const std::istreambuf_iterator<char> first(in);
   const std::istreambuf_iterator<char> last;
   bytes.assign(first, last);
   if (in.bad()) {
-    throw std::runtime_error("read_png_gray: read error on " + path);
+    throw std::runtime_error(context + ": read error");
   }
   if (bytes.size() > kMaxPngFileBytes) {
     throw std::runtime_error(
@@ -427,236 +276,92 @@ VoxelStructure read_png_gray(const std::string& path) {
         std::to_string(kMaxPngFileBytes) + " bytes)");
   }
 
-  if (bytes.size() < kSignature.size() ||
-      !std::equal(kSignature.begin(), kSignature.end(), bytes.begin())) {
+  if (bytes.size() < 8 || png_sig_cmp(bytes.data(), 0, 8) != 0) {
     throw std::runtime_error(
         context + ": not a PNG file (the 8-byte PNG signature is missing)");
   }
 
-  // ---- the chunk stream ---------------------------------------------------
-  std::size_t offset = kSignature.size();
-  bool seen_ihdr = false;
-  bool seen_idat = false;
-  bool idat_ended = false;
-  int width = 0;
-  int height = 0;
-  unsigned char depth = kBitDepth8;
-  std::vector<unsigned char> idat;
-  while (true) {
-    if (offset == bytes.size()) {
-      throw std::runtime_error(
-          context + ": unexpected end of file: the IEND chunk is missing");
-    }
-    if (bytes.size() - offset < kChunkHeaderSize) {
-      throw std::runtime_error(
-          context + ": truncated chunk framing at offset " +
-          std::to_string(offset) +
-          " (fewer than 8 bytes remain for a length and a type)");
-    }
-    const std::uint32_t length32 = read_be_u32(bytes.data() + offset);
-    if (length32 > kMaxChunkLength) {
-      throw std::runtime_error(
-          context + ": the declared chunk length " +
-          std::to_string(length32) +
-          " exceeds the PNG limit of 2^31-1 (at offset " +
-          std::to_string(offset) + ")");
-    }
-    const std::size_t length = length32;
-    const unsigned char* const type = bytes.data() + offset + kLengthSize;
-    const std::string where = chunk_context(context, offset, type);
-    const std::size_t data_offset = offset + kChunkHeaderSize;
-    const std::size_t remaining = bytes.size() - data_offset;
-    if (length > remaining || remaining - length < kCrcSize) {
-      throw std::runtime_error(
-          where + ": truncated chunk: the declared length " +
-          std::to_string(length) +
-          " plus its 4-byte CRC does not fit the " +
-          std::to_string(remaining) + " bytes remaining in the file");
-    }
-    const unsigned char* const data = bytes.data() + data_offset;
+  PngReadGuard guard;
+  std::vector<unsigned char> raw_pixels;
+  std::vector<png_bytep> row_ptrs;
+  PngDecodeState state;
+  state.data = bytes.data();
+  state.size = bytes.size();
+  state.offset = 0;
+  state.raw_pixels = &raw_pixels;
+  state.row_ptrs = &row_ptrs;
 
-    // The CRC covers type || data and is checked BEFORE the chunk is
-    // interpreted: a corrupted IHDR must be refused at its checksum, not
-    // misread downstream.
-    uLong crc = crc32(0L, Z_NULL, 0);
-    crc = crc32(crc, type, static_cast<uInt>(kTypeSize));
-    crc = crc32(crc, data, static_cast<uInt>(length));
-    const std::uint32_t stored = read_be_u32(data + length);
-    const std::uint32_t computed = static_cast<std::uint32_t>(crc);
-    if (computed != stored) {
-      throw std::runtime_error(where + ": CRC mismatch (stored " +
-                               hex32(stored) + ", computed " +
-                               hex32(computed) + ")");
+  guard.png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, &state,
+                                         libpng_error_cb, libpng_warning_cb);
+  if (guard.png_ptr == nullptr) {
+    throw std::runtime_error(context + ": libpng failed to allocate read struct");
+  }
+  guard.info_ptr = png_create_info_struct(guard.png_ptr);
+  guard.end_info = png_create_info_struct(guard.png_ptr);
+  if (guard.info_ptr == nullptr || guard.end_info == nullptr) {
+    throw std::runtime_error(context + ": libpng failed to allocate info struct");
+  }
+  state.png_ptr = guard.png_ptr;
+  state.info_ptr = guard.info_ptr;
+  state.end_info = guard.end_info;
+
+  if (!libpng_decode(&state)) {
+    std::string detail = state.error_msg[0] != '\0'
+                             ? std::string(state.error_msg)
+                             : std::string("unknown libpng decode error");
+    if (detail == "Invalid IHDR data" && bytes.size() >= 24 &&
+        std::memcmp(bytes.data() + 12, "IHDR", 4) == 0) {
+      const std::uint32_t raw_w =
+          (static_cast<std::uint32_t>(bytes[16]) << 24) |
+          (static_cast<std::uint32_t>(bytes[17]) << 16) |
+          (static_cast<std::uint32_t>(bytes[18]) << 8) |
+          static_cast<std::uint32_t>(bytes[19]);
+      const std::uint32_t raw_h =
+          (static_cast<std::uint32_t>(bytes[20]) << 24) |
+          (static_cast<std::uint32_t>(bytes[21]) << 16) |
+          (static_cast<std::uint32_t>(bytes[22]) << 8) |
+          static_cast<std::uint32_t>(bytes[23]);
+      if (raw_w == 0 || raw_h == 0) {
+        detail += " (zero extent: width and height must be positive)";
+      }
     }
-
-    // Anything other than an IDAT after the first IDAT closes the image
-    // data: the spec requires the IDATs to be consecutive, and a decoder
-    // that concatenates across an interruption accepts a file the encoders
-    // all reject.
-    if (seen_idat && !chunk_is(type, "IDAT")) {
-      idat_ended = true;
-    }
-
-    if (chunk_is(type, "IHDR")) {
-      if (seen_ihdr || offset != kSignature.size()) {
-        throw std::runtime_error(
-            where + ": IHDR must be the first chunk and appear exactly once");
-      }
-      if (length != kIhdrDataSize) {
-        throw std::runtime_error(
-            where + ": IHDR must be exactly 13 bytes of data (got " +
-            std::to_string(length) + ")");
-      }
-      const std::uint32_t width32 = read_be_u32(data);
-      const std::uint32_t height32 = read_be_u32(data + kLengthSize);
-      const unsigned char gray_depth = data[8];
-      const unsigned char color_type = data[9];
-      const unsigned char compression = data[10];
-      const unsigned char filter_method = data[11];
-      const unsigned char interlace = data[12];
-
-      if (width32 == 0 || height32 == 0) {
-        throw std::runtime_error(where + ": zero extents are refused (width " +
-                                 std::to_string(width32) + ", height " +
-                                 std::to_string(height32) + ")");
-      }
-      if (width32 > kMaxIntExtent || height32 > kMaxIntExtent) {
-        throw std::runtime_error(
-            where + ": the image extents exceed the supported int range "
-            "(width " + std::to_string(width32) + ", height " +
-            std::to_string(height32) + "; the structure stores int counts)");
-      }
-      if (color_type != kColorTypeGray) {
-        const char* kind = "an undefined color type";
-        if (color_type == 2) {
-          kind = "an RGB color";
-        } else if (color_type == 3) {
-          kind = "a palette (indexed)";
-        } else if (color_type == 4) {
-          kind = "a grayscale+alpha";
-        } else if (color_type == 6) {
-          kind = "an RGBA color";
-        }
-        throw std::runtime_error(
-            where + ": " + kind + " image is refused (color type " +
-            std::to_string(color_type) +
-            "; only grayscale, color type 0, is supported -- convert the "
-            "image to 8- or 16-bit grayscale first)");
-      }
-      if (gray_depth != kBitDepth8 && gray_depth != kBitDepth16) {
-        const std::string bits = std::to_string(gray_depth);
-        if (gray_depth == 1 || gray_depth == 2 || gray_depth == 4) {
-          throw std::runtime_error(
-              where + ": bit depth " + bits +
-              " (sub-byte grayscale) is refused: rows pack several samples "
-              "per byte; convert the image to 8- or 16-bit grayscale first");
-        }
-        throw std::runtime_error(where + ": unknown bit depth " + bits +
-                                 " (only 8 or 16 is defined for grayscale)");
-      }
-      if (compression != 0) {
-        throw std::runtime_error(
-            where + ": unsupported IHDR compression method " +
-            std::to_string(compression) + " (only 0, deflate, is defined)");
-      }
-      if (filter_method != 0) {
-        throw std::runtime_error(
-            where + ": unsupported IHDR filter method " +
-            std::to_string(filter_method) + " (only 0 is defined)");
-      }
-      if (interlace > 1) {
-        throw std::runtime_error(where + ": invalid interlace byte " +
-                                 std::to_string(interlace) +
-                                 " (0 and 1 are the defined values)");
-      }
-      if (interlace == 1) {
-        throw std::runtime_error(
-            where + ": Adam7 interlacing is not supported (the IHDR interlace "
-                    "byte is 1; write a non-interlaced PNG)");
-      }
-
-      width = static_cast<int>(width32);
-      height = static_cast<int>(height32);
-      depth = gray_depth;
-      seen_ihdr = true;
-    } else if (chunk_is(type, "IDAT")) {
-      if (idat_ended) {
-        throw std::runtime_error(
-            where + ": IDAT chunks must be consecutive (a non-IDAT chunk "
-                    "interrupted the image data)");
-      }
-      idat.insert(idat.end(), data, data + length);
-      seen_idat = true;
-    } else if (chunk_is(type, "IEND")) {
-      if (length != 0) {
-        throw std::runtime_error(where + ": IEND must be zero-length (got " +
-                                 std::to_string(length) + " bytes)");
-      }
-      if (data_offset + length + kCrcSize != bytes.size()) {
-        throw std::runtime_error(
-            where + ": trailing bytes after IEND (" +
-            std::to_string(bytes.size() - (data_offset + length + kCrcSize)) +
-            " bytes; a PNG ends at IEND)");
-      }
-      break;
-    } else if (chunk_is(type, "PLTE")) {
+    if (state.in_idat_phase && !state.hit_eof) {
       throw std::runtime_error(
-          where + ": palette (PLTE) images are refused; convert the image to "
-                  "8- or 16-bit grayscale first");
-    } else if ((type[0] & 0x20u) != 0) {
-      // Ancillary by the spec's first-letter rule (pHYs, gAMA, tEXt, tIME,
-      // eXIf, tRNS-on-gray ...): skipped silently. Refusing these would
-      // break the user's first real export.
-    } else {
-      throw std::runtime_error(
-          where + ": unknown critical chunk '" + chunk_type_text(type) +
-          "' is refused (a decoder must not proceed past one)");
+          context + ": zlib/deflate stream error during IDAT decode (" +
+          detail + ")");
     }
-
-    offset = data_offset + length + kCrcSize;
+    throw std::runtime_error(context + ": " + detail);
   }
 
-  // ---- the two named absences, and the decode -----------------------------
-  if (!seen_ihdr) {
-    throw std::runtime_error(context + ": the IHDR chunk is missing");
-  }
-  if (!seen_idat) {
-    throw std::runtime_error(context +
-                             ": no IDAT chunk (the image data is missing)");
-  }
-
-  // The inflated size, computed from IHDR BEFORE inflating: bytes per sample
-  // from the depth, checked size_t products, so an absurd extent refuses
-  // here instead of wrapping into a small allocation.
-  const std::size_t sample_bytes =
-      (depth == kBitDepth16) ? std::size_t{2} : std::size_t{1};
-  const std::size_t rowbytes =
-      checked_mul(static_cast<std::size_t>(width), sample_bytes, context,
-                  "the row byte count");
-  const std::size_t inflated_size =
-      checked_mul(rowbytes + 1, static_cast<std::size_t>(height), context,
-                  "the inflated image size");
-  if (inflated_size > kMaxPngInflatedBytes) {
+  if (state.offset != bytes.size()) {
     throw std::runtime_error(
-        context + ": the inflated image size (" +
-        std::to_string(inflated_size) +
-        " bytes) exceeds maximum allowed (" +
-        std::to_string(kMaxPngInflatedBytes) + " bytes)");
+        context + ": trailing bytes after IEND (" +
+        std::to_string(bytes.size() - state.offset) +
+        " bytes; a PNG ends at IEND)");
   }
 
-  std::vector<unsigned char> raw = inflate_image(idat, inflated_size, context);
-  unfilter_rows(raw, height, rowbytes, sample_bytes, context);
-  std::vector<std::uint16_t> ids =
-      assemble_ids(raw, width, height, rowbytes, depth, context);
+  const std::size_t count =
+      static_cast<std::size_t>(state.width) *
+      static_cast<std::size_t>(state.height);
+  std::vector<std::uint16_t> ids(count);
+  if (state.bit_depth == 16) {
+    std::memcpy(ids.data(), raw_pixels.data(), count * sizeof(std::uint16_t));
+  } else {
+    for (std::size_t p = 0; p < count; ++p) {
+      ids[p] = static_cast<std::uint16_t>(raw_pixels[p]);
+    }
+  }
 
   VoxelStructure structure;
-  structure.nx = width;
-  structure.ny = height;
+  structure.nx = state.width;
+  structure.ny = state.height;
   structure.nz = 1;
   structure.dx = 1.0;
   structure.dy = 1.0;
   structure.dz = 1.0;
-  structure.scalar_name = (depth == kBitDepth16) ? "Gray16" : "Gray8";
+  structure.scalar_name =
+      (state.color_type == PNG_COLOR_TYPE_PALETTE ? "Palette" : "Gray") +
+      std::to_string(state.bit_depth);
   structure.integral = true;
   structure.ids = std::move(ids);
   return structure;

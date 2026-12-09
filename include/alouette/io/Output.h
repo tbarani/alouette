@@ -12,9 +12,11 @@
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/io/pvd.h"
 #include "alouette/io/vti.h"
+#include "alouette/io/xdmf.h"
 #include "alouette/models/Model.h"
 
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -104,16 +106,25 @@ OutputGrid output_grid(const SpectralGrid2D& grid);
 OutputGrid output_grid(const core::BoundaryGrid& grid);
 
 /**
+ * \brief Snapshot file format written by OutputSeries.
+ */
+enum class OutputFormat {
+  VtiAscii,   ///< Inline ASCII .vti / .pvti with .pvd collector (default).
+  VtiBinary,  ///< Inline base64 binary .vti / .pvti with .pvd collector.
+  Hdf5Xdmf    ///< Collective parallel HDF5 .h5 frames with XDMF 3.0 .xmf collector.
+};
+
+/**
  * \brief A time series of snapshots: a directory, a label, and a set of named
  *        fields.
  *
- * Move-only (it owns an open .pvd stream). Writing happens on all ranks; the
- * collector is written by rank 0 only.
+ * Move-only (it owns an open collector stream). Writing happens on all ranks;
+ * the collector is written by rank 0 only.
  */
 class OutputSeries {
  public:
   /**
-   * \brief Open a snapshot series.
+   * \brief Open a snapshot series with default ASCII VTK output.
    *
    * `directory` is created if missing. `label` names the frames (e.g.
    * "spinodal" -> spinodal_000000.vti / spinodal.pvd) and is also the .pvd
@@ -123,22 +134,40 @@ class OutputSeries {
    * COLLECTIVE: every rank must construct it.
    *
    * \param directory Output directory, created if it does not exist.
-   * \param label     Stem of the frame names and of the .pvd collector.
+   * \param label     Stem of the frame names and of the collector.
    * \param grid      The grid the frames live on (see output_grid()).
    * \param mpi_comm  Opaque communicator, or nullptr for a single-rank run.
    * \throws std::invalid_argument If a global extent or a domain length is
-   *         not positive, or `label` or `directory` is empty. These checks are
-   *         decided from the caller's own arguments and stay rank-local (F07's
-   *         recorded SPMD boundary).
-   * \throws std::runtime_error If the directory cannot be created -- a
-   *         filesystem-dependent failure of the rank-0-only mkdir, refused
-   *         COLLECTIVELY (F07): every rank throws the first failing rank's
-   *         message, prefixed `"rank <N>: "`, before the constructor's
-   *         barrier, so rank 0 refusing cannot strand its peers -- or the
-   *         .pvd collector cannot be opened (rank 0 only, local).
+   *         not positive, or `label` or `directory` is empty.
+   * \throws std::runtime_error If the directory cannot be created or the
+   *         collector cannot be opened (coordinated across ranks).
    */
   OutputSeries(std::string directory, std::string label, OutputGrid grid,
                void* mpi_comm = nullptr);
+
+  /**
+   * \brief Open or resume a snapshot series with explicit format and restart options.
+   *
+   * COLLECTIVE: every rank must construct it. When `append` is true, rank 0
+   * parses the existing collector (dropping entries at or after `restart_time`
+   * when finite) and broadcasts the resumed frame index to all ranks.
+   *
+   * \param directory    Output directory, created if it does not exist.
+   * \param label        Stem of the frame names and of the collector.
+   * \param grid         The grid the frames live on (see output_grid()).
+   * \param mpi_comm     Opaque communicator, or nullptr for a single-rank run.
+   * \param format       Snapshot format (VtiAscii, VtiBinary, or Hdf5Xdmf).
+   * \param append       When true and collector exists, resume without truncating.
+   * \param restart_time Optional cutoff time: when finite and `append` is true,
+   *                     prior entries with `time >= restart_time` are dropped.
+   * \throws std::invalid_argument If a global extent or domain length is not
+   *         positive, or `label` or `directory` is empty.
+   * \throws std::runtime_error If directory creation or collector initialization
+   *         fails (coordinated across ranks).
+   */
+  OutputSeries(std::string directory, std::string label, OutputGrid grid,
+               void* mpi_comm, OutputFormat format, bool append = false,
+               double restart_time = std::numeric_limits<double>::quiet_NaN());
 
   /// Destroy the series: closes the collector (see close()).
   ~OutputSeries();
@@ -317,15 +346,39 @@ class OutputSeries {
    */
   int field_count() const { return static_cast<int>(fields_.size()); }
 
+  /**
+   * \brief Snapshot output format configured for this series.
+   * \return The OutputFormat.
+   */
+  OutputFormat format() const noexcept { return format_; }
+
+  /**
+   * \brief Whether append/restart mode was requested.
+   * \return True if constructed with `append = true`.
+   */
+  bool append() const noexcept { return append_; }
+
+  /**
+   * \brief Cutoff restart time configured for append mode.
+   * \return Restart cutoff time, or NaN if unset.
+   */
+  double restart_time() const noexcept { return restart_time_; }
+
  private:
   /// Output directory the frames are written to.
   std::string directory_;
-  /// Stem of every frame file name and of the .pvd collector.
+  /// Stem of every frame file name and of the collector.
   std::string label_;
   /// The grid the frames live on.
   OutputGrid grid_;
   /// Opaque communicator; nullptr means a single-rank run.
   void* mpi_comm_{nullptr};
+  /// Output format (VtiAscii, VtiBinary, or Hdf5Xdmf).
+  OutputFormat format_{OutputFormat::VtiAscii};
+  /// Whether append mode was requested.
+  bool append_{false};
+  /// Restart time cutoff for append mode.
+  double restart_time_{std::numeric_limits<double>::quiet_NaN()};
   /// This rank's index in the communicator.
   int rank_{0};
   /// Number of ranks in the communicator (1 = single-rank, writes .vti).
@@ -351,8 +404,10 @@ class OutputSeries {
   };
   /// The computed fields, refreshed by `write()` before the frame is written.
   std::vector<DerivedEntry> derived_;
-  /// The collector, opened by rank 0 only.
+  /// The .pvd collector, opened by rank 0 only (VtiAscii/VtiBinary).
   std::unique_ptr<PvdWriter> pvd_;
+  /// The .xmf collector, opened by rank 0 only (Hdf5Xdmf).
+  std::unique_ptr<XdmfWriter> xdmf_;
 };
 
 }  // namespace alouette

@@ -46,13 +46,15 @@ spack:
   - fftw@3.3.10 +mpi +openmp
   - heffte@2.4.1 +fftw +cuda ~mkl ~rocm
   - hdf5@1.14 +mpi ~cxx ~fortran
-  # - tfel@master   # excluded 2026-11-18: MGIS not GPU-ready (see above)
-  # - mgis@master
+  - libpng
+  - tfel@master
+  - mgis@master
   - nlohmann-json
   - py-sympy
   - py-pybind11@3
   - py-numpy
   - py-mpi4py
+  - py-scikit-build-core
   view: true
   config:
     connect_timeout: 60

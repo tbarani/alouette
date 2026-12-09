@@ -7,7 +7,9 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -25,13 +27,24 @@ class PvdWriter {
   /**
    * \brief Open a .pvd file at `path`, ready to receive entries.
    *
-   * The document header and the (empty) footer are written immediately, so
-   * the file on disk is a valid document from the first instant.
+   * When `append` is false (the default), `path` is created or truncated and
+   * the document header and empty footer are written immediately. When
+   * `append` is true and `path` already exists, existing `<DataSet>` entries
+   * are parsed (dropping any with `timestep >= restart_time` when
+   * `restart_time` is finite) and rewritten before positioning the write
+   * cursor right before the closing tags.
    *
-   * \param path Destination file, created or truncated.
-   * \throws std::runtime_error If the file cannot be opened.
+   * \param path         Destination file, created, truncated, or appended.
+   * \param append       When true and `path` exists, preserve earlier entries.
+   * \param restart_time Optional cutoff time: when finite and `append` is
+   *                     true, entries with `timestep >= restart_time` are
+   *                     discarded.
+   * \throws std::runtime_error If the file cannot be opened or an existing
+   *         collector cannot be parsed.
    */
-  explicit PvdWriter(const std::string& path);
+  explicit PvdWriter(
+      const std::string& path, bool append = false,
+      double restart_time = std::numeric_limits<double>::quiet_NaN());
 
   /// Destroy the writer: closes the file (see close()).
   ~PvdWriter();
@@ -67,9 +80,22 @@ class PvdWriter {
   /// Close the file. Idempotent; also called by the destructor.
   void close();
 
+  /**
+   * \brief Number of DataSet entries currently recorded in the collector.
+   * \return Entry count (retained + appended).
+   */
+  std::size_t entry_count() const noexcept { return count_; }
+
+  /**
+   * \brief Next frame index inferred from retained/appended entries.
+   * \return Zero-based frame index for the next snapshot.
+   */
+  int next_frame_index() const noexcept { return next_frame_; }
+
  private:
-  std::ofstream out_;  ///< The open collector stream.
-  std::size_t count_{0};  ///< Entries appended so far.
+  std::ofstream out_;     ///< The open collector stream.
+  std::size_t count_{0};  ///< Entries recorded so far.
+  int next_frame_{0};     ///< Next frame index inferred from existing entries.
 
   /// Write the closing tags, flush, then seek back over them.
   ///

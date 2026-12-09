@@ -912,12 +912,35 @@ int check_refusals(const std::string& dir) {
   };
 
   fails += refusal("rgb_color.png", "rgb_color.png (color type 2)", {"color"});
-  fails += refusal("bw_palette.png", "bw_palette.png (color type 3: PLTE)",
-                   {"palette", "PLTE", "color type 3"});
-  fails += refusal("bw_1bit.png", "bw_1bit.png (bit depth 1)", {"bit depth"});
+  // Phase 3: bw_palette.png (color type 3) and bw_1bit.png (bit depth 1) are now
+  // supported and verified as exact 8x8 (x + y) % 2 checkerboards.
+  for (const char* name : {"bw_palette.png", "bw_1bit.png"}) {
+    const ReadAttempt attempt = read_attempt(dir + "/" + name);
+    const int rc = require_read(attempt, name);
+    fails += rc;
+    if (rc == 0) {
+      bool match = (attempt.structure.nx == 8 && attempt.structure.ny == 8 &&
+                    attempt.structure.nz == 1 &&
+                    attempt.structure.ids.size() == 64);
+      if (match) {
+        for (int y = 0; y < 8; ++y) {
+          for (int x = 0; x < 8; ++x) {
+            if (attempt.structure.ids[static_cast<std::size_t>(y) * 8 + x] !=
+                static_cast<std::uint16_t>((x + y) % 2)) {
+              match = false;
+            }
+          }
+        }
+      }
+      fails += check_true((std::string(name) + ": exact 8x8 checkerboard ids").c_str(),
+                          match);
+    }
+  }
+  // interlaced_ihdr.png claims Adam7 in IHDR while retaining non-interlaced IDAT
+  // bytes, so libpng rejects it at IDAT/zlib stream decode.
   fails += refusal("interlaced_ihdr.png",
-                   "interlaced_ihdr.png (a coherent file claiming Adam7)",
-                   {"interlac", "Adam7"});
+                   "interlaced_ihdr.png (IHDR claims Adam7 on non-interlaced IDAT)",
+                   {"zlib", "IDAT", "deflate", "stream", "compressed", "short"});
   fails += refusal("corrupt_crc.png",
                    "corrupt_crc.png (an IHDR byte flipped, CRC stale)",
                    {"CRC", "crc", "checksum"});

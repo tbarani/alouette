@@ -167,10 +167,35 @@ void run(int nz) {
   seed(abm);
   for (int n = 0; n < 4; ++n) abm.step();
   // save_checkpoint is inherited/nonvirtual, so this also checks virtual
-  // metadata dispatch through the base implementation.
+  // Phase 3: ABM checkpoints save multistep history (abm_hist_len > 0) so
+  // strict restart WITHOUT allow_history_reset restores exact history.
   const StabilizedSemiImplicit& base = abm;
   base.save_checkpoint(path);
   refuses(target, path, "scheme/filter/order mismatch", all);
+  {
+    AdamsBashforthMoulton saved_restored(grid, *model, 0.01);
+    saved_restored.set_predictor_order(3);
+    saved_restored.set_corrector_order(3);
+    saved_restored.set_corrector_steps(1);
+    const auto saved_abm_report =
+        saved_restored.load_checkpoint(path, CheckpointRestartOptions{});
+    require(!saved_abm_report.history_reset &&
+            saved_abm_report.abm_hist_len == 4 &&
+            saved_abm_report.integration.predictor_order == 3 &&
+            saved_abm_report.integration.corrector_order == 3 &&
+            saved_abm_report.integration.corrector_steps == 1 &&
+            saved_abm_report.integration.history == "saved",
+            "ABM saved-history restart report mismatch");
+    AdamsBashforthMoulton abm_cont(grid, *model, 0.01);
+    abm_cont.set_predictor_order(3);
+    abm_cont.set_corrector_order(3);
+    abm_cont.set_corrector_steps(1);
+    seed(abm_cont);
+    for (int n = 0; n < 5; ++n) abm_cont.step();
+    saved_restored.step();
+    equal(saved_restored, bytes(abm_cont), abm_cont.time());
+  }
+
   AdamsBashforthMoulton loaded(grid, *model, 0.01);
   AdamsBashforthMoulton twin(grid, *model, 0.01);
   for (auto* solver : {&loaded, &twin}) {
@@ -180,6 +205,23 @@ void run(int nz) {
     seed(*solver, 0.4);
     for (int n = 0; n < 3; ++n) solver->step();
   }
+
+  // Legacy/omitted history (abm_hist_len == 0) still requires allow_history_reset
+  // and failed I/O must not disturb live history.
+  for (auto* solver : {&loaded, &twin}) {
+    solver->set_predictor_order(3);
+    solver->set_corrector_order(3);
+    solver->set_corrector_steps(1);
+    seed(*solver, 0.4);
+    for (int n = 0; n < 3; ++n) solver->step();
+  }
+  AdamsBashforthMoulton unstepped(grid, *model, 0.01);
+  unstepped.set_predictor_order(3);
+  unstepped.set_corrector_order(3);
+  unstepped.set_corrector_steps(1);
+  unstepped.field(0) = abm.field(0);
+  unstepped.set_time(abm.time());
+  unstepped.save_checkpoint(path);
   refuses(loaded, path, "allow_history_reset");
   loaded.step();
   twin.step();
@@ -195,7 +237,7 @@ void run(int nz) {
   loaded.step();
   twin.step();
   equal(loaded, bytes(twin), twin.time());  // failed I/O did not reset history
-  base.save_checkpoint(path);
+  unstepped.save_checkpoint(path);
   const auto abm_report = loaded.load_checkpoint(path, reset);
   require(abm_report.history_reset &&
           abm_report.integration.predictor_order == 3 &&

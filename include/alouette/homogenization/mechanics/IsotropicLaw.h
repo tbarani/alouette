@@ -51,9 +51,9 @@ class IsotropicLaw : public LocalLaw {
    * \brief Whether this law can produce the consistent tangent.
    *
    * The isotropic stiffness is its own exact tangent, constant per voxel,
-   * so this law serves the D13 Newton driver's v1 homogeneous scope.
+   * so this law serves the Newton driver on both Host and CUDA.
    *
-   * \return True for Host; CUDA supports the fixed point only.
+   * \return Always true (Host and CUDA).
    */
   bool supports_tangent() const override;
 
@@ -71,9 +71,10 @@ class IsotropicLaw : public LocalLaw {
    * \param strain  The 6 strain components (read-only).
    * \param sigma   OUT: the 6 stress components (overwritten).
    * \param tangent OUT: the 36 per-voxel tangent components `K[a*6+b]`,
-   *                row-major, each a local-slab `Field<double>`; rebuilt
-   *                when the caller does not already pass 36 entries.
-   * \throws std::invalid_argument On a component-count or shape mismatch.
+   *                row-major, each a local-slab `Field<double>` matching the
+   *                law's residency; rebuilt when the caller does not already
+   *                pass 36 entries.
+   * \throws std::invalid_argument On a component-count, shape, or residency mismatch.
    * \throws std::runtime_error On the first non-finite strain value (the
    *         seam's loud refusal, raised by stress()).
    */

@@ -280,10 +280,10 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
  * \brief Whether this law can produce the consistent tangent: yes --
  *        the isotropic stiffness is its own exact tangent (declaration
  *        documentation in IsotropicLaw.h).
- * \return True when Host-resident; false on CUDA.
+ * \return Always true (Host and CUDA).
  */
 bool IsotropicLaw::supports_tangent() const {
-  return lambda_.residency() == FieldResidency::Host;
+  return true;
 }
 
 /**
@@ -294,12 +294,12 @@ bool IsotropicLaw::supports_tangent() const {
  * tangent can never disagree, and the loud-refusal validation is shared --
  * and then fills the 36 tangent entries from the voxel `(lambda, mu)`.
  * Two phases, deliberately (the `stress()` discipline): every validation
- * completes serially before anything writes, then the kernels run through
- * `for_each_3d` where nothing can throw (a throw out of a Kokkos parallel
- * region would be undefined behaviour).
+ * completes serially before anything writes, then the kernels run
+ * where nothing can throw (a throw out of a Kokkos parallel region would
+ * be undefined behaviour).
  *
- * \throws std::invalid_argument On a tangent-vector shape mismatch (the
- *         seam misuse), before any output is written.
+ * \throws std::invalid_argument On a tangent-vector shape or residency
+ *         mismatch (the seam misuse), before any output is written.
  * \throws std::runtime_error On the first non-finite strain value (from
  *         `stress()`).
  */
@@ -307,25 +307,26 @@ void IsotropicLaw::stress_and_tangent(
     const std::vector<Field<double>>& strain,
     std::vector<Field<double>>& sigma,
     std::vector<Field<double>>& tangent) {
-  if (!supports_tangent()) throw std::logic_error("IsotropicLaw: CUDA tangent is not supported");
   const int nx = lambda_.extent(0);
   const int ny = lambda_.extent(1);
   const int nz = lambda_.extent(2);
+  const FieldResidency res = lambda_.residency();
 
   // The seam contract says the tangent is resized by the callee; Field is
   // not default-constructible, so a size mismatch is rebuilt explicitly
-  // with named local-slab entries. An already-sized vector (the driver's
-  // reuse pattern) keeps its buffers -- nothing is reallocated per call.
+  // with named local-slab entries matching the law's residency. An
+  // already-sized vector (the driver's reuse pattern) keeps its buffers --
+  // nothing is reallocated per call.
   const std::size_t n_entries = static_cast<std::size_t>(kTangentComponents);
   if (tangent.size() != n_entries) {
     tangent.clear();
     tangent.reserve(n_entries);
     for (int a = 0; a < kTangentComponents; ++a) {
-      tangent.emplace_back("K_" + std::to_string(a), nx, ny, nz);
+      tangent.emplace_back("K_" + std::to_string(a), nx, ny, nz, res);
     }
   }
-  // Serial shape validation BEFORE any output is written (a refused call
-  // leaves sigma and tangent untouched).
+  // Shape and residency validation BEFORE any output is written (and BEFORE
+  // any CUDA early return; a refused call leaves sigma and tangent untouched).
   for (int a = 0; a < kTangentComponents; ++a) {
     const Field<double>& t = tangent[static_cast<std::size_t>(a)];
     if (t.extent(0) != nx || t.extent(1) != ny || t.extent(2) != nz) {
@@ -334,10 +335,55 @@ void IsotropicLaw::stress_and_tangent(
           " has local shape " + shape_of(t) + " but the Lame fields are " +
           shape_of(lambda_));
     }
+    if (t.residency() != res) {
+      throw std::invalid_argument(
+          "IsotropicLaw::stress_and_tangent: tangent_" + std::to_string(a) +
+          " residency does not match law residency");
+    }
   }
 
   // The stress: exactly stress()'s arithmetic (its validation included).
   stress(strain, sigma);
+
+#ifdef ALOUETTE_HAVE_GPU
+  if (res == FieldResidency::Cuda) {
+    using detail::FieldOps;
+    using ConstView = FieldOps::View::const_type;
+    Kokkos::Array<double*, kTangentComponents> k_ptrs{};
+    for (int a = 0; a < kTangentComponents; ++a) {
+      Field<double>& t = tangent[static_cast<std::size_t>(a)];
+      FieldOps::check(t);
+      k_ptrs[a] = FieldOps::view(t, false).data();
+    }
+    FieldOps::check(lambda_);
+    FieldOps::check(mu_);
+    const ConstView lambda = FieldOps::view(lambda_, true);
+    const ConstView mu = FieldOps::view(mu_, true);
+    const double* lam_ptr = lambda.data();
+    const double* mu_ptr = mu.data();
+    using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+    const Kokkos::Cuda exec;
+    Kokkos::parallel_for("isotropic tangent", Range(exec, 0, lambda_.size()),
+        KOKKOS_LAMBDA(std::size_t i) {
+      const double lam = lam_ptr[i];
+      const double two_mu = kShearFactor * mu_ptr[i];
+      const double diag = lam + two_mu;
+      for (int a = 0; a < kStrainComponents; ++a) {
+        for (int b = 0; b < kStrainComponents; ++b) {
+          double val = 0.0;
+          if (a < kNormalComponents && b < kNormalComponents) {
+            val = (a == b) ? diag : lam;
+          } else if (a == b) {
+            val = two_mu;
+          }
+          k_ptrs[a * kStrainComponents + b][i] = val;
+        }
+      }
+    });
+    for (auto& t : tangent) FieldOps::device_written(t);
+    return;
+  }
+#endif
 
   // The tangent: C(x) in the stored TRUE-shear convention, per voxel. The
   // three branches mirror `sigma = lambda tr(eps) I + 2 mu eps`: the normal

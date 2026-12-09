@@ -68,12 +68,17 @@ def main():
     for _ in range(3):
         abm.step()
     abm.save_checkpoint("integration_abm.h5")
-    refused(abm, "integration_abm.h5", "allow_history_reset")
-    abm_report = abm.load_checkpoint("integration_abm.h5", allow_history_reset=True)
-    assert abm_report["history_reset"]
+    abm_report = abm.load_checkpoint("integration_abm.h5")
+    assert not abm_report["history_reset"]
     assert abm_report["stored_scheme"] == "adams_bashforth_moulton"
-    assert abm_report["stored_history"] == "omitted_reset_required"
+    assert abm_report["stored_history"] == "saved"
     assert abm_report["stored_predictor_order"] == 2
+    refused(abm, "integration_abm.h5", "allow_history_reset",
+            allow_timestep_change=True)
+    abm_reset_report = abm.load_checkpoint("integration_abm.h5",
+                                           allow_timestep_change=True,
+                                           allow_history_reset=True)
+    assert abm_reset_report["history_reset"]
     refused(source, "integration_abm.h5", "scheme/filter/order mismatch",
             allow_timestep_change=True, allow_history_reset=True,
             allow_unverified_integration=True)

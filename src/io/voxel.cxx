@@ -7,6 +7,10 @@
  */
 #include "alouette/io/voxel.h"
 
+#include "../core/MpiComm.h"
+#include "alouette/core/Collective.h"
+
+#include <mpi.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -74,7 +78,7 @@ std::string line_context(const std::string& context, int line_no) {
 
 /// One header line; a file that ends before the line is read is refused with
 /// the reason rather than parsed from a truncated stream.
-std::string read_line(std::ifstream& in, int& line_no,
+std::string read_line(std::istream& in, int& line_no,
                       const std::string& context, const std::string& what) {
   std::string line;
   if (!std::getline(in, line)) {
@@ -228,8 +232,9 @@ double sample_binary(const std::vector<char>& bytes, ScalarType type,
 }
 
 /// BINARY payload: decode count elements into the populated payload vector.
-void decode_binary_payload(const std::vector<char>& bytes, ScalarType type,
-                           std::size_t count, VoxelStructure& structure) {
+void decode_binary_into(const std::vector<char>& bytes, ScalarType type,
+                        std::size_t count, std::vector<std::uint16_t>& ids_out,
+                        std::vector<double>& values_out) {
   const std::size_t width = element_size(type);
   if (type == ScalarType::Uint16) {
     std::vector<std::uint16_t> ids(count);
@@ -237,14 +242,21 @@ void decode_binary_payload(const std::vector<char>& bytes, ScalarType type,
       ids[p] =
           static_cast<std::uint16_t>(sample_binary(bytes, type, width, p));
     }
-    structure.ids = std::move(ids);
+    ids_out = std::move(ids);
+    values_out.clear();
     return;
   }
   std::vector<double> values(count);
   for (std::size_t p = 0; p < count; ++p) {
     values[p] = sample_binary(bytes, type, width, p);
   }
-  structure.values = std::move(values);
+  values_out = std::move(values);
+  ids_out.clear();
+}
+
+void decode_binary_payload(const std::vector<char>& bytes, ScalarType type,
+                           std::size_t count, VoxelStructure& structure) {
+  decode_binary_into(bytes, type, count, structure.ids, structure.values);
 }
 
 /// The "read or parse failed" message of the ASCII path (EOF and a malformed
@@ -389,17 +401,31 @@ void fill_box(const VoxelStructure& s, const std::array<int, kAxes>& shape,
   }
 }
 
-}  // namespace
-
-// ---- the reader -----------------------------------------------------------
-
-VoxelStructure read_structure(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    throw std::runtime_error("read_structure: cannot open " + path +
-                             " for reading");
+ScalarType to_internal_scalar(VoxelScalarType t) {
+  switch (t) {
+    case VoxelScalarType::Uint16:
+      return ScalarType::Uint16;
+    case VoxelScalarType::Float:
+      return ScalarType::Float;
+    case VoxelScalarType::Double:
+      return ScalarType::Double;
   }
-  const std::string context = file_context(path);
+  throw std::logic_error("voxel: unreachable VoxelScalarType");
+}
+
+VoxelScalarType to_public_scalar(ScalarType t) {
+  switch (t) {
+    case ScalarType::Uint16:
+      return VoxelScalarType::Uint16;
+    case ScalarType::Float:
+      return VoxelScalarType::Float;
+    case ScalarType::Double:
+      return VoxelScalarType::Double;
+  }
+  throw std::logic_error("voxel: unreachable ScalarType");
+}
+
+VoxelHeader parse_vtk_header(std::istream& in, const std::string& context) {
   int line_no = 0;
 
   // 1. The magic: `# vtk DataFile` plus any version token.
@@ -481,8 +507,7 @@ VoxelStructure read_structure(const std::string& path) {
     }
   }
 
-  // 7. SPACING: the voxel pitch, refused at the cause (not downstream where
-  //    SpectralGrid's L validation would report it far from the file).
+  // 7. SPACING: the voxel pitch, refused at the cause.
   const std::vector<std::string> spacing =
       tokenize(read_line(in, line_no, context, "SPACING line"));
   if (spacing.size() != static_cast<std::size_t>(kAxes) + 1 ||
@@ -524,7 +549,6 @@ VoxelStructure read_structure(const std::string& path) {
   }
   const std::size_t cell_data = static_cast<std::size_t>(cell_value);
 
-  // ---- the cross-check: Product(max(DIM_i - 1, 1)) == CELL_DATA ----------
   const std::size_t voxel_count =
       checked_voxel_product(nx, ny, nz, dim_context);
   if (voxel_count != cell_data) {
@@ -556,21 +580,108 @@ VoxelStructure read_structure(const std::string& path) {
         "line is required: the payload starts after it)");
   }
 
-  VoxelStructure structure;
-  structure.nx = nx;
-  structure.ny = ny;
-  structure.nz = nz;
-  structure.dx = pitch[0];
-  structure.dy = pitch[1];
-  structure.dz = pitch[2];
-  structure.scalar_name = scalars[1];
-  structure.integral = (type == ScalarType::Uint16);
+  const std::istream::pos_type data_pos = in.tellg();
+  if (data_pos < 0) {
+    throw std::runtime_error(context +
+                             ": cannot determine payload offset after header");
+  }
 
-  if (binary) {
-    // The payload is exactly the rest of the file. Reading it whole is what
-    // makes the truncated AND the trailing-bytes refusals decidable without
-    // trusting CELL_DATA for an allocation: an absurd count is refused as
-    // truncated against the bytes that are actually there.
+  VoxelHeader header;
+  header.nx = nx;
+  header.ny = ny;
+  header.nz = nz;
+  header.dx = pitch[0];
+  header.dy = pitch[1];
+  header.dz = pitch[2];
+  header.scalar_name = scalars[1];
+  header.integral = (type == ScalarType::Uint16);
+  header.binary = binary;
+  header.scalar_type = to_public_scalar(type);
+  header.data_offset = static_cast<std::size_t>(data_pos);
+  return header;
+}
+
+class MpiTypeGuard {
+ public:
+  MpiTypeGuard() = default;
+  ~MpiTypeGuard() { reset(); }
+  MpiTypeGuard(const MpiTypeGuard&) = delete;
+  MpiTypeGuard& operator=(const MpiTypeGuard&) = delete;
+  MPI_Datatype* ptr() { return &type_; }
+  MPI_Datatype get() const { return type_; }
+  void reset() {
+    if (type_ != MPI_DATATYPE_NULL) {
+      MPI_Type_free(&type_);
+      type_ = MPI_DATATYPE_NULL;
+    }
+  }
+
+ private:
+  MPI_Datatype type_{MPI_DATATYPE_NULL};
+};
+
+class MpiFileGuard {
+ public:
+  MpiFileGuard() = default;
+  ~MpiFileGuard() {
+    if (file_ != MPI_FILE_NULL) {
+      MPI_File_close(&file_);
+    }
+  }
+  MpiFileGuard(const MpiFileGuard&) = delete;
+  MpiFileGuard& operator=(const MpiFileGuard&) = delete;
+  MPI_File* ptr() { return &file_; }
+  MPI_File get() const { return file_; }
+  int close() {
+    if (file_ == MPI_FILE_NULL) return MPI_SUCCESS;
+    const int rc = MPI_File_close(&file_);
+    file_ = MPI_FILE_NULL;
+    return rc;
+  }
+
+ private:
+  MPI_File file_{MPI_FILE_NULL};
+};
+
+struct RankBox {
+  int ox{0};
+  int oy{0};
+  int oz{0};
+  int lnx{0};
+  int lny{0};
+  int lnz{0};
+};
+
+constexpr int kAsciiSliceTag = 19;
+
+}  // namespace
+
+// ---- the reader -----------------------------------------------------------
+
+VoxelStructure read_structure(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    throw std::runtime_error("read_structure: cannot open " + path +
+                             " for reading");
+  }
+  const std::string context = file_context(path);
+  const VoxelHeader header = parse_vtk_header(in, context);
+  const ScalarType type = to_internal_scalar(header.scalar_type);
+  const std::size_t voxel_count = static_cast<std::size_t>(header.nx) *
+                                  static_cast<std::size_t>(header.ny) *
+                                  static_cast<std::size_t>(header.nz);
+
+  VoxelStructure structure;
+  structure.nx = header.nx;
+  structure.ny = header.ny;
+  structure.nz = header.nz;
+  structure.dx = header.dx;
+  structure.dy = header.dy;
+  structure.dz = header.dz;
+  structure.scalar_name = header.scalar_name;
+  structure.integral = header.integral;
+
+  if (header.binary) {
     const std::istreambuf_iterator<char> first(in);
     const std::istreambuf_iterator<char> last;
     const std::vector<char> bytes(first, last);
@@ -582,7 +693,6 @@ VoxelStructure read_structure(const std::string& path) {
                                " elements, found " + std::to_string(found) +
                                ")");
     }
-    // Safe: found >= voxel_count implies voxel_count * width <= bytes.size().
     if (voxel_count * width < bytes.size()) {
       throw std::runtime_error(
           context + ": BINARY payload longer than CELL_DATA (" +
@@ -596,6 +706,360 @@ VoxelStructure read_structure(const std::string& path) {
     decode_ascii_payload(in, type, voxel_count, context, structure);
   }
   return structure;
+}
+
+VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
+                                  const std::array<int, 3>& origin,
+                                  const std::array<int, 3>& local_extents) {
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm);
+  void* const opaque_comm = core::from_mpi_comm(comm);
+  int rank = 0;
+  int np = 1;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &np);
+
+  core::collective_guard(opaque_comm, "read_structure_parallel preflight",
+                         [&] {
+                           if (path.empty()) {
+                             throw std::invalid_argument(
+                                 "read_structure_parallel: path must not be empty");
+                           }
+                           if (origin[0] < 0 || origin[1] < 0 || origin[2] < 0) {
+                             throw std::invalid_argument(
+                                 "read_structure_parallel: origin must be "
+                                 "non-negative");
+                           }
+                           if (local_extents[0] <= 0 || local_extents[1] <= 0 ||
+                               local_extents[2] <= 0) {
+                             throw std::invalid_argument(
+                                 "read_structure_parallel: local extents must "
+                                 "be positive");
+                           }
+                         });
+
+  const std::string context = "read_structure_parallel: " + path;
+  VoxelHeader header;
+  std::ifstream ascii_in;
+  bool header_ok = true;
+  std::string header_err;
+  if (rank == 0) {
+    try {
+      std::ifstream in(path, std::ios::binary);
+      if (!in) {
+        throw std::runtime_error("read_structure_parallel: cannot open " +
+                                 path + " for reading");
+      }
+      header = parse_vtk_header(in, context);
+      if (header.binary) {
+        in.seekg(0, std::ios::end);
+        const std::ifstream::pos_type end_pos = in.tellg();
+        if (end_pos < 0 ||
+            static_cast<std::size_t>(end_pos) < header.data_offset) {
+          throw std::runtime_error(context + ": cannot determine file size");
+        }
+        const std::size_t payload_bytes =
+            static_cast<std::size_t>(end_pos) - header.data_offset;
+        const ScalarType st = to_internal_scalar(header.scalar_type);
+        const std::size_t width = element_size(st);
+        const std::size_t voxel_count = static_cast<std::size_t>(header.nx) *
+                                        static_cast<std::size_t>(header.ny) *
+                                        static_cast<std::size_t>(header.nz);
+        const std::size_t found = payload_bytes / width;
+        if (found < voxel_count) {
+          throw std::runtime_error(
+              context + ": truncated BINARY payload (expected " +
+              std::to_string(voxel_count) + " elements, found " +
+              std::to_string(found) + ")");
+        }
+        if (voxel_count * width < payload_bytes) {
+          throw std::runtime_error(
+              context + ": BINARY payload longer than CELL_DATA (" +
+              std::to_string(payload_bytes) + " bytes after the header, " +
+              std::to_string(voxel_count * width) + " expected)");
+        }
+      } else {
+        ascii_in = std::move(in);
+      }
+    } catch (const std::exception& e) {
+      header_ok = false;
+      header_err = e.what();
+    }
+  }
+  const std::string header_failure =
+      core::collective_failure(header_ok, header_err, opaque_comm);
+  if (!header_failure.empty()) {
+    throw std::runtime_error(header_failure);
+  }
+
+  int ints[6] = {header.nx,
+                 header.ny,
+                 header.nz,
+                 header.integral ? 1 : 0,
+                 header.binary ? 1 : 0,
+                 static_cast<int>(header.scalar_type)};
+  double reals[3] = {header.dx, header.dy, header.dz};
+  std::uint64_t u64s[2] = {static_cast<std::uint64_t>(header.data_offset),
+                           static_cast<std::uint64_t>(header.scalar_name.size())};
+  MPI_Bcast(ints, 6, MPI_INT, 0, comm);
+  MPI_Bcast(reals, 3, MPI_DOUBLE, 0, comm);
+  MPI_Bcast(u64s, 2, MPI_UINT64_T, 0, comm);
+  if (rank != 0) {
+    header.nx = ints[0];
+    header.ny = ints[1];
+    header.nz = ints[2];
+    header.integral = (ints[3] != 0);
+    header.binary = (ints[4] != 0);
+    header.scalar_type = static_cast<VoxelScalarType>(ints[5]);
+    header.dx = reals[0];
+    header.dy = reals[1];
+    header.dz = reals[2];
+    header.data_offset = static_cast<std::size_t>(u64s[0]);
+    header.scalar_name.resize(static_cast<std::size_t>(u64s[1]));
+  }
+  if (u64s[1] > 0) {
+    MPI_Bcast(header.scalar_name.data(), static_cast<int>(u64s[1]), MPI_CHAR, 0,
+              comm);
+  }
+
+  core::collective_guard(opaque_comm, "read_structure_parallel box", [&] {
+    if (static_cast<std::size_t>(origin[0]) +
+                static_cast<std::size_t>(local_extents[0]) >
+            static_cast<std::size_t>(header.nx) ||
+        static_cast<std::size_t>(origin[1]) +
+                static_cast<std::size_t>(local_extents[1]) >
+            static_cast<std::size_t>(header.ny) ||
+        static_cast<std::size_t>(origin[2]) +
+                static_cast<std::size_t>(local_extents[2]) >
+            static_cast<std::size_t>(header.nz)) {
+      throw std::invalid_argument(
+          "read_structure_parallel: local box leaves global structure");
+    }
+  });
+
+  const std::size_t local_count =
+      static_cast<std::size_t>(local_extents[0]) *
+      static_cast<std::size_t>(local_extents[1]) *
+      static_cast<std::size_t>(local_extents[2]);
+  core::collective_guard(opaque_comm, "read_structure_parallel count", [&] {
+    if (local_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::runtime_error(
+          "read_structure_parallel: local slab exceeds MPI count range");
+    }
+  });
+
+  VoxelSlab slab;
+  slab.header = header;
+  slab.origin = origin;
+  slab.extents = local_extents;
+  const ScalarType st = to_internal_scalar(header.scalar_type);
+
+  if (header.binary) {
+    const std::size_t width = element_size(st);
+    MpiFileGuard fh;
+    const int open_rc = MPI_File_open(comm, path.c_str(), MPI_MODE_RDONLY,
+                                      MPI_INFO_NULL, fh.ptr());
+    const std::string open_fail = core::collective_failure(
+        open_rc == MPI_SUCCESS,
+        "read_structure_parallel: MPI_File_open failed on " + path,
+        opaque_comm);
+    if (!open_fail.empty()) {
+      throw std::runtime_error(open_fail);
+    }
+
+    MpiTypeGuard elem_type;
+    MpiTypeGuard file_type;
+    core::collective_guard(opaque_comm, "read_structure_parallel view", [&] {
+      if (MPI_Type_contiguous(static_cast<int>(width), MPI_BYTE,
+                              elem_type.ptr()) != MPI_SUCCESS ||
+          MPI_Type_commit(elem_type.ptr()) != MPI_SUCCESS) {
+        throw std::runtime_error(
+            "read_structure_parallel: failed to build MPI element type");
+      }
+      int sizes[3] = {header.nz, header.ny, header.nx};
+      int subsizes[3] = {local_extents[2], local_extents[1], local_extents[0]};
+      int starts[3] = {origin[2], origin[1], origin[0]};
+      if (MPI_Type_create_subarray(3, sizes, subsizes, starts, MPI_ORDER_C,
+                                   elem_type.get(),
+                                   file_type.ptr()) != MPI_SUCCESS ||
+          MPI_Type_commit(file_type.ptr()) != MPI_SUCCESS) {
+        throw std::runtime_error(
+            "read_structure_parallel: failed to build MPI subarray type");
+      }
+      if (MPI_File_set_view(fh.get(),
+                            static_cast<MPI_Offset>(header.data_offset),
+                            elem_type.get(), file_type.get(), "native",
+                            MPI_INFO_NULL) != MPI_SUCCESS) {
+        throw std::runtime_error(
+            "read_structure_parallel: MPI_File_set_view failed");
+      }
+    });
+
+    std::vector<char> raw(local_count * width);
+    const int read_rc =
+        MPI_File_read_all(fh.get(), raw.data(), static_cast<int>(local_count),
+                          elem_type.get(), MPI_STATUS_IGNORE);
+    const int close_rc = fh.close();
+    const std::string io_fail = core::collective_failure(
+        read_rc == MPI_SUCCESS && close_rc == MPI_SUCCESS,
+        "read_structure_parallel: MPI_File_read_all failed", opaque_comm);
+    if (!io_fail.empty()) {
+      throw std::runtime_error(io_fail);
+    }
+    decode_binary_into(raw, st, local_count, slab.ids, slab.values);
+    return slab;
+  }
+
+  // ASCII path: rank 0 streams one z-plane (nx * ny) at a time and distributes
+  // only each rank's local slice, keeping memory O(nx*ny) on rank 0 and
+  // O(lnx*lny*lnz) on every rank.
+  RankBox my_box{origin[0],       origin[1],       origin[2],
+                 local_extents[0], local_extents[1], local_extents[2]};
+  std::vector<RankBox> boxes(static_cast<std::size_t>(np));
+  MPI_Allgather(&my_box, 6, MPI_INT, boxes.data(), 6, MPI_INT, comm);
+
+  if (header.integral) {
+    slab.ids.resize(local_count);
+  } else {
+    slab.values.resize(local_count);
+  }
+
+  const std::size_t plane_count =
+      static_cast<std::size_t>(header.nx) * static_cast<std::size_t>(header.ny);
+  const std::size_t total_count =
+      plane_count * static_cast<std::size_t>(header.nz);
+  std::vector<std::uint16_t> plane_ids;
+  std::vector<double> plane_vals;
+  std::vector<std::uint16_t> send_ids;
+  std::vector<double> send_vals;
+  if (rank == 0) {
+    if (header.integral) {
+      plane_ids.resize(plane_count);
+    } else {
+      plane_vals.resize(plane_count);
+    }
+  }
+
+  for (int gz = 0; gz < header.nz; ++gz) {
+    bool slice_ok = true;
+    std::string slice_err;
+    if (rank == 0) {
+      try {
+        const std::size_t base_p = static_cast<std::size_t>(gz) * plane_count;
+        for (std::size_t q = 0; q < plane_count; ++q) {
+          if (st == ScalarType::Uint16) {
+            unsigned long value = 0;
+            if (!(ascii_in >> value)) {
+              throw ascii_value_error(context, base_p + q, total_count);
+            }
+            if (value > static_cast<unsigned long>(
+                            std::numeric_limits<std::uint16_t>::max())) {
+              throw std::runtime_error(
+                  context + ": ASCII value " + std::to_string(value) +
+                  " does not fit an unsigned_short SCALARS payload");
+            }
+            plane_ids[q] = static_cast<std::uint16_t>(value);
+          } else if (st == ScalarType::Float) {
+            float value = 0.0F;
+            if (!(ascii_in >> value)) {
+              throw ascii_value_error(context, base_p + q, total_count);
+            }
+            plane_vals[q] = static_cast<double>(value);
+          } else {
+            double value = 0.0;
+            if (!(ascii_in >> value)) {
+              throw ascii_value_error(context, base_p + q, total_count);
+            }
+            plane_vals[q] = value;
+          }
+        }
+        if (gz + 1 == header.nz) {
+          std::string extra;
+          if (ascii_in >> extra) {
+            throw std::runtime_error(
+                context + ": ASCII payload holds more values than CELL_DATA (" +
+                std::to_string(total_count) + ")");
+          }
+        }
+      } catch (const std::exception& e) {
+        slice_ok = false;
+        slice_err = e.what();
+      }
+    }
+    const std::string slice_fail =
+        core::collective_failure(slice_ok, slice_err, opaque_comm);
+    if (!slice_fail.empty()) {
+      throw std::runtime_error(slice_fail);
+    }
+
+    if (rank == 0) {
+      for (int r = 0; r < np; ++r) {
+        const RankBox& b = boxes[static_cast<std::size_t>(r)];
+        if (gz < b.oz || gz >= b.oz + b.lnz) {
+          continue;
+        }
+        const std::size_t slice_cells =
+            static_cast<std::size_t>(b.lnx) * static_cast<std::size_t>(b.lny);
+        const int lk = gz - b.oz;
+        if (header.integral) {
+          send_ids.resize(slice_cells);
+          for (int j = 0; j < b.lny; ++j) {
+            const std::size_t src_row =
+                static_cast<std::size_t>(b.oy + j) *
+                    static_cast<std::size_t>(header.nx) +
+                static_cast<std::size_t>(b.ox);
+            const std::size_t dst_row =
+                static_cast<std::size_t>(j) * static_cast<std::size_t>(b.lnx);
+            std::copy_n(plane_ids.data() + src_row, b.lnx,
+                        send_ids.data() + dst_row);
+          }
+          if (r == 0) {
+            const std::size_t dst_off =
+                static_cast<std::size_t>(lk) * slice_cells;
+            std::copy_n(send_ids.data(), slice_cells,
+                        slab.ids.data() + dst_off);
+          } else {
+            MPI_Send(send_ids.data(), static_cast<int>(slice_cells),
+                     MPI_UINT16_T, r, kAsciiSliceTag, comm);
+          }
+        } else {
+          send_vals.resize(slice_cells);
+          for (int j = 0; j < b.lny; ++j) {
+            const std::size_t src_row =
+                static_cast<std::size_t>(b.oy + j) *
+                    static_cast<std::size_t>(header.nx) +
+                static_cast<std::size_t>(b.ox);
+            const std::size_t dst_row =
+                static_cast<std::size_t>(j) * static_cast<std::size_t>(b.lnx);
+            std::copy_n(plane_vals.data() + src_row, b.lnx,
+                        send_vals.data() + dst_row);
+          }
+          if (r == 0) {
+            const std::size_t dst_off =
+                static_cast<std::size_t>(lk) * slice_cells;
+            std::copy_n(send_vals.data(), slice_cells,
+                        slab.values.data() + dst_off);
+          } else {
+            MPI_Send(send_vals.data(), static_cast<int>(slice_cells),
+                     MPI_DOUBLE, r, kAsciiSliceTag, comm);
+          }
+        }
+      }
+    } else if (gz >= my_box.oz && gz < my_box.oz + my_box.lnz) {
+      const std::size_t slice_cells = static_cast<std::size_t>(my_box.lnx) *
+                                      static_cast<std::size_t>(my_box.lny);
+      const std::size_t dst_off =
+          static_cast<std::size_t>(gz - my_box.oz) * slice_cells;
+      if (header.integral) {
+        MPI_Recv(slab.ids.data() + dst_off, static_cast<int>(slice_cells),
+                 MPI_UINT16_T, 0, kAsciiSliceTag, comm, MPI_STATUS_IGNORE);
+      } else {
+        MPI_Recv(slab.values.data() + dst_off, static_cast<int>(slice_cells),
+                 MPI_DOUBLE, 0, kAsciiSliceTag, comm, MPI_STATUS_IGNORE);
+      }
+    }
+  }
+
+  return slab;
 }
 
 // ---- the phase map --------------------------------------------------------
@@ -788,6 +1252,108 @@ void fill_local(const VoxelStructure& s, int ox, int oy, int oz,
              }
              return value;
            });
+}
+
+void fill_local_slab(const VoxelSlab& slab, const PhaseMap& map,
+                     Field<double>& out) {
+  if (!slab.header.integral) {
+    throw std::invalid_argument(
+        "fill_local_slab: the slab is real-valued (float/double SCALARS); "
+        "the PhaseMap overload applies to unsigned_short structures only");
+  }
+  if (out.residency() != FieldResidency::Host) {
+    throw std::invalid_argument(
+        "fill_local_slab: destination Field must be Host-resident");
+  }
+  const std::array<int, kAxes> shape = out.shape3();
+  if (shape[0] <= 0 || shape[1] <= 0 || shape[2] <= 0) {
+    throw std::invalid_argument(
+        "fill_local_slab: the field shape must be positive");
+  }
+  if (shape != slab.extents) {
+    throw std::invalid_argument(
+        "fill_local_slab: destination shape does not match slab extents");
+  }
+  const std::size_t expected = static_cast<std::size_t>(shape[0]) *
+                               static_cast<std::size_t>(shape[1]) *
+                               static_cast<std::size_t>(shape[2]);
+  if (slab.ids.size() != expected) {
+    throw std::invalid_argument(
+        "fill_local_slab: slab payload length does not match extents");
+  }
+  for (int k = 0; k < shape[2]; ++k) {
+    for (int j = 0; j < shape[1]; ++j) {
+      for (int i = 0; i < shape[0]; ++i) {
+        const std::size_t p =
+            static_cast<std::size_t>(i) +
+            static_cast<std::size_t>(shape[0]) *
+                (static_cast<std::size_t>(j) +
+                 static_cast<std::size_t>(shape[1]) *
+                     static_cast<std::size_t>(k));
+        const std::uint16_t id = slab.ids[p];
+        if (!map.covers(id)) {
+          throw std::out_of_range(
+              "fill_local_slab: phase id " + std::to_string(id) +
+              " at voxel (" + std::to_string(slab.origin[0] + i) + ", " +
+              std::to_string(slab.origin[1] + j) + ", " +
+              std::to_string(slab.origin[2] + k) +
+              ") is not mapped (no default conductivity; add it to the phase "
+              "map)");
+        }
+        out.host(i, j, k) = map.at(id);
+      }
+    }
+  }
+}
+
+void fill_local_slab(const VoxelSlab& slab, Field<double>& out) {
+  if (slab.header.integral) {
+    throw std::invalid_argument(
+        "fill_local_slab: the slab is integral (unsigned_short SCALARS); the "
+        "unmapped overload applies to real-valued structures only");
+  }
+  if (out.residency() != FieldResidency::Host) {
+    throw std::invalid_argument(
+        "fill_local_slab: destination Field must be Host-resident");
+  }
+  const std::array<int, kAxes> shape = out.shape3();
+  if (shape[0] <= 0 || shape[1] <= 0 || shape[2] <= 0) {
+    throw std::invalid_argument(
+        "fill_local_slab: the field shape must be positive");
+  }
+  if (shape != slab.extents) {
+    throw std::invalid_argument(
+        "fill_local_slab: destination shape does not match slab extents");
+  }
+  const std::size_t expected = static_cast<std::size_t>(shape[0]) *
+                               static_cast<std::size_t>(shape[1]) *
+                               static_cast<std::size_t>(shape[2]);
+  if (slab.values.size() != expected) {
+    throw std::invalid_argument(
+        "fill_local_slab: slab payload length does not match extents");
+  }
+  for (int k = 0; k < shape[2]; ++k) {
+    for (int j = 0; j < shape[1]; ++j) {
+      for (int i = 0; i < shape[0]; ++i) {
+        const std::size_t p =
+            static_cast<std::size_t>(i) +
+            static_cast<std::size_t>(shape[0]) *
+                (static_cast<std::size_t>(j) +
+                 static_cast<std::size_t>(shape[1]) *
+                     static_cast<std::size_t>(k));
+        const double value = slab.values[p];
+        if (!std::isfinite(value) || value <= 0.0) {
+          throw std::invalid_argument(
+              "fill_local_slab: value " + std::to_string(value) +
+              " at voxel (" + std::to_string(slab.origin[0] + i) + ", " +
+              std::to_string(slab.origin[1] + j) + ", " +
+              std::to_string(slab.origin[2] + k) +
+              ") is not finite and positive");
+        }
+        out.host(i, j, k) = value;
+      }
+    }
+  }
 }
 
 }  // namespace voxel

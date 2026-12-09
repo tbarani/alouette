@@ -16,6 +16,7 @@
 #include "alouette/homogenization/thermal/GreenOperator.h"
 
 #include <array>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -70,8 +71,8 @@ class ThermalCell {
    * \param execution      Host by default; CUDA keeps the iterate and Anderson history on device.
    * \param transport      Distributed CUDA transpose transport.
    * \throws std::invalid_argument On non-positive extents, on a non-finite
-   *         explicit lambda_ref, on a lambda_voxels voxel that is not
-   *         positive and finite, or on a multi-axis decomposition (v1). The
+   *         explicit lambda_ref, or on a lambda_voxels voxel that is not
+   *         positive and finite. The
    *         voxel refusal (A05 of the 2026-11-09 audit) is decided from
    *         THIS rank's data and coordinated through
    *         core::collective_failure: every rank throws the first failing
@@ -86,6 +87,38 @@ class ThermalCell {
               const Field<double>& lambda_voxels,
               GreenOperatorKind kind = GreenOperatorKind::WillotFD,
               FaceRule face_rule = FaceRule::HarmonicMean,
+              double lambda_ref = std::numeric_limits<double>::quiet_NaN(),
+              bool use_anderson = true,
+              FftKind fft_kind = FftKind::R2C,
+              ExecutionKind execution = ExecutionKind::Host,
+              CudaTransport transport = CudaTransport::Staged);
+
+  /**
+   * \brief Construct the cell solver with an anisotropic conductivity tensor.
+   *
+   * Accepts 3 components `(xx, yy, xy)` or 6 components `(xx, yy, zz, xy, xz, yz)`
+   * in 2D (`Nz == 1`), and 6 components `(xx, yy, zz, xy, xz, yz)` in 3D.
+   * Evaluates \verbatim J_i = sum_j K_{ij} eps_j \endverbatim and
+   * \verbatim P_i = J_i - lambda0 eps_i \endverbatim pointwise at voxel centers.
+   *
+   * \param grid         The spectral grid.
+   * \param mpi_comm     The MPI communicator (opaque void*).
+   * \param kappa_tensor Per-voxel symmetric positive-definite conductivity tensor
+   *                     components on this rank's slab.
+   * \param kind         Which Green operator (default WillotFD).
+   * \param lambda_ref   Reference conductivity; NaN uses
+   *                     \verbatim 0.5 * (global_min_eig + global_max_eig) \endverbatim.
+   * \param use_anderson Mix with AA(m) on the fixed-point residual.
+   * \param fft_kind     Which FFT the backend implements (`R2C` or `C2C`).
+   * \param execution    Host by default; CUDA keeps state and Anderson history on device.
+   * \param transport    Distributed CUDA transpose transport.
+   * \throws std::invalid_argument On invalid extents/communicator, invalid component
+   *         count, slab shape mismatch, non-finite or non-SPD tensor voxel, or
+   *         non-positive/non-finite `lambda_ref`.
+   */
+  ThermalCell(const SpectralGrid& grid, void* mpi_comm,
+              const std::vector<Field<double>>& kappa_tensor,
+              GreenOperatorKind kind = GreenOperatorKind::WillotFD,
               double lambda_ref = std::numeric_limits<double>::quiet_NaN(),
               bool use_anderson = true,
               FftKind fft_kind = FftKind::R2C,
@@ -228,15 +261,22 @@ class ThermalCell {
   int Nx_, Ny_, Nz_;
   int n_ranks_;
   int my_rank_;
-  int split_axis_;  // 0, 1, 2 for single-axis split; -1 for np=1
+  std::array<bool, 3> axis_is_split_{false, false, false};
+  std::array<int, 3> neighbor_plus_{-1, -1, -1};
+  std::array<int, 3> neighbor_minus_{-1, -1, -1};
+  bool is_anisotropic_ = false;
 
   std::unique_ptr<detail::CellFft> fft_;
 
   // The Green operator (owns the d^2 symbol fields and d residual fields).
   std::unique_ptr<GreenOperator> green_op_;
 
-  // Per-axis face conductances (real, local slab).
+  // Per-axis face conductances (real, local slab; scalar mode).
   std::vector<Field<double>> lambda_face_;
+
+  // Owned per-voxel symmetric conductivity tensor components (anisotropic mode):
+  // 2D stores 3 components (xx, yy, xy); 3D stores 6 components (xx, yy, zz, xy, xz, yz).
+  std::vector<Field<double>> kappa_tensor_;
 
   // The real-space polarisation P = (lambda_face - lambda0) . eps, per
   // axis. Assembled once per iteration (pointwise), then transformed.

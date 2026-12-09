@@ -476,7 +476,9 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
       const auto& hat = device.explicit_term(a);
       Field<std::complex<double>> readback("nhat0", hat.extent(0), hat.extent(1), hat.extent(2));
       readback.copy_from(hat);
-      const double magnitude = std::abs(readback.host(0, 0, 0));
+      // Forward FFT is unnormalized (heffte::scale::none); divide by cells to check the mean rate.
+      const double cells = static_cast<double>(nx) * ny * nz;
+      const double magnitude = std::abs(readback.host(0, 0, 0)) / cells;
       require(magnitude < 1e-15, "composition Nhat zero mode");
       worst.zero_mode = std::max(worst.zero_mode, magnitude);
     }

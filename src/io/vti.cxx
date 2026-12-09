@@ -7,9 +7,13 @@
  */
 #include "alouette/io/vti.h"
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -61,6 +65,78 @@ void check_slab(const std::vector<NamedField>& fields, int global_nx,
 // text line; wrapping keeps the file diff-able and the writes streamed.
 constexpr std::size_t kValuesPerLine = 12;
 
+constexpr char kBase64Alphabet[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+void pack_le_u64(std::uint64_t value, unsigned char* dst) {
+  if constexpr (std::endian::native == std::endian::little) {
+    std::memcpy(dst, &value, sizeof(value));
+  } else {
+    for (int b = 0; b < 8; ++b) {
+      dst[b] = static_cast<unsigned char>((value >> (8 * b)) & 0xFFu);
+    }
+  }
+}
+
+std::string encode_base64_vti_payload(const double* data, std::size_t count) {
+  if (count > (std::numeric_limits<std::uint64_t>::max() - sizeof(std::uint64_t)) /
+                  sizeof(double)) {
+    throw std::runtime_error("write_vti: binary payload size overflows uint64_t");
+  }
+  const std::uint64_t byte_len =
+      static_cast<std::uint64_t>(count) * sizeof(double);
+  const std::size_t raw_size = sizeof(std::uint64_t) + static_cast<std::size_t>(byte_len);
+
+  std::vector<unsigned char> raw(raw_size);
+  pack_le_u64(byte_len, raw.data());
+  if constexpr (std::endian::native == std::endian::little) {
+    if (count > 0) {
+      std::memcpy(raw.data() + sizeof(std::uint64_t), data,
+                  static_cast<std::size_t>(byte_len));
+    }
+  } else {
+    for (std::size_t k = 0; k < count; ++k) {
+      pack_le_u64(std::bit_cast<std::uint64_t>(data[k]),
+                  raw.data() + sizeof(std::uint64_t) + k * sizeof(double));
+    }
+  }
+
+  // RFC 4648 base64 without internal newlines or whitespace (VTK 9.1.0 contract).
+  const std::size_t out_len = ((raw_size + 2) / 3) * 4;
+  std::string out;
+  out.resize(out_len);
+  std::size_t in_pos = 0;
+  std::size_t out_pos = 0;
+  while (in_pos + 3 <= raw_size) {
+    const std::uint32_t triple =
+        (static_cast<std::uint32_t>(raw[in_pos]) << 16) |
+        (static_cast<std::uint32_t>(raw[in_pos + 1]) << 8) |
+        static_cast<std::uint32_t>(raw[in_pos + 2]);
+    out[out_pos++] = kBase64Alphabet[(triple >> 18) & 0x3Fu];
+    out[out_pos++] = kBase64Alphabet[(triple >> 12) & 0x3Fu];
+    out[out_pos++] = kBase64Alphabet[(triple >> 6) & 0x3Fu];
+    out[out_pos++] = kBase64Alphabet[triple & 0x3Fu];
+    in_pos += 3;
+  }
+  const std::size_t rem = raw_size - in_pos;
+  if (rem == 1) {
+    const std::uint32_t v = static_cast<std::uint32_t>(raw[in_pos]) << 16;
+    out[out_pos++] = kBase64Alphabet[(v >> 18) & 0x3Fu];
+    out[out_pos++] = kBase64Alphabet[(v >> 12) & 0x3Fu];
+    out[out_pos++] = '=';
+    out[out_pos++] = '=';
+  } else if (rem == 2) {
+    const std::uint32_t v =
+        (static_cast<std::uint32_t>(raw[in_pos]) << 16) |
+        (static_cast<std::uint32_t>(raw[in_pos + 1]) << 8);
+    out[out_pos++] = kBase64Alphabet[(v >> 18) & 0x3Fu];
+    out[out_pos++] = kBase64Alphabet[(v >> 12) & 0x3Fu];
+    out[out_pos++] = kBase64Alphabet[(v >> 6) & 0x3Fu];
+    out[out_pos++] = '=';
+  }
+  return out;
+}
+
 }  // namespace
 
 void write_vti_slab_arrays(const std::string& path,
@@ -68,7 +144,7 @@ void write_vti_slab_arrays(const std::string& path,
                            int global_ny, int global_nz, int slab_x0,
                            int slab_y0, int slab_z0, double origin_x,
                            double origin_y, double origin_z, double dx,
-                           double dy, double dz) {
+                           double dy, double dz, VtiEncoding encoding) {
   check_slab(fields, global_nx, global_ny, global_nz, slab_x0, slab_y0,
              slab_z0);
   const int lnx = fields.front().data->extent(0);
@@ -76,37 +152,16 @@ void write_vti_slab_arrays(const std::string& path,
   const int lnz = fields.front().data->extent(2);
   const std::size_t count = static_cast<std::size_t>(lnx) * lny * lnz;
 
-  // VTK XML ImageData, format="ascii".
-  //
-  // WHY ASCII, MEASURED. The appended forms were tried and rejected on this
-  // stack, with the real vtkXMLImageDataReader (VTK 9.2):
-  //
-  //   * encoding="raw": the reader's XML parser does not switch to raw mode and
-  //     chokes on the first non-printable byte. This is not specific to us --
-  //     vtkXMLImageDataWriter's OWN uncompressed appended output fails to read
-  //     back the same way (verified: a 128x128 array written and re-read by VTK
-  //     itself returns 0 points). The length prefix of any block larger than
-  //     16 MB starts with a 0x00 byte, which is what breaks the parser.
-  //   * encoding="base64" (VTK's own default transport, with and without zlib):
-  //     also fails to read back in this build ("junk after document element").
-  //   * Explicit inline ASCII: reads back correctly (16384 points).
-  //
-  // So ASCII is not a stylistic choice here, it is the only form that the real
-  // reader accepts. What IS under our control is not materialising the whole
-  // file in memory: the header goes through a small stream and the payload is
-  // streamed value by value, wrapped over lines. %.17g round-trips a double
-  // exactly.
   std::ostringstream xml;
-  // Full precision for the GEOMETRY as well as the payload. These used to be
-  // emitted at the default 6 significant digits, so a file recorded
-  // Spacing="0.0981748" for a true 0.098174770424681035 -- ~3e-7 relative error
-  // in the coordinates, invisible because the field values themselves are
-  // exact. Anything that reconstructs coordinates or differentiates using the
-  // recorded spacing inherits that error.
   xml << std::setprecision(17);
   xml << "<?xml version=\"1.0\"?>\n";
-  xml << "<VTKFile type=\"ImageData\" version=\"0.1\" "
-         "byte_order=\"LittleEndian\">\n";
+  if (encoding == VtiEncoding::Binary) {
+    xml << "<VTKFile type=\"ImageData\" version=\"0.1\" "
+           "byte_order=\"LittleEndian\" header_type=\"UInt64\">\n";
+  } else {
+    xml << "<VTKFile type=\"ImageData\" version=\"0.1\" "
+           "byte_order=\"LittleEndian\">\n";
+  }
   // WholeExtent is the GLOBAL grid for every rank; Piece Extent is this rank's
   // slab, which is what makes the pieces a seamless mosaic.
   xml << "  <ImageData WholeExtent=\"0 " << global_nx - 1 << " 0 "
@@ -126,23 +181,33 @@ void write_vti_slab_arrays(const std::string& path,
   }
   out << xml.str();
 
-  out << std::setprecision(17);
-  for (const NamedField& f : fields) {
-    const double* data = f.data->data();
-    out << "        <DataArray type=\"Float64\" Name=\"" << f.name
-        << "\" format=\"ascii\" NumberOfComponents=\"1\">\n";
-    for (std::size_t k = 0; k < count; ++k) {
-      if (k % kValuesPerLine == 0) {
-        out << "          ";
-      }
-      out << data[k];
-      if (k % kValuesPerLine == kValuesPerLine - 1 || k + 1 == count) {
-        out << "\n";
-      } else {
-        out << " ";
-      }
+  if (encoding == VtiEncoding::Binary) {
+    for (const NamedField& f : fields) {
+      const double* data = f.data->data();
+      out << "        <DataArray type=\"Float64\" Name=\"" << f.name
+          << "\" format=\"binary\" NumberOfComponents=\"1\">\n";
+      out << "          " << encode_base64_vti_payload(data, count) << "\n";
+      out << "        </DataArray>\n";
     }
-    out << "        </DataArray>\n";
+  } else {
+    out << std::setprecision(17);
+    for (const NamedField& f : fields) {
+      const double* data = f.data->data();
+      out << "        <DataArray type=\"Float64\" Name=\"" << f.name
+          << "\" format=\"ascii\" NumberOfComponents=\"1\">\n";
+      for (std::size_t k = 0; k < count; ++k) {
+        if (k % kValuesPerLine == 0) {
+          out << "          ";
+        }
+        out << data[k];
+        if (k % kValuesPerLine == kValuesPerLine - 1 || k + 1 == count) {
+          out << "\n";
+        } else {
+          out << " ";
+        }
+      }
+      out << "        </DataArray>\n";
+    }
   }
 
   out << "      </PointData>\n";
@@ -160,26 +225,27 @@ void write_vti_2d_slab_arrays(const std::string& path,
                               const std::vector<NamedField>& fields,
                               int global_nx, int global_ny, int slab_x0,
                               int slab_y0, double origin_x, double origin_y,
-                              double dx, double dy) {
+                              double dx, double dy, VtiEncoding encoding) {
   write_vti_slab_arrays(path, fields, global_nx, global_ny, 1, slab_x0, slab_y0,
-                        0, origin_x, origin_y, 0.0, dx, dy, 1.0);
+                        0, origin_x, origin_y, 0.0, dx, dy, 1.0, encoding);
 }
 
 void write_vti_2d_slab(const std::string& path, const std::string& array_name,
                        const Field<double>& field, int global_nx, int global_ny,
                        int slab_x0, int slab_y0, double origin_x,
-                       double origin_y, double dx, double dy) {
+                       double origin_y, double dx, double dy,
+                       VtiEncoding encoding) {
   const std::vector<NamedField> fields{{array_name, &field}};
   write_vti_2d_slab_arrays(path, fields, global_nx, global_ny, slab_x0, slab_y0,
-                           origin_x, origin_y, dx, dy);
+                           origin_x, origin_y, dx, dy, encoding);
 }
 
 void write_vti_2d(const std::string& path, const std::string& array_name,
                   const Field<double>& field, double origin_x, double origin_y,
-                  double dx, double dy) {
+                  double dx, double dy, VtiEncoding encoding) {
   // Single-rank form: the field is the whole grid and the slab starts at 0,0.
   write_vti_2d_slab(path, array_name, field, field.extent(0), field.extent(1),
-                    0, 0, origin_x, origin_y, dx, dy);
+                    0, 0, origin_x, origin_y, dx, dy, encoding);
 }
 
 }  // namespace alouette

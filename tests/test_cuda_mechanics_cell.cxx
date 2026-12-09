@@ -54,10 +54,26 @@ void check(int rank, bool three_d, FftKind fft) {
   MechanicsCell cpu(grid, comm, lam, shear, GreenOperatorKind::WillotHEX1, NAN, NAN, true, fft);
   bool refused = false;
   try { gpu.solve_newton(2, 1e-10); }
-  catch (const std::invalid_argument& e) {
-    refused = std::string_view(e.what()).find("fixed point only") != std::string_view::npos;
+  catch (const std::runtime_error& e) {
+    refused = std::string_view(e.what()).find("no applied load") != std::string_view::npos;
   }
-  require(refused, "CUDA Newton was not explicitly refused");
+  require(refused, "CUDA Newton before load was not explicitly refused");
+  {
+    const std::array<double, kSymComponents> newton_load{1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    gpu.set_applied_strain(newton_load);
+    cpu.set_applied_strain(newton_load);
+    const auto before_nk = field_transfers();
+    require(gpu.solve_newton(20, 1e-10), "CUDA Newton heterogeneous solve did not converge");
+    const auto after_nk = field_transfers();
+    require(before_nk.host_to_device_calls == after_nk.host_to_device_calls &&
+            before_nk.device_to_host_calls == after_nk.device_to_host_calls,
+            "CUDA Newton solve staged a Field");
+    require(cpu.solve_newton(20, 1e-10), "Host Newton heterogeneous solve did not converge");
+    for (int a = 0; a < kSymComponents; ++a) {
+      require(std::abs(gpu.mean_stress(a) - cpu.mean_stress(a)) < 1e-9,
+              "CUDA vs Host Newton mean stress mismatch");
+    }
+  }
   constexpr int pair[3][3] = {{0,3,4},{3,1,5},{4,5,2}};
   const int count = n[0]*n[1]*n[2];
   const auto flat = [&](int i, int j, int k) { return (k*n[1]+j)*n[0]+i; };

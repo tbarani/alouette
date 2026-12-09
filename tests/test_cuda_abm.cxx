@@ -139,33 +139,45 @@ void run_checkpoint(FftKind fft) {
   const std::string path = "g9_abm_checkpoint.h5";
   device.save_checkpoint(path);
 
+  // Phase 3: ABM CUDA checkpoint saves multistep history so strict restart
+  // succeeds without allow_history_reset and matches uninterrupted stepping.
   AdamsBashforthMoulton strict(grid, *model, 0.017, nullptr, fft,
                                 ExecutionKind::Cuda);
   strict.set_predictor_order(4);
+  const auto strict_report =
+      strict.load_checkpoint(path, CheckpointRestartOptions{});
+  require(!strict_report.history_reset && strict_report.abm_hist_len == 3,
+          "ABM CUDA restart did not restore saved multistep history");
+  require(strict.time() == device.time(), "ABM restart clock differs");
+  const auto [nx, ny, nz] = strict.field(0).shape3();
+  Field<double> a("saved", nx, ny, nz), b("restored", nx, ny, nz);
+  a.copy_from(device.field(0));
+  b.copy_from(strict.field(0));
+  require(std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0,
+          "ABM CUDA restart changed field bytes");
+
+  // Changing timestep still refuses without allow_history_reset and resets when allowed.
+  AdamsBashforthMoulton dt_changed(grid, *model, 0.02, nullptr, fft,
+                                    ExecutionKind::Cuda);
+  dt_changed.set_predictor_order(4);
   bool refused = false;
   try {
-    strict.load_checkpoint(path);
+    CheckpointRestartOptions opts;
+    opts.allow_timestep_change = true;
+    dt_changed.load_checkpoint(path, opts);
   } catch (const std::exception& error) {
-    std::cout << "strict restart refusal: " << error.what() << '\n';
+    std::cout << "strict dt-change restart refusal: " << error.what() << '\n';
     refused = std::string_view(error.what()).find("allow_history_reset") !=
               std::string_view::npos;
   }
-  require(refused, "ABM CUDA restart did not require the history-reset permission");
+  require(refused, "ABM CUDA dt-change restart did not require history-reset permission");
 
   CheckpointRestartOptions reset;
+  reset.allow_timestep_change = true;
   reset.allow_history_reset = true;
-  AdamsBashforthMoulton loaded(grid, *model, 0.017, nullptr, fft,
-                                ExecutionKind::Cuda);
-  loaded.set_predictor_order(4);
-  const auto report = loaded.load_checkpoint(path, reset);
-  require(report.history_reset, "permitted ABM history reset was not reported");
-  require(loaded.time() == device.time(), "ABM restart clock differs");
-  const auto [nx, ny, nz] = loaded.field(0).shape3();
-  Field<double> a("saved", nx, ny, nz), b("restored", nx, ny, nz);
-  a.copy_from(device.field(0));
-  b.copy_from(loaded.field(0));
-  require(std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0,
-          "ABM CUDA restart changed field bytes");
+  const auto report = dt_changed.load_checkpoint(path, reset);
+  require(report.history_reset && report.timestep_changed,
+          "permitted ABM history reset was not reported");
 }
 
 }  // namespace

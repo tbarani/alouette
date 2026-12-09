@@ -1,0 +1,53 @@
+@DSL DefaultFiniteStrain;
+@Behaviour NeoHookean;
+@Author Tommaso Barani;
+@Date 08/12/2026;
+@Description{
+  "Compressible Neo-Hookean hyperelasticity with strain energy"
+  "W(F) = (mu/2)(tr(F^T F) - 3) - mu ln(J) + (lambda/2)(ln(J))^2,"
+  "providing exact consistent tangents for DSIG_DF, DPK1_DF, DS_DEGL,"
+  "and DTAU_DDF."
+}
+
+@ModellingHypotheses {"Tridimensional", "PlaneStrain"};
+@ProvidesTangentOperator;
+
+@MaterialProperty stress young;
+young.setGlossaryName("YoungModulus");
+@MaterialProperty real nu;
+nu.setGlossaryName("PoissonRatio");
+
+@LocalVariable stress lambda, mu;
+
+@InitLocalVariables{
+  lambda = computeLambda(young, nu);
+  mu = computeMu(young, nu);
+}
+
+@Integrator{
+  const real J = det(F1);
+  if(J <= real(0)){
+    return false;
+  }
+  const stensor<N, real> B = computeLeftCauchyGreenTensor(F1);
+  const real lnJ = log(J);
+  sig = (mu * (B - Stensor::Id()) + lambda * lnJ * Stensor::Id()) / J;
+  if(computeTangentOperator_){
+    const st2tost2<N, stress> Cs =
+        lambda * Stensor4::IxI() + 2 * (mu - lambda * lnJ) * Stensor4::Id();
+    if(smflag == DSIG_DF){
+      const auto Dtau_df = convert<DTAU_DF, SPATIAL_MODULI>(Cs, F0, F1, sig);
+      Dt = convert<DSIG_DF, DTAU_DF>(Dtau_df, F0, F1, sig);
+    } else if(smflag == DS_DEGL){
+      Dt = convert<DS_DEGL, SPATIAL_MODULI>(Cs, F0, F1, sig);
+    } else if(smflag == DPK1_DF){
+      const auto Ds = convert<DS_DEGL, SPATIAL_MODULI>(Cs, F0, F1, sig);
+      Dt = convert<DPK1_DF, DS_DEGL>(Ds, F0, F1, sig);
+    } else if(smflag == DTAU_DDF){
+      const auto Dtau_df = convert<DTAU_DF, SPATIAL_MODULI>(Cs, F0, F1, sig);
+      Dt = convert<DTAU_DDF, DTAU_DF>(Dtau_df, F0, F1, sig);
+    } else {
+      return false;
+    }
+  }
+}

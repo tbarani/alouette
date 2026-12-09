@@ -28,6 +28,7 @@ add_library(alouette_core
   io/vti.cxx
   io/pvd.cxx
   io/pvti.cxx
+  io/xdmf.cxx
   io/Output.cxx
   io/Checkpoint.cxx
   io/BoundaryPoreIO.cxx
@@ -96,6 +97,8 @@ target_link_libraries(alouette_core
     # unmangled -- the opposite of the MKL case). PRIVATE: zlib must not leak
     # into the public headers (io/png.h includes none of it).
     ZLIB::ZLIB
+    # libpng for io/png.cxx (PRIVATE: <png.h> stays out of public headers).
+    PNG::PNG
 )
 
 target_include_directories(alouette_core

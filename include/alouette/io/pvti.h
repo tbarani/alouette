@@ -118,6 +118,7 @@ void write_pvti_3d(const std::string& path,
  * \param dy           Spacing along y.
  * \param dz           Spacing along z.
  * \param mpi_comm     Opaque communicator (see Runtime::mpi_comm).
+ * \param encoding     Piece payload encoding (VtiEncoding::Ascii by default).
  * \throws std::invalid_argument If `fields` is empty, a field pointer is null,
  *         this rank owns no cells, the fields do not share one shape, an idle
  *         rank is present, or the gathered boxes are not a Cartesian y/z grid
@@ -133,6 +134,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
                        int global_ny, int global_nz, int slab_x0, int slab_y0,
                        int slab_z0, double origin_x, double origin_y,
                        double origin_z, double dx, double dy, double dz,
-                       void* mpi_comm);
+                       void* mpi_comm,
+                       VtiEncoding encoding = VtiEncoding::Ascii);
 
 }  // namespace alouette

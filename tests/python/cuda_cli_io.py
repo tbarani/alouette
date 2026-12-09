@@ -97,7 +97,7 @@ def verify(work, dimension, fft):
         nonlocal identity
         with h5py.File(work / f"{label}.h5", "r") as f:
             require(set(f) == set(names), f"{label}: wrong datasets")
-            require(int(f.attrs["format_version"]) == 4, f"{label}: checkpoint format changed")
+            require(int(f.attrs["format_version"]) == 5, f"{label}: checkpoint format changed")
             require(float(f.attrs["time"]) == steps*DT, f"{label}: wrong time")
             require(tuple(int(f.attrs[f"n{ax}"]) for ax in "xyz") == cfg["shape"],
                     f"{label}: wrong metadata extents")

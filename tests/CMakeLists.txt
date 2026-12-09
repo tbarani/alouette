@@ -2321,6 +2321,29 @@ if(ALOUETTE_WITH_MGIS)
   set_tests_properties(mgis.collective_failure_direct_np2
     mgis.collective_failure_newton_np2 mgis.collective_failure_direct_3d_np2
     mgis.collective_failure_newton_3d_np2 PROPERTIES TIMEOUT 60 LABELS mpi)
+
+  add_executable(test_phase3_mgis test_phase3_mgis.cxx)
+  target_link_libraries(test_phase3_mgis PRIVATE alouette_core)
+  add_dependencies(test_phase3_mgis alouette_core alouette_behaviours)
+  target_include_directories(test_phase3_mgis PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+  set(ALOUETTE_PHASE3_MGIS_LIBS
+      ${ALOUETTE_BH_ELASTICITY_LIB}
+      ${ALOUETTE_BH_J2_LIB}
+      ${ALOUETTE_BH_ORTHOTROPICELASTICITY_LIB}
+      ${ALOUETTE_BH_THERMALELASTICITY_LIB}
+      ${ALOUETTE_BH_NEOHOOKEAN_LIB})
+  add_test(NAME mgis.phase3_serial
+    COMMAND test_phase3_mgis serial ${ALOUETTE_PHASE3_MGIS_LIBS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(mgis.phase3_serial PROPERTIES TIMEOUT 300)
+  if(MPIEXEC_EXECUTABLE)
+    add_test(NAME mgis.phase3_mpi_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              $<TARGET_FILE:test_phase3_mgis> mpi ${ALOUETTE_PHASE3_MGIS_LIBS}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(mgis.phase3_mpi_np2 PROPERTIES TIMEOUT 300 LABELS mpi)
+  endif()
 endif()
 
 # --- the M6 gates (docs/DESIGN_M6_PIPELINE.md sec 6) ------------------------
@@ -2726,6 +2749,91 @@ if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
       set_tests_properties(bc.pore_python_${np} PROPERTIES LABELS mpi)
     endif()
   endforeach()
+endif()
+
+# --- Phase 3 C++ gates -------------------------------------------------------
+add_executable(test_phase3_io test_phase3_io.cxx)
+target_link_libraries(test_phase3_io PRIVATE alouette_core)
+add_test(NAME phase3.io_serial COMMAND test_phase3_io)
+set_tests_properties(phase3.io_serial PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME phase3.io_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_phase3_io>)
+  set_tests_properties(phase3.io_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_phase3_abm_checkpoint test_phase3_abm_checkpoint.cxx)
+target_link_libraries(test_phase3_abm_checkpoint PRIVATE alouette_core)
+add_test(NAME phase3.abm_checkpoint_serial COMMAND test_phase3_abm_checkpoint)
+set_tests_properties(phase3.abm_checkpoint_serial PROPERTIES
+  TIMEOUT 180 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_HAVE_GPU)
+  set_tests_properties(phase3.abm_checkpoint_serial PROPERTIES
+    LABELS gpu RESOURCE_LOCK alouette_gpu)
+endif()
+if(ALOUETTE_MPIRUN)
+  add_test(NAME phase3.abm_checkpoint_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_phase3_abm_checkpoint>)
+  set_tests_properties(phase3.abm_checkpoint_mpi PROPERTIES
+    TIMEOUT 180 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_phase3_voxel_png test_phase3_voxel_png.cxx)
+target_link_libraries(test_phase3_voxel_png PRIVATE alouette_core)
+add_test(NAME phase3.voxel_png_serial COMMAND test_phase3_voxel_png)
+set_tests_properties(phase3.voxel_png_serial PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME phase3.voxel_png_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_phase3_voxel_png>)
+  set_tests_properties(phase3.voxel_png_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_phase3_mechanics test_phase3_mechanics.cxx)
+target_link_libraries(test_phase3_mechanics PRIVATE alouette_core)
+add_test(NAME phase3.mechanics_2d COMMAND test_phase3_mechanics)
+add_test(NAME phase3.mechanics_3d COMMAND test_phase3_mechanics 3d)
+set_tests_properties(phase3.mechanics_2d phase3.mechanics_3d PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_HAVE_GPU)
+  set_tests_properties(phase3.mechanics_2d phase3.mechanics_3d PROPERTIES
+    LABELS gpu RESOURCE_LOCK alouette_gpu)
+endif()
+if(ALOUETTE_MPIRUN)
+  add_test(NAME phase3.mechanics_2d_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_phase3_mechanics>)
+  add_test(NAME phase3.mechanics_3d_mpi4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_phase3_mechanics> 3d)
+  set_tests_properties(phase3.mechanics_2d_mpi phase3.mechanics_3d_mpi4 PROPERTIES
+    TIMEOUT 300 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_phase3_thermal test_phase3_thermal.cxx)
+target_link_libraries(test_phase3_thermal PRIVATE alouette_core)
+add_test(NAME phase3.thermal_serial COMMAND test_phase3_thermal)
+set_tests_properties(phase3.thermal_serial PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_HAVE_GPU)
+  set_tests_properties(phase3.thermal_serial PROPERTIES
+    LABELS gpu RESOURCE_LOCK alouette_gpu)
+endif()
+if(ALOUETTE_MPIRUN)
+  add_test(NAME phase3.thermal_mpi2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_phase3_thermal>)
+  add_test(NAME phase3.thermal_mpi4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_phase3_thermal>)
+  add_test(NAME phase3.thermal_mpi8
+    COMMAND ${ALOUETTE_MPIRUN} -np 8 $<TARGET_FILE:test_phase3_thermal>)
+  set_tests_properties(phase3.thermal_mpi2 phase3.thermal_mpi4 phase3.thermal_mpi8
+    PROPERTIES TIMEOUT 300 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
 # Ensure every MPI test gets OMP_NUM_THREADS=1 even when using a non-OpenMPI launcher.

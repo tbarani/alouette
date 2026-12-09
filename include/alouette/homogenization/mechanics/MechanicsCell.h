@@ -31,6 +31,75 @@ namespace mechanics {
 inline constexpr double kAutoMidpoint =
     std::numeric_limits<double>::quiet_NaN();
 
+/// Per-component macroscopic boundary condition type for MechanicsCell.
+enum class ComponentBC {
+  Strain,  ///< Prescribe macroscopic strain `<eps_a> = target[a]`.
+  Stress,  ///< Prescribe macroscopic stress `<sigma_a> = target[a]`.
+};
+
+/**
+ * \brief Macroscopic strain/stress/mixed boundary condition specification
+ *        in TFEL order (xx, yy, zz, xy, xz, yz).
+ */
+struct MacroLoad {
+  /// Per-component control mode (default: all Strain).
+  std::array<ComponentBC, kSymComponents> bc = {
+      ComponentBC::Strain, ComponentBC::Strain, ComponentBC::Strain,
+      ComponentBC::Strain, ComponentBC::Strain, ComponentBC::Strain};
+  /// Per-component target value (`E_a` for Strain, `Sigma_a` for Stress).
+  std::array<double, kSymComponents> target = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+
+  /**
+   * \brief Construct a pure macroscopic strain load.
+   * \param E Applied macroscopic strain in TFEL order.
+   * \return A MacroLoad with all components Strain-controlled.
+   */
+  static MacroLoad strain(const std::array<double, kSymComponents>& E) {
+    MacroLoad load;
+    load.target = E;
+    return load;
+  }
+
+  /**
+   * \brief Construct a pure macroscopic stress load.
+   * \param Sigma Applied macroscopic stress in TFEL order.
+   * \return A MacroLoad with all components Stress-controlled.
+   */
+  static MacroLoad stress(const std::array<double, kSymComponents>& Sigma) {
+    MacroLoad load;
+    load.bc.fill(ComponentBC::Stress);
+    load.target = Sigma;
+    return load;
+  }
+
+  /**
+   * \brief Construct a mixed macroscopic strain/stress load.
+   * \param bc_in     Per-component control mode (Strain or Stress).
+   * \param target_in Per-component target value.
+   * \return The configured MacroLoad.
+   */
+  static MacroLoad mixed(const std::array<ComponentBC, kSymComponents>& bc_in,
+                         const std::array<double, kSymComponents>& target_in) {
+    MacroLoad load;
+    load.bc = bc_in;
+    load.target = target_in;
+    return load;
+  }
+};
+
+/**
+ * \brief Controls for the matrix-free Newton-Krylov solver in
+ *        `MechanicsCell::solve_newton`.
+ */
+struct NewtonOptions {
+  double krylov_rtol = 1e-4;   ///< Relative FGMRES tolerance per Newton step.
+  int krylov_max_iter = 60;    ///< Maximum FGMRES iterations per Newton step.
+  int krylov_restart = 30;     ///< FGMRES Arnoldi restart dimension.
+  bool use_line_search = true; ///< Apply Armijo backtracking on ||F||_2.
+  double armijo_c1 = 1e-4;     ///< Armijo sufficient-decrease parameter.
+  int max_backtracks = 8;      ///< Maximum Armijo step-halving trials.
+};
+
 /**
  * \brief The M5 solver: the steady tensor cell problem.
  *
@@ -141,18 +210,47 @@ class MechanicsCell {
   double mu0() const { return mu0_; }
 
   /**
-   * \brief Set the applied macroscopic strain E (a unit load, v1).
+   * \brief Set an arbitrary finite macroscopic strain E.
    *
-   * v1 accepts only unit loads: exactly one component equal to 1.0, the
-   * others 0.0. In a 2D run the zz load is refused (eps_zz == 0 is the
-   * generalized plane-strain constraint). Resets the iterate to eps = E
-   * and the Anderson history.
+   * In a 2D run (`d() == 2`), `E[2]` must be zero (`eps_zz == 0` is the
+   * generalized plane-strain constraint; use `set_macro_load()` with
+   * `ComponentBC::Stress` and `target[2] == 0.0` for plane stress).
+   * Resets the iterate to `eps = E` and clears the Anderson history.
    *
-   * \param E The applied strain; one component 1.0, in the TFEL order.
-   * \throws std::invalid_argument If E is not a unit load, or on the zz
-   *         load in a 2D run.
+   * \param E The applied macroscopic strain, in TFEL order.
+   * \throws std::invalid_argument If any component is non-finite, or if
+   *         `E[2] != 0.0` in a 2D run.
    */
   void set_applied_strain(const std::array<double, kSymComponents>& E);
+
+  /**
+   * \brief Set an arbitrary finite macroscopic stress Sigma.
+   *
+   * In a 2D run (`d() == 2`), `Sigma[2]` must be zero (plane stress).
+   * Initializes `E_cur = C0^{-1} : Sigma`, resets the iterate to
+   * `eps = E_cur`, and clears the Anderson history.
+   *
+   * \param Sigma The applied macroscopic stress, in TFEL order.
+   * \throws std::invalid_argument If any component is non-finite, or if
+   *         `Sigma[2] != 0.0` in a 2D run.
+   */
+  void set_applied_stress(const std::array<double, kSymComponents>& Sigma);
+
+  /**
+   * \brief Set an arbitrary finite mixed strain/stress macroscopic load.
+   *
+   * In a 2D run (`d() == 2`), component `zz` (index 2) must have
+   * `target[2] == 0.0` (either `ComponentBC::Strain` for generalized plane
+   * strain or `ComponentBC::Stress` for plane stress). Initializes `E_cur`
+   * from `target` on Strain components and from `C0_{SS}^{-1} (Sigma_S -
+   * C0_{SD} E_D)` on Stress components, resets `eps = E_cur`, and clears
+   * the Anderson history.
+   *
+   * \param load The macroscopic load specification.
+   * \throws std::invalid_argument If any target component is non-finite, or
+   *         if `target[2] != 0.0` in a 2D run.
+   */
+  void set_macro_load(const MacroLoad& load);
 
   /**
    * \brief Run the fixed-point iteration to tolerance.
@@ -183,40 +281,39 @@ class MechanicsCell {
   bool solve(int max_iter, double eta_tol);
 
   /**
-   * \brief Run the NEWTON iteration on the fixed-point equation (note D13).
+   * \brief Run the NEWTON iteration on the fixed-point equation.
    *
-   *   F(eps) = eps - E + G' * ( sigma(eps) - C0 : eps )
-   *   J(eps) = I + G' * ( K(eps) - C0 )
+   * When executing on Host under pure strain boundary conditions and a
+   * spatially constant tangent, solves the exact per-mode 6x6 system
+   * `(I - Ghat(k) (K - C0)) delta = -F_hat`. Otherwise (heterogeneous tangent,
+   * CUDA execution, or stress/mixed boundary conditions), runs matrix-free
+   * Newton-Krylov (FGMRES) with Armijo backtracking line search.
    *
-   * The v1 Newton is the HOMOGENEOUS driver: the law's tangent must be
-   * constant over the slab to a roundoff floor (checked per step, a loud
-   * refusal otherwise -- a heterogeneous K makes J a field product, the
-   * v2 Newton-Krylov composite driver, note section 9). With K constant
-   * the per-mode 6x6 system (I + G_hat(k) (K - C0)) delta = -F_hat is
-   * solved exactly, so the convergence is cleanly quadratic from a noisy
-   * start (the m5.newton_quadratic check's measurable).
-   *
-   * Requires law.supports_tangent(); the restart discipline is the law's
-   * own s0 (every stress_and_tangent call re-integrates from it).
-   *
-   * The same two guards as solve(): the convergence exit is permitted only
-   * from the first projected iterate (A01 of the 2026-11-09 audit), and the
-   * budget-exhausted return re-evaluates the law on the returned strain
-   * before the means are formed (A02).
+   * Requires `law.supports_tangent()`; preserves A01 (projected exit only)
+   * and A02 (re-evaluates stress and means on budget exhaustion).
    *
    * \param max_iter Maximum Newton steps.
-   * \param eta_tol  Convergence tolerance on the same monitor as solve().
-   * \return true if the monitor reached eta_tol within max_iter, from a
+   * \param eta_tol  Convergence tolerance on the monitor eta.
+   * \return true if the monitor reached `eta_tol` within `max_iter`, from a
    *         projected iterate.
-   * \throws std::runtime_error If the law supports no tangent, or its
-   *         tangent is not constant over the slab (the v1 scope), or a
-   *         constitutive/tangent/Newton-system call refuses THIS rank's data
-   *        : those refusals are coordinated through
-   *         core::collective_failure, so every rank throws the first failing
-   *         rank's message before the next collective (house rule 9, the
-   *         2026-11-09 audit A03).
+   * \throws std::runtime_error If no load was set, the law supports no
+   *         tangent, or a constitutive/Krylov/line-search step fails.
    */
   bool solve_newton(int max_iter, double eta_tol);
+
+  /**
+   * \brief Run the NEWTON iteration with explicit Krylov / line-search
+   *        controls.
+   *
+   * \param max_iter Maximum Newton steps.
+   * \param eta_tol  Convergence tolerance on the monitor eta.
+   * \param opts     Krylov and Armijo line-search options.
+   * \return true if the monitor reached `eta_tol` within `max_iter`, from a
+   *         projected iterate.
+   * \throws std::runtime_error If no load was set, the law supports no
+   *         tangent, or a constitutive/Krylov/line-search step fails.
+   */
+  bool solve_newton(int max_iter, double eta_tol, const NewtonOptions& opts);
 
   /**
    * \brief Number of outer iterations actually run (after the last
@@ -275,6 +372,14 @@ class MechanicsCell {
   double mean_strain(int component) const { return mean_strain_[component]; }
 
   /**
+   * \brief Read-only access to the iterate (one strain component).
+   * \param component Strain component index in `[0, 5]` (TFEL order).
+   * \return Const reference to the component field.
+   * \throws std::invalid_argument If `component` is outside `[0, 5]`.
+   */
+  const Field<double>& strain(int component) const;
+
+  /**
    * \brief Non-const access to the iterate (one strain component), for
    *        initial conditions.
    *
@@ -282,8 +387,20 @@ class MechanicsCell {
    * must CONVERGE to the answer rather than start on it (the m4
    * noisy-iterate discipline). Write the initial condition BEFORE
    * solve().
+   *
+   * \param component Strain component index in `[0, 5]` (TFEL order).
+   * \return Reference to the component field.
+   * \throws std::invalid_argument If `component` is outside `[0, 5]`.
    */
   Field<double>& strain(int component);
+
+  /**
+   * \brief Read-only access to the stress field (one component).
+   * \param component Stress component index in `[0, 5]` (TFEL order).
+   * \return Const reference to the component field.
+   * \throws std::invalid_argument If `component` is outside `[0, 5]`.
+   */
+  const Field<double>& stress(int component) const;
 
  private:
   // ---- construction-time state ----
@@ -293,9 +410,9 @@ class MechanicsCell {
   double lambda0_;
   double mu0_;
   bool use_anderson_;
-  std::array<double, kSymComponents> E_;
-  /// The component of the applied unit load (-1 before set_applied_strain).
-  int load_component_ = -1;
+  MacroLoad load_;
+  std::array<double, kSymComponents> E_cur_;
+  bool has_load_ = false;
   int nx_, ny_, nz_;
   /// The SPECTRAL buffer extents (the backend's OUTBOX: the real extents for
   /// c2c, `Nx/2+1` along x for r2c). Every complex field is sized from
@@ -341,6 +458,34 @@ class MechanicsCell {
   void apply_operator_with_E_mode();          // per-iteration, spectral
   void run_fft_pair();                        // per-iteration
   void compute_means();                       // post-solve (Allreduces)
+
+  /**
+   * \brief Assemble the elastic polarization field on Host or CUDA.
+   * \param nx        Local real-space x extent.
+   * \param ny        Local real-space y extent.
+   * \param nz        Local real-space z extent.
+   * \param lambda0   Reference first Lamé coefficient.
+   * \param mu0       Reference shear modulus.
+   * \param residency Memory residency of the fields (`Host` or `Cuda`).
+   * \param eps       Strain component fields (six TFEL components).
+   * \param sigma     Stress component fields (six TFEL components).
+   * \param tau       Output polarization component fields (six components).
+   */
+  static void assemble_tau_dispatch(int nx, int ny, int nz, double lambda0,
+                                    double mu0, FieldResidency residency,
+                                    const std::vector<Field<double>>& eps,
+                                    const std::vector<Field<double>>& sigma,
+                                    std::vector<Field<double>>& tau);
+
+  /**
+   * \brief Accumulate local voxel sums of six symmetric tensor components.
+   * \param fields    Vector of six component fields.
+   * \param residency Memory residency of the fields (`Host` or `Cuda`).
+   * \param out       Output array of six local sums.
+   */
+  static void sum_six_fields(const std::vector<Field<double>>& fields,
+                             FieldResidency residency,
+                             double out[kSymComponents]);
 };
 
 }  // namespace mechanics

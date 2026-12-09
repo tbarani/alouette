@@ -31,6 +31,98 @@ namespace thermal {
 
 namespace {
 
+/// \cond INTERNAL
+#ifdef ALOUETTE_HAVE_GPU
+#define ALOUETTE_THERMAL_INLINE KOKKOS_INLINE_FUNCTION
+#define ALOUETTE_MATH(fn) Kokkos::fn
+#else
+#define ALOUETTE_THERMAL_INLINE inline
+#define ALOUETTE_MATH(fn) std::fn
+#endif
+/// \endcond
+
+ALOUETTE_THERMAL_INLINE bool spd_2x2(double xx, double yy, double xy) {
+  return ALOUETTE_MATH(isfinite)(xx) && ALOUETTE_MATH(isfinite)(yy) &&
+         ALOUETTE_MATH(isfinite)(xy) && xx > 0.0 && (xx * yy - xy * xy) > 0.0;
+}
+
+ALOUETTE_THERMAL_INLINE bool spd_3x3(double xx, double yy, double zz, double xy,
+                                     double xz, double yz) {
+  if (!ALOUETTE_MATH(isfinite)(xx) || !ALOUETTE_MATH(isfinite)(yy) ||
+      !ALOUETTE_MATH(isfinite)(zz) || !ALOUETTE_MATH(isfinite)(xy) ||
+      !ALOUETTE_MATH(isfinite)(xz) || !ALOUETTE_MATH(isfinite)(yz)) {
+    return false;
+  }
+  const double m1 = xx;
+  const double m2 = xx * yy - xy * xy;
+  const double det3 = xx * (yy * zz - yz * yz) -
+                      xy * (xy * zz - yz * xz) +
+                      xz * (xy * yz - yy * xz);
+  return m1 > 0.0 && m2 > 0.0 && det3 > 0.0;
+}
+
+ALOUETTE_THERMAL_INLINE void eigs_2x2(double xx, double yy, double xy,
+                                      double& emin, double& emax) {
+  const double tr2 = 0.5 * (xx + yy);
+  const double diff = 0.5 * (xx - yy);
+  const double rad = ALOUETTE_MATH(sqrt)(diff * diff + xy * xy);
+  emin = tr2 - rad;
+  emax = tr2 + rad;
+}
+
+ALOUETTE_THERMAL_INLINE void eigs_3x3(double a00, double a11, double a22,
+                                      double a01, double a02, double a12,
+                                      double& emin, double& emax) {
+  const double p1 = a01 * a01 + a02 * a02 + a12 * a12;
+  if (p1 == 0.0) {
+    double lo = (a00 < a11) ? a00 : a11;
+    if (a22 < lo) lo = a22;
+    double hi = (a00 > a11) ? a00 : a11;
+    if (a22 > hi) hi = a22;
+    emin = lo;
+    emax = hi;
+    return;
+  }
+  const double q = (a00 + a11 + a22) / 3.0;
+  const double b00 = a00 - q;
+  const double b11 = a11 - q;
+  const double b22 = a22 - q;
+  const double p2 = b00 * b00 + b11 * b11 + b22 * b22 + 2.0 * p1;
+  const double p = ALOUETTE_MATH(sqrt)(p2 / 6.0);
+  if (!(p > 0.0)) {
+    emin = q;
+    emax = q;
+    return;
+  }
+  const double invp = 1.0 / p;
+  const double c00 = b00 * invp;
+  const double c11 = b11 * invp;
+  const double c22 = b22 * invp;
+  const double c01 = a01 * invp;
+  const double c02 = a02 * invp;
+  const double c12 = a12 * invp;
+  const double detB = c00 * (c11 * c22 - c12 * c12) -
+                      c01 * (c01 * c22 - c12 * c02) +
+                      c02 * (c01 * c12 - c11 * c02);
+  double r = 0.5 * detB;
+  if (r < -1.0) r = -1.0;
+  else if (r > 1.0) r = 1.0;
+  const double phi = ALOUETTE_MATH(acos)(r) / 3.0;
+  constexpr double kPi = 3.14159265358979323846;
+  const double e1 = q + 2.0 * p * ALOUETTE_MATH(cos)(phi);
+  const double e3 = q + 2.0 * p * ALOUETTE_MATH(cos)(phi + (2.0 * kPi / 3.0));
+  const double e2 = 3.0 * q - e1 - e3;
+  double lo = (e1 < e2) ? e1 : e2;
+  if (e3 < lo) lo = e3;
+  double hi = (e1 > e2) ? e1 : e2;
+  if (e3 > hi) hi = e3;
+  emin = lo;
+  emax = hi;
+}
+
+#undef ALOUETTE_MATH
+#undef ALOUETTE_THERMAL_INLINE
+
 #ifdef ALOUETTE_HAVE_GPU
 using detail::FieldOps;
 using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
@@ -56,6 +148,93 @@ struct ThermalPolarization {
 struct CurrentSum {
   Real l, e;
   KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, double& s) const { s += l(i) * e(i); }
+};
+
+struct AnisotropicPolarization {
+  Kokkos::Array<Real::const_type, 6> k;
+  Kokkos::Array<Real::const_type, 3> eps;
+  Kokkos::Array<Real, 3> p;
+  int d;
+  double lambda0;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i) const {
+    if (d == 2) {
+      const double e0 = eps[0](i), e1 = eps[1](i);
+      const double kxx = k[0](i), kyy = k[1](i), kxy = k[2](i);
+      p[0](i) = (kxx - lambda0) * e0 + kxy * e1;
+      p[1](i) = kxy * e0 + (kyy - lambda0) * e1;
+    } else {
+      const double e0 = eps[0](i), e1 = eps[1](i), e2 = eps[2](i);
+      const double kxx = k[0](i), kyy = k[1](i), kzz = k[2](i);
+      const double kxy = k[3](i), kxz = k[4](i), kyz = k[5](i);
+      p[0](i) = (kxx - lambda0) * e0 + kxy * e1 + kxz * e2;
+      p[1](i) = kxy * e0 + (kyy - lambda0) * e1 + kyz * e2;
+      p[2](i) = kxz * e0 + kyz * e1 + (kzz - lambda0) * e2;
+    }
+  }
+};
+
+struct AnisotropicCurrentSum {
+  using value_type = double[];
+  int value_count = 3;
+  Kokkos::Array<Real::const_type, 6> k;
+  Kokkos::Array<Real::const_type, 3> eps;
+  int d;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, double* out) const {
+    if (d == 2) {
+      const double e0 = eps[0](i), e1 = eps[1](i);
+      out[0] += k[0](i) * e0 + k[2](i) * e1;
+      out[1] += k[2](i) * e0 + k[1](i) * e1;
+    } else {
+      const double e0 = eps[0](i), e1 = eps[1](i), e2 = eps[2](i);
+      out[0] += k[0](i) * e0 + k[3](i) * e1 + k[4](i) * e2;
+      out[1] += k[3](i) * e0 + k[1](i) * e1 + k[5](i) * e2;
+      out[2] += k[4](i) * e0 + k[5](i) * e1 + k[2](i) * e2;
+    }
+  }
+};
+
+KOKKOS_INLINE_FUNCTION void aniso_voxel_eigs(
+    const Kokkos::Array<Real::const_type, 6>& k, std::size_t n_in, int d,
+    std::size_t i, double& emin, double& emax) {
+  if (d == 2) {
+    const double kxy = (n_in == 3) ? k[2](i) : k[3](i);
+    eigs_2x2(k[0](i), k[1](i), kxy, emin, emax);
+  } else {
+    eigs_3x3(k[0](i), k[1](i), k[2](i), k[3](i), k[4](i), k[5](i), emin, emax);
+  }
+}
+
+struct AnisotropicSpdCheck {
+  Kokkos::Array<Real::const_type, 6> k;
+  std::size_t n_in;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, std::size_t& bad) const {
+    const bool ok = (n_in == 3)
+        ? spd_2x2(k[0](i), k[1](i), k[2](i))
+        : spd_3x3(k[0](i), k[1](i), k[2](i), k[3](i), k[4](i), k[5](i));
+    if (!ok) ++bad;
+  }
+};
+
+struct AnisotropicEigMin {
+  Kokkos::Array<Real::const_type, 6> k;
+  std::size_t n_in;
+  int d;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, double& lo) const {
+    double emin = 0.0, emax = 0.0;
+    aniso_voxel_eigs(k, n_in, d, i, emin, emax);
+    if (emin < lo) lo = emin;
+  }
+};
+
+struct AnisotropicEigMax {
+  Kokkos::Array<Real::const_type, 6> k;
+  std::size_t n_in;
+  int d;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, double& hi) const {
+    double emin = 0.0, emax = 0.0;
+    aniso_voxel_eigs(k, n_in, d, i, emin, emax);
+    if (emax > hi) hi = emax;
+  }
 };
 #endif
 
@@ -234,6 +413,64 @@ void unpack_ghost(const std::vector<double>& flat, Field<double>& ghost) {
   }
 }
 
+void local_host_aniso_current_sums(const std::vector<Field<double>>& kappa,
+                                   const std::vector<Field<double>>& eps, int d,
+                                   double* out) {
+  const int nx = eps[0].extent(0);
+  const int ny = eps[0].extent(1);
+  const int nz = eps[0].extent(2);
+  for (int a = 0; a < d; ++a) out[a] = 0.0;
+  if (d == 2) {
+    const Field<double>& kxx = kappa[0];
+    const Field<double>& kyy = kappa[1];
+    const Field<double>& kxy = kappa[2];
+    const Field<double>& e0 = eps[0];
+    const Field<double>& e1 = eps[1];
+    double s0 = 0.0, s1 = 0.0;
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const double g0 = e0.host(i, j, k);
+          const double g1 = e1.host(i, j, k);
+          s0 += kxx.host(i, j, k) * g0 + kxy.host(i, j, k) * g1;
+          s1 += kxy.host(i, j, k) * g0 + kyy.host(i, j, k) * g1;
+        }
+      }
+    }
+    out[0] = s0;
+    out[1] = s1;
+  } else {
+    const Field<double>& kxx = kappa[0];
+    const Field<double>& kyy = kappa[1];
+    const Field<double>& kzz = kappa[2];
+    const Field<double>& kxy = kappa[3];
+    const Field<double>& kxz = kappa[4];
+    const Field<double>& kyz = kappa[5];
+    const Field<double>& e0 = eps[0];
+    const Field<double>& e1 = eps[1];
+    const Field<double>& e2 = eps[2];
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0;
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const double g0 = e0.host(i, j, k);
+          const double g1 = e1.host(i, j, k);
+          const double g2 = e2.host(i, j, k);
+          s0 += kxx.host(i, j, k) * g0 + kxy.host(i, j, k) * g1 +
+                kxz.host(i, j, k) * g2;
+          s1 += kxy.host(i, j, k) * g0 + kyy.host(i, j, k) * g1 +
+                kyz.host(i, j, k) * g2;
+          s2 += kxz.host(i, j, k) * g0 + kyz.host(i, j, k) * g1 +
+                kzz.host(i, j, k) * g2;
+        }
+      }
+    }
+    out[0] = s0;
+    out[1] = s1;
+    out[2] = s2;
+  }
+}
+
 }  // namespace
 
 /**
@@ -247,8 +484,8 @@ void unpack_ghost(const std::vector<double>& flat, Field<double>& ghost) {
  * slab, and lambda0 is resolved before the Green operator, which consumes it.
  *
  * \throws std::invalid_argument On a null communicator, non-positive extents,
- *         a lambda_voxels slab mismatch, a non-positive/-finite reference
- *         (explicit or midpoint), or a multi-axis decomposition (v1).
+ *         a lambda_voxels slab mismatch, or a non-positive/-finite reference
+ *         (explicit or midpoint).
  */
 ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
                          const Field<double>& lambda_voxels,
@@ -272,7 +509,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
       Nz_(grid.Nz),
       n_ranks_(1),
       my_rank_(0),
-      split_axis_(-1) {
+      is_anisotropic_(false) {
   if (mpi_comm_ == nullptr) {
     throw std::invalid_argument("ThermalCell: mpi_comm must not be null");
   }
@@ -381,25 +618,40 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
                                                lambda0_, fft_->half_axis(), residency);
 
-  // Split-axis detection (D9). The offsets above are THIS rank's; their
-  // maximum over the communicator names the axes the decomposition spans.
-  // v1 halos along one axis only, so more than one split axis is refused
-  // rather than silently haloed incompletely.
-  int offset[3] = {low[0], low[1], low[2]};
-  int offset_max[3] = {0, 0, 0};
-  MPI_Allreduce(offset, offset_max, 3, MPI_INT, MPI_MAX, comm);
-  int n_split_axes = 0;
+  // Multi-axis split detection and periodic neighbor discovery via MPI_Allgather
+  // of every rank's real inbox (ox, oy, oz, nx, ny, nz).
+  const int global_ext[3] = {Nx_, Ny_, Nz_};
+  const int my_box[6] = {low[0], low[1], low[2], nx_, ny_, nz_};
+  std::vector<int> all_boxes(static_cast<std::size_t>(n_ranks_) * 6);
+  MPI_Allgather(my_box, 6, MPI_INT, all_boxes.data(), 6, MPI_INT, comm);
   for (int a = 0; a < d_; ++a) {
-    if (offset_max[a] > 0) {
-      ++n_split_axes;
-      split_axis_ = a;
+    axis_is_split_[static_cast<std::size_t>(a)] = (real[a] < global_ext[a]);
+    if (!axis_is_split_[static_cast<std::size_t>(a)]) {
+      neighbor_plus_[static_cast<std::size_t>(a)] = my_rank_;
+      neighbor_minus_[static_cast<std::size_t>(a)] = my_rank_;
+      continue;
     }
-  }
-  if (n_split_axes > 1) {
-    throw std::invalid_argument(
-        "ThermalCell: v1 supports single-axis decompositions only (the "
-        "face-precompute halo is single-axis; multi-axis is refused — see "
-        "docs/DESIGN_M4_HOMOGENIZATION.md section 8, D9)");
+    const int b = (a + 1) % 3;
+    const int c = (a + 2) % 3;
+    const int target_plus = (low[a] + real[a]) % global_ext[a];
+    for (int q = 0; q < n_ranks_; ++q) {
+      const int* qb = &all_boxes[static_cast<std::size_t>(q) * 6];
+      if (qb[b] == low[b] && qb[3 + b] == real[b] &&
+          qb[c] == low[c] && qb[3 + c] == real[c]) {
+        if (qb[a] == target_plus) {
+          neighbor_plus_[static_cast<std::size_t>(a)] = q;
+        }
+        if ((qb[a] + qb[3 + a]) % global_ext[a] == low[a]) {
+          neighbor_minus_[static_cast<std::size_t>(a)] = q;
+        }
+      }
+    }
+    if (neighbor_plus_[static_cast<std::size_t>(a)] < 0 ||
+        neighbor_minus_[static_cast<std::size_t>(a)] < 0) {
+      throw std::runtime_error(
+          "ThermalCell: could not locate periodic neighbor rank along split axis " +
+          std::to_string(a));
+    }
   }
 
   // Every REAL buffer is the LOCAL slab, never the global grid; every
@@ -468,6 +720,274 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   lambda_face_[0] = lambda_voxels;
   exchange_halo();
   compute_face_conductances();
+  }
+
+  if (use_anderson) {
+    anderson_ = std::make_unique<alouette::core::Anderson>(nx_, ny_, nz_, d_,
+                                                           kAndersonM,
+                                                            mpi_comm_, residency);
+  }
+}
+
+ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
+                         const std::vector<Field<double>>& kappa_tensor,
+                         GreenOperatorKind kind, double lambda_ref,
+                         bool use_anderson, FftKind fft_kind,
+                         ExecutionKind execution, CudaTransport transport)
+    : mpi_comm_(mpi_comm),
+      d_((grid.Nz > 1) ? 3 : 2),
+      kind_(kind),
+      face_rule_(FaceRule::HarmonicMean),
+      lambda0_(0.0),
+      E_{0.0, 0.0, 0.0},
+      nx_(0),
+      ny_(0),
+      nz_(0),
+      sx_(0),
+      sy_(0),
+      sz_(0),
+      Nx_(grid.Nx),
+      Ny_(grid.Ny),
+      Nz_(grid.Nz),
+      n_ranks_(1),
+      my_rank_(0),
+      is_anisotropic_(true) {
+  if (mpi_comm_ == nullptr) {
+    throw std::invalid_argument("ThermalCell: mpi_comm must not be null");
+  }
+  if (Nx_ <= 0 || Ny_ <= 0 || Nz_ <= 0) {
+    throw std::invalid_argument("ThermalCell: grid extents must be positive");
+  }
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  MPI_Comm_rank(comm, &my_rank_);
+  MPI_Comm_size(comm, &n_ranks_);
+
+  fft_ = std::make_unique<detail::CellFft>(fft_kind, std::array{Nx_, Ny_, Nz_},
+                                           mpi_comm_, execution, transport);
+  const auto s_low = fft_->spectral_origin();
+  const auto real = fft_->real_shape();
+  const auto spectral = fft_->spectral_shape();
+  const auto residency = fft_->residency();
+  nx_ = real[0]; ny_ = real[1]; nz_ = real[2];
+  sx_ = spectral[0]; sy_ = spectral[1]; sz_ = spectral[2];
+
+  core::collective_guard(mpi_comm_, "ThermalCell", [&] {
+    const bool valid_count =
+        (d_ == 2) ? (kappa_tensor.size() == 3 || kappa_tensor.size() == 6)
+                  : (kappa_tensor.size() == 6);
+    if (!valid_count) {
+      throw std::invalid_argument(
+          "ThermalCell: anisotropic kappa_tensor requires 3 or 6 components in "
+          "2D, and 6 components in 3D");
+    }
+    for (std::size_t c = 0; c < kappa_tensor.size(); ++c) {
+      const Field<double>& f = kappa_tensor[c];
+      if (f.extent(0) != nx_ || f.extent(1) != ny_ || f.extent(2) != nz_) {
+        throw std::invalid_argument(
+            "kappa_tensor[" + std::to_string(c) + "] has local shape (" +
+            std::to_string(f.extent(0)) + ", " + std::to_string(f.extent(1)) +
+            ", " + std::to_string(f.extent(2)) +
+            ") but this rank's backend slab is (" + std::to_string(nx_) + ", " +
+            std::to_string(ny_) + ", " + std::to_string(nz_) + ")");
+      }
+      if (residency == FieldResidency::Host) (void)f.data();
+#ifdef ALOUETTE_HAVE_GPU
+      else if (f.residency() == FieldResidency::Cuda) FieldOps::check(f);
+      else (void)f.data();
+#endif
+    }
+  });
+
+  const int local_auto = std::isnan(lambda_ref) ? 1 : 0;
+  int min_auto = local_auto;
+  int max_auto = local_auto;
+  MPI_Allreduce(&local_auto, &min_auto, 1, MPI_INT, MPI_MIN, comm);
+  MPI_Allreduce(&local_auto, &max_auto, 1, MPI_INT, MPI_MAX, comm);
+  if (min_auto != max_auto) {
+    throw std::invalid_argument(
+        "ThermalCell: lambda_ref must either be NaN on every rank or an "
+        "explicit value on every rank");
+  }
+
+#ifdef ALOUETTE_HAVE_GPU
+  if (residency == FieldResidency::Cuda) {
+    std::vector<Field<double>> dev_in;
+    dev_in.reserve(kappa_tensor.size());
+    for (std::size_t c = 0; c < kappa_tensor.size(); ++c) {
+      dev_in.emplace_back("kappa_in_" + std::to_string(c), nx_, ny_, nz_,
+                          FieldResidency::Cuda);
+      dev_in.back().copy_from(kappa_tensor[c]);
+    }
+    const std::size_t n_voxels = dev_in[0].size();
+    Kokkos::Array<Real::const_type, 6> kv{};
+    for (std::size_t c = 0; c < dev_in.size(); ++c) {
+      kv[c] = FieldOps::view(dev_in[c], true);
+    }
+    const std::size_t n_in = dev_in.size();
+    std::size_t bad_count = 0;
+    const Kokkos::Cuda exec;
+    Kokkos::parallel_reduce("aniso thermal spd check", Range(exec, 0, n_voxels),
+                            AnisotropicSpdCheck{kv, n_in}, bad_count);
+    const std::string local_err =
+        (bad_count > 0)
+            ? "ThermalCell: non-finite or non-SPD CUDA conductivity tensor voxel"
+            : "";
+    const std::string refusal =
+        core::collective_failure(local_err.empty(), local_err, mpi_comm_);
+    if (!refusal.empty()) {
+      throw std::invalid_argument(refusal);
+    }
+
+    if (std::isnan(lambda_ref)) {
+      double local_min = std::numeric_limits<double>::infinity();
+      double local_max = -std::numeric_limits<double>::infinity();
+      Kokkos::parallel_reduce("aniso thermal min eig", Range(exec, 0, n_voxels),
+                              AnisotropicEigMin{kv, n_in, d_},
+                              Kokkos::Min<double>(local_min));
+      Kokkos::parallel_reduce("aniso thermal max eig", Range(exec, 0, n_voxels),
+                              AnisotropicEigMax{kv, n_in, d_},
+                              Kokkos::Max<double>(local_max));
+      double gmin = 0.0, gmax = 0.0;
+      MPI_Allreduce(&local_min, &gmin, 1, MPI_DOUBLE, MPI_MIN, comm);
+      MPI_Allreduce(&local_max, &gmax, 1, MPI_DOUBLE, MPI_MAX, comm);
+      lambda0_ = 0.5 * (gmin + gmax);
+      if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
+        throw std::invalid_argument(
+            "ThermalCell: eigenvalue midpoint is not positive and finite; pass "
+            "an explicit lambda_ref");
+      }
+    } else {
+      if (!(lambda_ref > 0.0) || !std::isfinite(lambda_ref)) {
+        throw std::invalid_argument(
+            "ThermalCell: lambda_ref must be positive and finite");
+      }
+      lambda0_ = lambda_ref;
+    }
+
+    if (d_ == 2) {
+      kappa_tensor_.push_back(std::move(dev_in[0]));
+      kappa_tensor_.push_back(std::move(dev_in[1]));
+      kappa_tensor_.push_back(std::move(dev_in[n_in == 3 ? 2 : 3]));
+    } else {
+      kappa_tensor_ = std::move(dev_in);
+    }
+  } else
+#endif
+  {
+    std::string local_err;
+    double local_min = std::numeric_limits<double>::infinity();
+    double local_max = -std::numeric_limits<double>::infinity();
+    const std::size_t n_in = kappa_tensor.size();
+    for (int k = 0; k < nz_ && local_err.empty(); ++k) {
+      for (int j = 0; j < ny_ && local_err.empty(); ++j) {
+        for (int i = 0; i < nx_; ++i) {
+          bool ok = false;
+          double emin = 0.0, emax = 0.0;
+          if (n_in == 3) {
+            const double kxx = kappa_tensor[0].host(i, j, k);
+            const double kyy = kappa_tensor[1].host(i, j, k);
+            const double kxy = kappa_tensor[2].host(i, j, k);
+            ok = spd_2x2(kxx, kyy, kxy);
+            if (ok) eigs_2x2(kxx, kyy, kxy, emin, emax);
+          } else {
+            const double kxx = kappa_tensor[0].host(i, j, k);
+            const double kyy = kappa_tensor[1].host(i, j, k);
+            const double kzz = kappa_tensor[2].host(i, j, k);
+            const double kxy = kappa_tensor[3].host(i, j, k);
+            const double kxz = kappa_tensor[4].host(i, j, k);
+            const double kyz = kappa_tensor[5].host(i, j, k);
+            ok = spd_3x3(kxx, kyy, kzz, kxy, kxz, kyz);
+            if (ok) {
+              if (d_ == 2) eigs_2x2(kxx, kyy, kxy, emin, emax);
+              else eigs_3x3(kxx, kyy, kzz, kxy, kxz, kyz, emin, emax);
+            }
+          }
+          if (!ok) {
+            local_err = "ThermalCell: kappa_tensor(" + std::to_string(i) +
+                        ", " + std::to_string(j) + ", " + std::to_string(k) +
+                        ") is not finite and symmetric positive definite";
+            break;
+          }
+          if (emin < local_min) local_min = emin;
+          if (emax > local_max) local_max = emax;
+        }
+      }
+    }
+    const std::string refusal =
+        core::collective_failure(local_err.empty(), local_err, mpi_comm_);
+    if (!refusal.empty()) {
+      throw std::invalid_argument(refusal);
+    }
+
+    if (std::isnan(lambda_ref)) {
+      double gmin = 0.0, gmax = 0.0;
+      MPI_Allreduce(&local_min, &gmin, 1, MPI_DOUBLE, MPI_MIN, comm);
+      MPI_Allreduce(&local_max, &gmax, 1, MPI_DOUBLE, MPI_MAX, comm);
+      lambda0_ = 0.5 * (gmin + gmax);
+      if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
+        throw std::invalid_argument(
+            "ThermalCell: eigenvalue midpoint is not positive and finite; pass "
+            "an explicit lambda_ref");
+      }
+    } else {
+      if (!(lambda_ref > 0.0) || !std::isfinite(lambda_ref)) {
+        throw std::invalid_argument(
+            "ThermalCell: lambda_ref must be positive and finite");
+      }
+      lambda0_ = lambda_ref;
+    }
+
+    if (d_ == 2) {
+      const std::size_t idx[3] = {0, 1, (n_in == 3) ? 2u : 3u};
+      kappa_tensor_.reserve(3);
+      for (int c = 0; c < 3; ++c) {
+        kappa_tensor_.emplace_back("kappa_" + std::to_string(c), nx_, ny_, nz_);
+        kappa_tensor_.back().copy_from(kappa_tensor[idx[c]]);
+      }
+    } else {
+      kappa_tensor_.reserve(6);
+      for (std::size_t c = 0; c < 6; ++c) {
+        kappa_tensor_.emplace_back("kappa_" + std::to_string(c), nx_, ny_, nz_);
+        kappa_tensor_.back().copy_from(kappa_tensor[c]);
+      }
+    }
+  }
+
+  const SpectralGrid g(Nx_, Ny_, Nz_, grid.Lx, grid.Ly, grid.Lz, s_low[0],
+                       s_low[1], s_low[2]);
+  green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
+                                               lambda0_, fft_->half_axis(), residency);
+
+  P_.reserve(d_);
+  eps_.reserve(d_);
+  eps_hat_.reserve(d_);
+  P_hat_.reserve(d_);
+  g_eps_.reserve(d_);
+  fp_residual_.reserve(d_);
+  for (int a = 0; a < d_; ++a) {
+    const std::string tag = std::to_string(a);
+    P_.emplace_back("P_" + tag, nx_, ny_, nz_, residency);
+    eps_.emplace_back("eps_" + tag, nx_, ny_, nz_, residency);
+    eps_hat_.emplace_back("eps_hat_" + tag, sx_, sy_, sz_, residency);
+    P_hat_.emplace_back("P_hat_" + tag, sx_, sy_, sz_, residency);
+    g_eps_.emplace_back("g_eps_" + tag, nx_, ny_, nz_, residency);
+    fp_residual_.emplace_back("fp_residual_" + tag, nx_, ny_, nz_, residency);
+  }
+  if (residency == FieldResidency::Host) {
+    for (int a = 0; a < d_; ++a) {
+      Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+        P_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) = 0.0;
+        eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) = 0.0;
+        g_eps_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) = 0.0;
+        fp_residual_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) = 0.0;
+      });
+      Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
+        eps_hat_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) =
+            std::complex<double>(0.0, 0.0);
+        P_hat_[static_cast<std::size_t>(a)].host(c.i, c.j, c.k) =
+            std::complex<double>(0.0, 0.0);
+      });
+    }
   }
 
   if (use_anderson) {
@@ -583,16 +1103,36 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
     packed[0] = green_op_->residual_norm2_local(eps_hat_, P_hat_);
 #ifdef ALOUETTE_HAVE_GPU
     if (fft_->residency() == FieldResidency::Cuda) {
-      for (int a = 0; a < d_; ++a) {
-        const auto l = FieldOps::view(lambda_face_[a], true);
-        const auto e = FieldOps::view(eps_[a], true);
-        Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
-                                CurrentSum{l, e}, packed[1 + a]);
+      if (is_anisotropic_) {
+        AnisotropicCurrentSum sum_op{};
+        sum_op.d = d_;
+        for (std::size_t c = 0; c < kappa_tensor_.size(); ++c) {
+          sum_op.k[c] = FieldOps::view(kappa_tensor_[c], true);
+        }
+        for (int a = 0; a < d_; ++a) {
+          sum_op.eps[a] = FieldOps::view(eps_[a], true);
+        }
+        double loc[3] = {0.0, 0.0, 0.0};
+        Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(loc, 3);
+        Kokkos::parallel_reduce("thermal aniso mean current",
+                                Range(0, eps_[0].size()), sum_op, output);
+        for (int a = 0; a < d_; ++a) packed[1 + a] = loc[a];
+      } else {
+        for (int a = 0; a < d_; ++a) {
+          const auto l = FieldOps::view(lambda_face_[a], true);
+          const auto e = FieldOps::view(eps_[a], true);
+          Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
+                                  CurrentSum{l, e}, packed[1 + a]);
+        }
       }
     } else
 #endif
     {
-      local_host_current_sums(lambda_face_, eps_, d_, packed + 1);
+      if (is_anisotropic_) {
+        local_host_aniso_current_sums(kappa_tensor_, eps_, d_, packed + 1);
+      } else {
+        local_host_current_sums(lambda_face_, eps_, d_, packed + 1);
+      }
     }
     MPI_Allreduce(MPI_IN_PLACE, packed, 1 + d_, MPI_DOUBLE, MPI_SUM, comm);
     const double r2 = packed[0];
@@ -726,75 +1266,61 @@ Field<double>& ThermalCell::gradient(int axis) {
 
 /**
  * \brief Exchange the one-layer +a ghost slice of the voxel conductivity along
- *        the split axis (construction-time, D9).
+ *        every split axis (construction-time).
  *
- * The seed read here is the constructor's copy in `lambda_face_[0]` (all the
- * face fields are still identical at this point). One ring shift fills
- * `halo_plus_` with the next rank's FIRST slice. At np = 1 there is no halo
- * at all: every axis is fully local and the faces wrap within the slab.
+ * The seed read here is the constructor's copy in `lambda_face_[0]`. For each
+ * split axis `a`, `MPI_Sendrecv` exchanges the depth-1 `+a` face with
+ * `neighbor_minus_[a]` / `neighbor_plus_[a]`, filling `halo_plus_[a]`.
  */
 void ThermalCell::exchange_halo() {
-  if (split_axis_ < 0 || n_ranks_ <= 1) {
+  if (n_ranks_ <= 1) {
     return;  // np = 1: no exchange, all axes are fully local
   }
   MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
-  const int axis = split_axis_;
-  const int na = (axis == 0) ? nx_ : ((axis == 1) ? ny_ : nz_);
-  const int n_face = (nx_ * ny_ * nz_) / na;
-  const int nb_plus = (my_rank_ + 1) % n_ranks_;
-  const int nb_minus = (my_rank_ - 1 + n_ranks_) % n_ranks_;
-
-  // The construction-time seed (see the constructor).
   const Field<double>& src = lambda_face_[0];
+  for (int axis = 0; axis < d_; ++axis) {
+    if (!axis_is_split_[static_cast<std::size_t>(axis)]) {
+      continue;
+    }
+    const int na = (axis == 0) ? nx_ : ((axis == 1) ? ny_ : nz_);
+    const int n_face = (nx_ * ny_ * nz_) / na;
+    const int nb_plus = neighbor_plus_[static_cast<std::size_t>(axis)];
+    const int nb_minus = neighbor_minus_[static_cast<std::size_t>(axis)];
 
-  std::vector<double> send_first(static_cast<std::size_t>(n_face));
-  std::vector<double> recv_first(static_cast<std::size_t>(n_face));
-  pack_slice(src, axis, 0, send_first);
+    std::vector<double> send_first(static_cast<std::size_t>(n_face));
+    std::vector<double> recv_first(static_cast<std::size_t>(n_face));
+    pack_slice(src, axis, 0, send_first);
 
-  // Deadlock-free symmetric ring shift:
-  //   my FIRST -> neighbour-, neighbour+'s FIRST -> halo_plus_
-  MPI_Sendrecv(send_first.data(), n_face, MPI_DOUBLE, nb_minus, kTagFirstSlice,
-               recv_first.data(), n_face, MPI_DOUBLE, nb_plus, kTagFirstSlice,
-               comm, MPI_STATUS_IGNORE);
+    MPI_Sendrecv(send_first.data(), n_face, MPI_DOUBLE, nb_minus,
+                 kTagFirstSlice + axis, recv_first.data(), n_face, MPI_DOUBLE,
+                 nb_plus, kTagFirstSlice + axis, comm, MPI_STATUS_IGNORE);
 
-  unpack_ghost(recv_first, *halo_plus_[static_cast<std::size_t>(axis)]);
+    unpack_ghost(recv_first, *halo_plus_[static_cast<std::size_t>(axis)]);
+  }
 }
 
 /**
  * \brief Build the per-axis face conductances from the voxel seed and the
- *        ghosts (construction-time, D2/D9).
- *
- * For every cell and axis, the face conductance is the rule applied to the
- * cell's value and its `+e_a` neighbour's. Along a non-split axis the local
- * extent IS the global extent, so the neighbour wraps periodically within the
- * slab; along the split axis the top edge reads `halo_plus_` (the next rank's
- * first slice). The lowest edge needs no ghost: it is the previous rank's face
- * to compute.
+ *        ghosts (construction-time).
  */
 void ThermalCell::compute_face_conductances() {
-  // The source is a local deep copy of the seed: computing axis 0 in place
-  // would corrupt the periodic wrap, whose LAST cell reads index 0 -- the
-  // first cell overwritten.
   const Field<double> src = lambda_face_[0];
   for (int a = 0; a < d_; ++a) {
     Field<double>& dst = lambda_face_[static_cast<std::size_t>(a)];
     const int na = (a == 0) ? nx_ : ((a == 1) ? ny_ : nz_);
+    const bool split = axis_is_split_[static_cast<std::size_t>(a)];
     for (int k = 0; k < nz_; ++k) {
       for (int j = 0; j < ny_; ++j) {
         for (int i = 0; i < nx_; ++i) {
           const double here = src.host(i, j, k);
           const int ia = (a == 0) ? i : ((a == 1) ? j : k);
           double next = 0.0;
-          if (a == split_axis_ && ia + 1 == na) {
-            // The +a neighbour crosses the slab boundary: the ghost holds
-            // neighbour+'s first slice.
+          if (split && ia + 1 == na) {
             const int gi = (a == 0) ? 0 : i;
             const int gj = (a == 1) ? 0 : j;
             const int gk = (a == 2) ? 0 : k;
             next = halo_plus_[static_cast<std::size_t>(a)]->host(gi, gj, gk);
           } else {
-            // A local neighbour; the modulo only ever wraps on a non-split
-            // axis (along the split axis the top edge took the ghost branch).
             const int ip1 = (a == 0) ? (i + 1) % nx_ : i;
             const int jp1 = (a == 1) ? (j + 1) % ny_ : j;
             const int kp1 = (a == 2) ? (k + 1) % nz_ : k;
@@ -819,41 +1345,42 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
   const auto shape = fft_->real_shape();
   const std::array<std::size_t, 3> strides{
       1, static_cast<std::size_t>(nx_), static_cast<std::size_t>(nx_) * ny_};
-  FieldOps::View ghost;
-  if (split_axis_ >= 0) {
-    // Only the first face is needed by the predecessor. The packed face,
-    // not the entire conductivity slab, travels through host MPI buffers.
-    const std::size_t stride = strides[split_axis_];
-    const int extent = shape[split_axis_];
+  std::array<FieldOps::View, 3> ghosts;
+  MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+  const Kokkos::Cuda exec;
+  for (int a = 0; a < d_; ++a) {
+    if (!axis_is_split_[static_cast<std::size_t>(a)]) {
+      continue;
+    }
+    const std::size_t stride = strides[a];
+    const int extent = shape[a];
     const std::size_t count = src.size() / extent;
     core::collective_guard(mpi_comm_, "ThermalCell: face packing", [&] {
       if (count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         throw std::invalid_argument("face size exceeds an MPI count");
     });
     FieldOps::View send("thermal first face", count);
-    ghost = FieldOps::View("thermal plus face", count);
-    Kokkos::parallel_for("thermal halo pack", Range(0, count),
+    ghosts[a] = FieldOps::View("thermal plus face", count);
+    Kokkos::parallel_for("thermal halo pack", Range(exec, 0, count),
                          PackFirstFace{src, send, stride, extent});
     auto send_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, send);
-    auto recv_host = Kokkos::create_mirror_view(ghost);
-    const int prev = (my_rank_ + n_ranks_ - 1) % n_ranks_;
-    const int next = (my_rank_ + 1) % n_ranks_;
-    MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
+    auto recv_host = Kokkos::create_mirror_view(ghosts[a]);
+    const int prev = neighbor_minus_[static_cast<std::size_t>(a)];
+    const int next = neighbor_plus_[static_cast<std::size_t>(a)];
     const int n_face = static_cast<int>(count);
-    MPI_Sendrecv(send_host.data(), n_face, MPI_DOUBLE, prev, kTagFirstSlice,
-                 recv_host.data(), n_face, MPI_DOUBLE, next, kTagFirstSlice,
+    MPI_Sendrecv(send_host.data(), n_face, MPI_DOUBLE, prev, kTagFirstSlice + a,
+                 recv_host.data(), n_face, MPI_DOUBLE, next, kTagFirstSlice + a,
                  comm, MPI_STATUS_IGNORE);
-    Kokkos::deep_copy(ghost, recv_host);
+    Kokkos::deep_copy(ghosts[a], recv_host);
   }
   const auto rule = face_rule_;
-  const Kokkos::Cuda exec;
   for (int a = 0; a < d_; ++a) {
     const auto dst = FieldOps::view(lambda_face_[a], false);
     const std::size_t stride = strides[a];
     const int extent = shape[a];
-    const bool split = a == split_axis_;
+    const bool split = axis_is_split_[static_cast<std::size_t>(a)];
     Kokkos::parallel_for("thermal face conductivity", Range(exec, 0, src.size()),
-                         FaceConductance{src, ghost, dst, stride, extent, split, rule});
+                         FaceConductance{src, ghosts[a], dst, stride, extent, split, rule});
     FieldOps::device_written(lambda_face_[a]);
   }
 #else
@@ -863,10 +1390,77 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
 }
 
 /**
- * \brief Assemble the real-space polarisation `P_a = (lambda_face_a - lambda0)
- *        * eps_a`, pointwise (one pass per iteration).
+ * \brief Assemble the real-space polarisation pointwise (one pass per iteration).
  */
 void ThermalCell::assemble_polarisation() {
+  if (is_anisotropic_) {
+#ifdef ALOUETTE_HAVE_GPU
+    if (fft_->residency() == FieldResidency::Cuda) {
+      AnisotropicPolarization op{};
+      op.d = d_;
+      op.lambda0 = lambda0_;
+      for (std::size_t c = 0; c < kappa_tensor_.size(); ++c) {
+        op.k[c] = FieldOps::view(kappa_tensor_[c], true);
+      }
+      for (int a = 0; a < d_; ++a) {
+        op.eps[a] = FieldOps::view(eps_[a], true);
+        op.p[a] = FieldOps::view(P_[a], false);
+      }
+      const Kokkos::Cuda exec;
+      Kokkos::parallel_for("anisotropic thermal polarization",
+                           Range(exec, 0, P_[0].size()), op);
+      for (auto& field : P_) FieldOps::device_written(field);
+      return;
+    }
+#endif
+    if (d_ == 2) {
+      const Field<double>& kxx = kappa_tensor_[0];
+      const Field<double>& kyy = kappa_tensor_[1];
+      const Field<double>& kxy = kappa_tensor_[2];
+      const Field<double>& e0 = eps_[0];
+      const Field<double>& e1 = eps_[1];
+      Field<double>& p0 = P_[0];
+      Field<double>& p1 = P_[1];
+      Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+        const double g0 = e0.host(c.i, c.j, c.k);
+        const double g1 = e1.host(c.i, c.j, c.k);
+        const double kx = kxx.host(c.i, c.j, c.k);
+        const double ky = kyy.host(c.i, c.j, c.k);
+        const double k12 = kxy.host(c.i, c.j, c.k);
+        p0.host(c.i, c.j, c.k) = (kx - lambda0_) * g0 + k12 * g1;
+        p1.host(c.i, c.j, c.k) = k12 * g0 + (ky - lambda0_) * g1;
+      });
+    } else {
+      const Field<double>& kxx = kappa_tensor_[0];
+      const Field<double>& kyy = kappa_tensor_[1];
+      const Field<double>& kzz = kappa_tensor_[2];
+      const Field<double>& kxy = kappa_tensor_[3];
+      const Field<double>& kxz = kappa_tensor_[4];
+      const Field<double>& kyz = kappa_tensor_[5];
+      const Field<double>& e0 = eps_[0];
+      const Field<double>& e1 = eps_[1];
+      const Field<double>& e2 = eps_[2];
+      Field<double>& p0 = P_[0];
+      Field<double>& p1 = P_[1];
+      Field<double>& p2 = P_[2];
+      Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
+        const double g0 = e0.host(c.i, c.j, c.k);
+        const double g1 = e1.host(c.i, c.j, c.k);
+        const double g2 = e2.host(c.i, c.j, c.k);
+        const double a00 = kxx.host(c.i, c.j, c.k);
+        const double a11 = kyy.host(c.i, c.j, c.k);
+        const double a22 = kzz.host(c.i, c.j, c.k);
+        const double a01 = kxy.host(c.i, c.j, c.k);
+        const double a02 = kxz.host(c.i, c.j, c.k);
+        const double a12 = kyz.host(c.i, c.j, c.k);
+        p0.host(c.i, c.j, c.k) = (a00 - lambda0_) * g0 + a01 * g1 + a02 * g2;
+        p1.host(c.i, c.j, c.k) = a01 * g0 + (a11 - lambda0_) * g1 + a12 * g2;
+        p2.host(c.i, c.j, c.k) = a02 * g0 + a12 * g1 + (a22 - lambda0_) * g2;
+      });
+    }
+    return;
+  }
+
   for (int a = 0; a < d_; ++a) {
     const Field<double>& lf = lambda_face_[static_cast<std::size_t>(a)];
     const Field<double>& x = eps_[static_cast<std::size_t>(a)];
@@ -957,16 +1551,35 @@ std::array<double, 3> ThermalCell::mean_currents() const {
   std::array<double, 3> sum{};
 #ifdef ALOUETTE_HAVE_GPU
   if (fft_->residency() == FieldResidency::Cuda) {
-    for (int a = 0; a < d_; ++a) {
-      const auto l = FieldOps::view(lambda_face_[a], true);
-      const auto e = FieldOps::view(eps_[a], true);
-      Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
-                              CurrentSum{l, e}, sum[a]);
+    if (is_anisotropic_) {
+      AnisotropicCurrentSum sum_op{};
+      sum_op.d = d_;
+      for (std::size_t c = 0; c < kappa_tensor_.size(); ++c) {
+        sum_op.k[c] = FieldOps::view(kappa_tensor_[c], true);
+      }
+      for (int a = 0; a < d_; ++a) {
+        sum_op.eps[a] = FieldOps::view(eps_[a], true);
+      }
+      Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
+          sum.data(), 3);
+      Kokkos::parallel_reduce("thermal aniso mean current",
+                              Range(0, eps_[0].size()), sum_op, output);
+    } else {
+      for (int a = 0; a < d_; ++a) {
+        const auto l = FieldOps::view(lambda_face_[a], true);
+        const auto e = FieldOps::view(eps_[a], true);
+        Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
+                                CurrentSum{l, e}, sum[a]);
+      }
     }
   } else
 #endif
   {
-    local_host_current_sums(lambda_face_, eps_, d_, sum.data());
+    if (is_anisotropic_) {
+      local_host_aniso_current_sums(kappa_tensor_, eps_, d_, sum.data());
+    } else {
+      local_host_current_sums(lambda_face_, eps_, d_, sum.data());
+    }
   }
   MPI_Allreduce(MPI_IN_PLACE, sum.data(), d_, MPI_DOUBLE, MPI_SUM, comm);
   for (int a = 0; a < d_; ++a) {

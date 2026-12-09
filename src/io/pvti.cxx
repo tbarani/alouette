@@ -153,7 +153,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
                        int global_ny, int global_nz, int slab_x0, int slab_y0,
                        int slab_z0, double origin_x, double origin_y,
                        double origin_z, double dx, double dy, double dz,
-                       void* mpi_comm) {
+                       void* mpi_comm, VtiEncoding encoding) {
   // Documented void* <-> MPI_Comm boundary (keeps mpi.h out of public headers).
   MPI_Comm comm = core::to_mpi_comm(mpi_comm);
   int rank = 0;
@@ -337,7 +337,7 @@ void write_pvti_mosaic(const std::string& pvti_path,
   core::collective_guard(mpi_comm, "write_pvti_mosaic", [&] {
     write_vti_slab_arrays(piece_path, ext_named, global_nx, global_ny,
                           global_nz, slab_x0, slab_y0, slab_z0, origin_x,
-                          origin_y, origin_z, dx, dy, dz);
+                          origin_y, origin_z, dx, dy, dz, encoding);
 
     if (rank == 0) {
       std::vector<std::string> names;

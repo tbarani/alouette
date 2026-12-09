@@ -762,8 +762,9 @@ int run_newton() {
                      alouette::homogenization::mechanics::kAutoMidpoint, false);
     c2.set_applied_strain(E);
     m5ref::perturb_iterate(c2, m5ref::kNoiseAmplitude);
-    failures += expect_refusal("two-region heterogeneous IsotropicLaw",
-                               [&] { c2.solve_newton(1, 0.0); });
+    const bool conv2 = c2.solve_newton(20, 1e-12);
+    failures += conv2 ? 0 : 1;
+    failures += gold::check_le("newton.hetero_eta", c2.residual(), 1e-12);
   }
   {
     TraceLaw local_law(2.0, 1.0, gamma, E, true);
@@ -771,8 +772,10 @@ int run_newton() {
                      GreenOperatorKind::WillotHEX1, 2.0, 1.0, false);
     c3.set_applied_strain(E);
     m5ref::perturb_iterate(c3, m5ref::kNoiseAmplitude);
-    failures += expect_refusal("strain-dependent tangent",
-                               [&] { c3.solve_newton(1, 0.0); });
+    const bool conv3 = c3.solve_newton(20, 1e-12);
+    failures += conv3 ? 0 : 1;
+    failures += gold::check_le("newton.strain_dependent_eta", c3.residual(),
+                               1e-12);
   }
 
   // --- (d) owned-copy lifetime safety on temporary Lame fields -----------

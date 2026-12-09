@@ -37,6 +37,15 @@ struct StateDiagnostics {
 };
 
 /**
+ * \brief Host-staged multistep history payload for solver checkpoints.
+ */
+struct CheckpointHistoryPayload {
+  int hist_len{0};                         ///< Number of valid past Nhat slots.
+  double last_h{-1.0};                     ///< Substep size shared by stored slots.
+  std::vector<Field<double>> real_slots;   ///< Real-space slots in slot-major (s * n_fields + a) order.
+};
+
+/**
  * \brief Stabilized semi-implicit spectral integrator: the DEFAULT scheme and
  *        the base class of the others.
  *
@@ -473,6 +482,27 @@ class StabilizedSemiImplicit {
                           const CheckpointInfo& info,
                           const CheckpointRestartOptions& options);
 
+  /**
+   * \brief Stage multistep history slots onto Host for checkpoint serialization.
+   *
+   * Single-step integrators carry no multistep history and return an empty
+   * payload. Subclasses with multistep history (AdamsBashforthMoulton) inverse-
+   * transform their active history slots into Host-resident real fields without
+   * mutating live state.
+   *
+   * \return Host-staged history payload (empty when no history is active).
+   */
+  virtual CheckpointHistoryPayload stage_checkpoint_history() const;
+
+  /**
+   * \brief Restore multistep history slots from a Host-staged checkpoint payload.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   *
+   * \param payload Host-staged history slots read from a checkpoint.
+   */
+  virtual void restore_checkpoint_history(const CheckpointHistoryPayload& payload);
+
   /** \brief Collectively describe the current resolved solver configuration.
    * \param driver_json Caller-owned context as a JSON object, isolated from facts.
    * \return Version-one JSON with physics, grid, scheme/filter, FFT, per-rank
@@ -770,10 +800,22 @@ class StabilizedSemiImplicit {
   /// Per-field stabilization constant S_a (see Model::stabilization).
   std::vector<double> S_;
 
- private:
+  /// Spectral complex field alias for subclass transforms.
   using Spectrum = Field<std::complex<double>>;
+  /**
+   * \brief Transform real field `in` into spectral `out` (Host or CUDA, read-only on `in`).
+   * \param in  Real-space input field.
+   * \param out Spectral output field.
+   */
   void forward(const Field<double>& in, Spectrum& out) const;
+  /**
+   * \brief Transform spectral field `in` into real `out` (Host or CUDA).
+   * \param in  Spectral input field.
+   * \param out Real-space output field.
+   */
   void inverse(const Spectrum& in, Field<double>& out) const;
+
+ private:
   void host_lyapunov_sums(double& bulk, double& grad) const;
 
   std::unique_ptr<detail::CudaStep> cuda_;

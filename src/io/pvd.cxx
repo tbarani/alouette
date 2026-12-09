@@ -7,18 +7,142 @@
  */
 #include "alouette/io/pvd.h"
 
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cmath>
+#include <filesystem>
 #include <ios>
+#include <sstream>
 #include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace alouette {
 
-PvdWriter::PvdWriter(const std::string& path) : out_(path) {
+namespace {
+
+struct PvdEntry {
+  double time{0.0};
+  std::string time_text;
+  std::string file;
+};
+
+std::string extract_attr(const std::string& tag, const std::string& key) {
+  const std::string needle = key + "=\"";
+  const std::size_t pos = tag.find(needle);
+  if (pos == std::string::npos) {
+    return {};
+  }
+  const std::size_t start = pos + needle.size();
+  const std::size_t end = tag.find('"', start);
+  if (end == std::string::npos) {
+    return {};
+  }
+  return tag.substr(start, end - start);
+}
+
+int parse_frame_suffix(const std::string& filename) {
+  const std::size_t slash = filename.find_last_of('/');
+  const std::string base =
+      (slash == std::string::npos) ? filename : filename.substr(slash + 1);
+  const std::size_t dot = base.find_last_of('.');
+  const std::string stem = (dot == std::string::npos) ? base : base.substr(0, dot);
+  const std::size_t under = stem.find_last_of('_');
+  if (under == std::string::npos || under + 1 >= stem.size()) {
+    return -1;
+  }
+  const std::string digits = stem.substr(under + 1);
+  for (unsigned char ch : digits) {
+    if (!std::isdigit(ch)) {
+      return -1;
+    }
+  }
+  int idx = -1;
+  const auto res =
+      std::from_chars(digits.data(), digits.data() + digits.size(), idx);
+  if (res.ec != std::errc{} || res.ptr != digits.data() + digits.size()) {
+    return -1;
+  }
+  return idx;
+}
+
+std::vector<PvdEntry> parse_existing_pvd(const std::string& path,
+                                         double restart_time) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    throw std::runtime_error("PvdWriter: cannot open existing file " + path);
+  }
+  std::ostringstream buf;
+  buf << in.rdbuf();
+  const std::string text = buf.str();
+
+  std::vector<PvdEntry> entries;
+  const bool filter_time = std::isfinite(restart_time);
+  std::size_t pos = 0;
+  while (true) {
+    const std::size_t start = text.find("<DataSet", pos);
+    if (start == std::string::npos) {
+      break;
+    }
+    const std::size_t end = text.find('>', start);
+    if (end == std::string::npos) {
+      throw std::runtime_error("PvdWriter: malformed <DataSet> tag in " + path);
+    }
+    const std::string tag = text.substr(start, end - start + 1);
+    const std::string ts = extract_attr(tag, "timestep");
+    const std::string file = extract_attr(tag, "file");
+    if (ts.empty() || file.empty()) {
+      throw std::runtime_error(
+          "PvdWriter: <DataSet> missing timestep or file in " + path);
+    }
+    double t = 0.0;
+    const auto res = std::from_chars(ts.data(), ts.data() + ts.size(), t);
+    if (res.ec != std::errc{} || res.ptr != ts.data() + ts.size() ||
+        !std::isfinite(t)) {
+      throw std::runtime_error("PvdWriter: invalid timestep '" + ts + "' in " +
+                               path);
+    }
+    if (!filter_time || t < restart_time) {
+      entries.push_back({t, ts, file});
+    }
+    pos = end + 1;
+  }
+  return entries;
+}
+
+}  // namespace
+
+PvdWriter::PvdWriter(const std::string& path, bool append, double restart_time) {
+  std::vector<PvdEntry> retained;
+  if (append) {
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) {
+      throw std::runtime_error("PvdWriter: cannot stat " + path + ": " +
+                               ec.message());
+    }
+    if (exists) {
+      retained = parse_existing_pvd(path, restart_time);
+    }
+  }
+
+  out_.open(path, std::ios::binary | std::ios::trunc);
   if (!out_) {
     throw std::runtime_error("PvdWriter: cannot open " + path);
   }
   out_ << "<?xml version=\"1.0\"?>\n";
   out_ << "<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">\n";
   out_ << "  <Collection>\n";
+  for (const PvdEntry& e : retained) {
+    out_ << "    <DataSet timestep=\"" << e.time_text << "\" file=\"" << e.file
+         << "\"/>\n";
+    ++count_;
+    const int parsed = parse_frame_suffix(e.file);
+    next_frame_ = std::max(next_frame_ + 1, parsed + 1);
+  }
   // Leave a complete (if empty) document on disk straight away.
   write_footer();
 }
@@ -40,6 +164,8 @@ void PvdWriter::append(double time, const std::string& vti_file) {
        << "\"/>\n";
   write_footer();
   ++count_;
+  const int parsed = parse_frame_suffix(vti_file);
+  next_frame_ = std::max(next_frame_ + 1, parsed + 1);
 }
 
 void PvdWriter::close() {

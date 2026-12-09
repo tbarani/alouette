@@ -11,12 +11,14 @@
 #include "../core/MpiComm.h"
 #include "alouette/io/pvti.h"
 #include "alouette/io/vti.h"
+#include "alouette/io/xdmf.h"
 
 #include <mpi.h>
 
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -79,10 +81,21 @@ OutputGrid output_grid(const core::BoundaryGrid& grid) {
 
 OutputSeries::OutputSeries(std::string directory, std::string label,
                            OutputGrid grid, void* mpi_comm)
+    : OutputSeries(std::move(directory), std::move(label), grid, mpi_comm,
+                   OutputFormat::VtiAscii, false,
+                   std::numeric_limits<double>::quiet_NaN()) {}
+
+OutputSeries::OutputSeries(std::string directory, std::string label,
+                           OutputGrid grid, void* mpi_comm,
+                           OutputFormat format, bool append,
+                           double restart_time)
     : directory_(std::move(directory)),
       label_(std::move(label)),
       grid_(grid),
-      mpi_comm_(mpi_comm) {
+      mpi_comm_(mpi_comm),
+      format_(format),
+      append_(append),
+      restart_time_(restart_time) {
   if (grid_.global_nx <= 0 || grid_.global_ny <= 0) {
     throw std::invalid_argument("OutputSeries: global extents must be positive");
   }
@@ -100,16 +113,6 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   MPI_Comm_rank(comm, &rank_);
   MPI_Comm_size(comm, &np_);
 
-  // Rank 0 creates the directory, then everyone proceeds: a barrier keeps a
-  // rank from trying to open its piece before the directory exists.
-  //
-  // F07 (the 2026-10-18 audit): the mkdir is rank-0-ONLY and its
-  // failure is filesystem-dependent, so it used to be rank-local -- rank 0
-  // threw while its peers walked straight into the barrier below and blocked
-  // (a bad --out at np > 1 is a user-reachable hang). The verdict is
-  // collected BEFORE the barrier: rank 0 records its message, every rank
-  // calls the same check, and when anyone failed ALL of them throw the
-  // identical `std::runtime_error` carrying rank 0's `"rank 0: ..."` message.
   bool local_ok = true;
   std::string local_message;
   if (rank_ == 0) {
@@ -129,21 +132,36 @@ OutputSeries::OutputSeries(std::string directory, std::string label,
   }
   MPI_Barrier(comm);
 
-  bool pvd_ok = true;
-  std::string pvd_message;
+  bool collector_ok = true;
+  std::string collector_message;
   if (rank_ == 0) {
     try {
-      pvd_ = std::make_unique<PvdWriter>(collector_path());
+      if (format_ == OutputFormat::Hdf5Xdmf) {
+        xdmf_ = std::make_unique<XdmfWriter>(collector_path(), grid_, append_,
+                                             restart_time_);
+        if (append_) {
+          frame_ = xdmf_->next_frame_index();
+        }
+      } else {
+        pvd_ = std::make_unique<PvdWriter>(collector_path(), append_,
+                                           restart_time_);
+        if (append_) {
+          frame_ = pvd_->next_frame_index();
+        }
+      }
     } catch (const std::exception& e) {
-      pvd_ok = false;
-      pvd_message = e.what();
+      collector_ok = false;
+      collector_message = e.what();
     }
   }
-  const std::string pvd_failure =
-      core::collective_failure(pvd_ok, pvd_message,
+  const std::string collector_failure =
+      core::collective_failure(collector_ok, collector_message,
                                core::from_mpi_comm(comm));
-  if (!pvd_failure.empty()) {
-    throw std::runtime_error(pvd_failure);
+  if (!collector_failure.empty()) {
+    throw std::runtime_error(collector_failure);
+  }
+  if (append_) {
+    MPI_Bcast(&frame_, 1, MPI_INT, 0, comm);
   }
 }
 
@@ -318,10 +336,14 @@ OutputSeries& OutputSeries::add_derived(const std::string& name,
 }
 
 std::string OutputSeries::collector_path() const {
-  return directory_ + "/" + label_ + ".pvd";
+  return directory_ + "/" + label_ +
+         (format_ == OutputFormat::Hdf5Xdmf ? ".xmf" : ".pvd");
 }
 
 std::string OutputSeries::frame_path(int frame) const {
+  if (format_ == OutputFormat::Hdf5Xdmf) {
+    return directory_ + "/" + frame_stem(label_, frame) + ".h5";
+  }
   return directory_ + "/" + frame_stem(label_, frame) +
          (np_ == 1 ? ".vti" : ".pvti");
 }
@@ -384,22 +406,37 @@ void OutputSeries::write(double time) {
 
   const std::string stem = frame_stem(label_, frame_);
 
-  if (np_ == 1) {
-    write_vti_slab_arrays(directory_ + "/" + stem + ".vti", fields_,
-                          grid_.global_nx, grid_.global_ny, grid_.global_nz,
-                          grid_.local_x0, grid_.local_y0, grid_.local_z0,
-                          grid_.origin_x, grid_.origin_y, grid_.origin_z,
-                          grid_.dx(), grid_.dy(), grid_.dz());
+  if (format_ == OutputFormat::Hdf5Xdmf) {
+    const std::string h5_name = stem + ".h5";
+    write_hdf5_snapshot(directory_ + "/" + h5_name, grid_, mpi_comm_, fields_);
+    if (rank_ == 0) {
+      std::vector<std::string> names;
+      names.reserve(fields_.size());
+      for (const NamedField& f : fields_) {
+        names.push_back(f.name);
+      }
+      xdmf_->append(time, h5_name, names);
+    }
   } else {
-    write_pvti_mosaic(directory_ + "/" + stem + ".pvti", stem, fields_,
-                      grid_.global_nx, grid_.global_ny, grid_.global_nz,
-                      grid_.local_x0, grid_.local_y0, grid_.local_z0,
-                      grid_.origin_x, grid_.origin_y, grid_.origin_z,
-                      grid_.dx(), grid_.dy(), grid_.dz(), mpi_comm_);
-  }
-
-  if (rank_ == 0) {
-    pvd_->append(time, stem + (np_ == 1 ? ".vti" : ".pvti"));
+    const VtiEncoding enc = (format_ == OutputFormat::VtiBinary)
+                                ? VtiEncoding::Binary
+                                : VtiEncoding::Ascii;
+    if (np_ == 1) {
+      write_vti_slab_arrays(directory_ + "/" + stem + ".vti", fields_,
+                            grid_.global_nx, grid_.global_ny, grid_.global_nz,
+                            grid_.local_x0, grid_.local_y0, grid_.local_z0,
+                            grid_.origin_x, grid_.origin_y, grid_.origin_z,
+                            grid_.dx(), grid_.dy(), grid_.dz(), enc);
+    } else {
+      write_pvti_mosaic(directory_ + "/" + stem + ".pvti", stem, fields_,
+                        grid_.global_nx, grid_.global_ny, grid_.global_nz,
+                        grid_.local_x0, grid_.local_y0, grid_.local_z0,
+                        grid_.origin_x, grid_.origin_y, grid_.origin_z,
+                        grid_.dx(), grid_.dy(), grid_.dz(), mpi_comm_, enc);
+    }
+    if (rank_ == 0) {
+      pvd_->append(time, stem + (np_ == 1 ? ".vti" : ".pvti"));
+    }
   }
   ++frame_;
 }

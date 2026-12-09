@@ -10,6 +10,7 @@
 
 #include "alouette/core/Field.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -17,6 +18,51 @@
 
 namespace alouette {
 namespace voxel {
+
+/**
+ * \brief Scalar element type supported by VTK-legacy voxel structures.
+ */
+enum class VoxelScalarType {
+  Uint16,  ///< `unsigned_short` phase or grain identifiers.
+  Float,   ///< `float` real-valued scalar, widened to double.
+  Double   ///< `double` real-valued scalar.
+};
+
+/**
+ * \brief Parsed header metadata for a VTK-legacy STRUCTURED_POINTS voxel file.
+ */
+struct VoxelHeader {
+  int nx{0};          ///< Global voxel count along x.
+  int ny{0};          ///< Global voxel count along y.
+  int nz{0};          ///< Global voxel count along z (1 for 2D).
+  double dx{0.0};     ///< Voxel pitch along x (positive and finite).
+  double dy{0.0};     ///< Voxel pitch along y (positive and finite).
+  double dz{0.0};     ///< Voxel pitch along z (positive and finite).
+  std::string scalar_name;  ///< SCALARS dataset name.
+  bool integral{true};      ///< True for unsigned_short; false for float/double.
+  bool binary{true};        ///< True for BINARY payload; false for ASCII.
+  VoxelScalarType scalar_type{VoxelScalarType::Uint16};  ///< Exact payload dtype.
+  std::size_t data_offset{0};  ///< Byte offset where payload begins after LOOKUP_TABLE.
+};
+
+/**
+ * \brief One rank's local box of a VTK-legacy voxel structure.
+ */
+struct VoxelSlab {
+  VoxelHeader header;                   ///< Global structure header.
+  std::array<int, 3> origin{0, 0, 0};   ///< Global (ox, oy, oz) of local (0, 0, 0).
+  std::array<int, 3> extents{0, 0, 0};  ///< Local (lnx, lny, lnz) slab extents.
+  std::vector<std::uint16_t> ids;       ///< Local id payload (x-fastest) when header.integral.
+  std::vector<double> values;           ///< Local real payload (x-fastest) when !header.integral.
+
+  /**
+   * \brief Local voxel count of this slab.
+   * \return Size of the populated payload vector.
+   */
+  std::size_t voxel_count() const {
+    return header.integral ? ids.size() : values.size();
+  }
+};
 
 /**
  * \brief A voxelized structure read from a VTK-legacy file.
@@ -204,6 +250,56 @@ void fill_local(const VoxelStructure& s, const PhaseMap& m, int ox, int oy,
  */
 void fill_local(const VoxelStructure& s, int ox, int oy, int oz,
                 Field<double>& out);
+
+/**
+ * \brief Collectively read only this rank's local box from a VTK-legacy voxel file.
+ *
+ * Rank 0 reads and validates the VTK-legacy header and broadcasts metadata to
+ * all ranks. For BINARY files, every rank collectively opens the file with
+ * MPI-IO (`MPI_Type_create_subarray` in C-order `(nz, ny, nx)`) and reads only
+ * its `[origin, origin + local_extents)` box before byte-swapping locally. For
+ * ASCII files, rank 0 streams one z-plane at a time (`O(nx * ny)` memory) and
+ * scatters local slab slices without replicating the global `O(N^3)` array.
+ *
+ * COLLECTIVE over `mpi_comm`.
+ *
+ * \param path          Path to the `.vtk` legacy STRUCTURED_POINTS file.
+ * \param mpi_comm      Opaque communicator (see `Runtime::mpi_comm`), or nullptr.
+ * \param origin        Global `(ox, oy, oz)` start index of this rank's box.
+ * \param local_extents Local `(lnx, lny, lnz)` voxel counts of this rank's box.
+ * \return Local slab containing header, box coordinates, and local payload.
+ * \throws std::invalid_argument If `origin` is negative, `local_extents` is not
+ *         positive, or any rank's box exceeds the global voxel grid.
+ * \throws std::runtime_error If the file cannot be opened, its header or payload
+ *         is malformed/truncated, or MPI-IO fails.
+ */
+VoxelSlab read_structure_parallel(const std::string& path, void* mpi_comm,
+                                  const std::array<int, 3>& origin,
+                                  const std::array<int, 3>& local_extents);
+
+/**
+ * \brief Fill a Host Field from an integral local `VoxelSlab` through `map`.
+ *
+ * \param slab Integral local slab read by `read_structure_parallel`.
+ * \param map  Phase map covering every phase id in `slab`.
+ * \param out  Destination Host field whose `shape3()` matches `slab.extents`.
+ * \throws std::invalid_argument If `slab` is not integral, `out` is not Host
+ *         or mismatches `slab.extents`, or the payload length is corrupt.
+ * \throws std::out_of_range If an id in `slab` is not covered by `map`.
+ */
+void fill_local_slab(const VoxelSlab& slab, const PhaseMap& map,
+                     Field<double>& out);
+
+/**
+ * \brief Fill a Host Field from a real-valued local `VoxelSlab` 1:1.
+ *
+ * \param slab Real-valued local slab read by `read_structure_parallel`.
+ * \param out  Destination Host field whose `shape3()` matches `slab.extents`.
+ * \throws std::invalid_argument If `slab` is integral, `out` is not Host or
+ *         mismatches `slab.extents`, the payload length is corrupt, or a value
+ *         is non-finite or non-positive.
+ */
+void fill_local_slab(const VoxelSlab& slab, Field<double>& out);
 
 }  // namespace voxel
 }  // namespace alouette

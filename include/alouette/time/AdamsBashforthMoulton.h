@@ -153,23 +153,36 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
   int corrector_steps() const { return corr_steps_; }
 
   /**
-   * \brief Record ABM orders and explicitly identify its omitted history.
+   * \brief Record ABM orders and multistep history availability.
    *
-   * The history is Nhat at previous steps, and Nhat = P_a * FFT(n_a) with
-   * P_a = -M k^2 for a conserved field -- which vanishes at k = 0 and is
-   * therefore not invertible, so the history cannot be recovered from a stored
-   * state. A restarted run re-initialises the multistep scheme: AB1 on the
-   * first step, then ramping up to the requested order. That is a property of
-   * the scheme, not a defect of the checkpoint, and it is why a restart of an
-   * order>1 ABM run is close to -- but not bit-identical to -- the
-   * uninterrupted run (measured deviation 1.44e-04).
-   *
-   * The inherited load_checkpoint(path) refuses because history is not saved.
-   * Pass CheckpointRestartOptions with allow_history_reset=true to acknowledge
-   * an AB1 restart rather than an exact multistep continuation.
-   * \return Version-one numerical configuration with omitted_reset_required history.
+   * When active history slots exist (`hist_len_ > 0`), `history` is recorded
+   * as `"saved"` so checkpoints serialize the real-space history slots and
+   * strict restart restores exact multistep continuation without requiring
+   * `allow_history_reset = true`. When no history has accumulated yet,
+   * `history` is `"omitted_reset_required"`.
+   * \return Version-one numerical configuration with history status.
    */
   CheckpointIntegration integration_metadata() const override;
+
+  /**
+   * \brief Inverse-transform active `hist_[a][s]` slots into Host real fields.
+   *
+   * Non-mutating on `hist_`: stages through a scratch buffer on Host so FFTW's
+   * c2r planner cannot overwrite live history, and downloads from device on CUDA.
+   *
+   * \return Staged history payload (empty when `hist_len_ == 0`).
+   */
+  CheckpointHistoryPayload stage_checkpoint_history() const override;
+
+  /**
+   * \brief Validate and forward-transform staged real-space slots back into `hist_`.
+   *
+   * \param payload Host-staged history slots read from a checkpoint.
+   * \throws std::invalid_argument If `hist_len`, `last_h`, slot count, residency,
+   *         or field shapes are invalid.
+   * \throws std::runtime_error If any restored slot contains non-finite values.
+   */
+  void restore_checkpoint_history(const CheckpointHistoryPayload& payload) override;
 
  protected:
   /** \brief Drop history only after a successful explicitly permitted restart. */

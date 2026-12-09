@@ -15,6 +15,14 @@
 namespace alouette {
 
 /**
+ * \brief Payload encoding for ParaView .vti DataArrays.
+ */
+enum class VtiEncoding {
+  Ascii,   ///< Plain inline ASCII text (default; diff-able and byte-stable).
+  Binary   ///< Inline base64-encoded little-endian Float64 with UInt64 byte length.
+};
+
+/**
  * \brief One labelled real field inside a snapshot.
  *
  * `data` is NON-OWNING: the Field must outlive the write call. A pointer (not
@@ -38,6 +46,7 @@ struct NamedField {
  * \param origin_y   Physical coordinate of global index 0 along y.
  * \param dx         Spacing along x.
  * \param dy         Spacing along y.
+ * \param encoding   Payload encoding (VtiEncoding::Ascii by default).
  * \throws std::invalid_argument If the field is empty, its extent along an
  *         axis is not positive, or the global extents derived from it are not
  *         positive (see write_vti_slab_arrays).
@@ -45,7 +54,8 @@ struct NamedField {
  */
 void write_vti_2d(const std::string& path, const std::string& array_name,
                   const Field<double>& field, double origin_x,
-                  double origin_y, double dx, double dy);
+                  double origin_y, double dx, double dy,
+                  VtiEncoding encoding = VtiEncoding::Ascii);
 
 /**
  * \brief Slab-aware single-array 2D form (kept for the M2 pencil tests).
@@ -61,6 +71,7 @@ void write_vti_2d(const std::string& path, const std::string& array_name,
  * \param origin_y   Physical coordinate of global index 0 along y.
  * \param dx         Spacing along x.
  * \param dy         Spacing along y.
+ * \param encoding   Payload encoding (VtiEncoding::Ascii by default).
  * \throws std::invalid_argument If a global extent is not positive, the field
  *         is empty, or the slab leaves the global grid.
  * \throws std::runtime_error If the file cannot be opened or the write fails.
@@ -68,7 +79,8 @@ void write_vti_2d(const std::string& path, const std::string& array_name,
 void write_vti_2d_slab(const std::string& path, const std::string& array_name,
                        const Field<double>& field, int global_nx, int global_ny,
                        int slab_x0, int slab_y0, double origin_x,
-                       double origin_y, double dx, double dy);
+                       double origin_y, double dx, double dy,
+                       VtiEncoding encoding = VtiEncoding::Ascii);
 
 /**
  * \brief Slab-aware single-array 2D multi-array form (kept for compatibility).
@@ -86,6 +98,7 @@ void write_vti_2d_slab(const std::string& path, const std::string& array_name,
  * \param origin_y   Physical coordinate of global index 0 along y.
  * \param dx         Spacing along x.
  * \param dy         Spacing along y.
+ * \param encoding   Payload encoding (VtiEncoding::Ascii by default).
  * \throws std::invalid_argument If a global extent is not positive, the field
  *         list is empty, a field pointer is null, the extents differ, or the
  *         slab leaves the global grid.
@@ -95,7 +108,8 @@ void write_vti_2d_slab_arrays(const std::string& path,
                               const std::vector<NamedField>& fields,
                               int global_nx, int global_ny, int slab_x0,
                               int slab_y0, double origin_x, double origin_y,
-                              double dx, double dy);
+                              double dx, double dy,
+                              VtiEncoding encoding = VtiEncoding::Ascii);
 
 /**
  * \brief General (3D) slab-aware multi-array writer.
@@ -106,8 +120,8 @@ void write_vti_2d_slab_arrays(const std::string& path,
  *     local (0, 0, 0), and each field's own extents give the slab size;
  *   * every field must have the same extents.
  *
- * The payload is emitted as inline ASCII at full precision (see the header
- * above for the measured reason appended forms cannot be used here).
+ * The payload is emitted as inline ASCII (default) or inline single-line
+ * base64 binary (`header_type="UInt64"`).
  *
  * \param path       Destination .vti file.
  * \param fields     The arrays to write, all sharing one slab shape.
@@ -123,6 +137,7 @@ void write_vti_2d_slab_arrays(const std::string& path,
  * \param dx         Spacing along x.
  * \param dy         Spacing along y.
  * \param dz         Spacing along z.
+ * \param encoding   Payload encoding (VtiEncoding::Ascii by default).
  * \throws std::invalid_argument If a global extent is not positive, the field
  *         list is empty, a field pointer is null, the extents differ, or the
  *         slab leaves the global grid.
@@ -133,6 +148,7 @@ void write_vti_slab_arrays(const std::string& path,
                            int global_ny, int global_nz, int slab_x0,
                            int slab_y0, int slab_z0, double origin_x,
                            double origin_y, double origin_z, double dx,
-                           double dy, double dz);
+                           double dy, double dz,
+                           VtiEncoding encoding = VtiEncoding::Ascii);
 
 }  // namespace alouette

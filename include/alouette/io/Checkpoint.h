@@ -51,6 +51,8 @@ struct CheckpointInfo {
   bool timestep_changed{false};  ///< Known stored dt/substeps differ from caller values.
   bool history_reset{false};  ///< Caller must reset omitted multistep history.
   bool integration_unverified{false};  ///< No stored integration metadata to compare.
+  int abm_hist_len{0};  ///< Number of saved ABM history slots in the file (0 when absent).
+  double abm_last_h{-1.0};  ///< Substep size shared by saved ABM history slots (-1 when absent).
 };
 
 /**
