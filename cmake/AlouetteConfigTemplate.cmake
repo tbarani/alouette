@@ -6,6 +6,18 @@ include(CMakeFindDependencyMacro)
 
 find_dependency(Kokkos 4)
 find_dependency(Heffte 2.4)
+
+# CMake ships no FindFFTW3 module: ours is installed beside this file, and
+# find_dependency searches CMAKE_MODULE_PATH, so lend it this directory for the
+# call and restore the caller's path afterwards. The order matters -- Heffte is
+# found first so FindFFTW3 can prefer the FFT stack heFFTe already loaded and
+# refuse a second libfftw3 in the process.
+set(_alouette_saved_module_path "${CMAKE_MODULE_PATH}")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
+find_dependency(FFTW3)
+set(CMAKE_MODULE_PATH "${_alouette_saved_module_path}")
+unset(_alouette_saved_module_path)
+
 find_dependency(MPI)
 find_dependency(nlohmann_json 3)
 set(HDF5_PREFER_PARALLEL TRUE)

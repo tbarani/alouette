@@ -85,10 +85,12 @@ target_link_libraries(alouette_core
     # CMakeLists: heFFTe's linkage is not a public-transitive promise.
     # PRIVATE because fftw3.h stays out of the public headers entirely --
     # RealTransform.h carries an opaque pimpl, exactly like Field.h.
-    # Link the resolved library path directly rather than the non-exported
-    # alouette_fftw3 target so install(EXPORT AlouetteTargets ...) succeeds for
-    # both static and shared builds.
-    "${FFTW3_LIBRARY}"
+    # The imported target from cmake/FindFFTW3.cmake, never an absolute path: a
+    # static build carries this into INTERFACE_LINK_LIBRARIES as
+    # $<LINK_ONLY:FFTW3::FFTW3>, so the installed export names a target that
+    # AlouetteConfig.cmake re-creates with find_dependency(FFTW3) instead of
+    # baking the build host's spack view.
+    FFTW3::FFTW3
     # zlib, for the PNG reader (io/png.cxx): the deflate primitive the PNG
     # spec mandates -- NOT an image library. Measured: libhdf5.so's
     # DT_NEEDED already loads libz.so.1, so no new library enters the
