@@ -111,7 +111,9 @@ struct DeviceStorage {
       Kokkos::View<Native*, Kokkos::HostSpace> mirror(
           Kokkos::view_alloc(Kokkos::WithoutInitializing, "field_d2h_mirror"), n);
       Kokkos::deep_copy(mirror, device);
-      std::memcpy(dest, mirror.data(), n * sizeof(Native));
+      for (std::size_t i = 0; i < n; ++i) {
+        dest[i] = T(mirror(i).real(), mirror(i).imag());
+      }
     }
     g_d2h.record(n * sizeof(Native));
   }
@@ -124,7 +126,9 @@ struct DeviceStorage {
     } else {
       Kokkos::View<Native*, Kokkos::HostSpace> mirror(
           Kokkos::view_alloc(Kokkos::WithoutInitializing, "field_h2d_mirror"), n);
-      std::memcpy(mirror.data(), src, n * sizeof(Native));
+      for (std::size_t i = 0; i < n; ++i) {
+        mirror(i) = Native(src[i].real(), src[i].imag());
+      }
       Kokkos::deep_copy(device, mirror);
     }
     g_h2d.record(n * sizeof(Native));
@@ -243,6 +247,7 @@ void check_extents(int Nx, int Ny, int Nz) {
 
 }  // namespace detail
 
+/// \cond INTERNAL
 template <>
 void detail::FieldAccess::check<detail::HostExec>(const Field<double>& field) {
   field.check_host_accessible();
@@ -340,6 +345,7 @@ void detail::FieldOps::device_written(Field<std::complex<double>>& field) noexce
   FieldAccess::mark_written<DeviceExec>(field);
 }
 #endif
+/// \endcond
 
 FieldTransfers field_transfers() noexcept {
 #ifdef ALOUETTE_HAVE_GPU

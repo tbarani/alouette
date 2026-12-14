@@ -6,7 +6,7 @@
  * \author Tommaso Barani
  */
 #include "../src/thermal/CudaBoundaryConduction.h"
-#include "../src/fft/CudaRealTransform.h"
+#include "../src/fft/FieldRealTransform.h"
 #include "../src/core/CudaFlexibleGmres.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
@@ -28,7 +28,7 @@ using namespace alouette;
 using core::BoundaryGrid;
 using detail::CudaBoundaryConduction;
 using detail::CudaBoundaryStencil;
-using detail::CudaRealTransform;
+using detail::FieldRealTransform;
 using fft::RealBasis;
 using thermal::BoundaryData;
 using thermal::FaceKind;
@@ -158,7 +158,8 @@ void transform_case(const BoundaryGrid& g, RealBasis bx, RealBasis by) {
   Field<double> du("input rows CUDA", nx, ly, 1, FieldResidency::Cuda);
   Field<double> result("output rows CUDA", nx, ly, 1, FieldResidency::Cuda);
   Field<double> coeff("coeff CUDA", lx, ny, 1, FieldResidency::Cuda);
-  CudaRealTransform transform(g, bx, by);
+  FieldRealTransform transform(g, bx, by, alouette::ExecutionKind::Device,
+                               alouette::DeviceTransport::Staged);
   // Independently sum the tensor-product basis against a nonsymmetric field.
   // The two axes have distinct extents in most cases; the global mode offset
   // puts this test's coefficients beyond the first rank's columns.

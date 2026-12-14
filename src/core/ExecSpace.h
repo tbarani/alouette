@@ -59,6 +59,7 @@ inline constexpr bool is_device_exec_v = !std::is_same_v<Exec, HostExec>;
 /// \brief Tag passed to generic lambdas in dispatch_exec().
 template <class Exec>
 struct ExecTag {
+  /// Execution space represented by this tag.
   using type = Exec;
 };
 

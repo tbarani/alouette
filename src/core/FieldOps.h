@@ -15,7 +15,6 @@
 #include <Kokkos_Core.hpp>
 #include <cufft.h>
 
-namespace alouette { class CudaFft; }
 namespace alouette::homogenization::thermal { class GreenOperator; class ThermalCell; }
 namespace alouette::homogenization::mechanics { class GreenOperator; class MechanicsCell; class IsotropicLaw; }
 namespace alouette::homogenization::composite { class PhaseFieldMap; class LaminateLaw; }
@@ -90,9 +89,8 @@ class FieldOps {
 
 #ifdef ALOUETTE_HAVE_GPU
  private:
-  // Legacy CUDA bridge for subsystems not yet collapsed in Phase 4 (Slices 2-6).
+  // Legacy CUDA bridge for subsystems not yet collapsed in Phase 4 (Slices 3-6).
   // New/unified code uses FieldAccess.h directly.
-  friend class ::alouette::CudaFft;
   friend class ::alouette::homogenization::thermal::GreenOperator;
   friend class ::alouette::homogenization::thermal::ThermalCell;
   friend class ::alouette::homogenization::mechanics::GreenOperator;
@@ -107,7 +105,6 @@ class FieldOps {
   friend class CudaStep;
   friend class CudaBoundaryStencil;
   friend class CudaBoundaryConduction;
-  friend class CudaRealTransform;
   friend class CudaFlexibleGmres;
   friend class CudaJointPoreOperator;
   friend class CudaBoundaryPore;

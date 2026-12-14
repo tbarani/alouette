@@ -7,7 +7,9 @@ add_library(alouette_core
   core/BuildInfo.cxx
   core/Field.cxx
   core/FieldOps.cxx
-  fft/CudaFft.cxx
+  fft/FieldFft.cxx
+  fft/BatchedR2C.cxx
+  fft/FieldRealTransform.cxx
   core/SpectralGrid.cxx
   core/Anderson.cxx
   core/FlexibleGmres.cxx
@@ -159,7 +161,6 @@ if(ALOUETTE_HAVE_GPU)
                                        models/CudaThermalPhaseField.cxx
                                        models/CudaFissionGas.cxx
                                        models/CudaPoreMigration.cxx
-                                       fft/CudaRealTransform.cxx
                                        time/CudaJointPoreOperator.cxx
                                        time/CudaBoundaryPore.cxx
                                        thermal/CudaBoundaryStencil.cxx

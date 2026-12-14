@@ -8,7 +8,7 @@
 #include "CudaJointPoreOperator.h"
 #include "../core/CudaPhysicalRows.h"
 #include "../core/FieldOps.h"
-#include "../fft/CudaRealTransform.h"
+#include "../fft/FieldRealTransform.h"
 #include "../models/CudaPoreConstitutive.h"
 #include "alouette/core/Collective.h"
 #include "../core/MpiComm.h"
@@ -309,7 +309,9 @@ struct CudaJointPoreOperator::Impl {
         f_owned("joint accepted phase", n), psi_owned("joint accepted potential", n),
         T_owned("joint accepted temperature", n), Th_owned("joint temperature history", n) {
     if (p.schur_pc == time::SchurPreconditioner::Spectral)
-      spectral = std::make_unique<CudaRealTransform>(grid, fft::RealBasis::CosineII, fft::RealBasis::SineII);
+      spectral = std::make_unique<FieldRealTransform>(
+          grid, fft::RealBasis::CosineII, fft::RealBasis::SineII,
+          ExecutionKind::Device, DeviceTransport::Staged);
   }
   View halo() const { return View("joint exchange rows", 2 * std::size_t(grid.nx())); }
   Field<double> slab() const {
@@ -373,7 +375,7 @@ struct CudaJointPoreOperator::Impl {
   View hp, hq, hm, hdm, hfrozen, hpsi, hinc;
   Field<double> b, r, z, x, dir, ap;
   View f_owned, psi_owned, T_owned, Th_owned;
-  std::unique_ptr<CudaRealTransform> spectral;
+  std::unique_ptr<FieldRealTransform> spectral;
   time::JointPoreStats stats;
   bool begun = false, linearized = false;
 };

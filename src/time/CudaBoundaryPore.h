@@ -9,7 +9,7 @@
 
 #include "CudaJointPoreOperator.h"
 #include "../core/CudaFlexibleGmres.h"
-#include "../fft/CudaRealTransform.h"
+#include "../fft/FieldRealTransform.h"
 #include "../thermal/CudaBoundaryConduction.h"
 
 namespace alouette::detail {
@@ -44,7 +44,7 @@ class CudaBoundaryPore {
   static void check_accepted(const time::BoundaryPoreSolver& solver);
   CudaJointPoreOperator op_;
   CudaFlexibleGmres gmres_;
-  CudaRealTransform transform_;
+  FieldRealTransform transform_;
   Field<double> increment_, residual_, rhs_, correction_, trial_, trial_residual_;
   Field<double> phi_, psi_, temperature_, rho_, k_, latent_;
   CudaBoundaryConduction heat_;
