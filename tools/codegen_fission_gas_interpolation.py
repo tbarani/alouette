@@ -334,33 +334,44 @@ def generate(device=False):
         'cg_helmholtz_gas': 'gas_state.helmholtz',
         'cg_helmholtz_vacancy': 'vacancy_state.helmholtz',
     }
+    def _render_pair(is_device):
+        m = dict(mapping)
+        if is_device:
+            m['cg_barrier_partial'] = 'dbarrier_local[k]'
+            m['cg_switching_partial'] = 'h_local[k]'
+            b_tpl = DEVICE_INTERPOLATION_BODY
+            c_tpl = DEVICE_COMPOSITE_BODY
+        else:
+            b_tpl = INTERPOLATION_BODY
+            c_tpl = COMPOSITE_BODY
+        b = b_tpl
+        for name, text in (('H', h_expr), ('H_BUBBLE', h_bubble),
+                           ('H_OTHER', h_other), ('SINGLE', single),
+                           ('SINGLE_D', single_d), ('PAIR', pair),
+                           ('PAIR_DX', pair_dx), ('PAIR_DY', pair_dy)):
+            b = b.replace('@' + name + '@', cxx(text, m))
+        c = c_tpl
+        for name, text in (('FORCE', force), ('OMEGA_DENSITY', omega_density),
+                           ('HELMHOLTZ_DENSITY', helmholtz_density)):
+            c = c.replace('@' + name + '@', cxx(text, m))
+        return b, c
+
     if device:
-        # The device kernels compute into local scratch and commit only on
-        # success, so the caller's buffers are untouched by a refusal. The
-        # emitted expressions are the SAME text: only the two scratch names
-        # differ.
-        mapping = dict(mapping)
-        mapping['cg_barrier_partial'] = 'dbarrier_local[k]'
-        mapping['cg_switching_partial'] = 'h_local[k]'
-        body_template = DEVICE_INTERPOLATION_BODY
-        composite_template = DEVICE_COMPOSITE_BODY
-        header = DEVICE_HEADER
-    else:
-        body_template = INTERPOLATION_BODY
-        composite_template = COMPOSITE_BODY
-        header = HEADER
-    body = body_template
-    for name, text in (('H', h_expr), ('H_BUBBLE', h_bubble),
-                       ('H_OTHER', h_other), ('SINGLE', single),
-                       ('SINGLE_D', single_d), ('PAIR', pair),
-                       ('PAIR_DX', pair_dx), ('PAIR_DY', pair_dy)):
-        body = body.replace('@' + name + '@', cxx(text, mapping))
-    composite = composite_template
-    for name, text in (('FORCE', force), ('OMEGA_DENSITY', omega_density),
-                       ('HELMHOLTZ_DENSITY', helmholtz_density)):
-        composite = composite.replace('@' + name + '@', cxx(text, mapping))
-    return header.replace('@INTERPOLATION@', body).replace('@COMPOSITE@',
-                                                            composite)
+        body, composite = _render_pair(True)
+        return DEVICE_HEADER.replace('@INTERPOLATION@', body).replace('@COMPOSITE@', composite)
+    body, composite = _render_pair(False)
+    dev_body, dev_composite = _render_pair(True)
+    host_text = HEADER.replace('@INTERPOLATION@', body).replace('@COMPOSITE@', composite)
+    dev_section = DEVICE_HEADER.split('namespace alouette::fission_gas::device {', 1)[1]
+    dev_block = (
+        '\n#ifdef ALOUETTE_HAVE_GPU\n'
+        '#include <Kokkos_Core.hpp>\n'
+        '#include <Kokkos_MathematicalFunctions.hpp>\n\n'
+        'namespace alouette::fission_gas::device {'
+        + dev_section
+        + '#endif\n'
+    ).replace('@INTERPOLATION@', dev_body).replace('@COMPOSITE@', dev_composite)
+    return host_text + dev_block
 
 
 INTERPOLATION_BODY = r'''  if (count < 2)

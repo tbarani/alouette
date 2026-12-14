@@ -112,8 +112,11 @@ def generate(device=False):
                      (s, expand_powers(sp.ccode(e)))
                      for s, e in temporaries)
     result = ',\n    '.join(expand_powers(sp.ccode(e)) for e in values)
-    template = DEVICE_HEADER if device else HEADER
-    return template.replace('@BODY@', body).replace('@RESULT@', result)
+    if device:
+        return DEVICE_HEADER.replace('@BODY@', body).replace('@RESULT@', result)
+    host_text = HEADER.replace('@BODY@', body).replace('@RESULT@', result)
+    device_section = DEVICE_SECTION.replace('@BODY@', body).replace('@RESULT@', result)
+    return host_text + '\n' + device_section
 
 
 HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
@@ -182,6 +185,47 @@ inline SpeciesState evaluate_species(double h, double c, double va, double km,
   return state;
 }
 }  // namespace alouette::fission_gas
+'''
+
+DEVICE_SECTION = r'''#ifdef ALOUETTE_HAVE_GPU
+#include <Kokkos_Core.hpp>
+#include <Kokkos_MathematicalFunctions.hpp>
+
+namespace alouette::fission_gas::device {
+/**
+ * \brief Recover the species state without throwing or mutating output on refusal.
+ * \param h Bubble weight in [0,1].
+ * \param c Total species site fraction.
+ * \param va Reference atomic volume.
+ * \param km Matrix curvature.
+ * \param kb Bubble curvature.
+ * \param cm Matrix equilibrium fraction.
+ * \param cb Bubble equilibrium fraction.
+ * \param out Recovered state on success.
+ * \return Whether inputs and computed quantities are admissible.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_species(
+    double h, double c, double va, double km, double kb, double cm, double cb,
+    SpeciesState& out) {
+  const double inputs[]{h, c, va, km, kb, cm, cb};
+  for (double value : inputs)
+    if (!Kokkos::isfinite(value)) return false;
+  if (h < 0 || h > 1 || va <= 0 || km <= 0 || kb <= 0) return false;
+@BODY@
+  const SpeciesState state{
+    @RESULT@
+  };
+  const double results[]{state.mu, state.chi, state.matrix_c, state.bubble_c,
+                         state.matrix_omega, state.bubble_omega, state.helmholtz,
+                         state.mu_c, state.mu_h};
+  for (double value : results)
+    if (!Kokkos::isfinite(value)) return false;
+  if (state.chi <= 0 || state.mu_c <= 0) return false;
+  out = state;
+  return true;
+}
+}  // namespace alouette::fission_gas::device
+#endif
 '''
 
 DEVICE_HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later

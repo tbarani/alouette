@@ -77,10 +77,6 @@ function(alouette_codegen_free_energy target json_path)
   set(out_h "${out_dir}/free_energy_${json_name}.h")
   set(out_cxx "${out_dir}/free_energy_${json_name}.cxx")
   set(outputs "${out_h}" "${out_cxx}")
-  if(ALOUETTE_HAVE_GPU)
-    list(APPEND outputs "${out_dir}/cuda_free_energy_${json_name}.cxx")
-    set(cuda_flag --cuda)
-  endif()
 
   # The real generated files are the OUTPUT. Listing the header as well as the
   # .cxx gives CMake a complete dependency graph (and lets consumers depend on
@@ -89,7 +85,7 @@ function(alouette_codegen_free_energy target json_path)
     OUTPUT ${outputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
     COMMAND "${ALOUETTE_CODEGEN_PYTHON}" "${ALOUETTE_CODEGEN_SCRIPT}"
-            "${json_path}" "${out_dir}" ${cuda_flag}
+            "${json_path}" "${out_dir}"
     DEPENDS "${json_path}" "${ALOUETTE_CODEGEN_SCRIPT}"
     COMMENT "codegen free energy: ${json_name}"
     VERBATIM)

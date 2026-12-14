@@ -98,10 +98,6 @@ class FieldOps {
   friend class ::alouette::homogenization::mechanics::IsotropicLaw;
   friend class ::alouette::homogenization::composite::PhaseFieldMap;
   friend class ::alouette::homogenization::composite::LaminateLaw;
-  friend struct CudaThermodynamics;
-  friend struct ThermalHooks;
-  friend struct FissionHooks;
-  friend struct PoreHooks;
   friend class CudaStep;
   friend class CudaBoundaryStencil;
   friend class CudaBoundaryConduction;

@@ -46,10 +46,7 @@ set(ALOUETTE_TEST_REGISTRY_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(ALOUETTE_TEST_REGISTRY_H "${ALOUETTE_TEST_REGISTRY_DIR}/test_free_energy_registry.h")
 set(ALOUETTE_TEST_REGISTRY_CXX "${ALOUETTE_TEST_REGISTRY_DIR}/test_free_energy_registry.cxx")
 set(test_registry_outputs "${ALOUETTE_TEST_REGISTRY_H}" "${ALOUETTE_TEST_REGISTRY_CXX}")
-set(test_registry_cuda_flag "")
 if(ALOUETTE_HAVE_GPU)
-  list(APPEND test_registry_outputs "${ALOUETTE_TEST_REGISTRY_DIR}/cuda_test_free_energy_registry.cxx")
-  set(test_registry_cuda_flag --cuda)
   target_include_directories(alouette_test_free_energies PRIVATE
     "${PROJECT_SOURCE_DIR}/src/models")
 endif()
@@ -58,7 +55,7 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${ALOUETTE_TEST_REGISTRY_DIR}"
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
           "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
-          ${test_registry_cuda_flag} --namespace test_generated
+          --namespace test_generated
           "${ALOUETTE_TEST_REGISTRY_DIR}" ${ALOUETTE_TEST_FREE_ENERGIES}
   DEPENDS ${ALOUETTE_TEST_FREE_ENERGIES}
           "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"

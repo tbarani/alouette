@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaPoreMigration.cxx
- * \brief Device companion for periodic rho-primary PoreMigration.
+ * \file PoreMigrationDevice.cxx
+ * \brief Portable Kokkos device hooks for periodic rho-primary PoreMigration.
  * \author Tommaso Barani
  */
-#include "CudaThermodynamics.h"
+#include "DeviceThermodynamics.h"
 
 #include "alouette/models/PoreMigration.h"
-#include "../core/FieldOps.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
 #include "PoreConstitutive.h"
-#include "CudaPoreConstitutive.h"
 
 #include <array>
 #include <cstddef>
@@ -26,8 +26,8 @@
 namespace alouette::detail {
 namespace {
 
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using DeviceView = Kokkos::View<double*, Kokkos::CudaSpace>;
+using Range = RangePolicy<DeviceExec>;
+using DeviceView = RealView<DeviceExec>;
 
 /// The rho-primary layout: phi, periodic T and rho.
 inline constexpr std::size_t kFields = 3;
@@ -62,7 +62,7 @@ enum DerivedKind : int {
  * \param T Temperature [K], selected by the caller for the requested field.
  * \return The derived value, exactly as the Host branch computes it.
  */
-KOKKOS_INLINE_FUNCTION double derived_value(const CudaPoreConstitutive& law,
+KOKKOS_INLINE_FUNCTION double derived_value(const PoreConstitutive& law,
                                             int kind, double phi, double rho,
                                             double T) {
   switch (kind) {
@@ -98,7 +98,7 @@ KOKKOS_INLINE_FUNCTION double derived_value(const CudaPoreConstitutive& law,
  * launcher copies the POD fields it needs into its kernel by value.
  */
 struct Context {
-  CudaPoreConstitutive law;          ///< Pointwise algebra and parameters.
+  PoreConstitutive law;          ///< Pointwise algebra and parameters.
   double reference_diffusivity_rho;  ///< Resolved D_ref of the concentration.
   double reference_diffusivity_T;    ///< Resolved A_T of the temperature.
   bool thermal;                      ///< evolve_temperature, resolved once.
@@ -134,7 +134,7 @@ KOKKOS_INLINE_FUNCTION double affine_theta(double G, double origin_y, double dy,
                    static_cast<double>(local_y0 + local_j) * dy;
   return T_periodic - G * (y - 0.5 * ly);
 }
-static_assert(std::is_trivially_copyable_v<CudaPoreConstitutive>,
+static_assert(std::is_trivially_copyable_v<PoreConstitutive>,
               "the device constitutive helper must remain trivially copyable");
 
 /// The raw resident state pointers one launcher reads, by value.
@@ -222,7 +222,7 @@ void PoreHooks::require_state(const ConstFields& state, const char* what) {
                                 " expects exactly the phi/T/rho fields");
   const auto shape = state[0].get().shape3();
   for (const auto& field : state) {
-    FieldOps::check(field.get());
+    FieldAccess::check<DeviceExec>(field.get());
     if (field.get().shape3() != shape)
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " received mismatched field shapes");
@@ -231,7 +231,7 @@ void PoreHooks::require_state(const ConstFields& state, const char* what) {
 
 void PoreHooks::require_output(Field<double>& out, const ConstFields& state,
                                const char* what) {
-  FieldOps::check(out);
+  FieldAccess::check<DeviceExec>(out);
   if (out.shape3() != state[0].get().shape3())
     throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                 " output shape");
@@ -260,20 +260,20 @@ void PoreHooks::require_density(const Fields& out, const ConstFields& state,
                                 " expects one Laplacian per field");
   const auto shape = state[0].get().shape3();
   for (const auto& field : grad) {
-    FieldOps::check(field.get());
+    FieldAccess::check<DeviceExec>(field.get());
     if (field.get().shape3() != shape)
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " received a gradient field of another shape");
   }
   for (const auto& field : lap) {
-    FieldOps::check(field.get());
+    FieldAccess::check<DeviceExec>(field.get());
     if (field.get().shape3() != shape)
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " received a Laplacian of another shape");
   }
   for (std::size_t a = 0; a < out.size(); ++a) {
     Field<double>& field = out[a].get();
-    FieldOps::check(field);
+    FieldAccess::check<DeviceExec>(field);
     if (field.shape3() != shape)
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " output shape");
@@ -313,14 +313,14 @@ void PoreHooks::require_flux(const Fields& flux, const ConstFields& state,
                                 " expects 2D or 3D derivatives");
   const auto shape = state[0].get().shape3();
   for (const auto& field : grad) {
-    FieldOps::check(field.get());
+    FieldAccess::check<DeviceExec>(field.get());
     if (field.get().shape3() != shape)
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " received a gradient field of another shape");
   }
   for (std::size_t a = 0; a < flux.size(); ++a) {
     Field<double>& field = flux[a].get();
-    FieldOps::check(field);
+    FieldAccess::check<DeviceExec>(field);
     if (field.shape3() != shape)
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " output shape");
@@ -343,7 +343,7 @@ CellPointers PoreHooks::input_pointers(
     const ConstFields& state, std::array<DeviceView, kFields>& views) {
   CellPointers pointers{};
   for (std::size_t a = 0; a < state.size(); ++a) {
-    views[a] = FieldOps::view(state[a].get(), true);
+    views[a] = FieldAccess::view<DeviceExec>(state[a].get(), true);
     pointers.state[a] = views[a].data();
   }
   return pointers;
@@ -353,7 +353,7 @@ WritePointers PoreHooks::output_pointers(
     const Fields& out, std::array<DeviceView, kFields>& views) {
   WritePointers pointers{};
   for (std::size_t a = 0; a < out.size(); ++a) {
-    views[a] = FieldOps::view(out[a].get(), false);
+    views[a] = FieldAccess::view<DeviceExec>(out[a].get(), false);
     pointers.values[a] = views[a].data();
   }
   return pointers;
@@ -363,7 +363,7 @@ GradPointers PoreHooks::gradient_pointers(
     const ConstFields& grad, std::array<DeviceView, kMaxSlabs>& views) {
   GradPointers pointers{};
   for (std::size_t a = 0; a < grad.size(); ++a) {
-    views[a] = FieldOps::view(grad[a].get(), true);
+    views[a] = FieldAccess::view<DeviceExec>(grad[a].get(), true);
     pointers.gradient[a] = views[a].data();
   }
   return pointers;
@@ -375,11 +375,11 @@ FluxPointers PoreHooks::flux_pointers(
     std::array<DeviceView, kMaxSlabs>& flux_views) {
   FluxPointers pointers{};
   for (std::size_t a = 0; a < grad.size(); ++a) {
-    gradient_views[a] = FieldOps::view(grad[a].get(), true);
+    gradient_views[a] = FieldAccess::view<DeviceExec>(grad[a].get(), true);
     pointers.gradient[a] = gradient_views[a].data();
   }
   for (std::size_t a = 0; a < flux.size(); ++a) {
-    flux_views[a] = FieldOps::view(flux[a].get(), false);
+    flux_views[a] = FieldAccess::view<DeviceExec>(flux[a].get(), false);
     pointers.flux[a] = flux_views[a].data();
   }
   return pointers;
@@ -449,9 +449,9 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         if (&l == &n || l.shape3() != k2.shape3() || n.shape3() != k2.shape3())
           throw std::invalid_argument(
               "CUDA PoreMigration: incompatible symbol fields");
-        FieldOps::check(k2);
-        FieldOps::check(l);
-        FieldOps::check(n);
+        FieldAccess::check<DeviceExec>(k2);
+        FieldAccess::check<DeviceExec>(l);
+        FieldAccess::check<DeviceExec>(n);
         const auto& c = *static_cast<const Context*>(context);
         // Precompute the scalar rates on the Host; the kernel captures only
         // values, never a reference to the Context.
@@ -460,10 +460,10 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         const double reference = c.reference_diffusivity_rho;
         const double reference_T = c.reference_diffusivity_T;
         const bool thermal = c.thermal;
-        const FieldOps::View::const_type squared = FieldOps::view(k2, true);
-        const auto linear = FieldOps::view(l, false);
-        const auto nonlinear = FieldOps::view(n, false);
-        const Kokkos::Cuda exec;
+        const ConstRealView<DeviceExec> squared = FieldAccess::view<DeviceExec>(k2, true);
+        const auto linear = FieldAccess::view<DeviceExec>(l, false);
+        const auto nonlinear = FieldAccess::view<DeviceExec>(n, false);
+        const DeviceExec exec;
         Kokkos::parallel_for("alouette_cuda_pore_migration_symbols",
                              Range(exec, 0, k2.size()),
                              KOKKOS_LAMBDA(std::size_t i) {
@@ -479,24 +479,24 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           } else if (a == 2) {
             s = -reference * k;
           }
-          linear(i) = {s, 0.0};
-          nonlinear(i) = {1.0, 0.0};
+          linear(i) = Kokkos::complex<double>(s, 0.0);
+          nonlinear(i) = Kokkos::complex<double>(1.0, 0.0);
         });
         exec.fence();
-        FieldOps::device_written(l);
-        FieldOps::device_written(n);
+        FieldAccess::mark_written<DeviceExec>(l);
+        FieldAccess::mark_written<DeviceExec>(n);
       },
       nullptr,  // the model declares needs_gradients(), so density3 is used
       [](const void* context, const ConstFields& state, Field<double>& out) {
         const auto& c = *static_cast<const Context*>(context);
-        const CudaPoreConstitutive law = c.law;
+        const PoreConstitutive law = c.law;
         require_state(state, "the bulk density");
         require_output(out, state, "the bulk density");
         std::array<DeviceView, kFields> state_views;
         const CellPointers inputs = input_pointers(state, state_views);
-        const auto bulk = FieldOps::view(out, false);
+        const auto bulk = FieldAccess::view<DeviceExec>(out, false);
         const std::size_t count = out.size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_pore_migration_bulk", Range(exec, 0, count),
@@ -514,7 +514,7 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           throw std::runtime_error(
               "CUDA PoreMigration: the bulk density refused a cell (non-finite "
               "value)");
-        FieldOps::device_written(out);
+        FieldAccess::mark_written<DeviceExec>(out);
       },
       nullptr,  // no manufactured source
       [](const void* context, const std::string& name, const ConstFields& state,
@@ -544,7 +544,7 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           return false;
         }
         const auto& c = *static_cast<const Context*>(context);
-        const CudaPoreConstitutive law = c.law;
+        const PoreConstitutive law = c.law;
         const bool affine = c.affine;
         // "Theta" is the affine mode's physical temperature; in the free mode
         // the field itself is T and the name is not answered (a second
@@ -568,9 +568,9 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         const int ny = state[0].get().extent(1);
         std::array<DeviceView, kFields> state_views;
         const CellPointers inputs = input_pointers(state, state_views);
-        const auto destination = FieldOps::view(out, false);
+        const auto destination = FieldAccess::view<DeviceExec>(out, false);
         const std::size_t count = out.size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_pore_migration_derived", Range(exec, 0, count),
@@ -616,13 +616,13 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           throw std::runtime_error(
               "CUDA PoreMigration: the derived field refused a cell (non-finite "
               "state or value, or a non-positive temperature)");
-        FieldOps::device_written(out);
+        FieldAccess::mark_written<DeviceExec>(out);
         return true;
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
          const ConstFields& lap, const Fields& out) {
         const auto& c = *static_cast<const Context*>(context);
-        const CudaPoreConstitutive law = c.law;
+        const PoreConstitutive law = c.law;
         const double reference = c.reference_diffusivity_rho;
         const double reference_T = c.reference_diffusivity_T;
         const bool thermal = c.thermal;
@@ -667,11 +667,11 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         // Raw pointers, not the view array: a std::array<View> captured by
         // value read as zeros on device (the std::vector capture bug class).
         const GradPointers gradients = gradient_pointers(grad, gradient_views);
-        const auto lap_phi = FieldOps::view(lap[0].get(), true);
-        const auto lap_T = FieldOps::view(lap[1].get(), true);
-        const auto lap_rho = FieldOps::view(lap[2].get(), true);
+        const auto lap_phi = FieldAccess::view<DeviceExec>(lap[0].get(), true);
+        const auto lap_T = FieldAccess::view<DeviceExec>(lap[1].get(), true);
+        const auto lap_rho = FieldAccess::view<DeviceExec>(lap[2].get(), true);
         const std::size_t count = state[0].get().size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_pore_migration_density", Range(exec, 0, count),
@@ -787,12 +787,12 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           throw std::runtime_error(
               "CUDA PoreMigration: the density refused a cell (non-finite "
               "state or result, or a non-positive temperature)");
-        for (const auto& field : out) FieldOps::device_written(field.get());
+        for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
          Fields& J) {
         const auto& c = *static_cast<const Context*>(context);
-        const CudaPoreConstitutive law = c.law;
+        const PoreConstitutive law = c.law;
         const bool thermal = c.thermal;
         const bool affine = c.affine;
         const double grad_G = c.imposed_gradient;
@@ -830,7 +830,7 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         const FluxPointers pointers =
             flux_pointers(grad, J, gradient_views, flux_views);
         const std::size_t count = state[0].get().size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_pore_migration_flux", Range(exec, 0, count),
@@ -924,15 +924,15 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
         // the Host, so they are left untouched.
         for (int axis = 0; axis < dim; ++axis) {
           if (thermal)
-            FieldOps::device_written(
+            FieldAccess::mark_written<DeviceExec>(
                 J[static_cast<std::size_t>(1 * dim + axis)].get());
-          FieldOps::device_written(
+          FieldAccess::mark_written<DeviceExec>(
               J[static_cast<std::size_t>(2 * dim + axis)].get());
         }
       }};
 }
 
-std::optional<CudaThermodynamics> cuda_pore_migration(const Model& model) {
+std::optional<DeviceThermodynamics> device_pore_migration(const Model& model) {
   return PoreHooks::build(model);
 }
 

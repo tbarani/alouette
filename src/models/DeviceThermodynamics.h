@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaThermodynamics.h
- * \brief Internal dispatch for generated CUDA thermodynamics.
+ * \file DeviceThermodynamics.h
+ * \brief Internal portable Kokkos device dispatch for generated and hand-written models.
  * \author Tommaso Barani
  */
 #pragma once
@@ -17,13 +17,13 @@
 namespace alouette::detail {
 
 /**
- * \brief Rank-local, synchronous device hooks for one model.
+ * \brief Rank-local device hooks for one model over Kokkos::DefaultExecutionSpace.
  *
- * Field arguments must be CUDA resident, with matching shapes and no active
+ * Field arguments must be Device resident, with matching shapes and no active
  * host leases. Writable fields cannot alias inputs or one another.
  */
-struct CudaThermodynamics {
-  /// Spectral field type; storage uses the backend's native representation.
+struct DeviceThermodynamics {
+  /// Spectral field type; storage uses Kokkos::complex<double> internally.
   using ComplexField = Field<std::complex<double>>;
   int nonconserved;                        ///< Number of AC fields, stored first.
   std::span<const double> kappa;           ///< Gradient coefficients in field order.
@@ -48,11 +48,12 @@ struct CudaThermodynamics {
   void (*flux)(const void*, const ConstFields&, const ConstFields& grad, Fields&) = nullptr;
   /// True when device hooks may throw rank-locally on invalid field values.
   bool can_fail_locally = true;
+
   /**
    * \brief Query a derived field.
-   * \param name Requested derived-field name.
+   * \param name  Requested derived-field name.
    * \param state Input fields.
-   * \param out Output field, written only when the name is provided.
+   * \param out   Output field, written only when the name is provided.
    * \return True when the companion provides `name`.
    */
   bool derived_field(const std::string& name, const ConstFields& state,
@@ -67,7 +68,7 @@ struct CudaThermodynamics {
    * \return Static hook table for the declaration.
    */
   template <class Pointwise>
-  static const CudaThermodynamics& bind();
+  static const DeviceThermodynamics& bind();
 
  private:
   template <int Count>
@@ -75,67 +76,79 @@ struct CudaThermodynamics {
                        const std::array<int, 3>&);
 };
 
+/// Compatibility alias for DeviceThermodynamics.
+using CudaThermodynamics = DeviceThermodynamics;
+
 /**
- * \brief Callback type for registering extra CUDA model dispatchers.
+ * \brief Callback type for registering extra device model dispatchers.
  * \param model CPU model to match.
  * \return Device hooks when matched, or `std::nullopt`.
  */
-using CudaThermodynamicsFallback = std::optional<CudaThermodynamics> (*)(const Model&);
+using DeviceThermodynamicsFallback = std::optional<DeviceThermodynamics> (*)(const Model&);
+
+/// Compatibility alias for DeviceThermodynamicsFallback.
+using CudaThermodynamicsFallback = DeviceThermodynamicsFallback;
 
 /**
  * \brief Register an optional fallback dispatcher for external/test model registries.
  * \param hook Dispatch callback returning hooks or `std::nullopt` when unmatched.
  */
-void register_cuda_thermodynamics_fallback(CudaThermodynamicsFallback hook);
+void register_device_thermodynamics_fallback(DeviceThermodynamicsFallback hook);
+
+/// \brief Compatibility alias for register_device_thermodynamics_fallback().
+/// \param hook Dispatch callback returning hooks or `std::nullopt` when unmatched.
+inline void register_cuda_thermodynamics_fallback(CudaThermodynamicsFallback hook) {
+  register_device_thermodynamics_fallback(hook);
+}
 
 /**
- * \brief Find a companion by concrete generated CPU type, not by model name.
+ * \brief Find device hooks by concrete generated CPU type, not by model name.
  * \param model CPU model to match.
- * \return Its CUDA hooks.
+ * \return Its device hooks.
  * \throws std::invalid_argument For an unsupported model.
  */
-CudaThermodynamics cuda_thermodynamics(const Model& model);
+DeviceThermodynamics device_thermodynamics(const Model& model);
+
+/// \brief Compatibility alias for device_thermodynamics().
+/// \param model CPU model to match.
+/// \return Its device hooks.
+inline CudaThermodynamics cuda_thermodynamics(const Model& model) {
+  return device_thermodynamics(model);
+}
 
 /**
- * \brief Hand-written companions for models outside the generated registry.
+ * \brief Hand-written device hooks for models outside the generated registry.
  * \param model CPU model to match.
  * \return Its device hooks, or an empty optional when unported.
  */
-std::optional<CudaThermodynamics> cuda_handwritten(const Model& model);
+std::optional<DeviceThermodynamics> device_handwritten(const Model& model);
+
+/// \brief Compatibility alias for device_handwritten().
+/// \param model CPU model to match.
+/// \return Its device hooks, or an empty optional when unported.
+inline std::optional<CudaThermodynamics> cuda_handwritten(const Model& model) {
+  return device_handwritten(model);
+}
 
 /**
- * \brief Build the fission-gas companion, complete enough for dispatch.
- *
- * Every hook the model requires exists: the symbols, the bulk Helmholtz
- * density, the pointwise density (the model declares needs_gradients(), so the
- * solver uses the derivative-aware one), the derived fields and the two
- * inventory fluxes. `cuda_handwritten` selects it after the thermal companion,
- * so a FissionGas CUDA run is no longer refused at preflight.
- *
+ * \brief Build the device hooks for ThermalPhaseField.
+ * \param model CPU model to match.
+ * \return Device hooks for ThermalPhaseField, or no match.
+ */
+std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& model);
+
+/**
+ * \brief Build the device hooks for FissionGas.
  * \param model CPU model to match.
  * \return Device hooks for the exact FissionGas type, or no match.
- * \throws std::invalid_argument For a FissionGas carrying a manufactured
- *         (MMS) source callback, which has no device representation.
  */
-std::optional<CudaThermodynamics> cuda_fission_gas(const Model& model);
+std::optional<DeviceThermodynamics> device_fission_gas(const Model& model);
 
 /**
- * \brief Build the frozen periodic PoreMigration companion.
- *
- * The rho-primary, frozen-temperature, periodic problem is complete: the
- * linear symbols, the bulk free-energy density, the derivative-aware pointwise
- * density, the density flux and the seven non-affine derived names (`psi`,
- * `mu`, `T`, `rho_eq`, `chi`, `M_psi`, `rho`; `Theta` belongs to the affine
- * mode and is not answered). `cuda_handwritten` selects it after the thermal
- * and fission-gas companions, so such a run is no longer refused at preflight.
- * The evolving-temperature, potential-primary and held-gradient modes are
- * refused by the factory.
- *
+ * \brief Build the device hooks for PoreMigration.
  * \param model CPU model to match.
  * \return Device hooks for the exact PoreMigration type, or no match.
- * \throws std::invalid_argument For `evolve_temperature`, `evolve_potential`,
- *         a non-zero `imposed_gradient`, or an unexpected field layout.
  */
-std::optional<CudaThermodynamics> cuda_pore_migration(const Model& model);
+std::optional<DeviceThermodynamics> device_pore_migration(const Model& model);
 
 }  // namespace alouette::detail

@@ -158,9 +158,8 @@ endif()
 if(ALOUETTE_HAVE_GPU)
   target_sources(alouette_core PRIVATE core/CudaFlexibleGmres.cxx
                                        core/CudaPhysicalRows.cxx
-                                       models/CudaThermalPhaseField.cxx
-                                       models/CudaFissionGas.cxx
-                                       models/CudaPoreMigration.cxx
+                                       models/FissionGasDevice.cxx
+                                       models/PoreMigrationDevice.cxx
                                        time/CudaJointPoreOperator.cxx
                                        time/CudaBoundaryPore.cxx
                                        thermal/CudaBoundaryStencil.cxx
@@ -206,8 +205,6 @@ set(ALOUETTE_REGISTRY_H "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.h")
 set(ALOUETTE_REGISTRY_CXX "${ALOUETTE_REGISTRY_DIR}/free_energy_registry.cxx")
 set(registry_outputs "${ALOUETTE_REGISTRY_H}" "${ALOUETTE_REGISTRY_CXX}")
 if(ALOUETTE_HAVE_GPU)
-  list(APPEND registry_outputs "${ALOUETTE_REGISTRY_DIR}/cuda_free_energy_registry.cxx")
-  set(registry_cuda_flag --cuda)
   target_include_directories(alouette_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/models")
 endif()
 add_custom_command(
@@ -219,7 +216,7 @@ add_custom_command(
   # C++-only configure, where no Python3 discovery runs at all.
   COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
           "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
-          ${registry_cuda_flag} "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
+          "${ALOUETTE_REGISTRY_DIR}" ${ALOUETTE_FREE_ENERGIES}
   DEPENDS ${ALOUETTE_FREE_ENERGIES}
           "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
   COMMENT "codegen model registry"
@@ -275,38 +272,6 @@ add_custom_command(
 target_sources(alouette_core PRIVATE models/FissionGas.cxx
                                      "${ALOUETTE_FISSION_THERMO_H}"
                                      "${ALOUETTE_FISSION_INTERP_H}")
-if(ALOUETTE_HAVE_GPU)
-  # Additive device companions. They include the Host generated headers for
-  # the shared POD structs and reuse the SAME symbolic expressions; the Host
-  # headers above are emitted byte-identically and nothing selects them from
-  # the solver. The fission-gas model still refuses CUDA construction until
-  # its own gates land.
-  set(cuda_fission_thermo_h
-      "${CMAKE_CURRENT_BINARY_DIR}/generated/cuda_fission_gas_thermodynamics.h")
-  set(cuda_fission_interp_h
-      "${CMAKE_CURRENT_BINARY_DIR}/generated/cuda_fission_gas_interpolation.h")
-  add_custom_command(
-    OUTPUT "${cuda_fission_thermo_h}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-    COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-            "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
-            "${cuda_fission_thermo_h}" --device
-    DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
-    COMMENT "codegen CUDA fission-gas thermodynamics"
-    VERBATIM)
-  add_custom_command(
-    OUTPUT "${cuda_fission_interp_h}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-    COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-            "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
-            "${cuda_fission_interp_h}" --device
-    DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_interpolation.py"
-            "${PROJECT_SOURCE_DIR}/tools/codegen_fission_gas_thermodynamics.py"
-    COMMENT "codegen CUDA fission-gas interpolation and force"
-    VERBATIM)
-  target_sources(alouette_core PRIVATE "${cuda_fission_thermo_h}"
-                                       "${cuda_fission_interp_h}")
-endif()
 
 # Executable ---------------------------------------------------------------
 # fission_gas_run.cxx is the stage-5 fission-gas command's own TU

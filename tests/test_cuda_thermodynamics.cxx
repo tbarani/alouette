@@ -5,7 +5,7 @@
  * \brief Compare CUDA thermodynamics against independent pointwise formulas.
  * \author Tommaso Barani
  */
-#include "CudaThermodynamics.h"
+#include "DeviceThermodynamics.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/models/FissionGas.h"
 #include "cuda_fission_gas_interpolation.h"

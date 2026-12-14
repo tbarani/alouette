@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaFissionGas.cxx
- * \brief Device companion scaffold for the hand-written fission-gas model.
+ * \file FissionGasDevice.cxx
+ * \brief Portable Kokkos device hooks for FissionGas.
  * \author Tommaso Barani
  */
-#include "CudaThermodynamics.h"
+#include "DeviceThermodynamics.h"
 
 #include "alouette/models/FissionGas.h"
-#include "../core/FieldOps.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
 
-#include "cuda_fission_gas_interpolation.h"
+#include "fission_gas_interpolation.h"
 
 #include <array>
 #include <cstddef>
@@ -25,7 +26,7 @@
 namespace alouette::detail {
 namespace {
 
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using Range = RangePolicy<DeviceExec>;
 
 /**
  * \brief The immutable scalar parameters a device launcher may copy by value.
@@ -51,7 +52,7 @@ struct Parameters {
 static_assert(std::is_trivially_copyable_v<Parameters>);
 
 /// The resident Kokkos views the launchers hold alive across a launch.
-using DeviceView = Kokkos::View<double*, Kokkos::CudaSpace>;
+using DeviceView = RealView<DeviceExec>;
 
 /// The fixed capacity of one launcher's field-pointer tables.
 inline constexpr std::size_t kMaxFields = FissionGas::max_phases + 2;
@@ -138,7 +139,7 @@ struct Context {
   Parameters physics;
   std::array<double, FissionGas::max_phases + 2> kappa{};
   std::array<double, FissionGas::max_phases + 2> stabilization{};
-  Kokkos::View<double*, Kokkos::CudaSpace> gamma;
+  RealView<DeviceExec> gamma;
 };
 
 }  // namespace
@@ -190,7 +191,7 @@ void FissionHooks::require_state(const ConstFields& state, int phases,
         " expects the order parameters followed by the two inventory fields");
   const auto shape = state[0].get().shape3();
   for (const auto& field : state) {
-    FieldOps::check(field.get());
+    FieldAccess::check<DeviceExec>(field.get());
     if (field.get().shape3() != shape)
       throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                   " received mismatched field shapes");
@@ -199,7 +200,7 @@ void FissionHooks::require_state(const ConstFields& state, int phases,
 
 void FissionHooks::require_output(Field<double>& out, const ConstFields& state,
                                   const char* what) {
-  FieldOps::check(out);
+  FieldAccess::check<DeviceExec>(out);
   if (out.shape3() != state[0].get().shape3())
     throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                 " output shape");
@@ -229,7 +230,7 @@ void FissionHooks::require_outputs(const Fields& out, const ConstFields& state,
                                   " received a Laplacian of another shape");
   for (std::size_t a = 0; a < out.size(); ++a) {
     Field<double>& field = out[a].get();
-    FieldOps::check(field);
+    FieldAccess::check<DeviceExec>(field);
     if (field.shape3() != shape)
       throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                   " output shape");
@@ -270,14 +271,14 @@ int FissionHooks::require_flux(const ConstFields& state, const ConstFields& grad
                                 " expects 2D or 3D derivatives");
   const auto shape = state[0].get().shape3();
   for (const auto& field : grad) {
-    FieldOps::check(field.get());
+    FieldAccess::check<DeviceExec>(field.get());
     if (field.get().shape3() != shape)
       throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                   " received a gradient field of another shape");
   }
   for (std::size_t a = 0; a < flux.size(); ++a) {
     Field<double>& field = flux[a].get();
-    FieldOps::check(field);
+    FieldAccess::check<DeviceExec>(field);
     if (field.shape3() != shape)
       throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                   " output shape");
@@ -301,7 +302,7 @@ CellPointers FissionHooks::input_pointers(
     const ConstFields& state, std::array<DeviceView, kMaxFields>& views) {
   CellPointers pointers{};
   for (std::size_t a = 0; a < state.size(); ++a) {
-    views[a] = FieldOps::view(state[a].get(), true);
+    views[a] = FieldAccess::view<DeviceExec>(state[a].get(), true);
     pointers.state[a] = views[a].data();
   }
   return pointers;
@@ -311,7 +312,7 @@ WritePointers FissionHooks::output_pointers(
     const Fields& out, std::array<DeviceView, kMaxFields>& views) {
   WritePointers pointers{};
   for (std::size_t a = 0; a < out.size(); ++a) {
-    views[a] = FieldOps::view(out[a].get(), false);
+    views[a] = FieldAccess::view<DeviceExec>(out[a].get(), false);
     pointers.values[a] = views[a].data();
   }
   return pointers;
@@ -325,11 +326,11 @@ FluxPointers FissionHooks::flux_pointers(
   // The flat index IS the `a * dim + c` index of the Field sets, so the kernel
   // reuses the index it computes for the fields themselves.
   for (std::size_t b = 0; b < grad.size(); ++b) {
-    gradient_views[b] = FieldOps::view(grad[b].get(), true);
+    gradient_views[b] = FieldAccess::view<DeviceExec>(grad[b].get(), true);
     pointers.gradient[b] = gradient_views[b].data();
   }
   for (std::size_t b = 0; b < flux.size(); ++b) {
-    flux_views[b] = FieldOps::view(flux[b].get(), false);
+    flux_views[b] = FieldAccess::view<DeviceExec>(flux[b].get(), false);
     pointers.flux[b] = flux_views[b].data();
   }
   return pointers;
@@ -373,8 +374,8 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
     owned->kappa[a] = q.kappa;
     owned->stabilization[a] = q.stabilization;
   }
-  owned->gamma = Kokkos::View<double*, Kokkos::CudaSpace>(
-      "alouette_cuda_fission_gas_gamma", q.phases * q.phases);
+  owned->gamma = RealView<DeviceExec>(
+      "alouette_device_fission_gas_gamma", q.phases * q.phases);
   auto mirror = Kokkos::create_mirror_view(owned->gamma);
   for (std::size_t i = 0; i < q.phases * q.phases; ++i) mirror(i) = q.interaction[i];
   Kokkos::deep_copy(owned->gamma, mirror);
@@ -396,28 +397,28 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           throw std::out_of_range("CUDA FissionGas: symbol field index");
         if (&l == &n || l.shape3() != k2.shape3() || n.shape3() != k2.shape3())
           throw std::invalid_argument("CUDA FissionGas: incompatible symbol fields");
-        FieldOps::check(k2);
-        FieldOps::check(l);
-        FieldOps::check(n);
-        const FieldOps::View::const_type squared = FieldOps::view(k2, true);
-        const auto linear = FieldOps::view(l, false);
-        const auto nonlinear = FieldOps::view(n, false);
+        FieldAccess::check<DeviceExec>(k2);
+        FieldAccess::check<DeviceExec>(l);
+        FieldAccess::check<DeviceExec>(n);
+        const ConstRealView<DeviceExec> squared = FieldAccess::view<DeviceExec>(k2, true);
+        const auto linear = FieldAccess::view<DeviceExec>(l, false);
+        const auto nonlinear = FieldAccess::view<DeviceExec>(n, false);
         // The rate is precomputed on the Host: the kernel captures this scalar
         // only, never a reference to the Context.
         const double rate =
             a < n_eta ? c.physics.mobility * c.physics.kappa
                       : (a == n_eta ? c.physics.reference_gas : c.physics.reference_vacancy);
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         Kokkos::parallel_for("alouette_cuda_fission_gas_symbols", Range(exec, 0, k2.size()),
                              KOKKOS_LAMBDA(std::size_t i) {
           const double k = squared(i);
           // Every field's explicit term is a pointwise density, so P = 1.
-          linear(i) = {-rate * k, 0.0};
-          nonlinear(i) = {1.0, 0.0};
+          linear(i) = Kokkos::complex<double>(-rate * k, 0.0);
+          nonlinear(i) = Kokkos::complex<double>(1.0, 0.0);
         });
         exec.fence();
-        FieldOps::device_written(l);
-        FieldOps::device_written(n);
+        FieldAccess::mark_written<DeviceExec>(l);
+        FieldAccess::mark_written<DeviceExec>(n);
       },
       nullptr,  // derivative-free density: the model needs gradients
       [](const void* context, const ConstFields& state, Field<double>& out) {
@@ -428,9 +429,9 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
         require_output(out, state, "the Helmholtz density");
         std::array<DeviceView, kMaxFields> state_views;
         const CellPointers inputs = input_pointers(state, state_views);
-        DeviceView destination = FieldOps::view(out, false);
+        DeviceView destination = FieldAccess::view<DeviceExec>(out, false);
         const std::size_t count = out.size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_fission_gas_bulk", Range(exec, 0, count),
@@ -454,7 +455,7 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           throw std::runtime_error(
               "CUDA FissionGas: the Helmholtz density refused a cell (Q = 0 "
               "or a non-finite value)");
-        FieldOps::device_written(out);
+        FieldAccess::mark_written<DeviceExec>(out);
       },
       nullptr,  // manufactured source: Host-only, refused at build
       [](const void* context, const std::string& name, const ConstFields& state,
@@ -485,9 +486,9 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
         require_output(out, state, "a derived field");
         std::array<DeviceView, kMaxFields> state_views;
         const CellPointers inputs = input_pointers(state, state_views);
-        DeviceView destination = FieldOps::view(out, false);
+        DeviceView destination = FieldAccess::view<DeviceExec>(out, false);
         const std::size_t count = out.size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_fission_gas_derived", Range(exec, 0, count),
@@ -525,7 +526,7 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           throw std::runtime_error(
               "CUDA FissionGas: the derived field refused a cell (Q = 0 or a "
               "non-finite value)");
-        FieldOps::device_written(out);
+        FieldAccess::mark_written<DeviceExec>(out);
         return true;
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
@@ -544,7 +545,7 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
         const CellPointers inputs = input_pointers(state, state_views);
         const WritePointers outputs = output_pointers(rates, rate_views);
         const std::size_t count = state[0].get().size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_fission_gas_density", Range(exec, 0, count),
@@ -581,7 +582,7 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
               "CUDA FissionGas: the density refused a cell (Q = 0 or a "
               "non-finite value)");
         for (std::size_t a = 0; a < rates.size(); ++a)
-          FieldOps::device_written(rates[a].get());
+          FieldAccess::mark_written<DeviceExec>(rates[a].get());
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
          Fields& J) {
@@ -599,7 +600,7 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
         const FluxPointers pointers =
             flux_pointers(grad, J, gradient_views, flux_views);
         const std::size_t count = state[0].get().size();
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         int failure = 0;
         Kokkos::parallel_reduce(
             "alouette_cuda_fission_gas_flux", Range(exec, 0, count),
@@ -685,14 +686,14 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
         // never read, exactly as on the Host, so they are left untouched.
         for (int which = 0; which < 2; ++which) {
           for (int axis = 0; axis < dim; ++axis) {
-            FieldOps::device_written(
+            FieldAccess::mark_written<DeviceExec>(
                 J[static_cast<std::size_t>((n_eta + which) * dim + axis)].get());
           }
         }
       }};
 }
 
-std::optional<CudaThermodynamics> cuda_fission_gas(const Model& model) {
+std::optional<DeviceThermodynamics> device_fission_gas(const Model& model) {
   return FissionHooks::build(model);
 }
 

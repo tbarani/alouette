@@ -16,7 +16,7 @@
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/models/PoreMigration.h"
 #include "free_energy_registry.h"
-#include "../src/models/CudaThermodynamics.h"
+#include "../src/models/DeviceThermodynamics.h"
 
 #include <mpi.h>
 

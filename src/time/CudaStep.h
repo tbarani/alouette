@@ -9,7 +9,7 @@
 
 #ifdef ALOUETTE_HAVE_GPU
 #include "alouette/fft/CudaFft.h"
-#include "../models/CudaThermodynamics.h"
+#include "../models/DeviceThermodynamics.h"
 
 #include <Kokkos_Core.hpp>
 #endif

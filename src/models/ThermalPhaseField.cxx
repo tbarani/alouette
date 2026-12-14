@@ -7,6 +7,9 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/ThermalPhaseField.h"
+#include "DeviceThermodynamics.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <nlohmann/json.hpp>
@@ -306,5 +309,196 @@ std::string ThermalPhaseField::physics_definition() const {
       {"name", name()}, {"formulation", "thermal_enthalpy_fixed_T_flux_v1"},
       {"fields", {"phi", "H"}}, {"parameters", coefficients}}.dump());
 }
+
+#ifdef ALOUETTE_HAVE_GPU
+namespace detail {
+namespace {
+
+struct ThermalDeviceParams {
+  ThermalPhaseFieldParams physics;
+  double reference;
+  std::array<double, 2> kappa;
+  std::array<double, 2> stabilization;
+};
+static_assert(std::is_trivially_copyable_v<ThermalDeviceParams>);
+
+KOKKOS_INLINE_FUNCTION double thermal_h(double phi) {
+  return phi * phi * (3.0 - 2.0 * phi);
+}
+KOKKOS_INLINE_FUNCTION double thermal_hp(double phi) {
+  return 6.0 * phi * (1.0 - phi);
+}
+KOKKOS_INLINE_FUNCTION double thermal_T(const ThermalPhaseFieldParams& p, double H, double phi) {
+  return (H + p.latent * thermal_h(phi)) / p.cp;
+}
+KOKKOS_INLINE_FUNCTION double thermal_alpha(const ThermalPhaseFieldParams& p, double phi) {
+  const double h = thermal_h(phi);
+  return h * p.alpha_alpha + (1.0 - h) * p.alpha_beta;
+}
+KOKKOS_INLINE_FUNCTION double thermal_dfdphi(const ThermalPhaseFieldParams& p, double phi,
+                                             double T) {
+  const double gp = 2.0 * phi * (1.0 - phi) * (1.0 - 2.0 * phi);
+  return p.W * gp + p.latent / p.melting * (T - p.melting) * thermal_hp(phi);
+}
+
+void thermal_validate_inputs(const ConstFields& u,
+                             std::span<const std::reference_wrapper<Field<double>>> out,
+                             const std::array<int, 3>& shape) {
+  for (const auto& input : u) {
+    FieldAccess::check<DeviceExec>(input.get());
+    if (input.get().shape3() != shape) throw std::invalid_argument("Device thermal: input shape");
+    for (const auto& output : out)
+      if (&input.get() == &output.get()) throw std::invalid_argument("Device thermal: input alias");
+  }
+}
+
+void thermal_validate(const ConstFields& u,
+                      std::span<const std::reference_wrapper<Field<double>>> out,
+                      const std::array<int, 3>& shape) {
+  if (u.size() != 2) throw std::invalid_argument("Device thermal: input count");
+  thermal_validate_inputs(u, out, shape);
+  for (std::size_t a = 0; a < out.size(); ++a) {
+    auto& field = out[a].get();
+    FieldAccess::check<DeviceExec>(field);
+    if (field.shape3() != shape) throw std::invalid_argument("Device thermal: output shape");
+    for (std::size_t b = 0; b < a; ++b)
+      if (&field == &out[b].get()) throw std::invalid_argument("Device thermal: output alias");
+  }
+}
+
+}  // namespace
+
+std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& model) {
+  if (typeid(model) != typeid(ThermalPhaseField)) return std::nullopt;
+  const auto& thermal = static_cast<const ThermalPhaseField&>(model);
+  const auto& q = thermal.params();
+  const auto parameters = std::make_shared<const ThermalDeviceParams>(ThermalDeviceParams{
+      q, thermal.reference_diffusivity(), {q.kappa, 0.0}, {q.stabilization, 0.0}});
+  using Range = RangePolicy<DeviceExec>;
+  return DeviceThermodynamics{
+      1, parameters->kappa, parameters->stabilization, parameters,
+      [](const void* context, int a, const Field<double>& k2,
+         DeviceThermodynamics::ComplexField& l, DeviceThermodynamics::ComplexField& n) {
+        if (a < 0 || a > 1) throw std::out_of_range("Device thermal: symbol field index");
+        if (&l == &n || l.shape3() != k2.shape3() || n.shape3() != k2.shape3())
+          throw std::invalid_argument("Device thermal: incompatible symbol fields");
+        FieldAccess::check<DeviceExec>(k2);
+        FieldAccess::check<DeviceExec>(l);
+        FieldAccess::check<DeviceExec>(n);
+        const ConstRealView<DeviceExec> squared = FieldAccess::view<DeviceExec>(k2, true);
+        const auto linear = FieldAccess::view<DeviceExec>(l, false);
+        const auto nonlinear = FieldAccess::view<DeviceExec>(n, false);
+        const auto& p = *static_cast<const ThermalDeviceParams*>(context);
+        const double rate = a == 0 ? p.physics.L_phi * p.physics.kappa : p.reference;
+        const DeviceExec exec;
+        Kokkos::parallel_for("alouette_device_thermal_symbols", Range(exec, 0, k2.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          const double k = squared(i);
+          linear(i) = Kokkos::complex<double>(-rate * k, 0.0);
+          nonlinear(i) = Kokkos::complex<double>(1.0, 0.0);
+        });
+        FieldAccess::mark_written<DeviceExec>(l);
+        FieldAccess::mark_written<DeviceExec>(n);
+      },
+      nullptr,
+      [](const void* context, const ConstFields& u, Field<double>& out) {
+        const std::array outputs{std::ref(out)};
+        thermal_validate(u, outputs, out.shape3());
+        const double W = static_cast<const ThermalDeviceParams*>(context)->physics.W;
+        const ConstRealView<DeviceExec> phi = FieldAccess::view<DeviceExec>(u[0].get(), true);
+        const auto bulk = FieldAccess::view<DeviceExec>(out, false);
+        const DeviceExec exec;
+        Kokkos::parallel_for("alouette_device_thermal_bulk", Range(exec, 0, out.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          const double v = phi(i);
+          bulk(i) = W * v * v * (1.0 - v) * (1.0 - v);
+        });
+        FieldAccess::mark_written<DeviceExec>(out);
+      },
+      nullptr,
+      [](const void* context, const std::string& name, const ConstFields& u, Field<double>& out) {
+        if (name != "T" && name != "alpha") return false;
+        const std::array outputs{std::ref(out)};
+        thermal_validate(u, outputs, out.shape3());
+        const auto p = static_cast<const ThermalDeviceParams*>(context)->physics;
+        const bool want_T = name == "T";
+        const ConstRealView<DeviceExec> phi = FieldAccess::view<DeviceExec>(u[0].get(), true);
+        const ConstRealView<DeviceExec> H = FieldAccess::view<DeviceExec>(u[1].get(), true);
+        const auto values = FieldAccess::view<DeviceExec>(out, false);
+        const DeviceExec exec;
+        Kokkos::parallel_for("alouette_device_thermal_derived", Range(exec, 0, out.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          values(i) = want_T ? thermal_T(p, H(i), phi(i)) : thermal_alpha(p, phi(i));
+        });
+        FieldAccess::mark_written<DeviceExec>(out);
+        return true;
+      },
+      [](const void* context, const ConstFields& u, const ConstFields& grad,
+         const ConstFields& lap, const Fields& out) {
+        if (out.size() != 2) throw std::invalid_argument("Device thermal: density count");
+        if (lap.size() != 2 || (grad.size() != 4 && grad.size() != 6))
+          throw std::invalid_argument("Device thermal: derivative layout");
+        const auto& first = out.front().get();
+        thermal_validate(u, out, first.shape3());
+        thermal_validate_inputs(grad, out, first.shape3());
+        thermal_validate_inputs(lap, out, first.shape3());
+        const auto& params = *static_cast<const ThermalDeviceParams*>(context);
+        const auto p = params.physics;
+        const double reference = params.reference;
+        const ConstRealView<DeviceExec> phi = FieldAccess::view<DeviceExec>(u[0].get(), true);
+        const ConstRealView<DeviceExec> H = FieldAccess::view<DeviceExec>(u[1].get(), true);
+        const ConstRealView<DeviceExec> lap_H = FieldAccess::view<DeviceExec>(lap[1].get(), true);
+        const auto n0 = FieldAccess::view<DeviceExec>(out[0].get(), false);
+        const auto n1 = FieldAccess::view<DeviceExec>(out[1].get(), false);
+        const DeviceExec exec;
+        Kokkos::parallel_for("alouette_device_thermal_density3", Range(exec, 0, first.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          const double T = thermal_T(p, H(i), phi(i));
+          n0(i) = -p.L_phi * thermal_dfdphi(p, phi(i), T);
+          n1(i) = -reference * lap_H(i);
+        });
+        for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
+      },
+      [](const void* context, const ConstFields& u, const ConstFields& grad, Fields& J) {
+        if ((grad.size() != 4 && grad.size() != 6) || J.size() != grad.size())
+          throw std::invalid_argument("Device thermal: flux layout");
+        const int dim = static_cast<int>(grad.size()) / 2;
+        const auto& first = J.front().get();
+        thermal_validate(u, J, first.shape3());
+        thermal_validate_inputs(grad, J, first.shape3());
+        const auto p = static_cast<const ThermalDeviceParams*>(context)->physics;
+        const ConstRealView<DeviceExec> phi = FieldAccess::view<DeviceExec>(u[0].get(), true);
+        Kokkos::Array<ConstRealView<DeviceExec>, 6> gradients;
+        for (std::size_t b = 0; b < grad.size(); ++b)
+          gradients[b] = FieldAccess::view<DeviceExec>(grad[b].get(), true);
+        Kokkos::Array<RealView<DeviceExec>, 6> fluxes;
+        for (std::size_t b = 0; b < J.size(); ++b)
+          fluxes[b] = FieldAccess::view<DeviceExec>(J[b].get(), false);
+        const DeviceExec exec;
+        Kokkos::parallel_for("alouette_device_thermal_flux", Range(exec, 0, first.size()),
+                             KOKKOS_LAMBDA(std::size_t i) {
+          const double v = phi(i);
+          const double hp = thermal_hp(v);
+          const double alpha = thermal_alpha(p, v);
+          for (int c = 0; c < dim; ++c) {
+            const double gT = (gradients[dim + c](i) + p.latent * hp * gradients[c](i)) / p.cp;
+            fluxes[c](i) = 0.0;
+            fluxes[dim + c](i) = alpha * gT;
+          }
+        });
+        for (const auto& field : J) FieldAccess::mark_written<DeviceExec>(field.get());
+      },
+      false,
+  };
+}
+
+std::optional<DeviceThermodynamics> device_handwritten(const Model& model) {
+  if (auto hooks = device_thermal_phase_field(model)) return hooks;
+  if (auto hooks = device_fission_gas(model)) return hooks;
+  return device_pore_migration(model);
+}
+
+}  // namespace detail
+#endif
 
 }  // namespace alouette

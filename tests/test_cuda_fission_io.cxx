@@ -11,7 +11,7 @@
 #include "alouette/io/Output.h"
 #include "alouette/models/FissionGas.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
-#include "../src/models/CudaThermodynamics.h"
+#include "../src/models/DeviceThermodynamics.h"
 
 #include <array>
 #include <cmath>

@@ -9,7 +9,7 @@
 #include "../core/CudaPhysicalRows.h"
 #include "../core/FieldOps.h"
 #include "../fft/FieldRealTransform.h"
-#include "../models/CudaPoreConstitutive.h"
+#include "../models/PoreConstitutive.h"
 #include "alouette/core/Collective.h"
 #include "../core/MpiComm.h"
 #include "pore_test6_generated.h"
@@ -80,7 +80,7 @@ struct Setup {
   CV f, psi, T;
   Temps temp;
   View C, sq;
-  CudaPoreConstitutive law;
+  PoreConstitutive law;
   double dt, diagonal_scale;
   KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
     const auto t = T(c);
@@ -97,7 +97,7 @@ struct Trial {
   Temps::const_type temp;
   View phase, mob;
   Coeffs coefficients;
-  CudaPoreConstitutive law;
+  PoreConstitutive law;
   Index n;
   bool linearizing;
   KOKKOS_INLINE_FUNCTION void operator()(Index c) const {
@@ -364,7 +364,7 @@ struct CudaJointPoreOperator::Impl {
   core::BoundaryGrid grid;
   MPI_Comm comm;
   time::BoundaryPoreStepParams controls;
-  CudaPoreConstitutive law;
+  PoreConstitutive law;
   Index n;
   Layout layout;
   double ml, bot, top, mass_ref = 0, scale_ref = 0;

@@ -7,7 +7,7 @@
  */
 #include "alouette/time/BoundaryPoreSolver.h"
 #include "CudaBoundaryPore.h"
-#include "../models/CudaPoreConstitutive.h"
+#include "../models/PoreConstitutive.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/NewtonKrylov.h"
 #include "../core/MpiComm.h"
@@ -42,7 +42,7 @@ thermal::BoundaryData faces(const time::BoundaryPoreStepParams& p) {
   return {thermal::FaceKind::Insulated, thermal::FaceKind::Dirichlet, 0, 0, p.t_bottom, p.t_top};
 }
 
-KOKKOS_INLINE_FUNCTION gen::TemperatureData local_temperature(double t, const CudaPoreConstitutive& law) {
+KOKKOS_INLINE_FUNCTION gen::TemperatureData local_temperature(double t, const PoreConstitutive& law) {
   return {t, law.rho_vap_eq(t), law.psi_eq(t)};
 }
 
@@ -58,7 +58,7 @@ bool positive_temperature(CV T) {
   return bad == 0;
 }
 
-void reconstruct(CV f, CV psi, CV T, View rho, CudaPoreConstitutive law) {
+void reconstruct(CV f, CV psi, CV T, View rho, PoreConstitutive law) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("joint raw mixture", Range(exec, 0, rho.extent(0)),
       KOKKOS_LAMBDA(Index c) {
@@ -68,7 +68,7 @@ void reconstruct(CV f, CV psi, CV T, View rho, CudaPoreConstitutive law) {
 }
 
 void prepare_heat(CV f, CV psi, CV increment, View phi_new, View psi_new,
-                  View conductivity, View latent, CudaPoreConstitutive law, double dt) {
+                  View conductivity, View latent, PoreConstitutive law, double dt) {
   const auto n = f.extent(0);
   const auto& p = law.params;
   const double alpha = p.evap_enthalpy * p.xi * p.rhos_tilde;
@@ -83,13 +83,13 @@ void prepare_heat(CV f, CV psi, CV increment, View phi_new, View psi_new,
       });
 }
 
-void fixed_conductivity(CV phi, View k, CudaPoreConstitutive law) {
+void fixed_conductivity(CV phi, View k, PoreConstitutive law) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("joint initial conductivity", Range(exec, 0, k.extent(0)),
       KOKKOS_LAMBDA(Index c) { k(c) = law.conductivity(phi(c)); });
 }
 
-void equilibrium_potential(CV T, View psi, CudaPoreConstitutive law) {
+void equilibrium_potential(CV T, View psi, PoreConstitutive law) {
   const Kokkos::Cuda exec;
   Kokkos::parallel_for("joint initial potential", Range(exec, 0, psi.extent(0)),
       KOKKOS_LAMBDA(Index c) { psi(c) = law.psi_eq(T(c)); });
@@ -114,7 +114,7 @@ struct Budgets {
   using value_type = double[];
   int value_count = Count;
   CV f_old, psi_old, T_old, T_history, f, psi, T, inc, k, latent;
-  CudaPoreConstitutive law;
+  PoreConstitutive law;
   double dt, bot, top, tb, tt, dv, area_over_h;
   int nx, y0, ny;
   Index n;
@@ -253,7 +253,7 @@ time::BoundaryPoreInitialHeat CudaBoundaryPore::prepare(time::BoundaryPoreSolver
   check_accepted(s);
   const auto& g = s.grid_;
   const auto& p = s.step_;
-  const CudaPoreConstitutive law{s.model_.params()};
+  const PoreConstitutive law{s.model_.params()};
   if (seed) phi_.copy_from(seed->phi);
   const auto f = FieldOps::view(seed ? phi_ : s.phi_, true);
   fixed_conductivity(f, FieldOps::view(k_, false), law);
@@ -312,7 +312,7 @@ void CudaBoundaryPore::step(time::BoundaryPoreSolver& s) {
   time::BoundaryPoreProfile prof;
   const auto& g = s.grid_;
   const auto& p = s.step_;
-  const CudaPoreConstitutive law{s.model_.params()};
+  const PoreConstitutive law{s.model_.params()};
   check_accepted(s);
   op_.begin(s.phi_, s.psi_, s.T_, s.T_old_, p.dt);
   FieldOps::fill(increment_, 0.0);
