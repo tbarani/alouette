@@ -346,9 +346,9 @@ void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
   // they do not depend on the axis, so they are computed once per cell.
   // The cost is the write pattern: consecutive cells land in the same slab
   // but the slabs are interleaved.
-  const int nx = J[0].get().extent(0);
-  const int ny = J[0].get().extent(1);
-  const int nz = J[0].get().extent(2);
+  const int nx = u[0].get().extent(0);
+  const int ny = u[0].get().extent(1);
+  const int nz = u[0].get().extent(2);
   guarded_cells(nx, ny, nz, "the inventory flux", guard_comm(),
                 [&](Index3D ijk) {
     const int i = ijk.i;

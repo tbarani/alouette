@@ -43,7 +43,6 @@ class DeviceStep {
   ConstFields grad;                ///< Cached gradient references (layout a*dim+c).
   ConstFields lap;                 ///< Cached Laplacian references.
   Fields density;                  ///< Cached density output references.
-  Fields flux;                     ///< Cached flux output references (layout a*dim+c).
 
   /// \return Bytes of owned device spectral metadata, excluding the FFT.
   std::size_t metadata_bytes() const;

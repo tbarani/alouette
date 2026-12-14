@@ -460,20 +460,36 @@ std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& mode
         for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
       },
       [](const void* context, const ConstFields& u, const ConstFields& grad, Fields& J) {
+        if (u.size() != 2) throw std::invalid_argument("Device thermal: input count");
         if ((grad.size() != 4 && grad.size() != 6) || J.size() != grad.size())
           throw std::invalid_argument("Device thermal: flux layout");
         const int dim = static_cast<int>(grad.size()) / 2;
-        const auto& first = J.front().get();
-        thermal_validate(u, J, first.shape3());
-        thermal_validate_inputs(grad, J, first.shape3());
+        const auto& first = u[0].get();
+        const auto shape = first.shape3();
+        thermal_validate_inputs(u, J, shape);
+        thermal_validate_inputs(grad, J, shape);
+        constexpr std::array<int, 3> empty_shape{0, 0, 0};
+        for (std::size_t a = 0; a < J.size(); ++a) {
+          auto& field = J[a].get();
+          FieldAccess::check<DeviceExec>(field);
+          const bool active = a >= static_cast<std::size_t>(dim);
+          if (active ? (field.shape3() != shape)
+                     : (field.shape3() != shape && field.shape3() != empty_shape))
+            throw std::invalid_argument("Device thermal: output shape");
+          for (std::size_t b = 0; b < a; ++b)
+            if (&field == &J[b].get()) throw std::invalid_argument("Device thermal: output alias");
+        }
         const auto p = static_cast<const ThermalDeviceParams*>(context)->physics;
         const ConstRealView<DeviceExec> phi = FieldAccess::view<DeviceExec>(u[0].get(), true);
         Kokkos::Array<ConstRealView<DeviceExec>, 6> gradients;
         for (std::size_t b = 0; b < grad.size(); ++b)
           gradients[b] = FieldAccess::view<DeviceExec>(grad[b].get(), true);
         Kokkos::Array<RealView<DeviceExec>, 6> fluxes;
-        for (std::size_t b = 0; b < J.size(); ++b)
-          fluxes[b] = FieldAccess::view<DeviceExec>(J[b].get(), false);
+        Kokkos::Array<bool, 6> write_flux{};
+        for (std::size_t b = 0; b < J.size(); ++b) {
+          write_flux[b] = J[b].get().size() > 0;
+          if (write_flux[b]) fluxes[b] = FieldAccess::view<DeviceExec>(J[b].get(), false);
+        }
         const DeviceExec exec;
         Kokkos::parallel_for("alouette_device_thermal_flux", Range(exec, 0, first.size()),
                              KOKKOS_LAMBDA(std::size_t i) {
@@ -482,11 +498,13 @@ std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& mode
           const double alpha = thermal_alpha(p, v);
           for (int c = 0; c < dim; ++c) {
             const double gT = (gradients[dim + c](i) + p.latent * hp * gradients[c](i)) / p.cp;
-            fluxes[c](i) = 0.0;
+            if (write_flux[c]) fluxes[c](i) = 0.0;
             fluxes[dim + c](i) = alpha * gT;
           }
         });
-        for (const auto& field : J) FieldAccess::mark_written<DeviceExec>(field.get());
+        for (std::size_t b = 0; b < J.size(); ++b) {
+          if (write_flux[b]) FieldAccess::mark_written<DeviceExec>(J[b].get());
+        }
       },
       false,
   };

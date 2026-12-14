@@ -275,8 +275,8 @@ int main(int argc, char** argv) {
                "one field declares a flux");
     check_size(report.derivative_bytes, (2 * 2 + 2) * real * sizeof(double),
                "gradients and the Laplacian are allocated for every field");
-    check_size(report.flux_bytes, (2 * 2) * real * sizeof(double),
-               "the flux layout is n_fields * dim slabs");
+    check_size(report.flux_bytes, (1 * 2) * real * sizeof(double),
+               "flux allocates dim slabs per opting field");
     check_size(report.transforms_per_advance(), 4 * 2 + 2 * (2 + 1) + 1 * 2,
                "derivatives add (dim+1) inverses and the flux adds dim forwards");
   }
@@ -295,7 +295,7 @@ int main(int argc, char** argv) {
     check_size(report.local_spectral_modes, spectral, "3D r2c spectral modes");
     check_size(report.derivative_bytes, (2 * 3 + 2) * real * sizeof(double),
                "3D gradients and Laplacian bytes");
-    check_size(report.flux_bytes, (2 * 3) * real * sizeof(double),
+    check_size(report.flux_bytes, (1 * 3) * real * sizeof(double),
                "3D flux bytes");
     check_size(report.transforms_per_advance(), 4 * 2 + 2 * (3 + 1) + 1 * 3,
                "3D derivative and flux transform counts");

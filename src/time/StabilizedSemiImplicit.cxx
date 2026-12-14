@@ -329,17 +329,21 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     }
     if (any_flux) {
       flux_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
-      for (int b = 0; b < nf; ++b)
-        for (int c = 0; c < derivs_.dim; ++c)
+      for (int b = 0; b < nf; ++b) {
+        const bool active = model.has_flux(b);
+        for (int c = 0; c < derivs_.dim; ++c) {
           flux_.emplace_back("flux_" + std::to_string(b) + "_" + std::to_string(c),
-                             nx, ny, nz, residency);
-      for (Field<double>& f : flux_) detail::DeviceStep::zero(f);
+                             active ? nx : 0, active ? ny : 0, active ? nz : 0, residency);
+        }
+      }
+      for (Field<double>& f : flux_) {
+        if (f.size() > 0) detail::DeviceStep::zero(f);
+      }
     }
     cuda_->band = ubl_view();
     cuda_->density = nloc_view();
     cuda_->grad = derivs_.grad;
     cuda_->lap = derivs_.lap;
-    cuda_->flux = flux_view();
     for (int a = 0; a < nf; ++a) {
       detail::DeviceStep::zero(u_[a]);
       cuda_->state.emplace_back(std::cref(u_[a]));
@@ -395,11 +399,12 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 
   // Flux buffers (F02), allocated ONLY when some field opts in via
   // Model::has_flux: the layout is the FULL n_fields * dim, indexed
-  // a * dim + c (D3's buffer contract -- uniform indexing, so the waste is
-  // bounded at dim slabs per non-opting field). A model without the hook
-  // allocates nothing and runs no extra transform or arithmetic, so its path
-  // stays byte-identical. The buffers are zeroed here; the model fills only
-  // the slabs of the fields it declared.
+  // a * dim + c (D3's buffer contract -- uniform indexing), with 0-size
+  // (0, 0, 0) placeholder slabs for non-opting fields so only opting fields
+  // allocate dim * real_bytes. A model without the hook allocates nothing and
+  // runs no extra transform or arithmetic, so its path stays byte-identical.
+  // The active buffers are zeroed here; the model fills only the slabs of the
+  // fields it declared.
   bool any_flux = false;
   for (int a = 0; a < nf; ++a) {
     any_flux = any_flux || model.has_flux(a);
@@ -407,12 +412,16 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   if (any_flux) {
     flux_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
     for (int b = 0; b < nf; ++b) {
+      const bool active = model.has_flux(b);
       for (int c = 0; c < derivs_.dim; ++c) {
         flux_.emplace_back(
-            "flux_" + std::to_string(b) + "_" + std::to_string(c), nx, ny, nz);
+            "flux_" + std::to_string(b) + "_" + std::to_string(c),
+            active ? nx : 0, active ? ny : 0, active ? nz : 0,
+            FieldResidency::Host);
       }
     }
     for (Field<double>& f : flux_) {
+      if (f.size() == 0) continue;
       Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
         f.host(ijk.i, ijk.j, ijk.k) = 0.0;
       });
@@ -490,7 +499,10 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   }
 #endif
   report.derivative_bytes = (grad_.size() + lap_.size()) * real_bytes;
-  report.flux_bytes = flux_.size() * real_bytes;
+  report.flux_bytes = 0;
+  for (const Field<double>& f : flux_) {
+    report.flux_bytes += f.size() * sizeof(double);
+  }
   report.scheme_history_bytes = scheme_history_bytes();
 
   // One advance(): state forward, band-limited inverse, nonlinear forward,

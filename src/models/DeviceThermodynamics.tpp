@@ -177,25 +177,52 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
     if constexpr (requires { &Pointwise::flux; }) {
       bound.flux = [](const void*, const ConstFields& u, const ConstFields& grad,
                       Fields& J) {
+        if (u.size() != n) throw std::invalid_argument("Device thermodynamics: input count");
         if (J.size() != grad.size() || grad.size() % static_cast<std::size_t>(n) != 0)
           throw std::invalid_argument("Device thermodynamics: flux layout");
         const int dim = static_cast<int>(grad.size() / static_cast<std::size_t>(n));
         if (dim < 1 || dim > 3)
           throw std::invalid_argument("Device thermodynamics: derivative dim must be in 1..3");
-        const auto& first = u.front().get();
-        validate<n>(u, J, first.shape3());
+        const auto& first = u[0].get();
+        const auto shape = first.shape3();
+        for (const auto& input : u) {
+          FieldAccess::check<DeviceExec>(input.get());
+          if (input.get().shape3() != shape)
+            throw std::invalid_argument("Device thermodynamics: input shape");
+        }
         for (const auto& g : grad) {
           FieldAccess::check<DeviceExec>(g.get());
-          if (g.get().shape3() != first.shape3())
+          if (g.get().shape3() != shape)
             throw std::invalid_argument("Device thermodynamics: gradient shape");
+        }
+        constexpr std::array<int, 3> empty_shape{0, 0, 0};
+        for (std::size_t a = 0; a < J.size(); ++a) {
+          auto& field = J[a].get();
+          FieldAccess::check<DeviceExec>(field);
+          if (field.size() > 0) {
+            if (field.shape3() != shape)
+              throw std::invalid_argument("Device thermodynamics: output shape");
+          } else if (field.shape3() != empty_shape && field.shape3() != shape) {
+            throw std::invalid_argument("Device thermodynamics: output shape");
+          }
+          for (const auto& input : u) {
+            if (&field == &input.get())
+              throw std::invalid_argument("Device thermodynamics: input alias");
+          }
+          for (std::size_t b = 0; b < a; ++b) {
+            if (&field == &J[b].get())
+              throw std::invalid_argument("Device thermodynamics: output alias");
+          }
         }
         ReadViews in;
         for (int a = 0; a < n; ++a) in[a] = FieldAccess::view<DeviceExec>(u[a].get(), true);
         Kokkos::Array<ConstRealView<DeviceExec>, n * 3> grad_views;
         Kokkos::Array<RealView<DeviceExec>, n * 3> out_views;
+        Kokkos::Array<bool, n * 3> active_out{};
         for (std::size_t b = 0; b < grad.size(); ++b) {
           grad_views[b] = FieldAccess::view<DeviceExec>(grad[b].get(), true);
-          out_views[b] = FieldAccess::view<DeviceExec>(J[b].get(), false);
+          active_out[b] = J[b].get().size() > 0;
+          if (active_out[b]) out_views[b] = FieldAccess::view<DeviceExec>(J[b].get(), false);
         }
         const DeviceExec exec;
         Kokkos::parallel_for("alouette_device_flux", Range(exec, 0, first.size()),
@@ -206,9 +233,13 @@ const DeviceThermodynamics& DeviceThermodynamics::bind() {
           for (int b = 0; b < n * dim; ++b) grad_values[b] = grad_views[b](i);
           double flux_values[n * 3];
           Pointwise::flux(values, grad_values, flux_values, dim);
-          for (int b = 0; b < n * dim; ++b) out_views[b](i) = flux_values[b];
+          for (int b = 0; b < n * dim; ++b) {
+            if (active_out[b]) out_views[b](i) = flux_values[b];
+          }
         });
-        for (const auto& field : J) FieldAccess::mark_written<DeviceExec>(field.get());
+        for (std::size_t b = 0; b < J.size(); ++b) {
+          if (active_out[b]) FieldAccess::mark_written<DeviceExec>(J[b].get());
+        }
       };
     }
     if constexpr (requires { &Pointwise::mu; }) {

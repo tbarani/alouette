@@ -310,12 +310,13 @@ class Model {
    * \brief Pointwise flux densities J_{a,c} for the fields with has_flux().
    *
    * The layout is the FULL `n_fields() * dim` set of fields, indexed
-   * `a * dim + c` -- uniform indexing, so the waste is bounded at `dim` slabs
-   * per non-opting field. `dim` matches the derivative view
+   * `a * dim + c` -- uniform indexing, with 0-size `(0, 0, 0)` placeholder
+   * fields for non-opting fields (`!has_flux(a)`), so only opting fields
+   * allocate `dim * real_bytes`. `dim` matches the derivative view
    * (`FieldDerivatives::dim`): 3 for a genuinely 3D grid, 2 when `Nz == 1`.
-   * Only the entries of the fields declared by `has_flux()` are read: the
-   * integrator zeroes the whole buffer at construction and consumes nothing
-   * else, so a model may leave the non-opting slabs untouched.
+   * Only the entries of the fields declared by `has_flux()` are written or
+   * read: the integrator allocates and zeroes only opting slabs and consumes
+   * nothing else, so a model must leave the non-opting slabs untouched.
    *
    * The integrator adds `sum_c i k_c FT(J_{a,c})` to the transformed explicit
    * term of each opting field, after the `P_a` multiply of the density path and

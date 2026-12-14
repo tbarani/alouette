@@ -199,7 +199,8 @@ struct PoreHooks {
                                   const char* what);
   /// Validate the full flux slab set, its layout, residency and aliasing.
   static void require_flux(const Fields& flux, const ConstFields& state,
-                           const ConstFields& grad, const char* what);
+                           const ConstFields& grad, bool evolve_temperature,
+                           const char* what);
   /// Acquire the resident views that keep the state alive during the launch.
   static CellPointers input_pointers(
       const ConstFields& state, std::array<DeviceView, kFields>& views);
@@ -297,7 +298,8 @@ void PoreHooks::require_density(const Fields& out, const ConstFields& state,
 }
 
 void PoreHooks::require_flux(const Fields& flux, const ConstFields& state,
-                             const ConstFields& grad, const char* what) {
+                             const ConstFields& grad, bool evolve_temperature,
+                             const char* what) {
   require_state(state, what);
   // The flux contract is the FULL `n_fields * dim` set, indexed `a * dim + c`
   // (Model::flux_density), so the count fixes the dimension: a set matching
@@ -318,10 +320,15 @@ void PoreHooks::require_flux(const Fields& flux, const ConstFields& state,
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " received a gradient field of another shape");
   }
+  constexpr std::array<int, 3> empty_shape{0, 0, 0};
   for (std::size_t a = 0; a < flux.size(); ++a) {
     Field<double>& field = flux[a].get();
     FieldAccess::check<DeviceExec>(field);
-    if (field.shape3() != shape)
+    const std::size_t field_idx = a / dim;
+    const bool required =
+        field_idx == 2 || (field_idx == 1 && evolve_temperature);
+    if (required ? (field.shape3() != shape)
+                 : (field.shape3() != shape && field.shape3() != empty_shape))
       throw std::invalid_argument(std::string("CUDA PoreMigration: ") + what +
                                   " output shape");
     for (const auto& input : state)
@@ -379,6 +386,7 @@ FluxPointers PoreHooks::flux_pointers(
     pointers.gradient[a] = gradient_views[a].data();
   }
   for (std::size_t a = 0; a < flux.size(); ++a) {
+    if (flux[a].get().size() == 0) continue;
     flux_views[a] = FieldAccess::view<DeviceExec>(flux[a].get(), false);
     pointers.flux[a] = flux_views[a].data();
   }
@@ -860,7 +868,7 @@ std::optional<DeviceThermodynamics> PoreHooks::build(const Model& model) {
         const int layout_ny = c.layout_ny;
         // The FULL `n_fields * dim` set arrives (Model::flux_density), indexed
         // `a * dim + c`; the count and the shapes fix the dimension.
-        require_flux(J, state, grad, "the density flux");
+        require_flux(J, state, grad, thermal, "the density flux");
         const auto shape = state[0].get().shape3();
         const int dim = static_cast<int>(grad.size() / kFields);
         if (potential && (dim != 2 || shape[2] > 1))

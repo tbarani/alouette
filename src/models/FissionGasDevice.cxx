@@ -276,10 +276,15 @@ int FissionHooks::require_flux(const ConstFields& state, const ConstFields& grad
       throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                   " received a gradient field of another shape");
   }
+  const std::size_t active_start =
+      static_cast<std::size_t>(phases) * static_cast<std::size_t>(dim);
+  constexpr std::array<int, 3> empty_shape{0, 0, 0};
   for (std::size_t a = 0; a < flux.size(); ++a) {
     Field<double>& field = flux[a].get();
     FieldAccess::check<DeviceExec>(field);
-    if (field.shape3() != shape)
+    const bool active = a >= active_start;
+    if (active ? (field.shape3() != shape)
+               : (field.shape3() != shape && field.shape3() != empty_shape))
       throw std::invalid_argument(std::string("CUDA FissionGas: ") + what +
                                   " output shape");
     for (const auto& input : state)
@@ -330,6 +335,7 @@ FluxPointers FissionHooks::flux_pointers(
     pointers.gradient[b] = gradient_views[b].data();
   }
   for (std::size_t b = 0; b < flux.size(); ++b) {
+    if (flux[b].get().size() == 0) continue;
     flux_views[b] = FieldAccess::view<DeviceExec>(flux[b].get(), false);
     pointers.flux[b] = flux_views[b].data();
   }

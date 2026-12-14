@@ -26,6 +26,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -116,12 +117,17 @@ py::array_t<double> snapshot_field(PySolver& solver, int a) {
  *        global array.
  *
  * The partition is published once with MPI_Allgather and validated on every
- * rank before the root allocates or any payload moves. Rank 0 copies its own
- * box, then receives each peer in turn over MPI_Send/MPI_Recv (tag 1). This
- * is a serialized gather, not MPI_Gatherv: correct and collective, but it
- * does not scale to large rank counts.
+ * rank before the root allocates or any payload moves. When total global cells
+ * fit in an MPI int count, MPI_Gatherv is used: directly into the output array
+ * when all non-empty slabs are contiguous in C-order (e.g. 2D and 1D z-slab
+ * 3D runs), or into a packed staging buffer unpacked via copy_box otherwise.
+ * Larger grids fall back to serialized MPI_Send/MPI_Recv (tag 1).
  *
  * Non-rank-0 ranks return None.
+ *
+ * \param solver The Python solver wrapper.
+ * \param a Field index in the model's layout.
+ * \return Global (Nz, Ny, Nx) float64 array on rank 0, None on other ranks.
  */
 py::object gather_field(PySolver& solver, int a) {
   // The solver's own communicator, not a fresh world lookup: a solver built
@@ -132,9 +138,7 @@ py::object gather_field(PySolver& solver, int a) {
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &np);
 
-  // Coordinate the index BEFORE any point-to-point traffic. A rank-local
-  // out-of-range index used to unwind that rank while its peers entered
-  // MPI_Send/Recv: the F07 hang class.
+  // Coordinate the index BEFORE any collective or point-to-point traffic.
   alouette::core::collective_guard(opaque, "", [&] {
     if (a < 0 || a >= solver.solver().n_fields()) {
       throw std::out_of_range(
@@ -145,16 +149,17 @@ py::object gather_field(PySolver& solver, int a) {
 
   const alouette::SpectralGrid& g = solver.grid();
   const auto& f = solver.solver().field(a);
-  // CUDA state is staged into a reusable-shaped Host buffer for the payload;
+  // Device state is staged into a Host buffer for the payload;
   // Host keeps the direct pointer (no copy).
   const std::array<int, 3> shape3 = f.shape3();
-  Field<double> staged("gather staging", shape3[0], shape3[1], shape3[2]);
-  const double* payload = nullptr;
-  if (f.residency() == FieldResidency::Cuda) {
-    staged.copy_from(f);
-    payload = staged.host_data();
+  std::optional<Field<double>> staged;
+  const double* send_ptr = nullptr;
+  if (f.residency() == FieldResidency::Device) {
+    staged.emplace("gather staging", shape3[0], shape3[1], shape3[2]);
+    staged->copy_from(f);
+    send_ptr = staged->host_data();
   } else {
-    payload = f.host_data();
+    send_ptr = f.host_data();
   }
   const int lnx = shape3[0];
   const int lny = shape3[1];
@@ -170,8 +175,11 @@ py::object gather_field(PySolver& solver, int a) {
   std::vector<int> headers(static_cast<std::size_t>(np) * 6);
   const int local_header[6] = {g.ox0, g.oy0, g.oz0, lnx, lny, lnz};
   MPI_Allgather(local_header, 6, MPI_INT, headers.data(), 6, MPI_INT, comm);
+  long long total_cells = 0;
+  bool all_contiguous_in_c_order = true;
   alouette::core::collective_guard(opaque, "Solver.gather partition", [&] {
     long long cells = 0;
+    bool contiguous = true;
     for (int r = 0; r < np; ++r) {
       const int* h = &headers[static_cast<std::size_t>(r) * 6];
       if (h[0] < 0 || h[1] < 0 || h[2] < 0 || h[3] < 0 || h[4] < 0 ||
@@ -185,22 +193,57 @@ py::object gather_field(PySolver& solver, int a) {
       if (slab > std::numeric_limits<int>::max()) {
         throw std::runtime_error("a slab exceeds the MPI int count range");
       }
+      if (slab > 0 && !(h[0] == 0 && h[3] == gnx && h[4] == gny)) {
+        contiguous = false;
+      }
       cells += slab;
     }
     if (cells != static_cast<long long>(gnx) * gny * gnz) {
       throw std::runtime_error(
           "the slab partition does not cover the global grid");
     }
+    total_cells = cells;
+    all_contiguous_in_c_order = contiguous;
   });
 
-  // Root allocates BEFORE any sender enters MPI_Send. A failure is reduced
-  // so every rank throws the same error instead of stranding senders.
+  const bool use_gatherv = total_cells <= std::numeric_limits<int>::max();
+
+  // Root allocates BEFORE any collective/point-to-point payload transfer. A
+  // failure is reduced so every rank throws instead of stranding peers.
   py::array_t<double> global;
+  std::vector<double> recv_buf;
+  std::vector<int> counts;
+  std::vector<int> displs;
   bool alloc_ok = true;
   std::string alloc_error;
   if (rank == 0) {
     try {
       global = py::array_t<double>({gnz, gny, gnx});
+      if (use_gatherv) {
+        if (!all_contiguous_in_c_order && total_cells > 0) {
+          recv_buf.resize(static_cast<std::size_t>(total_cells));
+        }
+        counts.resize(static_cast<std::size_t>(np));
+        displs.resize(static_cast<std::size_t>(np));
+        long long running_displ = 0;
+        for (int r = 0; r < np; ++r) {
+          const int* h = &headers[static_cast<std::size_t>(r) * 6];
+          const int slab_r =
+              static_cast<int>(static_cast<long long>(h[3]) * h[4] * h[5]);
+          counts[static_cast<std::size_t>(r)] = slab_r;
+          if (all_contiguous_in_c_order) {
+            displs[static_cast<std::size_t>(r)] =
+                slab_r == 0
+                    ? 0
+                    : static_cast<int>(static_cast<long long>(h[2]) * gny * gnx +
+                                       static_cast<long long>(h[1]) * gnx);
+          } else {
+            displs[static_cast<std::size_t>(r)] =
+                static_cast<int>(running_displ);
+            running_displ += slab_r;
+          }
+        }
+      }
     } catch (const std::exception& error) {
       alloc_ok = false;
       alloc_error = error.what();
@@ -212,9 +255,27 @@ py::object gather_field(PySolver& solver, int a) {
     throw std::runtime_error(failure);
   }
 
-  if (rank != 0) {
-    // The partition guard above proved this slab fits MPI's int count.
-    MPI_Send(payload, static_cast<int>(f.size()), MPI_DOUBLE, 0, 1, comm);
+  // The partition guard above proved this slab fits MPI's int count.
+  const int sendcount = static_cast<int>(f.size());
+  if (use_gatherv) {
+    double* recv_ptr = nullptr;
+    if (rank == 0) {
+      recv_ptr = all_contiguous_in_c_order ? global.mutable_data()
+                                           : recv_buf.data();
+    }
+    MPI_Gatherv(sendcount == 0 ? nullptr : send_ptr, sendcount, MPI_DOUBLE,
+                recv_ptr, rank == 0 ? counts.data() : nullptr,
+                rank == 0 ? displs.data() : nullptr, MPI_DOUBLE, 0, comm);
+    if (rank != 0) {
+      return py::none();
+    }
+    if (all_contiguous_in_c_order) {
+      return py::object(std::move(global));
+    }
+  } else if (rank != 0) {
+    if (sendcount > 0) {
+      MPI_Send(send_ptr, sendcount, MPI_DOUBLE, 0, 1, comm);
+    }
     return py::none();
   }
 
@@ -234,12 +295,30 @@ py::object gather_field(PySolver& solver, int a) {
       }
     }
   };
-  copy_box(payload, g.ox0, g.oy0, g.oz0, lnx, lny, lnz);
+
+  if (use_gatherv) {
+    for (int r = 0; r < np; ++r) {
+      if (counts[static_cast<std::size_t>(r)] == 0) {
+        continue;
+      }
+      const int* h = &headers[static_cast<std::size_t>(r) * 6];
+      copy_box(recv_buf.data() + displs[static_cast<std::size_t>(r)], h[0],
+               h[1], h[2], h[3], h[4], h[5]);
+    }
+    return py::object(std::move(global));
+  }
+
+  if (sendcount > 0) {
+    copy_box(send_ptr, g.ox0, g.oy0, g.oz0, lnx, lny, lnz);
+  }
   std::vector<double> buf;
   for (int r = 1; r < np; ++r) {
     const int* h = &headers[static_cast<std::size_t>(r) * 6];
     const std::size_t count =
         static_cast<std::size_t>(h[3]) * h[4] * h[5];
+    if (count == 0) {
+      continue;
+    }
     buf.resize(count);
     MPI_Recv(buf.data(), static_cast<int>(count), MPI_DOUBLE, r, 1, comm,
              MPI_STATUS_IGNORE);

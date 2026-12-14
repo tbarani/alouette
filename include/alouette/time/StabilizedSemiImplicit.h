@@ -670,7 +670,9 @@ class StabilizedSemiImplicit {
    * \brief Non-owning writable views over the flux densities.
    *
    * The layout is the FULL `n_fields() * dim` set, indexed `a * dim + c` (the
-   * buffer contract of Model::flux_density) -- not one slab per opting field.
+   * buffer contract of Model::flux_density), with 0-size `(0, 0, 0)`
+   * placeholders for non-opting fields so only opting fields allocate
+   * `dim * real_bytes`.
    * \return Reference wrappers over flux_, in `a * dim + c` order; empty when
    *         no field declared has_flux(). This is what Model::flux_density
    *         fills.
