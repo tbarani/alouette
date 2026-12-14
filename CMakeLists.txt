@@ -286,35 +286,49 @@ if(ALOUETTE_WITH_MGIS)
 endif()
 
 # ---------------------------------------------------------------------------
-# CUDA capability is OFF by default. Existing Fields and host loops use explicit
-# host memory/execution types even with CUDA-enabled dependencies. Do not override
-# Kokkos' global default execution type in consumer translation units.
-# ON defines ALOUETTE_HAVE_GPU=1 for core and consumers, requires CUDAToolkit plus
-# a +cuda Kokkos, and compile-checks a real CUDA kernel through the effective
-# compiler/launcher. configureAlouette.sh --gpu selects nvcc_wrapper explicitly.
+# GPU capability is OFF by default. Existing Fields and host loops use explicit
+# host memory/execution types even with GPU-enabled dependencies.
+# ON defines ALOUETTE_HAVE_GPU=1 for core and consumers, detects the enabled
+# Kokkos device backend (CUDA, HIP, or SYCL), and compile-checks a real
+# Kokkos::DefaultExecutionSpace kernel through the effective compiler/launcher.
+# configureAlouette.sh --gpu selects nvcc_wrapper explicitly for CUDA builds.
 # Consume the package's exported capabilities, not implementation-header regexes.
 # Kokkos_ARCH includes host as well as device architectures; report it verbatim.
 set(ALOUETTE_KOKKOS_HAS_CUDA "${Kokkos_ENABLE_CUDA}")
+set(ALOUETTE_KOKKOS_HAS_HIP "${Kokkos_ENABLE_HIP}")
+set(ALOUETTE_KOKKOS_HAS_SYCL "${Kokkos_ENABLE_SYCL}")
+set(ALOUETTE_GPU_BACKEND "NONE")
 
 if(ALOUETTE_WITH_GPU)
-  if(NOT ALOUETTE_KOKKOS_HAS_CUDA)
+  if(ALOUETTE_KOKKOS_HAS_CUDA)
+    set(ALOUETTE_GPU_BACKEND "CUDA")
+    find_package(CUDAToolkit REQUIRED)
+  elseif(ALOUETTE_KOKKOS_HAS_HIP)
+    set(ALOUETTE_GPU_BACKEND "HIP")
+  elseif(ALOUETTE_KOKKOS_HAS_SYCL)
+    set(ALOUETTE_GPU_BACKEND "SYCL")
+  else()
     message(FATAL_ERROR
       "ALOUETTE_WITH_GPU=ON but the Kokkos found via CMAKE_PREFIX_PATH has no "
-      "CUDA backend enabled. Activate the GPU spack "
-      "env (spack.yaml: kokkos +cuda cuda_arch=70) and source envAlouette.sh "
-      "so the view comes first, or configure without --gpu.")
+      "GPU backend enabled (CUDA, HIP, or SYCL). Activate the GPU spack "
+      "env and source envAlouette.sh so the view comes first, or configure without --gpu.")
   endif()
-  find_package(CUDAToolkit REQUIRED)
   include(cmake/AlouetteGpu.cmake)
-  alouette_check_cuda_compiler()
+  alouette_check_gpu_compiler()
   # No extra nvcc flags needed here: the Kokkos::kokkos target already exports
   # --extended-lambda and -arch=sm_<N> from its own cuda_arch (measured in
   # build-gpu's flags.make; adding a second -gencode makes nvcc error with
   # "ARCH is being set twice").
   set(ALOUETTE_HAVE_GPU TRUE)
-  message(STATUS
-    "GPU capability build: Kokkos arches ${Kokkos_ARCH}, "
-    "CUDAToolkit ${CUDAToolkit_VERSION}, compiler ${CMAKE_CXX_COMPILER}")
+  if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
+    message(STATUS
+      "GPU capability build (CUDA): Kokkos arches ${Kokkos_ARCH}, "
+      "CUDAToolkit ${CUDAToolkit_VERSION}, compiler ${CMAKE_CXX_COMPILER}")
+  else()
+    message(STATUS
+      "GPU capability build (${ALOUETTE_GPU_BACKEND}): Kokkos arches ${Kokkos_ARCH}, "
+      "compiler ${CMAKE_CXX_COMPILER}")
+  endif()
 else()
   set(ALOUETTE_HAVE_GPU FALSE)
 endif()

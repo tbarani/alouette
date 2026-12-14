@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file FieldAccess.h
+ * \brief Internal Kokkos::View accessor for Field<T> across Host and Device spaces.
+ * \author Tommaso Barani
+ */
+#pragma once
+
+#include "alouette/core/Field.h"
+#include "ExecSpace.h"
+
+#include <complex>
+#include <type_traits>
+
+namespace alouette::detail {
+
+/// Single internal friend of Field<T> exposing typed Kokkos views without leaking Kokkos publicly.
+struct FieldAccess {
+  /**
+   * \brief Validate that a real field is live, unleased, and resident in Exec's space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field Field to validate.
+   */
+  template <class Exec>
+  static void check(const Field<double>& field);
+
+  /**
+   * \brief Validate that a complex field is live, unleased, and resident in Exec's space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field Field to validate.
+   */
+  template <class Exec>
+  static void check(const Field<std::complex<double>>& field);
+
+  /**
+   * \brief Obtain a mutable flat real view in Exec's memory space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field    Field to access (must match Exec residency).
+   * \param preserve When true on Device, upload pending host staging before returning.
+   * \return Flat Kokkos::View over the field's local elements.
+   */
+  template <class Exec>
+  static RealView<Exec> view(const Field<double>& field, bool preserve = true);
+
+  /**
+   * \brief Obtain a mutable flat complex view in Exec's memory space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field    Complex field to access (must match Exec residency).
+   * \param preserve When true on Device, upload pending host staging before returning.
+   * \return Flat Kokkos::View<Kokkos::complex<double>*> over the field's local elements.
+   */
+  template <class Exec>
+  static ComplexView<Exec> view(const Field<std::complex<double>>& field, bool preserve = true);
+
+  /**
+   * \brief Mark a real field as modified in Exec's space (invalidates host staging on Device).
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field Modified field.
+   */
+  template <class Exec>
+  static void mark_written(Field<double>& field) noexcept;
+
+  /**
+   * \brief Mark a complex field as modified in Exec's space (invalidates host staging on Device).
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field Modified field.
+   */
+  template <class Exec>
+  static void mark_written(Field<std::complex<double>>& field) noexcept;
+};
+
+}  // namespace alouette::detail

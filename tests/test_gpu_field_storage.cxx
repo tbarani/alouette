@@ -101,7 +101,9 @@ void check_device_ops(int nz) {
     edit.commit();
   }
   const auto before = alouette::field_transfers();
-  refuses<std::logic_error>([&] { FieldOps::fill(host, 0.0); });
+  FieldOps::fill(host, 2.5);
+  require(host.data()[0] == 2.5, "host FieldOps::fill failed");
+  refuses<std::invalid_argument>([&] { FieldOps::axpy(host, 1.0, x); });
   refuses<std::invalid_argument>([&] { FieldOps::axpy(wrong, 1.0, x); });
   {
     auto read = y.read_host();

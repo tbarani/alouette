@@ -3,6 +3,7 @@
 # alouette library --------------------------------------------------------
 add_library(alouette_core
   core/Runtime.cxx
+  core/DeviceRuntime.cxx
   core/BuildInfo.cxx
   core/Field.cxx
   core/FieldOps.cxx
@@ -164,13 +165,20 @@ if(ALOUETTE_HAVE_GPU)
                                        thermal/CudaBoundaryStencil.cxx
                                        thermal/CudaBoundaryConduction.cxx)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
-  target_link_libraries(alouette_core PUBLIC CUDA::cudart PRIVATE CUDA::cufft)
-  if(UNIX)
-    # nvcc treats the toolkit library directory as implicit, so CMake's
-    # automatic build rpath may omit it. Carry the actual runtime directory to
-    # all core consumers, not only the standalone CUDA smoke executable.
-    target_link_options(alouette_core PUBLIC
-      "$<BUILD_INTERFACE:LINKER:-rpath,$<TARGET_FILE_DIR:CUDA::cudart>>")
+  if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
+    target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_CUDA=1)
+    target_link_libraries(alouette_core PRIVATE CUDA::cudart CUDA::cufft)
+    if(UNIX)
+      # nvcc treats the toolkit library directory as implicit, so CMake's
+      # automatic build rpath may omit it. Carry the actual runtime directory to
+      # core consumers without exposing CUDA headers on the PUBLIC interface.
+      target_link_options(alouette_core PUBLIC
+        "$<BUILD_INTERFACE:LINKER:-rpath,$<TARGET_FILE_DIR:CUDA::cudart>>")
+    endif()
+  elseif(ALOUETTE_GPU_BACKEND STREQUAL "HIP")
+    target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_HIP=1)
+  elseif(ALOUETTE_GPU_BACKEND STREQUAL "SYCL")
+    target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_SYCL=1)
   endif()
 endif()
 

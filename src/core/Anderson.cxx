@@ -7,6 +7,7 @@
  */
 #include "alouette/core/Anderson.h"
 #include "alouette/core/Collective.h"
+#include "FieldAccess.h"
 #include "FieldOps.h"
 #include "MpiComm.h"
 
@@ -37,13 +38,11 @@ constexpr double kNoResidualNorm2 = -1.0;
 /// falls back to the newest entry when the solve is inaccurate.
 constexpr double kKktBackwardTolerance = 1e-10;
 
-#ifdef ALOUETTE_HAVE_GPU
 constexpr int kFusedHistory = 5;   // Both cell solvers use AA(5).
 constexpr int kFusedComponents = 6;
-using CudaRange = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Rows = Kokkos::Array<const double*, kFusedHistory*kFusedComponents>;
+using Rows = Kokkos::Array<const double*, kFusedHistory * kFusedComponents>;
 
-struct CudaGram {
+struct FusedGram {
   using value_type = double[];
   int value_count, history;
   std::size_t cells;
@@ -52,14 +51,14 @@ struct CudaGram {
     const auto axis = j / cells, cell = j % cells;
     const auto row = axis * history;
     double sample[kFusedHistory];
-    for (int a = 0; a < history; ++a) sample[a] = residual[row+a][cell];
+    for (int a = 0; a < history; ++a) sample[a] = residual[row + a][cell];
     int p = 0;
     for (int a = 0; a < history; ++a)
-      for (int b = a; b < history; ++b) out[p++] += sample[a]*sample[b];
+      for (int b = a; b < history; ++b) out[p++] += sample[a] * sample[b];
   }
 };
 
-struct CudaMix {
+struct FusedMix {
   Rows image;
   Kokkos::Array<double*, kFusedComponents> iterate;
   Kokkos::Array<double, kFusedHistory> coefficient;
@@ -69,11 +68,50 @@ struct CudaMix {
     const auto axis = j / cells, cell = j % cells;
     const auto row = axis * history;
     double value = 0.0;
-    for (int a = 0; a < history; ++a) value += coefficient[a]*image[row+a][cell];
+    for (int a = 0; a < history; ++a) value += coefficient[a] * image[row + a][cell];
     iterate[axis][cell] = value;
   }
 };
-#endif
+
+template <class Exec>
+void fused_gram_impl(int d, int k, std::size_t cells,
+                     const std::vector<std::vector<Field<double>>>& hist_f,
+                     const std::vector<int>& slots, std::vector<double>& packed) {
+  FusedGram op{k * (k + 1) / 2, k, cells, {}};
+  for (int ax = 0; ax < d; ++ax) {
+    for (int a = 0; a < k; ++a) {
+      op.residual[ax * k + a] = detail::FieldAccess::view<Exec>(hist_f[slots[a]][ax], true).data();
+    }
+  }
+  std::array<double, kFusedHistory * (kFusedHistory + 1) / 2> triangle{};
+  Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(triangle.data(),
+                                                                           op.value_count);
+  const Exec exec;
+  Kokkos::parallel_reduce("Anderson Gram", detail::RangePolicy<Exec>(exec, 0, cells * d), op,
+                          output);
+  int p = 0;
+  for (int a = 0; a < k; ++a) {
+    for (int b = a; b < k; ++b) packed[static_cast<std::size_t>(a * k + b)] = triangle[p++];
+  }
+}
+
+template <class Exec>
+void fused_mix_impl(int d, int k, std::size_t cells,
+                    const std::vector<std::vector<Field<double>>>& hist_g,
+                    const std::vector<int>& slots, const std::vector<double>& sol,
+                    const std::vector<Field<double>*>& iterate) {
+  FusedMix op{{}, {}, {}, cells, k};
+  for (int a = 0; a < k; ++a) op.coefficient[a] = sol[static_cast<std::size_t>(a)];
+  for (int ax = 0; ax < d; ++ax) {
+    op.iterate[ax] = detail::FieldAccess::view<Exec>(*iterate[ax], false).data();
+    for (int a = 0; a < k; ++a) {
+      op.image[ax * k + a] = detail::FieldAccess::view<Exec>(hist_g[slots[a]][ax], true).data();
+    }
+  }
+  const Exec exec;
+  Kokkos::parallel_for("Anderson mix", detail::RangePolicy<Exec>(exec, 0, cells * d), op);
+  for (auto* f : iterate) detail::FieldAccess::mark_written<Exec>(*f);
+}
 
 /**
  * \brief Solve a dense linear system A x = b in place.
@@ -157,67 +195,17 @@ bool solve_in_place(std::vector<double>& a, std::vector<double>& b, int n) {
  * \param v Per-axis fields (this rank's slabs); not modified.
  * \return The local (this-rank) squared norm.
  */
-double local_squared_norm(const std::vector<Field<double>*>& v) {
-  double sum = 0.0;
-  for (const Field<double>* f : v) {
-    const double* p = f->data();
-    const std::size_t n = f->size();
-    for (std::size_t i = 0; i < n; ++i) {
-      sum += p[i] * p[i];
-    }
-  }
-  return sum;
-}
-
-/**
- * \brief Elementwise copy between two per-axis field vectors.
- *
- * Per-axis data() loops rather than Field assignment: the destination fields
- * already own their storage (the caller's iterate), and a Field copy would
- * allocate a whole new buffer for what is a memcpy-shaped job.
- *
- * \param src Source fields (not modified); same shape as `dst`.
- * \param dst Destination fields; overwritten per axis.
- */
 void copy_fields(const std::vector<Field<double>*>& src,
                  const std::vector<Field<double>*>& dst) {
   for (std::size_t ax = 0; ax < src.size(); ++ax) {
-    if (src[ax]->residency() == FieldResidency::Cuda) {
-      dst[ax]->copy_from(*src[ax]);
-      continue;
-    }
-    const double* sp = src[ax]->data();
-    double* dp = dst[ax]->data();
-    const std::size_t n = src[ax]->size();
-    for (std::size_t i = 0; i < n; ++i) {
-      dp[i] = sp[i];
-    }
+    dst[ax]->copy_from(*src[ax]);
   }
 }
 
-/**
- * \brief Copy a per-axis operand into an existing history row.
- *
- * The row's Fields already own their storage (allocated at construction), so
- * this is the memcpy-shaped job the circular history needs: no Field is
- * constructed, no slab is allocated, and the oldest slot is simply overwritten.
- *
- * \param src Source fields (not modified); same shape as `dst`.
- * \param dst Destination history row; overwritten per axis.
- */
 void copy_into_history(const std::vector<Field<double>*>& src,
                        std::vector<Field<double>>& dst) {
   for (std::size_t ax = 0; ax < src.size(); ++ax) {
-    if (src[ax]->residency() == FieldResidency::Cuda) {
-      dst[ax].copy_from(*src[ax]);
-      continue;
-    }
-    const double* sp = src[ax]->data();
-    double* dp = dst[ax].data();
-    const std::size_t n = src[ax]->size();
-    for (std::size_t i = 0; i < n; ++i) {
-      dp[i] = sp[i];
-    }
+    dst[ax].copy_from(*src[ax]);
   }
 }
 
@@ -363,20 +351,20 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
     validate_operand(iterate, d_, nx_, ny_, nz_, residency_, "iterate");
     validate_operand(g_of_x, d_, nx_, ny_, nz_, residency_, "g_of_x");
     validate_operand(residual, d_, nx_, ny_, nz_, residency_, "residual");
-#ifdef ALOUETTE_HAVE_GPU
-    if (residency_ == FieldResidency::Cuda) {
+    if (residency_ == FieldResidency::Device) {
       for (auto it = iterate.begin(); it != iterate.end(); ++it) {
         if (std::find(iterate.begin(), it, *it) != it)
-          throw std::invalid_argument("Anderson::step: CUDA iterate components must be distinct");
+          throw std::invalid_argument("Anderson::step: device iterate components must be distinct");
       }
-      for (const auto* operands : {&iterate, &g_of_x, &residual})
-        for (const auto* field : *operands) detail::FieldOps::check(*field);
-      for (const auto* f : residual) local[0] += detail::FieldOps::sum_squares(*f);
-    } else
-#endif
-    {
-      local[0] = local_squared_norm(residual);
     }
+    const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
+                                                         : ExecutionKind::Device;
+    detail::dispatch_exec(kind, [&](auto tag) {
+      using Exec = typename decltype(tag)::type;
+      for (const auto* operands : {&iterate, &g_of_x, &residual})
+        for (const auto* field : *operands) detail::FieldAccess::check<Exec>(*field);
+    });
+    for (const auto* f : residual) local[0] += detail::FieldOps::sum_squares(*f);
   } catch (const std::exception& error) {
     reason = error.what();
     local[1] = 1.0;
@@ -463,35 +451,26 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
   // upper triangle is accumulated; the lower triangle is mirrored before the
   // collective because the products are commutative.
   std::fill(packed_.begin(), packed_.begin() + kk, 0.0);
-#ifdef ALOUETTE_HAVE_GPU
-  const bool fused = residency_ == FieldResidency::Cuda && k <= kFusedHistory &&
-                     d_ <= kFusedComponents;
+  const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
+                                                       : ExecutionKind::Device;
+  const bool fused = k <= kFusedHistory && d_ <= kFusedComponents;
+  std::vector<int> slots(k_size);
+  for (int a = 0; a < k; ++a) slots[static_cast<std::size_t>(a)] = slot(a);
+
   if (fused) {
     const auto cells = hist_f_[0][0].size();
-    CudaGram op{k*(k+1)/2, k, cells, {}};
-    for (int ax = 0; ax < d_; ++ax)
-      for (int a = 0; a < k; ++a)
-        op.residual[ax*k+a] = detail::FieldOps::view(hist_f_[slot(a)][ax], true).data();
-    std::array<double, kFusedHistory*(kFusedHistory+1)/2> triangle{};
-    Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>
-        output(triangle.data(), op.value_count);
-    Kokkos::parallel_reduce("Anderson Gram", CudaRange(0, cells*d_), op, output);
-    int p = 0;
-    for (int a = 0; a < k; ++a)
-      for (int b = a; b < k; ++b) packed_[a*k+b] = triangle[p++];
-  } else
-#endif
-  for (int ax = 0; ax < d_; ++ax) {
-    const std::size_t ad = static_cast<std::size_t>(ax);
-#ifdef ALOUETTE_HAVE_GPU
-    if (residency_ == FieldResidency::Cuda) {
+    detail::dispatch_exec(kind, [&](auto tag) {
+      fused_gram_impl<typename decltype(tag)::type>(d_, k, cells, hist_f_, slots, packed_);
+    });
+  } else {
+    for (int ax = 0; ax < d_; ++ax) {
+      const std::size_t ad = static_cast<std::size_t>(ax);
       const auto field = [&](std::size_t j) -> const Field<double>& {
-        return hist_f_[static_cast<std::size_t>(slot(static_cast<int>(j)))][ad];
+        return hist_f_[static_cast<std::size_t>(slots[j])][ad];
       };
       for (std::size_t a = 0; a < k_size; ++a) {
         for (std::size_t b = a; b < k_size; b += 2) {
-          const bool paired = b + 1 < k_size;
-          if (paired) {
+          if (b + 1 < k_size) {
             const auto sums = detail::FieldOps::dot_pair(field(a), field(b), field(b + 1));
             packed_[a * k_size + b] += sums[0];
             packed_[a * k_size + b + 1] += sums[1];
@@ -500,23 +479,6 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
                 ? detail::FieldOps::sum_squares(field(a))
                 : detail::FieldOps::dot(field(a), field(b));
           }
-        }
-      }
-      continue;
-    }
-#endif
-    for (std::size_t a = 0; a < k_size; ++a) {
-      fp_[a] =
-          hist_f_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]
-              .data();
-    }
-    const std::size_t n =
-        hist_f_[static_cast<std::size_t>(slot(0))][ad].size();
-    for (std::size_t i = 0; i < n; ++i) {
-      for (std::size_t a = 0; a < k_size; ++a) {
-        const double fa = fp_[a][i];
-        for (std::size_t b = a; b < k_size; ++b) {
-          packed_[a * k_size + b] += fa * fp_[b][i];
         }
       }
     }
@@ -597,47 +559,19 @@ void Anderson::mix(const std::vector<Field<double>*>& iterate) {
 
   // x^{k+1} = sum_{a < k} alpha_a g(x_{slot(a)}), alpha from the first k
   // entries.
-#ifdef ALOUETTE_HAVE_GPU
   if (fused) {
     const auto cells = iterate[0]->size();
-    CudaMix op{{}, {}, {}, cells, k};
-    for (int a = 0; a < k; ++a) op.coefficient[a] = sol_[a];
-    for (int ax = 0; ax < d_; ++ax) {
-      op.iterate[ax] = detail::FieldOps::view(*iterate[ax], false).data();
-      for (int a = 0; a < k; ++a)
-        op.image[ax*k+a] = detail::FieldOps::view(hist_g_[slot(a)][ax], true).data();
-    }
-    const Kokkos::Cuda exec;
-    Kokkos::parallel_for("Anderson mix", CudaRange(exec, 0, cells*d_), op);
-    for (auto* f : iterate) detail::FieldOps::device_written(*f);
+    detail::dispatch_exec(kind, [&](auto tag) {
+      fused_mix_impl<typename decltype(tag)::type>(d_, k, cells, hist_g_, slots, sol_, iterate);
+    });
     return;
   }
-#endif
   for (int ax = 0; ax < d_; ++ax) {
     const std::size_t ad = static_cast<std::size_t>(ax);
-#ifdef ALOUETTE_HAVE_GPU
-    if (residency_ == FieldResidency::Cuda) {
-      auto& dst = *iterate[ad];
-      detail::FieldOps::fill(dst, 0.0);
-      for (std::size_t a = 0; a < k_size; ++a)
-        detail::FieldOps::axpy(dst, sol_[a],
-            hist_g_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]);
-      continue;
-    }
-#endif
+    auto& dst = *iterate[ad];
+    detail::FieldOps::fill(dst, 0.0);
     for (std::size_t a = 0; a < k_size; ++a) {
-      gp_[a] =
-          hist_g_[static_cast<std::size_t>(slot(static_cast<int>(a)))][ad]
-              .data();
-    }
-    double* ip = iterate[ad]->data();
-    const std::size_t n_cells = iterate[ad]->size();
-    for (std::size_t i = 0; i < n_cells; ++i) {
-      double acc = 0.0;
-      for (std::size_t a = 0; a < k_size; ++a) {
-        acc += sol_[a] * gp_[a][i];
-      }
-      ip[i] = acc;
+      detail::FieldOps::axpy(dst, sol_[a], hist_g_[static_cast<std::size_t>(slots[a])][ad]);
     }
   }
 }

@@ -21,7 +21,11 @@
 namespace alouette {
 
 /// Primary memory location; ordinary Fields default to Host.
-enum class FieldResidency { Host, Cuda };
+enum class FieldResidency {
+  Host,    ///< Host memory (Kokkos::HostSpace).
+  Device,  ///< Device memory (Kokkos::DefaultExecutionSpace::memory_space).
+  Cuda = Device,  ///< Compatibility alias for FieldResidency::Device.
+};
 
 /// Process-wide counts of explicit Field transfers; zero-size copies are excluded.
 struct FieldTransfers {
@@ -49,6 +53,7 @@ FieldStorageBytes field_storage_bytes() noexcept;
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
 class FieldOps;
+struct FieldAccess;
 }  // namespace detail
 
 /**
@@ -282,6 +287,7 @@ class Field {
 
  private:
   friend class detail::FieldOps;
+  friend struct detail::FieldAccess;
   /// Guard for the 2D accessor. See the warning on host(i, j).
   ///
   /// This is a programming error, not a recoverable condition -- but an

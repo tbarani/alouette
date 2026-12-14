@@ -61,37 +61,59 @@ void run_3d(int Nx, int Ny, int Nz, Kernel3D kernel, void* ctx);
  */
 class Runtime {
  public:
-  /// CUDA placement for the current process.
-  struct CudaPlacement {
+  /// Device placement for the current process.
+  struct DevicePlacement {
     int ordinal = -1; ///< Ordinal within the process's visible devices.
     int local_rank = -1; ///< Rank on the shared-memory node of the placement communicator.
     std::array<unsigned char, 16> uuid{}; ///< Physical device UUID.
   };
 
+  /// Compatibility alias for DevicePlacement.
+  using CudaPlacement = DevicePlacement;
+
   /**
-   * \brief Select and verify CUDA placement collectively before Runtime::init.
+   * \brief Select and verify GPU device placement collectively before Runtime::init.
    * \param mpi_comm Live opaque MPI communicator; MPI must already be initialized.
    * \param allow_shared Allow ranks on a node to select the same GPU (correctness testing).
    * \return This rank's selection, also used by the subsequent Kokkos initialization.
    */
-  static CudaPlacement configure_cuda(void* mpi_comm, bool allow_shared = false);
+  static DevicePlacement configure_device(void* mpi_comm, bool allow_shared = false);
 
   /// \return True after explicit rank-to-device placement.
-  static bool cuda_configured() noexcept;
+  static bool device_configured() noexcept;
 
   /**
-   * \brief Number of visible CUDA devices, for capability queries.
+   * \brief Number of visible GPU devices, for capability queries.
    *
    * Query-only: safe before `init()` and does not select a device. Returns 0
-   * in a build without GPU support, and -1 when the CUDA runtime query itself
+   * in a build without GPU support, and -1 when the device runtime query itself
    * fails (the caller reports that as "unknown", never as "available").
    *
    * \return Visible device count, 0 without GPU support, or -1 on query error.
    */
-  static int cuda_device_count();
+  static int device_count();
 
-  /// \return Actual CUDA ordinal and UUID; local rank is -1 without explicit placement.
-  static CudaPlacement cuda_placement();
+  /// \return Actual device ordinal and UUID; local rank is -1 without explicit placement.
+  static DevicePlacement device_placement();
+
+  /**
+   * \brief Compatibility alias for configure_device().
+   * \param mpi_comm Live opaque MPI communicator; MPI must already be initialized.
+   * \param allow_shared Allow ranks on a node to select the same GPU (correctness testing).
+   * \return This rank's selection, also used by the subsequent Kokkos initialization.
+   */
+  static CudaPlacement configure_cuda(void* mpi_comm, bool allow_shared = false) {
+    return configure_device(mpi_comm, allow_shared);
+  }
+
+  /// \return Compatibility alias for device_configured().
+  static bool cuda_configured() noexcept { return device_configured(); }
+
+  /// \return Compatibility alias for device_count().
+  static int cuda_device_count() { return device_count(); }
+
+  /// \return Compatibility alias for device_placement().
+  static CudaPlacement cuda_placement() { return device_placement(); }
 
   /**
    * \brief Initialise MPI, then the backend. Safe to call once per process.

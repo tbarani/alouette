@@ -11,23 +11,32 @@ namespace alouette {
 
 /// Execution is selected separately from transform representation.
 enum class ExecutionKind {
-  Host,  ///< Existing CPU execution.
-  Cuda,  ///< Explicit device execution; rejected by unsupported services.
+  Host,    ///< CPU host execution.
+  Device,  ///< Explicit GPU device execution (Kokkos::DefaultExecutionSpace).
+  Cuda = Device,  ///< Compatibility alias for ExecutionKind::Device.
 };
 
-/// Buffer location passed by the distributed heFFTe CUDA reshapes to MPI.
-enum class CudaTransport {
+/// Buffer location passed by distributed device reshapes and halos to MPI.
+enum class DeviceTransport {
   Staged,  ///< Host buffers (default and explicit fallback).
-  Aware,   ///< CUDA device buffers; requires a CUDA-aware MPI runtime.
+  Aware,   ///< Device buffers; requires a GPU-aware MPI runtime.
 };
 
-/// \return Whether CUDA execution was compiled in, not whether a device is visible.
-inline constexpr bool cuda_execution_compiled() noexcept {
+/// Compatibility alias for DeviceTransport.
+using CudaTransport = DeviceTransport;
+
+/// \return Whether GPU device execution was compiled in, not whether a device is visible.
+inline constexpr bool device_execution_compiled() noexcept {
 #ifdef ALOUETTE_HAVE_GPU
   return true;
 #else
   return false;
 #endif
+}
+
+/// \return Compatibility alias for device_execution_compiled().
+inline constexpr bool cuda_execution_compiled() noexcept {
+  return device_execution_compiled();
 }
 
 }  // namespace alouette
