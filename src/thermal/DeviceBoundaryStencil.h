@@ -20,9 +20,11 @@ class DeviceBoundaryStencil {
   /// \param grid Physical row layout (nonempty slabs).
   /// \param faces Boundary kinds and prescribed values, uniform across ranks.
   /// \param conductivity Resident local conductivity.
+  /// \param transport MPI buffer location (Staged default, Aware opt-in).
   DeviceBoundaryStencil(const core::BoundaryGrid& grid,
                       const thermal::BoundaryData& faces,
-                      const Field<double>& conductivity);
+                      const Field<double>& conductivity,
+                      DeviceTransport transport = DeviceTransport::Staged);
 
   /// \brief Replace cached conductivity and refresh coefficient halos.
   /// \param conductivity Valid positive resident conductivity on this slab.

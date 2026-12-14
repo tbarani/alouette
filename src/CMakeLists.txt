@@ -152,9 +152,10 @@ endif()
 
 # The GPU gate (root CMakeLists, ALOUETTE_WITH_GPU). ON: ALOUETTE_HAVE_GPU=1 is
 # a PUBLIC capability define for both implementation and consumers;
-# this does not imply a device-ready solver. cudart is PUBLIC because
-# device code is instantiated in consumer TUs. Host storage/execution is explicit
-# and independent of Kokkos' default device type, in both build configurations.
+# this does not imply a device-ready solver. Backend runtime and FFT libraries
+# (CUDA::cudart, CUDA::cufft, roc::rocfft, MKL::MKL_DPCPP) are PRIVATE to
+# alouette_core. Host storage/execution is explicit and independent of Kokkos'
+# default device type, in both build configurations.
 if(ALOUETTE_KOKKOS_HAS_CUDA)
   # Suppress nvcc's sm_<75 deprecation spam on every compile and link when
   # targeting sm_70 (GV100) via nvcc_wrapper; BUILD_INTERFACE-only so it never
@@ -187,8 +188,13 @@ if(ALOUETTE_HAVE_GPU)
     endif()
   elseif(ALOUETTE_GPU_BACKEND STREQUAL "HIP")
     target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_HIP=1)
+    target_link_libraries(alouette_core PRIVATE roc::rocfft)
+    if(TARGET hip::host)
+      target_link_libraries(alouette_core PRIVATE hip::host)
+    endif()
   elseif(ALOUETTE_GPU_BACKEND STREQUAL "SYCL")
     target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_SYCL=1)
+    target_link_libraries(alouette_core PRIVATE MKL::MKL_DPCPP)
   endif()
 endif()
 

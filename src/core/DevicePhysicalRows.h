@@ -11,6 +11,7 @@
 #include "alouette/core/Execution.h"
 #include "ExecSpace.h"
 
+#include <cstddef>
 #include <initializer_list>
 
 namespace alouette::detail {
@@ -33,6 +34,11 @@ class DevicePhysicalRows {
   /// \param transport MPI buffer location (Staged default, Aware opt-in).
   DevicePhysicalRows(const core::BoundaryGrid& grid, int capacity,
                      DeviceTransport transport = DeviceTransport::Staged);
+  /// \brief Fence pending host-staged transfers before buffer teardown.
+  ~DevicePhysicalRows();
+
+  DevicePhysicalRows(const DevicePhysicalRows&) = delete;
+  DevicePhysicalRows& operator=(const DevicePhysicalRows&) = delete;
 
   /// \brief Exchange faces in a single message per direction, no wrap.
   /// \param components Matching validated slabs; halos store below then above.
@@ -41,8 +47,9 @@ class DevicePhysicalRows {
  private:
   core::BoundaryGrid grid_;
   bool use_aware_{false};
-  Device send_dev_, recv_dev_;
-  Kokkos::View<double*, Kokkos::HostSpace> send_, recv_;
+  std::size_t capacity_{0};
+  Device send_down_, send_up_, recv_up_, recv_down_;
+  Kokkos::View<double*, Kokkos::HostSpace> h_send_down_, h_send_up_, h_recv_up_, h_recv_down_;
 };
 
 }  // namespace alouette::detail

@@ -28,6 +28,30 @@ namespace alouette {
 namespace {
 using Json = nlohmann::json;
 
+const char* device_backend_name() noexcept {
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+  return "cuda";
+#elif defined(ALOUETTE_GPU_BACKEND_HIP)
+  return "hip";
+#elif defined(ALOUETTE_GPU_BACKEND_SYCL)
+  return "sycl";
+#else
+  return "device";
+#endif
+}
+
+const char* device_fft_implementation() noexcept {
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+  return "heffte_cufft";
+#elif defined(ALOUETTE_GPU_BACKEND_HIP)
+  return "heffte_rocfft";
+#elif defined(ALOUETTE_GPU_BACKEND_SYCL)
+  return "heffte_onemkl";
+#else
+  return "heffte_device";
+#endif
+}
+
 Json integration_json(const CheckpointIntegration& data) {
   if (data.version == 0) return nullptr;
   return {{"version", data.version}, {"scheme", data.scheme},
@@ -98,7 +122,7 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
             {"spacing_xyz", {grid.dx, grid.dy, grid.dz}},
             {"boundary", "periodic"}, {"array_order", "zyx_x_fastest"}}},
         {"integration", integration_json(metadata)},
-         {"fft", {{"implementation", device ? "heffte_cufft" : "heffte_fftw"},
+         {"fft", {{"implementation", device ? device_fft_implementation() : "heffte_fftw"},
              {"representation", solver.fft_kind() == FftKind::R2C ? "r2c" : "c2c"},
             {"forward_normalization", "none"}, {"inverse_normalization", "global_cell_count"}}},
         {"build", Json::parse(build_info_json())}, {"driver", driver},
@@ -139,7 +163,7 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
   core::collective_guard(opaque_comm, "run manifest layouts", [&] {
     layouts.resize(static_cast<std::size_t>(size) * kRankValues);
     if (device) {
-      const auto placement = Runtime::cuda_placement();
+      const auto placement = Runtime::device_placement();
       local[kDeviceOrdinal] = placement.ordinal;
       local[kLocalRank] = placement.local_rank;
       for (int b = 0; b < kUuidBytes; ++b) local[kUuidStart + b] = placement.uuid[b];
@@ -166,15 +190,21 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
           uuid.push_back(hex[byte >> 4]);
           uuid.push_back(hex[byte & 0xf]);
         }
+        ranks.back()["device_ordinal"] = p[kDeviceOrdinal];
+        ranks.back()["device_local_rank"] = p[kLocalRank];
+        ranks.back()["device_uuid"] = uuid;
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
         ranks.back()["cuda_device_ordinal"] = p[kDeviceOrdinal];
         ranks.back()["cuda_local_rank"] = p[kLocalRank];
         ranks.back()["cuda_uuid"] = uuid;
+#endif
         ranks.back()["spectral_origin_xyz"] = {p[0], p[1], p[2]};
       }
     }
     manifest["runtime"] = {{"mpi_size", size},
         {"mpi_library_rank0", std::string(mpi_version, static_cast<std::size_t>(length))},
-        {"execution", device ? "cuda" : "host"}, {"field_residency", device ? "cuda" : "host"},
+        {"execution", device ? device_backend_name() : "host"},
+        {"field_residency", device ? device_backend_name() : "host"},
         {"execution_space", execution_space}, {"ranks", ranks}};
     result = manifest.dump(2) + "\n";
   });

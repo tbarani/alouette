@@ -637,32 +637,30 @@ void check_step(const Shape& shape, FftKind fft, std::string_view name, bool zer
   }
 }
 
-// The frozen periodic PoreMigration companion in a NON-DIMENSIONAL 2D fixture
-// (PoreMigration::nondim_parameters), in the frozen (`transient == false`)
-// and transient-temperature (`transient == true`) modes. The frozen leg's
-// initial state is deliberately hostile: the
-// temperature is positive and two-dimensional (so every T-dependent
-// thermodynamic quantity is exercised), phi overshoots BOTH phase bounds (so
-// the clamped constitutional law and the q clamp are live: rho_eq pins to the
-// phase's own concentration and M_psi to zero or its gas value outside [0,1]),
-// and rho sits at rho_eq times a 5 percent off-equilibrium modulation, so the
-// concentration flux, its chain rule and the latent source are all nonzero.
-// The temperature carries no dynamics in this mode: its linear symbol and its
-// explicit term must vanish and the evolved T must stay at the initial profile
-// to roundoff.
+// The periodic PoreMigration companion in a NON-DIMENSIONAL fixture
+// (PoreMigration::nondim_parameters), in frozen (mode 0), transient (mode 1),
+// 2D affine (mode 2), and 2D potential-primary (mode 3) modes. The frozen and
+// potential-primary legs use an initially hostile overshoot of both phase
+// bounds (range [-0.5, 1.5]) so the clamped constitutional law and the q clamp
+// are live; the transient leg uses the stable profile so the conduction
+// trajectory does not run away. In frozen and potential-primary modes, T
+// carries no dynamics: its linear symbol and explicit term vanish and the
+// evolved T stays at its initial profile to roundoff.
 void check_pore(FftKind fft, int mode, int nz, Errors& worst) {
   constexpr int nx = 16;
   constexpr int ny = 12;
   constexpr double length = 2 * std::numbers::pi;
   constexpr double kFrozenTolerance = 1e-13;
-  const bool transient = mode >= 1;
+  const bool transient = mode == 1 || mode == 2;
   const bool affine = mode == 2;
+  const bool potential = mode == 3;
   const int dim = nz == 1 ? 2 : 3;
   auto params = PoreMigration::nondim_parameters();
   params.stabilization = 0.25;
   params.mobility = 0.05;
   params.evolve_temperature = transient;
   if (affine) params.imposed_gradient = 0.05;
+  if (potential) params.evolve_potential = true;
   PoreMigration model(params);
   if (affine) {
     PoreGeometryLayout layout;
@@ -673,8 +671,11 @@ void check_pore(FftKind fft, int mode, int nz, Errors& worst) {
     layout.ny = ny;
     model.set_geometry(layout);
   }
-  require(model.n_fields() == 3 && model.n_nonconserved() == 2,
-          "unexpected frozen PoreMigration layout");
+  require(model.n_fields() == 3 &&
+              model.n_nonconserved() == (potential ? 3 : 2) &&
+              model.n_conserved() == (potential ? 0 : 1) &&
+              model.conserves_mass(2) == !potential,
+          "unexpected PoreMigration layout");
   // Deliberately bogus incoming slab origins: the actual serial FFT box wins.
   const SpectralGrid grid(nx, ny, nz, length, length, length, 2, 1, 1);
   Probe host(grid, model, kDt, nullptr, fft);
@@ -709,10 +710,12 @@ void check_pore(FftKind fft, int mode, int nz, Errors& worst) {
       require(temp > 0.0, "pore fixture temperature is not positive");
       phi.host(i, j, k) = value;
       temperature.host(i, j, k) = temp;
-      // Positive everywhere (rho_eq is) and off equilibrium everywhere, while
-      // small enough that the Allen-Cahn reaction stays a smooth O(1) rate.
-      rho.host(i, j, k) = model.rho_eq(value, temp) *
-                          (1.0 + 0.05 * std::cos(2.0 * x) * std::sin(y + z));
+      // Positive everywhere and off equilibrium everywhere, while small enough
+      // that the Allen-Cahn reaction stays a smooth O(1) rate.
+      const double modulation = std::cos(2.0 * x) * std::sin(y + z);
+      rho.host(i, j, k) = potential
+          ? model.psi_eq(temp) + 0.05 * modulation
+          : model.rho_eq(value, temp) * (1.0 + 0.05 * modulation);
       above += value >= 1.0;
       below += value <= 0.0;
     }
@@ -932,8 +935,10 @@ void check_pore(FftKind fft, int mode, int nz, Errors& worst) {
       const double temp = 0.8 + 0.06 * std::cos(y) + 0.03 * std::sin(x) + 0.025 * std::sin(z);
       phi.host(i, j, k) = value;
       temperature.host(i, j, k) = temp;
-      rho.host(i, j, k) = model.rho_eq(value, temp) *
-                          (1.0 + 0.005 * std::cos(2.0 * x) * std::sin(y + z));
+      const double modulation = std::cos(2.0 * x) * std::sin(y + z);
+      rho.host(i, j, k) = potential
+          ? model.psi_eq(temp) + 0.005 * modulation
+          : model.rho_eq(value, temp) * (1.0 + 0.005 * modulation);
     }
   host.field(0).copy_from(phi);
   host.field(1).copy_from(temperature);
@@ -1067,6 +1072,15 @@ void check_handwritten_diffusion(FftKind fft, int nz) {
   p.evolve_temperature = true;
   const double temperature = diffusion_mode(PoreMigration(p), 1, {0.0, 0.8, 0.25},
       p.xi * p.kappa_g / p.cp_g, p.reference_diffusivity_T, fft, nz);
+  double potential_psi = 0.0;
+  if (nz == 1) {
+    auto pot = PoreMigration::nondim_parameters();
+    pot.mobility = 0.0;
+    pot.reference_diffusivity_rho = 0.37;
+    pot.evolve_potential = true;
+    potential_psi = diffusion_mode(PoreMigration(pot), 2, {0.0, 0.8, 0.25},
+        pot.xi * pot.diffusivity_vapor, pot.reference_diffusivity_rho, fft, nz);
+  }
   // At a uniform phase, chi * d(mu)/dc = 1/Va for both species, so
   // their physical diffusion coefficients are exactly the parameters.
   auto f = fission_gas_fixture(0.0);
@@ -1078,7 +1092,9 @@ void check_handwritten_diffusion(FftKind fft, int nz) {
       f.diffusivity_vacancy, f.reference_diffusivity_vacancy, fft, nz);
   std::cout << "PASS analytic CUDA diffusion " << (nz == 1 ? "2D " : "3D ")
             << (fft == FftKind::R2C ? "r2c" : "c2c") << " pore rho=" << rho
-            << " T=" << temperature << " fission gas=" << gas_error
+            << " T=" << temperature;
+  if (nz == 1) std::cout << " potential_psi=" << potential_psi;
+  std::cout << " fission gas=" << gas_error
             << " vacancy=" << vacancy_error << '\n';
 }
 
@@ -1268,10 +1284,40 @@ void check_refusals_and_nonfinite() {
   }, "PoreMigration::set_geometry");
   auto potential = PoreMigration::nondim_parameters();
   potential.evolve_potential = true;
-  const PoreMigration unsupported(potential);
-  must_refuse<std::invalid_argument>([&] {
-    Probe solver(grid, unsupported, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
-  }, "potential-primary");
+  const PoreMigration potential_model(potential);
+  {
+    const SpectralGrid grid3d(12, 9, 6, 6.0, 5.0, 4.0);
+    Probe potential_3d(grid3d, potential_model, kDt, nullptr, FftKind::R2C,
+                       ExecutionKind::Cuda);
+    must_refuse<std::runtime_error>([&] { potential_3d.prepare(kStageTime); },
+                                    "2D");
+  }
+  {
+    Probe potential_2d(grid, potential_model, kDt, nullptr, FftKind::R2C,
+                       ExecutionKind::Cuda);
+    potential_2d.set_dealiasing(false);
+    Field<double> phi("pot_phi", 12, 9), temp("pot_T", 12, 9),
+        psi("pot_psi", 12, 9);
+    std::fill_n(phi.data(), phi.size(), 0.5);
+    std::fill_n(temp.data(), temp.size(), 0.8);
+    std::fill_n(psi.data(), psi.size(), potential_model.psi_eq(0.8));
+    temp.host(3, 2) = -0.1;
+    potential_2d.field(0).copy_from(phi);
+    potential_2d.field(1).copy_from(temp);
+    potential_2d.field(2).copy_from(psi);
+    const auto hooks = detail::cuda_handwritten(potential_model);
+    require(hooks.has_value(), "missing potential PoreMigration companion");
+    const ConstFields state{std::cref(potential_2d.field(0)),
+                            std::cref(potential_2d.field(1)),
+                            std::cref(potential_2d.field(2))};
+    Field<double> out("pot_derived_out", 12, 9, 1, FieldResidency::Cuda);
+    must_refuse<std::runtime_error>([&] {
+      hooks->derived_field("rho", state, out);
+    }, "temperature");
+    must_refuse<std::runtime_error>([&] {
+      potential_2d.prepare(kStageTime);
+    }, "temperature");
+  }
   const auto ch = make_any_model("spinodal_ch");
   Probe solver(grid, *ch, kDt, nullptr, FftKind::R2C, ExecutionKind::Cuda);
   for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
@@ -1319,7 +1365,10 @@ int main(int argc, char** argv) {
       check_step({12,9,nz}, fft, "fission_gas", false, true, errors, 0.05);
       check_pore(fft, 0, nz, errors);
       check_pore(fft, 1, nz, errors);
-      if (nz == 1) check_pore(fft, 2, nz, errors);
+      if (nz == 1) {
+        check_pore(fft, 2, nz, errors);
+        check_pore(fft, 3, nz, errors);
+      }
       check_handwritten_diffusion(fft, nz);
       thermal_linear = std::max(thermal_linear, thermal_mode(fft, nz));
       grand_potential_operator = std::max(grand_potential_operator, gp_operator(fft, nz > 1));
@@ -1345,6 +1394,14 @@ int main(int argc, char** argv) {
         Probe device(grid, model, kDt, nullptr, fft, ExecutionKind::Cuda);
         must_refuse<std::runtime_error>([&] { device.prepare(kStageTime); },
                                         "2D only");
+
+        auto potential = PoreMigration::nondim_parameters();
+        potential.evolve_potential = true;
+        const PoreMigration potential_model(potential);
+        Probe potential_device(grid, potential_model, kDt, nullptr, fft,
+                               ExecutionKind::Cuda);
+        must_refuse<std::runtime_error>([&] { potential_device.prepare(kStageTime); },
+                                        "2D");
       }
     }
     std::cout << "PASS CUDA " << mode << "D step, maximum scaled errors:"

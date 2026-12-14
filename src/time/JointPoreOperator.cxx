@@ -447,6 +447,7 @@ void JointPoreOperator::begin(const Field<double>& phi, const Field<double>& psi
 
   std::copy_n(phi.host_data(), a.n, a.entry_phi.data());
   std::copy_n(psi.host_data(), a.n, a.entry_psi.data());
+  std::copy_n(a.entry_psi.data(), a.n, a.frozen_psin.data());
   std::copy_n(T.host_data(), a.n, a.entry_T.data());
   std::copy_n(T_history.host_data(), a.n, a.entry_Th.data());
 
@@ -518,6 +519,7 @@ void JointPoreOperator::linearize(const Vec& u) {
   a.evaluate(u, a.phi, a.psi, a.m);
   std::copy(a.s_coeff.begin(), a.s_coeff.end(), a.coeff.begin());
   std::copy(u.begin(), u.end(), a.inc.begin());
+  std::copy_n(a.inc.data() + a.n, a.n, a.frozen_dv.data());
   for (std::size_t c = 0; c < a.n; ++c) {
     const auto& q = a.coeff[c];
     const double dT = (a.entry_T[c] - a.entry_Th[c]) / a.p.dt;
@@ -528,8 +530,16 @@ void JointPoreOperator::linearize(const Vec& u) {
     const double ap = std::max(std::abs(a.A[c]), 1.0 / a.p.dt);
     a.schur[c] = std::max(std::abs(a.D[c] - a.G[c] * a.B[c] / ap), a.C[c] / a.p.dt);
   }
-  a.exchange_one(a.m.data(), a.cached_m_buf);
+  if (!a.cached_psin_valid) {
+    a.exchange_three(a.m.data(), a.frozen_dv.data(), a.entry_psi.data(),
+                     a.cached_m_buf, a.cached_dv_buf, a.cached_psin_buf);
+    a.cached_psin_valid = true;
+  } else {
+    a.exchange_two(a.m.data(), a.frozen_dv.data(),
+                   a.cached_m_buf, a.cached_dv_buf);
+  }
   a.cached_m_valid = true;
+  a.cached_dv_valid = true;
 
   const int nx = a.g.nx(), ny = a.g.local_ny();
   a.face_x_m.resize(a.n);
@@ -609,13 +619,6 @@ void JointPoreOperator::linearize(const Vec& u) {
       throw std::runtime_error("JointPoreOperator: spectral Schur reference is singular");
   }
 
-  // Freeze entry_psi and increment's potential slice for all Jacobian actions until next linearize.
-  std::copy_n(a.entry_psi.data(), a.n, a.frozen_psin.data());
-  std::copy_n(a.inc.data() + a.n, a.n, a.frozen_dv.data());
-  a.exchange_two(a.frozen_psin.data(), a.frozen_dv.data(),
-                 a.cached_psin_buf, a.cached_dv_buf);
-  a.cached_psin_valid = true;
-  a.cached_dv_valid = true;
   a.linearized = true;
 }
 

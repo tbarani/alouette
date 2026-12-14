@@ -144,7 +144,7 @@ struct DeviceFlexibleGmres::Impl {
                      [](double d) { return std::isfinite(d); }))
       throw std::runtime_error("CUDA FGMRES: nonfinite packed projection");
     const std::pair<std::size_t, std::size_t> used{0, static_cast<std::size_t>(count)};
-    Kokkos::deep_copy(Kokkos::subview(projections, used), Kokkos::subview(host_dots, used));
+    Kokkos::deep_copy(DeviceExec{}, Kokkos::subview(projections, used), Kokkos::subview(host_dots, used));
     subtract_projections(FieldAccess::view<DeviceExec>(*w, true), basis, count, projections);
     FieldAccess::mark_written<DeviceExec>(*w);
   }

@@ -16,9 +16,11 @@
 if(ALOUETTE_WITH_GPU)
   # Hardware microbenchmark, not a phase-field solver speedup measurement.
   add_executable(gpu_field_benchmark gpu_field_benchmark.cxx)
-  target_link_libraries(gpu_field_benchmark PRIVATE Kokkos::kokkos CUDA::cudart)
-  set_property(TARGET gpu_field_benchmark APPEND PROPERTY
-    BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  target_link_libraries(gpu_field_benchmark PRIVATE Kokkos::kokkos)
+  if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
+    set_property(TARGET gpu_field_benchmark APPEND PROPERTY
+      BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  endif()
   # First assembled-step timing, separate from field microbenchmarks and CTest.
   add_executable(gpu_step_benchmark gpu_step_benchmark.cxx)
   target_link_libraries(gpu_step_benchmark PRIVATE alouette_core)

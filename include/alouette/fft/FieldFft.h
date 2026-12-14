@@ -31,7 +31,8 @@ class FieldFft {
   FieldFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
            ExecutionKind execution = ExecutionKind::Host,
            DeviceTransport transport = DeviceTransport::Staged);
-  ~FieldFft();
+  /// \brief Release the FFT plan and its scratch buffers.
+  virtual ~FieldFft();
 
   /// \brief Move the plan and its buffers; the source is left empty.
   FieldFft(FieldFft&&) noexcept;

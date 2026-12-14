@@ -240,7 +240,7 @@ void usage(FILE* stream = stderr) {
                 "          [--schur-max-iter N] [--schur-rtol r]   (P9 opt-in; defaults 100, 1e-2)\n"
                 "          [--schur-pc jacobi|spectral]           (P9 opt-in; default jacobi)\n"
                 "          [--execution host|device|cuda]         (default host; GPU %s, requires joint-test6)\n"
-                "          [--device-transport staged]            (GPU MPI buffers, default staged; alias --cuda-transport)\n"
+                "          [--device-transport staged|aware]      (GPU MPI buffers, default staged; alias --cuda-transport)\n"
                 "          [--device-share-device]                (allow shared GPUs for tests; alias --cuda-share-device)\n",
                alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
@@ -346,8 +346,6 @@ Config parse(int argc, char** argv) {
   if (c.exec.execution == alouette::ExecutionKind::Cuda) {
     if (c.joint.scheme != alouette::time::BoundaryPoreScheme::JointTest6)
       throw std::invalid_argument("--execution cuda requires --scheme joint-test6");
-    if (c.exec.cuda_transport != alouette::CudaTransport::Staged)
-      throw std::invalid_argument("boundary_pore_run does not support --cuda-transport aware (use staged)");
   }
   if (c.nx < 1 || c.ny < 1) throw std::invalid_argument("nx and ny must be positive");
   if (!(c.lx > 0.0) || !(c.ly > 0.0) || !std::isfinite(c.lx) || !std::isfinite(c.ly))
@@ -410,7 +408,7 @@ int boundary_pore_run_main(int argc, char** argv) {
     sp.atol = c.atol;
     sp.stabilization = c.stabilization;
     sp.potential_theta = c.potential_theta;
-    BoundaryPoreSolver solver(grid, model, sp, c.exec.execution);
+    BoundaryPoreSolver solver(grid, model, sp, c.exec.execution, c.exec.cuda_transport);
 
     const auto initial_report = initialize_or_restart(c, solver, comm);
 

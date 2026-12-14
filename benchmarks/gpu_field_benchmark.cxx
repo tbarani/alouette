@@ -2,11 +2,10 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file gpu_field_benchmark.cxx
- * \brief Compare FP64 host/CUDA field kernels with and without transfer costs.
+ * \brief Compare FP64 host/device field kernels with and without transfer costs.
  * \author Tommaso Barani
  */
 #include <Kokkos_Core.hpp>
-#include <cuda_runtime_api.h>
 
 #include <algorithm>
 #include <array>
@@ -16,8 +15,13 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace {
+using DeviceExec = Kokkos::DefaultExecutionSpace;
+using DeviceMem = DeviceExec::memory_space;
+static_assert(!std::is_same_v<DeviceExec, Kokkos::DefaultHostExecutionSpace>,
+              "gpu_field_benchmark requires a GPU DefaultExecutionSpace");
 constexpr int kTrials = 7;
 constexpr double kA = 1.25;
 constexpr double kB = 0.75;
@@ -45,14 +49,14 @@ double measure(const Execution& execution, const int repetitions,
 
 void run(const int entries) {
   const Kokkos::DefaultHostExecutionSpace host_execution;
-  const Kokkos::Cuda device_execution;
+  const DeviceExec device_execution;
   Kokkos::View<double*, Kokkos::HostSpace> x("host.x", entries);
   Kokkos::View<double*, Kokkos::HostSpace> z("host.z", entries);
   Kokkos::View<double*, Kokkos::HostSpace> y("host.y", entries);
   Kokkos::View<double*, Kokkos::HostSpace> returned("host.returned", entries);
-  Kokkos::View<double*, Kokkos::CudaSpace> dx("cuda.x", entries);
-  Kokkos::View<double*, Kokkos::CudaSpace> dz("cuda.z", entries);
-  Kokkos::View<double*, Kokkos::CudaSpace> dy("cuda.y", entries);
+  Kokkos::View<double*, DeviceMem> dx("device.x", entries);
+  Kokkos::View<double*, DeviceMem> dz("device.z", entries);
+  Kokkos::View<double*, DeviceMem> dy("device.y", entries);
   Kokkos::parallel_for(
       "initialize",
       Kokkos::RangePolicy<Kokkos::DefaultHostExecutionSpace>(
@@ -128,14 +132,10 @@ void run(const int entries) {
 int main(int argc, char** argv) {
   try {
     const Kokkos::ScopeGuard runtime(argc, argv);
-    int selected = 0;
-    auto status = cudaGetDevice(&selected);
-    if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
-    cudaDeviceProp properties{};
-    status = cudaGetDeviceProperties(&properties, selected);
-    if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
+    const DeviceExec device_execution;
     std::cout << "# FP64 y=1.25*x+0.75*z; NOT solver timing\n"
-              << "# GPU=" << properties.name
+              << "# GPU=" << device_execution.name()
+              << " device_id=" << Kokkos::device_id()
               << " host_threads=" << Kokkos::DefaultHostExecutionSpace().concurrency()
               << " trials=" << kTrials << '\n'
               << "entries,cpu_ms,gpu_resident_ms,gpu_with_copies_ms,"

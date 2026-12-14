@@ -33,10 +33,36 @@ namespace {
 using fft::RealBasis;
 
 bool has_gpu_aware_mpi() {
-#if defined(ALOUETTE_GPU_BACKEND_CUDA) && defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+#if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
   return MPIX_Query_cuda_support() != 0;
-#elif defined(ALOUETTE_GPU_BACKEND_HIP) && defined(MPIX_ROCM_AWARE_SUPPORT) && MPIX_ROCM_AWARE_SUPPORT
+#elif defined(MPIX_GPU_SUPPORT_CUDA)
+  int supported = 0;
+  return MPIX_GPU_query_support(MPIX_GPU_SUPPORT_CUDA, &supported) == MPI_SUCCESS &&
+         supported != 0;
+#else
+  return false;
+#endif
+#elif defined(ALOUETTE_GPU_BACKEND_HIP)
+#if defined(MPIX_ROCM_AWARE_SUPPORT) && MPIX_ROCM_AWARE_SUPPORT
   return MPIX_Query_rocm_support() != 0;
+#elif defined(MPIX_GPU_SUPPORT_HIP)
+  int supported = 0;
+  return MPIX_GPU_query_support(MPIX_GPU_SUPPORT_HIP, &supported) == MPI_SUCCESS &&
+         supported != 0;
+#else
+  return false;
+#endif
+#elif defined(ALOUETTE_GPU_BACKEND_SYCL)
+#if defined(MPIX_ZE_AWARE_SUPPORT) && MPIX_ZE_AWARE_SUPPORT
+  return MPIX_Query_ze_support() != 0;
+#elif defined(MPIX_GPU_SUPPORT_ZE)
+  int supported = 0;
+  return MPIX_GPU_query_support(MPIX_GPU_SUPPORT_ZE, &supported) == MPI_SUCCESS &&
+         supported != 0;
+#else
+  return false;
+#endif
 #else
   return false;
 #endif
@@ -232,6 +258,12 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
     });
   }
 
+  ~FieldRealTransformImpl() override {
+    if constexpr (is_device_exec_v<Exec>) {
+      exec.fence();
+    }
+  }
+
   double eigenvalue(int i, int j) const {
     return fft::real_eigenvalue(basis_x, i, grid.nx(), grid.hx()) +
            fft::real_eigenvalue(basis_y, j, grid.ny(), grid.hy());
@@ -364,7 +396,7 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
     FieldAccess::check<Exec>(out);
     run_reference_inverse(FieldAccess::view<Exec>(rhs, true), FieldAccess::view<Exec>(out, false),
                           mass, scale);
-    exec.fence();
+    if constexpr (!is_device_exec_v<Exec>) exec.fence();
     FieldAccess::mark_written<Exec>(out);
   }
 

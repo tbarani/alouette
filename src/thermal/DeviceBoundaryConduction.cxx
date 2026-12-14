@@ -42,8 +42,9 @@ MPI_Comm comm(const core::BoundaryGrid& g) {
 
 DeviceBoundaryConduction::DeviceBoundaryConduction(const core::BoundaryGrid& grid,
                                                const thermal::BoundaryData& faces,
-                                               const Field<double>& conductivity)
-    : grid_(grid), stencil_(grid, faces, conductivity), lift_(slab(grid, "boundary lift")),
+                                               const Field<double>& conductivity,
+                                               DeviceTransport transport)
+    : grid_(grid), stencil_(grid, faces, conductivity, transport), lift_(slab(grid, "boundary lift")),
       rhs_(slab(grid, "boundary rhs")), x_(slab(grid, "boundary theta")),
       r_(slab(grid, "boundary residual")), z_(slab(grid, "boundary preconditioned")),
       p_(slab(grid, "boundary direction")), ap_(slab(grid, "boundary image")),

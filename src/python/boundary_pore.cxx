@@ -98,16 +98,33 @@ const Field<double>& named_field(const BoundaryPoreSolver& solver,
   throw std::invalid_argument("field name must be phi, T, psi or rho");
 }
 
+DeviceTransport parse_boundary_transport(const std::string& transport) {
+  if (transport.empty() || transport == "staged") {
+    return DeviceTransport::Staged;
+  }
+  if (transport == "aware") {
+    return DeviceTransport::Aware;
+  }
+  throw std::invalid_argument("BoundaryPoreSolver: unknown transport '" + transport +
+                              "' (expected 'staged' or 'aware')");
+}
+
 class PyBoundaryPore {
  public:
   PyBoundaryPore(const BoundaryGrid& grid, const PoreMigration& model,
-                 const BoundaryPoreStepParams& params, const std::string& device) {
+                 const BoundaryPoreStepParams& params, const std::string& device,
+                 const std::string& transport) {
     require_init("BoundaryPoreSolver");
     same_text(grid, device);
+    same_text(grid, transport);
     check(grid, device == "host" || device == "device" || device == "cuda",
           "device must be 'host', 'device', or 'cuda'");
-    solver_ = std::make_unique<BoundaryPoreSolver>(grid, model, params,
-        (device == "device" || device == "cuda") ? ExecutionKind::Device : ExecutionKind::Host);
+    DeviceTransport parsed_transport = DeviceTransport::Staged;
+    transfer(grid, [&] { parsed_transport = parse_boundary_transport(transport); });
+    const ExecutionKind exec_kind =
+        (device == "device" || device == "cuda") ? ExecutionKind::Device : ExecutionKind::Host;
+    solver_ = std::make_unique<BoundaryPoreSolver>(grid, model, params, exec_kind,
+                                                   parsed_transport);
     same_text(grid, boundary_pore_checkpoint_identity(*solver_));
     live_object_inc();
   }
@@ -304,9 +321,12 @@ void bind_boundary_pore(py::module_& m) {
   py::class_<PyBoundaryPore>(m, "BoundaryPoreSolver",
       "Transactional native FV pore solver. State arrays are owned copies, never live views.")
       .def(py::init<const BoundaryGrid&, const PoreMigration&, const BoundaryPoreStepParams&,
-                    const std::string&>(),
+                    const std::string&, const std::string&>(),
            py::arg("grid"), py::arg("model"), py::arg("params"), py::arg("device") = "host",
-           py::keep_alive<1, 3>(), "Collective; model is kept alive. Controls are copied.")
+           py::arg("transport") = "staged",
+           py::keep_alive<1, 3>(),
+           "Collective; model is kept alive. Controls are copied. "
+           "transport is 'staged' (default) or 'aware' (requires device='device' or 'cuda').")
       .def("execution", [](const PyBoundaryPore& self) {
         return self.solver().execution() == ExecutionKind::Cuda ? "cuda" : "host";
       })

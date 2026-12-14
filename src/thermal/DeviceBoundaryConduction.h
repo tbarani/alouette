@@ -30,9 +30,11 @@ class DeviceBoundaryConduction {
   /// \param grid Distributed physical grid.
   /// \param faces Mixed-boundary data.
   /// \param conductivity Initial conductivity slab, copied and cached.
+  /// \param transport MPI buffer location (Staged default, Aware opt-in).
   DeviceBoundaryConduction(const core::BoundaryGrid& grid,
                          const thermal::BoundaryData& faces,
-                         const Field<double>& conductivity);
+                         const Field<double>& conductivity,
+                         DeviceTransport transport = DeviceTransport::Staged);
 
   /// \brief Replace conductivity for subsequent solves.
   /// \param conductivity Resident coefficient slab.

@@ -12,7 +12,7 @@ project(alouette
 # Refuse this unsupported capability combination before dependency discovery:
 # otherwise a missing MGIS installation hides the actionable integration error.
 option(ALOUETTE_WITH_GPU
-       "Build the CUDA GPU path (needs a +cuda Kokkos spack env and nvcc_wrapper)" OFF)
+       "Build the GPU execution path (CUDA/HIP/SYCL via Kokkos)" OFF)
 option(ALOUETTE_WITH_MGIS
        "Build the MFront/MGIS constitutive interface (materials/) and its gates" OFF)
 if(ALOUETTE_WITH_GPU AND ALOUETTE_WITH_MGIS)
@@ -305,8 +305,10 @@ if(ALOUETTE_WITH_GPU)
     find_package(CUDAToolkit REQUIRED)
   elseif(ALOUETTE_KOKKOS_HAS_HIP)
     set(ALOUETTE_GPU_BACKEND "HIP")
+    find_package(rocfft CONFIG REQUIRED)
   elseif(ALOUETTE_KOKKOS_HAS_SYCL)
     set(ALOUETTE_GPU_BACKEND "SYCL")
+    find_package(MKL CONFIG REQUIRED)
   else()
     message(FATAL_ERROR
       "ALOUETTE_WITH_GPU=ON but the Kokkos found via CMAKE_PREFIX_PATH has no "

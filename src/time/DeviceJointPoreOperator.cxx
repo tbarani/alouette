@@ -271,6 +271,68 @@ struct RmsPair {
   }
 };
 
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+struct LinearizeMetrics {
+  bool diag_ok = true;
+  bool spectral_ok = true;
+  double smin = kInf;
+  double smax = -kInf;
+  double mmin = kInf;
+  double mmax = -kInf;
+
+  KOKKOS_INLINE_FUNCTION void operator+=(const LinearizeMetrics& rhs) {
+    diag_ok = diag_ok && rhs.diag_ok;
+    spectral_ok = spectral_ok && rhs.spectral_ok;
+    if (rhs.smin < smin) smin = rhs.smin;
+    if (rhs.smax > smax) smax = rhs.smax;
+    if (rhs.mmin < mmin) mmin = rhs.mmin;
+    if (rhs.mmax > mmax) mmax = rhs.mmax;
+  }
+
+  KOKKOS_INLINE_FUNCTION void operator+=(const volatile LinearizeMetrics& rhs) volatile {
+    diag_ok = diag_ok && rhs.diag_ok;
+    spectral_ok = spectral_ok && rhs.spectral_ok;
+    if (rhs.smin < smin) smin = rhs.smin;
+    if (rhs.smax > smax) smax = rhs.smax;
+    if (rhs.mmin < mmin) mmin = rhs.mmin;
+    if (rhs.mmax > mmax) mmax = rhs.mmax;
+  }
+};
+
+struct LinearizeCheck {
+  using value_type = LinearizeMetrics;
+  CV diagonal, schur, m;
+  bool check_spectral;
+
+  KOKKOS_INLINE_FUNCTION void init(value_type& dst) const { dst = value_type{}; }
+
+  KOKKOS_INLINE_FUNCTION void join(value_type& dst, const value_type& src) const {
+    dst += src;
+  }
+
+  KOKKOS_INLINE_FUNCTION void join(volatile value_type& dst,
+                                   const volatile value_type& src) const {
+    dst += src;
+  }
+
+  KOKKOS_INLINE_FUNCTION void operator()(Index c, value_type& acc) const {
+    const double d = diagonal(c);
+    if (!Kokkos::isfinite(d) || d <= 0.0) acc.diag_ok = false;
+    if (!check_spectral) return;
+    const double sc = schur(c);
+    const double mc = m(c);
+    if (!Kokkos::isfinite(sc) || !Kokkos::isfinite(mc)) {
+      acc.spectral_ok = false;
+      return;
+    }
+    if (sc < acc.smin) acc.smin = sc;
+    if (sc > acc.smax) acc.smax = sc;
+    if (mc < acc.mmin) acc.mmin = mc;
+    if (mc > acc.mmax) acc.mmax = mc;
+  }
+};
+
 std::pair<double, double> extrema(CV a) {
   if (a.extent(0) == 0) {
     return {std::numeric_limits<double>::infinity(),
@@ -284,34 +346,17 @@ std::pair<double, double> extrema(CV a) {
       }, Kokkos::MinMax<double>(limits));
   return {limits.min_val, limits.max_val};
 }
-
-bool all_finite(CV a) {
-  Index bad = 0;
-  Kokkos::parallel_reduce("CUDA joint finite check", Range(0, a.extent(0)),
-      KOKKOS_LAMBDA(Index i, Index& count) {
-        if (!Kokkos::isfinite(a(i))) ++count;
-      }, bad);
-  return bad == 0;
-}
-
-bool valid_diagonal(CV a) {
-  Index bad = 0;
-  Kokkos::parallel_reduce("CUDA joint Schur diagonal check", Range(0, a.extent(0)),
-      KOKKOS_LAMBDA(Index i, Index& count) {
-        if (!Kokkos::isfinite(a(i)) || a(i) <= 0) ++count;
-      }, bad);
-  return bad == 0;
-}
 }  // namespace
 
 /// \cond INTERNAL
 struct DeviceJointPoreOperator::Impl {
-  Impl(const core::BoundaryGrid& g, const PoreMigration& model, const time::BoundaryPoreStepParams& p)
+  Impl(const core::BoundaryGrid& g, const PoreMigration& model, const time::BoundaryPoreStepParams& p,
+       DeviceTransport transport)
       : grid(g), comm(core::to_mpi_comm(g.communicator())),  // Opaque handle.
         controls(p), law{model.params()}, n(std::size_t(g.nx()) * g.local_ny()),
         layout{g.nx(), g.local_ny(), g.local_y0(), g.ny(), 1 / (g.hx() * g.hx()), 1 / (g.hy() * g.hy())},
         ml(model.params().mobility * model.lambda()), bot(model.psi_eq(p.t_bottom)),
-        top(model.psi_eq(p.t_top)), rows(g, 3), temp("joint temperature data", n),
+        top(model.psi_eq(p.t_top)), rows(g, 3, transport), temp("joint temperature data", n),
         coef("joint linearization", n), trial_coef("joint residual coefficients", n),
         C("joint capacity", n), sq("joint potential scale", n), phase("joint trial phase", n),
         mob("joint trial mobility", n), m("joint frozen mobility", n),
@@ -327,7 +372,7 @@ struct DeviceJointPoreOperator::Impl {
     if (p.schur_pc == time::SchurPreconditioner::Spectral)
       spectral = std::make_unique<FieldRealTransform>(
           grid, fft::RealBasis::CosineII, fft::RealBasis::SineII,
-          ExecutionKind::Device, DeviceTransport::Staged);
+          ExecutionKind::Device, transport);
   }
   View halo() const { return View("joint exchange rows", 2 * std::size_t(grid.nx())); }
   Field<double> slab() const {
@@ -376,6 +421,18 @@ struct DeviceJointPoreOperator::Impl {
       FieldAccess::mark_written<DeviceExec>(z);
     }
   }
+  void jacobian_action(const Field<double>& v, Field<double>& out, bool scaled) {
+    if (!linearized) throw std::logic_error("CUDA JointTest6: linearize before Jacobian action");
+    ++stats.jacobian_actions;
+    const auto in = FieldAccess::view<DeviceExec>(v, true);
+    launch("CUDA joint mobility derivative", n, MobilityDirection{in, coef, dm});
+    exchange({{in, 0, hp}, {in, n, hq}, {dm, 0, hdm}});
+    launch("CUDA joint Jacobian", n,
+           Jacobian{{in, hp}, {in, hq, n}, {dm, hdm}, {m, hfrozen}, {psi_owned, hpsi},
+                    {dpsi, hinc}, A, B, G, D, sq, west, south,
+                    FieldAccess::view<DeviceExec>(out, false), layout, n, controls.dt, ml, bot, top, scaled});
+    FieldAccess::mark_written<DeviceExec>(out);
+  }
 
   core::BoundaryGrid grid;
   MPI_Comm comm;
@@ -398,8 +455,8 @@ struct DeviceJointPoreOperator::Impl {
 /// \endcond
 
 DeviceJointPoreOperator::DeviceJointPoreOperator(const core::BoundaryGrid& grid,
-    const PoreMigration& model, const time::BoundaryPoreStepParams& p)
-    : impl_(std::make_unique<Impl>(grid, model, p)) {}
+    const PoreMigration& model, const time::BoundaryPoreStepParams& p, DeviceTransport transport)
+    : impl_(std::make_unique<Impl>(grid, model, p, transport)) {}
 DeviceJointPoreOperator::~DeviceJointPoreOperator() = default;
 
 void DeviceJointPoreOperator::begin(const Field<double>& f, const Field<double>& psi,
@@ -461,28 +518,39 @@ void DeviceJointPoreOperator::linearize(const Field<double>& u) {
   a.exchange({{a.m, 0, a.hfrozen}, {a.dpsi, 0, a.hinc}});
   launch("CUDA joint frozen faces", a.n,
          FrozenFaces{{a.m, a.hfrozen}, a.schur, a.west, a.south, a.diagonal, a.layout});
-  const auto why = core::collective_failure(valid_diagonal(a.diagonal),
-      "CUDA JointTest6: invalid Schur diagonal", a.grid.communicator());
-  if (!why.empty()) throw std::runtime_error(why);
+  LinearizeMetrics metrics{};
+  const DeviceExec exec;
+  Kokkos::parallel_reduce("CUDA joint linearize checks", Range(exec, 0, a.n),
+      LinearizeCheck{a.diagonal, a.schur, a.m, static_cast<bool>(a.spectral)}, metrics);
   if (a.spectral) {
-    const auto s = extrema(a.schur), m = extrema(a.m);
-    const bool local_finite =
-        all_finite(a.schur) && all_finite(a.m) &&
-        (a.n == 0 || (std::isfinite(s.first) && std::isfinite(s.second) &&
-                      std::isfinite(m.first) && std::isfinite(m.second)));
-    const auto finite_why = core::collective_failure(
-        local_finite, "CUDA JointTest6: non-finite spectral Schur data",
-        a.grid.communicator());
-    if (!finite_why.empty()) throw std::runtime_error(finite_why);
-    const double packed[4] = {s.first, m.first, -s.second, -m.second};
-    double reduced[4]{};
-    MPI_Allreduce(packed, reduced, 4, MPI_DOUBLE, MPI_MIN, a.comm);
-    a.mass_ref = 0.5 * (reduced[0] - reduced[2]);
-    a.scale_ref = 0.5 * (reduced[1] - reduced[3]);
+    const double smin_safe = metrics.spectral_ok ? metrics.smin : 0.0;
+    const double smax_safe = metrics.spectral_ok ? metrics.smax : 0.0;
+    const double mmin_safe = metrics.spectral_ok ? metrics.mmin : 0.0;
+    const double mmax_safe = metrics.spectral_ok ? metrics.mmax : 0.0;
+    const double packed[6] = {
+        metrics.diag_ok ? 1.0 : 0.0, metrics.spectral_ok ? 1.0 : 0.0,
+        smin_safe, mmin_safe, -smax_safe, -mmax_safe};
+    double reduced[6]{};
+    MPI_Allreduce(packed, reduced, 6, MPI_DOUBLE, MPI_MIN, a.comm);
+    if (reduced[0] == 0.0) {
+      throw std::runtime_error(core::collective_failure(
+          metrics.diag_ok, "CUDA JointTest6: invalid Schur diagonal", a.grid.communicator()));
+    }
+    if (reduced[1] == 0.0) {
+      throw std::runtime_error(core::collective_failure(
+          metrics.spectral_ok, "CUDA JointTest6: non-finite spectral Schur data",
+          a.grid.communicator()));
+    }
+    a.mass_ref = 0.5 * (reduced[2] - reduced[4]);
+    a.scale_ref = 0.5 * (reduced[3] - reduced[5]);
     if (!std::isfinite(a.mass_ref) || !std::isfinite(a.scale_ref) ||
         a.mass_ref < 0.0 || a.scale_ref < 0.0 ||
         !(a.mass_ref > 0.0 || a.scale_ref > 0.0))
       throw std::runtime_error("DeviceJointPoreOperator: spectral Schur reference is singular");
+  } else {
+    const auto why = core::collective_failure(metrics.diag_ok,
+        "CUDA JointTest6: invalid Schur diagonal", a.grid.communicator());
+    if (!why.empty()) throw std::runtime_error(why);
   }
   a.linearized = true;
 }
@@ -490,17 +558,16 @@ void DeviceJointPoreOperator::linearize(const Field<double>& u) {
 void DeviceJointPoreOperator::jacobian(const Field<double>& v, Field<double>& out, bool scaled) {
   auto& a = *impl_;
   a.check_io(v, out);
-  if (!a.linearized) throw std::logic_error("CUDA JointTest6: linearize before Jacobian action");
-  ++a.stats.jacobian_actions;
-  const auto in = FieldAccess::view<DeviceExec>(v, true);
-  launch("CUDA joint mobility derivative", a.n, MobilityDirection{in, a.coef, a.dm});
-  a.exchange({{in, 0, a.hp}, {in, a.n, a.hq}, {a.dm, 0, a.hdm}});
-  launch("CUDA joint Jacobian", a.n,
-         Jacobian{{in, a.hp}, {in, a.hq, a.n}, {a.dm, a.hdm}, {a.m, a.hfrozen}, {a.psi_owned, a.hpsi},
-                  {a.dpsi, a.hinc}, a.A, a.B, a.G, a.D, a.sq, a.west, a.south,
-                  FieldAccess::view<DeviceExec>(out, false), a.layout, a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
-  FieldAccess::mark_written<DeviceExec>(out);
+  a.jacobian_action(v, out, scaled);
   a.finite_output(out);
+}
+
+void DeviceJointPoreOperator::jacobian_unchecked(const Field<double>& v, Field<double>& out,
+                                                 bool scaled) {
+  auto& a = *impl_;
+  FieldAccess::check<DeviceExec>(v);
+  FieldAccess::check<DeviceExec>(out);
+  a.jacobian_action(v, out, scaled);
 }
 
 void DeviceJointPoreOperator::precondition(const Field<double>& rhs, Field<double>& out) {

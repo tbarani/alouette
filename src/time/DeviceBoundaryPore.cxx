@@ -34,6 +34,12 @@ Field<double> slab(const core::BoundaryGrid& g, const char* name, int nz = 1) {
   return Field<double>(name, g.nx(), g.local_ny(), nz, FieldResidency::Cuda);
 }
 
+void copy_device_real(const DeviceExec& exec, const Field<double>& src, Field<double>& dst) {
+  Kokkos::deep_copy(exec, FieldAccess::view<DeviceExec>(dst, false),
+                    FieldAccess::view<DeviceExec>(src, true));
+  FieldAccess::mark_written<DeviceExec>(dst);
+}
+
 Field<double> initial_k(const core::BoundaryGrid& g, double k) {
   auto f = slab(g, "joint heat seed k");
   FieldOps::fill(f, k);
@@ -210,11 +216,11 @@ void merge(time::BoundaryPoreProfile& a, const time::BoundaryPoreProfile& p) {
 }  // namespace
 
 DeviceBoundaryPore::DeviceBoundaryPore(time::BoundaryPoreSolver& s)
-    : op_(s.grid_, s.model_, s.step_),
+    : op_(s.grid_, s.model_, s.step_, s.device_transport()),
       gmres_({s.grid_.nx(), s.grid_.local_ny(), 2}, std::min(s.step_.krylov_restart,
           s.step_.krylov_max_iter), s.grid_.communicator()),
       transform_(s.grid_, fft::RealBasis::CosineII, fft::RealBasis::SineII,
-                 ExecutionKind::Device, DeviceTransport::Staged),
+                 ExecutionKind::Device, s.device_transport()),
       increment_(slab(s.grid_, "joint increment", 2)), residual_(slab(s.grid_, "joint residual", 2)),
       rhs_(slab(s.grid_, "joint rhs", 2)), correction_(slab(s.grid_, "joint correction", 2)),
       trial_(slab(s.grid_, "joint line search trial", 2)),
@@ -222,7 +228,8 @@ DeviceBoundaryPore::DeviceBoundaryPore(time::BoundaryPoreSolver& s)
       phi_(slab(s.grid_, "joint trial phi")), psi_(slab(s.grid_, "joint trial psi")),
       temperature_(slab(s.grid_, "joint trial temperature")), rho_(slab(s.grid_, "joint raw rho")),
       k_(slab(s.grid_, "joint heat conductivity")), latent_(slab(s.grid_, "joint latent source")),
-      heat_(s.grid_, faces(s.step_), initial_k(s.grid_, s.model_.params().kappa_s)) {}
+      heat_(s.grid_, faces(s.step_), initial_k(s.grid_, s.model_.params().kappa_s),
+            s.device_transport()) {}
 
 void DeviceBoundaryPore::check_accepted(const time::BoundaryPoreSolver& s) {
   core::collective_guard(s.grid_.communicator(), "CUDA joint accepted fields", [&] {
@@ -334,7 +341,7 @@ void DeviceBoundaryPore::step(time::BoundaryPoreSolver& s) {
   core::NewtonKrylovCallbacks callbacks{
       [&](const Field<double>& u, Field<double>& out) { op_.residual(u, out); },
       [&](const Field<double>& u) { op_.linearize(u); },
-      [&](const Field<double>& v, Field<double>& out) { op_.jacobian(v, out); },
+      [&](const Field<double>& v, Field<double>& out) { op_.jacobian_unchecked(v, out); },
       [&](const Field<double>& v, Field<double>& out) { op_.precondition(v, out); },
       [&](const Field<double>& r) { return op_.norms(r); },
       [&](const auto& jac, const auto& prec, const Field<double>& rhs, Field<double>& corr) {
@@ -398,13 +405,14 @@ void DeviceBoundaryPore::step(time::BoundaryPoreSolver& s) {
   prof.budgets = MPI_Wtime() - t0;
 
   t0 = MPI_Wtime();
-  s.phi_old_.copy_from(s.phi_);
-  s.psi_old_.copy_from(s.psi_);
-  s.T_old_.copy_from(s.T_);
-  s.phi_.copy_from(phi_);
-  s.psi_.copy_from(psi_);
-  s.T_.copy_from(temperature_);
-  s.rho_.copy_from(rho_);
+  const DeviceExec exec;
+  copy_device_real(exec, s.phi_, s.phi_old_);
+  copy_device_real(exec, s.psi_, s.psi_old_);
+  copy_device_real(exec, s.T_, s.T_old_);
+  copy_device_real(exec, phi_, s.phi_);
+  copy_device_real(exec, psi_, s.psi_);
+  copy_device_real(exec, temperature_, s.T_);
+  copy_device_real(exec, rho_, s.rho_);
   s.time_ += p.dt;
   s.phi_residual_ = norms.first;
   s.psi_residual_ = norms.second;

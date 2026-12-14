@@ -34,6 +34,8 @@ phase3_abm_checkpoint	memcheck	single	0	========= ERROR SUMMARY: 0 errors
 phase3_mechanics_2d	memcheck	single	0	========= ERROR SUMMARY: 0 errors
 phase3_mechanics_3d	memcheck	single	0	========= ERROR SUMMARY: 0 errors
 phase3_thermal	memcheck	single	0	========= ERROR SUMMARY: 0 errors
+track_a_gpu_serial	memcheck	single	0	========= ERROR SUMMARY: 0 errors
+track_b_gpu_serial	memcheck	single	0	========= ERROR SUMMARY: 0 errors
 cli_phase_field_ch	memcheck	single	0	========= ERROR SUMMARY: 0 errors
 cli_fission_gas	memcheck	single	0	========= ERROR SUMMARY: 0 errors
 cli_pore_migration	memcheck	single	0	========= ERROR SUMMARY: 0 errors
@@ -50,6 +52,8 @@ bc_stencil_np2	memcheck	mpi_np2	0	========= ERROR SUMMARY: 0 errors
 bc_transform_np2	memcheck	mpi_np2	0	========= ERROR SUMMARY: 0 errors
 bc_fgmres_np2	memcheck	mpi_np2	0	========= ERROR SUMMARY: 0 errors
 bc_joint_np2	memcheck	mpi_np2	0	========= ERROR SUMMARY: 0 errors
+track_a_gpu_mpi_np2	memcheck	mpi_np2	0	========= ERROR SUMMARY: 0 errors
+track_b_gpu_mpi_np2	memcheck	mpi_np2	0	========= ERROR SUMMARY: 0 errors
 runtime_smoke	initcheck	single	0	========= ERROR SUMMARY: 0 errors
 field_residency	initcheck	single	0	========= ERROR SUMMARY: 0 errors
 fft_field_contract	initcheck	single	0	========= ERROR SUMMARY: 0 errors
@@ -64,6 +68,7 @@ bc_stencil	initcheck	single	0	========= ERROR SUMMARY: 0 errors
 bc_transform	initcheck	single	0	========= ERROR SUMMARY: 0 errors
 bc_fgmres	initcheck	single	0	========= ERROR SUMMARY: 0 errors
 bc_joint	initcheck	single	0	========= ERROR SUMMARY: 0 errors
+track_b_gpu_serial	initcheck	single	0	========= ERROR SUMMARY: 0 errors
 runtime_smoke	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
 field_residency	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
 fft_field_contract	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
@@ -78,6 +83,7 @@ bc_stencil	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (
 bc_transform	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
 bc_fgmres	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
 bc_joint	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+track_b_gpu_serial	racecheck	single	0	========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
 runtime_smoke	synccheck	single	0	========= ERROR SUMMARY: 0 errors
 field_residency	synccheck	single	0	========= ERROR SUMMARY: 0 errors
 fft_field_contract	synccheck	single	0	========= ERROR SUMMARY: 0 errors
@@ -92,3 +98,4 @@ bc_stencil	synccheck	single	0	========= ERROR SUMMARY: 0 errors
 bc_transform	synccheck	single	0	========= ERROR SUMMARY: 0 errors
 bc_fgmres	synccheck	single	0	========= ERROR SUMMARY: 0 errors
 bc_joint	synccheck	single	0	========= ERROR SUMMARY: 0 errors
+track_b_gpu_serial	synccheck	single	0	========= ERROR SUMMARY: 0 errors

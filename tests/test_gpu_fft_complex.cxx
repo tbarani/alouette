@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file test_gpu_fft_complex.cxx
- * \brief Qualify the native cuFFT complex representation with heFFTe.
+ * \brief Qualify the native device FFT complex representation with heFFTe.
  * \author Tommaso Barani
  */
 #include "alouette/core/Runtime.h"
@@ -12,19 +12,87 @@
 #include <mpi.h>
 
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
+#if defined(KOKKOS_ENABLE_CUDA)
 using Backend = heffte::backend::cufft;
 using Complex = cufftDoubleComplex;
-using ComplexView = Kokkos::View<Complex*, Kokkos::CudaSpace>;
-using RealView = Kokkos::View<double*, Kokkos::CudaSpace>;
+#elif defined(KOKKOS_ENABLE_HIP)
+using Backend = heffte::backend::rocfft;
+using Complex = std::complex<double>;
+#elif defined(KOKKOS_ENABLE_SYCL)
+using Backend = heffte::backend::onemkl;
+using Complex = std::complex<double>;
+#else
+#error "test_gpu_fft_complex requires CUDA, HIP, or SYCL Kokkos backend"
+#endif
+
+using DeviceExec = Kokkos::DefaultExecutionSpace;
+using DeviceMem = DeviceExec::memory_space;
+static_assert(!std::is_same_v<DeviceExec, Kokkos::DefaultHostExecutionSpace>,
+              "test_gpu_fft_complex requires a GPU DefaultExecutionSpace");
+using ComplexView = Kokkos::View<Complex*, DeviceMem>;
+using RealView = Kokkos::View<double*, DeviceMem>;
 
 constexpr int kNx = 7, kNy = 5, kX = 2, kY = 1;
 constexpr double kTolerance = 1e-12;
 static_assert(heffte::is_zcomplex<Complex>::value);
+
+constexpr Complex make_complex(double re, double im) noexcept {
+#if defined(KOKKOS_ENABLE_CUDA)
+  return Complex{re, im};
+#else
+  return Complex(re, im);
+#endif
+}
+
+constexpr double real_part(const Complex& z) noexcept {
+#if defined(KOKKOS_ENABLE_CUDA)
+  return z.x;
+#else
+  return z.real();
+#endif
+}
+
+constexpr double imag_part(const Complex& z) noexcept {
+#if defined(KOKKOS_ENABLE_CUDA)
+  return z.y;
+#else
+  return z.imag();
+#endif
+}
+
+heffte::fft3d_r2c<Backend> make_r2c_plan(const DeviceExec& exec,
+                                         const heffte::box3d<int>& full,
+                                         const heffte::box3d<int>& half,
+                                         const heffte::plan_options& opts) {
+#if defined(KOKKOS_ENABLE_CUDA)
+  return heffte::fft3d_r2c<Backend>(exec.cuda_stream(), full, half, 0, MPI_COMM_SELF, opts);
+#elif defined(KOKKOS_ENABLE_HIP)
+  return heffte::fft3d_r2c<Backend>(exec.hip_stream(), full, half, 0, MPI_COMM_SELF, opts);
+#elif defined(KOKKOS_ENABLE_SYCL)
+  auto queue = exec.sycl_queue();
+  return heffte::fft3d_r2c<Backend>(queue, full, half, 0, MPI_COMM_SELF, opts);
+#endif
+}
+
+heffte::fft3d<Backend> make_c2c_plan(const DeviceExec& exec,
+                                     const heffte::box3d<int>& full,
+                                     const heffte::plan_options& opts) {
+#if defined(KOKKOS_ENABLE_CUDA)
+  return heffte::fft3d<Backend>(exec.cuda_stream(), full, full, MPI_COMM_SELF, opts);
+#elif defined(KOKKOS_ENABLE_HIP)
+  return heffte::fft3d<Backend>(exec.hip_stream(), full, full, MPI_COMM_SELF, opts);
+#elif defined(KOKKOS_ENABLE_SYCL)
+  auto queue = exec.sycl_queue();
+  return heffte::fft3d<Backend>(queue, full, full, MPI_COMM_SELF, opts);
+#endif
+}
 
 void check(double actual, double expected, const char* message) {
   if (!(std::abs(actual - expected) <= kTolerance)) throw std::runtime_error(message);
@@ -37,14 +105,16 @@ void check_coefficients(const ComplexView& spectrum, int width, double imag) {
       const double angle = -2.0 * std::numbers::pi *
                           (double(kx * kX) / kNx + double(ky * kY) / kNy);
       const auto value = host(kx + width * ky);
-      check(value.x, std::cos(angle) - imag * std::sin(angle), "incorrect real FFT component");
-      check(value.y, std::sin(angle) + imag * std::cos(angle), "incorrect imag FFT component");
+      check(real_part(value), std::cos(angle) - imag * std::sin(angle),
+            "incorrect real FFT component");
+      check(imag_part(value), std::sin(angle) + imag * std::cos(angle),
+            "incorrect imag FFT component");
     }
   }
 }
 
 void check_fft() {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   const heffte::box3d<int> full({0, 0, 0}, {kNx - 1, kNy - 1, 0});
   constexpr int kHalfWidth = kNx / 2 + 1;
   const heffte::box3d<int> half({0, 0, 0}, {kHalfWidth - 1, kNy - 1, 0});
@@ -52,7 +122,7 @@ void check_fft() {
   opts.use_gpu_aware = false;
 
   {
-    heffte::fft3d_r2c<Backend> plan(exec.cuda_stream(), full, half, 0, MPI_COMM_SELF, opts);
+    auto plan = make_r2c_plan(exec, full, half, opts);
     RealView input("real", full.count()), result("real_inverse", full.count());
     ComplexView spectrum("half_spectrum", half.count()), scratch("r2c_work", plan.size_workspace());
     auto initial = Kokkos::create_mirror_view(input);
@@ -68,11 +138,11 @@ void check_fft() {
   }
   {
     constexpr double kImag = -0.25;
-    heffte::fft3d<Backend> plan(exec.cuda_stream(), full, full, MPI_COMM_SELF, opts);
+    auto plan = make_c2c_plan(exec, full, opts);
     ComplexView input("complex", full.count()), result("complex_inverse", full.count());
     ComplexView spectrum("full_spectrum", full.count()), scratch("c2c_work", plan.size_workspace());
     auto initial = Kokkos::create_mirror_view(input);
-    initial(kX + kNx * kY) = Complex{1.0, kImag};
+    initial(kX + kNx * kY) = make_complex(1.0, kImag);
     Kokkos::deep_copy(input, initial);
     plan.forward(input.data(), spectrum.data(), scratch.data());
     exec.fence();
@@ -81,8 +151,8 @@ void check_fft() {
     exec.fence();
     const auto out = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, result);
     for (int i = 0; i < full.count(); ++i) {
-      check(out(i).x, initial(i).x, "incorrect c2c real inverse");
-      check(out(i).y, initial(i).y, "incorrect c2c imag inverse");
+      check(real_part(out(i)), real_part(initial(i)), "incorrect c2c real inverse");
+      check(imag_part(out(i)), imag_part(initial(i)), "incorrect c2c imag inverse");
     }
   }
 }
@@ -99,7 +169,7 @@ int main(int argc, char** argv) {
   int result = 0;
   try {
     check_fft();
-    std::cout << "PASS heFFTe cuFFT native complex storage, r2c and c2c\n";
+    std::cout << "PASS heFFTe device native complex storage, r2c and c2c\n";
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     result = 1;

@@ -9,6 +9,8 @@
 #include "../../core/ExecSpace.h"
 #include "../../core/FieldAccess.h"
 
+#include <Kokkos_MathematicalFunctions.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,12 +27,13 @@ namespace mechanics {
 
 namespace {
 
+using DeviceZ = Kokkos::complex<double>;
+
 #ifdef ALOUETTE_HAVE_GPU
 using detail::DeviceExec;
 using detail::FieldAccess;
 using Range = detail::RangePolicy<DeviceExec>;
-using DeviceZ = Kokkos::complex<double>;
-/// Annotation for the shared Host and CUDA spectral kernels.
+/// Annotation for the shared Host and Device spectral kernels.
 #define ALOUETTE_CELL_INLINE KOKKOS_INLINE_FUNCTION
 #else
 /// Annotation for the shared spectral kernels in a Host-only build.
@@ -115,8 +118,8 @@ ALOUETTE_CELL_INLINE int signed_mode(int n, int N) {
 
 // sin(pi n / N) for a signed mode index n (|n| <= N/2).
 ALOUETTE_CELL_INLINE double sin_pi_n_over_N(int n_signed, int N) {
-  return ::sin(kPi * static_cast<double>(n_signed) /
-                  static_cast<double>(N));
+  return Kokkos::sin(kPi * static_cast<double>(n_signed) /
+                     static_cast<double>(N));
 }
 
 // Willot forward-difference symbol at a single mode, PHYSICAL units:
@@ -128,7 +131,7 @@ ALOUETTE_CELL_INLINE double sin_pi_n_over_N(int n_signed, int N) {
 template <class Z>
 ALOUETTE_CELL_INLINE Z willot_k(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
-  return {-2.0 * s * s / h, ::sin(2.0 * kPi * n_signed / N) / h};
+  return {-2.0 * s * s / h, Kokkos::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 // Willot backward-difference symbol k*_m = conj(k_m) (physical units):
@@ -136,7 +139,7 @@ ALOUETTE_CELL_INLINE Z willot_k(int n_signed, int N, double h) {
 template <class Z>
 ALOUETTE_CELL_INLINE Z willot_kstar(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
-  return {-2.0 * s * s / h, -::sin(2.0 * kPi * n_signed / N) / h};
+  return {-2.0 * s * s / h, -Kokkos::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 std::complex<double> host_willot_kstar(int n_signed, int N, double h) {
@@ -155,12 +158,7 @@ std::complex<double> host_willot_kstar(int n_signed, int N, double h) {
 // relative to the largest entry of a -- unreachable for these matrices
 // (see kMinRelativePivot); the caller refuses loudly instead of using it.
 template <int Max, class Z>
-ALOUETTE_CELL_INLINE bool invert_square(const Z a[], int n, Z inv[]) {
-#if defined(__CUDA_ARCH__)
-  if constexpr (std::is_same_v<Z, std::complex<double>>) return false;
-  else
-#endif
-  {
+inline bool invert_square(const Z a[], int n, Z inv[]) {
   using std::abs;
   Z m[Max][2 * Max];
   double scale = 0.0;
@@ -212,7 +210,6 @@ ALOUETTE_CELL_INLINE bool invert_square(const Z a[], int n, Z inv[]) {
     }
   }
   return true;
-  }
 }
 
 // S = (C0)^{-1} in the TFEL stored convention (true shear components),
@@ -335,17 +332,12 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
  * \param q      The physical wave numbers at that global mode.
  * \param tau    The polarisation mode (6 true-shear components).
  * \param out    OUT: the correction mode (6 true-shear components).
- * \tparam Z Complex number type for the target execution space.
  * \return False if the reference acoustic tensor could not be inverted.
  */
-template <class Z>
 ALOUETTE_CELL_INLINE bool try_symbol_action(const SymbolContext& ctx, const int global[3],
-                                           const double q[3], const Z tau[6], Z out[6]) {
-#if defined(__CUDA_ARCH__)
-  if constexpr (std::is_same_v<Z, std::complex<double>>) return false;
-  else
-#endif
-  {
+                                           const double q[3], const DeviceZ tau[6],
+                                           DeviceZ out[6]) {
+  using Z = DeviceZ;
   constexpr int pairs[kSymComponents][2] = {
     {0,0}, {1,1}, {2,2}, {0,1}, {0,2}, {1,2}
   };
@@ -459,16 +451,23 @@ ALOUETTE_CELL_INLINE bool try_symbol_action(const SymbolContext& ctx, const int 
     out[c] = 0.5 * (km[i] * u[j] + km[j] * u[i]);
   }
   return true;
-  }
 }
 
 void symbol_action(const SymbolContext& ctx, const int global[3], const double q[3],
                    const std::complex<double> tau[6], std::complex<double> out[6]) {
-  if (!try_symbol_action(ctx, global, q, tau, out))
+  DeviceZ device_tau[kSymComponents];
+  DeviceZ device_out[kSymComponents];
+  for (int a = 0; a < kSymComponents; ++a) {
+    device_tau[a] = DeviceZ(tau[a].real(), tau[a].imag());
+  }
+  if (!try_symbol_action(ctx, global, q, device_tau, device_out))
     throw std::runtime_error(
         "GreenOperator: singular reference acoustic tensor at global mode (" +
         std::to_string(global[0]) + ", " + std::to_string(global[1]) + ", " +
         std::to_string(global[2]) + ")");
+  for (int a = 0; a < kSymComponents; ++a) {
+    out[a] = std::complex<double>(device_out[a].real(), device_out[a].imag());
+  }
 }
 
 #undef ALOUETTE_CELL_INLINE

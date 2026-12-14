@@ -42,10 +42,36 @@ void validate_shape(const std::array<int, 3>& shape) {
 }
 
 bool has_gpu_aware_mpi() {
-#if defined(ALOUETTE_GPU_BACKEND_CUDA) && defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
+#if defined(ALOUETTE_GPU_BACKEND_CUDA)
+#if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
   return MPIX_Query_cuda_support() != 0;
-#elif defined(ALOUETTE_GPU_BACKEND_HIP) && defined(MPIX_ROCM_AWARE_SUPPORT) && MPIX_ROCM_AWARE_SUPPORT
+#elif defined(MPIX_GPU_SUPPORT_CUDA)
+  int supported = 0;
+  return MPIX_GPU_query_support(MPIX_GPU_SUPPORT_CUDA, &supported) == MPI_SUCCESS &&
+         supported != 0;
+#else
+  return false;
+#endif
+#elif defined(ALOUETTE_GPU_BACKEND_HIP)
+#if defined(MPIX_ROCM_AWARE_SUPPORT) && MPIX_ROCM_AWARE_SUPPORT
   return MPIX_Query_rocm_support() != 0;
+#elif defined(MPIX_GPU_SUPPORT_HIP)
+  int supported = 0;
+  return MPIX_GPU_query_support(MPIX_GPU_SUPPORT_HIP, &supported) == MPI_SUCCESS &&
+         supported != 0;
+#else
+  return false;
+#endif
+#elif defined(ALOUETTE_GPU_BACKEND_SYCL)
+#if defined(MPIX_ZE_AWARE_SUPPORT) && MPIX_ZE_AWARE_SUPPORT
+  return MPIX_Query_ze_support() != 0;
+#elif defined(MPIX_GPU_SUPPORT_ZE)
+  int supported = 0;
+  return MPIX_GPU_query_support(MPIX_GPU_SUPPORT_ZE, &supported) == MPI_SUCCESS &&
+         supported != 0;
+#else
+  return false;
+#endif
 #else
   return false;
 #endif
@@ -86,19 +112,15 @@ template <>
 struct HeffteTraits<detail::DeviceExec> {
 #if defined(ALOUETTE_GPU_BACKEND_CUDA)
   using Backend = heffte::backend::cufft;
-  using ComplexPtr = cufftDoubleComplex*;
-  using ConstComplexPtr = const cufftDoubleComplex*;
 #elif defined(ALOUETTE_GPU_BACKEND_HIP)
   using Backend = heffte::backend::rocfft;
-  using ComplexPtr = std::complex<double>*;
-  using ConstComplexPtr = const std::complex<double>*;
 #elif defined(ALOUETTE_GPU_BACKEND_SYCL)
   using Backend = heffte::backend::onemkl;
-  using ComplexPtr = std::complex<double>*;
-  using ConstComplexPtr = const std::complex<double>*;
 #else
 #error "Unsupported GPU backend for heFFTe"
 #endif
+  using ComplexPtr = std::complex<double>*;
+  using ConstComplexPtr = const std::complex<double>*;
 
   static auto make_options(DeviceTransport transport) {
     auto opts = heffte::default_options<Backend>();
@@ -115,7 +137,8 @@ struct HeffteTraits<detail::DeviceExec> {
 #elif defined(ALOUETTE_GPU_BACKEND_HIP)
     plan.emplace(exec.hip_stream(), real, spectral, 0, comm, opts);
 #elif defined(ALOUETTE_GPU_BACKEND_SYCL)
-    plan.emplace(exec.sycl_queue(), real, spectral, 0, comm, opts);
+    auto queue = exec.sycl_queue();
+    plan.emplace(queue, real, spectral, 0, comm, opts);
 #endif
   }
 
@@ -128,7 +151,8 @@ struct HeffteTraits<detail::DeviceExec> {
 #elif defined(ALOUETTE_GPU_BACKEND_HIP)
     plan.emplace(exec.hip_stream(), real, spectral, comm, opts);
 #elif defined(ALOUETTE_GPU_BACKEND_SYCL)
-    plan.emplace(exec.sycl_queue(), real, spectral, comm, opts);
+    auto queue = exec.sycl_queue();
+    plan.emplace(queue, real, spectral, comm, opts);
 #endif
   }
 };
@@ -176,6 +200,7 @@ struct FieldFftImpl final : FieldFft::ImplBase {
   template <class E = Exec, std::enable_if_t<detail::is_device_exec_v<E>, int> = 0>
   static ComplexPtr as_heffte_complex(Kokkos::complex<double>* ptr) noexcept {
     static_assert(sizeof(Kokkos::complex<double>) == sizeof(std::remove_pointer_t<ComplexPtr>));
+    static_assert(alignof(Kokkos::complex<double>) >= alignof(std::remove_pointer_t<ComplexPtr>));
     return reinterpret_cast<ComplexPtr>(ptr);
   }
 
@@ -217,6 +242,8 @@ struct FieldFftImpl final : FieldFft::ImplBase {
       std::lock_guard<std::mutex> lock(fft::fftw_planner_mutex());
       r2c.reset();
       c2c.reset();
+    } else {
+      exec.fence();
     }
   }
 

@@ -61,11 +61,14 @@ class BoundaryPoreSolver {
    * \param model The PoreMigration model (borrowed; must outlive the solver).
    * \param step  Boundary temperatures, dt and solver controls.
    * \param execution Host by default; CUDA supports opt-in JointTest6 only.
+   * \param transport Device MPI buffer location (`Staged` default, `Aware` opt-in;
+   *                  requires Device execution when `Aware`).
    * \throws std::invalid_argument On bad or rank-disagreeing step controls,
    *         uniformly on every rank.
    */
   BoundaryPoreSolver(core::BoundaryGrid grid, const PoreMigration& model,
-                     BoundaryPoreStepParams step, ExecutionKind execution = ExecutionKind::Host);
+                     BoundaryPoreStepParams step, ExecutionKind execution = ExecutionKind::Host,
+                     DeviceTransport transport = DeviceTransport::Staged);
   ~BoundaryPoreSolver();
   /// \brief Move the accepted state and its workspace.
   /// \param other Source driver.
@@ -73,6 +76,8 @@ class BoundaryPoreSolver {
 
   /// \return Resolved execution backend.
   ExecutionKind execution() const noexcept { return execution_; }
+  /// \return Resolved device MPI buffer policy.
+  DeviceTransport device_transport() const noexcept { return transport_; }
 
   /**
    * \brief Set the accepted initial state and promote histories to it.
@@ -266,6 +271,7 @@ class BoundaryPoreSolver {
   const PoreMigration& model_;
   BoundaryPoreStepParams step_;
   ExecutionKind execution_;
+  DeviceTransport transport_;
 #ifdef ALOUETTE_HAVE_GPU
   std::unique_ptr<detail::DeviceBoundaryPore> cuda_;
 #endif

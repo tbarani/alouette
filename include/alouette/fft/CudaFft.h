@@ -24,6 +24,14 @@ class CudaFft : public FieldFft {
   CudaFft(FftKind kind, std::array<int, 3> shape, void* mpi_comm,
           DeviceTransport transport = DeviceTransport::Staged)
       : FieldFft(kind, shape, mpi_comm, ExecutionKind::Device, transport) {}
+  /// \brief Release the compatibility wrapper and its underlying FieldFft plan.
+  ~CudaFft() override = default;
+  /// \brief Move the plan and its buffers; the source is left empty.
+  CudaFft(CudaFft&&) noexcept = default;
+  /// \brief Move-assign the plan and its buffers; the source is left empty.
+  /// \param other Source plan to move from.
+  /// \return Reference to `*this`.
+  CudaFft& operator=(CudaFft&& other) noexcept = default;
 };
 
 }  // namespace alouette

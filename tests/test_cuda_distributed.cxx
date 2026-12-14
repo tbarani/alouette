@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -304,8 +305,9 @@ void fill_pore(StabilizedSemiImplicit& solver, const PoreMigration& model) {
             (kPoreOrigin + gy * grid.dy - 0.5 * grid.Ly);
         phi.host(i, j, k) = value;
         temperature.host(i, j, k) = temp;
-        rho.host(i, j, k) =
-            model.rho_eq(value, theta) * (1 + 0.01 * std::sin(x + y + z));
+        rho.host(i, j, k) = model.params().evolve_potential
+            ? model.psi_eq(theta) + 0.01 * std::sin(x + y + z)
+            : model.rho_eq(value, theta) * (1 + 0.01 * std::sin(x + y + z));
       }
   solver.field(0).copy_from(phi);
   solver.field(1).copy_from(temperature);
@@ -350,6 +352,7 @@ void check_pore_case(const SpectralGrid& grid, const PoreMigrationParams& p, Fft
   void* comm = Runtime::mpi_comm();
   void* self = reinterpret_cast<void*>(MPI_COMM_SELF);
   const bool affine = p.imposed_gradient != 0.0;
+  const bool potential = p.evolve_potential;
   PoreMigration local(p), serial(p);
   local.set_mpi_comm(comm);
   serial.set_mpi_comm(self);
@@ -379,8 +382,11 @@ void check_pore_case(const SpectralGrid& grid, const PoreMigrationParams& p, Fft
   std::optional<OutputSeries> output;
   if (!snapshots.empty()) {
     output.emplace(snapshots, "pore", output_grid(device.grid()), comm);
-    output->add("phi", device.field(0)).add("T", device.field(1)).add("rho", device.field(2));
-    for (const char* name : {"psi", "mu", "rho_eq", "chi", "M_psi"})
+    output->add("phi", device.field(0))
+        .add("T", device.field(1))
+        .add(potential ? "psi" : "rho", device.field(2));
+    output->add_derived(potential ? "rho" : "psi", local, fields);
+    for (const char* name : {"mu", "rho_eq", "chi", "M_psi"})
       output->add_derived(name, local, fields);
     if (affine) output->add_derived("Theta", local, fields);
     output->write(device.time());
@@ -442,7 +448,9 @@ void check_pore_case(const SpectralGrid& grid, const PoreMigrationParams& p, Fft
   MPI_Allreduce(&theta_error, &global_theta_error, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
   if (root)
     std::cout << "PASS distributed pore " << grid.Nz << " z plane(s) "
-              << (affine ? "affine " : p.evolve_temperature ? "transient " : "frozen ")
+              << (potential ? "potential "
+                            : affine ? "affine "
+                                     : p.evolve_temperature ? "transient " : "frozen ")
               << (fft == FftKind::R2C ? "r2c " : "c2c ")
               << (transport == CudaTransport::Staged ? "staged" : "aware")
               << " complete fields=" << worst << " Theta=" << global_theta_error
@@ -456,10 +464,11 @@ void check_pore(int np, bool three_d, const std::string& directory) {
   p.stabilization = 0.25;
   p.cp_s = 1.3;
   p.q_order = 5;
-  for (const std::string mode : {"frozen", "transient", "affine"}) {
-    if (three_d && mode == "affine") continue;
-    p.evolve_temperature = mode != "frozen";
+  for (const std::string mode : {"frozen", "transient", "affine", "potential"}) {
+    if (three_d && (mode == "affine" || mode == "potential")) continue;
+    p.evolve_temperature = mode == "transient" || mode == "affine";
     p.imposed_gradient = mode == "affine" ? kPoreGradient : 0.0;
+    p.evolve_potential = mode == "potential";
     for (auto fft : {FftKind::R2C, FftKind::C2C}) {
       const std::string label = fft == FftKind::R2C ? "r2c" : "c2c";
       check_pore_case(grid, p, fft, CudaTransport::Staged, directory + "/" + mode + "/" + label);
@@ -519,6 +528,51 @@ void check_collective_failures(int np) {
     });
     fill(split);
     must_refuse_at(0, [&] { split.step(); }, "3D GLOBAL");
+
+    auto potential = PoreMigration::nondim_parameters();
+    potential.evolve_potential = true;
+    const PoreMigration potential_volume(potential);
+    StabilizedSemiImplicit potential_split(volume, potential_volume, kDt, comm,
+                                           fft, ExecutionKind::Cuda);
+    core::collective_guard(comm, "potential 3D refusal fixture", [&] {
+      require(potential_split.field(0).extent(2) == 1,
+              "expected one z plane per rank");
+    });
+    fill_pore(potential_split, potential_volume);
+    must_refuse_at(0, [&] { potential_split.step(); }, "2D");
+  }
+  {
+    auto potential = PoreMigration::nondim_parameters();
+    potential.evolve_potential = true;
+    const PoreMigration potential_model(potential);
+    // Rank-local non-positive T on rank np-1 (unfiltered so the bad cell
+    // survives into density3 on that rank alone).
+    StabilizedSemiImplicit bad_temp(good, potential_model, kDt, comm,
+                                    FftKind::R2C, ExecutionKind::Cuda);
+    bad_temp.set_dealiasing(false);
+    const auto [nx, ny, nz] = bad_temp.field(0).shape3();
+    Field<double> phi("pot_phi", nx, ny, nz), temp("pot_T", nx, ny, nz),
+        psi("pot_psi", nx, ny, nz);
+    std::fill_n(phi.data(), phi.size(), 0.5);
+    std::fill_n(temp.data(), temp.size(), rank == np - 1 ? -0.1 : 0.8);
+    std::fill_n(psi.data(), psi.size(), potential_model.psi_eq(0.8));
+    bad_temp.field(0).copy_from(phi);
+    bad_temp.field(1).copy_from(temp);
+    bad_temp.field(2).copy_from(psi);
+    must_refuse_at(np - 1, [&] { bad_temp.step(); },
+                   "non-positive temperature");
+
+    // Rank-local NaN on rank np-1: lyapunov() evaluates bulk() directly on
+    // state without an FFT, so rank np-1 is guaranteed to be the sole failing
+    // rank; step() also refuses collectively across all ranks.
+    std::fill_n(temp.data(), temp.size(), 0.8);
+    if (rank == np - 1) phi.data()[0] = std::numeric_limits<double>::quiet_NaN();
+    bad_temp.field(0).copy_from(phi);
+    bad_temp.field(1).copy_from(temp);
+    must_refuse_at(np - 1, [&] { bad_temp.lyapunov(); },
+                   "bulk density refused a cell");
+    must_refuse<std::runtime_error>([&] { bad_temp.step(); },
+                                    "CUDA nonlinear density");
   }
   must_refuse<std::runtime_error>([&] {
     const ThermalPhaseField thermal(ThermalPhaseFieldParams{

@@ -464,9 +464,12 @@ void check_fission_species() {
   const auto factory = FissionGas::kim_parameters(1);
   const auto gas = factory.gas, vacancy = factory.vacancy;
   const double va = factory.atomic_volume;
-  Kokkos::View<SpeciesState*, Kokkos::CudaSpace> states("fission species", valid + 4);
-  Kokkos::View<int*, Kokkos::CudaSpace> accepted("fission species status", valid + 4);
-  Kokkos::parallel_for("fission species parity", Kokkos::RangePolicy<Kokkos::Cuda>(0, valid + 4),
+  Kokkos::View<SpeciesState*, Kokkos::DefaultExecutionSpace::memory_space> states(
+      "fission species", valid + 4);
+  Kokkos::View<int*, Kokkos::DefaultExecutionSpace::memory_space> accepted(
+      "fission species status", valid + 4);
+  Kokkos::parallel_for("fission species parity",
+                       Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace>(0, valid + 4),
                        KOKKOS_LAMBDA(int row) {
     SpeciesState result{-7,-7,-7,-7,-7,-7,-7,-7,-7};
     const auto species = row < weights ? gas : vacancy;
@@ -621,7 +624,7 @@ void check_fission_interpolation() {
   rows[next].expect_interpolation = 1;
   rows[next].expect_composite = 0;
 
-  Kokkos::View<FissionRowInputs*, Kokkos::CudaSpace> device_rows(
+  Kokkos::View<FissionRowInputs*, Kokkos::DefaultExecutionSpace::memory_space> device_rows(
       "fission row inputs", kFissionRows);
   Kokkos::View<FissionRowInputs*, Kokkos::HostSpace> host_rows(
       "host fission row inputs", kFissionRows);
@@ -629,7 +632,7 @@ void check_fission_interpolation() {
   Kokkos::deep_copy(device_rows, host_rows);
 
   const SpeciesState sentinel{-7, -7, -7, -7, -7, -7, -7, -7, -7};
-  Kokkos::View<FissionRowOutputs*, Kokkos::CudaSpace> device_out(
+  Kokkos::View<FissionRowOutputs*, Kokkos::DefaultExecutionSpace::memory_space> device_out(
       "fission row outputs", kFissionRows);
   Kokkos::View<FissionRowOutputs*, Kokkos::HostSpace> host_out(
       "host fission row outputs", kFissionRows);
@@ -650,7 +653,7 @@ void check_fission_interpolation() {
 
   Kokkos::parallel_for(
       "fission interpolation and composite parity",
-      Kokkos::RangePolicy<Kokkos::Cuda>(0, kFissionRows),
+      Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace>(0, kFissionRows),
       KOKKOS_LAMBDA(int row_index) {
         const FissionRowInputs& in = device_rows(row_index);
         FissionRowOutputs out;

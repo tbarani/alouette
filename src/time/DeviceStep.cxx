@@ -68,7 +68,7 @@ void DeviceStep::check_restart_field(const Real& field) {
 
 void DeviceStep::copy_filtered(const Spectrum& in, Spectrum& out, bool filter) const {
   if (!filter) {
-    out.copy_from(in);
+    copy_spectrum(in, out);
     return;
   }
   FieldAccess::check<DeviceExec>(in);
@@ -162,9 +162,17 @@ void DeviceStep::add(Spectrum& target, const Spectrum& source) {
 void DeviceStep::copy_spectrum(const Spectrum& source, Spectrum& destination) {
   FieldAccess::check<DeviceExec>(source);
   FieldAccess::check<DeviceExec>(destination);
-  if (source.shape3() != destination.shape3())
-    throw std::invalid_argument("Device spectrum copy: shapes differ");
-  destination.copy_from(source);
+  if (source.shape3() != destination.shape3()) {
+    throw std::invalid_argument("DeviceStep::copy_spectrum: shape mismatch");
+  }
+  if (&source == &destination || source.size() == 0) {
+    return;
+  }
+  const ConstComplexView<DeviceExec> src = FieldAccess::view<DeviceExec>(source, true);
+  const ComplexView<DeviceExec> dst = FieldAccess::view<DeviceExec>(destination, false);
+  const DeviceExec exec;
+  Kokkos::deep_copy(exec, dst, src);
+  FieldAccess::mark_written<DeviceExec>(destination);
 }
 
 void DeviceStep::abm_combine(Spectrum& state, const Spectrum& previous,

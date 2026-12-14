@@ -913,7 +913,8 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       for (int a = 0; a < nf; ++a) {
         forward(src_[a], *work_hat_);
         if (cache_entry != nullptr) {
-          cache_entry->hat[static_cast<std::size_t>(a)].copy_from(*work_hat_);
+          detail::DeviceStep::copy_spectrum(
+              *work_hat_, cache_entry->hat[static_cast<std::size_t>(a)]);
         }
         detail::DeviceStep::add(nhat_[a], *work_hat_);
       }

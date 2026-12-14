@@ -31,6 +31,9 @@ def main():
             assert result.returncode == 0, result.stderr
             assert result.stdout and not result.stderr, (command, option, result.stderr)
             assert f"usage: alouette {command}" in result.stdout
+    bc_help = execute("boundary_pore_run", "--help")
+    assert bc_help.returncode == 0 and not bc_help.stderr, bc_help.stderr
+    assert "[--device-transport staged|aware]" in bc_help.stdout, bc_help.stdout
     assert execute().returncode == 0
     assert execute("--steps", "0").returncode == 2
     assert execute("unknown").returncode == 2
@@ -88,6 +91,10 @@ def main():
             result = execute(*bc_prefix, "--gradt", bad)
             assert result.returncode == 2 and "--gradt" in result.stderr, (bad, result)
             assert not bc_out.exists()
+        result = execute(*bc_prefix, "--device-transport", "bogus")
+        assert result.returncode == 2 and "--device-transport" in result.stderr and not bc_out.exists(), result
+        result = execute(*bc_prefix, "--device-transport", "aware")
+        assert result.returncode == 2 and not bc_out.exists(), result
         result = execute(*bc_prefix, "--not-a-real-flag")
         assert result.returncode == 2 and "unknown argument" in result.stderr
         assert not bc_out.exists()
@@ -127,6 +134,13 @@ def main():
                          "--steps", "0", "--dt", "1e-10", "--snapshot-every", "0",
                          "--out", str(bc_valid))
         assert result.returncode == 0, result.stderr
+        if "GPU compiled" in bc_help.stdout:
+            bc_aware_valid = base / "boundary_pore_aware_valid"
+            result = execute("boundary_pore_run", "--execution", "device",
+                             "--scheme", "joint-test6", "--device-transport", "aware",
+                             "--nx", "8", "--ny", "12", "--steps", "0", "--dt", "1e-10",
+                             "--snapshot-every", "0", "--out", str(bc_aware_valid))
+            assert result.returncode == 0, result.stderr
     print("PASS all-command strict CLI and informational options")
 
 

@@ -162,7 +162,10 @@ if(ALOUETTE_WITH_GPU)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   set_tests_properties(field.residency PROPERTIES LABELS gpu RESOURCE_LOCK alouette_gpu)
   add_executable(test_gpu_fft_complex test_gpu_fft_complex.cxx)
-  target_link_libraries(test_gpu_fft_complex PRIVATE alouette_core CUDA::cufft)
+  target_link_libraries(test_gpu_fft_complex PRIVATE alouette_core)
+  if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
+    target_link_libraries(test_gpu_fft_complex PRIVATE CUDA::cufft)
+  endif()
   add_test(NAME gpu.fft_complex_storage COMMAND test_gpu_fft_complex)
   set_tests_properties(gpu.fft_complex_storage PROPERTIES
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
@@ -204,11 +207,13 @@ if(ALOUETTE_WITH_GPU)
   endforeach()
   set_tests_properties(gpu.abm_3d PROPERTIES DEPENDS gpu.abm_2d)
   add_executable(test_gpu_runtime_smoke test_gpu_runtime_smoke.cxx)
-  target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos CUDA::cudart)
-  # nvcc makes the toolkit directory an implicit link directory, so CMake may
-  # omit it from the generated rpath. Activation need not set LD_LIBRARY_PATH.
-  set_property(TARGET test_gpu_runtime_smoke APPEND PROPERTY
-    BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  target_link_libraries(test_gpu_runtime_smoke PRIVATE Kokkos::kokkos)
+  if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
+    # nvcc makes the toolkit directory an implicit link directory, so CMake may
+    # omit it from the generated rpath. Activation need not set LD_LIBRARY_PATH.
+    set_property(TARGET test_gpu_runtime_smoke APPEND PROPERTY
+      BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
+  endif()
   add_test(NAME gpu.runtime_smoke COMMAND test_gpu_runtime_smoke)
   set_tests_properties(gpu.runtime_smoke PROPERTIES
     TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
@@ -796,7 +801,7 @@ if(NOT ALOUETTE_WITH_GPU)
   set_tests_properties(runtime.host_default PROPERTIES
     TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
-if(ALOUETTE_WITH_GPU)
+if(ALOUETTE_WITH_GPU AND ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
   set_property(TARGET test_field_contract APPEND PROPERTY
     BUILD_RPATH "$<TARGET_FILE_DIR:CUDA::cudart>")
   set_property(TARGET test_gpu_host_default APPEND PROPERTY
@@ -2854,6 +2859,25 @@ if(ALOUETTE_HAVE_GPU)
     add_test(NAME track_a.gpu_mpi_np2
       COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_track_a_regressions> gpu_mpi)
     set_tests_properties(track_a.gpu_mpi_np2 PROPERTIES
+      TIMEOUT 60 LABELS "mpi;gpu" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
+endif()
+
+add_executable(test_track_b_regressions test_track_b_regressions.cxx)
+target_link_libraries(test_track_b_regressions PRIVATE alouette_core)
+add_test(NAME track_b.serial COMMAND test_track_b_regressions serial)
+set_tests_properties(track_b.serial PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_WITH_GPU)
+  add_test(NAME track_b.gpu_serial COMMAND test_track_b_regressions gpu_serial)
+  set_tests_properties(track_b.gpu_serial PROPERTIES
+    TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(MPIEXEC_EXECUTABLE)
+    add_test(NAME track_b.gpu_mpi_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_track_b_regressions> gpu_mpi)
+    set_tests_properties(track_b.gpu_mpi_np2 PROPERTIES
       TIMEOUT 60 LABELS "mpi;gpu" RESOURCE_LOCK alouette_gpu
       ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
   endif()

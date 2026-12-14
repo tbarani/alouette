@@ -29,16 +29,25 @@ using thermal::BoundaryData;
 using thermal::FaceKind;
 
 ExecutionKind resolve_execution(const core::BoundaryGrid& g, ExecutionKind execution,
-                                BoundaryPoreScheme scheme) {
-  const int local = static_cast<int>(execution);
-  const int packed[2] = {local, -local};
-  int reduced[2] = {0, 0};
+                                DeviceTransport transport, BoundaryPoreScheme scheme) {
+  const int packed[4] = {static_cast<int>(execution), static_cast<int>(transport),
+                         -static_cast<int>(execution), -static_cast<int>(transport)};
+  int reduced[4] = {0, 0, 0, 0};
   const auto comm = core::to_mpi_comm(g.communicator());  // Opaque MPI handle value.
-  MPI_Allreduce(packed, reduced, 2, MPI_INT, MPI_MIN, comm);
-  if (reduced[0] != -reduced[1]) {
+  MPI_Allreduce(packed, reduced, 4, MPI_INT, MPI_MIN, comm);
+  if (reduced[0] != -reduced[2]) {
     throw std::invalid_argument("BoundaryPoreSolver: backends differ across ranks");
   }
-  if (execution == ExecutionKind::Host) return execution;
+  if (reduced[1] != -reduced[3]) {
+    throw std::invalid_argument("BoundaryPoreSolver: device transports differ across ranks");
+  }
+  if (transport != DeviceTransport::Staged && transport != DeviceTransport::Aware)
+    throw std::invalid_argument("BoundaryPoreSolver: unknown device transport");
+  if (execution == ExecutionKind::Host) {
+    if (transport != DeviceTransport::Staged)
+      throw std::invalid_argument("BoundaryPoreSolver: device transport requires Device execution");
+    return execution;
+  }
   if (execution != ExecutionKind::Cuda)
     throw std::invalid_argument("BoundaryPoreSolver: unknown execution backend");
   if (!cuda_execution_compiled())
@@ -71,11 +80,13 @@ struct BoundaryPoreSolver::HostWorkspace {
 
 BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
                                        const PoreMigration& model,
-                                       BoundaryPoreStepParams step, ExecutionKind execution)
+                                       BoundaryPoreStepParams step, ExecutionKind execution,
+                                       DeviceTransport transport)
     : grid_(std::move(grid)),
       model_(model),
       step_(step),
-      execution_(resolve_execution(grid_, execution, step.scheme)),
+      execution_(resolve_execution(grid_, execution, transport, step.scheme)),
+      transport_(transport),
       phi_(accepted_field(grid_, "bc_phi", execution_)),
       T_(accepted_field(grid_, "bc_T", execution_)),
       psi_(accepted_field(grid_, "bc_psi", execution_)),

@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "alouette/core/Execution.h"
 #include "alouette/time/JointPoreOperator.h"
 #include <memory>
 
@@ -19,8 +20,10 @@ class DeviceJointPoreOperator {
   /// \param grid Physical grid.
   /// \param model Constitutive model.
   /// \param p Joint controls; only dt may change between entries.
+  /// \param transport MPI buffer location (`Staged` default, `Aware` opt-in).
   DeviceJointPoreOperator(const core::BoundaryGrid& grid, const PoreMigration& model,
-                       const time::BoundaryPoreStepParams& p);
+                          const time::BoundaryPoreStepParams& p,
+                          DeviceTransport transport = DeviceTransport::Staged);
   ~DeviceJointPoreOperator();
 
   /// \brief Freeze the accepted state for one step; fields remain borrowed.
@@ -44,6 +47,11 @@ class DeviceJointPoreOperator {
   /// \param out Image in stacked layout.
   /// \param scaled Apply the frozen row normalization.
   void jacobian(const Field<double>& v, Field<double>& out, bool scaled = true);
+  /// \brief Apply the nonsymmetric, four-block Jacobian without collective finiteness checks.
+  /// \param v Pre-validated direction in stacked layout.
+  /// \param out Distinct pre-validated image in stacked layout.
+  /// \param scaled Apply the frozen row normalization.
+  void jacobian_unchecked(const Field<double>& v, Field<double>& out, bool scaled = true);
   /// \brief Apply the bounded inexact Schur right preconditioner.
   /// \param rhs Scaled right-hand side.
   /// \param out Preconditioned direction.

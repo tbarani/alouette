@@ -29,8 +29,9 @@ def compare_fields(root):
     grid = alouette.BoundaryGrid(40, 240, 1e-4, 6e-4)
     model = alouette.PoreMigration(model_params())
 
-    def read(name, device):
-        solver = alouette.BoundaryPoreSolver(grid, model, controls(), device=device)
+    def read(name, device, transport="staged"):
+        solver = alouette.BoundaryPoreSolver(grid, model, controls(),
+                                             device=device, transport=transport)
         solver.load_checkpoint(str(root / name / "checkpoint.h5"))
         state = solver.snapshot_local()
         for field in ("phi", "T", "psi", "rho"):
@@ -39,7 +40,14 @@ def compare_fields(root):
         return state
 
     host = read("host", "host")
-    cuda = read("cuda", "cuda")
+    cuda = read("cuda", "cuda", transport="staged")
+    same(cuda, read("cuda", "cuda", transport="aware"))
+    try:
+        alouette.BoundaryPoreSolver(grid, model, controls(), device="cuda", transport="bogus")
+    except (ValueError, RuntimeError):
+        pass
+    else:
+        raise AssertionError("BoundaryPoreSolver accepted invalid transport='bogus'")
     same(cuda, read("cuda_restart", "cuda"))
     cuda_read_on_host = read("cuda", "host")
     host_read_on_cuda = read("host", "cuda")
@@ -101,6 +109,39 @@ def driver(mpirun):
             subprocess.run([str(ROOT / "scripts/verify_vti.sh"), str(root / name)],
                            env=env, check=True, timeout=60)
         compare_fields(root)
+        mpi_aware_probe = (
+            "from mpi4py import MPI\n"
+            "import gc, sys, alouette, numpy as np\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from boundary_pore import controls, model_params\n"
+            "alouette.configure_cuda(allow_shared=True)\n"
+            "alouette.init()\n"
+            "grid = alouette.BoundaryGrid(16, 24, 1e-4, 1.5e-4)\n"
+            "model = alouette.PoreMigration(model_params())\n"
+            "staged = alouette.BoundaryPoreSolver(grid, model, controls(), device='cuda', transport='staged')\n"
+            "ny, nx = grid.local_ny, grid.nx\n"
+            "phi = np.ones((1, ny, nx), dtype=np.float64)\n"
+            "T = np.full((1, ny, nx), 2000.0, dtype=np.float64)\n"
+            "psi = model.psi_eq(T)\n"
+            "staged.set_initial_state_local(phi, T, psi)\n"
+            "staged.step()\n"
+            "try:\n"
+            "    aware = alouette.BoundaryPoreSolver(grid, model, controls(), device='cuda', transport='aware')\n"
+            "except (ValueError, RuntimeError) as exc:\n"
+            "    assert 'GPU-aware MPI' in str(exc), str(exc)\n"
+            "else:\n"
+            "    aware.set_initial_state_local(phi, T, psi)\n"
+            "    aware.step()\n"
+            "    for field_name in ('phi', 'T', 'psi', 'rho'):\n"
+            "        np.testing.assert_allclose(aware.field(field_name), staged.field(field_name), rtol=1e-13, atol=1e-15)\n"
+            "    del aware\n"
+            "del staged, model, grid\n"
+            "gc.collect()\n"
+            "alouette.finalize()\n"
+        )
+        subprocess.run([mpirun, "-np", "2", sys.executable, "-c", mpi_aware_probe,
+                        str(Path(__file__).resolve().parent)],
+                       env=env, check=True, timeout=60)
 
 
 if __name__ == "__main__":

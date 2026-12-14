@@ -65,13 +65,14 @@ struct StencilAction {
 
 DeviceBoundaryStencil::DeviceBoundaryStencil(const core::BoundaryGrid& grid,
                                          const thermal::BoundaryData& faces,
-                                         const Field<double>& conductivity)
+                                         const Field<double>& conductivity,
+                                         DeviceTransport transport)
     : grid_(grid), faces_(faces),
       conductivity_("boundary conductivity", grid.nx(), grid.local_ny(), 1,
                     FieldResidency::Cuda),
       k_halos_("boundary coefficient halos", 2 * std::size_t(grid.nx())),
       u_halos_("boundary iterate halos", 2 * std::size_t(grid.nx())),
-      rows_(grid, 1) {
+      rows_(grid, 1, transport) {
   core::collective_guard(grid_.communicator(), "CUDA boundary faces", [&] {
     const auto supported = [](thermal::FaceKind kind) {
       return kind == thermal::FaceKind::Dirichlet || kind == thermal::FaceKind::Insulated;

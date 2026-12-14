@@ -8,6 +8,8 @@ function(alouette_check_gpu_compiler)
   set(CMAKE_REQUIRED_LIBRARIES Kokkos::kokkos)
   if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
     list(APPEND CMAKE_REQUIRED_LIBRARIES CUDA::cudart)
+  elseif(ALOUETTE_GPU_BACKEND STREQUAL "HIP" AND TARGET hip::host)
+    list(APPEND CMAKE_REQUIRED_LIBRARIES hip::host)
   endif()
   # Recheck after compiler, backend, architecture or failed previous probe changes.
   set(_probe_key "${CMAKE_CXX_COMPILER}|${ALOUETTE_GPU_BACKEND}|${Kokkos_ARCH}")
