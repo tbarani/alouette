@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaBoundaryConduction.cxx
+ * \file DeviceBoundaryConduction.cxx
  * \brief CUDA PCG with volume-weighted true-residual acceptance.
  * \author Tommaso Barani
  */
-#include "CudaBoundaryConduction.h"
+#include "DeviceBoundaryConduction.h"
 #include "alouette/core/Collective.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
+#include "../core/FieldOps.h"
 #include "../core/MpiComm.h"
 
 #include <algorithm>
@@ -21,12 +24,12 @@ Field<double> slab(const core::BoundaryGrid& g, const char* name) {
   return Field<double>(name, g.nx(), g.local_ny(), 1, FieldResidency::Cuda);
 }
 
-using ConstView = Kokkos::View<const double*, Kokkos::CudaSpace>;
-using View = Kokkos::View<double*, Kokkos::CudaSpace>;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using ConstView = ConstRealView<DeviceExec>;
+using View = RealView<DeviceExec>;
+using Range = RangePolicy<DeviceExec>;
 
 void apply_diagonal_inverse(const ConstView& r, const ConstView& d, const View& z) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("boundary Jacobi inverse", Range(exec, 0, z.extent(0)),
       KOKKOS_LAMBDA(std::size_t i) { z(i) = r(i) / d(i); });
 }
@@ -37,7 +40,7 @@ MPI_Comm comm(const core::BoundaryGrid& g) {
 }
 }  // namespace
 
-CudaBoundaryConduction::CudaBoundaryConduction(const core::BoundaryGrid& grid,
+DeviceBoundaryConduction::DeviceBoundaryConduction(const core::BoundaryGrid& grid,
                                                const thermal::BoundaryData& faces,
                                                const Field<double>& conductivity)
     : grid_(grid), stencil_(grid, faces, conductivity), lift_(slab(grid, "boundary lift")),
@@ -48,17 +51,17 @@ CudaBoundaryConduction::CudaBoundaryConduction(const core::BoundaryGrid& grid,
   stencil_.lift(lift_);
 }
 
-void CudaBoundaryConduction::set_conductivity(const Field<double>& conductivity) {
+void DeviceBoundaryConduction::set_conductivity(const Field<double>& conductivity) {
   stencil_.set_conductivity(conductivity);
 }
 
-void CudaBoundaryConduction::jacobi(const Field<double>& r, Field<double>& z) const {
-  apply_diagonal_inverse(FieldOps::view(r, true), FieldOps::view(diagonal_, true),
-                         FieldOps::view(z, false));
-  FieldOps::device_written(z);
+void DeviceBoundaryConduction::jacobi(const Field<double>& r, Field<double>& z) const {
+  apply_diagonal_inverse(FieldAccess::view<DeviceExec>(r, true), FieldAccess::view<DeviceExec>(diagonal_, true),
+                         FieldAccess::view<DeviceExec>(z, false));
+  FieldAccess::mark_written<DeviceExec>(z);
 }
 
-double CudaBoundaryConduction::inner(const Field<double>& a, const Field<double>& b) const {
+double DeviceBoundaryConduction::inner(const Field<double>& a, const Field<double>& b) const {
   const double sum = (&a == &b) ? FieldOps::sum_squares(a) : FieldOps::dot(a, b);
   const double local = sum * grid_.cell_measure();
   double global = 0.0;
@@ -66,17 +69,17 @@ double CudaBoundaryConduction::inner(const Field<double>& a, const Field<double>
   return global;
 }
 
-CudaBoundaryConduction::Report CudaBoundaryConduction::solve_jacobi(
+DeviceBoundaryConduction::Report DeviceBoundaryConduction::solve_jacobi(
     const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol) {
   return solve(source, temperature, cap, rtol, atol, {});
 }
 
-CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
+DeviceBoundaryConduction::Report DeviceBoundaryConduction::solve(
     const Field<double>& source, Field<double>& temperature, int cap, double rtol, double atol,
     const Inverse& inverse) {
   core::collective_guard(grid_.communicator(), "CUDA boundary conduction", [&] {
-    FieldOps::check(source);
-    FieldOps::check(temperature);
+    FieldAccess::check<DeviceExec>(source);
+    FieldAccess::check<DeviceExec>(temperature);
     if (source.shape3() != rhs_.shape3() || temperature.shape3() != rhs_.shape3() ||
         &source == &temperature)
       throw std::invalid_argument("source and temperature require distinct matching CUDA slabs");
@@ -90,7 +93,7 @@ CudaBoundaryConduction::Report CudaBoundaryConduction::solve(
     double reduced[6]{};
     MPI_Allreduce(packed, reduced, 6, MPI_DOUBLE, MPI_MIN, comm(grid_));
     if (reduced[0] != -reduced[3] || reduced[1] != -reduced[4] || reduced[2] != -reduced[5])
-      throw std::invalid_argument("CudaBoundaryConduction: solver controls differ across ranks");
+      throw std::invalid_argument("DeviceBoundaryConduction: solver controls differ across ranks");
   }
   stencil_.rhs(source, rhs_);
   stencil_.apply_unchecked(lift_, ap_);

@@ -12,7 +12,7 @@
 #include "alouette/core/Runtime.h"
 #include "pore_test6_generated.h"
 #ifdef ALOUETTE_HAVE_GPU
-#include "CudaBoundaryPore.h"
+#include "DeviceBoundaryPore.h"
 #endif
 
 #include <algorithm>
@@ -163,7 +163,7 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
 
 #ifdef ALOUETTE_HAVE_GPU
   if (execution_ == ExecutionKind::Cuda) {
-    cuda_ = std::make_unique<detail::CudaBoundaryPore>(*this);
+    cuda_ = std::make_unique<detail::DeviceBoundaryPore>(*this);
     for (auto* f : {&phi_, &psi_, &rho_, &phi_old_, &psi_old_}) detail::FieldOps::fill(*f, 0.0);
     detail::FieldOps::fill(T_, step_.t_bottom);
     detail::FieldOps::fill(T_old_, step_.t_bottom);
@@ -268,7 +268,7 @@ BoundaryPoreInitialHeat BoundaryPoreSolver::prepare_initial_heat() {
 
 std::array<double, 4> BoundaryPoreSolver::pore_moments() const {
 #ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) return detail::CudaBoundaryPore::moments(*this);
+  if (cuda_) return detail::DeviceBoundaryPore::moments(*this);
 #endif
   std::array<double, 4> local{}, global{};
   for (int j = 0; j < grid_.local_ny(); ++j)

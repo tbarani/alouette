@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaFlexibleGmres.cxx
+ * \file DeviceFlexibleGmres.cxx
  * \brief CUDA FGMRES with two-pass MGS or packed CGS2 and true residuals.
  * \author Tommaso Barani
  */
-#include "CudaFlexibleGmres.h"
+#include "DeviceFlexibleGmres.h"
+#include "ExecSpace.h"
+#include "FieldAccess.h"
 #include "FieldOps.h"
 #include "MpiComm.h"
 #include "alouette/core/Collective.h"
@@ -19,24 +21,24 @@
 
 namespace alouette::detail {
 namespace {
-using View = Kokkos::View<double*, Kokkos::CudaSpace>;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Team = Kokkos::TeamPolicy<Kokkos::Cuda>;
+using View = RealView<DeviceExec>;
+using Range = RangePolicy<DeviceExec>;
+using Team = Kokkos::TeamPolicy<DeviceExec>;
 constexpr int kProjectionTiles = 32;
 
 struct BasisPointer { const double* data; };
-using Basis = Kokkos::View<BasisPointer*, Kokkos::CudaSpace>;
+using Basis = Kokkos::View<BasisPointer*, DeviceMem>;
 using HostDots = Kokkos::View<double*, Kokkos::HostSpace>;
 
 void scale_copy(const View::const_type& src, const View& dst, double alpha) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("CUDA GMRES normalize", Range(exec, 0, dst.extent(0)),
       KOKKOS_LAMBDA(std::size_t i) { dst(i) = src(i) * alpha; });
 }
 
 void local_projections(const View::const_type& w, const Basis::const_type& basis,
                        int count, const View& partials, const View& dots, const HostDots& host) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   const auto n = w.extent(0);
   // Parallelize each projection over several teams so even a single basis
   // vector can occupy the accelerator. Only the reduced scalars leave CUDA.
@@ -67,7 +69,7 @@ void subtract_projections(const View& w, const Basis::const_type& basis,
                           int count, const View::const_type& dots) {
   // The coefficients returned by MPI have been uploaded into dots. Use the
   // same ordered corrections as the Host CGS2 pass, in a single vector kernel.
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("CUDA GMRES update CGS2", Range(exec, 0, w.extent(0)),
       KOKKOS_LAMBDA(std::size_t c) {
         double v = w(c);
@@ -78,7 +80,7 @@ void subtract_projections(const View& w, const Basis::const_type& basis,
 }  // namespace
 
 /// \cond INTERNAL
-struct CudaFlexibleGmres::Impl {
+struct DeviceFlexibleGmres::Impl {
   Impl(const std::array<int, 3>& s, int cap, void* communicator)
       : shape(s), capacity(cap), opaque(communicator),
         comm(core::to_mpi_comm(communicator)) {  // Opaque handle value.
@@ -109,7 +111,7 @@ struct CudaFlexibleGmres::Impl {
       basis = Basis("CUDA FGMRES basis pointers", m + 1);
       auto mirror = Kokkos::create_mirror_view(basis);
       for (std::size_t j = 0; j <= m; ++j)
-        mirror(j) = {FieldOps::view(v[j], false).data()};
+        mirror(j) = {FieldAccess::view<DeviceExec>(v[j], false).data()};
       Kokkos::deep_copy(basis, mirror);
       host_dots = HostDots("CUDA FGMRES host projections", m);
       projections = View("CUDA FGMRES device projections", m);
@@ -118,13 +120,13 @@ struct CudaFlexibleGmres::Impl {
   }
 
   void check(const Field<double>& f) const {
-    FieldOps::check(f);
+    FieldAccess::check<DeviceExec>(f);
     if (f.shape3() != shape) throw std::invalid_argument("wrong CUDA FGMRES slab shape");
   }
 
   void normalize(const Field<double>& a, Field<double>& b, double norm) const {
-    scale_copy(FieldOps::view(a, true), FieldOps::view(b, false), 1.0 / norm);
-    FieldOps::device_written(b);
+    scale_copy(FieldAccess::view<DeviceExec>(a, true), FieldAccess::view<DeviceExec>(b, false), 1.0 / norm);
+    FieldAccess::mark_written<DeviceExec>(b);
   }
 
   double dot(const Field<double>& a, const Field<double>& b) const {
@@ -136,15 +138,15 @@ struct CudaFlexibleGmres::Impl {
   }
 
   void project(int count) {
-    local_projections(FieldOps::view(*w, true), basis, count, partials, projections, host_dots);
+    local_projections(FieldAccess::view<DeviceExec>(*w, true), basis, count, partials, projections, host_dots);
     MPI_Allreduce(MPI_IN_PLACE, host_dots.data(), count, MPI_DOUBLE, MPI_SUM, comm);
     if (!std::all_of(host_dots.data(), host_dots.data() + count,
                      [](double d) { return std::isfinite(d); }))
       throw std::runtime_error("CUDA FGMRES: nonfinite packed projection");
     const std::pair<std::size_t, std::size_t> used{0, static_cast<std::size_t>(count)};
     Kokkos::deep_copy(Kokkos::subview(projections, used), Kokkos::subview(host_dots, used));
-    subtract_projections(FieldOps::view(*w, true), basis, count, projections);
-    FieldOps::device_written(*w);
+    subtract_projections(FieldAccess::view<DeviceExec>(*w, true), basis, count, projections);
+    FieldAccess::mark_written<DeviceExec>(*w);
   }
 
   std::array<int, 3> shape;
@@ -160,11 +162,11 @@ struct CudaFlexibleGmres::Impl {
 };
 /// \endcond
 
-CudaFlexibleGmres::CudaFlexibleGmres(const std::array<int, 3>& shape, int capacity, void* comm)
+DeviceFlexibleGmres::DeviceFlexibleGmres(const std::array<int, 3>& shape, int capacity, void* comm)
     : impl_(std::make_unique<Impl>(shape, capacity, comm)) {}
-CudaFlexibleGmres::~CudaFlexibleGmres() = default;
+DeviceFlexibleGmres::~DeviceFlexibleGmres() = default;
 
-int CudaFlexibleGmres::solve(const Action& apply, const Action& precondition,
+int DeviceFlexibleGmres::solve(const Action& apply, const Action& precondition,
     const Field<double>& rhs, Field<double>& x, core::FlexibleGmresParams p,
     core::FlexibleGmresStats* stats) {
   auto& s = *impl_;

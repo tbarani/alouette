@@ -65,8 +65,8 @@ std::string build_run_manifest(const StabilizedSemiImplicit& solver,
   int concurrency = Kokkos::DefaultHostExecutionSpace().concurrency();
 #ifdef ALOUETTE_HAVE_GPU
   if (device) {
-    execution_space = Kokkos::Cuda::name();
-    concurrency = Kokkos::Cuda().concurrency();
+    execution_space = Kokkos::DefaultExecutionSpace::name();
+    concurrency = Kokkos::DefaultExecutionSpace().concurrency();
   }
 #endif
   // Sanctioned MPI_Comm/void* boundary; the solver resolves its communicator once.

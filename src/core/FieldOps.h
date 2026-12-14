@@ -11,10 +11,6 @@
 
 #include <array>
 
-#ifdef ALOUETTE_HAVE_GPU
-#include <Kokkos_Core.hpp>
-#endif
-
 namespace alouette::detail {
 
 /// Internal portable field operations (Host and Device); no device pointer escapes.
@@ -81,20 +77,6 @@ class FieldOps {
   /// \param spectrum Complex spectrum field.
   /// \param dc Real DC coefficient.
   static void set_dc(Field<std::complex<double>>& spectrum, double dc);
-
-#ifdef ALOUETTE_HAVE_GPU
- private:
-  // Legacy CUDA bridge for the 2D BoundaryPore stack (removed in Slice 6).
-  friend class CudaBoundaryStencil;
-  friend class CudaBoundaryConduction;
-  friend class CudaFlexibleGmres;
-  friend class CudaJointPoreOperator;
-  friend class CudaBoundaryPore;
-  using View = Kokkos::View<double*, Kokkos::DefaultExecutionSpace::memory_space>;
-  static void check(const Field<double>& field);
-  static View view(const Field<double>& field, bool preserve);
-  static void device_written(Field<double>& field) noexcept;
-#endif
 };
 
 }  // namespace alouette::detail

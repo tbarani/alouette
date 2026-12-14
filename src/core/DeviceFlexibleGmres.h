@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaFlexibleGmres.h
+ * \file DeviceFlexibleGmres.h
  * \brief Resident right-preconditioned flexible GMRES.
  * \author Tommaso Barani
  */
@@ -16,7 +16,7 @@
 namespace alouette::detail {
 
 /// Resident Arnoldi workspace with a small, host-side Hessenberg solve.
-class CudaFlexibleGmres {
+class DeviceFlexibleGmres {
  public:
   /// Collective CUDA action; overwrites its second argument.
   using Action = std::function<void(const Field<double>&, Field<double>&)>;
@@ -25,8 +25,8 @@ class CudaFlexibleGmres {
   /// \param shape Shape of this rank's vector slab.
   /// \param capacity Maximum supported restart length.
   /// \param mpi_comm Work communicator (opaque borrowed handle).
-  CudaFlexibleGmres(const std::array<int, 3>& shape, int capacity, void* mpi_comm);
-  ~CudaFlexibleGmres();
+  DeviceFlexibleGmres(const std::array<int, 3>& shape, int capacity, void* mpi_comm);
+  ~DeviceFlexibleGmres();
 
   /// \brief Solve from zero, with a verified true residual.
   /// \param apply Collective linear action.

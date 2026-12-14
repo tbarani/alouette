@@ -5,9 +5,9 @@
  * \brief Dense matrix and physical halo checks for CUDA boundary conduction.
  * \author Tommaso Barani
  */
-#include "../src/thermal/CudaBoundaryConduction.h"
+#include "../src/thermal/DeviceBoundaryConduction.h"
 #include "../src/fft/FieldRealTransform.h"
-#include "../src/core/CudaFlexibleGmres.h"
+#include "../src/core/DeviceFlexibleGmres.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/fft/DistributedRealTransform.h"
@@ -26,8 +26,8 @@
 namespace {
 using namespace alouette;
 using core::BoundaryGrid;
-using detail::CudaBoundaryConduction;
-using detail::CudaBoundaryStencil;
+using detail::DeviceBoundaryConduction;
+using detail::DeviceBoundaryStencil;
 using detail::FieldRealTransform;
 using fft::RealBasis;
 using thermal::BoundaryData;
@@ -59,7 +59,7 @@ void check_case(const BoundaryGrid& g, const BoundaryData& faces) {
   upload(du, u);
   upload(ds, s);
   const auto matrix = bcoracle::assemble(nx, ny, g.hx(), g.hy(), k, faces);
-  CudaBoundaryStencil stencil(g, faces, dk);
+  DeviceBoundaryStencil stencil(g, faces, dk);
   auto compare = [&](const char* what) {
     host.copy_from(result);
     double error = 0.0;
@@ -89,7 +89,7 @@ void check_case(const BoundaryGrid& g, const BoundaryData& faces) {
   stencil.rhs(ds, result);
   compare("boundary forcing");
 
-  CudaBoundaryConduction pcg(g, faces, dk);
+  DeviceBoundaryConduction pcg(g, faces, dk);
   constexpr double kRtol = 1e-13, kAtol = 1e-13;
   const auto report = pcg.solve_jacobi(ds, result, 3 * count, kRtol, kAtol);
   expected = bcoracle::solve(nx, ny, g.hx(), g.hy(), k, s, faces);
@@ -144,7 +144,7 @@ void check_case(const BoundaryGrid& g, const BoundaryData& faces) {
   }
   refused = false;
   try {
-    CudaBoundaryStencil bad(g, faces, dk);
+    DeviceBoundaryStencil bad(g, faces, dk);
   } catch (const std::exception& e) {
     refused = std::string_view(e.what()).find("finite and positive") != std::string_view::npos;
   }
@@ -238,7 +238,7 @@ void transform_case(const BoundaryGrid& g, RealBasis bx, RealBasis by) {
       for (int i = 0; i < nx; ++i) source[i + nx * j] = signal(i, j);
     std::fill_n(back.host_data(), back.size(), diffusion);
     result.copy_from(back);
-    CudaBoundaryConduction pcg(g, faces, result);
+    DeviceBoundaryConduction pcg(g, faces, result);
     const auto report = pcg.solve(du, result, 4, 1e-12, 1e-12,
         [&](const Field<double>& in, Field<double>& out) {
           transform.apply_inverse(in, out, 0.0, diffusion);
@@ -268,10 +268,10 @@ void solve_fgmres(const BoundaryGrid& g) {
   std::copy_n(rhs.data() + offset, h.size(), h.host_data());
   b.copy_from(h);
   const BoundaryData faces{FaceKind::Insulated, FaceKind::Dirichlet};
-  CudaBoundaryStencil stencil(g, faces, dk);
+  DeviceBoundaryStencil stencil(g, faces, dk);
   const auto matrix = bcoracle::assemble(nx, ny, g.hx(), g.hy(), k, faces);
   const auto exact = matrix.solve(rhs);
-  detail::CudaFlexibleGmres gmres(h.shape3(), 6, g.communicator());
+  detail::DeviceFlexibleGmres gmres(h.shape3(), 6, g.communicator());
   auto apply = [&](const auto& in, auto& out) { stencil.apply(in, out); };
   int cycle = 0;
   auto prec = [&](const auto& in, auto& out) {

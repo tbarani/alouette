@@ -317,18 +317,6 @@ void detail::FieldAccess::mark_written<detail::DeviceExec>(
     Field<std::complex<double>>& field) noexcept {
   field.impl_->device_storage<std::complex<double>>().mark_device_written();
 }
-
-void detail::FieldOps::check(const Field<double>& field) {
-  FieldAccess::check<DeviceExec>(field);
-}
-
-detail::FieldOps::View detail::FieldOps::view(const Field<double>& field, bool preserve) {
-  return FieldAccess::view<DeviceExec>(field, preserve);
-}
-
-void detail::FieldOps::device_written(Field<double>& field) noexcept {
-  FieldAccess::mark_written<DeviceExec>(field);
-}
 #endif
 /// \endcond
 

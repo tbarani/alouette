@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaJointPoreOperator.h
+ * \file DeviceJointPoreOperator.h
  * \brief Resident test6 residual, generated Jacobian and Schur actions.
  * \author Tommaso Barani
  */
@@ -13,15 +13,15 @@
 namespace alouette::detail {
 
 /// CUDA test6 operator, with persistent scratch and cell-major field slabs.
-class CudaJointPoreOperator {
+class DeviceJointPoreOperator {
  public:
   /// \brief Allocate for a fixed grid and solver policy.
   /// \param grid Physical grid.
   /// \param model Constitutive model.
   /// \param p Joint controls; only dt may change between entries.
-  CudaJointPoreOperator(const core::BoundaryGrid& grid, const PoreMigration& model,
+  DeviceJointPoreOperator(const core::BoundaryGrid& grid, const PoreMigration& model,
                        const time::BoundaryPoreStepParams& p);
-  ~CudaJointPoreOperator();
+  ~DeviceJointPoreOperator();
 
   /// \brief Freeze the accepted state for one step; fields remain borrowed.
   /// \param phi Accepted phase.

@@ -22,7 +22,7 @@
 #include <string>
 
 namespace alouette {
-namespace detail { class CudaBoundaryPore; }
+namespace detail { class DeviceBoundaryPore; }
 namespace time {
 
 /**
@@ -238,7 +238,7 @@ class BoundaryPoreSolver {
   struct LaggedWorkspace;
   struct HostJointWorkspace;
 
-  friend class detail::CudaBoundaryPore;
+  friend class detail::DeviceBoundaryPore;
   friend std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
       BoundaryPoreSolver&, const BoundaryPoreInitialConditions&, const BoundaryPoreInitialObserver&);
 
@@ -267,7 +267,7 @@ class BoundaryPoreSolver {
   BoundaryPoreStepParams step_;
   ExecutionKind execution_;
 #ifdef ALOUETTE_HAVE_GPU
-  std::unique_ptr<detail::CudaBoundaryPore> cuda_;
+  std::unique_ptr<detail::DeviceBoundaryPore> cuda_;
 #endif
   /// Opaque Host-side persistent workspace (transforms, operators, scratch).
   std::unique_ptr<HostWorkspace> host_;

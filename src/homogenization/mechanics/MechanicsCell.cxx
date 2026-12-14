@@ -16,7 +16,7 @@
 #include "alouette/core/Collective.h"
 #include "alouette/core/FlexibleGmres.h"
 #ifdef ALOUETTE_HAVE_GPU
-#include "../../core/CudaFlexibleGmres.h"
+#include "../../core/DeviceFlexibleGmres.h"
 #endif
 #include "../CellFft.h"
 #include "../../core/ExecSpace.h"
@@ -1249,7 +1249,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
 #ifdef ALOUETTE_HAVE_GPU
   std::unique_ptr<Field<double>> cuda_rhs_pack;
   std::unique_ptr<Field<double>> cuda_delta_pack;
-  std::unique_ptr<detail::CudaFlexibleGmres> cuda_gmres;
+  std::unique_ptr<detail::DeviceFlexibleGmres> cuda_gmres;
   std::vector<Field<double>> cuda_v_comp;
   std::vector<Field<double>> cuda_d_sigma;
 #endif
@@ -1278,7 +1278,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
           "nk_pack", kSymComponents * nx_, ny_, nz_, FieldResidency::Cuda);
       cuda_delta_pack = std::make_unique<Field<double>>(
           "nk_delta", kSymComponents * nx_, ny_, nz_, FieldResidency::Cuda);
-      cuda_gmres = std::make_unique<detail::CudaFlexibleGmres>(
+      cuda_gmres = std::make_unique<detail::DeviceFlexibleGmres>(
           std::array<int, 3>{kSymComponents * nx_, ny_, nz_},
           std::min(opts.krylov_restart, opts.krylov_max_iter), mpi_comm_);
       cuda_v_comp.reserve(kSymComponents);

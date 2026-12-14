@@ -178,7 +178,7 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
         payload.real_slots.back().copy_from(dev_real);
       }
     }
-    Kokkos::Cuda().fence();
+    Kokkos::DefaultExecutionSpace().fence();
     return payload;
   }
 #endif
@@ -270,7 +270,7 @@ void AdamsBashforthMoulton::restore_checkpoint_history(
                 hist_[static_cast<std::size_t>(a)][static_cast<std::size_t>(s)]);
       }
     }
-    Kokkos::Cuda().fence();
+    Kokkos::DefaultExecutionSpace().fence();
     hist_len_ = payload.hist_len;
     last_h_ = payload.last_h;
     return;

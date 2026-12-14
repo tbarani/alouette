@@ -597,7 +597,7 @@ void StabilizedSemiImplicit::step() {
       }
     }
 #ifdef ALOUETTE_HAVE_GPU
-    if (cuda_) Kokkos::Cuda().fence();
+    if (cuda_) Kokkos::DefaultExecutionSpace().fence();
 #endif
     time_ += dt_;
     return;
@@ -622,7 +622,7 @@ void StabilizedSemiImplicit::advance(double h, double t) {
   apply_update(h, t);
   inverse_state();
 #ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) Kokkos::Cuda().fence();
+  if (cuda_) Kokkos::DefaultExecutionSpace().fence();
 #endif
 }
 

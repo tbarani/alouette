@@ -11,7 +11,7 @@
 #include "bc_dense_oracle.h"
 #include "pore_test6_generated.h"
 #ifdef ALOUETTE_HAVE_GPU
-#include "../src/time/CudaJointPoreOperator.h"
+#include "../src/time/DeviceJointPoreOperator.h"
 #endif
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -128,7 +128,7 @@ class Actions {
       fields_.reserve(4);
       for (const auto* f : {&s.phi, &s.psi, &s.temperature, &s.temperature_history})
         fields_.push_back(make(*f));
-      gpu_ = std::make_unique<detail::CudaJointPoreOperator>(g, m, p);
+      gpu_ = std::make_unique<detail::DeviceJointPoreOperator>(g, m, p);
       gpu_->begin(fields_[0], fields_[1], fields_[2], fields_[3], p.dt);
       host_slab_ = std::make_unique<Field<double>>("operator IO host", g.nx(), g.local_ny(), 2);
       in_ = std::make_unique<Field<double>>("operator IO CUDA", g.nx(), g.local_ny(), 2,
@@ -188,7 +188,7 @@ class Actions {
  private:
   std::unique_ptr<JointPoreOperator> host_;
 #ifdef ALOUETTE_HAVE_GPU
-  std::unique_ptr<detail::CudaJointPoreOperator> gpu_;
+  std::unique_ptr<detail::DeviceJointPoreOperator> gpu_;
   std::vector<Field<double>> fields_;
   std::unique_ptr<Field<double>> host_slab_, in_, out_;
   void upload(const Vec& u) {

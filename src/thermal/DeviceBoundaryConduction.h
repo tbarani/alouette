@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaBoundaryConduction.h
+ * \file DeviceBoundaryConduction.h
  * \brief Resident PCG for the mixed-boundary heat solve.
  * \author Tommaso Barani
  */
 #pragma once
 
-#include "CudaBoundaryStencil.h"
+#include "DeviceBoundaryStencil.h"
 
 #include <functional>
 
 namespace alouette::detail {
 
 /// Internal CUDA conduction solve; caller owns the accepted temperature.
-class CudaBoundaryConduction {
+class DeviceBoundaryConduction {
  public:
   /// Diagnostics for a successful solve only.
   struct Report {
@@ -30,7 +30,7 @@ class CudaBoundaryConduction {
   /// \param grid Distributed physical grid.
   /// \param faces Mixed-boundary data.
   /// \param conductivity Initial conductivity slab, copied and cached.
-  CudaBoundaryConduction(const core::BoundaryGrid& grid,
+  DeviceBoundaryConduction(const core::BoundaryGrid& grid,
                          const thermal::BoundaryData& faces,
                          const Field<double>& conductivity);
 
@@ -63,7 +63,7 @@ class CudaBoundaryConduction {
   void jacobi(const Field<double>& r, Field<double>& z) const;
   double inner(const Field<double>& a, const Field<double>& b) const;
   core::BoundaryGrid grid_;
-  CudaBoundaryStencil stencil_;
+  DeviceBoundaryStencil stencil_;
   Field<double> lift_, rhs_, x_, r_, z_, p_, ap_, diagonal_;
 };
 

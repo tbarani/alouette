@@ -10,7 +10,7 @@
 #include "alouette/core/Collective.h"
 #include "alouette/time/BoundaryPoreSolver.h"
 #ifdef ALOUETTE_HAVE_GPU
-#include "CudaBoundaryPore.h"
+#include "DeviceBoundaryPore.h"
 #endif
 
 #include <cmath>

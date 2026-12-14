@@ -156,14 +156,14 @@ endif()
 # device code is instantiated in consumer TUs. Host storage/execution is explicit
 # and independent of Kokkos' default device type, in both build configurations.
 if(ALOUETTE_HAVE_GPU)
-  target_sources(alouette_core PRIVATE core/CudaFlexibleGmres.cxx
-                                       core/CudaPhysicalRows.cxx
+  target_sources(alouette_core PRIVATE core/DeviceFlexibleGmres.cxx
+                                       core/DevicePhysicalRows.cxx
                                        models/FissionGasDevice.cxx
                                        models/PoreMigrationDevice.cxx
-                                       time/CudaJointPoreOperator.cxx
-                                       time/CudaBoundaryPore.cxx
-                                       thermal/CudaBoundaryStencil.cxx
-                                       thermal/CudaBoundaryConduction.cxx)
+                                       time/DeviceJointPoreOperator.cxx
+                                       time/DeviceBoundaryPore.cxx
+                                       thermal/DeviceBoundaryStencil.cxx
+                                       thermal/DeviceBoundaryConduction.cxx)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
   if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
     target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_CUDA=1)

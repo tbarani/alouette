@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaBoundaryPore.cxx
+ * \file DeviceBoundaryPore.cxx
  * \brief Transactional resident joint Newton, steady heat and raw-rho schedule.
  * \author Tommaso Barani
  */
 #include "alouette/time/BoundaryPoreSolver.h"
-#include "CudaBoundaryPore.h"
+#include "DeviceBoundaryPore.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
 #include "../models/PoreConstitutive.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/NewtonKrylov.h"
@@ -22,10 +24,10 @@
 namespace alouette::detail {
 namespace {
 namespace gen = time::test6_generated;
-using View = Kokkos::View<double*, Kokkos::CudaSpace>;
-using CV = View::const_type;
+using View = RealView<DeviceExec>;
+using CV = ConstRealView<DeviceExec>;
 using Index = std::size_t;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<Index>>;
+using Range = Kokkos::RangePolicy<DeviceExec, Kokkos::IndexType<Index>>;
 constexpr double kArmijo = 1e-4;
 
 Field<double> slab(const core::BoundaryGrid& g, const char* name, int nz = 1) {
@@ -59,7 +61,7 @@ bool positive_temperature(CV T) {
 }
 
 void reconstruct(CV f, CV psi, CV T, View rho, PoreConstitutive law) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("joint raw mixture", Range(exec, 0, rho.extent(0)),
       KOKKOS_LAMBDA(Index c) {
         rho(c) = gen::evaluate_law(f(c), psi(c), local_temperature(T(c), law),
@@ -72,7 +74,7 @@ void prepare_heat(CV f, CV psi, CV increment, View phi_new, View psi_new,
   const auto n = f.extent(0);
   const auto& p = law.params;
   const double alpha = p.evap_enthalpy * p.xi * p.rhos_tilde;
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("joint accepted Newton trial and heat load", Range(exec, 0, n),
       KOKKOS_LAMBDA(Index c) {
         const double phi = f(c) + increment(c);
@@ -84,13 +86,13 @@ void prepare_heat(CV f, CV psi, CV increment, View phi_new, View psi_new,
 }
 
 void fixed_conductivity(CV phi, View k, PoreConstitutive law) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("joint initial conductivity", Range(exec, 0, k.extent(0)),
       KOKKOS_LAMBDA(Index c) { k(c) = law.conductivity(phi(c)); });
 }
 
 void equilibrium_potential(CV T, View psi, PoreConstitutive law) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for("joint initial potential", Range(exec, 0, psi.extent(0)),
       KOKKOS_LAMBDA(Index c) { psi(c) = law.psi_eq(T(c)); });
 }
@@ -207,7 +209,7 @@ void merge(time::BoundaryPoreProfile& a, const time::BoundaryPoreProfile& p) {
 }
 }  // namespace
 
-CudaBoundaryPore::CudaBoundaryPore(time::BoundaryPoreSolver& s)
+DeviceBoundaryPore::DeviceBoundaryPore(time::BoundaryPoreSolver& s)
     : op_(s.grid_, s.model_, s.step_),
       gmres_({s.grid_.nx(), s.grid_.local_ny(), 2}, std::min(s.step_.krylov_restart,
           s.step_.krylov_max_iter), s.grid_.communicator()),
@@ -222,21 +224,21 @@ CudaBoundaryPore::CudaBoundaryPore(time::BoundaryPoreSolver& s)
       k_(slab(s.grid_, "joint heat conductivity")), latent_(slab(s.grid_, "joint latent source")),
       heat_(s.grid_, faces(s.step_), initial_k(s.grid_, s.model_.params().kappa_s)) {}
 
-void CudaBoundaryPore::check_accepted(const time::BoundaryPoreSolver& s) {
+void DeviceBoundaryPore::check_accepted(const time::BoundaryPoreSolver& s) {
   core::collective_guard(s.grid_.communicator(), "CUDA joint accepted fields", [&] {
     for (const auto* f : {&s.phi_, &s.psi_, &s.T_, &s.rho_, &s.phi_old_, &s.psi_old_, &s.T_old_})
-      FieldOps::check(*f);
+      FieldAccess::check<DeviceExec>(*f);
   });
 }
 
-void CudaBoundaryPore::import_state(time::BoundaryPoreSolver& s, const time::BoundaryPoreState& st) {
+void DeviceBoundaryPore::import_state(time::BoundaryPoreSolver& s, const time::BoundaryPoreState& st) {
   check_accepted(s);
   phi_.copy_from(st.phi);
   psi_.copy_from(st.psi);
   temperature_.copy_from(st.temperature);
-  reconstruct(FieldOps::view(phi_, true), FieldOps::view(psi_, true), FieldOps::view(temperature_, true),
-              FieldOps::view(rho_, false), {s.model_.params()});
-  FieldOps::device_written(rho_);
+  reconstruct(FieldAccess::view<DeviceExec>(phi_, true), FieldAccess::view<DeviceExec>(psi_, true), FieldAccess::view<DeviceExec>(temperature_, true),
+              FieldAccess::view<DeviceExec>(rho_, false), {s.model_.params()});
+  FieldAccess::mark_written<DeviceExec>(rho_);
   validate(s.grid_, rho_, "nonfinite CUDA restored raw concentration");
   s.phi_.copy_from(phi_);
   s.psi_.copy_from(psi_);
@@ -248,33 +250,33 @@ void CudaBoundaryPore::import_state(time::BoundaryPoreSolver& s, const time::Bou
   s.time_ = st.time;
 }
 
-time::BoundaryPoreInitialHeat CudaBoundaryPore::prepare(time::BoundaryPoreSolver& s,
+time::BoundaryPoreInitialHeat DeviceBoundaryPore::prepare(time::BoundaryPoreSolver& s,
     const time::BoundaryPoreState* seed, const time::BoundaryPoreInitialObserver& observe) {
   check_accepted(s);
   const auto& g = s.grid_;
   const auto& p = s.step_;
   const PoreConstitutive law{s.model_.params()};
   if (seed) phi_.copy_from(seed->phi);
-  const auto f = FieldOps::view(seed ? phi_ : s.phi_, true);
-  fixed_conductivity(f, FieldOps::view(k_, false), law);
-  FieldOps::device_written(k_);
+  const auto f = FieldAccess::view<DeviceExec>(seed ? phi_ : s.phi_, true);
+  fixed_conductivity(f, FieldAccess::view<DeviceExec>(k_, false), law);
+  FieldAccess::mark_written<DeviceExec>(k_);
   FieldOps::fill(latent_, 0.0);
   heat_.set_conductivity(k_);
-  const auto [lo, hi] = conductivity_range(FieldOps::view(k_, true), g.communicator());
+  const auto [lo, hi] = conductivity_range(FieldAccess::view<DeviceExec>(k_, true), g.communicator());
   const auto result = heat_.solve(latent_, temperature_, p.max_iter, p.rtol, p.atol,
       [&](const auto& in, auto& out) { transform_.apply_inverse_unchecked(in, out, 0.0, 0.5 * (lo + hi)); });
-  const auto T = FieldOps::view(temperature_, true);
+  const auto T = FieldAccess::view<DeviceExec>(temperature_, true);
   const auto why = core::collective_failure(positive_temperature(T), "invalid prepared CUDA temperature",
                                             g.communicator());
   if (!why.empty()) throw std::runtime_error(why);
-  equilibrium_potential(T, FieldOps::view(psi_, false), law);
-  FieldOps::device_written(psi_);
+  equilibrium_potential(T, FieldAccess::view<DeviceExec>(psi_, false), law);
+  FieldAccess::mark_written<DeviceExec>(psi_);
   validate(g, psi_, "nonfinite prepared CUDA potential");
-  reconstruct(f, FieldOps::view(psi_, true), T, FieldOps::view(rho_, false), law);
-  FieldOps::device_written(rho_);
+  reconstruct(f, FieldAccess::view<DeviceExec>(psi_, true), T, FieldAccess::view<DeviceExec>(rho_, false), law);
+  FieldAccess::mark_written<DeviceExec>(rho_);
   validate(g, rho_, "nonfinite prepared CUDA concentration");
   const auto fluxes = global_reduction<2>(g, s.phi_.size(), "joint initial heat flux",
-      InitialFlux{2, T, FieldOps::view(k_, true), p.t_bottom, p.t_top, 2 * g.hx() / g.hy(),
+      InitialFlux{2, T, FieldAccess::view<DeviceExec>(k_, true), p.t_bottom, p.t_top, 2 * g.hx() / g.hy(),
                   g.nx(), g.local_y0(), g.ny()});
   if (!std::isfinite(fluxes[0]) || !std::isfinite(fluxes[1]))
     throw std::runtime_error("CUDA JointTest6: nonfinite initial heat flux");
@@ -299,14 +301,14 @@ time::BoundaryPoreInitialHeat CudaBoundaryPore::prepare(time::BoundaryPoreSolver
   return {result.iterations, result.residual, fluxes[0], fluxes[1]};
 }
 
-std::array<double, 4> CudaBoundaryPore::moments(const time::BoundaryPoreSolver& s) {
+std::array<double, 4> DeviceBoundaryPore::moments(const time::BoundaryPoreSolver& s) {
   const auto& g = s.grid_;
   return global_reduction<4>(g, s.phi_.size(), "joint pore contour",
-      Moments{4, FieldOps::view(s.phi_, true), g.nx(), g.local_y0(),
+      Moments{4, FieldAccess::view<DeviceExec>(s.phi_, true), g.nx(), g.local_y0(),
               g.x_origin(), g.y_origin(), g.hx(), g.hy()});
 }
 
-void CudaBoundaryPore::step(time::BoundaryPoreSolver& s) {
+void DeviceBoundaryPore::step(time::BoundaryPoreSolver& s) {
   const auto start = MPI_Wtime();
   auto t0 = start;
   time::BoundaryPoreProfile prof;
@@ -359,35 +361,35 @@ void CudaBoundaryPore::step(time::BoundaryPoreSolver& s) {
   const auto norms = nk_stats.final_norms;
 
   t0 = MPI_Wtime();
-  prepare_heat(FieldOps::view(s.phi_, true), FieldOps::view(s.psi_, true),
-               FieldOps::view(increment_, true), FieldOps::view(phi_, false), FieldOps::view(psi_, false),
-               FieldOps::view(k_, false), FieldOps::view(latent_, false), law, p.dt);
-  for (auto* f : {&phi_, &psi_, &k_, &latent_}) FieldOps::device_written(*f);
+  prepare_heat(FieldAccess::view<DeviceExec>(s.phi_, true), FieldAccess::view<DeviceExec>(s.psi_, true),
+               FieldAccess::view<DeviceExec>(increment_, true), FieldAccess::view<DeviceExec>(phi_, false), FieldAccess::view<DeviceExec>(psi_, false),
+               FieldAccess::view<DeviceExec>(k_, false), FieldAccess::view<DeviceExec>(latent_, false), law, p.dt);
+  for (auto* f : {&phi_, &psi_, &k_, &latent_}) FieldAccess::mark_written<DeviceExec>(*f);
   validate(g, phi_, "nonfinite CUDA post-Newton phase");
   validate(g, psi_, "nonfinite CUDA post-Newton potential");
   heat_.set_conductivity(k_);
-  const auto kr = conductivity_range(FieldOps::view(k_, true), g.communicator());
+  const auto kr = conductivity_range(FieldAccess::view<DeviceExec>(k_, true), g.communicator());
   const double k0 = 0.5 * (kr.first + kr.second);
   const auto heat = heat_.solve(latent_, temperature_, p.max_iter, p.rtol, p.atol,
       [&](const auto& in, auto& out) { transform_.apply_inverse_unchecked(in, out, 0.0, k0); });
-  const auto t_error = core::collective_failure(positive_temperature(FieldOps::view(temperature_, true)),
+  const auto t_error = core::collective_failure(positive_temperature(FieldAccess::view<DeviceExec>(temperature_, true)),
                                                "nonpositive or nonfinite CUDA post-heat T", g.communicator());
   if (!t_error.empty()) throw std::runtime_error(t_error);
   prof.heat = MPI_Wtime() - t0;
   t0 = MPI_Wtime();
-  reconstruct(FieldOps::view(phi_, true), FieldOps::view(psi_, true), FieldOps::view(temperature_, true),
-              FieldOps::view(rho_, false), law);
-  FieldOps::device_written(rho_);
+  reconstruct(FieldAccess::view<DeviceExec>(phi_, true), FieldAccess::view<DeviceExec>(psi_, true), FieldAccess::view<DeviceExec>(temperature_, true),
+              FieldAccess::view<DeviceExec>(rho_, false), law);
+  FieldAccess::mark_written<DeviceExec>(rho_);
   validate(g, rho_, "nonfinite CUDA reconstructed rho");
   prof.reconstruction = MPI_Wtime() - t0;
 
   t0 = MPI_Wtime();
   const auto n = phi_.size();
   const auto total = global_reduction<Count>(g, n, "joint physical budgets",
-      Budgets{Count, FieldOps::view(s.phi_, true), FieldOps::view(s.psi_, true),
-              FieldOps::view(s.T_, true), FieldOps::view(s.T_old_, true), FieldOps::view(phi_, true),
-              FieldOps::view(psi_, true), FieldOps::view(temperature_, true),
-              FieldOps::view(increment_, true), FieldOps::view(k_, true), FieldOps::view(latent_, true),
+      Budgets{Count, FieldAccess::view<DeviceExec>(s.phi_, true), FieldAccess::view<DeviceExec>(s.psi_, true),
+              FieldAccess::view<DeviceExec>(s.T_, true), FieldAccess::view<DeviceExec>(s.T_old_, true), FieldAccess::view<DeviceExec>(phi_, true),
+              FieldAccess::view<DeviceExec>(psi_, true), FieldAccess::view<DeviceExec>(temperature_, true),
+              FieldAccess::view<DeviceExec>(increment_, true), FieldAccess::view<DeviceExec>(k_, true), FieldAccess::view<DeviceExec>(latent_, true),
               law, p.dt, s.model_.psi_eq(p.t_bottom), s.model_.psi_eq(p.t_top), p.t_bottom, p.t_top,
               g.cell_measure(), g.hx() / g.hy(), g.nx(), g.local_y0(), g.ny(), n});
   if (!std::isfinite(s.time_ + p.dt) ||

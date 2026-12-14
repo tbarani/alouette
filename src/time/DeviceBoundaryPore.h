@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaBoundaryPore.h
+ * \file DeviceBoundaryPore.h
  * \brief Resident workspace and transaction for the joint boundary-pore driver.
  * \author Tommaso Barani
  */
 #pragma once
 
-#include "CudaJointPoreOperator.h"
-#include "../core/CudaFlexibleGmres.h"
+#include "DeviceJointPoreOperator.h"
+#include "../core/DeviceFlexibleGmres.h"
 #include "../fft/FieldRealTransform.h"
-#include "../thermal/CudaBoundaryConduction.h"
+#include "../thermal/DeviceBoundaryConduction.h"
 
 namespace alouette::detail {
 
 /// CUDA execution implementation of JointTest6.
-class CudaBoundaryPore {
+class DeviceBoundaryPore {
  public:
   /// \brief Construct persistent workspace from the solver's immutable configuration.
   /// \param solver Driver whose accepted arrays are CUDA-resident.
-  explicit CudaBoundaryPore(time::BoundaryPoreSolver& solver);
+  explicit DeviceBoundaryPore(time::BoundaryPoreSolver& solver);
   /// \brief Run an accepted-state transaction.
   /// \param solver Driver owning the accepted fields and diagnostics.
   void step(time::BoundaryPoreSolver& solver);
@@ -42,11 +42,11 @@ class CudaBoundaryPore {
 
  private:
   static void check_accepted(const time::BoundaryPoreSolver& solver);
-  CudaJointPoreOperator op_;
-  CudaFlexibleGmres gmres_;
+  DeviceJointPoreOperator op_;
+  DeviceFlexibleGmres gmres_;
   FieldRealTransform transform_;
   Field<double> increment_, residual_, rhs_, correction_, trial_, trial_residual_;
   Field<double> phi_, psi_, temperature_, rho_, k_, latent_;
-  CudaBoundaryConduction heat_;
+  DeviceBoundaryConduction heat_;
 };
 }  // namespace alouette::detail

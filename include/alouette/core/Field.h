@@ -52,7 +52,6 @@ FieldStorageBytes field_storage_bytes() noexcept;
 
 namespace detail {
 struct FieldImpl;  // opaque; defined in Field.cxx
-class FieldOps;
 struct FieldAccess;
 }  // namespace detail
 
@@ -286,7 +285,6 @@ class Field {
   static std::size_t live_allocations();
 
  private:
-  friend class detail::FieldOps;
   friend struct detail::FieldAccess;
   /// Guard for the 2D accessor. See the warning on host(i, j).
   ///

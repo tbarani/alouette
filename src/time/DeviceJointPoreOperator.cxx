@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaJointPoreOperator.cxx
+ * \file DeviceJointPoreOperator.cxx
  * \brief Generated locally evaluated laws and resident physical-face kernels.
  * \author Tommaso Barani
  */
-#include "CudaJointPoreOperator.h"
-#include "../core/CudaPhysicalRows.h"
+#include "DeviceJointPoreOperator.h"
+#include "../core/DevicePhysicalRows.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
 #include "../core/FieldOps.h"
 #include "../fft/FieldRealTransform.h"
 #include "../models/PoreConstitutive.h"
@@ -21,12 +23,12 @@
 namespace alouette::detail {
 namespace {
 namespace gen = time::test6_generated;
-using View = CudaPhysicalRows::Device;
+using View = DevicePhysicalRows::Device;
 using CV = View::const_type;
 using Index = std::size_t;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<Index>>;
-using Temps = Kokkos::View<gen::TemperatureData*, Kokkos::CudaSpace>;
-using Coeffs = Kokkos::View<gen::Coeff*, Kokkos::CudaSpace>;
+using Range = Kokkos::RangePolicy<DeviceExec, Kokkos::IndexType<Index>>;
+using Temps = Kokkos::View<gen::TemperatureData*, DeviceMem>;
+using Coeffs = Kokkos::View<gen::Coeff*, DeviceMem>;
 
 struct Slab {
   CV cell, halo;
@@ -72,7 +74,7 @@ KOKKOS_INLINE_FUNCTION Cell cell(Index c, Layout g) {
 
 template<class Action>
 void launch(const char* label, Index n, const Action& f) {
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   Kokkos::parallel_for(label, Range(exec, 0, n), f);
 }
 
@@ -289,7 +291,7 @@ bool valid_diagonal(CV a) {
 }  // namespace
 
 /// \cond INTERNAL
-struct CudaJointPoreOperator::Impl {
+struct DeviceJointPoreOperator::Impl {
   Impl(const core::BoundaryGrid& g, const PoreMigration& model, const time::BoundaryPoreStepParams& p)
       : grid(g), comm(core::to_mpi_comm(g.communicator())),  // Opaque handle.
         controls(p), law{model.params()}, n(std::size_t(g.nx()) * g.local_ny()),
@@ -318,7 +320,7 @@ struct CudaJointPoreOperator::Impl {
     return Field<double>("joint Schur workspace", grid.nx(), grid.local_ny(), 1, FieldResidency::Cuda);
   }
   void check(const Field<double>& in, int nz) const {
-    FieldOps::check(in);
+    FieldAccess::check<DeviceExec>(in);
     if (in.shape3() != std::array{grid.nx(), grid.local_ny(), nz})
       throw std::invalid_argument("wrong CUDA joint slab shape");
   }
@@ -335,7 +337,7 @@ struct CudaJointPoreOperator::Impl {
                                               grid.communicator());
     if (!why.empty()) throw std::runtime_error(why);
   }
-  void exchange(std::initializer_list<CudaPhysicalRows::Component> components) {
+  void exchange(std::initializer_list<DevicePhysicalRows::Component> components) {
     rows.exchange(components);
     if (grid.size() > 1) stats.halo_exchanges += 2;
   }
@@ -356,8 +358,8 @@ struct CudaJointPoreOperator::Impl {
   void apply_z() {
     if (spectral) spectral->apply_inverse_unchecked(r, z, mass_ref, scale_ref);
     else {
-      launch("Schur Jacobi", n, SchurJacobi{FieldOps::view(r, true), diagonal, FieldOps::view(z, false)});
-      FieldOps::device_written(z);
+      launch("Schur Jacobi", n, SchurJacobi{FieldAccess::view<DeviceExec>(r, true), diagonal, FieldAccess::view<DeviceExec>(z, false)});
+      FieldAccess::mark_written<DeviceExec>(z);
     }
   }
 
@@ -368,7 +370,7 @@ struct CudaJointPoreOperator::Impl {
   Index n;
   Layout layout;
   double ml, bot, top, mass_ref = 0, scale_ref = 0;
-  CudaPhysicalRows rows;
+  DevicePhysicalRows rows;
   Temps temp;
   Coeffs coef, trial_coef;
   View C, sq, phase, mob, m, dpsi, dm, A, B, G, D, schur, inv, diagonal, west, south;
@@ -381,12 +383,12 @@ struct CudaJointPoreOperator::Impl {
 };
 /// \endcond
 
-CudaJointPoreOperator::CudaJointPoreOperator(const core::BoundaryGrid& grid,
+DeviceJointPoreOperator::DeviceJointPoreOperator(const core::BoundaryGrid& grid,
     const PoreMigration& model, const time::BoundaryPoreStepParams& p)
     : impl_(std::make_unique<Impl>(grid, model, p)) {}
-CudaJointPoreOperator::~CudaJointPoreOperator() = default;
+DeviceJointPoreOperator::~DeviceJointPoreOperator() = default;
 
-void CudaJointPoreOperator::begin(const Field<double>& f, const Field<double>& psi,
+void DeviceJointPoreOperator::begin(const Field<double>& f, const Field<double>& psi,
     const Field<double>& T, const Field<double>& Th, double dt) {
   auto& a = *impl_;
   core::collective_guard(a.grid.communicator(), "CUDA JointTest6 entry", [&] {
@@ -395,15 +397,15 @@ void CudaJointPoreOperator::begin(const Field<double>& f, const Field<double>& p
       a.check(*v, 1);
       if (!FieldOps::finite(*v)) throw std::invalid_argument("nonfinite accepted state");
     }
-    if (!(extrema(FieldOps::view(T, true)).first > 0.0 &&
-          extrema(FieldOps::view(Th, true)).first > 0.0))
+    if (!(extrema(FieldAccess::view<DeviceExec>(T, true)).first > 0.0 &&
+          extrema(FieldAccess::view<DeviceExec>(Th, true)).first > 0.0))
       throw std::invalid_argument("nonpositive temperature or temperature history");
   });
-  const Kokkos::Cuda exec;
-  Kokkos::deep_copy(exec, a.f_owned, FieldOps::view(f, true));
-  Kokkos::deep_copy(exec, a.psi_owned, FieldOps::view(psi, true));
-  Kokkos::deep_copy(exec, a.T_owned, FieldOps::view(T, true));
-  Kokkos::deep_copy(exec, a.Th_owned, FieldOps::view(Th, true));
+  const DeviceExec exec;
+  Kokkos::deep_copy(exec, a.f_owned, FieldAccess::view<DeviceExec>(f, true));
+  Kokkos::deep_copy(exec, a.psi_owned, FieldAccess::view<DeviceExec>(psi, true));
+  Kokkos::deep_copy(exec, a.T_owned, FieldAccess::view<DeviceExec>(T, true));
+  Kokkos::deep_copy(exec, a.Th_owned, FieldAccess::view<DeviceExec>(Th, true));
   a.stats = {};
   a.controls.dt = dt;
   a.linearized = false;
@@ -413,30 +415,30 @@ void CudaJointPoreOperator::begin(const Field<double>& f, const Field<double>& p
   a.begun = true;
 }
 
-void CudaJointPoreOperator::residual(const Field<double>& u, Field<double>& out, bool scaled) {
+void DeviceJointPoreOperator::residual(const Field<double>& u, Field<double>& out, bool scaled) {
   auto& a = *impl_;
   a.check_io(u, out);
   ++a.stats.residual_evaluations;
-  const auto v = FieldOps::view(u, true);
+  const auto v = FieldAccess::view<DeviceExec>(u, true);
   launch("CUDA joint trial coefficients", a.n,
          Trial{a.f_owned, a.psi_owned, v, a.temp, a.phase, a.mob, a.trial_coef, a.law, a.n, false});
   a.exchange({{a.phase, 0, a.hp}, {a.mob, 0, a.hm}, {v, a.n, a.hq}});
   launch("CUDA joint residual", a.n,
          Residual{{a.phase, a.hp}, {a.psi_owned, a.hpsi}, {v, a.hq, a.n}, {a.mob, a.hm}, v,
-                  a.C, a.sq, a.T_owned, a.Th_owned, a.trial_coef, FieldOps::view(out, false), a.layout,
+                  a.C, a.sq, a.T_owned, a.Th_owned, a.trial_coef, FieldAccess::view<DeviceExec>(out, false), a.layout,
                   a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
-  FieldOps::device_written(out);
+  FieldAccess::mark_written<DeviceExec>(out);
   a.finite_output(out);
 }
 
-void CudaJointPoreOperator::linearize(const Field<double>& u) {
+void DeviceJointPoreOperator::linearize(const Field<double>& u) {
   auto& a = *impl_;
   core::collective_guard(a.grid.communicator(), "CUDA JointTest6 linearize", [&] {
     a.check(u, 2);
     if (!a.begun || !FieldOps::finite(u)) throw std::invalid_argument("invalid linearization state");
   });
   a.linearized = false;
-  const auto v = FieldOps::view(u, true);
+  const auto v = FieldAccess::view<DeviceExec>(u, true);
   launch("CUDA joint frozen coefficients", a.n,
          Trial{a.f_owned, a.psi_owned, v, a.temp, a.phase, a.m, a.coef, a.law, a.n, true});
   launch("CUDA joint local Jacobian", a.n,
@@ -457,36 +459,36 @@ void CudaJointPoreOperator::linearize(const Field<double>& u) {
     a.scale_ref = 0.5 * (reduced[1] - reduced[3]);
     if (!(a.mass_ref > 0.0 || a.scale_ref > 0.0) ||
         !std::isfinite(a.mass_ref) || !std::isfinite(a.scale_ref))
-      throw std::runtime_error("CudaJointPoreOperator: spectral Schur reference is singular");
+      throw std::runtime_error("DeviceJointPoreOperator: spectral Schur reference is singular");
   }
   a.linearized = true;
 }
 
-void CudaJointPoreOperator::jacobian(const Field<double>& v, Field<double>& out, bool scaled) {
+void DeviceJointPoreOperator::jacobian(const Field<double>& v, Field<double>& out, bool scaled) {
   auto& a = *impl_;
   a.check_io(v, out);
   if (!a.linearized) throw std::logic_error("CUDA JointTest6: linearize before Jacobian action");
   ++a.stats.jacobian_actions;
-  const auto in = FieldOps::view(v, true);
+  const auto in = FieldAccess::view<DeviceExec>(v, true);
   launch("CUDA joint mobility derivative", a.n, MobilityDirection{in, a.coef, a.dm});
   a.exchange({{in, 0, a.hp}, {in, a.n, a.hq}, {a.dm, 0, a.hdm}});
   launch("CUDA joint Jacobian", a.n,
          Jacobian{{in, a.hp}, {in, a.hq, a.n}, {a.dm, a.hdm}, {a.m, a.hfrozen}, {a.psi_owned, a.hpsi},
                   {a.dpsi, a.hinc}, a.A, a.B, a.G, a.D, a.sq, a.west, a.south,
-                  FieldOps::view(out, false), a.layout, a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
-  FieldOps::device_written(out);
+                  FieldAccess::view<DeviceExec>(out, false), a.layout, a.n, a.controls.dt, a.ml, a.bot, a.top, scaled});
+  FieldAccess::mark_written<DeviceExec>(out);
   a.finite_output(out);
 }
 
-void CudaJointPoreOperator::precondition(const Field<double>& rhs, Field<double>& out) {
+void DeviceJointPoreOperator::precondition(const Field<double>& rhs, Field<double>& out) {
   auto& a = *impl_;
   a.check_io(rhs, out);
   if (!a.linearized) throw std::logic_error("CUDA JointTest6: linearize before Schur action");
   ++a.stats.preconditioner_applications;
-  const auto v = FieldOps::view(rhs, true);
+  const auto v = FieldAccess::view<DeviceExec>(rhs, true);
   launch("CUDA Schur rhs", a.n,
-         SchurRhs{v, a.A, a.G, a.sq, a.inv, FieldOps::view(a.b, false), a.n, a.controls.dt});
-  FieldOps::device_written(a.b);
+         SchurRhs{v, a.A, a.G, a.sq, a.inv, FieldAccess::view<DeviceExec>(a.b, false), a.n, a.controls.dt});
+  FieldAccess::mark_written<DeviceExec>(a.b);
   FieldOps::combine(a.r, a.b, 0);
   FieldOps::fill(a.x, 0);
   a.apply_z();
@@ -498,11 +500,11 @@ void CudaJointPoreOperator::precondition(const Field<double>& rhs, Field<double>
   bool converged = false;
   for (int it = 0; it < a.controls.schur_max_iter && bnorm > 0.0; ++it) {
     ++used;
-    const auto p = FieldOps::view(a.dir, true);
+    const auto p = FieldAccess::view<DeviceExec>(a.dir, true);
     a.exchange({{p, 0, a.hq}});
     launch("CUDA Schur image", a.n,
-           SchurMatrix{{p, a.hq}, a.schur, a.west, a.south, FieldOps::view(a.ap, false), a.layout});
-    FieldOps::device_written(a.ap);
+           SchurMatrix{{p, a.hq}, a.schur, a.west, a.south, FieldAccess::view<DeviceExec>(a.ap, false), a.layout});
+    FieldAccess::mark_written<DeviceExec>(a.ap);
     const double pap = a.dot(a.dir, a.ap);
     if (!(pap > 0.0 && rz > 0.0)) break;
     const double alpha = rz / pap;
@@ -520,23 +522,23 @@ void CudaJointPoreOperator::precondition(const Field<double>& rhs, Field<double>
   a.stats.schur_iterations += static_cast<std::size_t>(used);
   if (bnorm > 0.0 && !converged && used == a.controls.schur_max_iter) ++a.stats.schur_cap_hits;
   launch("CUDA Schur reconstruct direction", a.n,
-         SchurFinish{v, a.B, a.inv, FieldOps::view(a.x, true), FieldOps::view(out, false), a.n,
+         SchurFinish{v, a.B, a.inv, FieldAccess::view<DeviceExec>(a.x, true), FieldAccess::view<DeviceExec>(out, false), a.n,
                      a.controls.dt});
-  FieldOps::device_written(out);
+  FieldAccess::mark_written<DeviceExec>(out);
   a.finite_output(out);
 }
 
-std::pair<double, double> CudaJointPoreOperator::norms(const Field<double>& r) const {
+std::pair<double, double> DeviceJointPoreOperator::norms(const Field<double>& r) const {
   const auto& a = *impl_;
   if (!a.begun) throw std::logic_error("CUDA JointTest6: begin before norms");
   a.check(r, 2);
   std::array<double, 2> local{};
   Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(local.data(), local.size());
   Kokkos::parallel_reduce("CUDA joint RMS", Range(0, a.n),
-                         RmsPair{2, a.n, FieldOps::view(r, true)}, output);
+                         RmsPair{2, a.n, FieldAccess::view<DeviceExec>(r, true)}, output);
   const auto sum = a.global_pair(local);
   const double count = static_cast<double>(a.grid.nx()) * a.grid.ny();
   return {std::sqrt(sum[0] / count), std::sqrt(sum[1] / count)};
 }
-const time::JointPoreStats& CudaJointPoreOperator::stats() const { return impl_->stats; }
+const time::JointPoreStats& DeviceJointPoreOperator::stats() const { return impl_->stats; }
 }  // namespace alouette::detail

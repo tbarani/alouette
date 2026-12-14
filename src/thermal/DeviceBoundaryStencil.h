@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaBoundaryStencil.h
+ * \file DeviceBoundaryStencil.h
  * \brief Resident mixed-boundary finite-volume conduction stencil.
  * \author Tommaso Barani
  */
@@ -9,18 +9,18 @@
 
 #include "alouette/thermal/BoundaryConduction.h"
 #include "../core/FieldOps.h"
-#include "../core/CudaPhysicalRows.h"
+#include "../core/DevicePhysicalRows.h"
 
 namespace alouette::detail {
 
 /// Internal homogeneous operator and inhomogeneous face forcing on CUDA slabs.
-class CudaBoundaryStencil {
+class DeviceBoundaryStencil {
  public:
   /// \brief Allocate workspace and cache the resident positive conductivity.
   /// \param grid Physical row layout (nonempty slabs).
   /// \param faces Boundary kinds and prescribed values, uniform across ranks.
   /// \param conductivity Resident local conductivity.
-  CudaBoundaryStencil(const core::BoundaryGrid& grid,
+  DeviceBoundaryStencil(const core::BoundaryGrid& grid,
                       const thermal::BoundaryData& faces,
                       const Field<double>& conductivity);
 
@@ -49,7 +49,7 @@ class CudaBoundaryStencil {
   void lift(Field<double>& output) const;
 
  private:
-  using View = Kokkos::View<double*, Kokkos::CudaSpace>;
+  using View = RealView<DeviceExec>;
   void check(const Field<double>& field) const;
   void evaluate(const Field<double>* input, Field<double>& output) const;
 
@@ -57,7 +57,7 @@ class CudaBoundaryStencil {
   thermal::BoundaryData faces_;
   Field<double> conductivity_;
   View k_halos_, u_halos_;
-  CudaPhysicalRows rows_;
+  DevicePhysicalRows rows_;
 };
 
 }  // namespace alouette::detail

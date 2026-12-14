@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaPhysicalRows.h
- * \brief Face-only staged exchanges for resident nonperiodic row slabs.
+ * \file DevicePhysicalRows.h
+ * \brief Face-only exchanges for resident nonperiodic row slabs (Staged or GPU-aware MPI).
  * \author Tommaso Barani
  */
 #pragma once
 
 #include "alouette/core/BoundaryGrid.h"
-#include <Kokkos_Core.hpp>
+#include "alouette/core/Execution.h"
+#include "ExecSpace.h"
+
 #include <initializer_list>
 
 namespace alouette::detail {
 
-/// Non-wrapping physical face exchange with preallocated workspaces.
-class CudaPhysicalRows {
+/// Non-wrapping physical face exchange with preallocated workspaces on DeviceMem.
+class DevicePhysicalRows {
  public:
-  /// Contiguous one-dimensional workspace in CUDA memory.
-  using Device = Kokkos::View<double*, Kokkos::CudaSpace>;
+  /// Contiguous one-dimensional workspace in device memory.
+  using Device = RealView<DeviceExec>;
   /// A component's first interior entry and two-row halo destination.
   struct Component {
     Device::const_type slab;  ///< Read-only interior data.
@@ -25,10 +27,12 @@ class CudaPhysicalRows {
     Device halo;              ///< Two separate receive rows, below then above.
   };
 
-  /// \brief Allocate the face-only staging buffers.
-  /// \param grid Boundary grid with nonempty local rows.
-  /// \param capacity Maximum simultaneous component count.
-  CudaPhysicalRows(const core::BoundaryGrid& grid, int capacity);
+  /// \brief Allocate the face-only exchange buffers.
+  /// \param grid      Boundary grid with nonempty local rows.
+  /// \param capacity  Maximum simultaneous component count.
+  /// \param transport MPI buffer location (Staged default, Aware opt-in).
+  DevicePhysicalRows(const core::BoundaryGrid& grid, int capacity,
+                     DeviceTransport transport = DeviceTransport::Staged);
 
   /// \brief Exchange faces in a single message per direction, no wrap.
   /// \param components Matching validated slabs; halos store below then above.
@@ -36,7 +40,9 @@ class CudaPhysicalRows {
 
  private:
   core::BoundaryGrid grid_;
-  Device send_gpu_, recv_gpu_;
+  bool use_aware_{false};
+  Device send_dev_, recv_dev_;
   Kokkos::View<double*, Kokkos::HostSpace> send_, recv_;
 };
+
 }  // namespace alouette::detail
