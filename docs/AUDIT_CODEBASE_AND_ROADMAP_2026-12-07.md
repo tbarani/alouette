@@ -285,3 +285,15 @@ The tree was configured, built, installed and consumed on this host — the firs
 ### Recommended next action
 
 Phase 0 is done and Phase 2 delivered its headline wins; what remains is concentrated in two decisions rather than in bug-fixing. **Either commit to Phase 4** — one `Kokkos::DefaultExecutionSpace` source replacing the 24 `Cuda*` files and the `cufft`/`cuda_runtime_api` lock-in, which is the only route to HIP/SYCL and to halving the maintenance surface — **or retire it from the plan explicitly**, and accept the fork as the GPU architecture of record. Either way, `G13` closure with real evidence (full `build-gpu` `run-ctest`, Compute Sanitizer, `RESULTS.json`) gates every GPU claim the project makes and should be settled before any further GPU feature work.
+
+---
+
+## Addendum — G13 Single-GPU Qualification on `build-gpu/` (2026-12-14)
+
+**Status:** Single-GPU `G13` qualification is now **closed** on `build-gpu/` (`ALOUETTE_WITH_GPU=ON`, NVIDIA Quadro GV100, driver `580.178.04`, CUDA `12.9.1`, `g++` `11.4.0`, Kokkos `4.7.04`, heFFTe `2.4.1`, OpenMPI `4.1.8`, Python `3.15.2`) in [`docs/evidence/gpu_2026-12-14/G13_QUALIFICATION.md`](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and [`RESULTS.json`](evidence/gpu_2026-12-14/RESULTS.json).
+
+- **Test bug caught and fixed:** Running the Python suite in `build-gpu/` exposed a regression in [`tests/python/checkpoint_integration.py`](../tests/python/checkpoint_integration.py) introduced in `bc7ea7c` (when `ALOUETTE_BUILD_PYTHON=OFF`): it passed `allow_timestep_change=True` on an ABM solver whose `dt=0.01` matched the checkpoint. Switching that leg to a `dt=0.02` ABM solver (`abm_dt`) fixed `m8.checkpoint_integration`.
+- **Verified post-edit suite (`build-gpu/`):** `./scripts/check_docs.sh` (Doxygen 1.9.1, 0 warnings), `./scripts/check_codegen_baseline.sh` (`sympy 1.14.0`, 16 declarations), `./scripts/check_fission_gas_baseline.sh`, and **403/403** CTest entries passed (`239/239` Phase 1 `-LE mpi` in `282.21 s` + `164/164` Phase 2 `-L mpi` in `1114.18 s`, `0` skipped, including `91/91` `gpu`-labeled and `312/312` Host-selected tests).
+- **Compute Sanitizer (`2025.2.1.0`):** **93/93** runs passed with `0` errors and `0` hazards (`40/40` single-rank `memcheck` with `OMPI_MCA_opal_cuda_support=false --target-processes application-only`, `11/11` `mpiexec -np 2` `memcheck` with `--report-api-errors=no`, `14/14` `initcheck`, `14/14` `racecheck`, `14/14` `synccheck`).
+- **Benchmarks & GPU memory:** Measured `gpu_field_benchmark`, `gpu_step_benchmark` (e.g. `1024^2 r2c` `140.73x`, `128^3 c2c` `140.53x` vs 24-thread Host, `max_abs_error <= 1.83e-15`), `gpu_cell_benchmark` (`512^2` thermal `93.1x` / elastic `119.7x` vs 8-thread Host), and `cudaMemGetInfo` lifecycle (`1024^2` CH `+214 MiB`, `400x2400` `JointTest6` `+1830 MiB`, `0 MiB` leak after destruction).
+- **Still open / deferred:** Phase 4 portable `Kokkos::DefaultExecutionSpace` unification (24 `Cuda*` shadow files remain), `boundary_pore_run --cuda-transport aware` refusal, separate-device/multi-GPU scaling, `>=1024`-rank weak scaling, and MGIS on GPU (Host-only).

@@ -7,7 +7,11 @@
 The source baseline and planned matrix below are historical. For current
 support and executed checks use the [documentation index](README.md#current-scope-and-evidence).
 G11 was initially deferred and is now implemented for the built-in C++ paths;
-see [G11 qualification](evidence/gpu_2026-11-18/G11_PROGRESS.md). G13 remains unqualified.
+see [G11 qualification](evidence/gpu_2026-11-18/G11_PROGRESS.md). Single-GPU G13
+qualification on `build-gpu/` is recorded in
+[G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and
+[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json); separate-device/multi-GPU
+scaling and Phase 4 portable Kokkos unification remain unqualified.
 
 ## 0. Decision summary
 
@@ -927,6 +931,16 @@ application window at identical input/policies and tolerances. Re-measure the
 hot path before optimizing nested Schur/halo/reduction costs.
 
 ### G13 — qualification, performance and release
+
+**Single-GPU qualification closed (2026-12-14 on `build-gpu/`, Quadro GV100):**
+see [G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and
+[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json) for the full `build-gpu/`
+CTest run, Compute Sanitizer matrix, residency/memory measurements, and paired
+benchmarks. Deferred and out-of-scope items (separate-device/multi-GPU scaling,
+MGIS on GPU, `boundary_pore_run --cuda-transport aware`, Phase 4 portable
+Kokkos unification, and re-running a CPU-only dependency Spack tree with
+Python ON beyond the `bc7ea7c` host-only run) are explicitly listed in
+`RESULTS.json`.
 
 1. Re-run the complete Host suite on a CPU-only dependency tree and the
    Host-selected path in the CUDA-enabled tree.

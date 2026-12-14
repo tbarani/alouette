@@ -73,12 +73,13 @@ def main():
     assert abm_report["stored_scheme"] == "adams_bashforth_moulton"
     assert abm_report["stored_history"] == "saved"
     assert abm_report["stored_predictor_order"] == 2
-    refused(abm, "integration_abm.h5", "allow_history_reset",
+    abm_dt = alouette.Solver(grid, model, dt=0.02, scheme="abm")
+    refused(abm_dt, "integration_abm.h5", "allow_history_reset",
             allow_timestep_change=True)
-    abm_reset_report = abm.load_checkpoint("integration_abm.h5",
-                                           allow_timestep_change=True,
-                                           allow_history_reset=True)
-    assert abm_reset_report["history_reset"]
+    abm_reset_report = abm_dt.load_checkpoint("integration_abm.h5",
+                                              allow_timestep_change=True,
+                                              allow_history_reset=True)
+    assert abm_reset_report["history_reset"] and abm_reset_report["timestep_changed"]
     refused(source, "integration_abm.h5", "scheme/filter/order mismatch",
             allow_timestep_change=True, allow_history_reset=True,
             allow_unverified_integration=True)
@@ -105,7 +106,7 @@ def main():
                 allow_timestep_change=True, allow_history_reset=True,
                 allow_unverified_integration=True)
         del saved_solver, same_solver, other_solver
-    del source, target, abm
+    del source, target, abm, abm_dt
     alouette.finalize()
     print("PASS Python/CLI numerical restart metadata")
 

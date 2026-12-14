@@ -1,0 +1,1939 @@
+{
+  "_meta": {
+    "gate": "G13",
+    "qualification_scope": "single_gpu_build_gpu",
+    "date": "2026-12-14",
+    "base_revision": "9dd6d6a6224fcf70d20066674e9f26237de22879",
+    "post_base_edits": [
+      "tests/python/checkpoint_integration.py (fix dt-changed ABM restart check against dt=0.02 solver; regression introduced in bc7ea7c when ALOUETTE_BUILD_PYTHON=OFF)",
+      "G13 documentation and scripts/report_m3.sh status updates plus docs/evidence/gpu_2026-12-14/"
+    ],
+    "build_dir": "build-gpu",
+    "configure_command": "./configureAlouette.sh build-gpu --gpu",
+    "build_type": "Release",
+    "options": {
+      "ALOUETTE_WITH_GPU": true,
+      "ALOUETTE_WITH_MGIS": false,
+      "ALOUETTE_BUILD_PYTHON": true
+    },
+    "hardware": {
+      "gpu_name": "Quadro GV100",
+      "gpu_uuid": "GPU-0a6e28a6-5229-5072-d8f7-b69ecacebacd",
+      "gpu_arch": "sm_70 (Kokkos VOLTA70; SKX host)",
+      "gpu_memory_mib": 32768,
+      "driver_version": "580.178.04",
+      "preexisting_vram_usage_mib": 2094,
+      "preexisting_vram_note": "Xorg (9 MiB), gnome-shell (7 MiB), idle background python process tools/ragvec/bin/python (2072 MiB, 0% SM utilization)",
+      "cpu": "2-socket Intel Xeon Silver 4214R (24 physical cores, 48 logical CPUs, 2 NUMA nodes)"
+    },
+    "toolchain_and_spack": {
+      "cxx_compiler": "g++ 11.4.0 via nvcc_wrapper",
+      "cuda_toolkit": "12.9.1 (nvcc V12.9.86)",
+      "cmake": "3.28.6",
+      "python": "3.15.2",
+      "kokkos": "4.7.04 (hash 5gdhybt; +cuda +openmp ~rocm ~sycl +wrapper cuda_arch=70)",
+      "heffte": "2.4.1 (hash opfybjn; +cuda +fftw ~mkl ~rocm)",
+      "openmpi": "4.1.8 (hash 5u766rv; +cuda)",
+      "fftw": "3.3.10 (hash ap33yw2; +mpi +openmp)",
+      "hdf5": "1.14.6 (hash 6guvywx; +mpi ~cxx ~fortran)",
+      "nlohmann_json": "3.12.0 (hash 6jta3io)",
+      "py_pybind11": "3.1.0 (hash ts7strl)",
+      "py_sympy": "1.14.0 (hash cl567fv)",
+      "py_numpy": "2.5.4 (hash lpmaem7)",
+      "py_mpi4py": "4.1.2 (hash 2ecnbf3)"
+    }
+  },
+  "pre_checks": {
+    "doxygen_check_docs": {
+      "status": "pass",
+      "version": "1.9.1",
+      "warnings": 0
+    },
+    "codegen_baseline": {
+      "status": "pass",
+      "declarations": 16,
+      "sympy_version": "1.14.0"
+    },
+    "fission_gas_baseline": {
+      "status": "pass"
+    }
+  },
+  "ctest": {
+    "command_phase1": "ctest --test-dir build-gpu -j24 -LE mpi --output-on-failure",
+    "command_phase2": "ctest --test-dir build-gpu -j1 -L mpi --output-on-failure",
+    "total": 403,
+    "passed": 403,
+    "failed": 0,
+    "skipped": 0,
+    "phase1_non_mpi": {
+      "total": 239,
+      "passed": 239,
+      "failed": 0,
+      "skipped": 0,
+      "wall_seconds": 282.21,
+      "gpu_labeled": 53,
+      "nightly_labeled": 12,
+      "smoke_labeled": 20
+    },
+    "phase2_mpi": {
+      "total": 164,
+      "passed": 164,
+      "failed": 0,
+      "skipped": 0,
+      "wall_seconds": 1114.18,
+      "gpu_labeled": 38,
+      "nightly_labeled": 4,
+      "smoke_labeled": 2
+    },
+    "gpu_labeled_summary": {
+      "total": 91,
+      "passed": 91,
+      "failed": 0,
+      "skipped": 0,
+      "tests": [
+        {
+          "id": 4,
+          "name": "gpu.periodic_physics_2d_r2c",
+          "status": "pass",
+          "seconds": 8.01
+        },
+        {
+          "id": 5,
+          "name": "gpu.periodic_physics_2d_c2c",
+          "status": "pass",
+          "seconds": 8.23
+        },
+        {
+          "id": 10,
+          "name": "gpu.cli_io_2d_c2c",
+          "status": "pass",
+          "seconds": 5.7
+        },
+        {
+          "id": 8,
+          "name": "gpu.cli_io_2d_r2c",
+          "status": "pass",
+          "seconds": 5.99
+        },
+        {
+          "id": 27,
+          "name": "gpu.gp_cli_io_2d_r2c",
+          "status": "pass",
+          "seconds": 5.91
+        },
+        {
+          "id": 31,
+          "name": "gpu.fission_io_2d",
+          "status": "pass",
+          "seconds": 1.18
+        },
+        {
+          "id": 21,
+          "name": "gpu.step_assembly_2d",
+          "status": "pass",
+          "seconds": 0.98
+        },
+        {
+          "id": 23,
+          "name": "gpu.abm_2d",
+          "status": "pass",
+          "seconds": 0.63
+        },
+        {
+          "id": 9,
+          "name": "gpu.restart_transaction_2d_r2c",
+          "status": "pass",
+          "seconds": 0.58
+        },
+        {
+          "id": 11,
+          "name": "gpu.restart_transaction_2d_c2c",
+          "status": "pass",
+          "seconds": 0.48
+        },
+        {
+          "id": 19,
+          "name": "gpu.thermodynamics_2d",
+          "status": "pass",
+          "seconds": 0.47
+        },
+        {
+          "id": 2,
+          "name": "gpu.configure_contract",
+          "status": "pass",
+          "seconds": 0.6
+        },
+        {
+          "id": 1,
+          "name": "gpu.configure_refusal",
+          "status": "pass",
+          "seconds": 0.69
+        },
+        {
+          "id": 7,
+          "name": "gpu.periodic_physics_3d_c2c",
+          "status": "pass",
+          "seconds": 98.79
+        },
+        {
+          "id": 6,
+          "name": "gpu.periodic_physics_3d_r2c",
+          "status": "pass",
+          "seconds": 58.91
+        },
+        {
+          "id": 29,
+          "name": "gpu.gp_cli_io_3d_r2c",
+          "status": "pass",
+          "seconds": 5.16
+        },
+        {
+          "id": 28,
+          "name": "gpu.gp_cli_io_2d_c2c",
+          "status": "pass",
+          "seconds": 5.16
+        },
+        {
+          "id": 30,
+          "name": "gpu.gp_cli_io_3d_c2c",
+          "status": "pass",
+          "seconds": 5.19
+        },
+        {
+          "id": 14,
+          "name": "gpu.cli_io_3d_c2c",
+          "status": "pass",
+          "seconds": 5.18
+        },
+        {
+          "id": 12,
+          "name": "gpu.cli_io_3d_r2c",
+          "status": "pass",
+          "seconds": 5.04
+        },
+        {
+          "id": 22,
+          "name": "gpu.step_assembly_3d",
+          "status": "pass",
+          "seconds": 2.85
+        },
+        {
+          "id": 53,
+          "name": "gpu.homogenization_mechanics_3d",
+          "status": "pass",
+          "seconds": 2.63
+        },
+        {
+          "id": 51,
+          "name": "gpu.homogenization_thermal_3d",
+          "status": "pass",
+          "seconds": 2.6
+        },
+        {
+          "id": 245,
+          "name": "gpu.python_cuda_binding",
+          "status": "pass",
+          "seconds": 1.62
+        },
+        {
+          "id": 183,
+          "name": "gpu.bc_joint_si_oracle",
+          "status": "pass",
+          "seconds": 1.28
+        },
+        {
+          "id": 52,
+          "name": "gpu.homogenization_mechanics_2d",
+          "status": "pass",
+          "seconds": 1.21
+        },
+        {
+          "id": 396,
+          "name": "phase3.thermal_serial",
+          "status": "pass",
+          "seconds": 0.67
+        },
+        {
+          "id": 32,
+          "name": "gpu.fission_io_3d",
+          "status": "pass",
+          "seconds": 1.07
+        },
+        {
+          "id": 50,
+          "name": "gpu.homogenization_thermal_2d",
+          "status": "pass",
+          "seconds": 0.9
+        },
+        {
+          "id": 176,
+          "name": "gpu.bc_joint_1",
+          "status": "pass",
+          "seconds": 0.73
+        },
+        {
+          "id": 246,
+          "name": "gpu.homogenization_thermal_python",
+          "status": "pass",
+          "seconds": 0.64
+        },
+        {
+          "id": 301,
+          "name": "gpu.homogenization_composite_anchor",
+          "status": "pass",
+          "seconds": 0.64
+        },
+        {
+          "id": 24,
+          "name": "gpu.abm_3d",
+          "status": "pass",
+          "seconds": 0.54
+        },
+        {
+          "id": 388,
+          "name": "phase3.abm_checkpoint_serial",
+          "status": "pass",
+          "seconds": 0.55
+        },
+        {
+          "id": 346,
+          "name": "gpu.bc_fgmres_1",
+          "status": "pass",
+          "seconds": 0.55
+        },
+        {
+          "id": 54,
+          "name": "gpu.homogenization_composite",
+          "status": "pass",
+          "seconds": 0.53
+        },
+        {
+          "id": 55,
+          "name": "gpu.homogenization_pipeline_example",
+          "status": "pass",
+          "seconds": 0.47
+        },
+        {
+          "id": 393,
+          "name": "phase3.mechanics_3d",
+          "status": "pass",
+          "seconds": 0.5
+        },
+        {
+          "id": 17,
+          "name": "gpu.fft_complex_storage",
+          "status": "pass",
+          "seconds": 0.41
+        },
+        {
+          "id": 3,
+          "name": "field.residency",
+          "status": "pass",
+          "seconds": 0.43
+        },
+        {
+          "id": 392,
+          "name": "phase3.mechanics_2d",
+          "status": "pass",
+          "seconds": 0.46
+        },
+        {
+          "id": 20,
+          "name": "gpu.thermodynamics_3d",
+          "status": "pass",
+          "seconds": 0.38
+        },
+        {
+          "id": 35,
+          "name": "gpu.cli_boundary_pore",
+          "status": "pass",
+          "seconds": 0.46
+        },
+        {
+          "id": 49,
+          "name": "gpu.homogenization_anderson",
+          "status": "pass",
+          "seconds": 0.45
+        },
+        {
+          "id": 18,
+          "name": "gpu.fft_field_contract",
+          "status": "pass",
+          "seconds": 0.39
+        },
+        {
+          "id": 33,
+          "name": "gpu.cli_fission_gas",
+          "status": "pass",
+          "seconds": 0.47
+        },
+        {
+          "id": 13,
+          "name": "gpu.restart_transaction_3d_r2c",
+          "status": "pass",
+          "seconds": 0.5
+        },
+        {
+          "id": 15,
+          "name": "gpu.restart_transaction_3d_c2c",
+          "status": "pass",
+          "seconds": 0.45
+        },
+        {
+          "id": 26,
+          "name": "gpu.host_default",
+          "status": "pass",
+          "seconds": 0.46
+        },
+        {
+          "id": 345,
+          "name": "gpu.bc_real_transform_1",
+          "status": "pass",
+          "seconds": 0.44
+        },
+        {
+          "id": 34,
+          "name": "gpu.cli_pore_migration",
+          "status": "pass",
+          "seconds": 0.45
+        },
+        {
+          "id": 344,
+          "name": "gpu.bc_stencil_1",
+          "status": "pass",
+          "seconds": 0.43
+        },
+        {
+          "id": 25,
+          "name": "gpu.runtime_smoke",
+          "status": "pass",
+          "seconds": 0.1
+        },
+        {
+          "id": 16,
+          "name": "gpu.cli_refusals",
+          "status": "pass",
+          "seconds": 2.63
+        },
+        {
+          "id": 70,
+          "name": "gpu.homogenization_anderson_np2",
+          "status": "pass",
+          "seconds": 0.49
+        },
+        {
+          "id": 71,
+          "name": "gpu.homogenization_thermal_2d_np2",
+          "status": "pass",
+          "seconds": 5.61
+        },
+        {
+          "id": 72,
+          "name": "gpu.homogenization_thermal_3d_np2",
+          "status": "pass",
+          "seconds": 11.52
+        },
+        {
+          "id": 73,
+          "name": "gpu.homogenization_mechanics_2d_np2",
+          "status": "pass",
+          "seconds": 10.18
+        },
+        {
+          "id": 74,
+          "name": "gpu.homogenization_mechanics_3d_np2",
+          "status": "pass",
+          "seconds": 16.01
+        },
+        {
+          "id": 75,
+          "name": "gpu.homogenization_composite_np2",
+          "status": "pass",
+          "seconds": 1.19
+        },
+        {
+          "id": 76,
+          "name": "gpu.distributed_2d_np2",
+          "status": "pass",
+          "seconds": 0.68
+        },
+        {
+          "id": 77,
+          "name": "gpu.distributed_2d_np4",
+          "status": "pass",
+          "seconds": 1.06
+        },
+        {
+          "id": 78,
+          "name": "gpu.distributed_3d_z_np2",
+          "status": "pass",
+          "seconds": 0.67
+        },
+        {
+          "id": 79,
+          "name": "gpu.distributed_3d_z_np4",
+          "status": "pass",
+          "seconds": 1.06
+        },
+        {
+          "id": 80,
+          "name": "gpu.distributed_3d_2axis_np2",
+          "status": "pass",
+          "seconds": 0.67
+        },
+        {
+          "id": 81,
+          "name": "gpu.distributed_3d_2axis_np4",
+          "status": "pass",
+          "seconds": 1.09
+        },
+        {
+          "id": 82,
+          "name": "gpu.distributed_failures_np2",
+          "status": "pass",
+          "seconds": 0.64
+        },
+        {
+          "id": 83,
+          "name": "gpu.distributed_failures_np4",
+          "status": "pass",
+          "seconds": 0.93
+        },
+        {
+          "id": 84,
+          "name": "gpu.distributed_split_np2",
+          "status": "pass",
+          "seconds": 0.5
+        },
+        {
+          "id": 85,
+          "name": "gpu.distributed_split_np4",
+          "status": "pass",
+          "seconds": 0.75
+        },
+        {
+          "id": 86,
+          "name": "gpu.distributed_cli_2d_r2c",
+          "status": "pass",
+          "seconds": 6.81
+        },
+        {
+          "id": 87,
+          "name": "gpu.distributed_cli_2d_c2c",
+          "status": "pass",
+          "seconds": 6.8
+        },
+        {
+          "id": 88,
+          "name": "gpu.distributed_cli_3d_r2c",
+          "status": "pass",
+          "seconds": 7.28
+        },
+        {
+          "id": 89,
+          "name": "gpu.distributed_cli_3d_c2c",
+          "status": "pass",
+          "seconds": 7.25
+        },
+        {
+          "id": 90,
+          "name": "gpu.thermal_distributed_2d",
+          "status": "pass",
+          "seconds": 1.45
+        },
+        {
+          "id": 91,
+          "name": "gpu.thermal_distributed_3d",
+          "status": "pass",
+          "seconds": 2.4
+        },
+        {
+          "id": 92,
+          "name": "gpu.pore_distributed_2d_np2",
+          "status": "pass",
+          "seconds": 3.52
+        },
+        {
+          "id": 93,
+          "name": "gpu.pore_distributed_2d_np4",
+          "status": "pass",
+          "seconds": 6.43
+        },
+        {
+          "id": 94,
+          "name": "gpu.pore_distributed_3d_np4",
+          "status": "pass",
+          "seconds": 5.33
+        },
+        {
+          "id": 177,
+          "name": "gpu.bc_joint_2",
+          "status": "pass",
+          "seconds": 4.98
+        },
+        {
+          "id": 178,
+          "name": "gpu.bc_joint_4",
+          "status": "pass",
+          "seconds": 10.23
+        },
+        {
+          "id": 247,
+          "name": "gpu.python_cuda_binding_np2",
+          "status": "pass",
+          "seconds": 1.28
+        },
+        {
+          "id": 248,
+          "name": "gpu.python_cuda_subcomm_np4",
+          "status": "pass",
+          "seconds": 1.12
+        },
+        {
+          "id": 249,
+          "name": "gpu.homogenization_thermal_python_np2",
+          "status": "pass",
+          "seconds": 1.17
+        },
+        {
+          "id": 347,
+          "name": "gpu.bc_stencil_2",
+          "status": "pass",
+          "seconds": 0.68
+        },
+        {
+          "id": 348,
+          "name": "gpu.bc_real_transform_2",
+          "status": "pass",
+          "seconds": 0.7
+        },
+        {
+          "id": 349,
+          "name": "gpu.bc_fgmres_2",
+          "status": "pass",
+          "seconds": 1.53
+        },
+        {
+          "id": 350,
+          "name": "gpu.bc_stencil_4",
+          "status": "pass",
+          "seconds": 1.16
+        },
+        {
+          "id": 351,
+          "name": "gpu.bc_real_transform_4",
+          "status": "pass",
+          "seconds": 1.04
+        },
+        {
+          "id": 352,
+          "name": "gpu.bc_fgmres_4",
+          "status": "pass",
+          "seconds": 2.69
+        },
+        {
+          "id": 378,
+          "name": "gpu.bc_example18",
+          "status": "pass",
+          "seconds": 6.14
+        }
+      ]
+    },
+    "host_selected_in_build_gpu_summary": {
+      "total": 312,
+      "passed": 312,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "compute_sanitizer": {
+    "version": "2025.2.1.0",
+    "total_runs": 93,
+    "passed": 93,
+    "failed": 0,
+    "errors": 0,
+    "hazards": 0,
+    "by_tool": {
+      "memcheck_single": {
+        "runs": 40,
+        "passed": 40,
+        "flags": "OMPI_MCA_opal_cuda_support=false --tool memcheck --target-processes application-only --error-exitcode 99"
+      },
+      "memcheck_mpi_np2": {
+        "runs": 11,
+        "passed": 11,
+        "flags": "--tool memcheck --report-api-errors=no --error-exitcode 99 (shared GV100)"
+      },
+      "initcheck_single": {
+        "runs": 14,
+        "passed": 14,
+        "flags": "OMPI_MCA_opal_cuda_support=false --tool initcheck --target-processes application-only --error-exitcode 99"
+      },
+      "racecheck_single": {
+        "runs": 14,
+        "passed": 14,
+        "flags": "OMPI_MCA_opal_cuda_support=false --tool racecheck --target-processes application-only --error-exitcode 99"
+      },
+      "synccheck_single": {
+        "runs": 14,
+        "passed": 14,
+        "flags": "OMPI_MCA_opal_cuda_support=false --tool synccheck --target-processes application-only --error-exitcode 99"
+      }
+    },
+    "tooling_notes": [
+      "Without --target-processes application-only, compute-sanitizer 2025.2.1.0 crashed ~10% of the time with SIGSEGV (exit 139) during OpenMPI helper-process teardown after all test assertions printed PASS; with --target-processes application-only, 10/10 stress repeats on test_cuda_step 3 and test_joint_pore cuda and all 82 single-rank checks exited 0 with 0 errors/hazards.",
+      "Under mpiexec without --report-api-errors=no, OpenMPI's opal_cuda_check_bufs (cuMemRetainAllocationHandle / cuPointerGetAttribute) emits expected CUDA_ERROR_INVALID_VALUE probes on host MPI buffers; disabling OMPI_MCA_opal_cuda_support=false causes test_cuda_distributed aware mode to segfault in PMPI_Alltoallv when device buffers are passed. Running mpiexec -np 2 with --report-api-errors=no verified 11/11 multi-rank CUDA binaries with 0 memory errors."
+    ],
+    "runs": [
+      {
+        "name": "runtime_smoke",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "field_residency",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "fft_complex_storage",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "fft_field_contract",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermodynamics_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermodynamics_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "step_assembly_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "step_assembly_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "periodic_physics_2d_r2c_smoke",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "restart_tx_2d_r2c",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "periodic_physics_2d_c2c_smoke",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "restart_tx_2d_c2c",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "periodic_physics_3d_r2c_smoke",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "restart_tx_3d_r2c",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "periodic_physics_3d_c2c_smoke",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "restart_tx_3d_c2c",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "fission_io_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "fission_io_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "abm_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "abm_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "anderson",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermal_cell_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermal_cell_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "mechanics_cell_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "mechanics_cell_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "composite",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "composite_anchor",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_stencil",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_transform",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_fgmres",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_joint",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "phase3_abm_checkpoint",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "phase3_mechanics_2d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "phase3_mechanics_3d",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "phase3_thermal",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "cli_phase_field_ch",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "cli_fission_gas",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "cli_pore_migration",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "cli_boundary_pore",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "python_cuda_thermal_cell",
+        "tool": "memcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "distributed_2d_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "distributed_3d_z_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "distributed_3d_2axis_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "anderson_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermal_cell_2d_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "mechanics_cell_2d_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "composite_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_stencil_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_transform_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_fgmres_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_joint_np2",
+        "tool": "memcheck",
+        "scope": "mpi_np2",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "runtime_smoke",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "field_residency",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "fft_field_contract",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermodynamics_2d",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "step_assembly_2d",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "abm_2d",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "anderson",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermal_cell_2d",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "mechanics_cell_2d",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "composite",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_stencil",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_transform",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_fgmres",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_joint",
+        "tool": "initcheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "runtime_smoke",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "field_residency",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "fft_field_contract",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "thermodynamics_2d",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "step_assembly_2d",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "abm_2d",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "anderson",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "thermal_cell_2d",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "mechanics_cell_2d",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "composite",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "bc_stencil",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "bc_transform",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "bc_fgmres",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "bc_joint",
+        "tool": "racecheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      {
+        "name": "runtime_smoke",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "field_residency",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "fft_field_contract",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermodynamics_2d",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "step_assembly_2d",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "abm_2d",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "anderson",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "thermal_cell_2d",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "mechanics_cell_2d",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "composite",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_stencil",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_transform",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_fgmres",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      {
+        "name": "bc_joint",
+        "tool": "synccheck",
+        "scope": "single",
+        "exit_code": 0,
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      }
+    ]
+  },
+  "residency_and_memory": {
+    "cli_field_io_manifests": {
+      "phase_field_run_spinodal_ch_64x64_20steps": {
+        "host_to_device_bytes": 32768,
+        "device_to_host_bytes": 0,
+        "snapshot_staging_bytes": 0,
+        "note": "Exact single initial upload (64*64*8 bytes); zero bulk transfers during 20 steps."
+      },
+      "fission_gas_run_16x16_5steps": {
+        "host_to_device_bytes": 10240,
+        "device_to_host_bytes": 0,
+        "snapshot_staging_bytes": 0,
+        "note": "Exact single initial upload (5*16*16*8 bytes); zero bulk transfers during 5 steps."
+      },
+      "pore_migration_run_32x32_5steps": {
+        "host_to_device_bytes": 24576,
+        "device_to_host_bytes": 32768,
+        "snapshot_staging_bytes": 0,
+        "note": "Initial upload (3*32*32*8 bytes); 32768 D2H bytes from summary/centroid diagnostics outside step(); step() itself is verified zero-transfer by test_cuda_step and gpu_step_benchmark."
+      }
+    },
+    "cuda_mem_get_info_lifecycle_mib": [
+      {
+        "stage": "before_init",
+        "used_mib": 2401.38,
+        "free_mib": 30082.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "after_configure",
+        "used_mib": 2401.38,
+        "free_mib": 30082.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "after_init",
+        "used_mib": 2405.38,
+        "free_mib": 30078.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "ch_1024_construct",
+        "used_mib": 2615.38,
+        "free_mib": 29868.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "ch_1024_upload",
+        "used_mib": 2615.38,
+        "free_mib": 29868.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "ch_1024_step",
+        "used_mib": 2619.38,
+        "free_mib": 29864.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "ch_1024_snapshot",
+        "used_mib": 2619.38,
+        "free_mib": 29864.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "ch_1024_checkpoint",
+        "used_mib": 2619.38,
+        "free_mib": 29864.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "after_ch_destroy",
+        "used_mib": 2465.38,
+        "free_mib": 30018.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "bp_400x2400_construct",
+        "used_mib": 4295.38,
+        "free_mib": 28188.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "bp_400x2400_init_pore",
+        "used_mib": 4295.38,
+        "free_mib": 28188.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "bp_400x2400_step",
+        "used_mib": 4295.38,
+        "free_mib": 28188.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "bp_400x2400_checkpoint",
+        "used_mib": 4295.38,
+        "free_mib": 28188.06,
+        "total_mib": 32483.44
+      },
+      {
+        "stage": "after_bp_destroy",
+        "used_mib": 2465.38,
+        "free_mib": 30018.06,
+        "total_mib": 32483.44
+      }
+    ]
+  },
+  "benchmarks": {
+    "gpu_field_benchmark": [
+      {
+        "entries": 4096,
+        "omp_threads": 1,
+        "cpu_median_ms": 0.009779278,
+        "gpu_resident_median_ms": 0.003047049,
+        "gpu_with_copies_median_ms": 0.043424151,
+        "resident_speedup": 3.2094259,
+        "with_copies_speedup": 0.22520367,
+        "cpu_min_ms": 0.009499481,
+        "cpu_max_ms": 0.010623989,
+        "gpu_min_ms": 0.002966779,
+        "gpu_max_ms": 0.003258922,
+        "copies_min_ms": 0.043044877,
+        "copies_max_ms": 0.043974149
+      },
+      {
+        "entries": 1048576,
+        "omp_threads": 1,
+        "cpu_median_ms": 2.40816,
+        "gpu_resident_median_ms": 0.045921,
+        "gpu_with_copies_median_ms": 5.1486443,
+        "resident_speedup": 52.441367,
+        "with_copies_speedup": 0.46772701,
+        "cpu_min_ms": 2.3973768,
+        "cpu_max_ms": 2.5679638,
+        "gpu_min_ms": 0.0450773,
+        "gpu_max_ms": 0.04640755,
+        "copies_min_ms": 5.1256028,
+        "copies_max_ms": 5.2206178
+      },
+      {
+        "entries": 16777216,
+        "omp_threads": 1,
+        "cpu_median_ms": 41.111345,
+        "gpu_resident_median_ms": 0.6675585,
+        "gpu_with_copies_median_ms": 81.91097,
+        "resident_speedup": 61.584633,
+        "with_copies_speedup": 0.5019028,
+        "cpu_min_ms": 40.747761,
+        "cpu_max_ms": 44.803973,
+        "gpu_min_ms": 0.6630593,
+        "gpu_max_ms": 0.66845985,
+        "copies_min_ms": 81.768717,
+        "copies_max_ms": 83.52717
+      },
+      {
+        "entries": 4096,
+        "omp_threads": 4,
+        "cpu_median_ms": 0.012104969,
+        "gpu_resident_median_ms": 0.003199433,
+        "gpu_with_copies_median_ms": 0.036852444,
+        "resident_speedup": 3.7834732,
+        "with_copies_speedup": 0.32847127,
+        "cpu_min_ms": 0.011858199,
+        "cpu_max_ms": 0.012471016,
+        "gpu_min_ms": 0.003091746,
+        "gpu_max_ms": 0.003254055,
+        "copies_min_ms": 0.036765314,
+        "copies_max_ms": 0.037110466
+      },
+      {
+        "entries": 1048576,
+        "omp_threads": 4,
+        "cpu_median_ms": 1.4093539,
+        "gpu_resident_median_ms": 0.0452666,
+        "gpu_with_copies_median_ms": 5.1387188,
+        "resident_speedup": 31.134521,
+        "with_copies_speedup": 0.27426173,
+        "cpu_min_ms": 0.82692795,
+        "cpu_max_ms": 1.4856361,
+        "gpu_min_ms": 0.04471365,
+        "gpu_max_ms": 0.0456386,
+        "copies_min_ms": 5.115748,
+        "copies_max_ms": 5.155102
+      },
+      {
+        "entries": 16777216,
+        "omp_threads": 4,
+        "cpu_median_ms": 13.465578,
+        "gpu_resident_median_ms": 0.6679231,
+        "gpu_with_copies_median_ms": 83.814433,
+        "resident_speedup": 20.160372,
+        "with_copies_speedup": 0.16065942,
+        "cpu_min_ms": 12.890426,
+        "cpu_max_ms": 15.866443,
+        "gpu_min_ms": 0.6672661,
+        "gpu_max_ms": 0.66937445,
+        "copies_min_ms": 82.096109,
+        "copies_max_ms": 86.099715
+      },
+      {
+        "entries": 4096,
+        "omp_threads": 24,
+        "cpu_median_ms": 0.010663589,
+        "gpu_resident_median_ms": 0.003383601,
+        "gpu_with_copies_median_ms": 0.037130563,
+        "resident_speedup": 3.1515504,
+        "with_copies_speedup": 0.28719169,
+        "cpu_min_ms": 0.010624523,
+        "cpu_max_ms": 0.010833946,
+        "gpu_min_ms": 0.00301927,
+        "gpu_max_ms": 0.00345742,
+        "copies_min_ms": 0.037051404,
+        "copies_max_ms": 0.037336107
+      },
+      {
+        "entries": 1048576,
+        "omp_threads": 24,
+        "cpu_median_ms": 0.34400885,
+        "gpu_resident_median_ms": 0.0448661,
+        "gpu_with_copies_median_ms": 5.1256268,
+        "resident_speedup": 7.6674561,
+        "with_copies_speedup": 0.06711547,
+        "cpu_min_ms": 0.28005245,
+        "cpu_max_ms": 0.3855363,
+        "gpu_min_ms": 0.04470675,
+        "gpu_max_ms": 0.0452916,
+        "copies_min_ms": 5.1118086,
+        "copies_max_ms": 5.1530935
+      },
+      {
+        "entries": 16777216,
+        "omp_threads": 24,
+        "cpu_median_ms": 7.3893665,
+        "gpu_resident_median_ms": 0.6680228,
+        "gpu_with_copies_median_ms": 83.41245,
+        "resident_speedup": 11.061548,
+        "with_copies_speedup": 0.088588293,
+        "cpu_min_ms": 7.1268407,
+        "cpu_max_ms": 11.081656,
+        "gpu_min_ms": 0.66716045,
+        "gpu_max_ms": 0.6694572,
+        "copies_min_ms": 81.989977,
+        "copies_max_ms": 86.384644
+      }
+    ],
+    "gpu_step_benchmark": [
+      {
+        "grid": "256x256x1",
+        "fft": "r2c",
+        "omp_threads": 1,
+        "host_median_ms": 9.37599,
+        "host_range_ms": [
+          9.33567,
+          9.86101
+        ],
+        "cuda_median_ms": 0.0956927,
+        "cuda_range_ms": [
+          0.0951852,
+          0.0973473
+        ],
+        "speedup": 97.9802,
+        "max_abs_error": 8.88178e-16
+      },
+      {
+        "grid": "256x256x1",
+        "fft": "c2c",
+        "omp_threads": 1,
+        "host_median_ms": 17.6048,
+        "host_range_ms": [
+          17.5255,
+          17.6975
+        ],
+        "cuda_median_ms": 0.10572,
+        "cuda_range_ms": [
+          0.103454,
+          0.127664
+        ],
+        "speedup": 166.523,
+        "max_abs_error": 1.72085e-15
+      },
+      {
+        "grid": "1024x1024x1",
+        "fft": "r2c",
+        "omp_threads": 1,
+        "host_median_ms": 233.777,
+        "host_range_ms": [
+          233.393,
+          236.046
+        ],
+        "cuda_median_ms": 0.842267,
+        "cuda_range_ms": [
+          0.842057,
+          0.844268
+        ],
+        "speedup": 277.557,
+        "max_abs_error": 9.4369e-16
+      },
+      {
+        "grid": "1024x1024x1",
+        "fft": "c2c",
+        "omp_threads": 1,
+        "host_median_ms": 440.661,
+        "host_range_ms": [
+          439.352,
+          443.127
+        ],
+        "cuda_median_ms": 1.57446,
+        "cuda_range_ms": [
+          1.5734,
+          1.57643
+        ],
+        "speedup": 279.881,
+        "max_abs_error": 1.83187e-15
+      },
+      {
+        "grid": "128x128x128",
+        "fft": "r2c",
+        "omp_threads": 1,
+        "host_median_ms": 485.976,
+        "host_range_ms": [
+          484.722,
+          488.09
+        ],
+        "cuda_median_ms": 5.39672,
+        "cuda_range_ms": [
+          5.05209,
+          5.39958
+        ],
+        "speedup": 90.0503,
+        "max_abs_error": 9.71445e-16
+      },
+      {
+        "grid": "128x128x128",
+        "fft": "c2c",
+        "omp_threads": 1,
+        "host_median_ms": 1341.77,
+        "host_range_ms": [
+          1335.94,
+          1342.79
+        ],
+        "cuda_median_ms": 3.31626,
+        "cuda_range_ms": [
+          3.31341,
+          3.31847
+        ],
+        "speedup": 404.604,
+        "max_abs_error": 1.60982e-15
+      },
+      {
+        "grid": "256x256x1",
+        "fft": "r2c",
+        "omp_threads": 4,
+        "host_median_ms": 6.36691,
+        "host_range_ms": [
+          6.35068,
+          6.48735
+        ],
+        "cuda_median_ms": 0.117616,
+        "cuda_range_ms": [
+          0.117319,
+          0.123947
+        ],
+        "speedup": 54.1329,
+        "max_abs_error": 8.88178e-16
+      },
+      {
+        "grid": "256x256x1",
+        "fft": "c2c",
+        "omp_threads": 4,
+        "host_median_ms": 9.9964,
+        "host_range_ms": [
+          9.95256,
+          10.7121
+        ],
+        "cuda_median_ms": 0.12506,
+        "cuda_range_ms": [
+          0.12452,
+          0.125673
+        ],
+        "speedup": 79.933,
+        "max_abs_error": 1.72085e-15
+      },
+      {
+        "grid": "1024x1024x1",
+        "fft": "r2c",
+        "omp_threads": 4,
+        "host_median_ms": 175.211,
+        "host_range_ms": [
+          172.17,
+          176.208
+        ],
+        "cuda_median_ms": 0.838108,
+        "cuda_range_ms": [
+          0.8371,
+          0.839386
+        ],
+        "speedup": 209.056,
+        "max_abs_error": 9.4369e-16
+      },
+      {
+        "grid": "1024x1024x1",
+        "fft": "c2c",
+        "omp_threads": 4,
+        "host_median_ms": 255.247,
+        "host_range_ms": [
+          252.802,
+          258.918
+        ],
+        "cuda_median_ms": 1.56947,
+        "cuda_range_ms": [
+          1.5679,
+          1.57152
+        ],
+        "speedup": 162.633,
+        "max_abs_error": 1.83187e-15
+      },
+      {
+        "grid": "128x128x128",
+        "fft": "r2c",
+        "omp_threads": 4,
+        "host_median_ms": 322.95,
+        "host_range_ms": [
+          321.612,
+          329.031
+        ],
+        "cuda_median_ms": 5.29993,
+        "cuda_range_ms": [
+          5.05213,
+          5.40739
+        ],
+        "speedup": 60.9347,
+        "max_abs_error": 9.71445e-16
+      },
+      {
+        "grid": "128x128x128",
+        "fft": "c2c",
+        "omp_threads": 4,
+        "host_median_ms": 609.099,
+        "host_range_ms": [
+          606.52,
+          610.108
+        ],
+        "cuda_median_ms": 3.31864,
+        "cuda_range_ms": [
+          3.31496,
+          3.32451
+        ],
+        "speedup": 183.539,
+        "max_abs_error": 1.60982e-15
+      },
+      {
+        "grid": "256x256x1",
+        "fft": "r2c",
+        "omp_threads": 24,
+        "host_median_ms": 4.95585,
+        "host_range_ms": [
+          4.92485,
+          4.99477
+        ],
+        "cuda_median_ms": 0.121773,
+        "cuda_range_ms": [
+          0.12131,
+          0.1219
+        ],
+        "speedup": 40.6976,
+        "max_abs_error": 8.88178e-16
+      },
+      {
+        "grid": "256x256x1",
+        "fft": "c2c",
+        "omp_threads": 24,
+        "host_median_ms": 8.5552,
+        "host_range_ms": [
+          8.43034,
+          8.58745
+        ],
+        "cuda_median_ms": 0.129507,
+        "cuda_range_ms": [
+          0.129165,
+          0.130496
+        ],
+        "speedup": 66.06,
+        "max_abs_error": 1.72085e-15
+      },
+      {
+        "grid": "1024x1024x1",
+        "fft": "r2c",
+        "omp_threads": 24,
+        "host_median_ms": 118.841,
+        "host_range_ms": [
+          118.486,
+          119.573
+        ],
+        "cuda_median_ms": 0.844477,
+        "cuda_range_ms": [
+          0.844015,
+          0.845893
+        ],
+        "speedup": 140.727,
+        "max_abs_error": 9.4369e-16
+      },
+      {
+        "grid": "1024x1024x1",
+        "fft": "c2c",
+        "omp_threads": 24,
+        "host_median_ms": 185.4,
+        "host_range_ms": [
+          183.772,
+          187.038
+        ],
+        "cuda_median_ms": 1.57625,
+        "cuda_range_ms": [
+          1.57502,
+          1.57816
+        ],
+        "speedup": 117.621,
+        "max_abs_error": 1.83187e-15
+      },
+      {
+        "grid": "128x128x128",
+        "fft": "r2c",
+        "omp_threads": 24,
+        "host_median_ms": 241.658,
+        "host_range_ms": [
+          240.251,
+          243.113
+        ],
+        "cuda_median_ms": 5.42915,
+        "cuda_range_ms": [
+          5.09642,
+          5.43187
+        ],
+        "speedup": 44.5111,
+        "max_abs_error": 9.71445e-16
+      },
+      {
+        "grid": "128x128x128",
+        "fft": "c2c",
+        "omp_threads": 24,
+        "host_median_ms": 467.147,
+        "host_range_ms": [
+          465.32,
+          467.811
+        ],
+        "cuda_median_ms": 3.32426,
+        "cuda_range_ms": [
+          3.32143,
+          3.33117
+        ],
+        "speedup": 140.527,
+        "max_abs_error": 1.60982e-15
+      }
+    ],
+    "gpu_cell_benchmark_note": "Full CSV rows recorded in docs/evidence/gpu_2026-12-14/benchmarks.log (thermal & elastic 64/256/512; 512^2 solve speedups: thermal 137.4x vs 1-thread Host / 93.1x vs 8-thread Host; elastic 237.0x vs 1-thread Host / 119.7x vs 8-thread Host)."
+  },
+  "deferred_and_unsupported": [
+    {
+      "item": "separate_device_multi_gpu_scaling",
+      "status": "unqualified",
+      "reason": "Workstation has one Quadro GV100; np=2 and np=4 distributed CUDA tests execute in shared-device correctness mode (--cuda-share-device) and do not establish multi-GPU or inter-node scaling."
+    },
+    {
+      "item": "weak_scaling_1024_ranks",
+      "status": "unqualified",
+      "reason": "Single workstation hardware; rank count is also capped by heFFTe pencil reshape bounds (docs/HEFFTE_LIMITATION.md)."
+    },
+    {
+      "item": "mgis_on_gpu",
+      "status": "unsupported",
+      "reason": "MGIS constitutive laws remain Host-only by design; CMake refuses ALOUETTE_WITH_GPU=ON combined with ALOUETTE_WITH_MGIS=ON."
+    },
+    {
+      "item": "boundary_pore_run_cuda_aware_transport",
+      "status": "unsupported",
+      "reason": "boundary_pore_run rejects --cuda-transport aware at runtime (use staged; JointTest6 real-transform transposes internally use CUDA-aware MPI)."
+    },
+    {
+      "item": "lagged_v1_boundary_pore_cuda",
+      "status": "unsupported",
+      "reason": "Legacy LaggedV1 mixed-boundary pore scheme remains Host-only; CUDA mixed-boundary support is JointTest6 only."
+    },
+    {
+      "item": "mechanics_newton_cuda",
+      "status": "unsupported",
+      "reason": "MechanicsCell::solve_newton() remains Host-only; built-in IsotropicLaw and LaminateLaw fixed-point solve() paths support CUDA."
+    },
+    {
+      "item": "phase4_portable_kokkos_unification",
+      "status": "deferred",
+      "reason": "GPU execution still uses the 24-file Cuda* implementation and direct cuFFT/CUDA API calls; portable Kokkos::DefaultExecutionSpace (HIP/SYCL) is tracked separately in docs/AUDIT_CODEBASE_AND_ROADMAP_2026-12-07.md."
+    },
+    {
+      "item": "cpu_only_spack_env_python_on_rerun",
+      "status": "deferred",
+      "reason": "No separate CPU-only Spack environment exists on this GPU host; all 312 Host-selected tests passed inside build-gpu/ (with Python ON), and an independent CPU-only Spack tree passed 284/284 at bc7ea7c with ALOUETTE_BUILD_PYTHON=OFF."
+    }
+  ]
+}

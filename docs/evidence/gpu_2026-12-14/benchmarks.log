@@ -1,0 +1,395 @@
+=== SYSTEM & DEVICE METADATA ===
+UTC: 2026-12-14T11:29:44Z
+9dd6d6a6224fcf70d20066674e9f26237de22879
+## main...origin/main
+ M tests/python/checkpoint_integration.py
+?? cgs2_cuda_joint_restart_1_7.h5
+?? cgs2_cuda_joint_restart_2_2.h5
+?? cgs2_cuda_joint_restart_2_7.h5
+?? cuda_joint_restart_1_7.h5
+?? cuda_joint_restart_2_2.h5
+?? cuda_joint_restart_2_7.h5
+?? g9_abm_checkpoint.h5
+?? pre_fv_cuda_joint_restart_1_7.h5
+?? pre_fv_cuda_joint_restart_2_2.h5
+?? pre_fv_cuda_joint_restart_2_7.h5
+?? pre_schur_cuda_joint_restart_1_7.h5
+?? pre_schur_cuda_joint_restart_2_2.h5
+?? pre_schur_cuda_joint_restart_2_7.h5
+Mon Dec 14 12:29:44 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.178.04             Driver Version: 580.178.04     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  Quadro GV100                   Off |   00000000:D5:00.0 Off |                  Off |
+| 34%   43C    P2             25W /  250W |    2094MiB /  32768MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            4554      G   /usr/lib/xorg/Xorg                        9MiB |
+|    0   N/A  N/A            5154      G   /usr/bin/gnome-shell                      7MiB |
+|    0   N/A  N/A         1058026      C   tools/ragvec/bin/python                2072MiB |
++-----------------------------------------------------------------------------------------+
+name, uuid, driver_version, memory.total [MiB], memory.used [MiB], memory.free [MiB], clocks.current.graphics [MHz], clocks.current.memory [MHz], temperature.gpu, power.draw [W]
+Quadro GV100, GPU-0a6e28a6-5229-5072-d8f7-b69ecacebacd, 580.178.04, 32768 MiB, 2094 MiB, 30391 MiB, 135 MHz, 850 MHz, 43, 25.50 W
+Thread(s) par cœur :                     2
+Socket(s) :                              2
+Nœud(s) NUMA :                           2
+Nœud NUMA 0 de processeur(s) :           0-11,24-35
+Nœud NUMA 1 de processeur(s) :           12-23,36-47
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2025 NVIDIA Corporation
+Built on Tue_May_27_02:21:03_PDT_2025
+Cuda compilation tools, release 12.9, V12.9.86
+Build cuda_12.9.r12.9/compiler.36037853_0
+c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
+mpirun (Open MPI) 4.1.8
+Python 3.15.2
+==> In environment /home/tb263902/projects/alouette (16 root specs)
+[+] ooalton cmake@3.28
+[+] 74apqcd cuda@12.9.1
+[+] ap33yw2 fftw@3.3.10+mpi+openmp
+[+] 6guvywx hdf5@1.14~cxx~fortran+mpi
+[+] opfybjn heffte@2.4.1+cuda+fftw~mkl~rocm
+[+] 5gdhybt kokkos@4+cuda+openmp~rocm~sycl+wrapper cuda_arch=70
+[+] 3573xb6 libpng
+[+] knxjcmf mgis@master
+[+] 6jta3io nlohmann-json
+[+] 5u766rv openmpi@4.1+cuda
+[+] 2ecnbf3 py-mpi4py
+[+] lpmaem7 py-numpy
+[+] ts7strl py-pybind11@3
+[+] 35v3e6d py-scikit-build-core
+[+] cl567fv py-sympy
+[+] kxvplhw tfel@master
+
+-- linux-ubuntu22.04-cascadelake / %c,cxx,fortran=gcc@11.4.0 ----
+opfybjn heffte@2.4.1
+5u766rv openmpi@4.1.8
+
+-- linux-ubuntu22.04-cascadelake / %c,cxx=gcc@11.4.0 ------------
+6jta3io nlohmann-json@3.12.0
+2ecnbf3 py-mpi4py@4.1.2
+lpmaem7 py-numpy@2.5.4
+
+-- linux-ubuntu22.04-cascadelake / %c,fortran=gcc@11.4.0 --------
+ap33yw2 fftw@3.3.10
+
+-- linux-ubuntu22.04-cascadelake / %c=gcc@11.4.0 ----------------
+6guvywx hdf5@1.14.6
+
+-- linux-ubuntu22.04-cascadelake / %cxx=gcc@11.4.0 --------------
+5gdhybt kokkos@4.7.04
+ts7strl py-pybind11@3.1.0
+
+-- linux-ubuntu22.04-cascadelake / no compilers -----------------
+74apqcd cuda@12.9.1
+cl567fv py-sympy@1.14.0
+
+=== GPU FIELD BENCHMARK ===
+--- OMP_NUM_THREADS=1 ---
+# FP64 y=1.25*x+0.75*z; NOT solver timing
+# GPU=Quadro GV100 host_threads=1 trials=7
+entries,cpu_ms,gpu_resident_ms,gpu_with_copies_ms,resident_speedup,with_copies_speedup,cpu_min_ms,cpu_max_ms,gpu_min_ms,gpu_max_ms,copies_min_ms,copies_max_ms
+4096,0.009779278,0.003047049,0.043424151,3.2094259,0.22520367,0.009499481,0.010623989,0.002966779,0.003258922,0.043044877,0.043974149
+1048576,2.40816,0.045921,5.1486443,52.441367,0.46772701,2.3973768,2.5679638,0.0450773,0.04640755,5.1256028,5.2206178
+16777216,41.111345,0.6675585,81.91097,61.584633,0.5019028,40.747761,44.803973,0.6630593,0.66845985,81.768717,83.52717
+--- OMP_NUM_THREADS=4 ---
+# FP64 y=1.25*x+0.75*z; NOT solver timing
+# GPU=Quadro GV100 host_threads=4 trials=7
+entries,cpu_ms,gpu_resident_ms,gpu_with_copies_ms,resident_speedup,with_copies_speedup,cpu_min_ms,cpu_max_ms,gpu_min_ms,gpu_max_ms,copies_min_ms,copies_max_ms
+4096,0.012104969,0.003199433,0.036852444,3.7834732,0.32847127,0.011858199,0.012471016,0.003091746,0.003254055,0.036765314,0.037110466
+1048576,1.4093539,0.0452666,5.1387188,31.134521,0.27426173,0.82692795,1.4856361,0.04471365,0.0456386,5.115748,5.155102
+16777216,13.465578,0.6679231,83.814433,20.160372,0.16065942,12.890426,15.866443,0.6672661,0.66937445,82.096109,86.099715
+--- OMP_NUM_THREADS=24 ---
+# FP64 y=1.25*x+0.75*z; NOT solver timing
+# GPU=Quadro GV100 host_threads=24 trials=7
+entries,cpu_ms,gpu_resident_ms,gpu_with_copies_ms,resident_speedup,with_copies_speedup,cpu_min_ms,cpu_max_ms,gpu_min_ms,gpu_max_ms,copies_min_ms,copies_max_ms
+4096,0.010663589,0.003383601,0.037130563,3.1515504,0.28719169,0.010624523,0.010833946,0.00301927,0.00345742,0.037051404,0.037336107
+1048576,0.34400885,0.0448661,5.1256268,7.6674561,0.06711547,0.28005245,0.3855363,0.04470675,0.0452916,5.1118086,5.1530935
+16777216,7.3893665,0.6680228,83.41245,11.061548,0.088588293,7.1268407,11.081656,0.66716045,0.6694572,81.989977,86.384644
+
+=== GPU STEP BENCHMARK ===
+--- OMP_NUM_THREADS=1 ---
+CH: 5 trials, 3 warmup and 12 timed steps per trial; median [min,max]
+256x256x1 r2c host_ms=9.37599 [9.33567,9.86101] cuda_ms=0.0956927 [0.0951852,0.0973473] speedup=97.9802 max_abs_error=8.88178e-16
+256x256x1 c2c host_ms=17.6048 [17.5255,17.6975] cuda_ms=0.10572 [0.103454,0.127664] speedup=166.523 max_abs_error=1.72085e-15
+1024x1024x1 r2c host_ms=233.777 [233.393,236.046] cuda_ms=0.842267 [0.842057,0.844268] speedup=277.557 max_abs_error=9.4369e-16
+1024x1024x1 c2c host_ms=440.661 [439.352,443.127] cuda_ms=1.57446 [1.5734,1.57643] speedup=279.881 max_abs_error=1.83187e-15
+128x128x128 r2c host_ms=485.976 [484.722,488.09] cuda_ms=5.39672 [5.05209,5.39958] speedup=90.0503 max_abs_error=9.71445e-16
+128x128x128 c2c host_ms=1341.77 [1335.94,1342.79] cuda_ms=3.31626 [3.31341,3.31847] speedup=404.604 max_abs_error=1.60982e-15
+--- OMP_NUM_THREADS=4 ---
+CH: 5 trials, 3 warmup and 12 timed steps per trial; median [min,max]
+256x256x1 r2c host_ms=6.36691 [6.35068,6.48735] cuda_ms=0.117616 [0.117319,0.123947] speedup=54.1329 max_abs_error=8.88178e-16
+256x256x1 c2c host_ms=9.9964 [9.95256,10.7121] cuda_ms=0.12506 [0.12452,0.125673] speedup=79.933 max_abs_error=1.72085e-15
+1024x1024x1 r2c host_ms=175.211 [172.17,176.208] cuda_ms=0.838108 [0.8371,0.839386] speedup=209.056 max_abs_error=9.4369e-16
+1024x1024x1 c2c host_ms=255.247 [252.802,258.918] cuda_ms=1.56947 [1.5679,1.57152] speedup=162.633 max_abs_error=1.83187e-15
+128x128x128 r2c host_ms=322.95 [321.612,329.031] cuda_ms=5.29993 [5.05213,5.40739] speedup=60.9347 max_abs_error=9.71445e-16
+128x128x128 c2c host_ms=609.099 [606.52,610.108] cuda_ms=3.31864 [3.31496,3.32451] speedup=183.539 max_abs_error=1.60982e-15
+--- OMP_NUM_THREADS=24 ---
+CH: 5 trials, 3 warmup and 12 timed steps per trial; median [min,max]
+256x256x1 r2c host_ms=4.95585 [4.92485,4.99477] cuda_ms=0.121773 [0.12131,0.1219] speedup=40.6976 max_abs_error=8.88178e-16
+256x256x1 c2c host_ms=8.5552 [8.43034,8.58745] cuda_ms=0.129507 [0.129165,0.130496] speedup=66.06 max_abs_error=1.72085e-15
+1024x1024x1 r2c host_ms=118.841 [118.486,119.573] cuda_ms=0.844477 [0.844015,0.845893] speedup=140.727 max_abs_error=9.4369e-16
+1024x1024x1 c2c host_ms=185.4 [183.772,187.038] cuda_ms=1.57625 [1.57502,1.57816] speedup=117.621 max_abs_error=1.83187e-15
+128x128x128 r2c host_ms=241.658 [240.251,243.113] cuda_ms=5.42915 [5.09642,5.43187] speedup=44.5111 max_abs_error=9.71445e-16
+128x128x128 c2c host_ms=467.147 [465.32,467.811] cuda_ms=3.32426 [3.32143,3.33117] speedup=140.527 max_abs_error=1.60982e-15
+
+=== GPU CELL BENCHMARK ===
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,thermal,64,1,0.00151101,0.000880697,0.2480414,210,9.42024136e-09,1.65072018852,1.65072018851
+host,thermal,64,2,0.001422947,0.000856885,0.250664819,210,9.42024136e-09,1.65072018852,1.65072018851
+host,thermal,64,3,0.001439902,0.000861218,0.247989399,210,9.42024136e-09,1.65072018852,1.65072018851
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+cuda,thermal,64,1,0.001694607,0.001066643,0.074203202,210,9.42023636e-09,1.65072018852,1.65072018851
+cuda,thermal,64,2,0.001599437,0.001046961,0.072788762,210,9.42023636e-09,1.65072018852,1.65072018851
+cuda,thermal,64,3,0.001544394,0.001098598,0.071722452,210,9.42023636e-09,1.65072018852,1.65072018851
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,thermal,256,1,0.021705588,0.013506878,4.47966758,216,8.15566798e-09,1.65119455193,1.65119455193
+host,thermal,256,2,0.021520013,0.01307813,4.45497691,216,8.15566798e-09,1.65119455193,1.65119455193
+host,thermal,256,3,0.021300155,0.013569362,4.46314821,216,8.15566798e-09,1.65119455193,1.65119455193
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+cuda,thermal,256,1,0.010899238,0.006286343,0.0962638,216,8.15567789e-09,1.65119455193,1.65119455193
+cuda,thermal,256,2,0.009352312,0.00644192,0.092878006,216,8.15567789e-09,1.65119455193,1.65119455193
+cuda,thermal,256,3,0.009364191,0.006537546,0.09141123,216,8.15567789e-09,1.65119455193,1.65119455193
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,thermal,512,1,0.106535009,0.058796311,21.3564735,202,9.88812601e-09,1.65053357886,1.65053357886
+host,thermal,512,2,0.098857048,0.059808556,21.3810358,202,9.88812601e-09,1.65053357886,1.65053357886
+host,thermal,512,3,0.12340964,0.059526179,21.7291874,202,9.88812601e-09,1.65053357886,1.65053357886
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,thermal,512,1,0.0909259,0.050007536,14.4974952,202,9.88812601e-09,1.65053357886,1.65053357886
+host,thermal,512,2,0.07070267,0.048967507,14.3716632,202,9.88812601e-09,1.65053357886,1.65053357886
+host,thermal,512,3,0.088527015,0.049802348,14.5745541,202,9.88812601e-09,1.65053357886,1.65053357886
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+cuda,thermal,512,1,0.037605287,0.023151755,0.160794552,202,9.88813046e-09,1.65053357886,1.65053357886
+cuda,thermal,512,2,0.039985432,0.022409021,0.155643817,202,9.88813046e-09,1.65053357886,1.65053357886
+cuda,thermal,512,3,0.043862958,0.023036044,0.152353733,202,9.88813046e-09,1.65053357886,1.65053357886
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,elastic,64,1,0.003032894,0.002289016,0.410304068,77,8.74851784e-09,1.72408144907,1.08613670354
+host,elastic,64,2,0.003118671,0.002506114,0.416392998,77,8.74851784e-09,1.72408144907,1.08613670354
+host,elastic,64,3,0.003089147,0.002293627,0.407883467,77,8.74851784e-09,1.72408144907,1.08613670354
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+cuda,elastic,64,1,0.002340969,0.002048816,0.05883988,77,8.74851778e-09,1.72408144907,1.08613670354
+cuda,elastic,64,2,0.0023381,0.002014264,0.059013018,77,8.74851778e-09,1.72408144907,1.08613670354
+cuda,elastic,64,3,0.002407298,0.002078153,0.059014928,77,8.74851778e-09,1.72408144907,1.08613670354
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,elastic,256,1,0.053947945,0.039077005,7.64746795,72,8.57666288e-09,1.72225809878,1.08506583486
+host,elastic,256,2,0.053762545,0.039116157,7.60084276,72,8.57666288e-09,1.72225809878,1.08506583486
+host,elastic,256,3,0.054055183,0.040559482,7.71478973,72,8.57666288e-09,1.72225809878,1.08506583486
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+cuda,elastic,256,1,0.006539378,0.01797611,0.091748484,72,8.57666284e-09,1.72225809878,1.08506583486
+cuda,elastic,256,2,0.006331835,0.017516031,0.088518342,72,8.57666284e-09,1.72225809878,1.08506583486
+cuda,elastic,256,3,0.006279484,0.017584342,0.084892201,72,8.57666284e-09,1.72225809878,1.08506583486
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,elastic,512,1,0.244448696,0.17454747,35.4720441,69,9.43665627e-09,1.72147255455,1.08455585623
+host,elastic,512,2,0.234255714,0.174213985,35.6202734,69,9.43665627e-09,1.72147255455,1.08455585623
+host,elastic,512,3,0.252291941,0.17791086,35.4861977,69,9.43665627e-09,1.72147255455,1.08455585623
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+host,elastic,512,1,0.092409187,0.136522707,17.8969149,69,9.43665627e-09,1.72147255455,1.08455585623
+host,elastic,512,2,0.078826151,0.135418217,17.9331418,69,9.43665627e-09,1.72147255455,1.08455585623
+host,elastic,512,3,0.076404607,0.133177163,17.9258024,69,9.43665627e-09,1.72147255455,1.08455585623
+backend,problem,n,sample,setup_s,prepare_s,solve_s,iterations,max_eta,response0,response1
+cuda,elastic,512,1,0.016346243,0.066834033,0.155450446,69,9.43665626e-09,1.72147255455,1.08455585623
+cuda,elastic,512,2,0.017152259,0.068749854,0.149736187,69,9.43665626e-09,1.72147255455,1.08455585623
+cuda,elastic,512,3,0.02023379,0.067548187,0.149140962,69,9.43665626e-09,1.72147255455,1.08455585623
+
+=== RESIDENCY & MANIFEST CHECK (OUTPUT-FREE STEPPING) ===
+alouette phase_field_run: model=spinodal_ch grid=64x64 dt=0.01 steps=20
+  execution       = cuda (Nz=1)
+  compiled physics = alouette-physics-v1:fnv1a64:0717b997744068e6
+alouette solver workload report
+  scheme              = stabilized_semi_implicit
+  execution           = cuda
+  fields              = 1 (derivative dim 2, gradients no, flux fields 0)
+  global cells        = 4096
+  this rank           = 4096 real cells, 2112 stored spectral modes
+  transforms/advance  = 4 (state fwd 1, band inv 1, nonlinear fwd 1, state inv 1, derivative inv 0, flux fwd 0, source fwd 0)
+  transforms/step     = 4 (substeps 1, corrector iterations 0)
+  solver buffers      = 403520 bytes (0.385 MiB)
+    state real        = 131072 bytes (0.125 MiB)
+    state spectral    = 135168 bytes (0.129 MiB)
+    shared spectral   = 137280 bytes (0.131 MiB)
+    derivatives       = 0 bytes (0.000 MiB)
+    flux              = 0 bytes (0.000 MiB)
+    scheme history    = 0 bytes (0.000 MiB)
+  CUDA FFT scratch    = 100352 bytes (separate)
+  full state payload  = 32768 bytes per full-state transfer
+  CUDA restart extra  = 65536 Host + 32768 device bytes (separate peak payloads)
+  excluded            = heFFTe plans/workspace, MPI buffers, allocator overhead,
+                        output/checkpoint staging, model-owned storage
+  across 1 rank(s): local solver buffers min=403520 max=403520 sum=403520 bytes
+  output          = /tmp/tmp.yKnKHhOU0t/ch_residency/spinodal_ch.pvd
+  final time      = 0.2
+  Lyapunov F      = 9.86919182487
+  field 0 mean    = 0.000645090945181 (conserved)
+{
+  "build": {
+    "binary_digest": null,
+    "cmake_version": "3.28.6",
+    "compiler": {
+      "id": "GNU",
+      "version": "11.4.0"
+    },
+    "configuration": "Release",
+    "configured_dependencies": {
+      "hdf5": "1.14.6",
+      "heffte": "2.4.1",
+      "kokkos": "4.7.4"
+    },
+    "features": {
+      "cuda_execution": true,
+      "mgis": false,
+      "python_bindings_requested": true
+    },
+    "project_version": "0.1.0",
+    "reproducible_build_certified": false,
+    "schema_version": 1,
+    "source": {
+      "revision": "9dd6d6a6224fcf70d20066674e9f26237de22879",
+      "snapshot": "build_time_git_tracked_files_only",
+      "tracked_dirty": false,
+      "untracked_files_recorded": false
+    }
+  },
+  "driver": {
+    "checkpoint_every": 0,
+    "checkpoint_path": "",
+    "command": "phase_field_run",
+    "completed_steps": 20,
+    "field_io": {
+      "device_to_host_bytes": 0,
+      "host_to_device_bytes": 32768,
+      "snapshot_staging_bytes": 0
+    },
+    "initialization": {
+      "fields": {
+        "phi": {
+          "amplitude": 0.1,
+          "kind": "noise",
+          "mean": 0.0
+        }
+      },
+      "initializer": "global_index_noise_or_uniform_v1",
+      "seed": 12345
+    },
+    "output_directory": "/tmp/tmp.yKnKHhOU0t/ch_residency",
+    "requested_steps": 20,
+    "snapshot_bulk_energy": false,
+    "snapshot_every": 0,
+    "status": "completed"
+  },
+  "fft": {
+    "forward_normalization": "none",
+    "implementation": "heffte_cufft",
+    "inverse_normalization": "global_cell_count",
+    "mpi_transport": "none",
+    "representation": "r2c"
+  },
+  "grid": {
+    "array_order": "zyx_x_fastest",
+    "boundary": "periodic",
+    "length_xyz": [
+      6.283185307179586,
+      6.283185307179586,
+      1.0
+    ],
+    "shape_xyz": [
+      64,
+      64,
+      1
+    ],
+    "spacing_xyz": [
+      0.09817477042468103,
+      0.09817477042468103,
+      1.0
+    ]
+  },
+  "integration": {
+    "checkpoint_history": "not_required",
+    "corrector_order": 0,
+    "corrector_steps": 0,
+    "dt": 0.01,
+    "filter": "legacy_two_thirds_v1",
+    "predictor_order": 0,
+    "scheme": "stabilized_semi_implicit",
+    "substeps": 1,
+    "version": 1
+  },
+  "physics": {
+    "definition": {
+      "conserved": [
+        "phi"
+      ],
+      "gradient_coeff": {
+        "phi": "kappa"
+      },
+      "helmholtz": "(phi**2 - 1)**2 / 4",
+      "mobility": {
+        "phi": "M"
+      },
+      "name": "spinodal_ch",
+      "nonconserved": [],
+      "parameters": {
+        "M": 1.0,
+        "S": 2.0,
+        "kappa": 0.125
+      },
+      "stabilization": {
+        "phi": "S"
+      }
+    },
+    "fingerprint": "alouette-physics-v1:fnv1a64:0717b997744068e6",
+    "model": "spinodal_ch",
+    "verified": true
+  },
+  "restart": null,
+  "runtime": {
+    "execution": "cuda",
+    "execution_space": "Cuda",
+    "field_residency": "cuda",
+    "mpi_library_rank0": "Open MPI v4.1.8, package: Open MPI tb263902@pleiades1218.intra.cea.fr Distribution, ident: 4.1.8, repo rev: v4.1.8, Feb 04, 2025\u0000",
+    "mpi_size": 1,
+    "ranks": [
+      {
+        "cuda_device_ordinal": 0,
+        "cuda_local_rank": 0,
+        "cuda_uuid": "GPU-0a6e28a6-5229-5072-d8f7-b69ecacebacd",
+        "execution_concurrency": 163840,
+        "rank": 0,
+        "real_origin_xyz": [
+          0,
+          0,
+          0
+        ],
+        "real_shape_xyz": [
+          64,
+          64,
+          1
+        ],
+        "spectral_origin_xyz": [
+          0,
+          0,
+          0
+        ],
+        "spectral_shape_xyz": [
+          33,
+          64,
+          1
+        ]
+      }
+    ]
+  },
+  "schema": "alouette-run-manifest",
+  "schema_version": 1,
+  "snapshot_time": 0.20000000000000004,
+  "state_payload_included": false
+}
+

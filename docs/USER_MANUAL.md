@@ -10,7 +10,7 @@ drivers, start with the [runnable examples](../examples/README.md).
 |---|---|---|
 | Evolve a periodic microstructure | `phase_field_run`, Python `Solver`, or a periodic example | A box with imposed face values |
 | Run a coupled SI fission-gas or periodic pore model | `fission_gas_run` / `pore_migration_run`, examples 15–17 | The mixed-boundary pore case; periodic thermal profiles have different boundary semantics |
-| Apply physical thermal and potential reservoirs to a pore | `boundary_pore_run` (Host) or Python Example 18 (`JointTest6`, Host or CUDA) | Periodic `PoreMigration` or an axisymmetric solver |
+| Apply physical thermal and potential reservoirs to a pore | `boundary_pore_run` (Host; `JointTest6` also accepts `--execution cuda --cuda-transport staged`) or Python Example 18 (`JointTest6`, Host or CUDA) | Periodic `PoreMigration` or an axisymmetric solver |
 | Measure effective material properties | `thermal_cell`, `mechanics_cell`, `effective_properties`, or Python `ThermalCell` | Advancing the microstructure inside the cell solve |
 
 Use the model's units throughout. Generated examples usually use
@@ -336,9 +336,10 @@ requires one split axis at most. See the
   `min(Ny,X)`. Mixed-boundary grids instead require `np ≤ min(nx,ny)`.
   These are legal-layout constraints, not recommended job sizes.
 - **Periodic CUDA:** Use `Solver(..., device="cuda")` for qualified models, or
-  `--execution cuda` with `phase_field_run` for qualified generated models.
-  The dedicated fission-gas, periodic pore and boundary-pore CLI commands do
-  not expose a CUDA execution flag. `cuda_capabilities()` queries availability
+  `--execution cuda` on `phase_field_run`, `fission_gas_run`,
+  `pore_migration_run`, and `boundary_pore_run` (`--scheme joint-test6` with
+  `--cuda-transport staged`; `boundary_pore_run` refuses
+  `--cuda-transport aware`). `cuda_capabilities()` queries availability
   without selecting a GPU. For explicit distributed Python placement, bring
   up MPI (e.g. through mpi4py), call `configure_cuda(...)` collectively,
   then call `alouette.init()`.

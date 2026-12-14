@@ -1,0 +1,14 @@
+before_init              used_mib=  2401.38 free_mib= 30082.06 total_mib= 32483.44
+after_configure          used_mib=  2401.38 free_mib= 30082.06 total_mib= 32483.44
+after_init               used_mib=  2405.38 free_mib= 30078.06 total_mib= 32483.44
+ch_1024_construct        used_mib=  2615.38 free_mib= 29868.06 total_mib= 32483.44
+ch_1024_upload           used_mib=  2615.38 free_mib= 29868.06 total_mib= 32483.44
+ch_1024_step             used_mib=  2619.38 free_mib= 29864.06 total_mib= 32483.44
+ch_1024_snapshot         used_mib=  2619.38 free_mib= 29864.06 total_mib= 32483.44
+ch_1024_checkpoint       used_mib=  2619.38 free_mib= 29864.06 total_mib= 32483.44
+after_ch_destroy         used_mib=  2465.38 free_mib= 30018.06 total_mib= 32483.44
+bp_400x2400_construct    used_mib=  4295.38 free_mib= 28188.06 total_mib= 32483.44
+bp_400x2400_init_pore    used_mib=  4295.38 free_mib= 28188.06 total_mib= 32483.44
+bp_400x2400_step         used_mib=  4295.38 free_mib= 28188.06 total_mib= 32483.44
+bp_400x2400_checkpoint   used_mib=  4295.38 free_mib= 28188.06 total_mib= 32483.44
+after_bp_destroy         used_mib=  2465.38 free_mib= 30018.06 total_mib= 32483.44

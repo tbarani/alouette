@@ -93,7 +93,7 @@ printf '%d passed, %d skipped, %d failed\n' "$pass" "$skip" "$fail"
 # test_m3_varmob emits its own record (m3.sp03_variable_mobility) with the
 # numbers it measured. A static entry would contradict it.
 cat >>"$RAW" <<'EOF'
-{"test_id":"m3.pa03_gpu","status":"untested","note":"spec PA-03: CPU/GPU agreement is not executed by this host M3 report script (M7 opt-in CUDA support is implemented for G0-G12 and tested separately in ALOUETTE_WITH_GPU=ON builds; G13 full GPU qualification remains open). Reported untested, NOT passed, per spec section 11."}
+{"test_id":"m3.pa03_gpu","status":"untested","note":"spec PA-03: CPU/GPU agreement is not executed by this host M3 report script (M7 opt-in CUDA G0-G13 single-GPU qualification is recorded separately in docs/evidence/gpu_2026-12-14/RESULTS.json for ALOUETTE_WITH_GPU=ON builds). Reported untested, NOT passed, per spec section 11."}
 {"test_id":"m3.weak_scaling_1024","status":"untested","note":"the >=1024-rank weak-scaling check is not executed in this workstation report, and the decomposition is capped at np <= min(Ny*Nz, Nx*Nz, Nx*Ny) by heFFTe's reshape (docs/HEFFTE_LIMITATION.md). Reported untested, NOT passed."}
 EOF
 
