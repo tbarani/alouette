@@ -7,7 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/time/StabilizedSemiImplicit.h"
-#include "CudaStep.h"
+#include "DeviceStep.h"
 #include "StabilizedMath.h"
 
 #include "alouette/core/Runtime.h"
@@ -106,7 +106,7 @@ void validate_step_args(void* mpi_comm, bool distributed_cuda,
     }
 #ifdef ALOUETTE_HAVE_GPU
     if (distributed_cuda) {
-      for (const auto& f : u) detail::CudaStep::check_restart_field(f);
+      for (const auto& f : u) detail::DeviceStep::check_restart_field(f);
     }
 #else
     (void)u;
@@ -250,7 +250,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
           if (physics != root) throw std::invalid_argument("physics differs between ranks");
         });
       }
-      CudaFft plan(kind, {grid_.Nx, grid_.Ny, grid_.Nz}, mpi_comm_, transport);
+      FieldFft plan(kind, {grid_.Nx, grid_.Ny, grid_.Nz}, mpi_comm_,
+                    ExecutionKind::Device, transport);
       real_shape = plan.real_shape();
       spectral_shape = plan.spectral_shape();
       out_low = plan.origin();
@@ -258,7 +259,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       grid_.oy0 = out_low[1];
       grid_.oz0 = out_low[2];
       cuda_guard("CUDA spectral metadata allocation", [&] {
-        cuda_ = std::make_unique<detail::CudaStep>(grid_, std::move(*hooks), kind, std::move(plan));
+        cuda_ = std::make_unique<detail::DeviceStep>(grid_, std::move(*hooks), kind, std::move(plan));
       });
       residency = FieldResidency::Cuda;
       break;
@@ -323,8 +324,8 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       }
       for (const Field<double>& g : grad_) derivs_.grad.push_back(std::cref(g));
       for (const Field<double>& l : lap_) derivs_.lap.push_back(std::cref(l));
-      for (Field<double>& g : grad_) detail::CudaStep::zero(g);
-      for (Field<double>& l : lap_) detail::CudaStep::zero(l);
+      for (Field<double>& g : grad_) detail::DeviceStep::zero(g);
+      for (Field<double>& l : lap_) detail::DeviceStep::zero(l);
     }
     if (any_flux) {
       flux_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
@@ -332,7 +333,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
         for (int c = 0; c < derivs_.dim; ++c)
           flux_.emplace_back("flux_" + std::to_string(b) + "_" + std::to_string(c),
                              nx, ny, nz, residency);
-      for (Field<double>& f : flux_) detail::CudaStep::zero(f);
+      for (Field<double>& f : flux_) detail::DeviceStep::zero(f);
     }
     cuda_->band = ubl_view();
     cuda_->density = nloc_view();
@@ -340,7 +341,7 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     cuda_->lap = derivs_.lap;
     cuda_->flux = flux_view();
     for (int a = 0; a < nf; ++a) {
-      detail::CudaStep::zero(u_[a]);
+      detail::DeviceStep::zero(u_[a]);
       cuda_->state.emplace_back(std::cref(u_[a]));
       cuda_->model.symbols(cuda_->model.parameters.get(), a, cuda_->k2, Lhat_[a], Phat_[a]);
     }
@@ -779,7 +780,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
       apply_dealias(nhat_[a]);
-      detail::CudaStep::multiply(nhat_[a], pa);
+      detail::DeviceStep::multiply(nhat_[a], pa);
       continue;
     }
 #endif
@@ -830,7 +831,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
           // conserves structurally on any grid (audit F02).
           cuda_->copy_filtered(*work_hat_, *work_hat_, dealias_);
           cuda_->multiply_ik_inplace(c, *work_hat_);
-          detail::CudaStep::add(nhat_[a], *work_hat_);
+          detail::DeviceStep::add(nhat_[a], *work_hat_);
           continue;
         }
 #endif
@@ -878,7 +879,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
         const Field<std::complex<double>>& sh = cache_entry->hat[static_cast<std::size_t>(a)];
 #ifdef ALOUETTE_HAVE_GPU
         if (cuda_) {
-          detail::CudaStep::add(nhat_[a], sh);
+          detail::DeviceStep::add(nhat_[a], sh);
           continue;
         }
 #endif
@@ -914,7 +915,7 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
         if (cache_entry != nullptr) {
           cache_entry->hat[static_cast<std::size_t>(a)].copy_from(*work_hat_);
         }
-        detail::CudaStep::add(nhat_[a], *work_hat_);
+        detail::DeviceStep::add(nhat_[a], *work_hat_);
       }
       if (cache_entry != nullptr) {
         cache_entry->populated = true;
@@ -946,7 +947,7 @@ void StabilizedSemiImplicit::inverse_state() {
   }
 }
 
-detail::CudaStep* StabilizedSemiImplicit::cuda_step() noexcept {
+detail::DeviceStep* StabilizedSemiImplicit::cuda_step() noexcept {
   return cuda_.get();
 }
 
@@ -963,7 +964,7 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_) {
     for (int a = 0; a < nf; ++a) {
-      detail::CudaStep::update(uhat_[a], nhat_[a], Lhat_[a], h, S_[a]);
+      detail::DeviceStep::update(uhat_[a], nhat_[a], Lhat_[a], h, S_[a]);
     }
     return;
   }
@@ -1038,7 +1039,7 @@ double StabilizedSemiImplicit::lyapunov() const {
   if (cuda_) {
     cuda_guard("CUDA Lyapunov bulk", [&] {
       cuda_->model.bulk(cuda_->model.parameters.get(), cuda_->state, *lyap_bulk_);
-      const auto [bulk, finite] = detail::CudaStep::sum_finite(*lyap_bulk_);
+      const auto [bulk, finite] = detail::DeviceStep::sum_finite(*lyap_bulk_);
       local_bulk = finite ? bulk : std::numeric_limits<double>::quiet_NaN();
     });
     for (int a = 0; a < n_fields(); ++a) {
@@ -1147,7 +1148,7 @@ StateDiagnostics StabilizedSemiImplicit::state_diagnostics(int a) const {
     const auto& state = field(a);
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
-      const auto local = detail::CudaStep::sum_finite(state);
+      const auto local = detail::DeviceStep::sum_finite(state);
       sum = local.first;
       finite = local.second;
     } else
@@ -1190,7 +1191,7 @@ std::vector<Field<double>> StabilizedSemiImplicit::stage_host_state() const {
       const auto name = "u" + std::to_string(a);
 #ifdef ALOUETTE_HAVE_GPU
       if (cuda_) {
-        detail::CudaStep::check_restart_field(u_[a]);
+        detail::DeviceStep::check_restart_field(u_[a]);
       }
 #endif
       staging.emplace_back(name, lnx(), lny(), lnz());
@@ -1205,7 +1206,7 @@ void StabilizedSemiImplicit::check_restart_target() const {
 #ifdef ALOUETTE_HAVE_GPU
     if (cuda_) {
       for (const auto& f : u_) {
-        detail::CudaStep::check_restart_field(f);
+        detail::DeviceStep::check_restart_field(f);
       }
     }
 #endif

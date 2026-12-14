@@ -1,41 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Tommaso Barani
 /**
- * \file CudaStep.h
- * \brief Internal CUDA operations and spectral metadata for the stabilized step.
+ * \file DeviceStep.h
+ * \brief Internal portable Kokkos device operations and spectral metadata for the stabilized step.
  * \author Tommaso Barani
  */
 #pragma once
 
 #ifdef ALOUETTE_HAVE_GPU
-#include "alouette/fft/CudaFft.h"
+#include "alouette/fft/FieldFft.h"
+#include "../core/ExecSpace.h"
 #include "../models/DeviceThermodynamics.h"
-
-#include <Kokkos_Core.hpp>
 #endif
 
 namespace alouette::detail {
 
 #ifdef ALOUETTE_HAVE_GPU
 /// Owns the device FFT and cached spectral metadata; orchestration stays in the integrator.
-class CudaStep {
+class DeviceStep {
  public:
   using Real = Field<double>;                         ///< Real field.
   using Spectrum = Field<std::complex<double>>;       ///< Native-complex device field.
-  using Mask = Kokkos::View<unsigned char*, Kokkos::CudaSpace>; ///< Cached spectral mask.
+  using Mask = Kokkos::View<unsigned char*, DeviceMem>; ///< Cached spectral mask.
 
   /**
    * \brief Adopt a plan and upload its spectral metadata.
    * \param grid Periodic grid with the plan's global origins.
    * \param hooks Generated device hooks for the selected model.
    * \param kind Requested FFT representation.
-   * \param plan Prepared CUDA FFT.
+   * \param plan Prepared device FieldFft.
    */
-  CudaStep(const SpectralGrid& grid, CudaThermodynamics hooks,
-           FftKind kind, CudaFft&& plan);
+  DeviceStep(const SpectralGrid& grid, DeviceThermodynamics hooks,
+             FftKind kind, FieldFft&& plan);
 
-  const CudaThermodynamics model; ///< Device hooks and POD pack for the selected model.
-  mutable CudaFft fft;            ///< Synchronous plan, also used by const diagnostics.
+  const DeviceThermodynamics model; ///< Device hooks and POD pack for the selected model.
+  mutable FieldFft fft;             ///< Periodic device FFT, also used by const diagnostics.
   const bool hermitian;           ///< True for the half spectrum along x.
   Real k2;                        ///< Local squared wavenumbers, also used to generate symbols.
   Real kx, ky, kz;                ///< Local signed wavenumbers for spectral derivatives.
@@ -167,7 +166,7 @@ class CudaStep {
 };
 #else
 /// Inert implementation type when CUDA capability is not compiled.
-class CudaStep {};
+class DeviceStep {};
 #endif
 
 }  // namespace alouette::detail

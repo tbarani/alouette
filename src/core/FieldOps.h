@@ -98,7 +98,6 @@ class FieldOps {
   friend class ::alouette::homogenization::mechanics::IsotropicLaw;
   friend class ::alouette::homogenization::composite::PhaseFieldMap;
   friend class ::alouette::homogenization::composite::LaminateLaw;
-  friend class CudaStep;
   friend class CudaBoundaryStencil;
   friend class CudaBoundaryConduction;
   friend class CudaFlexibleGmres;

@@ -28,7 +28,7 @@
 
 namespace alouette {
 
-namespace detail { class CudaStep; }
+namespace detail { class DeviceStep; }
 
 /// Collective diagnostics of one real field.
 struct StateDiagnostics {
@@ -659,7 +659,7 @@ class StabilizedSemiImplicit {
    *
    * \return The solver's CUDA helper, or nullptr when executing on Host.
    */
-  detail::CudaStep* cuda_step() noexcept;
+  detail::DeviceStep* cuda_step() noexcept;
   /// Whether the solver is executing on the opt-in CUDA path.
   /// \return True when a CUDA helper exists.
   bool cuda_execution() const noexcept;
@@ -818,7 +818,7 @@ class StabilizedSemiImplicit {
  private:
   void host_lyapunov_sums(double& bulk, double& grad) const;
 
-  std::unique_ptr<detail::CudaStep> cuda_;
+  std::unique_ptr<detail::DeviceStep> cuda_;
   CudaTransport cuda_transport_ = CudaTransport::Staged;
   bool distributed_cuda_ = false;
 
