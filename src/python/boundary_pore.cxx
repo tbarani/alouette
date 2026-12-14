@@ -104,9 +104,10 @@ class PyBoundaryPore {
                  const BoundaryPoreStepParams& params, const std::string& device) {
     require_init("BoundaryPoreSolver");
     same_text(grid, device);
-    check(grid, device == "host" || device == "cuda", "device must be 'host' or 'cuda'");
+    check(grid, device == "host" || device == "device" || device == "cuda",
+          "device must be 'host', 'device', or 'cuda'");
     solver_ = std::make_unique<BoundaryPoreSolver>(grid, model, params,
-        device == "cuda" ? ExecutionKind::Cuda : ExecutionKind::Host);
+        (device == "device" || device == "cuda") ? ExecutionKind::Device : ExecutionKind::Host);
     same_text(grid, boundary_pore_checkpoint_identity(*solver_));
     live_object_inc();
   }

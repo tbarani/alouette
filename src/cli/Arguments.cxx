@@ -83,17 +83,18 @@ double finite_double(const char* flag, const std::string& text) {
 }
 
 alouette::ExecutionKind parse_execution(const std::string& text, const char* flag) {
-  if (text == "cuda") {
-    if (!alouette::cuda_execution_compiled()) {
-      throw std::invalid_argument(std::string(flag) + " cuda requires ALOUETTE_WITH_GPU=ON");
+  if (text == "device" || text == "cuda") {
+    if (!alouette::device_execution_compiled()) {
+      throw std::invalid_argument(std::string(flag) + " " + text +
+                                  " requires ALOUETTE_WITH_GPU=ON");
     }
-    return alouette::ExecutionKind::Cuda;
+    return alouette::ExecutionKind::Device;
   }
   if (text == "host") {
     return alouette::ExecutionKind::Host;
   }
   throw std::invalid_argument("unknown " + std::string(flag) + " value '" + text +
-                              "' (expected host or cuda)");
+                              "' (expected host, device, or cuda)");
 }
 
 alouette::CudaTransport parse_cuda_transport(const std::string& text, const char* flag) {
@@ -113,13 +114,13 @@ bool try_parse_execution_flag(int argc, char** argv, int& index, ExecutionOption
     opts.execution = parse_execution(next_value(argc, argv, index, "--execution"), "--execution");
     return true;
   }
-  if (arg == "--cuda-transport") {
+  if (arg == "--device-transport" || arg == "--cuda-transport") {
     opts.cuda_transport =
-        parse_cuda_transport(next_value(argc, argv, index, "--cuda-transport"), "--cuda-transport");
+        parse_cuda_transport(next_value(argc, argv, index, arg.c_str()), arg.c_str());
     opts.cuda_transport_set = true;
     return true;
   }
-  if (arg == "--cuda-share-device") {
+  if (arg == "--device-share-device" || arg == "--cuda-share-device") {
     opts.cuda_share_device = true;
     return true;
   }

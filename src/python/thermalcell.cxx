@@ -130,7 +130,7 @@ alouette::ExecutionKind parse_device(const std::string& device) {
   if (device.empty() || device == "host") {
     return alouette::ExecutionKind::Host;
   }
-  if (device == "cuda") {
+  if (device == "device" || device == "cuda") {
 #ifdef ALOUETTE_HAVE_GPU
     return alouette::ExecutionKind::Cuda;
 #else

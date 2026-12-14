@@ -109,71 +109,75 @@ PYBIND11_MODULE(alouette, m) {
       "docs/DESIGN_VOXEL_INPUT.md (sec 10).";
 
   m.def(
-      "cuda_available", []() { return alouette::Runtime::cuda_device_count() > 0; },
-      "True when this build has GPU support and at least one CUDA device is "
+      "device_available", []() { return alouette::Runtime::device_count() > 0; },
+      "True when this build has GPU support and at least one GPU device is "
       "visible. Query-only: safe before init() and selects no device.");
 
   m.def(
-      "cuda_capabilities", []() {
-        py::dict result;
-        const int count = alouette::Runtime::cuda_device_count();
-#ifdef ALOUETTE_HAVE_GPU
-        result["compiled"] = true;
-#else
-        result["compiled"] = false;
-#endif
-        result["device_count"] = count;
-        result["configured"] = alouette::Runtime::cuda_configured();
-        if (alouette::Runtime::cuda_configured()) {
-          const auto placement = alouette::Runtime::cuda_placement();
-          py::dict p;
-          p["ordinal"] = placement.ordinal;
-          p["local_rank"] = placement.local_rank;
-          std::string uuid;
-          constexpr char hex[] = "0123456789abcdef";
-          for (unsigned char byte : placement.uuid) {
-            uuid.push_back(hex[byte >> 4]);
-            uuid.push_back(hex[byte & 0xf]);
-          }
-          p["uuid"] = uuid;
-          result["placement"] = p;
-        } else {
-          result["placement"] = py::none();
-        }
-        return result;
-      },
-      "Capability report: compiled-in GPU support, visible device count, and "
-      "the explicit placement when configure_cuda() has run. Query-only.");
+      "cuda_available", []() { return alouette::Runtime::device_count() > 0; },
+      "Compatibility alias for device_available().");
 
-  m.def(
-      "configure_cuda",
-      [](bool allow_shared) {
-        int mpi_up = 0;
-        MPI_Initialized(&mpi_up);
-        if (!mpi_up) {
-          throw std::runtime_error(
-              "alouette.configure_cuda requires MPI to be initialized first "
-              "(e.g. via mpi4py.MPI before alouette.init() installs the backend)");
-        }
-        const auto placement =
-            alouette::Runtime::configure_cuda(world(), allow_shared);
-        py::dict result;
-        result["ordinal"] = placement.ordinal;
-        result["local_rank"] = placement.local_rank;
-        std::string uuid;
-        constexpr char hex[] = "0123456789abcdef";
-        for (unsigned char byte : placement.uuid) {
-          uuid.push_back(hex[byte >> 4]);
-          uuid.push_back(hex[byte & 0xf]);
-        }
-        result["uuid"] = uuid;
-        return result;
-      },
-      py::arg("allow_shared") = false,
-      "Select and verify this rank's CUDA device COLLECTIVELY. Must run after "
-      "MPI is up and before alouette.init(); allow_shared=True permits the "
-      "single-device shared-GPU correctness mode used by the GPU tests. "
-      "Returns this rank's placement dict.");
+  const auto capabilities_fn = []() {
+    py::dict result;
+    const int count = alouette::Runtime::device_count();
+#ifdef ALOUETTE_HAVE_GPU
+    result["compiled"] = true;
+#else
+    result["compiled"] = false;
+#endif
+    result["device_count"] = count;
+    result["configured"] = alouette::Runtime::device_configured();
+    if (alouette::Runtime::device_configured()) {
+      const auto placement = alouette::Runtime::device_placement();
+      py::dict p;
+      p["ordinal"] = placement.ordinal;
+      p["local_rank"] = placement.local_rank;
+      std::string uuid;
+      constexpr char hex[] = "0123456789abcdef";
+      for (unsigned char byte : placement.uuid) {
+        uuid.push_back(hex[byte >> 4]);
+        uuid.push_back(hex[byte & 0xf]);
+      }
+      p["uuid"] = uuid;
+      result["placement"] = p;
+    } else {
+      result["placement"] = py::none();
+    }
+    return result;
+  };
+  m.def("device_capabilities", capabilities_fn,
+        "Capability report: compiled-in GPU support, visible device count, and "
+        "the explicit placement when configure_device() has run. Query-only.");
+  m.def("cuda_capabilities", capabilities_fn,
+        "Compatibility alias for device_capabilities().");
+
+  const auto configure_device_fn = [](bool allow_shared) {
+    int mpi_up = 0;
+    MPI_Initialized(&mpi_up);
+    if (!mpi_up) {
+      throw std::runtime_error(
+          "alouette.configure_device requires MPI to be initialized first "
+          "(e.g. via mpi4py.MPI before alouette.init() installs the backend)");
+    }
+    const auto placement = alouette::Runtime::configure_device(world(), allow_shared);
+    py::dict result;
+    result["ordinal"] = placement.ordinal;
+    result["local_rank"] = placement.local_rank;
+    std::string uuid;
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char byte : placement.uuid) {
+      uuid.push_back(hex[byte >> 4]);
+      uuid.push_back(hex[byte & 0xf]);
+    }
+    result["uuid"] = uuid;
+    return result;
+  };
+  m.def("configure_device", configure_device_fn, py::arg("allow_shared") = false,
+        "Select and verify this rank's GPU device COLLECTIVELY. Must run after "
+        "MPI is up and before alouette.init(); allow_shared=True permits the "
+        "single-device shared-GPU correctness mode used by the GPU tests.");
+  m.def("configure_cuda", configure_device_fn, py::arg("allow_shared") = false,
+        "Compatibility alias for configure_device().");
 
   m.def(
       "init", []() { alouette::Runtime::init(); },

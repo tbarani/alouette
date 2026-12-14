@@ -155,6 +155,16 @@ endif()
 # this does not imply a device-ready solver. cudart is PUBLIC because
 # device code is instantiated in consumer TUs. Host storage/execution is explicit
 # and independent of Kokkos' default device type, in both build configurations.
+if(ALOUETTE_KOKKOS_HAS_CUDA)
+  # Suppress nvcc's sm_<75 deprecation spam on every compile and link when
+  # targeting sm_70 (GV100) via nvcc_wrapper; BUILD_INTERFACE-only so it never
+  # leaks into installed consumer targets.
+  target_compile_options(alouette_core PUBLIC
+    "$<BUILD_INTERFACE:-Wno-deprecated-gpu-targets>")
+  target_link_options(alouette_core PUBLIC
+    "$<BUILD_INTERFACE:-Wno-deprecated-gpu-targets>")
+endif()
+
 if(ALOUETTE_HAVE_GPU)
   target_sources(alouette_core PRIVATE core/DeviceFlexibleGmres.cxx
                                        core/DevicePhysicalRows.cxx

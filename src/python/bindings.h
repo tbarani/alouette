@@ -263,16 +263,16 @@ class PySolver {
     alouette::ExecutionKind execution = alouette::ExecutionKind::Host;
     if (device == "host" || device.empty()) {
       execution = alouette::ExecutionKind::Host;
-    } else if (device == "cuda") {
+    } else if (device == "device" || device == "cuda") {
 #ifdef ALOUETTE_HAVE_GPU
-      execution = alouette::ExecutionKind::Cuda;
+      execution = alouette::ExecutionKind::Device;
 #else
       throw std::invalid_argument(
-          "Solver: device='cuda' requires a build with ALOUETTE_WITH_GPU=ON");
+          "Solver: device='" + device + "' requires a build with ALOUETTE_WITH_GPU=ON");
 #endif
     } else {
       throw std::invalid_argument(
-          "Solver: unknown device '" + device + "' (expected 'host' or 'cuda')");
+          "Solver: unknown device '" + device + "' (expected 'host', 'device', or 'cuda')");
     }
     alouette::CudaTransport cuda_transport = alouette::CudaTransport::Staged;
     if (transport == "staged" || transport.empty()) {

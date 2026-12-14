@@ -205,9 +205,9 @@ def refusal(cli, root, launcher, compiled):
         if not compiled:
             check("requires ALOUETTE_WITH_GPU=ON", [*base, "--execution", "cuda"], hidden)
         else:
-            check("requires a visible CUDA device", [*base, "--execution", "cuda"], hidden)
+            check("requires a visible GPU device", [*base, "--execution", "cuda"], hidden)
             if launcher:
-                check("requires a visible CUDA device", [*base, "--execution", "cuda"], hidden,
+                check("requires a visible GPU device", [*base, "--execution", "cuda"], hidden,
                       [launcher, "-np", "2"])
             unknown = Path(tmp) / "unknown_model.json"
             unknown.write_text(json.dumps({"name": "not_a_declared_model"}))
