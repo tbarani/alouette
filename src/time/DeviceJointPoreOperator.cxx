@@ -17,6 +17,7 @@
 #include "pore_test6_generated.h"
 
 #include <cmath>
+#include <limits>
 #include <mpi.h>
 #include <stdexcept>
 
@@ -271,6 +272,10 @@ struct RmsPair {
 };
 
 std::pair<double, double> extrema(CV a) {
+  if (a.extent(0) == 0) {
+    return {std::numeric_limits<double>::infinity(),
+            -std::numeric_limits<double>::infinity()};
+  }
   Kokkos::MinMaxScalar<double> limits;
   Kokkos::parallel_reduce("CUDA joint extrema", Range(0, a.extent(0)),
       KOKKOS_LAMBDA(Index i, Kokkos::MinMaxScalar<double>& mm) {
@@ -278,6 +283,15 @@ std::pair<double, double> extrema(CV a) {
         if (a(i) > mm.max_val) mm.max_val = a(i);
       }, Kokkos::MinMax<double>(limits));
   return {limits.min_val, limits.max_val};
+}
+
+bool all_finite(CV a) {
+  Index bad = 0;
+  Kokkos::parallel_reduce("CUDA joint finite check", Range(0, a.extent(0)),
+      KOKKOS_LAMBDA(Index i, Index& count) {
+        if (!Kokkos::isfinite(a(i))) ++count;
+      }, bad);
+  return bad == 0;
 }
 
 bool valid_diagonal(CV a) {
@@ -452,13 +466,22 @@ void DeviceJointPoreOperator::linearize(const Field<double>& u) {
   if (!why.empty()) throw std::runtime_error(why);
   if (a.spectral) {
     const auto s = extrema(a.schur), m = extrema(a.m);
+    const bool local_finite =
+        all_finite(a.schur) && all_finite(a.m) &&
+        (a.n == 0 || (std::isfinite(s.first) && std::isfinite(s.second) &&
+                      std::isfinite(m.first) && std::isfinite(m.second)));
+    const auto finite_why = core::collective_failure(
+        local_finite, "CUDA JointTest6: non-finite spectral Schur data",
+        a.grid.communicator());
+    if (!finite_why.empty()) throw std::runtime_error(finite_why);
     const double packed[4] = {s.first, m.first, -s.second, -m.second};
     double reduced[4]{};
     MPI_Allreduce(packed, reduced, 4, MPI_DOUBLE, MPI_MIN, a.comm);
     a.mass_ref = 0.5 * (reduced[0] - reduced[2]);
     a.scale_ref = 0.5 * (reduced[1] - reduced[3]);
-    if (!(a.mass_ref > 0.0 || a.scale_ref > 0.0) ||
-        !std::isfinite(a.mass_ref) || !std::isfinite(a.scale_ref))
+    if (!std::isfinite(a.mass_ref) || !std::isfinite(a.scale_ref) ||
+        a.mass_ref < 0.0 || a.scale_ref < 0.0 ||
+        !(a.mass_ref > 0.0 || a.scale_ref > 0.0))
       throw std::runtime_error("DeviceJointPoreOperator: spectral Schur reference is singular");
   }
   a.linearized = true;

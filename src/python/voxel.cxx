@@ -275,22 +275,25 @@ void bind_voxel(py::module_& m) {
         "reason. Runtime-free: callable after alouette.finalize().");
 
   m.def("read_png_gray", &alouette::voxel::read_png_gray, py::arg("path"),
-        "Read an 8- or 16-bit grayscale PNG as the same VoxelStructure "
-        "read_structure returns. The gray value IS the phase id, directly "
-        "(0..255 for 8-bit, 0..65535 for 16-bit, the uint16 id space): a "
-        "label image stays a label image -- nothing is renumbered, and an "
-        "unmapped gray refuses through the ordinary D2 path "
-        "(fill_local/to_lambda names the id), never a default. The result is "
-        "integral (ids populated), (Nx, Ny, 1) voxels with spacing "
-        "(1, 1, 1) -- pHYs is a display hint and is deliberately not "
-        "inferred -- scalar_name 'Gray8'/'Gray16', and PNG row 0 is grid "
-        "j = 0 (no flip). Only non-interlaced grayscale (PNG color type 0) "
-        "is accepted: color, palette and alpha images, 1/2/4-bit depths, "
-        "Adam7 interlacing, a CRC mismatch, a truncated or corrupt zlib "
-        "stream and a filter byte outside 0..4 all raise RuntimeError "
-        "naming the reason. Serial and MPI-free: any rank may call it, and "
-        "every rank gets the same structure. Runtime-free: callable after "
-        "alouette.finalize().");
+        "Read a grayscale or indexed-palette PNG via libpng as the same "
+        "VoxelStructure read_structure returns. Grayscale (1/2/4/8/16-bit) "
+        "and indexed-palette (1/2/4/8-bit) images -- sequential or Adam7 "
+        "interlaced -- are accepted; sub-byte samples are unpacked without "
+        "scaling (0..1, 0..3, 0..15) and palette images keep raw palette "
+        "indices (0..255). The pixel/index value IS the phase id directly "
+        "(in the uint16 id space): a label image stays a label image -- "
+        "nothing is renumbered, and an unmapped id refuses through the "
+        "ordinary D2 path (fill_local/to_lambda names the id), never a "
+        "default. The result is integral (ids populated), (Nx, Ny, 1) voxels "
+        "with spacing (1, 1, 1) -- pHYs is a display hint and is deliberately "
+        "not inferred -- scalar_name 'Gray1'/'Gray2'/'Gray4'/'Gray8'/'Gray16' "
+        "or 'Palette1'/'Palette2'/'Palette4'/'Palette8', and PNG row 0 is "
+        "grid j = 0 (no flip). RGB, gray+alpha, RGBA, unsupported bit depths, "
+        "zero/invalid extents, corrupt or truncated zlib/chunk data, CRC "
+        "mismatches, trailing bytes after IEND, and oversized files or "
+        "inflated buffers all raise RuntimeError naming the reason. Serial and "
+        "MPI-free: any rank may call it, and every rank gets the same "
+        "structure. Runtime-free: callable after alouette.finalize().");
 }
 
 }  // namespace python

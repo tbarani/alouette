@@ -364,18 +364,32 @@ int phase_field_run_main(int argc, char** argv) {
     int Nx = 64, Ny = 64, Nz = 1;
     double Lx = 2.0 * M_PI, Ly = 2.0 * M_PI, Lz = 1.0;
     std::optional<alouette::SpectralGrid> input_grid;
-    alouette::core::collective_guard(alouette::Runtime::mpi_comm(), "phase_field_run grid", [&] {
-    if (spec.contains("grid")) {
-      const auto& g = spec["grid"];
-      Nx = g.value("Nx", Nx);
-      Ny = g.value("Ny", Ny);
-      Nz = g.value("Nz", Nz);
-      Lx = g.value("Lx", Lx);
-      Ly = g.value("Ly", Ly);
-      Lz = g.value("Lz", Lz);
+    try {
+      alouette::core::collective_guard(alouette::Runtime::mpi_comm(), "phase_field_run grid", [&] {
+      if (spec.contains("grid")) {
+        const auto& g = spec["grid"];
+        if (!g.is_object()) {
+          throw std::invalid_argument("phase_field_run: 'grid' must be a JSON object");
+        }
+        for (const auto& [key, val] : g.items()) {
+          (void)val;
+          if (key != "Nx" && key != "Ny" && key != "Nz" &&
+              key != "Lx" && key != "Ly" && key != "Lz") {
+            throw std::invalid_argument("phase_field_run: unknown key '" + key + "' in grid");
+          }
+        }
+        Nx = g.value("Nx", Nx);
+        Ny = g.value("Ny", Ny);
+        Nz = g.value("Nz", Nz);
+        Lx = g.value("Lx", Lx);
+        Ly = g.value("Ly", Ly);
+        Lz = g.value("Lz", Lz);
+      }
+      input_grid.emplace(Nx, Ny, Nz, Lx, Ly, Lz);
+      });
+    } catch (const std::runtime_error& e) {
+      throw std::invalid_argument(e.what());
     }
-    input_grid.emplace(Nx, Ny, Nz, Lx, Ly, Lz);
-    });
     const auto& grid = *input_grid;
 
     alouette::StabilizedSemiImplicit solver(grid, *model, dt, nullptr, fft_kind, execution, transport);
@@ -575,6 +589,17 @@ int phase_field_run_main(int argc, char** argv) {
   });
 }
 
+bool is_cli_root_rank() noexcept {
+  for (const char* var :
+       {"OMPI_COMM_WORLD_RANK", "PMI_RANK", "PMIX_RANK", "SLURM_PROCID"}) {
+    if (const char* v = std::getenv(var);
+        v != nullptr && std::string_view(v) != "0") {
+      return false;
+    }
+  }
+  return true;
+}
+
 constexpr alouette::cli::Subcommand kSubcommands[] = {
     {"phase_field_run", phase_field_run_main, phase_field_run_help},
     {"fission_gas_run", alouette::cli::fission_gas_run_main,
@@ -595,27 +620,37 @@ constexpr alouette::cli::Subcommand kSubcommands[] = {
  */
 int main(int argc, char** argv) {
   if (argc == 1 || (argc == 2 && alouette::cli::has_help_flag(argc, argv, 1))) {
-    top_level_usage(stdout);
+    if (is_cli_root_rank()) {
+      top_level_usage(stdout);
+    }
     return 0;
   }
   const std::string_view command_name = argc > 1 ? argv[1] : "";
   if (argc == 2 && command_name == "--version") {
-    print_version();
+    if (is_cli_root_rank()) {
+      print_version();
+    }
     return 0;
   }
   const auto* sub = alouette::cli::find_subcommand(kSubcommands, command_name);
   if (sub == nullptr) {
-    std::fprintf(stderr, "unknown or missing command '%s'\n",
-                 std::string(command_name).c_str());
-    top_level_usage(stderr);
+    if (is_cli_root_rank()) {
+      std::fprintf(stderr, "unknown or missing command '%s'\n",
+                   std::string(command_name).c_str());
+      top_level_usage(stderr);
+    }
     return 2;
   }
   if (alouette::cli::has_help_flag(argc, argv, 2)) {
-    sub->print_help();
+    if (is_cli_root_rank()) {
+      sub->print_help();
+    }
     return 0;
   }
   if (argc == 3 && std::string_view(argv[2]) == "--version") {
-    print_version();
+    if (is_cli_root_rank()) {
+      print_version();
+    }
     return 0;
   }
   return sub->run(argc, argv);

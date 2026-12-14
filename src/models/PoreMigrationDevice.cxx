@@ -508,13 +508,13 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           }
           bulk(i) = value;
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
+        FieldAccess::mark_written<DeviceExec>(out);
+        if (failure > 0)
           throw std::runtime_error(
               "CUDA PoreMigration: the bulk density refused a cell (non-finite "
               "value)");
-        FieldAccess::mark_written<DeviceExec>(out);
       },
       nullptr,  // no manufactured source
       [](const void* context, const std::string& name, const ConstFields& state,
@@ -610,13 +610,13 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           }
           destination(i) = value;
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
+        FieldAccess::mark_written<DeviceExec>(out);
+        if (failure > 0)
           throw std::runtime_error(
               "CUDA PoreMigration: the derived field refused a cell (non-finite "
               "state or value, or a non-positive temperature)");
-        FieldAccess::mark_written<DeviceExec>(out);
         return true;
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
@@ -781,13 +781,13 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           outputs.values[1][i] = density_T;
           outputs.values[2][i] = density_rho;
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
+        for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
+        if (failure > 0)
           throw std::runtime_error(
               "CUDA PoreMigration: the density refused a cell (non-finite "
               "state or result, or a non-positive temperature)");
-        for (const auto& field : out) FieldAccess::mark_written<DeviceExec>(field.get());
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
          Fields& J) {
@@ -913,12 +913,8 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
             }
           }
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
-          throw std::runtime_error(
-              "CUDA PoreMigration: the flux refused a cell (non-finite "
-              "state or flux, or a non-positive temperature)");
         // Only rho (and, transient, T) declare has_flux(); the phi slabs keep
         // the zeros the integrator gave them and are never read, exactly as on
         // the Host, so they are left untouched.
@@ -929,6 +925,10 @@ std::optional<CudaThermodynamics> PoreHooks::build(const Model& model) {
           FieldAccess::mark_written<DeviceExec>(
               J[static_cast<std::size_t>(2 * dim + axis)].get());
         }
+        if (failure > 0)
+          throw std::runtime_error(
+              "CUDA PoreMigration: the flux refused a cell (non-finite "
+              "state or flux, or a non-positive temperature)");
       }};
 }
 

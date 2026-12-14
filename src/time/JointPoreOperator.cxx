@@ -17,10 +17,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <mpi.h>
 #include <span>
 #include <stdexcept>
+#include <string>
 
 namespace alouette::time {
 namespace {
@@ -567,14 +569,33 @@ void JointPoreOperator::linearize(const Vec& u) {
     }
   }
   a.face_m_valid = true;
+  a.check(a.diagonal, a.n);
 
   if (a.p.schur_pc == SchurPreconditioner::Spectral) {
-    double smin = a.schur[0], smax = a.schur[0], mmin = a.m[0], mmax = a.m[0];
-    for (std::size_t c = 1; c < a.n; ++c) {
-      smin = std::min(smin, a.schur[c]);
-      smax = std::max(smax, a.schur[c]);
-      mmin = std::min(mmin, a.m[c]);
-      mmax = std::max(mmax, a.m[c]);
+    double smin = std::numeric_limits<double>::infinity();
+    double smax = -std::numeric_limits<double>::infinity();
+    double mmin = std::numeric_limits<double>::infinity();
+    double mmax = -std::numeric_limits<double>::infinity();
+    bool local_finite = (a.schur.size() == a.n && a.m.size() == a.n);
+    if (local_finite) {
+      for (std::size_t c = 0; c < a.n; ++c) {
+        const double sc = a.schur[c];
+        const double mc = a.m[c];
+        if (!std::isfinite(sc) || !std::isfinite(mc)) {
+          local_finite = false;
+          break;
+        }
+        smin = std::min(smin, sc);
+        smax = std::max(smax, sc);
+        mmin = std::min(mmin, mc);
+        mmax = std::max(mmax, mc);
+      }
+    }
+    const std::string finite_why = core::collective_failure(
+        local_finite, "JointPoreOperator: non-finite spectral Schur data",
+        a.g.communicator());
+    if (!finite_why.empty()) {
+      throw std::runtime_error(finite_why);
     }
     const double packed[4] = {smin, mmin, -smax, -mmax};
     double reduced[4] = {0.0, 0.0, 0.0, 0.0};
@@ -582,8 +603,9 @@ void JointPoreOperator::linearize(const Vec& u) {
                   core::to_mpi_comm(a.g.communicator()));
     a.schur_mass_ref = 0.5 * (reduced[0] - reduced[2]);
     a.schur_scale_ref = 0.5 * (reduced[1] - reduced[3]);
-    if (!(a.schur_mass_ref > 0.0 || a.schur_scale_ref > 0.0) ||
-        !std::isfinite(a.schur_mass_ref) || !std::isfinite(a.schur_scale_ref))
+    if (!std::isfinite(a.schur_mass_ref) || !std::isfinite(a.schur_scale_ref) ||
+        !(a.schur_mass_ref >= 0.0 && a.schur_scale_ref >= 0.0 &&
+          (a.schur_mass_ref > 0.0 || a.schur_scale_ref > 0.0)))
       throw std::runtime_error("JointPoreOperator: spectral Schur reference is singular");
   }
 
@@ -594,7 +616,6 @@ void JointPoreOperator::linearize(const Vec& u) {
                  a.cached_psin_buf, a.cached_dv_buf);
   a.cached_psin_valid = true;
   a.cached_dv_valid = true;
-  a.check(a.diagonal, a.n);
   a.linearized = true;
 }
 

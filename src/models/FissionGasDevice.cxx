@@ -449,13 +449,13 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           }
           destination(i) = composite.helmholtz_density;
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
+        FieldAccess::mark_written<DeviceExec>(out);
+        if (failure > 0)
           throw std::runtime_error(
               "CUDA FissionGas: the Helmholtz density refused a cell (Q = 0 "
               "or a non-finite value)");
-        FieldAccess::mark_written<DeviceExec>(out);
       },
       nullptr,  // manufactured source: Host-only, refused at build
       [](const void* context, const std::string& name, const ConstFields& state,
@@ -520,13 +520,13 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           }
           destination(i) = value;
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
+        FieldAccess::mark_written<DeviceExec>(out);
+        if (failure > 0)
           throw std::runtime_error(
               "CUDA FissionGas: the derived field refused a cell (Q = 0 or a "
               "non-finite value)");
-        FieldAccess::mark_written<DeviceExec>(out);
         return true;
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
@@ -575,14 +575,14 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
           outputs.values[n_eta][i] = gas;
           outputs.values[n_eta + 1][i] = vacancy;
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
+        for (std::size_t a = 0; a < rates.size(); ++a)
+          FieldAccess::mark_written<DeviceExec>(rates[a].get());
+        if (failure > 0)
           throw std::runtime_error(
               "CUDA FissionGas: the density refused a cell (Q = 0 or a "
               "non-finite value)");
-        for (std::size_t a = 0; a < rates.size(); ++a)
-          FieldAccess::mark_written<DeviceExec>(rates[a].get());
       },
       [](const void* context, const ConstFields& state, const ConstFields& grad,
          Fields& J) {
@@ -675,12 +675,8 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
             }
           }
         },
-            failure);
+            Kokkos::Max<int>(failure));
         exec.fence();
-        if (failure != 0)
-          throw std::runtime_error(
-              "CUDA FissionGas: the inventory flux refused a cell (Q = 0 or a "
-              "non-finite value)");
         // Only the two inventory fields declare has_flux(); the order
         // parameters' slabs keep the zeros the integrator gave them and are
         // never read, exactly as on the Host, so they are left untouched.
@@ -690,6 +686,10 @@ std::optional<CudaThermodynamics> FissionHooks::build(const Model& model) {
                 J[static_cast<std::size_t>((n_eta + which) * dim + axis)].get());
           }
         }
+        if (failure > 0)
+          throw std::runtime_error(
+              "CUDA FissionGas: the inventory flux refused a cell (Q = 0 or a "
+              "non-finite value)");
       }};
 }
 

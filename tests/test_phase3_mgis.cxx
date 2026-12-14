@@ -34,8 +34,10 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -135,6 +137,44 @@ std::vector<Field<double>> make_zero_components(const std::string& prefix,
     out.push_back(make_const_field(prefix + std::to_string(c), nx, ny, nz, 0.0));
   }
   return out;
+}
+
+/**
+ * \brief Read voxel `point` of scalar external state variable `name` from `state`.
+ * \param state MGIS material state manager (`s0` or `s1`).
+ * \param name  External state variable name.
+ * \param point Linear integration-point index.
+ * \return Stored scalar value at `point`, or NaN if unavailable.
+ */
+double read_esv_at(const mgis::behaviour::MaterialStateManager& state,
+                   const std::string& name, std::size_t point) {
+  using State = mgis::behaviour::MaterialStateManager;
+  const auto it = state.external_state_variables.find(name);
+  if (it == state.external_state_variables.end()) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const auto& holder = it->second;
+  if (const auto* mutable_holder =
+          std::get_if<State::MutableFieldHolder>(&holder)) {
+    if (const auto* scalar = std::get_if<mgis::real>(&mutable_holder->value)) {
+      return static_cast<double>(*scalar);
+    }
+    if (const auto* span =
+            std::get_if<std::span<mgis::real>>(&mutable_holder->value)) {
+      return point < span->size() ? static_cast<double>((*span)[point])
+                                  : std::numeric_limits<double>::quiet_NaN();
+    }
+    if (const auto* values =
+            std::get_if<std::vector<mgis::real>>(&mutable_holder->value)) {
+      return point < values->size() ? static_cast<double>((*values)[point])
+                                    : std::numeric_limits<double>::quiet_NaN();
+    }
+  }
+  if (const auto* span = std::get_if<std::span<const mgis::real>>(&holder)) {
+    return point < span->size() ? static_cast<double>((*span)[point])
+                                : std::numeric_limits<double>::quiet_NaN();
+  }
+  return std::numeric_limits<double>::quiet_NaN();
 }
 
 /**
@@ -548,8 +588,57 @@ int test_finite_strain(const BehaviourPaths& paths) {
     failures += gold::check_abs("p4.nh_fd_tangent81_rel", max_fd_err, 0.0, 1e-6);
   }
 
+  // Verify per-voxel Temperature survives finite-strain stress measure switches.
+  Field<double> per_voxel_T("Temperature", nx, ny, nz);
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        per_voxel_T.host(i, j, k) = 300.0 + 10.0 * static_cast<double>(i) +
+                                    5.0 * static_cast<double>(j) +
+                                    2.0 * static_cast<double>(k);
+      }
+    }
+  }
+  law.set_temperature(per_voxel_T, /*update_s0=*/true);
+
+  auto check_temperature_preserved = [&](const std::string& label) {
+    failures += check(
+        !mgis::behaviour::isExternalStateVariableUniform(law.manager().s0,
+                                                         "Temperature"),
+        label + ": s0 Temperature remains per-voxel");
+    failures += check(
+        !mgis::behaviour::isExternalStateVariableUniform(law.manager().s1,
+                                                         "Temperature"),
+        label + ": s1 Temperature remains per-voxel");
+    double max_err = 0.0;
+    for (int k = 0; k < nz; ++k) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
+          const auto point = static_cast<std::size_t>(i + nx * (j + ny * k));
+          const double expected = per_voxel_T.host(i, j, k);
+          max_err = std::max(
+              max_err,
+              std::abs(read_esv_at(law.manager().s0, "Temperature", point) -
+                       expected));
+          max_err = std::max(
+              max_err,
+              std::abs(read_esv_at(law.manager().s1, "Temperature", point) -
+                       expected));
+        }
+      }
+    }
+    failures += check(max_err < 1e-12,
+                      label + ": s0/s1 per-voxel Temperature values preserved");
+  };
+
   // Test LocalLaw::stress_and_tangent in Cauchy mode vs PK1 refusal
   law.set_finite_strain_options(MgisFiniteStrainStress::PK1);
+  check_temperature_preserved("PK1 switch");
+  auto pk1_stress = make_zero_components("pk1_S", 9, nx, ny, nz);
+  law.stress_finite_strain(F9, pk1_stress);
+  failures += check(std::isfinite(pk1_stress[0].host(0, 0, 0)),
+                    "PK1 stress_finite_strain succeeds after switch");
+
   auto sym_eps = make_zero_components("sym_eps", 6, nx, ny, nz);
   auto sym_sig = make_zero_components("sym_sig", 6, nx, ny, nz);
   failures += expect_refusal("LocalLaw::stress refused in PK1", "Cauchy", [&] {
@@ -557,6 +646,12 @@ int test_finite_strain(const BehaviourPaths& paths) {
   });
 
   law.set_finite_strain_options(MgisFiniteStrainStress::Cauchy);
+  check_temperature_preserved("Cauchy switch");
+  auto cauchy_stress = make_zero_components("cauchy_S", 9, nx, ny, nz);
+  law.stress_finite_strain(F9, cauchy_stress);
+  failures += check(std::isfinite(cauchy_stress[0].host(0, 0, 0)),
+                    "Cauchy stress_finite_strain succeeds after switch");
+
   std::vector<Field<double>> sym_tan;
   law.stress_and_tangent(sym_eps, sym_sig, sym_tan);
   failures += gold::check("p4.nh_locallaw_K0", sym_tan[0].host(0, 0, 0),

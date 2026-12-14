@@ -385,8 +385,33 @@ struct FieldRealTransformImpl final : FieldRealTransform::ImplBase {
 FieldRealTransform::FieldRealTransform(const core::BoundaryGrid& grid, fft::RealBasis bx,
                                        fft::RealBasis by, ExecutionKind execution,
                                        DeviceTransport transport) {
-  if (execution == ExecutionKind::Host && transport != DeviceTransport::Staged) {
-    throw std::invalid_argument("FieldRealTransform: device transport requires Device execution");
+  {
+    const bool transport_ok =
+        !(execution == ExecutionKind::Host && transport != DeviceTransport::Staged);
+    const std::string failure = core::collective_failure(
+        transport_ok, "FieldRealTransform: device transport requires Device execution",
+        grid.communicator());
+    if (!failure.empty()) {
+      throw std::invalid_argument(failure);
+    }
+  }
+  if (grid.size() > 1) {
+    const std::array<int, 6> local_params{
+        grid.nx(), grid.ny(), static_cast<int>(bx), static_cast<int>(by),
+        static_cast<int>(execution), static_cast<int>(transport)};
+    auto root_params = local_params;
+    const int rc = MPI_Bcast(root_params.data(), static_cast<int>(root_params.size()),
+                             MPI_INT, 0, core::to_mpi_comm(grid.communicator()));
+    if (rc != MPI_SUCCESS) {
+      throw std::runtime_error("FieldRealTransform: MPI_Bcast failed");
+    }
+    const std::string failure = core::collective_failure(
+        local_params == root_params,
+        "FieldRealTransform: ranks disagree on grid, basis, execution or transport",
+        grid.communicator());
+    if (!failure.empty()) {
+      throw std::invalid_argument(failure);
+    }
   }
   impl_ = dispatch_exec(execution, [&](auto tag) -> std::unique_ptr<ImplBase> {
     using Exec = typename decltype(tag)::type;

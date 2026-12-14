@@ -307,7 +307,7 @@ add_test(NAME cli.arguments COMMAND test_cli_arguments)
 set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
 add_test(NAME cli.help
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} -c
-    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run'], ['pore_migration_run'], ['boundary_pore_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout for r in outs[1:])"
+    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run'], ['pore_migration_run'], ['boundary_pore_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout or '--execution host|device|cuda' in r.stdout for r in outs[1:])"
     $<TARGET_FILE:alouette>)
 set_tests_properties(cli.help PROPERTIES TIMEOUT 30 LABELS smoke)
 add_test(NAME cli.contract
@@ -2831,6 +2831,32 @@ if(ALOUETTE_MPIRUN)
   set_tests_properties(phase3.thermal_mpi2 phase3.thermal_mpi4 phase3.thermal_mpi8
     PROPERTIES TIMEOUT 300 LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_track_a_regressions test_track_a_regressions.cxx)
+target_link_libraries(test_track_a_regressions PRIVATE alouette_core HDF5::HDF5)
+add_test(NAME track_a.serial COMMAND test_track_a_regressions serial)
+set_tests_properties(track_a.serial PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME track_a.mpi_np2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_track_a_regressions> mpi)
+  set_tests_properties(track_a.mpi_np2 PROPERTIES
+    TIMEOUT 60 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+if(ALOUETTE_HAVE_GPU)
+  add_test(NAME track_a.gpu_serial COMMAND test_track_a_regressions gpu_serial)
+  set_tests_properties(track_a.gpu_serial PROPERTIES
+    TIMEOUT 60 LABELS gpu RESOURCE_LOCK alouette_gpu
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME track_a.gpu_mpi_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_track_a_regressions> gpu_mpi)
+    set_tests_properties(track_a.gpu_mpi_np2 PROPERTIES
+      TIMEOUT 60 LABELS "mpi;gpu" RESOURCE_LOCK alouette_gpu
+      ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  endif()
 endif()
 
 # Ensure every MPI test gets OMP_NUM_THREADS=1 even when using a non-OpenMPI launcher.

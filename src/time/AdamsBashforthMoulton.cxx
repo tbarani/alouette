@@ -15,8 +15,10 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace alouette {
@@ -200,7 +202,7 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
   return payload;
 }
 
-void AdamsBashforthMoulton::restore_checkpoint_history(
+void AdamsBashforthMoulton::stage_checkpoint_history_restore(
     const CheckpointHistoryPayload& payload) {
   const int nf = n_fields();
   const auto expected_shape = local_shape();
@@ -229,6 +231,19 @@ void AdamsBashforthMoulton::restore_checkpoint_history(
           "AdamsBashforthMoulton::restore_checkpoint_history: slot count "
           "mismatch");
     }
+    if (static_cast<int>(hist_.size()) != nf) {
+      throw std::logic_error(
+          "AdamsBashforthMoulton::restore_checkpoint_history: history field "
+          "count mismatch");
+    }
+    for (int a = 0; a < nf; ++a) {
+      if (static_cast<int>(hist_[static_cast<std::size_t>(a)].size()) <
+          payload.hist_len) {
+        throw std::logic_error(
+            "AdamsBashforthMoulton::restore_checkpoint_history: history slot "
+            "capacity mismatch");
+      }
+    }
     for (const Field<double>& slot : payload.real_slots) {
       if (slot.residency() != FieldResidency::Host) {
         throw std::invalid_argument(
@@ -250,45 +265,116 @@ void AdamsBashforthMoulton::restore_checkpoint_history(
   });
 
   if (payload.hist_len == 0) {
-    hist_len_ = 0;
-    last_h_ = -1.0;
+    staged_hist_.clear();
+    staged_hist_len_ = 0;
+    staged_last_h_ = -1.0;
+    has_staged_hist_ = true;
     return;
   }
 
+  std::vector<std::vector<Field<std::complex<double>>>> next_hist(
+      static_cast<std::size_t>(nf));
+  const FieldResidency residency =
+      cuda_execution() ? FieldResidency::Cuda : FieldResidency::Host;
+
+#ifdef ALOUETTE_HAVE_GPU
+  std::unique_ptr<Field<double>> dev_real;
+#endif
+  core::collective_guard(mpi_comm_, "restore_checkpoint_history staging", [&] {
+#ifdef ALOUETTE_HAVE_GPU
+    if (cuda_execution()) {
+      dev_real = std::make_unique<Field<double>>(
+          "abm_hist_restore_dev", lnx(), lny(), lnz(), FieldResidency::Cuda);
+    }
+#endif
+    for (int a = 0; a < nf; ++a) {
+      auto& per_field = next_hist[static_cast<std::size_t>(a)];
+      per_field.reserve(static_cast<std::size_t>(payload.hist_len));
+      for (int s = 0; s < payload.hist_len; ++s) {
+        const auto& shape = hist_[static_cast<std::size_t>(a)]
+                                 [static_cast<std::size_t>(s)]
+                                     .shape3();
+        per_field.emplace_back("abm_hist_staged", shape[0], shape[1], shape[2],
+                               residency);
+      }
+    }
+  });
+
 #ifdef ALOUETTE_HAVE_GPU
   if (cuda_execution()) {
-    Field<double> dev_real("abm_hist_restore_dev", lnx(), lny(), lnz(),
-                           FieldResidency::Cuda);
     for (int s = 0; s < payload.hist_len; ++s) {
       for (int a = 0; a < nf; ++a) {
         const Field<double>& slot =
             payload.real_slots[static_cast<std::size_t>(s) *
                                    static_cast<std::size_t>(nf) +
                                static_cast<std::size_t>(a)];
-        dev_real.copy_from(slot);
-        forward(dev_real,
-                hist_[static_cast<std::size_t>(a)][static_cast<std::size_t>(s)]);
+        core::collective_guard(mpi_comm_, "restore_checkpoint_history upload",
+                               [&] { dev_real->copy_from(slot); });
+        forward(*dev_real,
+                next_hist[static_cast<std::size_t>(a)]
+                         [static_cast<std::size_t>(s)]);
       }
     }
     Kokkos::DefaultExecutionSpace().fence();
-    hist_len_ = payload.hist_len;
-    last_h_ = payload.last_h;
-    return;
-  }
+  } else
 #endif
-
-  for (int s = 0; s < payload.hist_len; ++s) {
-    for (int a = 0; a < nf; ++a) {
-      const Field<double>& slot =
-          payload.real_slots[static_cast<std::size_t>(s) *
-                                 static_cast<std::size_t>(nf) +
-                             static_cast<std::size_t>(a)];
-      forward(slot,
-              hist_[static_cast<std::size_t>(a)][static_cast<std::size_t>(s)]);
+  {
+    for (int s = 0; s < payload.hist_len; ++s) {
+      for (int a = 0; a < nf; ++a) {
+        const Field<double>& slot =
+            payload.real_slots[static_cast<std::size_t>(s) *
+                                   static_cast<std::size_t>(nf) +
+                               static_cast<std::size_t>(a)];
+        forward(slot,
+                next_hist[static_cast<std::size_t>(a)]
+                         [static_cast<std::size_t>(s)]);
+      }
     }
   }
-  hist_len_ = payload.hist_len;
-  last_h_ = payload.last_h;
+
+  staged_hist_ = std::move(next_hist);
+  staged_hist_len_ = payload.hist_len;
+  staged_last_h_ = payload.last_h;
+  has_staged_hist_ = true;
+}
+
+void AdamsBashforthMoulton::commit_staged_checkpoint_history() noexcept {
+  if (!has_staged_hist_) {
+    return;
+  }
+  if (staged_hist_len_ == 0) {
+    hist_len_ = 0;
+    last_h_ = -1.0;
+  } else {
+    const int nf = static_cast<int>(staged_hist_.size());
+    for (int a = 0; a < nf; ++a) {
+      for (int s = 0; s < staged_hist_len_; ++s) {
+        std::swap(hist_[static_cast<std::size_t>(a)]
+                       [static_cast<std::size_t>(s)],
+                  staged_hist_[static_cast<std::size_t>(a)]
+                              [static_cast<std::size_t>(s)]);
+      }
+    }
+    hist_len_ = staged_hist_len_;
+    last_h_ = staged_last_h_;
+  }
+  staged_hist_.clear();
+  staged_hist_len_ = 0;
+  staged_last_h_ = -1.0;
+  has_staged_hist_ = false;
+}
+
+void AdamsBashforthMoulton::discard_staged_checkpoint_history() noexcept {
+  staged_hist_.clear();
+  staged_hist_len_ = 0;
+  staged_last_h_ = -1.0;
+  has_staged_hist_ = false;
+}
+
+void AdamsBashforthMoulton::restore_checkpoint_history(
+    const CheckpointHistoryPayload& payload) {
+  stage_checkpoint_history_restore(payload);
+  commit_staged_checkpoint_history();
 }
 
 void AdamsBashforthMoulton::reset_checkpoint_history() noexcept {

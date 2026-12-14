@@ -503,6 +503,32 @@ class StabilizedSemiImplicit {
    */
   virtual void restore_checkpoint_history(const CheckpointHistoryPayload& payload);
 
+  /**
+   * \brief Validate and stage multistep history slots without mutating live state.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   *
+   * \param payload Host-staged history slots read from a checkpoint.
+   */
+  virtual void stage_checkpoint_history_restore(
+      const CheckpointHistoryPayload& payload) {
+    (void)payload;
+  }
+
+  /**
+   * \brief Commit previously staged multistep history into live state.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void commit_staged_checkpoint_history() noexcept {}
+
+  /**
+   * \brief Discard previously staged multistep history without mutating live state.
+   *
+   * Default implementation is a no-op for single-step integrators.
+   */
+  virtual void discard_staged_checkpoint_history() noexcept {}
+
   /** \brief Collectively describe the current resolved solver configuration.
    * \param driver_json Caller-owned context as a JSON object, isolated from facts.
    * \return Version-one JSON with physics, grid, scheme/filter, FFT, per-rank

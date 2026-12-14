@@ -153,11 +153,14 @@ PYBIND11_MODULE(alouette, m) {
 
   const auto configure_device_fn = [](bool allow_shared) {
     int mpi_up = 0;
+    int mpi_down = 0;
     MPI_Initialized(&mpi_up);
-    if (!mpi_up) {
+    MPI_Finalized(&mpi_down);
+    if (!mpi_up || mpi_down) {
       throw std::runtime_error(
-          "alouette.configure_device requires MPI to be initialized first "
-          "(e.g. via mpi4py.MPI before alouette.init() installs the backend)");
+          "alouette.configure_device requires MPI to be initialized and not "
+          "finalized (e.g. via mpi4py.MPI before alouette.init() installs "
+          "the backend)");
     }
     const auto placement = alouette::Runtime::configure_device(world(), allow_shared);
     py::dict result;

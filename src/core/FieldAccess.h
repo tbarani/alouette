@@ -45,7 +45,7 @@ struct FieldAccess {
 
   /**
    * \brief Obtain a mutable flat complex view in Exec's memory space.
-   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \tparam Exec Execution space (DeviceExec; HostExec throws because Host stores std::complex<double>).
    * \param field    Complex field to access (must match Exec residency).
    * \param preserve When true on Device, upload pending host staging before returning.
    * \return Flat Kokkos::View<Kokkos::complex<double>*> over the field's local elements.

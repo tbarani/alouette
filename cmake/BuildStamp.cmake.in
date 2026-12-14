@@ -26,10 +26,10 @@ endif()
 set(STAMP_REVISION "unknown")
 set(STAMP_GIT_AVAILABLE false)
 set(STAMP_DIRTY false)
-execute_process(COMMAND git -C "@CMAKE_SOURCE_DIR@" rev-parse --verify HEAD
+execute_process(COMMAND git -C "@PROJECT_SOURCE_DIR@" rev-parse --verify HEAD
   RESULT_VARIABLE revision_rc OUTPUT_VARIABLE revision ERROR_QUIET
   OUTPUT_STRIP_TRAILING_WHITESPACE)
-execute_process(COMMAND git -C "@CMAKE_SOURCE_DIR@" status --porcelain --untracked-files=no
+execute_process(COMMAND git -C "@PROJECT_SOURCE_DIR@" status --porcelain --untracked-files=no
   RESULT_VARIABLE status_rc OUTPUT_VARIABLE status ERROR_QUIET
   OUTPUT_STRIP_TRAILING_WHITESPACE)
 if(revision_rc EQUAL 0 AND status_rc EQUAL 0)
@@ -40,5 +40,5 @@ if(revision_rc EQUAL 0 AND status_rc EQUAL 0)
   endif()
 endif()
 file(MAKE_DIRECTORY "@CMAKE_CURRENT_BINARY_DIR@/provenance")
-configure_file("@CMAKE_SOURCE_DIR@/cmake/BuildStamp.h.in"
+configure_file("@PROJECT_SOURCE_DIR@/cmake/BuildStamp.h.in"
   "@CMAKE_CURRENT_BINARY_DIR@/provenance/BuildStamp.h" @ONLY)

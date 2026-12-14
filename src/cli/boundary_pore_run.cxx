@@ -239,9 +239,9 @@ void usage(FILE* stream = stderr) {
                 "          [--line-search-max-backtracks N] [--profile 0|1]\n"
                 "          [--schur-max-iter N] [--schur-rtol r]   (P9 opt-in; defaults 100, 1e-2)\n"
                 "          [--schur-pc jacobi|spectral]           (P9 opt-in; default jacobi)\n"
-                "          [--execution host|cuda]                (default host; CUDA %s, requires joint-test6)\n"
-                "          [--cuda-transport staged|aware]        (CUDA MPI buffers, default staged)\n"
-                "          [--cuda-share-device]                  (allow shared GPUs for correctness tests)\n",
+                "          [--execution host|device|cuda]         (default host; GPU %s, requires joint-test6)\n"
+                "          [--device-transport staged]            (GPU MPI buffers, default staged; alias --cuda-transport)\n"
+                "          [--device-share-device]                (allow shared GPUs for tests; alias --cuda-share-device)\n",
                alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 

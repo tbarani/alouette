@@ -130,6 +130,23 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
+H5Id make_mpio_fapl(MPI_Comm comm, void* opaque_comm) {
+  H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
+  const std::string create_failure = core::collective_failure(
+      fapl.get() >= 0, "HDF5 failed to create file-access property list",
+      opaque_comm);
+  if (!create_failure.empty()) {
+    throw std::runtime_error(create_failure);
+  }
+  const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
+  const std::string mpio_failure = core::collective_failure(
+      rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
+  if (!mpio_failure.empty()) {
+    throw std::runtime_error(mpio_failure);
+  }
+  return fapl;
+}
+
 // ---- malformed-file validation (audit F08) --------------------------------
 //
 // H5Aread() writes the WHOLE attribute into a caller-provided scalar, so the
@@ -543,10 +560,7 @@ void write_checkpoint_impl(const std::string& path, const OutputGrid& grid,
 
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above.
-  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
-            H5Pclose);
-  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-        "enable parallel file access");
+  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
 
   // A09 (the 2026-11-09 audit): never truncate the destination in place. The
   // previous recovery point survives an interrupted save because the new file
@@ -684,10 +698,7 @@ CheckpointHistoryPayload read_abm_history_datasets(
   MPI_Comm comm = as_comm(mpi_comm);
   void* const opaque_comm = core::from_mpi_comm(comm);
 
-  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
-            H5Pclose);
-  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-        "enable parallel file access");
+  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collective_failure(
@@ -841,10 +852,7 @@ CheckpointInfo read_checkpoint(const std::string& path, const OutputGrid& grid,
 
   // H5Pset_fapl_mpio calls MPI_Comm_dup (collective), so it must run only after
   // every rank has passed the preflight guard above.
-  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
-            H5Pclose);
-  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-        "enable parallel file access");
+  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
 
   H5Id file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, fapl.get()), H5Fclose);
   const std::string open_failure = core::collective_failure(
@@ -1134,8 +1142,24 @@ CheckpointInfo load_solver_checkpoint(StabilizedSemiImplicit& solver,
   if (!info.history_reset && info.abm_hist_len > 0) {
     const CheckpointHistoryPayload history = read_abm_history_datasets(
         path, grid, info, shape[0], shape[1], shape[2], opaque_comm);
+    solver.stage_checkpoint_history_restore(history);
+    struct StagedHistoryGuard {
+      StabilizedSemiImplicit& target;
+      bool dismissed{false};
+      explicit StagedHistoryGuard(StabilizedSemiImplicit& s) noexcept
+          : target(s) {}
+      ~StagedHistoryGuard() {
+        if (!dismissed) {
+          target.discard_staged_checkpoint_history();
+        }
+      }
+      StagedHistoryGuard(const StagedHistoryGuard&) = delete;
+      StagedHistoryGuard& operator=(const StagedHistoryGuard&) = delete;
+      void dismiss() noexcept { dismissed = true; }
+    } guard(solver);
     solver.restore_host_state(staging, info.time, path, info, options);
-    solver.restore_checkpoint_history(history);
+    solver.commit_staged_checkpoint_history();
+    guard.dismiss();
   } else {
     solver.restore_host_state(staging, info.time, path, info, options);
   }

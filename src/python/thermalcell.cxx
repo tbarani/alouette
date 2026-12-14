@@ -6,6 +6,7 @@
  *        solver (the last stage of the MEROPE pipeline) on the Python surface.
  * \author Tommaso Barani
  */
+#include "alouette/core/Collective.h"
 #include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
 #include "alouette/core/Runtime.h"
@@ -206,44 +207,9 @@ class PyThermalCell {
                 const std::optional<double>& lambda_ref, bool use_anderson,
                 const std::string& fft, const std::string& device,
                 const std::string& transport)
-      : grid_(std::move(grid)),
-        execution_(parse_device(device)) {
+      : grid_(std::move(grid)) {
     require_init("ThermalCell");
-    const alouette::homogenization::thermal::GreenOperatorKind op = parse_kind(kind);
-    const alouette::homogenization::thermal::FaceRule rule = parse_face_rule(face_rule);
-    const alouette::FftKind fft_kind = parse_fft_kind(fft);
-    const alouette::CudaTransport cuda_transport = parse_transport(transport);
-    if (execution_ == alouette::ExecutionKind::Host &&
-        cuda_transport != alouette::CudaTransport::Staged) {
-      throw std::invalid_argument(
-          "ThermalCell: cuda transport 'aware' requires device='cuda'");
-    }
 
-    // ---- the array contract (the set_field convention) -------------------
-    if (lambda.ndim() != kAxes) {
-      throw std::invalid_argument(
-          "ThermalCell: the lambda argument is " +
-          std::to_string(lambda.ndim()) +
-          "-dimensional; expected exactly 3, shaped (Nz, Ny, Nx). The binding "
-          "takes the GLOBAL conductivity array (what VoxelStructure.to_lambda "
-          "returns), the SAME one on every rank.");
-    }
-    const std::array<int, 3> given = {static_cast<int>(lambda.shape(0)),
-                                      static_cast<int>(lambda.shape(1)),
-                                      static_cast<int>(lambda.shape(2))};
-    const std::array<int, 3> want = {grid_.Nz, grid_.Ny, grid_.Nx};
-    if (given != want) {
-      throw std::invalid_argument(
-          "ThermalCell: lambda shape (" + std::to_string(given[0]) + ", " +
-          std::to_string(given[1]) + ", " + std::to_string(given[2]) +
-          ") does not match the global grid shape (Nz, Ny, Nx) = (" +
-          std::to_string(want[0]) + ", " + std::to_string(want[1]) + ", " +
-          std::to_string(want[2]) +
-          "). The binding requires the SAME global array on every rank; "
-          "refusing to slice a differently shaped one.");
-    }
-
-    // ---- the decomposition contract --------------------------------------
     MPI_Comm comm = alouette::core::to_mpi_comm(alouette::Runtime::mpi_comm());
     int rank = 0;
     int np = 1;
@@ -253,27 +219,80 @@ class PyThermalCell {
     const int split_extent = is_2d ? grid_.Ny : grid_.Nz;
     const char* split_axis_name = is_2d ? "y" : "z";
 
-    if (!is_2d && np > grid_.Nz) {
-      throw std::invalid_argument(
-          "ThermalCell: np=" + std::to_string(np) + " exceeds Nz=" +
-          std::to_string(grid_.Nz) +
-          " on a 3D grid, so the FFT backend would fall back to a two-axis "
-          "(y and z) decomposition, which ThermalCell v1 refuses (its "
-          "face-precompute halo is single-axis: "
-          "docs/DESIGN_M4_HOMOGENIZATION.md section 8, D9). Run with np <= Nz "
-          "or use a grid with at least np z planes.");
+    alouette::homogenization::thermal::GreenOperatorKind op =
+        alouette::homogenization::thermal::GreenOperatorKind::WillotFD;
+    alouette::homogenization::thermal::FaceRule rule =
+        alouette::homogenization::thermal::FaceRule::HarmonicMean;
+    alouette::FftKind fft_kind = alouette::FftKind::R2C;
+    alouette::CudaTransport cuda_transport = alouette::CudaTransport::Staged;
+
+    std::string local_err;
+    try {
+      execution_ = parse_device(device);
+      op = parse_kind(kind);
+      rule = parse_face_rule(face_rule);
+      fft_kind = parse_fft_kind(fft);
+      cuda_transport = parse_transport(transport);
+      if (execution_ == alouette::ExecutionKind::Host &&
+          cuda_transport != alouette::CudaTransport::Staged) {
+        throw std::invalid_argument(
+            "ThermalCell: cuda transport 'aware' requires device='cuda'");
+      }
+
+      // ---- the array contract (the set_field convention) -----------------
+      if (lambda.ndim() != kAxes) {
+        throw std::invalid_argument(
+            "ThermalCell: the lambda argument is " +
+            std::to_string(lambda.ndim()) +
+            "-dimensional; expected exactly 3, shaped (Nz, Ny, Nx). The "
+            "binding takes the GLOBAL conductivity array (what "
+            "VoxelStructure.to_lambda returns), the SAME one on every rank.");
+      }
+      const std::array<int, 3> given = {static_cast<int>(lambda.shape(0)),
+                                        static_cast<int>(lambda.shape(1)),
+                                        static_cast<int>(lambda.shape(2))};
+      const std::array<int, 3> want = {grid_.Nz, grid_.Ny, grid_.Nx};
+      if (given != want) {
+        throw std::invalid_argument(
+            "ThermalCell: lambda shape (" + std::to_string(given[0]) + ", " +
+            std::to_string(given[1]) + ", " + std::to_string(given[2]) +
+            ") does not match the global grid shape (Nz, Ny, Nx) = (" +
+            std::to_string(want[0]) + ", " + std::to_string(want[1]) + ", " +
+            std::to_string(want[2]) +
+            "). The binding requires the SAME global array on every rank; "
+            "refusing to slice a differently shaped one.");
+      }
+
+      // ---- the decomposition contract ------------------------------------
+      if (!is_2d && np > grid_.Nz) {
+        throw std::invalid_argument(
+            "ThermalCell: np=" + std::to_string(np) + " exceeds Nz=" +
+            std::to_string(grid_.Nz) +
+            " on a 3D grid, so the FFT backend would fall back to a two-axis "
+            "(y and z) decomposition, which ThermalCell v1 refuses (its "
+            "face-precompute halo is single-axis: "
+            "docs/DESIGN_M4_HOMOGENIZATION.md section 8, D9). Run with "
+            "np <= Nz or use a grid with at least np z planes.");
+      }
+      if (split_extent % np != 0) {
+        throw std::invalid_argument(
+            "ThermalCell: np=" + std::to_string(np) + " does not divide the " +
+            std::string(split_axis_name) + " extent " +
+            std::to_string(split_extent) +
+            " (a 2D grid splits y, a 3D grid splits z). The binding slices "
+            "the global lambda into uniform blocks along that axis (the m4 "
+            "checks' own layout), so a non-uniform split would not match the "
+            "backend's slab -- the m4 checks refuse it for the same reason. "
+            "Use an np that divides " +
+            std::to_string(split_extent) + ".");
+      }
+    } catch (const std::exception& e) {
+      local_err = e.what();
     }
-    if (split_extent % np != 0) {
-      throw std::invalid_argument(
-          "ThermalCell: np=" + std::to_string(np) + " does not divide the " +
-          std::string(split_axis_name) + " extent " +
-          std::to_string(split_extent) +
-          " (a 2D grid splits y, a 3D grid splits z). The binding slices the "
-          "global lambda into uniform blocks along that axis (the m4 checks' "
-          "own layout), so a non-uniform split would not match the backend's "
-          "slab -- the m4 checks refuse it for the same reason. Use an np that "
-          "divides " +
-          std::to_string(split_extent) + ".");
+    const std::string refusal = alouette::core::collective_failure(
+        local_err.empty(), local_err, alouette::Runtime::mpi_comm());
+    if (!refusal.empty()) {
+      throw std::invalid_argument(refusal);
     }
 
     // ---- slice this rank's slab out of the global array ------------------

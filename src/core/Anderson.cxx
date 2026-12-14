@@ -351,11 +351,9 @@ double Anderson::step(const std::vector<Field<double>*>& iterate,
     validate_operand(iterate, d_, nx_, ny_, nz_, residency_, "iterate");
     validate_operand(g_of_x, d_, nx_, ny_, nz_, residency_, "g_of_x");
     validate_operand(residual, d_, nx_, ny_, nz_, residency_, "residual");
-    if (residency_ == FieldResidency::Device) {
-      for (auto it = iterate.begin(); it != iterate.end(); ++it) {
-        if (std::find(iterate.begin(), it, *it) != it)
-          throw std::invalid_argument("Anderson::step: device iterate components must be distinct");
-      }
+    for (auto it = iterate.begin(); it != iterate.end(); ++it) {
+      if (std::find(iterate.begin(), it, *it) != it)
+        throw std::invalid_argument("Anderson::step: iterate components must be distinct");
     }
     const auto kind = residency_ == FieldResidency::Host ? ExecutionKind::Host
                                                          : ExecutionKind::Device;

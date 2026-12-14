@@ -101,6 +101,23 @@ class H5Id {
   herr_t (*closer_)(hid_t){nullptr};
 };
 
+H5Id make_mpio_fapl(MPI_Comm comm, void* opaque_comm) {
+  H5Id fapl(H5Pcreate(H5P_FILE_ACCESS), H5Pclose);
+  const std::string create_failure = core::collective_failure(
+      fapl.get() >= 0, "HDF5 failed to create file-access property list",
+      opaque_comm);
+  if (!create_failure.empty()) {
+    throw std::runtime_error(create_failure);
+  }
+  const herr_t rc = H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL);
+  const std::string mpio_failure = core::collective_failure(
+      rc >= 0, "HDF5 failed to enable parallel file access", opaque_comm);
+  if (!mpio_failure.empty()) {
+    throw std::runtime_error(mpio_failure);
+  }
+  return fapl;
+}
+
 H5Id slab_memory_space(int lnx, int lny, int lnz) {
   if (lnx <= 0 || lny <= 0 || lnz <= 0) {
     return H5Id(require(H5Screate(H5S_NULL), "create a null dataspace"),
@@ -328,10 +345,7 @@ void write_hdf5_snapshot(const std::string& path, const OutputGrid& grid,
     }
   });
 
-  H5Id fapl(require(H5Pcreate(H5P_FILE_ACCESS), "create a file-access list"),
-            H5Pclose);
-  check(H5Pset_fapl_mpio(fapl.get(), comm, MPI_INFO_NULL),
-        "enable parallel file access");
+  H5Id fapl = make_mpio_fapl(comm, opaque_comm);
 
   const std::string tmp = path + ".tmp";
   H5Id file(H5Fcreate(tmp.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl.get()),

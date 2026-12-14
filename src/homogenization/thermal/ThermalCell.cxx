@@ -475,6 +475,54 @@ void local_host_aniso_current_sums(const std::vector<Field<double>>& kappa,
   }
 }
 
+/**
+ * \brief Verify that all ranks agree on whether lambda_ref is NaN (auto) or explicit.
+ *
+ * \param lambda_ref Caller-supplied reference conductivity (NaN for midpoint auto).
+ * \param comm       MPI communicator shared across ranks.
+ * \throws std::invalid_argument If some ranks pass NaN and others pass an explicit value.
+ */
+void check_lambda_ref_auto_agreement(double lambda_ref, MPI_Comm comm) {
+  const int local_auto = std::isnan(lambda_ref) ? 1 : 0;
+  int min_auto = local_auto;
+  int max_auto = local_auto;
+  MPI_Allreduce(&local_auto, &min_auto, 1, MPI_INT, MPI_MIN, comm);
+  MPI_Allreduce(&local_auto, &max_auto, 1, MPI_INT, MPI_MAX, comm);
+  if (min_auto != max_auto) {
+    throw std::invalid_argument(
+        "ThermalCell: lambda_ref must either be NaN on every rank or an "
+        "explicit value on every rank");
+  }
+}
+
+/**
+ * \brief Collectively validate an explicit reference conductivity and rank agreement.
+ *
+ * \param lambda_ref Explicit (non-NaN) reference conductivity on this rank.
+ * \param mpi_comm   Opaque communicator pointer for collective_failure.
+ * \param comm       MPI communicator for MPI_Bcast.
+ * \return Validated, rank-identical reference conductivity.
+ * \throws std::invalid_argument If non-positive, non-finite, or mismatched across ranks.
+ */
+double validate_explicit_lambda_ref(double lambda_ref, void* mpi_comm,
+                                    MPI_Comm comm) {
+  const std::string refusal = core::collective_failure(
+      lambda_ref > 0.0 && std::isfinite(lambda_ref),
+      "ThermalCell: lambda_ref must be positive and finite", mpi_comm);
+  if (!refusal.empty()) {
+    throw std::invalid_argument(refusal);
+  }
+  double root_ref = lambda_ref;
+  MPI_Bcast(&root_ref, 1, MPI_DOUBLE, 0, comm);
+  const std::string mismatch = core::collective_failure(
+      lambda_ref == root_ref,
+      "ThermalCell: lambda_ref must match on all ranks", mpi_comm);
+  if (!mismatch.empty()) {
+    throw std::invalid_argument(mismatch);
+  }
+  return lambda_ref;
+}
+
 }  // namespace
 
 /**
@@ -569,14 +617,26 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
   // unconditionally: an explicit positive lambda_ref does not make a
   // negative, zero or NaN voxel physical.
   std::string local_bad_lambda;
-  std::array<double, 2> mm{};
+  std::array<double, 2> mm{std::numeric_limits<double>::infinity(),
+                           -std::numeric_limits<double>::infinity()};
 #ifdef ALOUETTE_HAVE_GPU
   if (lambda_voxels.residency() == FieldResidency::Cuda) {
     mm = FieldOps::positive_extrema(lambda_voxels);
     if (!(mm[0] > 0.0)) local_bad_lambda = "ThermalCell: non-physical CUDA conductivity voxel";
   } else
 #endif
+  {
     local_bad_lambda = first_non_physical_voxel(lambda_voxels);
+    if (local_bad_lambda.empty()) {
+      const double* data = lambda_voxels.host_data();
+      const std::size_t n_voxels = lambda_voxels.size();
+      for (std::size_t c = 0; c < n_voxels; ++c) {
+        const double v = data[c];
+        if (v < mm[0]) mm[0] = v;
+        if (v > mm[1]) mm[1] = v;
+      }
+    }
+  }
   const std::string lambda_refusal = core::collective_failure(
       local_bad_lambda.empty(), local_bad_lambda, mpi_comm_);
   if (!lambda_refusal.empty()) {
@@ -593,17 +653,13 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
                        s_low[1], s_low[2]);
 
   // lambda0: the midpoint of the field's extremes (D4, Willot eq. 12) unless
-  // the caller pinned one. Both extents are GLOBAL reductions (in the
-  // core::cell helper): a rank-local midpoint would differ from rank to rank
-  // and the operator would not be one operator anymore.
-  if (lambda_voxels.residency() == FieldResidency::Host) {
-    mm = alouette::core::cell::global_minmax(lambda_voxels, mpi_comm_);
-  } else {
-    double packed[2] = {mm[0], -mm[1]};
-    MPI_Allreduce(MPI_IN_PLACE, packed, 2, MPI_DOUBLE, MPI_MIN, comm);
-    mm[0] = packed[0];
-    mm[1] = -packed[1];
-  }
+  // the caller pinned one. Both extents are GLOBAL reductions so every rank
+  // executes the exact same packed MPI_Allreduce regardless of residency.
+  double packed[2] = {mm[0], -mm[1]};
+  MPI_Allreduce(MPI_IN_PLACE, packed, 2, MPI_DOUBLE, MPI_MIN, comm);
+  mm[0] = packed[0];
+  mm[1] = -packed[1];
+  check_lambda_ref_auto_agreement(lambda_ref, comm);
   if (std::isnan(lambda_ref)) {
     lambda0_ = 0.5 * (mm[0] + mm[1]);
     if (!(lambda0_ > 0.0) || !std::isfinite(lambda0_)) {
@@ -612,11 +668,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
           "and finite; pass an explicit lambda_ref");
     }
   } else {
-    if (!(lambda_ref > 0.0) || !std::isfinite(lambda_ref)) {
-      throw std::invalid_argument(
-          "ThermalCell: lambda_ref must be positive and finite");
-    }
-    lambda0_ = lambda_ref;
+    lambda0_ = validate_explicit_lambda_ref(lambda_ref, mpi_comm_, comm);
   }
 
   green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
@@ -802,16 +854,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     }
   });
 
-  const int local_auto = std::isnan(lambda_ref) ? 1 : 0;
-  int min_auto = local_auto;
-  int max_auto = local_auto;
-  MPI_Allreduce(&local_auto, &min_auto, 1, MPI_INT, MPI_MIN, comm);
-  MPI_Allreduce(&local_auto, &max_auto, 1, MPI_INT, MPI_MAX, comm);
-  if (min_auto != max_auto) {
-    throw std::invalid_argument(
-        "ThermalCell: lambda_ref must either be NaN on every rank or an "
-        "explicit value on every rank");
-  }
+  check_lambda_ref_auto_agreement(lambda_ref, comm);
 
 #ifdef ALOUETTE_HAVE_GPU
   if (residency == FieldResidency::Cuda) {
@@ -861,11 +904,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
             "an explicit lambda_ref");
       }
     } else {
-      if (!(lambda_ref > 0.0) || !std::isfinite(lambda_ref)) {
-        throw std::invalid_argument(
-            "ThermalCell: lambda_ref must be positive and finite");
-      }
-      lambda0_ = lambda_ref;
+      lambda0_ = validate_explicit_lambda_ref(lambda_ref, mpi_comm_, comm);
     }
 
     if (d_ == 2) {
@@ -934,11 +973,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
             "an explicit lambda_ref");
       }
     } else {
-      if (!(lambda_ref > 0.0) || !std::isfinite(lambda_ref)) {
-        throw std::invalid_argument(
-            "ThermalCell: lambda_ref must be positive and finite");
-      }
-      lambda0_ = lambda_ref;
+      lambda0_ = validate_explicit_lambda_ref(lambda_ref, mpi_comm_, comm);
     }
 
     if (d_ == 2) {

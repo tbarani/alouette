@@ -20,11 +20,13 @@
 #include <mpi-ext.h>
 #endif
 
+#include <algorithm>
 #include <complex>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 namespace alouette {
 namespace {
@@ -171,6 +173,7 @@ struct FieldFftImpl final : FieldFft::ImplBase {
   using Backend = typename Traits::Backend;
   using ComplexPtr = typename Traits::ComplexPtr;
 
+  template <class E = Exec, std::enable_if_t<detail::is_device_exec_v<E>, int> = 0>
   static ComplexPtr as_heffte_complex(Kokkos::complex<double>* ptr) noexcept {
     static_assert(sizeof(Kokkos::complex<double>) == sizeof(std::remove_pointer_t<ComplexPtr>));
     return reinterpret_cast<ComplexPtr>(ptr);
@@ -188,14 +191,24 @@ struct FieldFftImpl final : FieldFft::ImplBase {
       }
     });
     preflight("FieldFft scratch allocation", [&] {
-      if (r2c) {
-        real_scratch = detail::RealView<Exec>("field_fft_real_scratch", real.count());
+      const std::size_t workspace_count = r2c ? r2c->size_workspace() : c2c->size_workspace();
+      if constexpr (!detail::is_device_exec_v<Exec>) {
+        if (r2c) {
+          real_scratch = detail::RealView<Exec>("field_fft_real_scratch", real.count());
+        } else {
+          host_inverse_scratch.resize(real.count());
+        }
+        host_spectral_scratch.resize(spectral.count());
+        host_workspace.resize(workspace_count);
       } else {
-        inverse_scratch = detail::ComplexView<Exec>("field_fft_inverse_scratch", real.count());
+        if (r2c) {
+          real_scratch = detail::RealView<Exec>("field_fft_real_scratch", real.count());
+        } else {
+          inverse_scratch = detail::ComplexView<Exec>("field_fft_inverse_scratch", real.count());
+        }
+        spectral_scratch = detail::ComplexView<Exec>("field_fft_spectral_scratch", spectral.count());
+        workspace = detail::ComplexView<Exec>("field_fft_workspace", workspace_count);
       }
-      spectral_scratch = detail::ComplexView<Exec>("field_fft_spectral_scratch", spectral.count());
-      workspace = detail::ComplexView<Exec>(
-          "field_fft_workspace", r2c ? r2c->size_workspace() : c2c->size_workspace());
     });
   }
 
@@ -217,72 +230,126 @@ struct FieldFftImpl final : FieldFft::ImplBase {
   }
 
   std::size_t workspace_bytes() const noexcept override {
-    return real_scratch.size() * sizeof(double) +
-           (spectral_scratch.size() + inverse_scratch.size() + workspace.size()) *
-               sizeof(Kokkos::complex<double>);
+    if constexpr (!detail::is_device_exec_v<Exec>) {
+      return real_scratch.size() * sizeof(double) +
+             (host_spectral_scratch.size() + host_inverse_scratch.size() +
+              host_workspace.size()) *
+                 sizeof(std::complex<double>);
+    } else {
+      return real_scratch.size() * sizeof(double) +
+             (spectral_scratch.size() + inverse_scratch.size() + workspace.size()) *
+                 sizeof(Kokkos::complex<double>);
+    }
   }
 
   void forward(const Field<double>& in, Field<std::complex<double>>& out,
                const std::array<int, 3>& real_shape,
                const std::array<int, 3>& spectral_shape, bool guarded) override {
-    detail::ComplexView<Exec> output;
-    auto prepare = [&] {
-      if (in.shape3() != real_shape || out.shape3() != spectral_shape)
-        throw std::invalid_argument("FieldFft::forward: field shapes do not match plan");
-      detail::FieldAccess::check<Exec>(in);
-      detail::FieldAccess::check<Exec>(out);
-      const detail::ConstRealView<Exec> input = detail::FieldAccess::view<Exec>(in, true);
-      output = detail::FieldAccess::view<Exec>(out, false);
-      if (r2c) {
-        Kokkos::deep_copy(exec, real_scratch, input);
-      } else {
-        embed_real(exec, input, spectral_scratch, in.size());
-      }
-    };
-    if (guarded) preflight("FieldFft forward buffers", prepare);
-    else prepare();
     if constexpr (!detail::is_device_exec_v<Exec>) {
+      auto prepare = [&] {
+        if (in.shape3() != real_shape || out.shape3() != spectral_shape)
+          throw std::invalid_argument("FieldFft::forward: field shapes do not match plan");
+        detail::FieldAccess::check<Exec>(in);
+        detail::FieldAccess::check<Exec>(out);
+        if (r2c) {
+          std::copy_n(in.host_data(), in.size(), real_scratch.data());
+        } else {
+          const double* src = in.host_data();
+          const std::size_t n = in.size();
+          for (std::size_t i = 0; i < n; ++i) {
+            host_spectral_scratch[i] = std::complex<double>(src[i], 0.0);
+          }
+        }
+      };
+      if (guarded) preflight("FieldFft forward buffers", prepare);
+      else prepare();
       exec.fence();
-    }
-    if (r2c) {
-      r2c->forward(real_scratch.data(), as_heffte_complex(output.data()),
-                   as_heffte_complex(workspace.data()));
+      if (r2c) {
+        r2c->forward(real_scratch.data(), out.host_data(), host_workspace.data());
+      } else {
+        c2c->forward(host_spectral_scratch.data(), out.host_data(), host_workspace.data());
+      }
+      detail::FieldAccess::mark_written<Exec>(out);
     } else {
-      c2c->forward(as_heffte_complex(spectral_scratch.data()), as_heffte_complex(output.data()),
-                   as_heffte_complex(workspace.data()));
+      detail::ComplexView<Exec> output;
+      auto prepare = [&] {
+        if (in.shape3() != real_shape || out.shape3() != spectral_shape)
+          throw std::invalid_argument("FieldFft::forward: field shapes do not match plan");
+        detail::FieldAccess::check<Exec>(in);
+        detail::FieldAccess::check<Exec>(out);
+        const detail::ConstRealView<Exec> input = detail::FieldAccess::view<Exec>(in, true);
+        output = detail::FieldAccess::view<Exec>(out, false);
+        if (r2c) {
+          Kokkos::deep_copy(exec, real_scratch, input);
+        } else {
+          embed_real(exec, input, spectral_scratch, in.size());
+        }
+      };
+      if (guarded) preflight("FieldFft forward buffers", prepare);
+      else prepare();
+      if (r2c) {
+        r2c->forward(real_scratch.data(), as_heffte_complex(output.data()),
+                     as_heffte_complex(workspace.data()));
+      } else {
+        c2c->forward(as_heffte_complex(spectral_scratch.data()), as_heffte_complex(output.data()),
+                     as_heffte_complex(workspace.data()));
+      }
+      detail::FieldAccess::mark_written<Exec>(out);
     }
-    detail::FieldAccess::mark_written<Exec>(out);
   }
 
   void inverse(const Field<std::complex<double>>& in, Field<double>& out,
                const std::array<int, 3>& real_shape,
                const std::array<int, 3>& spectral_shape, bool guarded) override {
-    detail::RealView<Exec> output;
-    const auto scratch = spectral_scratch;
-    auto prepare = [&] {
-      if (in.shape3() != spectral_shape || out.shape3() != real_shape)
-        throw std::invalid_argument("FieldFft::inverse: field shapes do not match plan");
-      detail::FieldAccess::check<Exec>(in);
-      detail::FieldAccess::check<Exec>(out);
-      const detail::ConstComplexView<Exec> input = detail::FieldAccess::view<Exec>(in, true);
-      output = detail::FieldAccess::view<Exec>(out, false);
-      Kokkos::deep_copy(exec, scratch, input);
-    };
-    if (guarded) preflight("FieldFft inverse buffers", prepare);
-    else prepare();
     if constexpr (!detail::is_device_exec_v<Exec>) {
+      auto prepare = [&] {
+        if (in.shape3() != spectral_shape || out.shape3() != real_shape)
+          throw std::invalid_argument("FieldFft::inverse: field shapes do not match plan");
+        detail::FieldAccess::check<Exec>(in);
+        detail::FieldAccess::check<Exec>(out);
+        std::copy_n(in.host_data(), in.size(), host_spectral_scratch.data());
+      };
+      if (guarded) preflight("FieldFft inverse buffers", prepare);
+      else prepare();
       exec.fence();
-    }
-    if (r2c) {
-      r2c->backward(as_heffte_complex(scratch.data()), output.data(),
-                    as_heffte_complex(workspace.data()), heffte::scale::full);
+      if (r2c) {
+        r2c->backward(host_spectral_scratch.data(), out.host_data(), host_workspace.data(),
+                      heffte::scale::full);
+      } else {
+        c2c->backward(host_spectral_scratch.data(), host_inverse_scratch.data(),
+                      host_workspace.data(), heffte::scale::full);
+        double* dst = out.host_data();
+        const std::size_t n = out.size();
+        for (std::size_t i = 0; i < n; ++i) {
+          dst[i] = host_inverse_scratch[i].real();
+        }
+      }
+      detail::FieldAccess::mark_written<Exec>(out);
     } else {
-      c2c->backward(as_heffte_complex(scratch.data()),
-                    as_heffte_complex(inverse_scratch.data()),
-                    as_heffte_complex(workspace.data()), heffte::scale::full);
-      extract_real(exec, inverse_scratch, output, out.size());
+      detail::RealView<Exec> output;
+      const auto scratch = spectral_scratch;
+      auto prepare = [&] {
+        if (in.shape3() != spectral_shape || out.shape3() != real_shape)
+          throw std::invalid_argument("FieldFft::inverse: field shapes do not match plan");
+        detail::FieldAccess::check<Exec>(in);
+        detail::FieldAccess::check<Exec>(out);
+        const detail::ConstComplexView<Exec> input = detail::FieldAccess::view<Exec>(in, true);
+        output = detail::FieldAccess::view<Exec>(out, false);
+        Kokkos::deep_copy(exec, scratch, input);
+      };
+      if (guarded) preflight("FieldFft inverse buffers", prepare);
+      else prepare();
+      if (r2c) {
+        r2c->backward(as_heffte_complex(scratch.data()), output.data(),
+                      as_heffte_complex(workspace.data()), heffte::scale::full);
+      } else {
+        c2c->backward(as_heffte_complex(scratch.data()),
+                      as_heffte_complex(inverse_scratch.data()),
+                      as_heffte_complex(workspace.data()), heffte::scale::full);
+        extract_real(exec, inverse_scratch, output, out.size());
+      }
+      detail::FieldAccess::mark_written<Exec>(out);
     }
-    detail::FieldAccess::mark_written<Exec>(out);
   }
 
   Exec exec;
@@ -291,6 +358,7 @@ struct FieldFftImpl final : FieldFft::ImplBase {
   std::optional<heffte::fft3d<Backend>> c2c;
   detail::RealView<Exec> real_scratch;
   detail::ComplexView<Exec> spectral_scratch, inverse_scratch, workspace;
+  std::vector<std::complex<double>> host_spectral_scratch, host_inverse_scratch, host_workspace;
 };
 
 }  // namespace

@@ -225,6 +225,50 @@ expect_refusal "a field declared twice is refused at validation" \
 expect_emission_refusal "a field declared twice is refused at emission" \
                         "$tmp/std_duplicate.json" "declared more than once"
 
+# 4. Unknown symbol in grand-potential interpolation (even when h_alpha + h_beta == 1).
+mk_case "$tmp/interp_typo.json" "(c - ca)**2 / (2*chi)" "(c - cb)**2 / (2*chi)" \
+         "phi**3*(10-15*phi+6*phi**2) + typo" \
+         "1 - phi**3*(10-15*phi+6*phi**2) - typo"
+expect_refusal "an interpolation with an unknown symbol is refused at validation" \
+               "$tmp/interp_typo.json" "not declared fields"
+expect_emission_refusal "an interpolation with an unknown symbol is refused at emission" \
+                        "$tmp/interp_typo.json" "not declared fields"
+
+# 5. Unknown symbol in manufactured source expression.
+cat > "$tmp/std_source_typo.json" <<JSON
+{
+  "name": "probe_standard",
+  "nonconserved": [],
+  "conserved": ["phi"],
+  "parameters": {"kappa": 1.0, "M": 1.0, "S": 2.0},
+  "helmholtz": "(phi**2 - 1)**2 / 4",
+  "gradient_coeff": {"phi": "kappa"},
+  "mobility": {"phi": "M"},
+  "source": {"phi": "sin(x) + bad_var"}
+}
+JSON
+expect_refusal "a source with an unknown symbol is refused at validation" \
+               "$tmp/std_source_typo.json" "not coordinate symbols"
+expect_emission_refusal "a source with an unknown symbol is refused at emission" \
+                        "$tmp/std_source_typo.json" "not coordinate symbols"
+
+# 6. Boolean parameter/coefficient must be refused as non-numeric.
+cat > "$tmp/std_bool_coeff.json" <<JSON
+{
+  "name": "probe_standard",
+  "nonconserved": [],
+  "conserved": ["phi"],
+  "parameters": {"kappa": true, "M": 1.0, "S": 2.0},
+  "helmholtz": "(phi**2 - 1)**2 / 4",
+  "gradient_coeff": {"phi": "kappa"},
+  "mobility": {"phi": "M"}
+}
+JSON
+expect_refusal "a boolean coefficient is refused at validation" \
+               "$tmp/std_bool_coeff.json" "must be numeric, not bool"
+expect_emission_refusal "a boolean coefficient is refused at emission" \
+                        "$tmp/std_bool_coeff.json" "must be numeric, not bool"
+
 echo
 if [ "$fails" -ne 0 ]; then
   echo "FAIL: $fails refusal check(s) did not hold"

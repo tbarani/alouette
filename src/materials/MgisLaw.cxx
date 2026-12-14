@@ -270,15 +270,16 @@ MgisLaw::MgisLaw(int nx, int ny, int nz, const std::string& library_path,
       library_path_(library_path),
       behaviour_name_(behaviour_name),
       material_properties_(material_properties),
-      behaviour_(detail::load_behaviour_or_throw(
-          library_path_, behaviour_name_, hypothesis_, finite_strain_stress_,
-          "MgisLaw")),
+      behaviour_(std::make_unique<mgis::behaviour::Behaviour>(
+          detail::load_behaviour_or_throw(
+              library_path_, behaviour_name_, hypothesis_,
+              finite_strain_stress_, "MgisLaw"))),
       manager_(std::make_unique<mgis::behaviour::MaterialDataManager>(
-          behaviour_, static_cast<mgis::size_type>(
-                          static_cast<std::size_t>(nx_) *
-                          static_cast<std::size_t>(ny_) *
-                          static_cast<std::size_t>(nz_)))) {
-  check_behaviour_supported(behaviour_);
+          *behaviour_, static_cast<mgis::size_type>(
+                           static_cast<std::size_t>(nx_) *
+                           static_cast<std::size_t>(ny_) *
+                           static_cast<std::size_t>(nz_)))) {
+  check_behaviour_supported(*behaviour_);
   if (!detail::is_physical_time_step(dt_)) {
     throw std::runtime_error("MgisLaw: non-physical time step " +
                              std::to_string(dt_) +
@@ -288,9 +289,9 @@ MgisLaw::MgisLaw(int nx, int ny, int nz, const std::string& library_path,
     throw std::invalid_argument("MgisLaw: non-finite temperature " +
                                 std::to_string(temperature_));
   }
-  detail::write_material_properties(manager_->s1, behaviour_, nx_, ny_, nz_,
+  detail::write_material_properties(manager_->s1, *behaviour_, nx_, ny_, nz_,
                                     material_properties_, nullptr, "MgisLaw");
-  write_temperature_initial(manager_->s1, behaviour_, temperature_);
+  write_temperature_initial(manager_->s1, *behaviour_, temperature_);
   // Seed s0 from s1: material properties and Temperature must exist at s0 too.
   mgis::behaviour::update(*manager_);
 }
@@ -304,7 +305,10 @@ void MgisLaw::set_time_step(double dt) {
   dt_ = dt;
 }
 
-void MgisLaw::commit() { mgis::behaviour::update(*manager_); }
+void MgisLaw::commit() {
+  mgis::behaviour::update(*manager_);
+  esv_s0_ = esv_s1_;
+}
 
 void MgisLaw::set_temperature(double temperature, bool update_s0) {
   if (!std::isfinite(temperature)) {
@@ -322,7 +326,7 @@ void MgisLaw::set_temperature(const Field<double>& temperature,
 
 void MgisLaw::set_external_state_variable(const std::string& name, double value,
                                           bool update_s0) {
-  detail::validate_scalar_esv(behaviour_, name,
+  detail::validate_scalar_esv(*behaviour_, name,
                               "MgisLaw::set_external_state_variable");
   if (!std::isfinite(value)) {
     throw std::invalid_argument(
@@ -336,12 +340,19 @@ void MgisLaw::set_external_state_variable(const std::string& name, double value,
     mgis::behaviour::setExternalStateVariable(
         manager_->s0, name, val, mgis::behaviour::MaterialStateManager::UPDATE);
   }
+  EsvEntry entry;
+  entry.is_field = false;
+  entry.scalar = value;
+  esv_s1_[name] = entry;
+  if (update_s0) {
+    esv_s0_[name] = std::move(entry);
+  }
 }
 
 void MgisLaw::set_external_state_variable(const std::string& name,
                                           const Field<double>& field,
                                           bool update_s0) {
-  detail::validate_scalar_esv(behaviour_, name,
+  detail::validate_scalar_esv(*behaviour_, name,
                               "MgisLaw::set_external_state_variable");
   detail::require_host_slab_shape(field, nx_, ny_, nz_,
                                   "external state variable '" + name + "'",
@@ -373,12 +384,19 @@ void MgisLaw::set_external_state_variable(const std::string& name,
         mgis::behaviour::MaterialStateManager::LOCAL_STORAGE,
         mgis::behaviour::MaterialStateManager::UPDATE);
   }
+  EsvEntry entry;
+  entry.is_field = true;
+  entry.values = std::move(values);
+  if (update_s0) {
+    esv_s0_[name] = entry;
+  }
+  esv_s1_[name] = std::move(entry);
 }
 
 std::vector<std::string> MgisLaw::internal_state_variable_names() const {
   std::vector<std::string> names;
-  names.reserve(behaviour_.isvs.size());
-  for (const auto& isv : behaviour_.isvs) {
+  names.reserve(behaviour_->isvs.size());
+  for (const auto& isv : behaviour_->isvs) {
     names.push_back(isv.name);
   }
   return names;
@@ -387,7 +405,7 @@ std::vector<std::string> MgisLaw::internal_state_variable_names() const {
 int MgisLaw::internal_state_variable_components(
     const std::string& name) const {
   const auto [offset, ncomp] = detail::resolve_isv(
-      behaviour_, hypothesis_, name, -1,
+      *behaviour_, hypothesis_, name, -1,
       "MgisLaw::internal_state_variable_components");
   (void)offset;
   return ncomp;
@@ -397,7 +415,7 @@ Field<double> MgisLaw::internal_state_variable(const std::string& name,
                                                int component,
                                                bool committed) const {
   const auto [offset, ncomp] =
-      detail::resolve_isv(behaviour_, hypothesis_, name, component,
+      detail::resolve_isv(*behaviour_, hypothesis_, name, component,
                           "MgisLaw::internal_state_variable");
   (void)ncomp;
   const auto& state = committed ? manager_->s0 : manager_->s1;
@@ -421,7 +439,7 @@ void MgisLaw::set_internal_state_variable(const std::string& name,
                                           const Field<double>& field,
                                           int component, bool also_commit_s0) {
   const auto [offset, ncomp] =
-      detail::resolve_isv(behaviour_, hypothesis_, name, component,
+      detail::resolve_isv(*behaviour_, hypothesis_, name, component,
                           "MgisLaw::set_internal_state_variable");
   (void)ncomp;
   detail::require_host_slab_shape(field, nx_, ny_, nz_,
@@ -507,7 +525,7 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
   write_int_attr(file.get(), "ny", grid.Ny);
   write_int_attr(file.get(), "nz", grid.Nz);
   write_double_attr(file.get(), "dt", dt_);
-  write_string_attr(file.get(), "behaviour_name", behaviour_.behaviour);
+  write_string_attr(file.get(), "behaviour_name", behaviour_->behaviour);
   write_string_attr(file.get(), "hypothesis",
                     mgis::behaviour::toString(hypothesis_));
   write_int_attr(file.get(), "is_finite_strain",
@@ -518,10 +536,10 @@ void MgisLaw::save_state(const std::string& path, const SpectralGrid& grid,
   write_int_attr(file.get(), "n_thermodynamic_forces", n_force);
   write_int_attr(file.get(), "n_isvs", n_isv);
   write_int_attr(file.get(), "n_isv_vars",
-                 static_cast<int>(behaviour_.isvs.size()));
-  for (std::size_t i = 0; i < behaviour_.isvs.size(); ++i) {
+                 static_cast<int>(behaviour_->isvs.size()));
+  for (std::size_t i = 0; i < behaviour_->isvs.size(); ++i) {
     write_string_attr(file.get(), ("isv_var_" + std::to_string(i)).c_str(),
-                      behaviour_.isvs[i].name);
+                      behaviour_->isvs[i].name);
   }
 
   const hsize_t gdims[3] = {static_cast<hsize_t>(grid.Nz),
@@ -691,9 +709,9 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
       throw std::runtime_error("MgisLaw::load_state: invalid dt in file");
     }
     const std::string fbeh = read_string_attr(file.get(), "behaviour_name");
-    if (fbeh != behaviour_.behaviour) {
+    if (fbeh != behaviour_->behaviour) {
       throw std::runtime_error("MgisLaw::load_state: behaviour mismatch (file '" +
-                               fbeh + "', law '" + behaviour_.behaviour + "')");
+                               fbeh + "', law '" + behaviour_->behaviour + "')");
     }
     const std::string fhyp = read_string_attr(file.get(), "hypothesis");
     const std::string expected_hyp = mgis::behaviour::toString(hypothesis_);
@@ -730,13 +748,13 @@ void MgisLaw::load_state(const std::string& path, const SpectralGrid& grid,
           "MgisLaw::load_state: state stride mismatch with loaded behaviour");
     }
     const int n_isv_vars = read_int_attr(file.get(), "n_isv_vars");
-    if (n_isv_vars != static_cast<int>(behaviour_.isvs.size())) {
+    if (n_isv_vars != static_cast<int>(behaviour_->isvs.size())) {
       throw std::runtime_error("MgisLaw::load_state: ISV variable count mismatch");
     }
     for (int i = 0; i < n_isv_vars; ++i) {
       const std::string fname =
           read_string_attr(file.get(), ("isv_var_" + std::to_string(i)).c_str());
-      if (fname != behaviour_.isvs[static_cast<std::size_t>(i)].name) {
+      if (fname != behaviour_->isvs[static_cast<std::size_t>(i)].name) {
         throw std::runtime_error("MgisLaw::load_state: ISV name mismatch at " +
                                  std::to_string(i));
       }
@@ -932,7 +950,7 @@ std::vector<Field<double>> MgisLaw::euler_bunge_to_rotation(
 }
 
 bool MgisLaw::is_finite_strain() const noexcept {
-  return behaviour_.btype ==
+  return behaviour_->btype ==
          mgis::behaviour::Behaviour::STANDARDFINITESTRAINBEHAVIOUR;
 }
 
@@ -941,32 +959,51 @@ void MgisLaw::set_finite_strain_options(
   if (!is_finite_strain()) {
     throw std::logic_error(
         "MgisLaw::set_finite_strain_options: behaviour '" +
-        behaviour_.behaviour + "' is not a finite-strain behaviour");
+        behaviour_->behaviour + "' is not a finite-strain behaviour");
   }
   if (stress_measure == finite_strain_stress_) {
     return;
   }
-  auto new_behaviour = detail::load_behaviour_or_throw(
-      library_path_, behaviour_name_, hypothesis_, stress_measure,
-      "MgisLaw::set_finite_strain_options");
+  auto new_behaviour = std::make_unique<mgis::behaviour::Behaviour>(
+      detail::load_behaviour_or_throw(library_path_, behaviour_name_,
+                                      hypothesis_, stress_measure,
+                                      "MgisLaw::set_finite_strain_options"));
   const mgis::size_type npoints = static_cast<mgis::size_type>(
       static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_) *
       static_cast<std::size_t>(nz_));
-  // MaterialDataManager stores `const Behaviour& b`: move `new_behaviour` into
-  // `this->behaviour_` BEFORE constructing the manager so `manager_->b` binds
-  // to the long-lived member rather than a stack temporary.
-  manager_.reset();
-  behaviour_ = std::move(new_behaviour);
-  auto new_manager =
-      std::make_unique<mgis::behaviour::MaterialDataManager>(behaviour_, npoints);
-  detail::write_material_properties(new_manager->s1, behaviour_, nx_, ny_, nz_,
-                                    material_properties_, nullptr,
+  // Allocate Behaviour on the heap so MaterialDataManager's `const Behaviour&`
+  // binding remains stable, and perform every fallible step before committing.
+  auto new_manager = std::make_unique<mgis::behaviour::MaterialDataManager>(
+      *new_behaviour, npoints);
+  detail::write_material_properties(new_manager->s1, *new_behaviour, nx_, ny_,
+                                    nz_, material_properties_, nullptr,
                                     "MgisLaw::set_finite_strain_options");
-  write_temperature_initial(new_manager->s1, behaviour_, temperature_);
+  write_temperature_initial(new_manager->s1, *new_behaviour, temperature_);
   mgis::behaviour::update(*new_manager);
 
-  finite_strain_stress_ = stress_measure;
+  auto replay_esvs = [](mgis::behaviour::MaterialStateManager& state,
+                        std::map<std::string, EsvEntry>& cache) {
+    for (auto& [esv_name, entry] : cache) {
+      if (entry.is_field) {
+        mgis::behaviour::setExternalStateVariable(
+            state, esv_name, std::span<mgis::real>(entry.values),
+            mgis::behaviour::MaterialStateManager::LOCAL_STORAGE,
+            mgis::behaviour::MaterialStateManager::UPDATE);
+      } else {
+        mgis::behaviour::setExternalStateVariable(
+            state, esv_name, static_cast<mgis::real>(entry.scalar),
+            mgis::behaviour::MaterialStateManager::UPDATE);
+      }
+    }
+  };
+  replay_esvs(new_manager->s1, esv_s1_);
+  replay_esvs(new_manager->s0, esv_s0_);
+
+  // Commit in destruction-safe order: old manager_ destroys while old
+  // behaviour_ is still alive, then old behaviour_ is destroyed.
   manager_ = std::move(new_manager);
+  behaviour_ = std::move(new_behaviour);
+  finite_strain_stress_ = stress_measure;
 }
 
 void MgisLaw::stress(const std::vector<Field<double>>& strain,
@@ -987,7 +1024,7 @@ void MgisLaw::stress(const std::vector<Field<double>>& strain,
   if (is_finite_strain()) {
     pack_sym_as_finite_gradients(strain);
     detail::integrate_from_s0(
-        *manager_, behaviour_,
+        *manager_, *behaviour_,
         mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
         "MgisLaw::stress");
     unpack_finite_cauchy_as_sym(sigma);
@@ -995,7 +1032,7 @@ void MgisLaw::stress(const std::vector<Field<double>>& strain,
   }
   pack_gradients(strain);
   detail::integrate_from_s0(
-      *manager_, behaviour_,
+      *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
       "MgisLaw::stress");
   unpack_forces(sigma);
@@ -1020,7 +1057,7 @@ void MgisLaw::stress_and_tangent(const std::vector<Field<double>>& strain,
   if (is_finite_strain()) {
     pack_sym_as_finite_gradients(strain);
     detail::integrate_from_s0(
-        *manager_, behaviour_,
+        *manager_, *behaviour_,
         mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
         dt_, "MgisLaw::stress_and_tangent");
     unpack_finite_cauchy_tangent_as_sym(sigma, tangent);
@@ -1028,7 +1065,7 @@ void MgisLaw::stress_and_tangent(const std::vector<Field<double>>& strain,
   }
   pack_gradients(strain);
   detail::integrate_from_s0(
-      *manager_, behaviour_,
+      *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
       dt_, "MgisLaw::stress_and_tangent");
   unpack_forces_and_tangent(sigma, tangent);
@@ -1038,7 +1075,7 @@ void MgisLaw::stress_finite_strain(const std::vector<Field<double>>& F9,
                                    std::vector<Field<double>>& stress9) {
   if (!is_finite_strain()) {
     throw std::logic_error(
-        "MgisLaw::stress_finite_strain: behaviour '" + behaviour_.behaviour +
+        "MgisLaw::stress_finite_strain: behaviour '" + behaviour_->behaviour +
         "' is not a finite-strain behaviour");
   }
   detail::require_component_buffers(
@@ -1049,7 +1086,7 @@ void MgisLaw::stress_finite_strain(const std::vector<Field<double>>& F9,
                                     "MgisLaw::stress_finite_strain");
   pack_finite_gradients(F9);
   detail::integrate_from_s0(
-      *manager_, behaviour_,
+      *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_NO_TANGENT_OPERATOR, dt_,
       "MgisLaw::stress_finite_strain");
   unpack_finite_forces(stress9);
@@ -1061,7 +1098,7 @@ void MgisLaw::stress_and_tangent_finite_strain(
   if (!is_finite_strain()) {
     throw std::logic_error(
         "MgisLaw::stress_and_tangent_finite_strain: behaviour '" +
-        behaviour_.behaviour + "' is not a finite-strain behaviour");
+        behaviour_->behaviour + "' is not a finite-strain behaviour");
   }
   detail::require_component_buffers(
       F9, stress9, detail::kTensorComponentCount, detail::kTensorComponentCount,
@@ -1072,7 +1109,7 @@ void MgisLaw::stress_and_tangent_finite_strain(
       "MgisLaw::stress_and_tangent_finite_strain");
   pack_finite_gradients(F9);
   detail::integrate_from_s0(
-      *manager_, behaviour_,
+      *manager_, *behaviour_,
       mgis::behaviour::IntegrationType::INTEGRATION_CONSISTENT_TANGENT_OPERATOR,
       dt_, "MgisLaw::stress_and_tangent_finite_strain");
   unpack_finite_forces_and_tangent(F9, stress9, tangent81);

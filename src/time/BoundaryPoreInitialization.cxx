@@ -8,13 +8,16 @@
 #include "alouette/time/BoundaryPoreInitialization.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/MpiComm.h"
 #include "alouette/time/BoundaryPoreSolver.h"
 #ifdef ALOUETTE_HAVE_GPU
 #include "DeviceBoundaryPore.h"
 #endif
 
 #include <cmath>
+#include <mpi.h>
 #include <stdexcept>
+#include <string>
 
 namespace alouette::time {
 
@@ -24,13 +27,53 @@ std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
   const auto& grid = solver.grid();
   const auto& model = solver.model();
   const auto& step = solver.step_params();
-  if (initial.mode != BoundaryPoreInitialization::Analytic)
-    throw std::invalid_argument("test5-precalc is unavailable pending the W01 reference fixture");
-  if (initial.prepare_heat && step.scheme != BoundaryPoreScheme::JointTest6)
-    throw std::invalid_argument("--prepare-heat requires joint-test6");
-  if (!(initial.radius > 0.0) || !std::isfinite(initial.radius) ||
-      !std::isfinite(initial.center_x) || !std::isfinite(initial.center_y))
-    throw std::invalid_argument("initial pore geometry must be finite with positive radius");
+  std::string local_error;
+  try {
+    if (initial.mode != BoundaryPoreInitialization::Analytic)
+      throw std::invalid_argument("test5-precalc is unavailable pending the W01 reference fixture");
+    if (initial.prepare_heat && step.scheme != BoundaryPoreScheme::JointTest6)
+      throw std::invalid_argument("--prepare-heat requires joint-test6");
+    if (!(initial.radius > 0.0) || !std::isfinite(initial.radius) ||
+        !std::isfinite(initial.center_x) || !std::isfinite(initial.center_y) ||
+        !std::isfinite(initial.temperature) || !std::isfinite(initial.gradient))
+      throw std::invalid_argument(
+          "initial pore geometry and thermal profile must be finite with positive radius");
+  } catch (const std::exception& e) {
+    local_error = e.what();
+  }
+  const std::string refusal =
+      core::collective_failure(local_error.empty(), local_error, grid.communicator());
+  if (!refusal.empty()) {
+    throw std::invalid_argument(refusal);
+  }
+  if (grid.size() > 1) {
+    const double local_params[7] = {
+        static_cast<double>(initial.mode),
+        initial.prepare_heat ? 1.0 : 0.0,
+        initial.radius,
+        initial.center_x,
+        initial.center_y,
+        initial.temperature,
+        initial.gradient};
+    double root_params[7] = {local_params[0], local_params[1], local_params[2],
+                             local_params[3], local_params[4], local_params[5],
+                             local_params[6]};
+    MPI_Bcast(root_params, 7, MPI_DOUBLE, 0,
+              core::to_mpi_comm(grid.communicator()));
+    bool same = true;
+    for (int i = 0; i < 7; ++i) {
+      if (local_params[i] != root_params[i]) {
+        same = false;
+        break;
+      }
+    }
+    const std::string mismatch = core::collective_failure(
+        same, "initialize_boundary_pore: initial conditions must match on all ranks",
+        grid.communicator());
+    if (!mismatch.empty()) {
+      throw std::invalid_argument(mismatch);
+    }
+  }
 
   Field<double> phi("phi", grid.nx(), grid.local_ny());
   Field<double> temperature("T", grid.nx(), grid.local_ny());

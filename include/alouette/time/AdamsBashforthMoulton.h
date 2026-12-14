@@ -184,6 +184,30 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
    */
   void restore_checkpoint_history(const CheckpointHistoryPayload& payload) override;
 
+  /**
+   * \brief Validate and forward-transform checkpoint history into staging buffers.
+   *
+   * Live `hist_`, `hist_len_`, and `last_h_` remain untouched until
+   * `commit_staged_checkpoint_history()` is called.
+   *
+   * \param payload Host-staged history slots read from a checkpoint.
+   * \throws std::invalid_argument If `hist_len`, `last_h`, slot count, residency,
+   *         or field shapes are invalid.
+   * \throws std::runtime_error If any staged slot contains non-finite values.
+   */
+  void stage_checkpoint_history_restore(
+      const CheckpointHistoryPayload& payload) override;
+
+  /**
+   * \brief Swap previously staged multistep history into live `hist_`.
+   */
+  void commit_staged_checkpoint_history() noexcept override;
+
+  /**
+   * \brief Release any staged multistep history without modifying live state.
+   */
+  void discard_staged_checkpoint_history() noexcept override;
+
  protected:
   /** \brief Drop history only after a successful explicitly permitted restart. */
   void reset_checkpoint_history() noexcept override;
@@ -238,6 +262,15 @@ class AdamsBashforthMoulton : public StabilizedSemiImplicit {
 
   /// The h of the previous update; a change resets the predictor to AB1.
   double last_h_{-1.0};
+
+  /// Staged spectral history slots prepared before transactional commit.
+  std::vector<std::vector<Field<std::complex<double>>>> staged_hist_;
+  /// Number of valid staged history slots per field.
+  int staged_hist_len_{0};
+  /// Substep size associated with `staged_hist_`.
+  double staged_last_h_{-1.0};
+  /// True when a checkpoint history payload has been staged for commit.
+  bool has_staged_hist_{false};
 };
 
 }  // namespace alouette

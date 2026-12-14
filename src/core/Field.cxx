@@ -269,9 +269,8 @@ template <>
 detail::ComplexView<detail::HostExec> detail::FieldAccess::view<detail::HostExec>(
     const Field<std::complex<double>>& field, bool /*preserve*/) {
   field.check_host_accessible();
-  static_assert(sizeof(std::complex<double>) == sizeof(Kokkos::complex<double>));
-  return ComplexView<HostExec>(
-      reinterpret_cast<Kokkos::complex<double>*>(field.impl_->ptr), field.size());
+  throw std::logic_error(
+      "FieldAccess::view<HostExec>(Field<std::complex<double>>): unsupported on Host; use host_data()");
 }
 
 template <>
@@ -294,6 +293,7 @@ void detail::FieldAccess::check<detail::DeviceExec>(const Field<std::complex<dou
 template <>
 detail::RealView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
     const Field<double>& field, bool preserve) {
+  field.require_cuda_staging();
   auto& storage = field.impl_->device_storage<double>();
   if (preserve) storage.ensure_device();
   return storage.device;
@@ -302,6 +302,7 @@ detail::RealView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExe
 template <>
 detail::ComplexView<detail::DeviceExec> detail::FieldAccess::view<detail::DeviceExec>(
     const Field<std::complex<double>>& field, bool preserve) {
+  field.require_cuda_staging();
   auto& storage = field.impl_->device_storage<std::complex<double>>();
   if (preserve) storage.ensure_device();
   return storage.device;

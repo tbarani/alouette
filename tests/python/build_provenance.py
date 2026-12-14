@@ -22,7 +22,7 @@ def main():
         "CMAKE_VERSION": "test-cmake",
         "Kokkos_VERSION": "", "Heffte_VERSION": "", "HDF5_VERSION": "",
         "ALOUETTE_WITH_MGIS": "OFF", "ALOUETTE_BUILD_PYTHON": "OFF",
-        "CMAKE_SOURCE_DIR": root.as_posix(),
+        "PROJECT_SOURCE_DIR": root.as_posix(),
         "CMAKE_CURRENT_BINARY_DIR": scratch.as_posix(),
     }
     script = (root / "cmake/BuildStamp.cmake.in").read_text()

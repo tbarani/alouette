@@ -61,41 +61,73 @@ BoundaryConduction::BoundaryConduction(core::BoundaryGrid grid,
   const bool x_dirichlet = (faces_.x_faces == FaceKind::Dirichlet);
   const bool y_dirichlet = (faces_.y_faces == FaceKind::Dirichlet);
 
-  if (x_dirichlet && y_dirichlet) {
-    throw std::invalid_argument(
-        "BoundaryConduction: Dirichlet data on BOTH axes is refused in v1. The "
-        "lift that carries the inhomogeneous data is one-dimensional "
-        "(ell = T_bottom + (T_top - T_bottom) (y - y_origin)/Ly); a box with "
-        "prescribed temperatures on all four faces needs a bilinear lift and "
-        "its own derivation, not a casual second term.");
-  }
-  if (!x_dirichlet && !y_dirichlet) {
-    throw std::invalid_argument(
-        "BoundaryConduction: an all-insulated box is singular. -div(k grad T) "
-        "= S with k grad T . n = 0 everywhere needs the compatibility condition "
-        "int S = 0 AND a gauge to fix the constant mode; inventing either "
-        "silently would change the answer by an arbitrary constant, so this API "
-        "refuses the configuration instead of exposing a pure-Neumann Poisson "
-        "solve by accident.");
-  }
-  if (!x_dirichlet && (faces_.left != 0.0 || faces_.right != 0.0)) {
-    throw std::invalid_argument(
-        "BoundaryConduction: temperatures prescribed on INSULATED x faces "
-        "(left = " +
-        std::to_string(faces_.left) + ", right = " + std::to_string(faces_.right) +
-        "). An insulated face carries zero flux and no temperature value.");
-  }
-  if (!y_dirichlet && (faces_.bottom != 0.0 || faces_.top != 0.0)) {
-    throw std::invalid_argument(
-        "BoundaryConduction: temperatures prescribed on INSULATED y faces "
-        "(bottom = " +
-        std::to_string(faces_.bottom) + ", top = " + std::to_string(faces_.top) +
-        "). An insulated face carries zero flux and no temperature value.");
-  }
-  for (const double v : {faces_.left, faces_.right, faces_.bottom, faces_.top}) {
-    if (!std::isfinite(v)) {
+  std::string local_error;
+  try {
+    if (x_dirichlet && y_dirichlet) {
       throw std::invalid_argument(
-          "BoundaryConduction: a prescribed face temperature is not finite");
+          "BoundaryConduction: Dirichlet data on BOTH axes is refused in v1. The "
+          "lift that carries the inhomogeneous data is one-dimensional "
+          "(ell = T_bottom + (T_top - T_bottom) (y - y_origin)/Ly); a box with "
+          "prescribed temperatures on all four faces needs a bilinear lift and "
+          "its own derivation, not a casual second term.");
+    }
+    if (!x_dirichlet && !y_dirichlet) {
+      throw std::invalid_argument(
+          "BoundaryConduction: an all-insulated box is singular. -div(k grad T) "
+          "= S with k grad T . n = 0 everywhere needs the compatibility condition "
+          "int S = 0 AND a gauge to fix the constant mode; inventing either "
+          "silently would change the answer by an arbitrary constant, so this API "
+          "refuses the configuration instead of exposing a pure-Neumann Poisson "
+          "solve by accident.");
+    }
+    if (!x_dirichlet && (faces_.left != 0.0 || faces_.right != 0.0)) {
+      throw std::invalid_argument(
+          "BoundaryConduction: temperatures prescribed on INSULATED x faces "
+          "(left = " +
+          std::to_string(faces_.left) + ", right = " + std::to_string(faces_.right) +
+          "). An insulated face carries zero flux and no temperature value.");
+    }
+    if (!y_dirichlet && (faces_.bottom != 0.0 || faces_.top != 0.0)) {
+      throw std::invalid_argument(
+          "BoundaryConduction: temperatures prescribed on INSULATED y faces "
+          "(bottom = " +
+          std::to_string(faces_.bottom) + ", top = " + std::to_string(faces_.top) +
+          "). An insulated face carries zero flux and no temperature value.");
+    }
+    for (const double v : {faces_.left, faces_.right, faces_.bottom, faces_.top}) {
+      if (!std::isfinite(v)) {
+        throw std::invalid_argument(
+            "BoundaryConduction: a prescribed face temperature is not finite");
+      }
+    }
+  } catch (const std::exception& e) {
+    local_error = e.what();
+  }
+  const std::string refusal = core::collective_failure(
+      local_error.empty(), local_error, grid_.communicator());
+  if (!refusal.empty()) {
+    throw std::invalid_argument(refusal);
+  }
+  if (grid_.size() > 1) {
+    const double local_faces[6] = {
+        static_cast<double>(faces_.x_faces), static_cast<double>(faces_.y_faces),
+        faces_.left, faces_.right, faces_.bottom, faces_.top};
+    double root_faces[6] = {local_faces[0], local_faces[1], local_faces[2],
+                            local_faces[3], local_faces[4], local_faces[5]};
+    MPI_Bcast(root_faces, 6, MPI_DOUBLE, 0,
+              core::to_mpi_comm(grid_.communicator()));
+    bool same = true;
+    for (int i = 0; i < 6; ++i) {
+      if (local_faces[i] != root_faces[i]) {
+        same = false;
+        break;
+      }
+    }
+    const std::string mismatch = core::collective_failure(
+        same, "BoundaryConduction: face boundary data must match on all ranks",
+        grid_.communicator());
+    if (!mismatch.empty()) {
+      throw std::invalid_argument(mismatch);
     }
   }
 
@@ -205,6 +237,20 @@ int BoundaryConduction::solve(int max_iter, double rtol, double atol) {
       grid_.communicator());
   if (!refusal.empty()) {
     throw std::invalid_argument("BoundaryConduction::solve: " + refusal);
+  }
+  if (grid_.size() > 1) {
+    const double local_params[3] = {static_cast<double>(max_iter), rtol, atol};
+    double root_params[3] = {local_params[0], local_params[1], local_params[2]};
+    MPI_Bcast(root_params, 3, MPI_DOUBLE, 0,
+              core::to_mpi_comm(grid_.communicator()));
+    const bool same = (local_params[0] == root_params[0] &&
+                       local_params[1] == root_params[1] &&
+                       local_params[2] == root_params[2]);
+    const std::string mismatch = core::collective_failure(
+        same, "solve parameters must match on all ranks", grid_.communicator());
+    if (!mismatch.empty()) {
+      throw std::invalid_argument("BoundaryConduction::solve: " + mismatch);
+    }
   }
 
   const double local_min = *std::min_element(k_.host_data(), k_.host_data() + k_.size());

@@ -393,15 +393,15 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   Field<double> grad_y("composite_grad_y", nx_, ny_, nz_, residency);
   Field<double> grad_z("composite_grad_z", nx_, ny_, nz_, residency);
   Field<double>* const grads[3] = {&grad_x, &grad_y, &grad_z};
+  const auto global = std::array{grid_.Nx, grid_.Ny, grid_.Nz};
+  const auto lo = fft_->spectral_origin();
+  const std::array lengths{grid_.Lx, grid_.Ly, grid_.Lz};
   for (int axis = 0; axis < 3; ++axis) {
+    const int n = global[axis], offset = lo[axis];
+    const double dk = 2.0 * std::numbers::pi / lengths[axis];
 #ifdef ALOUETTE_HAVE_GPU
     if (residency == FieldResidency::Cuda) {
       const int sx = sx_, sy = sy_;
-      const auto global = std::array{grid_.Nx, grid_.Ny, grid_.Nz};
-      const auto lo = fft_->spectral_origin();
-      const int n = global[axis], offset = lo[axis];
-      const std::array lengths{grid_.Lx, grid_.Ly, grid_.Lz};
-      const double dk = 2.0 * std::numbers::pi / lengths[axis];
       const auto in = FieldAccess::view<DeviceExec>(phi_hat, true);
       const auto out = FieldAccess::view<DeviceExec>(deriv_hat, false);
       const DeviceExec exec;
@@ -420,15 +420,14 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
     }
 #endif
     Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
-      deriv_hat.host(c.i, c.j, c.k) = phi_hat.host(c.i, c.j, c.k);
+      const int g = offset + (axis == 0 ? c.i : axis == 1 ? c.j : c.k);
+      const int m = g <= (n - 1) / 2 ? g : g - n;
+      // The only real odd derivative of a sampled Nyquist wave is zero.
+      const double wave = (n % 2 == 0 && g == n / 2) ? 0.0 : dk * m;
+      const auto v = phi_hat.host(c.i, c.j, c.k);
+      deriv_hat.host(c.i, c.j, c.k) =
+          std::complex<double>(-wave * v.imag(), wave * v.real());
     });
-    if (axis == 0) {
-      grid_.apply_dx(deriv_hat);
-    } else if (axis == 1) {
-      grid_.apply_dy(deriv_hat);
-    } else {
-      grid_.apply_dz(deriv_hat);
-    }
     fft_->inverse(deriv_hat, *grads[axis]);
   }
 

@@ -135,7 +135,8 @@ PcgStats preconditioned_cg(const PcgAction& apply,
                  ? rhs_norm
                  : std::sqrt(std::max(weighted_dot(ws.r, ws.r, params.weight, comm), 0.0));
     stop = params.atol + params.rtol * rhs_norm;
-    if (!std::isfinite(rhs_norm) || !std::isfinite(rz0) || !std::isfinite(stop)) {
+    if (!std::isfinite(rhs_norm) || !std::isfinite(r_norm) || !std::isfinite(rz0) ||
+        !std::isfinite(stop)) {
       throw std::runtime_error(std::string(label) + ": non-finite packed initial inner product");
     }
     if (rhs_norm == 0.0 || (stop > 0.0 && r_norm <= stop)) {

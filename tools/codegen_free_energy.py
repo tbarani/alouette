@@ -129,11 +129,22 @@ def resolve(params, value):
     \param value Parameter name (a `str` key into params) or a number.
     \return The coefficient as a float.
     """
-    if isinstance(value, str):
-        if value not in params:
-            raise KeyError(f"codegen: unknown parameter {value!r}")
-        return float(params[value])
-    return float(value)
+    if isinstance(value, bool):
+        raise CodegenError(
+            f"codegen: coefficient {value!r} must be numeric, not bool")
+    try:
+        if isinstance(value, str):
+            if value not in params:
+                raise CodegenError(f"codegen: unknown parameter {value!r}")
+            resolved = params[value]
+            if isinstance(resolved, bool):
+                raise CodegenError(
+                    f"codegen: parameter {value!r} ({resolved!r}) must be numeric, not bool")
+            return float(resolved)
+        return float(value)
+    except (KeyError, ValueError, TypeError) as e:
+        raise CodegenError(
+            f"codegen: invalid coefficient {value!r}: {e}") from e
 
 
 class CodegenError(Exception):
@@ -356,7 +367,22 @@ def build_grand_potential(spec, params, fields):
     chi_matched = all(sp.simplify(d["chi"] - ref_chi) == 0
                       for d in derived.values())
 
-    h_exprs = {p: sp.sympify(h, locals=syms) for p, h in interp.items()}
+    h_exprs = {}
+    for p, h in interp.items():
+        try:
+            h_expr = sp.sympify(h, locals=syms)
+        except (sp.SympifyError, SyntaxError, TypeError, ValueError) as e:
+            raise CodegenError(
+                "grand_potential interpolation {!r}: invalid expression {!r} ({})."
+                .format(p, h, e)) from e
+        unknown_h = h_expr.free_symbols - set(syms.values())
+        if unknown_h:
+            raise CodegenError(
+                "grand_potential interpolation {!r} mentions {} which are not "
+                "declared fields {}.".format(
+                    p, ", ".join(sorted(str(s) for s in unknown_h)),
+                    ", ".join(sorted(syms))))
+        h_exprs[p] = h_expr
     h_sum = sp.simplify(sum(h_exprs.values()) - 1)
     if h_sum != 0:
         raise CodegenError(
@@ -1524,8 +1550,26 @@ double {cname}::chemical_potential(double phi, double c) const {{
 def source_expressions(fields, source):
     """Parse the per-field manufactured expressions for both emitters."""
     x, y, z, t = sp.symbols("x y z t", real=True)
-    return {a: sp.sympify(source[fld], locals={"x": x, "y": y, "z": z, "t": t})
-            for a, fld in enumerate(fields) if fld in source}
+    allowed = {x, y, z, t}
+    exprs = {}
+    for a, fld in enumerate(fields):
+        if fld not in source:
+            continue
+        try:
+            expr = sp.sympify(source[fld],
+                              locals={"x": x, "y": y, "z": z, "t": t})
+        except (sp.SympifyError, SyntaxError, TypeError, ValueError) as e:
+            raise CodegenError(
+                "source {!r}: invalid expression {!r} ({}).".format(
+                    fld, source[fld], e)) from e
+        unknown = expr.free_symbols - allowed
+        if unknown:
+            raise CodegenError(
+                "source {!r}: expression mentions {} which are not coordinate "
+                "symbols (x, y, z, t).".format(
+                    fld, ", ".join(sorted(str(s) for s in unknown))))
+        exprs[a] = expr
+    return exprs
 
 
 def render_source_fn(cname, fields, source):
@@ -1601,17 +1645,16 @@ def with_physics_definition(header, spec):
                           f'    return {literal};\n  }}')
 
 
-def emit_header(out_dir, name, cname, nc, ncon, has_source, spec):
-    r"""Generate the C++ header for one free energy.
+def render_header(name, cname, nc, ncon, has_source, spec):
+    r"""Render the C++ header text (with physics definition) for one free energy.
 
-    \param out_dir Directory the generated sources land in.
     \param name Snake-case free-energy name (from the JSON).
     \param cname Camel-case generated class name.
     \param nc Number of non-conserved fields.
     \param ncon Number of conserved fields.
     \param has_source "true" when the declaration carries a source term.
     \param spec Original JSON declaration to embed in the compiled class.
-    \return None (the file is written as a side effect).
+    \return Rendered header text with embedded physics definition.
     """
     source_decl = ""
     if has_source == "true":
@@ -1670,8 +1713,24 @@ class {cname} final : public Model {{
 }}  // namespace generated
 }}  // namespace alouette
 """
+    return with_physics_definition(h, spec)
+
+
+def emit_header(out_dir, name, cname, nc, ncon, has_source, spec):
+    r"""Generate the C++ header for one free energy.
+
+    \param out_dir Directory the generated sources land in.
+    \param name Snake-case free-energy name (from the JSON).
+    \param cname Camel-case generated class name.
+    \param nc Number of non-conserved fields.
+    \param ncon Number of conserved fields.
+    \param has_source "true" when the declaration carries a source term.
+    \param spec Original JSON declaration to embed in the compiled class.
+    \return None (the file is written as a side effect).
+    """
+    text = render_header(name, cname, nc, ncon, has_source, spec)
     with open(os.path.join(out_dir, f"free_energy_{name}.h"), "w") as f:
-        f.write(with_physics_definition(h, spec))
+        f.write(text)
 
 
 def explicit_densities(derivs, mobilities, nc):
@@ -2168,7 +2227,8 @@ def main():
             mob = parse_grand_potential_mobility(
                 spec["grand_potential"].get("mobility", params.get("M", 1.0)),
                 params, sp.Symbol(str(phi_field), real=True))
-        except CodegenError as e:
+        except (CodegenError, ValueError, KeyError, TypeError,
+                sp.SympifyError, SyntaxError) as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
 
@@ -2206,11 +2266,13 @@ def main():
             header, cpp = render_grand_potential(
                 name, cname, fields, nc, ncon, gp, params, stab, barrier, kappa,
                 L_mob, mob, source=spec.get("source"))
+            header = with_physics_definition(header, spec)
             cpp += render_cuda_gp(
                 name, gp, params, fields, fields.index(phi_field),
                 fields.index(gp["composition_field"]), stab, barrier, kappa,
                 L_mob, mob, source=spec.get("source"))
-        except (CodegenError, ValueError) as e:
+        except (CodegenError, ValueError, KeyError, TypeError,
+                sp.SympifyError, SyntaxError) as e:
             sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
             return 1
 
@@ -2234,10 +2296,15 @@ def main():
                     pname, d["omega"]))
             return 0
 
+        if not args.out_dir:
+            sys.stderr.write(
+                "ERROR: free energy {!r}: output directory is required unless "
+                "--check is set.\n".format(name))
+            return 1
         os.makedirs(args.out_dir, exist_ok=True)
         with open(os.path.join(args.out_dir,
                                f"free_energy_{name}.h"), "w") as f:
-            f.write(with_physics_definition(header, spec))
+            f.write(header)
         with open(os.path.join(args.out_dir,
                                f"free_energy_{name}.cxx"), "w") as f:
             f.write(cpp)
@@ -2252,19 +2319,19 @@ def main():
     mob = spec.get("mobility", {})
     stab = spec.get("stabilization", {})
 
-    kappas, mobilities, Ss = [], [], []
-    for fld in fields:
-        kappas.append(resolve(params, grad.get(fld, params.get("kappa", 1.0))))
-        mobilities.append(resolve(params, mob.get(fld, params.get("M", 1.0))))
-        Ss.append(resolve(params, stab.get(fld, params.get("S", 4.0))))
+    syms = {fld: sp.symbols(fld, real=True) for fld in fields}
     try:
+        kappas, mobilities, Ss = [], [], []
+        for fld in fields:
+            kappas.append(resolve(params, grad.get(fld, params.get("kappa", 1.0))))
+            mobilities.append(resolve(params, mob.get(fld, params.get("M", 1.0))))
+            Ss.append(resolve(params, stab.get(fld, params.get("S", 4.0))))
         validate_coefficients(fields, kappas, mobilities, Ss)
-    except CodegenError as e:
+        bulk_expr = sp.sympify(bulk_str, locals=syms)
+    except (CodegenError, ValueError, KeyError, TypeError,
+            sp.SympifyError, SyntaxError) as e:
         sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
         return 1
-
-    syms = {fld: sp.symbols(fld, real=True) for fld in fields}
-    bulk_expr = sp.sympify(bulk_str, locals=syms)
 
     # Reject an identifier that is not a declared field.
     #
@@ -2296,11 +2363,14 @@ def main():
     # the 2026-11-09 audit). Rendering writes nothing, so --check below only
     # skips the write.
     try:
+        header = render_header(name, cname, nc, ncon,
+                               "true" if source else "false", spec)
         cpp = render_source(name, cname, fields, nc, ncon, bulk_expr, derivs,
                             kappas, mobilities, Ss, source)
         cpp += render_cuda(name, fields, nc, bulk_expr, derivs,
                            kappas, mobilities, Ss, source)
-    except (CodegenError, ValueError) as e:
+    except (CodegenError, ValueError, KeyError, TypeError,
+            sp.SympifyError, SyntaxError) as e:
         sys.stderr.write("ERROR: free energy {!r}: {}\n".format(name, e))
         return 1
 
@@ -2321,9 +2391,14 @@ def main():
                 kappas, mobilities, Ss))
         return 0
 
+    if not args.out_dir:
+        sys.stderr.write(
+            "ERROR: free energy {!r}: output directory is required unless "
+            "--check is set.\n".format(name))
+        return 1
     os.makedirs(args.out_dir, exist_ok=True)
-    emit_header(args.out_dir, name, cname, nc, ncon,
-                "true" if source else "false", spec)
+    with open(os.path.join(args.out_dir, f"free_energy_{name}.h"), "w") as f:
+        f.write(header)
     with open(os.path.join(args.out_dir, f"free_energy_{name}.cxx"),
               "w") as f:
         f.write(cpp)

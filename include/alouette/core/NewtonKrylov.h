@@ -110,6 +110,21 @@ NewtonKrylovStats newton_krylov_solve(const NewtonKrylovParams& params,
                                       Vector& increment,
                                       NewtonKrylovWorkspace<Vector>& ws,
                                       const Callbacks& cb) {
+  if (params.max_iter < 1) {
+    throw std::invalid_argument("NewtonKrylov: max_iter must be >= 1");
+  }
+  if (!std::isfinite(params.rtol) || params.rtol < 0.0) {
+    throw std::invalid_argument("NewtonKrylov: rtol must be finite and >= 0");
+  }
+  if (!std::isfinite(params.atol) || params.atol <= 0.0) {
+    throw std::invalid_argument("NewtonKrylov: atol must be finite and > 0");
+  }
+  if (params.line_search_max_backtracks < 0) {
+    throw std::invalid_argument("NewtonKrylov: line_search_max_backtracks must be >= 0");
+  }
+  if (!std::isfinite(params.armijo_c1) || params.armijo_c1 <= 0.0 || params.armijo_c1 >= 1.0) {
+    throw std::invalid_argument("NewtonKrylov: armijo_c1 must be in (0, 1)");
+  }
   if (!ws.residual || !ws.rhs || !ws.correction || !ws.trial || !ws.trial_residual) {
     throw std::invalid_argument("NewtonKrylov: null workspace pointer");
   }

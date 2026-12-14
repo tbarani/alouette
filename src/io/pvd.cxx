@@ -16,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -160,9 +161,18 @@ void PvdWriter::write_footer() {
 }
 
 void PvdWriter::append(double time, const std::string& vti_file) {
-  out_ << "    <DataSet timestep=\"" << time << "\" file=\"" << vti_file
-       << "\"/>\n";
+  char buf[64]{};
+  const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), time);
+  if (ec != std::errc{}) {
+    throw std::runtime_error("PvdWriter::append: failed formatting timestep");
+  }
+  out_ << "    <DataSet timestep=\""
+       << std::string_view(buf, static_cast<std::size_t>(ptr - buf))
+       << "\" file=\"" << vti_file << "\"/>\n";
   write_footer();
+  if (!out_) {
+    throw std::runtime_error("PvdWriter::append: failed writing PVD file");
+  }
   ++count_;
   const int parsed = parse_frame_suffix(vti_file);
   next_frame_ = std::max(next_frame_ + 1, parsed + 1);

@@ -126,7 +126,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param value     Scalar value (finite).
    * \param update_s0 If true, write to both s1 and s0; otherwise write to s1 only.
    * \throws std::invalid_argument If `value` is non-finite or the ESV is not scalar.
-   * \throws std::runtime_error If `name` is not declared in `behaviour_.esvs`.
+   * \throws std::runtime_error If `name` is not declared in `behaviour_->esvs`.
    */
   void set_external_state_variable(const std::string& name, double value,
                                    bool update_s0 = false);
@@ -138,7 +138,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    * \param field     Host-resident local-slab field of shape `(nx_, ny_, nz_)`.
    * \param update_s0 If true, write to both s1 and s0; otherwise write to s1 only.
    * \throws std::invalid_argument On shape mismatch, non-Host residency, non-finite values, or non-scalar ESV.
-   * \throws std::runtime_error If `name` is not declared in `behaviour_.esvs`.
+   * \throws std::runtime_error If `name` is not declared in `behaviour_->esvs`.
    */
   void set_external_state_variable(const std::string& name,
                                    const Field<double>& field,
@@ -155,7 +155,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
    *
    * \param name Internal state variable name.
    * \return Component count under the active modelling hypothesis.
-   * \throws std::invalid_argument If `name` is not declared in `behaviour_.isvs`.
+   * \throws std::invalid_argument If `name` is not declared in `behaviour_->isvs`.
    */
   int internal_state_variable_components(const std::string& name) const;
 
@@ -273,7 +273,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
 
   /**
    * \brief Whether the loaded behaviour is a finite-strain behaviour.
-   * \return True if `behaviour_.btype == STANDARDFINITESTRAINBEHAVIOUR`.
+   * \return True if `behaviour_->btype == STANDARDFINITESTRAINBEHAVIOUR`.
    */
   bool is_finite_strain() const noexcept;
 
@@ -309,7 +309,7 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
 
   /// \brief The loaded behaviour's metadata (name, hypothesis, ...).
   /// \return The behaviour struct (borrowed, read-only).
-  const mgis::behaviour::Behaviour& behaviour() const { return behaviour_; }
+  const mgis::behaviour::Behaviour& behaviour() const { return *behaviour_; }
 
   /**
    * \brief The plain stress path (INTEGRATION_NO_TANGENT_OPERATOR):
@@ -411,8 +411,17 @@ class MgisLaw : public homogenization::mechanics::LocalLaw {
   std::string behaviour_name_;
   std::map<std::string, Field<double>> material_properties_;
   MgisFiniteStrainStress finite_strain_stress_{MgisFiniteStrainStress::Cauchy};
-  mgis::behaviour::Behaviour behaviour_;
+  std::unique_ptr<mgis::behaviour::Behaviour> behaviour_;
   std::unique_ptr<mgis::behaviour::MaterialDataManager> manager_;
+
+  /// Cached external state variable entry replayed across manager rebuilds.
+  struct EsvEntry {
+    bool is_field{false};  ///< True when per-voxel values are stored.
+    double scalar{0.0};    ///< Uniform scalar ESV value.
+    std::vector<mgis::real> values;  ///< Flattened per-voxel ESV values.
+  };
+  std::map<std::string, EsvEntry> esv_s0_;  ///< Cached ESVs for s0 across manager rebuilds.
+  std::map<std::string, EsvEntry> esv_s1_;  ///< Cached ESVs for s1 across manager rebuilds.
 
   bool has_rotation_{false};
   bool rotation_is_field_{false};

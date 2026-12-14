@@ -433,7 +433,7 @@ void FissionGas::bulk_density(const ConstFields& u, Field<double>& out) const {
     const double c_gas = u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
     const double c_vacancy =
         u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-    const auto composite = alouette::fission_gas::evaluate_composite(
+    const auto composite = alouette::fission_gas::evaluate_composite_unchecked(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
         p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
         p_.atomic_volume, h_eta, dbarrier, force);
@@ -491,7 +491,7 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
     const double c_gas = u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
     const double c_vacancy =
         u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-    const auto composite = alouette::fission_gas::evaluate_composite(
+    const auto composite = alouette::fission_gas::evaluate_composite_unchecked(
         eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
         p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
         p_.atomic_volume, h_eta, dbarrier, force);

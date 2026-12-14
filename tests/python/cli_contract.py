@@ -94,6 +94,17 @@ def main():
 
         root = Path(sys.argv[2])
         generic = json.loads((root / "free_energies/spinodal_ch.json").read_text())
+        bad_grid = dict(generic)
+        bad_grid["grid"] = {"Nx": 16, "nx": 16}
+        bad_grid_path = base / "bad_grid.json"
+        bad_grid_path.write_text(json.dumps(bad_grid))
+        bad_grid_out = base / "bad_grid_out"
+        result = execute("phase_field_run", "--model", str(bad_grid_path),
+                         "--steps", "0", "--dt", "1e-3",
+                         "--snapshot-every", "0", "--out", str(bad_grid_out))
+        assert result.returncode == 2 and "unknown key" in result.stderr, result
+        assert not bad_grid_out.exists(), "invalid grid key created output"
+
         generic["grid"] = {"Nx": 16, "Ny": 12, "Lx": 8.0, "Ly": 6.0}
         specs = [generic, {
             "grid": {"Nx": 16, "Ny": 12, "Lx": 8e-7, "Ly": 6e-7},
