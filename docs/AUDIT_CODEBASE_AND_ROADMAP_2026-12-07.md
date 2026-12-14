@@ -297,3 +297,14 @@ Phase 0 is done and Phase 2 delivered its headline wins; what remains is concent
 - **Compute Sanitizer (`2025.2.1.0`):** **93/93** runs passed with `0` errors and `0` hazards (`40/40` single-rank `memcheck` with `OMPI_MCA_opal_cuda_support=false --target-processes application-only`, `11/11` `mpiexec -np 2` `memcheck` with `--report-api-errors=no`, `14/14` `initcheck`, `14/14` `racecheck`, `14/14` `synccheck`).
 - **Benchmarks & GPU memory:** Measured `gpu_field_benchmark`, `gpu_step_benchmark` (e.g. `1024^2 r2c` `140.73x`, `128^3 c2c` `140.53x` vs 24-thread Host, `max_abs_error <= 1.83e-15`), `gpu_cell_benchmark` (`512^2` thermal `93.1x` / elastic `119.7x` vs 8-thread Host), and `cudaMemGetInfo` lifecycle (`1024^2` CH `+214 MiB`, `400x2400` `JointTest6` `+1830 MiB`, `0 MiB` leak after destruction).
 - **Still open / deferred:** Phase 4 portable `Kokkos::DefaultExecutionSpace` unification (24 `Cuda*` shadow files remain), `boundary_pore_run --cuda-transport aware` refusal, separate-device/multi-GPU scaling, `>=1024`-rank weak scaling, and MGIS on GPU (Host-only).
+
+---
+
+## Addendum — Phase 4 Portable Kokkos Unification Closed (2026-12-14)
+
+**Status:** Phase 4 (`Kokkos::DefaultExecutionSpace` unification) is **closed** and merged into `main` (`55d88ab..f93b2a9`).
+
+- **Zero `Cuda*` files in `src/`** (down from 23) and **zero `Kokkos::Cuda` / `Kokkos::CudaSpace` in `src/` and `include/`** (down from 34 files).
+- **Vendor lock-in isolated to two private shims:** `src/core/DeviceRuntime.cxx` (`<cuda_runtime_api.h>`) and `src/fft/BatchedR2C.cxx` (`<cufft.h>`); `CUDA::cudart` moved from `PUBLIC` to `PRIVATE`; `FieldOps.h` dropped `<cufft.h>` and all 20 `friend` declarations in favor of a single internal `FieldAccess` friend on `Field<T>` using `Kokkos::complex<double>`.
+- **Single-source codegen & FFT:** Eliminated all separate `cuda_free_energy_*.cxx`, `cuda_*_registry.cxx`, and `cuda_fission_gas_*.h` generated companions; unified periodic `FieldFft` (`heFFTe`) and distributed `FieldRealTransform` / `DevicePhysicalRows` with `Staged`/`Aware` MPI transport; added backend-neutral `Device` C++/CLI/Python APIs with `Cuda` compatibility aliases.
+- **Verification (`build-gpu/` on GV100):** `403/403` CTest passed (`239/239` Phase 1 `-LE mpi` + `164/164` Phase 2 `-L mpi`), `4/4` Compute Sanitizer `memcheck` spot checks clean, `./scripts/check_docs.sh` warning-clean, `./scripts/check_codegen_baseline.sh` and `./scripts/check_fission_gas_baseline.sh` PASS, and Host-only `build/` verified. HIP/SYCL hardware runs and multi-GPU / `>=1024`-rank scaling remain unqualified until tested on target hardware.
