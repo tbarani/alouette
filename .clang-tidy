@@ -1,0 +1,14 @@
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  clang-analyzer-*,
+  modernize-use-override,
+  modernize-use-nullptr,
+  performance-*,
+  -performance-avoid-endl
+WarningsAsErrors: ''
+HeaderFilterRegex: '^(include/alouette|src)/'
+FormatStyle: file
+...

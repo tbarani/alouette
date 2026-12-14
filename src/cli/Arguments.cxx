@@ -131,7 +131,7 @@ void validate_execution_options(const ExecutionOptions& opts) {
   if (opts.execution != alouette::ExecutionKind::Cuda &&
       (opts.cuda_share_device || opts.cuda_transport_set ||
        opts.cuda_transport != alouette::CudaTransport::Staged)) {
-    throw std::invalid_argument("CUDA options require --execution cuda");
+    throw std::invalid_argument("device/CUDA options require --execution device|cuda");
   }
 }
 

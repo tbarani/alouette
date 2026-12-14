@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 
 # Tiny step override: mirrors accept argv[1] as a step count; scripts that
-# do not use it must ignore it (documented in HANDOVER_M8.md section 11).
+# do not use it must ignore it (documented in docs/HANDOVER_M8.md section 11).
 SMOKE_STEPS = "5"
 
 # Scratch root for the mirrors' CWDs, relative to the ctest working directory

@@ -34,26 +34,28 @@ set_tests_properties(
 
 # Distributed r2c: the mpirun pattern of the m2.np_match_serial_* entries, and
 # the `mpi` label (concurrent mpirun launches exhaust OpenMPI's slot count).
-add_test(NAME fft.r2c_np2
-         COMMAND ${ALOUETTE_MPIRUN} -np 2
-                 $<TARGET_FILE:test_fft_r2c> distributed)
-add_test(NAME fft.r2c_np4
-         COMMAND ${ALOUETTE_MPIRUN} -np 4
-                 $<TARGET_FILE:test_fft_r2c> distributed)
-set_tests_properties(fft.r2c_np2 fft.r2c_np4 PROPERTIES TIMEOUT 300
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME fft.r2c_np2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2
+                   $<TARGET_FILE:test_fft_r2c> distributed)
+  add_test(NAME fft.r2c_np4
+           COMMAND ${ALOUETTE_MPIRUN} -np 4
+                   $<TARGET_FILE:test_fft_r2c> distributed)
+  set_tests_properties(fft.r2c_np2 fft.r2c_np4 PROPERTIES TIMEOUT 300
+    LABELS mpi)
+endif()
 
 # The r2c rank ceiling cases, through the existing rank-ceiling binary:
 #   * np=4, 2D 64x2: both backends refuse (r2c's own bound is 2), and the r2c
 #     message must name `min(Ny*Nz, (Nx/2+1)*Nz, (Nx/2+1)*Ny)`;
 #   * np=40, 2D 64x64: c2c's ceiling 64 allows it, r2c's min(64, 33) = 33
 #     refuses it -- the D5 tightened 2D ceiling.
-if(TARGET test_heffte_rank_ceiling)
+if(TARGET test_heffte_rank_ceiling AND ALOUETTE_MPIRUN)
   add_test(NAME fft.r2c_ceiling_2d_np4
-           COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 4
+           COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 4
                    $<TARGET_FILE:test_heffte_rank_ceiling>)
   add_test(NAME fft.r2c_ceiling_2d_np40
-           COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 40
+           COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 40
                    $<TARGET_FILE:test_heffte_rank_ceiling>)
   set_tests_properties(fft.r2c_ceiling_2d_np4
                        fft.r2c_ceiling_2d_np40 PROPERTIES TIMEOUT 300

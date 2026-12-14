@@ -258,9 +258,9 @@ void usage(FILE* stream = stderr) {
                "  optional: --snapshot-every N  --checkpoint <ckpt>\n"
                "            --restart <ckpt>  --checkpoint-every N\n"
                "            --fft c2c|r2c             (transform kind, default r2c)\n"
-               "            --execution host|cuda     (default host; CUDA %s)\n"
-               "            --cuda-transport staged|aware (CUDA MPI buffers, default staged)\n"
-               "            --cuda-share-device       (allow shared GPUs for correctness tests)\n",
+               "            --execution host|device|cuda (default host; GPU %s)\n"
+               "            --device-transport staged|aware (GPU MPI buffers, default staged; alias --cuda-transport)\n"
+               "            --device-share-device       (allow shared GPUs for correctness tests; alias --cuda-share-device)\n",
                alouette::cuda_execution_compiled() ? "compiled" : "not compiled");
 }
 

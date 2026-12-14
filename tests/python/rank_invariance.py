@@ -84,7 +84,7 @@ SCALARS_FILE = ANCHOR_DIR / "scalars.txt"
 
 # The one non-bit comparison in M8: lyapunov() is an MPI_Allreduce, whose
 # summation order changes with the rank count. 1e-12 relative is the bound
-# fixed by the design (docs/DESIGN_M8_PYTHON.md sec 4.3, HANDOVER_M8.md check
+# fixed by the design (docs/DESIGN_M8_PYTHON.md sec 4.3, docs/HANDOVER_M8.md check
 # 4); the field comparisons are byte-for-byte and this bound does not touch
 # them.
 F_REL_TOL = 1e-12

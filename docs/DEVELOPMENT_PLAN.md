@@ -48,10 +48,11 @@ The authoritative current environment facts and dependency specs live in
   (optional heFFTe backend only).
 - **GPU status:** the original 2026-10 box had no GPU; the current `tb263902`
   host carries one NVIDIA Quadro GV100 (`sm_70`, CUDA 12.9.1). M7 CUDA milestones
-  `G0`–`G12` are implemented in opt-in `build-gpu/`, and single-GPU `G13`
+  `G0`–`G12`, Phase 4 `Kokkos::DefaultExecutionSpace` migration, and Track A/B
+  remediation are implemented in opt-in `build-gpu/`, and single-GPU `G13`
   qualification is closed in
   `docs/evidence/gpu_2026-12-14/{G13_QUALIFICATION.md,RESULTS.json}`.
-  Multi-GPU/HPC scaling and Phase 4 portable Kokkos unification remain open (see
+  HIP/SYCL hardware qualification and multi-GPU/HPC scaling remain open (see
   `AGENTS.md` and `docs/DESIGN_M7_GPU.md`).
 - **Core count:** the original box had 4 physical (8 logical) cores; the current
   `tb263902` host has 24 physical (48 logical) cores. The thousands-of-cores target
@@ -59,8 +60,9 @@ The authoritative current environment facts and dependency specs live in
 - Spack builtin repo provides `kokkos`, `heffte`, `fftw`, `mgis`, `tfel`,
   `py-sympy`, `openmpi`. **Not in spack: `kokkos-fft`, `kokkos-kernels`.**
 - `/opt/moose` is a legacy MOOSE/Trilinos tree (Kokkos far too old). Ignore it.
-- Measured toolchain in the Spack view: g++ 13.3.0, cmake 3.28.6, OpenMPI 4.1.8,
-  Python 3.14.5 (the system Python lacks numpy), sympy 1.14.0, HDF5 1.14.6.
+- Measured toolchain in the Spack view (2026-12-14): g++ 11.4.0, cmake 3.28.6,
+  CUDA 12.9.1, Kokkos 4.7.04, heFFTe 2.4.1, OpenMPI 4.1.8, Python 3.15.2 (the
+  system Python lacks Spack numpy/mpi4py), sympy 1.14.0, HDF5 1.14.6.
 
 ## 3. Prerequisites: spack environment (single source of truth)
 
@@ -435,10 +437,10 @@ alone, and still must not be claimed. This box has 4 physical cores.
 See [GPU design and qualification](DESIGN_M7_GPU.md) for the periodic and
 separate mixed-boundary CUDA paths tested on a GV100. G11 adds opt-in CUDA
 for the built-in thermal and elastic fixed points and property mapping.
-Single-GPU G13 qualification on `build-gpu/` is closed
+Single-GPU G13 qualification on `build-gpu/` (post-Phase-4 / Track B) is closed
 ([G13 report](evidence/gpu_2026-12-14/G13_QUALIFICATION.md),
-[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json)); multi-GPU scaling,
-Phase 4 portable Kokkos unification, and ≥1024-rank weak scaling remain unestablished.
+[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json)); HIP/SYCL hardware
+qualification, multi-GPU scaling, and ≥1024-rank weak scaling remain unestablished.
 
 - heFFTe `+cuda`/`+rocm`; Kokkos CUDA/HIP for elementwise ops; audit host-pointer escapes.
 - **Exit-check intent:** CPU Kokkos reproduces M2; compare supported GPU

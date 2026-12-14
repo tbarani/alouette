@@ -10,6 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BASELINE="tests/reference/fission_gas_baseline.txt"
+EXPECTED_SYMPY_VERSION="1.14.0"
 
 # Prefer the spack env view's python: it ships py-sympy, which the codegen
 # needs.
@@ -19,6 +20,11 @@ if [ ! -x "$PY" ]; then
 fi
 if ! "$PY" -c "import sympy" >/dev/null 2>&1; then
   echo "SKIP: $PY cannot import sympy; fission-gas baseline not checked"
+  exit 77
+fi
+sympy_ver="$("$PY" -c "import sympy; print(sympy.__version__)")"
+if [ "${1:-}" != "--update" ] && [ "${ALOUETTE_CODEGEN_CHECK_ANY_SYMPY:-0}" != "1" ] && [ "$sympy_ver" != "$EXPECTED_SYMPY_VERSION" ]; then
+  echo "SKIP: sympy ${sympy_ver} != expected ${EXPECTED_SYMPY_VERSION} (baseline hashes depend on SymPy version; use the Spack view python3 or set ALOUETTE_CODEGEN_CHECK_ANY_SYMPY=1)"
   exit 77
 fi
 
@@ -46,9 +52,9 @@ if [ ! -f "$BASELINE" ]; then
 fi
 
 if ! diff -u "$BASELINE" <(printf '%s\n' "$actual") \
-     >/tmp/fission_gas_baseline.diff 2>&1; then
+     >"$tmp/fission_gas_baseline.diff" 2>&1; then
   echo "FAIL: the generated fission-gas headers CHANGED:"
-  sed -n '1,40p' /tmp/fission_gas_baseline.diff
+  sed -n '1,40p' "$tmp/fission_gas_baseline.diff"
   echo
   echo "  If this was intended, re-record with --update and say why in the"
   echo "  commit. If it was not, the codegen is not additive and must be fixed."

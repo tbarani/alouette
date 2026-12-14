@@ -76,5 +76,102 @@
         "BUILD_TESTING": "OFF"
       }
     }
+  ],
+  "buildPresets": [
+    {
+      "name": "host-release",
+      "configurePreset": "host-release"
+    },
+    {
+      "name": "host-debug",
+      "configurePreset": "host-debug"
+    },
+    {
+      "name": "host-asan",
+      "configurePreset": "host-asan"
+    },
+    {
+      "name": "host-mgis",
+      "configurePreset": "host-mgis"
+    },
+    {
+      "name": "gpu-release",
+      "configurePreset": "gpu-release"
+    },
+    {
+      "name": "shared-cpp-only",
+      "configurePreset": "shared-cpp-only"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "host-smoke",
+      "configurePreset": "host-release",
+      "output": { "outputOnFailure": true },
+      "filter": {
+        "include": { "label": "smoke" },
+        "exclude": { "label": "mpi" }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    },
+    {
+      "name": "host-serial",
+      "configurePreset": "host-release",
+      "output": { "outputOnFailure": true },
+      "filter": {
+        "exclude": { "label": "mpi" }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    },
+    {
+      "name": "host-mpi",
+      "configurePreset": "host-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 1 },
+      "filter": {
+        "include": { "label": "mpi" }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    },
+    {
+      "name": "host-asan-smoke",
+      "configurePreset": "host-asan",
+      "output": { "outputOnFailure": true },
+      "filter": {
+        "include": { "label": "smoke" },
+        "exclude": { "label": "mpi" }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    },
+    {
+      "name": "host-mgis",
+      "configurePreset": "host-mgis",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 1 },
+      "filter": {
+        "include": { "name": "^mgis\\." }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    },
+    {
+      "name": "gpu-serial",
+      "configurePreset": "gpu-release",
+      "output": { "outputOnFailure": true },
+      "filter": {
+        "include": { "label": "gpu" },
+        "exclude": { "label": "mpi" }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    },
+    {
+      "name": "gpu-mpi",
+      "configurePreset": "gpu-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 1 },
+      "filter": {
+        "include": { "label": "gpu" }
+      },
+      "environment": { "OMP_NUM_THREADS": "1" }
+    }
   ]
 }

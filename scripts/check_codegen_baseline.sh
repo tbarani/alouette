@@ -10,6 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BASELINE="tests/reference/codegen_baseline.txt"
+EXPECTED_SYMPY_VERSION="1.14.0"
 
 # Prefer the spack env view's python: it ships py-sympy, which the codegen needs.
 PY="${ALOUETTE_PYTHON:-.spack-env/view/bin/python3}"
@@ -18,6 +19,11 @@ if [ ! -x "$PY" ]; then
 fi
 if ! "$PY" -c "import sympy" >/dev/null 2>&1; then
   echo "SKIP: $PY cannot import sympy; codegen baseline not checked"
+  exit 77
+fi
+sympy_ver="$("$PY" -c "import sympy; print(sympy.__version__)")"
+if [ "${1:-}" != "--update" ] && [ "${ALOUETTE_CODEGEN_CHECK_ANY_SYMPY:-0}" != "1" ] && [ "$sympy_ver" != "$EXPECTED_SYMPY_VERSION" ]; then
+  echo "SKIP: sympy ${sympy_ver} != expected ${EXPECTED_SYMPY_VERSION} (baseline hashes depend on SymPy version; use the Spack view python3 or set ALOUETTE_CODEGEN_CHECK_ANY_SYMPY=1)"
   exit 77
 fi
 
@@ -49,10 +55,9 @@ for j in "${jsons[@]}"; do
 done
 "$PY" tools/codegen_registry.py --cuda "$tmp" "${prod_jsons[@]}" >/dev/null
 
-# Keep the existing CPU hash set unchanged. CUDA emission is text-only here:
-# a CPU-only build can check both sets of hashes without a CUDA toolchain.
+# Keep the existing CPU/GPU single-source hash set unchanged.
 cd "$tmp"
-actual="$(sha256sum free_energy_*.h free_energy_*.cxx cuda_free_energy_*.cxx |
+actual="$(sha256sum free_energy_*.h free_energy_*.cxx |
   grep -v '  free_energy_registry\.[hc]')"
 cd - >/dev/null
 
@@ -67,9 +72,9 @@ if [ ! -f "$BASELINE" ]; then
   exit 1
 fi
 
-if ! diff -u "$BASELINE" <(printf '%s\n' "$actual") >/tmp/codegen_baseline.diff 2>&1; then
+if ! diff -u "$BASELINE" <(printf '%s\n' "$actual") >"$tmp/codegen_baseline.diff" 2>&1; then
   echo "FAIL: generated code CHANGED for existing declarations:"
-  sed -n '1,40p' /tmp/codegen_baseline.diff
+  sed -n '1,40p' "$tmp/codegen_baseline.diff"
   echo
   echo "  If this was intended, re-record with --update and say why in the commit."
   echo "  If it was not, the schema change is not additive and must be fixed."

@@ -8,10 +8,11 @@ The source baseline and planned matrix below are historical. For current
 support and executed checks use the [documentation index](README.md#current-scope-and-evidence).
 G11 was initially deferred and is now implemented for the built-in C++ paths;
 see [G11 qualification](evidence/gpu_2026-11-18/G11_PROGRESS.md). Single-GPU G13
-qualification on `build-gpu/` is recorded in
+qualification on `build-gpu/` (refreshed after Phase 4 Kokkos unification and
+Track A/B remediation) is recorded in
 [G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and
-[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json); separate-device/multi-GPU
-scaling and Phase 4 portable Kokkos unification remain unqualified.
+[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json); HIP/SYCL hardware
+qualification and separate-device/multi-GPU scaling remain unqualified.
 
 ## 0. Decision summary
 
@@ -932,13 +933,13 @@ hot path before optimizing nested Schur/halo/reduction costs.
 
 ### G13 — qualification, performance and release
 
-**Single-GPU qualification closed (2026-12-14 on `build-gpu/`, Quadro GV100):**
+**Single-GPU qualification closed (2026-12-14 on `build-gpu/`, Quadro GV100, refreshed post-Phase-4 / Track B):**
 see [G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and
 [RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json) for the full `build-gpu/`
-CTest run, Compute Sanitizer matrix, residency/memory measurements, and paired
-benchmarks. Deferred and out-of-scope items (separate-device/multi-GPU scaling,
-MGIS on GPU, `boundary_pore_run --cuda-transport aware`, Phase 4 portable
-Kokkos unification, and re-running a CPU-only dependency Spack tree with
+CTest run (`410/410`), Compute Sanitizer matrix (`100/100`), residency/memory
+measurements, and paired benchmarks. Remaining deferred and out-of-scope items
+(HIP/SYCL hardware qualification, separate-device/multi-GPU scaling, MGIS on GPU,
+`>=1024`-rank weak scaling, and re-running a CPU-only dependency Spack tree with
 Python ON beyond the `bc7ea7c` host-only run) are explicitly listed in
 `RESULTS.json`.
 

@@ -48,14 +48,26 @@ class EnvPairingTest(unittest.TestCase):
         if not _HAS_NUMPY:
             self.skipTest("numpy not available in the env")
         import alouette
-        a = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-        # The stub module exports a trivial sum_1d function (proves the
-        # numpy C-extension ABI pairing). If the stub doesn't have it, skip
-        # -- the M8.1 binding replaces this.
-        if not hasattr(alouette, 'sum_1d'):
-            self.skipTest("sum_1d not in stub module (M8.1 will add it)")
-        self.assertEqual(alouette.sum_1d(a), 15.0)
+        alouette.init()
+        try:
+            grid = alouette.Grid(nx=4, ny=4, lx=4.0, ly=4.0)
+            model = alouette.Model("spinodal_ch")
+            solver = alouette.Solver(grid, model, dt=0.01)
+            data = np.arange(16, dtype=np.float64).reshape((1, 4, 4))
+            solver.set_field(0, data)
+            arr = solver.field(0)
+            self.assertEqual(arr.shape, (1, 4, 4))
+            self.assertEqual(float(arr.sum()), 120.0)
+            del arr, solver, model, grid
+        finally:
+            alouette.finalize()
 
 
 if __name__ == '__main__':
-    unittest.main(verbosity=2)
+    program = unittest.main(verbosity=2, exit=False)
+    result = program.result
+    if not result.wasSuccessful():
+        sys.exit(1)
+    if result.skipped:
+        sys.exit(77)
+    sys.exit(0)

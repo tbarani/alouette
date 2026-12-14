@@ -731,13 +731,21 @@ int test_multimaterial_rve(const BehaviourPaths& paths) {
   failures += gold::check("p5.laminate_C_xxxx", cell.mean_stress(0),
                           cstar_xx_exact, 1e-8);
 
-  // Parallel shear stiffness C*_xy,xy = arithmetic mean of 2*mu (true shear!)
-  const double cstar_xy_exact = 0.5 * (2.0 * mu0 + 2.0 * mu1);
+  // Series shear stiffness C*_xy,xy = harmonic mean of 2*mu for x-normal laminate (true shear!)
+  const double cstar_xy_exact = 4.0 * mu0 * mu1 / (mu0 + mu1);
   cell.set_applied_strain({0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
   const bool conv_xy = cell.solve(500, 1e-10);
   failures += check(conv_xy, "MechanicsCell::solve converged on 2-phase laminate (xy)");
   failures += gold::check("p5.laminate_C_xyxy", cell.mean_stress(3),
                           cstar_xy_exact, 1e-8);
+
+  // Parallel shear stiffness C*_yz,yz = arithmetic mean of 2*mu for x-normal laminate
+  const double cstar_yz_exact = 0.5 * (2.0 * mu0 + 2.0 * mu1);
+  cell.set_applied_strain({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+  const bool conv_yz = cell.solve(500, 1e-10);
+  failures += check(conv_yz, "MechanicsCell::solve converged on 2-phase laminate (yz)");
+  failures += gold::check("p5.laminate_C_yzyz", cell.mean_stress(5),
+                          cstar_yz_exact, 1e-8);
 
   // Homogeneous-tangent MultiMaterialMgisLaw inside MechanicsCell::solve_newton()
   std::vector<MgisPhaseSpec> homo_specs(2);

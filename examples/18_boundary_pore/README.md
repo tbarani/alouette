@@ -50,12 +50,14 @@ OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
   --device cuda --preset long --steps 20 --out out_pore_cuda_pilot
 ```
 
-`--device host` remains the default. The CUDA path runs the same mixed-boundary
-JointTest6 schedule, including the initial heat solve, both physical y reservoirs,
-steady heat after each joint step, and the seven-field restart contract. Python
-snapshots, ParaView frames and checkpoints explicitly stage to host. With MPI,
-the transform transposes require CUDA-aware MPI. `--cuda-allow-shared` is for
-testing several ranks on one GPU, not a performance recommendation.
+`--device host` remains the default (`--device device` or `--device cuda`
+selects GPU). The GPU path runs the same mixed-boundary JointTest6 schedule,
+including the initial heat solve, both physical y reservoirs, steady heat after
+each joint step, and the seven-field restart contract. Python snapshots,
+ParaView frames and checkpoints explicitly stage to host. With MPI, `staged`
+is the default transport (works without GPU-aware MPI) and `aware` is opt-in
+(`--transport aware`). `--device-allow-shared` (alias `--cuda-allow-shared`) is
+for testing several ranks on one GPU, not a performance recommendation.
 
 Remove `--steps 20` to request the full run. On one GV100, the full
 400×2400, 10,000-step preset completed in **1:22:39** with 41 readable

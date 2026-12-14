@@ -198,8 +198,8 @@ def refusal(cli, root, launcher, compiled):
             require(not target.exists(), "refused run touched output")
 
         help_text = subprocess.check_output([cli, "phase_field_run", "--help"], env=hidden, text=True)
-        require("--execution host|cuda" in help_text and
-                ("CUDA compiled" if compiled else "CUDA not compiled") in help_text, "bad runtime-free help")
+        require("--execution host|device|cuda" in help_text and
+                ("GPU compiled" if compiled else "GPU not compiled") in help_text, "bad runtime-free help")
         base = ["--model", str(root / "free_energies" / "spinodal_ch.json")]
         check("unknown --execution", [*base, "--execution", "gpu"], hidden)
         if not compiled:

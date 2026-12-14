@@ -44,3 +44,9 @@ build-mgis/
 build-sloth/
 Testing/
 .opencode/HANDOFF.md
+.worktrees/
+build-host-debug/
+build-host-asan/
+build-host-mgis/
+build-gpu-release/
+build-shared-cpp-only/

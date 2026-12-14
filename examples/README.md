@@ -55,7 +55,7 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
 | 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary); `--conductivity` evaluates a compiled MFront property per voxel | `thermal_cell.py` |
 | 13 | [mechanics_cell](13_mechanics_cell/README.md) | (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | (deferred, D14, see below) |
-| 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline: `lambda*(t)` and `C*` from the same snapshots, the composite-voxel laminate rule, and the two-run checkpoint form | `effective_properties.py` |
+| 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline: `lambda*(t)` and `C*` from the same snapshots, the composite-voxel laminate rule, and the two-run checkpoint form | (no Python mirror, see below) |
 | 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget, the honest mapping to the SLOTH test1 reference | `fission_gas.py` |
 | 16 | [pore_migration](16_pore_migration/README.md) | `PoreMigration` (hand-written) | thermally driven pore migration in SI: a frozen periodic `T0(y)`, the periodisation of Dirichlet boundary data, derived `psi`/`mu`/`rho_eq`/`chi`/`M_psi`, and the pore centroid against `v*` | `pore_migration.py` |
 | 17 | [pore_morphology](17_pore_morphology/README.md) | `PoreMigration` (hand-written) | the pore SHAPE: a signed-distance elliptical IC, the covariance semi-axes and a diffuse-interface perimeter in a CSV, and the single-pore collar rule; Python-only (no C++ program) | `pore_morphology.py` (the example itself) |
@@ -64,11 +64,9 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 ## Build and run
 
 ```bash
-# one-time per shell (see AGENTS.md, "Build / test"):
-source /tmp/alouette_env.sh
-export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
-
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # once, or after CMakeLists edits
+# one-time configure + env setup (see AGENTS.md, "Build, Configure & Test"):
+./configureAlouette.sh
+source ./envAlouette.sh build
 cmake --build build -j8                          # builds the examples too
 ```
 

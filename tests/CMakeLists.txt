@@ -73,13 +73,17 @@ add_test(NAME gpu.configure_refusal
           ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_refusal.py
           ${CMAKE_COMMAND} ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(gpu.configure_refusal PROPERTIES
-  TIMEOUT 120 LABELS gpu SKIP_RETURN_CODE 77)
+  TIMEOUT 120 SKIP_RETURN_CODE 77)
 add_test(NAME gpu.configure_contract
   COMMAND ${ALOUETTE_CODEGEN_PYTHON}
           ${CMAKE_CURRENT_SOURCE_DIR}/python/gpu_configure_contract.py
           ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(gpu.configure_contract PROPERTIES
-  TIMEOUT 60 LABELS gpu SKIP_RETURN_CODE 77)
+  TIMEOUT 60 SKIP_RETURN_CODE 77)
+if(ALOUETTE_WITH_GPU)
+  set_tests_properties(gpu.configure_refusal gpu.configure_contract PROPERTIES
+    LABELS gpu)
+endif()
 add_executable(test_gpu_field_storage test_gpu_field_storage.cxx)
 target_include_directories(test_gpu_field_storage PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test_gpu_field_storage PRIVATE alouette_core)
@@ -602,20 +606,23 @@ if(MPIEXEC_EXECUTABLE)
   set_tests_properties(checkpoint.integration_np2 PROPERTIES TIMEOUT 90 LABELS mpi)
 endif()
 add_test(NAME m2.np_match_serial_1 COMMAND $<TARGET_FILE:test_m2_np_invariance>)
-add_test(NAME m2.np_match_serial_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
-         $<TARGET_FILE:test_m2_np_invariance>)
-add_test(NAME m2.np_match_serial_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_m2_np_invariance>)
-# np=8 needs oversubscription: this box has 4 physical cores (8 hyperthreads),
-# so Open MPI's default slot count refuses an 8-rank launch. Correctness is
-# what is gated here; the scaling gate is separate and is honest about the
-# 4-core reality.
-add_test(NAME m2.np_match_serial_8 COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG}
-         -np 8 $<TARGET_FILE:test_m2_np_invariance>)
-foreach(np 1 2 4 8)
-  set_tests_properties(m2.np_match_serial_${np} PROPERTIES TIMEOUT 600
-    LABELS mpi)
-endforeach()
+set_tests_properties(m2.np_match_serial_1 PROPERTIES TIMEOUT 600 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.np_match_serial_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
+           $<TARGET_FILE:test_m2_np_invariance>)
+  add_test(NAME m2.np_match_serial_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_m2_np_invariance>)
+  # np=8 needs oversubscription: this box has 4 physical cores (8 hyperthreads),
+  # so Open MPI's default slot count refuses an 8-rank launch. Correctness is
+  # what is gated here; the scaling gate is separate and is honest about the
+  # 4-core reality.
+  add_test(NAME m2.np_match_serial_8 COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG}
+           -np 8 $<TARGET_FILE:test_m2_np_invariance>)
+  foreach(np 2 4 8)
+    set_tests_properties(m2.np_match_serial_${np} PROPERTIES TIMEOUT 600
+      LABELS mpi)
+  endforeach()
+endif()
 
 # Gate 4: parallel .pvti mosaic has no seams. Run at several np so the tiling
 # logic is exercised for uneven splits too.
@@ -623,14 +630,17 @@ add_executable(test_m2_pvti test_m2_pvti.cxx)
 target_link_libraries(test_m2_pvti PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_pvti alouette_core)
 add_test(NAME m2.pvti_mosaic_1 COMMAND test_m2_pvti out_pvti_np1)
-add_test(NAME m2.pvti_mosaic_3 COMMAND ${ALOUETTE_MPIRUN} -np 3
-         $<TARGET_FILE:test_m2_pvti> out_pvti_np3)
-add_test(NAME m2.pvti_mosaic_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_m2_pvti> out_pvti_np4)
-foreach(np 1 3 4)
-  set_tests_properties(m2.pvti_mosaic_${np} PROPERTIES TIMEOUT 300
-    LABELS mpi)
-endforeach()
+set_tests_properties(m2.pvti_mosaic_1 PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.pvti_mosaic_3 COMMAND ${ALOUETTE_MPIRUN} -np 3
+           $<TARGET_FILE:test_m2_pvti> out_pvti_np3)
+  add_test(NAME m2.pvti_mosaic_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_m2_pvti> out_pvti_np4)
+  foreach(np 3 4)
+    set_tests_properties(m2.pvti_mosaic_${np} PROPERTIES TIMEOUT 300
+      LABELS mpi)
+  endforeach()
+endif()
 
 # Gate 4b: the two-axis .pvti. np=8 > Nz=4 forces the y/z split; the writer
 # does two sequential face exchanges (z, then y, with the corner arriving with
@@ -639,13 +649,15 @@ endforeach()
 add_executable(test_m2_pvti_multiaxis test_m2_pvti_multiaxis.cxx)
 target_link_libraries(test_m2_pvti_multiaxis PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_pvti_multiaxis alouette_core)
-add_test(NAME m2.pvti_multiaxis_np8
-         COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
-                 $<TARGET_FILE:test_m2_pvti_multiaxis>
-                 ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh
-                 out_pvti_multiaxis_np8)
-set_tests_properties(m2.pvti_multiaxis_np8 PROPERTIES TIMEOUT 300
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.pvti_multiaxis_np8
+           COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
+                   $<TARGET_FILE:test_m2_pvti_multiaxis>
+                   ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh
+                   out_pvti_multiaxis_np8)
+  set_tests_properties(m2.pvti_multiaxis_np8 PROPERTIES TIMEOUT 300
+    LABELS mpi)
+endif()
 
 # Gate 3: strong scaling. The test is its own driver (it shells out to mpirun
 # for each rank count), so ctest must NOT wrap it in mpirun.
@@ -662,12 +674,12 @@ add_executable(test_io_output test_io_output.cxx)
 target_link_libraries(test_io_output PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_io_output alouette_core)
 add_test(NAME io.output_series_1 COMMAND test_io_output out_output_test_np1)
-add_test(NAME io.output_series_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_io_output> out_output_test_np4)
-foreach(np 1 4)
-  set_tests_properties(io.output_series_${np} PROPERTIES TIMEOUT 300
-    LABELS mpi)
-endforeach()
+set_tests_properties(io.output_series_1 PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME io.output_series_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_io_output> out_output_test_np4)
+  set_tests_properties(io.output_series_4 PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()
 # Writes a ParaView time series: out_spinodal/spinodal_f0.pvd + .vti frames.
 # Not a numerical gate; verifies the output writer and gives something to open
 # in ParaView. Also runnable standalone:
@@ -683,11 +695,12 @@ add_executable(test_m2_3d test_m2_3d.cxx)
 target_link_libraries(test_m2_3d PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_3d alouette_core)
 add_test(NAME m2.three_d_1 COMMAND test_m2_3d)
-add_test(NAME m2.three_d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_m2_3d>)
-foreach(np 1 4)
-  set_tests_properties(m2.three_d_${np} PROPERTIES TIMEOUT 600 LABELS mpi)
-endforeach()
+set_tests_properties(m2.three_d_1 PROPERTIES TIMEOUT 600 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.three_d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_m2_3d>)
+  set_tests_properties(m2.three_d_4 PROPERTIES TIMEOUT 600 LABELS mpi)
+endif()
 
 add_executable(test_m2_3d_ac test_m2_3d_ac.cxx)
 target_link_libraries(test_m2_3d_ac PRIVATE alouette_core)
@@ -695,12 +708,12 @@ add_dependencies(test_m2_3d_ac alouette_core)
 target_include_directories(test_m2_3d_ac PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME m2.three_d_ac_1 COMMAND test_m2_3d_ac)
-add_test(NAME m2.three_d_ac_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_m2_3d_ac>)
-foreach(np 1 4)
-  set_tests_properties(m2.three_d_ac_${np} PROPERTIES TIMEOUT 900
-    LABELS mpi)
-endforeach()
+set_tests_properties(m2.three_d_ac_1 PROPERTIES TIMEOUT 900 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.three_d_ac_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_m2_3d_ac>)
+  set_tests_properties(m2.three_d_ac_4 PROPERTIES TIMEOUT 900 LABELS mpi)
+endif()
 
 # --- 3D ParaView output -----------------------------------------------------
 # Writes a 3D snapshot series (single-rank .vti and, under mpirun, a .pvti
@@ -710,11 +723,12 @@ add_executable(test_io_output_3d test_io_output_3d.cxx)
 target_link_libraries(test_io_output_3d PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_io_output_3d alouette_core)
 add_test(NAME io.output_3d_1 COMMAND test_io_output_3d out_pvti_3d_np1)
-add_test(NAME io.output_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_io_output_3d> out_pvti_3d_np4)
-foreach(np 1 4)
-  set_tests_properties(io.output_3d_${np} PROPERTIES TIMEOUT 300 LABELS mpi)
-endforeach()
+set_tests_properties(io.output_3d_1 PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME io.output_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_io_output_3d> out_pvti_3d_np4)
+  set_tests_properties(io.output_3d_4 PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()
 
 # --- Adams-Bashforth-Moulton scheme ------------------------------------------
 alouette_add_pf_test(test_abm)
@@ -766,11 +780,13 @@ set_tests_properties(codegen.rejects_unknown_symbol PROPERTIES WILL_FAIL TRUE)
 add_executable(test_heffte_rank_ceiling test_heffte_rank_ceiling.cxx)
 target_link_libraries(test_heffte_rank_ceiling PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_heffte_rank_ceiling alouette_core)
-add_test(NAME m2.rank_ceiling_refused
-         COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
-                 $<TARGET_FILE:test_heffte_rank_ceiling>)
-set_tests_properties(m2.rank_ceiling_refused PROPERTIES TIMEOUT 120
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.rank_ceiling_refused
+           COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
+                   $<TARGET_FILE:test_heffte_rank_ceiling>)
+  set_tests_properties(m2.rank_ceiling_refused PROPERTIES TIMEOUT 120
+    LABELS mpi)
+endif()
 
 # --- the independent VTK check must itself be verified ----------------------
 # scripts/verify_vti.sh is named as the independent check for the parallel
@@ -779,12 +795,14 @@ set_tests_properties(m2.rank_ceiling_refused PROPERTIES TIMEOUT 120
 # mosaics, so every np>1 frame was reported as READ ERROR while the files were
 # fine. This runs the script on a single-rank .vti series and a parallel .pvti
 # mosaic, requires both to pass, then corrupts a mosaic and requires a failure.
-add_test(NAME io.verify_vti_script
-         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti_selftest.sh
-                 $<TARGET_FILE:test_io_output> ${MPIEXEC_EXECUTABLE}
-                 ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti.sh)
-set_tests_properties(io.verify_vti_script PROPERTIES TIMEOUT 300
-  LABELS mpi SKIP_RETURN_CODE 77)
+if(MPIEXEC_EXECUTABLE)
+  add_test(NAME io.verify_vti_script
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti_selftest.sh
+                   $<TARGET_FILE:test_io_output> ${MPIEXEC_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/verify_vti.sh)
+  set_tests_properties(io.verify_vti_script PROPERTIES TIMEOUT 300
+    LABELS mpi SKIP_RETURN_CODE 77)
+endif()
 
 # --- Field access contract --------------------------------------------------
 # host(i, j) is the 2D accessor and must REFUSE on a 3D field (it used to
@@ -829,14 +847,17 @@ add_executable(test_m2_multiaxis test_m2_multiaxis.cxx)
 target_link_libraries(test_m2_multiaxis PRIVATE alouette_test_free_energies alouette_core)
 add_dependencies(test_m2_multiaxis alouette_core)
 add_test(NAME m2.multiaxis_np1 COMMAND test_m2_multiaxis)
+set_tests_properties(m2.multiaxis_np1 PROPERTIES TIMEOUT 300 LABELS mpi)
 # np=8 > Nz=4, so this run CANNOT use the single-axis split and must take the
 # two-axis fallback -- which is the point of the test. --oversubscribe because
 # this box has 4 physical cores; without it mpirun refuses to start.
-add_test(NAME m2.multiaxis_np8
-         COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
-                 $<TARGET_FILE:test_m2_multiaxis>)
-set_tests_properties(m2.multiaxis_np1 m2.multiaxis_np8 PROPERTIES TIMEOUT 300
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.multiaxis_np8
+           COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
+                   $<TARGET_FILE:test_m2_multiaxis>)
+  set_tests_properties(m2.multiaxis_np8 PROPERTIES TIMEOUT 300
+    LABELS mpi)
+endif()
 
 # --- documentation is verified, not asserted --------------------------------
 # "The docs are warning-clean" was true once, by hand. This makes it a gate:
@@ -1111,11 +1132,13 @@ set_tests_properties(pore_migration.migration PROPERTIES TIMEOUT 600)
 # migration path's np-invariance is pore_migration.rank_invariance's job); the
 # r2c rank ceiling at 512^2 is min(512, 257) = 257, so np = 4 is legal. One
 # entry, not a fixture trio: both filter settings run inside one mpirun.
-add_test(NAME pore_migration.refined_filter
-  COMMAND ${ALOUETTE_MPIRUN} -np 4
-          $<TARGET_FILE:test_pore_migration_migration> refined_filter)
-set_tests_properties(pore_migration.refined_filter PROPERTIES
-  TIMEOUT 2400 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME pore_migration.refined_filter
+    COMMAND ${ALOUETTE_MPIRUN} -np 4
+            $<TARGET_FILE:test_pore_migration_migration> refined_filter)
+  set_tests_properties(pore_migration.refined_filter PROPERTIES
+    TIMEOUT 2400 LABELS mpi)
+endif()
 
 # The thermal-LOADING gate (DESIGN section 5 item 2's ramp alternative, the
 # oracle advice pass's item 10 finding): the ramp profile's exact identities
@@ -1157,33 +1180,35 @@ add_test(NAME pore_migration.affine_rank_invariance_1
           ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_affine_rank --anchor)
 set_tests_properties(pore_migration.affine_rank_invariance_1 PROPERTIES
   FIXTURES_SETUP pore_migration_affine_rank_anchor TIMEOUT 900 LABELS mpi)
-foreach(np 2 4)
-  add_test(NAME pore_migration.affine_rank_invariance_${np}
-    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-            $<TARGET_FILE:test_pore_migration_affine>
-            rank_invariance ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_affine_rank)
-  set_tests_properties(pore_migration.affine_rank_invariance_${np} PROPERTIES
-    FIXTURES_REQUIRED pore_migration_affine_rank_anchor RUN_SERIAL TRUE
-    TIMEOUT 900 LABELS mpi)
-endforeach()
+if(ALOUETTE_MPIRUN)
+  foreach(np 2 4)
+    add_test(NAME pore_migration.affine_rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+              $<TARGET_FILE:test_pore_migration_affine>
+              rank_invariance ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_affine_rank)
+    set_tests_properties(pore_migration.affine_rank_invariance_${np} PROPERTIES
+      FIXTURES_REQUIRED pore_migration_affine_rank_anchor RUN_SERIAL TRUE
+      TIMEOUT 900 LABELS mpi)
+  endforeach()
 
-# The two MPI regressions of the affine mode's REFUSALS (2026-11-11 review,
-# ora-6 items 3 and 4). global_3d: a 3D GLOBAL grid decomposed into one-plane
-# slabs (local nz == 1 on every rank, FieldDerivatives::dim == 3) must refuse
-# in affine mode; the local-extent check alone cannot see it. collective: one
-# rank never calls set_geometry, and BOTH derived_field and the affine step
-# must refuse on EVERY rank through the collective guard (the F07 hang shape)
-# rather than let one rank unwind into the next collective.
-add_test(NAME pore_migration.affine_global_3d
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_pore_migration_affine>
-          global_3d)
-set_tests_properties(pore_migration.affine_global_3d PROPERTIES
-  RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
-add_test(NAME pore_migration.affine_collective
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_pore_migration_affine>
-          collective)
-set_tests_properties(pore_migration.affine_collective PROPERTIES
-  RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+  # The two MPI regressions of the affine mode's REFUSALS (2026-11-11 review,
+  # ora-6 items 3 and 4). global_3d: a 3D GLOBAL grid decomposed into one-plane
+  # slabs (local nz == 1 on every rank, FieldDerivatives::dim == 3) must refuse
+  # in affine mode; the local-extent check alone cannot see it. collective: one
+  # rank never calls set_geometry, and BOTH derived_field and the affine step
+  # must refuse on EVERY rank through the collective guard (the F07 hang shape)
+  # rather than let one rank unwind into the next collective.
+  add_test(NAME pore_migration.affine_global_3d
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_pore_migration_affine>
+            global_3d)
+  set_tests_properties(pore_migration.affine_global_3d PROPERTIES
+    RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+  add_test(NAME pore_migration.affine_collective
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_pore_migration_affine>
+            collective)
+  set_tests_properties(pore_migration.affine_collective PROPERTIES
+    RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+endif()
 
 # W03 first slice: the prescribed-state test6 coefficient and LOCAL Jacobian
 # terms, transcribed independently from test6/coefficients.json and checked
@@ -1227,11 +1252,13 @@ if(ALOUETTE_WITH_GPU)
     endforeach()
   endif()
 endif()
-foreach(np IN ITEMS 2 3 4)
-  add_test(NAME bc.joint_test6_mpi_${np}
-    COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore>)
-  set_tests_properties(bc.joint_test6_mpi_${np} PROPERTIES TIMEOUT 180 LABELS mpi)
-endforeach()
+if(ALOUETTE_MPIRUN)
+  foreach(np IN ITEMS 2 3 4)
+    add_test(NAME bc.joint_test6_mpi_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_joint_pore>)
+    set_tests_properties(bc.joint_test6_mpi_${np} PROPERTIES TIMEOUT 180 LABELS mpi)
+  endforeach()
+endif()
 add_test(NAME bc.joint_test6_si_oracle
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} ${PROJECT_SOURCE_DIR}/tests/python/joint_pore_oracle.py
           $<TARGET_FILE:test_joint_pore> ${CMAKE_CURRENT_BINARY_DIR}/joint_si_operator.json)
@@ -1274,15 +1301,17 @@ add_test(NAME pore_migration.rank_invariance_1
           ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_rank --anchor)
 set_tests_properties(pore_migration.rank_invariance_1 PROPERTIES
   FIXTURES_SETUP pore_migration_rank_anchor TIMEOUT 300 LABELS mpi)
-foreach(np 2 4)
-  add_test(NAME pore_migration.rank_invariance_${np}
-    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-            $<TARGET_FILE:test_pore_migration_rank_invariance>
-            ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_rank)
-  set_tests_properties(pore_migration.rank_invariance_${np} PROPERTIES
-    FIXTURES_REQUIRED pore_migration_rank_anchor RUN_SERIAL TRUE
-    TIMEOUT 600 LABELS mpi)
-endforeach()
+if(ALOUETTE_MPIRUN)
+  foreach(np 2 4)
+    add_test(NAME pore_migration.rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+              $<TARGET_FILE:test_pore_migration_rank_invariance>
+              ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_rank)
+    set_tests_properties(pore_migration.rank_invariance_${np} PROPERTIES
+      FIXTURES_REQUIRED pore_migration_rank_anchor RUN_SERIAL TRUE
+      TIMEOUT 600 LABELS mpi)
+  endforeach()
+endif()
 
 # The `pore_migration_run` CLI (M-c): 2D frames through the real VTK reader,
 # every declared and derived array, the bit-exact restart leg and the
@@ -1323,11 +1352,13 @@ set_tests_properties(pore_migration.si_stability PROPERTIES TIMEOUT 300)
 # window is strictly monotone in the coarser-axis resolution and that every state
 # in the counted window is finite; the window lengths, end-state numbers and the
 # pore centroid are GOLD records.
-add_test(NAME pore_migration.si_window_scan
-  COMMAND ${ALOUETTE_MPIRUN} -np 4
-          $<TARGET_FILE:test_pore_migration_si_stability> si_window_scan)
-set_tests_properties(pore_migration.si_window_scan PROPERTIES
-  TIMEOUT 2400 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME pore_migration.si_window_scan
+    COMMAND ${ALOUETTE_MPIRUN} -np 4
+            $<TARGET_FILE:test_pore_migration_si_stability> si_window_scan)
+  set_tests_properties(pore_migration.si_window_scan PROPERTIES
+    TIMEOUT 2400 LABELS mpi)
+endif()
 
 # --- pore migration, M-d: the thermal gate suite -----------------------------
 # One binary, argv[1] selecting the leg: the thermal kernels against hand
@@ -1366,15 +1397,17 @@ add_test(NAME pore_migration.thermal_rank_invariance_1
           ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_thermal_rank --anchor)
 set_tests_properties(pore_migration.thermal_rank_invariance_1 PROPERTIES
   FIXTURES_SETUP pore_migration_thermal_rank_anchor TIMEOUT 600 LABELS mpi)
-foreach(np 2 4)
-  add_test(NAME pore_migration.thermal_rank_invariance_${np}
-    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-            $<TARGET_FILE:test_pore_migration_thermal_rank_invariance>
-            ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_thermal_rank)
-  set_tests_properties(pore_migration.thermal_rank_invariance_${np} PROPERTIES
-    FIXTURES_REQUIRED pore_migration_thermal_rank_anchor RUN_SERIAL TRUE
-    TIMEOUT 600 LABELS mpi)
-endforeach()
+if(ALOUETTE_MPIRUN)
+  foreach(np 2 4)
+    add_test(NAME pore_migration.thermal_rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+              $<TARGET_FILE:test_pore_migration_thermal_rank_invariance>
+              ${CMAKE_CURRENT_BINARY_DIR}/pore_migration_thermal_rank)
+    set_tests_properties(pore_migration.thermal_rank_invariance_${np} PROPERTIES
+      FIXTURES_REQUIRED pore_migration_thermal_rank_anchor RUN_SERIAL TRUE
+      TIMEOUT 600 LABELS mpi)
+  endforeach()
+endif()
 
 # --- F02: the flux-divergence transport (audit 2026-10-18) -------------------
 # The model used to assemble div(alpha grad T) as the EXPANDED pointwise form
@@ -1472,15 +1505,17 @@ add_test(NAME fission_gas.rank_invariance_1
           ${CMAKE_CURRENT_BINARY_DIR}/fission_gas_rank --anchor)
 set_tests_properties(fission_gas.rank_invariance_1 PROPERTIES
   FIXTURES_SETUP fission_gas_rank_anchor TIMEOUT 300 LABELS mpi)
-foreach(np 2 4)
-  add_test(NAME fission_gas.rank_invariance_${np}
-    COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-            $<TARGET_FILE:test_fission_gas_rank_invariance>
-            ${CMAKE_CURRENT_BINARY_DIR}/fission_gas_rank)
-  set_tests_properties(fission_gas.rank_invariance_${np} PROPERTIES
-    FIXTURES_REQUIRED fission_gas_rank_anchor RUN_SERIAL TRUE
-    TIMEOUT 600 LABELS mpi)
-endforeach()
+if(ALOUETTE_MPIRUN)
+  foreach(np 2 4)
+    add_test(NAME fission_gas.rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+              $<TARGET_FILE:test_fission_gas_rank_invariance>
+              ${CMAKE_CURRENT_BINARY_DIR}/fission_gas_rank)
+    set_tests_properties(fission_gas.rank_invariance_${np} PROPERTIES
+      FIXTURES_REQUIRED fission_gas_rank_anchor RUN_SERIAL TRUE
+      TIMEOUT 600 LABELS mpi)
+  endforeach()
+endif()
 
 # checkpoint: the five-field restart, 2D and 3D, bit-identical, np = 1.
 add_executable(test_fission_gas_checkpoint test_fission_gas_checkpoint.cxx)
@@ -1515,13 +1550,15 @@ set_tests_properties(cli.phase_field_run PROPERTIES
 # complete. It also checks the unknown-value refusal and the fission_gas_run
 # np=1 paths. The pre-fix behavior can be reproduced by passing the baseline
 # CLI as the script's optional fourth argument (ctest passes none).
-add_test(NAME cli.fft_selection
-  COMMAND ${CMAKE_COMMAND} -E env "MPI_LAUNCHER=${ALOUETTE_MPIRUN}"
-          ${PROJECT_SOURCE_DIR}/scripts/check_cli_fft_selection.sh
-          $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR}
-          ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(cli.fft_selection PROPERTIES
-  TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME cli.fft_selection
+    COMMAND ${CMAKE_COMMAND} -E env "MPI_LAUNCHER=${ALOUETTE_MPIRUN}"
+            ${PROJECT_SOURCE_DIR}/scripts/check_cli_fft_selection.sh
+            $<TARGET_FILE:alouette> ${PROJECT_SOURCE_DIR}
+            ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(cli.fft_selection PROPERTIES
+    TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
+endif()
 
 # --- F01 regression: 3D derivative dimensionality under decomposition --------
 # derivs_.dim must come from the GLOBAL Nz, not this rank's slab depth: with
@@ -1541,12 +1578,13 @@ add_dependencies(test_thermal_phase_field_3d alouette_core)
 target_include_directories(test_thermal_phase_field_3d PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME thermal.phase_field_3d_1 COMMAND test_thermal_phase_field_3d)
-add_test(NAME thermal.phase_field_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
-         $<TARGET_FILE:test_thermal_phase_field_3d>)
-foreach(np 1 4)
-  set_tests_properties(thermal.phase_field_3d_${np} PROPERTIES TIMEOUT 600
+set_tests_properties(thermal.phase_field_3d_1 PROPERTIES TIMEOUT 600 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME thermal.phase_field_3d_4 COMMAND ${ALOUETTE_MPIRUN} -np 4
+           $<TARGET_FILE:test_thermal_phase_field_3d>)
+  set_tests_properties(thermal.phase_field_3d_4 PROPERTIES TIMEOUT 600
     LABELS mpi)
-endforeach()
+endif()
 
 # --- F07 regression: the collective-safe validation gate ---------------------
 # A pre-collective validation that can fail on ONE rank must not strand its
@@ -1562,25 +1600,27 @@ endforeach()
 add_executable(test_collective_validation test_collective_validation.cxx)
 target_link_libraries(test_collective_validation PRIVATE alouette_core)
 add_dependencies(test_collective_validation alouette_core)
-add_test(NAME runtime.collective_validation
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_collective_validation>)
 add_test(NAME runtime.collective_validation_1
   COMMAND $<TARGET_FILE:test_collective_validation>)
-set_tests_properties(runtime.collective_validation
-  runtime.collective_validation_1 PROPERTIES TIMEOUT 120 LABELS mpi)
+set_tests_properties(runtime.collective_validation_1 PROPERTIES TIMEOUT 120 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME runtime.collective_validation
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_collective_validation>)
+  set_tests_properties(runtime.collective_validation PROPERTIES TIMEOUT 120 LABELS mpi)
 
-# A03 (the 2026-11-09 audit): the constitutive and provider EXCEPTION paths.
-# Each is its own entry so a regression fails ONE named check inside a bounded
-# timeout (a deadlock is the pre-fix signature, and the timeout is what turns
-# it into a FAIL instead of a stalled suite). The binary asserts the
-# byte-identical message on EVERY rank inside each case.
-foreach(a03_case mechanics_nan_coordinated mechanics_property_coordinated
-        output_provider_throw)
-  add_test(NAME runtime.${a03_case}
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            $<TARGET_FILE:test_collective_validation> ${a03_case})
-  set_tests_properties(runtime.${a03_case} PROPERTIES TIMEOUT 60 LABELS mpi)
-endforeach()
+  # A03 (the 2026-11-09 audit): the constitutive and provider EXCEPTION paths.
+  # Each is its own entry so a regression fails ONE named check inside a bounded
+  # timeout (a deadlock is the pre-fix signature, and the timeout is what turns
+  # it into a FAIL instead of a stalled suite). The binary asserts the
+  # byte-identical message on EVERY rank inside each case.
+  foreach(a03_case mechanics_nan_coordinated mechanics_property_coordinated
+          output_provider_throw)
+    add_test(NAME runtime.${a03_case}
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              $<TARGET_FILE:test_collective_validation> ${a03_case})
+    set_tests_properties(runtime.${a03_case} PROPERTIES TIMEOUT 60 LABELS mpi)
+  endforeach()
+endif()
 
 # --- Stefan validation, case 1 ----------------------------------------------
 # The first PHYSICAL validation of the coupled model: a 1D one-phase Stefan
@@ -1698,14 +1738,16 @@ if(ALOUETTE_HAS_PYTHON)
   set_tests_properties(fission_gas.python PROPERTIES
     TIMEOUT 300 SKIP_RETURN_CODE 77)
 
-  foreach(np 1 2)
-    add_test(NAME pore_migration.potential_python_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np} ${CMAKE_COMMAND} -E env
-        "PYTHONPATH=${PROJECT_BINARY_DIR}/python" ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_potential.py)
-    set_tests_properties(pore_migration.potential_python_${np}
-      PROPERTIES TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
-  endforeach()
+  if(ALOUETTE_MPIRUN)
+    foreach(np 1 2)
+      add_test(NAME pore_migration.potential_python_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np} ${CMAKE_COMMAND} -E env
+          "PYTHONPATH=${PROJECT_BINARY_DIR}/python" ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/python/pore_potential.py)
+      set_tests_properties(pore_migration.potential_python_${np}
+        PROPERTIES TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
 
   # M8.1 gate 3: the CLI is reproduced from Python (same declaration,
   # same grid/dt/steps). The CLI path is passed in as argv[1].
@@ -1738,16 +1780,18 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py --anchor)
   set_tests_properties(m8.rank_invariance_1 PROPERTIES
     TIMEOUT 300 FIXTURES_SETUP m8_np1_anchor LABELS mpi SKIP_RETURN_CODE 77)
-  foreach(np 2 4)
-    add_test(NAME m8.rank_invariance_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-              ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
-              ${Python3_EXECUTABLE}
-              ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py)
-    set_tests_properties(m8.rank_invariance_${np} PROPERTIES
-      TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor LABELS mpi SKIP_RETURN_CODE 77)
-  endforeach()
+  if(ALOUETTE_MPIRUN)
+    foreach(np 2 4)
+      add_test(NAME m8.rank_invariance_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+                ${CMAKE_COMMAND} -E env
+                "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/python/rank_invariance.py)
+      set_tests_properties(m8.rank_invariance_${np} PROPERTIES
+        TIMEOUT 300 FIXTURES_REQUIRED m8_np1_anchor LABELS mpi SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
 
   # The local transfer path: each rank supplies only its own slab, and a
   # rank-local bad index/shape is a coordinated refusal on every rank.
@@ -1758,14 +1802,16 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
   set_tests_properties(m8.transfer_local_1 PROPERTIES
     TIMEOUT 120 SKIP_RETURN_CODE 77)
-  add_test(NAME m8.transfer_local_2
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
-            ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
-  set_tests_properties(m8.transfer_local_2 PROPERTIES
-    TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.transfer_local_2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/transfer_local.py)
+    set_tests_properties(m8.transfer_local_2 PROPERTIES
+      TIMEOUT 120 LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
 
   # M8.2 gate 5: ParaView frames written from Python, verified by the REAL
   # VTK reader (scripts/verify_vti.sh, which is itself tested).
@@ -1777,28 +1823,32 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np1)
   set_tests_properties(m8.io_from_python_1 PROPERTIES
     TIMEOUT 300 SKIP_RETURN_CODE 77)
-  add_test(NAME m8.io_from_python_4
-    COMMAND ${ALOUETTE_MPIRUN} -np 4
-            ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
-            ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np4)
-  set_tests_properties(m8.io_from_python_4 PROPERTIES TIMEOUT 300
-    LABELS mpi SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.io_from_python_4
+      COMMAND ${ALOUETTE_MPIRUN} -np 4
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np4)
+    set_tests_properties(m8.io_from_python_4 PROPERTIES TIMEOUT 300
+      LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
 
   # A03 (the 2026-11-09 audit): a Python derived provider that RAISES (or
   # returns a non-boolean) on one rank is refused, collectively, on every
   # rank. The C++ counterpart is runtime.output_provider_throw; this one also
   # pins the py::error_already_set / py::cast_error translation in
   # src/python/output.cxx. A deadlock fails the bounded TIMEOUT.
-  add_test(NAME m8.output_provider_throw
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            ${CMAKE_COMMAND} -E env
-            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
-            ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/python/output_provider_throw.py)
-  set_tests_properties(m8.output_provider_throw PROPERTIES TIMEOUT 120
-    LABELS mpi SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.output_provider_throw
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/output_provider_throw.py)
+    set_tests_properties(m8.output_provider_throw PROPERTIES TIMEOUT 120
+      LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
 
   # M8.2 gate 6: checkpoint/restart from Python, including the cross-np leg
   # (the script shells out to mpirun itself, like tests/test_checkpoint.cxx).
@@ -1882,7 +1932,7 @@ if(ALOUETTE_HAS_PYTHON)
   endif()
 
   # examples.python_smoke: a ROT ALARM for the Python mirrors of the C++
-  # examples (HANDOVER_M8.md section 11). The C++ examples cannot rot
+  # examples (docs/HANDOVER_M8.md section 11). The C++ examples cannot rot
   # against the library because they are build targets; the Python mirrors
   # have no build step, so this runs every examples/*/*.py with a tiny
   # step override and checks EXIT CODES only. Not a physics gate.
@@ -1963,18 +2013,20 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
   set_tests_properties(voxel.python_rank_invariance_1 PROPERTIES
     FIXTURES_SETUP voxel_py_anchor TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
-  foreach(np 2 4)
-    add_test(NAME voxel.python_rank_invariance_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-              ${CMAKE_COMMAND} -E env
-              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
-              ${Python3_EXECUTABLE}
-              ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py compare
-              ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
-    set_tests_properties(voxel.python_rank_invariance_${np} PROPERTIES
-      FIXTURES_REQUIRED voxel_py_anchor RUN_SERIAL TRUE TIMEOUT 300
-      LABELS mpi SKIP_RETURN_CODE 77)
-  endforeach()
+  if(ALOUETTE_MPIRUN)
+    foreach(np 2 4)
+      add_test(NAME voxel.python_rank_invariance_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+                ${CMAKE_COMMAND} -E env
+                "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/python/voxel_pipeline.py compare
+                ${CMAKE_CURRENT_BINARY_DIR}/voxel_py_anchor.json)
+      set_tests_properties(voxel.python_rank_invariance_${np} PROPERTIES
+        FIXTURES_REQUIRED voxel_py_anchor RUN_SERIAL TRUE TIMEOUT 300
+        LABELS mpi SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
 endif()
 
 # --- M4 homogenization gates -------------------------------------------------
@@ -2011,9 +2063,11 @@ alouette_add_m4_gate(test_m4_three_d)
 # ON the slab boundary, so the run genuinely exercises the construction-time
 # D9 halo exchange -- the reason the fixture is z-aligned in the first place
 # (docs/DESIGN_M4_HOMOGENIZATION.md section 6, the m4.three_d row).
-add_test(NAME m4.three_d_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
-         $<TARGET_FILE:test_m4_three_d>)
-set_tests_properties(m4.three_d_2 PROPERTIES TIMEOUT 900 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m4.three_d_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
+           $<TARGET_FILE:test_m4_three_d>)
+  set_tests_properties(m4.three_d_2 PROPERTIES TIMEOUT 900 LABELS mpi)
+endif()
 
 # The rank-invariance trio (docs/DESIGN_M4_HOMOGENIZATION.md section 6): the
 # np=1 anchor writes the reference dumps (FIXTURES_SETUP); the np=2/4 entries
@@ -2031,16 +2085,18 @@ add_test(NAME m4.rank_invariance_1
           --anchor)
 set_tests_properties(m4.rank_invariance_1 PROPERTIES
   FIXTURES_SETUP m4_rank_anchor TIMEOUT 300 LABELS mpi)
-add_test(NAME m4.rank_invariance_2
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m4_rank_invariance>
-          ${CMAKE_CURRENT_BINARY_DIR}/m4_rank)
-set_tests_properties(m4.rank_invariance_2 PROPERTIES
-  FIXTURES_REQUIRED m4_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
-add_test(NAME m4.rank_invariance_4
-  COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_m4_rank_invariance>
-          ${CMAKE_CURRENT_BINARY_DIR}/m4_rank)
-set_tests_properties(m4.rank_invariance_4 PROPERTIES
-  FIXTURES_REQUIRED m4_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m4.rank_invariance_2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m4_rank_invariance>
+            ${CMAKE_CURRENT_BINARY_DIR}/m4_rank)
+  set_tests_properties(m4.rank_invariance_2 PROPERTIES
+    FIXTURES_REQUIRED m4_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+  add_test(NAME m4.rank_invariance_4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_m4_rank_invariance>
+            ${CMAKE_CURRENT_BINARY_DIR}/m4_rank)
+  set_tests_properties(m4.rank_invariance_4 PROPERTIES
+    FIXTURES_REQUIRED m4_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+endif()
 
 # The monitor on ANISOTROPIC pitches: the residual symbols must be the
 # PHYSICAL backward symbols, or the eta1 monitor stalls at the exact fixed
@@ -2081,13 +2137,15 @@ add_test(NAME m4.rejects_negative_lambda
   COMMAND test_m4_lambda_refusals negative)
 add_test(NAME m4.rejects_zero_lambda COMMAND test_m4_lambda_refusals zero)
 add_test(NAME m4.rejects_nan_lambda COMMAND test_m4_lambda_refusals nan)
-add_test(NAME m4.rejects_nan_lambda_mpi
-  COMMAND ${ALOUETTE_MPIRUN} -np 2
-          $<TARGET_FILE:test_m4_lambda_refusals> nan-mpi)
 set_tests_properties(m4.rejects_negative_lambda m4.rejects_zero_lambda
   m4.rejects_nan_lambda PROPERTIES TIMEOUT 60)
-set_tests_properties(m4.rejects_nan_lambda_mpi PROPERTIES TIMEOUT 60
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m4.rejects_nan_lambda_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_m4_lambda_refusals> nan-mpi)
+  set_tests_properties(m4.rejects_nan_lambda_mpi PROPERTIES TIMEOUT 60
+    LABELS mpi)
+endif()
 
 # --- the M5 gates (docs/DESIGN_M5_ELASTICITY.md sec 6) ----------------------
 # The laminate family: the exact closed form (zero interface corrections,
@@ -2153,16 +2211,18 @@ add_test(NAME m5.rank_invariance_1
   COMMAND test_m5_rank ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
 set_tests_properties(m5.rank_invariance_1 PROPERTIES
   FIXTURES_SETUP m5_rank_anchor TIMEOUT 300 LABELS mpi)
-add_test(NAME m5.rank_invariance_2
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m5_rank>
-          ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
-set_tests_properties(m5.rank_invariance_2 PROPERTIES
-  FIXTURES_REQUIRED m5_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
-add_test(NAME m5.rank_invariance_4
-  COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_m5_rank>
-          ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
-set_tests_properties(m5.rank_invariance_4 PROPERTIES
-  FIXTURES_REQUIRED m5_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m5.rank_invariance_2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m5_rank>
+            ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
+  set_tests_properties(m5.rank_invariance_2 PROPERTIES
+    FIXTURES_REQUIRED m5_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+  add_test(NAME m5.rank_invariance_4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_m5_rank>
+            ${CMAKE_CURRENT_BINARY_DIR}/m5_rank_anchor)
+  set_tests_properties(m5.rank_invariance_4 PROPERTIES
+    FIXTURES_REQUIRED m5_rank_anchor RUN_SERIAL TRUE TIMEOUT 300 LABELS mpi)
+endif()
 
 # The M5 Eshelby + checkerboard gates: the dilute-inclusion reference (the
 # oracle-pinned closed forms, dimension-dispatched, the builder's own mutual
@@ -2211,11 +2271,13 @@ target_include_directories(test_m5_three_d PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 add_test(NAME m5.three_d COMMAND test_m5_three_d)
 set_tests_properties(m5.three_d PROPERTIES TIMEOUT 1800)
-add_test(NAME m5.three_d_2
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m5_three_d>
-          ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(m5.three_d_2 PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m5.three_d_2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_m5_three_d>
+            ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(m5.three_d_2 PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+    LABELS mpi)
+endif()
 
 # --- the MFront/MGIS gates (M5 D10; only under ALOUETTE_WITH_MGIS=ON) -------
 # Each test receives the BUILT behaviour-library paths as absolute argv
@@ -2296,33 +2358,35 @@ if(ALOUETTE_WITH_MGIS)
     COMMAND test_mgis_collective_failures newton
             ${ALOUETTE_BH_ELASTICITY_LIB}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME mgis.collective_failure_direct_np2
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            $<TARGET_FILE:test_mgis_collective_failures> direct_np2
-            ${ALOUETTE_BH_ELASTICITY_LIB}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME mgis.collective_failure_newton_np2
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            $<TARGET_FILE:test_mgis_collective_failures> newton_np2
-            ${ALOUETTE_BH_ELASTICITY_LIB}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  # The same refusal on a small 3D cell (8x8x4, the backend's z-split at
-  # np=2): the local-slab indexing of the failure path in three dimensions.
-  add_test(NAME mgis.collective_failure_direct_3d_np2
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            $<TARGET_FILE:test_mgis_collective_failures> direct_3d_np2
-            ${ALOUETTE_BH_ELASTICITY_LIB}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME mgis.collective_failure_newton_3d_np2
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            $<TARGET_FILE:test_mgis_collective_failures> newton_3d_np2
-            ${ALOUETTE_BH_ELASTICITY_LIB}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   set_tests_properties(mgis.collective_failure_direct
     mgis.collective_failure_newton PROPERTIES TIMEOUT 60)
-  set_tests_properties(mgis.collective_failure_direct_np2
-    mgis.collective_failure_newton_np2 mgis.collective_failure_direct_3d_np2
-    mgis.collective_failure_newton_3d_np2 PROPERTIES TIMEOUT 60 LABELS mpi)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME mgis.collective_failure_direct_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              $<TARGET_FILE:test_mgis_collective_failures> direct_np2
+              ${ALOUETTE_BH_ELASTICITY_LIB}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME mgis.collective_failure_newton_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              $<TARGET_FILE:test_mgis_collective_failures> newton_np2
+              ${ALOUETTE_BH_ELASTICITY_LIB}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    # The same refusal on a small 3D cell (8x8x4, the backend's z-split at
+    # np=2): the local-slab indexing of the failure path in three dimensions.
+    add_test(NAME mgis.collective_failure_direct_3d_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              $<TARGET_FILE:test_mgis_collective_failures> direct_3d_np2
+              ${ALOUETTE_BH_ELASTICITY_LIB}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME mgis.collective_failure_newton_3d_np2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              $<TARGET_FILE:test_mgis_collective_failures> newton_3d_np2
+              ${ALOUETTE_BH_ELASTICITY_LIB}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(mgis.collective_failure_direct_np2
+      mgis.collective_failure_newton_np2 mgis.collective_failure_direct_3d_np2
+      mgis.collective_failure_newton_3d_np2 PROPERTIES TIMEOUT 60 LABELS mpi)
+  endif()
 
   add_executable(test_phase3_mgis test_phase3_mgis.cxx)
   target_link_libraries(test_phase3_mgis PRIVATE alouette_core)
@@ -2417,14 +2481,16 @@ target_include_directories(test_voxel_fill PRIVATE
 add_test(NAME voxel.phase_map COMMAND test_voxel_fill phase_map)
 add_test(NAME voxel.fill_local COMMAND test_voxel_fill fill_local)
 set_tests_properties(voxel.phase_map voxel.fill_local PROPERTIES TIMEOUT 60)
-add_test(NAME voxel.fill_local_mpi_2
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_voxel_fill>
-          fill_local_mpi)
-add_test(NAME voxel.fill_local_mpi_4
-  COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_voxel_fill>
-          fill_local_mpi)
-set_tests_properties(voxel.fill_local_mpi_2 voxel.fill_local_mpi_4
-  PROPERTIES TIMEOUT 120 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME voxel.fill_local_mpi_2
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_voxel_fill>
+            fill_local_mpi)
+  add_test(NAME voxel.fill_local_mpi_4
+    COMMAND ${ALOUETTE_MPIRUN} -np 4 $<TARGET_FILE:test_voxel_fill>
+            fill_local_mpi)
+  set_tests_properties(voxel.fill_local_mpi_2 voxel.fill_local_mpi_4
+    PROPERTIES TIMEOUT 120 LABELS mpi)
+endif()
 
 add_executable(test_voxel_thermal_cell test_voxel_thermal_cell.cxx)
 target_link_libraries(test_voxel_thermal_cell PRIVATE alouette_core)
@@ -2476,20 +2542,24 @@ target_link_libraries(test_communicator_isolation PRIVATE alouette_core)
 add_dependencies(test_communicator_isolation alouette_core)
 target_include_directories(test_communicator_isolation PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME t.communicator_isolation
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_communicator_isolation>)
-set_tests_properties(t.communicator_isolation
-  PROPERTIES TIMEOUT 120 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME t.communicator_isolation
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_communicator_isolation>)
+  set_tests_properties(t.communicator_isolation
+    PROPERTIES TIMEOUT 120 LABELS mpi)
+endif()
 
 add_executable(test_coordinated_refusal test_coordinated_refusal.cxx)
 target_link_libraries(test_coordinated_refusal PRIVATE alouette_core)
 add_dependencies(test_coordinated_refusal alouette_core)
 target_include_directories(test_coordinated_refusal PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME t.coordinated_refusal
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_coordinated_refusal>)
-set_tests_properties(t.coordinated_refusal
-  PROPERTIES TIMEOUT 120 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME t.coordinated_refusal
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_coordinated_refusal>)
+  set_tests_properties(t.coordinated_refusal
+    PROPERTIES TIMEOUT 120 LABELS mpi)
+endif()
 
 # --- the S0 C ABI gates (include/alouette/coupling/alouette_micro.h) ------
 # The serial contract gate drives the whole surface in the host lifecycle
@@ -2522,11 +2592,13 @@ target_link_libraries(test_coupling_abi_guard_pairing PRIVATE alouette_core)
 add_dependencies(test_coupling_abi_guard_pairing alouette_core)
 target_include_directories(test_coupling_abi_guard_pairing PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME t.abi_guard_pairing
-  COMMAND ${ALOUETTE_MPIRUN} -np 2
-          $<TARGET_FILE:test_coupling_abi_guard_pairing>)
-set_tests_properties(t.abi_guard_pairing
-  PROPERTIES TIMEOUT 120 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME t.abi_guard_pairing
+    COMMAND ${ALOUETTE_MPIRUN} -np 2
+            $<TARGET_FILE:test_coupling_abi_guard_pairing>)
+  set_tests_properties(t.abi_guard_pairing
+    PROPERTIES TIMEOUT 120 LABELS mpi)
+endif()
 
 # --- the S3/T0 monotone-schedule archive (docs/DESIGN_SLOTH_COUPLING.md) ----
 # The coupled schedule's micro-energy monotonicity, measured on a DIRECT solver:
@@ -2630,15 +2702,17 @@ endif()
 
 add_executable(test_boundary_distributed test_boundary_distributed.cxx)
 target_link_libraries(test_boundary_distributed PRIVATE alouette_core)
-foreach(np 1 2 3 4)
-  foreach(mode transform conduction)
-    add_test(NAME bc.distributed_${mode}_${np}
-      COMMAND ${ALOUETTE_MPIRUN} -np ${np}
-        $<TARGET_FILE:test_boundary_distributed> ${mode} ${np})
-    set_tests_properties(bc.distributed_${mode}_${np}
-      PROPERTIES TIMEOUT 120 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  foreach(np 1 2 3 4)
+    foreach(mode transform conduction)
+      add_test(NAME bc.distributed_${mode}_${np}
+        COMMAND ${ALOUETTE_MPIRUN} -np ${np}
+          $<TARGET_FILE:test_boundary_distributed> ${mode} ${np})
+      set_tests_properties(bc.distributed_${mode}_${np}
+        PROPERTIES TIMEOUT 120 LABELS mpi)
+    endforeach()
   endforeach()
-endforeach()
+endif()
 
 # Coupled mixed-boundary pore driver (docs/DESIGN_BC_PORE_SCHEDULE_2026-11-16.md):
 # equilibrium, latent bookkeeping and subsolve-residual gates.
@@ -2656,21 +2730,23 @@ foreach(case states jacobian dense history)
   set_tests_properties(bc.potential_${case} PROPERTIES TIMEOUT 120
     ENVIRONMENT "OMP_NUM_THREADS=1")
 endforeach()
-add_test(NAME bc.potential_states_mpi
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore_potential> states)
-set_tests_properties(bc.potential_states_mpi PROPERTIES TIMEOUT 120 LABELS mpi)
-add_test(NAME bc.pore_driver_mpi
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore>)
-set_tests_properties(bc.pore_driver_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME bc.potential_states_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore_potential> states)
+  set_tests_properties(bc.potential_states_mpi PROPERTIES TIMEOUT 120 LABELS mpi)
+  add_test(NAME bc.pore_driver_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore>)
+  set_tests_properties(bc.pore_driver_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
 
-# Step-6 rank/restart gates: each launch embeds an np=1 reference on a
-# rank-zero-only communicator and restarts it onto the np>1 slabs.
-foreach(np 2 3 4)
-  add_test(NAME bc.pore_rank_invariance_${np}
-    COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_boundary_pore> rank ${np})
-  set_tests_properties(bc.pore_rank_invariance_${np}
-    PROPERTIES TIMEOUT 300 LABELS mpi)
-endforeach()
+  # Step-6 rank/restart gates: each launch embeds an np=1 reference on a
+  # rank-zero-only communicator and restarts it onto the np>1 slabs.
+  foreach(np 2 3 4)
+    add_test(NAME bc.pore_rank_invariance_${np}
+      COMMAND ${ALOUETTE_MPIRUN} -np ${np} $<TARGET_FILE:test_boundary_pore> rank ${np})
+    set_tests_properties(bc.pore_rank_invariance_${np}
+      PROPERTIES TIMEOUT 300 LABELS mpi)
+  endforeach()
+endif()
 
 # Step-7 first slice: cell-centred VTI/PVTI frames through OutputSeries and the
 # distinct mixed-BC checkpoint identity, verified by the real VTK reader.
@@ -2678,10 +2754,12 @@ add_test(NAME bc.pore_io
   COMMAND test_boundary_pore io bc_pore_io_serial
           ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh)
 set_tests_properties(bc.pore_io PROPERTIES TIMEOUT 300)
-add_test(NAME bc.pore_io_mpi
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore> io
-          bc_pore_io_mpi ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh)
-set_tests_properties(bc.pore_io_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME bc.pore_io_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_boundary_pore> io
+            bc_pore_io_mpi ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh)
+  set_tests_properties(bc.pore_io_mpi PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()
 
 # Step-8 first slice: the new path's own CLI command. The run writes frames and
 # a checkpoint; the verify entry checks the frames with the real VTK reader and
@@ -2704,16 +2782,18 @@ add_test(NAME bc.pore_cli_restart
           --restart bc_pore_cli_out/ckpt.h5)
 set_tests_properties(bc.pore_cli_restart PROPERTIES TIMEOUT 300
   FIXTURES_REQUIRED bc_pore_cli_out)
-add_test(NAME bc.pore_cli_mpi
-  COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:alouette> boundary_pore_run
-          --nx 12 --ny 16 --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 2
-          --dt 1e-10 --snapshot-every 1 --out bc_pore_cli_mpi_out)
-set_tests_properties(bc.pore_cli_mpi PROPERTIES TIMEOUT 300 LABELS mpi
-  FIXTURES_SETUP bc_pore_cli_mpi_out)
-add_test(NAME bc.pore_cli_mpi_verify
-  COMMAND ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_mpi_out)
-set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
-  SKIP_RETURN_CODE 77 FIXTURES_REQUIRED bc_pore_cli_mpi_out)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME bc.pore_cli_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:alouette> boundary_pore_run
+            --nx 12 --ny 16 --lx 2e-5 --ly 4e-5 --radius 1e-5 --steps 2
+            --dt 1e-10 --snapshot-every 1 --out bc_pore_cli_mpi_out)
+  set_tests_properties(bc.pore_cli_mpi PROPERTIES TIMEOUT 300 LABELS mpi
+    FIXTURES_SETUP bc_pore_cli_mpi_out)
+  add_test(NAME bc.pore_cli_mpi_verify
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/verify_vti.sh bc_pore_cli_mpi_out)
+  set_tests_properties(bc.pore_cli_mpi_verify PROPERTIES TIMEOUT 120 LABELS mpi
+    SKIP_RETURN_CODE 77 FIXTURES_REQUIRED bc_pore_cli_mpi_out)
+endif()
 
 if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
   if(ALOUETTE_WITH_GPU)
@@ -2745,11 +2825,8 @@ if(ALOUETTE_HAS_PYTHON AND MPIEXEC_EXECUTABLE)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/boundary_pore.py
               --cli $<TARGET_FILE:alouette> --mpirun ${MPIEXEC_EXECUTABLE} --np ${np})
     set_tests_properties(bc.pore_python_${np} PROPERTIES TIMEOUT 300
-      SKIP_RETURN_CODE 77
+      LABELS mpi SKIP_RETURN_CODE 77
       ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${PROJECT_BINARY_DIR}/python")
-    if(np GREATER 1)
-      set_tests_properties(bc.pore_python_${np} PROPERTIES LABELS mpi)
-    endif()
   endforeach()
 endif()
 
@@ -2782,6 +2859,10 @@ if(ALOUETTE_MPIRUN)
   set_tests_properties(phase3.abm_checkpoint_mpi PROPERTIES
     TIMEOUT 180 LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_HAVE_GPU)
+    set_tests_properties(phase3.abm_checkpoint_mpi PROPERTIES
+      LABELS "mpi;gpu" RESOURCE_LOCK alouette_gpu)
+  endif()
 endif()
 
 add_executable(test_phase3_voxel_png test_phase3_voxel_png.cxx)
@@ -2815,6 +2896,10 @@ if(ALOUETTE_MPIRUN)
   set_tests_properties(phase3.mechanics_2d_mpi phase3.mechanics_3d_mpi4 PROPERTIES
     TIMEOUT 300 LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_HAVE_GPU)
+    set_tests_properties(phase3.mechanics_2d_mpi phase3.mechanics_3d_mpi4 PROPERTIES
+      LABELS "mpi;gpu" RESOURCE_LOCK alouette_gpu)
+  endif()
 endif()
 
 add_executable(test_phase3_thermal test_phase3_thermal.cxx)
@@ -2836,6 +2921,10 @@ if(ALOUETTE_MPIRUN)
   set_tests_properties(phase3.thermal_mpi2 phase3.thermal_mpi4 phase3.thermal_mpi8
     PROPERTIES TIMEOUT 300 LABELS mpi
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+  if(ALOUETTE_HAVE_GPU)
+    set_tests_properties(phase3.thermal_mpi2 phase3.thermal_mpi4 phase3.thermal_mpi8
+      PROPERTIES LABELS "mpi;gpu" RESOURCE_LOCK alouette_gpu)
+  endif()
 endif()
 
 add_executable(test_track_a_regressions test_track_a_regressions.cxx)

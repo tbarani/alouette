@@ -10,7 +10,7 @@ drivers, start with the [runnable examples](../examples/README.md).
 |---|---|---|
 | Evolve a periodic microstructure | `phase_field_run`, Python `Solver`, or a periodic example | A box with imposed face values |
 | Run a coupled SI fission-gas or periodic pore model | `fission_gas_run` / `pore_migration_run`, examples 15–17 | The mixed-boundary pore case; periodic thermal profiles have different boundary semantics |
-| Apply physical thermal and potential reservoirs to a pore | `boundary_pore_run` (Host; `JointTest6` also accepts `--execution cuda --cuda-transport staged`) or Python Example 18 (`JointTest6`, Host or CUDA) | Periodic `PoreMigration` or an axisymmetric solver |
+| Apply physical thermal and potential reservoirs to a pore | `boundary_pore_run` (Host; `JointTest6` also accepts `--execution device` / `cuda` with `--device-transport staged\|aware`) or Python Example 18 (`JointTest6`, Host or `device`/`cuda`) | Periodic `PoreMigration` or an axisymmetric solver |
 | Measure effective material properties | `thermal_cell`, `mechanics_cell`, `effective_properties`, or Python `ThermalCell` | Advancing the microstructure inside the cell solve |
 
 Use the model's units throughout. Generated examples usually use
@@ -335,19 +335,20 @@ requires one split axis at most. See the
   The reshape bound is `np ≤ min(Ny*Nz, X*Nz, X*Ny)`; in 2D this is
   `min(Ny,X)`. Mixed-boundary grids instead require `np ≤ min(nx,ny)`.
   These are legal-layout constraints, not recommended job sizes.
-- **Periodic CUDA:** Use `Solver(..., device="cuda")` for qualified models, or
-  `--execution cuda` on `phase_field_run`, `fission_gas_run`,
+- **Periodic and mixed-boundary GPU execution:** Use `Solver(..., device="device")`
+  (or `"cuda"`) for qualified periodic models, or `--execution device` (alias
+  `--execution cuda`) on `phase_field_run`, `fission_gas_run`,
   `pore_migration_run`, and `boundary_pore_run` (`--scheme joint-test6` with
-  `--cuda-transport staged`; `boundary_pore_run` refuses
-  `--cuda-transport aware`). `cuda_capabilities()` queries availability
+  `--device-transport staged|aware`, alias `--cuda-transport`).
+  `device_capabilities()` (alias `cuda_capabilities()`) queries availability
   without selecting a GPU. For explicit distributed Python placement, bring
-  up MPI (e.g. through mpi4py), call `configure_cuda(...)` collectively,
-  then call `alouette.init()`.
-- **Distributed CUDA:** Shared-device multi-rank runs are correctness checks.
-  For periodic heFFTe transposes, the default MPI policy stages through Host;
-  `transport="aware"` (CLI `--cuda-transport aware`) needs CUDA-aware MPI.
-  The mixed-boundary GPU transform transposes require CUDA-aware MPI; their
-  physical face exchanges stage rows. Do not infer multi-GPU scaling.
+  up MPI (e.g. through mpi4py), call `configure_device(...)` (alias
+  `configure_cuda(...)`) collectively, then call `alouette.init()`.
+- **Distributed GPU:** Shared-device multi-rank runs are correctness checks.
+  For periodic heFFTe transposes and mixed-boundary GPU transposes/physical face
+  exchanges, the default MPI policy stages through Host (`staged`);
+  `transport="aware"` (CLI `--device-transport aware`, alias `--cuda-transport aware`)
+  uses GPU-aware MPI. Do not infer multi-GPU scaling.
 - **Files:** Use a fresh output directory; not all frontends protect existing
   files. `.pvd` indexes the time series; `.vti` stores serial frames and
   `.pvti` indexes distributed pieces. Supported one- and two-axis pieces

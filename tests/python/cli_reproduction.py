@@ -239,4 +239,10 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         _CLI_PATH = Path(sys.argv[1])
         del sys.argv[1:]
-    unittest.main(verbosity=2)
+    program = unittest.main(verbosity=2, exit=False)
+    result = program.result
+    if not result.wasSuccessful():
+        sys.exit(1)
+    if result.skipped:
+        sys.exit(77)
+    sys.exit(0)

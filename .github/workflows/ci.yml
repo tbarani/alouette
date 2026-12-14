@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  docs-and-codegen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install doc and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y doxygen python3-sympy
+      - name: Check Doxygen docs
+        run: ./scripts/check_docs.sh
+      - name: Check codegen refusals and baselines
+        run: |
+          ./scripts/check_codegen_refusals.sh
+          ./scripts/check_codegen_baseline.sh || test $? -eq 77
+          ./scripts/check_fission_gas_baseline.sh || test $? -eq 77
+
+  host-build-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build Host Release
+        run: |
+          cmake --preset host-release
+          cmake --build --preset host-release -j4
+      - name: Run Host smoke tests
+        run: ctest --preset host-smoke
+
+  host-mpi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build Host Release
+        run: |
+          cmake --preset host-release
+          cmake --build --preset host-release -j4
+      - name: Run Host MPI tests
+        run: ctest --preset host-mpi
+
+  host-asan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build Host ASan/UBSan
+        run: |
+          cmake --preset host-asan
+          cmake --build --preset host-asan -j4
+      - name: Run Host ASan/UBSan smoke tests
+        run: ctest --preset host-asan-smoke

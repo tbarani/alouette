@@ -25,8 +25,10 @@ set_tests_properties(m4.r2c_laminate r2c.residual_parity m6.r2c_normal
 # uses the backend's outbox_low(), so the GLOBAL mean of the iterate is the
 # pin (a wrong global corner would break it while leaving local fields
 # plausible).
-add_test(NAME m4.r2c_mean_gradient_np4
-         COMMAND ${ALOUETTE_MPIRUN} -np 4
-                 $<TARGET_FILE:test_r2c_cells> mean_gradient)
-set_tests_properties(m4.r2c_mean_gradient_np4 PROPERTIES TIMEOUT 900
-  LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m4.r2c_mean_gradient_np4
+           COMMAND ${ALOUETTE_MPIRUN} -np 4
+                   $<TARGET_FILE:test_r2c_cells> mean_gradient)
+  set_tests_properties(m4.r2c_mean_gradient_np4 PROPERTIES TIMEOUT 900
+    LABELS mpi)
+endif()

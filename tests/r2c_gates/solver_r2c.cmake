@@ -25,30 +25,37 @@ set_tests_properties(r2c.solver_equivalence r2c.checkpoint
 # family runs as one serial block.
 add_test(NAME m2.r2c_np_invariance_1
          COMMAND $<TARGET_FILE:test_r2c_solver> np)
-add_test(NAME m2.r2c_np_invariance_2
-         COMMAND ${ALOUETTE_MPIRUN} -np 2
-                 $<TARGET_FILE:test_r2c_solver> np)
-add_test(NAME m2.r2c_np_invariance_4
-         COMMAND ${ALOUETTE_MPIRUN} -np 4
-                 $<TARGET_FILE:test_r2c_solver> np)
 set_tests_properties(m2.r2c_np_invariance_1
-                     m2.r2c_np_invariance_2
-                     m2.r2c_np_invariance_4
                      PROPERTIES TIMEOUT 600 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.r2c_np_invariance_2
+           COMMAND ${ALOUETTE_MPIRUN} -np 2
+                   $<TARGET_FILE:test_r2c_solver> np)
+  add_test(NAME m2.r2c_np_invariance_4
+           COMMAND ${ALOUETTE_MPIRUN} -np 4
+                   $<TARGET_FILE:test_r2c_solver> np)
+  set_tests_properties(m2.r2c_np_invariance_2
+                       m2.r2c_np_invariance_4
+                       PROPERTIES TIMEOUT 600 LABELS mpi)
+endif()
 
 add_test(NAME m2.r2c_three_d_1
          COMMAND $<TARGET_FILE:test_r2c_solver> three_d)
-add_test(NAME m2.r2c_three_d_4
-         COMMAND ${ALOUETTE_MPIRUN} -np 4
-                 $<TARGET_FILE:test_r2c_solver> three_d)
-set_tests_properties(m2.r2c_three_d_1 m2.r2c_three_d_4
+set_tests_properties(m2.r2c_three_d_1
                      PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME m2.r2c_three_d_4
+           COMMAND ${ALOUETTE_MPIRUN} -np 4
+                   $<TARGET_FILE:test_r2c_solver> three_d)
+  set_tests_properties(m2.r2c_three_d_4
+                       PROPERTIES TIMEOUT 300 LABELS mpi)
 
-# np=8 > Nz=4, so this run cannot use the single-axis z-split and must take
-# the two-axis fallback under r2c -- which is the point of the gate.
-# --oversubscribe because this box has 4 physical cores (the m2.multiaxis_np8
-# precedent).
-add_test(NAME m2.r2c_multiaxis_np8
-         COMMAND ${ALOUETTE_MPIRUN} --oversubscribe -np 8
-                 $<TARGET_FILE:test_r2c_solver> multiaxis)
-set_tests_properties(m2.r2c_multiaxis_np8 PROPERTIES TIMEOUT 300 LABELS mpi)
+  # np=8 > Nz=4, so this run cannot use the single-axis z-split and must take
+  # the two-axis fallback under r2c -- which is the point of the gate.
+  # --oversubscribe because this box has 4 physical cores (the m2.multiaxis_np8
+  # precedent).
+  add_test(NAME m2.r2c_multiaxis_np8
+           COMMAND ${ALOUETTE_MPIRUN} ${ALOUETTE_MPI_OVERSUBSCRIBE_FLAG} -np 8
+                   $<TARGET_FILE:test_r2c_solver> multiaxis)
+  set_tests_properties(m2.r2c_multiaxis_np8 PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()

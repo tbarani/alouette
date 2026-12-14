@@ -10,11 +10,11 @@ cover extending and testing the code.
 
 | Area | Current scope | Evidence and remaining limits |
 |---|---|---|
-| Periodic phase field | Host; specific model families and integrators also qualified on CUDA | [Conformance audit](M3_CONFORMANCE_AUDIT.md), [G8 periodic models](evidence/gpu_2026-11-18/G8_PROGRESS.md), [G9 ABM](evidence/gpu_2026-11-18/G9_PROGRESS.md) |
-| Periodic homogenization and property mapping | Host default; opt-in CUDA for C++ thermal and built-in elastic fixed points and property mapping | [G11](evidence/gpu_2026-11-18/G11_PROGRESS.md), [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic](DESIGN_M5_ELASTICITY.md), [pipeline](DESIGN_M6_PIPELINE.md); MGIS and Newton remain Host-only |
-| Mixed-boundary heat and pore | 2D Cartesian. Host legacy and joint schedules; opt-in CUDA `JointTest6` | [G12 checks and full Example 18 run](evidence/gpu_2026-11-18/G12_PROGRESS.md). No AMR, arbitrary boundaries, or physical validation implied. |
-| Python and output | Host and qualified CUDA solver surfaces; owned copies on CUDA; VTK and HDF5 | [G10 Python](evidence/gpu_2026-11-18/G10_PROGRESS.md), [G12 boundary Python](evidence/gpu_2026-11-18/G12_PROGRESS.md); supported two-axis `.pvti` has a real-reader check |
-| Scale and coupling | MPI decomposition, shared-device CUDA correctness, single-GPU G13 qualification, and frozen C coupling ABI v2 | [Rank bounds](HEFFTE_LIMITATION.md), [G7 distributed CUDA](evidence/gpu_2026-11-18/G7_PROGRESS.md), [G13 single-GPU qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) ([RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json)), [coupling](DESIGN_SLOTH_COUPLING.md). Separate-device/inter-node GPU scaling, Phase 4 Kokkos unification, and ≥1024-rank weak scaling are unqualified. |
+| Periodic phase field | Host; specific model families and integrators also qualified on CUDA (including `PoreMigration` `evolve_potential`) | [Conformance audit](M3_CONFORMANCE_AUDIT.md), [G8 periodic models](evidence/gpu_2026-11-18/G8_PROGRESS.md), [G9 ABM](evidence/gpu_2026-11-18/G9_PROGRESS.md), [G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) |
+| Periodic homogenization and property mapping | Host default; opt-in GPU (`device`/`cuda`) for C++ thermal and built-in elastic fixed points, Python `ThermalCell`, and property mapping | [G11](evidence/gpu_2026-11-18/G11_PROGRESS.md), [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic](DESIGN_M5_ELASTICITY.md), [pipeline](DESIGN_M6_PIPELINE.md); MGIS and Newton remain Host-only |
+| Mixed-boundary heat and pore | 2D Cartesian. Host legacy and joint schedules; opt-in GPU (`device`/`cuda`) `JointTest6` with `staged` (default) and `aware` MPI transport | [G12 checks and full Example 18 run](evidence/gpu_2026-11-18/G12_PROGRESS.md), [G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md). No AMR, arbitrary boundaries, or physical validation implied. |
+| Python and output | Host and qualified GPU solver surfaces; owned copies on device; VTK (ASCII/binary) and parallel HDF5 + XDMF | [G10 Python](evidence/gpu_2026-11-18/G10_PROGRESS.md), [G12 boundary Python](evidence/gpu_2026-11-18/G12_PROGRESS.md); supported two-axis `.pvti` has a real-reader check |
+| Scale and coupling | MPI decomposition, shared-device CUDA correctness, post-Phase-4/Track-B single-GPU G13 qualification, and frozen C coupling ABI v2 | [Rank bounds](HEFFTE_LIMITATION.md), [G7 distributed CUDA](evidence/gpu_2026-11-18/G7_PROGRESS.md), [G13 single-GPU qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) ([RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json)), [coupling](DESIGN_SLOTH_COUPLING.md). HIP/SYCL hardware qualification, separate-device/inter-node GPU scaling, and ≥1024-rank weak scaling are unqualified. |
 
 See the [branch recheck](evidence/gpu_2026-11-18/BRANCH_RECHECK.md) for the
 targeted Host/CUDA regressions and the executed manual recipes.
@@ -30,7 +30,7 @@ targeted Host/CUDA regressions and the executed manual recipes.
 | Homogenization and inputs | [Homogenization theory](THEORY_HOMOGENIZATION.md), [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic/MGIS](DESIGN_M5_ELASTICITY.md), [mapping pipeline](DESIGN_M6_PIPELINE.md), [VTK/PNG input](DESIGN_VOXEL_INPUT.md) |
 | Frontends and runtime | [CLI contract](DESIGN_CLI_CONTRACT.md), [Python design](DESIGN_M8_PYTHON.md), [GPU design and qualification](DESIGN_M7_GPU.md), [workload report](DESIGN_WORKLOAD_REPORT.md) |
 | Run and restart identity | [Physics and numerical identity](DESIGN_PHYSICS_IDENTITY.md), [resolved run manifest](DESIGN_RUN_MANIFEST.md) |
-| Project and coupling | [Development contract](DEVELOPMENT_PLAN.md), [verification philosophy](PHILOSOPHY.md), [SLOTH/guepier coupling ABI](DESIGN_SLOTH_COUPLING.md), [temperature-dependent coupling](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) |
+| Project and coupling | [Development contract](DEVELOPMENT_PLAN.md), [verification philosophy](PHILOSOPHY.md), [codebase audit and roadmap](AUDIT_CODEBASE_AND_ROADMAP_2026-12-07.md), [SLOTH/guepier coupling ABI](DESIGN_SLOTH_COUPLING.md), [temperature-dependent coupling](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) |
 
 ## Historical records
 
@@ -45,6 +45,7 @@ machine description, or scaling figure as a statement about a current build.
   [evidence](evidence/audit_2026-11-09/MANIFEST.md);
   [Nov 13 usability/GPU audit](AUDIT_USABILITY_PERFORMANCE_GPU_2026-11-13.md);
   [Nov 16 validation](evidence/validation_2026-11-16/REPORT.md).
+- **M8 handover archive:** [M8 Python interface handover](HANDOVER_M8.md).
 - **Boundary and pore development:** [original handoff](HANDOFF_NONPERIODIC_BC.md),
   [staggered schedule](DESIGN_BC_PORE_SCHEDULE_2026-11-16.md),
   [Nov 16 status and corrections](STATUS_NONPERIODIC_BC_2026-11-16.md),
