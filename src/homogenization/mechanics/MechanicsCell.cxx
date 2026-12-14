@@ -19,6 +19,8 @@
 #include "../../core/CudaFlexibleGmres.h"
 #endif
 #include "../CellFft.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 #include "../../core/FieldOps.h"
 #include "../../core/MpiComm.h"
 
@@ -73,9 +75,11 @@ constexpr int kTangentComponents = kSymComponents * kSymComponents;
 constexpr double kIsotropicShearFactor = 2.0;
 
 #ifdef ALOUETTE_HAVE_GPU
+using detail::DeviceExec;
+using detail::FieldAccess;
 using detail::FieldOps;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Real = Kokkos::View<double*, Kokkos::CudaSpace>;
+using Range = detail::RangePolicy<DeviceExec>;
+using Real = detail::RealView<DeviceExec>;
 
 struct ElasticPolarization {
   Kokkos::Array<Real, kSymComponents> strain, stress, dst;
@@ -837,13 +841,13 @@ void MechanicsCell::assemble_tau_dispatch(
   if (residency == FieldResidency::Cuda) {
     ElasticPolarization op{{}, {}, {}, lambda0, kIsotropicShearFactor * mu0};
     for (int a = 0; a < kSymComponents; ++a) {
-      op.strain[a] = FieldOps::view(eps[a], true);
-      op.stress[a] = FieldOps::view(sigma[a], true);
-      op.dst[a] = FieldOps::view(tau[a], false);
+      op.strain[a] = FieldAccess::view<DeviceExec>(eps[a], true);
+      op.stress[a] = FieldAccess::view<DeviceExec>(sigma[a], true);
+      op.dst[a] = FieldAccess::view<DeviceExec>(tau[a], false);
     }
-    const Kokkos::Cuda exec;
+    const DeviceExec exec;
     Kokkos::parallel_for("elastic polarization", Range(exec, 0, tau[0].size()), op);
-    for (auto& field : tau) FieldOps::device_written(field);
+    for (auto& field : tau) FieldAccess::mark_written<DeviceExec>(field);
     return;
   }
 #else
@@ -863,8 +867,8 @@ void MechanicsCell::sum_six_fields(const std::vector<Field<double>>& fields,
     }
     CudaFieldSums<kSymComponents> sum_op{};
     for (int a = 0; a < kSymComponents; ++a) {
-      FieldOps::check(fields[a]);
-      sum_op.fields[a] = FieldOps::view(fields[a], true);
+      FieldAccess::check<DeviceExec>(fields[a]);
+      sum_op.fields[a] = FieldAccess::view<DeviceExec>(fields[a], true);
     }
     Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
         out, kSymComponents);
@@ -949,7 +953,7 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
     for (const auto* voxels : {&lambda_voxels, &mu_voxels}) {
 #ifdef ALOUETTE_HAVE_GPU
       if (execution == ExecutionKind::Cuda && voxels->residency() == FieldResidency::Cuda)
-        FieldOps::check(*voxels);
+        FieldAccess::check<DeviceExec>(*voxels);
       else
 #endif
         (void)voxels->data();
@@ -1148,7 +1152,7 @@ void MechanicsCell::set_macro_load(const MacroLoad& load) {
 #ifdef ALOUETTE_HAVE_GPU
   if (fft_->residency() == FieldResidency::Cuda) {
     core::collective_guard(mpi_comm_, "MechanicsCell::set_macro_load", [&] {
-      for (int a = 0; a < kSymComponents; ++a) FieldOps::check(eps_[a]);
+      for (int a = 0; a < kSymComponents; ++a) FieldAccess::check<DeviceExec>(eps_[a]);
     });
   }
 #endif
@@ -1210,7 +1214,7 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
 #ifdef ALOUETTE_HAVE_GPU
   if (is_cuda) {
     core::collective_guard(mpi_comm_, "MechanicsCell::solve_newton", [&] {
-      for (int a = 0; a < kSymComponents; ++a) FieldOps::check(eps_[a]);
+      for (int a = 0; a < kSymComponents; ++a) FieldAccess::check<DeviceExec>(eps_[a]);
     });
   }
 #endif
@@ -1460,16 +1464,16 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
       std::array<double, kSymComponents> shift{};
       compute_residual_shifts(mean_eps, mean_sig, g_mean, shift);
       {
-        CudaDiffShiftPack op{{}, {}, {}, FieldOps::view(*cuda_rhs_pack, false),
+        CudaDiffShiftPack op{{}, {}, {}, FieldAccess::view<DeviceExec>(*cuda_rhs_pack, false),
                              n_voxels, -1.0};
         for (int a = 0; a < kSymComponents; ++a) {
-          op.lhs[a] = FieldOps::view(eps_[a], true);
-          op.rhs[a] = FieldOps::view(g_tmp[a], true);
+          op.lhs[a] = FieldAccess::view<DeviceExec>(eps_[a], true);
+          op.rhs[a] = FieldAccess::view<DeviceExec>(g_tmp[a], true);
           op.shift[a] = shift[static_cast<std::size_t>(a)];
         }
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         Kokkos::parallel_for("nk cuda rhs", Range(exec, 0, n_voxels), op);
-        FieldOps::device_written(*cuda_rhs_pack);
+        FieldAccess::mark_written<DeviceExec>(*cuda_rhs_pack);
       }
 
       double norm_F_sq_local = FieldOps::sum_squares(*cuda_rhs_pack);
@@ -1485,30 +1489,30 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
       // 2. Jacobian action on device-packed field.
       Kokkos::Array<const double*, kTangentComponents> k_ptrs{};
       for (int c = 0; c < kTangentComponents; ++c) {
-        k_ptrs[c] = FieldOps::view(tangent[static_cast<std::size_t>(c)], true).data();
+        k_ptrs[c] = FieldAccess::view<DeviceExec>(tangent[static_cast<std::size_t>(c)], true).data();
       }
       const auto apply_J = [&](const Field<double>& v_pack,
                                Field<double>& w_pack) {
-        const Kokkos::Cuda exec;
+        const DeviceExec exec;
         {
-          CudaUnpackSix unpack{FieldOps::view(v_pack, true), {}, n_voxels};
+          CudaUnpackSix unpack{FieldAccess::view<DeviceExec>(v_pack, true), {}, n_voxels};
           for (int a = 0; a < kSymComponents; ++a) {
-            unpack.dst[a] = FieldOps::view(cuda_v_comp[a], false);
+            unpack.dst[a] = FieldAccess::view<DeviceExec>(cuda_v_comp[a], false);
           }
           Kokkos::parallel_for("nk unpack v", Range(exec, 0, n_voxels), unpack);
-          for (auto& f : cuda_v_comp) FieldOps::device_written(f);
+          for (auto& f : cuda_v_comp) FieldAccess::mark_written<DeviceExec>(f);
         }
         {
           CudaApplyTangent tan_op{k_ptrs, {}, {}, {}, lambda0_,
                                   kIsotropicShearFactor * mu0_};
           for (int a = 0; a < kSymComponents; ++a) {
-            tan_op.v[a] = FieldOps::view(cuda_v_comp[a], true);
-            tan_op.d_sigma[a] = FieldOps::view(cuda_d_sigma[a], false);
-            tan_op.d_tau[a] = FieldOps::view(tau_tmp[a], false);
+            tan_op.v[a] = FieldAccess::view<DeviceExec>(cuda_v_comp[a], true);
+            tan_op.d_sigma[a] = FieldAccess::view<DeviceExec>(cuda_d_sigma[a], false);
+            tan_op.d_tau[a] = FieldAccess::view<DeviceExec>(tau_tmp[a], false);
           }
           Kokkos::parallel_for("nk apply K", Range(exec, 0, n_voxels), tan_op);
-          for (auto& f : cuda_d_sigma) FieldOps::device_written(f);
-          for (auto& f : tau_tmp) FieldOps::device_written(f);
+          for (auto& f : cuda_d_sigma) FieldAccess::mark_written<DeviceExec>(f);
+          for (auto& f : tau_tmp) FieldAccess::mark_written<DeviceExec>(f);
         }
 
         double vd_sums[2 * kSymComponents]{};
@@ -1542,13 +1546,13 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
           j_shift[a] = target_m - (v_mean - g_m);
         }
         CudaDiffShiftPack pack_op{{}, {}, j_shift,
-                                  FieldOps::view(w_pack, false), n_voxels, 1.0};
+                                  FieldAccess::view<DeviceExec>(w_pack, false), n_voxels, 1.0};
         for (int a = 0; a < kSymComponents; ++a) {
-          pack_op.lhs[a] = FieldOps::view(cuda_v_comp[a], true);
-          pack_op.rhs[a] = FieldOps::view(g_tmp[a], true);
+          pack_op.lhs[a] = FieldAccess::view<DeviceExec>(cuda_v_comp[a], true);
+          pack_op.rhs[a] = FieldAccess::view<DeviceExec>(g_tmp[a], true);
         }
         Kokkos::parallel_for("nk pack w", Range(exec, 0, n_voxels), pack_op);
-        FieldOps::device_written(w_pack);
+        FieldAccess::mark_written<DeviceExec>(w_pack);
       };
       const auto precond = [](const Field<double>& in, Field<double>& out) {
         out.copy_from(in);
@@ -1559,15 +1563,15 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
 
       // Unpack delta into cuda_v_comp.
       {
-        const Kokkos::Cuda exec;
-        CudaUnpackSix unpack{FieldOps::view(*cuda_delta_pack, true), {},
+        const DeviceExec exec;
+        CudaUnpackSix unpack{FieldAccess::view<DeviceExec>(*cuda_delta_pack, true), {},
                              n_voxels};
         for (int a = 0; a < kSymComponents; ++a) {
-          unpack.dst[a] = FieldOps::view(cuda_v_comp[a], false);
+          unpack.dst[a] = FieldAccess::view<DeviceExec>(cuda_v_comp[a], false);
         }
         Kokkos::parallel_for("nk unpack delta", Range(exec, 0, n_voxels),
                              unpack);
-        for (auto& f : cuda_v_comp) FieldOps::device_written(f);
+        for (auto& f : cuda_v_comp) FieldAccess::mark_written<DeviceExec>(f);
       }
 
       // 3. Armijo backtracking line search (or full step).
@@ -1611,17 +1615,17 @@ bool MechanicsCell::solve_newton(int max_iter, double eta_tol,
           compute_residual_shifts(x_m, s_m, gm, tr_shift);
           {
             CudaDiffShiftPack res_op{{}, {}, {},
-                                     FieldOps::view(*cuda_rhs_pack, false),
+                                     FieldAccess::view<DeviceExec>(*cuda_rhs_pack, false),
                                      n_voxels, 1.0};
             for (int a = 0; a < kSymComponents; ++a) {
-              res_op.lhs[a] = FieldOps::view(trial[a], true);
-              res_op.rhs[a] = FieldOps::view(g_tmp[a], true);
+              res_op.lhs[a] = FieldAccess::view<DeviceExec>(trial[a], true);
+              res_op.rhs[a] = FieldAccess::view<DeviceExec>(g_tmp[a], true);
               res_op.shift[a] = tr_shift[static_cast<std::size_t>(a)];
             }
-            const Kokkos::Cuda exec;
+            const DeviceExec exec;
             Kokkos::parallel_for("nk trial residual", Range(exec, 0, n_voxels),
                                  res_op);
-            FieldOps::device_written(*cuda_rhs_pack);
+            FieldAccess::mark_written<DeviceExec>(*cuda_rhs_pack);
           }
           const double local_r2 = FieldOps::sum_squares(*cuda_rhs_pack);
           double global_r2 = 0.0;
@@ -1894,7 +1898,7 @@ bool MechanicsCell::solve(int max_iter, double eta_tol) {
 #ifdef ALOUETTE_HAVE_GPU
   if (residency == FieldResidency::Cuda) {
     core::collective_guard(mpi_comm_, "MechanicsCell::solve", [&] {
-      for (int a = 0; a < kSymComponents; ++a) FieldOps::check(eps_[a]);
+      for (int a = 0; a < kSymComponents; ++a) FieldAccess::check<DeviceExec>(eps_[a]);
     });
   }
 #endif
@@ -2069,13 +2073,13 @@ void MechanicsCell::assemble_polarisation() {
   if (fft_->residency() == FieldResidency::Cuda) {
     ElasticPolarization op{{}, {}, {}, lambda0_, kIsotropicShearFactor * mu0_};
     for (int a = 0; a < kSymComponents; ++a) {
-      op.strain[a] = FieldOps::view(eps_[a], true);
-      op.stress[a] = FieldOps::view(sigma_[a], true);
-      op.dst[a] = FieldOps::view(tau_[a], false);
+      op.strain[a] = FieldAccess::view<DeviceExec>(eps_[a], true);
+      op.stress[a] = FieldAccess::view<DeviceExec>(sigma_[a], true);
+      op.dst[a] = FieldAccess::view<DeviceExec>(tau_[a], false);
     }
-    const Kokkos::Cuda exec;
+    const DeviceExec exec;
     Kokkos::parallel_for("elastic polarization", Range(exec, 0, tau_[0].size()), op);
-    for (auto& field : tau_) FieldOps::device_written(field);
+    for (auto& field : tau_) FieldAccess::mark_written<DeviceExec>(field);
     return;
   }
 #endif
@@ -2148,10 +2152,10 @@ void MechanicsCell::compute_means() {
     if (sigma_[0].size() > 0) {
       CudaFieldSums<2 * kSymComponents> sum_op{};
       for (int a = 0; a < kSymComponents; ++a) {
-        FieldOps::check(sigma_[a]);
-        FieldOps::check(eps_[a]);
-        sum_op.fields[a] = FieldOps::view(sigma_[a], true);
-        sum_op.fields[kSymComponents + a] = FieldOps::view(eps_[a], true);
+        FieldAccess::check<DeviceExec>(sigma_[a]);
+        FieldAccess::check<DeviceExec>(eps_[a]);
+        sum_op.fields[a] = FieldAccess::view<DeviceExec>(sigma_[a], true);
+        sum_op.fields[kSymComponents + a] = FieldAccess::view<DeviceExec>(eps_[a], true);
       }
       Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
           packed.data(), 2 * kSymComponents);

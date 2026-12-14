@@ -7,6 +7,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/mechanics/IsotropicLaw.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 #include "../../core/FieldOps.h"
 
 #include <cmath>
@@ -195,18 +197,19 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
 
 #ifdef ALOUETTE_HAVE_GPU
   if (lambda_.residency() == FieldResidency::Cuda) {
-    using detail::FieldOps;
-    using ConstView = FieldOps::View::const_type;
+    using detail::DeviceExec;
+    using detail::FieldAccess;
+    using ConstView = detail::ConstRealView<DeviceExec>;
     Kokkos::Array<ConstView, kStrainComponents> e{};
-    Kokkos::Array<FieldOps::View, kStrainComponents> s{};
+    Kokkos::Array<detail::RealView<DeviceExec>, kStrainComponents> s{};
     for (int a = 0; a < kStrainComponents; ++a) {
-      FieldOps::check(strain[a]);
-      FieldOps::check(sigma[a]);
-      e[a] = FieldOps::view(strain[a], true);
-      s[a] = FieldOps::view(sigma[a], false);
+      FieldAccess::check<DeviceExec>(strain[a]);
+      FieldAccess::check<DeviceExec>(sigma[a]);
+      e[a] = FieldAccess::view<DeviceExec>(strain[a], true);
+      s[a] = FieldAccess::view<DeviceExec>(sigma[a], false);
     }
-    using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-    const Kokkos::Cuda exec;
+    using Range = detail::RangePolicy<DeviceExec>;
+    const DeviceExec exec;
     std::size_t bad = 0;
     Kokkos::parallel_reduce("isotropic strain validation", Range(exec, 0, lambda_.size()),
         KOKKOS_LAMBDA(std::size_t i, std::size_t& acc) {
@@ -214,10 +217,10 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
         if (!Kokkos::isfinite(e[a](i))) { ++acc; break; }
     }, bad);
     if (bad != 0) throw std::runtime_error("IsotropicLaw: CUDA strain is not finite");
-    FieldOps::check(lambda_);
-    FieldOps::check(mu_);
-    const ConstView lambda = FieldOps::view(lambda_, true);
-    const ConstView mu = FieldOps::view(mu_, true);
+    FieldAccess::check<DeviceExec>(lambda_);
+    FieldAccess::check<DeviceExec>(mu_);
+    const ConstView lambda = FieldAccess::view<DeviceExec>(lambda_, true);
+    const ConstView mu = FieldAccess::view<DeviceExec>(mu_, true);
     Kokkos::parallel_for("isotropic stress", Range(exec, 0, lambda_.size()),
         KOKKOS_LAMBDA(std::size_t i) {
       const double ltr = lambda(i) * (e[0](i) + e[1](i) + e[2](i));
@@ -225,7 +228,7 @@ void IsotropicLaw::stress(const std::vector<Field<double>>& strain,
       for (int a = 0; a < kStrainComponents; ++a)
         s[a](i) = two_mu * e[a](i) + (a < kNormalComponents ? ltr : 0.0);
     });
-    for (auto& out : sigma) FieldOps::device_written(out);
+    for (auto& out : sigma) FieldAccess::mark_written<DeviceExec>(out);
     return;
   }
 #endif
@@ -347,22 +350,23 @@ void IsotropicLaw::stress_and_tangent(
 
 #ifdef ALOUETTE_HAVE_GPU
   if (res == FieldResidency::Cuda) {
-    using detail::FieldOps;
-    using ConstView = FieldOps::View::const_type;
+    using detail::DeviceExec;
+    using detail::FieldAccess;
+    using ConstView = detail::ConstRealView<DeviceExec>;
     Kokkos::Array<double*, kTangentComponents> k_ptrs{};
     for (int a = 0; a < kTangentComponents; ++a) {
       Field<double>& t = tangent[static_cast<std::size_t>(a)];
-      FieldOps::check(t);
-      k_ptrs[a] = FieldOps::view(t, false).data();
+      FieldAccess::check<DeviceExec>(t);
+      k_ptrs[a] = FieldAccess::view<DeviceExec>(t, false).data();
     }
-    FieldOps::check(lambda_);
-    FieldOps::check(mu_);
-    const ConstView lambda = FieldOps::view(lambda_, true);
-    const ConstView mu = FieldOps::view(mu_, true);
+    FieldAccess::check<DeviceExec>(lambda_);
+    FieldAccess::check<DeviceExec>(mu_);
+    const ConstView lambda = FieldAccess::view<DeviceExec>(lambda_, true);
+    const ConstView mu = FieldAccess::view<DeviceExec>(mu_, true);
     const double* lam_ptr = lambda.data();
     const double* mu_ptr = mu.data();
-    using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-    const Kokkos::Cuda exec;
+    using Range = detail::RangePolicy<DeviceExec>;
+    const DeviceExec exec;
     Kokkos::parallel_for("isotropic tangent", Range(exec, 0, lambda_.size()),
         KOKKOS_LAMBDA(std::size_t i) {
       const double lam = lam_ptr[i];
@@ -380,7 +384,7 @@ void IsotropicLaw::stress_and_tangent(
         }
       }
     });
-    for (auto& t : tangent) FieldOps::device_written(t);
+    for (auto& t : tangent) FieldAccess::mark_written<DeviceExec>(t);
     return;
   }
 #endif

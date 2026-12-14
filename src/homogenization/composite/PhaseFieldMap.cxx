@@ -8,6 +8,8 @@
  */
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "../CellFft.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 #include "../../core/FieldOps.h"
 #include "../../core/MpiComm.h"
 
@@ -35,9 +37,11 @@ namespace composite {
 namespace {
 
 #ifdef ALOUETTE_HAVE_GPU
+using detail::DeviceExec;
+using detail::FieldAccess;
 using detail::FieldOps;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Real = Kokkos::View<double*, Kokkos::CudaSpace>;
+using Range = detail::RangePolicy<DeviceExec>;
+using Real = detail::RealView<DeviceExec>;
 
 struct GeometryPass {
   using value_type = long[];
@@ -398,8 +402,9 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
       const int n = global[axis], offset = lo[axis];
       const std::array lengths{grid_.Lx, grid_.Ly, grid_.Lz};
       const double dk = 2.0 * std::numbers::pi / lengths[axis];
-      const auto in = FieldOps::view(phi_hat, true), out = FieldOps::view(deriv_hat, false);
-      const Kokkos::Cuda exec;
+      const auto in = FieldAccess::view<DeviceExec>(phi_hat, true);
+      const auto out = FieldAccess::view<DeviceExec>(deriv_hat, false);
+      const DeviceExec exec;
       Kokkos::parallel_for("composite odd derivative", Range(exec, 0, in.size()),
           KOKKOS_LAMBDA(std::size_t i) {
         const int g = offset + static_cast<int>(axis == 0 ? i%sx : axis == 1 ? i/sx%sy : i/sx/sy);
@@ -407,9 +412,9 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
         // The only real odd derivative of a sampled Nyquist wave is zero.
         const double wave = n%2 == 0 && g == n/2 ? 0.0 : dk*m;
         const auto v = in(i);
-        out(i) = {-wave*v.y, wave*v.x};
+        out(i) = Kokkos::complex<double>(-wave * v.imag(), wave * v.real());
       });
-      FieldOps::device_written(deriv_hat);
+      FieldAccess::mark_written<DeviceExec>(deriv_hat);
       fft_->inverse(deriv_hat, *grads[axis]);
       continue;
     }
@@ -443,12 +448,12 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
     std::array<long, 3> counts{};
     Kokkos::View<long*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(counts.data(), counts.size());
     Kokkos::parallel_reduce("composite geometry", Range(0, phi.size()),
-        GeometryPass{3, FieldOps::view(phi, true), FieldOps::view(grad_x, true),
-          FieldOps::view(grad_y, true), FieldOps::view(grad_z, true),
-          FieldOps::view(f2, false), FieldOps::view(normal_x, false),
-          FieldOps::view(normal_y, false), FieldOps::view(normal_z, false),
+        GeometryPass{3, FieldAccess::view<DeviceExec>(phi, true), FieldAccess::view<DeviceExec>(grad_x, true),
+          FieldAccess::view<DeviceExec>(grad_y, true), FieldAccess::view<DeviceExec>(grad_z, true),
+          FieldAccess::view<DeviceExec>(f2, false), FieldAccess::view<DeviceExec>(normal_x, false),
+          FieldAccess::view<DeviceExec>(normal_y, false), FieldAccess::view<DeviceExec>(normal_z, false),
           c1_, c2_, midpoint, width, kGradFloor, kUnitNormalTolerance}, output);
-    for (auto* field : {&f2, &normal_x, &normal_y, &normal_z}) FieldOps::device_written(*field);
+    for (auto* field : {&f2, &normal_x, &normal_y, &normal_z}) FieldAccess::mark_written<DeviceExec>(*field);
     band_voxels = counts[0];
     fallback_voxels = counts[1];
     if (counts[2]) bad_geometry = "PhaseFieldMap::compute: invalid CUDA lever fraction or normal";
@@ -612,20 +617,20 @@ Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
 
 #ifdef ALOUETTE_HAVE_GPU
   if (residency == FieldResidency::Cuda) {
-    FieldOps::check(geometry.f2);
-    const auto in = FieldOps::view(geometry.f2, true);
+    FieldAccess::check<DeviceExec>(geometry.f2);
+    const auto in = FieldAccess::view<DeviceExec>(geometry.f2, true);
     std::size_t bad = 0;
-    Kokkos::parallel_reduce("validate CUDA phase fraction", Range(0, in.size()),
+    Kokkos::parallel_reduce("validate device phase fraction", Range(0, in.size()),
         KOKKOS_LAMBDA(std::size_t i, std::size_t& sum) {
       if (!(in(i) >= 0.0 && in(i) <= 1.0)) ++sum;
     }, bad);
     if (bad != 0) throw std::invalid_argument("PhaseFieldMap::scalar_property: CUDA f2 outside [0,1]");
     Field<double> property("composite_property", nx_, ny_, nz_, residency);
-    const auto out = FieldOps::view(property, false);
-    const Kokkos::Cuda exec;
+    const auto out = FieldAccess::view<DeviceExec>(property, false);
+    const DeviceExec exec;
     Kokkos::parallel_for("scalar property map", Range(exec, 0, in.size()),
         KOKKOS_LAMBDA(std::size_t i) { out(i) = mapped_property(in(i), map, lambda1, lambda2); });
-    FieldOps::device_written(property);
+    FieldAccess::mark_written<DeviceExec>(property);
     return property;
   }
 #endif

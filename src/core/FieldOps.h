@@ -13,11 +13,6 @@
 
 #ifdef ALOUETTE_HAVE_GPU
 #include <Kokkos_Core.hpp>
-#include <cufft.h>
-
-namespace alouette::homogenization::thermal { class GreenOperator; class ThermalCell; }
-namespace alouette::homogenization::mechanics { class GreenOperator; class MechanicsCell; class IsotropicLaw; }
-namespace alouette::homogenization::composite { class PhaseFieldMap; class LaminateLaw; }
 #endif
 
 namespace alouette::detail {
@@ -89,28 +84,16 @@ class FieldOps {
 
 #ifdef ALOUETTE_HAVE_GPU
  private:
-  // Legacy CUDA bridge for subsystems not yet collapsed in Phase 4 (Slices 3-6).
-  // New/unified code uses FieldAccess.h directly.
-  friend class ::alouette::homogenization::thermal::GreenOperator;
-  friend class ::alouette::homogenization::thermal::ThermalCell;
-  friend class ::alouette::homogenization::mechanics::GreenOperator;
-  friend class ::alouette::homogenization::mechanics::MechanicsCell;
-  friend class ::alouette::homogenization::mechanics::IsotropicLaw;
-  friend class ::alouette::homogenization::composite::PhaseFieldMap;
-  friend class ::alouette::homogenization::composite::LaminateLaw;
+  // Legacy CUDA bridge for the 2D BoundaryPore stack (removed in Slice 6).
   friend class CudaBoundaryStencil;
   friend class CudaBoundaryConduction;
   friend class CudaFlexibleGmres;
   friend class CudaJointPoreOperator;
   friend class CudaBoundaryPore;
   using View = Kokkos::View<double*, Kokkos::DefaultExecutionSpace::memory_space>;
-  using ComplexView = Kokkos::View<cufftDoubleComplex*, Kokkos::DefaultExecutionSpace::memory_space>;
   static void check(const Field<double>& field);
-  static void check(const Field<std::complex<double>>& field);
   static View view(const Field<double>& field, bool preserve);
-  static ComplexView view(const Field<std::complex<double>>& field, bool preserve);
   static void device_written(Field<double>& field) noexcept;
-  static void device_written(Field<std::complex<double>>& field) noexcept;
 #endif
 };
 

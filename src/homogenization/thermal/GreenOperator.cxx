@@ -6,7 +6,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/thermal/GreenOperator.h"
-#include "../../core/FieldOps.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 
 #include <array>
 #include <cmath>
@@ -34,8 +35,10 @@ constexpr double kHermitianPairWeight = 2.0;
 constexpr double kSelfConjugateWeight = 1.0;
 
 #ifdef ALOUETTE_HAVE_GPU
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Spectrum = Kokkos::View<const cufftDoubleComplex*, Kokkos::CudaSpace>;
+using detail::DeviceExec;
+using detail::FieldAccess;
+using Range = detail::RangePolicy<DeviceExec>;
+using Spectrum = detail::ConstComplexView<DeviceExec>;
 #endif
 
 // sin(pi * n_signed / N) for a signed mode index n (|n| <= N/2).
@@ -222,32 +225,31 @@ void GreenOperator::apply_operator(
     }
   }
 #ifdef ALOUETTE_HAVE_GPU
-  if (sym_op_[0][0].residency() == FieldResidency::Cuda) {
-    using detail::FieldOps;
+  if (sym_op_[0][0].residency() == FieldResidency::Device) {
     Kokkos::Array<Spectrum, 3> p{};
     for (int a = 0; a < d_; ++a) {
-      FieldOps::check(P_hat[a]);
-      FieldOps::check(eps_corr_hat[a]);
-      p[a] = FieldOps::view(P_hat[a], true);
+      FieldAccess::check<DeviceExec>(P_hat[a]);
+      FieldAccess::check<DeviceExec>(eps_corr_hat[a]);
+      p[a] = FieldAccess::view<DeviceExec>(P_hat[a], true);
     }
     const int axes = d_;
-    const Kokkos::Cuda exec;
+    const DeviceExec exec;
     for (int a = 0; a < axes; ++a) {
       Kokkos::Array<Spectrum, 3> green{};
-      for (int b = 0; b < axes; ++b) green[b] = FieldOps::view(sym_op_[a][b], true);
-      auto out = FieldOps::view(eps_corr_hat[a], false);
+      for (int b = 0; b < axes; ++b) green[b] = FieldAccess::view<DeviceExec>(sym_op_[a][b], true);
+      auto out = FieldAccess::view<DeviceExec>(eps_corr_hat[a], false);
       Kokkos::parallel_for("thermal Green", Range(exec, 0, out.size()),
           KOKKOS_LAMBDA(std::size_t i) {
-        cufftDoubleComplex z{0.0, 0.0};
+        double zr = 0.0, zi = 0.0;
         for (int b = 0; b < axes; ++b) {
           const auto g = green[b](i);
           const auto v = p[b](i);
-          z.x -= g.x * v.x - g.y * v.y;
-          z.y -= g.x * v.y + g.y * v.x;
+          zr -= g.real() * v.real() - g.imag() * v.imag();
+          zi -= g.real() * v.imag() + g.imag() * v.real();
         }
-        out(i) = z;
+        out(i) = Kokkos::complex<double>(zr, zi);
       });
-      FieldOps::device_written(eps_corr_hat[a]);
+      FieldAccess::mark_written<DeviceExec>(eps_corr_hat[a]);
     }
     return;
   }
@@ -310,28 +312,29 @@ double GreenOperator::residual_norm2_local(
   const int nyquist_x = nx_global_ / 2;
   double local = 0.0;
 #ifdef ALOUETTE_HAVE_GPU
-  if (sym_res_[0].residency() == FieldResidency::Cuda) {
-    using detail::FieldOps;
+  if (sym_res_[0].residency() == FieldResidency::Device) {
     Kokkos::Array<Spectrum, 3> symbol{}, eps{}, p{};
     for (int a = 0; a < d_; ++a) {
-      FieldOps::check(eps_hat[a]);
-      FieldOps::check(P_hat[a]);
-      symbol[a] = FieldOps::view(sym_res_[a], true);
-      eps[a] = FieldOps::view(eps_hat[a], true);
-      p[a] = FieldOps::view(P_hat[a], true);
+      FieldAccess::check<DeviceExec>(eps_hat[a]);
+      FieldAccess::check<DeviceExec>(P_hat[a]);
+      symbol[a] = FieldAccess::view<DeviceExec>(sym_res_[a], true);
+      eps[a] = FieldAccess::view<DeviceExec>(eps_hat[a], true);
+      p[a] = FieldAccess::view<DeviceExec>(P_hat[a], true);
     }
     const int axes = d_, offset = off_x_;
     const double reference = lambda0_;
-    Kokkos::parallel_reduce("thermal divergence", Range(0, symbol[0].size()),
+    const DeviceExec exec;
+    Kokkos::parallel_reduce("thermal divergence", Range(exec, 0, symbol[0].size()),
         KOKKOS_LAMBDA(std::size_t i, double& sum) {
       double rx = 0.0, ry = 0.0;
       for (int a = 0; a < axes; ++a) {
         const auto r = symbol[a](i);
         const auto e = eps[a](i);
         const auto v = p[a](i);
-        const double jx = reference * e.x + v.x, jy = reference * e.y + v.y;
-        rx += r.x * jx - r.y * jy;
-        ry += r.x * jy + r.y * jx;
+        const double jx = reference * e.real() + v.real();
+        const double jy = reference * e.imag() + v.imag();
+        rx += r.real() * jx - r.imag() * jy;
+        ry += r.real() * jy + r.imag() * jx;
       }
       const int gx = offset + static_cast<int>(i % nx);
       const double weight = half_spectrum && gx != 0 && !(even_nx && gx == nyquist_x)

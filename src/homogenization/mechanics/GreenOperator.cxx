@@ -6,7 +6,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/mechanics/GreenOperator.h"
-#include "../../core/FieldOps.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,9 @@ namespace mechanics {
 namespace {
 
 #ifdef ALOUETTE_HAVE_GPU
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
+using detail::DeviceExec;
+using detail::FieldAccess;
+using Range = detail::RangePolicy<DeviceExec>;
 using DeviceZ = Kokkos::complex<double>;
 /// Annotation for the shared Host and CUDA spectral kernels.
 #define ALOUETTE_CELL_INLINE KOKKOS_INLINE_FUNCTION
@@ -582,21 +585,20 @@ void GreenOperator::apply_operator(
   build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
 
 #ifdef ALOUETTE_HAVE_GPU
-  if (tau_hat[0].residency() == FieldResidency::Cuda) {
-    using detail::FieldOps;
-    using View = FieldOps::ComplexView;
-    Kokkos::Array<View::const_type, kSymComponents> in{};
+  if (tau_hat[0].residency() == FieldResidency::Device) {
+    using View = detail::ComplexView<DeviceExec>;
+    Kokkos::Array<detail::ConstComplexView<DeviceExec>, kSymComponents> in{};
     Kokkos::Array<View, kSymComponents> out{};
     for (int a = 0; a < kSymComponents; ++a) {
-      FieldOps::check(tau_hat[a]);
-      FieldOps::check(eps_corr_hat[a]);
-      in[a] = FieldOps::view(tau_hat[a], true);
-      out[a] = FieldOps::view(eps_corr_hat[a], false);
+      FieldAccess::check<DeviceExec>(tau_hat[a]);
+      FieldAccess::check<DeviceExec>(eps_corr_hat[a]);
+      in[a] = FieldAccess::view<DeviceExec>(tau_hat[a], true);
+      out[a] = FieldAccess::view<DeviceExec>(eps_corr_hat[a], false);
     }
     const int nx = nx_, ny = ny_;
     const Kokkos::Array<int, 3> origin{off[0], off[1], off[2]};
     const Kokkos::Array<double, 3> dk{2.0*kPi/grid_.Lx, 2.0*kPi/grid_.Ly, 2.0*kPi/grid_.Lz};
-    const Kokkos::Cuda exec;
+    const DeviceExec exec;
     std::size_t bad = 0;
     Kokkos::parallel_reduce("elastic Green", Range(exec, 0, in[0].size()),
         KOKKOS_LAMBDA(std::size_t index, std::size_t& count) {
@@ -608,19 +610,15 @@ void GreenOperator::apply_operator(
                            dk[1]*signed_mode(global[1],ctx.dims[1]),
                            dk[2]*signed_mode(global[2],ctx.dims[2])};
       DeviceZ input[kSymComponents], output[kSymComponents];
-      for (int a = 0; a < kSymComponents; ++a) {
-        const auto v = in[a](index);
-        input[a] = DeviceZ(v.x, v.y);
-      }
+      for (int a = 0; a < kSymComponents; ++a) input[a] = in[a](index);
       if (!try_symbol_action(ctx, global, q, input, output)) {
         ++count;
         return;
       }
-      for (int a = 0; a < kSymComponents; ++a)
-        out[a](index) = {output[a].real(), output[a].imag()};
+      for (int a = 0; a < kSymComponents; ++a) out[a](index) = output[a];
     }, bad);
-    for (auto& out_field : eps_corr_hat) FieldOps::device_written(out_field);
-    if (bad != 0) throw std::runtime_error("GreenOperator: singular CUDA reference acoustic tensor");
+    for (auto& out_field : eps_corr_hat) FieldAccess::mark_written<DeviceExec>(out_field);
+    if (bad != 0) throw std::runtime_error("GreenOperator: singular device reference acoustic tensor");
     return;
   }
 #endif
@@ -731,15 +729,14 @@ double GreenOperator::residual_norm2_local(
   const int nyquist_x = grid_.Nx / 2;
   double acc = 0.0;
 #ifdef ALOUETTE_HAVE_GPU
-  if (eps_hat[0].residency() == FieldResidency::Cuda) {
-    using detail::FieldOps;
-    using In = FieldOps::ComplexView::const_type;
+  if (eps_hat[0].residency() == FieldResidency::Device) {
+    using In = detail::ConstComplexView<DeviceExec>;
     Kokkos::Array<In, kSymComponents> eps{}, tau{};
     for (int a = 0; a < kSymComponents; ++a) {
-      FieldOps::check(eps_hat[a]);
-      FieldOps::check(tau_hat[a]);
-      eps[a] = FieldOps::view(eps_hat[a], true);
-      tau[a] = FieldOps::view(tau_hat[a], true);
+      FieldAccess::check<DeviceExec>(eps_hat[a]);
+      FieldAccess::check<DeviceExec>(tau_hat[a]);
+      eps[a] = FieldAccess::view<DeviceExec>(eps_hat[a], true);
+      tau[a] = FieldAccess::view<DeviceExec>(tau_hat[a], true);
     }
     const Kokkos::Array<int, 3> origin{off[0], off[1], off[2]};
     const Kokkos::Array<int, 3> global_shape{dims[0], dims[1], dims[2]};
@@ -750,7 +747,8 @@ double GreenOperator::residual_norm2_local(
         {kPairToComponent[0][0], kPairToComponent[0][1], kPairToComponent[0][2]},
         {kPairToComponent[1][0], kPairToComponent[1][1], kPairToComponent[1][2]},
         {kPairToComponent[2][0], kPairToComponent[2][1], kPairToComponent[2][2]}}};
-    Kokkos::parallel_reduce("elastic divergence", Range(0, eps[0].size()),
+    const DeviceExec exec;
+    Kokkos::parallel_reduce("elastic divergence", Range(exec, 0, eps[0].size()),
         KOKKOS_LAMBDA(std::size_t index, double& sum) {
       const int global[3] = {
           origin[0] + static_cast<int>(index % nx),
@@ -761,9 +759,8 @@ double GreenOperator::residual_norm2_local(
         kstar[j] = willot_kstar<DeviceZ>(signed_mode(global[j], global_shape[j]),
                                        global_shape[j], spacing[j]);
       for (int a = 0; a < kSymComponents; ++a) {
-        const auto u = eps[a](index), v = tau[a](index);
-        e[a] = DeviceZ(u.x, u.y);
-        t[a] = DeviceZ(v.x, v.y);
+        e[a] = eps[a](index);
+        t[a] = tau[a](index);
       }
       const DeviceZ trace = lambda * (e[0] + e[1] + e[2]);
       const bool paired = half_spectrum && global[0] != 0 &&

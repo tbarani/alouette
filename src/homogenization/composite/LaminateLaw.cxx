@@ -7,7 +7,8 @@
  * \author Tommaso Barani
  */
 #include "alouette/homogenization/composite/LaminateLaw.h"
-#include "../../core/FieldOps.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 
 #include "alouette/core/Runtime.h"
 
@@ -62,9 +63,10 @@ constexpr double kNormalFloor = 1e-12;
 #ifdef ALOUETTE_HAVE_GPU
 #define ALOUETTE_LAMINATE_INLINE KOKKOS_INLINE_FUNCTION
 template <std::size_t N> using SmallArray = Kokkos::Array<double, N>;
-using detail::FieldOps;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Real = Kokkos::View<double*, Kokkos::CudaSpace>;
+using detail::DeviceExec;
+using detail::FieldAccess;
+using Range = detail::RangePolicy<DeviceExec>;
+using Real = detail::RealView<DeviceExec>;
 #else
 #define ALOUETTE_LAMINATE_INLINE inline
 template <std::size_t N> using SmallArray = std::array<double, N>;
@@ -443,14 +445,14 @@ LaminateLaw::LaminateLaw(const InterfaceGeometry& geometry, double lambda1,
 
 #ifdef ALOUETTE_HAVE_GPU
   if (residency == FieldResidency::Cuda) {
-    for (const auto* field : geometry_fields) FieldOps::check(*field);
-    LaminateAssembly op{pair, FieldOps::view(geometry.f2, true), FieldOps::view(geometry.nx, true),
-        FieldOps::view(geometry.ny, true), FieldOps::view(geometry.nz, true), {}};
-    for (int a = 0; a < kTangentComponents; ++a) op.out[a] = FieldOps::view(cstar_[a], false);
+    for (const auto* field : geometry_fields) FieldAccess::check<DeviceExec>(*field);
+    LaminateAssembly op{pair, FieldAccess::view<DeviceExec>(geometry.f2, true), FieldAccess::view<DeviceExec>(geometry.nx, true),
+        FieldAccess::view<DeviceExec>(geometry.ny, true), FieldAccess::view<DeviceExec>(geometry.nz, true), {}};
+    for (int a = 0; a < kTangentComponents; ++a) op.out[a] = FieldAccess::view<DeviceExec>(cstar_[a], false);
     std::size_t bad = 0;
     Kokkos::parallel_reduce("laminate stiffness", Range(0, geometry.f2.size()), op, bad);
     if (bad != 0) throw std::invalid_argument("LaminateLaw: invalid CUDA fraction, normal or stiffness");
-    for (auto& entry : cstar_) FieldOps::device_written(entry);
+    for (auto& entry : cstar_) FieldAccess::mark_written<DeviceExec>(entry);
     return;
   }
 #endif
@@ -564,18 +566,18 @@ void LaminateLaw::stress(const std::vector<Field<double>>& strain,
   }
 #ifdef ALOUETTE_HAVE_GPU
   if (cstar_[0].residency() == FieldResidency::Cuda) {
-    using Read = FieldOps::View::const_type;
+    using Read = detail::ConstRealView<DeviceExec>;
     Kokkos::Array<Read, kTangentComponents> c{};
     Kokkos::Array<Read, kComponents> e{};
     Kokkos::Array<Real, kComponents> s{};
     for (int a = 0; a < kComponents; ++a) {
-      FieldOps::check(strain[a]);
-      FieldOps::check(sigma[a]);
-      e[a] = FieldOps::view(strain[a], true);
-      s[a] = FieldOps::view(sigma[a], false);
+      FieldAccess::check<DeviceExec>(strain[a]);
+      FieldAccess::check<DeviceExec>(sigma[a]);
+      e[a] = FieldAccess::view<DeviceExec>(strain[a], true);
+      s[a] = FieldAccess::view<DeviceExec>(sigma[a], false);
     }
-    for (int a = 0; a < kTangentComponents; ++a) c[a] = FieldOps::view(cstar_[a], true);
-    const Kokkos::Cuda exec;
+    for (int a = 0; a < kTangentComponents; ++a) c[a] = FieldAccess::view<DeviceExec>(cstar_[a], true);
+    const DeviceExec exec;
     const Range range(exec, 0, c[0].size());
     std::size_t bad = 0;
     Kokkos::parallel_reduce("validate laminate strain", range,
@@ -593,7 +595,7 @@ void LaminateLaw::stress(const std::vector<Field<double>>& strain,
         s[a](i) = value;
       }
     });
-    for (auto& out : sigma) FieldOps::device_written(out);
+    for (auto& out : sigma) FieldAccess::mark_written<DeviceExec>(out);
     return;
   }
 #endif
@@ -666,7 +668,7 @@ void LaminateLaw::stress_and_tangent(
     if (entry.residency() != cstar_[0].residency())
       throw std::invalid_argument("LaminateLaw: tangent has the wrong residency");
 #ifdef ALOUETTE_HAVE_GPU
-    if (entry.residency() == FieldResidency::Cuda) FieldOps::check(entry);
+    if (entry.residency() == FieldResidency::Cuda) FieldAccess::check<DeviceExec>(entry);
 #endif
     if (entry.extent(0) != nx || entry.extent(1) != ny ||
         entry.extent(2) != nz) {

@@ -322,26 +322,11 @@ void detail::FieldOps::check(const Field<double>& field) {
   FieldAccess::check<DeviceExec>(field);
 }
 
-void detail::FieldOps::check(const Field<std::complex<double>>& field) {
-  FieldAccess::check<DeviceExec>(field);
-}
-
 detail::FieldOps::View detail::FieldOps::view(const Field<double>& field, bool preserve) {
   return FieldAccess::view<DeviceExec>(field, preserve);
 }
 
-detail::FieldOps::ComplexView detail::FieldOps::view(
-    const Field<std::complex<double>>& field, bool preserve) {
-  auto v = FieldAccess::view<DeviceExec>(field, preserve);
-  static_assert(sizeof(Kokkos::complex<double>) == sizeof(cufftDoubleComplex));
-  return ComplexView(reinterpret_cast<cufftDoubleComplex*>(v.data()), v.extent(0));
-}
-
 void detail::FieldOps::device_written(Field<double>& field) noexcept {
-  FieldAccess::mark_written<DeviceExec>(field);
-}
-
-void detail::FieldOps::device_written(Field<std::complex<double>>& field) noexcept {
   FieldAccess::mark_written<DeviceExec>(field);
 }
 #endif

@@ -10,6 +10,8 @@
 #include "alouette/core/CellSupport.h"
 #include "alouette/core/Collective.h"
 #include "../CellFft.h"
+#include "../../core/ExecSpace.h"
+#include "../../core/FieldAccess.h"
 #include "../../core/FieldOps.h"
 #include "../../core/MpiComm.h"
 
@@ -124,9 +126,11 @@ ALOUETTE_THERMAL_INLINE void eigs_3x3(double a00, double a11, double a22,
 #undef ALOUETTE_THERMAL_INLINE
 
 #ifdef ALOUETTE_HAVE_GPU
+using detail::DeviceExec;
+using detail::FieldAccess;
 using detail::FieldOps;
-using Range = Kokkos::RangePolicy<Kokkos::Cuda, Kokkos::IndexType<std::size_t>>;
-using Real = Kokkos::View<double*, Kokkos::CudaSpace>;
+using Range = detail::RangePolicy<DeviceExec>;
+using Real = detail::RealView<DeviceExec>;
 
 struct PackFirstFace {
   Real src, dst;
@@ -553,7 +557,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     }
     if (residency == FieldResidency::Host) (void)lambda_voxels.data();
 #ifdef ALOUETTE_HAVE_GPU
-    else if (lambda_voxels.residency() == FieldResidency::Cuda) FieldOps::check(lambda_voxels);
+    else if (lambda_voxels.residency() == FieldResidency::Cuda) FieldAccess::check<DeviceExec>(lambda_voxels);
     else (void)lambda_voxels.data();
 #endif
   });
@@ -792,7 +796,7 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
       }
       if (residency == FieldResidency::Host) (void)f.data();
 #ifdef ALOUETTE_HAVE_GPU
-      else if (f.residency() == FieldResidency::Cuda) FieldOps::check(f);
+      else if (f.residency() == FieldResidency::Cuda) FieldAccess::check<DeviceExec>(f);
       else (void)f.data();
 #endif
     }
@@ -821,11 +825,11 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
     const std::size_t n_voxels = dev_in[0].size();
     Kokkos::Array<Real::const_type, 6> kv{};
     for (std::size_t c = 0; c < dev_in.size(); ++c) {
-      kv[c] = FieldOps::view(dev_in[c], true);
+      kv[c] = FieldAccess::view<DeviceExec>(dev_in[c], true);
     }
     const std::size_t n_in = dev_in.size();
     std::size_t bad_count = 0;
-    const Kokkos::Cuda exec;
+    const DeviceExec exec;
     Kokkos::parallel_reduce("aniso thermal spd check", Range(exec, 0, n_voxels),
                             AnisotropicSpdCheck{kv, n_in}, bad_count);
     const std::string local_err =
@@ -1029,7 +1033,7 @@ void ThermalCell::set_applied_gradient(const std::array<double, 3>& E) {
 #ifdef ALOUETTE_HAVE_GPU
   if (fft_->residency() == FieldResidency::Cuda) {
     core::collective_guard(mpi_comm_, "ThermalCell::set_applied_gradient", [&] {
-      for (int a = 0; a < d_; ++a) FieldOps::check(eps_[a]);
+      for (int a = 0; a < d_; ++a) FieldAccess::check<DeviceExec>(eps_[a]);
     });
   }
 #endif
@@ -1076,7 +1080,7 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
 #ifdef ALOUETTE_HAVE_GPU
   if (fft_->residency() == FieldResidency::Cuda) {
     core::collective_guard(mpi_comm_, "ThermalCell::solve", [&] {
-      for (int a = 0; a < d_; ++a) FieldOps::check(eps_[a]);
+      for (int a = 0; a < d_; ++a) FieldAccess::check<DeviceExec>(eps_[a]);
     });
   }
 #endif
@@ -1107,10 +1111,10 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
         AnisotropicCurrentSum sum_op{};
         sum_op.d = d_;
         for (std::size_t c = 0; c < kappa_tensor_.size(); ++c) {
-          sum_op.k[c] = FieldOps::view(kappa_tensor_[c], true);
+          sum_op.k[c] = FieldAccess::view<DeviceExec>(kappa_tensor_[c], true);
         }
         for (int a = 0; a < d_; ++a) {
-          sum_op.eps[a] = FieldOps::view(eps_[a], true);
+          sum_op.eps[a] = FieldAccess::view<DeviceExec>(eps_[a], true);
         }
         double loc[3] = {0.0, 0.0, 0.0};
         Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(loc, 3);
@@ -1119,8 +1123,8 @@ bool ThermalCell::solve(int max_iter, double eta_tol) {
         for (int a = 0; a < d_; ++a) packed[1 + a] = loc[a];
       } else {
         for (int a = 0; a < d_; ++a) {
-          const auto l = FieldOps::view(lambda_face_[a], true);
-          const auto e = FieldOps::view(eps_[a], true);
+          const auto l = FieldAccess::view<DeviceExec>(lambda_face_[a], true);
+          const auto e = FieldAccess::view<DeviceExec>(eps_[a], true);
           Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
                                   CurrentSum{l, e}, packed[1 + a]);
         }
@@ -1341,13 +1345,13 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
                                                FieldResidency::Cuda);
     uploaded->copy_from(voxels);
   }
-  const auto src = FieldOps::view(uploaded ? *uploaded : voxels, true);
+  const auto src = FieldAccess::view<DeviceExec>(uploaded ? *uploaded : voxels, true);
   const auto shape = fft_->real_shape();
   const std::array<std::size_t, 3> strides{
       1, static_cast<std::size_t>(nx_), static_cast<std::size_t>(nx_) * ny_};
-  std::array<FieldOps::View, 3> ghosts;
+  std::array<Real, 3> ghosts;
   MPI_Comm comm = core::to_mpi_comm(mpi_comm_);
-  const Kokkos::Cuda exec;
+  const DeviceExec exec;
   for (int a = 0; a < d_; ++a) {
     if (!axis_is_split_[static_cast<std::size_t>(a)]) {
       continue;
@@ -1359,8 +1363,8 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
       if (count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         throw std::invalid_argument("face size exceeds an MPI count");
     });
-    FieldOps::View send("thermal first face", count);
-    ghosts[a] = FieldOps::View("thermal plus face", count);
+    Real send("thermal first face", count);
+    ghosts[a] = Real("thermal plus face", count);
     Kokkos::parallel_for("thermal halo pack", Range(exec, 0, count),
                          PackFirstFace{src, send, stride, extent});
     auto send_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, send);
@@ -1375,13 +1379,13 @@ void ThermalCell::compute_cuda_faces(const Field<double>& voxels) {
   }
   const auto rule = face_rule_;
   for (int a = 0; a < d_; ++a) {
-    const auto dst = FieldOps::view(lambda_face_[a], false);
+    const auto dst = FieldAccess::view<DeviceExec>(lambda_face_[a], false);
     const std::size_t stride = strides[a];
     const int extent = shape[a];
     const bool split = axis_is_split_[static_cast<std::size_t>(a)];
     Kokkos::parallel_for("thermal face conductivity", Range(exec, 0, src.size()),
                          FaceConductance{src, ghosts[a], dst, stride, extent, split, rule});
-    FieldOps::device_written(lambda_face_[a]);
+    FieldAccess::mark_written<DeviceExec>(lambda_face_[a]);
   }
 #else
   (void)voxels;
@@ -1400,16 +1404,16 @@ void ThermalCell::assemble_polarisation() {
       op.d = d_;
       op.lambda0 = lambda0_;
       for (std::size_t c = 0; c < kappa_tensor_.size(); ++c) {
-        op.k[c] = FieldOps::view(kappa_tensor_[c], true);
+        op.k[c] = FieldAccess::view<DeviceExec>(kappa_tensor_[c], true);
       }
       for (int a = 0; a < d_; ++a) {
-        op.eps[a] = FieldOps::view(eps_[a], true);
-        op.p[a] = FieldOps::view(P_[a], false);
+        op.eps[a] = FieldAccess::view<DeviceExec>(eps_[a], true);
+        op.p[a] = FieldAccess::view<DeviceExec>(P_[a], false);
       }
-      const Kokkos::Cuda exec;
+      const DeviceExec exec;
       Kokkos::parallel_for("anisotropic thermal polarization",
                            Range(exec, 0, P_[0].size()), op);
-      for (auto& field : P_) FieldOps::device_written(field);
+      for (auto& field : P_) FieldAccess::mark_written<DeviceExec>(field);
       return;
     }
 #endif
@@ -1467,14 +1471,14 @@ void ThermalCell::assemble_polarisation() {
     Field<double>& p = P_[static_cast<std::size_t>(a)];
 #ifdef ALOUETTE_HAVE_GPU
     if (fft_->residency() == FieldResidency::Cuda) {
-      const auto conductivity = FieldOps::view(lf, true);
-      const auto gradient = FieldOps::view(x, true);
-      const auto dst = FieldOps::view(p, false);
+      const auto conductivity = FieldAccess::view<DeviceExec>(lf, true);
+      const auto gradient = FieldAccess::view<DeviceExec>(x, true);
+      const auto dst = FieldAccess::view<DeviceExec>(p, false);
       const double reference = lambda0_;
-      const Kokkos::Cuda exec;
+      const DeviceExec exec;
       Kokkos::parallel_for("thermal polarization", Range(exec, 0, dst.size()),
                            ThermalPolarization{conductivity, gradient, dst, reference});
-      FieldOps::device_written(p);
+      FieldAccess::mark_written<DeviceExec>(p);
       continue;
     }
 #endif
@@ -1555,10 +1559,10 @@ std::array<double, 3> ThermalCell::mean_currents() const {
       AnisotropicCurrentSum sum_op{};
       sum_op.d = d_;
       for (std::size_t c = 0; c < kappa_tensor_.size(); ++c) {
-        sum_op.k[c] = FieldOps::view(kappa_tensor_[c], true);
+        sum_op.k[c] = FieldAccess::view<DeviceExec>(kappa_tensor_[c], true);
       }
       for (int a = 0; a < d_; ++a) {
-        sum_op.eps[a] = FieldOps::view(eps_[a], true);
+        sum_op.eps[a] = FieldAccess::view<DeviceExec>(eps_[a], true);
       }
       Kokkos::View<double*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
           sum.data(), 3);
@@ -1566,8 +1570,8 @@ std::array<double, 3> ThermalCell::mean_currents() const {
                               Range(0, eps_[0].size()), sum_op, output);
     } else {
       for (int a = 0; a < d_; ++a) {
-        const auto l = FieldOps::view(lambda_face_[a], true);
-        const auto e = FieldOps::view(eps_[a], true);
+        const auto l = FieldAccess::view<DeviceExec>(lambda_face_[a], true);
+        const auto e = FieldAccess::view<DeviceExec>(eps_[a], true);
         Kokkos::parallel_reduce("thermal mean current", Range(0, e.size()),
                                 CurrentSum{l, e}, sum[a]);
       }
