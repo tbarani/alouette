@@ -12,8 +12,11 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace alouette {
 namespace homogenization {
@@ -34,12 +37,107 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr double kHermitianPairWeight = 2.0;
 constexpr double kSelfConjugateWeight = 1.0;
 
-#ifdef ALOUETTE_HAVE_GPU
-using detail::DeviceExec;
-using detail::FieldAccess;
-using Range = detail::RangePolicy<DeviceExec>;
-using Spectrum = detail::ConstComplexView<DeviceExec>;
-#endif
+ExecutionKind exec_of(FieldResidency r) noexcept {
+  return r == FieldResidency::Device ? ExecutionKind::Device : ExecutionKind::Host;
+}
+
+template <class Exec>
+void apply_operator_impl(
+    int d,
+    const std::vector<std::vector<Field<std::complex<double>>>>& sym_op,
+    const std::vector<Field<std::complex<double>>>& P_hat,
+    std::vector<Field<std::complex<double>>>& eps_corr_hat) {
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, 3> p{};
+  for (int a = 0; a < d; ++a) {
+    detail::FieldAccess::check<Exec>(P_hat[a]);
+    detail::FieldAccess::check<Exec>(eps_corr_hat[a]);
+    for (int b = 0; b < d; ++b) {
+      detail::FieldAccess::check<Exec>(sym_op[a][b]);
+    }
+    p[a] = detail::FieldAccess::const_complex_span<Exec>(P_hat[a], true);
+  }
+  const Exec exec;
+  for (int a = 0; a < d; ++a) {
+    Kokkos::Array<detail::ConstComplexSpan<Exec>, 3> green{};
+    for (int b = 0; b < d; ++b) {
+      green[b] = detail::FieldAccess::const_complex_span<Exec>(sym_op[a][b], true);
+    }
+    auto out = detail::FieldAccess::complex_span<Exec>(eps_corr_hat[a], false);
+    const std::size_t n = out.size();
+    if (n == 0) continue;
+    Kokkos::parallel_for(
+        "thermal Green", detail::RangePolicy<Exec>(exec, 0, n),
+        KOKKOS_LAMBDA(std::size_t i) {
+          double zr = 0.0;
+          double zi = 0.0;
+          for (int b = 0; b < d; ++b) {
+            const auto g = green[b].load(i);
+            const auto v = p[b].load(i);
+            zr -= g.real() * v.real() - g.imag() * v.imag();
+            zi -= g.real() * v.imag() + g.imag() * v.real();
+          }
+          out.store(i, Kokkos::complex<double>(zr, zi));
+        });
+    detail::FieldAccess::mark_written<Exec>(eps_corr_hat[a]);
+  }
+}
+
+template <class Exec>
+double residual_norm2_local_impl(
+    int d, int nx, int off_x, int nx_global, double lambda0, int half_axis,
+    const std::vector<Field<std::complex<double>>>& sym_res,
+    const std::vector<Field<std::complex<double>>>& eps_hat,
+    const std::vector<Field<std::complex<double>>>& P_hat) {
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, 3> symbol{};
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, 3> eps{};
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, 3> p{};
+  for (int a = 0; a < d; ++a) {
+    detail::FieldAccess::check<Exec>(sym_res[a]);
+    detail::FieldAccess::check<Exec>(eps_hat[a]);
+    detail::FieldAccess::check<Exec>(P_hat[a]);
+    symbol[a] = detail::FieldAccess::const_complex_span<Exec>(sym_res[a], true);
+    eps[a] = detail::FieldAccess::const_complex_span<Exec>(eps_hat[a], true);
+    p[a] = detail::FieldAccess::const_complex_span<Exec>(P_hat[a], true);
+  }
+  const std::size_t count = symbol[0].size();
+  if (count == 0 || nx <= 0) return 0.0;
+
+  // HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): the stored spectrum is the
+  // full one for c2c (weight 1 everywhere) and the half along x for r2c.
+  // In the latter case every stored mode whose kx is neither 0 nor the
+  // Nyquist index Nx/2 stands for its un-stored conjugate partner and must
+  // be counted twice; the self-conjugate ones are counted once. The weight
+  // is per MODE (one |r_hat|^2 per mode), never per axis.
+  const bool half_spectrum = (half_axis == 0);
+  const bool even_nx = (nx_global % 2 == 0);
+  const int nyquist_x = nx_global / 2;
+  const std::size_t stride_x = static_cast<std::size_t>(nx);
+  double local = 0.0;
+  const Exec exec;
+  Kokkos::parallel_reduce(
+      "thermal divergence", detail::RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t i, double& sum) {
+        double rx = 0.0;
+        double ry = 0.0;
+        for (int a = 0; a < d; ++a) {
+          const auto r = symbol[a].load(i);
+          const auto e = eps[a].load(i);
+          const auto v = p[a].load(i);
+          const double jx = lambda0 * e.real() + v.real();
+          const double jy = lambda0 * e.imag() + v.imag();
+          rx += r.real() * jx - r.imag() * jy;
+          ry += r.real() * jy + r.imag() * jx;
+        }
+        const int gx = off_x + static_cast<int>(i % stride_x);
+        const double weight =
+            half_spectrum && gx != 0 && !(even_nx && gx == nyquist_x)
+                ? kHermitianPairWeight
+                : kSelfConjugateWeight;
+        sum += weight * (rx * rx + ry * ry);
+      },
+      local);
+  return local;
+}
 
 // sin(pi * n_signed / N) for a signed mode index n (|n| <= N/2).
 double sin_pi_n_over_N(int n_signed, int N) {
@@ -191,7 +289,7 @@ GreenOperator::GreenOperator(int nx, int ny, int nz, const SpectralGrid& grid,
       }
     }
   }
-  if (residency == FieldResidency::Cuda) {
+  if (residency == FieldResidency::Device) {
     const auto upload = [=](Field<std::complex<double>>& field) {
       Field<std::complex<double>> device("thermal symbol", nx, ny, nz, residency);
       device.copy_from(field);
@@ -224,58 +322,10 @@ void GreenOperator::apply_operator(
           "configured local spectral slab extents (nx, ny, nz)");
     }
   }
-#ifdef ALOUETTE_HAVE_GPU
-  if (sym_op_[0][0].residency() == FieldResidency::Device) {
-    Kokkos::Array<Spectrum, 3> p{};
-    for (int a = 0; a < d_; ++a) {
-      FieldAccess::check<DeviceExec>(P_hat[a]);
-      FieldAccess::check<DeviceExec>(eps_corr_hat[a]);
-      p[a] = FieldAccess::view<DeviceExec>(P_hat[a], true);
-    }
-    const int axes = d_;
-    const DeviceExec exec;
-    for (int a = 0; a < axes; ++a) {
-      Kokkos::Array<Spectrum, 3> green{};
-      for (int b = 0; b < axes; ++b) green[b] = FieldAccess::view<DeviceExec>(sym_op_[a][b], true);
-      auto out = FieldAccess::view<DeviceExec>(eps_corr_hat[a], false);
-      Kokkos::parallel_for("thermal Green", Range(exec, 0, out.size()),
-          KOKKOS_LAMBDA(std::size_t i) {
-        double zr = 0.0, zi = 0.0;
-        for (int b = 0; b < axes; ++b) {
-          const auto g = green[b](i);
-          const auto v = p[b](i);
-          zr -= g.real() * v.real() - g.imag() * v.imag();
-          zi -= g.real() * v.imag() + g.imag() * v.real();
-        }
-        out(i) = Kokkos::complex<double>(zr, zi);
-      });
-      FieldAccess::mark_written<DeviceExec>(eps_corr_hat[a]);
-    }
-    return;
-  }
-#endif
-  const int nx = sym_op_[0][0].extent(0);
-  const int ny = sym_op_[0][0].extent(1);
-  const int nz = sym_op_[0][0].extent(2);
-  for (int i = 0; i < d_; ++i) {
-    std::complex<double>* out = eps_corr_hat[i].data();
-    const std::size_t n = eps_corr_hat[i].size();
-    for (std::size_t kk = 0; kk < n; ++kk) {
-      out[kk] = std::complex<double>(0.0, 0.0);
-    }
-  }
-  for (int i = 0; i < d_; ++i) {
-    for (int j = 0; j < d_; ++j) {
-      const std::complex<double>* gij = sym_op_[i][j].data();
-      const std::complex<double>* pj = P_hat[j].data();
-      std::complex<double>* outi = eps_corr_hat[i].data();
-      const std::size_t n = P_hat[j].size();
-      for (std::size_t kk = 0; kk < n; ++kk) {
-        outi[kk] -= gij[kk] * pj[kk];
-      }
-    }
-  }
-  (void)nx; (void)ny; (void)nz;
+  detail::dispatch_exec(exec_of(sym_op_[0][0].residency()), [&](auto tag) {
+    apply_operator_impl<typename decltype(tag)::type>(d_, sym_op_, P_hat,
+                                                      eps_corr_hat);
+  });
 }
 
 double GreenOperator::residual_norm2_local(
@@ -299,73 +349,11 @@ double GreenOperator::residual_norm2_local(
     }
   }
   const int nx = sym_res_[0].extent(0);
-  const int ny = sym_res_[0].extent(1);
-  const int nz = sym_res_[0].extent(2);
-  // HERMITIAN WEIGHTS (docs/DESIGN_R2C.md A4): the stored spectrum is the
-  // full one for c2c (weight 1 everywhere) and the half along x for r2c.
-  // In the latter case every stored mode whose kx is neither 0 nor the
-  // Nyquist index Nx/2 stands for its un-stored conjugate partner and must
-  // be counted twice; the self-conjugate ones are counted once. The weight
-  // is per MODE (one |r_hat|^2 per mode), never per axis.
-  const bool half_spectrum = (half_axis_ == 0);
-  const bool even_nx = (nx_global_ % 2 == 0);
-  const int nyquist_x = nx_global_ / 2;
-  double local = 0.0;
-#ifdef ALOUETTE_HAVE_GPU
-  if (sym_res_[0].residency() == FieldResidency::Device) {
-    Kokkos::Array<Spectrum, 3> symbol{}, eps{}, p{};
-    for (int a = 0; a < d_; ++a) {
-      FieldAccess::check<DeviceExec>(eps_hat[a]);
-      FieldAccess::check<DeviceExec>(P_hat[a]);
-      symbol[a] = FieldAccess::view<DeviceExec>(sym_res_[a], true);
-      eps[a] = FieldAccess::view<DeviceExec>(eps_hat[a], true);
-      p[a] = FieldAccess::view<DeviceExec>(P_hat[a], true);
-    }
-    const int axes = d_, offset = off_x_;
-    const double reference = lambda0_;
-    const DeviceExec exec;
-    Kokkos::parallel_reduce("thermal divergence", Range(exec, 0, symbol[0].size()),
-        KOKKOS_LAMBDA(std::size_t i, double& sum) {
-      double rx = 0.0, ry = 0.0;
-      for (int a = 0; a < axes; ++a) {
-        const auto r = symbol[a](i);
-        const auto e = eps[a](i);
-        const auto v = p[a](i);
-        const double jx = reference * e.real() + v.real();
-        const double jy = reference * e.imag() + v.imag();
-        rx += r.real() * jx - r.imag() * jy;
-        ry += r.real() * jy + r.imag() * jx;
-      }
-      const int gx = offset + static_cast<int>(i % nx);
-      const double weight = half_spectrum && gx != 0 && !(even_nx && gx == nyquist_x)
-          ? kHermitianPairWeight : kSelfConjugateWeight;
-      sum += weight * (rx * rx + ry * ry);
-    }, local);
-    return local;
-  }
-#endif
-  for (int k = 0; k < nz; ++k) {
-    for (int j = 0; j < ny; ++j) {
-      for (int i = 0; i < nx; ++i) {
-        std::complex<double> r{0.0, 0.0};
-        for (int a = 0; a < d_; ++a) {
-          const std::complex<double> Ra = sym_res_[a].host(i, j, k);
-          const std::complex<double> Ja =
-              lambda0_ * eps_hat[a].host(i, j, k) + P_hat[a].host(i, j, k);
-          r += Ra * Ja;
-        }
-        double weight = kSelfConjugateWeight;
-        if (half_spectrum) {
-          const int gx = off_x_ + i;
-          const bool self_conjugate =
-              (gx == 0) || (even_nx && gx == nyquist_x);
-          weight = self_conjugate ? kSelfConjugateWeight : kHermitianPairWeight;
-        }
-        local += weight * (r.real() * r.real() + r.imag() * r.imag());
-      }
-    }
-  }
-  return local;
+  return detail::dispatch_exec(exec_of(sym_res_[0].residency()), [&](auto tag) {
+    return residual_norm2_local_impl<typename decltype(tag)::type>(
+        d_, nx, off_x_, nx_global_, lambda0_, half_axis_, sym_res_, eps_hat,
+        P_hat);
+  });
 }
 
 }  // namespace thermal

@@ -56,6 +56,113 @@ using RangePolicy = Kokkos::RangePolicy<Exec, Kokkos::IndexType<std::size_t>>;
 template <class Exec>
 inline constexpr bool is_device_exec_v = !std::is_same_v<Exec, HostExec>;
 
+/**
+ * \brief Mutable portable complex view wrapper over Kokkos::complex<double>.
+ *
+ * Uses native Kokkos::complex<double>* views on Device spaces and a 2N double*
+ * representation on Host (legal via C++20 [complex.numbers.general]/4).
+ *
+ * \tparam Exec     Execution space (HostExec or DeviceExec).
+ * \tparam IsDevice True for device spaces, false for HostExec.
+ */
+template <class Exec, bool IsDevice = is_device_exec_v<Exec>>
+struct ComplexSpan;
+
+/**
+ * \brief Read-only portable complex view wrapper over Kokkos::complex<double>.
+ * \tparam Exec     Execution space (HostExec or DeviceExec).
+ * \tparam IsDevice True for device spaces, false for HostExec.
+ */
+template <class Exec, bool IsDevice = is_device_exec_v<Exec>>
+struct ConstComplexSpan;
+
+/// \cond INTERNAL
+template <class Exec>
+struct ComplexSpan<Exec, true> {
+  ComplexView<Exec> view;
+
+  /// \brief Load the element at flat index \p i.
+  /// \param i Flat element index.
+  /// \return Complex value at \p i.
+  KOKKOS_INLINE_FUNCTION Kokkos::complex<double> load(std::size_t i) const {
+    return view(i);
+  }
+  /// \brief Store \p z at flat index \p i.
+  /// \param i Flat element index.
+  /// \param z Complex value to write.
+  KOKKOS_INLINE_FUNCTION void store(std::size_t i, Kokkos::complex<double> z) const {
+    view(i) = z;
+  }
+  /// \return Number of complex elements in the span.
+  KOKKOS_INLINE_FUNCTION std::size_t size() const noexcept {
+    return view.size();
+  }
+};
+
+template <class Exec>
+struct ConstComplexSpan<Exec, true> {
+  ConstComplexView<Exec> view;
+
+  ConstComplexSpan() = default;
+  ConstComplexSpan(const ComplexSpan<Exec, true>& s) : view(s.view) {}
+  explicit ConstComplexSpan(ConstComplexView<Exec> v) : view(v) {}
+
+  /// \brief Load the element at flat index \p i.
+  /// \param i Flat element index.
+  /// \return Complex value at \p i.
+  KOKKOS_INLINE_FUNCTION Kokkos::complex<double> load(std::size_t i) const {
+    return view(i);
+  }
+  /// \return Number of complex elements in the span.
+  KOKKOS_INLINE_FUNCTION std::size_t size() const noexcept {
+    return view.size();
+  }
+};
+
+template <class Exec>
+struct ComplexSpan<Exec, false> {
+  RealView<Exec> raw;
+
+  /// \brief Load the element at flat index \p i.
+  /// \param i Flat element index.
+  /// \return Complex value at \p i.
+  KOKKOS_INLINE_FUNCTION Kokkos::complex<double> load(std::size_t i) const {
+    return Kokkos::complex<double>(raw(2 * i), raw(2 * i + 1));
+  }
+  /// \brief Store \p z at flat index \p i.
+  /// \param i Flat element index.
+  /// \param z Complex value to write.
+  KOKKOS_INLINE_FUNCTION void store(std::size_t i, Kokkos::complex<double> z) const {
+    raw(2 * i) = z.real();
+    raw(2 * i + 1) = z.imag();
+  }
+  /// \return Number of complex elements in the span.
+  KOKKOS_INLINE_FUNCTION std::size_t size() const noexcept {
+    return raw.size() / 2;
+  }
+};
+
+template <class Exec>
+struct ConstComplexSpan<Exec, false> {
+  ConstRealView<Exec> raw;
+
+  ConstComplexSpan() = default;
+  ConstComplexSpan(const ComplexSpan<Exec, false>& s) : raw(s.raw) {}
+  explicit ConstComplexSpan(ConstRealView<Exec> v) : raw(v) {}
+
+  /// \brief Load the element at flat index \p i.
+  /// \param i Flat element index.
+  /// \return Complex value at \p i.
+  KOKKOS_INLINE_FUNCTION Kokkos::complex<double> load(std::size_t i) const {
+    return Kokkos::complex<double>(raw(2 * i), raw(2 * i + 1));
+  }
+  /// \return Number of complex elements in the span.
+  KOKKOS_INLINE_FUNCTION std::size_t size() const noexcept {
+    return raw.size() / 2;
+  }
+};
+/// \endcond
+
 /// \brief Tag passed to generic lambdas in dispatch_exec().
 template <class Exec>
 struct ExecTag {

@@ -274,6 +274,30 @@ detail::ComplexView<detail::HostExec> detail::FieldAccess::view<detail::HostExec
 }
 
 template <>
+detail::ComplexSpan<detail::HostExec> detail::FieldAccess::complex_span<detail::HostExec>(
+    Field<std::complex<double>>& field, bool /*preserve*/) {
+  field.check_host_accessible();
+  static_assert(sizeof(std::complex<double>) == 2 * sizeof(double) &&
+                    alignof(std::complex<double>) >= alignof(double),
+                "std::complex<double> must match double[2] layout per C++20 [complex.numbers.general]/4");
+  return ComplexSpan<HostExec>{RealView<HostExec>(
+      reinterpret_cast<double*>(static_cast<std::complex<double>*>(field.impl_->ptr)),
+      2 * field.size())};
+}
+
+template <>
+detail::ConstComplexSpan<detail::HostExec> detail::FieldAccess::const_complex_span<detail::HostExec>(
+    const Field<std::complex<double>>& field, bool /*preserve*/) {
+  field.check_host_accessible();
+  static_assert(sizeof(std::complex<double>) == 2 * sizeof(double) &&
+                    alignof(std::complex<double>) >= alignof(double),
+                "std::complex<double> must match double[2] layout per C++20 [complex.numbers.general]/4");
+  return ConstComplexSpan<HostExec>{ConstRealView<HostExec>(
+      reinterpret_cast<const double*>(static_cast<const std::complex<double>*>(field.impl_->ptr)),
+      2 * field.size())};
+}
+
+template <>
 void detail::FieldAccess::mark_written<detail::HostExec>(Field<double>&) noexcept {}
 
 template <>
@@ -306,6 +330,18 @@ detail::ComplexView<detail::DeviceExec> detail::FieldAccess::view<detail::Device
   auto& storage = field.impl_->device_storage<std::complex<double>>();
   if (preserve) storage.ensure_device();
   return storage.device;
+}
+
+template <>
+detail::ComplexSpan<detail::DeviceExec> detail::FieldAccess::complex_span<detail::DeviceExec>(
+    Field<std::complex<double>>& field, bool preserve) {
+  return ComplexSpan<DeviceExec>{view<DeviceExec>(field, preserve)};
+}
+
+template <>
+detail::ConstComplexSpan<detail::DeviceExec> detail::FieldAccess::const_complex_span<detail::DeviceExec>(
+    const Field<std::complex<double>>& field, bool preserve) {
+  return ConstComplexSpan<DeviceExec>{ConstComplexView<DeviceExec>(view<DeviceExec>(field, preserve))};
 }
 
 template <>

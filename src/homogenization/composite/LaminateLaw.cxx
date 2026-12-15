@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace alouette {
@@ -59,18 +58,9 @@ constexpr double kEllipticityFactor = 3.0;
  */
 constexpr double kNormalFloor = 1e-12;
 
-/// A 6x6 stiffness in the stored true-shear order, row-major.
-#ifdef ALOUETTE_HAVE_GPU
-#define ALOUETTE_LAMINATE_INLINE KOKKOS_INLINE_FUNCTION
+/// A fixed-size double array usable in both Host and Device Kokkos kernels.
 template <std::size_t N> using SmallArray = Kokkos::Array<double, N>;
-using detail::DeviceExec;
-using detail::FieldAccess;
-using Range = detail::RangePolicy<DeviceExec>;
-using Real = detail::RealView<DeviceExec>;
-#else
-#define ALOUETTE_LAMINATE_INLINE inline
-template <std::size_t N> using SmallArray = std::array<double, N>;
-#endif
+/// A 6x6 stiffness in the stored true-shear order, row-major.
 using Stiffness = SmallArray<kTangentComponents>;
 /// A 6-component stress or strain vector in the stored true-shear order.
 using VoigtVector = SmallArray<kComponents>;
@@ -78,6 +68,17 @@ using VoigtVector = SmallArray<kComponents>;
 using Vector3 = SmallArray<3>;
 /// A 3x3 matrix, row-major.
 using Matrix3 = SmallArray<9>;
+
+/**
+ * \brief Map a field residency to the matching execution kind.
+ *
+ * \param residency The field residency.
+ * \return ExecutionKind::Host or ExecutionKind::Device.
+ */
+ExecutionKind exec_of(FieldResidency residency) noexcept {
+  return residency == FieldResidency::Host ? ExecutionKind::Host
+                                           : ExecutionKind::Device;
+}
 
 /**
  * \brief The local shape of a field, for the refusal messages.
@@ -104,7 +105,7 @@ std::string shape_of(const Field<double>& f) {
  * \param mu     The shear modulus.
  * \return The 6x6 stiffness, row-major `K[a*kComponents + b]`.
  */
-ALOUETTE_LAMINATE_INLINE Stiffness isotropic_stiffness(double lambda, double mu) {
+KOKKOS_INLINE_FUNCTION Stiffness isotropic_stiffness(double lambda, double mu) {
   Stiffness stiffness{};  // value-initialised: every entry starts at 0.0
   for (int a = 0; a < kComponents; ++a) {
     for (int b = 0; b < kComponents; ++b) {
@@ -135,7 +136,7 @@ ALOUETTE_LAMINATE_INLINE Stiffness isotropic_stiffness(double lambda, double mu)
  * \param n      The unit interface normal.
  * \return The 3x3 acoustic tensor, row-major.
  */
-ALOUETTE_LAMINATE_INLINE Matrix3 acoustic_tensor(double lambda, double mu, const Vector3& n) {
+KOKKOS_INLINE_FUNCTION Matrix3 acoustic_tensor(double lambda, double mu, const Vector3& n) {
   Matrix3 tensor{};
   const double longitudinal = lambda + mu;
   for (int i = 0; i < 3; ++i) {
@@ -162,7 +163,7 @@ ALOUETTE_LAMINATE_INLINE Matrix3 acoustic_tensor(double lambda, double mu, const
  * \param n     The vector to multiply by.
  * \return `M n`.
  */
-ALOUETTE_LAMINATE_INLINE Vector3 symmetric_matvec(const VoigtVector& voigt, const Vector3& n) {
+KOKKOS_INLINE_FUNCTION Vector3 symmetric_matvec(const VoigtVector& voigt, const Vector3& n) {
   Vector3 out{};
   out[0] = voigt[0] * n[0] + voigt[3] * n[1] + voigt[4] * n[2];
   out[1] = voigt[3] * n[0] + voigt[1] * n[1] + voigt[5] * n[2];
@@ -181,7 +182,7 @@ ALOUETTE_LAMINATE_INLINE Vector3 symmetric_matvec(const VoigtVector& voigt, cons
  * \param strain    The true-shear strain vector.
  * \return The true-shear stress vector.
  */
-ALOUETTE_LAMINATE_INLINE VoigtVector apply_stiffness(const Stiffness& stiffness,
+KOKKOS_INLINE_FUNCTION VoigtVector apply_stiffness(const Stiffness& stiffness,
                             const VoigtVector& strain) {
   VoigtVector stress{};
   for (int a = 0; a < kComponents; ++a) {
@@ -208,7 +209,7 @@ ALOUETTE_LAMINATE_INLINE VoigtVector apply_stiffness(const Stiffness& stiffness,
  * \param n The unit interface normal.
  * \return The symmetric tensor in the stored true-shear order.
  */
-ALOUETTE_LAMINATE_INLINE VoigtVector symmetric_outer(const Vector3& a, const Vector3& n) {
+KOKKOS_INLINE_FUNCTION VoigtVector symmetric_outer(const Vector3& a, const Vector3& n) {
   VoigtVector out{};
   out[0] = a[0] * n[0];
   out[1] = a[1] * n[1];
@@ -234,14 +235,14 @@ ALOUETTE_LAMINATE_INLINE VoigtVector symmetric_outer(const Vector3& a, const Vec
  * \param solution Output solution vector.
  * \return False if a column has no usable pivot.
  */
-ALOUETTE_LAMINATE_INLINE bool solve3(Matrix3 matrix, Vector3 rhs, Vector3& solution) {
+KOKKOS_INLINE_FUNCTION bool solve3(Matrix3 matrix, Vector3 rhs, Vector3& solution) {
   for (int column = 0; column < 3; ++column) {
     int pivot = column;
-    double magnitude = ::fabs(
+    double magnitude = Kokkos::fabs(
         matrix[static_cast<std::size_t>(column * 3 + column)]);
     for (int row = column + 1; row < 3; ++row) {
       const double candidate =
-          ::fabs(matrix[static_cast<std::size_t>(row * 3 + column)]);
+          Kokkos::fabs(matrix[static_cast<std::size_t>(row * 3 + column)]);
       if (candidate > magnitude) {
         magnitude = candidate;
         pivot = row;
@@ -289,7 +290,7 @@ struct PhasePair {
   Stiffness stiffness1, stiffness2;
 };
 
-ALOUETTE_LAMINATE_INLINE bool mix_stiffness(const PhasePair& pair, double f2,
+KOKKOS_INLINE_FUNCTION bool mix_stiffness(const PhasePair& pair, double f2,
                                             const Vector3& normal, Stiffness& out) {
   const double f1 = 1.0 - f2;
   const auto acoustic1 = acoustic_tensor(pair.lambda1, pair.mu1, normal);
@@ -319,32 +320,117 @@ ALOUETTE_LAMINATE_INLINE bool mix_stiffness(const PhasePair& pair, double f2,
   return true;
 }
 
-#ifdef ALOUETTE_HAVE_GPU
+/**
+ * \brief Evaluate pointwise laminate stress in execution space \p Exec.
+ *
+ * \tparam Exec  Kokkos execution space (HostExec or DeviceExec).
+ * \param cstar  The 36 assembled C* fields, row-major.
+ * \param strain The 6 input strain fields.
+ * \param sigma  OUT: the 6 output stress fields.
+ * \throws std::runtime_error On a non-finite strain value.
+ */
+template <class Exec>
+void stress_impl(const std::vector<Field<double>>& cstar,
+                 const std::vector<Field<double>>& strain,
+                 std::vector<Field<double>>& sigma) {
+  using Read = detail::ConstRealView<Exec>;
+  using Write = detail::RealView<Exec>;
+  Kokkos::Array<Read, kTangentComponents> c{};
+  Kokkos::Array<Read, kComponents> e{};
+  Kokkos::Array<Write, kComponents> s{};
+  for (int a = 0; a < kComponents; ++a) {
+    const auto idx = static_cast<std::size_t>(a);
+    detail::FieldAccess::check<Exec>(strain[idx]);
+    detail::FieldAccess::check<Exec>(sigma[idx]);
+    e[idx] = detail::FieldAccess::view<Exec>(strain[idx], true);
+    s[idx] = detail::FieldAccess::view<Exec>(sigma[idx], false);
+  }
+  for (int a = 0; a < kTangentComponents; ++a) {
+    const auto idx = static_cast<std::size_t>(a);
+    detail::FieldAccess::check<Exec>(cstar[idx]);
+    c[idx] = detail::FieldAccess::view<Exec>(cstar[idx], true);
+  }
+  const std::size_t n = cstar[0].size();
+  if (n == 0) {
+    for (auto& out : sigma) detail::FieldAccess::mark_written<Exec>(out);
+    return;
+  }
+  const Exec exec;
+  const detail::RangePolicy<Exec> range(exec, 0, n);
+  int bad = 0;
+  Kokkos::parallel_reduce(
+      "validate laminate strain", range,
+      KOKKOS_LAMBDA(std::size_t i, int& failed) {
+        for (int a = 0; a < kComponents; ++a) {
+          if (!Kokkos::isfinite(e[a](i))) {
+            failed = 1;
+            return;
+          }
+        }
+      },
+      Kokkos::Max<int>(bad));
+  if (bad > 0) {
+    throw std::runtime_error("LaminateLaw::stress: strain is not finite");
+  }
+  Kokkos::parallel_for(
+      "laminate stress", range, KOKKOS_LAMBDA(std::size_t i) {
+        double in[kComponents];
+        for (int b = 0; b < kComponents; ++b) in[b] = e[b](i);
+        for (int a = 0; a < kComponents; ++a) {
+          double value = 0.0;
+          for (int b = 0; b < kComponents; ++b) {
+            value += c[a * kComponents + b](i) * in[b];
+          }
+          s[a](i) = value;
+        }
+      });
+  for (auto& out : sigma) detail::FieldAccess::mark_written<Exec>(out);
+}
+
+template <class Exec>
 struct LaminateAssembly {
   PhasePair pair;
-  Real f2, nx, ny, nz;
-  Kokkos::Array<Real, kTangentComponents> out;
-  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, std::size_t& bad) const {
+  detail::ConstRealView<Exec> f2, nx, ny, nz;
+  Kokkos::Array<detail::RealView<Exec>, kTangentComponents> out;
+
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, int& bad) const {
     const double f = f2(i);
-    if (!(f >= 0.0 && f <= 1.0)) { ++bad; return; }
+    if (!(f >= 0.0 && f <= 1.0)) {
+      bad |= 1;
+      return;
+    }
     Stiffness k{};
-    if (f == 0.0) k = pair.stiffness1;
-    else if (f == 1.0) k = pair.stiffness2;
-    else {
-      const double x = nx(i), y = ny(i), z = nz(i);
+    if (f == 0.0) {
+      k = pair.stiffness1;
+    } else if (f == 1.0) {
+      k = pair.stiffness2;
+    } else {
+      const double x = nx(i);
+      const double y = ny(i);
+      const double z = nz(i);
+      if (!Kokkos::isfinite(x) || !Kokkos::isfinite(y) || !Kokkos::isfinite(z)) {
+        bad |= 1;
+        return;
+      }
       const double m = Kokkos::hypot(Kokkos::hypot(x, y), z);
-      if (!(m >= kNormalFloor) || !Kokkos::isfinite(m) ||
-          !mix_stiffness(pair, f, Vector3{x/m, y/m, z/m}, k)) { ++bad; return; }
+      if (!(m >= kNormalFloor) || !Kokkos::isfinite(m)) {
+        bad |= 1;
+        return;
+      }
+      if (!mix_stiffness(pair, f, Vector3{x / m, y / m, z / m}, k)) {
+        bad |= 2;
+        return;
+      }
     }
     for (int a = 0; a < kTangentComponents; ++a) {
-      if (!Kokkos::isfinite(k[a])) { ++bad; return; }
+      if (!Kokkos::isfinite(k[a])) {
+        bad |= 2;
+        return;
+      }
       out[a](i) = k[a];
     }
   }
 };
-#endif
-
-#undef ALOUETTE_LAMINATE_INLINE
 
 /**
  * \brief Refuse a non-physical Lame pair, naming the phase and the values.
@@ -441,85 +527,47 @@ LaminateLaw::LaminateLaw(const InterfaceGeometry& geometry, double lambda1,
   }
 
   const PhasePair pair{lambda1, mu1, lambda2, mu2,
-                       isotropic_stiffness(lambda1, mu1), isotropic_stiffness(lambda2, mu2)};
+                       isotropic_stiffness(lambda1, mu1),
+                       isotropic_stiffness(lambda2, mu2)};
 
-#ifdef ALOUETTE_HAVE_GPU
-  if (residency == FieldResidency::Cuda) {
-    for (const auto* field : geometry_fields) FieldAccess::check<DeviceExec>(*field);
-    LaminateAssembly op{pair, FieldAccess::view<DeviceExec>(geometry.f2, true), FieldAccess::view<DeviceExec>(geometry.nx, true),
-        FieldAccess::view<DeviceExec>(geometry.ny, true), FieldAccess::view<DeviceExec>(geometry.nz, true), {}};
-    for (int a = 0; a < kTangentComponents; ++a) op.out[a] = FieldAccess::view<DeviceExec>(cstar_[a], false);
-    std::size_t bad = 0;
-    Kokkos::parallel_reduce("laminate stiffness", Range(0, geometry.f2.size()), op, bad);
-    if (bad != 0) throw std::invalid_argument("LaminateLaw: invalid CUDA fraction, normal or stiffness");
-    for (auto& entry : cstar_) FieldAccess::mark_written<DeviceExec>(entry);
-    return;
-  }
-#endif
-
-  for (int k = 0; k < nz; ++k) {
-    for (int j = 0; j < ny; ++j) {
-      for (int i = 0; i < nx; ++i) {
-        const double f2 = geometry.f2.host(i, j, k);
-        // The note's D4 guard: a fraction outside [0, 1] is a construction bug
-        // (the geometry is inconsistent with the band definition), refused
-        // loudly -- never clamped. NaN is caught by the same predicate.
-        if (!(f2 >= 0.0 && f2 <= 1.0)) {
-          throw std::invalid_argument(
-              "LaminateLaw: f2(" + std::to_string(i) + ", " +
-              std::to_string(j) + ", " + std::to_string(k) + ") = " +
-              std::to_string(f2) +
-              " is outside [0, 1] (the geometry is inconsistent with the band "
-              "definition -- a loud refusal, never a clamp)");
-        }
-
-        Stiffness values{};
-        if (f2 == 0.0) {
-          values = pair.stiffness1;
-        } else if (f2 == 1.0) {
-          values = pair.stiffness2;
-        } else {
-          const Vector3 raw{geometry.nx.host(i, j, k),
-                            geometry.ny.host(i, j, k),
-                            geometry.nz.host(i, j, k)};
-          if (!std::isfinite(raw[0]) || !std::isfinite(raw[1]) ||
-              !std::isfinite(raw[2])) {
-            throw std::invalid_argument(
-                "LaminateLaw: the normal at (" + std::to_string(i) + ", " +
-                std::to_string(j) + ", " + std::to_string(k) +
-                ") is not finite; a band voxel needs a direction");
-          }
-          const double magnitude = std::hypot(raw[0], raw[1], raw[2]);
-          if (!(magnitude >= kNormalFloor)) {
-            throw std::invalid_argument(
-                "LaminateLaw: the normal at (" + std::to_string(i) + ", " +
-                std::to_string(j) + ", " + std::to_string(k) + ") has |n| = " +
-                std::to_string(magnitude) +
-                " (below the pinned floor): a band voxel with fraction " +
-                std::to_string(f2) +
-                " has no interface direction -- the band definition and the "
-                "normal must agree (refused, never a default direction)");
-          }
-          const Vector3 normal{raw[0] / magnitude, raw[1] / magnitude,
-                               raw[2] / magnitude};
-
-          if (!mix_stiffness(pair, f2, normal, values))
-            throw std::runtime_error("LaminateLaw: the laminate system is singular");
-        }
-
-        for (int e = 0; e < kTangentComponents; ++e) {
-          cstar_[static_cast<std::size_t>(e)].host(i, j, k) =
-              values[static_cast<std::size_t>(e)];
-        }
-      }
+  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    for (const auto* field : geometry_fields) {
+      detail::FieldAccess::check<Exec>(*field);
     }
-  }
+    LaminateAssembly<Exec> op{
+        pair,
+        detail::FieldAccess::view<Exec>(geometry.f2, true),
+        detail::FieldAccess::view<Exec>(geometry.nx, true),
+        detail::FieldAccess::view<Exec>(geometry.ny, true),
+        detail::FieldAccess::view<Exec>(geometry.nz, true),
+        {}};
+    for (int a = 0; a < kTangentComponents; ++a) {
+      op.out[a] = detail::FieldAccess::view<Exec>(
+          cstar_[static_cast<std::size_t>(a)], false);
+    }
+    const Exec exec;
+    int bad = 0;
+    if (geometry.f2.size() > 0) {
+      Kokkos::parallel_reduce(
+          "laminate stiffness",
+          detail::RangePolicy<Exec>(exec, 0, geometry.f2.size()), op,
+          Kokkos::BOr<int>(bad));
+    }
+    if ((bad & 1) != 0) {
+      throw std::invalid_argument(
+          "LaminateLaw: invalid fraction, non-finite normal, or |n| below "
+          "the pinned floor");
+    }
+    if ((bad & 2) != 0) {
+      throw std::runtime_error("LaminateLaw: the laminate system is singular");
+    }
+    for (auto& entry : cstar_) detail::FieldAccess::mark_written<Exec>(entry);
+  });
 }
 
 bool LaminateLaw::supports_execution(ExecutionKind execution) const noexcept {
-  return !cstar_.empty() &&
-      execution == (cstar_[0].residency() == FieldResidency::Cuda
-                       ? ExecutionKind::Cuda : ExecutionKind::Host);
+  return !cstar_.empty() && execution == exec_of(cstar_[0].residency());
 }
 
 /**
@@ -564,72 +612,9 @@ void LaminateLaw::stress(const std::vector<Field<double>>& strain,
           shape_of(cstar_[0]));
     }
   }
-#ifdef ALOUETTE_HAVE_GPU
-  if (cstar_[0].residency() == FieldResidency::Cuda) {
-    using Read = detail::ConstRealView<DeviceExec>;
-    Kokkos::Array<Read, kTangentComponents> c{};
-    Kokkos::Array<Read, kComponents> e{};
-    Kokkos::Array<Real, kComponents> s{};
-    for (int a = 0; a < kComponents; ++a) {
-      FieldAccess::check<DeviceExec>(strain[a]);
-      FieldAccess::check<DeviceExec>(sigma[a]);
-      e[a] = FieldAccess::view<DeviceExec>(strain[a], true);
-      s[a] = FieldAccess::view<DeviceExec>(sigma[a], false);
-    }
-    for (int a = 0; a < kTangentComponents; ++a) c[a] = FieldAccess::view<DeviceExec>(cstar_[a], true);
-    const DeviceExec exec;
-    const Range range(exec, 0, c[0].size());
-    std::size_t bad = 0;
-    Kokkos::parallel_reduce("validate laminate strain", range,
-        KOKKOS_LAMBDA(std::size_t i, std::size_t& count) {
-      for (int a = 0; a < kComponents; ++a)
-        if (!Kokkos::isfinite(e[a](i))) { ++count; break; }
-    }, bad);
-    if (bad != 0) throw std::runtime_error("LaminateLaw: CUDA strain is not finite");
-    Kokkos::parallel_for("laminate stress", range, KOKKOS_LAMBDA(std::size_t i) {
-      double in[kComponents];
-      for (int b = 0; b < kComponents; ++b) in[b] = e[b](i);
-      for (int a = 0; a < kComponents; ++a) {
-        double value = 0.0;
-        for (int b = 0; b < kComponents; ++b) value += c[a*kComponents+b](i)*in[b];
-        s[a](i) = value;
-      }
-    });
-    for (auto& out : sigma) FieldAccess::mark_written<DeviceExec>(out);
-    return;
-  }
-#endif
-  for (int a = 0; a < kComponents; ++a) {
-    const Field<double>& test = strain[static_cast<std::size_t>(a)];
-    for (int k = 0; k < nz; ++k) {
-      for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
-          const double value = test.host(i, j, k);
-          if (!std::isfinite(value)) {
-            throw std::runtime_error(
-                "LaminateLaw::stress: strain_" + std::to_string(a) + "(" +
-                std::to_string(i) + ", " + std::to_string(j) + ", " +
-                std::to_string(k) + ") = " + std::to_string(value) +
-                " is not finite (the seam's loud refusal, LocalLaw.h)");
-          }
-        }
-      }
-    }
-  }
-
-  for (int a = 0; a < kComponents; ++a) {
-    Field<double>& out = sigma[static_cast<std::size_t>(a)];
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D c) {
-      double value = 0.0;
-      for (int b = 0; b < kComponents; ++b) {
-        value +=
-            cstar_[static_cast<std::size_t>(a * kComponents + b)].host(
-                c.i, c.j, c.k) *
-            strain[static_cast<std::size_t>(b)].host(c.i, c.j, c.k);
-      }
-      out.host(c.i, c.j, c.k) = value;
-    });
-  }
+  detail::dispatch_exec(exec_of(cstar_[0].residency()), [&](auto tag) {
+    stress_impl<typename decltype(tag)::type>(cstar_, strain, sigma);
+  });
 }
 
 /**
@@ -655,44 +640,41 @@ void LaminateLaw::stress_and_tangent(
   const int nx = cstar_[0].extent(0);
   const int ny = cstar_[0].extent(1);
   const int nz = cstar_[0].extent(2);
+  const auto residency = cstar_[0].residency();
   const std::size_t n_entries = static_cast<std::size_t>(kTangentComponents);
   if (tangent.size() != n_entries) {
     tangent.clear();
     tangent.reserve(n_entries);
     for (int a = 0; a < kTangentComponents; ++a) {
-      tangent.emplace_back("K_" + std::to_string(a), nx, ny, nz, cstar_[0].residency());
+      tangent.emplace_back("K_" + std::to_string(a), nx, ny, nz, residency);
     }
   }
-  for (int a = 0; a < kTangentComponents; ++a) {
-    const Field<double>& entry = tangent[static_cast<std::size_t>(a)];
-    if (entry.residency() != cstar_[0].residency())
-      throw std::invalid_argument("LaminateLaw: tangent has the wrong residency");
-#ifdef ALOUETTE_HAVE_GPU
-    if (entry.residency() == FieldResidency::Cuda) FieldAccess::check<DeviceExec>(entry);
-#endif
-    if (entry.extent(0) != nx || entry.extent(1) != ny ||
-        entry.extent(2) != nz) {
-      throw std::invalid_argument(
-          "LaminateLaw::stress_and_tangent: tangent_" + std::to_string(a) +
-          " has local shape " + shape_of(entry) +
-          " but the assembled C* has " + shape_of(cstar_[0]));
+  detail::dispatch_exec(exec_of(residency), [&](auto tag) {
+    using Exec = typename decltype(tag)::type;
+    for (int a = 0; a < kTangentComponents; ++a) {
+      const Field<double>& entry = tangent[static_cast<std::size_t>(a)];
+      if (entry.residency() != residency) {
+        throw std::invalid_argument(
+            "LaminateLaw: tangent has the wrong residency");
+      }
+      detail::FieldAccess::check<Exec>(entry);
+      if (entry.extent(0) != nx || entry.extent(1) != ny ||
+          entry.extent(2) != nz) {
+        throw std::invalid_argument(
+            "LaminateLaw::stress_and_tangent: tangent_" + std::to_string(a) +
+            " has local shape " + shape_of(entry) +
+            " but the assembled C* has " + shape_of(cstar_[0]));
+      }
     }
-  }
+  });
 
   // The stress first (it carries the strain validation), then the copy: a
   // refused call leaves both outputs untouched.
   stress(strain, sigma);
 
   for (int a = 0; a < kTangentComponents; ++a) {
-    Field<double>& entry = tangent[static_cast<std::size_t>(a)];
-    const Field<double>& source = cstar_[static_cast<std::size_t>(a)];
-    if (entry.residency() == FieldResidency::Cuda) {
-      entry.copy_from(source);
-      continue;
-    }
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D c) {
-      entry.host(c.i, c.j, c.k) = source.host(c.i, c.j, c.k);
-    });
+    tangent[static_cast<std::size_t>(a)].copy_from(
+        cstar_[static_cast<std::size_t>(a)]);
   }
 }
 
