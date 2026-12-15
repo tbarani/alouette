@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file DeviceFlexibleGmres.cxx
- * \brief CUDA FGMRES with two-pass MGS or packed CGS2 and true residuals.
+ * \brief Portable FGMRES across Host and Device with MGS or CGS2 and true residuals.
  * \author Tommaso Barani
  */
 #include "DeviceFlexibleGmres.h"
@@ -17,34 +17,45 @@
 #include <limits>
 #include <mpi.h>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace alouette::detail {
 namespace {
-using View = RealView<DeviceExec>;
-using Range = RangePolicy<DeviceExec>;
-using Team = Kokkos::TeamPolicy<DeviceExec>;
 constexpr int kProjectionTiles = 32;
 
 struct BasisPointer { const double* data; };
-using Basis = Kokkos::View<BasisPointer*, DeviceMem>;
 using HostDots = Kokkos::View<double*, Kokkos::HostSpace>;
 
-void scale_copy(const View::const_type& src, const View& dst, double alpha) {
-  const DeviceExec exec;
-  Kokkos::parallel_for("CUDA GMRES normalize", Range(exec, 0, dst.extent(0)),
+template <class Exec>
+void scale_copy_impl(const ConstRealView<Exec>& src, const RealView<Exec>& dst, double alpha) {
+  const auto n = dst.extent(0);
+  if (n == 0) return;
+  const Exec exec;
+  Kokkos::parallel_for("FGMRES normalize", RangePolicy<Exec>(exec, 0, n),
       KOKKOS_LAMBDA(std::size_t i) { dst(i) = src(i) * alpha; });
 }
 
-void local_projections(const View::const_type& w, const Basis::const_type& basis,
-                       int count, const View& partials, const View& dots, const HostDots& host) {
-  const DeviceExec exec;
+template <class Exec>
+void local_projections_device_impl(
+    const ConstRealView<Exec>& w,
+    const Kokkos::View<const BasisPointer*, typename Exec::memory_space>& basis,
+    int count, const RealView<Exec>& partials, const RealView<Exec>& dots,
+    const HostDots& host) {
+  if (count <= 0) return;
   const auto n = w.extent(0);
+  if (n == 0) {
+    for (int i = 0; i < count; ++i) host(i) = 0.0;
+    return;
+  }
+  const Exec exec;
+  using Team = Kokkos::TeamPolicy<Exec>;
   // Parallelize each projection over several teams so even a single basis
-  // vector can occupy the accelerator. Only the reduced scalars leave CUDA.
-  Kokkos::parallel_for("CUDA GMRES projection partials",
+  // vector can occupy the accelerator. Only the reduced scalars leave device.
+  Kokkos::parallel_for("FGMRES projection partials",
       Team(exec, count * kProjectionTiles, Kokkos::AUTO),
-      KOKKOS_LAMBDA(const Team::member_type& team) {
+      KOKKOS_LAMBDA(const typename Team::member_type& team) {
         const int lane = team.league_rank();
         const auto* b = basis(lane / kProjectionTiles).data;
         const auto tile = static_cast<std::size_t>(lane % kProjectionTiles);
@@ -54,7 +65,7 @@ void local_projections(const View::const_type& w, const Basis::const_type& basis
             [&](std::size_t i, double& accum) { accum += w(i) * b[i]; }, sum);
         Kokkos::single(Kokkos::PerTeam(team), [&] { partials(lane) = sum; });
       });
-  Kokkos::parallel_for("CUDA GMRES finish projections", Range(exec, 0, count),
+  Kokkos::parallel_for("FGMRES finish projections", RangePolicy<Exec>(exec, 0, count),
       KOKKOS_LAMBDA(std::size_t i) {
         double sum = 0.0;
         for (int k = 0; k < kProjectionTiles; ++k) sum += partials(i * kProjectionTiles + k);
@@ -65,31 +76,78 @@ void local_projections(const View::const_type& w, const Basis::const_type& basis
   exec.fence();
 }
 
-void subtract_projections(const View& w, const Basis::const_type& basis,
-                          int count, const View::const_type& dots) {
+void local_projections_host_impl(
+    const ConstRealView<HostExec>& w,
+    const Kokkos::View<const BasisPointer*, HostExec::memory_space>& basis,
+    int count, const HostDots& host) {
+  if (count <= 0) return;
+  const auto n = w.extent(0);
+  if (n == 0) {
+    for (int i = 0; i < count; ++i) host(i) = 0.0;
+    return;
+  }
+  const HostExec exec;
+  for (int i = 0; i < count; ++i) {
+    const auto* b = basis(i).data;
+    double sum = 0.0;
+    Kokkos::parallel_reduce("FGMRES host projection", RangePolicy<HostExec>(exec, 0, n),
+        [=](std::size_t c, double& accum) { accum += w(c) * b[c]; }, sum);
+    host(i) = sum;
+  }
+}
+
+template <class Exec>
+void subtract_projections_device_impl(
+    const RealView<Exec>& w,
+    const Kokkos::View<const BasisPointer*, typename Exec::memory_space>& basis,
+    int count, const ConstRealView<Exec>& dots) {
+  if (count <= 0) return;
+  const auto n = w.extent(0);
+  if (n == 0) return;
   // The coefficients returned by MPI have been uploaded into dots. Use the
   // same ordered corrections as the Host CGS2 pass, in a single vector kernel.
-  const DeviceExec exec;
-  Kokkos::parallel_for("CUDA GMRES update CGS2", Range(exec, 0, w.extent(0)),
+  const Exec exec;
+  Kokkos::parallel_for("FGMRES update CGS2", RangePolicy<Exec>(exec, 0, n),
       KOKKOS_LAMBDA(std::size_t c) {
         double v = w(c);
         for (int i = 0; i < count; ++i) v -= dots(i) * basis(i).data[c];
         w(c) = v;
       });
 }
+
+void subtract_projections_host_impl(
+    const RealView<HostExec>& w,
+    const Kokkos::View<const BasisPointer*, HostExec::memory_space>& basis,
+    int count, const HostDots& host) {
+  if (count <= 0) return;
+  const auto n = w.extent(0);
+  if (n == 0) return;
+  const HostExec exec;
+  Kokkos::parallel_for("FGMRES update CGS2", RangePolicy<HostExec>(exec, 0, n),
+      [=](std::size_t c) {
+        double v = w(c);
+        for (int i = 0; i < count; ++i) v -= host(i) * basis(i).data[c];
+        w(c) = v;
+      });
+}
 }  // namespace
 
 /// \cond INTERNAL
-struct DeviceFlexibleGmres::Impl {
+template <class Exec>
+struct FieldFlexibleGmres<Exec>::Impl {
+  using View = RealView<Exec>;
+  using Basis = Kokkos::View<BasisPointer*, typename Exec::memory_space>;
+
   Impl(const std::array<int, 3>& s, int cap, void* communicator)
       : shape(s), capacity(cap), opaque(communicator),
         comm(core::to_mpi_comm(communicator)) {  // Opaque handle value.
-    core::collective_guard(opaque, "CUDA FGMRES workspace", [&] {
+    core::collective_guard(opaque, "FGMRES workspace", [&] {
       if (cap < 1 || cap > std::numeric_limits<int>::max() / kProjectionTiles)
         throw std::invalid_argument("invalid basis capacity");
+      constexpr FieldResidency residency =
+          is_device_exec_v<Exec> ? FieldResidency::Device : FieldResidency::Host;
       auto make = [&] {
-        return Field<double>("CUDA FGMRES vector", shape[0], shape[1], shape[2],
-                             FieldResidency::Cuda);
+        return Field<double>("FGMRES vector", shape[0], shape[1], shape[2], residency);
       };
       v.reserve(static_cast<std::size_t>(cap) + 1);
       z.reserve(cap);
@@ -108,45 +166,64 @@ struct DeviceFlexibleGmres::Impl {
       sn.resize(m);
       g.resize(m + 1);
       y.resize(m + 1);
-      basis = Basis("CUDA FGMRES basis pointers", m + 1);
+      basis = Basis("FGMRES basis pointers", m + 1);
       auto mirror = Kokkos::create_mirror_view(basis);
       for (std::size_t j = 0; j <= m; ++j)
-        mirror(j) = {FieldAccess::view<DeviceExec>(v[j], false).data()};
+        mirror(j) = {FieldAccess::view<Exec>(v[j], false).data()};
       Kokkos::deep_copy(basis, mirror);
-      host_dots = HostDots("CUDA FGMRES host projections", m);
-      projections = View("CUDA FGMRES device projections", m);
-      partials = View("CUDA FGMRES team projections", m * kProjectionTiles);
+      host_dots = HostDots("FGMRES host projections", m);
+      if constexpr (is_device_exec_v<Exec>) {
+        projections = View("FGMRES device projections", m);
+        partials = View("FGMRES team projections", m * kProjectionTiles);
+      }
     });
   }
 
   void check(const Field<double>& f) const {
-    FieldAccess::check<DeviceExec>(f);
-    if (f.shape3() != shape) throw std::invalid_argument("wrong CUDA FGMRES slab shape");
+    FieldAccess::check<Exec>(f);
+    if (f.shape3() != shape) throw std::invalid_argument("wrong FGMRES slab shape");
   }
 
   void normalize(const Field<double>& a, Field<double>& b, double norm) const {
-    scale_copy(FieldAccess::view<DeviceExec>(a, true), FieldAccess::view<DeviceExec>(b, false), 1.0 / norm);
-    FieldAccess::mark_written<DeviceExec>(b);
+    scale_copy_impl<Exec>(FieldAccess::view<Exec>(a, true),
+                          FieldAccess::view<Exec>(b, false), 1.0 / norm);
+    FieldAccess::mark_written<Exec>(b);
   }
 
   double dot(const Field<double>& a, const Field<double>& b) const {
     const double local = &a == &b ? FieldOps::sum_squares(a) : FieldOps::dot(a, b);
     double global = 0.0;
     MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_SUM, comm);
-    if (!std::isfinite(global)) throw std::runtime_error("CUDA FGMRES: nonfinite dot product");
+    if (!std::isfinite(global)) throw std::runtime_error("FGMRES: nonfinite dot product");
     return global;
   }
 
   void project(int count) {
-    local_projections(FieldAccess::view<DeviceExec>(*w, true), basis, count, partials, projections, host_dots);
+    if (count <= 0) return;
+    if constexpr (is_device_exec_v<Exec>) {
+      local_projections_device_impl<Exec>(FieldAccess::view<Exec>(*w, true), basis, count,
+                                          partials, projections, host_dots);
+    } else {
+      local_projections_host_impl(FieldAccess::view<Exec>(*w, true), basis, count,
+                                  host_dots);
+    }
     MPI_Allreduce(MPI_IN_PLACE, host_dots.data(), count, MPI_DOUBLE, MPI_SUM, comm);
     if (!std::all_of(host_dots.data(), host_dots.data() + count,
                      [](double d) { return std::isfinite(d); }))
-      throw std::runtime_error("CUDA FGMRES: nonfinite packed projection");
-    const std::pair<std::size_t, std::size_t> used{0, static_cast<std::size_t>(count)};
-    Kokkos::deep_copy(DeviceExec{}, Kokkos::subview(projections, used), Kokkos::subview(host_dots, used));
-    subtract_projections(FieldAccess::view<DeviceExec>(*w, true), basis, count, projections);
-    FieldAccess::mark_written<DeviceExec>(*w);
+      throw std::runtime_error("FGMRES: nonfinite packed projection");
+    if constexpr (is_device_exec_v<Exec>) {
+      if (w->size() > 0) {
+        const std::pair<std::size_t, std::size_t> used{0, static_cast<std::size_t>(count)};
+        Kokkos::deep_copy(Exec{}, Kokkos::subview(projections, used),
+                          Kokkos::subview(host_dots, used));
+      }
+      subtract_projections_device_impl<Exec>(FieldAccess::view<Exec>(*w, true), basis, count,
+                                             projections);
+    } else {
+      subtract_projections_host_impl(FieldAccess::view<Exec>(*w, true), basis, count,
+                                     host_dots);
+    }
+    FieldAccess::mark_written<Exec>(*w);
   }
 
   std::array<int, 3> shape;
@@ -162,16 +239,21 @@ struct DeviceFlexibleGmres::Impl {
 };
 /// \endcond
 
-DeviceFlexibleGmres::DeviceFlexibleGmres(const std::array<int, 3>& shape, int capacity, void* comm)
+template <class Exec>
+FieldFlexibleGmres<Exec>::FieldFlexibleGmres(
+    const std::array<int, 3>& shape, int capacity, void* comm)
     : impl_(std::make_unique<Impl>(shape, capacity, comm)) {}
-DeviceFlexibleGmres::~DeviceFlexibleGmres() = default;
 
-int DeviceFlexibleGmres::solve(const Action& apply, const Action& precondition,
-    const Field<double>& rhs, Field<double>& x, core::FlexibleGmresParams p,
-    core::FlexibleGmresStats* stats) {
+template <class Exec>
+FieldFlexibleGmres<Exec>::~FieldFlexibleGmres() = default;
+
+template <class Exec>
+int FieldFlexibleGmres<Exec>::solve(
+    const Action& apply, const Action& precondition, const Field<double>& rhs,
+    Field<double>& x, core::FlexibleGmresParams p, core::FlexibleGmresStats* stats) {
   auto& s = *impl_;
   const int m = std::min(p.restart, p.max_iter);
-  core::collective_guard(s.opaque, "CUDA FGMRES", [&] {
+  core::collective_guard(s.opaque, "FGMRES", [&] {
     s.check(rhs);
     s.check(x);
     if (&rhs == &x || m < 1 || m > s.capacity || !(p.rtol > 0.0 && p.rtol < 1.0))
@@ -187,7 +269,7 @@ int DeviceFlexibleGmres::solve(const Action& apply, const Action& precondition,
   MPI_Allreduce(packed, reduced, 8, MPI_DOUBLE, MPI_MIN, s.comm);
   for (int i = 0; i < 4; ++i) {
     if (reduced[i] != -reduced[4 + i])
-      throw std::invalid_argument("CUDA FGMRES: rank-disagreeing controls");
+      throw std::invalid_argument("FGMRES: rank-disagreeing controls");
   }
   core::FlexibleGmresStats tally;
   auto publish = [&](int total) {
@@ -243,7 +325,7 @@ int DeviceFlexibleGmres::solve(const Action& apply, const Action& precondition,
       }
       const double len = std::hypot(H(j, j), tail);
       if (!std::isfinite(len) || !(len > 0.0))
-        throw std::runtime_error("CUDA FGMRES: singular or nonfinite Arnoldi factor");
+        throw std::runtime_error("FGMRES: singular or nonfinite Arnoldi factor");
       s.cs[j] = H(j, j) / len;
       s.sn[j] = tail / len;
       H(j, j) = len;
@@ -265,6 +347,11 @@ int DeviceFlexibleGmres::solve(const Action& apply, const Action& precondition,
     FieldOps::axpy(*s.r, -1.0, *s.ax);
     if (std::sqrt(s.dot(*s.r, *s.r)) <= stop) return publish(total);
   }
-  throw std::runtime_error("CUDA FGMRES: iteration cap exhausted (true residual)");
+  throw std::runtime_error("FGMRES: iteration cap exhausted (true residual)");
 }
+
+template class FieldFlexibleGmres<HostExec>;
+#ifdef ALOUETTE_HAVE_GPU
+template class FieldFlexibleGmres<DeviceExec>;
+#endif
 }  // namespace alouette::detail

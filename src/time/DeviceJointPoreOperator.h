@@ -7,24 +7,29 @@
  */
 #pragma once
 
+#include "../core/ExecSpace.h"
 #include "alouette/core/Execution.h"
 #include "alouette/time/JointPoreOperator.h"
 #include <memory>
 
 namespace alouette::detail {
 
-/// CUDA test6 operator, with persistent scratch and cell-major field slabs.
-class DeviceJointPoreOperator {
+/**
+ * \brief Portable test6 operator, with persistent scratch and cell-major field slabs.
+ * \tparam Exec Kokkos execution space (HostExec or DeviceExec).
+ */
+template <class Exec>
+class JointPoreOperatorDriver {
  public:
   /// \brief Allocate for a fixed grid and solver policy.
   /// \param grid Physical grid.
   /// \param model Constitutive model.
   /// \param p Joint controls; only dt may change between entries.
   /// \param transport MPI buffer location (`Staged` default, `Aware` opt-in).
-  DeviceJointPoreOperator(const core::BoundaryGrid& grid, const PoreMigration& model,
+  JointPoreOperatorDriver(const core::BoundaryGrid& grid, const PoreMigration& model,
                           const time::BoundaryPoreStepParams& p,
                           DeviceTransport transport = DeviceTransport::Staged);
-  ~DeviceJointPoreOperator();
+  ~JointPoreOperatorDriver();
 
   /// \brief Freeze the accepted state for one step; fields remain borrowed.
   /// \param phi Accepted phase.
@@ -35,7 +40,7 @@ class DeviceJointPoreOperator {
   void begin(const Field<double>& phi, const Field<double>& psi, const Field<double>& T,
              const Field<double>& Th, double dt);
   /// \brief Apply the nonlinear residual to an increment.
-  /// \param u CUDA field with two stacked slabs `(nx,local_ny,2)`.
+  /// \param u Resident field with two stacked slabs `(nx,local_ny,2)`.
   /// \param out Residual in the same layout.
   /// \param scaled Apply the frozen row normalization.
   void residual(const Field<double>& u, Field<double>& out, bool scaled = true);
@@ -67,4 +72,11 @@ class DeviceJointPoreOperator {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+extern template class JointPoreOperatorDriver<HostExec>;
+#ifdef ALOUETTE_HAVE_GPU
+extern template class JointPoreOperatorDriver<DeviceExec>;
+/// Compatibility alias for the device joint pore operator.
+using DeviceJointPoreOperator = JointPoreOperatorDriver<DeviceExec>;
+#endif
 }  // namespace alouette::detail

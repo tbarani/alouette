@@ -8,12 +8,11 @@
 #include "alouette/time/BoundaryPoreSolver.h"
 
 #include "alouette/core/Collective.h"
+#include "../core/FieldOps.h"
 #include "../core/MpiComm.h"
 #include "alouette/core/Runtime.h"
-#include "pore_test6_generated.h"
-#ifdef ALOUETTE_HAVE_GPU
 #include "DeviceBoundaryPore.h"
-#endif
+#include "pore_test6_generated.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,9 +23,6 @@
 namespace alouette {
 namespace time {
 namespace {
-
-using thermal::BoundaryData;
-using thermal::FaceKind;
 
 ExecutionKind resolve_execution(const core::BoundaryGrid& g, ExecutionKind execution,
                                 DeviceTransport transport, BoundaryPoreScheme scheme) {
@@ -70,11 +66,8 @@ Field<double> accepted_field(const core::BoundaryGrid& g, const char* name, Exec
 
 /// \cond INTERNAL
 struct BoundaryPoreSolver::HostWorkspace {
-  std::unique_ptr<thermal::BoundaryConduction> joint_heat;
   std::unique_ptr<LaggedWorkspace, void (*)(LaggedWorkspace*)> lagged{
       nullptr, &BoundaryPoreSolver::destroy_lagged};
-  std::unique_ptr<HostJointWorkspace, void (*)(HostJointWorkspace*)> joint{
-      nullptr, &BoundaryPoreSolver::destroy_joint};
 };
 /// \endcond
 
@@ -172,45 +165,22 @@ BoundaryPoreSolver::BoundaryPoreSolver(core::BoundaryGrid grid,
     }
   }
 
-#ifdef ALOUETTE_HAVE_GPU
-  if (execution_ == ExecutionKind::Cuda) {
-    cuda_ = std::make_unique<detail::DeviceBoundaryPore>(*this);
+  if (joint) {
+    joint_driver_ = detail::make_boundary_pore_driver(execution_, *this);
     for (auto* f : {&phi_, &psi_, &rho_, &phi_old_, &psi_old_}) detail::FieldOps::fill(*f, 0.0);
     detail::FieldOps::fill(T_, step_.t_bottom);
     detail::FieldOps::fill(T_old_, step_.t_bottom);
     profile_.heat_setup_count = 1;
     return;
   }
-#endif
   host_ = std::make_unique<HostWorkspace>();
-  if (joint) {
-    BoundaryData faces;
-    faces.y_faces = FaceKind::Dirichlet;
-    faces.bottom = step_.t_bottom;
-    faces.top = step_.t_top;
-    host_->joint_heat = std::make_unique<thermal::BoundaryConduction>(grid_, faces);
-    profile_.heat_setup_count = 1;
-  }
-  for (std::size_t c = 0; c < phi_.size(); ++c) {
-    phi_.host_data()[c] = 0.0;
-    T_.host_data()[c] = step_.t_bottom;
-    psi_.host_data()[c] = 0.0;
-    rho_.host_data()[c] = 0.0;
-    phi_old_.host_data()[c] = 0.0;
-    T_old_.host_data()[c] = step_.t_bottom;
-    psi_old_.host_data()[c] = 0.0;
-  }
+  for (auto* f : {&phi_, &psi_, &rho_, &phi_old_, &psi_old_}) detail::FieldOps::fill(*f, 0.0);
+  detail::FieldOps::fill(T_, step_.t_bottom);
+  detail::FieldOps::fill(T_old_, step_.t_bottom);
 }
 
 BoundaryPoreSolver::~BoundaryPoreSolver() = default;
 BoundaryPoreSolver::BoundaryPoreSolver(BoundaryPoreSolver&&) noexcept = default;
-
-thermal::BoundaryConduction& BoundaryPoreSolver::joint_heat() {
-  if (!host_ || !host_->joint_heat) {
-    throw std::logic_error("JointTest6: the persistent heat solver was not constructed");
-  }
-  return *host_->joint_heat;
-}
 
 BoundaryPoreSolver::LaggedWorkspace* BoundaryPoreSolver::lagged_workspace() const noexcept {
   return host_ ? host_->lagged.get() : nullptr;
@@ -222,65 +192,15 @@ void BoundaryPoreSolver::set_lagged_workspace(
   host_->lagged = std::move(ws);
 }
 
-BoundaryPoreSolver::HostJointWorkspace* BoundaryPoreSolver::joint_workspace() const noexcept {
-  return host_ ? host_->joint.get() : nullptr;
-}
-
-void BoundaryPoreSolver::set_joint_workspace(
-    std::unique_ptr<HostJointWorkspace, void (*)(HostJointWorkspace*)> ws) {
-  if (!host_) host_ = std::make_unique<HostWorkspace>();
-  host_->joint = std::move(ws);
-}
-
 BoundaryPoreInitialHeat BoundaryPoreSolver::prepare_initial_heat() {
   const auto why = core::collective_failure(time_ == 0 && step_.scheme == BoundaryPoreScheme::JointTest6,
       "prepare_heat requires JointTest6 at time zero; never repeat on restart", grid_.communicator());
   if (!why.empty()) throw std::invalid_argument(why);
-#ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) return cuda_->prepare(*this);
-#endif
-  auto& heat = joint_heat();
-  Field<double> k("prepare_k", grid_.nx(), grid_.local_ny());
-  Field<double> zero("prepare_zero", grid_.nx(), grid_.local_ny());
-  core::collective_guard(grid_.communicator(), "fixed-phase conductivity", [&] {
-    for (std::size_t c = 0; c < k.size(); ++c) {
-      k.host_data()[c] = model_.conductivity(phi_.host_data()[c]);
-      zero.host_data()[c] = 0.0;
-    }
-  });
-  heat.set_conductivity(k);
-  heat.set_source(zero);
-  heat.solve(step_.max_iter, step_.rtol, step_.atol);
-  const auto& heated = heat.temperature();
-  const std::string t_why = validate_field(heated, true, "prepared temperature");
-  if (!t_why.empty()) throw std::runtime_error("BoundaryPoreSolver: " + t_why);
-
-  Field<double> new_psi("prepare_psi", grid_.nx(), grid_.local_ny());
-  Field<double> new_rho("prepare_rho", grid_.nx(), grid_.local_ny());
-  core::collective_guard(grid_.communicator(), "fixed-phase potential update", [&] {
-    for (std::size_t c = 0; c < k.size(); ++c) {
-      new_psi.host_data()[c] = model_.psi_eq(heated.host_data()[c]);
-      new_rho.host_data()[c] = reconstruct_rho(phi_.host_data()[c], new_psi.host_data()[c],
-                                               heated.host_data()[c]);
-    }
-  });
-  const std::string psi_why = validate_field(new_psi, false, "prepared psi");
-  if (!psi_why.empty()) throw std::runtime_error("BoundaryPoreSolver: " + psi_why);
-  const std::string rho_why = validate_field(new_rho, false, "prepared rho");
-  if (!rho_why.empty()) throw std::runtime_error("BoundaryPoreSolver: " + rho_why);
-  const BoundaryPoreInitialHeat report{heat.iterations(), heat.residual(),
-                                      heat.boundary_heat_out(0), heat.boundary_heat_out(1)};
-  T_.copy_from(heated);
-  psi_.copy_from(new_psi);
-  psi_old_.copy_from(new_psi);
-  rho_.copy_from(new_rho);
-  return report;
+  return joint_driver_->prepare(*this);
 }
 
 std::array<double, 4> BoundaryPoreSolver::pore_moments() const {
-#ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) return detail::DeviceBoundaryPore::moments(*this);
-#endif
+  if (joint_driver_) return joint_driver_->moments(*this);
   std::array<double, 4> local{}, global{};
   for (int j = 0; j < grid_.local_ny(); ++j)
     for (int i = 0; i < grid_.nx(); ++i) {
@@ -337,8 +257,7 @@ void BoundaryPoreSolver::set_initial_state(const Field<double>& phi,
   }
   const std::string rho_refusal = validate_field(rho, false, "reconstructed rho");
   if (!rho_refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + rho_refusal);
-#ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) {
+  if (joint_driver_) {
     BoundaryPoreState state(grid_);
     state.phi.copy_from(phi);
     state.temperature.copy_from(T);
@@ -346,10 +265,9 @@ void BoundaryPoreSolver::set_initial_state(const Field<double>& phi,
     state.phi_history.copy_from(phi);
     state.temperature_history.copy_from(T);
     state.psi_history.copy_from(psi);
-    cuda_->import_state(*this, state);
+    joint_driver_->import_state(*this, state);
     return;
   }
-#endif
   phi_.copy_from(phi);
   T_.copy_from(T);
   psi_.copy_from(psi);
@@ -377,19 +295,6 @@ void BoundaryPoreSolver::set_dt(double dt) {
 
 BoundaryPoreState BoundaryPoreSolver::snapshot() const {
   BoundaryPoreState state(grid_);
-#ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) {
-    state.phi.copy_from(phi_);
-    state.temperature.copy_from(T_);
-    state.psi.copy_from(psi_);
-    state.rho.copy_from(rho_);
-    state.phi_history.copy_from(phi_old_);
-    state.temperature_history.copy_from(T_old_);
-    state.psi_history.copy_from(psi_old_);
-    state.time = time_;
-    return state;
-  }
-#endif
   state.phi.copy_from(phi_);
   state.temperature.copy_from(T_);
   state.psi.copy_from(psi_);
@@ -444,12 +349,10 @@ void BoundaryPoreSolver::restore_state(const BoundaryPoreState& state) {
   }
   const std::string rho_refusal = validate_field(rho, false, "reconstructed rho");
   if (!rho_refusal.empty()) throw std::invalid_argument("BoundaryPoreSolver: " + rho_refusal);
-#ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) {
-    cuda_->import_state(*this, state);
+  if (joint_driver_) {
+    joint_driver_->import_state(*this, state);
     return;
   }
-#endif
   phi_.copy_from(state.phi);
   T_.copy_from(state.temperature);
   psi_.copy_from(state.psi);
@@ -461,14 +364,8 @@ void BoundaryPoreSolver::restore_state(const BoundaryPoreState& state) {
 }
 
 void BoundaryPoreSolver::step() {
-#ifdef ALOUETTE_HAVE_GPU
-  if (cuda_) {
-    cuda_->step(*this);
-    return;
-  }
-#endif
-  if (step_.scheme == BoundaryPoreScheme::JointTest6) {
-    step_joint_test6();
+  if (joint_driver_) {
+    joint_driver_->step(*this);
     return;
   }
   step_lagged_v1();

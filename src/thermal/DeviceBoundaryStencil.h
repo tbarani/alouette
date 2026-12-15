@@ -13,18 +13,22 @@
 
 namespace alouette::detail {
 
-/// Internal homogeneous operator and inhomogeneous face forcing on CUDA slabs.
-class DeviceBoundaryStencil {
+/**
+ * \brief Internal homogeneous operator and inhomogeneous face forcing on Exec slabs.
+ * \tparam Exec Execution space (HostExec or DeviceExec).
+ */
+template <class Exec>
+class BoundaryStencil {
  public:
   /// \brief Allocate workspace and cache the resident positive conductivity.
   /// \param grid Physical row layout (nonempty slabs).
   /// \param faces Boundary kinds and prescribed values, uniform across ranks.
   /// \param conductivity Resident local conductivity.
   /// \param transport MPI buffer location (Staged default, Aware opt-in).
-  DeviceBoundaryStencil(const core::BoundaryGrid& grid,
-                      const thermal::BoundaryData& faces,
-                      const Field<double>& conductivity,
-                      DeviceTransport transport = DeviceTransport::Staged);
+  BoundaryStencil(const core::BoundaryGrid& grid,
+                  const thermal::BoundaryData& faces,
+                  const Field<double>& conductivity,
+                  DeviceTransport transport = DeviceTransport::Staged);
 
   /// \brief Replace cached conductivity and refresh coefficient halos.
   /// \param conductivity Valid positive resident conductivity on this slab.
@@ -51,7 +55,7 @@ class DeviceBoundaryStencil {
   void lift(Field<double>& output) const;
 
  private:
-  using View = RealView<DeviceExec>;
+  using View = RealView<Exec>;
   void check(const Field<double>& field) const;
   void evaluate(const Field<double>* input, Field<double>& output) const;
 
@@ -59,7 +63,14 @@ class DeviceBoundaryStencil {
   thermal::BoundaryData faces_;
   Field<double> conductivity_;
   View k_halos_, u_halos_;
-  DevicePhysicalRows rows_;
+  PhysicalRows<Exec> rows_;
 };
+
+extern template class BoundaryStencil<HostExec>;
+#ifdef ALOUETTE_HAVE_GPU
+extern template class BoundaryStencil<DeviceExec>;
+/// Compatibility alias for the device boundary stencil.
+using DeviceBoundaryStencil = BoundaryStencil<DeviceExec>;
+#endif
 
 }  // namespace alouette::detail

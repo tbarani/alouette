@@ -15,9 +15,7 @@
 #include "alouette/core/CellSupport.h"
 #include "alouette/core/Collective.h"
 #include "alouette/core/FlexibleGmres.h"
-#ifdef ALOUETTE_HAVE_GPU
 #include "../../core/DeviceFlexibleGmres.h"
-#endif
 #include "../CellFft.h"
 #include "../../core/ExecSpace.h"
 #include "../../core/FieldAccess.h"
@@ -429,81 +427,6 @@ void apply_tangent_impl(const std::vector<Field<double>>& tangent,
   for (auto& f : d_tau) detail::FieldAccess::mark_written<Exec>(f);
 }
 
-struct FgmresWorkspace {
-  core::FlexibleGmresWorkspace host_ws;
-  core::KrylovVector host_rhs;
-  core::KrylovVector host_delta;
-  std::unique_ptr<Field<double>> host_v_pack;
-  std::unique_ptr<Field<double>> host_w_pack;
-#ifdef ALOUETTE_HAVE_GPU
-  std::unique_ptr<detail::DeviceFlexibleGmres> device_gmres;
-#endif
-};
-
-template <class Exec, class ApplyFn>
-void run_fgmres(const ApplyFn& apply_j, const Field<double>& rhs_pack,
-                Field<double>& delta_pack, const std::array<int, 3>& packed_shape,
-                void* mpi_comm, const core::FlexibleGmresParams& params,
-                FgmresWorkspace& ws) {
-  if constexpr (detail::is_device_exec_v<Exec>) {
-#ifdef ALOUETTE_HAVE_GPU
-    if (!ws.device_gmres) {
-      ws.device_gmres = std::make_unique<detail::DeviceFlexibleGmres>(
-          packed_shape, std::min(params.restart, params.max_iter), mpi_comm);
-    }
-    const auto precond = [](const Field<double>& in, Field<double>& out) {
-      out.copy_from(in);
-    };
-    ws.device_gmres->solve(apply_j, precond, rhs_pack, delta_pack, params);
-#else
-    (void)apply_j;
-    (void)rhs_pack;
-    (void)delta_pack;
-    (void)packed_shape;
-    (void)mpi_comm;
-    (void)params;
-    (void)ws;
-#endif
-  } else {
-    (void)packed_shape;
-    const std::size_t n_pack = rhs_pack.size();
-    ws.host_rhs.resize(n_pack);
-    ws.host_delta.resize(n_pack);
-    if (n_pack > 0) {
-      const double* rp = rhs_pack.data();
-      std::copy(rp, rp + n_pack, ws.host_rhs.begin());
-    }
-    if (!ws.host_v_pack) {
-      ws.host_v_pack = std::make_unique<Field<double>>(
-          "nk_host_v_pack", rhs_pack.extent(0), rhs_pack.extent(1),
-          rhs_pack.extent(2), FieldResidency::Host);
-      ws.host_w_pack = std::make_unique<Field<double>>(
-          "nk_host_w_pack", rhs_pack.extent(0), rhs_pack.extent(1),
-          rhs_pack.extent(2), FieldResidency::Host);
-    }
-    const auto apply_host = [&](const core::KrylovVector& v_vec,
-                                core::KrylovVector& w_vec) {
-      w_vec.resize(v_vec.size());
-      if (!v_vec.empty()) {
-        std::copy(v_vec.begin(), v_vec.end(), ws.host_v_pack->data());
-      }
-      apply_j(*ws.host_v_pack, *ws.host_w_pack);
-      if (!w_vec.empty()) {
-        const double* wp = ws.host_w_pack->data();
-        std::copy(wp, wp + w_vec.size(), w_vec.begin());
-      }
-    };
-    const auto precond_host = [](const core::KrylovVector& in,
-                                 core::KrylovVector& out) { out = in; };
-    core::flexible_gmres(apply_host, precond_host, ws.host_rhs, ws.host_delta,
-                         mpi_comm, params, nullptr, &ws.host_ws);
-    if (n_pack > 0) {
-      std::copy(ws.host_delta.begin(), ws.host_delta.end(),
-                delta_pack.data());
-    }
-  }
-}
-
 struct NkWorkspace {
   std::vector<Field<double>> trial;
   std::vector<Field<double>> sigma_tmp;
@@ -515,8 +438,23 @@ struct NkWorkspace {
   std::unique_ptr<Field<double>> delta_pack;
   std::vector<Field<double>> v_comp;
   std::vector<Field<double>> d_sigma;
-  FgmresWorkspace fgmres;
+  std::unique_ptr<detail::FieldFlexibleGmresBase> gmres;
 };
+
+template <class Exec, class ApplyFn>
+void run_fgmres(const ApplyFn& apply_j, const Field<double>& rhs_pack,
+                Field<double>& delta_pack, const std::array<int, 3>& packed_shape,
+                void* mpi_comm, const core::FlexibleGmresParams& params,
+                NkWorkspace& ws) {
+  if (!ws.gmres) {
+    ws.gmres = std::make_unique<detail::FieldFlexibleGmres<Exec>>(
+        packed_shape, std::min(params.restart, params.max_iter), mpi_comm);
+  }
+  const auto precond = [](const Field<double>& in, Field<double>& out) {
+    out.copy_from(in);
+  };
+  ws.gmres->solve(apply_j, precond, rhs_pack, delta_pack, params);
+}
 
 std::unique_ptr<NkWorkspace> make_nk_workspace(int nx, int ny, int nz,
                                                int sx, int sy, int sz,
@@ -651,7 +589,7 @@ void solve_newton_krylov_impl(
       opts.krylov_restart, opts.krylov_max_iter, opts.krylov_rtol, false};
   run_fgmres<Exec>(apply_J, *ws.rhs_pack, *ws.delta_pack,
                    std::array<int, 3>{kSymComponents * nx, ny, nz}, mpi_comm,
-                   fgmres_params, ws.fgmres);
+                   fgmres_params, ws);
   unpack_six_impl<Exec>(*ws.delta_pack, ws.v_comp, n_voxels);
 
   // 3. Armijo backtracking line search (or full step).
