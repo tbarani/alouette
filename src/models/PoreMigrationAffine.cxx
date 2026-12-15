@@ -7,6 +7,7 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/PoreMigration.h"
+#include "PoreMigrationInternal.h"
 
 #include "alouette/core/Collective.h"
 #include "alouette/core/Runtime.h"
@@ -35,10 +36,9 @@ double PoreMigration::affine_temperature(double T_periodic,
   // GLOBAL index is what makes every rank evaluate the same physical
   // coordinate (the M2 lesson); the affine offset is time-independent, so
   // d_t Theta == d_t T_periodic and the thermal rate needs no correction.
-  const double y = geometry_.origin_y +
-                   static_cast<double>(geometry_.local_y0 + local_j) *
-                       geometry_.dy;
-  return T_periodic - p_.imposed_gradient * (y - 0.5 * geometry_.ly);
+  return detail::affine_theta(p_.imposed_gradient, geometry_.origin_y,
+                              geometry_.dy, geometry_.ly, geometry_.local_y0,
+                              T_periodic, local_j);
 }
 
 void PoreMigration::require_affine_kernel(int ny, int nz, int dim,

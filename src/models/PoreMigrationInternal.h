@@ -2,61 +2,88 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file PoreMigrationInternal.h
- * \brief Internal collective cell-loop guard shared across PoreMigration
- *        translation units.
+ * \brief Internal Kokkos-portable derived-field and affine-temperature helpers
+ *        shared across PoreMigration translation units.
  * \author Tommaso Barani
  */
 #pragma once
 
-#include "alouette/core/Collective.h"
-#include "alouette/core/Runtime.h"
+#include "PoreConstitutive.h"
 
-#include <atomic>
-#include <exception>
-#include <stdexcept>
-#include <string>
+#include <Kokkos_Core.hpp>
 
 namespace alouette::detail {
 
 /**
- * \brief Run a cell loop whose body may refuse, and turn a refusal into a
- *        uniform, collective exception across ranks.
+ * \brief One cell's requested derived field, by name.
  *
- * The pointwise kernel can refuse a cell (a non-finite state or a non-positive
- * temperature). A refusal on one rank only would unwind that rank while its
- * peers walk into the next collective. The refusal is caught inside the cell
- * loop, counted atomically, and reduced through `core::collective_failure`
- * before the next collective so every rank throws the same message.
- *
- * \tparam Body Callable taking an `Index3D`.
- * \param nx Local extent along the first axis.
- * \param ny Local extent along the second axis.
- * \param nz Local extent along the third axis.
- * \param what Description of the loop operation for the refusal message.
- * \param mpi_comm Communicator over which refusals are reduced.
- * \param body Cell body invoked with each `Index3D`.
- * \throws std::runtime_error If any rank's loop refused a cell.
+ * The values match the Host `PoreMigration::derived_field` branches; "Theta"
+ * is available only in affine mode.
  */
-template <typename Body>
-void guarded_cells(int nx, int ny, int nz, const char* what, void* mpi_comm,
-                   Body&& body) {
-  std::atomic<int> failures{0};
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-    try {
-      body(ijk);
-    } catch (const std::exception&) {
-      failures.fetch_add(1, std::memory_order_relaxed);
-    }
-  });
-  const std::string refusal = core::collective_failure(
-      failures.load(std::memory_order_relaxed) == 0,
-      std::string("pore-migration: a cell was refused by the pointwise "
-                  "kernel (") +
-          what + ")",
-      mpi_comm);
-  if (!refusal.empty()) {
-    throw std::runtime_error(refusal);
+enum DerivedKind : int {
+  kPsi = 0,
+  kMu = 1,
+  kTemperature = 2,
+  kRhoEq = 3,
+  kChi = 4,
+  kMobility = 5,
+  kRho = 6,
+  kTheta = 7
+};
+
+/**
+ * \brief Evaluate one derived field.
+ * \param law Constitutive algebra.
+ * \param kind Requested kind.
+ * \param potential Whether field 2 is potential `psi` rather than `rho`.
+ * \param phi Order parameter.
+ * \param field_2 Conserved concentration `rho` or potential `psi`.
+ * \param T Temperature [K], selected by the caller for the requested field.
+ * \return The derived value, exactly as the Host branch computes it.
+ */
+KOKKOS_INLINE_FUNCTION double derived_value(const PoreConstitutive& law,
+                                            int kind, bool potential,
+                                            double phi, double field_2,
+                                            double T) {
+  switch (kind) {
+    case kPsi:
+      return potential ? field_2 : law.psi_of(phi, field_2, T);
+    case kMu:
+      return T * (potential ? field_2 : law.psi_of(phi, field_2, T));
+    case kTemperature:
+      return T;
+    case kRhoEq:
+      return law.rho_eq(phi, T);
+    case kChi:
+      return law.susceptibility(phi, T);
+    case kMobility:
+      return law.potential_mobility(phi, T);
+    case kTheta:
+      // Only meaningful in the affine mode, where T is Theta; the caller
+      // (the derived hook) only selects this kind when affine is set.
+      return T;
+    default:
+      return potential ? law.rho_of(phi, field_2, T) : field_2;
   }
+}
+
+/**
+ * \brief The physical temperature at a cell, Host affine_temperature verbatim.
+ * \param G Imposed mean gradient.
+ * \param origin_y Global y origin of the layout.
+ * \param dy Cell height.
+ * \param ly Global length in y.
+ * \param local_y0 This rank's first global row.
+ * \param T_periodic The evolved periodic temperature field value.
+ * \param local_j This cell's local y index.
+ * \return Theta = T - G (origin_y + (local_y0 + local_j) dy - Ly/2).
+ */
+KOKKOS_INLINE_FUNCTION double affine_theta(double G, double origin_y, double dy,
+                                           double ly, int local_y0,
+                                           double T_periodic, int local_j) {
+  const double y = origin_y +
+                   static_cast<double>(local_y0 + local_j) * dy;
+  return T_periodic - G * (y - 0.5 * ly);
 }
 
 }  // namespace alouette::detail

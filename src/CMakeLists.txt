@@ -169,8 +169,6 @@ endif()
 if(ALOUETTE_HAVE_GPU)
   target_sources(alouette_core PRIVATE core/DeviceFlexibleGmres.cxx
                                        core/DevicePhysicalRows.cxx
-                                       models/FissionGasDevice.cxx
-                                       models/PoreMigrationDevice.cxx
                                        time/DeviceJointPoreOperator.cxx
                                        time/DeviceBoundaryPore.cxx
                                        thermal/DeviceBoundaryStencil.cxx
