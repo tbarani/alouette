@@ -28,7 +28,10 @@
 
 namespace alouette {
 
-namespace detail { class DeviceStep; }
+namespace detail {
+class StepOpsBase;
+class DeviceStep;
+}  // namespace detail
 
 /// Collective diagnostics of one real field.
 struct StateDiagnostics {
@@ -156,7 +159,7 @@ class StabilizedSemiImplicit {
 
   /// \return The execution choice resolved at construction.
   ExecutionKind execution() const noexcept {
-    return cuda_ ? ExecutionKind::Cuda : ExecutionKind::Host;
+    return cuda_execution() ? ExecutionKind::Cuda : ExecutionKind::Host;
   }
 
   /// \return The model being integrated.
@@ -680,6 +683,17 @@ class StabilizedSemiImplicit {
   Fields flux_view();
 
   /**
+   * \brief Mutable access to the internal execution-space step helper.
+   * \return Owning solver's StepOpsBase pointer (non-null after construction).
+   */
+  detail::StepOpsBase* step_ops() noexcept;
+  /**
+   * \brief Read-only access to the internal execution-space step helper.
+   * \return Owning solver's StepOpsBase pointer (non-null after construction).
+   */
+  const detail::StepOpsBase* step_ops() const noexcept;
+
+  /**
    * \brief The CUDA step helper, or null on the Host path.
    *
    * Scheme overrides use this to keep their own device buffers resident; the
@@ -689,7 +703,7 @@ class StabilizedSemiImplicit {
    */
   detail::DeviceStep* cuda_step() noexcept;
   /// Whether the solver is executing on the opt-in CUDA path.
-  /// \return True when a CUDA helper exists.
+  /// \return True when the solver is configured for Device execution.
   bool cuda_execution() const noexcept;
 
   /**
@@ -777,15 +791,6 @@ class StabilizedSemiImplicit {
   /// mpi.h out of this header.
   void* mpi_comm_{nullptr};
 
-  /**
-   * \brief The transform.
-   *
-   * The transform is mutable because lyapunov() is logically const (it does
-   * not change the state) yet needs a forward transform to evaluate the
-   * gradient energy spectrally.
-   */
-  mutable std::unique_ptr<FftBackend> fft_;
-
   /// Current real state, one slab per field.
   std::vector<Field<double>> u_;
   /// Band-limited copies (nonlinear), what the model's nonlinearity sees.
@@ -844,9 +849,7 @@ class StabilizedSemiImplicit {
   void inverse(const Spectrum& in, Field<double>& out) const;
 
  private:
-  void host_lyapunov_sums(double& bulk, double& grad) const;
-
-  std::unique_ptr<detail::DeviceStep> cuda_;
+  mutable std::unique_ptr<detail::StepOpsBase> step_ops_;
   CudaTransport cuda_transport_ = CudaTransport::Staged;
   bool distributed_cuda_ = false;
 
