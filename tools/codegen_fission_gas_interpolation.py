@@ -287,7 +287,7 @@ def cxx(expression, mapping):
     :param mapping: The placeholder name to C++ text mapping.
     :return: The C++ text.
     """
-    code = thermodynamics.expand_powers(sp.ccode(expression))
+    code = thermodynamics.print_cxx(expression)
     # A leading 1.0 factor is noise from the float coefficients, and a
     # "1.0/" is a rational that reads better as the decimal it is.
     code = code.replace('1.0*', '').replace('(1.0/4.0)', '0.25')
@@ -299,33 +299,30 @@ def cxx(expression, mapping):
 
 
 def generate(device=False):
-    """Return the C++20 header for the switching, barrier and force.
+    """Return the unified Host/Device C++20 header for switching, barrier and force.
 
-    The Host and device headers are two renderings of ONE symbolic
-    derivation: the emitted expressions, their order and their arithmetic
-    are identical, and only the validation/status plumbing differs. The
-    device variant is emitted only into a separate CUDA header, so the
-    Host header's bytes and API are unchanged.
+    Both the Host throwing API and the Device non-throwing API delegate to the
+    same single-source core functions rendered from one symbolic derivation.
 
-    :param device Select the device (Kokkos) header instead of the Host one.
+    :param device: Compatibility flag; the unified header always emits both
+        Host and Device entry points.
     :return: The header text.
     """
+    _ = device
     h_expr, h_bubble, h_other = derive_switching()
     (single, single_d, pair, pair_dx, pair_dy) = derive_barrier()
     force, omega_density, helmholtz_density = derive_composite()
     check_fixed_mu_identity()
 
-    eta_b = 'eta[kBubbleIndex]'
-    eta_k = 'eta[k]'
     mapping = {
-        'cg_eta_b': eta_b,
-        'cg_eta_k': eta_k,
+        'cg_eta_b': 'eta[kBubbleIndex]',
+        'cg_eta_k': 'eta[k]',
         'cg_q': 'q',
         'cg_eta_x': 'eta[i]',
         'cg_eta_y': 'eta[j]',
         'cg_interaction': 'interaction',
-        'cg_barrier_partial': 'dbarrier_deta[k]',
-        'cg_switching_partial': 'h_eta[k]',
+        'cg_barrier_partial': 'dbarrier_scratch[k]',
+        'cg_switching_partial': 'h_scratch[k]',
         'cg_omega_gap': 'omega_gap',
         'cg_barrier': 'state.barrier',
         'cg_h_weight': 'state.h',
@@ -334,117 +331,140 @@ def generate(device=False):
         'cg_helmholtz_gas': 'gas_state.helmholtz',
         'cg_helmholtz_vacancy': 'vacancy_state.helmholtz',
     }
-    def _render_pair(is_device):
-        m = dict(mapping)
-        if is_device:
-            m['cg_barrier_partial'] = 'dbarrier_local[k]'
-            m['cg_switching_partial'] = 'h_local[k]'
-            b_tpl = DEVICE_INTERPOLATION_BODY
-            c_tpl = DEVICE_COMPOSITE_BODY
-        else:
-            b_tpl = INTERPOLATION_BODY
-            c_tpl = COMPOSITE_BODY
-        b = b_tpl
-        for name, text in (('H', h_expr), ('H_BUBBLE', h_bubble),
-                           ('H_OTHER', h_other), ('SINGLE', single),
-                           ('SINGLE_D', single_d), ('PAIR', pair),
-                           ('PAIR_DX', pair_dx), ('PAIR_DY', pair_dy)):
-            b = b.replace('@' + name + '@', cxx(text, m))
-        c = c_tpl
-        for name, text in (('FORCE', force), ('OMEGA_DENSITY', omega_density),
-                           ('HELMHOLTZ_DENSITY', helmholtz_density)):
-            c = c.replace('@' + name + '@', cxx(text, m))
-        return b, c
-
-    if device:
-        body, composite = _render_pair(True)
-        return DEVICE_HEADER.replace('@INTERPOLATION@', body).replace('@COMPOSITE@', composite)
-    body, composite = _render_pair(False)
-    dev_body, dev_composite = _render_pair(True)
-    host_text = HEADER.replace('@INTERPOLATION@', body).replace('@COMPOSITE@', composite)
-    dev_section = DEVICE_HEADER.split('namespace alouette::fission_gas::device {', 1)[1]
-    dev_block = (
-        '\n#ifdef ALOUETTE_HAVE_GPU\n'
-        '#include <Kokkos_Core.hpp>\n'
-        '#include <Kokkos_MathematicalFunctions.hpp>\n\n'
-        'namespace alouette::fission_gas::device {'
-        + dev_section
-        + '#endif\n'
-    ).replace('@INTERPOLATION@', dev_body).replace('@COMPOSITE@', dev_composite)
-    return host_text + dev_block
+    interp_body = INTERPOLATION_CORE
+    for name, expr in (('H', h_expr), ('H_BUBBLE', h_bubble),
+                       ('H_OTHER', h_other), ('SINGLE', single),
+                       ('SINGLE_D', single_d), ('PAIR', pair),
+                       ('PAIR_DX', pair_dx), ('PAIR_DY', pair_dy)):
+        interp_body = interp_body.replace('@' + name + '@', cxx(expr, mapping))
+    comp_body = COMPOSITE_CORE
+    for name, expr in (('FORCE', force), ('OMEGA_DENSITY', omega_density),
+                       ('HELMHOLTZ_DENSITY', helmholtz_density)):
+        comp_body = comp_body.replace('@' + name + '@', cxx(expr, mapping))
+    return HEADER.replace('@INTERPOLATION_CORE@', interp_body).replace(
+        '@COMPOSITE_CORE@', comp_body)
 
 
-INTERPOLATION_BODY = r'''  if (count < 2)
-    throw std::invalid_argument(
-        "fission-gas interpolation: at least two order parameters are "
-        "required (the bubble and one grain)");
-  for (std::size_t i = 0; i < count; ++i) {
-    if (!std::isfinite(eta[i]))
-      throw std::invalid_argument(
-          "fission-gas interpolation: non-finite order parameter");
+INTERPOLATION_CORE = r'''  if (count < 2) {
+    if (status_out != nullptr)
+      *status_out = InterpolationStatus::TooFewPhases;
+    return false;
   }
-  if (!std::isfinite(barrier_coeff))
-    throw std::invalid_argument(
-        "fission-gas interpolation: non-finite barrier coefficient");
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!ALOUETTE_FG_MATH(isfinite)(eta[i])) {
+      if (status_out != nullptr)
+        *status_out = InterpolationStatus::NonFiniteEta;
+      return false;
+    }
+  }
+  if (!ALOUETTE_FG_MATH(isfinite)(barrier_coeff)) {
+    if (status_out != nullptr)
+      *status_out = InterpolationStatus::NonFiniteBarrierCoeff;
+    return false;
+  }
   double q = 0.0;
   for (std::size_t i = 0; i < count; ++i)
     q += eta[i] * eta[i];
-  if (q == 0.0)
-    throw std::invalid_argument(
-        "fission-gas interpolation: Q = 0, every order parameter vanishes "
-        "and the switching weight is undefined");
+  if (q == 0.0) {
+    if (status_out != nullptr)
+      *status_out = InterpolationStatus::ZeroQ;
+    return false;
+  }
   InterpolationState state;
   state.q = q;
   state.h = @H@;
   for (std::size_t k = 0; k < count; ++k)
-    h_eta[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
+    h_scratch[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
   // The bracket of Eq. (1): the inner barrier with no m in it. The single
   // and pair terms are accumulated here, then multiplied by the scalar m
   // ONCE, so the emitted arithmetic matches the printed bracket. The
-  // single-term pass ASSIGNS dbarrier_deta, so a caller may hand over
+  // single-term pass ASSIGNS dbarrier_scratch, so a caller may hand over
   // uninitialised storage: the pair pass then accumulates on written
   // values. (The stage-2 defect was exactly an accumulating single pass
   // over an uninitialised buffer; the stage-2 gate's NaN prefill pins it.)
   double barrier_inner = kBarrierConstant;
   for (std::size_t i = 0; i < count; ++i) {
     barrier_inner += @SINGLE@;
-    dbarrier_deta[i] = @SINGLE_D@;
+    dbarrier_scratch[i] = @SINGLE_D@;
   }
   for (std::size_t i = 0; i < count; ++i) {
     for (std::size_t j = i + 1; j < count; ++j) {
       const double interaction = gamma[i * count + j];
       barrier_inner += @PAIR@;
-      dbarrier_deta[i] += @PAIR_DX@;
-      dbarrier_deta[j] += @PAIR_DY@;
+      dbarrier_scratch[i] += @PAIR_DX@;
+      dbarrier_scratch[j] += @PAIR_DY@;
     }
   }
   state.barrier = barrier_coeff * barrier_inner;
   for (std::size_t k = 0; k < count; ++k)
-    dbarrier_deta[k] *= barrier_coeff;
-  if (!std::isfinite(state.h) || !std::isfinite(state.barrier))
-    throw std::overflow_error(
-        "fission-gas interpolation: non-finite result");
-  for (std::size_t k = 0; k < count; ++k) {
-    if (!std::isfinite(h_eta[k]))
-      throw std::overflow_error(
-          "fission-gas interpolation: non-finite switching derivative");
-    if (!std::isfinite(dbarrier_deta[k]))
-      throw std::overflow_error(
-          "fission-gas interpolation: non-finite barrier derivative");
+    dbarrier_scratch[k] *= barrier_coeff;
+  if (!ALOUETTE_FG_MATH(isfinite)(state.h) ||
+      !ALOUETTE_FG_MATH(isfinite)(state.barrier)) {
+    if (status_out != nullptr)
+      *status_out = InterpolationStatus::NonFiniteState;
+    return false;
   }
-  return state;'''
+  for (std::size_t k = 0; k < count; ++k) {
+    if (!ALOUETTE_FG_MATH(isfinite)(h_scratch[k])) {
+      if (status_out != nullptr)
+        *status_out = InterpolationStatus::NonFiniteSwitchingDeriv;
+      return false;
+    }
+    if (!ALOUETTE_FG_MATH(isfinite)(dbarrier_scratch[k])) {
+      if (status_out != nullptr)
+        *status_out = InterpolationStatus::NonFiniteBarrierDeriv;
+      return false;
+    }
+  }
+  out_state = state;
+  if (out_h_eta != h_scratch) {
+    for (std::size_t k = 0; k < count; ++k)
+      out_h_eta[k] = h_scratch[k];
+  }
+  if (out_dbarrier_deta != dbarrier_scratch) {
+    for (std::size_t k = 0; k < count; ++k)
+      out_dbarrier_deta[k] = dbarrier_scratch[k];
+  }
+  if (status_out != nullptr)
+    *status_out = InterpolationStatus::Ok;
+  return true;'''
 
 
-COMPOSITE_BODY = r'''  const InterpolationState state =
-      evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff,
-                                       h_eta, dbarrier_deta);
-  const SpeciesState gas_state =
-      evaluate_species(state.h, c_gas, va, gas.k_matrix, gas.k_bubble,
-                       gas.c_matrix_eq, gas.c_bubble_eq);
-  const SpeciesState vacancy_state =
-      evaluate_species(state.h, c_vacancy, va, vacancy.k_matrix,
-                      vacancy.k_bubble, vacancy.c_matrix_eq,
-                      vacancy.c_bubble_eq);
+COMPOSITE_CORE = r'''  InterpolationState state{};
+  InterpolationStatus interp_status = InterpolationStatus::Ok;
+  if (!evaluate_interpolation_core(
+          eta, count, gamma, barrier_coeff, state, h_scratch,
+          dbarrier_scratch, h_scratch, dbarrier_scratch,
+          failure_out != nullptr ? &interp_status : nullptr)) {
+    if (failure_out != nullptr) {
+      failure_out->source = CompositeFailure::Source::Interpolation;
+      failure_out->interp = interp_status;
+    }
+    return false;
+  }
+  SpeciesState gas_state{};
+  SpeciesState vacancy_state{};
+  SpeciesStatus species_status = SpeciesStatus::Ok;
+  if (!evaluate_species_core(
+          state.h, c_gas, va, gas.k_matrix, gas.k_bubble, gas.c_matrix_eq,
+          gas.c_bubble_eq, gas_state,
+          failure_out != nullptr ? &species_status : nullptr)) {
+    if (failure_out != nullptr) {
+      failure_out->source = CompositeFailure::Source::Species;
+      failure_out->species = species_status;
+    }
+    return false;
+  }
+  if (!evaluate_species_core(
+          state.h, c_vacancy, va, vacancy.k_matrix, vacancy.k_bubble,
+          vacancy.c_matrix_eq, vacancy.c_bubble_eq, vacancy_state,
+          failure_out != nullptr ? &species_status : nullptr)) {
+    if (failure_out != nullptr) {
+      failure_out->source = CompositeFailure::Source::Species;
+      failure_out->species = species_status;
+    }
+    return false;
+  }
   CompositeState result;
   result.q = state.q;
   result.h = state.h;
@@ -455,21 +475,39 @@ COMPOSITE_BODY = r'''  const InterpolationState state =
                            + (vacancy_state.bubble_omega
                               - vacancy_state.matrix_omega);
   for (std::size_t k = 0; k < count; ++k)
-    eta_force[k] = @FORCE@;
+    force_scratch[k] = @FORCE@;
   result.omega_density = @OMEGA_DENSITY@;
   result.helmholtz_density = @HELMHOLTZ_DENSITY@;
   result.gas = gas_state;
   result.vacancy = vacancy_state;
-  if (!std::isfinite(result.omega_matrix)
-      || !std::isfinite(result.omega_bubble)
-      || !std::isfinite(result.omega_density)
-      || !std::isfinite(result.helmholtz_density))
-    throw std::overflow_error(
-        "fission-gas composite: non-finite energy density");
-  for (std::size_t k = 0; k < count; ++k)
-    if (!std::isfinite(eta_force[k]))
-      throw std::overflow_error("fission-gas composite: non-finite force");
-  return result;'''
+  if (!ALOUETTE_FG_MATH(isfinite)(result.omega_matrix)
+      || !ALOUETTE_FG_MATH(isfinite)(result.omega_bubble)
+      || !ALOUETTE_FG_MATH(isfinite)(result.omega_density)
+      || !ALOUETTE_FG_MATH(isfinite)(result.helmholtz_density)) {
+    if (failure_out != nullptr) {
+      failure_out->source = CompositeFailure::Source::Composite;
+      failure_out->composite = CompositeStatus::NonFiniteEnergyDensity;
+    }
+    return false;
+  }
+  for (std::size_t k = 0; k < count; ++k) {
+    if (!ALOUETTE_FG_MATH(isfinite)(force_scratch[k])) {
+      if (failure_out != nullptr) {
+        failure_out->source = CompositeFailure::Source::Composite;
+        failure_out->composite = CompositeStatus::NonFiniteForce;
+      }
+      return false;
+    }
+  }
+  out_result = result;
+  for (std::size_t k = 0; k < count; ++k) {
+    out_h_eta[k] = h_scratch[k];
+    out_dbarrier_deta[k] = dbarrier_scratch[k];
+    out_eta_force[k] = force_scratch[k];
+  }
+  if (failure_out != nullptr)
+    failure_out->source = CompositeFailure::Source::None;
+  return true;'''
 
 
 HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
@@ -515,6 +553,16 @@ HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
+
+#ifdef ALOUETTE_HAVE_GPU
+#include <Kokkos_Core.hpp>
+#include <Kokkos_MathematicalFunctions.hpp>
+#define ALOUETTE_FG_INLINE KOKKOS_INLINE_FUNCTION
+#define ALOUETTE_FG_MATH(fn) Kokkos::fn
+#else
+#define ALOUETTE_FG_INLINE inline
+#define ALOUETTE_FG_MATH(fn) std::fn
+#endif
 
 namespace alouette::fission_gas {
 /**
@@ -573,6 +621,216 @@ struct CompositeState {
   SpeciesState vacancy; ///< The stage-1 state of the vacancy species.
 };
 
+namespace detail {
+/** \brief Stack scratch cap shared between Host fast-path and Device path. */
+inline constexpr std::size_t kStackPhaseCap = 64;
+
+/** \brief Outcome code for interaction-table validation. */
+enum class TableStatus {
+  Ok, ///< Table is valid.
+  TooFewPhases, ///< Fewer than two order parameters.
+  NonFiniteEntry, ///< Non-finite entry in the interaction table.
+  NonZeroDiagonal, ///< Non-zero diagonal entry in the interaction table.
+  Asymmetric ///< Off-diagonal pair differs from its transpose.
+};
+
+/**
+ * \brief Single-source Host/Device interaction-table check.
+ * \param gamma The interaction table, count x count, row major.
+ * \param count Number of order parameters.
+ * \return Validation outcome code.
+ */
+ALOUETTE_FG_INLINE TableStatus validate_interaction_table_status(
+    const double* gamma, std::size_t count) {
+  if (count < 2)
+    return TableStatus::TooFewPhases;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!ALOUETTE_FG_MATH(isfinite)(gamma[i * count + i]))
+      return TableStatus::NonFiniteEntry;
+    if (gamma[i * count + i] != 0.0)
+      return TableStatus::NonZeroDiagonal;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (!ALOUETTE_FG_MATH(isfinite)(gamma[i * count + j]))
+        return TableStatus::NonFiniteEntry;
+      if (gamma[i * count + j] != gamma[j * count + i])
+        return TableStatus::Asymmetric;
+    }
+  }
+  return TableStatus::Ok;
+}
+
+/**
+ * \brief Throw the Host exception matching a TableStatus failure.
+ * \param status Non-Ok status produced by validate_interaction_table_status.
+ */
+[[noreturn]] inline void throw_table_error(TableStatus status) {
+  switch (status) {
+    case TableStatus::TooFewPhases:
+      throw std::invalid_argument(
+          "fission-gas interpolation: at least two order parameters are "
+          "required (the bubble and one grain)");
+    case TableStatus::NonFiniteEntry:
+      throw std::invalid_argument(
+          "fission-gas interpolation: non-finite interaction coefficient");
+    case TableStatus::NonZeroDiagonal:
+      throw std::invalid_argument(
+          "fission-gas interpolation: the interaction table must have a zero "
+          "diagonal");
+    case TableStatus::Asymmetric:
+    case TableStatus::Ok:
+      throw std::invalid_argument(
+          "fission-gas interpolation: the interaction table must be "
+          "symmetric");
+  }
+  throw std::invalid_argument(
+      "fission-gas interpolation: the interaction table must be symmetric");
+}
+
+/** \brief Outcome code for single-source interpolation evaluation. */
+enum class InterpolationStatus {
+  Ok, ///< Evaluation succeeded and wrote outputs.
+  TooFewPhases, ///< Fewer than two order parameters.
+  NonFiniteEta, ///< Non-finite order parameter.
+  NonFiniteBarrierCoeff, ///< Non-finite barrier coefficient.
+  ZeroQ, ///< All order parameters vanish (Q = 0).
+  NonFiniteState, ///< Non-finite switching weight or barrier.
+  NonFiniteSwitchingDeriv, ///< Non-finite switching partial derivative.
+  NonFiniteBarrierDeriv ///< Non-finite barrier partial derivative.
+};
+
+/**
+ * \brief Throw the Host exception matching an InterpolationStatus failure.
+ * \param status Non-Ok status produced by evaluate_interpolation_core.
+ */
+[[noreturn]] inline void throw_interpolation_error(InterpolationStatus status) {
+  switch (status) {
+    case InterpolationStatus::TooFewPhases:
+      throw std::invalid_argument(
+          "fission-gas interpolation: at least two order parameters are "
+          "required (the bubble and one grain)");
+    case InterpolationStatus::NonFiniteEta:
+      throw std::invalid_argument(
+          "fission-gas interpolation: non-finite order parameter");
+    case InterpolationStatus::NonFiniteBarrierCoeff:
+      throw std::invalid_argument(
+          "fission-gas interpolation: non-finite barrier coefficient");
+    case InterpolationStatus::ZeroQ:
+      throw std::invalid_argument(
+          "fission-gas interpolation: Q = 0, every order parameter vanishes "
+          "and the switching weight is undefined");
+    case InterpolationStatus::NonFiniteState:
+      throw std::overflow_error(
+          "fission-gas interpolation: non-finite result");
+    case InterpolationStatus::NonFiniteSwitchingDeriv:
+      throw std::overflow_error(
+          "fission-gas interpolation: non-finite switching derivative");
+    case InterpolationStatus::NonFiniteBarrierDeriv:
+    case InterpolationStatus::Ok:
+      throw std::overflow_error(
+          "fission-gas interpolation: non-finite barrier derivative");
+  }
+  throw std::overflow_error(
+      "fission-gas interpolation: non-finite barrier derivative");
+}
+
+/**
+ * \brief Single-source Host/Device core for switching weight, barrier and partials.
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, at least two.
+ * \param gamma The pre-validated interaction table, count x count, row major.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param out_state Output state; untouched when returning false.
+ * \param out_h_eta Output dh/deta_k, count entries; untouched on refusal.
+ * \param out_dbarrier_deta Output dB/deta_k, count entries; untouched on refusal.
+ * \param h_scratch Caller-owned scratch buffer of at least count entries.
+ * \param dbarrier_scratch Caller-owned scratch buffer of at least count entries.
+ * \param status_out Optional failure classification on refusal.
+ * \return True on success; false on refusal without mutating outputs.
+ */
+ALOUETTE_FG_INLINE bool evaluate_interpolation_core(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
+    double* out_dbarrier_deta, double* h_scratch, double* dbarrier_scratch,
+    InterpolationStatus* status_out = nullptr) {
+@INTERPOLATION_CORE@
+}
+
+/** \brief Outcome code for composite-stage checks after species/interpolation. */
+enum class CompositeStatus {
+  Ok, ///< Composite quantities are finite.
+  NonFiniteEnergyDensity, ///< Non-finite grand-potential or Helmholtz density.
+  NonFiniteForce ///< Non-finite order-parameter force entry.
+};
+
+/** \brief Structured failure record for single-source composite evaluation. */
+struct CompositeFailure {
+  /** \brief Stage at which composite evaluation failed. */
+  enum class Source {
+    None, ///< Succeeded.
+    Interpolation, ///< Failed inside evaluate_interpolation_core.
+    Species, ///< Failed inside evaluate_species_core.
+    Composite ///< Failed composite energy or force finiteness check.
+  };
+  Source source = Source::None; ///< Failing stage.
+  InterpolationStatus interp = InterpolationStatus::Ok; ///< Interpolation code.
+  SpeciesStatus species = SpeciesStatus::Ok; ///< Species code.
+  CompositeStatus composite = CompositeStatus::Ok; ///< Composite code.
+};
+
+/**
+ * \brief Throw the Host exception matching a CompositeFailure record.
+ * \param failure Failure details populated by evaluate_composite_core.
+ */
+[[noreturn]] inline void throw_composite_error(const CompositeFailure& failure) {
+  switch (failure.source) {
+    case CompositeFailure::Source::Interpolation:
+      throw_interpolation_error(failure.interp);
+    case CompositeFailure::Source::Species:
+      throw_species_error(failure.species);
+    case CompositeFailure::Source::Composite:
+    case CompositeFailure::Source::None:
+      if (failure.composite == CompositeStatus::NonFiniteEnergyDensity) {
+        throw std::overflow_error(
+            "fission-gas composite: non-finite energy density");
+      }
+      throw std::overflow_error("fission-gas composite: non-finite force");
+  }
+  throw std::overflow_error("fission-gas composite: non-finite force");
+}
+
+/**
+ * \brief Single-source Host/Device core for pointwise force and energy densities.
+ * \param eta The order parameters, the bubble at index 0.
+ * \param count The number of order parameters, at least two.
+ * \param gamma The pre-validated interaction table, count x count, row major.
+ * \param barrier_coeff The scalar barrier coefficient m [J/m^3].
+ * \param gas The parameters of the gas species.
+ * \param vacancy The parameters of the vacancy species.
+ * \param c_gas The gas site fraction.
+ * \param c_vacancy The vacancy site fraction.
+ * \param va The atomic volume [m^3].
+ * \param out_result Output composite state; untouched when returning false.
+ * \param out_h_eta Output dh/deta_k, count entries; untouched on refusal.
+ * \param out_dbarrier_deta Output dB/deta_k, count entries; untouched on refusal.
+ * \param out_eta_force Output pointwise force, count entries; untouched on refusal.
+ * \param h_scratch Caller-owned scratch buffer of at least count entries.
+ * \param dbarrier_scratch Caller-owned scratch buffer of at least count entries.
+ * \param force_scratch Caller-owned scratch buffer of at least count entries.
+ * \param failure_out Optional failure classification on refusal.
+ * \return True on success; false on refusal without mutating outputs.
+ */
+ALOUETTE_FG_INLINE bool evaluate_composite_core(
+    const double* eta, std::size_t count, const double* gamma,
+    double barrier_coeff, const SpeciesParameters& gas,
+    const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
+    double va, CompositeState& out_result, double* out_h_eta,
+    double* out_dbarrier_deta, double* out_eta_force, double* h_scratch,
+    double* dbarrier_scratch, double* force_scratch,
+    CompositeFailure* failure_out = nullptr) {
+@COMPOSITE_CORE@
+}
+}  // namespace detail
+
 /**
  * \brief Validate the interaction table before an unchecked kernel call.
  * \param gamma The interaction table, count x count, row major, symmetric
@@ -582,28 +840,10 @@ struct CompositeState {
  *         non-finite, asymmetric, or has a non-zero diagonal.
  */
 inline void validate_interaction_table(const double* gamma, std::size_t count) {
-  if (count < 2)
-    throw std::invalid_argument(
-        "fission-gas interpolation: at least two order parameters are "
-        "required (the bubble and one grain)");
-  for (std::size_t i = 0; i < count; ++i) {
-    if (!std::isfinite(gamma[i * count + i]))
-      throw std::invalid_argument(
-          "fission-gas interpolation: non-finite interaction coefficient");
-    if (gamma[i * count + i] != 0.0)
-      throw std::invalid_argument(
-          "fission-gas interpolation: the interaction table must have a zero "
-          "diagonal");
-    for (std::size_t j = 0; j < i; ++j) {
-      if (!std::isfinite(gamma[i * count + j]))
-        throw std::invalid_argument(
-            "fission-gas interpolation: non-finite interaction coefficient");
-      if (gamma[i * count + j] != gamma[j * count + i])
-        throw std::invalid_argument(
-            "fission-gas interpolation: the interaction table must be "
-            "symmetric");
-    }
-  }
+  const detail::TableStatus status =
+      detail::validate_interaction_table_status(gamma, count);
+  if (status != detail::TableStatus::Ok)
+    detail::throw_table_error(status);
 }
 
 /**
@@ -629,7 +869,25 @@ inline void validate_interaction_table(const double* gamma, std::size_t count) {
 inline InterpolationState evaluate_interpolation_unchecked(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, double* h_eta, double* dbarrier_deta) {
-@INTERPOLATION@
+  InterpolationState state{};
+  detail::InterpolationStatus status = detail::InterpolationStatus::Ok;
+  if (count <= detail::kStackPhaseCap) {
+    double h_scratch[detail::kStackPhaseCap];
+    double dbarrier_scratch[detail::kStackPhaseCap];
+    if (!detail::evaluate_interpolation_core(
+            eta, count, gamma, barrier_coeff, state, h_eta, dbarrier_deta,
+            h_scratch, dbarrier_scratch, &status)) {
+      detail::throw_interpolation_error(status);
+    }
+  } else {
+    std::vector<double> scratch(2 * count);
+    if (!detail::evaluate_interpolation_core(
+            eta, count, gamma, barrier_coeff, state, h_eta, dbarrier_deta,
+            scratch.data(), scratch.data() + count, &status)) {
+      detail::throw_interpolation_error(status);
+    }
+  }
+  return state;
 }
 
 /**
@@ -699,7 +957,28 @@ inline CompositeState evaluate_composite_unchecked(
     double barrier_coeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, double* h_eta, double* dbarrier_deta, double* eta_force) {
-@COMPOSITE@
+  CompositeState result{};
+  detail::CompositeFailure failure;
+  if (count <= detail::kStackPhaseCap) {
+    double h_scratch[detail::kStackPhaseCap];
+    double dbarrier_scratch[detail::kStackPhaseCap];
+    double force_scratch[detail::kStackPhaseCap];
+    if (!detail::evaluate_composite_core(
+            eta, count, gamma, barrier_coeff, gas, vacancy, c_gas, c_vacancy,
+            va, result, h_eta, dbarrier_deta, eta_force, h_scratch,
+            dbarrier_scratch, force_scratch, &failure)) {
+      detail::throw_composite_error(failure);
+    }
+  } else {
+    std::vector<double> scratch(3 * count);
+    if (!detail::evaluate_composite_core(
+            eta, count, gamma, barrier_coeff, gas, vacancy, c_gas, c_vacancy,
+            va, result, h_eta, dbarrier_deta, eta_force, scratch.data(),
+            scratch.data() + count, scratch.data() + 2 * count, &failure)) {
+      detail::throw_composite_error(failure);
+    }
+  }
+  return result;
 }
 
 /**
@@ -739,141 +1018,8 @@ inline CompositeState evaluate_composite(
                                       vacancy, c_gas, c_vacancy, va, h_eta,
                                       dbarrier_deta, eta_force);
 }
-}  // namespace alouette::fission_gas
-'''
 
-
-DEVICE_INTERPOLATION_BODY = r'''  // The cap is checked BEFORE any pointer is dereferenced: a caller that
-  // hands a count above the cap cannot make the kernel read past its own
-  // scratch. The local derivative arrays are filled only by this function,
-  // and the outputs are committed after every check, so a refusal leaves
-  // the caller's buffers untouched. (The Host kernel throws instead; the
-  // arithmetic between the checks is the same generated text.)
-  if (count < 2 || count > kDeviceMaxPhases)
-    return false;
-  for (std::size_t i = 0; i < count; ++i)
-    if (!Kokkos::isfinite(eta[i]))
-      return false;
-  if (!Kokkos::isfinite(barrier_coeff))
-    return false;
-  double q = 0.0;
-  for (std::size_t i = 0; i < count; ++i)
-    q += eta[i] * eta[i];
-  if (q == 0.0)
-    return false;
-  InterpolationState state;
-  state.q = q;
-  state.h = @H@;
-  double h_local[kDeviceMaxPhases];
-  double dbarrier_local[kDeviceMaxPhases];
-  for (std::size_t k = 0; k < count; ++k)
-    h_local[k] = (k == kBubbleIndex) ? (@H_BUBBLE@) : (@H_OTHER@);
-  // The bracket of Eq. (1), exactly as on Host: the single-term pass
-  // ASSIGNS dbarrier_local, the pair pass accumulates on written values.
-  double barrier_inner = kBarrierConstant;
-  for (std::size_t i = 0; i < count; ++i) {
-    barrier_inner += @SINGLE@;
-    dbarrier_local[i] = @SINGLE_D@;
-  }
-  for (std::size_t i = 0; i < count; ++i) {
-    for (std::size_t j = i + 1; j < count; ++j) {
-      const double interaction = gamma[i * count + j];
-      barrier_inner += @PAIR@;
-      dbarrier_local[i] += @PAIR_DX@;
-      dbarrier_local[j] += @PAIR_DY@;
-    }
-  }
-  state.barrier = barrier_coeff * barrier_inner;
-  for (std::size_t k = 0; k < count; ++k)
-    dbarrier_local[k] *= barrier_coeff;
-  if (!Kokkos::isfinite(state.h) || !Kokkos::isfinite(state.barrier))
-    return false;
-  for (std::size_t k = 0; k < count; ++k)
-    if (!Kokkos::isfinite(h_local[k]) || !Kokkos::isfinite(dbarrier_local[k]))
-      return false;
-  out_state = state;
-  for (std::size_t k = 0; k < count; ++k) {
-    out_h_eta[k] = h_local[k];
-    out_dbarrier_deta[k] = dbarrier_local[k];
-  }
-  return true;'''
-
-
-DEVICE_COMPOSITE_BODY = r'''  InterpolationState state;
-  double h_local[kDeviceMaxPhases];
-  double dbarrier_local[kDeviceMaxPhases];
-  if (!evaluate_interpolation_unchecked(eta, count, gamma, barrier_coeff, state,
-                                        h_local, dbarrier_local))
-    return false;
-  SpeciesState gas_state;
-  SpeciesState vacancy_state;
-  if (!evaluate_species(state.h, c_gas, va, gas.k_matrix, gas.k_bubble,
-                        gas.c_matrix_eq, gas.c_bubble_eq, gas_state))
-    return false;
-  if (!evaluate_species(state.h, c_vacancy, va, vacancy.k_matrix,
-                        vacancy.k_bubble, vacancy.c_matrix_eq,
-                        vacancy.c_bubble_eq, vacancy_state))
-    return false;
-  CompositeState result;
-  result.q = state.q;
-  result.h = state.h;
-  result.barrier = state.barrier;
-  result.omega_matrix = gas_state.matrix_omega + vacancy_state.matrix_omega;
-  result.omega_bubble = gas_state.bubble_omega + vacancy_state.bubble_omega;
-  const double omega_gap = (gas_state.bubble_omega - gas_state.matrix_omega)
-                           + (vacancy_state.bubble_omega
-                              - vacancy_state.matrix_omega);
-  double force_local[kDeviceMaxPhases];
-  for (std::size_t k = 0; k < count; ++k)
-    force_local[k] = @FORCE@;
-  result.omega_density = @OMEGA_DENSITY@;
-  result.helmholtz_density = @HELMHOLTZ_DENSITY@;
-  result.gas = gas_state;
-  result.vacancy = vacancy_state;
-  if (!Kokkos::isfinite(result.omega_matrix)
-      || !Kokkos::isfinite(result.omega_bubble)
-      || !Kokkos::isfinite(result.omega_density)
-      || !Kokkos::isfinite(result.helmholtz_density))
-    return false;
-  for (std::size_t k = 0; k < count; ++k)
-    if (!Kokkos::isfinite(force_local[k]))
-      return false;
-  out_result = result;
-  for (std::size_t k = 0; k < count; ++k) {
-    out_h_eta[k] = h_local[k];
-    out_dbarrier_deta[k] = dbarrier_local[k];
-    out_eta_force[k] = force_local[k];
-  }
-  return true;'''
-
-
-DEVICE_HEADER = r'''// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright 2026 Tommaso Barani
-/**
- * \file cuda_fission_gas_interpolation.h
- * \brief GENERATED device switching, barrier, force and densities; do not edit.
- * \author Tommaso Barani
- *
- * The device companions of `fission_gas_interpolation.h`. Both headers are
- * rendered from the SAME symbolic derivation and carry the same emitted
- * arithmetic; only the failure channel differs: the Host kernel throws,
- * the device kernels return a status and leave every output untouched on
- * refusal (no exception crosses a Kokkos parallel region).
- *
- * The caller owns the per-cell scratch. `eta` must hold `count` entries,
- * the interaction table `count * count`, and `out_h_eta`,
- * `out_dbarrier_deta` and `out_eta_force` at least `count` entries each.
- * `count` above kDeviceMaxPhases is refused before any read, so the
- * bounded scratch of the device function cannot be overrun through it.
- */
-#pragma once
-#include "fission_gas_interpolation.h"
-#include "cuda_fission_gas_thermodynamics.h"
-#include <cstddef>
-#include <Kokkos_Core.hpp>
-#include <Kokkos_MathematicalFunctions.hpp>
-
-namespace alouette::fission_gas::device {
+namespace device {
 /**
  * \brief The largest order-parameter count the device scratch carries.
  *
@@ -881,7 +1027,7 @@ namespace alouette::fission_gas::device {
  * static assertion, so a model-cap change that forgets this constant fails
  * to compile rather than truncating a kernel's scratch.
  */
-inline constexpr std::size_t kDeviceMaxPhases = 64;
+inline constexpr std::size_t kDeviceMaxPhases = detail::kStackPhaseCap;
 
 /**
  * \brief Validate the device interaction table before an unchecked kernel call.
@@ -891,23 +1037,12 @@ inline constexpr std::size_t kDeviceMaxPhases = 64;
  * \return True when count is in range and gamma is finite, symmetric, with a
  *         zero diagonal.
  */
-KOKKOS_INLINE_FUNCTION bool validate_interaction_table(const double* gamma,
-                                                       std::size_t count) {
-  if (count < 2 || count > kDeviceMaxPhases)
+ALOUETTE_FG_INLINE bool validate_interaction_table(const double* gamma,
+                                                   std::size_t count) {
+  if (count > kDeviceMaxPhases)
     return false;
-  for (std::size_t i = 0; i < count; ++i) {
-    if (!Kokkos::isfinite(gamma[i * count + i]))
-      return false;
-    if (gamma[i * count + i] != 0.0)
-      return false;
-    for (std::size_t j = 0; j < i; ++j) {
-      if (!Kokkos::isfinite(gamma[i * count + j]))
-        return false;
-      if (gamma[i * count + j] != gamma[j * count + i])
-        return false;
-    }
-  }
-  return true;
+  return detail::validate_interaction_table_status(gamma, count) ==
+         detail::TableStatus::Ok;
 }
 
 /**
@@ -926,11 +1061,17 @@ KOKKOS_INLINE_FUNCTION bool validate_interaction_table(const double* gamma,
  * \return True on success; false for a non-finite input, an out-of-range
  *         count, Q = 0 or a non-finite result, with every output left untouched.
  */
-KOKKOS_INLINE_FUNCTION bool evaluate_interpolation_unchecked(
+ALOUETTE_FG_INLINE bool evaluate_interpolation_unchecked(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
     double* out_dbarrier_deta) {
-@INTERPOLATION@
+  if (count < 2 || count > kDeviceMaxPhases)
+    return false;
+  double h_scratch[kDeviceMaxPhases];
+  double dbarrier_scratch[kDeviceMaxPhases];
+  return detail::evaluate_interpolation_core(
+      eta, count, gamma, barrier_coeff, out_state, out_h_eta,
+      out_dbarrier_deta, h_scratch, dbarrier_scratch);
 }
 
 /**
@@ -952,7 +1093,7 @@ KOKKOS_INLINE_FUNCTION bool evaluate_interpolation_unchecked(
  *         count, a malformed interaction table, Q = 0 or a non-finite
  *         result, with every output left untouched.
  */
-KOKKOS_INLINE_FUNCTION bool evaluate_interpolation(
+ALOUETTE_FG_INLINE bool evaluate_interpolation(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, InterpolationState& out_state, double* out_h_eta,
     double* out_dbarrier_deta) {
@@ -986,13 +1127,21 @@ KOKKOS_INLINE_FUNCTION bool evaluate_interpolation(
  *         species kernels or a non-finite result, with every output left
  *         untouched.
  */
-KOKKOS_INLINE_FUNCTION bool evaluate_composite_unchecked(
+ALOUETTE_FG_INLINE bool evaluate_composite_unchecked(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
     double va, CompositeState& out_result, double* out_h_eta,
     double* out_dbarrier_deta, double* out_eta_force) {
-@COMPOSITE@
+  if (count < 2 || count > kDeviceMaxPhases)
+    return false;
+  double h_scratch[kDeviceMaxPhases];
+  double dbarrier_scratch[kDeviceMaxPhases];
+  double force_scratch[kDeviceMaxPhases];
+  return detail::evaluate_composite_core(
+      eta, count, gamma, barrier_coeff, gas, vacancy, c_gas, c_vacancy, va,
+      out_result, out_h_eta, out_dbarrier_deta, out_eta_force, h_scratch,
+      dbarrier_scratch, force_scratch);
 }
 
 /**
@@ -1022,7 +1171,7 @@ KOKKOS_INLINE_FUNCTION bool evaluate_composite_unchecked(
  *         species kernels or a non-finite result, with every output left
  *         untouched.
  */
-KOKKOS_INLINE_FUNCTION bool evaluate_composite(
+ALOUETTE_FG_INLINE bool evaluate_composite(
     const double* eta, std::size_t count, const double* gamma,
     double barrier_coeff, const SpeciesParameters& gas,
     const SpeciesParameters& vacancy, double c_gas, double c_vacancy,
@@ -1035,7 +1184,11 @@ KOKKOS_INLINE_FUNCTION bool evaluate_composite(
                                       out_result, out_h_eta, out_dbarrier_deta,
                                       out_eta_force);
 }
-}  // namespace alouette::fission_gas::device
+}  // namespace device
+}  // namespace alouette::fission_gas
+
+#undef ALOUETTE_FG_INLINE
+#undef ALOUETTE_FG_MATH
 '''
 
 

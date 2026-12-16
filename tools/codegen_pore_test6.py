@@ -14,6 +14,11 @@ import sympy as sp
 from sympy.printing.cxx import CXX11CodePrinter
 from sympy.printing.precedence import PRECEDENCE
 
+try:
+    from _safe_expr import DEFAULT_ALLOWED_FUNCS, safe_parse_expr
+except ImportError:
+    from tools._safe_expr import DEFAULT_ALLOWED_FUNCS, safe_parse_expr
+
 
 class _PoreCodePrinter(CXX11CodePrinter):
     r"""C++ expression printer expanding small integer powers to products."""
@@ -57,13 +62,31 @@ def generate(output):
     f, psi, T, s, z, rv, R, k, xi, D, M, rs, rsl, omega, eq = sp.symbols(
         "f psi T s z rv R k xi D M rs rsl omega eq")
     variables = {str(x): x for x in (f, psi, T, s, z, rv, R, k, xi, D, M, rs, rsl, omega, eq)}
-    h = sp.sympify(data["interpolation"], locals=variables)
-    W = sp.sympify(data["barrier"], locals=variables)
-    variables.update(h=h, W=W, diff=sp.diff)
-    expressions = {name: sp.sympify(data[key], locals=variables)
-                   for name, key in (("C", "capacity"), ("m", "mobility"),
-                                     ("phase", "phase"), ("L", "history"),
-                                     ("theta", "theta"), ("rho", "rho"))}
+    allowed_funcs = {**DEFAULT_ALLOWED_FUNCS, "diff": sp.diff}
+    h = safe_parse_expr(
+        data["interpolation"],
+        locals_map=variables,
+        allowed_funcs=allowed_funcs,
+        allow_unknown_symbols=False,
+    )
+    W = safe_parse_expr(
+        data["barrier"],
+        locals_map=variables,
+        allowed_funcs=allowed_funcs,
+        allow_unknown_symbols=False,
+    )
+    variables.update(h=h, W=W)
+    expressions = {
+        name: safe_parse_expr(
+            data[key],
+            locals_map=variables,
+            allowed_funcs=allowed_funcs,
+            allow_unknown_symbols=False,
+        )
+        for name, key in (("C", "capacity"), ("m", "mobility"),
+                          ("phase", "phase"), ("L", "history"),
+                          ("theta", "theta"), ("rho", "rho"))
+    }
     outputs = {}
     for name, expression in expressions.items():
         outputs[name] = expression
@@ -123,7 +146,12 @@ def generate(output):
               "  return evaluate(f, psi, temperature_data(T, model), model);",
               "}"]
     a, b = sp.symbols("a b")
-    harmonic = sp.sympify(data["harmonic"], locals={"a": a, "b": b})
+    harmonic = safe_parse_expr(
+        data["harmonic"],
+        locals_map={"a": a, "b": b},
+        allowed_funcs=allowed_funcs,
+        allow_unknown_symbols=False,
+    )
     lines += ["ALOUETTE_TEST6_INLINE double harmonic(double a, double b) {",
               "  return a+b>0 ? "+_cxx(harmonic)+" : 0.0;", "}",
               "ALOUETTE_TEST6_INLINE double harmonic_direction(double a, double b, double da, double db) {",

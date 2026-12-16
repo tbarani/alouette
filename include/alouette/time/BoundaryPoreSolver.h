@@ -22,7 +22,11 @@
 #include <string>
 
 namespace alouette {
-namespace detail { class DeviceBoundaryPore; }
+namespace detail {
+class BoundaryPoreDriverBase;
+template <class Exec>
+class BoundaryPoreDriver;
+}  // namespace detail
 namespace time {
 
 /**
@@ -241,27 +245,19 @@ class BoundaryPoreSolver {
  private:
   struct HostWorkspace;
   struct LaggedWorkspace;
-  struct HostJointWorkspace;
 
-  friend class detail::DeviceBoundaryPore;
+  template <class Exec>
+  friend class detail::BoundaryPoreDriver;
   friend std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
       BoundaryPoreSolver&, const BoundaryPoreInitialConditions&, const BoundaryPoreInitialObserver&);
 
   static void destroy_lagged(LaggedWorkspace* p);
-  static void destroy_joint(HostJointWorkspace* p);
 
   /// Run the legacy lagged staggered transaction.
   void step_lagged_v1();
-  /// Run the separate joint/heat/rho transaction.
-  void step_joint_test6();
-  /// Return the persistent joint-path steady heat solver on Host.
-  thermal::BoundaryConduction& joint_heat();
   LaggedWorkspace* lagged_workspace() const noexcept;
   void set_lagged_workspace(
       std::unique_ptr<LaggedWorkspace, void (*)(LaggedWorkspace*)> ws);
-  HostJointWorkspace* joint_workspace() const noexcept;
-  void set_joint_workspace(
-      std::unique_ptr<HostJointWorkspace, void (*)(HostJointWorkspace*)> ws);
 
   /// Validate a staged field shape/finiteness collectively; returns refusal.
   std::string validate_field(const Field<double>& f, bool require_positive,
@@ -272,9 +268,7 @@ class BoundaryPoreSolver {
   BoundaryPoreStepParams step_;
   ExecutionKind execution_;
   DeviceTransport transport_;
-#ifdef ALOUETTE_HAVE_GPU
-  std::unique_ptr<detail::DeviceBoundaryPore> cuda_;
-#endif
+  std::unique_ptr<detail::BoundaryPoreDriverBase> joint_driver_;
   /// Opaque Host-side persistent workspace (transforms, operators, scratch).
   std::unique_ptr<HostWorkspace> host_;
   BoundaryPoreProfile profile_;

@@ -172,10 +172,10 @@ template <class Exec>
 void set_dc_impl(Field<std::complex<double>>& spectrum, double dc) {
   FieldAccess::check<Exec>(spectrum);
   if (spectrum.size() == 0) throw std::invalid_argument("FieldOps::set_dc: empty spectrum");
-  const auto dst = FieldAccess::view<Exec>(spectrum, true);
+  const auto dst = FieldAccess::complex_span<Exec>(spectrum, true);
   const Exec exec;
   Kokkos::parallel_for("alouette::set_dc", RangePolicy<Exec>(exec, 0, 1),
-                       KOKKOS_LAMBDA(std::size_t) { dst(0) = Kokkos::complex<double>(dc, 0.0); });
+                       KOKKOS_LAMBDA(std::size_t) { dst.store(0, Kokkos::complex<double>(dc, 0.0)); });
   FieldAccess::mark_written<Exec>(spectrum);
 }
 

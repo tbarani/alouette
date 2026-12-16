@@ -7,6 +7,10 @@
  * \author Tommaso Barani
  */
 #include "alouette/models/FissionGas.h"
+#include "DeviceThermodynamics.h"
+#include "ModelKernelUtils.h"
+#include "../core/ExecSpace.h"
+#include "../core/FieldAccess.h"
 #include "alouette/models/PhysicsIdentity.h"
 
 #include <nlohmann/json.hpp>
@@ -15,9 +19,19 @@
 #include "fission_gas_interpolation.h"
 #include "fission_gas_thermodynamics.h"
 
-#include <atomic>
+#include <Kokkos_Core.hpp>
+#include <Kokkos_MathematicalFunctions.hpp>
+
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <typeinfo>
 #include <utility>
 
 namespace alouette {
@@ -33,48 +47,616 @@ constexpr double kKimGrainInteraction = 1.5;
 /// Kim et al.'s bubble-grain interaction coefficient.
 constexpr double kKimBubbleInteraction = 0.922;
 
+/// Fixed capacity of one launcher's field-pointer tables.
+inline constexpr std::size_t kMaxFields = FissionGas::max_phases + 2;
+
+/// Largest derivative dimension a launcher may be handed (2D or 3D).
+inline constexpr std::size_t kMaxComponents = 3;
+
+static_assert(FissionGas::max_phases == fission_gas::device::kDeviceMaxPhases,
+              "the device scratch and the model's phase capacity must agree");
+
 /**
- * \brief Run a cell loop whose body may refuse, and turn a refusal into a
- *        UNIFORM, collective one.
+ * \brief Immutable scalar parameters a Kokkos launcher may copy by value.
  *
- * The pointwise kernel refuses per cell (Q = 0, a non-finite value), and a
- * refusal on ONE rank only would unwind that rank while its peers walk
- * into the next collective: the measured F07 hang. So the refusal is caught
- * INSIDE the cell loop (an exception must not leave a Kokkos parallel
- * region), counted atomically, and reduced through core::collective_failure
- * BEFORE the next collective, so that every rank throws the same message.
- *
- * \param nx The local extent along the first axis.
- * \param ny The local extent along the second axis.
- * \param nz The local extent along the third axis.
- * \param what What the loop was doing, for the refusal message.
- * \param mpi_comm The communicator the refusal is reduced over: the model's
- *        set communicator (MPI_COMM_SELF for a serial micro handle) or, when
- *        unset, Runtime::mpi_comm(). Resolved by the caller AT CALL TIME so
- *        the default path is exactly the historical world behaviour.
- * \param body The cell body, called with the cell index.
- * \throws std::runtime_error If any rank's loop refused a cell.
+ * The Host-only surface (the manufactured-source callback) is deliberately
+ * absent: a model that carries one is refused before the device companion is built.
  */
-template <typename Body>
-void guarded_cells(int nx, int ny, int nz, const char* what, void* mpi_comm,
-                   Body&& body) {
-  std::atomic<int> failures{0};
-  Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-    try {
-      body(ijk);
-    } catch (const std::exception&) {
-      failures.fetch_add(1, std::memory_order_relaxed);
+struct Parameters {
+  int phases;
+  double kappa;
+  double mobility;
+  double reference_gas;
+  double reference_vacancy;
+  FissionGasSpecies gas;
+  FissionGasSpecies vacancy;
+  double atomic_volume;
+  double barrier_coeff;
+  double diffusivity_gas;
+  double diffusivity_vacancy;
+  double production_gas;
+  double production_vacancy;
+};
+static_assert(std::is_trivially_copyable_v<Parameters>);
+
+/**
+ * \brief Pack runtime scalar coefficients into a trivially copyable struct.
+ * \param p Runtime FissionGas parameter struct.
+ * \return Copyable scalar parameter pack.
+ */
+Parameters make_parameters(const FissionGasParams& p) {
+  return Parameters{static_cast<int>(p.phases),
+                    p.kappa,
+                    p.mobility,
+                    p.reference_diffusivity_gas,
+                    p.reference_diffusivity_vacancy,
+                    p.gas,
+                    p.vacancy,
+                    p.atomic_volume,
+                    p.barrier_coeff,
+                    p.diffusivity_gas,
+                    p.diffusivity_vacancy,
+                    p.production_gas,
+                    p.production_vacancy};
+}
+
+/**
+ * \brief Companion's owned per-instance state for device hooks.
+ *
+ * `kappa` and `stabilization` back the hook table's spans, so they must
+ * outlive the hooks. `gamma` is the interaction table uploaded ONCE at
+ * construction; every kernel that evaluates the pointwise composite reads it
+ * through its device data pointer.
+ */
+struct Context {
+  Parameters physics;
+  std::array<double, kMaxFields> kappa{};
+  std::array<double, kMaxFields> stabilization{};
+#ifdef ALOUETTE_HAVE_GPU
+  detail::RealView<detail::DeviceExec> gamma;
+#endif
+};
+
+/**
+ * \brief Acquire resident read-only views and populate POD state pointers.
+ * \tparam Exec  Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \param state  Input state fields.
+ * \param views  Host-side view array keeping allocations alive during the launch.
+ * \return POD pointer table for the state fields.
+ */
+template <class Exec>
+detail::CellPointers<kMaxFields> input_pointers(
+    const ConstFields& state,
+    std::array<detail::RealView<Exec>, kMaxFields>& views) {
+  detail::CellPointers<kMaxFields> pointers{};
+  for (std::size_t a = 0; a < state.size(); ++a) {
+    views[a] = detail::FieldAccess::view<Exec>(state[a].get(), true);
+    pointers.state[a] = views[a].data();
+  }
+  return pointers;
+}
+
+/**
+ * \brief Acquire resident writable views and populate POD output pointers.
+ * \tparam Exec  Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \param out    Output fields.
+ * \param views  Host-side view array keeping allocations alive during the launch.
+ * \return POD pointer table for the output fields.
+ */
+template <class Exec>
+detail::WritePointers<kMaxFields> output_pointers(
+    const Fields& out,
+    std::array<detail::RealView<Exec>, kMaxFields>& views) {
+  detail::WritePointers<kMaxFields> pointers{};
+  for (std::size_t a = 0; a < out.size(); ++a) {
+    views[a] = detail::FieldAccess::view<Exec>(out[a].get(), false);
+    pointers.values[a] = views[a].data();
+  }
+  return pointers;
+}
+
+/**
+ * \brief Acquire resident views behind one flux launch's gradient and flux pointers.
+ * \tparam Exec           Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \param grad            Input gradient fields (`n_fields * dim`).
+ * \param flux            Output flux fields (`n_fields * dim`).
+ * \param gradient_views  Host-side view array keeping gradient views alive.
+ * \param flux_views      Host-side view array keeping active flux views alive.
+ * \return POD pointer table for gradient inputs and active flux outputs.
+ */
+template <class Exec>
+detail::FluxPointers<kMaxFields * kMaxComponents> flux_pointers(
+    const ConstFields& grad, const Fields& flux,
+    std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents>& gradient_views,
+    std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents>& flux_views) {
+  detail::FluxPointers<kMaxFields * kMaxComponents> pointers{};
+  // The flat index IS the `a * dim + c` index of the Field sets, so the kernel
+  // reuses the index it computes for the fields themselves.
+  for (std::size_t b = 0; b < grad.size(); ++b) {
+    gradient_views[b] = detail::FieldAccess::view<Exec>(grad[b].get(), true);
+    pointers.gradient[b] = gradient_views[b].data();
+  }
+  for (std::size_t b = 0; b < flux.size(); ++b) {
+    if (flux[b].get().size() == 0) continue;
+    flux_views[b] = detail::FieldAccess::view<Exec>(flux[b].get(), false);
+    pointers.flux[b] = flux_views[b].data();
+  }
+  return pointers;
+}
+
+/**
+ * \brief Evaluate the pointwise composite state and force at one cell.
+ * \param physics    Immutable scalar parameters, copied by value.
+ * \param gamma      Interaction table, `count x count`, in execution memory.
+ * \param cells      Resident state pointers.
+ * \param index      Flat cell index into the local slab.
+ * \param composite  Output: composite state, untouched on refusal.
+ * \param force      Output: order-parameter force, `count` entries.
+ * \return False for any per-cell refusal; no exception crosses the kernel.
+ */
+KOKKOS_INLINE_FUNCTION bool evaluate_cell(
+    const Parameters& physics, const double* gamma,
+    const detail::CellPointers<kMaxFields>& cells, std::size_t index,
+    fission_gas::CompositeState& composite, double* force) {
+  double eta[FissionGas::max_phases];
+  double h_eta[FissionGas::max_phases];
+  double dbarrier[FissionGas::max_phases];
+  const int count = physics.phases;
+  for (int p = 0; p < count; ++p) eta[p] = cells.state[p][index];
+  const fission_gas::SpeciesParameters gas{
+      physics.gas.curvature_matrix, physics.gas.curvature_bubble,
+      physics.gas.equilibrium_matrix, physics.gas.equilibrium_bubble};
+  const fission_gas::SpeciesParameters vacancy{
+      physics.vacancy.curvature_matrix, physics.vacancy.curvature_bubble,
+      physics.vacancy.equilibrium_matrix, physics.vacancy.equilibrium_bubble};
+  return fission_gas::device::evaluate_composite_unchecked(
+      eta, static_cast<std::size_t>(count), gamma, physics.barrier_coeff, gas,
+      vacancy, cells.state[count][index], cells.state[count + 1][index],
+      physics.atomic_volume, composite, h_eta, dbarrier, force);
+}
+
+/**
+ * \brief Translate a reduced cell-loop refusal status into an exception.
+ *
+ * When \p Collective is true (Host model entry points), the pointwise kernel
+ * may refuse on ONE rank only, which would unwind that rank while its peers
+ * walk into the next FFT collective (the measured F07 hang). The reduction
+ * through core::collective_failure runs even when the local slab has zero
+ * cells so every rank throws the exact same message before the next collective.
+ * When \p Collective is false (rank-local device hooks), `failure > 0` throws
+ * rank-locally after outputs are marked written.
+ *
+ * \tparam Collective     True for Host collective reduction; false for local device throw.
+ * \param failure         Reduced failure flag (`> 0` iff at least one cell refused).
+ * \param collective_what Operation description for the collective refusal message.
+ * \param guard_comm      Communicator for collective reduction (ignored when `!Collective`).
+ * \param device_message  Rank-local error message when `!Collective`.
+ */
+template <bool Collective>
+void check_kernel_failure(int failure, const char* collective_what,
+                          void* guard_comm, const char* device_message) {
+  if constexpr (Collective) {
+    const std::string refusal = core::collective_failure(
+        failure <= 0,
+        std::string("fission-gas: a cell was refused by the pointwise kernel (") +
+            collective_what + ")",
+        guard_comm);
+    if (!refusal.empty()) {
+      throw std::runtime_error(refusal);
     }
-  });
-  const std::string refusal = core::collective_failure(
-      failures.load(std::memory_order_relaxed) == 0,
-      std::string("fission-gas: a cell was refused by the pointwise kernel (") +
-          what + ")",
-      mpi_comm);
-  if (!refusal.empty()) {
-    throw std::runtime_error(refusal);
+  } else {
+    (void)collective_what;
+    (void)guard_comm;
+    if (failure > 0) {
+      throw std::runtime_error(device_message);
+    }
   }
 }
+
+/**
+ * \brief Single-source Helmholtz bulk free-energy density kernel launcher.
+ * \tparam Exec       Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \tparam Collective True for Host collective refusal; false for rank-local throw.
+ * \param physics     Immutable scalar parameters.
+ * \param gamma_ptr   Interaction table pointer in \p Exec memory.
+ * \param state       Input state fields.
+ * \param out         Output Helmholtz density field.
+ * \param guard_comm  Communicator for collective failure reduction (Host).
+ * \param prefix      Error prefix for input/output validation.
+ */
+template <class Exec, bool Collective>
+void fission_gas_bulk(const Parameters& physics, const double* gamma_ptr,
+                      const ConstFields& state, Field<double>& out,
+                      void* guard_comm, const char* prefix) {
+  const std::array outputs{std::ref(out)};
+  detail::validate_model_state_and_outputs<Exec>(
+      state, static_cast<std::size_t>(physics.phases) + 2, outputs,
+      out.shape3(), prefix);
+  const std::size_t count = out.size();
+  int failure = 0;
+  if (count > 0) {
+    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    const auto inputs = input_pointers<Exec>(state, state_views);
+    detail::RealView<Exec> destination =
+        detail::FieldAccess::view<Exec>(out, false);
+    const Exec exec;
+    Kokkos::parallel_reduce(
+        "alouette_fission_gas_bulk",
+        detail::RangePolicy<Exec>(exec, 0, count),
+        KOKKOS_LAMBDA(std::size_t i, int& bad) {
+          fission_gas::CompositeState composite{};
+          double force[FissionGas::max_phases]{};
+          if (!evaluate_cell(physics, gamma_ptr, inputs, i, composite, force)) {
+            bad = 1;
+            return;
+          }
+          if (!Kokkos::isfinite(composite.helmholtz_density)) {
+            bad = 1;
+            return;
+          }
+          destination(i) = composite.helmholtz_density;
+        },
+        Kokkos::Max<int>(failure));
+    exec.fence();
+    detail::mark_model_outputs_written<Exec>(outputs);
+  }
+  // The HELMHOLTZ density, not the grand potential: the grand potential
+  // is not monotone under this scheme, and the framework's lyapunov()
+  // assembles the functional from this density and the gradient
+  // coefficients.
+  check_kernel_failure<Collective>(
+      failure, "the Helmholtz density", guard_comm,
+      "CUDA FissionGas: the Helmholtz density refused a cell (Q = 0 or a "
+      "non-finite value)");
+}
+
+/**
+ * \brief Single-source derived-field kernel launcher.
+ * \tparam Exec       Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \tparam Collective True for Host collective refusal; false for rank-local throw.
+ * \param physics     Immutable scalar parameters.
+ * \param gamma_ptr   Interaction table pointer in \p Exec memory.
+ * \param name        Requested derived field name.
+ * \param state       Input state fields.
+ * \param out         Output derived field.
+ * \param guard_comm  Communicator for collective failure reduction (Host).
+ * \param prefix      Error prefix for input/output validation.
+ * \return True if \p name is provided by FissionGas; false otherwise.
+ */
+template <class Exec, bool Collective>
+bool fission_gas_derived(const Parameters& physics, const double* gamma_ptr,
+                         const std::string& name, const ConstFields& state,
+                         Field<double>& out, void* guard_comm,
+                         const char* prefix) {
+  int kind = 0;
+  if (name == "h") {
+    kind = 1;
+  } else if (name == "mu_g") {
+    kind = 2;
+  } else if (name == "chi_g") {
+    kind = 3;
+  } else if (name == "rho_g") {
+    kind = 4;
+  } else if (name == "mu_v") {
+    kind = 5;
+  } else if (name == "chi_v") {
+    kind = 6;
+  } else if (name == "rho_v") {
+    kind = 7;
+  } else {
+    return false;
+  }
+  const int n_eta = physics.phases;
+  const std::array outputs{std::ref(out)};
+  detail::validate_model_state_and_outputs<Exec>(
+      state, static_cast<std::size_t>(n_eta) + 2, outputs, out.shape3(),
+      prefix);
+  const std::size_t count = out.size();
+  int failure = 0;
+  if (count > 0) {
+    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    const auto inputs = input_pointers<Exec>(state, state_views);
+    detail::RealView<Exec> destination =
+        detail::FieldAccess::view<Exec>(out, false);
+    const Exec exec;
+    Kokkos::parallel_reduce(
+        "alouette_fission_gas_derived",
+        detail::RangePolicy<Exec>(exec, 0, count),
+        KOKKOS_LAMBDA(std::size_t i, int& bad) {
+          fission_gas::CompositeState composite{};
+          double force[FissionGas::max_phases]{};
+          if (!evaluate_cell(physics, gamma_ptr, inputs, i, composite, force)) {
+            bad = 1;
+            return;
+          }
+          double value = 0.0;
+          switch (kind) {
+            case 1: value = composite.h; break;
+            case 2: value = composite.gas.mu; break;
+            case 3: value = composite.gas.chi; break;
+            case 4:
+              value = inputs.state[n_eta][i] / physics.atomic_volume;
+              break;
+            case 5: value = composite.vacancy.mu; break;
+            case 6: value = composite.vacancy.chi; break;
+            default:
+              value = inputs.state[n_eta + 1][i] / physics.atomic_volume;
+              break;
+          }
+          if (!Kokkos::isfinite(value)) {
+            bad = 1;
+            return;
+          }
+          destination(i) = value;
+        },
+        Kokkos::Max<int>(failure));
+    exec.fence();
+    detail::mark_model_outputs_written<Exec>(outputs);
+  }
+  check_kernel_failure<Collective>(
+      failure, "a derived field", guard_comm,
+      "CUDA FissionGas: the derived field refused a cell (Q = 0 or a "
+      "non-finite value)");
+  return true;
+}
+
+/**
+ * \brief Single-source explicit RHS density kernel launcher.
+ * \tparam Exec       Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \tparam Collective True for Host collective refusal; false for rank-local throw.
+ * \param physics     Immutable scalar parameters.
+ * \param gamma_ptr   Interaction table pointer in \p Exec memory.
+ * \param state       Input state fields.
+ * \param grad        Gradient fields (not read, validated for shape/aliasing when non-empty).
+ * \param lap         Laplacian fields (not read, validated for shape/aliasing when non-empty).
+ * \param rates       Output explicit RHS density fields.
+ * \param guard_comm  Communicator for collective failure reduction (Host).
+ * \param prefix      Error prefix for input/output validation.
+ */
+template <class Exec, bool Collective>
+void fission_gas_explicit_rhs(const Parameters& physics, const double* gamma_ptr,
+                              const ConstFields& state, const ConstFields& grad,
+                              const ConstFields& lap, const Fields& rates,
+                              void* guard_comm, const char* prefix) {
+  const int n_eta = physics.phases;
+  const std::size_t expected_u = static_cast<std::size_t>(n_eta) + 2;
+  if (rates.size() != expected_u) {
+    throw std::invalid_argument(std::string(prefix) + ": output count");
+  }
+  const auto shape = rates[0].get().shape3();
+  detail::validate_model_state_and_outputs<Exec>(state, expected_u, rates, shape,
+                                                 prefix);
+  // The derivative fields are not READ by this family (every explicit term is
+  // pointwise and transport belongs to the flux hook), but when supplied their
+  // shapes, residency, and aliasing are still validated.
+  detail::validate_model_inputs<Exec>(grad, rates, shape, prefix);
+  detail::validate_model_inputs<Exec>(lap, rates, shape, prefix);
+  const std::size_t count = rates[0].get().size();
+  int failure = 0;
+  if (count > 0) {
+    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    std::array<detail::RealView<Exec>, kMaxFields> rate_views;
+    const auto inputs = input_pointers<Exec>(state, state_views);
+    const auto outputs = output_pointers<Exec>(rates, rate_views);
+    const Exec exec;
+    Kokkos::parallel_reduce(
+        "alouette_fission_gas_density",
+        detail::RangePolicy<Exec>(exec, 0, count),
+        KOKKOS_LAMBDA(std::size_t i, int& bad) {
+          fission_gas::CompositeState composite{};
+          double force[FissionGas::max_phases]{};
+          if (!evaluate_cell(physics, gamma_ptr, inputs, i, composite, force)) {
+            bad = 1;
+            return;
+          }
+          // The order parameter: the barrier's partial plus the switching
+          // derivative times the grand-potential gap, at FIXED chemical potential.
+          for (int p = 0; p < n_eta; ++p) {
+            const double value = -physics.mobility * force[p];
+            if (!Kokkos::isfinite(value)) {
+              bad = 1;
+              return;
+            }
+            outputs.values[p][i] = value;
+          }
+          // The inventory fields: the PRODUCTION only, switched by the matrix
+          // weight. The transport is in the flux.
+          const double production = physics.atomic_volume * (1.0 - composite.h);
+          const double gas = physics.production_gas * production;
+          const double vacancy = physics.production_vacancy * production;
+          if (!Kokkos::isfinite(gas) || !Kokkos::isfinite(vacancy)) {
+            bad = 1;
+            return;
+          }
+          outputs.values[n_eta][i] = gas;
+          outputs.values[n_eta + 1][i] = vacancy;
+        },
+        Kokkos::Max<int>(failure));
+    exec.fence();
+    detail::mark_model_outputs_written<Exec>(rates);
+  }
+  check_kernel_failure<Collective>(
+      failure, "the order-parameter force", guard_comm,
+      "CUDA FissionGas: the density refused a cell (Q = 0 or a "
+      "non-finite value)");
+}
+
+/**
+ * \brief Single-source inventory flux-density kernel launcher.
+ * \tparam Exec       Kokkos execution space (`HostExec` or `DeviceExec`).
+ * \tparam Collective True for Host collective refusal; false for rank-local throw.
+ * \param physics     Immutable scalar parameters.
+ * \param gamma_ptr   Interaction table pointer in \p Exec memory.
+ * \param state       Input state fields.
+ * \param grad        Input gradient fields (`n_fields * dim`).
+ * \param J           Output flux fields (`n_fields * dim`).
+ * \param guard_comm  Communicator for collective failure reduction (Host).
+ * \param prefix      Error prefix for input/output validation.
+ */
+template <class Exec, bool Collective>
+void fission_gas_flux(const Parameters& physics, const double* gamma_ptr,
+                      const ConstFields& state, const ConstFields& grad,
+                      Fields& J, void* guard_comm, const char* prefix) {
+  const int n_eta = physics.phases;
+  const std::size_t expected_u = static_cast<std::size_t>(n_eta) + 2;
+  if (state.size() != expected_u) {
+    throw std::invalid_argument(std::string(prefix) + ": input count");
+  }
+  const auto shape = state[0].get().shape3();
+  // The FULL `n_fields * dim` set arrives (Model::flux_density), indexed
+  // `a * dim + c`; the count and shapes fix the dimension.
+  const int dim = detail::validate_model_flux_slabs<Exec>(
+      state, expected_u, grad, J, shape, static_cast<std::size_t>(n_eta),
+      prefix);
+  const std::size_t count = state[0].get().size();
+  int failure = 0;
+  if (count > 0) {
+    std::array<detail::RealView<Exec>, kMaxFields> state_views;
+    std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents>
+        gradient_views;
+    std::array<detail::RealView<Exec>, kMaxFields * kMaxComponents> flux_views;
+    const auto inputs = input_pointers<Exec>(state, state_views);
+    const auto pointers =
+        flux_pointers<Exec>(grad, J, gradient_views, flux_views);
+    const Exec exec;
+    // The cell loop is OUTER and the axis loop is INNER, the opposite of the
+    // thermal model: the switching weight, its partials and the two species
+    // states do not depend on the axis, so they are computed once per cell.
+    Kokkos::parallel_reduce(
+        "alouette_fission_gas_flux",
+        detail::RangePolicy<Exec>(exec, 0, count),
+        KOKKOS_LAMBDA(std::size_t i, int& bad) {
+          double eta[FissionGas::max_phases];
+          double h_eta[FissionGas::max_phases];
+          double dbarrier[FissionGas::max_phases];
+          for (int p = 0; p < n_eta; ++p) eta[p] = inputs.state[p][i];
+          fission_gas::InterpolationState interpolation{};
+          if (!fission_gas::device::evaluate_interpolation_unchecked(
+                  eta, static_cast<std::size_t>(n_eta), gamma_ptr,
+                  physics.barrier_coeff, interpolation, h_eta, dbarrier)) {
+            bad = 1;
+            return;
+          }
+          const double c_gas = inputs.state[n_eta][i];
+          const double c_vacancy = inputs.state[n_eta + 1][i];
+          fission_gas::SpeciesState gas_state{};
+          fission_gas::SpeciesState vacancy_state{};
+          if (!fission_gas::device::evaluate_species(
+                  interpolation.h, c_gas, physics.atomic_volume,
+                  physics.gas.curvature_matrix, physics.gas.curvature_bubble,
+                  physics.gas.equilibrium_matrix,
+                  physics.gas.equilibrium_bubble, gas_state) ||
+              !fission_gas::device::evaluate_species(
+                  interpolation.h, c_vacancy, physics.atomic_volume,
+                  physics.vacancy.curvature_matrix,
+                  physics.vacancy.curvature_bubble,
+                  physics.vacancy.equilibrium_matrix,
+                  physics.vacancy.equilibrium_bubble, vacancy_state)) {
+            bad = 1;
+            return;
+          }
+          // grad h = sum_p h_eta_p grad eta_p, per axis, computed once: it does
+          // not depend on the species.
+          double grad_h[kMaxComponents] = {0.0, 0.0, 0.0};
+          for (int axis = 0; axis < dim; ++axis) {
+            double sum = 0.0;
+            for (int p = 0; p < n_eta; ++p) {
+              sum += h_eta[p] *
+                     pointers.gradient[static_cast<std::size_t>(p * dim + axis)]
+                                      [i];
+            }
+            grad_h[axis] = sum;
+          }
+          for (int which = 0; which < 2; ++which) {
+            const int field = n_eta + which;
+            const fission_gas::SpeciesState& species =
+                which == 0 ? gas_state : vacancy_state;
+            const double diffusivity = which == 0 ? physics.diffusivity_gas
+                                                  : physics.diffusivity_vacancy;
+            const double reference = which == 0 ? physics.reference_gas
+                                                : physics.reference_vacancy;
+            for (int axis = 0; axis < dim; ++axis) {
+              const std::size_t b =
+                  static_cast<std::size_t>(field * dim + axis);
+              const double grad_c = pointers.gradient[b][i];
+              // The chain rule at fixed c: grad mu = mu_c grad c + mu_h grad h.
+              const double grad_mu =
+                  species.mu_c * grad_c + species.mu_h * grad_h[axis];
+              const double value = physics.atomic_volume * diffusivity *
+                                       species.chi * grad_mu -
+                                   reference * grad_c;
+              if (!Kokkos::isfinite(value)) {
+                bad = 1;
+                return;
+              }
+              pointers.flux[b][i] = value;
+            }
+          }
+        },
+        Kokkos::Max<int>(failure));
+    exec.fence();
+    // Only the two inventory fields declare has_flux(); non-opting slabs keep
+    // their zero placeholders and are left untouched.
+    detail::mark_active_flux_written<Exec>(J);
+  }
+  check_kernel_failure<Collective>(
+      failure, "the inventory flux", guard_comm,
+      "CUDA FissionGas: the inventory flux refused a cell (Q = 0 or a "
+      "non-finite value)");
+}
+
+#ifdef ALOUETTE_HAVE_GPU
+/**
+ * \brief Populate diagonal linear and nonlinear spectral symbols on Device.
+ * \param physics Immutable scalar parameters.
+ * \param a       Field index in `0..phases+1`.
+ * \param k2      Resident squared-wavenumber field.
+ * \param l       Output linear symbol field.
+ * \param n       Output nonlinear symbol field.
+ */
+void fission_gas_device_symbols(
+    const Parameters& physics, int a, const Field<double>& k2,
+    detail::DeviceThermodynamics::ComplexField& l,
+    detail::DeviceThermodynamics::ComplexField& n) {
+  const int n_eta = physics.phases;
+  if (a < 0 || a > n_eta + 1) {
+    throw std::out_of_range("CUDA FissionGas: symbol field index");
+  }
+  if (&l == &n || l.shape3() != k2.shape3() || n.shape3() != k2.shape3()) {
+    throw std::invalid_argument("CUDA FissionGas: incompatible symbol fields");
+  }
+  detail::FieldAccess::check<detail::DeviceExec>(k2);
+  detail::FieldAccess::check<detail::DeviceExec>(l);
+  detail::FieldAccess::check<detail::DeviceExec>(n);
+  const std::size_t count = k2.size();
+  if (count > 0) {
+    const detail::ConstRealView<detail::DeviceExec> squared =
+        detail::FieldAccess::view<detail::DeviceExec>(k2, true);
+    const auto linear = detail::FieldAccess::view<detail::DeviceExec>(l, false);
+    const auto nonlinear =
+        detail::FieldAccess::view<detail::DeviceExec>(n, false);
+    // The rate is precomputed on the Host: the kernel captures this scalar
+    // only, never a reference to the Context.
+    const double rate =
+        a < n_eta ? physics.mobility * physics.kappa
+                  : (a == n_eta ? physics.reference_gas
+                                : physics.reference_vacancy);
+    const detail::DeviceExec exec;
+    Kokkos::parallel_for(
+        "alouette_cuda_fission_gas_symbols",
+        detail::RangePolicy<detail::DeviceExec>(exec, 0, count),
+        KOKKOS_LAMBDA(std::size_t i) {
+          const double k = squared(i);
+          // Every field's explicit term is a pointwise density, so P = 1.
+          linear(i) = Kokkos::complex<double>(-rate * k, 0.0);
+          nonlinear(i) = Kokkos::complex<double>(1.0, 0.0);
+        });
+    exec.fence();
+    detail::FieldAccess::mark_written<detail::DeviceExec>(l);
+    detail::FieldAccess::mark_written<detail::DeviceExec>(n);
+  }
+}
+#endif
 
 }  // namespace
 
@@ -268,191 +850,28 @@ void FissionGas::explicit_rhs(const ConstFields& u, const Fields& N) const {
 
 void FissionGas::explicit_rhs(const ConstFields& u, const FieldDerivatives& d,
                               const Fields& N) const {
-  (void)d;
-  const int n_eta = n_nonconserved();
-  const int nx = N[0].get().extent(0);
-  const int ny = N[0].get().extent(1);
-  const int nz = N[0].get().extent(2);
-  const alouette::fission_gas::SpeciesParameters gas{
-      p_.gas.curvature_matrix, p_.gas.curvature_bubble,
-      p_.gas.equilibrium_matrix, p_.gas.equilibrium_bubble};
-  const alouette::fission_gas::SpeciesParameters vacancy{
-      p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
-      p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-
-  // The pointwise kernel refuses per cell (Q = 0, a non-finite value), and
-  // a refusal on ONE rank only would unwind that rank while its peers walk
-  // into the next FFT collective: the measured F07 hang. The refusal is
-  // caught INSIDE the cell loop (an exception must not leave a Kokkos
-  // parallel region), counted atomically, and reduced BEFORE the next
-  // collective, so every rank throws the same message.
-  guarded_cells(nx, ny, nz, "the order-parameter force", guard_comm(),
-                [&](Index3D ijk) {
-    {
-      const int i = ijk.i;
-      const int j = ijk.j;
-      const int k = ijk.k;
-      // The per-cell scratch is on the stack: the loop is a Kokkos parallel
-      // loop, so a shared buffer would be a data race.
-      double eta[max_phases];
-      double h_eta[max_phases];
-      double dbarrier[max_phases];
-      double force[max_phases];
-      for (int p = 0; p < n_eta; ++p) {
-        eta[p] = u[static_cast<std::size_t>(p)].get().host(i, j, k);
-      }
-      const double c_gas =
-          u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
-      const double c_vacancy =
-          u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-      const auto composite = alouette::fission_gas::evaluate_composite_unchecked(
-          eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-          p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
-          p_.atomic_volume, h_eta, dbarrier, force);
-      // The order parameter: the barrier's partial plus the switching
-      // derivative times the grand-potential gap, at FIXED chemical potential.
-      for (int p = 0; p < n_eta; ++p) {
-        // The kernel assembles the force (the barrier's partial plus the
-        // switching derivative times the grand-potential gap); the model
-        // only scales it by the mobility.
-        N[static_cast<std::size_t>(p)].get().host(i, j, k) =
-            -p_.mobility * force[p];
-      }
-      // The inventory fields: the PRODUCTION only, switched by the matrix
-      // weight. The transport is in the flux.
-      const double production = p_.atomic_volume * (1.0 - composite.h);
-      N[static_cast<std::size_t>(n_eta)].get().host(i, j, k) =
-          p_.production_gas * production;
-      N[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k) =
-          p_.production_vacancy * production;
-    }
-  });
+  fission_gas_explicit_rhs<detail::HostExec, true>(
+      make_parameters(p_), p_.interaction.data(), u, d.grad, d.lap, N,
+      guard_comm(), "FissionGas::explicit_rhs");
 }
 
 void FissionGas::flux_density(const ConstFields& u, const FieldDerivatives& d,
                                Fields& J) const {
-  const int n_eta = n_nonconserved();
-  const int dim = d.dim;
-  const alouette::fission_gas::SpeciesParameters gas{
-      p_.gas.curvature_matrix, p_.gas.curvature_bubble,
-      p_.gas.equilibrium_matrix, p_.gas.equilibrium_bubble};
-  const alouette::fission_gas::SpeciesParameters vacancy{
-      p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
-      p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-
-  // The cell loop is OUTER and the axis loop is INNER, the opposite of the
-  // thermal model. The reason is the cost: the switching weight, the
-  // switching derivatives and the two species states are expensive, and
-  // they do not depend on the axis, so they are computed once per cell.
-  // The cost is the write pattern: consecutive cells land in the same slab
-  // but the slabs are interleaved.
-  const int nx = J[0].get().extent(0);
-  const int ny = J[0].get().extent(1);
-  const int nz = J[0].get().extent(2);
-  guarded_cells(nx, ny, nz, "the inventory flux", guard_comm(),
-                [&](Index3D ijk) {
-    const int i = ijk.i;
-    const int j = ijk.j;
-    const int k = ijk.k;
-    double eta[max_phases];
-    double h_eta[max_phases];
-    double dbarrier[max_phases];
-    for (int p = 0; p < n_eta; ++p) {
-      eta[p] = u[static_cast<std::size_t>(p)].get().host(i, j, k);
-    }
-    const double c_gas = u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
-    const double c_vacancy =
-        u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-    const auto state = alouette::fission_gas::evaluate_interpolation_unchecked(
-        eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-        p_.barrier_coeff, h_eta, dbarrier);
-    const auto gas_state = alouette::fission_gas::evaluate_species(
-        state.h, c_gas, p_.atomic_volume, gas.k_matrix, gas.k_bubble,
-        gas.c_matrix_eq, gas.c_bubble_eq);
-    const auto vacancy_state = alouette::fission_gas::evaluate_species(
-        state.h, c_vacancy, p_.atomic_volume, vacancy.k_matrix,
-        vacancy.k_bubble, vacancy.c_matrix_eq, vacancy.c_bubble_eq);
-
-    // grad h = sum_k h_eta_k grad eta_k, per axis. It does NOT depend on
-    // the species, so it is computed ONCE here rather than inside the
-    // species loop below: the reduction costs one out-of-line accessor call
-    // per order parameter per axis, and doing it twice was a measured 30% of
-    // the flux path.
-    double grad_h[3] = {0.0, 0.0, 0.0};
-    for (int c = 0; c < dim; ++c) {
-      double sum = 0.0;
-      for (int p = 0; p < n_eta; ++p) {
-        sum += h_eta[p] * d.d(p, c).host(i, j, k);
-      }
-      grad_h[c] = sum;
-    }
-
-    for (int which = 0; which < 2; ++which) {
-      const int field = n_eta + which;
-      const auto& species = which == 0 ? gas_state : vacancy_state;
-      const double diffusivity =
-          which == 0 ? p_.diffusivity_gas : p_.diffusivity_vacancy;
-      const double reference =
-          which == 0 ? p_.reference_diffusivity_gas
-                     : p_.reference_diffusivity_vacancy;
-      for (int c = 0; c < dim; ++c) {
-        // The chain rule at fixed c gives grad mu = mu_c grad c + mu_h grad h.
-        const double grad_c = d.d(field, c).host(i, j, k);
-        const double grad_mu = species.mu_c * grad_c + species.mu_h * grad_h[c];
-        J[static_cast<std::size_t>(field * dim + c)].get().host(i, j, k) =
-            p_.atomic_volume * diffusivity * species.chi * grad_mu -
-            reference * grad_c;
-      }
-    }
-  });
+  fission_gas_flux<detail::HostExec, true>(
+      make_parameters(p_), p_.interaction.data(), u, d.grad, J, guard_comm(),
+      "FissionGas::flux_density");
 }
 
 void FissionGas::bulk_density(const ConstFields& u, Field<double>& out) const {
-  const int n_eta = n_nonconserved();
-  const int nx = out.extent(0);
-  const int ny = out.extent(1);
-  const int nz = out.extent(2);
-  const alouette::fission_gas::SpeciesParameters gas{
-      p_.gas.curvature_matrix, p_.gas.curvature_bubble,
-      p_.gas.equilibrium_matrix, p_.gas.equilibrium_bubble};
-  const alouette::fission_gas::SpeciesParameters vacancy{
-      p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
-      p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-  guarded_cells(nx, ny, nz, "the Helmholtz density", guard_comm(),
-                [&](Index3D ijk) {
-    const int i = ijk.i;
-    const int j = ijk.j;
-    const int k = ijk.k;
-    double eta[max_phases];
-    double h_eta[max_phases];
-    double dbarrier[max_phases];
-    double force[max_phases];
-    for (int p = 0; p < n_eta; ++p) {
-      eta[p] = u[static_cast<std::size_t>(p)].get().host(i, j, k);
-    }
-    const double c_gas = u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
-    const double c_vacancy =
-        u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-    const auto composite = alouette::fission_gas::evaluate_composite_unchecked(
-        eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-        p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
-        p_.atomic_volume, h_eta, dbarrier, force);
-    (void)force;  // the composite computes it; the density does not use it
-    // The HELMHOLTZ density, not the grand potential: the grand potential
-    // is not monotone under this scheme, and the framework's lyapunov()
-    // assembles the functional from this density and the gradient
-    // coefficients.
-    out.host(i, j, k) = composite.helmholtz_density;
-  });
+  fission_gas_bulk<detail::HostExec, true>(
+      make_parameters(p_), p_.interaction.data(), u, out, guard_comm(),
+      "FissionGas::bulk_density");
 }
 
 bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
                                 Field<double>& out) const {
-  const bool want_h = name == "h";
-  const bool want_gas = name == "mu_g" || name == "chi_g" || name == "rho_g";
-  const bool want_vacancy =
-      name == "mu_v" || name == "chi_v" || name == "rho_v";
-  if (!want_h && !want_gas && !want_vacancy) {
+  if (name != "h" && name != "mu_g" && name != "chi_g" && name != "rho_g" &&
+      name != "mu_v" && name != "chi_v" && name != "rho_v") {
     return false;
   }
   // The kernel below indexes u[p] for every phase and u[n_eta] /
@@ -466,59 +885,9 @@ bool FissionGas::derived_field(const std::string& name, const ConstFields& u,
         std::to_string(n_fields()) + " field(s), got " +
         std::to_string(u.size()));
   }
-  const int n_eta = n_nonconserved();
-  const int nx = out.extent(0);
-  const int ny = out.extent(1);
-  const int nz = out.extent(2);
-  const alouette::fission_gas::SpeciesParameters gas{
-      p_.gas.curvature_matrix, p_.gas.curvature_bubble,
-      p_.gas.equilibrium_matrix, p_.gas.equilibrium_bubble};
-  const alouette::fission_gas::SpeciesParameters vacancy{
-      p_.vacancy.curvature_matrix, p_.vacancy.curvature_bubble,
-      p_.vacancy.equilibrium_matrix, p_.vacancy.equilibrium_bubble};
-  guarded_cells(nx, ny, nz, "a derived field", guard_comm(),
-                [&](Index3D ijk) {
-    const int i = ijk.i;
-    const int j = ijk.j;
-    const int k = ijk.k;
-    double eta[max_phases];
-    double h_eta[max_phases];
-    double dbarrier[max_phases];
-    double force[max_phases];
-    for (int p = 0; p < n_eta; ++p) {
-      eta[p] = u[static_cast<std::size_t>(p)].get().host(i, j, k);
-    }
-    const double c_gas = u[static_cast<std::size_t>(n_eta)].get().host(i, j, k);
-    const double c_vacancy =
-        u[static_cast<std::size_t>(n_eta + 1)].get().host(i, j, k);
-    const auto composite = alouette::fission_gas::evaluate_composite_unchecked(
-        eta, static_cast<std::size_t>(n_eta), p_.interaction.data(),
-        p_.barrier_coeff, gas, vacancy, c_gas, c_vacancy,
-        p_.atomic_volume, h_eta, dbarrier, force);
-    (void)force;  // the composite computes it; the derived fields do not use it
-    double value = 0.0;
-    if (want_h) {
-      value = composite.h;
-    } else if (want_gas) {
-      if (name == "mu_g") {
-        value = composite.gas.mu;
-      } else if (name == "chi_g") {
-        value = composite.gas.chi;
-      } else {
-        value = c_gas / p_.atomic_volume;
-      }
-    } else {
-      if (name == "mu_v") {
-        value = composite.vacancy.mu;
-      } else if (name == "chi_v") {
-        value = composite.vacancy.chi;
-      } else {
-        value = c_vacancy / p_.atomic_volume;
-      }
-    }
-    out.host(i, j, k) = value;
-  });
-  return true;
+  return fission_gas_derived<detail::HostExec, true>(
+      make_parameters(p_), p_.interaction.data(), name, u, out, guard_comm(),
+      "FissionGas::derived_field");
 }
 
 std::string FissionGas::name() const { return "fission_gas"; }
@@ -571,5 +940,96 @@ void FissionGas::source(int field, const SpectralGrid2D& grid, double t,
                          out.host(ijk.i, ijk.j, ijk.k) = value;
                        });
 }
+
+#ifdef ALOUETTE_HAVE_GPU
+namespace detail {
+
+std::optional<DeviceThermodynamics> device_fission_gas(const Model& model) {
+  if (typeid(model) != typeid(FissionGas)) return std::nullopt;
+  const auto& fission = static_cast<const FissionGas&>(model);
+  const auto& q = fission.params();
+  if (q.manufactured_source) {
+    throw std::invalid_argument(
+        "CUDA FissionGas: a manufactured (MMS) source callback is Host-only and "
+        "has no device companion");
+  }
+  if (q.interaction.size() != q.phases * q.phases) {
+    throw std::invalid_argument("CUDA FissionGas: interaction table size");
+  }
+  if (q.phases < 2 ||
+      q.phases > static_cast<std::size_t>(FissionGas::max_phases)) {
+    throw std::invalid_argument(
+        "CUDA FissionGas: the phase count must lie in [2, max_phases]");
+  }
+
+  const auto n_eta = static_cast<int>(q.phases);
+  auto owned = std::make_shared<Context>();
+  owned->physics = make_parameters(q);
+  // Only the model's own fields carry a coefficient: the two inventory
+  // fields keep the zero metadata the framework assigns them, and the hook
+  // table's spans stop at the last real field.
+  for (std::size_t a = 0; a < q.phases; ++a) {
+    owned->kappa[a] = q.kappa;
+    owned->stabilization[a] = q.stabilization;
+  }
+  owned->gamma = RealView<DeviceExec>(
+      "alouette_device_fission_gas_gamma", q.phases * q.phases);
+  auto mirror = Kokkos::create_mirror_view(owned->gamma);
+  for (std::size_t i = 0; i < q.phases * q.phases; ++i) {
+    mirror(i) = q.interaction[i];
+  }
+  Kokkos::deep_copy(owned->gamma, mirror);
+
+  const std::shared_ptr<const void> parameters = owned;
+  const std::span<const double> kappa{owned->kappa.data(),
+                                      static_cast<std::size_t>(n_eta) + 2};
+  const std::span<const double> stabilization{
+      owned->stabilization.data(), static_cast<std::size_t>(n_eta) + 2};
+  return DeviceThermodynamics{
+      n_eta,
+      kappa,
+      stabilization,
+      parameters,
+      [](const void* context, int a, const Field<double>& k2,
+         DeviceThermodynamics::ComplexField& l,
+         DeviceThermodynamics::ComplexField& n) {
+        const auto& c = *static_cast<const Context*>(context);
+        fission_gas_device_symbols(c.physics, a, k2, l, n);
+      },
+      nullptr,  // derivative-free density: the model needs gradients
+      [](const void* context, const ConstFields& state, Field<double>& out) {
+        const auto& c = *static_cast<const Context*>(context);
+        fission_gas_bulk<DeviceExec, false>(
+            c.physics, c.gamma.data(), state, out, nullptr,
+            "CUDA FissionGas: the Helmholtz density");
+      },
+      nullptr,  // manufactured source: Host-only, refused at build
+      [](const void* context, const std::string& name, const ConstFields& state,
+         Field<double>& out) {
+        const auto& c = *static_cast<const Context*>(context);
+        return fission_gas_derived<DeviceExec, false>(
+            c.physics, c.gamma.data(), name, state, out, nullptr,
+            "CUDA FissionGas: a derived field");
+      },
+      [](const void* context, const ConstFields& state, const ConstFields& grad,
+         const ConstFields& lap, const Fields& rates) {
+        const auto& c = *static_cast<const Context*>(context);
+        fission_gas_explicit_rhs<DeviceExec, false>(
+            c.physics, c.gamma.data(), state, grad, lap, rates, nullptr,
+            "CUDA FissionGas: the density");
+      },
+      [](const void* context, const ConstFields& state, const ConstFields& grad,
+         Fields& J) {
+        const auto& c = *static_cast<const Context*>(context);
+        fission_gas_flux<DeviceExec, false>(
+            c.physics, c.gamma.data(), state, grad, J, nullptr,
+            "CUDA FissionGas: the inventory flux");
+      },
+      true,
+  };
+}
+
+}  // namespace detail
+#endif
 
 }  // namespace alouette

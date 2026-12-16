@@ -29,16 +29,11 @@ namespace {
 
 using DeviceZ = Kokkos::complex<double>;
 
-#ifdef ALOUETTE_HAVE_GPU
-using detail::DeviceExec;
-using detail::FieldAccess;
-using Range = detail::RangePolicy<DeviceExec>;
-/// Annotation for the shared Host and Device spectral kernels.
-#define ALOUETTE_CELL_INLINE KOKKOS_INLINE_FUNCTION
-#else
-/// Annotation for the shared spectral kernels in a Host-only build.
-#define ALOUETTE_CELL_INLINE inline
-#endif
+/// Map field residency to its matching Kokkos execution kind.
+ExecutionKind exec_of(FieldResidency residency) noexcept {
+  return residency == FieldResidency::Device ? ExecutionKind::Device
+                                             : ExecutionKind::Host;
+}
 
 // pi as a named constant: M_PI is not defined under strict -std=c++20
 // (CMAKE_CXX_EXTENSIONS is OFF in this project), and a bare literal is a
@@ -112,12 +107,12 @@ static_assert(pair_table_agrees(0) && pair_table_agrees(1) &&
               "(TFEL order xx, yy, zz, xy, xz, yz)");
 
 // Signed FFT frequency of an index n (n = 0..N-1). The M4 form, verbatim.
-ALOUETTE_CELL_INLINE int signed_mode(int n, int N) {
+KOKKOS_INLINE_FUNCTION int signed_mode(int n, int N) {
   return (n <= (N - 1) / 2) ? n : n - N;
 }
 
 // sin(pi n / N) for a signed mode index n (|n| <= N/2).
-ALOUETTE_CELL_INLINE double sin_pi_n_over_N(int n_signed, int N) {
+KOKKOS_INLINE_FUNCTION double sin_pi_n_over_N(int n_signed, int N) {
   return Kokkos::sin(kPi * static_cast<double>(n_signed) /
                      static_cast<double>(N));
 }
@@ -129,7 +124,7 @@ ALOUETTE_CELL_INLINE double sin_pi_n_over_N(int n_signed, int N) {
 // q_m h_m = 2 pi n/N (h_m = L_m/N_m), so the signed mode index and h
 // carry the whole symbol -- exactly the construction the M4 checks pin.
 template <class Z>
-ALOUETTE_CELL_INLINE Z willot_k(int n_signed, int N, double h) {
+KOKKOS_INLINE_FUNCTION Z willot_k(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
   return {-2.0 * s * s / h, Kokkos::sin(2.0 * kPi * n_signed / N) / h};
 }
@@ -137,14 +132,9 @@ ALOUETTE_CELL_INLINE Z willot_k(int n_signed, int N, double h) {
 // Willot backward-difference symbol k*_m = conj(k_m) (physical units):
 //   real = -2 sin^2(pi n/N)/h, imag = -sin(2 pi n/N)/h.
 template <class Z>
-ALOUETTE_CELL_INLINE Z willot_kstar(int n_signed, int N, double h) {
+KOKKOS_INLINE_FUNCTION Z willot_kstar(int n_signed, int N, double h) {
   const double s = sin_pi_n_over_N(n_signed, N);
   return {-2.0 * s * s / h, -Kokkos::sin(2.0 * kPi * n_signed / N) / h};
-}
-
-std::complex<double> host_willot_kstar(int n_signed, int N, double h) {
-  const double s = sin_pi_n_over_N(n_signed, N);
-  return {-2.0 * s * s / h, -::sin(2.0 * kPi * n_signed / N) / h};
 }
 
 // inv = a^{-1} for a GENERAL complex n x n matrix (n <= kMaxInvertSize),
@@ -259,7 +249,7 @@ void reference_compliance(double lambda0, double mu0, double s[6][6]) {
 // True when the GLOBAL mode index along some even axis is the Nyquist
 // index N_m/2 (q_m = pi/h_m): the Continuum kind's declared convention
 // applies there, and only there.
-ALOUETTE_CELL_INLINE bool is_nyquist_mode(const int global[3], const int dims[3]) {
+KOKKOS_INLINE_FUNCTION bool is_nyquist_mode(const int global[3], const int dims[3]) {
   for (int m = 0; m < kCartesianAxes; ++m) {
     if (dims[m] % 2 == 0 && global[m] == dims[m] / 2) {
       return true;
@@ -334,9 +324,9 @@ void build_symbol_context(GreenOperatorKind kind, double lambda0, double mu0,
  * \param out    OUT: the correction mode (6 true-shear components).
  * \return False if the reference acoustic tensor could not be inverted.
  */
-ALOUETTE_CELL_INLINE bool try_symbol_action(const SymbolContext& ctx, const int global[3],
-                                           const double q[3], const DeviceZ tau[6],
-                                           DeviceZ out[6]) {
+KOKKOS_INLINE_FUNCTION bool try_symbol_action(const SymbolContext& ctx, const int global[3],
+                                               const double q[3], const DeviceZ tau[6],
+                                               DeviceZ out[6]) {
   using Z = DeviceZ;
   constexpr int pairs[kSymComponents][2] = {
     {0,0}, {1,1}, {2,2}, {0,1}, {0,2}, {1,2}
@@ -423,11 +413,11 @@ ALOUETTE_CELL_INLINE bool try_symbol_action(const SymbolContext& ctx, const int 
       gamma.real() * gamma.real() + gamma.imag() * gamma.imag();
   const double d =
       2.0 * (ctx.lambda0 + ctx.mu0) * s * s - ctx.lambda0 * gamma_sq;
-  const double abs_lambda0 = ctx.lambda0 < 0.0 ? -ctx.lambda0 : ctx.lambda0;
-  const double abs_mu0 = ctx.mu0 < 0.0 ? -ctx.mu0 : ctx.mu0;
-  const double d_abs = d < 0.0 ? -d : d;
+  const double abs_lambda0 = Kokkos::fabs(ctx.lambda0);
+  const double abs_mu0 = Kokkos::fabs(ctx.mu0);
+  const double d_abs = Kokkos::fabs(d);
   const double denom = ctx.mu0 * s;
-  const double denom_abs = denom < 0.0 ? -denom : denom;
+  const double denom_abs = Kokkos::fabs(denom);
   if (!(d_abs > kMinRelativePivot * (abs_lambda0 + abs_mu0) * s * s) ||
       !(denom_abs > 0.0)) {
     return false;
@@ -470,7 +460,135 @@ void symbol_action(const SymbolContext& ctx, const int global[3], const double q
   }
 }
 
-#undef ALOUETTE_CELL_INLINE
+/// Apply the elastic Green operator across the local spectral slab in `Exec`.
+template <class Exec>
+void apply_operator_impl(
+    int nx, int ny, const SpectralGrid& grid, const SymbolContext& ctx,
+    const std::vector<Field<std::complex<double>>>& tau_hat,
+    std::vector<Field<std::complex<double>>>& eps_corr_hat) {
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, kSymComponents> in{};
+  Kokkos::Array<detail::ComplexSpan<Exec>, kSymComponents> out{};
+  for (int a = 0; a < kSymComponents; ++a) {
+    const std::size_t idx = static_cast<std::size_t>(a);
+    detail::FieldAccess::check<Exec>(tau_hat[idx]);
+    detail::FieldAccess::check<Exec>(eps_corr_hat[idx]);
+    in[a] = detail::FieldAccess::const_complex_span<Exec>(tau_hat[idx], true);
+    out[a] = detail::FieldAccess::complex_span<Exec>(eps_corr_hat[idx], false);
+  }
+  const std::size_t count = in[0].size();
+  if (count == 0) {
+    return;
+  }
+  const Kokkos::Array<int, 3> origin{grid.ox0, grid.oy0, grid.oz0};
+  const Kokkos::Array<double, 3> dk{
+      2.0 * kPi / grid.Lx, 2.0 * kPi / grid.Ly, 2.0 * kPi / grid.Lz};
+  const Exec exec;
+  std::size_t bad = 0;
+  Kokkos::parallel_reduce(
+      "elastic Green", detail::RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t index, std::size_t& bad_count) {
+        const std::size_t unx = static_cast<std::size_t>(nx);
+        const std::size_t uny = static_cast<std::size_t>(ny);
+        const int global[3] = {
+            origin[0] + static_cast<int>(index % unx),
+            origin[1] + static_cast<int>((index / unx) % uny),
+            origin[2] + static_cast<int>(index / (unx * uny))};
+        const double q[3] = {dk[0] * signed_mode(global[0], ctx.dims[0]),
+                             dk[1] * signed_mode(global[1], ctx.dims[1]),
+                             dk[2] * signed_mode(global[2], ctx.dims[2])};
+        DeviceZ input[kSymComponents];
+        DeviceZ output[kSymComponents];
+        for (int a = 0; a < kSymComponents; ++a) {
+          input[a] = in[a].load(index);
+        }
+        if (!try_symbol_action(ctx, global, q, input, output)) {
+          ++bad_count;
+          return;
+        }
+        for (int a = 0; a < kSymComponents; ++a) {
+          out[a].store(index, output[a]);
+        }
+      },
+      bad);
+  for (auto& out_field : eps_corr_hat) {
+    detail::FieldAccess::mark_written<Exec>(out_field);
+  }
+  if (bad != 0) {
+    throw std::runtime_error(
+        "GreenOperator: singular reference acoustic tensor");
+  }
+}
+
+/// Accumulate the rank-local squared spectral stress divergence norm in `Exec`.
+template <class Exec>
+double residual_norm2_local_impl(
+    int nx, int ny, int d, double lambda0, double mu0, bool half_spectrum,
+    bool even_nx, int nyquist_x, const SpectralGrid& grid,
+    const std::vector<Field<std::complex<double>>>& eps_hat,
+    const std::vector<Field<std::complex<double>>>& tau_hat) {
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, kSymComponents> eps{};
+  Kokkos::Array<detail::ConstComplexSpan<Exec>, kSymComponents> tau{};
+  for (int a = 0; a < kSymComponents; ++a) {
+    const std::size_t idx = static_cast<std::size_t>(a);
+    detail::FieldAccess::check<Exec>(eps_hat[idx]);
+    detail::FieldAccess::check<Exec>(tau_hat[idx]);
+    eps[a] = detail::FieldAccess::const_complex_span<Exec>(eps_hat[idx], true);
+    tau[a] = detail::FieldAccess::const_complex_span<Exec>(tau_hat[idx], true);
+  }
+  const std::size_t count = eps[0].size();
+  if (count == 0) {
+    return 0.0;
+  }
+  const Kokkos::Array<int, 3> origin{grid.ox0, grid.oy0, grid.oz0};
+  const Kokkos::Array<int, 3> global_shape{grid.Nx, grid.Ny, grid.Nz};
+  const Kokkos::Array<double, 3> spacing{grid.dx, grid.dy, grid.dz};
+  const double two_mu = kIsotropicShearFactor * mu0;
+  const Kokkos::Array<Kokkos::Array<int, 3>, 3> pair{{
+      {kPairToComponent[0][0], kPairToComponent[0][1], kPairToComponent[0][2]},
+      {kPairToComponent[1][0], kPairToComponent[1][1], kPairToComponent[1][2]},
+      {kPairToComponent[2][0], kPairToComponent[2][1], kPairToComponent[2][2]}}};
+  const Exec exec;
+  double acc = 0.0;
+  Kokkos::parallel_reduce(
+      "elastic divergence", detail::RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t index, double& sum) {
+        const std::size_t unx = static_cast<std::size_t>(nx);
+        const std::size_t uny = static_cast<std::size_t>(ny);
+        const int global[3] = {
+            origin[0] + static_cast<int>(index % unx),
+            origin[1] + static_cast<int>((index / unx) % uny),
+            origin[2] + static_cast<int>(index / (unx * uny))};
+        DeviceZ kstar[3];
+        DeviceZ e[kSymComponents];
+        DeviceZ t[kSymComponents];
+        for (int j = 0; j < d; ++j) {
+          kstar[j] = willot_kstar<DeviceZ>(
+              signed_mode(global[j], global_shape[j]), global_shape[j],
+              spacing[j]);
+        }
+        for (int a = 0; a < kSymComponents; ++a) {
+          e[a] = eps[a].load(index);
+          t[a] = tau[a].load(index);
+        }
+        const DeviceZ trace = lambda0 * (e[0] + e[1] + e[2]);
+        const bool paired = half_spectrum && global[0] != 0 &&
+                            !(even_nx && global[0] == nyquist_x);
+        const double weight =
+            paired ? kHermitianPairWeight : kSelfConjugateWeight;
+        for (int i = 0; i < kCartesianAxes; ++i) {
+          DeviceZ r{};
+          for (int j = 0; j < d; ++j) {
+            const int a = pair[i][j];
+            const DeviceZ sigma =
+                (i == j ? trace : DeviceZ{}) + two_mu * e[a] + t[a];
+            r += kstar[j] * sigma;
+          }
+          sum += weight * (r.real() * r.real() + r.imag() * r.imag());
+        }
+      },
+      acc);
+  return acc;
+}
 
 }  // namespace
 
@@ -578,89 +696,14 @@ void GreenOperator::apply_operator(
   // declares the convention (see reference_compliance for why this is not
   // a constructor member).
   const int dims[3] = {grid_.Nx, grid_.Ny, grid_.Nz};
-  const int off[3] = {grid_.ox0, grid_.oy0, grid_.oz0};
   const double h[3] = {grid_.dx, grid_.dy, grid_.dz};
   SymbolContext ctx;
   build_symbol_context(kind_, lambda0_, mu0_, dims, h, ctx);
 
-#ifdef ALOUETTE_HAVE_GPU
-  if (tau_hat[0].residency() == FieldResidency::Device) {
-    using View = detail::ComplexView<DeviceExec>;
-    Kokkos::Array<detail::ConstComplexView<DeviceExec>, kSymComponents> in{};
-    Kokkos::Array<View, kSymComponents> out{};
-    for (int a = 0; a < kSymComponents; ++a) {
-      FieldAccess::check<DeviceExec>(tau_hat[a]);
-      FieldAccess::check<DeviceExec>(eps_corr_hat[a]);
-      in[a] = FieldAccess::view<DeviceExec>(tau_hat[a], true);
-      out[a] = FieldAccess::view<DeviceExec>(eps_corr_hat[a], false);
-    }
-    const int nx = nx_, ny = ny_;
-    const Kokkos::Array<int, 3> origin{off[0], off[1], off[2]};
-    const Kokkos::Array<double, 3> dk{2.0*kPi/grid_.Lx, 2.0*kPi/grid_.Ly, 2.0*kPi/grid_.Lz};
-    const DeviceExec exec;
-    std::size_t bad = 0;
-    Kokkos::parallel_reduce("elastic Green", Range(exec, 0, in[0].size()),
-        KOKKOS_LAMBDA(std::size_t index, std::size_t& count) {
-      const int global[3] = {
-          origin[0] + static_cast<int>(index % nx),
-          origin[1] + static_cast<int>(index / nx % ny),
-          origin[2] + static_cast<int>(index / nx / ny)};
-      const double q[3] = {dk[0]*signed_mode(global[0],ctx.dims[0]),
-                           dk[1]*signed_mode(global[1],ctx.dims[1]),
-                           dk[2]*signed_mode(global[2],ctx.dims[2])};
-      DeviceZ input[kSymComponents], output[kSymComponents];
-      for (int a = 0; a < kSymComponents; ++a) input[a] = in[a](index);
-      if (!try_symbol_action(ctx, global, q, input, output)) {
-        ++count;
-        return;
-      }
-      for (int a = 0; a < kSymComponents; ++a) out[a](index) = output[a];
-    }, bad);
-    for (auto& out_field : eps_corr_hat) FieldAccess::mark_written<DeviceExec>(out_field);
-    if (bad != 0) throw std::runtime_error("GreenOperator: singular device reference acoustic tensor");
-    return;
-  }
-#endif
-
-  std::complex<double>* out[6];
-  const std::complex<double>* tau[6];
-  for (int a = 0; a < kSymComponents; ++a) {
-    out[a] = eps_corr_hat[static_cast<std::size_t>(a)].data();
-    tau[a] = tau_hat[static_cast<std::size_t>(a)].data();
-  }
-
-  for (int kk = 0; kk < nz_; ++kk) {
-    for (int jj = 0; jj < ny_; ++jj) {
-      for (int ii = 0; ii < nx_; ++ii) {
-        const std::size_t idx =
-            static_cast<std::size_t>(ii) +
-            static_cast<std::size_t>(nx_) *
-                (static_cast<std::size_t>(jj) +
-                 static_cast<std::size_t>(ny_) * static_cast<std::size_t>(kk));
-
-        // The GLOBAL mode index (M2 rule: off + local), and the physical
-        // wave numbers from the grid's tables at that index.
-        const int global[3] = {off[0] + ii, off[1] + jj, off[2] + kk};
-        const double q[3] = {grid_.kx_at(ii), grid_.ky_at(jj),
-                             grid_.kz_at(kk)};
-
-        // The ONE per-mode assembly (symbol_action): the same function
-        // symbol() probes with the unit vectors, so the operator the Newton
-        // driver linearizes cannot drift from the operator applied here.
-        // The register copies are arithmetic-free: the sequence of floating
-        // operations is the original fused loop's, statement for statement.
-        std::complex<double> tau_mode[6];
-        for (int a = 0; a < kSymComponents; ++a) {
-          tau_mode[a] = tau[a][idx];
-        }
-        std::complex<double> out_mode[6];
-        symbol_action(ctx, global, q, tau_mode, out_mode);
-        for (int a = 0; a < kSymComponents; ++a) {
-          out[a][idx] = out_mode[a];
-        }
-      }
-    }
-  }
+  detail::dispatch_exec(exec_of(tau_hat[0].residency()), [&](auto tag) {
+    apply_operator_impl<typename decltype(tag)::type>(
+        nx_, ny_, grid_, ctx, tau_hat, eps_corr_hat);
+  });
 }
 
 double GreenOperator::residual_norm2_local(
@@ -685,10 +728,6 @@ double GreenOperator::residual_norm2_local(
     }
   }
 
-  const int dims[3] = {grid_.Nx, grid_.Ny, grid_.Nz};
-  const int off[3] = {grid_.ox0, grid_.oy0, grid_.oz0};
-  const double h[3] = {grid_.dx, grid_.dy, grid_.dz};
-
   // The monitor is the spectral stress divergence of the CURRENT iterate,
   // reconstructed from the polarisation identity sigma = C0:eps + tau (no
   // extra transforms): r_i = sum_j k*_j sigma_hat_ij.
@@ -712,7 +751,7 @@ double GreenOperator::residual_norm2_local(
   // d = 2 (generalized plane strain: sigma_11 = lambda0 (eps_xx +
   // eps_yy + eps_zz) + 2 mu0 eps_xx).
   //
-  // The local sum below is serial; the caller does the MPI_Allreduce and
+  // The local sum below is rank-local; the caller does the MPI_Allreduce and
   // the normalisation by the mean stress (Parseval under the unnormalised
   // forward transform, as in M4).
   //
@@ -726,104 +765,11 @@ double GreenOperator::residual_norm2_local(
   const bool half_spectrum = (half_axis_ == 0);
   const bool even_nx = (grid_.Nx % 2 == 0);
   const int nyquist_x = grid_.Nx / 2;
-  double acc = 0.0;
-#ifdef ALOUETTE_HAVE_GPU
-  if (eps_hat[0].residency() == FieldResidency::Device) {
-    using In = detail::ConstComplexView<DeviceExec>;
-    Kokkos::Array<In, kSymComponents> eps{}, tau{};
-    for (int a = 0; a < kSymComponents; ++a) {
-      FieldAccess::check<DeviceExec>(eps_hat[a]);
-      FieldAccess::check<DeviceExec>(tau_hat[a]);
-      eps[a] = FieldAccess::view<DeviceExec>(eps_hat[a], true);
-      tau[a] = FieldAccess::view<DeviceExec>(tau_hat[a], true);
-    }
-    const Kokkos::Array<int, 3> origin{off[0], off[1], off[2]};
-    const Kokkos::Array<int, 3> global_shape{dims[0], dims[1], dims[2]};
-    const Kokkos::Array<double, 3> spacing{h[0], h[1], h[2]};
-    const int nx = nx_, ny = ny_, axes = d_;
-    const double lambda = lambda0_, two_mu = kIsotropicShearFactor * mu0_;
-    const Kokkos::Array<Kokkos::Array<int, 3>, 3> pair{{
-        {kPairToComponent[0][0], kPairToComponent[0][1], kPairToComponent[0][2]},
-        {kPairToComponent[1][0], kPairToComponent[1][1], kPairToComponent[1][2]},
-        {kPairToComponent[2][0], kPairToComponent[2][1], kPairToComponent[2][2]}}};
-    const DeviceExec exec;
-    Kokkos::parallel_reduce("elastic divergence", Range(exec, 0, eps[0].size()),
-        KOKKOS_LAMBDA(std::size_t index, double& sum) {
-      const int global[3] = {
-          origin[0] + static_cast<int>(index % nx),
-          origin[1] + static_cast<int>(index / nx % ny),
-          origin[2] + static_cast<int>(index / nx / ny)};
-      DeviceZ kstar[3], e[kSymComponents], t[kSymComponents];
-      for (int j = 0; j < axes; ++j)
-        kstar[j] = willot_kstar<DeviceZ>(signed_mode(global[j], global_shape[j]),
-                                       global_shape[j], spacing[j]);
-      for (int a = 0; a < kSymComponents; ++a) {
-        e[a] = eps[a](index);
-        t[a] = tau[a](index);
-      }
-      const DeviceZ trace = lambda * (e[0] + e[1] + e[2]);
-      const bool paired = half_spectrum && global[0] != 0 &&
-                          !(even_nx && global[0] == nyquist_x);
-      for (int i = 0; i < kCartesianAxes; ++i) {
-        DeviceZ r{};
-        for (int j = 0; j < axes; ++j) {
-          const int a = pair[i][j];
-          const DeviceZ sigma = (i == j ? trace : DeviceZ{}) + two_mu * e[a] + t[a];
-          r += kstar[j] * sigma;
-        }
-        sum += (paired ? kHermitianPairWeight : kSelfConjugateWeight) *
-               (r.real() * r.real() + r.imag() * r.imag());
-      }
-    }, acc);
-    return acc;
-  }
-#endif
-  for (int kk = 0; kk < nz_; ++kk) {
-    for (int jj = 0; jj < ny_; ++jj) {
-      for (int ii = 0; ii < nx_; ++ii) {
-        const int global[3] = {off[0] + ii, off[1] + jj, off[2] + kk};
-
-        double weight = kSelfConjugateWeight;
-        if (half_spectrum) {
-          const int gx = global[0];
-          const bool self_conjugate =
-              (gx == 0) || (even_nx && gx == nyquist_x);
-          weight = self_conjugate ? kSelfConjugateWeight : kHermitianPairWeight;
-        }
-
-        // Always the HEX1 backward symbols, whatever the kind.
-        std::complex<double> ksm[3];
-        for (int m = 0; m < kCartesianAxes; ++m) {
-          const int n = signed_mode(global[m], dims[m]);
-          ksm[m] = host_willot_kstar(n, dims[m], h[m]);
-        }
-
-        std::complex<double> e[kSymComponents];
-        std::complex<double> t[kSymComponents];
-        for (int c = 0; c < kSymComponents; ++c) {
-          e[c] = eps_hat[static_cast<std::size_t>(c)].host(ii, jj, kk);
-          t[c] = tau_hat[static_cast<std::size_t>(c)].host(ii, jj, kk);
-        }
-
-        // sigma_hat_ij = (C0:eps_hat)_ij + tau_hat_ij with
-        // (C0:eps)_ij = lambda0 (eps_xx + eps_yy + eps_zz) delta_ij
-        //               + 2 mu0 eps_ij   (true tensor shear components).
-        const std::complex<double> trace = e[0] + e[1] + e[2];
-        for (int i = 0; i < kCartesianAxes; ++i) {
-          std::complex<double> r{0.0, 0.0};
-          for (int j = 0; j < d_; ++j) {
-            const int c = kPairToComponent[i][j];
-            const std::complex<double> sigma =
-                lambda0_ * ((i == j) ? trace : std::complex<double>(0.0, 0.0)) +
-                kIsotropicShearFactor * mu0_ * e[c] + t[c];
-            r += ksm[j] * sigma;
-          }
-          acc += weight * std::norm(r);
-        }
-      }
-    }
-  }
-  return acc;
+  return detail::dispatch_exec(exec_of(eps_hat[0].residency()), [&](auto tag) {
+    return residual_norm2_local_impl<typename decltype(tag)::type>(
+        nx_, ny_, d_, lambda0_, mu0_, half_spectrum, even_nx, nyquist_x, grid_,
+        eps_hat, tau_hat);
+  });
 }
 
 }  // namespace mechanics

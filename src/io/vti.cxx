@@ -7,6 +7,8 @@
  */
 #include "alouette/io/vti.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +16,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -78,63 +81,96 @@ void pack_le_u64(std::uint64_t value, unsigned char* dst) {
   }
 }
 
-std::string encode_base64_vti_payload(const double* data, std::size_t count) {
+constexpr std::size_t kBase64ChunkTriples = 4096;
+constexpr std::size_t kRawChunkBytes = 3 * kBase64ChunkTriples;
+constexpr std::size_t kB64ChunkChars = 4 * kBase64ChunkTriples;
+
+static_assert(kRawChunkBytes % 3 == 0);
+static_assert(kRawChunkBytes % sizeof(double) == 0);
+
+void write_base64_chunk(std::ostream& out, const unsigned char* raw,
+                        std::size_t len,
+                        std::array<char, kB64ChunkChars>& b64_chunk) {
+  std::size_t in_pos = 0;
+  std::size_t out_pos = 0;
+  while (in_pos + 3 <= len) {
+    const std::uint32_t triple =
+        (static_cast<std::uint32_t>(raw[in_pos]) << 16) |
+        (static_cast<std::uint32_t>(raw[in_pos + 1]) << 8) |
+        static_cast<std::uint32_t>(raw[in_pos + 2]);
+    b64_chunk[out_pos++] = kBase64Alphabet[(triple >> 18) & 0x3Fu];
+    b64_chunk[out_pos++] = kBase64Alphabet[(triple >> 12) & 0x3Fu];
+    b64_chunk[out_pos++] = kBase64Alphabet[(triple >> 6) & 0x3Fu];
+    b64_chunk[out_pos++] = kBase64Alphabet[triple & 0x3Fu];
+    in_pos += 3;
+  }
+  const std::size_t rem = len - in_pos;
+  if (rem == 1) {
+    const std::uint32_t v = static_cast<std::uint32_t>(raw[in_pos]) << 16;
+    b64_chunk[out_pos++] = kBase64Alphabet[(v >> 18) & 0x3Fu];
+    b64_chunk[out_pos++] = kBase64Alphabet[(v >> 12) & 0x3Fu];
+    b64_chunk[out_pos++] = '=';
+    b64_chunk[out_pos++] = '=';
+  } else if (rem == 2) {
+    const std::uint32_t v =
+        (static_cast<std::uint32_t>(raw[in_pos]) << 16) |
+        (static_cast<std::uint32_t>(raw[in_pos + 1]) << 8);
+    b64_chunk[out_pos++] = kBase64Alphabet[(v >> 18) & 0x3Fu];
+    b64_chunk[out_pos++] = kBase64Alphabet[(v >> 12) & 0x3Fu];
+    b64_chunk[out_pos++] = kBase64Alphabet[(v >> 6) & 0x3Fu];
+    b64_chunk[out_pos++] = '=';
+  }
+  if (out_pos > 0) {
+    out.write(b64_chunk.data(), static_cast<std::streamsize>(out_pos));
+  }
+}
+
+void write_base64_vti_payload(std::ostream& out, const double* data,
+                              std::size_t count) {
   if (count > (std::numeric_limits<std::uint64_t>::max() - sizeof(std::uint64_t)) /
                   sizeof(double)) {
     throw std::runtime_error("write_vti: binary payload size overflows uint64_t");
   }
   const std::uint64_t byte_len =
       static_cast<std::uint64_t>(count) * sizeof(double);
-  const std::size_t raw_size = sizeof(std::uint64_t) + static_cast<std::size_t>(byte_len);
 
-  std::vector<unsigned char> raw(raw_size);
-  pack_le_u64(byte_len, raw.data());
+  // RFC 4648 base64 without internal newlines or whitespace (VTK 9.1.0 contract).
+  std::array<unsigned char, kRawChunkBytes> raw_chunk;
+  std::array<char, kB64ChunkChars> b64_chunk;
+
+  pack_le_u64(byte_len, raw_chunk.data());
+  std::size_t raw_fill = sizeof(std::uint64_t);
+
   if constexpr (std::endian::native == std::endian::little) {
-    if (count > 0) {
-      std::memcpy(raw.data() + sizeof(std::uint64_t), data,
-                  static_cast<std::size_t>(byte_len));
+    std::size_t pos = 0;
+    while (pos < count) {
+      if (raw_fill == raw_chunk.size()) {
+        write_base64_chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
+        raw_fill = 0;
+      }
+      const std::size_t avail_elems =
+          (raw_chunk.size() - raw_fill) / sizeof(double);
+      const std::size_t chunk_elems = std::min(avail_elems, count - pos);
+      std::memcpy(raw_chunk.data() + raw_fill, data + pos,
+                  chunk_elems * sizeof(double));
+      raw_fill += chunk_elems * sizeof(double);
+      pos += chunk_elems;
     }
   } else {
     for (std::size_t k = 0; k < count; ++k) {
+      if (raw_fill == raw_chunk.size()) {
+        write_base64_chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
+        raw_fill = 0;
+      }
       pack_le_u64(std::bit_cast<std::uint64_t>(data[k]),
-                  raw.data() + sizeof(std::uint64_t) + k * sizeof(double));
+                  raw_chunk.data() + raw_fill);
+      raw_fill += sizeof(double);
     }
   }
 
-  // RFC 4648 base64 without internal newlines or whitespace (VTK 9.1.0 contract).
-  const std::size_t out_len = ((raw_size + 2) / 3) * 4;
-  std::string out;
-  out.resize(out_len);
-  std::size_t in_pos = 0;
-  std::size_t out_pos = 0;
-  while (in_pos + 3 <= raw_size) {
-    const std::uint32_t triple =
-        (static_cast<std::uint32_t>(raw[in_pos]) << 16) |
-        (static_cast<std::uint32_t>(raw[in_pos + 1]) << 8) |
-        static_cast<std::uint32_t>(raw[in_pos + 2]);
-    out[out_pos++] = kBase64Alphabet[(triple >> 18) & 0x3Fu];
-    out[out_pos++] = kBase64Alphabet[(triple >> 12) & 0x3Fu];
-    out[out_pos++] = kBase64Alphabet[(triple >> 6) & 0x3Fu];
-    out[out_pos++] = kBase64Alphabet[triple & 0x3Fu];
-    in_pos += 3;
+  if (raw_fill > 0) {
+    write_base64_chunk(out, raw_chunk.data(), raw_fill, b64_chunk);
   }
-  const std::size_t rem = raw_size - in_pos;
-  if (rem == 1) {
-    const std::uint32_t v = static_cast<std::uint32_t>(raw[in_pos]) << 16;
-    out[out_pos++] = kBase64Alphabet[(v >> 18) & 0x3Fu];
-    out[out_pos++] = kBase64Alphabet[(v >> 12) & 0x3Fu];
-    out[out_pos++] = '=';
-    out[out_pos++] = '=';
-  } else if (rem == 2) {
-    const std::uint32_t v =
-        (static_cast<std::uint32_t>(raw[in_pos]) << 16) |
-        (static_cast<std::uint32_t>(raw[in_pos + 1]) << 8);
-    out[out_pos++] = kBase64Alphabet[(v >> 18) & 0x3Fu];
-    out[out_pos++] = kBase64Alphabet[(v >> 12) & 0x3Fu];
-    out[out_pos++] = kBase64Alphabet[(v >> 6) & 0x3Fu];
-    out[out_pos++] = '=';
-  }
-  return out;
 }
 
 }  // namespace
@@ -186,8 +222,9 @@ void write_vti_slab_arrays(const std::string& path,
       const double* data = f.data->data();
       out << "        <DataArray type=\"Float64\" Name=\"" << f.name
           << "\" format=\"binary\" NumberOfComponents=\"1\">\n";
-      out << "          " << encode_base64_vti_payload(data, count) << "\n";
-      out << "        </DataArray>\n";
+      out << "          ";
+      write_base64_vti_payload(out, data, count);
+      out << "\n        </DataArray>\n";
     }
   } else {
     out << std::setprecision(17);

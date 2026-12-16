@@ -54,6 +54,27 @@ struct FieldAccess {
   static ComplexView<Exec> view(const Field<std::complex<double>>& field, bool preserve = true);
 
   /**
+   * \brief Obtain a mutable portable complex span in Exec's memory space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field    Complex field to access (must match Exec residency).
+   * \param preserve When true on Device, upload pending host staging before returning.
+   * \return Mutable ComplexSpan<Exec> over the field's local elements.
+   */
+  template <class Exec>
+  static ComplexSpan<Exec> complex_span(Field<std::complex<double>>& field, bool preserve = true);
+
+  /**
+   * \brief Obtain a read-only portable complex span in Exec's memory space.
+   * \tparam Exec Execution space (HostExec or DeviceExec).
+   * \param field    Complex field to access (must match Exec residency).
+   * \param preserve When true on Device, upload pending host staging before returning.
+   * \return Read-only ConstComplexSpan<Exec> over the field's local elements.
+   */
+  template <class Exec>
+  static ConstComplexSpan<Exec> const_complex_span(const Field<std::complex<double>>& field,
+                                                   bool preserve = true);
+
+  /**
    * \brief Mark a real field as modified in Exec's space (invalidates host staging on Device).
    * \tparam Exec Execution space (HostExec or DeviceExec).
    * \param field Modified field.

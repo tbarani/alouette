@@ -295,11 +295,6 @@ class ThermalCell {
   // former `in_cplx_` forward-embedding staging slot is gone with
   // `FftBackend::forward(double*, complex*)` (docs/DESIGN_R2C.md D3).
 
-  // Halo: the +a ghost row/plane along split_axis_ for the face precompute,
-  // sized to the local slab extent along the other two axes and depth 1 along
-  // the split axis (one per axis for uniform indexing).
-  std::vector<std::unique_ptr<Field<double>>> halo_plus_;
-
   // Anderson (optional).
   std::unique_ptr<alouette::core::Anderson> anderson_;
   // The proposed next iterate (g(x)) when Anderson is on: a scratch real
@@ -320,13 +315,12 @@ class ThermalCell {
   double mean_current_[3] = {0};
 
   // Helpers.
-  void exchange_halo();                                   // construction-time
-  void compute_face_conductances();                       // construction-time
-  void compute_cuda_faces(const Field<double>& voxels);    // construction-time
+  void compute_faces(const Field<double>& voxels);         // construction-time
   void assemble_polarisation();                           // per-iteration
   void apply_operator_with_E_mode();                      // per-iteration
   void run_fft_pair();                                    // per-iteration
   void compute_lambda_star_and_mean_current();            // post-solve
+  void local_current_sums(double* out) const;
   std::array<double, 3> mean_currents() const;
 };
 

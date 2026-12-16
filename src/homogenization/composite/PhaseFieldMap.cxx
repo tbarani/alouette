@@ -14,7 +14,6 @@
 #include "../../core/MpiComm.h"
 
 #include "alouette/core/Collective.h"
-#include "alouette/core/Runtime.h"
 #include "alouette/fft/FftBackend.h"
 
 #include <mpi.h>
@@ -36,17 +35,16 @@ namespace composite {
 
 namespace {
 
-#ifdef ALOUETTE_HAVE_GPU
-using detail::DeviceExec;
-using detail::FieldAccess;
-using detail::FieldOps;
-using Range = detail::RangePolicy<DeviceExec>;
-using Real = detail::RealView<DeviceExec>;
+ExecutionKind exec_of(FieldResidency residency) noexcept {
+  return residency == FieldResidency::Host ? ExecutionKind::Host : ExecutionKind::Device;
+}
 
+template <class Exec>
 struct GeometryPass {
   using value_type = long[];
   int value_count = 3;
-  Real phi, gx, gy, gz, f, nx, ny, nz;
+  detail::ConstRealView<Exec> phi, gx, gy, gz;
+  detail::RealView<Exec> f, nx, ny, nz;
   double lo, hi, mid, width, floor, tolerance;
   KOKKOS_INLINE_FUNCTION void operator()(std::size_t i, long* count) const {
     const double v = phi(i);
@@ -65,21 +63,65 @@ struct GeometryPass {
           ++count[2];
         } else if (fraction <= 0.0) {
           fraction = 0.0;
-          x = 0.0; y = 0.0; z = 0.0;
+          x = 0.0;
+          y = 0.0;
+          z = 0.0;
         } else if (fraction >= 1.0) {
           fraction = 1.0;
-          x = 0.0; y = 0.0; z = 0.0;
+          x = 0.0;
+          y = 0.0;
+          z = 0.0;
         } else {
-          x = a / norm; y = b / norm; z = c / norm;
-          if (!(Kokkos::abs(x*x + y*y + z*z - 1.0) <= tolerance))
+          x = a / norm;
+          y = b / norm;
+          z = c / norm;
+          if (!(Kokkos::abs(x * x + y * y + z * z - 1.0) <= tolerance)) {
             ++count[2];
+          }
         }
       }
     }
-    f(i) = fraction; nx(i) = x; ny(i) = y; nz(i) = z;
+    f(i) = fraction;
+    nx(i) = x;
+    ny(i) = y;
+    nz(i) = z;
   }
 };
-#endif
+
+// Apply i * k_axis on the local spectral slab, zeroing any Nyquist mode.
+template <class Exec>
+void spectral_derivative(const Field<std::complex<double>>& phi_hat,
+                         Field<std::complex<double>>& deriv_hat,
+                         int sx, int sy, int axis, int offset, int n, double dk) {
+  detail::FieldAccess::check<Exec>(phi_hat);
+  detail::FieldAccess::check<Exec>(deriv_hat);
+  const std::size_t count = phi_hat.size();
+  if (count == 0) {
+    detail::FieldAccess::mark_written<Exec>(deriv_hat);
+    return;
+  }
+  const Exec exec;
+  const std::size_t sx_u = static_cast<std::size_t>(sx);
+  const std::size_t sy_u = static_cast<std::size_t>(sy);
+  const std::size_t plane_u = sx_u * sy_u;
+  const detail::ConstComplexSpan<Exec> in =
+      detail::FieldAccess::const_complex_span<Exec>(phi_hat, true);
+  const detail::ComplexSpan<Exec> out =
+      detail::FieldAccess::complex_span<Exec>(deriv_hat, false);
+  Kokkos::parallel_for(
+      "alouette::composite::spectral_derivative", detail::RangePolicy<Exec>(exec, 0, count),
+      KOKKOS_LAMBDA(std::size_t idx) {
+        const int coord = static_cast<int>(
+            axis == 0 ? idx % sx_u : axis == 1 ? (idx / sx_u) % sy_u : idx / plane_u);
+        const int g = offset + coord;
+        const int m = g <= (n - 1) / 2 ? g : g - n;
+        // The only real odd derivative of a sampled Nyquist wave is zero.
+        const double wave = (n % 2 == 0 && g == n / 2) ? 0.0 : dk * m;
+        const Kokkos::complex<double> v = in.load(idx);
+        out.store(idx, Kokkos::complex<double>(-wave * v.imag(), wave * v.real()));
+      });
+  detail::FieldAccess::mark_written<Exec>(deriv_hat);
+}
 
 /**
  * \brief The pinned `|grad(phi)|` floor of the sub-floor fallback (R7).
@@ -139,17 +181,13 @@ constexpr double kQuinticConstant = 10.0;
 ///
 /// \param x The fraction (0 to 1).
 /// \return The weight of phase 2.
-#ifdef ALOUETTE_HAVE_GPU
 KOKKOS_INLINE_FUNCTION
-#endif
 double quintic_weight(double x) {
   return x * x * x *
          (kQuinticQuadratic * x * x + kQuinticLinear * x + kQuinticConstant);
 }
 
-#ifdef ALOUETTE_HAVE_GPU
 KOKKOS_INLINE_FUNCTION
-#endif
 double mapped_property(double f, ScalarMap map, double lambda1, double lambda2) {
   if (f == 0.0) return lambda1;
   if (f == 1.0) return lambda2;
@@ -174,6 +212,44 @@ double mapped_property(double f, ScalarMap map, double lambda1, double lambda2) 
 std::string shape_of(const Field<double>& f) {
   return "(" + std::to_string(f.extent(0)) + ", " +
          std::to_string(f.extent(1)) + ", " + std::to_string(f.extent(2)) + ")";
+}
+
+template <class Exec>
+std::size_t count_invalid_fraction_impl(const Field<double>& f2) {
+  detail::FieldAccess::check<Exec>(f2);
+  if (f2.size() == 0) return 0;
+  const detail::ConstRealView<Exec> in = detail::FieldAccess::view<Exec>(f2, true);
+  const Exec exec;
+  std::size_t bad = 0;
+  Kokkos::parallel_reduce(
+      "alouette::composite::validate_fraction",
+      detail::RangePolicy<Exec>(exec, 0, in.size()),
+      KOKKOS_LAMBDA(std::size_t i, std::size_t& sum) {
+        if (!(in(i) >= 0.0 && in(i) <= 1.0)) ++sum;
+      },
+      bad);
+  return bad;
+}
+
+template <class Exec>
+void scalar_property_impl(const Field<double>& f2, Field<double>& property,
+                          ScalarMap map, double lambda1, double lambda2) {
+  detail::FieldAccess::check<Exec>(f2);
+  detail::FieldAccess::check<Exec>(property);
+  if (f2.size() == 0) {
+    detail::FieldAccess::mark_written<Exec>(property);
+    return;
+  }
+  const detail::ConstRealView<Exec> in = detail::FieldAccess::view<Exec>(f2, true);
+  const detail::RealView<Exec> out = detail::FieldAccess::view<Exec>(property, false);
+  const Exec exec;
+  Kokkos::parallel_for(
+      "alouette::composite::scalar_property",
+      detail::RangePolicy<Exec>(exec, 0, in.size()),
+      KOKKOS_LAMBDA(std::size_t i) {
+        out(i) = mapped_property(in(i), map, lambda1, lambda2);
+      });
+  detail::FieldAccess::mark_written<Exec>(property);
 }
 
 }  // namespace
@@ -343,34 +419,38 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
     local_ok = false;
     local_message = "PhaseFieldMap::compute: input residency does not match execution";
   }
-#ifdef ALOUETTE_HAVE_GPU
-  if (local_ok && residency == FieldResidency::Cuda) {
+
+  // The loud refusal of a non-finite snapshot, naming the first offending
+  // voxel on Host so the coordinated message stays actionable.
+  if (local_ok) {
     try {
-      if (!FieldOps::finite(phi)) throw std::invalid_argument("CUDA phase field is not finite");
-    } catch (const std::exception& e) {
-      local_ok = false;
-      local_message = e.what();
-    }
-  }
-#endif
-  // The loud refusal of a non-finite snapshot (serial: collecting into the
-  // check must not escape a parallel region), naming the first offending voxel
-  // OF THIS RANK -- the message that reaches every rank is the first FAILING
-  // rank's.
-  for (int k = 0; k < nz_ && local_ok && residency == FieldResidency::Host; ++k) {
-    for (int j = 0; j < ny_ && local_ok; ++j) {
-      for (int i = 0; i < nx_; ++i) {
-        const double value = phi.host(i, j, k);
-        if (!std::isfinite(value)) {
-          local_ok = false;
+      if (!detail::FieldOps::finite(phi)) {
+        local_ok = false;
+        if (residency == FieldResidency::Host) {
+          for (int k = 0; k < nz_ && local_message.empty(); ++k) {
+            for (int j = 0; j < ny_ && local_message.empty(); ++j) {
+              for (int i = 0; i < nx_; ++i) {
+                const double value = phi.host(i, j, k);
+                if (!std::isfinite(value)) {
+                  local_message =
+                      "PhaseFieldMap::compute: phi(" + std::to_string(i) + ", " +
+                      std::to_string(j) + ", " + std::to_string(k) + ") = " +
+                      std::to_string(value) +
+                      " is not finite (a loud refusal, never a silent band reading)";
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (local_message.empty()) {
           local_message =
-              "PhaseFieldMap::compute: phi(" + std::to_string(i) + ", " +
-              std::to_string(j) + ", " + std::to_string(k) + ") = " +
-              std::to_string(value) +
-              " is not finite (a loud refusal, never a silent band reading)";
-          break;
+              "PhaseFieldMap::compute: phase field is not finite (a loud refusal, never a silent band reading)";
         }
       }
+    } catch (const std::exception& error) {
+      local_ok = false;
+      local_message = error.what();
     }
   }
 
@@ -396,37 +476,13 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   const auto global = std::array{grid_.Nx, grid_.Ny, grid_.Nz};
   const auto lo = fft_->spectral_origin();
   const std::array lengths{grid_.Lx, grid_.Ly, grid_.Lz};
+  const ExecutionKind exec_kind = exec_of(residency);
   for (int axis = 0; axis < 3; ++axis) {
     const int n = global[axis], offset = lo[axis];
     const double dk = 2.0 * std::numbers::pi / lengths[axis];
-#ifdef ALOUETTE_HAVE_GPU
-    if (residency == FieldResidency::Cuda) {
-      const int sx = sx_, sy = sy_;
-      const auto in = FieldAccess::view<DeviceExec>(phi_hat, true);
-      const auto out = FieldAccess::view<DeviceExec>(deriv_hat, false);
-      const DeviceExec exec;
-      Kokkos::parallel_for("composite odd derivative", Range(exec, 0, in.size()),
-          KOKKOS_LAMBDA(std::size_t i) {
-        const int g = offset + static_cast<int>(axis == 0 ? i%sx : axis == 1 ? i/sx%sy : i/sx/sy);
-        const int m = g <= (n-1)/2 ? g : g-n;
-        // The only real odd derivative of a sampled Nyquist wave is zero.
-        const double wave = n%2 == 0 && g == n/2 ? 0.0 : dk*m;
-        const auto v = in(i);
-        out(i) = Kokkos::complex<double>(-wave * v.imag(), wave * v.real());
-      });
-      FieldAccess::mark_written<DeviceExec>(deriv_hat);
-      fft_->inverse(deriv_hat, *grads[axis]);
-      continue;
-    }
-#endif
-    Runtime::for_each_3d(sx_, sy_, sz_, [&](Index3D c) {
-      const int g = offset + (axis == 0 ? c.i : axis == 1 ? c.j : c.k);
-      const int m = g <= (n - 1) / 2 ? g : g - n;
-      // The only real odd derivative of a sampled Nyquist wave is zero.
-      const double wave = (n % 2 == 0 && g == n / 2) ? 0.0 : dk * m;
-      const auto v = phi_hat.host(c.i, c.j, c.k);
-      deriv_hat.host(c.i, c.j, c.k) =
-          std::complex<double>(-wave * v.imag(), wave * v.real());
+    detail::dispatch_exec(exec_kind, [&](auto tag) {
+      spectral_derivative<typename decltype(tag)::type>(
+          phi_hat, deriv_hat, sx_, sy_, axis, offset, n, dk);
     });
     fft_->inverse(deriv_hat, *grads[axis]);
   }
@@ -442,92 +498,51 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
   const double width = c2_ - c1_;
 
   std::string bad_geometry;
-  #ifdef ALOUETTE_HAVE_GPU
-  if (residency == FieldResidency::Cuda) {
+  try {
     std::array<long, 3> counts{};
-    Kokkos::View<long*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(counts.data(), counts.size());
-    Kokkos::parallel_reduce("composite geometry", Range(0, phi.size()),
-        GeometryPass{3, FieldAccess::view<DeviceExec>(phi, true), FieldAccess::view<DeviceExec>(grad_x, true),
-          FieldAccess::view<DeviceExec>(grad_y, true), FieldAccess::view<DeviceExec>(grad_z, true),
-          FieldAccess::view<DeviceExec>(f2, false), FieldAccess::view<DeviceExec>(normal_x, false),
-          FieldAccess::view<DeviceExec>(normal_y, false), FieldAccess::view<DeviceExec>(normal_z, false),
-          c1_, c2_, midpoint, width, kGradFloor, kUnitNormalTolerance}, output);
-    for (auto* field : {&f2, &normal_x, &normal_y, &normal_z}) FieldAccess::mark_written<DeviceExec>(*field);
+    detail::dispatch_exec(exec_kind, [&](auto tag) {
+      using Exec = typename decltype(tag)::type;
+      detail::FieldAccess::check<Exec>(phi);
+      detail::FieldAccess::check<Exec>(grad_x);
+      detail::FieldAccess::check<Exec>(grad_y);
+      detail::FieldAccess::check<Exec>(grad_z);
+      detail::FieldAccess::check<Exec>(f2);
+      detail::FieldAccess::check<Exec>(normal_x);
+      detail::FieldAccess::check<Exec>(normal_y);
+      detail::FieldAccess::check<Exec>(normal_z);
+      if (phi.size() == 0) {
+        detail::FieldAccess::mark_written<Exec>(f2);
+        detail::FieldAccess::mark_written<Exec>(normal_x);
+        detail::FieldAccess::mark_written<Exec>(normal_y);
+        detail::FieldAccess::mark_written<Exec>(normal_z);
+        return;
+      }
+      Kokkos::View<long*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> output(
+          counts.data(), counts.size());
+      const Exec exec;
+      Kokkos::parallel_reduce(
+          "alouette::composite::geometry", detail::RangePolicy<Exec>(exec, 0, phi.size()),
+          GeometryPass<Exec>{3,
+                             detail::FieldAccess::view<Exec>(phi, true),
+                             detail::FieldAccess::view<Exec>(grad_x, true),
+                             detail::FieldAccess::view<Exec>(grad_y, true),
+                             detail::FieldAccess::view<Exec>(grad_z, true),
+                             detail::FieldAccess::view<Exec>(f2, false),
+                             detail::FieldAccess::view<Exec>(normal_x, false),
+                             detail::FieldAccess::view<Exec>(normal_y, false),
+                             detail::FieldAccess::view<Exec>(normal_z, false),
+                             c1_, c2_, midpoint, width, kGradFloor, kUnitNormalTolerance},
+          output);
+      detail::FieldAccess::mark_written<Exec>(f2);
+      detail::FieldAccess::mark_written<Exec>(normal_x);
+      detail::FieldAccess::mark_written<Exec>(normal_y);
+      detail::FieldAccess::mark_written<Exec>(normal_z);
+    });
     band_voxels = counts[0];
     fallback_voxels = counts[1];
-    if (counts[2]) bad_geometry = "PhaseFieldMap::compute: invalid CUDA lever fraction or normal";
-  } else
-  #endif
-  try {
-  for (int k = 0; k < nz_; ++k) {
-    for (int j = 0; j < ny_; ++j) {
-      for (int i = 0; i < nx_; ++i) {
-        const double value = phi.host(i, j, k);
-        double fraction = 0.0;
-        double nx = 0.0;
-        double ny = 0.0;
-        double nz = 0.0;
-        if (value > c1_ && value < c2_) {
-          // The band is strict: the pure voxels are everything else, and they
-          // need no normal (their fraction is the exact double 0 or 1).
-          ++band_voxels;
-          const double gx = grad_x.host(i, j, k);
-          const double gy = grad_y.host(i, j, k);
-          const double gz = grad_z.host(i, j, k);
-          const double magnitude = std::hypot(gx, gy, gz);
-          if (magnitude < kGradFloor) {
-            // The loud, counted fallback (R7): the nearest well, and the
-            // downstream consumers see a PURE voxel. The exact midpoint ties
-            // to phase 1, a deterministic (not arbitrary) choice stated once.
-            ++fallback_voxels;
-            fraction = (value > midpoint) ? 1.0 : 0.0;
-          } else {
-            fraction = (value - c1_) / width;
-            if (!std::isfinite(fraction)) {
-              throw std::runtime_error(
-                  "PhaseFieldMap::compute: phi(" + std::to_string(i) + ", " +
-                  std::to_string(j) + ", " + std::to_string(k) +
-                  ") is inside the band but its lever fraction is " +
-                  std::to_string(fraction) +
-                  " (not finite): the band definition and the coexistence "
-                  "pair are inconsistent -- a construction bug, refused");
-            }
-            if (fraction <= 0.0) {
-              fraction = 0.0;
-              nx = 0.0;
-              ny = 0.0;
-              nz = 0.0;
-            } else if (fraction >= 1.0) {
-              fraction = 1.0;
-              nx = 0.0;
-              ny = 0.0;
-              nz = 0.0;
-            } else {
-              nx = gx / magnitude;
-              ny = gy / magnitude;
-              nz = gz / magnitude;
-              const double norm2 = nx * nx + ny * ny + nz * nz;
-              if (!(std::abs(norm2 - 1.0) <= kUnitNormalTolerance)) {
-                throw std::runtime_error(
-                    "PhaseFieldMap::compute: the normal at (" +
-                    std::to_string(i) + ", " + std::to_string(j) + ", " +
-                    std::to_string(k) + ") has |n|^2 = " +
-                    std::to_string(norm2) +
-                    " (not unit): the gradient convention is inconsistent -- a "
-                    "construction bug, refused");
-              }
-            }
-          }
-        } else {
-          fraction = (value >= c2_) ? 1.0 : 0.0;
-        }
-        f2.host(i, j, k) = fraction;
-        normal_x.host(i, j, k) = nx;
-        normal_y.host(i, j, k) = ny;
-        normal_z.host(i, j, k) = nz;
-      }
+    if (counts[2] != 0) {
+      bad_geometry = "PhaseFieldMap::compute: invalid lever fraction or non-unit normal";
     }
-  }
   } catch (const std::exception& error) {
     bad_geometry = error.what();
   }
@@ -572,90 +587,113 @@ InterfaceGeometry PhaseFieldMap::compute(const Field<double>& phi) {
 Field<double> PhaseFieldMap::scalar_property(const InterfaceGeometry& geometry,
                                              ScalarMap map, double lambda1,
                                              double lambda2) const {
+  if (!fft_) throw std::logic_error("PhaseFieldMap::scalar_property: map was moved from");
+
+  bool local_ok = true;
+  std::string local_message;
   if (!(lambda1 > 0.0) || !std::isfinite(lambda1) || !(lambda2 > 0.0) ||
       !std::isfinite(lambda2)) {
-    throw std::invalid_argument(
+    local_ok = false;
+    local_message =
         "PhaseFieldMap::scalar_property: the property pair must be positive "
         "and finite (got lambda1 = " + std::to_string(lambda1) +
-        ", lambda2 = " + std::to_string(lambda2) + ")");
+        ", lambda2 = " + std::to_string(lambda2) + ")";
   }
 
-  const std::array<const Field<double>*, 4> geometry_fields = {
-      &geometry.f2, &geometry.nx, &geometry.ny, &geometry.nz};
-  const std::array<const char*, 4> geometry_names = {"f2", "nx", "ny", "nz"};
-  if (!fft_) throw std::logic_error("PhaseFieldMap::scalar_property: map was moved from");
   const auto residency = fft_->residency();
-  for (std::size_t a = 0; a < geometry_fields.size(); ++a) {
-    const Field<double>& field = *geometry_fields[a];
-    if (field.residency() != residency)
-      throw std::invalid_argument("PhaseFieldMap::scalar_property: wrong geometry residency");
-    if (field.extent(0) != nx_ || field.extent(1) != ny_ ||
-        field.extent(2) != nz_) {
-      throw std::invalid_argument(
-          "PhaseFieldMap::scalar_property: the geometry's " +
-          std::string(geometry_names[a]) + " has local shape " +
-          shape_of(field) + " but this precompute's slab is (" +
-          std::to_string(nx_) + ", " + std::to_string(ny_) + ", " +
-          std::to_string(nz_) + ")");
+  if (local_ok) {
+    const std::array<const Field<double>*, 4> geometry_fields = {
+        &geometry.f2, &geometry.nx, &geometry.ny, &geometry.nz};
+    const std::array<const char*, 4> geometry_names = {"f2", "nx", "ny", "nz"};
+    for (std::size_t a = 0; a < geometry_fields.size(); ++a) {
+      const Field<double>& field = *geometry_fields[a];
+      if (field.residency() != residency) {
+        local_ok = false;
+        local_message = "PhaseFieldMap::scalar_property: wrong geometry residency";
+        break;
+      }
+      if (field.extent(0) != nx_ || field.extent(1) != ny_ ||
+          field.extent(2) != nz_) {
+        local_ok = false;
+        local_message =
+            "PhaseFieldMap::scalar_property: the geometry's " +
+            std::string(geometry_names[a]) + " has local shape " +
+            shape_of(field) + " but this precompute's slab is (" +
+            std::to_string(nx_) + ", " + std::to_string(ny_) + ", " +
+            std::to_string(nz_) + ")";
+        break;
+      }
     }
   }
 
   // The map must be one of the four named rules; an out-of-range enum value is
   // a caller bug refused up front (the kernel cannot throw).
-  switch (map) {
-    case ScalarMap::Threshold:
-    case ScalarMap::HInterpolation:
-    case ScalarMap::ReussMixture:
-    case ScalarMap::VoigtMixture:
-      break;
-    default:
-      throw std::invalid_argument(
-          "PhaseFieldMap::scalar_property: unknown ScalarMap value " +
-          std::to_string(static_cast<int>(map)));
-  }
-
-#ifdef ALOUETTE_HAVE_GPU
-  if (residency == FieldResidency::Cuda) {
-    FieldAccess::check<DeviceExec>(geometry.f2);
-    const auto in = FieldAccess::view<DeviceExec>(geometry.f2, true);
-    std::size_t bad = 0;
-    Kokkos::parallel_reduce("validate device phase fraction", Range(0, in.size()),
-        KOKKOS_LAMBDA(std::size_t i, std::size_t& sum) {
-      if (!(in(i) >= 0.0 && in(i) <= 1.0)) ++sum;
-    }, bad);
-    if (bad != 0) throw std::invalid_argument("PhaseFieldMap::scalar_property: CUDA f2 outside [0,1]");
-    Field<double> property("composite_property", nx_, ny_, nz_, residency);
-    const auto out = FieldAccess::view<DeviceExec>(property, false);
-    const DeviceExec exec;
-    Kokkos::parallel_for("scalar property map", Range(exec, 0, in.size()),
-        KOKKOS_LAMBDA(std::size_t i) { out(i) = mapped_property(in(i), map, lambda1, lambda2); });
-    FieldAccess::mark_written<DeviceExec>(property);
-    return property;
-  }
-#endif
-
-  // The fraction is the geometry's contract; a value outside [0, 1] (or a NaN)
-  // means the geometry did not come from compute()'s band definition.
-  for (int k = 0; k < nz_; ++k) {
-    for (int j = 0; j < ny_; ++j) {
-      for (int i = 0; i < nx_; ++i) {
-        const double f = geometry.f2.host(i, j, k);
-        if (!(f >= 0.0 && f <= 1.0)) {
-          throw std::invalid_argument(
-              "PhaseFieldMap::scalar_property: the geometry's f2(" +
-              std::to_string(i) + ", " + std::to_string(j) + ", " +
-              std::to_string(k) + ") = " + std::to_string(f) +
-              " is outside [0, 1] (the geometry is inconsistent with the band "
-              "definition -- a loud refusal)");
-        }
-      }
+  if (local_ok) {
+    switch (map) {
+      case ScalarMap::Threshold:
+      case ScalarMap::HInterpolation:
+      case ScalarMap::ReussMixture:
+      case ScalarMap::VoigtMixture:
+        break;
+      default:
+        local_ok = false;
+        local_message =
+            "PhaseFieldMap::scalar_property: unknown ScalarMap value " +
+            std::to_string(static_cast<int>(map));
+        break;
     }
   }
 
-  Field<double> property("composite_property", nx_, ny_, nz_);
-  Runtime::for_each_3d(nx_, ny_, nz_, [&](Index3D c) {
-    const double f = geometry.f2.host(c.i, c.j, c.k);
-    property.host(c.i, c.j, c.k) = mapped_property(f, map, lambda1, lambda2);
+  // The fraction is the geometry's contract; a value outside [0, 1] (or a NaN)
+  // means the geometry did not come from compute()'s band definition.
+  const ExecutionKind exec_kind = exec_of(residency);
+  if (local_ok) {
+    try {
+      const std::size_t bad = detail::dispatch_exec(exec_kind, [&](auto tag) {
+        return count_invalid_fraction_impl<typename decltype(tag)::type>(geometry.f2);
+      });
+      if (bad != 0) {
+        local_ok = false;
+        if (residency == FieldResidency::Host) {
+          for (int k = 0; k < nz_ && local_message.empty(); ++k) {
+            for (int j = 0; j < ny_ && local_message.empty(); ++j) {
+              for (int i = 0; i < nx_; ++i) {
+                const double f = geometry.f2.host(i, j, k);
+                if (!(f >= 0.0 && f <= 1.0)) {
+                  local_message =
+                      "PhaseFieldMap::scalar_property: the geometry's f2(" +
+                      std::to_string(i) + ", " + std::to_string(j) + ", " +
+                      std::to_string(k) + ") = " + std::to_string(f) +
+                      " is outside [0, 1] (the geometry is inconsistent with the band "
+                      "definition -- a loud refusal)";
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (local_message.empty()) {
+          local_message =
+              "PhaseFieldMap::scalar_property: the geometry's f2 is outside [0, 1] "
+              "(the geometry is inconsistent with the band definition -- a loud refusal)";
+        }
+      }
+    } catch (const std::exception& error) {
+      local_ok = false;
+      local_message = error.what();
+    }
+  }
+
+  const std::string failure =
+      core::collective_failure(local_ok, local_message, mpi_comm_);
+  if (!failure.empty()) {
+    throw std::invalid_argument(failure);
+  }
+
+  Field<double> property("composite_property", nx_, ny_, nz_, residency);
+  detail::dispatch_exec(exec_kind, [&](auto tag) {
+    scalar_property_impl<typename decltype(tag)::type>(
+        geometry.f2, property, map, lambda1, lambda2);
   });
   return property;
 }

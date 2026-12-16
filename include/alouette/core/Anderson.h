@@ -126,16 +126,14 @@ class Anderson {
   int head_ = 0;
 
   // Reusable dense scratch for mix(): the packed Gram block, its reduced
-  // copy, the original KKT matrix for the backward-error check, the KKT
-  // solution, and the per-slot data pointers. Sized for m() at construction,
-  // so a steady-state step allocates no slab and no dense scratch.
+  // copy, the original KKT matrix for the backward-error check, and the KKT
+  // solution. Sized for m() at construction, so a steady-state step allocates
+  // no slab and no dense scratch.
   std::vector<double> packed_;
   std::vector<double> gram_;
   std::vector<double> kkt_orig_;
   std::vector<double> kkt_;
   std::vector<double> sol_;
-  std::vector<const double*> fp_;
-  std::vector<const double*> gp_;
 
   /// \brief Physical slot of logical history entry `j` (0 = newest).
   /// \param j Logical index in 0..live_-1.

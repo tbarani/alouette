@@ -308,8 +308,6 @@ Anderson::Anderson(int nx, int ny, int nz, int d, int m_history, void* mpi_comm,
   kkt_orig_.assign(nn * nn, 0.0);
   kkt_.assign(nn * nn, 0.0);
   sol_.assign(nn, 0.0);
-  fp_.assign(mm, nullptr);
-  gp_.assign(mm, nullptr);
 }
 
 /**

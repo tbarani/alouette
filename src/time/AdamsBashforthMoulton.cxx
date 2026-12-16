@@ -121,8 +121,7 @@ AdamsBashforthMoulton::AdamsBashforthMoulton(const SpectralGrid2D& grid,
                                               CudaTransport transport)
     : StabilizedSemiImplicit(grid, model, dt, mpi_comm, kind, execution, transport) {
   allocate_history(hist_, un_, n_fields(), snx(), sny(), snz(),
-                   execution == ExecutionKind::Cuda ? FieldResidency::Cuda
-                                                    : FieldResidency::Host);
+                   step_ops()->residency());
 }
 
 void AdamsBashforthMoulton::set_predictor_order(int order) {
@@ -165,10 +164,9 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
   payload.real_slots.reserve(static_cast<std::size_t>(hist_len_) *
                              static_cast<std::size_t>(nf));
 
-#ifdef ALOUETTE_HAVE_GPU
   if (cuda_execution()) {
     Field<double> dev_real("abm_hist_stage_dev", lnx(), lny(), lnz(),
-                           FieldResidency::Cuda);
+                           FieldResidency::Device);
     for (int s = 0; s < hist_len_; ++s) {
       for (int a = 0; a < nf; ++a) {
         inverse(hist_[static_cast<std::size_t>(a)]
@@ -180,19 +178,19 @@ CheckpointHistoryPayload AdamsBashforthMoulton::stage_checkpoint_history() const
         payload.real_slots.back().copy_from(dev_real);
       }
     }
-    Kokkos::DefaultExecutionSpace().fence();
+    step_ops()->fence();
     return payload;
   }
-#endif
 
-  // Copy each spectral slot into scratch before inverse() so FFTW's c2r
-  // executor cannot overwrite live hist_[a][s] on non-reshaped line grids.
+  // Copy each spectral slot into scratch before inverse() to avoid aliasing
+  // live hist_[a][s] during inverse transforms.
   Field<std::complex<double>> spec_scratch(
       "abm_hist_spec_scratch", snx(), sny(), snz(), FieldResidency::Host);
   for (int s = 0; s < hist_len_; ++s) {
     for (int a = 0; a < nf; ++a) {
-      spec_scratch.copy_from(
-          hist_[static_cast<std::size_t>(a)][static_cast<std::size_t>(s)]);
+      step_ops()->copy_spectrum(
+          hist_[static_cast<std::size_t>(a)][static_cast<std::size_t>(s)],
+          spec_scratch);
       payload.real_slots.emplace_back(
           "abm_hist_s" + std::to_string(s) + "_f" + std::to_string(a),
           lnx(), lny(), lnz(), FieldResidency::Host);
@@ -274,19 +272,14 @@ void AdamsBashforthMoulton::stage_checkpoint_history_restore(
 
   std::vector<std::vector<Field<std::complex<double>>>> next_hist(
       static_cast<std::size_t>(nf));
-  const FieldResidency residency =
-      cuda_execution() ? FieldResidency::Cuda : FieldResidency::Host;
+  const FieldResidency residency = step_ops()->residency();
 
-#ifdef ALOUETTE_HAVE_GPU
   std::unique_ptr<Field<double>> dev_real;
-#endif
   core::collective_guard(mpi_comm_, "restore_checkpoint_history staging", [&] {
-#ifdef ALOUETTE_HAVE_GPU
     if (cuda_execution()) {
       dev_real = std::make_unique<Field<double>>(
-          "abm_hist_restore_dev", lnx(), lny(), lnz(), FieldResidency::Cuda);
+          "abm_hist_restore_dev", lnx(), lny(), lnz(), FieldResidency::Device);
     }
-#endif
     for (int a = 0; a < nf; ++a) {
       auto& per_field = next_hist[static_cast<std::size_t>(a)];
       per_field.reserve(static_cast<std::size_t>(payload.hist_len));
@@ -300,7 +293,6 @@ void AdamsBashforthMoulton::stage_checkpoint_history_restore(
     }
   });
 
-#ifdef ALOUETTE_HAVE_GPU
   if (cuda_execution()) {
     for (int s = 0; s < payload.hist_len; ++s) {
       for (int a = 0; a < nf; ++a) {
@@ -315,10 +307,8 @@ void AdamsBashforthMoulton::stage_checkpoint_history_restore(
                          [static_cast<std::size_t>(s)]);
       }
     }
-    Kokkos::DefaultExecutionSpace().fence();
-  } else
-#endif
-  {
+    step_ops()->fence();
+  } else {
     for (int s = 0; s < payload.hist_len; ++s) {
       for (int a = 0; a < nf; ++a) {
         const Field<double>& slot =
@@ -399,11 +389,6 @@ std::size_t AdamsBashforthMoulton::scheme_history_bytes() const {
 
 void AdamsBashforthMoulton::apply_update(double h, double t) {
   const int nf = n_fields();
-  // un_, hist_, uhat_, nhat_ and Lhat_ are all SPECTRAL: outbox extents
-  // (Nx/2+1 along x under r2c; identical to the real extents under c2c).
-  const int nx = snx();
-  const int ny = sny();
-  const int nz = snz();
 
   // A change of step size invalidates EVERY stored sample: the multistep
   // weights assume a constant spacing. Discard the history and ramp back up on
@@ -419,78 +404,22 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     hist_len_ = 0;
   }
 
-#ifdef ALOUETTE_HAVE_GPU
-  if (detail::DeviceStep* cuda = cuda_step()) {
-    (void)cuda;
-    // Device-resident ABM: same order caps, history invalidation, stage-end
-    // source and restart policy as the Host path below. Every operation copies
-    // into pre-allocated spectral Fields; no host vector crosses a kernel.
-    for (int a = 0; a < nf; ++a)
-      detail::DeviceStep::copy_spectrum(uhat_[a], un_[a]);
-
-    for (int a = 0; a < nf; ++a) {
-      const int order = std::min(hist_len_, pred_order_ - 1);
-      detail::DeviceStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
-                                    hist_[a].data(), order + 1, kBeta[order], h);
-    }
-
-    const int cap = kMaxOrder - 1;
-    if (hist_len_ < cap) ++hist_len_;
-    for (int a = 0; a < nf; ++a) {
-      for (int i = hist_len_ - 1; i > 0; --i)
-        detail::DeviceStep::copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
-                                        hist_[a][static_cast<std::size_t>(i)]);
-      detail::DeviceStep::copy_spectrum(nhat_[a], hist_[a][0]);
-    }
-
-    SourceCacheGuard source_cache(corr_steps_ >= 2 && model_->has_source(), this, t + h);
-    for (int it = 0; it < corr_steps_; ++it) {
-      compute_nhat(t + h);
-      const int order = std::min(1 + hist_len_, corr_order_);
-      for (int a = 0; a < nf; ++a) {
-        detail::DeviceStep::abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
-                                      hist_[a].data(), order, kAlpha[order - 1], h);
-      }
-    }
-    return;
-  }
-#endif
+  detail::StepOpsBase* ops = step_ops();
 
   // Keep u^n: the corrector re-applies the update from u^n, not from the
   // predicted value.
   for (int a = 0; a < nf; ++a) {
-    for (int k = 0; k < nz; ++k) {
-      for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
-          un_[a].host(i, j, k) = uhat_[a].host(i, j, k);
-        }
-      }
-    }
+    ops->copy_spectrum(uhat_[a], un_[a]);
   }
 
   // ---- Adams-Bashforth predictor ----------------------------------------
   // Available samples: hist_len_ past values plus the current Nhat. Row k-1 is
   // the ABk rule, so a request for order k is capped at
-  // min(hist_len_, pred_order_ - 1). The old `min(dt_changed ? 0 : hist_len_,
-  // pred_order_)` indexed the table with a term-count and thus ran AB(k+1) for
-  // a request of ABk (audit F03); with the F05 reset above, a spacing change
-  // simply drives hist_len_ to 0, which selects AB1 (row 0).
+  // min(hist_len_, pred_order_ - 1).
   for (int a = 0; a < nf; ++a) {
     const int order = std::min(hist_len_, pred_order_ - 1);
-    const Field<std::complex<double>>& la = Lhat_[a];
-    const Field<std::complex<double>>& na = nhat_[a];
-    const std::vector<Field<std::complex<double>>>& ha = hist_[a];
-    Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-      std::complex<double> num =
-          un_[a].host(ijk.i, ijk.j, ijk.k) +
-          (h * kBeta[order][0]) * na.host(ijk.i, ijk.j, ijk.k);
-      for (int i = 1; i <= order; ++i) {
-        num += (h * kBeta[order][i]) *
-               ha[static_cast<std::size_t>(i - 1)].host(ijk.i, ijk.j, ijk.k);
-      }
-      const double den = 1.0 - h * la.host(ijk.i, ijk.j, ijk.k).real();
-      uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
-    });
+    ops->abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                     hist_[a].data(), order + 1, kBeta[order], h);
   }
 
   // Record Nhat^n for the next step's history, BEFORE any corrector
@@ -502,10 +431,10 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   }
   for (int a = 0; a < nf; ++a) {
     for (int i = hist_len_ - 1; i > 0; --i) {
-      hist_[a][static_cast<std::size_t>(i)].copy_from(
-          hist_[a][static_cast<std::size_t>(i - 1)]);
+      ops->copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
+                         hist_[a][static_cast<std::size_t>(i)]);
     }
-    hist_[a][0].copy_from(nhat_[a]);
+    ops->copy_spectrum(nhat_[a], hist_[a][0]);
   }
 
   // ---- Adams-Moulton corrector (optional) -------------------------------
@@ -525,23 +454,10 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     // hist_[a][1] is Nhat^{n-1}, ...  The AM row of order q uses
     // Nhat^{n+1} (the value just computed) plus the first q-1 history
     // entries.
-    const int order = std::min(1 + hist_len_,
-                               corr_order_);
+    const int order = std::min(1 + hist_len_, corr_order_);
     for (int a = 0; a < nf; ++a) {
-      const Field<std::complex<double>>& la = Lhat_[a];
-      const Field<std::complex<double>>& nnew = nhat_[a];
-      const std::vector<Field<std::complex<double>>>& ha = hist_[a];
-      Runtime::for_each_3d(nx, ny, nz, [&](Index3D ijk) {
-        std::complex<double> num =
-            un_[a].host(ijk.i, ijk.j, ijk.k) +
-            (h * kAlpha[order - 1][0]) * nnew.host(ijk.i, ijk.j, ijk.k);
-        for (int i = 1; i < order; ++i) {
-          num += (h * kAlpha[order - 1][i]) *
-                 ha[static_cast<std::size_t>(i - 1)].host(ijk.i, ijk.j, ijk.k);
-        }
-        const double den = 1.0 - h * la.host(ijk.i, ijk.j, ijk.k).real();
-        uhat_[a].host(ijk.i, ijk.j, ijk.k) = num / den;
-      });
+      ops->abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
+                       hist_[a].data(), order, kAlpha[order - 1], h);
     }
   }
 }

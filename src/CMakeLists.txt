@@ -13,9 +13,11 @@ add_library(alouette_core
   core/SpectralGrid.cxx
   core/Anderson.cxx
   core/FlexibleGmres.cxx
+  core/DeviceFlexibleGmres.cxx
   core/CellSupport.cxx
   core/Collective.cxx
   core/BoundaryGrid.cxx
+  core/DevicePhysicalRows.cxx
   core/SlabHalo2D.cxx
   core/FVOperator2D.cxx
   core/ConjugateGradient.cxx
@@ -43,7 +45,8 @@ add_library(alouette_core
   time/BoundaryPoreLaggedStep.cxx
   time/BoundaryPoreInitialization.cxx
   time/JointPoreOperator.cxx
-  time/BoundaryPoreJointStep.cxx
+  time/DeviceJointPoreOperator.cxx
+  time/DeviceBoundaryPore.cxx
   time/StabilizedSemiImplicit.cxx
   time/DeviceStep.cxx
   time/WorkloadReport.cxx
@@ -132,7 +135,9 @@ endif()
 # PDE service -- -div(k grad T) = S with boundary data -- and is NOT the M4
 # homogenization module: no unit loads, no effective properties, no
 # source-free cell problem. The CUDA companions are registered only below.
-target_sources(alouette_core PRIVATE thermal/BoundaryConduction.cxx)
+target_sources(alouette_core PRIVATE thermal/BoundaryConduction.cxx
+                                       thermal/DeviceBoundaryStencil.cxx
+                                       thermal/DeviceBoundaryConduction.cxx)
 
 # The MFront/MGIS constitutive interface (M5 D10): materials/ compiles into
 # alouette_core ONLY under ALOUETTE_WITH_MGIS=ON. The glob means the sources
@@ -167,14 +172,6 @@ if(ALOUETTE_KOKKOS_HAS_CUDA)
 endif()
 
 if(ALOUETTE_HAVE_GPU)
-  target_sources(alouette_core PRIVATE core/DeviceFlexibleGmres.cxx
-                                       core/DevicePhysicalRows.cxx
-                                       models/FissionGasDevice.cxx
-                                       models/PoreMigrationDevice.cxx
-                                       time/DeviceJointPoreOperator.cxx
-                                       time/DeviceBoundaryPore.cxx
-                                       thermal/DeviceBoundaryStencil.cxx
-                                       thermal/DeviceBoundaryConduction.cxx)
   target_compile_definitions(alouette_core PUBLIC ALOUETTE_HAVE_GPU=1)
   if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
     target_compile_definitions(alouette_core PRIVATE ALOUETTE_GPU_BACKEND_CUDA=1)

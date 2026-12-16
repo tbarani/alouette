@@ -198,14 +198,22 @@ mk_standard_case() {
 JSON
 }
 
-# 1. An unsupported SymPy node must be refused by --check exactly as the
-#    emitter refuses it: the bulk density renders `asin` verbatim.
+# 1. A disallowed function is refused by the safe AST parser at both
+#    validation and emission, and an unsupported SymPy node produced by
+#    differentiation (`sign` from `Abs(phi)`) is refused by `to_c` at both.
 mk_standard_case "$tmp/std_asin.json" "" '"phi"' "asin(phi)" \
                  '{"phi": "kappa"}' '{"phi": "M"}'
+expect_refusal "a disallowed function is refused at validation" \
+               "$tmp/std_asin.json" "Disallowed function 'asin'"
+expect_emission_refusal "a disallowed function is refused at emission" \
+                        "$tmp/std_asin.json" "Disallowed function 'asin'"
+
+mk_standard_case "$tmp/std_sign.json" "" '"phi"' "Abs(phi)" \
+                 '{"phi": "kappa"}' '{"phi": "M"}'
 expect_refusal "an unsupported expression node is refused at validation" \
-               "$tmp/std_asin.json" "unsupported expression node"
+               "$tmp/std_sign.json" "unsupported expression node"
 expect_emission_refusal "an unsupported expression node is refused at emission" \
-                        "$tmp/std_asin.json" "unsupported expression node"
+                        "$tmp/std_sign.json" "unsupported expression node"
 
 # 2. A negative kappa or mobility turns the implicit linear symbol into an
 #    anti-diffusion. Both are named in the one refusal.
@@ -268,6 +276,93 @@ expect_refusal "a boolean coefficient is refused at validation" \
                "$tmp/std_bool_coeff.json" "must be numeric, not bool"
 expect_emission_refusal "a boolean coefficient is refused at emission" \
                         "$tmp/std_bool_coeff.json" "must be numeric, not bool"
+
+# 7. Unsafe Python expressions must be refused by the AST allowlist parser in
+#    every expression slot (`helmholtz`, `grand_potential.phases.*.f`,
+#    `grand_potential.interpolation.*`, `grand_potential.mobility`, `source`).
+mk_standard_case "$tmp/unsafe_helm_import.json" "" '"phi"' \
+                 "__import__('os').system('echo pwn')" \
+                 '{"phi": "kappa"}' '{"phi": "M"}'
+expect_refusal "unsafe __import__ call in helmholtz is refused at validation" \
+               "$tmp/unsafe_helm_import.json" "Only direct function calls by name are allowed"
+expect_emission_refusal "unsafe __import__ call in helmholtz is refused at emission" \
+                        "$tmp/unsafe_helm_import.json" "Only direct function calls by name are allowed"
+
+mk_standard_case "$tmp/unsafe_helm_attr.json" "" '"phi"' "phi.__class__" \
+                 '{"phi": "kappa"}' '{"phi": "M"}'
+expect_refusal "unsafe attribute access in helmholtz is refused at validation" \
+               "$tmp/unsafe_helm_attr.json" "Unsupported AST node 'Attribute'"
+expect_emission_refusal "unsafe attribute access in helmholtz is refused at emission" \
+                        "$tmp/unsafe_helm_attr.json" "Unsupported AST node 'Attribute'"
+
+mk_standard_case "$tmp/unsafe_helm_lambda.json" "" '"phi"' \
+                 "(lambda x: x)(phi)" \
+                 '{"phi": "kappa"}' '{"phi": "M"}'
+expect_refusal "unsafe lambda call in helmholtz is refused at validation" \
+               "$tmp/unsafe_helm_lambda.json" "Only direct function calls by name are allowed"
+expect_emission_refusal "unsafe lambda call in helmholtz is refused at emission" \
+                        "$tmp/unsafe_helm_lambda.json" "Only direct function calls by name are allowed"
+
+mk_case "$tmp/unsafe_gp_phase.json" "__import__('os').system('echo pwn')" \
+        "(c - cb)**2 / (2*chi)" "$H3" "$H3B"
+expect_refusal "unsafe expression in grand_potential.phases.*.f is refused at validation" \
+               "$tmp/unsafe_gp_phase.json" "Only direct function calls by name are allowed"
+expect_emission_refusal "unsafe expression in grand_potential.phases.*.f is refused at emission" \
+                        "$tmp/unsafe_gp_phase.json" "Only direct function calls by name are allowed"
+
+mk_case "$tmp/unsafe_gp_interp.json" "(c - ca)**2 / (2*chi)" \
+        "(c - cb)**2 / (2*chi)" "phi.__class__" "$H3B"
+expect_refusal "unsafe expression in grand_potential.interpolation.* is refused at validation" \
+               "$tmp/unsafe_gp_interp.json" "Unsupported AST node 'Attribute'"
+expect_emission_refusal "unsafe expression in grand_potential.interpolation.* is refused at emission" \
+                        "$tmp/unsafe_gp_interp.json" "Unsupported AST node 'Attribute'"
+
+mk_case "$tmp/unsafe_gp_mob.json" "(c - ca)**2 / (2*chi)" \
+        "(c - cb)**2 / (2*chi)" "$H3" "$H3B" "(lambda x: x)(phi)"
+expect_refusal "unsafe expression in grand_potential.mobility is refused at validation" \
+               "$tmp/unsafe_gp_mob.json" "Only direct function calls by name are allowed"
+expect_emission_refusal "unsafe expression in grand_potential.mobility is refused at emission" \
+                        "$tmp/unsafe_gp_mob.json" "Only direct function calls by name are allowed"
+
+cat > "$tmp/unsafe_gp_barrier.json" <<JSON
+{
+  "name": "probe",
+  "nonconserved": ["phi", "mu"],
+  "conserved": [],
+  "parameters": {"chi": 0.5, "ca": 0.2, "cb": 0.8},
+  "helmholtz": "phi.__class__",
+  "grand_potential": {
+    "composition_field": "mu",
+    "phases": {
+      "alpha": {"f": "(c - ca)**2 / (2*chi)"},
+      "beta": {"f": "(c - cb)**2 / (2*chi)"}
+    },
+    "interpolation": {"alpha": "$H3", "beta": "$H3B"},
+    "mobility": "1.0"
+  }
+}
+JSON
+expect_refusal "unsafe expression in grand_potential barrier is refused at validation" \
+               "$tmp/unsafe_gp_barrier.json" "Unsupported AST node 'Attribute'"
+expect_emission_refusal "unsafe expression in grand_potential barrier is refused at emission" \
+                        "$tmp/unsafe_gp_barrier.json" "Unsupported AST node 'Attribute'"
+
+cat > "$tmp/unsafe_source.json" <<JSON
+{
+  "name": "probe_standard",
+  "nonconserved": [],
+  "conserved": ["phi"],
+  "parameters": {"kappa": 1.0, "M": 1.0, "S": 2.0},
+  "helmholtz": "(phi**2 - 1)**2 / 4",
+  "gradient_coeff": {"phi": "kappa"},
+  "mobility": {"phi": "M"},
+  "source": {"phi": "__import__('os').system('echo pwn')"}
+}
+JSON
+expect_refusal "unsafe expression in source is refused at validation" \
+               "$tmp/unsafe_source.json" "Only direct function calls by name are allowed"
+expect_emission_refusal "unsafe expression in source is refused at emission" \
+                        "$tmp/unsafe_source.json" "Only direct function calls by name are allowed"
 
 echo
 if [ "$fails" -ne 0 ]; then

@@ -10,9 +10,7 @@
 #include "alouette/core/Collective.h"
 #include "../core/MpiComm.h"
 #include "alouette/time/BoundaryPoreSolver.h"
-#ifdef ALOUETTE_HAVE_GPU
 #include "DeviceBoundaryPore.h"
-#endif
 
 #include <cmath>
 #include <mpi.h>
@@ -103,51 +101,11 @@ std::optional<BoundaryPoreInitialHeat> initialize_boundary_pore(
     solver.set_initial_state(phi, temperature, potential);
     return std::nullopt;
   }
-#ifdef ALOUETTE_HAVE_GPU
-  if (solver.cuda_) {
-    BoundaryPoreState seed(grid);
-    seed.phi = std::move(phi);
-    seed.temperature = std::move(temperature);
-    seed.psi = std::move(potential);
-    return solver.cuda_->prepare(solver, &seed, observe);
-  }
-#endif
-
-  // The demonstration retains the analytic temperature as T_b. No phase
-  // solve or physical step is performed.
-  auto& heat = solver.joint_heat();
-  Field<double> conductivity("prepare_k", grid.nx(), grid.local_ny());
-  Field<double> zero("prepare_zero", grid.nx(), grid.local_ny());
-  for (std::size_t c = 0; c < phi.size(); ++c) {
-    conductivity.host_data()[c] = model.conductivity(phi.host_data()[c]);
-    zero.host_data()[c] = 0.0;
-  }
-  heat.set_conductivity(conductivity);
-  heat.set_source(zero);
-  heat.solve(step.max_iter, step.rtol, step.atol);
-  const auto& heated = heat.temperature();
-  core::collective_guard(grid.communicator(), "prepared pore temperature", [&] {
-    for (std::size_t c = 0; c < heated.size(); ++c) {
-      const double t = heated.host_data()[c];
-      if (!std::isfinite(t) || t <= 0.0)
-        throw std::runtime_error("steady heat temperature must be positive and finite");
-    }
-  });
-  emit("after_steady_heat", heated);
-  for (std::size_t c = 0; c < potential.size(); ++c)
-    potential.host_data()[c] = model.psi_eq(heated.host_data()[c]);
-  emit("after_potential_update", heated);
-  const BoundaryPoreInitialHeat report{heat.iterations(), heat.residual(),
-                                      heat.boundary_heat_out(0), heat.boundary_heat_out(1)};
-  BoundaryPoreState state(grid);
-  state.phi = phi;
-  state.temperature = heated;
-  state.psi = potential;
-  state.phi_history = phi;
-  state.temperature_history = temperature;
-  state.psi_history = potential;
-  solver.restore_state(state);
-  return report;
+  BoundaryPoreState seed(grid);
+  seed.phi = std::move(phi);
+  seed.temperature = std::move(temperature);
+  seed.psi = std::move(potential);
+  return solver.joint_driver_->prepare(solver, &seed, observe);
 }
 
 }  // namespace alouette::time

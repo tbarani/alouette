@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file DeviceBoundaryStencil.cxx
- * \brief CUDA harmonic-face stencil and non-wrapping row exchange.
+ * \brief Portable Kokkos Host/Device harmonic-face stencil and non-wrapping row exchange.
  * \author Tommaso Barani
  */
 #include "DeviceBoundaryStencil.h"
@@ -13,29 +13,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <mpi.h>
 #include <stdexcept>
 
 namespace alouette::detail {
 namespace {
-using Range = RangePolicy<DeviceExec>;
 
 KOKKOS_INLINE_FUNCTION double harmonic(double a, double b) {
   return 2.0 * a * b / (a + b);
 }
 
-bool positive_conductivity(const ConstRealView<DeviceExec>& k) {
+template <class Exec>
+bool positive_conductivity(const ConstRealView<Exec>& k) {
+  if (k.extent(0) == 0) return true;
   std::size_t bad = 0;
-  Kokkos::parallel_reduce("boundary check conductivity", Range(0, k.extent(0)),
+  const Exec exec;
+  Kokkos::parallel_reduce("boundary check conductivity",
+      RangePolicy<Exec>(exec, 0, k.extent(0)),
       KOKKOS_LAMBDA(std::size_t i, std::size_t& count) {
         if (!Kokkos::isfinite(k(i)) || k(i) <= 0.0) ++count;
       }, bad);
   return bad == 0;
 }
 
+template <class Exec>
 struct StencilAction {
-  ConstRealView<DeviceExec> u, k, kh, uh;
-  RealView<DeviceExec> out;
+  ConstRealView<Exec> u, k, kh, uh;
+  RealView<Exec> out;
   int nx, ny, gy0, gy;
   double ax, ay;
   bool xd, yd, diag;
@@ -61,19 +66,52 @@ struct StencilAction {
     out(c) = acc;
   }
 };
+
+template <class Exec>
+void rhs_impl(const Exec& exec, ConstRealView<Exec> s, ConstRealView<Exec> k,
+              RealView<Exec> out, thermal::BoundaryData faces,
+              int nx, int gy0, int gy, double ax, double ay, std::size_t n) {
+  if (n == 0 || nx == 0) return;
+  const bool xd = faces.x_faces == thermal::FaceKind::Dirichlet;
+  const bool yd = faces.y_faces == thermal::FaceKind::Dirichlet;
+  Kokkos::parallel_for("boundary face forcing", RangePolicy<Exec>(exec, 0, n),
+      KOKKOS_LAMBDA(std::size_t c) {
+        const int i = static_cast<int>(c % nx), j = gy0 + static_cast<int>(c / nx);
+        double acc = s(c);
+        if (xd && i == 0) acc += 2.0 * k(c) * faces.left * ax;
+        if (xd && i + 1 == nx) acc += 2.0 * k(c) * faces.right * ax;
+        if (yd && j == 0) acc += 2.0 * k(c) * faces.bottom * ay;
+        if (yd && j + 1 == gy) acc += 2.0 * k(c) * faces.top * ay;
+        out(c) = acc;
+      });
+}
+
+template <class Exec>
+void lift_impl(const Exec& exec, RealView<Exec> dst,
+               int nx, int ny, int y0, bool xd,
+               double low, double high, std::size_t n) {
+  if (n == 0 || nx == 0 || ny == 0) return;
+  Kokkos::parallel_for("boundary linear lift", RangePolicy<Exec>(exec, 0, n),
+      KOKKOS_LAMBDA(std::size_t c) {
+        const double t = xd ? (static_cast<double>(c % nx) + 0.5) / nx
+                            : (static_cast<double>(y0 + c / nx) + 0.5) / ny;
+        dst(c) = low + (high - low) * t;
+      });
+}
 }  // namespace
 
-DeviceBoundaryStencil::DeviceBoundaryStencil(const core::BoundaryGrid& grid,
-                                         const thermal::BoundaryData& faces,
-                                         const Field<double>& conductivity,
-                                         DeviceTransport transport)
+template <class Exec>
+BoundaryStencil<Exec>::BoundaryStencil(const core::BoundaryGrid& grid,
+                                       const thermal::BoundaryData& faces,
+                                       const Field<double>& conductivity,
+                                       DeviceTransport transport)
     : grid_(grid), faces_(faces),
       conductivity_("boundary conductivity", grid.nx(), grid.local_ny(), 1,
-                    FieldResidency::Cuda),
+                    is_device_exec_v<Exec> ? FieldResidency::Device : FieldResidency::Host),
       k_halos_("boundary coefficient halos", 2 * std::size_t(grid.nx())),
       u_halos_("boundary iterate halos", 2 * std::size_t(grid.nx())),
       rows_(grid, 1, transport) {
-  core::collective_guard(grid_.communicator(), "CUDA boundary faces", [&] {
+  core::collective_guard(grid_.communicator(), "boundary faces", [&] {
     const auto supported = [](thermal::FaceKind kind) {
       return kind == thermal::FaceKind::Dirichlet || kind == thermal::FaceKind::Insulated;
     };
@@ -97,30 +135,33 @@ DeviceBoundaryStencil::DeviceBoundaryStencil(const core::BoundaryGrid& grid,
     MPI_Allreduce(packed, reduced, 12, MPI_DOUBLE, MPI_MIN, comm);
     for (int k = 0; k < 6; ++k) {
       if (reduced[k] != -reduced[k + 6])
-        throw std::invalid_argument("DeviceBoundaryStencil: boundary faces differ across ranks");
+        throw std::invalid_argument("BoundaryStencil: boundary faces differ across ranks");
     }
   }
   set_conductivity(conductivity);
 }
 
-void DeviceBoundaryStencil::set_conductivity(const Field<double>& conductivity) {
-  core::collective_guard(grid_.communicator(), "CUDA boundary conductivity", [&] {
+template <class Exec>
+void BoundaryStencil<Exec>::set_conductivity(const Field<double>& conductivity) {
+  core::collective_guard(grid_.communicator(), "boundary conductivity", [&] {
     check(conductivity);
-    if (!positive_conductivity(FieldAccess::view<DeviceExec>(conductivity, true)))
+    if (!positive_conductivity<Exec>(FieldAccess::view<Exec>(conductivity, true)))
       throw std::invalid_argument("conductivity must be finite and positive");
   });
   conductivity_.copy_from(conductivity);
-  rows_.exchange({{FieldAccess::view<DeviceExec>(conductivity_, true), 0, k_halos_}});
+  rows_.exchange({{FieldAccess::view<Exec>(conductivity_, true), 0, k_halos_}});
 }
 
-void DeviceBoundaryStencil::check(const Field<double>& field) const {
-  FieldAccess::check<DeviceExec>(field);
+template <class Exec>
+void BoundaryStencil<Exec>::check(const Field<double>& field) const {
+  FieldAccess::check<Exec>(field);
   if (field.shape3() != conductivity_.shape3())
-    throw std::invalid_argument("CUDA boundary stencil: wrong local slab shape");
+    throw std::invalid_argument("boundary stencil: wrong local slab shape");
 }
 
-void DeviceBoundaryStencil::apply(const Field<double>& input, Field<double>& output) {
-  core::collective_guard(grid_.communicator(), "CUDA boundary apply", [&] {
+template <class Exec>
+void BoundaryStencil<Exec>::apply(const Field<double>& input, Field<double>& output) {
+  core::collective_guard(grid_.communicator(), "boundary apply", [&] {
     check(input);
     check(output);
     if (&input == &output) throw std::invalid_argument("operator cannot apply in place");
@@ -128,74 +169,81 @@ void DeviceBoundaryStencil::apply(const Field<double>& input, Field<double>& out
   apply_unchecked(input, output);
 }
 
-void DeviceBoundaryStencil::apply_unchecked(const Field<double>& input, Field<double>& output) {
-  rows_.exchange({{FieldAccess::view<DeviceExec>(input, true), 0, u_halos_}});
+template <class Exec>
+void BoundaryStencil<Exec>::apply_unchecked(const Field<double>& input, Field<double>& output) {
+  rows_.exchange({{FieldAccess::view<Exec>(input, true), 0, u_halos_}});
   evaluate(&input, output);
 }
 
-void DeviceBoundaryStencil::diagonal(Field<double>& output) const {
+template <class Exec>
+void BoundaryStencil<Exec>::diagonal(Field<double>& output) const {
   check(output);
   evaluate(nullptr, output);
 }
 
-void DeviceBoundaryStencil::evaluate(const Field<double>* input, Field<double>& output) const {
+template <class Exec>
+void BoundaryStencil<Exec>::evaluate(const Field<double>* input, Field<double>& output) const {
+  const std::size_t n = output.size();
+  const int nx = grid_.nx();
+  if (n == 0 || nx == 0) {
+    FieldAccess::mark_written<Exec>(output);
+    return;
+  }
   const bool diag = input == nullptr;
-  const ConstRealView<DeviceExec> u = diag ? View{} : FieldAccess::view<DeviceExec>(*input, true);
-  const ConstRealView<DeviceExec> k = FieldAccess::view<DeviceExec>(conductivity_, true);
-  const ConstRealView<DeviceExec> kh = k_halos_, uh = u_halos_;
-  const auto out = FieldAccess::view<DeviceExec>(output, false);
-  const int nx = grid_.nx(), ny = grid_.local_ny(), gy0 = grid_.local_y0(), gy = grid_.ny();
+  const ConstRealView<Exec> u = diag ? View{} : FieldAccess::view<Exec>(*input, true);
+  const ConstRealView<Exec> k = FieldAccess::view<Exec>(conductivity_, true);
+  const ConstRealView<Exec> kh = k_halos_, uh = u_halos_;
+  const auto out = FieldAccess::view<Exec>(output, false);
+  const int ny = grid_.local_ny(), gy0 = grid_.local_y0(), gy = grid_.ny();
   const double ax = 1.0 / (grid_.hx() * grid_.hx());
   const double ay = 1.0 / (grid_.hy() * grid_.hy());
   const bool xd = faces_.x_faces == thermal::FaceKind::Dirichlet;
   const bool yd = faces_.y_faces == thermal::FaceKind::Dirichlet;
-  const DeviceExec exec;
-  Kokkos::parallel_for("boundary homogeneous stencil", Range(exec, 0, output.size()),
-                       StencilAction{u, k, kh, uh, out, nx, ny, gy0, gy, ax, ay, xd, yd, diag});
-  FieldAccess::mark_written<DeviceExec>(output);
+  const Exec exec;
+  Kokkos::parallel_for("boundary homogeneous stencil", RangePolicy<Exec>(exec, 0, n),
+                       StencilAction<Exec>{u, k, kh, uh, out, nx, ny, gy0, gy, ax, ay, xd, yd, diag});
+  FieldAccess::mark_written<Exec>(output);
 }
 
-void DeviceBoundaryStencil::rhs(const Field<double>& source, Field<double>& output) const {
+template <class Exec>
+void BoundaryStencil<Exec>::rhs(const Field<double>& source, Field<double>& output) const {
   check(source);
   check(output);
-  if (&source == &output) throw std::invalid_argument("CUDA boundary RHS requires distinct buffers");
-  const ConstRealView<DeviceExec> s = FieldAccess::view<DeviceExec>(source, true);
-  const ConstRealView<DeviceExec> k = FieldAccess::view<DeviceExec>(conductivity_, true);
-  const auto out = FieldAccess::view<DeviceExec>(output, false);
-  const auto faces = faces_;
-  const bool xd = faces.x_faces == thermal::FaceKind::Dirichlet;
-  const bool yd = faces.y_faces == thermal::FaceKind::Dirichlet;
-  const int nx = grid_.nx(), gy0 = grid_.local_y0(), gy = grid_.ny();
-  const double ax = 1.0 / (grid_.hx() * grid_.hx());
-  const double ay = 1.0 / (grid_.hy() * grid_.hy());
-  const DeviceExec exec;
-  Kokkos::parallel_for("boundary face forcing", Range(exec, 0, output.size()),
-      KOKKOS_LAMBDA(std::size_t c) {
-        const int i = static_cast<int>(c % nx), j = gy0 + static_cast<int>(c / nx);
-        double acc = s(c);
-        if (xd && i == 0) acc += 2.0 * k(c) * faces.left * ax;
-        if (xd && i + 1 == nx) acc += 2.0 * k(c) * faces.right * ax;
-        if (yd && j == 0) acc += 2.0 * k(c) * faces.bottom * ay;
-        if (yd && j + 1 == gy) acc += 2.0 * k(c) * faces.top * ay;
-        out(c) = acc;
-      });
-  FieldAccess::mark_written<DeviceExec>(output);
+  if (&source == &output) throw std::invalid_argument("boundary RHS requires distinct buffers");
+  const std::size_t n = output.size();
+  const int nx = grid_.nx();
+  if (n > 0 && nx > 0) {
+    const ConstRealView<Exec> s = FieldAccess::view<Exec>(source, true);
+    const ConstRealView<Exec> k = FieldAccess::view<Exec>(conductivity_, true);
+    const auto out = FieldAccess::view<Exec>(output, false);
+    const int gy0 = grid_.local_y0(), gy = grid_.ny();
+    const double ax = 1.0 / (grid_.hx() * grid_.hx());
+    const double ay = 1.0 / (grid_.hy() * grid_.hy());
+    const Exec exec;
+    rhs_impl<Exec>(exec, s, k, out, faces_, nx, gy0, gy, ax, ay, n);
+  }
+  FieldAccess::mark_written<Exec>(output);
 }
 
-void DeviceBoundaryStencil::lift(Field<double>& output) const {
+template <class Exec>
+void BoundaryStencil<Exec>::lift(Field<double>& output) const {
   check(output);
-  const auto dst = FieldAccess::view<DeviceExec>(output, false);
+  const std::size_t n = output.size();
   const int nx = grid_.nx(), ny = grid_.ny(), y0 = grid_.local_y0();
-  const bool xd = faces_.x_faces == thermal::FaceKind::Dirichlet;
-  const double low = xd ? faces_.left : faces_.bottom;
-  const double high = xd ? faces_.right : faces_.top;
-  const DeviceExec exec;
-  Kokkos::parallel_for("boundary linear lift", Range(exec, 0, output.size()),
-      KOKKOS_LAMBDA(std::size_t c) {
-        const double t = xd ? (static_cast<double>(c % nx) + 0.5) / nx
-                            : (static_cast<double>(y0 + c / nx) + 0.5) / ny;
-        dst(c) = low + (high - low) * t;
-      });
-  FieldAccess::mark_written<DeviceExec>(output);
+  if (n > 0 && nx > 0 && ny > 0) {
+    const auto dst = FieldAccess::view<Exec>(output, false);
+    const bool xd = faces_.x_faces == thermal::FaceKind::Dirichlet;
+    const double low = xd ? faces_.left : faces_.bottom;
+    const double high = xd ? faces_.right : faces_.top;
+    const Exec exec;
+    lift_impl<Exec>(exec, dst, nx, ny, y0, xd, low, high, n);
+  }
+  FieldAccess::mark_written<Exec>(output);
 }
+
+template class BoundaryStencil<HostExec>;
+#ifdef ALOUETTE_HAVE_GPU
+template class BoundaryStencil<DeviceExec>;
+#endif
+
 }  // namespace alouette::detail
