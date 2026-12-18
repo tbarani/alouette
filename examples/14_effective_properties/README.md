@@ -26,8 +26,7 @@ Host stays the default. CUDA covers CH evolution, geometry, mapping and
 both thermal loads. The example uploads its deterministic initial
 conditions and stages VTK/HDF5 data as needed, but does not stage between
 mapping and the cell. `--cuda-allow-shared` is for MPI correctness checks
-with ranks sharing one GPU; it is not a scaling recommendation. See the
-[G11 qualification](../../docs/evidence/gpu_2026-11-18/G11_PROGRESS.md).
+with ranks sharing one GPU; it is not a scaling recommendation. See the G11 section of [the GPU design](../../docs/DESIGN_M7_GPU.md).
 
 ## The physics
 

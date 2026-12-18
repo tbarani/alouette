@@ -38,7 +38,7 @@ $\kappa = M = 1$, $S = 4$):
 
 `S` damps the explicit nonlinear term. It is a **heuristic, not a stability
 switch**: it *weakens* the implicit linear damping as it grows, so "more `S`" is
-not "safer" (`docs/DEVELOPMENT_PLAN.md` §5). The measured minimum for this model
+not "safer". The measured minimum for this model
 is `S = 0.10`; the declaration's `4.0` sits comfortably above it.
 
 ## The seven steps in `grain_growth.cxx`

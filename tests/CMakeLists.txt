@@ -895,7 +895,7 @@ set_tests_properties(m3.transport_conservation PROPERTIES TIMEOUT 300)
 # sqrt(2 kappa W)/6 = 1/3, mass conservation, and the relaxation direction.
 # OPEN FINDING O9 -- the local-equilibrium property (mu uniform at mu*) FAILS and
 # is RECORDED rather than asserted, so the finding is visible in every run
-# without a permanently red suite. See docs/M3_CONFORMANCE_AUDIT.md.
+# without a permanently red suite.
 add_executable(test_m3_interface test_m3_interface.cxx)
 target_link_libraries(test_m3_interface PRIVATE alouette_core)
 add_dependencies(test_m3_interface alouette_core)
@@ -1240,7 +1240,7 @@ endif()
 # --- Stefan validation, case 1 ----------------------------------------------
 # The first PHYSICAL validation of the coupled model: a 1D one-phase Stefan
 # problem against the similarity solution, with the five diagnostics and the
-# failure partition pre-registered in docs/M3_CONFORMANCE_AUDIT.md section 5.
+# failure partition pre-registered in tests/test_stefan.cxx.
 # Serial on purpose: the grid is Ny = 1, so the 2D rank ceiling is 1.
 alouette_add_pf_target(test_stefan)
 add_test(NAME stefan.validation COMMAND test_stefan)
@@ -1536,7 +1536,7 @@ if(ALOUETTE_HAS_PYTHON)
   endif()
 
   # examples.python_smoke: a ROT ALARM for the Python mirrors of the C++
-  # examples (docs/HANDOVER_M8.md section 11). The C++ examples cannot rot
+  # examples. The C++ examples cannot rot
   # against the library because they are build targets; the Python mirrors
   # have no build step, so this runs every examples/*/*.py with a tiny
   # step override and checks EXIT CODES only. Not a physics gate.

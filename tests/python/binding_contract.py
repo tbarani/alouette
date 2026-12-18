@@ -55,7 +55,7 @@ ThermalPhaseField surface, then dropping EVERY live object and the final
 finalize) must run last. unittest's alphabetical method ordering cannot
 express either, so this is an ordered program with a check() helper that
 prints one `ok`/`FAIL` verdict per line; the summary is the last line and a
-non-zero exit status is the verdict (docs/HANDOVER_M8.md sec 5 check 1).
+non-zero exit status is the verdict.
 
 ORDERING NOTE (the work order's): groups 12 (refusal), 13 and 14 all run
 BEFORE the final finalize(), so the whole check needs exactly one

@@ -90,7 +90,7 @@ static int run() {
     // REPLICATED transform (a full-size field on every rank), which is correct
     // but not decomposed. The identity under test is algebraic and
     // rank-independent, so nothing is lost at np = 1; a decomposed version is
-    // tracked in docs/M3_CONFORMANCE_AUDIT.md.
+    // tracked as a known limitation of this test.
     std::printf("SKIPPED: m3.energy_derivatives is written for a single rank "
                 "(np = %d); the identity it checks is algebraic and "
                 "rank-independent.\n",

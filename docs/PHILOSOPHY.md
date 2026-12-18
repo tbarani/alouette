@@ -3,7 +3,7 @@
 **Audience:** anyone changing the code. These are the invariants that the
 history below shows are load-bearing. **Status:** live. Companion:
 `IMPLEMENTATION.md` (the how), `AGENTS.md` (the measured facts and enforced
-patterns), `DEVELOPMENT_PLAN.md` (the contract).
+patterns).
 
 ---
 
@@ -44,9 +44,9 @@ functionals; check the leading sign of every derivative you write down.
 - MPI code uses global reductions for every inner product and norm; anything
   collective is called on all ranks, including idle ones.
 
-## 5. The plan is the contract; deviations are recorded, not silent
+## 5. The contract binds; deviations are recorded, not silent
 
-`DEVELOPMENT_PLAN.md` is the implementation contract. Design notes
+The milestone contract (archived in the private pre-split tree) is the implementation contract of record. Design notes
 (`docs/DESIGN_*.md`) are approved before code and carry the executed outcome in
 their §10, including the refuted predictions and the review catches. Never
 claim an unrun check (such as ≥1024 ranks or multi-GPU scaling) or mark untested surface as passed; record
@@ -79,7 +79,7 @@ declare bare "GPL". If the license ever changes to permissive, switch heFFTe to
 
 ## 9. The standing operational rules
 
-- Commit as `tbarani <tommaso.barani@cea.fr>` (repo-local git config is set).
+- Commit with the repo-local git identity (already configured).
 - alouette side: ask before pushing. SLOTH side: NEVER push, local commits
   only, ever.
 - One spack env per shell: the native env and the coupling env must never be

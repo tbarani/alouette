@@ -2,7 +2,7 @@
 
 **Status:** implemented and checked (2026-11-09), oracle-reviewed (APPROVE WITH CHANGES, folded in as §11), verificator PASS on all lanes (ver-1 lane A, ver-2 lanes B/C, ver-3 the default flip). **r2c is the default since 2026-11-09**; c2c is one flag away (`--fft c2c` / `fft="c2c"` / trailing `FftKind::C2C`). §10 records the executed outcome, the measurements and the flip verdict.
 **Author:** Tommaso Barani.
-**Contract:** `DEVELOPMENT_PLAN.md:218` ("Spectral: Hermitian r2c, `Nx/2+1` fastest; never double the Nyquist column") and `AGENTS.md`'s FFT gotchas ("the plan's r2c target (`Nx/2+1` columns) is not implemented; when it lands, do not double the Nyquist column").
+**Contract:** "Spectral: Hermitian r2c, `Nx/2+1` fastest; never double the Nyquist column" (milestone contract, archived in the private pre-split tree); see also `AGENTS.md`'s FFT gotchas.
 **References:** heFFTe v2.4.1 tag `6e16996` (`include/heffte_fft3d_r2c.h`, `include/heffte_geometry.h`, `src/heffte_plan_logic.cpp`), measured against the installed spack view; FFTW r2c semantics (fftw.org, "The 1d Real-data DFT"); heFFTe GitHub issues #88/#89 (open, FFTW r2c per-call allocation), #50-#52 (fixed in 2.4.1).
 
 ---

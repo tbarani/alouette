@@ -1,10 +1,10 @@
 # M3 design note: grand-potential, and the `Model` / schema extension it needs
 
 **Status:** approved. See §7 for the five decisions and their consequences. M3 is
-unblocked; the unmatched-susceptibility case is now the named milestone M3b in
-`DEVELOPMENT_PLAN.md`.
+unblocked; the unmatched-susceptibility case is now the named milestone M3b
+(recorded in the private pre-split archive).
 **Author:** Tommaso Barani.
-**Contract:** `DEVELOPMENT_PLAN.md` §M3. This note does not change the contract; it proposes
+**Contract:** milestone M3 (contract archived in the private pre-split tree). This note does not change the contract; it proposes
 how to satisfy it.
 **References:** KKS 1999, Plapp 2011, Aagesen et al. 2018 (see §1).
 
@@ -353,7 +353,7 @@ single-composition (WBM-style) variant as a *deliberately wrong* model and requi
 **fail** δ-independence. Without it, a broken KKS that also happens to be δ-insensitive
 passes everything else silently. Same shape as the CH `S=0` negative control.
 
-**Layer E: Ω is the trap, and the contract is already right.** `DEVELOPMENT_PLAN.md` says
+**Layer E: Ω is the trap, and the contract is already right.** The milestone contract says
 "Ω explicitly **not** required to decrease (document, don't check on it)". There is a 2024
 paper, *Nonequilibrium thermodynamic foundation of the grand-potential phase field model*
 (arXiv:2409.18864), arguing exactly this: the Helmholtz free energy (or the
@@ -364,7 +364,7 @@ print both and check only on `F`.
 ## 7. Decisions taken
 
 All five were approved as recommended. Recorded here and, where they bind the contract, in
-`DEVELOPMENT_PLAN.md`.
+the private pre-split archive.
 
 | # | Decision | Consequence |
 |---|---|---|

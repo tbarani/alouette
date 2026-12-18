@@ -116,5 +116,5 @@ value `mu_eq = 0.1`, and the collective `F` prints the identical value.
 * `tests/python/serial_equivalence.py`, the check that pins the binding to the
   C++ solver **bit-for-bit** on `spinodal_ch` and `gp_fixture`; the module adds
   no arithmetic, only transfers.
-* `docs/HANDOVER_M8.md` §11, the mirror task and its constraints
-  (rank-safe, print-don't-assert, stdlib + numpy).
+* The mirror task and its constraints (rank-safe, print-don't-assert, stdlib +
+  numpy), enforced by `tests/python/examples_smoke.py`.

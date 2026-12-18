@@ -7,7 +7,7 @@
 The source baseline and planned matrix below are historical. For current
 support and executed checks use the [documentation index](README.md#current-scope-and-evidence).
 G11 was initially deferred and is now implemented for the built-in C++ paths;
-see [G11 qualification](evidence/gpu_2026-11-18/G11_PROGRESS.md). Single-GPU G13
+see the G11 section below. Single-GPU G13
 qualification on `build-gpu/` (refreshed after Phase 4 Kokkos unification and
 Track A/B remediation) is archived outside this repository (see the
 provenance note in [the docs index](README.md)); HIP/SYCL hardware
@@ -49,7 +49,7 @@ periodic generated CH/AC in 2D and 3D, staged output/restart, analytic and CPU
 comparisons, no bulk host transfers during stepping. MPI, other model families,
 Python and homogenization have their own subsequent closure records.
 
-The original M7 contract is `DEVELOPMENT_PLAN.md` §6. This note refines its
+The original M7 contract is archived in the private pre-split tree (§6). This note refines its
 implementation and validation; it does not change any PDE or relax that
 contract. The historical “blocked on hardware” description is obsolete for
 single-GPU experiments, not for multi-GPU/HPC claims.
@@ -587,7 +587,7 @@ coefficients, NaN-prefilled outputs, MMS source coordinates including offsets,
 2D then 3D. Compile all declarations or explicitly refuse unsupported generated
 families; do not leave the registry claiming universal support.
 
-**Implementation and evidence:** [G3 exit record](evidence/gpu_2026-11-18/G3_PROGRESS.md).
+**Implementation and evidence:** described in this section; the historical G3 exit record is archived outside this repository.
 The internal companion takes an already resident local `k²` field for the two
 symbols. Producing and caching that field in the solver is G4, not G3.
 
@@ -619,7 +619,7 @@ Exercise `S=0` and nonzero S, nonzero/zero modes, filter boundary modes, c2c/r2c
 odd/even grids, then 3D. Include a deliberately wrong global offset/filter
 negative control in the test reference.
 
-**Implementation and evidence:** [G4 exit record](evidence/gpu_2026-11-18/G4_PROGRESS.md).
+**Implementation and evidence:** described in this section; the historical G4 exit record is archived outside this repository.
 The explicit C++ execution overload selects the resident stabilized stage on
 one MPI rank. Existing constructors still select Host. CLI, Python, output
 and checkpoint integration are not part of this gate.
@@ -643,7 +643,7 @@ O(1) cases, independent analytic tests, no illegal access and no bulk host
 copies in an output-free warmed step. Record reduction differences separately.
 If the requested bound fails, investigate before changing it.
 
-**Implementation and evidence:** [G5 exit record](evidence/gpu_2026-11-18/G5_PROGRESS.md).
+**Implementation and evidence:** described in this section; the historical G5 exit record is archived outside this repository.
 The independent CPU-only and CUDA builds passed 2D then 3D for both FFT
 kinds, with worst short-horizon field difference `1.155e-14`. This closes
 single-rank periodic CH/AC physics, not I/O or distributed execution.
@@ -669,7 +669,7 @@ restart continuation, cross-device continuation within the registered bound,
 malformed-file refusal with accepted device fields/time unchanged.
 ABM restart is still governed by its existing history-reset permission.
 
-**Implementation and evidence:** [G6 exit record](evidence/gpu_2026-11-18/G6_PROGRESS.md).
+**Implementation and evidence:** described in this section; the historical G6 exit record is archived outside this repository.
 The opt-in single-rank CLI passed VTK snapshot and HDF5 restart checks
 for both FFT kinds in 2D and 3D. Saved-state transfers and same-device
 continuation were bit-exact; worst cross-device continuation error was
@@ -701,7 +701,7 @@ Compare complete reassembled fields, not rank-independent means alone.
 **Not closable here:** separate-GPU execution, inter-node GPU transport,
 GPUDirect RDMA, multi-GPU weak/strong scaling.
 
-**Implementation and evidence:** [G7 exit record](evidence/gpu_2026-11-18/G7_PROGRESS.md).
+**Implementation and evidence:** described in this section; the historical G7 exit record is archived outside this repository.
 `Runtime::configure_cuda` maps node-local rank to a visible device ordinal/UUID
 before Kokkos init. Distributed `CudaFft` plans reuse the Host external pencil
 boxes, so 2D uneven slabs, 3D one-z-plane/rank and the two-axis 3D split have the
@@ -752,8 +752,7 @@ simply because a kernel is faster.
 
 ### G9 — ABM without history drift
 
-**Closed for opt-in CUDA ABM stepping.** See the
-[G9 exit record](evidence/gpu_2026-11-18/G9_PROGRESS.md). The CUDA history and
+**Closed for opt-in CUDA ABM stepping.** See the G9 section below. The CUDA history and
 `u^n` copy are pre-allocated device Fields; updates use fixed-size capturable
 weight/view arrays and existing-storage copies. Host remains the default and
 its pinned ABM gates pass unchanged.
@@ -808,8 +807,7 @@ subcommunicators, explicit finalization refusals, and no implicit CuPy dependenc
 
 ### G11 — built-in homogenization and effective-properties pipeline
 
-**Implemented after G12.** See the [G11 record](evidence/gpu_2026-11-18/G11_PROGRESS.md)
-for the executed matrix. Host remains the default. The shared Field-aware
+**Implemented after G12.** The executed matrix is summarized in this section. Host remains the default. The shared Field-aware
 plan dispatches to Host heFFTe or `CudaFft`; the latter uses the selected
 MPI transpose transport. Thermal faces use a device-packed, construction-only
 Host-staged halo on the existing single-axis layouts. Thermal Green symbols
@@ -944,7 +942,7 @@ Separate “not built,” “no device,” “unsupported case,” “not run,�
 In a hardware-required GPU job, missing hardware is a failure of that job's
 preflight; in an optional CPU job it is an explicit skip, never a success.
 
-Archive under `docs/evidence/gpu_<date>/`:
+When qualifying, record the following (in the test suite or an external archive; historical records live in the private pre-split archive):
 
 - baseline/source/configuration/package manifest;
 - commands and full logs with exit codes (`pipefail` when piping output);

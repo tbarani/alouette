@@ -53,7 +53,7 @@ set_target_properties(alouette_py PROPERTIES
 #
 # FindPython3 in the spack-env context resolves the Python include dir
 # to the concretized spec's internal prefix (e.g.
-# /home/tommy/project_bis/spack/opt/spack/.../python-3.14.5-.../include/python3.14)
+# <spack-prefix>/opt/spack/.../python-3.14.5-.../include/python3.14)
 # rather than the view. The actual headers live in the view at
 # .spack-env/view/include/python3.14/, and pybind11/numpy.h needs them.
 # Force the module's include path and library to the view's locations.

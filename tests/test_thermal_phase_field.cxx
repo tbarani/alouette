@@ -937,7 +937,7 @@ static int run() {
     std::printf("  (closed: measured^N == |R^N v0| to ~1e-9 at every dt, so the "
                 "scheme IS R; and R tracks expm(J dt) to %.2e at dt=1e-3. The "
                 "earlier 'open item' was per-step vs total, and a sign error in "
-                "A11. See docs/M3_CONFORMANCE_AUDIT.md section 4.)\n",
+                "A11, now closed.)\n",
                 tot_small - 1.0);
     (void)worst_meas_gap;
     std::printf("\n");

@@ -148,8 +148,7 @@ global reduction over an arbitrary array.
 * **Latent heat off**: set `p.latent = 0`: $T$ is then a passive diffuser and
   the model degenerates to Allen–Cahn plus diffusion.
 * **A real two-phase front**: the 1D Stefan case, its pre-registered diagnostics
-  and its (now precisely measured) open item live in
-  `tests/test_stefan.cxx` and `docs/M3_CONFORMANCE_AUDIT.md` §5.7.
+  and its (now precisely measured) open item live in `tests/test_stefan.cxx`.
 
 ## Go deeper
 

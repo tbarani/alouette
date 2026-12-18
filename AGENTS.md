@@ -8,24 +8,21 @@
 ## Authoritative Documentation
 
 - [`docs/README.md`](docs/README.md) — map of authoritative docs vs historical records, current scope, and evidence.
-- [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md) — implementation contract (M0–M8 with exit checks).
-- [`docs/M3_CONFORMANCE_AUDIT.md`](docs/M3_CONFORMANCE_AUDIT.md) — M3 verification status and remaining gaps.
 - [`docs/HEFFTE_LIMITATION.md`](docs/HEFFTE_LIMITATION.md) — `np` ceiling and empty-pencil hazards.
 - [`docs/DESIGN_R2C.md`](docs/DESIGN_R2C.md), [`docs/DESIGN_M7_GPU.md`](docs/DESIGN_M7_GPU.md), [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md), [`docs/THEORY_ALOUETTE.md`](docs/THEORY_ALOUETTE.md).
 
 ## Current Status & Qualification Boundaries
 
-- **Implemented milestones:** M0–M2 (2D/3D MPI PF), M3 (grand potential + variable mobility; remaining: O5, CO-01/CO-03, TI-04 spatial half, §12 CI tiers), M4 (thermal homogenization), Mérope VTK/PNG voxel input, M5 (elastic homogenization + optional MGIS), M6 (microstructure → effective-properties pipeline; BM4 deferred), M8 (Python interface), and `FissionGas` (stages 1–5).
+- **Implemented milestones:** M0–M2 (2D/3D MPI PF), M3 (grand potential + variable mobility; a few remaining verification items are tracked in the private pre-split archive), M4 (thermal homogenization), Mérope VTK/PNG voxel input, M5 (elastic homogenization + optional MGIS), M6 (microstructure → effective-properties pipeline; BM4 deferred), M8 (Python interface), and `FissionGas` (stages 1–5).
 - **M7 GPU port (`G0`–`G11` single-GPU qualified, Phase 4 + Track A/B/D closed):** Opt-in GPU (`ALOUETTE_WITH_GPU=ON`, `build-gpu/`) executes over portable `Kokkos::DefaultExecutionSpace` (`src/core/ExecSpace.h`, `FieldAccess.h`, `FieldFft`, `FieldRealTransform`, `DeviceThermodynamics`, `DeviceStep`) with vendor APIs in `src/core/DeviceRuntime.cxx` (CUDA/HIP/SYCL), `src/fft/BatchedR2C.cxx` (cuFFT/rocFFT/oneMKL), and `src/fft/FieldFft.cxx` (heFFTe backends/SYCL queue); `CUDA::cudart`/`CUDA::cufft`/`roc::rocfft`/`MKL::MKL_DPCPP` `PRIVATE`; zero `Cuda*` files in `src/` (`include/alouette/fft/CudaFft.h` remains as a compatibility header); and backend-neutral `Device` CLI/Python/C++ APIs (with `Cuda` compatibility aliases). Pre-split single-GPU qualification records (G8–G13) are archived outside this repository; see the provenance note in `docs/README.md`. Remaining remediation: Track C Python parity & user-facing binary/HDF5 I/O flags, HIP/SYCL hardware qualification, and separate-device/multi-GPU scaling.
 - **r2c FFT default (since 2026-11-09):** `FftKind::R2C` (`Nx/2+1` along x) is default; `c2c` via `--fft c2c`, `fft="c2c"`, or `FftKind::C2C`. Byte-stable contracts (`t.monotone_schedule` MONO-1 archive under `ALOUETTE_MONOTONE_STRICT=1`, frozen C ABI v2) pin `c2c`.
-- **SLOTH / `guepier` coupling:** Frozen C ABI v2 in `include/alouette/coupling/alouette_micro.h` (`ALOUETTE_MICRO_ABI_VERSION`). Driver lives in `/home/tommy/projects/guepier` (builds `alouette_core` with `-DALOUETTE_BUILD_PYTHON=OFF -DBUILD_SHARED_LIBS=ON`). **Keep the ABI header byte-stable and that build working.**
+- **SLOTH / `guepier` coupling:** Frozen C ABI v2 in `include/alouette/coupling/alouette_micro.h` (`ALOUETTE_MICRO_ABI_VERSION`). Driver lives in the separate non-public `guepier` repository (builds `alouette_core` with `-DALOUETTE_BUILD_PYTHON=OFF -DBUILD_SHARED_LIBS=ON`). **Keep the ABI header byte-stable and that build working.**
 - **Never claim:** `>=1024`-rank weak scaling, separate-device/multi-GPU scaling, HIP/SYCL hardware-tested qualification (Phase 4 code is portable `Kokkos::DefaultExecutionSpace`, verified on CUDA GV100 only), MGIS on GPU (Host-only), or any test/count not run after your final edit.
 
 ## Environment Facts & Spack Gotchas (Measured)
 
 - `libfftw3-dev` absent, `sudo` needs a password: **Spack is the dependency manager**. Ignore `/opt/moose`.
-- **Original host (`tommy`):** spack 1.1.0 at `/home/tommy/school_milano/spack` (set `ALOUETTE_SPACK_ROOT`). Old `project_bis/spack` deleted 2026-10-29.
-- **Current host (`tb263902`, updated 2026-12-14):** spack 1.2.2 at `~/projects/spack` **on `PATH`**; 24 physical cores (48 logical), 62 GB RAM; one **NVIDIA Quadro GV100** (`sm_70`, 32 GB, driver 580.178.04).
+- **Development host (updated 2026-12-14):** spack 1.2.2 **on `PATH`**; 24 physical cores (48 logical), 62 GB RAM; one **NVIDIA Quadro GV100** (`sm_70`, 32 GB, driver 580.178.04).
 - **GPU Spack stack (`spack.yaml`):** `cuda@12.9.1`, `openmpi@4.1 +cuda ^cuda@12.9.1` (`^cuda` required on 4.1), `kokkos@4 +openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl`, `heffte@2.4.1 +fftw +cuda ~mkl ~rocm` (`+cuda` refuses non-CUDA-aware MPI), `fftw@3.3.10 +mpi +openmp`, `hdf5@1.14 +mpi ~cxx ~fortran` (found by `FindHDF5` with `HDF5_PREFER_PARALLEL TRUE`), `nlohmann-json`, `py-sympy`, `py-pybind11@3`, `py-numpy`, `py-mpi4py`.
 - **Spack YAML & install gotchas:**
   - Never put trailing colons on specs (`- cmake@3.28`, NOT `- cmake@3.28:`); use hyphens (`nlohmann-json`, `py-sympy`).
@@ -78,4 +75,4 @@ ctest --test-dir build -R <name> -V          # single test
 - **Doxygen:** Every `.h`/`.cxx`/`.py`/`.sh` starts with `SPDX-License-Identifier: GPL-3.0-or-later`, `Copyright 2026 Tommaso Barani`, and minimal `\file` / one-line `\brief` / `\author Tommaso Barani`. Document all parameters (`WARN_NO_PARAMDOC=YES`); wrap formulas in `\verbatim`.
 - **C++ rules:** RAII; `const` correctness; **no `using namespace` in headers**; `virtual ~Foo() = default;`; no C-style casts (`reinterpret_cast` only at `MPI_Comm` ↔ `void*` with comment); `constexpr` over magic numbers; `throw` (not `assert`) for release contracts; global `MPI_Allreduce`.
 - **Verification discipline:** `tests/reference/gold.h` values need defensible analytic/independent anchors and supplement assertions. Always check comparison bookkeeping (same variables, units, functional, normalisation).
-- **Git & License:** Plain `git commit` uses repo-local `tbarani <tommaso.barani@cea.fr>` (no `-c user.*`). License: **GPL-3.0-or-later** (never bare GPL: FFTW3 GPLv2+ + Kokkos Apache-2.0 requires v3+). Never push from SLOTH repos; ask before pushing `alouette`.
+- **Git & License:** Plain `git commit` uses the repo-local identity (no `-c user.*`). License: **GPL-3.0-or-later** (never bare GPL: FFTW3 GPLv2+ + Kokkos Apache-2.0 requires v3+). Never push from SLOTH repos; ask before pushing `alouette`.

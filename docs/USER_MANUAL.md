@@ -228,8 +228,7 @@ Host pointers. In Python, `ThermalCell(..., device="cuda")` uploads the
 replicated global lambda once per rank; use `gradient_snapshot(axis)` and
 `set_gradient(axis, values)` instead of a live view on CUDA. MGIS laws and
 `solve_newton()` remain Host-only. The thermal face precompute still
-requires one split axis at most. See the
-[G11 test scope](evidence/gpu_2026-11-18/G11_PROGRESS.md).
+requires one split axis at most; the G11 test scope is summarized in [the GPU design](DESIGN_M7_GPU.md).
 
 ## 7. MPI, CUDA and output conventions
 

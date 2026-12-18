@@ -4,7 +4,7 @@
 fetches (the composite-voxel literature and the PFHub BM4 specification), the
 oracle review returned R1–R14 and eight confirming verdicts, all catches are applied,
 and the user gave the implementation green light (2026-10-17). The implementation
-contract is `docs/DEVELOPMENT_PLAN.md` §M6; this note is the design authority.**
+contract is milestone M6 (archived in the private pre-split tree); this note is the design authority.**
 
 *Tommaso Barani*
 

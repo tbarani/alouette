@@ -1,9 +1,9 @@
 # Implementation guide: architecture, build, and verification
 
 **Audience:** a new contributor who has read `AGENTS.md` and wants the map of
-*how the code is put together and how it is proven to work*. The contract is
-`DEVELOPMENT_PLAN.md`; the environment facts and gotchas are in `AGENTS.md`;
-this note is the orientation layer above both. **Status:** live.
+*how the code is put together and how it is proven to work*. The environment
+facts and gotchas are in `AGENTS.md`;
+this note is the orientation layer above them. **Status:** live.
 
 ---
 
@@ -124,6 +124,6 @@ coordinated refusals, byte-stable T0 pinned to c2c.
 ## 6. Where to read more
 
 `AGENTS.md` (environment facts, measured gotchas, enforced patterns),
-`DEVELOPMENT_PLAN.md` (milestones M0-M8 and exit checks), `docs/README.md` (the
+`docs/README.md` (the
 docs map), `THEORY_FFT.md` / `THEORY_PHASE_FIELD.md` / `THEORY_HOMOGENIZATION.md`
 (the theory), `PHILOSOPHY.md` (why the project is built this way).

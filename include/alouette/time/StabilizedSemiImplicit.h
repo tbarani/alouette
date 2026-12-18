@@ -242,7 +242,7 @@ class StabilizedSemiImplicit {
    *
    * (The comment here used to call the stabilized scheme "unconditionally
    * stable". It is not, and this project must not claim it: see the numerics
-   * section of AGENTS.md and DEVELOPMENT_PLAN.md section 5 -- S weakens the
+   * section of AGENTS.md -- S weakens the
    * LINEAR damping and damps only the nonlinear term, so it is a heuristic, not
    * a stability switch.)
    *
@@ -589,8 +589,7 @@ class StabilizedSemiImplicit {
    * part is -h*lambda/(1 + h*(S + lambda)), which WEAKENS as S grows, so S is
    * a heuristic, not a stability switch. Measured minimum viable S: 0.10 for
    * grain-growth Allen-Cahn; Cahn-Hilliard needs none, since with the exact
-   * spectral gradient it is monotone even at S = 0 (docs/DEVELOPMENT_PLAN.md
-   * §5).
+   * spectral gradient it is monotone even at S = 0).
    *
    * \param h Length of this update.
    * \param t Physical time at the START of this update (the interval is

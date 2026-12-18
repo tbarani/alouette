@@ -20,11 +20,11 @@
 # ABI evolves in lockstep), so the two move together. `@5.1:` uses py-pybind11 for
 # the python bindings -- no boost -- so the extra build cost is TFEL itself.
 #
-# 2026-11-18 (GPU install, host tb263902): tfel/mgis are EXCLUDED for now -- MGIS
+# 2026-11-18 (GPU install): tfel/mgis are EXCLUDED for now -- MGIS
 # is not GPU-ready yet and nothing else in this env depends on them. To build a
 # build-mgis (ALOUETTE_WITH_MGIS=ON) tree on this host, uncomment the two lines.
 
-# GPU (2026-11-18, host tb263902): one NVIDIA Quadro GV100 at 0000:d5:00.0
+# GPU (2026-11-18): one NVIDIA Quadro GV100
 # (sm_70 / volta70, 32 GB, driver 580.173.02, which runs CUDA up to 13.0;
 # measured with nvidia-smi). The toolkit is pinned to cuda@12.9.1: the newest
 # 12.x the driver runs and the newest kokkos@4.7 supports (its +cuda variant

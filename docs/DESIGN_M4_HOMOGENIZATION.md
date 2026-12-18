@@ -6,7 +6,7 @@ See §7 for the ten decisions and their consequences. D1 was revised after revie
 proposed one `mechanics/` module; the revision keeps the reserved `thermal/` +
 `mechanics/` split.
 **Author:** Tommaso Barani.
-**Contract:** `DEVELOPMENT_PLAN.md` §M4 and its check list.
+**Contract:** milestone M4 and its check list (contract archived in the private pre-split tree).
 **References:** Moulinec & Suquet 1994, 1998; Michel, Moulinec & Suquet 2001; Willot 2014
 (the scalar discrete Green operator, the primary reference); Willot 2015 (the elasticity
 companion, M5's preview); Hashin & Shtrikman 1963; AMITEX_FFTP (Gélébart et al.). See §1.

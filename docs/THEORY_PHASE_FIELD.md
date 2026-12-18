@@ -83,7 +83,6 @@ cross-validation, not checks.
 
 ## 4. Where to read more
 
-`DEVELOPMENT_PLAN.md` §5 (the scheme and its measurements), `DESIGN_M3_*.md`,
-`DESIGN_THERMAL_*.md`, `DESIGN_AAGESEN_UO2.md` + stage notes,
-`docs/AUDIT_FFT_AND_PHYSICS.md` for the FFT/physics conventions cross-audit,
-`IMPLEMENTATION.md` for how models plug into the integrator (codegen contract).
+`DESIGN_M3_*.md`, `DESIGN_THERMAL_*.md`, `DESIGN_AAGESEN_UO2.md` + stage notes
+(the schemes and their measurements), `IMPLEMENTATION.md` for how models plug
+into the integrator (codegen contract).
