@@ -9,49 +9,34 @@ on:
 jobs:
   docs-and-codegen:
     runs-on: ubuntu-latest
+    env:
+      # The codegen check scripts default to the Spack view python
+      # (.spack-env/view/bin/python3), which does not exist on hosted
+      # runners; point them at the system python (absolute path: the
+      # scripts test -x on it) with sympy pinned to the version the
+      # pinned baselines were recorded with.
+      ALOUETTE_PYTHON: /usr/bin/python3
     steps:
       - uses: actions/checkout@v4
       - name: Install doc and Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y doxygen python3-sympy
+          sudo apt-get install -y doxygen
+          python3 -m pip install --break-system-packages sympy==1.14.0
       - name: Check Doxygen docs
         run: ./scripts/check_docs.sh
       - name: Check codegen refusals and baselines
         run: |
           ./scripts/check_codegen_refusals.sh
-          ./scripts/check_codegen_baseline.sh || test $? -eq 77
-          ./scripts/check_fission_gas_baseline.sh || test $? -eq 77
+          ./scripts/check_codegen_baseline.sh
+          ./scripts/check_fission_gas_baseline.sh
 
-  host-build-and-smoke:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure and build Host Release
-        run: |
-          cmake --preset host-release
-          cmake --build --preset host-release -j4
-      - name: Run Host smoke tests
-        run: ctest --preset host-smoke
-
-  host-mpi:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure and build Host Release
-        run: |
-          cmake --preset host-release
-          cmake --build --preset host-release -j4
-      - name: Run Host MPI tests
-        run: ctest --preset host-mpi
-
-  host-asan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure and build Host ASan/UBSan
-        run: |
-          cmake --preset host-asan
-          cmake --build --preset host-asan -j4
-      - name: Run Host ASan/UBSan smoke tests
-        run: ctest --preset host-asan-smoke
+  # Build-and-test jobs (host-release, host-mpi, host-asan) are intentionally
+  # disabled. GitHub-hosted runners provide none of the required dependencies
+  # (Kokkos 4, heFFTe 2.4, MPI, FFTW3, HDF5, nlohmann_json, PNG, ZLIB), which
+  # this project provisions through Spack (see spack.yaml and
+  # docs/USER_MANUAL.md); the jobs failed at the first find_package on a bare
+  # runner. Build-and-test CI resumes once a dependency provisioning strategy
+  # for hosted runners is chosen (for example building Kokkos and heFFTe from
+  # source in the workflow, or a prebuilt dependency image). Do not re-enable
+  # these jobs without that strategy in place.
