@@ -144,11 +144,4 @@ std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& mode
  */
 std::optional<DeviceThermodynamics> device_fission_gas(const Model& model);
 
-/**
- * \brief Build the device hooks for PoreMigration.
- * \param model CPU model to match.
- * \return Device hooks for the exact PoreMigration type, or no match.
- */
-std::optional<DeviceThermodynamics> device_pore_migration(const Model& model);
-
 }  // namespace alouette::detail

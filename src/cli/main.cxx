@@ -58,8 +58,6 @@ void top_level_usage(FILE* stream = stderr) {
       "commands:\n"
       "  phase_field_run     periodic phase-field simulation\n"
       "  fission_gas_run     multi-phase fission-gas simulation\n"
-      "  pore_migration_run  periodic pore-migration simulation\n"
-      "  boundary_pore_run   2D mixed-boundary pore-migration simulation\n"
       "\n"
       "global options:\n"
       "  --help, -h          show this message or subcommand help\n"
@@ -604,10 +602,6 @@ constexpr alouette::cli::Subcommand kSubcommands[] = {
     {"phase_field_run", phase_field_run_main, phase_field_run_help},
     {"fission_gas_run", alouette::cli::fission_gas_run_main,
      alouette::cli::fission_gas_run_help},
-    {"pore_migration_run", alouette::cli::pore_migration_run_main,
-     alouette::cli::pore_migration_run_help},
-    {"boundary_pore_run", alouette::cli::boundary_pore_run_main,
-     alouette::cli::boundary_pore_run_help},
 };
 
 }  // namespace

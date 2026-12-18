@@ -36,26 +36,6 @@ int fission_gas_run_main(int argc, char** argv);
 /** \brief Print `fission_gas_run` usage text to stdout. */
 void fission_gas_run_help();
 
-/** \brief Run the `pore_migration_run` CLI subcommand.
- * \param argc Argument count.
- * \param argv Argument vector.
- * \return Process exit code (0 success, 2 usage/config error, 1 runtime error).
- */
-int pore_migration_run_main(int argc, char** argv);
-
-/** \brief Print `pore_migration_run` usage text to stdout. */
-void pore_migration_run_help();
-
-/** \brief Run the `boundary_pore_run` CLI subcommand.
- * \param argc Argument count.
- * \param argv Argument vector.
- * \return Process exit code (0 success, 2 usage/config error, 1 runtime error).
- */
-int boundary_pore_run_main(int argc, char** argv);
-
-/** \brief Print `boundary_pore_run` usage text to stdout. */
-void boundary_pore_run_help();
-
 /** \brief Look up a subcommand descriptor by name.
  * \param commands Subcommand descriptor table.
  * \param name Candidate command name.

@@ -30,8 +30,6 @@ pybind11_add_module(alouette_py ${_alouette_python_extras}
   model.cxx
   thermal.cxx
   fission_gas.cxx
-  pore_migration.cxx
-  boundary_pore.cxx
   voxel.cxx
   thermalcell.cxx
   solver.cxx

@@ -67,8 +67,9 @@ using BoundaryData = core::BoundaryData;
  * \verbatim
  *   A note on what is NOT here: no source-mean subtraction and no uniform
  *   thermostat. Zero-mean and non-zero-mean S are both legal; the Dirichlet
- *   reservoirs carry the imbalance, and that is the physics (a pore migrating
- *   in a gradient is exchanging heat with reservoirs, not with a thermostat).
+ *   reservoirs carry the imbalance, and that is the physics (an inclusion
+ *   migrating in a gradient is exchanging heat with reservoirs, not with a
+ *   thermostat).
  *   An all-insulated box is therefore refused outright: it is singular, needs a
  *   compatibility condition and a gauge, and this API does not invent either.
  * \endverbatim
