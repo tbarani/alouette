@@ -221,6 +221,33 @@ void affine() {
   refuses(invalid_solver, path, "non-finite coefficient", true);
 }
 
+void cross_rank_checkpoint(const std::string& mode, const std::string& path) {
+  // Cross-decomposition checkpoint restart with a retained handwritten model:
+  // the file is written at one rank count and read back at another. Field
+  // values are defined by GLOBAL indices, so any rank decomposition produces
+  // the same global pattern; a correct restart reproduces it exactly.
+  ThermalPhaseField model(ThermalPhaseFieldParams{});
+  SpectralGrid grid(16, 12, 8.0, 6.0);
+  StabilizedSemiImplicit solver(grid, model, 0.01);
+  for (int a = 0; a < solver.n_fields(); ++a) {
+    auto& f = solver.field(a);
+    for (int j = 0; j < f.extent(1); ++j) {
+      for (int i = 0; i < f.extent(0); ++i) {
+        f.host(i, j, 0) = 2.0 + a + 0.001 * (i + 16 * (j + solver.local_y0()));
+      }
+    }
+  }
+  solver.set_time(0.25);
+  if (mode == "write") {
+    solver.save_checkpoint(path);
+  } else {
+    const auto expected = snapshot(solver);
+    seed(solver, 0.7);
+    solver.load_checkpoint(path);
+    unchanged(solver, expected, 0.25);
+  }
+}
+
 }  // namespace
 
 /** \brief Run 2D then 3D identity checks and affine/callback refusals.
@@ -231,9 +258,13 @@ void affine() {
 int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   try {
-    run(1);
-    run(4);
-    affine();
+    if (argc == 3) {
+      cross_rank_checkpoint(argv[1], argv[2]);
+    } else {
+      run(1);
+      run(4);
+      affine();
+    }
     std::cout << "PASS handwritten physics identity\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

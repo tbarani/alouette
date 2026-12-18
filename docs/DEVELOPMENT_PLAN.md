@@ -49,9 +49,9 @@ The authoritative current environment facts and dependency specs live in
 - **GPU status:** the original 2026-10 box had no GPU; the current `tb263902`
   host carries one NVIDIA Quadro GV100 (`sm_70`, CUDA 12.9.1). M7 CUDA milestones
   `G0`–`G12`, Phase 4 `Kokkos::DefaultExecutionSpace` migration, and Track A/B
-  remediation are implemented in opt-in `build-gpu/`, and single-GPU `G13`
-  qualification is closed in
-  `docs/evidence/gpu_2026-12-14/{G13_QUALIFICATION.md,RESULTS.json}`.
+  remediation are implemented in opt-in `build-gpu/`; single-GPU `G13`
+  qualification records are archived outside this repository (see the
+  provenance note in `docs/README.md`).
   HIP/SYCL hardware qualification and multi-GPU/HPC scaling remain open (see
   `AGENTS.md` and `docs/DESIGN_M7_GPU.md`).
 - **Core count:** the original box had 4 physical (8 logical) cores; the current
@@ -434,13 +434,12 @@ alone, and still must not be claimed. This box has 4 physical cores.
 ### M7. GPU path (heFFTe backends)
 
 **Status on the M7 feature branch:** the earlier hardware block is historical.
-See [GPU design and qualification](DESIGN_M7_GPU.md) for the periodic and
-separate mixed-boundary CUDA paths tested on a GV100. G11 adds opt-in CUDA
-for the built-in thermal and elastic fixed points and property mapping.
-Single-GPU G13 qualification on `build-gpu/` (post-Phase-4 / Track B) is closed
-([G13 report](evidence/gpu_2026-12-14/G13_QUALIFICATION.md),
-[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json)); HIP/SYCL hardware
-qualification, multi-GPU scaling, and ≥1024-rank weak scaling remain unestablished.
+See [GPU design and qualification](DESIGN_M7_GPU.md) for the periodic CUDA
+paths tested on a GV100. G11 adds opt-in CUDA for the built-in thermal and
+elastic fixed points and property mapping. Single-GPU qualification records
+(G13, post-Phase-4 / Track B) are archived outside this repository (see the
+provenance note in `docs/README.md`); HIP/SYCL hardware qualification,
+multi-GPU scaling, and ≥1024-rank weak scaling remain unestablished.
 
 - heFFTe `+cuda`/`+rocm`; Kokkos CUDA/HIP for elementwise ops; audit host-pointer escapes.
 - **Exit-check intent:** CPU Kokkos reproduces M2; compare supported GPU

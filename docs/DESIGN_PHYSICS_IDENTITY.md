@@ -84,16 +84,17 @@ or hash-only acceptance is needed. Python inherits the existing identity queries
   An arbitrary `manufactured_source` callback **refuses checkpoint save/load**:
   neither its address nor its type name establishes reproducible source identity.
   Callback-based stepping remains available; callback serialization is not added.
-It excludes rank-local `local_y0`/`ny`: those belong to the partition, not the
-physical coordinate map. Thus changing MPI rank count does not change identity;
-changing the physical origin/spacing/period or held gradient does.
+Rank-local partition data (`local_y0`/`ny`) is excluded from identity: it
+belongs to the partition, not the physical coordinate map. Thus changing MPI
+rank count does not change identity; changing the physical origin, spacing,
+or period does.
 
 Identity-query errors are coordinated at solver save/load before any HDF5 call.
 Save also compares the **full canonical definition across ranks** before writing
 global metadata. A last-rank-only coefficient change cannot create an apparently
-verified checkpoint containing a different rank's physics. The geometry setter's
-existing caller contract remains: identity does not validate rank-local geometry
-against the solver grid or certify a physically valid state.
+verified checkpoint containing a different rank's physics. Identity does not
+validate rank-local partition data against the solver grid or certify a
+physically valid state.
 
 Existing handwritten checkpoints with an empty physical identity now **refuse**
 solver restart, even if numerical legacy permissions are supplied. As with legacy
@@ -203,15 +204,15 @@ and legacy numerical verification remain active. The C ABI header is unchanged.
   a mismatch on the last rank only and an explicit low-level legacy inspection.
 - `m8.physics_identity`: Python dict/text construction and CLI execution with
   matching and mismatching coefficients, expressions, and field semantics.
-- `models.handwritten_identity` / `_np2`: 2D then 3D coefficient sweeps for all
-  three models, species and interaction-table changes, resolved splits,
-  temperature formulation and q-order mismatches, exact matching round trips,
-  and missing-identity refusal. Rank-local coefficient changes refuse both reads
-  and writes; failed writes preserve the last good checkpoint. Affine-map,
-  missing-geometry, arbitrary-callback and non-finite-identity checks are included.
-- `models.affine_identity_np{1,2}_{write,read}`: fixture-paired checkpoint transfers
-  1→2 and 2→1 ranks, comparing all local field bytes against independent
-  global-index-defined values, with the real rank-local geometry descriptors.
+- `models.handwritten_identity` / `_np2`: 2D then 3D coefficient sweeps for both
+  handwritten models (ThermalPhaseField, FissionGas), species and
+  interaction-table changes, exact matching round trips, and missing-identity
+  refusal. Rank-local coefficient changes refuse both reads and writes; failed
+  writes preserve the last good checkpoint. Arbitrary-callback and
+  non-finite-identity checks are included.
+- `models.cross_np_checkpoint_np{1,2}_{write,read}`: fixture-paired checkpoint
+  transfers 1→2 and 2→1 ranks with a retained handwritten model, comparing all
+  local field bytes against independent global-index-defined values.
 - `m8.checkpoint_integration` additionally checks inherited handwritten-model
   JSON/fingerprint queries, same-physics reads, and changed-physics refusal even
   with every numerical override permission enabled.
@@ -283,8 +284,8 @@ regression pin. The test now always checks regenerability, per-advance
 monotonicity, the total drop and the second-pass byte identity, records the hashes with
 the compiler/FMA/libm environment, and enforces the reference bytes only under
 `ALOUETTE_MONOTONE_STRICT=1`. No goldens were regenerated. Full-suite evidence
-and the exact experiment are in
-[`docs/evidence/validation_2026-11-16/REPORT.md`](evidence/validation_2026-11-16/REPORT.md).
+and the exact experiment are archived outside this repository (pre-split
+validation records; see the provenance note in [the docs index](README.md)).
 
 Final targeted verification on 2026-11-13 passed **19/19 CTest entries**: the
 first slice's 14, the three numerical-metadata gates, and `t.abi`/`t.abi_v2`.
@@ -299,7 +300,7 @@ with `OMP_NUM_THREADS=1` (46.56 s in the final run):
 
 | Family | Entries |
 |---|---:|
-| Generated/handwritten identity and affine cross-rank transfers | 8 |
+| Generated/handwritten identity and cross-rank checkpoint transfers | 8 |
 | Integration metadata (serial/MPI) | 2 |
 | Existing checkpoint and ABM checks | 2 |
 | Thermal phase-field 2D/3D and flux conservation | 4 |

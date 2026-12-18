@@ -548,6 +548,25 @@ if(MPIEXEC_EXECUTABLE)
   add_test(NAME models.handwritten_identity_np2
            COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_handwritten_identity>)
   set_tests_properties(models.handwritten_identity_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
+  foreach(writer_np 1 2)
+    if(writer_np EQUAL 1)
+      set(reader_np 2)
+    else()
+      set(reader_np 1)
+    endif()
+    set(identity_fixture "cross_np_checkpoint_np${writer_np}")
+    set(identity_checkpoint "${CMAKE_CURRENT_BINARY_DIR}/${identity_fixture}.h5")
+    add_test(NAME models.${identity_fixture}_write
+      COMMAND ${ALOUETTE_MPIRUN} -np ${writer_np}
+        $<TARGET_FILE:test_handwritten_identity> write ${identity_checkpoint})
+    add_test(NAME models.${identity_fixture}_read
+      COMMAND ${ALOUETTE_MPIRUN} -np ${reader_np}
+        $<TARGET_FILE:test_handwritten_identity> read ${identity_checkpoint})
+    set_tests_properties(models.${identity_fixture}_write PROPERTIES
+      FIXTURES_SETUP ${identity_fixture} TIMEOUT 90 LABELS mpi)
+    set_tests_properties(models.${identity_fixture}_read PROPERTIES
+      FIXTURES_REQUIRED ${identity_fixture} TIMEOUT 90 LABELS mpi)
+  endforeach()
   add_test(NAME io.run_manifest_np2
     COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_run_manifest>)
   set_tests_properties(io.run_manifest_np2 PROPERTIES TIMEOUT 120 LABELS mpi)
@@ -2192,7 +2211,7 @@ if(TARGET test_r2c_solver)
   target_link_libraries(test_r2c_solver PRIVATE alouette_test_free_energies)
 endif()
 
-# --- mixed-boundary gates (docs/HANDOFF_NONPERIODIC_BC.md) ------------------
+# --- mixed-boundary gates -------------------------------------------------
 # The non-periodic path's own family. `bc.transform_eigenpairs` is the gate that
 # makes the transform trustworthy: the DCT-II/DST-II basis, its eigenvalues and
 # its normalization are compared against an INDEPENDENTLY transcribed

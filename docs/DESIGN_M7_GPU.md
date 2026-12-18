@@ -9,9 +9,8 @@ support and executed checks use the [documentation index](README.md#current-scop
 G11 was initially deferred and is now implemented for the built-in C++ paths;
 see [G11 qualification](evidence/gpu_2026-11-18/G11_PROGRESS.md). Single-GPU G13
 qualification on `build-gpu/` (refreshed after Phase 4 Kokkos unification and
-Track A/B remediation) is recorded in
-[G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and
-[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json); HIP/SYCL hardware
+Track A/B remediation) is archived outside this repository (see the
+provenance note in [the docs index](README.md)); HIP/SYCL hardware
 qualification and separate-device/multi-GPU scaling remain unqualified.
 
 ## 0. Decision summary
@@ -713,8 +712,9 @@ crossed np=4→np=1/np=2/Host bit-exactly. No scaling or multi-GPU claim is made
 
 ### G8 — remaining periodic model families
 
-**Closed for periodic stabilized stepping, opt-in CUDA.** See the
-[G8 exit record](evidence/gpu_2026-11-18/G8_PROGRESS.md) for measured
+**Closed for periodic stabilized stepping, opt-in CUDA.** See the G8 exit
+record (archived outside this repository; see the provenance note in
+[the docs index](README.md)) for measured
 results and scope. Implemented and checked by family:
 
 1. **Grand potential, constant mobility:** unequal susceptibilities, kernel
@@ -735,7 +735,7 @@ results and scope. Implemented and checked by family:
    latent sign and reference subtraction. Check the existing scheme's own
    linearized trajectory and enthalpy bookkeeping. **Checked** from C++ in
    2D/3D for both FFT kinds, with staged I/O and shared-device MPI; see the
-   [G8 exit record](evidence/gpu_2026-11-18/G8_PROGRESS.md).
+   G8 exit record (archived outside this repository).
 4. **FissionGas:** both generated thermodynamics/interpolation paths,
    POD species/interaction packs, bounded scratch and non-throwing statuses.
    Factory values, output overwrite semantics and collective refusals are
@@ -778,8 +778,8 @@ high-order full stiff integration: the current scheme remains first order.
 
 ### G10 — Python and user-facing capabilities
 
-**Closed for the periodic CUDA Solver/OutputSeries surface.** See the
-[G10 exit record](evidence/gpu_2026-11-18/G10_PROGRESS.md). Python gains
+**Closed for the periodic CUDA Solver/OutputSeries surface.** See the G10
+exit record (archived outside this repository). Python gains
 `cuda_available()`, `cuda_capabilities()`, `configure_cuda()`, and
 `Solver(..., device="host"|"cuda", transport="staged"|"aware")`; Host remains
 the default and keeps its zero-copy `field()` view. CUDA refuses live views and
@@ -852,14 +852,13 @@ GPU→CPU→MGIS→GPU bridge is included or presented as accelerated mechanics.
 ### G13 — qualification, performance and release
 
 **Single-GPU qualification closed (2026-12-14 on `build-gpu/`, Quadro GV100, refreshed post-Phase-4 / Track B):**
-see [G13 qualification](evidence/gpu_2026-12-14/G13_QUALIFICATION.md) and
-[RESULTS.json](evidence/gpu_2026-12-14/RESULTS.json) for the full `build-gpu/`
-CTest run (`410/410`), Compute Sanitizer matrix (`100/100`), residency/memory
-measurements, and paired benchmarks. Remaining deferred and out-of-scope items
-(HIP/SYCL hardware qualification, separate-device/multi-GPU scaling, MGIS on GPU,
-`>=1024`-rank weak scaling, and re-running a CPU-only dependency Spack tree with
-Python ON beyond the `bc7ea7c` host-only run) are explicitly listed in
-`RESULTS.json`.
+records archived outside this repository (see the provenance note in
+[the docs index](README.md)): the full `build-gpu/` CTest run, Compute
+Sanitizer matrix, residency/memory measurements, and paired benchmarks.
+Remaining deferred and out-of-scope items (HIP/SYCL hardware qualification,
+separate-device/multi-GPU scaling, MGIS on GPU, `>=1024`-rank weak scaling,
+and re-running a CPU-only dependency Spack tree with Python ON) are listed
+in the archived records.
 
 1. Re-run the complete Host suite on a CPU-only dependency tree and the
    Host-selected path in the CUDA-enabled tree.

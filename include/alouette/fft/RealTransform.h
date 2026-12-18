@@ -20,7 +20,7 @@ namespace fft {
  *
  * Both bases are the eigenvectors of the cell-centred two-point-flux
  * finite-volume Laplacian on `n` cells, with the homogeneous version of the
- * axis's own face condition (docs/HANDOFF_NONPERIODIC_BC.md section 4.2). The
+ * axis's own face condition. The
  * unknowns are CELL CENTRES, which is what fixes the half-index in both
  * formulas and rules out DST-I (that basis belongs to a nodal placement).
  *

@@ -1,8 +1,10 @@
 # M8 design note: the Python interface, and the embedding contract it needs
 
 > This note records the original Host binding. For CUDA ownership and
-> placement semantics see [G10](evidence/gpu_2026-11-18/G10_PROGRESS.md) and
-> the [user manual](USER_MANUAL.md#4-python-shapes-ownership-and-stepping).
+> placement semantics see the
+> [user manual](USER_MANUAL.md#4-python-shapes-ownership-and-stepping);
+> pre-split GPU qualification records are archived outside this repository
+> (see the provenance note in [the docs index](README.md)).
 
 **Status:** implemented and checked (2026-10-13). §8 records the executed outcome: the four
 defects the checks caught, the one measured amendment to §4.4, and the FMA fence the anchor

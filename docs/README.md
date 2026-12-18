@@ -27,11 +27,11 @@ cover extending and testing the code.
 
 | Topic | Reference pages |
 |---|---|
-| Fourier methods and integration | [FFT theory](THEORY_FFT.md), [phase-field theory](THEORY_PHASE_FIELD.md), [r2c](DESIGN_R2C.md), [heFFTe limits](HEFFTE_LIMITATION.md) |
-| Grand potential and variable coefficients | [Grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md), [variable mobility](DESIGN_M3_VARIABLE_MOBILITY.md), [flux-divergence transport](DESIGN_THERMAL_FLUX_TRANSPORT.md), [thermal latent sign](DESIGN_THERMAL_LATENT_SIGN.md) |
+| Fourier methods and integration | [FFT theory](THEORY_FFT.md), [phase-field theory](THEORY_PHASE_FIELD.md), [r2c](DESIGN_R2C.md), [heFFTe limits](HEFFTE_LIMITATION.md), [FFT and physics audit](AUDIT_FFT_AND_PHYSICS.md) |
+| Grand potential and variable coefficients | [Grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md), [variable mobility](DESIGN_M3_VARIABLE_MOBILITY.md), [flux-divergence transport](DESIGN_THERMAL_FLUX_TRANSPORT.md), [thermal latent sign](DESIGN_THERMAL_LATENT_SIGN.md), [resolved mobility-ceiling hypothesis](DESIGN_MOBILITY_CEILING.md) |
 | Fission gas | [Constitutive laws](DESIGN_AAGESEN_UO2.md), [transport PDE](DESIGN_FISSION_GAS_PDE.md), [interfaces](DESIGN_STAGE4_INTERFACE.md), [3D and persistence](DESIGN_STAGE5_MULTID.md) |
 | Homogenization and inputs | [Homogenization theory](THEORY_HOMOGENIZATION.md), [thermal](DESIGN_M4_HOMOGENIZATION.md), [elastic/MGIS](DESIGN_M5_ELASTICITY.md), [mapping pipeline](DESIGN_M6_PIPELINE.md), [VTK/PNG input](DESIGN_VOXEL_INPUT.md) |
-| Frontends and runtime | [CLI contract](DESIGN_CLI_CONTRACT.md), [Python design](DESIGN_M8_PYTHON.md), [GPU design and qualification](DESIGN_M7_GPU.md), [workload report](DESIGN_WORKLOAD_REPORT.md) |
+| Frontends and runtime | [CLI contract](DESIGN_CLI_CONTRACT.md), [Python design](DESIGN_M8_PYTHON.md), [M8 handover](HANDOVER_M8.md), [GPU design and qualification](DESIGN_M7_GPU.md), [workload report](DESIGN_WORKLOAD_REPORT.md) |
 | Run and restart identity | [Physics and numerical identity](DESIGN_PHYSICS_IDENTITY.md), [resolved run manifest](DESIGN_RUN_MANIFEST.md) |
 | Project and coupling | [Development contract](DEVELOPMENT_PLAN.md), [verification philosophy](PHILOSOPHY.md), [SLOTH/guepier coupling ABI](DESIGN_SLOTH_COUPLING.md), [temperature-dependent coupling](DESIGN_SLOTH_COUPLING_TEMPERATURE.md) |
 

@@ -20,7 +20,7 @@ namespace fft {
 /**
  * \brief The mixed-boundary reference inverse on `size > 1` ranks.
  *
- * This is step 4 of docs/HANDOFF_NONPERIODIC_BC.md, and it exists because
+ * It exists because
  * `fft::RealTransform` holds the WHOLE box on every rank: that is numerically
  * correct at any rank count, which is precisely why it is dangerous — it is the
  * replicated-transform anti-pattern M1 passed with and M2 had to undo. Here the

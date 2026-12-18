@@ -25,7 +25,7 @@ The solver supplies:
 - Model name, full canonical physics definition, diagnostic fingerprint and a
   `verified` flag meaning **identity available**, not scientifically validated.
   Custom models without identity explicitly report false/null. Unsupported
-  FissionGas callbacks and missing affine geometry refuse as documented in
+  FissionGas callbacks refuse as documented in
   [the physics identity contract](DESIGN_PHYSICS_IDENTITY.md).
 - Integration version, actual scheme/filter/dt/substeps and ABM order/corrector/
   checkpoint-history policy; FFT implementation, c2c/r2c representation and
@@ -49,7 +49,6 @@ and checkpoint settings where supported, and the **initializer actually used**:
 - Fission gas: uniform values, or resolved bubble radius, interface/profile width,
   center, grain-boundary axis and initial chemical potential. The existing
   one-curvature convention is explicitly recorded even in 3D, not changed.
-  checkpoint physics identity.
 
 On restart, unused initial-condition declarations/seeds are not presented as
 applied: the initializer is simply `checkpoint` and its path. The path is **not a

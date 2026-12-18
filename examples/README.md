@@ -109,8 +109,7 @@ step-count override as `argv[1]`. A script has no build step to rot it against
 the library, so the single ctest entry `examples.python_smoke` runs every
 mirror with a tiny step count and checks exit codes only, a rot alarm, not a
 physics check. The same rules apply in Python (every rank runs the same calls;
-periodic ICs use the GLOBAL `(Nz, Ny, Nx)` grid; example 18 instead transfers
-LOCAL `(1, local_ny, nx)` arrays). The API is documented in
+periodic ICs use the GLOBAL `(Nz, Ny, Nx)` grid). The API is documented in
 `AGENTS.md` ("Python interface (M8)") and checked in `tests/python/` (`m8.*`).
 
 ## Conventions the examples assume

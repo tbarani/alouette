@@ -258,9 +258,7 @@ requires one split axis at most. See the
   overlap on boundary layers; use the VTK reader instead of concatenating
   arrays and double-counting cells. HDF5 is for restart, VTK for analysis.
 - **Provenance:** `run_manifest.json`, where emitted, records resolved
-  inputs, not a reproducible-build certificate. The boundary CLI also
-  writes `initialization.json`; Example 18 records solver-step wall times
-  separately from initialization, diagnostics, and output.
+  inputs, not a reproducible-build certificate.
 
 ## 8. Troubleshooting and checking results
 

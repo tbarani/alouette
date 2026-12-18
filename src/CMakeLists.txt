@@ -119,8 +119,8 @@ if(ALOUETTE_COMPOSITE_SOURCES)
   target_sources(alouette_core PRIVATE ${ALOUETTE_COMPOSITE_SOURCES})
 endif()
 
-# The mixed-boundary source-driven thermal module
-# (docs/HANDOFF_NONPERIODIC_BC.md section 5). `thermal/` here is a SOURCE-DRIVEN
+# The mixed-boundary source-driven thermal module.
+# `thermal/` here is a SOURCE-DRIVEN
 # PDE service -- -div(k grad T) = S with boundary data -- and is NOT the M4
 # homogenization module: no unit loads, no effective properties, no
 # source-free cell problem. The CUDA companions are registered only below.
