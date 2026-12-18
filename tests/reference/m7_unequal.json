@@ -1,0 +1,13 @@
+{
+  "name": "m7_unequal",
+  "nonconserved": ["a", "b"],
+  "conserved": ["c"],
+  "helmholtz": "a**4/4 + b**2/2 + c**4/4 + 2*a*b*c + a**2*b**2",
+  "mobility": {"a": 0.25, "b": 1.5, "c": 2.75},
+  "gradient_coeff": {"a": 0.125, "b": 0.5, "c": 0.75},
+  "stabilization": {"a": 0.0, "b": 0.3, "c": 0.7},
+  "source": {
+    "a": "sin(x+2*y-3*z)*exp(-t)",
+    "c": "cos(z-x)+y*t+log(2+x)+sqrt(1+y)+(1+z)**(3/2)"
+  }
+}

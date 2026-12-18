@@ -1,0 +1,81 @@
+{
+  "_comment": [
+    "Grand-potential (KKS/Plapp) declaration -- M3.",
+    "See docs/DESIGN_M3_GRAND_POTENTIAL.md and docs/M3_CONFORMANCE_AUDIT.md.",
+    "",
+    "STATE: phi and c are the FIELDS; mu is recovered pointwise.",
+    "    mu(phi,c) = [c - c_eq(phi)] / chi,  c_eq = h_a*ca + h_b*cb",
+    "Evolving mu directly instead needs the FULL dphi/dt in the mu equation, and",
+    "the framework's operator split only exposes its LOCAL part to a model -- the",
+    "Laplacian is applied separately by the integrator. At equilibrium that",
+    "mismatch is maximal, and it is not small: it collapsed an equilibrium",
+    "interface from sigma = 0.3355 to the homogenised 0.9991. Evolving c has no",
+    "dphi/dt term at all, and",
+    "    dc/dt = (M/chi) lap c - (M/chi) lap c_eq(phi)",
+    "is two constant-coefficient Laplacians, so the k = 0 mode is untouched and",
+    "composition is conserved BY CONSTRUCTION, independent of dealiasing.",
+    "",
+    "Both phases are parabolas with the SAME curvature (chi = 0.5) -- the approved",
+    "M3 restriction, which is what keeps every operator constant-coefficient. The",
+    "offsets DIFFER (Ka = 0, Kb = 0.3), so the common-tangent equilibrium is at",
+    "    mu* = (Ka - Kb) / (ca - cb) = (0 - 0.3) / (0.2 - 0.8) = 0.5",
+    "which is what gate 1 tests. mu* = 0 is the degenerate equal-offset case and",
+    "would never exercise the offset handling.",
+    "",
+    "For a grand-potential declaration 'helmholtz' is the PHI-ONLY part (the",
+    "barrier). The full Helmholtz density is",
+    "    f(phi, c) = helmholtz + sum_a h_a(phi) f_a(c_a)",
+    "so the bulk free energy is derived from the phases rather than declared twice."
+  ],
+
+  "name": "kks_two_phase",
+  "nonconserved": ["phi"],
+  "conserved": ["c"],
+
+  "parameters": {
+    "chi": 0.5,
+    "ca": 0.2,
+    "cb": 0.8,
+    "Ka": 0.0,
+    "Kb": 0.3,
+    "W": 1.0,
+    "kappa": 2.0,
+    "L": 5.0,
+    "M": 1.0,
+    "S": 4.0
+  },
+
+  "helmholtz": "W * phi**2 * (1 - phi)**2",
+  "gradient_coeff": {"phi": "kappa", "c": 0.0},
+  "mobility": {"phi": "L", "c": "M"},
+  "stabilization": {"phi": "S", "c": "S"},
+
+  "_initial_condition_comment": [
+    "The initial condition is PHYSICS, so it lives with the physics. The CLI's",
+    "generic default fills EVERY field with noise, which for this model meant",
+    "starting at c ~ 0 when the physical composition is ~0.75: the run converged",
+    "and looked plausible while simulating nothing.",
+    "",
+    "phi = 0.5 uniform (the barrier top, so both phases are present) with a small",
+    "noise seed; c = c_eq(0.5) + chi*mu* = 0.5 + 0.25 = 0.75 uniform, which is",
+    "the common-tangent equilibrium composition. A run started here is a real",
+    "simulation, and it is reproducible from the JSON alone."
+  ],
+  "initial_condition": {
+    "phi": {"kind": "noise", "mean": 0.5, "amplitude": 0.05},
+    "c": {"kind": "uniform", "value": 0.75}
+  },
+
+  "grand_potential": {
+    "composition_field": "c",
+    "phases": {
+      "alpha": {"f": "(c - ca)**2 / (2*chi) + Ka"},
+      "beta": {"f": "(c - cb)**2 / (2*chi) + Kb"}
+    },
+    "interpolation": {
+      "alpha": "phi**3 * (10 - 15*phi + 6*phi**2)",
+      "beta": "1 - phi**3 * (10 - 15*phi + 6*phi**2)"
+    },
+    "mobility": "M"
+  }
+}

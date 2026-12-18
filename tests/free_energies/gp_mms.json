@@ -1,0 +1,82 @@
+{
+  "name": "gp_mms",
+  "nonconserved": [
+    "phi"
+  ],
+  "conserved": [
+    "c"
+  ],
+  "parameters": {
+    "ca_eq": 0.7,
+    "cb_eq": 0.2,
+    "chi_a": 0.8,
+    "chi_b": 1.2,
+    "mu_eq": 0.1,
+    "W": 1.0,
+    "kappa": 0.02,
+    "L": 1.0,
+    "M": 0.05,
+    "S": 0.0
+  },
+  "helmholtz": "W * phi**2 * (1 - phi)**2",
+  "gradient_coeff": {
+    "phi": "kappa",
+    "c": 0.0
+  },
+  "mobility": {
+    "phi": "L",
+    "c": "M"
+  },
+  "stabilization": {
+    "phi": "S",
+    "c": "S"
+  },
+  "grand_potential": {
+    "composition_field": "c",
+    "phases": {
+      "alpha": {
+        "f": "(c - ca_eq)**2 / (2*chi_a) + mu_eq*c"
+      },
+      "beta": {
+        "f": "(c - cb_eq)**2 / (2*chi_b) + mu_eq*c"
+      }
+    },
+    "interpolation": {
+      "alpha": "phi**2 * (3 - 2*phi)",
+      "beta": "1 - phi**2 * (3 - 2*phi)"
+    },
+    "mobility": "M"
+  },
+  "_comment": [
+    "Spec TI-02: the fully coupled manufactured solution.",
+    "",
+    "  phi_* = 0.5 + a sin(x) cos(nu t)      (k = 1 <=> L = 2 pi)",
+    "  mu_*  = mu_eq + b cos(x) sin(nu t)",
+    "  c_*   = c(phi_*, mu_*) = c_eq(phi_*) + chi(phi_*)(mu_* - mu_eq)",
+    "",
+    "The source is DERIVED ANALYTICALLY, in sympy, from the specification's own",
+    "fixture -- NOT by calling the production RHS under test, which is what the",
+    "specification forbids:",
+    "",
+    "  S_phi = d_t phi_* - L[ kappa lap phi_* - W g'(phi_*) - h'(omega_a-omega_b) ]",
+    "  S_c   = d_t c_*   - div( M grad mu_* ) = d_t c_* - M lap mu_*",
+    "",
+    "The integrator adds a source RAW to the spectral explicit term (it does not",
+    "pass it through P_a), so S_c -- including its zero mode -- is representable",
+    "exactly. That is what makes this test possible at all.",
+    "",
+    "NOTE on the mean. h''(1/2) = 0, so <c_eq(phi_*)> = c_eq(1/2) = 0.45 exactly",
+    "for every t, and <chi(phi_*) cos x> = 0 identically; hence <c_*> = 0.45 for",
+    "all t and the source has ZERO mean. The mean-composition budget in the test",
+    "is therefore satisfied by conservation -- which is checked as the budget",
+    "(int of S_c), not asserted as a closed-system property.",
+    "",
+    "S = 0, matching the specification: its fixture declares no stabilization and",
+    "its equation has none. S scales the effective time (d_t u (1 + S h) = Lu + N)",
+    "and would muddy a temporal-order measurement."
+  ],
+  "source": {
+    "phi": "-3*sin(t)**2*sin(x)**2*cos(t)**2*cos(x)**2/2500000 + 3*sin(t)**2*cos(x)**2/25000 + 3*sin(t)*sin(x)**2*cos(t)**2*cos(x)/20000 - sin(t)*sin(x)/20 - 3*sin(t)*cos(x)/200 + sin(x)**3*cos(t)**3/2000 - 49*sin(x)*cos(t)/1000",
+    "c": "-3*sin(t)**2*sin(x)**3*cos(t)**2*cos(x)/500000 + 3*sin(t)**2*sin(x)*cos(x)/5000 + 3*sin(t)*sin(x)**3*cos(t)**2/8000 - 3*sin(t)*sin(x)/80 + sin(t)*cos(x)/1000 + sin(x)**3*cos(t)**4*cos(x)/500000 - 3*sin(x)*cos(t)**2*cos(x)/5000 + cos(t)*cos(x)/50"
+  }
+}

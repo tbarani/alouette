@@ -1,0 +1,58 @@
+@DSL Default;
+@Behaviour OrthotropicElasticity;
+@Author Tommaso Barani;
+@Date 08/12/2026;
+@Description{
+  "Linear orthotropic elasticity for 3D (Tridimensional) and 2D"
+  "(PlaneStrain) hypotheses. Material properties use standard TFEL/MGIS"
+  "orthotropic glossary names (YoungModulus1..3, PoissonRatio12/23/13,"
+  "ShearModulus12/23/13) and are overridden per voxel via MGIS."
+}
+
+@ModellingHypotheses {"Tridimensional", "PlaneStrain"};
+@OrthotropicBehaviour;
+@ProvidesSymmetricTangentOperator;
+
+@Includes{
+#include "TFEL/Material/StiffnessTensor.hxx"
+}
+
+@MaterialProperty stress E1;
+E1.setGlossaryName("YoungModulus1");
+@MaterialProperty stress E2;
+E2.setGlossaryName("YoungModulus2");
+@MaterialProperty stress E3;
+E3.setGlossaryName("YoungModulus3");
+@MaterialProperty real nu12;
+nu12.setGlossaryName("PoissonRatio12");
+@MaterialProperty real nu23;
+nu23.setGlossaryName("PoissonRatio23");
+@MaterialProperty real nu13;
+nu13.setGlossaryName("PoissonRatio13");
+@MaterialProperty stress G12;
+G12.setGlossaryName("ShearModulus12");
+@MaterialProperty stress G23;
+G23.setGlossaryName("ShearModulus23");
+@MaterialProperty stress G13;
+G13.setGlossaryName("ShearModulus13");
+
+@LocalVariable StiffnessTensor C_el;
+
+@InitLocalVariables{
+  tfel::material::computeOrthotropicStiffnessTensor<
+      hypothesis,
+      tfel::material::StiffnessTensorAlterationCharacteristic::UNALTERED>(
+      C_el, E1, E2, E3, nu12, nu23, nu13, G12, G23, G13);
+}
+
+@PredictionOperator{
+  static_cast<void>(smt);
+  Dt = C_el;
+}
+
+@Integrator{
+  sig = C_el * (eto + deto);
+  if(computeTangentOperator_){
+    Dt = C_el;
+  }
+}

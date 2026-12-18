@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+# Doxyfile for alouette.
+#
+# The project's file headers carry the *measured* rationale for each design
+# decision (they are the reason a reader can tell why a guard exists rather than
+# only what it does), so Doxygen is configured to treat those as the detailed
+# description of each file.
+#
+# Build the docs with:
+#     doxygen Doxyfile
+# and check for problems with:
+#     doxygen Doxyfile 2>&1 | grep -i warning
+#
+# WARN_AS_ERROR is off so a documentation build can still be produced while a
+# warning is being fixed; the intent is still zero warnings.
+
+PROJECT_NAME           = alouette
+PROJECT_BRIEF          = "Fourier-spectral phase-field microstructure and FFT homogenization solver"
+PROJECT_NUMBER         = "M0-M2"
+OUTPUT_DIRECTORY       = build/doxygen
+
+# Everything that carries a \file header. Shell scripts are deliberately NOT
+# listed: Doxygen has no shell parser, so they would be parsed as C and produce
+# noise. They keep the same header comment for human readers.
+#
+# Python is NOT listed either, and that is a measured decision, not an omission.
+# Doxygen 1.9.8 renders a Python docstring but does NOT connect `\param` to the
+# parameter it names -- verified with a minimal repro, where a docstring carrying
+# `\param a` still produced "parameters of member f are not documented". Since
+# WARN_NO_PARAMDOC=YES is what keeps the C++ headers honest (it is what caught
+# the undocumented copy-constructor parameters in Field.h), the choice is
+# between dropping Python from the docs and weakening the C++ gate. The Python
+# tooling keeps its `\file`/`\brief`/`\author` docstrings and its `\param` lines
+# -- they are correct documentation, readable in the source and via help() --
+# but it is not fed to Doxygen.
+INPUT                  = include src tests benchmarks examples
+FILE_PATTERNS          = *.h *.cxx
+RECURSIVE              = YES
+EXTENSION_MAPPING      = h=C++ cxx=C++
+
+EXTRACT_ALL            = NO
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+HIDE_UNDOC_MEMBERS     = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+WARN_AS_ERROR          = NO
+QUIET                  = YES
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+
+# The generated free-energy sources live in build/generated and are regenerated
+# at build time, so they are not documentation inputs.
+EXCLUDE                = build
+EXCLUDE_PATTERNS       = */build/*
+
+INPUT_ENCODING         = UTF-8
+TAB_SIZE               = 2
+MARKDOWN_SUPPORT       = YES
+
+# ---------------------------------------------------------------------------
+# Include-graph size.
+#
+# Doxygen's default is 50 nodes, and the include graph of `core/Field.h` and
+# `core/Runtime.h` has now outgrown it -- every new public header adds edges,
+# and a model header reaches Model.h reaches Field.h. The warning it emits
+# ("too many nodes") is a real warning, so `docs.doxygen_clean` fails on it, and
+# the build is warning-clean or it is not. Raising the limit is the documented
+# fix; silencing the graph entirely would lose the graphs.
+DOT_GRAPH_MAX_NODES = 200

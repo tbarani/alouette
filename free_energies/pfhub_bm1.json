@@ -1,0 +1,14 @@
+{
+  "name": "pfhub_bm1",
+  "nonconserved": [],
+  "conserved": ["c"],
+  "parameters": {
+    "kappa": 2.0,
+    "M": 5.0,
+    "S": 2.0
+  },
+  "helmholtz": "5 * (c - 0.3)**2 * (0.7 - c)**2",
+  "gradient_coeff": {"c": "kappa"},
+  "mobility": {"c": "M"},
+  "stabilization": {"c": "S"}
+}

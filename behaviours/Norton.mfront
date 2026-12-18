@@ -1,0 +1,20 @@
+@DSL Implicit;
+@Behaviour Norton;
+@Author Tommaso Barani (adapted);
+@Date 17/10/2026;
+@Description {
+  "Norton power-law creep via the StandardElastoViscoPlasticity brick."
+  "Adapted from tests/Norton.mfront of the MFrontGenericInterface (MGIS)"
+  "distribution (Thomas Helfer, 2018, CeCILL-C (C) CEA-CNRS-INRIA); the"
+  "brick form is the documented public usage. The material properties"
+  "(young_modulus, poisson_ratio, A, n) keep the brick's defaults here and"
+  "are OVERRIDDEN per voxel through MGIS by the alouette gates."
+}
+
+@ModellingHypotheses{".+"};
+@Epsilon 1.e-16;
+
+@Brick StandardElastoViscoPlasticity{
+  stress_potential : "Hooke" {young_modulus : 150e9, poisson_ratio : 0.3},
+  inelastic_flow : "Norton" {criterion : "Mises", A : 8.e-67, n : 8.2, K : 1}
+};

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+# clangd / VSCodium language-server configuration.
+#
+# Point clangd at the CMake-generated compilation database so it works when
+# the editor is opened at the project root (paths are relative to this file).
+CompileFlags:
+  CompilationDatabase: build

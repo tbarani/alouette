@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+# alouette: spack environment (single source of truth for prerequisites)
+#
+#   spack env create alouette spack.yaml
+#   spack env activate alouette
+#   spack install -j8
+#
+# spack 1.0 YAML gotchas: NO trailing colon on a spec (`- cmake@3.28`, not
+# `- cmake@3.28:` the latter is parsed as a null value and fails schema
+# validation), and package names use hyphens even though repo dirs are underscored.
+# `spack concretize` is the cheap way to validate this file.
+#
+# tfel/mgis is the long build pole (CMake, pulls Fortran bindings): start it as a
+# background workstream early. openmpi@4.1 may be dropped in favour of the system
+# OpenMPI 4.1.6 to save build time.
+#
+# tfel/mgis are pinned to the DEVELOPMENT BRANCHES (user direction, 2026-10-16):
+# the mgis recipe requires `tfel@master` when `mgis@master` (the generic-interface
+# ABI evolves in lockstep), so the two move together. `@5.1:` uses py-pybind11 for
+# the python bindings -- no boost -- so the extra build cost is TFEL itself.
+#
+# 2026-11-18 (GPU install): tfel/mgis are EXCLUDED for now -- MGIS
+# is not GPU-ready yet and nothing else in this env depends on them. To build a
+# build-mgis (ALOUETTE_WITH_MGIS=ON) tree on this host, uncomment the two lines.
+
+# GPU (2026-11-18): one NVIDIA Quadro GV100
+# (sm_70 / volta70, 32 GB, driver 580.173.02, which runs CUDA up to 13.0;
+# measured with nvidia-smi). The toolkit is pinned to cuda@12.9.1: the newest
+# 12.x the driver runs and the newest kokkos@4.7 supports (its +cuda variant
+# requires cuda@12.2:). cuda_arch=70 matches the GV100.
+#   * heffte +cuda refuses openmpi~cuda, so MPI must be CUDA-aware; the
+#     openmpi@4.1 recipe declares the cuda dependency only for @5, hence the
+#     explicit ^cuda on the openmpi line.
+#   * kokkos +cuda with %gcc (not %clang/+cmake_lang) requires +wrapper, i.e.
+#     kokkos-nvcc-wrapper as CMAKE_CXX_COMPILER.
+# With +cuda enabled Kokkos' DefaultExecutionSpace is the CUDA backend, so the
+# solver-side GPU work is the Field host-mirror rewrite, not a backend switch.
+
+spack:
+  specs:
+  - cmake@3.28
+  - cuda@12.9.1
+  - openmpi@4.1 +cuda ^cuda@12.9.1
+  - kokkos@4 +openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl
+  - fftw@3.3.10 +mpi +openmp
+  - heffte@2.4.1 +fftw +cuda ~mkl ~rocm
+  - hdf5@1.14 +mpi ~cxx ~fortran
+  - libpng
+  - tfel@master
+  - mgis@master
+  - nlohmann-json
+  - py-sympy
+  - py-pybind11@3
+  - py-numpy
+  - py-mpi4py
+  - py-scikit-build-core
+  view: true
+  config:
+    connect_timeout: 60

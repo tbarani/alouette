@@ -1,0 +1,42 @@
+@DSL Default;
+@Behaviour ThermalElasticity;
+@Author Tommaso Barani;
+@Date 08/12/2026;
+@Description{
+  "Isotropic linear thermo-elasticity with thermal eigenstrain"
+  "alpha * (T + dT - Tref) * I. Material properties are YoungModulus,"
+  "PoissonRatio, and ThermalExpansion; Tref defaults to 293.15 K."
+}
+
+@ModellingHypotheses {"Tridimensional", "PlaneStrain"};
+@ProvidesSymmetricTangentOperator;
+
+@MaterialProperty stress young;
+young.setGlossaryName("YoungModulus");
+@MaterialProperty real nu;
+nu.setGlossaryName("PoissonRatio");
+@MaterialProperty thermalexpansion alpha;
+alpha.setGlossaryName("ThermalExpansion");
+
+@Parameter temperature Tref = 293.15;
+
+@LocalVariable stress lambda, mu;
+
+@InitLocalVariables{
+  lambda = computeLambda(young, nu);
+  mu = computeMu(young, nu);
+}
+
+@PredictionOperator{
+  static_cast<void>(smt);
+  Dt = lambda * Stensor4::IxI() + 2 * mu * Stensor4::Id();
+}
+
+@Integrator{
+  const strain eth = alpha * (T + dT - Tref);
+  const StrainStensor eel = eto + deto - eth * StrainStensor::Id();
+  sig = lambda * trace(eel) * StrainStensor::Id() + 2 * mu * eel;
+  if(computeTangentOperator_){
+    Dt = lambda * Stensor4::IxI() + 2 * mu * Stensor4::Id();
+  }
+}

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Tommaso Barani
+# Snapshot tracked Git state at build time, not when a binary runs.
+set(STAMP_VERSION "@PROJECT_VERSION@")
+set(STAMP_COMPILER_ID "@CMAKE_CXX_COMPILER_ID@")
+set(STAMP_COMPILER_VERSION "@CMAKE_CXX_COMPILER_VERSION@")
+set(STAMP_CMAKE_VERSION "@CMAKE_VERSION@")
+set(STAMP_KOKKOS_VERSION "@Kokkos_VERSION@")
+set(STAMP_HEFFTE_VERSION "@Heffte_VERSION@")
+set(STAMP_HDF5_VERSION "@HDF5_VERSION@")
+foreach(dependency KOKKOS HEFFTE HDF5)
+  if(STAMP_${dependency}_VERSION STREQUAL "")
+    set(STAMP_${dependency}_VERSION "unknown")
+  endif()
+endforeach()
+set(STAMP_MGIS false)
+set(_alouette_mgis "@ALOUETTE_WITH_MGIS@")
+if(_alouette_mgis)
+  set(STAMP_MGIS true)
+endif()
+set(STAMP_PYTHON false)
+set(_alouette_python "@ALOUETTE_BUILD_PYTHON@")
+if(_alouette_python)
+  set(STAMP_PYTHON true)
+endif()
+set(STAMP_REVISION "unknown")
+set(STAMP_GIT_AVAILABLE false)
+set(STAMP_DIRTY false)
+execute_process(COMMAND git -C "@PROJECT_SOURCE_DIR@" rev-parse --verify HEAD
+  RESULT_VARIABLE revision_rc OUTPUT_VARIABLE revision ERROR_QUIET
+  OUTPUT_STRIP_TRAILING_WHITESPACE)
+execute_process(COMMAND git -C "@PROJECT_SOURCE_DIR@" status --porcelain --untracked-files=no
+  RESULT_VARIABLE status_rc OUTPUT_VARIABLE status ERROR_QUIET
+  OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(revision_rc EQUAL 0 AND status_rc EQUAL 0)
+  set(STAMP_REVISION "${revision}")
+  set(STAMP_GIT_AVAILABLE true)
+  if(NOT status STREQUAL "")
+    set(STAMP_DIRTY true)
+  endif()
+endif()
+file(MAKE_DIRECTORY "@CMAKE_CURRENT_BINARY_DIR@/provenance")
+configure_file("@PROJECT_SOURCE_DIR@/cmake/BuildStamp.h.in"
+  "@CMAKE_CURRENT_BINARY_DIR@/provenance/BuildStamp.h" @ONLY)

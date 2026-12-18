@@ -1,0 +1,61 @@
+# build
+build/
+build-gpu/
+out/
+
+# the (now retired) standalone fission-gas stage tree
+build-fission-gas/
+
+# spack
+.spack-env/
+spack.lock
+*.spack.lock
+
+# OS
+.DS_Store
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# spack install log
+spack-install.log
+
+# python
+__pycache__/
+*.pyc
+
+# demo output artifacts
+out/
+out_vti_test.vti
+out_spinodal/
+out_pvti_np*/
+out_*/
+
+# benchmark output artifacts
+benchmarks/**/*.csv
+
+# The ALOUETTE_WITH_MGIS=ON tree (the D10 exit gate runs both; scripts/report_m5.sh
+# takes the build dir as its argument).
+build-mgis/
+.slim/deepwork/
+.spack-coupling/
+build-sloth/
+Testing/
+.opencode/HANDOFF.md
+.worktrees/
+build-host-debug/
+build-host-asan/
+build-host-mgis/
+build-gpu-release/
+build-shared-cpp-only/
+
+# agent/session workspaces
+.superpowers/
+.codegraph/
+
+# verification build dirs
+build-split/
+build-verify/
+build-gpu-verify/

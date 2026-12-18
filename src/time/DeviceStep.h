@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file DeviceStep.h
+ * \brief Internal portable Kokkos step operations and spectral metadata for the stabilized step.
+ * \author Tommaso Barani
+ */
+#pragma once
+
+#include "alouette/fft/FieldFft.h"
+#include "../core/ExecSpace.h"
+#include "../models/DeviceThermodynamics.h"
+
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <utility>
+
+namespace alouette::detail {
+
+/// Abstract execution-space spectral operations and cached metadata for the stabilized step.
+class StepOpsBase {
+ public:
+  using Real = Field<double>;                    ///< Real field.
+  using Spectrum = Field<std::complex<double>>;  ///< Spectral complex field.
+
+  virtual ~StepOpsBase() = default;
+
+  std::optional<DeviceThermodynamics> model;  ///< Device hooks on Device; empty on Host.
+  mutable FieldFft fft;                       ///< Periodic FFT, also used by const diagnostics.
+  const bool hermitian;                       ///< True for the half spectrum along x.
+  Real k2;                                    ///< Local squared wavenumbers, also used for symbols.
+  Real kx;                                    ///< Local signed x wavenumbers for spectral derivatives.
+  Real ky;                                    ///< Local signed y wavenumbers for spectral derivatives.
+  Real kz;                                    ///< Local signed z wavenumbers for spectral derivatives.
+  ConstFields state;                          ///< Cached state references used by bulk diagnostic.
+  ConstFields band;                           ///< Cached band-limited inputs for density.
+  ConstFields grad;                           ///< Cached gradient references (layout a*dim+c).
+  ConstFields lap;                            ///< Cached Laplacian references.
+  Fields density;                             ///< Cached density output references.
+
+  /// \return Residency of the execution space (Host or Device).
+  virtual FieldResidency residency() const noexcept = 0;
+
+  /// \return Bytes of owned spectral metadata, excluding the FFT.
+  virtual std::size_t metadata_bytes() const = 0;
+
+  /**
+   * \brief Initialize a real field to zero in its resident memory space.
+   * \param field Destination field.
+   */
+  static void zero(Real& field);
+
+  /**
+   * \brief Initialize a spectral field to zero in its resident memory space.
+   * \param field Destination spectrum.
+   */
+  virtual void zero_spectrum(Spectrum& field) const = 0;
+
+  /**
+   * \brief Verify a live state field may be replaced by a restart candidate.
+   * \param field Live state field, with no active host staging lease.
+   */
+  virtual void check_restart_field(const Real& field) const = 0;
+
+  /**
+   * \brief Copy into existing storage and optionally apply the cached mask.
+   * \param in Input spectrum; may alias out.
+   * \param out Destination spectrum.
+   * \param filter Whether to mask the rejected modes.
+   */
+  virtual void copy_filtered(const Spectrum& in, Spectrum& out, bool filter) const = 0;
+
+  /**
+   * \brief Multiply by the real nonlinear symbol.
+   * \param target Spectrum to scale.
+   * \param p Nonlinear symbol with zero imaginary part.
+   */
+  virtual void multiply(Spectrum& target, const Spectrum& p) const = 0;
+
+  /**
+   * \brief Write `dst = -k^2 src` over the spectral slab.
+   * \param src Input spectrum.
+   * \param dst Output spectrum; may alias src.
+   */
+  virtual void laplacian_symbol(const Spectrum& src, Spectrum& dst) const = 0;
+
+  /**
+   * \brief Write `dst = i k_axis src` over the spectral slab.
+   * \param axis 0, 1 or 2.
+   * \param src Input spectrum.
+   * \param dst Output spectrum; may alias src.
+   */
+  virtual void derivative_symbol(int axis, const Spectrum& src, Spectrum& dst) const = 0;
+
+  /**
+   * \brief Apply `i k_axis` in place; the k=0 coefficient is exactly zero.
+   * \param axis 0, 1 or 2.
+   * \param buf Spectrum to modify.
+   */
+  virtual void multiply_ik_inplace(int axis, Spectrum& buf) const = 0;
+
+  /**
+   * \brief Add a spectrum without filtering it.
+   * \param target Spectrum to modify.
+   * \param source Spectrum to add.
+   */
+  virtual void add(Spectrum& target, const Spectrum& source) const = 0;
+
+  /**
+   * \brief Copy one spectrum into existing storage; allocates nothing.
+   * \param source Input spectrum.
+   * \param destination Destination spectrum of the same shape.
+   */
+  virtual void copy_spectrum(const Spectrum& source, Spectrum& destination) const = 0;
+
+  /**
+   * \brief One AB/AM weighted update in the execution space.
+   *
+   * Computes `state = (previous + h * (w[0]*current + sum_i w[i]*history[i-1]))`
+   * divided by `1 - h*linear.real`, componentwise. The weights are copied into
+   * a fixed-size capturable array and the history views are materialized before
+   * launch, so no host vector of Fields crosses into the kernel.
+   *
+   * \param state Advanced spectrum; may differ from `previous`.
+   * \param previous The u^n the corrector re-applies from.
+   * \param current The current Nhat (N^n or N^{n+1}).
+   * \param linear Linear symbol Lhat.
+   * \param history Most-recent-first history; may be null when entries == 1.
+   * \param entries Number of weights, 1..5.
+   * \param weights Host weights; copied by value into the kernel launch.
+   * \param h Stage step.
+   */
+  virtual void abm_combine(Spectrum& state, const Spectrum& previous,
+                           const Spectrum& current, const Spectrum& linear,
+                           const Spectrum* history, int entries,
+                           const double* weights, double h) const = 0;
+
+  /**
+   * \brief Apply the shared stabilized update componentwise.
+   * \param state Spectrum to advance.
+   * \param density Explicit spectral term.
+   * \param linear Linear symbol.
+   * \param h Stage step.
+   * \param s Stabilization coefficient.
+   */
+  virtual void update(Spectrum& state, const Spectrum& density, const Spectrum& linear,
+                      double h, double s) const = 0;
+
+  /**
+   * \brief Reduce finite values and check for nonfinite cells.
+   * \param field Resident real field.
+   * \return Finite partial sum and flag (true when all values are finite).
+   */
+  virtual std::pair<double, bool> sum_finite(const Real& field) const = 0;
+
+  /**
+   * \brief Reduce the unnormalized spectral gradient-energy sum.
+   * \param grid Resolved grid for the Hermitian weights.
+   * \param field Resident spectrum.
+   * \param kappa Energy gradient coefficient.
+   * \return Rank-local contribution before Parseval scaling.
+   */
+  virtual double gradient_sum(const SpectralGrid& grid, const Spectrum& field,
+                              double kappa) const = 0;
+
+  /// \brief Fence the execution space so asynchronous kernels have completed.
+  virtual void fence() const = 0;
+
+ protected:
+  /**
+   * \brief Construct base spectral metadata storage from a prepared FieldFft.
+   * \param hooks Device hooks for the selected model (empty on Host).
+   * \param kind Requested FFT representation.
+   * \param plan Prepared FieldFft.
+   * \param residency Residency matching the target execution space.
+   */
+  StepOpsBase(std::optional<DeviceThermodynamics> hooks, FftKind kind,
+              FieldFft&& plan, FieldResidency residency)
+      : model(std::move(hooks)),
+        fft(std::move(plan)),
+        hermitian(kind == FftKind::R2C),
+        k2("step_k_squared", fft.spectral_shape()[0], fft.spectral_shape()[1],
+           fft.spectral_shape()[2], residency),
+        kx("step_kx", k2.extent(0), k2.extent(1), k2.extent(2), residency),
+        ky("step_ky", k2.extent(0), k2.extent(1), k2.extent(2), residency),
+        kz("step_kz", k2.extent(0), k2.extent(1), k2.extent(2), residency) {}
+};
+
+/**
+ * \brief Execution-space-parameterized spectral operations and metadata.
+ * \tparam Exec Kokkos execution space (`HostExec` or `DeviceExec`).
+ */
+template <class Exec>
+class StepOps : public StepOpsBase {
+ public:
+  using Mask = Kokkos::View<unsigned char*, typename Exec::memory_space>;  ///< Cached spectral mask.
+
+  /**
+   * \brief Adopt a plan and populate its spectral metadata in Exec's space.
+   * \param grid Periodic grid with the plan's global origins.
+   * \param hooks Generated device hooks for the selected model (empty on Host).
+   * \param kind Requested FFT representation.
+   * \param plan Prepared FieldFft for Exec.
+   */
+  StepOps(const SpectralGrid& grid, std::optional<DeviceThermodynamics> hooks,
+          FftKind kind, FieldFft&& plan);
+
+  FieldResidency residency() const noexcept override;
+  std::size_t metadata_bytes() const override;
+  void zero_spectrum(Spectrum& field) const override;
+  void check_restart_field(const Real& field) const override;
+  void copy_filtered(const Spectrum& in, Spectrum& out, bool filter) const override;
+  void multiply(Spectrum& target, const Spectrum& p) const override;
+  void laplacian_symbol(const Spectrum& src, Spectrum& dst) const override;
+  void derivative_symbol(int axis, const Spectrum& src, Spectrum& dst) const override;
+  void multiply_ik_inplace(int axis, Spectrum& buf) const override;
+  void add(Spectrum& target, const Spectrum& source) const override;
+  void copy_spectrum(const Spectrum& source, Spectrum& destination) const override;
+  void abm_combine(Spectrum& state, const Spectrum& previous,
+                   const Spectrum& current, const Spectrum& linear,
+                   const Spectrum* history, int entries,
+                   const double* weights, double h) const override;
+  void update(Spectrum& state, const Spectrum& density, const Spectrum& linear,
+              double h, double s) const override;
+  std::pair<double, bool> sum_finite(const Real& field) const override;
+  double gradient_sum(const SpectralGrid& grid, const Spectrum& field,
+                      double kappa) const override;
+  void fence() const override;
+
+ private:
+  Mask mask_;
+};
+
+extern template class StepOps<HostExec>;
+#ifdef ALOUETTE_HAVE_GPU
+extern template class StepOps<DeviceExec>;
+/// Compatibility class for the device step helper.
+class DeviceStep final : public StepOps<DeviceExec> {
+ public:
+  using StepOps<DeviceExec>::StepOps;
+};
+#else
+/// Inert implementation type when GPU capability is not compiled.
+class DeviceStep {};
+#endif
+
+/**
+ * \brief Create a StepOps instance for the requested execution kind.
+ * \param exec Target execution kind (`Host` or `Device`/`Cuda`).
+ * \param grid Periodic grid with the plan's global origins.
+ * \param hooks Device hooks for the selected model (empty on Host).
+ * \param kind Requested FFT representation.
+ * \param plan Prepared FieldFft matching `exec`.
+ * \return Owning pointer to the constructed StepOpsBase.
+ */
+std::unique_ptr<StepOpsBase> make_step_ops(
+    ExecutionKind exec, const SpectralGrid& grid,
+    std::optional<DeviceThermodynamics> hooks, FftKind kind, FieldFft&& plan);
+
+}  // namespace alouette::detail
