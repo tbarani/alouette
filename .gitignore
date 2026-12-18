@@ -50,3 +50,12 @@ build-host-asan/
 build-host-mgis/
 build-gpu-release/
 build-shared-cpp-only/
+
+# agent/session workspaces
+.superpowers/
+.codegraph/
+
+# verification build dirs
+build-split/
+build-verify/
+build-gpu-verify/
