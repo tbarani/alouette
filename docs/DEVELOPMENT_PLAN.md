@@ -28,7 +28,7 @@ research extensions (M3+). Every milestone is checked; do not treat M0–M8 as o
 | Acceleration | **Anderson on `div τ`**, with **global** `MPI_Allreduce` inner products |
 | Thermal | **Steady-state thermal homogenization**, done **before** elasticity (scalar pilot) |
 | Behaviours | **MFront via MGIS**, installed via spack **in M0** (fail early) |
-| Boundary conditions | **Periodic for the Fourier evolution and homogenization paths.** The separate Cartesian 2D mixed-boundary path provides steady conduction, Host staggered pore evolution, and `JointTest6` pore evolution on Host or opt-in CUDA. See the [user manual](USER_MANUAL.md#5-mixed-boundary-workflow) and [G12 evidence](evidence/gpu_2026-11-18/G12_PROGRESS.md); the script-density demonstration does not establish AMR reference validation. |
+| Boundary conditions | **Periodic for the Fourier evolution and homogenization paths.** The separate Cartesian 2D mixed-boundary path provides steady conduction (Host-only library path). See the [user manual](USER_MANUAL.md); the script-density demonstration does not establish AMR reference validation. |
 | Output | **ParaView**: `.vti` / `.pvti` / `.pvd` from M0; scalable I/O path for thousands of cores |
 | Prereqs | **Managed by spack to the maximum extent** |
 | License | **GPL-3.0-or-later** (enacted: `LICENSE` + SPDX headers). FFTW3 (GPLv2+) forces GPL; Kokkos (Apache-2.0) is GPLv3-compatible but not GPLv2, which pins the version |

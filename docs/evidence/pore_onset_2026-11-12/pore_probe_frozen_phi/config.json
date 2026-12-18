@@ -1,9 +1,0 @@
-{
-  "dt": 1e-12,
-  "until": 1e-08,
-  "sample_time": 1e-10,
-  "refine": 1,
-  "frozen_phi": true,
-  "uniform_temperature": false,
-  "out": "/tmp/opencode/pore_probe_frozen_phi"
-}

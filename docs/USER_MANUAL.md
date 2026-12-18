@@ -9,13 +9,12 @@ drivers, start with the [runnable examples](../examples/README.md).
 | Goal | Use | Do not confuse it with |
 |---|---|---|
 | Evolve a periodic microstructure | `phase_field_run`, Python `Solver`, or a periodic example | A box with imposed face values |
-| Run a coupled SI fission-gas or periodic pore model | `fission_gas_run` / `pore_migration_run`, examples 15–17 | The mixed-boundary pore case; periodic thermal profiles have different boundary semantics |
-| Apply physical thermal and potential reservoirs to a pore | `boundary_pore_run` (Host; `JointTest6` also accepts `--execution device` / `cuda` with `--device-transport staged\|aware`) or Python Example 18 (`JointTest6`, Host or `device`/`cuda`) | Periodic `PoreMigration` or an axisymmetric solver |
+| Run a coupled SI fission-gas model | `fission_gas_run`, example 15 | Periodic thermal profiles have different boundary semantics |
 | Measure effective material properties | `thermal_cell`, `mechanics_cell`, `effective_properties`, or Python `ThermalCell` | Advancing the microstructure inside the cell solve |
 
 Use the model's units throughout. Generated examples usually use
-nondimensional parameters; the fission-gas and pore application examples
-use SI. Keep a copy of the inputs, the actual command, and the resolved
+nondimensional parameters; the fission-gas application example
+uses SI. Keep a copy of the inputs, the actual command, and the resolved
 manifest alongside data from any run you intend to reproduce.
 
 ## 2. Install, configure, and build
@@ -96,17 +95,13 @@ Use the dedicated commands for SI application models:
 
 ```bash
 ./build/src/alouette fission_gas_run --help
-./build/src/alouette pore_migration_run --help
 ./build/examples/fission_gas
-./build/examples/pore_migration
 ```
 
-The commands take a model-specific `--params` JSON, not a free-energy
-declaration. The [fission-gas](../examples/15_fission_gas/README.md) and
-[periodic pore](../examples/16_pore_migration/README.md) examples explain
-the coefficients and initialization. For a CLI fixture see
-[`scripts/check_fission_gas_cli.sh`](../scripts/check_fission_gas_cli.sh) or
-[`scripts/check_pore_migration_cli.sh`](../scripts/check_pore_migration_cli.sh).
+The command takes a model-specific `--params` JSON, not a free-energy
+declaration. The [fission-gas](../examples/15_fission_gas/README.md) example
+explains the coefficients and initialization. For a CLI fixture see
+[`scripts/check_fission_gas_cli.sh`](../scripts/check_fission_gas_cli.sh).
 The example timesteps and windows are purpose-specific; do not extrapolate
 a short machinery demonstration into a validated migration rate.
 
@@ -166,8 +161,7 @@ alouette.finalize()
 Use `OutputSeries.add_derived("mu", model)` when the **model supplies**
 that derived field (for instance `gp_fixture`). Derived arrays are recomputed
 when the frame is written; a caller-owned buffer updated on a different
-schedule can silently show stale values. `BoundaryPoreOutput` is the
-mixed-boundary writer and registers `phi`, `T`, `psi`, and `rho`.
+schedule can silently show stale values.
 
 `alouette.init()` initializes MPI and Kokkos; do not wrap it in a root-only
 guard. If mpi4py already owns MPI, Alouette borrows it. `finalize()` refuses
@@ -183,95 +177,6 @@ permitted change. `allow_timestep_change`, `allow_history_reset`, and
 physics, scheme, or filter verification. ABM restart resets omitted history,
 so identical primary fields at the restart boundary do not establish an
 identical ABM continuation. See [checkpoint identity](DESIGN_PHYSICS_IDENTITY.md).
-
-## 5. Mixed-boundary workflow
-
-### Python Example 18 (Host and CUDA)
-
-```bash
-source ./envAlouette.sh build
-python examples/18_boundary_pore/boundary_pore.py --out out_bp_smoke
-```
-
-The default `40×240`, five-step case checks the workflow, not spatial
-convergence. The long preset selects `400×2400`, `dt=1e-8 s`, 10,000 steps,
-frames every 250 and checkpoints every 1000. It is a 25 µm-diameter **full**
-pore in a 100×600 µm Cartesian rectangle with fixed 2030/1970 K ends.
-The initial analytic temperature is followed by a steady fixed-phase
-heat initialization. This changes temperature and potential but does not
-advance time or perform phase relaxation.
-
-On one GPU, launch one process (no `mpirun`):
-
-```bash
-source ./envAlouette.sh build-gpu
-OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
-  python examples/18_boundary_pore/boundary_pore.py \
-  --device cuda --preset long --steps 20 --out out_bp_cuda_pilot
-```
-
-After checking the pilot, use a new directory and omit `--steps 20` to run
-the full preset. The [measured full run](evidence/gpu_2026-11-18/G12_PROGRESS.md)
-is a reference for approximate disk use and elapsed time on the GV100, not
-a guarantee on other hardware. For a custom script use `BoundaryGrid`,
-`BoundaryPoreStepParams` with `scheme=BoundaryPoreScheme.JointTest6`, and
-`BoundaryPoreSolver(grid, model, params, device="cuda")`. Use `prepare_heat()`
-only for fresh initial state when that preparation is wanted.
-
-### Host CLI: explicit geometry and numerics
-
-```bash
-./build/src/alouette boundary_pore_run --scheme joint-test6 \
-  --nx 40 --ny 240 --lx 1e-4 --ly 6e-4 --radius 1.25e-5 \
-  --center-x-frac 0.5 --center-y-frac 0.8333333333333333 \
-  --temp 2000 --gradt 1e5 --rhos-tilde 5e-6 \
-  --prepare-heat 1 --newton-atol 1e-16 --steps 5 --dt 1e-10 \
-  --out out_boundary_host --checkpoint out_boundary_host/checkpoint.h5
-```
-
-Lengths are in metres. The CLI takes **radius**, Example 18 **diameter**.
-`--temp` refers to the box midpoint; `--gradt` sets the two ends to
-`temp ± gradt Ly/2`. The defaults of the Host CLI are a right-wall **half-pore**
-(`--center-x-frac 1`), the legacy `lagged-v1` schedule, and no heat
-preparation. In joint mode, omitting `--rhos-tilde` uses the solid density,
-not Example 18's script-density value. Omitted joint phase mobility is
-computed from density and thickness. Do not compare the default CLI and
-Example 18 as if they had identical inputs.
-
-Use `--initialization-frames 1` with a fresh run to inspect preparation
-stages. `test5-precalc` is currently refused. `--max-iter`, `--rtol`, `--atol`
-control PCG; `--newton-*` and `--krylov-*` control the joint solve. Scalar
-stabilization and `--potential-theta` concern the legacy path. Keep the
-default two-pass MGS and Jacobi inner Schur solve for baseline comparisons;
-`--fgmres-cgs2 1` and `--schur-pc spectral` are study options, not guaranteed
-speedups. See the [mixed-boundary equations](THEORY_ALOUETTE.md#6-mixed-boundary-pore-evolution).
-
-### Resume and analyze
-
-```bash
-# Same long-preset inputs and timestep, with a new output directory.
-python examples/18_boundary_pore/boundary_pore.py \
-  --device cuda --preset long --steps 250 \
-  --restart out_bp_cuda_pilot/checkpoint.h5 --out out_bp_cuda_next
-./scripts/verify_vti.sh out_bp_cuda_next
-/usr/bin/python3 -E scripts/pore_joint_report.py out_bp_cuda_next --no-reflect
-```
-
-`--steps` means additional accepted steps, not an absolute target. Keep grid,
-material and step controls matching the checkpoint fingerprint. Restart
-loads past temperatures and potentials; it does not repeat initialization.
-Displacement in `diagnostics.csv` is relative to the start of each segment,
-so join runs using their absolute centroid and time. Do not use a periodic
-checkpoint for this solver.
-
-The contour command uses a Python installation with VTK, NumPy and
-Matplotlib. On this machine that is `/usr/bin/python3`; `-E` keeps it from
-loading the activated Spack Python's packages via `PYTHONPATH`.
-`--no-reflect` is for full pores. The default contour reflection is for
-a wall-attached half-pore. With one closed contour per frame, omit `--seed`;
-a fixed seed can stop selecting a translated pore once it leaves the loop.
-Compare like diagnostics: threshold-cell area is not contour area, and a
-diffuse-weight centroid is not a contour centroid.
 
 ## 6. Homogenization and voxel data
 
@@ -335,11 +240,9 @@ requires one split axis at most. See the
   The reshape bound is `np ≤ min(Ny*Nz, X*Nz, X*Ny)`; in 2D this is
   `min(Ny,X)`. Mixed-boundary grids instead require `np ≤ min(nx,ny)`.
   These are legal-layout constraints, not recommended job sizes.
-- **Periodic and mixed-boundary GPU execution:** Use `Solver(..., device="device")`
+- **Periodic GPU execution:** Use `Solver(..., device="device")`
   (or `"cuda"`) for qualified periodic models, or `--execution device` (alias
-  `--execution cuda`) on `phase_field_run`, `fission_gas_run`,
-  `pore_migration_run`, and `boundary_pore_run` (`--scheme joint-test6` with
-  `--device-transport staged|aware`, alias `--cuda-transport`).
+  `--execution cuda`) on `phase_field_run` and `fission_gas_run`.
   `device_capabilities()` (alias `cuda_capabilities()`) queries availability
   without selecting a GPU. For explicit distributed Python placement, bring
   up MPI (e.g. through mpi4py), call `configure_device(...)` (alias

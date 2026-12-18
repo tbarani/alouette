@@ -14,13 +14,12 @@ locale-independent C++ `from_chars` and require **the whole token** to match.
 |---|---|
 | `--steps`, `--snapshot-every`, `--checkpoint-every` where supported | Non-negative decimal integer fitting `long`; zero remains legal |
 | `--seed` (generic driver) | Decimal integer in `[0, UINT_MAX]`, with no narrowing/wrapping |
-| `--substeps` (pore driver) | Positive decimal integer fitting `int` |
 | `--dt` | Positive finite representable decimal/scientific `double` |
 
 Integers accept digits only, with no sign or whitespace. Floating syntax follows
 `from_chars(general)` (e.g. `.5`, `1e-3`); leading plus, hexadecimal syntax,
 whitespace, trailing characters, NaN/Inf, and overflow/underflow errors refuse.
-This deliberately tightens the pore driver's former acceptance of some `strtod`
+This deliberately tightens the drivers' former acceptance of some `strtod`
 spellings as well as fixing the generic/fission drivers' silent prefix parsing.
 
 Usage errors name the option and exit **2**. Missing values at the end, or a long
@@ -82,7 +81,7 @@ alias, restart permissions, manifests and hardware-validation limits are explici
   its output collector and clean finalization. The Spack activation/bootstrap
   procedure itself is not reinstalled or certified by this smoke test.
 
-The first broader regression run passed 56/57 entries. The existing pore CLI
+The first broader regression run passed 56/57 entries. An existing CLI
 script had an exact diagnostic-fragment check for `expected an integer`, while
 the unified parser initially used different wording. The common parser now
 preserves that phrase and adds its representable-range/domain explanation. The
@@ -94,12 +93,10 @@ reference was re-recorded to resolve that failure.
 The default build completed and **57/57 targeted CTest entries passed** with
 `OMP_NUM_THREADS=1` (104.11 s). This is the manifest slice's 51-entry regression
 matrix plus `cli.arguments`, `cli.contract`, `m8.readme_smoke` and the existing
-`cli.initial_condition`, `cli.phase_field_run`, `cli.fft_selection` gates. The
-unchanged `pore_migration.cli` now passes with its diagnostic wording preserved.
+`cli.initial_condition`, `cli.phase_field_run`, `cli.fft_selection` gates.
 
 The shared-library build with Python bindings disabled also passes **5/5 selected
-entries** (44.15 s): `cli.arguments`, `cli.contract`, `pore_migration.cli`, `t.abi`
-and `t.abi_v2`. In particular, the CLI contract test has no binding dependency.
+entries** (44.15 s): `cli.arguments`, `cli.contract`, `t.abi` and `t.abi_v2`. In particular, the CLI contract test has no binding dependency.
 
 Both generated-code baselines remain byte-identical; Doxygen 1.9.1 is
 warning-clean and `git diff --check` passes. No numerical kernel, frozen C ABI

@@ -36,9 +36,9 @@ qualification and separate-device/multi-GPU scaling remain unqualified.
    NumPy views are not part of this milestone.
 9. Extend to variable-coefficient/handwritten models, ABM, and built-in
    homogenization only after the first periodic slice closes.
-10. Treat the mixed-boundary heat/pore path as a **separate GPU workstream**:
-    its Krylov vectors, finite-volume operators, halos, Jacobians and reference
-    transforms do not become device-resident by porting the periodic solver.
+10. Keep the mixed-boundary heat conduction path Host-only unless a separate
+    GPU workstream ports its finite-volume operators and halos; they do not
+    become device-resident by porting the periodic solver.
 11. MGIS remains excluded from this GPU installation. Preserve the frozen C
     ABI and its CPU semantics. No CUDA implementation of an external behaviour
     is assumed.
@@ -100,15 +100,14 @@ below.
 | `src/time/StabilizedSemiImplicit.cxx` | Host element access throughout filtering/update; host serial Lyapunov sums | Port every step-stage operation and diagnostic, not only model RHS |
 | `src/time/AdamsBashforthMoulton.cxx` | Host history copies, host loops, deep-copy assignments | Port separately and preserve order/history/stage-time semantics |
 | `tools/codegen_free_energy.py` | Emits host loops and `Field::host()` accesses for symbols/RHS/bulk/source/derived/flux | Generator must emit device-callable kernels with host orchestration |
-| `src/models/{ThermalPhaseField,FissionGas,PoreMigration}.cxx` | Host callbacks, member accesses, strings/vectors; guarded cell loops use host exceptions and atomics | Need POD kernel data and non-throwing per-cell evaluation |
+| `src/models/{ThermalPhaseField,FissionGas}.cxx` | Host callbacks, member accesses, strings/vectors; guarded cell loops use host exceptions and atomics | Need POD kernel data and non-throwing per-cell evaluation |
 | `src/core/Anderson.cxx` | Host pointer loops, serial local sums, small dense host solve | Move voxel/history work and reductions; keep small dense solve on host |
 | `src/homogenization/{thermal,mechanics,composite}` | Host pointwise work, reductions, halos, property maps | Independent closure after periodic stepping |
 | `src/core/FlexibleGmres.cxx` and `.h` | `KrylovVector = std::vector<double>`; host callbacks, dot/AXPY/Arnoldi | Separate device Krylov storage and actions needed |
-| `src/time/{BoundaryPoreSolver,BoundaryPoreJointStep,JointPoreOperator}.cxx` | Host histories/coefficient caches, stencil loops, MPI face traffic | Separate mixed-BC port; do not claim it from periodic results |
 | `src/thermal/BoundaryConduction.cxx` | Mixed-BC source-driven thermal machinery | Not the periodic M4 cell solver; retain separate operator tests |
 | `src/fft/{RealTransform,DistributedRealTransform}.cxx` | FFTW r2r, host batches/transposes/reference inverses | GPU equivalent must preserve the exact basis, indexing and normalization |
 | `src/io/{Checkpoint,pvti,vti,Output}.cxx` | Host dereferences, HDF5 buffers, host halo buffers | Explicit snapshot staging and transactional restart commit |
-| `src/python/{solver,output,thermalcell,boundary_pore,voxel}.cxx` | Borrowed NumPy views or host copies | Distinguish live host view from explicit GPU snapshot/edit transfers |
+| `src/python/{solver,output,thermalcell,voxel}.cxx` | Borrowed NumPy views or host copies | Distinguish live host view from explicit GPU snapshot/edit transfers |
 | `src/materials/`, `src/coupling/alouette_micro.cxx` | Host MGIS and frozen CPU coupling contracts | Leave host-only; no silent GPU buffer borrowing |
 
 This table is a navigation map, not an exhaustive list of pointer escapes.
@@ -171,7 +170,7 @@ The rows describe planned gates, not current availability:
 | GP/variable mobility and handwritten models | Preserve | G8, one family at a time |
 | ABM | Preserve | G9 |
 | Thermal/mechanical cells and composite pipeline | Preserve | G11 (built-in fixed point only) |
-| Mixed-BC heat/pore | Preserve | G12 separate release |
+| Mixed-BC heat conduction | Preserve (Host-only library path) | No GPU port planned |
 | Python live host field view | Preserve | Refuse; explicit copies at G10 |
 | MGIS, frozen coupling ABI | Preserve where dependencies exist | Not offered |
 | HIP/SYCL/multi-GPU scaling | No change | Not established here |
@@ -185,8 +184,6 @@ Do not silently execute unsupported work on the CPU while reporting CUDA.
 - “CUDA-capable dependencies installed”: environment claim only.
 - “Device kernels and transforms verified”: G0–G4, not a working solver.
 - “Periodic generated-model GPU solver validated”: G5–G7 within named cases.
-- “GPU pore migration”: name periodic or mixed-boundary explicitly and name the
-  validated formulation/loading/window.
 - “GPU homogenization”: name thermal or mechanics and supported constitutive law.
 - “Multi-rank on one GPU”: communication correctness, **not multi-GPU speedup**.
 - “M7 closed”: only after the declared supported surface, CPU regression,
@@ -744,23 +741,14 @@ results and scope. Implemented and checked by family:
    Factory values, output overwrite semantics and collective refusals are
    checked. Serial 2D/3D tests cover coupled trajectories, independent
    diffusion modes, staged frames and restart for both FFT kinds.
-5. **Periodic PoreMigration:** code/callable parity, clamped constitutive
-   interpolation, unclamped dynamics, full fixed-ψ `rho_phi`, thermal rate term,
-   affine geometry/Θ/chain-rule flux and collective validation. Frozen and
-   free transient thermal cases are checked in 2D/3D, affine in 2D only.
-   Both FFT kinds pass complete-field, staged-frame and restart checks.
-   The affine CUDA companion requires caller-supplied per-rank geometry
-   before construction; staged output uses callbacks on staged Host fields.
 
 For each family: symbol → density → flux → source/derived/bulk → one-step
 assembly → analytic operator test → short trajectory → MPI refusal → I/O.
-Repeat 2D before 3D for supported configurations; affine pore mode remains
-2D-only as currently specified.
+Repeat 2D before 3D for supported configurations.
 
-Use the existing nondimensional gates as the first references. The periodic SI
-pore window is a known physical/numerical limitation of this formulation/run,
-not something CUDA is assumed to cure. Do not claim a production SI migration
-rate simply because a kernel is faster.
+Use the existing nondimensional gates as the first references, and do not
+extrapolate a short machinery demonstration into a validated application rate
+simply because a kernel is faster.
 
 ### G9 — ABM without history drift
 
@@ -800,7 +788,7 @@ model-derived output and checkpoint transfer. `comm=` accepts an mpi4py
 subcommunicator, transfer exceptions are coordinated, and the surface imports
 no CuPy.
 
-**Files:** `src/python/{bindings,solver,output,module,thermalcell,boundary_pore}.*`
+**Files:** `src/python/{bindings,solver,output,module,thermalcell}.*`
 as each bound service becomes supported; Python tests.
 
 Tasks:
@@ -860,76 +848,6 @@ checked true residuals and physical results, not forced identical iteration logs
 
 MGIS laws explicitly reject Cuda execution. No hidden per-iteration full-voxel
 GPU→CPU→MGIS→GPU bridge is included or presented as accelerated mechanics.
-
-### G12 — separate mixed-boundary heat/pore CUDA workstream
-
-Implemented for opt-in `JointTest6`. The executed checks, timing and remaining
-hardware/application scope are in the [G12 evidence](evidence/gpu_2026-11-18/G12_PROGRESS.md).
-
-This is required for GPU acceleration of the recent boundary-pore application.
-It is not an automatic consequence of G8's periodic `PoreMigration` port.
-Keep current Host implementation available throughout.
-
-**G12a: storage and stencil primitives**
-
-- Add device vector storage/actions alongside the existing host
-  `KrylovVector` API; do not replace the public typedef globally.
-- Port `BoundaryConduction` coefficient application, face rules, boundary
-  contributions, finite checks, norms and PCG vector operations.
-- Device pack/unpack for physical halo rows; initially stage only faces.
-- Preserve homogeneous operator vs inhomogeneous RHS separation.
-- Check corner/edge ownership, empty local portions where supported, physical
-  boundaries, anisotropic spacing and rank-dependent rows.
-
-**G12b: reference inverse / real transforms**
-
-- Start with a device diagonal/Jacobi preconditioner to validate operator
-  correctness, explicitly named as a different solver policy. Do not use it to
-  claim a port of the existing spectral preconditioner or an equal-cost comparison.
-- Port `RealLineTransform`/`DistributedRealTransform` only after qualifying the
-  exact DCT-II/DST-II forward and paired inverse conventions, strided batching,
-  real eigenvalues and distributed transposes.
-- Installed heFFTe headers actually advertise `cufft_cos`, `cufft_sin` and
-  `cufft_cos1` tags. Thus the historical blanket statement “heFFTe has no r2r”
-  must **not** decide this design. Spike actual basis/scale/layout parity before
-  choosing those executors or a custom cuFFT even/odd extension.
-- If custom extensions are needed, derive their mode phases and normalization
-  against current FFTW basis matrices; test each basis/size independently.
-- No full-slab transfer per PCG preconditioner application in the final path.
-
-**G12c: FGMRES**
-
-- Add device Arnoldi/preconditioned bases, residual/image buffers, AXPY and
-  local dot/reduction kernels.
-- Keep O(restart²) Hessenberg/rotation/backsolve data on host initially.
-- Preserve two-pass MGS and separately selectable CGS2 policies, packed global
-  reductions, right-preconditioning and **true residual acceptance**.
-- No silent policy change from MGS to CGS2 for speed.
-- Reuse workspace and preserve breakdown/cap/nonfinite diagnostics.
-
-**G12d: joint pore operator and nonlinear driver**
-
-- Port `JointPoreOperator` cached coefficients, physical halos, residual,
-  generated four-block Jacobian actions and inexact Schur preconditioner.
-- Inspect `tools/codegen_pore_test6.py` and `tools/pore_test6_laws.json`:
-  device emission must remain linked to these laws, not a hand-transcribed
-  GPU Jacobian.
-- Port `BoundaryPoreJointStep` acceptance, line-search trials, history/stage
-  handling and commit/rollback. Keep decisions on host using reduced scalars;
-  keep all trial fields on device.
-- Preserve original default solver policies, boundary forcing and latest
-  evaluation-state distinctions. Port W05 potential/Jacobian/history and W06/W07
-  initialization/contour diagnostics rather than treating them as obsolete.
-- Only accepted iterates/time/history are committed. A rejected nonlinear trial
-  is not a reason to copy or mutate accepted state.
-
-**Gate:** existing `bc.*` tests, independent tiny dense matrix/Jacobian tests,
-finite-difference directional derivatives, boundary-face derivatives, potential
-evaluation-state checks, BDF/history/stage identities, conservation/balance,
-partition-invariant residuals, physical loading and contour metrics.
-First one step on a tiny grid, then a fixed short trajectory, then the established
-application window at identical input/policies and tolerances. Re-measure the
-hot path before optimizing nested Schur/halo/reduction costs.
 
 ### G13 — qualification, performance and release
 
@@ -1014,8 +932,8 @@ Suggested names: `gpu.configure_contract`, `gpu.field_coherence`,
 `gpu.codegen_kernel`, `gpu.step_assembly`, `gpu.{ch,ac}`,
 `gpu.io_restart`, `gpu.rank_*`, `gpu.collective_refusal`,
 `gpu.gp`, `gpu.varmob`, `gpu.thermal`, `gpu.fission_gas`,
-`gpu.pore_periodic`, `gpu.abm`, `gpu.python`, `gpu.m4`, `gpu.m5_builtin`,
-`gpu.m6`, `gpu.bc_{heat,krylov,pore}`.
+`gpu.abm`, `gpu.python`, `gpu.m4`, `gpu.m5_builtin`, `gpu.m6`,
+`gpu.bc_{heat,krylov}`.
 These are proposed names, not existing entries.
 
 Use labels `gpu`, family labels, and `mpi` on every MPI test. Serialize access
@@ -1107,7 +1025,7 @@ Benchmark separate:
 
 Fixtures: small latency case `64²`; crossover sweep `128²–1024²`; 3D
 `64³,128³`, larger only after memory preflight. Then representative multi-field
-and boundary-pore cases once supported. These are candidates, not required
+cases once supported. These are candidates, not required
 allocations regardless of memory.
 
 Warm plans/JIT/allocators first. Fence the measured stream before/after timing;
@@ -1189,7 +1107,6 @@ For each implementation commit:
 | Physics drift while optimizing | Same expressions/scheme/filter, intermediate assembly comparisons |
 | SI comparison with meaningless absolute floor | Per-field pre-registered physical scales |
 | CUDA-aware build mistaken for working transport | Actual device exchanges; explicit staged policy |
-| Periodic success mistaken for boundary-pore success | Separate G12 suite/release/support row |
 | Full mirrors/workspace exhaust 32 GiB | Lazy mirrors, source accounting + measured peak, collective allocation preflight |
 | MGIS borrowed pointers point at device storage | Host-only capability refusal; no implicit bridge |
 | Frozen coupling bytes/ABI move | Host defaults, untouched C header, coupling tests |

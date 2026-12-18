@@ -1,0 +1,1 @@
+/home/tb263902/projects/alouette/.spack-env/view/bin/kokkos_launch_compiler /home/tb263902/projects/alouette/.spack-env/view/bin/nvcc_wrapper /usr/bin/c++ /usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_offline_batch.dir/test_offline_batch.cxx.o -o test_offline_batch 

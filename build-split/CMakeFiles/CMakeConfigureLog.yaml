@@ -1266,3 +1266,43 @@ events:
         gmake[1]: Leaving directory '/home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-ZcuYjn'
         
       exitCode: 0
+  -
+    kind: "try_compile-v1"
+    backtrace:
+      - "/home/tb263902/projects/spack/opt/spack/linux-cascadelake/cmake-3.28.6-ooaltonbd2yabkicboeeva2co2uim6i3/share/cmake-3.28/Modules/Internal/CheckSourceCompiles.cmake:101 (try_compile)"
+      - "/home/tb263902/projects/spack/opt/spack/linux-cascadelake/cmake-3.28.6-ooaltonbd2yabkicboeeva2co2uim6i3/share/cmake-3.28/Modules/Internal/CheckCompilerFlag.cmake:18 (cmake_check_source_compiles)"
+      - "/home/tb263902/projects/spack/opt/spack/linux-cascadelake/cmake-3.28.6-ooaltonbd2yabkicboeeva2co2uim6i3/share/cmake-3.28/Modules/CheckCXXCompilerFlag.cmake:34 (cmake_check_compiler_flag)"
+      - ".spack-env/view/share/cmake/pybind11/pybind11Common.cmake:338 (check_cxx_compiler_flag)"
+      - ".spack-env/view/share/cmake/pybind11/pybind11Common.cmake:387 (_pybind11_return_if_cxx_and_linker_flags_work)"
+      - ".spack-env/view/share/cmake/pybind11/pybind11Common.cmake:448 (_pybind11_generate_lto)"
+      - ".spack-env/view/share/cmake/pybind11/pybind11Config.cmake:257 (include)"
+      - "CMakeLists.txt:200 (find_package)"
+    checks:
+      - "Performing Test HAS_FLTO_AUTO"
+    directories:
+      source: "/home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-gymumr"
+      binary: "/home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-gymumr"
+    cmakeVariables:
+      CMAKE_CXX_FLAGS: ""
+      CMAKE_CXX_FLAGS_DEBUG: "-g"
+      CMAKE_EXE_LINKER_FLAGS: ""
+      CMAKE_MODULE_PATH: "/home/tb263902/projects/alouette/cmake"
+      CMAKE_POSITION_INDEPENDENT_CODE: "ON"
+    buildResult:
+      variable: "HAS_FLTO_AUTO"
+      cached: true
+      stdout: |
+        Change Dir: '/home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-gymumr'
+        
+        Run Build Command(s): /home/tb263902/projects/spack/opt/spack/linux-cascadelake/cmake-3.28.6-ooaltonbd2yabkicboeeva2co2uim6i3/bin/cmake -E env VERBOSE=1 /home/tb263902/projects/alouette/.spack-env/view/bin/gmake -f Makefile cmTC_2137c/fast
+        /home/tb263902/projects/alouette/.spack-env/view/bin/gmake  -f CMakeFiles/cmTC_2137c.dir/build.make CMakeFiles/cmTC_2137c.dir/build
+        gmake[1]: Entering directory '/home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-gymumr'
+        Building CXX object CMakeFiles/cmTC_2137c.dir/src.cxx.o
+        /usr/bin/c++ -DHAS_FLTO_AUTO  -std=c++20 -fPIE   -flto=auto -fno-fat-lto-objects -o CMakeFiles/cmTC_2137c.dir/src.cxx.o -c /home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-gymumr/src.cxx
+        Linking CXX executable cmTC_2137c
+        /home/tb263902/projects/spack/opt/spack/linux-cascadelake/cmake-3.28.6-ooaltonbd2yabkicboeeva2co2uim6i3/bin/cmake -E cmake_link_script CMakeFiles/cmTC_2137c.dir/link.txt --verbose=1
+        /usr/bin/c++ CMakeFiles/cmTC_2137c.dir/src.cxx.o -o cmTC_2137c  -flto=auto 
+        gmake[1]: Leaving directory '/home/tb263902/projects/alouette/build-split/CMakeFiles/CMakeScratch/TryCompile-gymumr'
+        
+      exitCode: 0
+...

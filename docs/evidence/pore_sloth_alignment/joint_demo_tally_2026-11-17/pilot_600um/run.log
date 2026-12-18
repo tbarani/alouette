@@ -1,8 +1,0 @@
-joint-test6 rhos_tilde=5.0000000000000004e-06 mobility=0.12446586378694859 ranks=24 OMP_NUM_THREADS=2
-boundary_pore t=1.000000e-08 phi_res=6.649e-16 T_res=1.133e-06 psi_res=2.644e-17 latent=-1.663422e-05 heatbal=1.031e-11 potbudget=-8.983e-25 centroid_y=2.999967155e-04 disp_y=-3.284543e-09 area=1.964250e-09
-joint Newton=3 FGMRES=15 step_wall=1.918438
-boundary_pore t=2.000000e-08 phi_res=6.737e-16 T_res=1.131e-06 psi_res=2.681e-17 latent=-1.419356e-05 heatbal=1.758e-11 potbudget=-3.294e-26 centroid_y=2.999933085e-04 disp_y=-6.691484e-09 area=1.964250e-09
-joint Newton=3 FGMRES=16 step_wall=2.058995
-boundary_pore t=3.000000e-08 phi_res=6.509e-16 T_res=1.132e-06 psi_res=2.607e-17 latent=-1.291369e-05 heatbal=9.607e-12 potbudget=1.973e-25 centroid_y=2.999898624e-04 disp_y=-1.013756e-08 area=1.964250e-09
-joint Newton=3 FGMRES=17 step_wall=2.084878
-alouette boundary_pore_run: grid=400x2400 out=/tmp/opencode/pore_tally_pilot_600um_20261117 t=3.000000e-08 steps=3

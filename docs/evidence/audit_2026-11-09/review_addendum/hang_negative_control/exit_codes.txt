@@ -1,6 +1,0 @@
-baseline_cli=/tmp/opencode/alouette-baseline-8903118/build/src/alouette
-fixed_cli=/home/tommy/projects/alouette/build/src/alouette
-baseline_exit=124
-fixed_exit=0
-baseline_mean_lines=0
-fixed_mean_lines=5

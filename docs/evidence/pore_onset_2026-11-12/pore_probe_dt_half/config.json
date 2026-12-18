@@ -1,9 +1,0 @@
-{
-  "dt": 5e-13,
-  "refine": 1,
-  "tf": 1e-08,
-  "sample_time": 1e-10,
-  "frozen_phi": false,
-  "uniform_temperature": false,
-  "out": "/tmp/opencode/pore_probe_dt_half"
-}

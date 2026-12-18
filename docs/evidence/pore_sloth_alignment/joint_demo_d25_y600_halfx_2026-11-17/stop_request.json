@@ -1,7 +1,0 @@
-{
-  "requested_utc": "2026-11-17T12:56:59.955571+00:00",
-  "reason": "User requested stop and restart with half the x width",
-  "launcher_pid": 1843081,
-  "action": "SIGINT sent to verified MPI launcher",
-  "launcher_exited": true
-}

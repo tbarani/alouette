@@ -1,4 +1,0 @@
-final VTI: byte-identical
-diagnostics.csv: byte-identical
-b7a67fc1a712940886bad2360985282be45ce3304eec1b550e2c81f834030f9e  /tmp/opencode/perf_baseline_smoke/pore_bc_000001.vti
-b7a67fc1a712940886bad2360985282be45ce3304eec1b550e2c81f834030f9e  /tmp/opencode/perf_p1_candidate/pore_bc_000001.vti

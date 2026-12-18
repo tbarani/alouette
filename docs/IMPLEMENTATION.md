@@ -26,7 +26,7 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
 - `models/`: generated models from `free_energies/*.json` via sympy
   (`tools/codegen_free_energy.py`, output pinned by sha256 in
   `tests/reference/codegen_baseline.txt`), plus hand-written `Model` subclasses
-  for new kinds of PDE (`ThermalPhaseField`, `FissionGas`, `PoreMigration`). Adding a free energy
+  for new kinds of PDE (`ThermalPhaseField`, `FissionGas`). Adding a free energy
   is adding a JSON; adding a kind of PDE is a new class behind the interface.
   Never touch the integrator or the FFT layer to add a model.
 - `homogenization/`: `thermal/` (M4), `mechanics/` (M5), `composite/` (M6,
@@ -36,8 +36,9 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   dealiasing, source, exact spectral Lyapunov; step driver
   `forward_state → compute_nhat → apply_update → inverse_state` with
   `apply_update` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
-  scheme). The separate `BoundaryPoreSolver` uses physical finite-volume faces
-  and a heat solver in `src/thermal/`, not periodic Fourier differentiation.
+  scheme). The separate mixed-boundary conduction path uses physical
+  finite-volume faces and a heat solver in `src/thermal/`, not periodic Fourier
+  differentiation.
 - CUDA paths are opt-in and use typed device storage, device kernels and FFT
   plans. Periodic and mixed-boundary paths have separate operator assembly
   and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).

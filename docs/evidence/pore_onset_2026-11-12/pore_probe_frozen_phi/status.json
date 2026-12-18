@@ -1,7 +1,0 @@
-{
-  "status": "time_cap",
-  "message": "",
-  "attempted_step": 10000,
-  "solver_time_s": 9.999999999999707e-09,
-  "last_finite_sample_step": 10000
-}

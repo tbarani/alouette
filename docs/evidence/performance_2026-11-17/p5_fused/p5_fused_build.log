@@ -1,8 +1,0 @@
-[  0%] Building CXX object src/CMakeFiles/alouette_core.dir/time/JointPoreOperator.cxx.o
-[  4%] Linking CXX static library libalouette_core.a
-[100%] Built target alouette_core
-[100%] Linking CXX executable test_joint_pore
-[100%] Built target test_joint_pore
-[ 95%] Built target alouette_core
-[ 95%] Linking CXX executable alouette
-[100%] Built target alouette

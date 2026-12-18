@@ -2,7 +2,7 @@
 
 ## Contract
 
-The three CLI drivers (`phase_field_run`, `fission_gas_run`, `pore_migration_run`)
+The two CLI drivers (`phase_field_run`, `fission_gas_run`)
 write **`<output-directory>/run_manifest.json`** after initialization/restart and
 again after successful stepping, outputs and diagnostics. The first record has
 `driver.status="configured"` and zero completed steps; only the final record is
@@ -49,9 +49,6 @@ and checkpoint settings where supported, and the **initializer actually used**:
 - Fission gas: uniform values, or resolved bubble radius, interface/profile width,
   center, grain-boundary axis and initial chemical potential. The existing
   one-curvature convention is explicitly recorded even in 3D, not changed.
-- Pore: resolved radius/center, tanh steepness, sine/ramp temperature-profile
-  identifier, reference temperature and initial gradient. These initial-profile
-  parameters are recorded here even though they are correctly excluded from
   checkpoint physics identity.
 
 On restart, unused initial-condition declarations/seeds are not presented as

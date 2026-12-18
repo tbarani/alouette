@@ -1,8 +1,0 @@
-{
-  "schema": "pore-test6-terms-v1",
-  "reference": "PoroMigration 026b99b test6 + SLOTH 46e7b11",
-  "fixture": "test6-uniform-defaults-v1",
-  "parameters": {"mobility": 1.5916350867896237e-11, "rhos": 39100, "rhos_tilde": 39100, "epsilon": 9.9999999999999995e-07, "sigma": 0.56999999999999995, "D_v": 0.001, "xi": 1, "k": 10000, "T_ref": 2000},
-  "errors": {"capacity": 2.6469779601696886e-23, "mobility": 1.2924697071141057e-26, "theta": 1.1890721305449773e-24, "rho": 2.0757291222498769e-16, "conductivity": 1.9859697503210108e-16, "double_well": 0, "J00": 1.162323618700712e-11, "J01": 2.1488887058662698e-15, "J10_phi": 2.2204460492503131e-10, "J10_theta": 4.9413462210878834e-10, "J11_theta": 3.3563668464732153e-14, "J11_capacity": 1.3379438947815004e-12},
-  "failures": 0
-}
