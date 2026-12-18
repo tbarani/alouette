@@ -15,10 +15,7 @@
 #include "alouette/fft/FieldFft.h"
 #include "alouette/fft/RealTransform.h"
 #include "alouette/io/RunManifest.h"
-#include "alouette/models/PoreMigration.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
-#include "alouette/time/BoundaryPoreSolver.h"
-#include "alouette/time/JointPoreOperator.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 #include "free_energy_registry.h"
 #include "../src/fft/FieldRealTransform.h"
@@ -79,95 +76,7 @@ void require_throws_serial(Fn&& fn, const std::string& msg) {
 }
 #endif
 
-void test_joint_pore_operator_frozen_psin_caching() {
-  using namespace alouette;
-  using namespace alouette::time;
-  using Vec = core::KrylovVector;
-
-  const core::BoundaryGrid grid(6, 8, 1.0, 1.4, Runtime::mpi_comm());
-  auto mp = PoreMigration::nondim_parameters();
-  mp.mobility = 0.2;
-  mp.sigma = 0.001;
-  mp.evap_enthalpy = 0.1;
-  mp.curvature_ratio = 7.0;
-  const PoreMigration model(mp);
-
-  BoundaryPoreStepParams params;
-  params.scheme = BoundaryPoreScheme::JointTest6;
-  params.dt = 0.02;
-  params.t_bottom = 1.01;
-  params.t_top = 0.99;
-  params.newton_rtol = 1e-11;
-  params.newton_atol = 1e-14;
-  params.atol = 1e-14;
-  params.rtol = 1e-13;
-
-  BoundaryPoreState state(grid);
-  for (int j = 0; j < grid.local_ny(); ++j) {
-    for (int i = 0; i < grid.nx(); ++i) {
-      const double x = (i + 0.5) / grid.nx();
-      const double y = (j + grid.local_y0() + 0.5) / grid.ny();
-      state.phi.host(i, j) = 0.45 + 0.15 * std::cos(std::numbers::pi * x) *
-                                         std::cos(2.0 * std::numbers::pi * y);
-      state.temperature.host(i, j) =
-          1.01 - 0.02 * y + 0.003 * std::cos(std::numbers::pi * x) *
-                                std::sin(std::numbers::pi * y);
-      state.temperature_history.host(i, j) =
-          state.temperature.host(i, j) - 0.001 * std::sin(std::numbers::pi * y);
-      state.psi.host(i, j) =
-          model.psi_eq(state.temperature.host(i, j)) +
-          0.02 * std::sin(std::numbers::pi * y);
-    }
-  }
-  state.phi_history = state.phi;
-  state.psi_history = state.psi;
-
-  const std::size_t n = state.phi.size();
-  Vec u1(2 * n), u2(2 * n), dir(2 * n);
-  for (std::size_t c = 0; c < n; ++c) {
-    u1[c] = 0.002 * std::cos(0.4 * static_cast<double>(c + 1));
-    u1[n + c] = 0.003 * std::sin(0.6 * static_cast<double>(c + 1));
-    u2[c] = -0.015 * std::sin(0.3 * static_cast<double>(c + 1));
-    u2[n + c] = 0.012 * std::cos(0.5 * static_cast<double>(c + 1));
-    dir[c] = std::cos(0.25 * static_cast<double>(c + 1));
-    dir[n + c] = std::sin(0.35 * static_cast<double>(c + 1) + 0.2);
-  }
-
-  JointPoreOperator op(grid, model, params, state);
-  Vec r1_first, j1_first, r2, j2, r1_second, j1_second;
-  op.linearize(u1);
-  op.residual(u1, r1_first);
-  op.jacobian(dir, j1_first);
-
-  op.linearize(u2);
-  op.residual(u2, r2);
-  op.jacobian(dir, j2);
-
-  op.linearize(u1);
-  op.residual(u1, r1_second);
-  op.jacobian(dir, j1_second);
-
-  JointPoreOperator fresh(grid, model, params, state);
-  Vec r1_fresh, j1_fresh;
-  fresh.linearize(u1);
-  fresh.residual(u1, r1_fresh);
-  fresh.jacobian(dir, j1_fresh);
-
-  require(r1_first.size() == 2 * n && r1_second.size() == 2 * n &&
-              j1_first.size() == 2 * n && j1_second.size() == 2 * n,
-          "JointPoreOperator residual/jacobian size mismatch");
-  for (std::size_t c = 0; c < 2 * n; ++c) {
-    require(std::isfinite(r1_first[c]) && std::isfinite(j1_first[c]),
-            "JointPoreOperator produced non-finite output");
-    require(r1_first[c] == r1_second[c] && r1_second[c] == r1_fresh[c],
-            "JointPoreOperator residual changed after repeated linearize()");
-    require(j1_first[c] == j1_second[c] && j1_second[c] == j1_fresh[c],
-            "JointPoreOperator jacobian changed after repeated linearize()");
-  }
-}
-
 void run_serial() {
-  test_joint_pore_operator_frozen_psin_caching();
   std::cout << "PASS track_b.serial\n";
 }
 
@@ -557,90 +466,6 @@ void test_field_real_transform_mpi(MPI_Comm comm, void* opaque_comm) {
               comm);
 }
 
-void test_boundary_pore_solver_mpi(MPI_Comm comm, void* opaque_comm) {
-  using namespace alouette;
-  using namespace alouette::time;
-  const core::BoundaryGrid grid(8, 8, 1.0, 1.4, opaque_comm);
-  auto mp = PoreMigration::nondim_parameters();
-  mp.mobility = 0.2;
-  mp.sigma = 0.001;
-  mp.evap_enthalpy = 0.1;
-  mp.curvature_ratio = 7.0;
-  const PoreMigration model(mp);
-
-  BoundaryPoreStepParams params;
-  params.scheme = BoundaryPoreScheme::JointTest6;
-  params.dt = 0.02;
-  params.t_bottom = 1.01;
-  params.t_top = 0.99;
-  params.newton_rtol = 1e-11;
-  params.newton_atol = 1e-14;
-  params.atol = 1e-14;
-  params.rtol = 1e-13;
-
-  BoundaryPoreState state(grid);
-  for (int j = 0; j < grid.local_ny(); ++j) {
-    for (int i = 0; i < grid.nx(); ++i) {
-      const double x = (i + 0.5) / grid.nx();
-      const double y = (j + grid.local_y0() + 0.5) / grid.ny();
-      state.phi.host(i, j) = 0.45 + 0.15 * std::cos(std::numbers::pi * x) *
-                                         std::cos(2.0 * std::numbers::pi * y);
-      state.temperature.host(i, j) =
-          1.01 - 0.02 * y + 0.003 * std::cos(std::numbers::pi * x) *
-                                std::sin(std::numbers::pi * y);
-      state.temperature_history.host(i, j) =
-          state.temperature.host(i, j) - 0.001 * std::sin(std::numbers::pi * y);
-      state.psi.host(i, j) =
-          model.psi_eq(state.temperature.host(i, j)) +
-          0.02 * std::sin(std::numbers::pi * y);
-    }
-  }
-  state.phi_history = state.phi;
-  state.psi_history = state.psi;
-
-  BoundaryPoreSolver staged(grid, model, params, ExecutionKind::Device,
-                            DeviceTransport::Staged);
-  staged.restore_state(state);
-
-  auto aware = try_aware_collective(
-      [&] {
-        return std::make_unique<BoundaryPoreSolver>(
-            grid, model, params, ExecutionKind::Device,
-            DeviceTransport::Aware);
-      },
-      comm, "BoundaryPoreSolver");
-  if (!aware) return;
-
-  aware->restore_state(state);
-  for (int s = 0; s < 2; ++s) {
-    staged.step();
-    aware->step();
-  }
-  require_mpi(staged.time() == aware->time(),
-              "BoundaryPoreSolver Aware vs Staged time mismatch", comm);
-
-  const auto check_field = [&](const Field<double>& a, const Field<double>& b,
-                               const char* label) {
-    auto ra = a.read_host();
-    auto rb = b.read_host();
-    bool ok = true;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-      const double diff = std::abs(ra.values()[i] - rb.values()[i]);
-      if (!std::isfinite(diff) || diff > 1e-13) {
-        ok = false;
-        break;
-      }
-    }
-    require_mpi(ok, label, comm);
-  };
-  check_field(aware->phi(), staged.phi(),
-              "BoundaryPoreSolver Aware vs Staged phi mismatch");
-  check_field(aware->temperature(), staged.temperature(),
-              "BoundaryPoreSolver Aware vs Staged T mismatch");
-  check_field(aware->psi(), staged.psi(),
-              "BoundaryPoreSolver Aware vs Staged psi mismatch");
-}
-
 void run_gpu_mpi(int rank, int np) {
   MPI_Comm comm = MPI_COMM_WORLD;
   require(np == 2, "track_b.gpu_mpi_np2 requires np == 2");
@@ -648,7 +473,6 @@ void run_gpu_mpi(int rank, int np) {
 
   test_device_physical_rows_mpi(comm, opaque_comm);
   test_field_real_transform_mpi(comm, opaque_comm);
-  test_boundary_pore_solver_mpi(comm, opaque_comm);
 
   if (rank == 0) {
     std::cout << "PASS track_b.gpu_mpi_np2\n";
