@@ -57,8 +57,11 @@ done
 
 # Keep the existing CPU/GPU single-source hash set unchanged.
 cd "$tmp"
+# Sort deterministically by filename under the C locale: bash glob order is
+# locale-dependent (punctuation collation, e.g. '_' vs '.', differs between
+# hosts), and the baseline diff must not depend on the machine's LC_COLLATE.
 actual="$(sha256sum free_energy_*.h free_energy_*.cxx |
-  grep -v '  free_energy_registry\.[hc]')"
+  grep -v '  free_energy_registry\.[hc]' | LC_ALL=C sort -k2)"
 cd - >/dev/null
 
 if [ "${1:-}" = "--update" ]; then
