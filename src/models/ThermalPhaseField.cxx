@@ -487,7 +487,7 @@ std::optional<DeviceThermodynamics> device_thermal_phase_field(const Model& mode
 std::optional<DeviceThermodynamics> device_handwritten(const Model& model) {
   if (auto hooks = device_thermal_phase_field(model)) return hooks;
   if (auto hooks = device_fission_gas(model)) return hooks;
-  return device_pore_migration(model);
+  return std::nullopt;
 }
 
 }  // namespace detail

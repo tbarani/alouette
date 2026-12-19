@@ -128,4 +128,4 @@ An intended change re-records with a reason; an unintended one is a regression.
   `scripts/check_codegen_refusals.sh`.
 * `tests/test_codegen_sympy_crosscheck.cxx`, the checked comparison between the
   generated kernels and an independently sympy-computed table.
-* `docs/DEVELOPMENT_PLAN.md` §4, the declaration schema and its rationale.
+* `free_energies/*.json` and `tools/codegen_free_energy.py`, the declaration schema and its rationale.

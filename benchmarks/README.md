@@ -21,13 +21,12 @@ discretise differently.
 `gpu_field_benchmark` (built only with `ALOUETTE_WITH_GPU=ON`) compares identical
 FP64 field operations on CPU and CUDA, separately with resident data and with
 upload/download costs. This is **not a solver benchmark or physics
-cross-validation**. Commands, methodology and first measurements are in
-[`FIELD_TIMING.md`](../docs/evidence/gpu_2026-11-18/FIELD_TIMING.md).
+cross-validation**. Commands and methodology are documented in this file; first measurements are archived in the private pre-split archive.
 Run it on a quiet machine, not concurrently with tests/builds.
 
 `gpu_step_benchmark` (also CUDA-build only) measures the entire resident
 stabilized Cahn–Hilliard step, including its FFTs, against the same Host
-step. Its [G4 measurement record](../docs/evidence/gpu_2026-11-18/G4_PROGRESS.md)
+step. Its measurement record (archived in the private pre-split archive)
 separates this output-free, single-rank result from production runtime.
 
 ## Cross-validation scope
@@ -66,8 +65,7 @@ This matters more than the numbers. The reference curves come from 15
 independent codes, and they agree **only while the linear spinodal regime
 lasts**. Once the morphology coarsens the codes diverge, by ~5% at t=10 and by
 more than 30% by t=1000, because coarsening is chaotic and
-resolution-dependent. That is also why `docs/DEVELOPMENT_PLAN.md` §6 M2 says
-long-run pointwise comparison is not a valid check.
+resolution-dependent, so long-run pointwise comparison is not a valid check.
 
 Each case is judged in two windows:
 

@@ -1,4 +1,0 @@
-FAIL: Doxygen reported warnings:
-/tmp/opencode/alouette_potential_baseline/include/alouette/fft/FftBackend.h:32: warning: explicit link request to 'data()' could not be resolved
-...
-  (1 total; see build/doxygen/html/ for what did get documented)

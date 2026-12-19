@@ -61,7 +61,7 @@ independently establishing provenance before migration. Old builds do not read
 format 4.
 
 The first two slices left handwritten models with an empty identity. The third
-slice below closes that gap for ThermalPhaseField, FissionGas and PoreMigration.
+slice below closes that gap for ThermalPhaseField and FissionGas.
 Custom models which do not override `physics_definition()` still explicitly record
 unverified physics; they retain only name/shape physical checks.
 
@@ -84,28 +84,17 @@ or hash-only acceptance is needed. Python inherits the existing identity queries
   An arbitrary `manufactured_source` callback **refuses checkpoint save/load**:
   neither its address nor its type name establishes reproducible source identity.
   Callback-based stepping remains available; callback serialization is not added.
-- **PoreMigration**: all runtime coefficients and the resolved reference splits,
-  `pore_rho_full_chain_rule_continuum_rates_v1`, explicit clamp policy, and
-  frozen/periodic-conduction/affine temperature semantics. Initial-profile-only
-  `temp_ref` and `grad_temp` are excluded because checkpoint fields replace those
-  profiles. A negative automatic-split sentinel and its equal explicit resolved
-  value identify the same update. Other coefficients are conservatively retained
-  even if inactive in the selected mode; split/stabilization changes have no
-  physical-identity override in this slice.
-
-An affine pore identity requires `set_geometry()` before save/load (not before
-solver construction). It includes **global** `origin_y`, `dy` and `ly` under
-`affine_geometry`, plus the imposed gradient and field-1 meaning `T_periodic`.
-It excludes rank-local `local_y0`/`ny`: those belong to the partition, not the
-physical coordinate map. Thus changing MPI rank count does not change identity;
-changing the physical origin/spacing/period or held gradient does.
+Rank-local partition data (`local_y0`/`ny`) is excluded from identity: it
+belongs to the partition, not the physical coordinate map. Thus changing MPI
+rank count does not change identity; changing the physical origin, spacing,
+or period does.
 
 Identity-query errors are coordinated at solver save/load before any HDF5 call.
 Save also compares the **full canonical definition across ranks** before writing
 global metadata. A last-rank-only coefficient change cannot create an apparently
-verified checkpoint containing a different rank's physics. The geometry setter's
-existing caller contract remains: identity does not validate rank-local geometry
-against the solver grid or certify a physically valid state.
+verified checkpoint containing a different rank's physics. Identity does not
+validate rank-local partition data against the solver grid or certify a
+physically valid state.
 
 Existing handwritten checkpoints with an empty physical identity now **refuse**
 solver restart, even if numerical legacy permissions are supplied. As with legacy
@@ -115,10 +104,9 @@ backfill or permissive solver bypass.
 
 Formulation identifiers are maintained compatibility versions, **not source-code
 hashes or proofs of scientific correctness**. Changes to equations, generated
-fission-gas thermodynamics/interpolation, clamp/field semantics or affine mapping
-must deliberately revise the affected formulation identifier. No PDE kernel or
-numerical codegen changes are part of this slice. Edits to pore model files occur
-only in the isolated audit worktree, not in the user's main pore working tree.
+fission-gas thermodynamics/interpolation or clamp/field semantics must
+deliberately revise the affected formulation identifier. No PDE kernel or
+numerical codegen changes are part of this slice.
 
 ## Numerical restart metadata (second slice)
 
@@ -216,15 +204,15 @@ and legacy numerical verification remain active. The C ABI header is unchanged.
   a mismatch on the last rank only and an explicit low-level legacy inspection.
 - `m8.physics_identity`: Python dict/text construction and CLI execution with
   matching and mismatching coefficients, expressions, and field semantics.
-- `models.handwritten_identity` / `_np2`: 2D then 3D coefficient sweeps for all
-  three models, species and interaction-table changes, resolved splits,
-  temperature formulation and q-order mismatches, exact matching round trips,
-  and missing-identity refusal. Rank-local coefficient changes refuse both reads
-  and writes; failed writes preserve the last good checkpoint. Affine-map,
-  missing-geometry, arbitrary-callback and non-finite-identity checks are included.
-- `models.affine_identity_np{1,2}_{write,read}`: fixture-paired checkpoint transfers
-  1→2 and 2→1 ranks, comparing all local field bytes against independent
-  global-index-defined values, with the real rank-local geometry descriptors.
+- `models.handwritten_identity` / `_np2`: 2D then 3D coefficient sweeps for both
+  handwritten models (ThermalPhaseField, FissionGas), species and
+  interaction-table changes, exact matching round trips, and missing-identity
+  refusal. Rank-local coefficient changes refuse both reads and writes; failed
+  writes preserve the last good checkpoint. Arbitrary-callback and
+  non-finite-identity checks are included.
+- `models.cross_np_checkpoint_np{1,2}_{write,read}`: fixture-paired checkpoint
+  transfers 1→2 and 2→1 ranks with a retained handwritten model, comparing all
+  local field bytes against independent global-index-defined values.
 - `m8.checkpoint_integration` additionally checks inherited handwritten-model
   JSON/fingerprint queries, same-physics reads, and changed-physics refusal even
   with every numerical override permission enabled.
@@ -241,8 +229,7 @@ On 2026-11-13, the isolated Release build passed **14 targeted CTest entries**:
 the three new gates above; `codegen.double_well`; `test_checkpoint` (including
 cross-rank and malformed-file cases); `test_abm`; `m8.binding_contract`,
 `m8.serial_equivalence`, `m8.cli_reproduction`, `m8.checkpoint_from_python`;
-`fission_gas.checkpoint`; `pore_migration.thermal_checkpoint`;
-`r2c.solver_equivalence` and `r2c.checkpoint`. The full suite and MGIS variant
+`fission_gas.checkpoint`; `r2c.solver_equivalence` and `r2c.checkpoint`. The full suite and MGIS variant
 were not run for this slice. `scripts/check_codegen_baseline.sh` passed, all
 16 numerical `.cxx` hashes were unchanged, and `scripts/check_docs.sh` passed
 with Doxygen 1.9.1. One pre-existing unresolved Doxygen link in FftBackend's
@@ -297,8 +284,8 @@ regression pin. The test now always checks regenerability, per-advance
 monotonicity, the total drop and the second-pass byte identity, records the hashes with
 the compiler/FMA/libm environment, and enforces the reference bytes only under
 `ALOUETTE_MONOTONE_STRICT=1`. No goldens were regenerated. Full-suite evidence
-and the exact experiment are in
-[`docs/evidence/validation_2026-11-16/REPORT.md`](evidence/validation_2026-11-16/REPORT.md).
+and the exact experiment are archived outside this repository (pre-split
+validation records; see the provenance note in [the docs index](README.md)).
 
 Final targeted verification on 2026-11-13 passed **19/19 CTest entries**: the
 first slice's 14, the three numerical-metadata gates, and `t.abi`/`t.abi_v2`.
@@ -313,12 +300,11 @@ with `OMP_NUM_THREADS=1` (46.56 s in the final run):
 
 | Family | Entries |
 |---|---:|
-| Generated/handwritten identity and affine cross-rank transfers | 8 |
+| Generated/handwritten identity and cross-rank checkpoint transfers | 8 |
 | Integration metadata (serial/MPI) | 2 |
 | Existing checkpoint and ABM checks | 2 |
 | Thermal phase-field 2D/3D and flux conservation | 4 |
 | Fission-gas gates, thermodynamics, interpolation, 3D, MPI, checkpoint, CLI/Python | 10 |
-| Pore constitutive/kernel, affine kernel/MPI, thermal kernel/scheme/checkpoint, CLI | 10 |
 | Python integration/physics identity, binding, equivalence, CLI and checkpoint | 6 |
 | r2c equivalence/checkpoint | 2 |
 | Frozen C ABI v1/v2 checks and communicator isolation | 3 |

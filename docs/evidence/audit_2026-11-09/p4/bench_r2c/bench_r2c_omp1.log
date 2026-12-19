@@ -1,6 +1,0 @@
-2d         np=1 fft=c2c  wall=0:40.78      max_rss_kb=55092
-2d         np=4 fft=c2c  wall=0:21.76      max_rss_kb=30004
-2d         np=1 fft=r2c  wall=0:42.91      max_rss_kb=55300
-2d         np=4 fft=r2c  wall=0:20.68      max_rss_kb=29900
-
-bar (DESIGN_R2C.md §6): r2c wall <= 0.8 x c2c wall; r2c max_rss <= 0.75 x c2c.

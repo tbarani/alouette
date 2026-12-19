@@ -1,30 +1,3 @@
-alouette — Fourier-spectral solver for phase-field microstructure evolution
-and FFT-based homogenization.
-
-Copyright (C) 2026 Tommaso Barani.
-
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
-FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
-details.
-
-You should have received a copy of the GNU General Public License along with
-this program.  If not, see <https://www.gnu.org/licenses/>.
-
-Why GPL-3.0-or-later specifically, and not just "GPL": FFTW3 (the heFFTe CPU
-backend) is GPL-2.0-or-later and Kokkos is Apache-2.0, which is compatible
-with GPLv3 but NOT with GPLv2 -- so a GPLv2-only or even an effectively-v2
-binary of this library cannot exist with Kokkos linked. The "or later" clause
-is what lets a v2-era dependency (FFTW) and an Apache-2.0 dependency (Kokkos)
-meet inside one GPLv3 combined work.
-
---------------------------------------------------------------------------
-
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
 

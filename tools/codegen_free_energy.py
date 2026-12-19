@@ -898,7 +898,7 @@ def render_grand_potential(name, cname, fields, nc, ncon, gp, params,
     local part is -L W g' != 0, and the mu source drives mu away from
     equilibrium even AT equilibrium. Measured: an equilibrium interface
     collapsed from sigma = 0.3355 to the fully homogenised 0.9991
-    (tests/test_m3_interface.cxx, and docs/M3_CONFORMANCE_AUDIT.md).
+    (tests/test_m3_interface.cxx).
 
     Option A has no dphi/dt term at all. Substituting the recovery into
     dc/dt = div(M grad mu) gives, for constant M and chi,

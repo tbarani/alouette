@@ -1,8 +1,0 @@
-build/tests/pore_potential_probe
-potential
-192
-288
-5e-13
-4000
-100
-/tmp/opencode/potential_validation_v2/coarse_half

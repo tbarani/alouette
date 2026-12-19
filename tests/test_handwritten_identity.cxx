@@ -7,7 +7,6 @@
  */
 #include "alouette/core/Runtime.h"
 #include "alouette/models/FissionGas.h"
-#include "alouette/models/PoreMigration.h"
 #include "alouette/models/ThermalPhaseField.h"
 #include "alouette/time/StabilizedSemiImplicit.h"
 
@@ -163,84 +162,24 @@ void run(int nz) {
   mismatch(grid, baseline, FissionGas(changed), "table_identity_" + suffix);
   require(FissionGas(FissionGas::kim_parameters(1)).physics_definition() !=
           baseline.physics_definition(), "phase count omitted");
-
-  auto pore = PoreMigration::nondim_parameters();
-  coefficient_sweep<PoreMigration>(grid, pore, {
-      &PoreMigrationParams::gas_constant, &PoreMigrationParams::avogadro,
-      &PoreMigrationParams::planck, &PoreMigrationParams::molar_mass_uo2,
-      &PoreMigrationParams::thickness, &PoreMigrationParams::sigma,
-      &PoreMigrationParams::mobility, &PoreMigrationParams::stabilization,
-      &PoreMigrationParams::diffusivity_vapor, &PoreMigrationParams::xi,
-      &PoreMigrationParams::curvature_ratio, &PoreMigrationParams::rhos,
-      &PoreMigrationParams::rhos_tilde, &PoreMigrationParams::p0,
-      &PoreMigrationParams::evap_enthalpy, &PoreMigrationParams::kappa_s,
-      &PoreMigrationParams::kappa_g, &PoreMigrationParams::cp_s,
-      &PoreMigrationParams::cp_g}, "pore_identity_" + suffix);
-  PoreMigration frozen(pore);
-  auto periodic = pore;
-  periodic.evolve_temperature = true;
-  mismatch(grid, frozen, PoreMigration(periodic), "formulation_identity_" + suffix);
-  auto profile = pore;
-  profile.temp_ref *= 1.1;
-  profile.grad_temp *= 1.1;
-  require(PoreMigration(profile).physics_definition() == frozen.physics_definition(),
-          "initial profile polluted restart identity");
-  profile = pore;
-  profile.reference_diffusivity_rho = frozen.reference_diffusivity_rho();
-  profile.reference_diffusivity_T = frozen.reference_diffusivity_T();
-  require(PoreMigration(profile).physics_definition() == frozen.physics_definition(),
-          "automatic split not resolved");
-  for (auto member : {&PoreMigrationParams::reference_diffusivity_rho,
-                      &PoreMigrationParams::reference_diffusivity_T}) {
-    auto split = profile;
-    split.*member += 0.1;
-    mismatch(grid, frozen, PoreMigration(split), "split_identity_" + suffix);
-  }
-  for (int order : {1, 3}) {
-    profile.q_order = order;
-    mismatch(grid, frozen, PoreMigration(profile), "q_identity_" + suffix);
-  }
 }
 
 void affine() {
-  auto p = PoreMigration::nondim_parameters();
-  p.evolve_temperature = true;
-  p.imposed_gradient = 0.1;
-  PoreMigration model(p);
   SpectralGrid grid(16, 12, 8.0, 6.0);
-  StabilizedSemiImplicit source(grid, model, 0.01);
-  PoreGeometryLayout layout{0.0, grid.dy, grid.Ly, source.local_y0(),
-                            source.field(0).extent(1)};
-  model.set_geometry(layout);
-  seed(source, 0.2);
   const std::string path = "affine_identity.h5";
-  source.save_checkpoint(path);
-  auto changed_gradient = p;
-  changed_gradient.imposed_gradient *= 1.1;
-  PoreMigration other_gradient(changed_gradient);
-  other_gradient.set_geometry(layout);
-  mismatch(grid, model, other_gradient, "gradient_identity.h5");
-  const auto spec = nlohmann::json::parse(model.physics_definition());
-  require(spec["affine_geometry"].size() == 3 &&
-          !spec["affine_geometry"].contains("local_y0"), "partition leaked into identity");
-  for (auto member : {&PoreGeometryLayout::origin_y, &PoreGeometryLayout::dy,
-                      &PoreGeometryLayout::ly}) {
-    auto different = layout;
-    different.*member += 0.1;
-    PoreMigration other(p);
-    other.set_geometry(different);
-    StabilizedSemiImplicit target(grid, other, 0.01);
-    refuses(target, path, "physics");
-  }
   int rank = 0, size = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &size);
-  PoreMigration missing(p);
-  if (rank != size - 1) missing.set_geometry(layout);
-  StabilizedSemiImplicit target(grid, missing, 0.01);
-  refuses(target, path, "affine geometry");
-  refuses(target, path, "affine geometry", true);
-  source.load_checkpoint(path);  // failed write preserved checkpoint
+
+  // Fixture checkpoint for the refusal checks below; the refusal messages
+  // under test are raised while computing the loading model's physics
+  // identity, so the fixture content itself is irrelevant.
+  {
+    FissionGas fixture_model(FissionGas::kim_parameters(1));
+    StabilizedSemiImplicit fixture(grid, fixture_model, 0.01);
+    seed(fixture, 0.2);
+    fixture.save_checkpoint(path);
+  }
 
   auto fg = FissionGas::kim_parameters(1);
   if (rank == size - 1) {
@@ -282,15 +221,14 @@ void affine() {
   refuses(invalid_solver, path, "non-finite coefficient", true);
 }
 
-void affine_cross_rank(const std::string& mode, const std::string& path) {
-  auto p = PoreMigration::nondim_parameters();
-  p.evolve_temperature = true;
-  p.imposed_gradient = 0.1;
-  PoreMigration model(p);
+void cross_rank_checkpoint(const std::string& mode, const std::string& path) {
+  // Cross-decomposition checkpoint restart with a retained handwritten model:
+  // the file is written at one rank count and read back at another. Field
+  // values are defined by GLOBAL indices, so any rank decomposition produces
+  // the same global pattern; a correct restart reproduces it exactly.
+  ThermalPhaseField model(ThermalPhaseFieldParams{});
   SpectralGrid grid(16, 12, 8.0, 6.0);
   StabilizedSemiImplicit solver(grid, model, 0.01);
-  model.set_geometry({0.2, grid.dy, grid.Ly, solver.local_y0(),
-                      solver.field(0).extent(1)});
   for (int a = 0; a < solver.n_fields(); ++a) {
     auto& f = solver.field(a);
     for (int j = 0; j < f.extent(1); ++j) {
@@ -309,6 +247,7 @@ void affine_cross_rank(const std::string& mode, const std::string& path) {
     unchanged(solver, expected, 0.25);
   }
 }
+
 }  // namespace
 
 /** \brief Run 2D then 3D identity checks and affine/callback refusals.
@@ -320,7 +259,7 @@ int main(int argc, char** argv) {
   alouette::Runtime::init(argc, argv);
   try {
     if (argc == 3) {
-      affine_cross_rank(argv[1], argv[2]);
+      cross_rank_checkpoint(argv[1], argv[2]);
     } else {
       run(1);
       run(4);

@@ -1,9 +1,0 @@
-P2 guepier build environment, 2026-11-10T12:21:34+01:00
-guepier HEAD: fc43998c74bd787f900a5397c716e386e49272f8
-guepier status: 0 dirty paths
-GUEPIER_ALOUETTE_VIEW=/home/tommy/projects/guepier/.spack/alouette/.spack-env/view
-candidate source: /tmp/opencode/alouette-cand-postfix
-candidate build:  /tmp/opencode/alouette-cand-postfix-build
-candidate lib:    /tmp/opencode/alouette-cand-postfix-build/src/libalouette_core.so
-which cmake: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/cmake
-which mpirun: /home/tommy/projects/guepier/.spack/alouette/.spack-env/view/bin/mpirun

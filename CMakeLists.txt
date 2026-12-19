@@ -85,7 +85,7 @@ find_package(ZLIB REQUIRED)
 # decoding in io/png.cxx. View-first resolution via CMAKE_PREFIX_PATH.
 find_package(PNG REQUIRED)
 
-# FFTW3, discovered DIRECTLY (docs/HANDOFF_NONPERIODIC_BC.md step 2 item 1).
+# FFTW3, discovered DIRECTLY.
 # heFFTe links FFTW for its own backend, and that linkage is not a portable
 # promise that the FFTW headers and symbols reach us as public transitives --
 # the mixed-boundary path calls fftw_plan_many_r2r itself (DCT-II / DST-II:

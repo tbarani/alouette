@@ -134,7 +134,7 @@ silently.
 ## 6. Where to read more
 
 - Gotchas with measurements: `AGENTS.md` (FFT gotchas, M2 MPI gotchas),
-  `HEFFTE_LIMITATION.md`, `AUDIT_FFT_AND_PHYSICS.md`.
+  `HEFFTE_LIMITATION.md`.
 - r2c design, checks, benchmark: `DESIGN_R2C.md`.
 - The integrator that consumes all of this: `THEORY_PHASE_FIELD.md` §2,
   `IMPLEMENTATION.md` §3.

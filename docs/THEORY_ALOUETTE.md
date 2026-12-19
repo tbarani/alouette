@@ -12,7 +12,6 @@ for derivations and historical evidence.
 | Periodic microstructure evolution | A model-specific vector of phase, composition, or thermal variables | Fourier pseudospectral on a uniform box | Mass where conserved; energy only for the applicable closed gradient flow; model-specific observables |
 | Periodic homogenization | A zero-mean fluctuation about an imposed macroscopic load | FFT-accelerated discrete cell problem on a voxel grid | Mean response and load-by-load convergence |
 | Mixed-boundary conduction | Cell temperature | Conservative finite volumes on a 2D rectangle | True linear residual and outward heat balance |
-| Mixed-boundary pore evolution | Phase and potential, followed by a steady temperature update and concentration recovery | Cell-centred finite volumes; no periodic wrap | Nonlinear residuals, thermal and potential budgets, and pore position and shape |
 
 The FFTs have different roles. In periodic phase field they differentiate the
 solution. In homogenization they apply a discrete reference Green operator.
@@ -133,15 +132,6 @@ above. See [grand-potential design](DESIGN_M3_GRAND_POTENTIAL.md) and
   A separate generator supplies the parabolas and interpolation derivatives;
   see the [constitutive laws](DESIGN_AAGESEN_UO2.md) and
   [transport equations](DESIGN_FISSION_GAS_PDE.md).
-- **Periodic `PoreMigration`:** the rho-primary formulation evolves `(φ,T,ρ)`
-  with `ψ=μ/T` recovered algebraically. For `ρ=ρ_eq+C(ψ−ψ_eq)`, the
-  transformed equation has `∂_tρ = ∇·(M_ψ∇ψ) + (ρ_φ−b)∂_tφ +
-  (ρ_T−θ_ref)∂_tT`, with partial derivatives taken at fixed `ψ`.
-  The flux alone is conservative; the source terms can change total `ρ`.
-  A frozen periodic profile, a transient periodic temperature, and the
-  2D affine held-gradient formulation are distinct choices. In the last
-  case the stored periodic temperature is not the physical `Theta` used
-  for constitutive calculations. See [periodic pore theory](DESIGN_PORE_MIGRATION.md).
 
 ## 4. Time integration and error control
 
@@ -199,58 +189,6 @@ These are finite-volume eigenvalues, not squared continuum Fourier
 wavenumbers. Host uses FFTW; CUDA uses cuFFT even/odd extensions. MPI
 transposes physical row slabs to coefficient column slabs and back;
 finite-volume face exchanges do **not** wrap at the physical ends.
-
-## 6. Mixed-boundary pore evolution
-
-`BoundaryPoreSolver` has a legacy staggered `LaggedV1` path (`φ → T → ψ`)
-and `JointTest6` (`(φ,ψ) → T → ρ`). They are different discrete equations,
-not different optimizations of one step. Both apply zero phase flux on all
-faces and use bottom/top temperature and equilibrium-potential reservoirs;
-x faces are insulated for heat and potential. `ρ` is reconstructed, not
-solved with a separate reservoir condition.
-
-For `JointTest6`, at entry let `T_a=T^n`, `T_b=T^(n−1)`. The unknown increments
-are `u=φ−φ_n` and `v=ψ−ψ_n`, with `ψ=μ/T`. Write `A_k` for the
-positive diffusion stencil including its relevant boundary data. The
-residuals have the structure
-
-```text
-Rφ = u/dt + M[λ A_unit φ + W′(φ) − h′(φ) ρ_s T_a (ψ−ψ_eq(T_a))]
-Rψ = C(φ_n,T_a) v/dt + A_m ψ + L(φ) u/dt + θ(φ,ψ,T_a)(T_a−T_b)/dt
-```
-
-Here `W=ωφ²(1−φ)²`, `λ=3σε/2`, `ω=12σ/ε`,
-`h=φ³(10−15φ+6φ²)`, and `L=ξρ̃_s h′(φ)`. The generated capacity and mobility
-use a bounded phase fraction; the phase is not clipped and the final mixture
-uses raw `h`. Capacity is frozen at **accepted** phase, not differentiated
-with respect to the phase increment. The diffusion-mobility derivative also
-acts on Dirichlet-face flux. The [equation audit](DESIGN_PORE_TEST6_DISCRETE_MATCH.md)
-and [joint Newton record](DESIGN_W04_TEST6_JOINT_NEWTON.md) specify all four
-Jacobian blocks.
-
-The system is generally nonsymmetric. It uses damped Newton, fixed row
-scalings and separate normalized RMS tests for phase and potential.
-Right-preconditioned flexible GMRES checks the actual linear residual,
-independently of the inexact inner Schur PCG solve. Two-pass modified
-Gram–Schmidt and Jacobi inner Schur preconditioning are defaults; CGS2 and the
-spectral inner Schur preconditioner are distinct opt-ins. The production
-**heat** preconditioner remains spectral regardless of the Schur choice.
-
-After Newton, steady heat uses
-`S=ΔH ξρ̃_s(φ_new−φ_n)/dt` with the stored phase increment and **no `h′`**.
-Concentration then uses `(φ_new,ψ_new,T_new)`. There is no second potential
-solve after heat, and the potential history term uses the **previous**
-temperature increment, not the one just computed. A failed subsolve does not
-publish trial fields or time. This is why restart needs all accepted fields
-and histories and why fresh fixed-phase heat preparation preserves the
-analytic temperature as `T_b`. Preparation does not advance time or relax
-phase. See [initialization](DESIGN_BOUNDARY_PORE_INITIALIZATION.md).
-
-For a moving pore, the diffuse centroid, threshold-cell area and interpolated
-`φ=0.5` polygon statistics are distinct measurements. A fixed contour seed
-must remain inside the same loop throughout the sequence. Numerical
-agreement between backends, even in a long run, is not validation against an
-experiment or an external code.
 
 ## 7. Periodic homogenization and property mapping
 

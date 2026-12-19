@@ -1,9 +1,9 @@
 # Implementation guide: architecture, build, and verification
 
 **Audience:** a new contributor who has read `AGENTS.md` and wants the map of
-*how the code is put together and how it is proven to work*. The contract is
-`DEVELOPMENT_PLAN.md`; the environment facts and gotchas are in `AGENTS.md`;
-this note is the orientation layer above both. **Status:** live.
+*how the code is put together and how it is proven to work*. The environment
+facts and gotchas are in `AGENTS.md`;
+this note is the orientation layer above them. **Status:** live.
 
 ---
 
@@ -26,7 +26,7 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
 - `models/`: generated models from `free_energies/*.json` via sympy
   (`tools/codegen_free_energy.py`, output pinned by sha256 in
   `tests/reference/codegen_baseline.txt`), plus hand-written `Model` subclasses
-  for new kinds of PDE (`ThermalPhaseField`, `FissionGas`, `PoreMigration`). Adding a free energy
+  for new kinds of PDE (`ThermalPhaseField`, `FissionGas`). Adding a free energy
   is adding a JSON; adding a kind of PDE is a new class behind the interface.
   Never touch the integrator or the FFT layer to add a model.
 - `homogenization/`: `thermal/` (M4), `mechanics/` (M5), `composite/` (M6,
@@ -36,8 +36,9 @@ core → fft → models | homogenization{thermal, mechanics, composite} | materi
   dealiasing, source, exact spectral Lyapunov; step driver
   `forward_state → compute_nhat → apply_update → inverse_state` with
   `apply_update` a protected virtual hook) and `AdamsBashforthMoulton` (Marlin's
-  scheme). The separate `BoundaryPoreSolver` uses physical finite-volume faces
-  and a heat solver in `src/thermal/`, not periodic Fourier differentiation.
+  scheme). The separate mixed-boundary conduction path uses physical
+  finite-volume faces and a heat solver in `src/thermal/`, not periodic Fourier
+  differentiation.
 - CUDA paths are opt-in and use typed device storage, device kernels and FFT
   plans. Periodic and mixed-boundary paths have separate operator assembly
   and qualification records. See [GPU support and evidence](README.md#current-scope-and-evidence).
@@ -123,6 +124,6 @@ coordinated refusals, byte-stable T0 pinned to c2c.
 ## 6. Where to read more
 
 `AGENTS.md` (environment facts, measured gotchas, enforced patterns),
-`DEVELOPMENT_PLAN.md` (milestones M0-M8 and exit checks), `docs/README.md` (the
+`docs/README.md` (the
 docs map), `THEORY_FFT.md` / `THEORY_PHASE_FIELD.md` / `THEORY_HOMOGENIZATION.md`
 (the theory), `PHILOSOPHY.md` (why the project is built this way).

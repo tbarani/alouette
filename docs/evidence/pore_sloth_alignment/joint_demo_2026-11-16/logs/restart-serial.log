@@ -1,4 +1,0 @@
-joint-test6 rhos_tilde=5.0000000000000004e-06 mobility=0.12446586378694859 ranks=1 OMP_NUM_THREADS=1
-boundary_pore t=5.000250e-05 phi_res=2.839e-16 T_res=1.078e-06 psi_res=1.810e-18 latent=1.092881e-07 heatbal=-6.139e-12 potbudget=1.499e-25 centroid_y=3.587577063e-05 disp_y=-7.088534e-10 area=9.802500e-10
-joint Newton=3 FGMRES=15 step_wall=1.440392
-alouette boundary_pore_run: grid=200x400 out=/tmp/opencode/w04-long-restart-serial t=5.000250e-05 steps=1

@@ -1,7 +1,0 @@
-{
-  "status": "refused",
-  "message": "rank 0: pore-migration: a cell was refused by the pointwise kernel (the explicit right-hand side)",
-  "attempted_step": 5464,
-  "solver_time_s": 5.4640000000004245e-09,
-  "last_finite_sample_step": 5400
-}

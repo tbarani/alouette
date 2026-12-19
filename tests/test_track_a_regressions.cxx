@@ -20,11 +20,8 @@
 #include "alouette/io/Checkpoint.h"
 #include "alouette/io/pvd.h"
 #include "alouette/models/FissionGas.h"
-#include "alouette/models/PoreMigration.h"
 #include "alouette/thermal/BoundaryConduction.h"
 #include "alouette/time/AdamsBashforthMoulton.h"
-#include "alouette/time/BoundaryPoreInitialization.h"
-#include "alouette/time/BoundaryPoreSolver.h"
 #include "free_energy_registry.h"
 #include "../src/fft/FieldRealTransform.h"
 
@@ -350,32 +347,7 @@ void run_mpi(int rank, int np) {
         "BoundaryConduction::solve must refuse rank-disagreeing rtol", comm);
   }
 
-  // 3. BoundaryPoreInitialization rank-disagreement refusal on prepare_heat.
-  {
-    const core::BoundaryGrid grid(8, 8, 1.0, 1.0, opaque_comm);
-    auto mp = PoreMigration::nondim_parameters();
-    mp.evap_enthalpy = 0.1;
-    PoreMigration model(mp);
-    time::BoundaryPoreStepParams sp;
-    sp.scheme = time::BoundaryPoreScheme::JointTest6;
-    sp.t_bottom = 1.05;
-    sp.t_top = 0.95;
-    sp.dt = 1e-3;
-    time::BoundaryPoreSolver solver(grid, model, sp);
-    time::BoundaryPoreInitialConditions ic;
-    ic.center_x = 0.5;
-    ic.center_y = 0.5;
-    ic.radius = 0.2;
-    ic.temperature = 1.0;
-    ic.gradient = 0.1;
-    ic.prepare_heat = (rank == 0);
-    require_throws_mpi<std::invalid_argument>(
-        [&] { (void)time::initialize_boundary_pore(solver, ic); },
-        "initialize_boundary_pore must refuse rank-disagreeing prepare_heat",
-        comm);
-  }
-
-  // 4. ThermalCell scalar ctor rank-disagreement refusal on lambda_ref.
+  // 3. ThermalCell scalar ctor rank-disagreement refusal on lambda_ref.
   {
     const SpectralGrid grid(8, 8, 8.0, 8.0);
     auto backend = make_heffte_backend(FftKind::R2C, 8, 8, 1, opaque_comm);
@@ -396,7 +368,7 @@ void run_mpi(int rank, int np) {
         "ThermalCell must refuse rank-disagreeing lambda_ref", comm);
   }
 
-  // 5. FieldRealTransform rank-disagreement refusal on basis.
+  // 4. FieldRealTransform rank-disagreement refusal on basis.
   {
     const core::BoundaryGrid grid(8, 8, 1.0, 1.0, opaque_comm);
     const auto bx = (rank == 0) ? fft::RealBasis::CosineII
@@ -546,43 +518,6 @@ void test_device_mark_written_before_throw() {
             "FissionGas out unreadable after mark_written + throw");
   }
 
-  // PoreMigration device bulk path (clean + failure after mark_written).
-  {
-    PoreMigration pm(PoreMigration::nondim_parameters());
-    const auto hooks = detail::device_pore_migration(pm).value();
-    Field<double> phi("phi", kNx, kNy, 1, kDev);
-    Field<double> T("T", kNx, kNy, 1, kDev);
-    Field<double> rho("rho", kNx, kNy, 1, kDev);
-    Field<double> out("pm_out", kNx, kNy, 1, kDev);
-    auto fill_dev = [](Field<double>& f, double v) {
-      auto l = f.overwrite_host();
-      std::fill(l.values().begin(), l.values().end(), v);
-      l.commit();
-    };
-    fill_dev(phi, 0.4);
-    fill_dev(T, 1.0);
-    fill_dev(rho, 1.0);
-    const ConstFields state{phi, T, rho};
-    hooks.bulk(hooks.parameters.get(), state, out);
-    {
-      auto r = out.read_host();
-      for (double v : r.values()) {
-        require(std::isfinite(v), "PoreMigration device bulk produced non-finite");
-      }
-    }
-    fill_dev(out, 12345.0);
-    {
-      auto l = phi.edit_host();
-      l.values()[0] = std::numeric_limits<double>::quiet_NaN();
-      l.commit();
-    }
-    require_throws_serial<std::runtime_error>(
-        [&] { hooks.bulk(hooks.parameters.get(), state, out); },
-        "PoreMigration device bulk must throw on NaN");
-    auto r = out.read_host();
-    require(r.values().size() == out.size(),
-            "PoreMigration out unreadable after mark_written + throw");
-  }
 }
 
 void run_gpu_serial() {

@@ -8,7 +8,7 @@
  *
  * This header exists so the oracle and the production code can be written by
  * different hands and disagree. It is a direct transcription of
- * docs/HANDOFF_NONPERIODIC_BC.md section 4.1 with no reference to
+ * the discrete positive operator A = -div(a grad) with no reference to
  * thermal::BoundaryConduction, and it is O(n^3): fine on the tiny grids here and
  * useless beyond them, which is the correct trade-off for a check.
  */

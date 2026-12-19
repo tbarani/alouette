@@ -6,7 +6,7 @@ in full) OVERTURNS the v2 face-structure assumption and simplifies the design. D
 only, nothing implemented; the user's green light for implementation is given (v3 is
 its basis).
 **Author:** Tommaso Barani.
-**Contract:** `DEVELOPMENT_PLAN.md` §M5 and its check list, plus the user's direction of
+**Contract:** milestone M5 and its check list (archived in the private pre-split tree), plus the user's direction of
 2026-10-16: **the thermal homogenization (M4) also consumes MGIS** for its local
 constitutive data, and **the MGIS link is optional at CMake level**. Two recorded
 readings of the plan's text are amended here rather than silently reinterpreted (D1,

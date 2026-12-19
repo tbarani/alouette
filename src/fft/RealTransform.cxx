@@ -144,8 +144,8 @@ namespace detail {
  *        plans that read and write them.
  *
  * The destructor never calls `fftw_cleanup()`: that affects every other plan in
- * the process, including heFFTe's (docs/HANDOFF_NONPERIODIC_BC.md step 2
- * item 2). Destroying the plans before freeing the buffers is the documented
+ * the process, including heFFTe's. Destroying the plans before freeing the
+ * buffers is the documented
  * order.
  */
 struct RealLineTransformImpl {
@@ -365,7 +365,7 @@ void RealTransform::apply_inverse(const Field<double>& rhs, Field<double>& out,
   // The smallest entry of the diagonal. A SineII axis has no zero mode; a
   // CosineII axis contributes lambda(0) = 0, so an all-insulated box with no
   // mass is singular on its constant mode and this API refuses it rather than
-  // inventing a gauge (docs/HANDOFF_NONPERIODIC_BC.md section 4.3).
+  // inventing a gauge.
   const double lambda_min =
       real_eigenvalue(bx_, 0, nx_, hx_) + real_eigenvalue(by_, 0, ny_, hy_);
   if (mass + scale * lambda_min <= 0.0) {

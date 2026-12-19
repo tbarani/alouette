@@ -1,6 +1,0 @@
-{
-  "requested_utc": "2026-11-17T08:06:16.956800+00:00",
-  "reason": "User asked to kill the job and free the machine; will relaunch tonight",
-  "launcher_pid": 1833275,
-  "action": "SIGINT sent to verified MPI launcher"
-}

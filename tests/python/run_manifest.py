@@ -73,10 +73,6 @@ def main():
         "manifest_fission", "--fft", "c2c")
     assert fission["fft"]["representation"] == "c2c"
     assert fission["driver"]["initialization"]["values"] == [0, 1, 0, 0.1, 0.1]
-    pore = cli("pore_migration_run", {"nx": 16, "ny": 16}, "manifest_pore")
-    assert pore["integration"]["substeps"] == 4
-    assert pore["driver"]["initialization"]["temperature_profile"] == "sine_v1"
-    assert pore["driver"]["initialization"]["temp_ref"] == 2000.0
 
     alouette.init()
     grid = alouette.Grid(nx=16, ny=12, lx=8.0, ly=6.0)

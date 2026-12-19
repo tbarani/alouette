@@ -36,26 +36,15 @@ add_library(alouette_core
   io/xdmf.cxx
   io/Output.cxx
   io/Checkpoint.cxx
-  io/BoundaryPoreIO.cxx
   io/RunManifest.cxx
   io/voxel.cxx
   io/png.cxx
   time/AdamsBashforthMoulton.cxx
-  time/BoundaryPoreSolver.cxx
-  time/BoundaryPoreLaggedStep.cxx
-  time/BoundaryPoreInitialization.cxx
-  time/JointPoreOperator.cxx
-  time/DeviceJointPoreOperator.cxx
-  time/DeviceBoundaryPore.cxx
   time/StabilizedSemiImplicit.cxx
   time/DeviceStep.cxx
   time/WorkloadReport.cxx
   models/ThermalPhaseField.cxx
   models/PhysicsIdentity.cxx
-  models/PoreMigration.cxx
-  models/PoreMigrationAffine.cxx
-  models/PoreMigrationConstitutive.cxx
-  models/PoreMigrationDynamics.cxx
   coupling/alouette_micro.cxx
 )
 add_library(alouette::core ALIAS alouette_core)
@@ -130,8 +119,8 @@ if(ALOUETTE_COMPOSITE_SOURCES)
   target_sources(alouette_core PRIVATE ${ALOUETTE_COMPOSITE_SOURCES})
 endif()
 
-# The mixed-boundary source-driven thermal module
-# (docs/HANDOFF_NONPERIODIC_BC.md section 5). `thermal/` here is a SOURCE-DRIVEN
+# The mixed-boundary source-driven thermal module.
+# `thermal/` here is a SOURCE-DRIVEN
 # PDE service -- -div(k grad T) = S with boundary data -- and is NOT the M4
 # homogenization module: no unit loads, no effective properties, no
 # source-free cell problem. The CUDA companions are registered only below.
@@ -236,18 +225,6 @@ add_custom_command(
   VERBATIM)
 target_sources(alouette_core PRIVATE ${registry_outputs})
 
-set(ALOUETTE_TEST6_H "${CMAKE_CURRENT_BINARY_DIR}/generated/pore_test6_generated.h")
-add_custom_command(
-  OUTPUT "${ALOUETTE_TEST6_H}"
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-  COMMAND "${ALOUETTE_CODEGEN_PYTHON}"
-          "${PROJECT_SOURCE_DIR}/tools/codegen_pore_test6.py" "${ALOUETTE_TEST6_H}"
-  DEPENDS "${PROJECT_SOURCE_DIR}/tools/codegen_pore_test6.py"
-          "${PROJECT_SOURCE_DIR}/tools/pore_test6_laws.json"
-  COMMENT "codegen test6 joint constitutive derivatives"
-  VERBATIM)
-target_sources(alouette_core PRIVATE "${ALOUETTE_TEST6_H}")
-
 # The fission-gas thermodynamics (stage 1) and the switching weight, the
 # barrier and the pointwise force (stage 2): SymPy-generated headers the
 # fission-gas model includes. They are NOT free energies: their derivatives
@@ -288,12 +265,8 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
 
 # Executable ---------------------------------------------------------------
 # fission_gas_run.cxx is the stage-5 fission-gas command's own TU
-# (docs/DESIGN_STAGE5_MULTID.md); pore_migration_run.cxx is the M-c
-# pore-migration command's (docs/DESIGN_PORE_MIGRATION.md section 10); main.cxx
-# dispatches to each before its own Runtime::init.
 add_executable(alouette cli/main.cxx cli/Arguments.cxx cli/CliCommon.cxx
-                        cli/PeriodicRunner.cxx cli/fission_gas_run.cxx
-                        cli/pore_migration_run.cxx cli/boundary_pore_run.cxx)
+                        cli/PeriodicRunner.cxx cli/fission_gas_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.

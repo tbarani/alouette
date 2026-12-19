@@ -10,9 +10,8 @@ SymPy-generated free-energy derivatives.
 
 | Workflow | What it does | Start here |
 |---|---|---|
-| Periodic phase field | Cahn–Hilliard, multi-order-parameter Allen–Cahn, grand potential, thermal coupling, fission gas, and periodic pore migration | [Spinodal example](examples/01_spinodal_decomposition/README.md) |
+| Periodic phase field | Cahn–Hilliard, multi-order-parameter Allen–Cahn, grand potential, thermal coupling, and fission gas | [Spinodal example](examples/01_spinodal_decomposition/README.md) |
 | Periodic homogenization | Thermal and elastic fixed points and property tracking on Host or opt-in CUDA in C++; optional Host MFront/MGIS | [Thermal](examples/12_thermal_cell/README.md), [elastic](examples/13_mechanics_cell/README.md), [property tracking](examples/14_effective_properties/README.md) |
-| Mixed-boundary heat and pore migration | Separate 2D cell-centred finite volumes with physical reservoirs; `JointTest6` is available on Host and opt-in CUDA | [Example 18](examples/18_boundary_pore/README.md) |
 
 ## Get started
 

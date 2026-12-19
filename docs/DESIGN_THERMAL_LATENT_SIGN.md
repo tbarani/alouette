@@ -219,8 +219,8 @@ freezing raises T toward T_m, which reduces the driving force. The "mobility
 ceiling" should therefore move far up, or disappear. It must be RE-MEASURED,
 not assumed (section 6.4).
 
-This also bears on the parked Stefan validation (`docs/M3_CONFORMANCE_AUDIT.md`
-section 5.7). The pre-registered calibration wanted L_phi = 100 and was capped
+This also bears on the parked Stefan validation (pre-registered in
+`tests/test_stefan.cxx`). The pre-registered calibration wanted L_phi = 100 and was capped
 at L_phi = 3 by this ceiling, which is why the physical validation was parked
 "cannot reach the diffusion-limited regime". If the ceiling is the sign, the
 parked case may be runnable, and the Stefan test's D3/D4 discrepancies
@@ -345,11 +345,11 @@ which is a much stronger and much more useful statement.
   model property and close four routes. They are not wrong about what they
   measured; they are wrong about the cause. The note needs a revision that
   records the re-measurement, not a deletion.
-* `docs/M3_CONFORMANCE_AUDIT.md`, by SITE: section 5.7's disposition (parked);
-  section 5.9 (thin-interface analysis); AND section 5.1's diagnostic
-  bookkeeping (the latent term `S_L d mean(h(phi))/dt`, ~line 390) and section
-  5.3's "latent-heat integral identity", which asserts H = c_p T + S_L h(phi)
-  as verified (~lines 506-508). That identity IS the committed convention and
+* The conformance record (archived in the private pre-split archive), by SITE: the Stefan disposition (parked);
+  the thin-interface analysis; AND the diagnostic
+  bookkeeping (the latent term `S_L d mean(h(phi))/dt`) and the
+  "latent-heat integral identity", which asserts H = c_p T + S_L h(phi)
+  as verified. That identity IS the committed convention and
   must be re-derived, not re-pinned.
 * `docs/README.md`: the map, if a new row is warranted.
 * `examples/04_coupled_thermal`: its header comment currently states "the seed

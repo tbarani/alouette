@@ -20,7 +20,7 @@ namespace core {
  * a rectangle whose faces carry boundary conditions, and its modes are the
  * cosine/sine indices of `fft::RealTransform`, whose meaning depends on the
  * cell-centred placement below. The two coordinate systems must not be
- * confused, so they are not shared (docs/HANDOFF_NONPERIODIC_BC.md section 4).
+ * confused, so they are not shared.
  *
  * \verbatim
  *   Geometry (cell-centred, x fastest):

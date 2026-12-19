@@ -1,16 +1,18 @@
 # M8 design note: the Python interface, and the embedding contract it needs
 
 > This note records the original Host binding. For CUDA ownership and
-> placement semantics see [G10](evidence/gpu_2026-11-18/G10_PROGRESS.md) and
-> the [user manual](USER_MANUAL.md#4-python-shapes-ownership-and-stepping).
+> placement semantics see the
+> [user manual](USER_MANUAL.md#4-python-shapes-ownership-and-stepping);
+> pre-split GPU qualification records are archived outside this repository
+> (see the provenance note in [the docs index](README.md)).
 
 **Status:** implemented and checked (2026-10-13). §8 records the executed outcome: the four
 defects the checks caught, the one measured amendment to §4.4, and the FMA fence the anchor
 forced. See §6 for the six decisions and their consequences. The milestone itself is already
-in the contract: `DEVELOPMENT_PLAN.md` §M8 was amended (2026-10) to pull the Python
-interface forward to the next active milestone.
+in the contract: milestone M8 was amended (2026-10) to pull the Python
+interface forward to the next active milestone (contract archived in the private pre-split tree).
 **Author:** Tommaso Barani.
-**Contract:** `DEVELOPMENT_PLAN.md` §M8. This note does not change the contract; it proposes
+**Contract:** milestone M8 (archived in the private pre-split tree). This note does not change the contract; it proposes
 how to satisfy it and adds the design decisions the contract deliberately left open (the
 shutdown contract, the transfer layer, the exact type surface).
 **References:** pybind11, pyAMReX/WarpX, FEniCS/dolfinx, AMITEX_FFTP, µSpectre, mpi4py (see §1).
@@ -426,5 +428,4 @@ Still open, as scoped: M8b (Python-defined models, packaging, stubs, `init_from_
 unification) and the M7 coupling. **G10 amendment (2026-11-19):** the periodic
 CUDA `Solver`/`OutputSeries` surface is bound with explicit `device=` selection,
 capability/placement queries, owned CUDA snapshots and staged setters/gather;
-Host keeps the zero-copy view and remains the default. See
-`docs/evidence/gpu_2026-11-18/G10_PROGRESS.md`.
+Host keeps the zero-copy view and remains the default; the historical G10 record is archived outside this repository.
