@@ -1,7 +1,7 @@
 {
   "_comment": [
     "Grand-potential (KKS/Plapp) declaration -- M3.",
-    "See docs/DESIGN_M3_GRAND_POTENTIAL.md and docs/M3_CONFORMANCE_AUDIT.md.",
+    "See docs/DESIGN_M3_GRAND_POTENTIAL.md and the provenance note in docs/README.md.",
     "",
     "STATE: phi and c are the FIELDS; mu is recovered pointwise.",
     "    mu(phi,c) = [c - c_eq(phi)] / chi,  c_eq = h_a*ca + h_b*cb",
