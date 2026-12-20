@@ -37,14 +37,17 @@ class PyOutputSeries {
   /**
    * \brief Construct the wrapper and the C++ series.
    * \param directory Output directory; created by OutputSeries.
-   * \param label     Stem of the frame names and the .pvd collector.
+   * \param label     Stem of the frame names and the collector.
    * \param solver    The Python solver whose grid/communicator/fields
    *                  the series is built from. Borrowed.
+   * \param format    Exact output token: `ascii`, `binary`, or `hdf5`.
    */
   PyOutputSeries(const std::string& directory, const std::string& label,
-                 PySolver& solver)
+                 PySolver& solver, const std::string& format)
       : solver_(&solver) {
     alouette::python::require_init("OutputSeries");
+    const alouette::OutputFormat output_format =
+        alouette::parse_output_format(format);
     // Build the borrowed-field views ONCE as a MEMBER: the model form of
     // OutputSeries::add_derived stores them by REFERENCE and requires
     // them to outlive the series (the header's own contract). A local
@@ -61,7 +64,7 @@ class PyOutputSeries {
     series_ = std::make_unique<alouette::OutputSeries>(
         directory, label,
         alouette::output_grid(solver.solver().grid()),
-        solver.solver().mpi_comm());
+        solver.solver().mpi_comm(), output_format);
     alouette::python::live_object_inc();
   }
 
@@ -197,11 +200,14 @@ void bind_output_series(py::module_& m) {
       "that receives the zero-copy slab view and returns bool. write(t) "
       "is COLLECTIVE. v1: no stale arrays -- derived buffers are "
       "refreshed by write() itself.")
-      .def(py::init<const std::string&, const std::string&, PySolver&>(),
+      .def(py::init<const std::string&, const std::string&, PySolver&,
+                    const std::string&>(),
            py::arg("directory"), py::arg("label"), py::arg("solver"),
+           py::arg("format") = "ascii",
            py::keep_alive<1, 4>(),  // series (self) keeps solver alive
            "Open a snapshot series. `directory` is created if missing; "
-           "`label` names the frames and the .pvd collector.")
+           "`label` names the frames and collector. `format` is exactly "
+           "'ascii', 'binary', or 'hdf5' (default 'ascii').")
       .def("add", &add_field, py::arg("name"), py::arg("index"),
            "Register solver field `index` under `name`. Returns the "
            "series for chaining. At least one ordinary field must be "
@@ -220,16 +226,17 @@ void bind_output_series(py::module_& m) {
       .def("write", [](PyOutputSeries& s, double t) { s.series().write(t); },
            py::arg("time"),
            "COLLECTIVE. Write one frame at time `t` and append it to the "
-           ".pvd collector. Derived providers are called first.")
+           "collector. Derived providers are called first.")
       .def("write", [](PyOutputSeries& s) { s.series().write(); },
            "COLLECTIVE. Write one frame, using the frame index as the "
            "time.")
       .def("frame_path", [](const PyOutputSeries& s, int frame) {
              return s.series().frame_path(frame); },
-           py::arg("frame"), "Path of that frame's file (.vti or .pvti).")
+           py::arg("frame"),
+           "Path of that frame's file (.vti, .pvti, or .h5).")
       .def("collector_path",
            [](const PyOutputSeries& s) { return s.series().collector_path(); },
-           "Path of the .pvd collector.")
+           "Path of the .pvd or .xmf collector.")
       .def("directory",
            [](const PyOutputSeries& s) -> const std::string& {
              return s.series().directory(); },

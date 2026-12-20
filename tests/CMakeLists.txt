@@ -1427,6 +1427,13 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np1)
   set_tests_properties(m8.io_from_python_1 PROPERTIES
     TIMEOUT 300 SKIP_RETURN_CODE 77)
+  add_test(NAME m8.io_formats_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats.py out_m8_io_formats_np1)
+  set_tests_properties(m8.io_formats_1 PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
   if(ALOUETTE_MPIRUN)
     add_test(NAME m8.io_from_python_4
       COMMAND ${ALOUETTE_MPIRUN} -np 4
