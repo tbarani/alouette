@@ -186,14 +186,23 @@ stylistic.
   on grand-potential models), `None` when the model does not answer to the name. The C++
   `return false` contract, mapped to Python's "not provided" rather than an exception,
   because *asking* is not an error (the CLI probes `"mu"` and `"c"` the same way).
-- `OutputSeries(directory, label, solver)`: the binding derives `output_grid(solver.grid())`
-  and `Runtime::mpi_comm()` from the solver, so the user cannot pass the wrong grid (the
-  header's own warning, made unexpressable). `add(name, index)`, `add_derived(name, model)`,
-  `write(t)`, `frame_path(f)` / `collector_path()`. The C++ API's third registration form,
-  `add_derived(name, FieldProvider)`, maps one-to-one onto a Python callable taking the
-  numpy view and returning `bool`, and is included in v1 for the same reason it exists in
-  C++: it is the escape hatch for a per-frame diagnostic that is neither a field nor
-  model-derived, and it costs one `std::function` wrap.
+- `OutputSeries(directory, label, solver, format="ascii")`: the binding derives
+  `output_grid(solver.grid())` and the solver's communicator, so the user cannot pass the
+  wrong grid. The trailing keyword accepts exactly `"ascii"`, `"binary"`, or `"hdf5"`;
+  omitting it preserves the legacy three-argument construction and ASCII bytes. Invalid
+  values raise `ValueError` before creating the requested directory. The solver remains
+  constructor argument 4 for `keep_alive`.
+- ASCII and binary selection write `.vti` serial / `.pvti` MPI frames with a `.pvd`
+  collector; binary uses inline base64 with a UInt64 byte count. HDF5 selection writes
+  collective `.h5` frames with an `.xmf` XDMF 3.0 collector and `(nz, ny, nx)` C-order
+  datasets. `frame_path(f)` / `collector_path()` report the selected suffixes. Python
+  `append` / `restart_time` arguments remain C++-only follow-ups.
+- `add(name, index)`, `add_derived(name, model)`, and `write(t)` retain their existing
+  contracts. The C++ API's third registration form, `add_derived(name, FieldProvider)`,
+  maps one-to-one onto a Python callable taking the numpy view and returning `bool`, and
+  is included in v1 for the same reason it exists in C++: it is the escape hatch for a
+  per-frame diagnostic that is neither a field nor model-derived, and it costs one
+  `std::function` wrap.
 
 ### 4.3 The transfer layer
 
@@ -322,6 +331,7 @@ strongest available equivalence is also the correct one.
 | F | `m8.checkpoint_from_python` | `tests/test_checkpoint.cxx`'s cross-np pattern (the test shells out to mpirun) | np=4 Python save → np=1 Python load; continuation identity at np=1 |
 | G | `m8.embedding_contract` | the code audit §2.3 + `runtime.init_contract`; the four exit paths of §4.4 | Double-init; tearing down foreign MPI; shutdown ordering (live objects at exit); init/finalize cycling |
 | H | `m8.transfer_local_{1,2}` | The global-index formula applied to each rank's own slab; the np=1 anchor and the coordinated-refusal contract | A local scatter that ignores the slab origin; a rank-local bad index/shape that strands peers; a gather that allocates before validating or sends before the root is ready |
+| I | `m8.io_formats_{1,2}` | Independent ASCII/base64/`h5dump` decoders, a serial C++ anchor, and rank-0 gathered state | Format plumbing, byte stability, base64 chunk/tail errors, HDF5 dataset order, and collective PVTI halo/extent mismatches |
 
 All Python checks are single-rank runnable first; the mpirun entries reuse
 `${ALOUETTE_MPIRUN}` with `OMP_NUM_THREADS=1`. The pre-M8 suite must stay green with the

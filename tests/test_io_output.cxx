@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -36,6 +37,81 @@ std::string slurp(const std::string& path) {
   return ss.str();
 }
 
+int check_format_conversions() {
+  int failures = 0;
+  const struct {
+    const char* token;
+    alouette::OutputFormat format;
+  } cases[] = {
+      {"ascii", alouette::OutputFormat::VtiAscii},
+      {"binary", alouette::OutputFormat::VtiBinary},
+      {"hdf5", alouette::OutputFormat::Hdf5Xdmf},
+  };
+  for (const auto& test : cases) {
+    try {
+      if (alouette::parse_output_format(test.token) != test.format) {
+        std::fprintf(stderr, "FAIL: wrong format for '%s'\n", test.token);
+        ++failures;
+      }
+      if (alouette::output_format_name(test.format) != test.token) {
+        std::fprintf(stderr, "FAIL: wrong token for format '%s'\n", test.token);
+        ++failures;
+      }
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "FAIL: conversion for '%s' threw: %s\n", test.token,
+                   error.what());
+      ++failures;
+    }
+  }
+
+  const std::string invalid_tokens[] = {"", "ASCII", "vti", "binary ",
+                                        "hdf5-xdmf"};
+  for (const std::string& token : invalid_tokens) {
+    try {
+      (void)alouette::parse_output_format(token);
+      std::fprintf(stderr, "FAIL: invalid format '%s' was accepted\n",
+                   token.c_str());
+      ++failures;
+    } catch (const std::invalid_argument& error) {
+      const std::string message = error.what();
+      if (message.find("unknown output format value") == std::string::npos ||
+          message.find(token) == std::string::npos) {
+        std::fprintf(stderr, "FAIL: wrong refusal for '%s': %s\n",
+                     token.c_str(), message.c_str());
+        ++failures;
+      }
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "FAIL: wrong exception for '%s': %s\n",
+                   token.c_str(), error.what());
+      ++failures;
+    }
+  }
+
+  try {
+    (void)alouette::parse_output_format("vti", "--format");
+    std::fprintf(stderr, "FAIL: invalid --format value was accepted\n");
+    ++failures;
+  } catch (const std::invalid_argument& error) {
+    if (std::string(error.what()).find("unknown --format value") ==
+        std::string::npos) {
+      std::fprintf(stderr, "FAIL: wrong --format refusal: %s\n", error.what());
+      ++failures;
+    }
+  }
+
+  try {
+    (void)alouette::output_format_name(
+        static_cast<alouette::OutputFormat>(99));
+    std::fprintf(stderr, "FAIL: unknown OutputFormat was accepted\n");
+    ++failures;
+  } catch (const std::invalid_argument&) {
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "FAIL: wrong enum exception: %s\n", error.what());
+    ++failures;
+  }
+  return failures;
+}
+
 }  // namespace
 
 /**
@@ -48,6 +124,7 @@ static int run(const std::string& dir) {
   int np = 1;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &np);
+  int failures = check_format_conversions();
 
   // Clean up any previous run. Rank 0 does it, then a barrier: if every rank
   // removed the directory there is a window where a lagging rank deletes the
@@ -76,8 +153,6 @@ static int run(const std::string& dir) {
       psi.host(i, j) = std::cos(2.0 * M_PI * (y0 + j) / kN);
     }
   }
-
-  int failures = 0;
 
   // The whole user-facing story: a directory, a label, the grid, and fields.
   alouette::OutputSeries out(dir, "series", alouette::output_grid(solver.grid()),

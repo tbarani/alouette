@@ -36,6 +36,26 @@ drivers still initialize MPI/Kokkos before their normal argument loop; this slic
 does **not** claim all usage errors are allocation-free. JSON numeric/schema
 coercion and cross-option validation remain separate follow-ups.
 
+## Snapshot output formats (Track C, 2026-12-19)
+
+`phase_field_run` and `fission_gas_run` both accept
+`--format ascii|binary|hdf5`. The tokens are exact whole strings: no case
+folding, whitespace trimming, or aliases are accepted.
+
+| Token | Frame and collector | Encoding |
+|---|---|---|
+| `ascii` | `.vti` serial / `.pvti` MPI frames, `.pvd` collector | Legacy 17-digit ASCII; default and byte-stable |
+| `binary` | `.vti` serial / `.pvti` MPI frames, `.pvd` collector | Inline base64, little-endian Float64 with UInt64 byte count |
+| `hdf5` | `.h5` frames, `.xmf` XDMF 3.0 collector | Collective parallel HDF5, `(nz, ny, nx)` C-order datasets |
+
+Unknown, empty, case-variant, or whitespace-padded values and missing values
+exit **2**, name `--format`, and do not create the requested output directory.
+Validation completes before model/JSON access, solver construction, and output
+initialization; MPI may already have been initialized by the driver guard.
+Both drivers add the selected token as additive caller-owned
+`driver.output_format` context. Existing manifest keys and schema version 1 are
+unchanged, and the fission-gas JSON `output` block is not extended.
+
 ## Informational commands
 
 These requests return **0**, print to stdout and run before MPI/Kokkos init:
@@ -75,8 +95,13 @@ alias, restart permissions, manifests and hardware-validation limits are explici
 - `cli.contract`: all three commands; help/version with empty stderr and no
   runtime initialization diagnostics; malformed values/missing values with named
   exit-2 errors before config-file access/output; valid zero counts and scientific
-  dt reflected in manifests. This runs with the codegen Python even when bindings
+  dt reflected in manifests. It also checks exact format tokens, side-effect-free
+  refusals, collector suffixes, and default/explicit `driver.output_format` on
+  both periodic drivers. This runs with the codegen Python even when bindings
   are disabled.
+- `m8.io_formats_1` / `m8.io_formats_2`: independent ASCII/base64/HDF5 decoders
+  compare C++, CLI, and Python values bit-for-bit, including both base64 tail
+  residues and np=2 collective pieces against gathered solver state.
 - `m8.readme_smoke`: executes the **actual README Python fenced snippet**, checks
   its output collector and clean finalization. The Spack activation/bootstrap
   procedure itself is not reinstalled or certified by this smoke test.

@@ -76,6 +76,7 @@ void phase_field_usage(FILE* stream = stderr) {
                "            --restart-allow-unverified-integration\n"
                "            --checkpoint <ckpt>       (write a checkpoint)\n"
                "            --checkpoint-every N      (write every N steps)\n"
+               "            --format ascii|binary|hdf5  (snapshot format, default ascii)\n"
                "            --fft c2c|r2c             (transform kind, default "
                "r2c)\n"
                "            --execution host|device|cuda (default host; GPU %s)\n"
@@ -276,6 +277,7 @@ int phase_field_run_main(int argc, char** argv) {
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
+    std::string format_name = "ascii";
     alouette::cli::ExecutionOptions exec_opts;
     bool snapshot_bulk_energy = false;
     bool report = false;
@@ -310,6 +312,8 @@ int phase_field_run_main(int argc, char** argv) {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
         checkpoint_every = alouette::cli::nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
+      } else if (arg == "--format") {
+        format_name = next("--format");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
       } else if (alouette::cli::try_parse_execution_flag(argc, argv, k, exec_opts)) {
@@ -334,6 +338,8 @@ int phase_field_run_main(int argc, char** argv) {
       throw std::invalid_argument("restart permissions require --restart");
     }
 
+    const alouette::OutputFormat output_format =
+        alouette::parse_output_format(format_name, "--format");
     const alouette::FftKind fft_kind = alouette::cli::parse_fft_kind(fft_name);
     const auto execution = exec_opts.execution;
     const auto transport = exec_opts.cuda_transport;
@@ -467,10 +473,11 @@ int phase_field_run_main(int argc, char** argv) {
 
     alouette::OutputSeries series(out_dir, name,
                                   alouette::output_grid(solver.grid()),
-                                  alouette::Runtime::mpi_comm());
+                                  alouette::Runtime::mpi_comm(), output_format);
     nlohmann::json run_context = {{"command", "phase_field_run"},
         {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
         {"initialization", initialization}, {"output_directory", out_dir},
+        {"output_format", alouette::output_format_name(output_format)},
         {"snapshot_every", snap_every}, {"snapshot_bulk_energy", snapshot_bulk_energy},
         {"checkpoint_path", checkpoint_path},
         {"checkpoint_every", checkpoint_every}};

@@ -298,7 +298,7 @@ add_test(NAME cli.arguments COMMAND test_cli_arguments)
 set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
 add_test(NAME cli.help
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} -c
-    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout or '--execution host|device|cuda' in r.stdout for r in outs[1:])"
+    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout or '--execution host|device|cuda' in r.stdout for r in outs[1:]); assert all('--format ascii|binary|hdf5' in r.stdout for r in outs[1:])"
     $<TARGET_FILE:alouette>)
 set_tests_properties(cli.help PROPERTIES TIMEOUT 30 LABELS smoke)
 add_test(NAME cli.contract
@@ -317,6 +317,10 @@ add_executable(test_vti
 target_link_libraries(test_vti PRIVATE alouette_core)
 add_test(NAME io.vti COMMAND test_vti)
 set_tests_properties(io.vti PROPERTIES TIMEOUT 60)
+
+add_executable(test_io_format_parity io_format_parity.cxx)
+target_link_libraries(test_io_format_parity PRIVATE alouette_core)
+add_dependencies(test_io_format_parity alouette_core)
 
 add_executable(test_codegen_double_well
   test_codegen_double_well.cxx)
@@ -1427,6 +1431,26 @@ if(ALOUETTE_HAS_PYTHON)
             ${CMAKE_CURRENT_SOURCE_DIR}/python/io_from_python.py out_m8_io_np1)
   set_tests_properties(m8.io_from_python_1 PROPERTIES
     TIMEOUT 300 SKIP_RETURN_CODE 77)
+  add_test(NAME m8.io_formats_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats.py
+            out_m8_io_formats_np1 $<TARGET_FILE:alouette>
+            $<TARGET_FILE:test_io_format_parity> ${PROJECT_SOURCE_DIR})
+  set_tests_properties(m8.io_formats_1 PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.io_formats_2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats_mpi.py
+              out_m8_io_formats_np2)
+    set_tests_properties(m8.io_formats_2 PROPERTIES
+      TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
   if(ALOUETTE_MPIRUN)
     add_test(NAME m8.io_from_python_4
       COMMAND ${ALOUETTE_MPIRUN} -np 4
