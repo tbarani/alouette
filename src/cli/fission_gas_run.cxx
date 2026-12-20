@@ -257,6 +257,7 @@ void usage(FILE* stream = stderr) {
                "[--dt dt] [--out dir]\n"
                "  optional: --snapshot-every N  --checkpoint <ckpt>\n"
                "            --restart <ckpt>  --checkpoint-every N\n"
+               "            --format ascii|binary|hdf5  (snapshot format, default ascii)\n"
                "            --fft c2c|r2c             (transform kind, default r2c)\n"
                "            --execution host|device|cuda (default host; GPU %s)\n"
                "            --device-transport staged|aware (GPU MPI buffers, default staged; alias --cuda-transport)\n"
@@ -284,6 +285,7 @@ int fission_gas_run_main(int argc, char** argv) {
     std::string checkpoint_path;
     long checkpoint_every = 0;
     std::string fft_name = "r2c";
+    std::string format_name = "ascii";
     ExecutionOptions exec_opts;
 
     for (int k = 1; k < argc; ++k) {
@@ -309,6 +311,8 @@ int fission_gas_run_main(int argc, char** argv) {
         checkpoint_path = next("--checkpoint");
       } else if (arg == "--checkpoint-every") {
         checkpoint_every = nonnegative_long(next("--checkpoint-every"), "--checkpoint-every");
+      } else if (arg == "--format") {
+        format_name = next("--format");
       } else if (arg == "--fft") {
         fft_name = next("--fft");
       } else if (try_parse_execution_flag(argc, argv, k, exec_opts)) {
@@ -321,6 +325,8 @@ int fission_gas_run_main(int argc, char** argv) {
       throw std::invalid_argument("missing required --params <json>");
     }
 
+    const alouette::OutputFormat output_format =
+        alouette::parse_output_format(format_name, "--format");
     const alouette::FftKind fft_kind = parse_fft_kind(fft_name);
 
     runtime.start(argc, argv, exec_opts);
@@ -392,10 +398,11 @@ int fission_gas_run_main(int argc, char** argv) {
     // One series, every field and every derived field in one frame.
     alouette::OutputSeries series(out_dir, label,
                                   alouette::output_grid(solver.grid()),
-                                  alouette::Runtime::mpi_comm());
+                                  alouette::Runtime::mpi_comm(), output_format);
     nlohmann::json run_context = {{"command", "fission_gas_run"},
         {"status", "configured"}, {"requested_steps", steps}, {"completed_steps", 0},
         {"initialization", initialization}, {"output_directory", out_dir}, {"label", label},
+        {"output_format", alouette::output_format_name(output_format)},
         {"snapshot_every", snap_every}, {"checkpoint_path", checkpoint_path},
         {"checkpoint_every", checkpoint_every}};
     const std::string manifest_path = out_dir + "/run_manifest.json";

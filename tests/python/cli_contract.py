@@ -31,6 +31,8 @@ def main():
             assert result.returncode == 0, result.stderr
             assert result.stdout and not result.stderr, (command, option, result.stderr)
             assert f"usage: alouette {command}" in result.stdout
+        result = execute(command, "--help")
+        assert "--format ascii|binary|hdf5" in result.stdout, result.stdout
     assert execute().returncode == 0
     assert execute("--steps", "0").returncode == 2
     assert execute("unknown").returncode == 2
@@ -56,6 +58,16 @@ def main():
                 result = execute(*prefix, "--dt", bad)
                 assert result.returncode == 2 and "--dt" in result.stderr, (command, bad, result)
                 assert not out.exists()
+            for bad in ["", "ASCII", "vti", "binary ", "hdf5-xdmf"]:
+                result = execute(*prefix, "--format", bad)
+                assert result.returncode == 2, (command, bad, result)
+                assert "unknown --format value" in result.stderr, (command, bad, result.stderr)
+                assert not out.exists(), "invalid format created output"
+            for args in [("--format",), ("--format", "--steps", "0")]:
+                result = execute(*prefix, *args)
+                assert result.returncode == 2, (command, args, result)
+                assert "missing value" in result.stderr and "--format" in result.stderr, result.stderr
+                assert not out.exists(), "missing format value created output"
             result = execute(command, input_flag, "--out", str(out))
             assert result.returncode == 2 and "missing value" in result.stderr
             assert not out.exists()
@@ -89,6 +101,18 @@ def main():
             manifest = json.loads((out / "run_manifest.json").read_text())
             assert manifest["integration"]["dt"] == 0.001
             assert manifest["driver"]["completed_steps"] == 0
+            assert manifest["driver"]["output_format"] == "ascii"
+            label = "spinodal_ch" if command == "phase_field_run" else "fission_gas"
+            for token in ["ascii", "binary", "hdf5"]:
+                format_out = base / f"{command}_{token}"
+                result = execute(command, flag, str(path), "--steps", "0", "--dt", "1e-3",
+                                 "--snapshot-every", "0", "--format", token,
+                                 "--out", str(format_out))
+                assert result.returncode == 0, (command, token, result.stderr)
+                manifest = json.loads((format_out / "run_manifest.json").read_text())
+                assert manifest["driver"]["output_format"] == token
+                suffix = "xmf" if token == "hdf5" else "pvd"
+                assert (format_out / f"{label}.{suffix}").is_file(), (command, token)
     print("PASS all-command strict CLI and informational options")
 
 

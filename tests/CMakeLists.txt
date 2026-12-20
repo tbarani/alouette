@@ -298,7 +298,7 @@ add_test(NAME cli.arguments COMMAND test_cli_arguments)
 set_tests_properties(cli.arguments PROPERTIES TIMEOUT 30)
 add_test(NAME cli.help
   COMMAND ${ALOUETTE_CODEGEN_PYTHON} -c
-    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout or '--execution host|device|cuda' in r.stdout for r in outs[1:])"
+    "import subprocess, sys; cli = sys.argv[1]; cmds = ([], ['phase_field_run'], ['fission_gas_run']); outs = [subprocess.run([cli, *c, '--help'], check=True, text=True, capture_output=True) for c in cmds]; assert all(r.stdout and not r.stderr and 'usage:' in r.stdout for r in outs); assert all('--execution host|cuda' in r.stdout or '--execution host|device|cuda' in r.stdout for r in outs[1:]); assert all('--format ascii|binary|hdf5' in r.stdout for r in outs[1:])"
     $<TARGET_FILE:alouette>)
 set_tests_properties(cli.help PROPERTIES TIMEOUT 30 LABELS smoke)
 add_test(NAME cli.contract
