@@ -318,6 +318,10 @@ target_link_libraries(test_vti PRIVATE alouette_core)
 add_test(NAME io.vti COMMAND test_vti)
 set_tests_properties(io.vti PROPERTIES TIMEOUT 60)
 
+add_executable(test_io_format_parity io_format_parity.cxx)
+target_link_libraries(test_io_format_parity PRIVATE alouette_core)
+add_dependencies(test_io_format_parity alouette_core)
+
 add_executable(test_codegen_double_well
   test_codegen_double_well.cxx)
 target_link_libraries(test_codegen_double_well PRIVATE alouette_test_free_energies alouette_core)
@@ -1431,9 +1435,22 @@ if(ALOUETTE_HAS_PYTHON)
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
             ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats.py out_m8_io_formats_np1)
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats.py
+            out_m8_io_formats_np1 $<TARGET_FILE:alouette>
+            $<TARGET_FILE:test_io_format_parity> ${PROJECT_SOURCE_DIR})
   set_tests_properties(m8.io_formats_1 PROPERTIES
     TIMEOUT 300 SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.io_formats_2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats_mpi.py
+              out_m8_io_formats_np2)
+    set_tests_properties(m8.io_formats_2 PROPERTIES
+      TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
   if(ALOUETTE_MPIRUN)
     add_test(NAME m8.io_from_python_4
       COMMAND ${ALOUETTE_MPIRUN} -np 4
