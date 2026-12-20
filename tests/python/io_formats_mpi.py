@@ -6,6 +6,7 @@
 # \author Tommaso Barani
 
 from pathlib import Path
+import shutil
 import sys
 
 import numpy as np
@@ -56,9 +57,17 @@ def main():
     expected = None
     paths = {}
     try:
+        if rank == 0:
+            if base.exists():
+                shutil.rmtree(base)
+            base.mkdir(parents=True)
         model = alouette.Model("mms_ch")
         grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
         solver = alouette.Solver(grid, model, dt=DT)
+        # Cleanup barrier, not a physics reference: rank 0 removed the old
+        # tree before constructing the solver, and the collective Allgather
+        # cannot complete until rank 0 participates after that removal.
+        solver.gather(0)
         solver.set_field(0, np.full((NZ, NY, NX), 0.3))
         solver.step()
         for token in FORMATS:
