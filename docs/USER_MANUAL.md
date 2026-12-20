@@ -91,6 +91,15 @@ constructs the solver, so it is not an allocation-free memory check.
 gradient contribution to the total energy. The
 [workload report contract](DESIGN_WORKLOAD_REPORT.md) lists exclusions.
 
+Both periodic CLI drivers also accept `--format ascii|binary|hdf5` (default
+`ascii`). `ascii` and `binary` write `.vti` frames (`.pvti` pieces under MPI)
+indexed by `.pvd`; `binary` uses inline base64 with UInt64 length headers.
+`hdf5` writes collective `.h5` frames indexed by `.xmf` (XDMF 3.0). The selected
+token is added as `driver.output_format` in `run_manifest.json`; the manifest
+schema/version and existing keys are unchanged. Invalid or missing values exit
+2 before output directories are created. The fission-gas JSON `output` block is
+unchanged.
+
 Use the dedicated commands for SI application models:
 
 ```bash
@@ -157,6 +166,15 @@ alouette.finalize()
 | Mixed-boundary `set_initial_state_local(phi,T,psi)` | Local `(1, local_ny, nx)` arrays, evaluated at cell centres with `grid.local_y0` |
 | Mixed-boundary `field(name)` / `snapshot_local()` | Owned copies on both backends. The latter includes histories and time. Restore reconstructs concentration. |
 | `gather(...)` | Explicit global array on rank zero, `None` elsewhere; collective and requires global memory on root |
+
+Python `OutputSeries` accepts the same exact tokens through the optional
+`format=` keyword: `format="ascii"` (the default), `"binary"`, or `"hdf5"`.
+Omitting the keyword preserves the legacy ASCII bytes. ASCII/binary frames use
+`.vti` (or `.pvti` under MPI) and `.pvd`; HDF5 uses `.h5` and `.xmf`. Invalid
+values raise `ValueError` before creating the requested directory. HDF5 frame
+construction and writes are collective on every rank. Python `append` and
+`restart_time` arguments are not added in this Track C slice; they remain
+C++-only follow-ups.
 
 Use `OutputSeries.add_derived("mu", model)` when the **model supplies**
 that derived field (for instance `gp_fixture`). Derived arrays are recomputed
@@ -252,12 +270,14 @@ requires one split axis at most; the G11 test scope is summarized in [the GPU de
   `transport="aware"` (CLI `--device-transport aware`, alias `--cuda-transport aware`)
   uses GPU-aware MPI. Do not infer multi-GPU scaling.
 - **Files:** Use a fresh output directory; not all frontends protect existing
-  files. `.pvd` indexes the time series; `.vti` stores serial frames and
-  `.pvti` indexes distributed pieces. Supported one- and two-axis pieces
-  overlap on boundary layers; use the VTK reader instead of concatenating
-  arrays and double-counting cells. HDF5 is for restart, VTK for analysis.
+  files. `.pvd` indexes ASCII/binary VTK series; `.vti` stores serial frames and
+  `.pvti` indexes distributed pieces. `.xmf` indexes collective HDF5 `.h5`
+  frames. Supported one- and two-axis pieces overlap on boundary layers; use
+  the VTK reader instead of concatenating arrays and double-counting cells.
+  HDF5 checkpoints are for restart; HDF5/XDMF snapshot series are for analysis.
 - **Provenance:** `run_manifest.json`, where emitted, records resolved
-  inputs, not a reproducible-build certificate.
+  inputs, including the CLI-selected `driver.output_format`, not a
+  reproducible-build certificate.
 
 ## 8. Troubleshooting and checking results
 
