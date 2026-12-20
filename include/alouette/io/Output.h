@@ -115,6 +115,24 @@ enum class OutputFormat {
 };
 
 /**
+ * \brief Parse an exact user-facing output-format token.
+ * \param text Token to parse: `ascii`, `binary`, or `hdf5`.
+ * \param option Option name used in the refusal message.
+ * \return The corresponding OutputFormat.
+ * \throws std::invalid_argument If `text` is not an exact supported token.
+ */
+OutputFormat parse_output_format(const std::string& text,
+                                 const char* option = "output format");
+
+/**
+ * \brief Return the exact user-facing token for an output format.
+ * \param format Format to name.
+ * \return `ascii`, `binary`, or `hdf5`.
+ * \throws std::invalid_argument If `format` is not a known OutputFormat.
+ */
+std::string output_format_name(OutputFormat format);
+
+/**
  * \brief A time series of snapshots: a directory, a label, and a set of named
  *        fields.
  *

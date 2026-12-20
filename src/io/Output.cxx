@@ -43,6 +43,27 @@ std::string frame_stem(const std::string& label, int frame) {
 
 }  // namespace
 
+OutputFormat parse_output_format(const std::string& text, const char* option) {
+  if (text == "ascii") return OutputFormat::VtiAscii;
+  if (text == "binary") return OutputFormat::VtiBinary;
+  if (text == "hdf5") return OutputFormat::Hdf5Xdmf;
+  throw std::invalid_argument("unknown " + std::string(option) + " value '" +
+                              text + "' (expected ascii, binary, or hdf5)");
+}
+
+std::string output_format_name(OutputFormat format) {
+  switch (format) {
+    case OutputFormat::VtiAscii:
+      return "ascii";
+    case OutputFormat::VtiBinary:
+      return "binary";
+    case OutputFormat::Hdf5Xdmf:
+      return "hdf5";
+  }
+  throw std::invalid_argument("unknown output format enum value " +
+                              std::to_string(static_cast<int>(format)));
+}
+
 OutputGrid output_grid(const SpectralGrid2D& grid) {
   OutputGrid g;
   g.global_nx = grid.Nx;
