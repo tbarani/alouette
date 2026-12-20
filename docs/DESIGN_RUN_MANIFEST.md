@@ -42,7 +42,15 @@ The solver supplies:
 
 `driver` is a separate **caller-owned object**, never merged into solver facts.
 CLI context includes command, requested/completed steps, resolved output cadence
-and checkpoint settings where supported, and the **initializer actually used**:
+and checkpoint settings where supported, and the **initializer actually used**.
+Both CLI drivers also add `driver.output_format`, containing the exact selected
+`ascii`, `binary`, or `hdf5` token (`ascii` when `--format` is omitted). This is
+an additive caller-owned key: existing keys and manifest schema version 1 are
+unchanged. It agrees with the frame/collector suffixes (`.vti`/`.pvti` + `.pvd`
+for ASCII/binary, `.h5` + `.xmf` for HDF5); it does not alter the fission-gas
+JSON `output` block or any checkpoint attribute.
+
+The initializer record remains:
 
 - Generic models: per-field resolved uniform/noise settings, default values and
   seed; the special grain initializer records its actual center/radius/width.
@@ -123,6 +131,9 @@ Limitations are explicit in the record and/or this contract:
   resolved defaults and initializer/restart semantics, current versus stored dt,
   positive completed-step counts, configured status retained on a failed run,
   Python dict/context/query/write/refusal and ABM reset reporting.
+- `cli.contract`: default and explicit `driver.output_format` tokens on both CLI
+  drivers, collector/manifest agreement, and invalid or missing format values
+  refused before output or manifest creation.
 - `build.provenance_fallback`: Git-unavailable/unknown dependency versions, false
   feature flags and unchanged generated-header timestamp on an identical rebuild.
 
