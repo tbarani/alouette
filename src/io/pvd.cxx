@@ -80,6 +80,34 @@ std::vector<PvdEntry> parse_existing_pvd(const std::string& path,
   buf << in.rdbuf();
   const std::string text = buf.str();
 
+  // Refuse arbitrary or truncated input BEFORE the constructor can open the
+  // file with std::ios::trunc (Track C C1 collector-validation amendment): a
+  // genuine collector carries the VTK root and the collection open/close
+  // structure, in this order. A valid EMPTY collection passes the gate;
+  // anything missing, truncated, or out of order throws.
+  const std::size_t vtk = text.find("<VTKFile");
+  const std::size_t vtk_end =
+      (vtk == std::string::npos) ? std::string::npos : text.find('>', vtk);
+  const std::size_t collection =
+      (vtk_end == std::string::npos)
+          ? std::string::npos
+          : text.find("<Collection>", vtk_end);
+  const std::size_t collection_end =
+      (collection == std::string::npos)
+          ? std::string::npos
+          : text.find("</Collection>", collection);
+  const std::size_t document_end =
+      (collection_end == std::string::npos)
+          ? std::string::npos
+          : text.find("</VTKFile>", collection_end);
+  if (vtk == std::string::npos || vtk_end == std::string::npos ||
+      collection == std::string::npos || collection_end == std::string::npos ||
+      document_end == std::string::npos) {
+    throw std::runtime_error("PvdWriter: malformed collector " + path +
+                             ": missing or out-of-order VTKFile/Collection "
+                             "structure");
+  }
+
   std::vector<PvdEntry> entries;
   const bool filter_time = std::isfinite(restart_time);
   std::size_t pos = 0;

@@ -653,6 +653,25 @@ if(ALOUETTE_MPIRUN)
            $<TARGET_FILE:test_io_output> out_output_test_np4)
   set_tests_properties(io.output_series_4 PROPERTIES TIMEOUT 300 LABELS mpi)
 endif()
+
+# --- Track C C1 task 1: PVD append/restart collector anchor ------------------
+# Pins the .pvd append/cutoff/truncation contract and the malformed-collector
+# refusal: arbitrary or truncated input must be refused (collectively, on
+# every rank) BEFORE the constructor can truncate the file, while missing and
+# valid-empty collectors still resume at frame zero. Task 2 extends the same
+# binary with the <xdmf> mode and shared collector helpers. Like
+# io.output_series_1, the np=1 entry carries the mpi label: the binary brings
+# MPI up and runs collectives even single-rank.
+add_executable(test_io_resume test_io_resume.cxx)
+target_link_libraries(test_io_resume PRIVATE alouette_test_free_energies alouette_core)
+add_dependencies(test_io_resume alouette_core)
+add_test(NAME io.resume_pvd_1 COMMAND test_io_resume pvd out_io_resume_np1)
+set_tests_properties(io.resume_pvd_1 PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME io.resume_pvd_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
+           $<TARGET_FILE:test_io_resume> pvd out_io_resume_np2)
+  set_tests_properties(io.resume_pvd_2 PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()
 # Writes a ParaView time series: out_spinodal/spinodal_f0.pvd + .vti frames.
 # Not a numerical gate; verifies the output writer and gives something to open
 # in ParaView. Also runnable standalone:
