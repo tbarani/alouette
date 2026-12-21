@@ -1323,6 +1323,13 @@ if(ALOUETTE_HAS_PYTHON)
             $<TARGET_FILE:alouette>)
   set_tests_properties(m8.checkpoint_integration PROPERTIES
     TIMEOUT 180 SKIP_RETURN_CODE 77)
+  add_test(NAME m8.abm_controls
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/abm_controls.py)
+  set_tests_properties(m8.abm_controls PROPERTIES
+    TIMEOUT 180 SKIP_RETURN_CODE 77)
   add_test(NAME m8.physics_identity
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${PROJECT_BINARY_DIR}/python"

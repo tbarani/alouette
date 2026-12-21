@@ -572,6 +572,37 @@ py::dict workload_report_dict(const PySolver& solver) {
   return result;
 }
 
+/**
+ * \brief Recover the mutable ABM scheme or refuse another integration scheme.
+ * \param solver The base solver stored by the Python wrapper.
+ * \return The mutable ABM scheme owned by the wrapper.
+ * \throws std::runtime_error If the solver is not an ABM scheme.
+ */
+alouette::AdamsBashforthMoulton&
+abm_ref(alouette::StabilizedSemiImplicit& solver) {
+  auto* abm = dynamic_cast<alouette::AdamsBashforthMoulton*>(&solver);
+  if (abm == nullptr) {
+    throw std::runtime_error("Solver: ABM controls require scheme=\"abm\"");
+  }
+  return *abm;
+}
+
+/**
+ * \brief Recover the const ABM scheme or refuse another integration scheme.
+ * \param solver The base solver stored by the Python wrapper.
+ * \return The const ABM scheme owned by the wrapper.
+ * \throws std::runtime_error If the solver is not an ABM scheme.
+ */
+const alouette::AdamsBashforthMoulton&
+abm_ref(const alouette::StabilizedSemiImplicit& solver) {
+  const auto* abm =
+      dynamic_cast<const alouette::AdamsBashforthMoulton*>(&solver);
+  if (abm == nullptr) {
+    throw std::runtime_error("Solver: ABM controls require scheme=\"abm\"");
+  }
+  return *abm;
+}
+
 }  // namespace
 
 /**
@@ -801,6 +832,36 @@ void bind_solver(py::module_& m) {
            [](PySolver& s, double h, double t) { s.solver().advance(h, t); },
            py::arg("h"), py::arg("t"),
            "One update of size h at physical time t. COLLECTIVE.")
+      .def("set_predictor_order",
+           [](PySolver& s, int order) {
+             abm_ref(s.solver()).set_predictor_order(order);
+           },
+           py::arg("order"), "Set the ABM predictor order (1..5).")
+      .def("predictor_order",
+           [](const PySolver& s) {
+             return abm_ref(s.solver()).predictor_order();
+           },
+           "Requested ABM predictor order.")
+      .def("set_corrector_order",
+           [](PySolver& s, int order) {
+             abm_ref(s.solver()).set_corrector_order(order);
+           },
+           py::arg("order"), "Set the ABM corrector order (1..5).")
+      .def("corrector_order",
+           [](const PySolver& s) {
+             return abm_ref(s.solver()).corrector_order();
+           },
+           "Requested ABM corrector order.")
+      .def("set_corrector_steps",
+           [](PySolver& s, int steps) {
+             abm_ref(s.solver()).set_corrector_steps(steps);
+           },
+           py::arg("steps"), "Set the number of ABM corrector iterations.")
+      .def("corrector_steps",
+           [](const PySolver& s) {
+             return abm_ref(s.solver()).corrector_steps();
+           },
+           "Number of ABM corrector iterations per substep.")
       .def("lyapunov",
            [](PySolver& s) { return s.solver().lyapunov(); },
            "The declared Helmholtz free energy (or the model's chosen "
