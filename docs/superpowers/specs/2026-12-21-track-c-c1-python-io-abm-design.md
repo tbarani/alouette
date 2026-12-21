@@ -1,6 +1,6 @@
 # Track C C1: Python output resume and ABM controls
 
-Date: 2026-12-21  
+Date: 2026-12-21
 Status: approved, including the collector-validation amendment
 
 ## Intent
