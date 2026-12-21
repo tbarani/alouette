@@ -653,6 +653,32 @@ if(ALOUETTE_MPIRUN)
            $<TARGET_FILE:test_io_output> out_output_test_np4)
   set_tests_properties(io.output_series_4 PROPERTIES TIMEOUT 300 LABELS mpi)
 endif()
+
+# --- Track C C1 tasks 1-2: PVD/XDMF append/restart collector anchors ---------
+# Pin the .pvd/.xmf append/cutoff/truncation contract and the malformed-
+# collector refusal: arbitrary or truncated input must be refused
+# (collectively, on every rank) BEFORE the constructor can truncate the file,
+# while missing and valid-empty collectors still resume at frame zero. Both
+# modes share the collector helpers in the same binary. Like
+# io.output_series_1, the np=1 entries carry the mpi label: the binary brings
+# MPI up and runs collectives even single-rank.
+add_executable(test_io_resume test_io_resume.cxx)
+target_link_libraries(test_io_resume PRIVATE alouette_test_free_energies alouette_core)
+add_dependencies(test_io_resume alouette_core)
+add_test(NAME io.resume_pvd_1 COMMAND test_io_resume pvd out_io_resume_np1)
+set_tests_properties(io.resume_pvd_1 PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME io.resume_pvd_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
+           $<TARGET_FILE:test_io_resume> pvd out_io_resume_np2)
+  set_tests_properties(io.resume_pvd_2 PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()
+add_test(NAME io.resume_xdmf_1 COMMAND test_io_resume xdmf out_io_resume_xdmf_np1)
+set_tests_properties(io.resume_xdmf_1 PROPERTIES TIMEOUT 300 LABELS mpi)
+if(ALOUETTE_MPIRUN)
+  add_test(NAME io.resume_xdmf_2 COMMAND ${ALOUETTE_MPIRUN} -np 2
+           $<TARGET_FILE:test_io_resume> xdmf out_io_resume_xdmf_np2)
+  set_tests_properties(io.resume_xdmf_2 PROPERTIES TIMEOUT 300 LABELS mpi)
+endif()
 # Writes a ParaView time series: out_spinodal/spinodal_f0.pvd + .vti frames.
 # Not a numerical gate; verifies the output writer and gives something to open
 # in ParaView. Also runnable standalone:
@@ -1297,6 +1323,13 @@ if(ALOUETTE_HAS_PYTHON)
             $<TARGET_FILE:alouette>)
   set_tests_properties(m8.checkpoint_integration PROPERTIES
     TIMEOUT 180 SKIP_RETURN_CODE 77)
+  add_test(NAME m8.abm_controls
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/abm_controls.py)
+  set_tests_properties(m8.abm_controls PROPERTIES
+    TIMEOUT 180 SKIP_RETURN_CODE 77)
   add_test(NAME m8.physics_identity
     COMMAND ${CMAKE_COMMAND} -E env
             "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
@@ -1449,6 +1482,29 @@ if(ALOUETTE_HAS_PYTHON)
               ${CMAKE_CURRENT_SOURCE_DIR}/python/io_formats_mpi.py
               out_m8_io_formats_np2)
     set_tests_properties(m8.io_formats_2 PROPERTIES
+      TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
+
+  # Track C C1 task 3: OutputSeries append/restart through the Python
+  # binding, against the tasks 1-2 C++ collector contract
+  # (tests/test_io_resume.cxx). The same script runs at np=1 and np=2; rank 0
+  # checks files only after the collective writes and strict finalization.
+  # argv[1] is the output directory (relative to the ctest CWD, build/tests).
+  add_test(NAME m8.io_resume_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_resume.py out_m8_io_resume_np1)
+  set_tests_properties(m8.io_resume_1 PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.io_resume_2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/io_resume.py out_m8_io_resume_np2)
+    set_tests_properties(m8.io_resume_2 PROPERTIES
       TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
   endif()
   if(ALOUETTE_MPIRUN)

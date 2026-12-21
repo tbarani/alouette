@@ -180,23 +180,34 @@ stylistic.
   Methods: `field(a)` (live view), `set_field(a, u)`, `set_field_local(a, u)`,
   `gather(a)`, `step()`, `advance(h, t)`,
   `time` / `dt` / `set_dt` / `set_substeps`, `lyapunov()`, `save_checkpoint(path)` /
-  `load_checkpoint(path)`, `n_fields()`, `workload_report()`, and the local-slab
+  `load_checkpoint(path)`, the six ABM controls `set_predictor_order(order)` /
+  `predictor_order()`, `set_corrector_order(order)` / `corrector_order()`,
+  `set_corrector_steps(steps)` / `corrector_steps()` (C1 amendment, §8),
+  `n_fields()`, `workload_report()`, and the local-slab
   origin/extent for advanced use.
 - `model.derived_field(name, solver)` → a fresh owned array of the local slab (`"mu"`, `"c"`
   on grand-potential models), `None` when the model does not answer to the name. The C++
   `return false` contract, mapped to Python's "not provided" rather than an exception,
   because *asking* is not an error (the CLI probes `"mu"` and `"c"` the same way).
-- `OutputSeries(directory, label, solver, format="ascii")`: the binding derives
+- `OutputSeries(directory, label, solver, format="ascii", append=False,
+  restart_time=float("nan"))`: the binding derives
   `output_grid(solver.grid())` and the solver's communicator, so the user cannot pass the
-  wrong grid. The trailing keyword accepts exactly `"ascii"`, `"binary"`, or `"hdf5"`;
-  omitting it preserves the legacy three-argument construction and ASCII bytes. Invalid
-  values raise `ValueError` before creating the requested directory. The solver remains
+  wrong grid. `format` accepts exactly `"ascii"`, `"binary"`, or `"hdf5"`;
+  omitting the trailing keywords preserves the legacy three-argument construction and
+  ASCII bytes. Invalid `format` values raise `ValueError` before creating the requested
+  directory. `append` / `restart_time` forward directly to the existing collective C++
+  constructor (C1 amendment, §8); no collector parsing or frame-index logic is
+  duplicated in Python. `append=False` truncates/resets and ignores the cutoff; with
+  `append=True` a missing or structurally valid empty collector resumes at frame zero,
+  a finite `restart_time` drops entries with `time >= restart_time`, non-finite values
+  impose no cutoff, and the resumed frame index is broadcast. Arbitrary or truncated
+  existing collectors are refused before truncation, with unchanged bytes and a
+  coordinated MPI failure. The solver remains
   constructor argument 4 for `keep_alive`.
 - ASCII and binary selection write `.vti` serial / `.pvti` MPI frames with a `.pvd`
   collector; binary uses inline base64 with a UInt64 byte count. HDF5 selection writes
   collective `.h5` frames with an `.xmf` XDMF 3.0 collector and `(nz, ny, nx)` C-order
-  datasets. `frame_path(f)` / `collector_path()` report the selected suffixes. Python
-  `append` / `restart_time` arguments remain C++-only follow-ups.
+  datasets. `frame_path(f)` / `collector_path()` report the selected suffixes.
 - `add(name, index)`, `add_derived(name, model)`, and `write(t)` retain their existing
   contracts. The C++ API's third registration form, `add_derived(name, FieldProvider)`,
   maps one-to-one onto a Python callable taking the numpy view and returning `bool`, and
@@ -439,3 +450,30 @@ unification) and the M7 coupling. **G10 amendment (2026-11-19):** the periodic
 CUDA `Solver`/`OutputSeries` surface is bound with explicit `device=` selection,
 capability/placement queries, owned CUDA snapshots and staged setters/gather;
 Host keeps the zero-copy view and remains the default; the historical G10 record is archived outside this repository.
+
+**Amendment (2026-12-21): Track C C1 — Python output resume and ABM controls.**
+The first Track C slice landed on this surface. `OutputSeries` gained the
+trailing `append=False` / `restart_time=float("nan")` arguments, forwarded
+directly to the existing collective C++ constructor: `append=False`
+truncates/resets and ignores the cutoff; with `append=True` a missing or
+structurally valid empty collector resumes at frame zero, a finite
+`restart_time` drops entries with `time >= restart_time`, non-finite values
+impose no cutoff, and the resumed frame index is broadcast (`frame_count()`
+is the next frame index). The C++ PVD/XDMF collectors gained root-and-
+collection validation, so arbitrary or truncated existing collectors are
+refused before truncation with unchanged bytes and a coordinated MPI
+failure; no collector or frame-index logic is duplicated in Python. `Solver`
+gained the six ABM controls `set_predictor_order` / `predictor_order` /
+`set_corrector_order` / `corrector_order` / `set_corrector_steps` /
+`corrector_steps`: defaults `2/2/0`, orders `1..5`, steps `>= 0`; invalid
+values propagate as `ValueError` without changing state, and every control on
+a non-ABM scheme raises `RuntimeError` containing `scheme="abm"`.
+Validation, history, and checkpoint policy remain in C++. Default-identity
+testing follows the approved Track C C1 plan as authoritative: ASCII frame
+and collector bytes are identical between default and explicit-default
+construction, and binary/HDF5 decoded values and collector entries are
+identical; raw `.h5` container bytes are timing-dependent (HDF5 object track
+times), so no raw `.h5` byte stability is claimed. C1 changes neither the
+GIL policy of §4.5 nor any other Track C slice; later slices require their
+own design approval. Checks: `io.resume_pvd_{1,2}`, `io.resume_xdmf_{1,2}`,
+`m8.io_resume_{1,2}`, `m8.abm_controls`.

@@ -201,6 +201,78 @@ std::vector<XdmfEntry> parse_existing_xdmf(const std::string& path,
   buf << in.rdbuf();
   const std::string text = buf.str();
 
+  // Refuse arbitrary or truncated input BEFORE the constructor can open the
+  // file with std::ios::trunc (Track C C1 collector-validation amendment): a
+  // genuine collector carries the Xdmf root, then a temporal collection whose
+  // nested Uniform grids close with BALANCED open/close depth, then the
+  // collection's own closing tag and the root closing tag. Marker presence
+  // alone is insufficient because the nested Uniform grids also close with
+  // the same grid closing tag, so the depth is tracked explicitly. A valid
+  // EMPTY collection passes the gate; anything missing, truncated, or
+  // unbalanced throws.
+  const std::size_t npos = std::string::npos;
+  const std::size_t root = text.find("<Xdmf");
+  const std::size_t root_end = (root == npos) ? npos : text.find('>', root);
+  std::size_t collection_end = npos;
+  if (root_end != npos) {
+    std::size_t scan = root_end + 1;
+    while (true) {
+      const std::size_t grid = text.find("<Grid", scan);
+      if (grid == npos) {
+        break;
+      }
+      const std::size_t tag_end = text.find('>', grid);
+      if (tag_end == npos) {
+        break;
+      }
+      const std::string tag = text.substr(grid, tag_end - grid + 1);
+      if (extract_attr(tag, "GridType") == "Collection" &&
+          extract_attr(tag, "CollectionType") == "Temporal") {
+        collection_end = tag_end + 1;
+        break;
+      }
+      scan = tag_end + 1;
+    }
+  }
+  std::size_t collection_close = npos;
+  if (collection_end != npos) {
+    std::size_t depth = 1;
+    std::size_t scan = collection_end;
+    while (true) {
+      const std::size_t open = text.find("<Grid", scan);
+      const std::size_t close = text.find("</Grid>", scan);
+      if (open == npos && close == npos) {
+        break;
+      }
+      if (open != npos && (close == npos || open < close)) {
+        const std::size_t tag_end = text.find('>', open);
+        if (tag_end == npos) {
+          break;
+        }
+        ++depth;
+        scan = tag_end + 1;
+      } else {
+        --depth;
+        scan = close + std::string("</Grid>").size();
+        if (depth == 0) {
+          collection_close = close;
+          break;
+        }
+      }
+    }
+  }
+  const std::size_t document_end =
+      (collection_close == npos)
+          ? npos
+          : text.find("</Xdmf",
+                      collection_close + std::string("</Grid>").size());
+  if (root == npos || root_end == npos || collection_end == npos ||
+      collection_close == npos || document_end == npos) {
+    throw std::runtime_error("XdmfWriter: malformed collector " + path +
+                             ": missing or unbalanced Xdmf root/temporal "
+                             "collection structure");
+  }
+
   std::vector<XdmfEntry> entries;
   const bool filter_time = std::isfinite(restart_time);
 

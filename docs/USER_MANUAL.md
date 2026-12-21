@@ -167,14 +167,29 @@ alouette.finalize()
 | Mixed-boundary `field(name)` / `snapshot_local()` | Owned copies on both backends. The latter includes histories and time. Restore reconstructs concentration. |
 | `gather(...)` | Explicit global array on rank zero, `None` elsewhere; collective and requires global memory on root |
 
-Python `OutputSeries` accepts the same exact tokens through the optional
-`format=` keyword: `format="ascii"` (the default), `"binary"`, or `"hdf5"`.
-Omitting the keyword preserves the legacy ASCII bytes. ASCII/binary frames use
-`.vti` (or `.pvti` under MPI) and `.pvd`; HDF5 uses `.h5` and `.xmf`. Invalid
-values raise `ValueError` before creating the requested directory. HDF5 frame
-construction and writes are collective on every rank. Python `append` and
-`restart_time` arguments are not added in this Track C slice; they remain
-C++-only follow-ups.
+Python `OutputSeries` has the exact signature
+`OutputSeries(directory, label, solver, format="ascii", append=False,
+restart_time=float("nan"))`. `format=` accepts the same exact tokens:
+`"ascii"` (the default), `"binary"`, or `"hdf5"`; omitting the trailing
+keywords preserves the legacy construction and ASCII bytes, and invalid
+`format` values raise `ValueError` before creating the requested directory.
+ASCII/binary frames use `.vti` (or `.pvti` under MPI) and `.pvd`; HDF5 uses
+`.h5` and `.xmf`. Construction and frame writes are collective on every
+rank.
+
+`append=False` (the default) truncates/resets an existing collector and
+ignores `restart_time`. With `append=True`, a missing collector starts a new
+series and a structurally valid empty collector resumes at frame zero; a
+finite `restart_time` drops prior entries with `time >= restart_time`, while
+non-finite values (NaN, inf) impose no cutoff. The resumed frame index is
+broadcast to every rank, and `frame_count()` is the next frame index. An
+arbitrary or truncated existing collector is refused **before** any
+truncation: the file bytes remain unchanged and the failure is coordinated
+across all MPI ranks (no hang, no partial rewrite). Default construction and
+explicit `append=False, restart_time=NaN` produce identical ASCII frame and
+collector bytes, and identical decoded binary/HDF5 values and collector
+entries; raw `.h5` container bytes are timing-dependent (HDF5 object track
+times), so raw `.h5` byte stability is not claimed.
 
 Use `OutputSeries.add_derived("mu", model)` when the **model supplies**
 that derived field (for instance `gp_fixture`). Derived arrays are recomputed
@@ -188,13 +203,25 @@ cannot be followed by another initialization in the same process. See
 [Example 11](../examples/11_python_bindings/README.md).
 
 The periodic `Solver` defaults to `scheme="stabilized"` and `device="host"`;
-`scheme="abm"` opts into ABM. A checkpoint records scheme and filter. Python
+`scheme="abm"` opts into ABM. The six ABM controls are
+`set_predictor_order(order)` / `predictor_order()`,
+`set_corrector_order(order)` / `corrector_order()`, and
+`set_corrector_steps(steps)` / `corrector_steps()`. Defaults are predictor
+order 2, corrector order 2, and 0 corrector steps; orders must be in `1..5`
+and steps `>= 0`. Invalid values raise `ValueError` without changing the
+current values, and every control on a non-ABM scheme raises `RuntimeError`
+containing `scheme="abm"`. Validation, history, and checkpoint policy remain
+in C++. A checkpoint records scheme and filter. Python
 `load_checkpoint` returns stored integration settings and flags for any
 permitted change. `allow_timestep_change`, `allow_history_reset`, and
 `allow_unverified_integration` are separate permissions; none bypasses
 physics, scheme, or filter verification. ABM restart resets omitted history,
 so identical primary fields at the restart boundary do not establish an
 identical ABM continuation. See [checkpoint identity](DESIGN_PHYSICS_IDENTITY.md).
+
+The output-resume arguments and ABM controls above are the Track C C1 slice.
+C1 changes neither the GIL policy (the GIL remains held through `step()`,
+`lyapunov()`, and `write()`) nor any other Track C slice.
 
 ## 6. Homogenization and voxel data
 
