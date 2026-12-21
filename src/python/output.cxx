@@ -14,6 +14,7 @@
 #include <pybind11/stl.h>
 
 #include <exception>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -41,9 +42,18 @@ class PyOutputSeries {
    * \param solver    The Python solver whose grid/communicator/fields
    *                  the series is built from. Borrowed.
    * \param format    Exact output token: `ascii`, `binary`, or `hdf5`.
+   * \param append    When true and the collector already exists, resume it
+   *                  instead of truncating; a missing collector starts a new
+   *                  series. Forwarded to the collective C++ constructor.
+   * \param restart_time Optional cutoff time: when finite AND `append` is
+   *                  true, prior collector entries with `time >=
+   *                  restart_time` are dropped before the frame index is
+   *                  resumed; non-finite values impose no cutoff. Ignored
+   *                  unless appending.
    */
   PyOutputSeries(const std::string& directory, const std::string& label,
-                 PySolver& solver, const std::string& format)
+                 PySolver& solver, const std::string& format, bool append,
+                 double restart_time)
       : solver_(&solver) {
     alouette::python::require_init("OutputSeries");
     const alouette::OutputFormat output_format =
@@ -60,11 +70,13 @@ class PyOutputSeries {
     }
     // The solver's OWN communicator, so a solver on a subcommunicator writes
     // its mosaic over that communicator (the C++ API takes the same opaque
-    // handle the solver resolves).
+    // handle the solver resolves). append/restart_time forward directly to
+    // the existing collective C++ constructor; no collector parsing or
+    // frame-index logic is duplicated here.
     series_ = std::make_unique<alouette::OutputSeries>(
         directory, label,
         alouette::output_grid(solver.solver().grid()),
-        solver.solver().mpi_comm(), output_format);
+        solver.solver().mpi_comm(), output_format, append, restart_time);
     alouette::python::live_object_inc();
   }
 
@@ -201,13 +213,20 @@ void bind_output_series(py::module_& m) {
       "is COLLECTIVE. v1: no stale arrays -- derived buffers are "
       "refreshed by write() itself.")
       .def(py::init<const std::string&, const std::string&, PySolver&,
-                    const std::string&>(),
+                    const std::string&, bool, double>(),
            py::arg("directory"), py::arg("label"), py::arg("solver"),
-           py::arg("format") = "ascii",
+           py::arg("format") = "ascii", py::arg("append") = false,
+           py::arg("restart_time") =
+               std::numeric_limits<double>::quiet_NaN(),
            py::keep_alive<1, 4>(),  // series (self) keeps solver alive
            "Open a snapshot series. `directory` is created if missing; "
            "`label` names the frames and collector. `format` is exactly "
-           "'ascii', 'binary', or 'hdf5' (default 'ascii').")
+           "'ascii', 'binary', or 'hdf5' (default 'ascii'). Construction is "
+           "COLLECTIVE. `append=True` resumes an existing collector instead "
+           "of truncating it (a missing collector starts a new series); "
+           "`restart_time` is a cutoff that applies ONLY when appending: "
+           "when finite, prior entries with time >= restart_time are "
+           "dropped, and non-finite values (NaN, inf) impose no cutoff.")
       .def("add", &add_field, py::arg("name"), py::arg("index"),
            "Register solver field `index` under `name`. Returns the "
            "series for chaining. At least one ordinary field must be "

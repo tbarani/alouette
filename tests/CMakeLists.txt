@@ -1477,6 +1477,29 @@ if(ALOUETTE_HAS_PYTHON)
     set_tests_properties(m8.io_formats_2 PROPERTIES
       TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
   endif()
+
+  # Track C C1 task 3: OutputSeries append/restart through the Python
+  # binding, against the tasks 1-2 C++ collector contract
+  # (tests/test_io_resume.cxx). The same script runs at np=1 and np=2; rank 0
+  # checks files only after the collective writes and strict finalization.
+  # argv[1] is the output directory (relative to the ctest CWD, build/tests).
+  add_test(NAME m8.io_resume_1
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/io_resume.py out_m8_io_resume_np1)
+  set_tests_properties(m8.io_resume_1 PROPERTIES
+    TIMEOUT 300 SKIP_RETURN_CODE 77)
+  if(ALOUETTE_MPIRUN)
+    add_test(NAME m8.io_resume_2
+      COMMAND ${ALOUETTE_MPIRUN} -np 2
+              ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+              ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/python/io_resume.py out_m8_io_resume_np2)
+    set_tests_properties(m8.io_resume_2 PROPERTIES
+      TIMEOUT 300 LABELS mpi SKIP_RETURN_CODE 77)
+  endif()
   if(ALOUETTE_MPIRUN)
     add_test(NAME m8.io_from_python_4
       COMMAND ${ALOUETTE_MPIRUN} -np 4
