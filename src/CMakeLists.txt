@@ -51,6 +51,8 @@ add_library(alouette_core
   models/PhysicsIdentity.cxx
   physics/PhysicsPlugin.cxx
   physics/PhysicsPluginCache.cxx
+  physics/MaterialLaw.cxx
+  physics/ComposedModel.cxx
   coupling/alouette_micro.cxx
 )
 add_library(alouette::core ALIAS alouette_core)

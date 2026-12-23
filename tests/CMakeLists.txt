@@ -2589,6 +2589,13 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# Wave 2: MaterialLaw, ComposedModel, and FieldCapabilities selective work.
+add_executable(test_composed_model test_composed_model.cxx)
+target_link_libraries(test_composed_model PRIVATE alouette_core)
+add_test(NAME wave2.composed_model COMMAND test_composed_model)
+set_tests_properties(wave2.composed_model PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS

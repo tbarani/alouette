@@ -105,6 +105,25 @@ struct FieldDerivatives {
 };
 
 /**
+ * \brief Per-field derivative, flux, and evolution capabilities declared by a model.
+ *
+ * Allows a solver to allocate derivative and flux slabs selectively per field
+ * (using zero-sized placeholders to preserve flat `a * dim + c` indexing) and
+ * to skip transforms and updates for frozen coupling fields while keeping their
+ * band-limited values and requested derivatives available to evolving fields.
+ */
+struct FieldCapabilities {
+  /// True if the model reads `grad u_a` (allocates `dim` gradient slabs).
+  bool needs_gradient{false};
+  /// True if the model reads `lap u_a` (allocates one Laplacian slab).
+  bool needs_laplacian{false};
+  /// True if field `a` carries a spectral flux-divergence term `div J_a`.
+  bool has_flux{false};
+  /// True if field `a` is held constant during integration (no update/writeback).
+  bool frozen{false};
+};
+
+/**
  * \brief Phase-field free-energy model interface (M1, multi-field).
  *
  * A Model carries a set of real order-parameter fields, split into
@@ -142,6 +161,27 @@ class Model {
    * \return `n_nonconserved() + n_conserved()`.
    */
   int n_fields() const { return n_nonconserved() + n_conserved(); }
+
+  /**
+   * \brief Human-readable name of field `field`.
+   * \param field Index of the order parameter in the fixed field layout.
+   * \return `"u<field>"` by default; subclasses may override with physical names.
+   */
+  virtual std::string field_name(int field) const {
+    return "u" + std::to_string(field);
+  }
+
+  /**
+   * \brief Per-field derivative, flux, and frozen capabilities.
+   * \param field Index of the order parameter in the fixed field layout.
+   * \return Defaults to `{needs_gradients(), needs_gradients(), has_flux(field), false}`
+   *         for backward compatibility with models that only override the
+   *         coarse hooks.
+   */
+  virtual FieldCapabilities field_capabilities(int field) const {
+    const bool d = needs_gradients();
+    return FieldCapabilities{d, d, has_flux(field), false};
+  }
 
   /**
    * \brief Diagonal spectral linear symbol L_a(k), written into `L` (grid

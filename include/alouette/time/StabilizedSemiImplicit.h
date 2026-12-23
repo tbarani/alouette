@@ -831,6 +831,8 @@ class StabilizedSemiImplicit {
   std::unique_ptr<Field<std::complex<double>>> in_cplx_;
   /// Per-field stabilization constant S_a (see Model::stabilization).
   std::vector<double> S_;
+  /// Per-field capabilities queried once at construction (Model::field_capabilities).
+  std::vector<FieldCapabilities> caps_;
 
   /// Spectral complex field alias for subclass transforms.
   using Spectrum = Field<std::complex<double>>;

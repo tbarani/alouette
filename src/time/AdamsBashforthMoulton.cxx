@@ -409,6 +409,9 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   // Keep u^n: the corrector re-applies the update from u^n, not from the
   // predicted value.
   for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
     ops->copy_spectrum(uhat_[a], un_[a]);
   }
 
@@ -417,6 +420,9 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
   // the ABk rule, so a request for order k is capped at
   // min(hist_len_, pred_order_ - 1).
   for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
     const int order = std::min(hist_len_, pred_order_ - 1);
     ops->abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
                      hist_[a].data(), order + 1, kBeta[order], h);
@@ -430,6 +436,9 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     ++hist_len_;
   }
   for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
     for (int i = hist_len_ - 1; i > 0; --i) {
       ops->copy_spectrum(hist_[a][static_cast<std::size_t>(i - 1)],
                          hist_[a][static_cast<std::size_t>(i)]);
@@ -456,6 +465,9 @@ void AdamsBashforthMoulton::apply_update(double h, double t) {
     // entries.
     const int order = std::min(1 + hist_len_, corr_order_);
     for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
       ops->abm_combine(uhat_[a], un_[a], nhat_[a], Lhat_[a],
                        hist_[a].data(), order, kAlpha[order - 1], h);
     }

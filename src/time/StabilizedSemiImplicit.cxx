@@ -154,6 +154,9 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
   if (exec == ExecutionKind::Host && transport != CudaTransport::Staged)
     throw std::invalid_argument("CUDA transport requires CUDA execution");
   int nf = 0;
+  bool any_grad = false;
+  bool any_lap = false;
+  bool any_flux = false;
   cuda_guard("solver model preflight", [&] {
   // `dt <= 0` alone accepts +inf, and `!(dt > 0)` alone accepts NaN (all NaN
   // comparisons are false); either degenerates every update silently, so
@@ -167,14 +170,26 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     throw std::invalid_argument("StabilizedSemiImplicit: model has no fields");
   }
 
+  caps_.clear();
+  caps_.reserve(static_cast<std::size_t>(nf));
+  for (int a = 0; a < nf; ++a) {
+    const FieldCapabilities cap = model.field_capabilities(a);
+    caps_.push_back(cap);
+    any_grad = any_grad || cap.needs_gradient;
+    any_lap = any_lap || cap.needs_laplacian;
+    any_flux = any_flux || cap.has_flux;
+  }
+  need_derivs_ = model.needs_gradients() || any_grad || any_lap;
+
   // D2 (docs/DESIGN_THERMAL_FLUX_TRANSPORT.md): the flux is built from the
-  // derivative view, so `has_flux(a)` on a model that did not declare
-  // `needs_gradients()` would assemble the flux from absent derivatives. Refuse
-  // the combination HERE, loudly, rather than throwing mid-stage or -- worse --
-  // treating whatever the derivative views hold as physics.
-  if (!model.needs_gradients()) {
+  // derivative view, so `has_flux(a)` when neither `needs_gradients()` nor any
+  // field's `needs_gradient` is set would assemble the flux from absent
+  // derivatives. Refuse the combination HERE, loudly, rather than throwing
+  // mid-stage or -- worse -- treating whatever the derivative views hold as
+  // physics.
+  if (!model.needs_gradients() && !any_grad) {
     for (int a = 0; a < nf; ++a) {
-      if (model.has_flux(a)) {
+      if (caps_[static_cast<std::size_t>(a)].has_flux) {
         throw std::invalid_argument(
             "StabilizedSemiImplicit: field " + std::to_string(a) +
             " declares has_flux() but the model does not declare "
@@ -211,10 +226,10 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
       // runtime parameter pack. The generated registry is the loud fallback.
       hooks = detail::device_handwritten(model);
       if (!hooks) hooks = detail::device_thermodynamics(model);
-      if (model.needs_gradients() ? hooks->density3 == nullptr : hooks->density == nullptr)
+      if (need_derivs_ ? hooks->density3 == nullptr : hooks->density == nullptr)
         throw std::invalid_argument("CUDA thermodynamics: missing required density hook");
       for (int a = 0; a < model.n_fields(); ++a)
-        if (model.has_flux(a) && hooks->flux == nullptr)
+        if (caps_[static_cast<std::size_t>(a)].has_flux && hooks->flux == nullptr)
           throw std::invalid_argument("CUDA thermodynamics: missing required flux hook");
       if (model.has_source() && hooks->source == nullptr)
         throw std::invalid_argument("CUDA thermodynamics: missing required source hook");
@@ -294,10 +309,9 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
 
   derivs_.n_fields = nf;
   derivs_.dim = (grid_.Nz > 1) ? 3 : 2;
-  // Derivatives, allocated ONLY when the model asked for them: the cost is one
-  // extra inverse transform per component per field per stage, and every
-  // constant-coefficient model would pay it for nothing.
-  need_derivs_ = model.needs_gradients();
+  // Derivatives, allocated ONLY for fields that requested them via
+  // field_capabilities(): non-requesting fields get 0x0x0 placeholders to
+  // preserve flat `a * dim + c` indexing while saving 100% of slab bytes.
   // 2D is Nz == 1, and the z-derivative of anything is then identically zero.
   // The GLOBAL Nz decides, NOT this rank's slab depth: `nz` is the plan's
   // local box, so a decomposition that leaves ONE z-plane per rank would
@@ -308,12 +322,18 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     grad_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
     lap_.reserve(static_cast<std::size_t>(nf));
     for (int a = 0; a < nf; ++a) {
+      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
       for (int c = 0; c < derivs_.dim; ++c) {
         grad_.emplace_back("grad_" + std::to_string(a) + "_" +
                                std::to_string(c),
-                           nx, ny, nz, residency);
+                           cap.needs_gradient ? nx : 0,
+                           cap.needs_gradient ? ny : 0,
+                           cap.needs_gradient ? nz : 0, residency);
       }
-      lap_.emplace_back("lap_" + std::to_string(a), nx, ny, nz, residency);
+      lap_.emplace_back("lap_" + std::to_string(a),
+                        cap.needs_laplacian ? nx : 0,
+                        cap.needs_laplacian ? ny : 0,
+                        cap.needs_laplacian ? nz : 0, residency);
     }
     // Views are taken AFTER the last emplace_back, so no reallocation can
     // invalidate them.
@@ -323,26 +343,26 @@ StabilizedSemiImplicit::StabilizedSemiImplicit(const SpectralGrid& grid,
     for (const Field<double>& l : lap_) {
       derivs_.lap.push_back(std::cref(l));
     }
-    for (Field<double>& g : grad_) detail::StepOpsBase::zero(g);
-    for (Field<double>& l : lap_) detail::StepOpsBase::zero(l);
+    for (Field<double>& g : grad_) {
+      if (g.size() > 0) detail::StepOpsBase::zero(g);
+    }
+    for (Field<double>& l : lap_) {
+      if (l.size() > 0) detail::StepOpsBase::zero(l);
+    }
   }
 
   // Flux buffers (F02), allocated ONLY when some field opts in via
-  // Model::has_flux: the layout is the FULL n_fields * dim, indexed
-  // a * dim + c (D3's buffer contract -- uniform indexing), with 0-size
+  // field_capabilities().has_flux: the layout is the FULL n_fields * dim,
+  // indexed a * dim + c (D3's buffer contract -- uniform indexing), with 0-size
   // (0, 0, 0) placeholder slabs for non-opting fields so only opting fields
   // allocate dim * real_bytes. A model without the hook allocates nothing and
   // runs no extra transform or arithmetic, so its path stays byte-identical.
   // The active buffers are zeroed here; the model fills only the slabs of the
   // fields it declared.
-  bool any_flux = false;
-  for (int a = 0; a < nf; ++a) {
-    any_flux = any_flux || model.has_flux(a);
-  }
   if (any_flux) {
     flux_.reserve(static_cast<std::size_t>(nf) * derivs_.dim);
     for (int b = 0; b < nf; ++b) {
-      const bool active = model.has_flux(b);
+      const bool active = caps_[static_cast<std::size_t>(b)].has_flux;
       for (int c = 0; c < derivs_.dim; ++c) {
         flux_.emplace_back(
             "flux_" + std::to_string(b) + "_" + std::to_string(c),
@@ -392,9 +412,25 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   report.n_fields = n_fields();
   report.derivative_dim = derivs_.dim;
   report.needs_gradients = need_derivs_;
+  std::size_t evolving_fields = 0;
+  std::size_t active_flux_fields = 0;
+  std::size_t deriv_inverses = 0;
   for (int a = 0; a < report.n_fields; ++a) {
-    if (model_->has_flux(a)) {
+    const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
+    if (cap.has_flux) {
       ++report.flux_fields;
+    }
+    if (cap.needs_gradient) {
+      deriv_inverses += static_cast<std::size_t>(derivs_.dim);
+    }
+    if (cap.needs_laplacian) {
+      ++deriv_inverses;
+    }
+    if (!cap.frozen) {
+      ++evolving_fields;
+      if (cap.has_flux) {
+        ++active_flux_fields;
+      }
     }
   }
   report.global_cells = static_cast<std::size_t>(grid_.Nx) *
@@ -421,7 +457,13 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
     report.cuda_restart_host_staging_bytes = 2 * report.state_payload_bytes;
     report.cuda_restart_candidate_bytes = report.state_payload_bytes;
   }
-  report.derivative_bytes = (grad_.size() + lap_.size()) * real_bytes;
+  report.derivative_bytes = 0;
+  for (const Field<double>& g : grad_) {
+    report.derivative_bytes += g.size() * sizeof(double);
+  }
+  for (const Field<double>& l : lap_) {
+    report.derivative_bytes += l.size() * sizeof(double);
+  }
   report.flux_bytes = 0;
   for (const Field<double>& f : flux_) {
     report.flux_bytes += f.size() * sizeof(double);
@@ -434,13 +476,12 @@ SolverWorkload StabilizedSemiImplicit::workload_report() const {
   // total multiplies by (1 + corrector_steps); step() multiplies by substeps.
   report.state_forward = nf;
   report.band_limit_inverse = nf;
-  report.nonlinear_forward = nf;
-  report.state_inverse = nf;
-  report.derivative_inverse =
-      need_derivs_ ? nf * static_cast<std::size_t>(derivs_.dim + 1) : 0;
-  report.flux_forward = static_cast<std::size_t>(report.flux_fields) *
+  report.nonlinear_forward = evolving_fields;
+  report.state_inverse = evolving_fields;
+  report.derivative_inverse = deriv_inverses;
+  report.flux_forward = active_flux_fields *
                         static_cast<std::size_t>(derivs_.dim);
-  report.source_forward = model_->has_source() ? nf : 0;
+  report.source_forward = model_->has_source() ? evolving_fields : 0;
   return report;
 }
 
@@ -552,11 +593,16 @@ void StabilizedSemiImplicit::inverse(const Spectrum& in, Field<double>& out) con
 
 void StabilizedSemiImplicit::compute_derivs(
     int a, const Field<std::complex<double>>& src_hat) {
-  step_ops_->laplacian_symbol(src_hat, *in_cplx_);
-  inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
-  for (int c = 0; c < derivs_.dim; ++c) {
-    step_ops_->derivative_symbol(c, src_hat, *in_cplx_);
-    inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
+  const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
+  if (cap.needs_laplacian) {
+    step_ops_->laplacian_symbol(src_hat, *in_cplx_);
+    inverse(*in_cplx_, lap_[static_cast<std::size_t>(a)]);
+  }
+  if (cap.needs_gradient) {
+    for (int c = 0; c < derivs_.dim; ++c) {
+      step_ops_->derivative_symbol(c, src_hat, *in_cplx_);
+      inverse(*in_cplx_, grad_[static_cast<std::size_t>(a) * derivs_.dim + c]);
+    }
   }
 }
 
@@ -610,6 +656,9 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 
   // Spectral explicit term Nhat_a = P_a . FFT(n_a).
   for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
     forward(nloc_[a], nhat_[a]);
     apply_dealias(nhat_[a]);
     step_ops_->multiply(nhat_[a], Phat_[a]);
@@ -624,7 +673,17 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
   // cannot have. Evaluated from the same band-limited fields the density saw
   // (ubl_view), and a model with no opting field never reaches this block
   // (flux_ is empty: no buffers, no transforms, byte-identical path).
+  bool any_active_flux = false;
   if (!flux_.empty()) {
+    for (int a = 0; a < nf; ++a) {
+      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
+      if (!cap.frozen && cap.has_flux) {
+        any_active_flux = true;
+        break;
+      }
+    }
+  }
+  if (any_active_flux) {
     Fields J = flux_view();
     if (step_ops_->model.has_value()) {
       const auto& dev_model = *step_ops_->model;
@@ -643,7 +702,8 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       model_->flux_density(ubl_view(), derivs_, J);
     }
     for (int a = 0; a < nf; ++a) {
-      if (!model_->has_flux(a)) {
+      const FieldCapabilities& cap = caps_[static_cast<std::size_t>(a)];
+      if (cap.frozen || !cap.has_flux) {
         continue;
       }
       for (int c = 0; c < derivs_.dim; ++c) {
@@ -674,6 +734,9 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
     const bool use_cached = cache_entry != nullptr && cache_entry->populated;
     if (use_cached) {
       for (int a = 0; a < nf; ++a) {
+        if (caps_[static_cast<std::size_t>(a)].frozen) {
+          continue;
+        }
         step_ops_->add(nhat_[a], cache_entry->hat[static_cast<std::size_t>(a)]);
       }
       return;
@@ -683,7 +746,10 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       const auto residency = uhat_[0].residency();
       cache_entry->hat.reserve(static_cast<std::size_t>(nf));
       for (int a = 0; a < nf; ++a) {
-        cache_entry->hat.emplace_back("abm_src_hat_" + std::to_string(a), nx, ny, nz, residency);
+        const bool frozen = caps_[static_cast<std::size_t>(a)].frozen;
+        cache_entry->hat.emplace_back("abm_src_hat_" + std::to_string(a),
+                                      frozen ? 0 : nx, frozen ? 0 : ny,
+                                      frozen ? 0 : nz, residency);
       }
     }
 
@@ -691,6 +757,9 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       const auto& dev_model = *step_ops_->model;
       auto eval_sources = [&] {
         for (int a = 0; a < nf; ++a) {
+          if (caps_[static_cast<std::size_t>(a)].frozen) {
+            continue;
+          }
           dev_model.source(dev_model.parameters.get(), a, grid_, t, src_[a]);
         }
       };
@@ -701,10 +770,16 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
       }
     } else {
       for (int a = 0; a < nf; ++a) {
+        if (caps_[static_cast<std::size_t>(a)].frozen) {
+          continue;
+        }
         model_->source(a, grid_, t, src_[a]);
       }
     }
     for (int a = 0; a < nf; ++a) {
+      if (caps_[static_cast<std::size_t>(a)].frozen) {
+        continue;
+      }
       forward(src_[a], *work_hat_);
       if (cache_entry != nullptr) {
         step_ops_->copy_spectrum(*work_hat_, cache_entry->hat[static_cast<std::size_t>(a)]);
@@ -720,6 +795,9 @@ void StabilizedSemiImplicit::compute_nhat(double t) {
 void StabilizedSemiImplicit::inverse_state() {
   const int nf = n_fields();
   for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
     inverse(uhat_[a], u_[a]);
   }
 }
@@ -751,6 +829,9 @@ void StabilizedSemiImplicit::apply_update(double h, double) {
   // (audit F06). Named parameters live in the header.
   const int nf = n_fields();
   for (int a = 0; a < nf; ++a) {
+    if (caps_[static_cast<std::size_t>(a)].frozen) {
+      continue;
+    }
     step_ops_->update(uhat_[a], nhat_[a], Lhat_[a], h, S_[a]);
   }
 }
