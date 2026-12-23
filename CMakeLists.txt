@@ -410,5 +410,13 @@ install(FILES
   # it a downstream find_package(Alouette) fails on an unknown module instead
   # of resolving the FFT stack.
   "${PROJECT_SOURCE_DIR}/cmake/FindFFTW3.cmake"
+  "${PROJECT_SOURCE_DIR}/cmake/AlouetteCodegen.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Alouette
+)
+install(FILES
+  "${PROJECT_SOURCE_DIR}/tools/codegen_physics.py"
+  "${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py"
+  "${PROJECT_SOURCE_DIR}/tools/codegen_registry.py"
+  "${PROJECT_SOURCE_DIR}/tools/_safe_expr.py"
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/alouette/tools
 )

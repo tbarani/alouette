@@ -24,50 +24,61 @@
 # second call there would reset the found-component set). When the spack env
 # is activated its `python3` comes first on PATH, so the default search finds
 # the view's interpreter -- the one whose site-packages carry py-sympy.
-find_program(ALOUETTE_CODEGEN_PYTHON
-  NAMES python3 python
-  DOC "Python >= 3.10 with sympy, used at build time by the free-energy code generator; override to point at another interpreter")
-
-if(NOT ALOUETTE_CODEGEN_PYTHON)
-  message(FATAL_ERROR
-    "No Python interpreter was found for the free-energy code generator. "
-    "Set ALOUETTE_CODEGEN_PYTHON to a Python >= 3.10 with sympy, e.g. the "
-    "spack env view's python3: -DALOUETTE_CODEGEN_PYTHON=<view>/bin/python3.")
+# Resolve codegen scripts for both in-tree and installed find_package(Alouette).
+if(DEFINED PROJECT_SOURCE_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py")
+  set(_alouette_default_fe_script "${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py")
+  set(_alouette_default_phys_script "${PROJECT_SOURCE_DIR}/tools/codegen_physics.py")
+  set(_alouette_in_tree_codegen TRUE)
+else()
+  set(_alouette_default_fe_script "${ALOUETTE_TOOLS_DIR}/codegen_free_energy.py")
+  set(_alouette_default_phys_script "${ALOUETTE_TOOLS_DIR}/codegen_physics.py")
+  set(_alouette_in_tree_codegen FALSE)
 endif()
 
-# The configure-time smoke check: importing sympy is the codegen's only
-# Python dependency, and a missing one must fail HERE (naming the variable
-# and how to set it) rather than halfway through a build.
-execute_process(
-  COMMAND "${ALOUETTE_CODEGEN_PYTHON}" -c "import sympy"
-  RESULT_VARIABLE ALOUETTE_SYMPY_OK
-  OUTPUT_QUIET ERROR_QUIET)
-if(NOT ALOUETTE_SYMPY_OK EQUAL 0)
-  message(FATAL_ERROR
-    "ALOUETTE_CODEGEN_PYTHON (${ALOUETTE_CODEGEN_PYTHON}) cannot import "
-    "sympy, which the free-energy code generator requires at build time. "
-    "Set it to a Python >= 3.10 with sympy, e.g. the spack env view's "
-    "python3: -DALOUETTE_CODEGEN_PYTHON=<view>/bin/python3.")
-endif()
-message(STATUS "free-energy codegen interpreter: ${ALOUETTE_CODEGEN_PYTHON}")
+set(ALOUETTE_CODEGEN_SCRIPT "${_alouette_default_fe_script}"
+  CACHE FILEPATH "Path to the free-energy codegen script")
+set(ALOUETTE_CODEGEN_PHYSICS_SCRIPT "${_alouette_default_phys_script}"
+  CACHE FILEPATH "Path to the unified Schema v2 physics codegen script")
 
-# One ctest entry (codegen.rejects_unknown_symbol) runs the generator through
-# Python3_EXECUTABLE, and with ALOUETTE_BUILD_PYTHON=OFF nothing else defines
-# that name (the binding's find_package(Python3) is inside the binding block
-# in the root CMakeLists). Seed it from the codegen interpreter -- the same
-# interpreter the generator itself runs with -- non-FORCE, so an explicit
-# -DPython3_EXECUTABLE still wins and a bindings-ON configure (whose
-# find_package(Python3) ran first) is untouched.
-if(NOT Python3_EXECUTABLE)
-  set(Python3_EXECUTABLE "${ALOUETTE_CODEGEN_PYTHON}" CACHE FILEPATH
-      "Python interpreter (seeded from ALOUETTE_CODEGEN_PYTHON when the bindings are OFF)")
-endif()
+function(_alouette_require_codegen_sympy)
+  get_property(_checked GLOBAL PROPERTY _ALOUETTE_CODEGEN_SYMPY_PYTHON)
+  if(_checked AND _checked STREQUAL "${ALOUETTE_CODEGEN_PYTHON}")
+    return()
+  endif()
+  if(NOT ALOUETTE_CODEGEN_PYTHON)
+    find_program(ALOUETTE_CODEGEN_PYTHON
+      NAMES python3 python
+      DOC "Python >= 3.10 with sympy for Alouette codegen")
+  endif()
+  if(NOT ALOUETTE_CODEGEN_PYTHON)
+    message(FATAL_ERROR
+      "No Python interpreter was found for Alouette codegen. "
+      "Set ALOUETTE_CODEGEN_PYTHON to a Python >= 3.10 with sympy.")
+  endif()
+  execute_process(
+    COMMAND "${ALOUETTE_CODEGEN_PYTHON}" -c "import sympy"
+    RESULT_VARIABLE _alouette_sympy_ok
+    OUTPUT_QUIET ERROR_QUIET)
+  if(NOT _alouette_sympy_ok EQUAL 0)
+    message(FATAL_ERROR
+      "ALOUETTE_CODEGEN_PYTHON (${ALOUETTE_CODEGEN_PYTHON}) cannot import "
+      "sympy, which Alouette codegen requires at build time.")
+  endif()
+  message(STATUS "Alouette codegen interpreter: ${ALOUETTE_CODEGEN_PYTHON}")
+  if(NOT Python3_EXECUTABLE)
+    set(Python3_EXECUTABLE "${ALOUETTE_CODEGEN_PYTHON}" CACHE FILEPATH
+        "Python interpreter (seeded from ALOUETTE_CODEGEN_PYTHON)")
+  endif()
+  set_property(GLOBAL PROPERTY _ALOUETTE_CODEGEN_SYMPY_PYTHON
+               "${ALOUETTE_CODEGEN_PYTHON}")
+endfunction()
 
-set(ALOUETTE_CODEGEN_SCRIPT
-  "${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py"
-  CACHE FILEPATH "Path to the codegen script")
+if(_alouette_in_tree_codegen)
+  _alouette_require_codegen_sympy()
+endif()
 
 function(alouette_codegen_free_energy target json_path)
+  _alouette_require_codegen_sympy()
   if(NOT IS_ABSOLUTE "${json_path}")
     set(json_path "${CMAKE_CURRENT_SOURCE_DIR}/${json_path}")
   endif()
@@ -78,9 +89,6 @@ function(alouette_codegen_free_energy target json_path)
   set(out_cxx "${out_dir}/free_energy_${json_name}.cxx")
   set(outputs "${out_h}" "${out_cxx}")
 
-  # The real generated files are the OUTPUT. Listing the header as well as the
-  # .cxx gives CMake a complete dependency graph (and lets consumers depend on
-  # the header). No stamp files: the outputs are the artifacts.
   add_custom_command(
     OUTPUT ${outputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
@@ -90,6 +98,50 @@ function(alouette_codegen_free_energy target json_path)
     COMMENT "codegen free energy: ${json_name}"
     VERBATIM)
 
-  # Attaching both generated files to the target wires the custom command in.
   target_sources(${target} PRIVATE ${outputs})
+endfunction()
+
+function(alouette_codegen_physics target json_path)
+  cmake_parse_arguments(ARG "PLUGIN;HEADER_ONLY" "NAME" "" ${ARGN})
+  if(ARG_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR
+      "alouette_codegen_physics: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
+  endif()
+  _alouette_require_codegen_sympy()
+  if(NOT ALOUETTE_CODEGEN_PHYSICS_SCRIPT OR
+     NOT EXISTS "${ALOUETTE_CODEGEN_PHYSICS_SCRIPT}")
+    message(FATAL_ERROR
+      "Physics codegen script not found: '${ALOUETTE_CODEGEN_PHYSICS_SCRIPT}'.")
+  endif()
+  if(NOT IS_ABSOLUTE "${json_path}")
+    set(json_path "${CMAKE_CURRENT_SOURCE_DIR}/${json_path}")
+  endif()
+  if(ARG_NAME)
+    set(out_name "${ARG_NAME}")
+  else()
+    get_filename_component(out_name "${json_path}" NAME_WE)
+  endif()
+  set(out_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}")
+  set(out_h "${out_dir}/physics_${out_name}.h")
+  set(outputs "${out_h}")
+  set(extra_flags)
+  if(ARG_HEADER_ONLY)
+    list(APPEND extra_flags --header-only)
+  else()
+    set(out_cxx "${out_dir}/physics_${out_name}.cxx")
+    list(APPEND outputs "${out_cxx}")
+  endif()
+  if(ARG_PLUGIN)
+    list(APPEND extra_flags --plugin)
+  endif()
+  add_custom_command(
+    OUTPUT ${outputs}
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
+    COMMAND "${ALOUETTE_CODEGEN_PYTHON}" "${ALOUETTE_CODEGEN_PHYSICS_SCRIPT}"
+            "${json_path}" "${out_dir}" ${extra_flags}
+    DEPENDS "${json_path}" "${ALOUETTE_CODEGEN_PHYSICS_SCRIPT}"
+    COMMENT "codegen physics: ${out_name}"
+    VERBATIM)
+  target_sources(${target} PRIVATE ${outputs})
+  target_include_directories(${target} PRIVATE "${out_dir}")
 endfunction()

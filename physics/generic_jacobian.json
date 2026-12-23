@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "name": "generic_jacobian",
+  "description": "Generic non-pore constitutive law fixture for Schema v2 jacobian and harmonic face generation.",
+  "parameters": {
+    "d0": 1.0,
+    "w0": 2.0
+  },
+  "jacobian": {
+    "vars": ["phi", "u"],
+    "laws": {
+      "mob": "d0 * (1 + phi**2)",
+      "source": "w0 * phi * (1 - phi) - u"
+    },
+    "differentiate": {
+      "mob": ["phi"],
+      "source": ["phi", "u"]
+    },
+    "harmonic": "2*a*b/(a+b)"
+  }
+}

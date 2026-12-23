@@ -29,6 +29,23 @@ set(ALOUETTE_WITH_GPU @ALOUETTE_WITH_GPU@)
 set(ALOUETTE_GPU_BACKEND "@ALOUETTE_GPU_BACKEND@")
 set(ALOUETTE_WITH_MGIS @ALOUETTE_WITH_MGIS@)
 
+# Expose installed codegen script directory and CMake helper without forcing
+# sympy discovery on downstream consumers that do not call codegen.
+set(_alouette_datadir "@CMAKE_INSTALL_DATADIR@")
+if(_alouette_datadir STREQUAL "")
+  set(_alouette_datadir "share")
+endif()
+if(IS_ABSOLUTE "${_alouette_datadir}")
+  set(ALOUETTE_TOOLS_DIR "${_alouette_datadir}/alouette/tools")
+else()
+  set(ALOUETTE_TOOLS_DIR "${PACKAGE_PREFIX_DIR}/${_alouette_datadir}/alouette/tools")
+endif()
+unset(_alouette_datadir)
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/AlouetteCodegen.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/AlouetteCodegen.cmake")
+endif()
+
 if(ALOUETTE_WITH_GPU)
   if(ALOUETTE_GPU_BACKEND STREQUAL "CUDA")
     find_dependency(CUDAToolkit)

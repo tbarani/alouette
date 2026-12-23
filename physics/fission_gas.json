@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "name": "fission_gas",
+  "description": "3-phase (bubble + 2 grains, N=3) parabolic grand-potential representation matching Kim et al. (2022) Table 1 parameters with scalar barrier B = m [sum(eta^4/4 - eta^2/2) + sum(gamma*eta_i^2*eta_j^2) + 1/4]. Note: q_sum = sum(eta_i^2) must be positive during evolution.",
+  "parameters": {
+    "barrier_coeff": 1.875e7,
+    "kappa": 5.4e-7,
+    "mobility": 1.254e-16,
+    "gamma_bg": 0.922,
+    "gamma_gg": 1.5,
+    "atomic_volume": 4.09e-29,
+    "curvature_matrix": 2.57e9,
+    "curvature_bubble": 9.0e10,
+    "equilibrium_matrix": 0.0,
+    "equilibrium_bubble": 0.454,
+    "diffusivity": 6.4e-21,
+    "S": 0.0
+  },
+  "variables": [
+    {
+      "name": "eta_b",
+      "kind": "nonconserved",
+      "mobility": "mobility",
+      "kappa": "kappa",
+      "stabilization": "S"
+    },
+    {
+      "name": "eta_g1",
+      "kind": "nonconserved",
+      "mobility": "mobility",
+      "kappa": "kappa",
+      "stabilization": "S"
+    },
+    {
+      "name": "eta_g2",
+      "kind": "nonconserved",
+      "mobility": "mobility",
+      "kappa": "kappa",
+      "stabilization": "S"
+    },
+    {
+      "name": "c",
+      "kind": "conserved",
+      "mobility": 1.0,
+      "kappa": 0.0,
+      "stabilization": 0.0
+    }
+  ],
+  "expressions": {
+    "q_sum": "eta_b**2 + eta_g1**2 + eta_g2**2",
+    "h_b": "eta_b**2 / q_sum",
+    "h_g1": "eta_g1**2 / q_sum",
+    "h_g2": "eta_g2**2 / q_sum"
+  },
+  "helmholtz": "barrier_coeff * ((eta_b**4 / 4 - eta_b**2 / 2) + (eta_g1**4 / 4 - eta_g1**2 / 2) + (eta_g2**4 / 4 - eta_g2**2 / 2) + gamma_bg * (eta_b**2 * eta_g1**2 + eta_b**2 * eta_g2**2) + gamma_gg * (eta_g1**2 * eta_g2**2) + 1 / 4)",
+  "grand_potential": {
+    "composition_field": "c",
+    "phases": {
+      "bubble": {
+        "f": "0.5 * curvature_bubble * (c - equilibrium_bubble)**2",
+        "interpolation": "h_b"
+      },
+      "grain1": {
+        "f": "0.5 * curvature_matrix * (c - equilibrium_matrix)**2",
+        "interpolation": "h_g1"
+      },
+      "grain2": {
+        "f": "0.5 * curvature_matrix * (c - equilibrium_matrix)**2",
+        "interpolation": "h_g2"
+      }
+    },
+    "mobility": "diffusivity * (h_b / curvature_bubble + (h_g1 + h_g2) / curvature_matrix)",
+    "ref_diffusivity": "diffusivity"
+  },
+  "derived": {
+    "h": "h_b",
+    "mu_per_defect": "mu * atomic_volume",
+    "rho": "c / atomic_volume"
+  }
+}

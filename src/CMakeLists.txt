@@ -49,6 +49,8 @@ add_library(alouette_core
   time/WorkloadReport.cxx
   models/ThermalPhaseField.cxx
   models/PhysicsIdentity.cxx
+  physics/PhysicsPlugin.cxx
+  physics/PhysicsPluginCache.cxx
   coupling/alouette_micro.cxx
 )
 add_library(alouette::core ALIAS alouette_core)
@@ -100,7 +102,34 @@ target_link_libraries(alouette_core
     ZLIB::ZLIB
     # libpng for io/png.cxx (PRIVATE: <png.h> stays out of public headers).
     PNG::PNG
+    ${CMAKE_DL_LIBS}
 )
+
+# Opt-in cached JIT plugin compilation paths (Wave 1 PhysicsPluginCache).
+set(_alouette_jit_includes "")
+foreach(_jit_tgt Kokkos::kokkos nlohmann_json::nlohmann_json)
+  if(TARGET ${_jit_tgt})
+    get_target_property(_jit_dirs ${_jit_tgt} INTERFACE_INCLUDE_DIRECTORIES)
+    if(_jit_dirs)
+      foreach(_d ${_jit_dirs})
+        if(_d MATCHES "^\\$<BUILD_INTERFACE:(.*)>$")
+          set(_d "${CMAKE_MATCH_1}")
+        elseif(_d MATCHES "^\\$<")
+          continue()
+        endif()
+        list(APPEND _alouette_jit_includes "${_d}")
+      endforeach()
+    endif()
+  endif()
+endforeach()
+if(EXISTS "${PROJECT_SOURCE_DIR}/.spack-env/view/include")
+  list(APPEND _alouette_jit_includes "${PROJECT_SOURCE_DIR}/.spack-env/view/include")
+endif()
+list(REMOVE_DUPLICATES _alouette_jit_includes)
+string(JOIN ";" _alouette_jit_includes_str ${_alouette_jit_includes})
+set_source_files_properties(physics/PhysicsPluginCache.cxx PROPERTIES
+  COMPILE_DEFINITIONS
+    "ALOUETTE_JIT_CXX=\"${CMAKE_CXX_COMPILER}\";ALOUETTE_JIT_PYTHON=\"${ALOUETTE_CODEGEN_PYTHON}\";ALOUETTE_JIT_CODEGEN_SCRIPT=\"${PROJECT_SOURCE_DIR}/tools/codegen_physics.py\";ALOUETTE_JIT_INCLUDE_DIR=\"${PROJECT_SOURCE_DIR}/include\";ALOUETTE_JIT_EXTRA_INCLUDE_DIRS=\"${_alouette_jit_includes_str}\"")
 
 target_include_directories(alouette_core
   PUBLIC
@@ -108,6 +137,7 @@ target_include_directories(alouette_core
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
     "${FFTW3_INCLUDE_DIR}"
 )
 
@@ -272,6 +302,7 @@ target_sources(alouette_core PRIVATE models/FissionGas.cxx
 add_executable(alouette cli/main.cxx cli/Arguments.cxx cli/CliCommon.cxx
                         cli/PeriodicRunner.cxx cli/fission_gas_run.cxx)
 target_link_libraries(alouette PRIVATE alouette_core)
+set_target_properties(alouette PROPERTIES ENABLE_EXPORTS ON)
 # The CLI includes generated free-energy headers, so it must wait for the
 # codegen custom commands wired into alouette_core.
 add_dependencies(alouette alouette_core)

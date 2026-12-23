@@ -54,6 +54,7 @@ def render_header(namespace, header_name):
  */
 #pragma once
 
+#include "alouette/core/Parameters.h"
 #include "alouette/models/Model.h"
 
 #include <memory>
@@ -69,6 +70,16 @@ namespace {namespace} {{
  * \\return The model, or nullptr when no declaration uses that name.
  */
 std::unique_ptr<Model> make_model(const std::string& name);
+
+/**
+ * \\brief Construct the generated Model with runtime parameter overrides.
+ * \\param name The declaration's `name` field.
+ * \\param overrides Runtime parameter overrides (must be empty for legacy v1 models).
+ * \\return The model, or nullptr when no declaration uses that name.
+ * \\throws std::invalid_argument If non-empty overrides are supplied for a v1 model.
+ */
+std::unique_ptr<Model> make_model(const std::string& name,
+                                  const Parameters& overrides);
 
 /**
  * \\brief Every name this build can construct, sorted.
@@ -212,6 +223,7 @@ def main():
 %s
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -221,6 +233,20 @@ namespace %s {
 std::unique_ptr<Model> make_model(const std::string& name) {
 %s
   return nullptr;
+}
+
+std::unique_ptr<Model> make_model(const std::string& name,
+                                  const Parameters& overrides) {
+  auto model = make_model(name);
+  if (!model) {
+    return nullptr;
+  }
+  if (!overrides.empty()) {
+    throw std::invalid_argument(
+        "make_model: legacy v1 model '" + name +
+        "' has compile-time parameters and does not accept runtime overrides");
+  }
+  return model;
 }
 
 const std::vector<std::string>& model_names() {

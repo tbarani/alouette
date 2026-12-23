@@ -2556,6 +2556,39 @@ if(ALOUETTE_MPIRUN)
     ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endif()
 
+# Wave 1: Schema v2 unified codegen & PhysicsPlugin/JIT tests.
+include(AlouetteCodegen)
+add_executable(test_codegen_physics_v2 test_codegen_physics_v2.cxx)
+target_include_directories(test_codegen_physics_v2 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test_codegen_physics_v2 PRIVATE alouette_core)
+alouette_codegen_physics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json")
+alouette_codegen_physics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/fission_gas.json")
+alouette_codegen_physics(test_codegen_physics_v2 "${PROJECT_SOURCE_DIR}/physics/generic_jacobian.json" HEADER_ONLY)
+add_test(NAME wave1.codegen_physics_v2 COMMAND test_codegen_physics_v2)
+set_tests_properties(wave1.codegen_physics_v2 PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+add_library(test_plugin_tpf SHARED)
+target_link_libraries(test_plugin_tpf PRIVATE alouette_core)
+alouette_codegen_physics(test_plugin_tpf "${PROJECT_SOURCE_DIR}/physics/thermal_phase_field.json" PLUGIN)
+
+add_executable(test_physics_plugin test_physics_plugin.cxx)
+target_link_libraries(test_physics_plugin PRIVATE alouette_core)
+set_target_properties(test_physics_plugin PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_physics_plugin test_plugin_tpf)
+target_compile_definitions(test_physics_plugin PRIVATE
+  "ALOUETTE_TEST_PLUGIN_PATH=\"$<TARGET_FILE:test_plugin_tpf>\"")
+add_test(NAME wave1.physics_plugin COMMAND test_physics_plugin)
+set_tests_properties(wave1.physics_plugin PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME wave1.physics_plugin_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_physics_plugin>)
+  set_tests_properties(wave1.physics_plugin_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS
