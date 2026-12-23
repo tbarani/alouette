@@ -2596,6 +2596,33 @@ add_test(NAME wave2.composed_model COMMAND test_composed_model)
 set_tests_properties(wave2.composed_model PROPERTIES
   TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 
+# Wave 3: MFEM/MGIS-style Problem, PostProcessing, and Coupling hierarchy.
+add_executable(test_problems_coupling test_problems_coupling.cxx)
+target_link_libraries(test_problems_coupling PRIVATE alouette_core)
+add_test(NAME wave3.problems_coupling COMMAND test_problems_coupling)
+set_tests_properties(wave3.problems_coupling PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME wave3.problems_coupling_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_problems_coupling>)
+  set_tests_properties(wave3.problems_coupling_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
+add_executable(test_generic_boundary_fv test_generic_boundary_fv.cxx)
+target_link_libraries(test_generic_boundary_fv PRIVATE alouette_core)
+add_test(NAME wave3.generic_boundary_fv COMMAND test_generic_boundary_fv)
+set_tests_properties(wave3.generic_boundary_fv PROPERTIES
+  TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME wave3.generic_boundary_fv_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_generic_boundary_fv>)
+  set_tests_properties(wave3.generic_boundary_fv_mpi PROPERTIES
+    TIMEOUT 120 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS

@@ -53,6 +53,13 @@ add_library(alouette_core
   physics/PhysicsPluginCache.cxx
   physics/MaterialLaw.cxx
   physics/ComposedModel.cxx
+  problems/PostProcessing.cxx
+  problems/Problem.cxx
+  problems/Coupling.cxx
+  problems/SpectralEvolutionProblem.cxx
+  problems/BoundaryEvolutionProblem.cxx
+  problems/SteadyConductionProblem.cxx
+  problems/HomogenizationProblem.cxx
   coupling/alouette_micro.cxx
 )
 add_library(alouette::core ALIAS alouette_core)
