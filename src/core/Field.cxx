@@ -583,6 +583,25 @@ typename Field<T>::HostEdit Field<T>::overwrite_host() {
   return HostEdit(impl_, std::vector<T>(size()));
 }
 
+template <typename T>
+void Field<T>::release_host_staging() {
+  if (!impl_) {
+    throw std::logic_error("Field::release_host_staging: moved-from field");
+  }
+  if (impl_->leased) {
+    throw std::logic_error("Field::release_host_staging: host staging lease is active");
+  }
+  if (residency() == FieldResidency::Host) return;
+#ifdef ALOUETTE_HAVE_GPU
+  auto& storage = impl_->cuda<T>();
+  if (storage.current == detail::Current::Host) {
+    storage.ensure_device();
+  }
+  storage.release_staging();
+  storage.current = detail::Current::Device;
+#endif
+}
+
 // Guards. Both are cheap (a predictable branch) and both exist because the
 // failure they prevent is SILENT: a wrong element, or a device pointer
 // dereferenced on the host.

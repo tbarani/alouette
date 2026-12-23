@@ -7,6 +7,10 @@ add_library(alouette_core
   core/BuildInfo.cxx
   core/Field.cxx
   core/FieldOps.cxx
+  core/Parameters.cxx
+  core/ScalarExpr.cxx
+  core/Coefficient.cxx
+  core/FieldState.cxx
   fft/FieldFft.cxx
   fft/BatchedR2C.cxx
   fft/FieldRealTransform.cxx

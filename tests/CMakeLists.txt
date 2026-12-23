@@ -2542,6 +2542,20 @@ foreach(_smoke_test IN ITEMS
   endif()
 endforeach()
 
+add_executable(test_wave0_foundation test_wave0_foundation.cxx)
+target_include_directories(test_wave0_foundation PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test_wave0_foundation PRIVATE alouette_core)
+add_test(NAME wave0.foundation COMMAND test_wave0_foundation)
+set_tests_properties(wave0.foundation PROPERTIES
+  TIMEOUT 60 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+if(ALOUETTE_MPIRUN)
+  add_test(NAME wave0.foundation_mpi
+    COMMAND ${ALOUETTE_MPIRUN} -np 2 $<TARGET_FILE:test_wave0_foundation>)
+  set_tests_properties(wave0.foundation_mpi PROPERTIES
+    TIMEOUT 60 LABELS mpi
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 # Note: benchmark.1a_run and benchmark.2a_run receive LABELS nightly in
 # benchmarks/CMakeLists.txt (processed after tests/).
 foreach(_nightly_test IN ITEMS

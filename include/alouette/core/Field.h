@@ -176,6 +176,15 @@ class Field {
   HostEdit overwrite_host();
 
   /**
+   * \brief Release any cached host mirror for a device-resident field.
+   *
+   * Uploads pending host edits to device before freeing the mirror. No-op for
+   * host-resident fields.
+   * \throws std::logic_error If moved-from or a host staging lease is active.
+   */
+  void release_host_staging();
+
+  /**
    * \brief Element access on host storage, 2D form.
    *
    * Row-major usage is `for k: for j: for i: host(i, j, k)` (i is the

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Tommaso Barani
+/**
+ * \file FieldState.h
+ * \brief Named two-state (current / previous) field storage manager.
+ * \author Tommaso Barani
+ */
+#pragma once
+
+#include "alouette/core/BoundaryGrid.h"
+#include "alouette/core/Coefficient.h"
+#include "alouette/core/Execution.h"
+#include "alouette/core/Field.h"
+#include "alouette/core/SpectralGrid.h"
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace alouette {
+
+/**
+ * \brief Owning manager of named `Field<double>` slabs with optional two-state
+ *        history (`current` = s1, `previous` = s0), following MGIS's
+ *        `MaterialStateManager` idiom.
+ *
+ * Insertion order is preserved by `field_names()`. Every field is allocated at
+ * the configured execution residency (`Host` or device). Calling `update()`
+ * copies `current -> previous` for all fields carrying history using
+ * `Field::copy_from` (zero-copy D2D on device); `revert()` copies
+ * `previous -> current`.
+ */
+class FieldState {
+ public:
+  /**
+   * \brief Construct state storage on a periodic `SpectralGrid`.
+   *
+   * When any local extent or offset is negative (`-1`), the corresponding
+   * global extent or `grid.{ox0,oy0,oz0}` is used.
+   *
+   * \param grid      Periodic grid describing global extents and lengths.
+   * \param execution Execution space determining field residency.
+   * \param local_nx  Local extent along axis 0, or `-1` for `grid.Nx`.
+   * \param local_ny  Local extent along axis 1, or `-1` for `grid.Ny`.
+   * \param local_nz  Local extent along axis 2, or `-1` for `grid.Nz`.
+   * \param ox0       Global offset along axis 0, or `-1` for `grid.ox0`.
+   * \param oy0       Global offset along axis 1, or `-1` for `grid.oy0`.
+   * \param oz0       Global offset along axis 2, or `-1` for `grid.oz0`.
+   * \throws std::invalid_argument If the resulting local slab is invalid.
+   */
+  explicit FieldState(const SpectralGrid& grid,
+                      ExecutionKind execution = ExecutionKind::Host,
+                      int local_nx = -1, int local_ny = -1, int local_nz = -1,
+                      int ox0 = -1, int oy0 = -1, int oz0 = -1);
+
+  /**
+   * \brief Construct state storage on a cell-centred 2D `BoundaryGrid`.
+   * \param grid      Distributed boundary grid (uses row/physical layout).
+   * \param execution Execution space determining field residency.
+   */
+  explicit FieldState(const core::BoundaryGrid& grid,
+                      ExecutionKind execution = ExecutionKind::Host);
+
+  /**
+   * \brief Execution space selected for this state manager.
+   * \return Configured `ExecutionKind`.
+   */
+  ExecutionKind execution() const noexcept { return execution_; }
+
+  /**
+   * \brief Memory residency of all managed fields.
+   * \return `FieldResidency::Host` for Host execution, or device residency otherwise.
+   */
+  FieldResidency residency() const noexcept { return residency_; }
+
+  /**
+   * \brief Geometry metadata shared by all managed fields.
+   * \return Reference to the internal `CoefficientGrid`.
+   */
+  const CoefficientGrid& geometry() const noexcept { return geometry_; }
+
+  /**
+   * \brief Local slab extents `(local_nx, local_ny, local_nz)`.
+   * \return Array of local extents matching every field's `shape3()`.
+   */
+  std::array<int, 3> local_shape() const noexcept {
+    return {geometry_.local_nx, geometry_.local_ny, geometry_.local_nz};
+  }
+
+  /**
+   * \brief Register and allocate a new named field.
+   * \param name         Non-empty unique field name.
+   * \param with_history True to also allocate a `previous` (`s0`) buffer.
+   * \throws std::invalid_argument If `name` is empty or already exists.
+   */
+  void add_field(const std::string& name, bool with_history = true);
+
+  /**
+   * \brief Check whether a field name is registered.
+   * \param name Field name to query.
+   * \return True if the field exists.
+   */
+  bool has_field(const std::string& name) const noexcept;
+
+  /**
+   * \brief Check whether a registered field carries a `previous` history buffer.
+   * \param name Field name to query.
+   * \return True if the field exists and was added with `with_history = true`.
+   */
+  bool has_history(const std::string& name) const noexcept;
+
+  /**
+   * \brief List all registered field names in insertion order.
+   * \return Vector of field names.
+   */
+  std::vector<std::string> field_names() const;
+
+  /**
+   * \brief Mutable access to a field's current (`s1`) state.
+   * \param name Registered field name.
+   * \return Reference to the current `Field<double>`.
+   * \throws std::out_of_range If `name` is not registered.
+   */
+  Field<double>& current(const std::string& name);
+
+  /**
+   * \brief Read-only access to a field's current (`s1`) state.
+   * \param name Registered field name.
+   * \return Const reference to the current `Field<double>`.
+   * \throws std::out_of_range If `name` is not registered.
+   */
+  const Field<double>& current(const std::string& name) const;
+
+  /**
+   * \brief Mutable access to a field's previous (`s0`) state.
+   * \param name Registered field name.
+   * \return Reference to the previous `Field<double>`.
+   * \throws std::out_of_range If `name` is not registered.
+   * \throws std::logic_error If the field was registered without history.
+   */
+  Field<double>& previous(const std::string& name);
+
+  /**
+   * \brief Read-only access to a field's previous (`s0`) state.
+   * \param name Registered field name.
+   * \return Const reference to the previous `Field<double>`.
+   * \throws std::out_of_range If `name` is not registered.
+   * \throws std::logic_error If the field was registered without history.
+   */
+  const Field<double>& previous(const std::string& name) const;
+
+  /**
+   * \brief Evaluate a coefficient into a field's `current` (`s1`) buffer.
+   * \param name  Registered field name.
+   * \param coeff Coefficient functor to evaluate.
+   * \param t     Evaluation time.
+   * \throws std::out_of_range If `name` is not registered.
+   */
+  void project(const std::string& name, const Coefficient& coeff,
+               double t = 0.0);
+
+  /**
+   * \brief Evaluate a coefficient into `current` and mirror into `previous` if present.
+   * \param name  Registered field name.
+   * \param coeff Coefficient functor to evaluate.
+   * \param t     Evaluation time.
+   * \throws std::out_of_range If `name` is not registered.
+   */
+  void initialize_field(const std::string& name, const Coefficient& coeff,
+                        double t = 0.0);
+
+  /**
+   * \brief Promote `current -> previous` for every field carrying history.
+   */
+  void update();
+
+  /**
+   * \brief Restore `previous -> current` for every field carrying history.
+   */
+  void revert();
+
+  /**
+   * \brief Collectively verify all `current` fields contain only finite values.
+   *
+   * Collective over `mpi_comm`: coordinates rank-local checks via
+   * `core::collective_failure` so every rank throws uniformly if any rank has
+   * a non-finite entry.
+   *
+   * \param mpi_comm Opaque MPI communicator (`void*`, must not be null).
+   * \throws std::invalid_argument If `mpi_comm` is null.
+   * \throws std::runtime_error Uniformly on all ranks if any entry is non-finite.
+   */
+  void check_finite(void* mpi_comm) const;
+
+  /**
+   * \brief Gather ordered read-only views of named `current` fields.
+   * \param names Ordered list of registered field names.
+   * \return Vector of const field references matching `names`.
+   * \throws std::out_of_range If any name is not registered.
+   */
+  std::vector<std::reference_wrapper<const Field<double>>> const_views(
+      const std::vector<std::string>& names) const;
+
+  /**
+   * \brief Gather ordered mutable views of named `current` fields.
+   * \param names Ordered list of registered field names.
+   * \return Vector of mutable field references matching `names`.
+   * \throws std::out_of_range If any name is not registered.
+   */
+  std::vector<std::reference_wrapper<Field<double>>> mutable_views(
+      const std::vector<std::string>& names);
+
+ private:
+  struct Entry {
+    std::string name;
+    std::unique_ptr<Field<double>> current;
+    std::unique_ptr<Field<double>> previous;
+  };
+
+  const Entry& find_entry(const std::string& name) const;
+  Entry& find_entry(const std::string& name);
+
+  ExecutionKind execution_;
+  FieldResidency residency_;
+  CoefficientGrid geometry_;
+  std::vector<Entry> entries_;
+  std::unordered_map<std::string, std::size_t> index_;
+};
+
+}  // namespace alouette
