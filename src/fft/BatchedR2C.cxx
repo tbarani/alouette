@@ -2,18 +2,27 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file BatchedR2C.cxx
- * \brief Backend-isolated 1D batched D2Z/Z2D implementations (FFTW on Host; cuFFT/rocFFT/oneMKL on Device).
+ * \brief Backend-isolated 1D batched D2Z/Z2D implementations (FFTW or PocketFFT
+ *        on Host, selected by ALOUETTE_HOST_FFT_BACKEND; cuFFT/rocFFT/oneMKL on
+ *        Device).
  * \author Tommaso Barani
  */
 #include "BatchedR2C.h"
-#include "FftwLock.h"
-
-#include <fftw3.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <string>
+
+#if defined(ALOUETTE_HOST_FFT_FFTW)
+#include "FftwLock.h"
+#include <fftw3.h>
+#elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
+#include "third_party/pocketfft/pocketfft_hdronly.h"
+#else
+#error "BatchedR2C.cxx: define ALOUETTE_HOST_FFT_FFTW or ALOUETTE_HOST_FFT_POCKETFFT (CMake sets one from ALOUETTE_HOST_FFT_BACKEND)"
+#endif
 
 #if defined(ALOUETTE_HAVE_GPU) && defined(ALOUETTE_GPU_BACKEND_CUDA)
 #include <cufft.h>
@@ -32,9 +41,45 @@
 namespace alouette::detail {
 /// \cond INTERNAL
 
+namespace {
+
+/**
+ * \brief Shared precondition of both Host `Impl` constructors.
+ *
+ * The batched half-spectrum contract needs a positive EVEN line length (the
+ * stored spectrum is `m/2 + 1` complex entries per line), a positive batch
+ * count, and a total element count an `int` index can carry. FieldRealTransform
+ * always builds `m = 2n`, so these refusals fire only on direct misuse.
+ *
+ * \param m     Real line length.
+ * \param batch Number of contiguous lines.
+ * \throws std::invalid_argument On any violation.
+ */
+void requireValidHostBatch(int m, int batch) {
+  if (m <= 0 || m % 2 != 0) {
+    throw std::invalid_argument(
+        "BatchedR2C<HostExec>: m must be a positive even integer, got " +
+        std::to_string(m));
+  }
+  if (batch <= 0) {
+    throw std::invalid_argument(
+        "BatchedR2C<HostExec>: batch must be >= 1, got " +
+        std::to_string(batch));
+  }
+  if (static_cast<long long>(m) * static_cast<long long>(batch) >
+      std::numeric_limits<int>::max()) {
+    throw std::invalid_argument(
+        "BatchedR2C<HostExec>: m * batch exceeds the largest count an int "
+        "index can carry");
+  }
+}
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
-// Host implementation (FFTW3)
+// Host implementation (FFTW3 or PocketFFT, selected by ALOUETTE_HOST_FFT_BACKEND)
 // ---------------------------------------------------------------------------
+#if defined(ALOUETTE_HOST_FFT_FFTW)
 template <>
 struct BatchedR2C<HostExec>::Impl {
   int m{0};
@@ -43,6 +88,7 @@ struct BatchedR2C<HostExec>::Impl {
   fftw_plan bwd{nullptr};
 
   Impl(int m_in, int batch_in) : m(m_in), batch(batch_in) {
+    requireValidHostBatch(m, batch);
     const int half = m / 2 + 1;
     std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
     // Dummy aligned scratch for guru planning; execute uses fftw_execute_dft_r2c/c2r.
@@ -75,6 +121,19 @@ struct BatchedR2C<HostExec>::Impl {
     if (bwd) fftw_destroy_plan(bwd);
   }
 };
+#elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
+template <>
+struct BatchedR2C<HostExec>::Impl {
+  int m{0};
+  int batch{0};
+
+  Impl(int m_in, int batch_in) : m(m_in), batch(batch_in) {
+    requireValidHostBatch(m, batch);
+  }
+  // No plan to destroy: pocketfft caches plans globally per length inside the
+  // header and every call passes the caller's buffers directly.
+};
+#endif
 
 template <>
 BatchedR2C<HostExec>::BatchedR2C(const HostExec&, int m, int batch)
@@ -83,6 +142,7 @@ BatchedR2C<HostExec>::BatchedR2C(const HostExec&, int m, int batch)
 template <>
 BatchedR2C<HostExec>::~BatchedR2C() = default;
 
+#if defined(ALOUETTE_HOST_FFT_FFTW)
 template <>
 void BatchedR2C<HostExec>::forward(double* real, Kokkos::complex<double>* complex) const {
   static_assert(sizeof(Kokkos::complex<double>) == sizeof(fftw_complex));
@@ -94,6 +154,54 @@ void BatchedR2C<HostExec>::backward(Kokkos::complex<double>* complex, double* re
   static_assert(sizeof(Kokkos::complex<double>) == sizeof(fftw_complex));
   fftw_execute_dft_c2r(impl_->bwd, reinterpret_cast<fftw_complex*>(complex), real);
 }
+#elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
+template <>
+void BatchedR2C<HostExec>::forward(double* real, Kokkos::complex<double>* complex) const {
+  // Same layout-compatibility contract as the SYCL branch: Kokkos::complex is
+  // reinterpreted as std::complex, which pocketfft's API takes.
+  static_assert(sizeof(Kokkos::complex<double>) == sizeof(std::complex<double>) &&
+                alignof(Kokkos::complex<double>) >= alignof(std::complex<double>));
+  const int half = impl_->m / 2 + 1;
+  const pocketfft::shape_t shape{static_cast<std::size_t>(impl_->batch),
+                                 static_cast<std::size_t>(impl_->m)};
+  const pocketfft::stride_t stride_in{
+      static_cast<std::ptrdiff_t>(impl_->m) *
+          static_cast<std::ptrdiff_t>(sizeof(double)),
+      static_cast<std::ptrdiff_t>(sizeof(double))};
+  const pocketfft::stride_t stride_out{
+      static_cast<std::ptrdiff_t>(half) *
+          static_cast<std::ptrdiff_t>(sizeof(std::complex<double>)),
+      static_cast<std::ptrdiff_t>(sizeof(std::complex<double>))};
+  // Unnormalised forward, exactly FFTW's r2c convention (pinned by
+  // tests/test_host_fft_backend.cxx). data_in is const: the caller's real
+  // buffer is never modified, unlike FFTW's r2c executor.
+  pocketfft::r2c(shape, stride_in, stride_out, 1, true, real,
+                 reinterpret_cast<std::complex<double>*>(complex), 1.0, 1);
+}
+
+template <>
+void BatchedR2C<HostExec>::backward(Kokkos::complex<double>* complex, double* real) const {
+  static_assert(sizeof(Kokkos::complex<double>) == sizeof(std::complex<double>) &&
+                alignof(Kokkos::complex<double>) >= alignof(std::complex<double>));
+  const int half = impl_->m / 2 + 1;
+  // c2r takes the REAL output shape and derives the half spectrum as m/2 + 1.
+  const pocketfft::shape_t shape{static_cast<std::size_t>(impl_->batch),
+                                 static_cast<std::size_t>(impl_->m)};
+  const pocketfft::stride_t stride_in{
+      static_cast<std::ptrdiff_t>(half) *
+          static_cast<std::ptrdiff_t>(sizeof(std::complex<double>)),
+      static_cast<std::ptrdiff_t>(sizeof(std::complex<double>))};
+  const pocketfft::stride_t stride_out{
+      static_cast<std::ptrdiff_t>(impl_->m) *
+          static_cast<std::ptrdiff_t>(sizeof(double)),
+      static_cast<std::ptrdiff_t>(sizeof(double))};
+  // Unnormalised backward: a forward/backward round trip multiplies by m,
+  // exactly like FFTW's pair (FieldRealTransform applies the 1/m itself).
+  pocketfft::c2r(shape, stride_in, stride_out, 1, false,
+                 reinterpret_cast<const std::complex<double>*>(complex), real,
+                 1.0, 1);
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Device implementation (cuFFT under CUDA, rocFFT under HIP, oneMKL under SYCL)

@@ -22,3 +22,14 @@ with GPLv3 but NOT with GPLv2 -- so a GPLv2-only or even an effectively-v2
 binary of this library cannot exist with Kokkos linked. The "or later" clause
 is what lets a v2-era dependency (FFTW) and an Apache-2.0 dependency (Kokkos)
 meet inside one GPLv3 combined work.
+
+Third-party code vendored in this repository:
+
+* PocketFFT (`src/fft/third_party/pocketfft/pocketfft_hdronly.h`,
+  https://github.com/mreineck/pocketfft, commit
+  2b80f5e8f323e5c5f5aa8f4f579265d9c364728d) is BSD-3-Clause, copyright
+  2010-2018 Max-Planck-Society; the full license text travels with the header
+  in `src/fft/third_party/pocketfft/LICENSE.md`. It is compiled privately into
+  alouette_core only, when `ALOUETTE_HOST_FFT_BACKEND=POCKETFFT` is selected.
+* heFFTe (https://github.com/icl-utk-edu/heffte) is BSD-3-Clause and is
+  consumed as an external Spack dependency, not vendored here.

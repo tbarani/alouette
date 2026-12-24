@@ -89,17 +89,6 @@ target_link_libraries(alouette_core
     nlohmann_json::nlohmann_json
     HDF5::HDF5
   PRIVATE
-    # FFTW directly, for the real-to-real transforms of the mixed-boundary
-    # path (fft/RealTransform.cxx). See the discovery block in the root
-    # CMakeLists: heFFTe's linkage is not a public-transitive promise.
-    # PRIVATE because fftw3.h stays out of the public headers entirely --
-    # RealTransform.h carries an opaque pimpl, exactly like Field.h.
-    # The imported target from cmake/FindFFTW3.cmake, never an absolute path: a
-    # static build carries this into INTERFACE_LINK_LIBRARIES as
-    # $<LINK_ONLY:FFTW3::FFTW3>, so the installed export names a target that
-    # AlouetteConfig.cmake re-creates with find_dependency(FFTW3) instead of
-    # baking the build host's spack view.
-    FFTW3::FFTW3
     # zlib, for the PNG reader (io/png.cxx): the deflate primitive the PNG
     # spec mandates -- NOT an image library. Measured: libhdf5.so's
     # DT_NEEDED already loads libz.so.1, so no new library enters the
@@ -112,6 +101,28 @@ target_link_libraries(alouette_core
     PNG::PNG
     ${CMAKE_DL_LIBS}
 )
+
+# The DIRECT host FFT backend (root CMakeLists: ALOUETTE_HOST_FFT_BACKEND).
+# FFTW builds link FFTW3::FFTW3 privately for fft/RealTransform.cxx
+# (fftw_plan_many_r2r) and fft/BatchedR2C.cxx (fftw_plan_many_dft_r2c/c2r).
+# PRIVATE because fftw3.h stays out of the public headers entirely --
+# RealTransform.h carries an opaque pimpl, exactly like Field.h.
+# The imported target from cmake/FindFFTW3.cmake, never an absolute path: a
+# static build carries this into INTERFACE_LINK_LIBRARIES as
+# $<LINK_ONLY:FFTW3::FFTW3>, so the installed export names a target that
+# AlouetteConfig.cmake re-creates with find_dependency(FFTW3) instead of
+# baking the build host's spack view. POCKETFFT builds link nothing: the
+# header is vendored under src/fft/third_party/pocketfft/ and compiled into
+# these two translation units only, with POCKETFFT_NO_MULTITHREADING to match
+# the single-thread-per-rank execution model (OMP_NUM_THREADS=1).
+if(ALOUETTE_WITH_FFTW)
+  target_link_libraries(alouette_core PRIVATE FFTW3::FFTW3)
+  target_include_directories(alouette_core PRIVATE "${FFTW3_INCLUDE_DIR}")
+  target_compile_definitions(alouette_core PRIVATE ALOUETTE_HOST_FFT_FFTW=1)
+else()
+  target_compile_definitions(alouette_core PRIVATE
+    ALOUETTE_HOST_FFT_POCKETFFT=1 POCKETFFT_NO_MULTITHREADING)
+endif()
 
 # Codegen interpreter discovery MUST happen before the JIT defaults below:
 # include(AlouetteCodegen) runs _alouette_require_codegen_sympy() at include
@@ -157,7 +168,6 @@ target_include_directories(alouette_core
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE
     "${PROJECT_SOURCE_DIR}/src"
-    "${FFTW3_INCLUDE_DIR}"
 )
 
 # The M6 composite-voxel module (docs/DESIGN_M6_PIPELINE.md D1): the

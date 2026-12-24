@@ -10,11 +10,17 @@
 
 #include "alouette/fft/HeffteBackend.h"
 #include "../core/MpiComm.h"
-#include "FftwLock.h"
 #include "PencilBoxes.h"
 
 #include <heffte.h>
 #include <mpi.h>
+
+// The planner mutex serializes FFTW plan creation/destruction inside libheffte;
+// it is needed only when heFFTe's CPU backend IS FFTW (Heffte_ENABLE_FFTW from
+// heffte_config.h, already pulled in by HeffteBackend.h above).
+#if defined(Heffte_ENABLE_FFTW)
+#include "FftwLock.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -254,7 +260,9 @@ auto r2cBoxes(int Nx, int Ny, int Nz, void* mpi_comm) {
 std::unique_ptr<pencil_fft_t> makePencilFft(int nx, int ny, int nz,
                                               void* comm) {
   const auto [in, out] = c2cBoxes(nx, ny, nz, comm);
+#if defined(Heffte_ENABLE_FFTW)
   std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
   // Opaque MPI boundary.
   return std::make_unique<pencil_fft_t>(in, out, core::toMpiComm(comm));
 }
@@ -262,7 +270,9 @@ std::unique_ptr<pencil_fft_t> makePencilFft(int nx, int ny, int nz,
 std::unique_ptr<pencil_r2c_fft_t> makePencilR2cFft(int nx, int ny, int nz,
                                                       void* comm) {
   const auto [in, out] = r2cBoxes(nx, ny, nz, comm);
+#if defined(Heffte_ENABLE_FFTW)
   std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
   // Opaque MPI boundary.
   return std::make_unique<pencil_r2c_fft_t>(in, out, 0, core::toMpiComm(comm));
 }
@@ -285,7 +295,9 @@ HeffteBackendC2C::HeffteBackendC2C(int Nx, int Ny, int Nz, void* mpi_comm)
 }
 
 HeffteBackendC2C::~HeffteBackendC2C() noexcept {
+#if defined(Heffte_ENABLE_FFTW)
   std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
   fft_.reset();
 }
 
@@ -347,7 +359,9 @@ HeffteBackendR2C::HeffteBackendR2C(int Nx, int Ny, int Nz, void* mpi_comm)
 }
 
 HeffteBackendR2C::~HeffteBackendR2C() noexcept {
+#if defined(Heffte_ENABLE_FFTW)
   std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
   fft_.reset();
 }
 

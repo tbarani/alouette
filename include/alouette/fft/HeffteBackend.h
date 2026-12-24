@@ -27,13 +27,25 @@ namespace alouette {
 /**
  * \brief The heFFTe backend tag used by this build.
  *
- * Prefer the FFTW backend (it is what the spack env is built with); fall back
- * to whatever heFFTe considers the default CPU backend.
+ * Explicit precedence, verified against the installed heFFTe 2.4.1 headers
+ * (Gate 0 of the FFTW3-removal plan): heFFTe's own
+ * `default_backend<tag::cpu>` silently prefers MKL over FFTW when both are
+ * enabled (heffte_backend_fftw.h guards its specialization with
+ * `#ifndef Heffte_ENABLE_MKL`), so the fallback must NOT delegate to it.
+ *
+ *   * `Heffte_ENABLE_FFTW` -> `heffte::backend::fftw`
+ *   * `Heffte_ENABLE_MKL`  -> refused: MKL is never selected silently; build
+ *     heFFTe `~mkl` (an explicit opt-in would be added here if MKL is ever
+ *     intended)
+ *   * otherwise            -> `heffte::backend::stock`, heFFTe's own
+ *     CPU backend (supports both c2c and r2c plans)
  */
 #if defined(Heffte_ENABLE_FFTW)
 using heffte_backend_t = heffte::backend::fftw;
+#elif defined(Heffte_ENABLE_MKL)
+#error "alouette does not support the heFFTe MKL CPU backend; build heFFTe ~mkl (or add an explicit opt-in here)"
 #else
-using heffte_backend_t = heffte::backend::default_backend<heffte::tag::cpu>::type;
+using heffte_backend_t = heffte::backend::stock;
 #endif
 
 /**

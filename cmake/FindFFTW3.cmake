@@ -53,7 +53,7 @@ if(TARGET Heffte::FFTW)
                       INTERFACE_LINK_LIBRARIES)
   if(_fftw3_heffte_libs)
     foreach(_fftw3_lib ${_fftw3_heffte_libs})
-      if(_fftw3_lib MATCHES "/libfftw3\\.(so|a)$")
+      if(_fftw3_lib MATCHES "/libfftw3\\.(so(\\.[0-9]+)*|a)$")
         list(APPEND _fftw3_expected "${_fftw3_lib}")
         get_filename_component(_fftw3_dir "${_fftw3_lib}" DIRECTORY)
         list(APPEND _fftw3_lib_hints "${_fftw3_dir}")
@@ -101,9 +101,12 @@ find_package_handle_standard_args(FFTW3
   REQUIRED_VARS FFTW3_LIBRARY FFTW3_INCLUDE_DIR
   VERSION_VAR FFTW3_VERSION
   REASON_FAILURE_MESSAGE
-    "The mixed-boundary path (fft/RealTransform.cxx) plans its own \
-real-to-real transforms. Activate the spack env and source envAlouette.sh so \
-CMAKE_PREFIX_PATH carries the .spack-env/view, which provides fftw@3.3.10."
+    "The direct host FFT backend (ALOUETTE_HOST_FFT_BACKEND=FFTW) plans its own \\
+transforms in fft/RealTransform.cxx (real-to-real DCT-II/DST-II lines) and \\
+fft/BatchedR2C.cxx (batched r2c/c2r). Activate the spack env and source \\
+envAlouette.sh so CMAKE_PREFIX_PATH carries the .spack-env/view, which \\
+provides the fftw package, or select ALOUETTE_HOST_FFT_BACKEND=POCKETFFT \\
+(the vendored backend needs no FFTW discovery)."
 )
 
 # Refuse a second libfftw3 in the process: see the header. Checked AFTER the

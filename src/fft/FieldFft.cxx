@@ -10,14 +10,22 @@
 #include "../core/ExecSpace.h"
 #include "../core/FieldAccess.h"
 #include "../core/MpiComm.h"
-#include "FftwLock.h"
 #include "PencilBoxes.h"
 #include "alouette/core/Collective.h"
+#include "alouette/fft/HeffteBackend.h"  // heffte_backend_t (includes <heffte.h>)
 
 #include <heffte.h>
 #include <mpi.h>
 #if defined(OMPI_MAJOR_VERSION)
 #include <mpi-ext.h>
+#endif
+
+// The planner mutex exists only for heFFTe's FFTW backend: plan creation and
+// destruction inside libheffte call FFTW's non-thread-safe planner. The stock
+// and GPU backends need no such serialization. Heffte_ENABLE_FFTW comes from
+// heffte_config.h, pulled in by <heffte.h> above.
+#if defined(Heffte_ENABLE_FFTW)
+#include "FftwLock.h"
 #endif
 
 #include <algorithm>
@@ -82,7 +90,11 @@ struct HeffteTraits;
 
 template <>
 struct HeffteTraits<detail::HostExec> {
-  using Backend = heffte::backend::fftw;
+  // The build-wide CPU backend tag (HeffteBackend.h): fftw when heFFTe was
+  // built with FFTW, stock otherwise. Never hardcode heffte::backend::fftw
+  // here -- with an heFFTe built ~fftw that tag does not exist and the
+  // compile must fail loudly at the tag definition, not here.
+  using Backend = alouette::heffte_backend_t;
   using ComplexPtr = std::complex<double>*;
   using ConstComplexPtr = const std::complex<double>*;
 
@@ -94,7 +106,9 @@ struct HeffteTraits<detail::HostExec> {
                           const detail::HostExec&, const heffte::box3d<int>& real,
                           const heffte::box3d<int>& spectral, MPI_Comm comm,
                           const heffte::plan_options& opts) {
+#if defined(Heffte_ENABLE_FFTW)
     std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
     plan.emplace(real, spectral, 0, comm, opts);
   }
 
@@ -102,7 +116,9 @@ struct HeffteTraits<detail::HostExec> {
                           const detail::HostExec&, const heffte::box3d<int>& real,
                           const heffte::box3d<int>& spectral, MPI_Comm comm,
                           const heffte::plan_options& opts) {
+#if defined(Heffte_ENABLE_FFTW)
     std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
     plan.emplace(real, spectral, comm, opts);
   }
 };
@@ -239,7 +255,9 @@ struct FieldFftImpl final : FieldFft::ImplBase {
 
   ~FieldFftImpl() override {
     if constexpr (!detail::is_device_exec_v<Exec>) {
+#if defined(Heffte_ENABLE_FFTW)
       std::lock_guard<std::mutex> lock(fft::fftwPlannerMutex());
+#endif
       r2c.reset();
       c2c.reset();
     } else {
