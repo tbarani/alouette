@@ -113,6 +113,17 @@ target_link_libraries(alouette_core
     ${CMAKE_DL_LIBS}
 )
 
+# Codegen interpreter discovery MUST happen before the JIT defaults below:
+# include(AlouetteCodegen) runs _alouette_require_codegen_sympy() at include
+# time, and the set_source_files_properties further down bakes
+# ALOUETTE_JIT_PYTHON=\"${ALOUETTE_CODEGEN_PYTHON}\" into PhysicsPluginCache.cxx.
+# The include previously sat with the free-energy section, AFTER that bake, so
+# a fresh configure baked an empty ALOUETTE_JIT_PYTHON and wave1.physics_plugin
+# / wave5.problems_api failed at runtime until the configure was re-run once
+# (warm cache). Measured 2026-12-24 on a fresh build-mgis. Re-includes (tests/)
+# are idempotent: the discovery guards on a global property.
+include(AlouetteCodegen)
+
 # Opt-in cached JIT plugin compilation paths (Wave 1 PhysicsPluginCache).
 set(_alouette_jit_includes "")
 foreach(_jit_tgt Kokkos::kokkos nlohmann_json::nlohmann_json)
@@ -228,7 +239,8 @@ endif()
 
 # Generated free-energy models via the sympy codegen -----------------------
 # Every free_energies/*.json is compiled into alouette_core as a Model.
-include(AlouetteCodegen)
+# (AlouetteCodegen is included earlier, before the JIT defaults bake
+# ALOUETTE_JIT_PYTHON -- see the note at that include.)
 
 file(GLOB ALOUETTE_FREE_ENERGIES CONFIGURE_DEPENDS
      "${PROJECT_SOURCE_DIR}/free_energies/*.json")
