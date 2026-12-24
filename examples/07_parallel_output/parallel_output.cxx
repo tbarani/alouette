@@ -2,69 +2,44 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file parallel_output.cxx
- * \brief Example 07: running under mpirun -- decomposition-safe initial
- *        conditions, collective calls, and the .pvti mosaic.
+ * \brief Example 07: running under mpirun with FieldState, NoiseCoefficient,
+ *        SpectralEvolutionProblem, and VtiPostProcessing (.vti / .pvti).
  * \author Tommaso Barani
  */
 
+#include "alouette/core/Coefficient.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/Output.h"
-#include "alouette/models/Model.h"
-#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/fft/FftBackend.h"
+#include "alouette/problems/PostProcessing.h"
+#include "alouette/problems/SpectralEvolutionProblem.h"
 
 #include "free_energy_spinodal_ch.h"
 #include "support.h"
 
-#include <cmath>
+#include <mpi.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <string>
 
 namespace {
 
-constexpr int kN = 128;      ///< Cells per axis.
-constexpr double kL = 64.0;  ///< Domain [0, 64)^2.
-constexpr double kDt = 0.05; ///< Time step.
+constexpr int kN = 128;          ///< Cells per axis.
+constexpr double kL = 64.0;      ///< Domain [0, 64)^2.
+constexpr double kDt = 0.05;     ///< Time step.
 constexpr long kSnapEvery = 30;  ///< Steps between frames.
-
-/// The IC: a deterministic two-mode wave, no noise, so np = 1 and np = 4 start
-/// from bit-identical states. Both modes are inside the spinodal band of the
-/// declared model (k < sqrt(1/(2 kappa)) = 2 for kappa = 0.125).
-constexpr double kA1 = 0.25;
-constexpr double kA2 = 0.25;
+constexpr unsigned kSeed = 7u;   ///< Deterministic global-index noise seed.
+constexpr double kMean = 0.0;    ///< Zero-mean noise for spinodal separation.
+constexpr double kAmp = 0.05;    ///< Perturbation half-width.
 
 }  // namespace
-
-/**
- * \brief Fill the initial condition from GLOBAL coordinates.
- *
- * This is the rank-safety lesson in five lines: the loops run over the LOCAL
- * extents, while the wave is evaluated at the GLOBAL position (x0 + i) * dx.
- * Drop the offsets and the run becomes np-dependent without any error message.
- *
- * \param s The solver, already constructed.
- */
-void init_wave(alouette::StabilizedSemiImplicit& s) {
-  const alouette::SpectralGrid& g = s.grid();
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
-  alouette::Field<double>& f = s.field(0);
-  const int nx = f.extent(0);
-  const int ny = f.extent(1);
-  for (int j = 0; j < ny; ++j) {
-    for (int i = 0; i < nx; ++i) {
-      const double x = (x0 + i) * g.dx;
-      const double y = (y0 + j) * g.dy;
-      f.host(i, j) = kA1 * std::cos(2.0 * M_PI * x / g.Lx) *
-                         std::cos(2.0 * M_PI * y / g.Ly) +
-                     kA2 * std::cos(4.0 * M_PI * x / g.Lx) *
-                         std::cos(4.0 * M_PI * y / g.Ly);
-    }
-  }
-}
 
 /**
  * \brief Example 07 entry point.
@@ -80,14 +55,16 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    // ---- 1. model ----------------------------------------------------------
-    alouette::generated::FreeEnergy_spinodal_ch model;
+    void* comm = alouette::Runtime::mpi_comm();
 
-    // ---- 2. grid -----------------------------------------------------------
-    alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    // ---- 1. model and global grid ------------------------------------------
+    auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
+    const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
 
-    // ---- 3. solver ---------------------------------------------------------
-    alouette::StabilizedSemiImplicit solver(grid, model, kDt);
+    // ---- 2. decomposition-matched FieldState -------------------------------
+    alouette::FieldState state = alouette_examples::make_periodic_state(
+        grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
+    state.add_field("phi", true);
 
     // Every rank reports its own slab once. This is the ONE place where
     // per-rank output is the point: it makes the decomposition visible.
@@ -96,24 +73,33 @@ int main(int argc, char** argv) {
       int np = 1;
       MPI_Comm_rank(MPI_COMM_WORLD, &rank);
       MPI_Comm_size(MPI_COMM_WORLD, &np);
-      const alouette::Field<double>& f = solver.field(0);
+      const alouette::CoefficientGrid& g = state.geometry();
       std::printf(
           "  rank %d/%d: slab = [%d..%d] x [%d..%d] (local %dx%d)\n", rank,
-          np, solver.local_x0(), solver.local_x0() + f.extent(0) - 1,
-          solver.local_y0(), solver.local_y0() + f.extent(1) - 1, f.extent(0),
-          f.extent(1));
+          np, g.ox0, g.ox0 + g.local_nx - 1, g.oy0, g.oy0 + g.local_ny - 1,
+          g.local_nx, g.local_ny);
     }
 
-    // ---- 4. initial state --------------------------------------------------
-    init_wave(solver);
+    // ---- 3. MPI-invariant initial condition --------------------------------
+    // NoiseCoefficient hashes the GLOBAL index (ox0 + i, oy0 + j, oz0 + k), so
+    // every rank count starts from the exact same physical field.
+    const alouette::NoiseCoefficient ic(kMean, kAmp, kSeed);
+    state.initialize_field("phi", ic, 0.0);
 
-    // ---- 5. output ---------------------------------------------------------
-    alouette::OutputSeries out(out_dir, "parallel",
-                               alouette::output_grid(solver.grid()),
-                               alouette::Runtime::mpi_comm());
-    out.add("phi", solver.field(0));
+    // ---- 4. composable evolution problem -----------------------------------
+    alouette::SpectralEvolutionProblem problem(
+        "spinodal_ch", grid, alouette::ExecutionKind::Host, comm);
+    problem.set_model(model, {"phi"});
+    problem.set_time_integrator(
+        "StabilizedSemiImplicit",
+        alouette::Parameters{{"fft", "r2c"}, {"dt", kDt}});
+    problem.initialize(state);
 
-    const double F0 = solver.lyapunov();  // collective
+    // ---- 5. post-processing (.vti at np = 1, .pvti mosaic at np > 1) -------
+    alouette::VtiPostProcessing vti_pp(
+        out_dir, "parallel", {"phi"}, 1, comm);
+
+    const double F0 = problem.lyapunov();  // collective
     if (alouette_examples::is_rank0()) {
       std::printf("parallel_output: %dx%d, L=%g, dt=%g, steps=%ld\n", kN, kN,
                   kL, kDt, steps);
@@ -121,23 +107,27 @@ int main(int argc, char** argv) {
     }
 
     // ---- 6. time loop ------------------------------------------------------
+    double t = 0.0;
+    int frame_count = 0;
     for (long n = 0; n < steps; ++n) {
-      solver.step();
+      const alouette::SolveReport report = problem.solve(state, t, kDt);
+      t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        out.write(solver.time());  // collective: EVERY rank calls it
+        vti_pp.execute(state, t, kDt, report.metrics);  // collective
+        ++frame_count;
       }
     }
 
     // ---- 7. final report ---------------------------------------------------
-    const double F1 = solver.lyapunov();  // collective
-    const double mean = alouette_examples::global_mean(solver.field(0),
-                                                       solver.grid());
+    const double F1 = problem.lyapunov();  // collective
+    const double mean = alouette_examples::global_mean(state.current("phi"),
+                                                       grid);
+    const std::string pvd = out_dir + "/parallel.pvd";
     if (alouette_examples::is_rank0()) {
       std::printf("  F(%ld) = %.12g  (compare across np: must agree)\n", steps,
                   F1);
       std::printf("  mean phi = %.12g  (conserved)\n", mean);
-      std::printf("  wrote %d frames + %s\n", out.frame_count(),
-                  out.collector_path().c_str());
+      std::printf("  wrote %d frames + %s\n", frame_count, pvd.c_str());
       std::printf("  verify with:  ./scripts/verify_vti.sh %s\n",
                   out_dir.c_str());
     }

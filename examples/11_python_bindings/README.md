@@ -1,120 +1,74 @@
-# 11: The Python binding (a guided tour)
+# 11: The Python binding (modern composable API tour)
 
-**Teaches:** the whole Python surface a driver needs: `init`, the model
-registry, `Grid`/`Model`/`Solver`, `set_field`, stepping, `lyapunov`,
-`gather`, an `OutputSeries` carrying a model-derived `mu`, and the strict
-`finalize`. This is the **Python-style anchor**: every C++ example (01–10) has
-a Python mirror in its own directory, and each of the mirrors is a variation
-of this script.
+**Teaches:** the MFEM/MGIS-style composable Python surface:
+`with alouette.session():`, `Parameters`, `Grid`, `FieldState.periodic`,
+`NoiseCoefficient` / `ConstantCoefficient`, `SpectralEvolutionProblem`,
+`HomogenizationProblem`, `VtiPostProcessing`, `CsvDiagnosticsPostProcessing`,
+and pointwise derived-field recovery (`mu`) on `gp_fixture`.
 
 ## What it shows
 
-`run.py` is deliberately short and every line is commented, because it doubles
-as the reference for the binding's conventions. The tour, in order:
+`run.py` walks through the full composable workflow in order:
 
-1. `alouette.init()`: MPI + backend up (idempotent, no argv);
-2. `model_names()`, one name per JSON in `free_energies/`;
-3. `Grid` (the global box) → `Model(name)` → `Solver(grid, model, dt)`;
-4. `set_field` with a global IC array;
-5. `step()` a few times;
-6. `lyapunov()` and `gather()`: collectives; a rank-0 print around the
-   *use* of `gather`'s return value;
-7. an `OutputSeries` with `add_derived("mu", model)`, and a final
-   `alouette.finalize()`.
-
-The model is `gp_fixture` (KKS/Plapp, example 03): fields `(phi, c)`, with
-`mu` **recovered** from them, so it is not a field, and only `add_derived`
-can put it in a frame. Started from `phi = 0.5 + noise`, `c = 0.45` (the
-middle of the two-phase window), 20 steps of `dt = 0.05`.
+1. `with alouette.session():` manages `init()`, garbage collection, and strict
+   `finalize()`. All live handles stay inside `_run_body(steps)` so they are
+   released before `finalize()` runs.
+2. `alouette.registered_physics_names()` lists built-in and dynamically
+   registered physics models.
+3. `alouette.Grid` + `alouette.Parameters` configure domain and solver options
+   (`fft="r2c"`, `dt`, `max_iter`, `eta_tol`).
+4. `alouette.FieldState.periodic(grid, fft="r2c", device="host")` allocates a
+   decomposition-matched two-state storage slab; `initialize_field` evaluates
+   `NoiseCoefficient` and `ConstantCoefficient` deterministically from global
+   indices.
+5. `SpectralEvolutionProblem` integrates `gp_fixture` (`phi`, `c`) while
+   `HomogenizationProblem(HomogenizationKind.Thermal)` evaluates effective
+   conductivity using `ScalarMap.HInterpolation`.
+6. `VtiPostProcessing` writes `.vti`/`.pvti` snapshots + `tour.pvd`, and
+   `CsvDiagnosticsPostProcessing` logs global mass/min/max diagnostics and
+   metrics to `diagnostics.csv`.
+7. `gp_model.derived_field("mu", mu_solver)` demonstrates pointwise chemical
+   potential recovery on `gp_fixture` via the classic `alouette.Solver`
+   wrapper (which accepts `Model.derived_field`).
 
 ## The SPMD rule
 
-One interpreter per MPI rank. **Every rank runs the SAME calls**; a collective
-(`step()`, `lyapunov()`, `write()`, `gather()`, `save_checkpoint()`) called by
-a subset of ranks **deadlocks**, and no binding can detect that. Branch only
-around the USE of a return value:
+One interpreter per MPI rank. **Every rank runs the same calls**; collective
+operations (`solve()`, `lyapunov()`, `VtiPostProcessing.execute()`,
+`CsvDiagnosticsPostProcessing.execute()`) must never sit inside a rank-0
+branch. Branch only around printing or inspecting rank-local output.
 
-```python
-phi_global = solver.gather(0)     # every rank calls this
-if alouette.rank() == 0:          # the branch is around the print,
-    print(phi_global.shape)       # not around the gathered call
-```
-
-## The transfer layer, one line each
+## Key `FieldState` transfer methods
 
 | call | direction | shape |
 |---|---|---|
-| `solver.field(a)` | this rank's slab → numpy, **live zero-copy** (writing it changes the solver state) | this rank's `(nz, ny, nx)` slab |
-| `solver.set_field(a, u)` | numpy → every rank's slab | GLOBAL `(Nz, Ny, Nx)`, the SAME array on every rank |
-| `solver.gather(a)` | every rank → rank 0 | GLOBAL `(Nz, Ny, Nx)` on rank 0, `None` elsewhere |
-
-`set_field(a, gather(a))` round-trips. At np = 1 the slab *is* the global
-array; at np > 1 it is not; that is the whole difference, and it is why the
-IC above is built from the `Grid`, not from a field view.
-
-## Requirements
-
-The module is built against the **spack-env Python** (the system Python will
-not import it), and `PYTHONPATH` must point at the build:
-
-```bash
-source /tmp/alouette_env.sh          # see AGENTS.md, "Build / test"
-export PYTHONPATH=$PWD/build/python
-```
+| `state.field_snapshot(name)` | this rank's slab → owned numpy copy | local `(nz, ny, nx)` |
+| `state.set_field_local(name, arr)` | numpy → this rank's slab | local `(nz, ny, nx)` |
+| `state.set_field_global(name, arr)` | global numpy → this rank's slab slice | global `(Nz, Ny, Nx)` |
+| `state.initialize_field(name, coeff)` | `Coefficient` evaluated on global coords | matches slab automatically |
 
 ## Run it
 
 ```bash
-OMP_NUM_THREADS=1 python examples/11_python_bindings/run.py
+source ./envAlouette.sh build
+OMP_NUM_THREADS=1 python3 examples/11_python_bindings/run.py
 
-# the same tour on 4 ranks (OMP_NUM_THREADS=1 is NOT optional: Kokkos'
-# OpenMP backend otherwise starts one thread per core in EVERY rank)
+# Multi-rank (OMP_NUM_THREADS=1 keeps Kokkos OpenMP from oversubscribing)
 OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
-    python examples/11_python_bindings/run.py
+    python3 examples/11_python_bindings/run.py
 ```
 
-`argv[1]` is a step-count override (default 20). Output lands in
-`out_python_bindings/`, one `.pvd`, `.vti` frames at np = 1 and a `.pvti`
-mosaic at np > 1; the writer chooses, nothing in the script branches on `np`.
-
-## Expected output
-
-Measured (np = 1; the Kokkos `OMP_PROC_BIND` advisory at startup is harmless
-and stripped):
-
-```
-python_bindings: 1 rank(s); 16 models in the registry
-  e.g. double_well_ch, gp_fixture, gp_fixture_dref, gp_fixture_l0, ...
-  t = 1.000
-  F = 4.243701515  (collective: same value on every rank)
-  gathered phi: shape (1, 64, 64) on rank 0, mean 0.499949
-  derived mu: local slab (1, 64, 64), mean 0.100028
-  wrote 2 frames + out_python_bindings/tour.pvd
-  open in ParaView:  paraview out_python_bindings/tour.pvd
-```
-
-At np = 4 the `gather` line still prints `(1, 64, 64)` on rank 0, the global
-box, while `solver.field(0)` on each rank is a `(1, 16, 64)` pencil (the y
-axis is split here); the model's `mu` mean settles near its common-tangent
-value `mu_eq = 0.1`, and the collective `F` prints the identical value.
-
-## What to change
-
-* **A different model**: any name from `model_names()`; the derived probe
-  (`"mu"`, `"c"`, `"T"`, `"alpha"`) tells you which extras a frame can carry.
-* **A different scheme**: `Solver(..., scheme="abm")` selects
-  `AdamsBashforthMoulton` instead of the default stabilized scheme.
-* **Restart instead of an IC**: `save_checkpoint(path)` /
-  `load_checkpoint(path)` replace steps 4–5 (see example 06).
-* **Anything the C++ examples do**: every C++ example (01–10) has a Python
-  mirror in its own directory, one workflow each.
+`argv[1]` overrides the step count (default `20`). Output lands in
+`out_python_bindings/` (`tour.pvd`, `.vti`/`.pvti` frames, and
+`diagnostics.csv`).
 
 ## Go deeper
 
-* `examples/01_*/` … `10_*/`, the per-example mirrors, including the
-  `mpirun` workflow (07), the 3D run (08) and the data-driven run (09).
-* `tests/python/serial_equivalence.py`, the check that pins the binding to the
-  C++ solver **bit-for-bit** on `spinodal_ch` and `gp_fixture`; the module adds
-  no arithmetic, only transfers.
-* The mirror task and its constraints (rank-safe, print-don't-assert, stdlib +
-  numpy), enforced by `tests/python/examples_smoke.py`.
+* [`examples/16_composable_multiphysics/`](../16_composable_multiphysics/README.md),
+  staggered coupling, `alouette run <config.json>`, and out-of-tree plugins.
+* `examples/09_data_driven_run/`, JSON-driven runs using `FieldState.periodic`
+  and `SpectralEvolutionProblem`.
+* `examples/12_thermal_cell/`, steady thermal homogenization (`ThermalCell` and
+  `HomogenizationProblem`).
+* `tests/python/examples_smoke.py`, the smoke check that runs every
+  `examples/*/*.py` with `argv[1] = "5"`.

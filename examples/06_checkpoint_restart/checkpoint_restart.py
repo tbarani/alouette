@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file checkpoint_restart.py
-# \brief Example 06 (Python mirror): checkpoint and restart -- stop a run and
-#       continue the SAME trajectory.
+# \brief Example 06 (Python mirror): FieldState HDF5 checkpoint and restart
+#       with SpectralEvolutionProblem and save_field_state_h5 / load_field_state_h5.
 # \author Tommaso Barani
 
 import os
@@ -18,6 +18,7 @@ N = 64                    # cells per axis
 L = 32.0                  # domain [0, 32)^2
 DT = 0.05                 # time step
 SEED = 11                 # IC seed: the SAME for both runs
+MEAN = 0.0                # IC mean
 AMPLITUDE = 0.05          # IC noise amplitude around mean 0
 DEFAULT_STEPS = 400
 
@@ -25,111 +26,156 @@ OUT_DIR = "out_checkpoint"
 CKPT_NAME = "state.h5"
 
 
-def initial_field():
-    """phi = 0 + noise(0.05): the same GLOBAL array on every rank.
+def _allreduce_scalar(value, op_name):
+    """Reduce a scalar across MPI_COMM_WORLD when running on multiple ranks.
 
-    The seeded generator builds the whole (1, N, N) array once, identically
-    on every rank; `set_field` scatters each rank's slab. A generator walked
-    over the local slab would make the IC -- and therefore the run -- depend
-    on np (the `support.h::fill_noise` trap, in numpy form).
+    \\param value Local scalar value.
+    \\param op_name Reduction operation ('sum', 'min', or 'max').
+    \\return Globally reduced float value.
     """
-    rng = np.random.default_rng(SEED)
-    return (AMPLITUDE * rng.uniform(-1.0, 1.0, (N, N)))[None, :, :]
+    if alouette.size() == 1:
+        return float(value)
+    from mpi4py import MPI  # imported only after alouette.init()
+
+    op = {"sum": MPI.SUM, "min": MPI.MIN, "max": MPI.MAX}[op_name]
+    return float(MPI.COMM_WORLD.allreduce(float(value), op=op))
 
 
-def first_half(grid, model, phi0, half, ckpt, rank):
-    """Run `half` steps in its own scope, then checkpoint.
+def _make_problem(name, grid, model, int_params):
+    """Construct and configure a SpectralEvolutionProblem for spinodal CH.
 
-    The solver is a LOCAL of this function. When it returns, the solver is
-    destroyed and the state exists only in the file -- the C++ example's
-    closing brace, in Python. `save_checkpoint` is COLLECTIVE: every rank
-    must call it, idle ranks included.
+    \\param name Problem identifier string.
+    \\param grid Global spectral grid.
+    \\param model Model instance to evolve.
+    \\param int_params Time-integrator Parameters.
+    \\return Configured SpectralEvolutionProblem instance.
     """
-    solver = alouette.Solver(grid, model, dt=DT)
-    solver.set_field(0, phi0)
+    problem = alouette.SpectralEvolutionProblem(name, grid)
+    problem.set_model(model, ["phi"])
+    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    return problem
+
+
+def _first_half(grid, model, ic, int_params, half, ckpt, rank):
+    """Run `half` steps in its own scope, save FieldState HDF5, then destroy.
+
+    All objects are locals of this function, so after return the state exists
+    only in the HDF5 file.
+
+    \\param grid Global spectral grid.
+    \\param model Model instance to evolve.
+    \\param ic Initial-condition Coefficient.
+    \\param int_params Time-integrator Parameters.
+    \\param half Number of steps before checkpointing.
+    \\param ckpt Destination HDF5 checkpoint path.
+    \\param rank MPI rank of this process.
+    """
+    state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    state.add_field("phi", with_history=True)
+    state.initialize_field("phi", ic, 0.0)
+
+    problem = _make_problem("spinodal_ch_b", grid, model, int_params)
+    problem.initialize(state)
+
+    t = 0.0
+    last_metrics = alouette.Parameters()
     for _ in range(half):
-        solver.step()
-    solver.save_checkpoint(ckpt)
+        report = problem.solve(state, t, DT)
+        last_metrics = report.metrics
+        t += DT
+
+    # COLLECTIVE: every rank must call save_field_state_h5.
+    alouette.save_field_state_h5(ckpt, state, t, DT, last_metrics)
     if rank == 0:
-        print(f"checkpoint_restart: saved {ckpt} at t={solver.time():g} "
-              f"({half} steps)")
+        print(f"checkpoint_restart: saved {ckpt} at t={t:g} ({half} steps)")
 
 
-def run(steps):
-    """Drive the whole example. All objects die before `finalize()`."""
+def _run_body(steps):
+    """Drive run A, checkpoint/restart run B, and compare inside a session.
+
+    \\param steps Total number of time steps to run.
+    """
     rank = alouette.rank()
     half = steps // 2
-    # The checkpoint writer needs its directory to exist (unlike the output
-    # series, which creates its own). Every rank calls makedirs; exist_ok
-    # absorbs the race.
-    os.makedirs(OUT_DIR, exist_ok=True)
     ckpt = os.path.join(OUT_DIR, CKPT_NAME)
 
-    # ---- 1. model ----------------------------------------------------------
+    # ---- 1. model, grid, and initial-condition coefficient -----------------
     model = alouette.Model("spinodal_ch")
-
-    # ---- 2. grid -----------------------------------------------------------
     grid = alouette.Grid(nx=N, ny=N, lx=L, ly=L)
+    ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
+    int_params = alouette.Parameters()
+    int_params.set_str("fft", "r2c")
+    int_params.set_double("dt", DT)
 
-    # One IC array, used by BOTH runs: the same seed, the same starting state.
-    phi0 = initial_field()
+    # ---- 2. run A: the uninterrupted reference trajectory ------------------
+    state_a = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    state_a.add_field("phi", with_history=True)
+    state_a.initialize_field("phi", ic, 0.0)
 
-    # ---- 3. run A: the uninterrupted reference trajectory ------------------
-    run_a = alouette.Solver(grid, model, dt=DT)
-    run_a.set_field(0, phi0)
+    run_a = _make_problem("spinodal_ch_a", grid, model, int_params)
+    run_a.initialize(state_a)
+    t_a = 0.0
     for _ in range(steps):
-        run_a.step()
+        run_a.solve(state_a, t_a, DT)
+        t_a += DT
 
-    # ---- 4..6. run B: stop, checkpoint, restart ----------------------------
-    first_half(grid, model, phi0, half, ckpt, rank)
+    # ---- 3. run B (first half): stop, checkpoint, destroy ------------------
+    _first_half(grid, model, ic, int_params, half, ckpt, rank)
     if rank == 0:
-        print("  first-half solver destroyed: the state exists only in the "
-              "file")
-    run_b = alouette.Solver(grid, model, dt=DT)
-    # NOT initialised afterwards: the checkpoint IS the initial condition.
-    run_b.load_checkpoint(ckpt)
-    for _ in range(steps - half):
-        run_b.step()
+        print("  first-half FieldState and problem destroyed: the state "
+              "exists only in the file")
 
-    # ---- 7. final report ---------------------------------------------------
-    # Both solvers live on the same decomposition, so the comparison is one
-    # gather per solver (COLLECTIVE; rank 0 gets the global arrays) followed
-    # by an elementwise numpy pass on rank 0.
-    ua = run_a.gather(0)
-    ub = run_b.gather(0)
+    # ---- 4. run B (second half): load FieldState from HDF5 and continue ----
+    state_b = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    state_b.add_field("phi", with_history=True)
+    # NOT initialized from `ic`: the checkpoint IS the initial condition.
+    info = alouette.load_field_state_h5(ckpt, state_b)
+
+    run_b = _make_problem("spinodal_ch_b", grid, model, int_params)
+    run_b.initialize(state_b)
+    t_b = info.time
+    for _ in range(steps - half):
+        run_b.solve(state_b, t_b, info.dt)
+        t_b += info.dt
+
+    # ---- 5. final report ---------------------------------------------------
+    ua = state_a.field_snapshot("phi")
+    ub = state_b.field_snapshot("phi")
+    local_max = float(np.max(np.abs(ua - ub))) if ua.size > 0 else 0.0
+    max_diff = _allreduce_scalar(local_max, "max")
     fa = run_a.lyapunov()  # COLLECTIVE
     fb = run_b.lyapunov()  # COLLECTIVE
     if rank == 0:
-        max_diff = float(np.max(np.abs(ua - ub)))
         verdict = ("bit-for-bit identical" if max_diff == 0.0
                    else "DIFFERENT (the restart is not exact!)")
-        print(f"  t: uninterrupted {run_a.time():.17g}  "
-              f"restarted {run_b.time():.17g}")
+        print(f"  t: uninterrupted {t_a:.17g}  restarted {t_b:.17g}")
         print(f"  F: uninterrupted {fa:.17g}  restarted {fb:.17g}")
         print(f"  max |phi_A - phi_B| = {max_diff:.3g}  -> {verdict}")
         print(f"  inspect the file:  h5dump -H {ckpt}")
 
 
-def main(argv):
-    """Parse argv, run, and finalize exactly once."""
-    steps = int(argv[1]) if len(argv) > 1 else DEFAULT_STEPS
+def run(steps):
+    """Run Example 06 inside a managed alouette session.
 
-    alouette.init()
-    rc = 0
-    error = None
+    \\param steps Total number of time steps to run.
+    """
+    with alouette.session():
+        _run_body(steps)
+
+
+def main(argv):
+    """Parse argv and run Example 06.
+
+    \\param argv Full argument vector (argv[1] = optional step count).
+    \\return Process exit code (0 on success, 1 on failure).
+    """
+    steps = int(argv[1]) if len(argv) > 1 else DEFAULT_STEPS
     try:
         run(steps)
     except Exception as exc:  # noqa: BLE001 -- mirror the C++ catch-all
-        error = str(exc)
-        rc = 1
-    # Outside the handler on purpose: the exception (and the traceback that
-    # would keep run()'s frame, and any solver it still held, alive) is
-    # released when `exc` goes out of scope, so the strict finalize() below
-    # sees no live Solver/OutputSeries.
-    if error is not None:
-        sys.stderr.write(f"checkpoint_restart: {error}\n")
-    alouette.finalize()
-    return rc
+        sys.stderr.write(f"checkpoint_restart: {exc}\n")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

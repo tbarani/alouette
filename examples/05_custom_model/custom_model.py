@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file custom_model.py
-# \brief Example 05 (Python mirror): the closest Python route to "writing your
-#       own model" -- a JSON declaration, code-generated, run by name.
+# \brief Example 05 (Python mirror): JSON-declared model running on the
+#       composable FieldState + SpectralEvolutionProblem + VtiPostProcessing API.
 # \author Tommaso Barani
 
 import json
@@ -41,11 +41,10 @@ def analytic_reference(kappa, M):
 
         sigma(k) = -M k^2 (f'' + kappa k^2),
 
-    fastest at k*^2 = -f'' / (2 kappa). Derived from the parameters, not from
-    the model -- a reference that shares an implementation with the thing it
-    checks is not a reference (the C++ example's own rule). The hand
-    transcription of f'' is the weak link; see the module docstring.
+    fastest at k*^2 = -f'' / (2 kappa).
 
+    \\param kappa Gradient energy coefficient.
+    \\param M Mobility coefficient.
     \\return (f'', lambda*, sigma*) with lambda* = 2 pi / k*.
     """
     fpp = 3.0 * (0.5 ** 2) - 1.0
@@ -53,8 +52,48 @@ def analytic_reference(kappa, M):
     return fpp, 2.0 * np.pi / k_star, M * fpp * fpp / (4.0 * kappa)
 
 
-def run(steps):
-    """Drive the whole example. All objects die before `finalize()`."""
+def _allreduce_scalar(value, op_name):
+    """Reduce a scalar across MPI_COMM_WORLD when running on multiple ranks.
+
+    \\param value Local scalar value.
+    \\param op_name Reduction operation ('sum', 'min', or 'max').
+    \\return Globally reduced float value.
+    """
+    if alouette.size() == 1:
+        return float(value)
+    from mpi4py import MPI  # imported only after alouette.init()
+
+    op = {"sum": MPI.SUM, "min": MPI.MIN, "max": MPI.MAX}[op_name]
+    return float(MPI.COMM_WORLD.allreduce(float(value), op=op))
+
+
+def _global_mean(snap, grid):
+    """Compute the global mean over all grid cells from a local slab.
+
+    \\param snap Local (Nz, Ny, Nx) slab snapshot.
+    \\param grid Global spectral grid.
+    \\return Global mean value across all ranks.
+    """
+    cells = float(grid.nx * grid.ny * grid.nz)
+    return _allreduce_scalar(float(np.sum(snap)), "sum") / cells
+
+
+def _global_min_max(snap):
+    """Compute the global min and max over all grid cells from a local slab.
+
+    \\param snap Local (Nz, Ny, Nx) slab snapshot.
+    \\return Tuple (global_min, global_max).
+    """
+    lmin = float(np.min(snap)) if snap.size > 0 else float("inf")
+    lmax = float(np.max(snap)) if snap.size > 0 else float("-inf")
+    return _allreduce_scalar(lmin, "min"), _allreduce_scalar(lmax, "max")
+
+
+def _run_body(steps):
+    """Drive the composable workflow so all handles die before finalize().
+
+    \\param steps Number of time steps to execute.
+    """
     rank = alouette.rank()
 
     # The declaration is the source of truth: name and parameters come from
@@ -72,8 +111,6 @@ def run(steps):
               f"{len(alouette.model_names())} declared models")
         # The C++ example's model is hand-written and therefore NOT in the
         # registry; its name is refused with the list of names that exist.
-        # Print the refusal rather than hiding it: this is the C++/Python
-        # boundary, and asking is not an error.
         try:
             alouette.Model("regular_solution_ch")
         except ValueError as exc:
@@ -81,55 +118,42 @@ def run(steps):
             print(f"  the example's name: {exc}")
     model = alouette.Model(name)
 
-    # ---- 2. grid -----------------------------------------------------------
+    # ---- 2. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=N, ny=N, lx=L, ly=L)
+    state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    state.add_field("phi", with_history=True)
 
-    # ---- 3. solver ---------------------------------------------------------
-    solver = alouette.Solver(grid, model, dt=DT)
+    # ---- 3. initial state via global-index NoiseCoefficient ----------------
+    ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
+    state.initialize_field("phi", ic, 0.0)
+    mean0 = _global_mean(state.field_snapshot("phi"), grid)
 
-    # ---- 4. initial state --------------------------------------------------
-    # phi = 1/2 + small noise. The seeded generator builds the WHOLE (1, N, N)
-    # array once, identically on every rank; `set_field` scatters each rank's
-    # slab. A generator walked over the local slab would make the run depend
-    # on np (the `support.h::fill_noise` trap, in numpy form).
-    rng = np.random.default_rng(SEED)
-    phi0 = MEAN + AMPLITUDE * rng.uniform(-1.0, 1.0, (N, N))
-    mean0 = float(phi0.mean())  # the array is global, so its mean is too
-    solver.set_field(0, phi0[None, :, :])
+    # ---- 4. composable evolution problem -----------------------------------
+    problem = alouette.SpectralEvolutionProblem("custom_model", grid)
+    problem.set_model(model, ["phi"])
+    int_params = alouette.Parameters()
+    int_params.set_str("fft", "r2c")
+    int_params.set_double("dt", DT)
+    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    problem.initialize(state)
 
-    # ---- 5. output ---------------------------------------------------------
-    out = alouette.OutputSeries(OUT_DIR, LABEL, solver)
-    out.add("phi", 0)
-    # In the C++ example `mu` comes from the MODEL. Ask this one whether it
-    # has it: generated CAHN-HILLIARD models expose NO derived fields (only
-    # grand-potential ones emit `mu`), so the frames carry `phi` alone and the
-    # header says why. Asking is not an error -- `derived_field` raises
-    # ValueError when the model does not answer to the name (the C++
-    # "return false" contract, surfaced as an exception in Python).
-    try:
-        model.derived_field("mu", solver)
-    except ValueError:
-        has_mu = False
-    else:
-        has_mu = True
-        out.add_derived("mu", model)
+    # ---- 5. post-processing ------------------------------------------------
+    # Generated Cahn-Hilliard models expose no derived 'mu' field (only
+    # grand-potential models do -- see example 03), so the frames carry 'phi'.
+    vti_pp = alouette.VtiPostProcessing(OUT_DIR, LABEL, ["phi"], every=1)
 
     # The analytic reference values, derived from the declaration's parameters.
     fpp, lam_star, sigma_star = analytic_reference(kappa, M)
-    F0 = solver.lyapunov()  # COLLECTIVE: every rank must call it.
+    F0 = problem.lyapunov()  # COLLECTIVE: every rank must call it.
     if rank == 0:
         print(f"custom_model: {N}x{N}, L={L:g}, dt={DT:g}, steps={steps}")
         print(f"  model '{model.name()}': n_fields={model.n_fields()} "
               f"({model.n_nonconserved()} non-conserved + "
               f"{model.n_conserved()} conserved)")
-        if has_mu:
-            print("  derived 'mu': provided by the model, written to the "
-                  "frames")
-        else:
-            print("  derived 'mu': NOT provided by a generated CH model (the")
-            print("    C++ example's is hand-written); the frames carry phi. "
-                  "Grand-potential")
-            print("    models do emit 'mu' -- see example 03.")
+        print("  derived 'mu': NOT provided by a generated CH model (the")
+        print("    C++ example's is hand-written); the frames carry phi. "
+              "Grand-potential")
+        print("    models do emit 'mu' -- see example 03.")
         print(f"  kappa={kappa:g}  M={M:g}  S={S:g}   "
               f"(from {DECLARATION.name})")
         if fpp < 0.0 and kappa > 0.0:
@@ -143,49 +167,54 @@ def run(steps):
         print(f"  F(0) = {F0:.10g}")
 
     # ---- 6. time loop ------------------------------------------------------
+    t = 0.0
+    frame_count = 0
     for n in range(1, steps + 1):
-        solver.step()
+        report = problem.solve(state, t, DT)
+        t += DT
         if n % SNAP_EVERY == 0:
-            F_now = solver.lyapunov()   # COLLECTIVE
-            phi_g = solver.gather(0)    # COLLECTIVE; global array on rank 0
-            out.write(solver.time())    # COLLECTIVE, outside the rank guard
+            F_now = report.metrics.get_double("lyapunov")
+            pmin, pmax = _global_min_max(state.field_snapshot("phi"))
+            vti_pp.execute(state, t, DT, report.metrics)  # COLLECTIVE
+            frame_count += 1
             if rank == 0:
-                dev = float(np.max(np.abs(phi_g - MEAN)))
-                print(f"  t={solver.time():7.3f}  F={F_now:.10g}  "
-                      f"max|phi-1/2|={dev:.4f}")
+                dev = max(abs(pmax - MEAN), abs(MEAN - pmin))
+                print(f"  t={t:7.3f}  F={F_now:.10g}  max|phi-1/2|={dev:.4f}")
 
     # ---- 7. final report ---------------------------------------------------
-    F1 = solver.lyapunov()
-    phi_g = solver.gather(0)
+    F1 = problem.lyapunov()  # COLLECTIVE
+    mean1 = _global_mean(state.field_snapshot("phi"), grid)
+    pvd = f"{OUT_DIR}/{LABEL}.pvd"
     if rank == 0:
-        mean1 = float(phi_g.mean())
         print(f"  F({steps}) = {F1:.10g}")
         print(f"  mean phi = {mean1:.12g}  (drift {mean1 - mean0:.3g} vs "
               f"t=0; conserved)")
-        print(f"  wrote {out.frame_count()} frames + {out.collector_path()}")
-        print(f"  open in ParaView:  paraview {out.collector_path()}")
+        print(f"  wrote {frame_count} frames + {pvd}")
+        print(f"  open in ParaView:  paraview {pvd}")
+
+
+def run(steps):
+    """Run Example 05 inside a managed alouette session.
+
+    \\param steps Number of time steps to execute.
+    """
+    with alouette.session():
+        _run_body(steps)
 
 
 def main(argv):
-    """Parse argv, run, and finalize exactly once."""
-    steps = int(argv[1]) if len(argv) > 1 else DEFAULT_STEPS
+    """Parse argv and run Example 05.
 
-    alouette.init()
-    rc = 0
-    error = None
+    \\param argv Full argument vector (argv[1] = optional step count).
+    \\return Process exit code (0 on success, 1 on failure).
+    """
+    steps = int(argv[1]) if len(argv) > 1 else DEFAULT_STEPS
     try:
         run(steps)
     except Exception as exc:  # noqa: BLE001 -- mirror the C++ catch-all
-        error = str(exc)
-        rc = 1
-    # Outside the handler on purpose: the exception (and the traceback that
-    # would keep run()'s frame, and any solver it still held, alive) is
-    # released when `exc` goes out of scope, so the strict finalize() below
-    # sees no live Solver/OutputSeries.
-    if error is not None:
-        sys.stderr.write(f"custom_model: {error}\n")
-    alouette.finalize()
-    return rc
+        sys.stderr.write(f"custom_model: {exc}\n")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

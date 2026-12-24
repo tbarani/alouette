@@ -1,8 +1,9 @@
 # 03: Grand potential (KKS/Plapp) two-phase model
 
-**Teaches:** a model whose most interesting quantity is **not a field**, the
-chemical potential is recovered pointwise, and goes into the frames as a derived
-array; and why the mean composition is physics.
+**Teaches:** a model whose most interesting quantity (`mu`) is **not an evolved
+field**, storing derived quantities without history in `FieldState` while
+`SpectralEvolutionProblem::writes()` stays `{"phi", "c"}`, and why the mean
+composition is physics.
 
 ## The physics
 
@@ -21,7 +22,7 @@ interpolation $\chi(\phi) = h\chi_\alpha + (1-h)\chi_\beta$ is invisible.
 The fields are $(\phi, c)$: the order parameter and the **conserved
 composition**. The chemical potential is recovered from them, pointwise,
 
-$$\mu(\phi,c) = \frac{c - c_{\rm eq}(\phi)}{\chi(\phi)},
+$$\mu(\phi,c) = \mu_{\rm eq} + \frac{c - c_{\rm eq}(\phi)}{\chi(\phi)},
 \qquad c_{\rm eq} = h_a c_\alpha^{\rm eq} + h_b c_\beta^{\rm eq},
 \qquad \chi = h_a \chi_\alpha + h_b \chi_\beta ,$$
 
@@ -51,23 +52,26 @@ $$c_\alpha = 0.70, \qquad c_\beta = 0.20,$$
 so the **two-phase window is $0.20 < c < 0.70$**. This example starts at
 $c = 0.45$, the middle of the window (equal phase fractions). Starting at
 $c = 0.75$ instead, *outside* the window, makes the whole domain the $\alpha$
-phase: the run converges, $F$ stops moving, and nothing is simulated. The initial
-condition belongs with the physics, which is why declarations can carry an
-`initial_condition` block (see `free_energies/kks_two_phase.json`).
+phase: the run converges, $F$ stops moving, and nothing is simulated.
 
-## The seven steps in `grand_potential.cxx`
+## The workflow in `grand_potential.cxx`
 
-1. **model**: `FreeEnergy_gp_fixture`; field layout `0 = phi`, `1 = c`.
-2. **grid**: `128²` on `[0, 8)²`; the interface width $\sqrt{2\kappa/W} = 0.2$
-   is 3.2 cells, and the box spans 40 widths.
-3. **solver**: `StabilizedSemiImplicit`, $\Delta t = 0.05$.
-4. **initial state**: $\phi = 0.5 + \text{noise}(0.05)$, $c = 0.45$ uniform.
-5. **output**: `phi` and `c` as fields; **`mu` via
-   `add_derived("mu", model, us)`**: the model-aware form, which refuses a name
-   it does not provide instead of writing an empty array for the whole run.
-6. **time loop**: 1000 steps, a frame every 50; the progress line prints the
-   mean $c$ (conserved) and the mean $\mu$.
-7. **final report**: $F$, the mean-$c$ drift, the frame count.
+1. **grid & state**: `SpectralGrid2D(128, 128, 8, 8)` with
+   `alouette_examples::make_periodic_state(...)`. Register `"phi"` and `"c"`
+   with history, and `"mu"` with `with_history = false`.
+2. **initial state**: `NoiseCoefficient(0.5, 0.05, 31u)` for `"phi"`, and
+   `ConstantCoefficient(0.45)` for `"c"`.
+3. **model & problem**: `FreeEnergy_gp_fixture` bound to
+   `SpectralEvolutionProblem("gp_fixture", grid, ...)` with
+   `set_model(model, {"phi", "c"})` — verified so `problem.writes()` only
+   contains `{"phi", "c"}` and never overwrites `"mu"`.
+4. **post-processing**: `VtiPostProcessing` writes `{"phi", "c", "mu"}`
+   (`every = 1`). Before each write, `model->derived_field("mu", ...)` refreshes
+   `state.current("mu")`.
+5. **explicit time loop**: 1000 steps of $\Delta t = 0.05$, calling
+   `problem.solve(state, t, kDt)` and `state.update()`, with a snapshot every 50
+   steps.
+6. **final report**: $F$, the mean-$c$ drift, and the `.pvd` path.
 
 ## Run it
 
@@ -81,7 +85,7 @@ Measured (`... out_grand_potential 1000`):
 
 ```
   F: 7.772 -> 4.205   (decreased, monotone at frame resolution)
-  mean c = 0.45 at every frame   (drift 1.2e-13 over the run)
+  mean c = 0.45 at every frame   (drift ~ 1e-13 over the run)
   mean mu ~ 0.100-0.111, i.e. near the common-tangent value mu* = 0.1
 ```
 
@@ -92,16 +96,17 @@ shows $\mu$ jumping across the interface at equilibrium, the coupling is wrong.
 
 ## Python mirror
 
-`grand_potential.py` reproduces this example through the Python binding:
-same fixture, grid, dt, initial state and diagnostics, with `mu` in the
-frames via the model-aware `out.add_derived("mu", model)` (`argv[1]`
-overrides the step count). It needs the spack-env Python and is rank-safe
-as written, so `mpirun` works on it too. Run from the repository root so
-`out_grand_potential/` lands there:
+`grand_potential.py` runs the same composable workflow inside
+`with alouette.session():`, using `FieldState.periodic`, `NoiseCoefficient`,
+`ConstantCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
+(`argv[1]` overrides the step count). Because Python's `Model.derived_field()`
+currently accepts only the legacy `Solver`, `_refresh_mu(state)` transcribes
+the `gp_fixture.json` recovery formula onto each rank's local slab before
+`VtiPostProcessing` writes. Run from the repository root with the spack-env
+Python:
 
 ```bash
-source /tmp/alouette_env.sh                      # see AGENTS.md "Build / test"
-export PYTHONPATH=$PWD/build/python
+source ./envAlouette.sh build
 OMP_NUM_THREADS=1 python examples/03_grand_potential/grand_potential.py [steps]
 # defaults: out_grand_potential, 1000 steps of dt = 0.05
 paraview out_grand_potential/grand_potential.pvd
@@ -114,10 +119,9 @@ paraview out_grand_potential/grand_potential.pvd
   recovery formula is generated from it.
 * **Variable mobility**: make the mobility an expression of `phi` in the
   declaration (see `free_energies/gp_varmob.json`): the codegen then takes the
-  **pointwise** path ($P_c = 1$, `needs_gradients()`), and the model's own
-  conservation caveat is documented in `docs/DESIGN_M3_VARIABLE_MOBILITY.md`.
-* **Conserved composition from a file**: the field is `c`; fill it with
-  `fill_noise` (or any profile) over the local slab with global coordinates.
+  **flux-divergence** path (`has_flux()` / `flux_density()`).
+* **Conserved composition from a file**: replace `ConstantCoefficient(0.45)`
+  with `VoxelCoefficient` or `NoiseCoefficient`.
 
 ## Go deeper
 
@@ -126,6 +130,4 @@ paraview out_grand_potential/grand_potential.pvd
 * `docs/DESIGN_M3_VARIABLE_MOBILITY.md`, the two mobility paths and why they
   are not unified.
 * `tests/test_m3_coupling.cxx`, `tests/test_m3_grand_potential.cxx`,
-  `tests/test_m3_transport.cxx`, the checked conformance tests (kernel vs the
-  specification's inversion over 441 states, the common tangent, transport
-  exactness).
+  `tests/test_m3_transport.cxx`, the checked conformance tests.

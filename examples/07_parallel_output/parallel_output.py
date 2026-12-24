@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file parallel_output.py
-# \brief Example 07 through the Python binding: the same parallel run, the
-#       binding's transfer layer, and the `.pvti` mosaic.
+# \brief Example 07 in Python: parallel FieldState, NoiseCoefficient,
+#       SpectralEvolutionProblem, and VtiPostProcessing (.vti / .pvti).
 # \author Tommaso Barani
 
 import sys
@@ -17,121 +17,130 @@ KL = 64.0         # Domain [0, 64)^2.
 KDT = 0.05        # Time step.
 SNAP_EVERY = 30   # Steps between frames.
 STEPS_DEFAULT = 600
-A1 = 0.25         # Amplitudes of the two modes of the IC; both are inside
-A2 = 0.25         # the spinodal band (k < sqrt(1/(2 kappa)) = 2).
+SEED = 7          # Deterministic global-index noise seed.
+MEAN = 0.0        # Zero-mean noise for spinodal separation.
+AMPLITUDE = 0.05  # Perturbation half-width.
 
 
-def wave_ic(nx, ny, lx, ly):
-    """The C++ example's deterministic two-mode wave, on the GLOBAL grid.
+def _allreduce_scalar(value, op_name):
+    """Reduce a scalar across MPI_COMM_WORLD when running on multiple ranks.
 
-    No noise: np = 1 and np = 4 start from the same state, which is what
-    makes the decomposition-safety check unambiguous. Both cosines are
-    periodic on the box, so the exact spectral Lyapunov sees no seam.
-
-    :param nx: Global extent along x.
-    :param ny: Global extent along y.
-    :param lx: Global domain length along x.
-    :param ly: Global domain length along y.
-    :return: A (ny, nx) array; the caller reshapes to the (Nz, Ny, Nx)
-        global convention set_field expects.
+    \\param value Local scalar value.
+    \\param op_name Reduction operation ('sum', 'min', or 'max').
+    \\return Globally reduced float value.
     """
-    x = np.arange(nx) * (lx / nx)
-    y = np.arange(ny) * (ly / ny)
-    wave = (A1 * np.cos(2.0 * np.pi * x / lx)[None, :]
-            * np.cos(2.0 * np.pi * y / ly)[:, None]
-            + A2 * np.cos(4.0 * np.pi * x / lx)[None, :]
-            * np.cos(4.0 * np.pi * y / ly)[:, None])
-    return wave
+    if alouette.size() == 1:
+        return float(value)
+    from mpi4py import MPI  # imported only after alouette.init()
+
+    op = {"sum": MPI.SUM, "min": MPI.MIN, "max": MPI.MAX}[op_name]
+    return float(MPI.COMM_WORLD.allreduce(float(value), op=op))
 
 
-def run(steps):
-    """The seven steps, unchanged from C++/example 01.
+def _global_mean(snap, grid):
+    """Compute the global mean over all grid cells from a local slab.
 
-    :param steps: Number of time steps to take.
+    \\param snap Local (Nz, Ny, Nx) slab snapshot.
+    \\param grid Global spectral grid.
+    \\return Global mean value across all ranks.
+    """
+    cells = float(grid.nx * grid.ny * grid.nz)
+    return _allreduce_scalar(float(np.sum(snap)), "sum") / cells
+
+
+def _run_body(steps):
+    """Drive the parallel workflow so all handles die before finalize().
+
+    \\param steps Number of time steps to execute.
     """
     rank = alouette.rank()
     nranks = alouette.size()
     out_dir = f"out_parallel_np{nranks}"
 
-    # ---- 1. model ----------------------------------------------------------
+    # ---- 1. model and global grid ------------------------------------------
     model = alouette.Model("spinodal_ch")
-
-    # ---- 2. grid -----------------------------------------------------------
-    # The GLOBAL box. 2D is Nz = 1; the solver copies it and fills in this
-    # rank's pencil decomposition.
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL)
 
-    # ---- 3. solver ---------------------------------------------------------
-    solver = alouette.Solver(grid, model, dt=KDT)
+    # ---- 2. decomposition-matched FieldState -------------------------------
+    state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    state.add_field("phi", with_history=True)
 
     # Every rank reports its own slab once. This is the ONE place where
     # per-rank output is the point: it makes the decomposition visible.
-    # `solver.field(0)` is THIS rank's (Nz, Ny, Nx) slab, NOT the global
-    # array -- only `gather(0)` returns the global one, and only on rank 0.
-    slab = solver.field(0)
+    ox0, oy0, _ = state.local_origin()
+    lnx, lny, _ = state.local_shape()
     print(f"  rank {rank}/{nranks}: slab = "
-          f"[{solver.local_x0()}..{solver.local_x0() + slab.shape[2] - 1}] x "
-          f"[{solver.local_y0()}..{solver.local_y0() + slab.shape[1] - 1}] "
-          f"(local {slab.shape[2]}x{slab.shape[1]})")
+          f"[{ox0}..{ox0 + lnx - 1}] x [{oy0}..{oy0 + lny - 1}] "
+          f"(local {lnx}x{lny})")
 
-    # ---- 4. initial state --------------------------------------------------
-    # One GLOBAL array, the same on every rank; set_field scatters it into
-    # this rank's slab. The C++ `init_wave` loop over local indices with
-    # global coordinates is what this replaces.
-    solver.set_field(0, wave_ic(KN, KN, KL, KL)[None, :, :])
+    # ---- 3. MPI-invariant initial condition --------------------------------
+    # NoiseCoefficient hashes the GLOBAL index (ox0 + i, oy0 + j, oz0 + k), so
+    # every rank count starts from the exact same physical field.
+    ic = alouette.NoiseCoefficient(MEAN, AMPLITUDE, SEED)
+    state.initialize_field("phi", ic, 0.0)
 
-    # ---- 5. output ---------------------------------------------------------
-    out = alouette.OutputSeries(out_dir, "parallel", solver)
-    out.add("phi", 0)
+    # ---- 4. composable evolution problem -----------------------------------
+    problem = alouette.SpectralEvolutionProblem("spinodal_ch", grid)
+    problem.set_model(model, ["phi"])
+    int_params = alouette.Parameters()
+    int_params.set_str("fft", "r2c")
+    int_params.set_double("dt", KDT)
+    problem.set_time_integrator("StabilizedSemiImplicit", int_params)
+    problem.initialize(state)
+
+    # ---- 5. post-processing (.vti at np = 1, .pvti mosaic at np > 1) -------
+    vti_pp = alouette.VtiPostProcessing(out_dir, "parallel", ["phi"], every=1)
 
     # Collective: every rank must call lyapunov(); only rank 0 prints.
-    F0 = solver.lyapunov()
+    F0 = problem.lyapunov()
     if rank == 0:
         print(f"parallel_output: {KN}x{KN}, L={KL:g}, dt={KDT:g}, "
               f"steps={steps}")
         print(f"  F(0) = {F0:.12g}")
 
     # ---- 6. time loop ------------------------------------------------------
+    t = 0.0
+    frame_count = 0
     for n in range(steps):
-        solver.step()
+        report = problem.solve(state, t, KDT)
+        t += KDT
         if (n + 1) % SNAP_EVERY == 0:
-            out.write(solver.time())   # collective: EVERY rank calls it
+            vti_pp.execute(state, t, KDT, report.metrics)  # collective
+            frame_count += 1
 
     # ---- 7. final report ---------------------------------------------------
-    F1 = solver.lyapunov()             # collective
-    u = solver.gather(0)               # collective; global array on rank 0
+    F1 = problem.lyapunov()  # collective
+    mean = _global_mean(state.field_snapshot("phi"), grid)
+    pvd = f"{out_dir}/parallel.pvd"
     if rank == 0:
-        # rank 0 is the only rank that HAS `u`; branching on the USE of a
-        # return value is safe because the call itself already happened on
-        # every rank.
-        mean = float(np.mean(u))
         print(f"  F({steps}) = {F1:.12g}  (compare across np: must agree)")
         print(f"  mean phi = {mean:.12g}  (conserved)")
-        print(f"  wrote {out.frame_count()} frames + {out.collector_path()}")
+        print(f"  wrote {frame_count} frames + {pvd}")
         print(f"  verify with:  ./scripts/verify_vti.sh {out_dir}")
 
 
-def main(argv):
-    """Entry point: init, run, finalize.
+def run(steps):
+    """Run Example 07 inside a managed alouette session.
 
-    The objects are created inside run() so that they are dead when
-    finalize() is called: the binding's finalize() is strict and refuses
-    while a Solver/OutputSeries is alive (destroying one under a live
-    Kokkos view would be undefined behaviour).
-
-    :param argv: sys.argv[1:]; argv[0] is an optional step count.
-    :return: The process exit code.
+    \\param steps Number of time steps to execute.
     """
-    alouette.init()
-    rc = 0
+    with alouette.session():
+        _run_body(steps)
+
+
+def main(argv):
+    """Entry point: parse optional step count and run Example 07.
+
+    \\param argv sys.argv[1:]; argv[0] is an optional step count.
+    \\return The process exit code.
+    """
+    steps = int(argv[0]) if argv else STEPS_DEFAULT
     try:
-        steps = int(argv[0]) if argv else STEPS_DEFAULT
         run(steps)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- mirror the C++ catch-all
         print(f"parallel_output: {exc}", file=sys.stderr)
-        rc = 1
-    alouette.finalize()
-    return rc
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file composable_multiphysics.py
-# \brief Example 19 in Python: composable FieldState + Problem + Coupling loop.
+# \brief Example 16 in Python: composable FieldState + Problem + Coupling loop.
 # \author Tommaso Barani
 
 import sys
@@ -114,7 +114,7 @@ def run(steps):
 
 
 def main():
-    """Parse optional step count from argv[1] and execute Example 19."""
+    """Parse optional step count from argv[1] and execute Example 16."""
     steps = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_STEPS
     run(steps)
 

@@ -3,40 +3,38 @@
 /**
  * \file effective_properties.cxx
  * \brief Example 14: the M6 post-hoc pipeline -- a Cahn-Hilliard spinodal
- *        drives a per-snapshot thermal homogenization, and lambda*(t) prints.
+ *        drives a per-snapshot thermal homogenization using the composable
+ *        FieldState, SpectralEvolutionProblem, HomogenizationProblem,
+ *        VtiPostProcessing, and HDF5 FieldState persistence APIs.
  * \author Tommaso Barani
  */
 
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/fft/FftBackend.h"
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
-#include "alouette/homogenization/thermal/ThermalCell.h"
-#include "alouette/io/Output.h"
-#include "alouette/models/Model.h"
-#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/problems/HomogenizationProblem.h"
+#include "alouette/problems/PostProcessing.h"
+#include "alouette/problems/SpectralEvolutionProblem.h"
 
-// Generated from free_energies/spinodal_ch.json by tools/codegen_free_energy.py
-// at build time (see example 10 for that workflow).
+// Generated from free_energies/spinodal_ch.json by tools/codegen_free_energy.py.
 #include "free_energy_spinodal_ch.h"
-// examples/support.h: the decomposition-safe noise, the global reductions and
-// the rank-0 guard.
+// examples/support.h: decomposition-safe noise, global reductions, make_periodic_state.
 #include "support.h"
 
 #include <mpi.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 namespace {
 
@@ -54,102 +52,64 @@ constexpr double kC1 = -1.0;
 /// The phase-2 coexistence composition: `spinodal_ch`'s right well.
 constexpr double kC2 = 1.0;
 
-/// The default phase-1 property (the Reuss pair of design note R13).
+/// The default phase-1 property (contrast 10 with kLambda2).
 constexpr double kLambda1 = 1.0;
-/// The default phase-2 property: contrast 10, the note's illustrative pair.
+/// The default phase-2 property.
 constexpr double kLambda2 = 10.0;
 
 /// Default time step (the M1 spinodal value).
 constexpr double kDt = 0.05;
-/// Default number of CH steps (example 01's default: t = 50).
+/// Default number of CH steps (t = 50).
 constexpr long kSteps = 1000;
 /// Default snapshot cadence, in steps.
 constexpr long kSnapshotEvery = 100;
 
-/// Initial noise amplitude around phi = 0 (the M1 spinodal recipe).
+/// Initial noise amplitude around phi = 0.
 constexpr double kNoiseAmplitude = 0.05;
 /// Fixed IC seed, so the run is reproducible.
 constexpr unsigned kSeed = 20261018u;
 
-/// Convergence tolerance on the cell monitor eta: the trade-off value the M4
-/// structure path uses. The example needs legibility, not check-class margins.
+/// Convergence tolerance on the cell monitor eta.
 constexpr double kEtaTol = 1e-8;
-/// Outer-iteration budget per cell solve; every solve converges far below it.
+/// Outer-iteration budget per cell solve.
 constexpr int kMaxIter = 20000;
-
-/// Amplitude of the deterministic perturbation of the cell's initial iterate:
-/// large enough that a clean start cannot be mistaken for a converged solve.
-constexpr double kCellNoiseAmplitude = 0.3;
-
-/// 2 pi; same reason.
-constexpr double kTwoPi = 6.283185307179586;
 
 /**
  * \brief A command-line usage error: exit 2, distinct from a runtime failure.
- *
- * A bad flag value or an impossible flag combination is the USER's mistake and
- * is reported with exit 2; a failed checkpoint read or a solve that throws
- * stays a runtime failure at exit 1. Both paths print one clean message
- * through main()'s catch, never std::terminate.
  */
 class UsageError : public std::runtime_error {
  public:
   /**
    * \brief Construct from the refusal message.
-   *
    * \param what The message, printed as `effective_properties: <what>`.
    */
   explicit UsageError(const std::string& what) : std::runtime_error(what) {}
 };
 
 /**
- * \brief The command line of the example.
- *
- * Defaults give a complete, readable run: the in-process pipeline on the
- * `spinodal_ch` model at its own wells, the Reuss map, contrast-10 properties,
- * 1000 steps with a snapshot every 100. `--help` prints the grammar and exits 0.
+ * \brief Parsed command-line options for Example 14.
  */
 struct Options {
   alouette::ExecutionKind execution = alouette::ExecutionKind::Host;
   bool allow_shared = false;
-  /// The scalar composite map (D3); default Reuss.
   alouette::homogenization::composite::ScalarMap map =
       alouette::homogenization::composite::ScalarMap::ReussMixture;
-  /// The map's printed name (kept in step with `map` by parse_args).
   std::string map_name = "reuss";
-  /// CH steps to run (in-process form only).
   long steps = kSteps;
-  /// The solver's time step.
   double dt = kDt;
-  /// Steps between snapshots (in-process form only).
   long snapshot_every = kSnapshotEvery;
-  /// Steps between HDF5 checkpoints; 0 means off.
   long checkpoint_every = 0;
-  /// The OutputSeries directory (the VISUALIZATION frames); empty means none.
   std::string out_dir;
-  /// The checkpoint to load (the two-run workflow's second half); empty means
-  /// the in-process pipeline.
   std::string from_checkpoint;
-  /// Phase-1 property value.
   double lambda1 = kLambda1;
-  /// Phase-2 property value.
   double lambda2 = kLambda2;
-  /// True when `--help` was given.
   bool help = false;
-  /// Whether `--steps` was given explicitly (refused with --from-checkpoint).
   bool steps_given = false;
-  /// Whether `--snapshot-every` was given explicitly (same refusal).
   bool snapshot_every_given = false;
 };
 
 /**
- * \brief Map a `--map` token onto the enum and its printed name.
- *
- * The four tokens are the design note's D3 rules: `threshold`, `h` (the
- * Moelans quintic interpolation), `reuss` (the series mixture) and `voigt`
- * (the parallel mixture). The match is exact and case-sensitive; anything else
- * is refused at the cause, listing the four.
- *
+ * \brief Map a `--map` token onto the `ScalarMap` enum and its printed name.
  * \param token The `--map` value.
  * \param map   OUT: the selected enum value.
  * \param name  OUT: the printed name (the same token).
@@ -176,15 +136,10 @@ void parse_map(const std::string& token,
 
 /**
  * \brief Parse a strictly positive, finite double, refusing trailing junk.
- *
- * `std::stod` accepts a prefix (`"1.5x"` parses as 1.5), which would let a typo
- * travel into the physics as a silently different number. The consumed-length
- * check turns that into a named refusal.
- *
  * \param raw  The token to parse.
- * \param flag The flag's name, for the message.
+ * \param flag The flag's name, for the error message.
  * \return The parsed value (> 0, finite).
- * \throws UsageError On a malformed, non-positive or non-finite value.
+ * \throws UsageError On a malformed, non-positive, or non-finite value.
  */
 double parse_positive_double(const std::string& raw, const char* flag) {
   std::size_t consumed = 0;
@@ -204,9 +159,8 @@ double parse_positive_double(const std::string& raw, const char* flag) {
 
 /**
  * \brief Parse a strictly positive integer, refusing trailing junk.
- *
  * \param raw  The token to parse.
- * \param flag The flag's name, for the message.
+ * \param flag The flag's name, for the error message.
  * \return The parsed value (>= 1).
  * \throws UsageError On a malformed or non-positive value.
  */
@@ -242,46 +196,32 @@ void print_usage() {
       "  effective_properties --from-checkpoint FILE [--map ...]\n"
       "                       [--lambdas L1,L2] [--dt X]\n"
       "\n"
-      "  --map              the scalar composite rule (default reuss; the\n"
-      "                     choice is the user's -- m6.scalar_maps measures\n"
-      "                     the ranking on its controlled fixture)\n"
-      "  --steps            CH steps (default %ld)\n"
-      "  --dt               time step (default %g)\n"
-      "  --snapshot-every   steps between snapshots (default %ld)\n"
-      "  --lambdas          the property pair lambda1,lambda2 (default %g,%g)\n"
-      "  --out              write OutputSeries .vti/.pvti frames here (the\n"
-      "                     VISUALIZATION output -- the checkpoint is the\n"
-      "                     pipeline's data interface)\n"
-      "  --checkpoint-every write an HDF5 checkpoint every N steps, into --out\n"
-      "                     when given, else the current directory\n"
-      "  --from-checkpoint  the two-run workflow's second half: load ONE\n"
-      "                     checkpoint, map it, solve and print its row\n"
-      "  --execution        host (default) or cuda; applies to the whole pipeline\n"
-      "  --cuda-allow-shared allow MPI ranks to share a GPU (correctness tests only)\n"
-      "  --help             this text\n",
+      "  --map               the scalar composite rule (default reuss)\n"
+      "  --steps             CH steps (default %ld)\n"
+      "  --dt                time step (default %g)\n"
+      "  --snapshot-every    steps between snapshots (default %ld)\n"
+      "  --lambdas           the property pair lambda1,lambda2 (default %g,%g)\n"
+      "  --out               write VtiPostProcessing .vti/.pvti frames here\n"
+      "  --checkpoint-every  write an HDF5 FieldState checkpoint every N steps\n"
+      "  --from-checkpoint   load ONE FieldState checkpoint, map, solve, print\n"
+      "  --execution         host (default) or cuda; applies to evolution\n"
+      "  --cuda-allow-shared allow MPI ranks to share a GPU (tests only)\n"
+      "  --help              this text\n",
       kSteps, kDt, kSnapshotEvery, kLambda1, kLambda2);
 }
 
 /**
  * \brief Parse the command line.
- *
- * Grammar in print_usage(). The checkpoint form is a ONE-snapshot pass over a
- * file that already carries the state and the clock, so `--steps`,
- * `--snapshot-every`, `--out` and `--checkpoint-every` are refused with it
- * rather than silently ignored: a flag accepted and not applied is a lie in the
- * output.
- *
  * \param argc Argument count (argv[0] is the program name).
  * \param argv Argument vector.
  * \return The parsed options.
- * \throws UsageError On an unknown flag, a missing/malformed value, or a flag
- *         that does not apply to the selected form.
+ * \throws UsageError On an unknown flag, missing/malformed value, or
+ *         incompatible flag combination.
  */
 Options parse_args(int argc, char** argv) {
   Options opt;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    // Consume the value of a flag, refusing a missing one at the cause.
     const auto value = [&i, argc, argv](const char* flag) {
       if (i + 1 >= argc) {
         throw UsageError(std::string(flag) + " needs a value");
@@ -292,9 +232,13 @@ Options parse_args(int argc, char** argv) {
       parse_map(value("--map"), opt.map, opt.map_name);
     } else if (arg == "--execution") {
       const auto what = value("--execution");
-      if (what == "cuda") opt.execution = alouette::ExecutionKind::Cuda;
-      else if (what == "host") opt.execution = alouette::ExecutionKind::Host;
-      else throw UsageError("--execution expects host or cuda");
+      if (what == "cuda") {
+        opt.execution = alouette::ExecutionKind::Cuda;
+      } else if (what == "host") {
+        opt.execution = alouette::ExecutionKind::Host;
+      } else {
+        throw UsageError("--execution expects host or cuda");
+      }
     } else if (arg == "--cuda-allow-shared") {
       opt.allow_shared = true;
     } else if (arg == "--steps") {
@@ -338,19 +282,18 @@ Options parse_args(int argc, char** argv) {
     }
   }
 
-  if (opt.allow_shared && opt.execution != alouette::ExecutionKind::Cuda)
+  if (opt.allow_shared && opt.execution != alouette::ExecutionKind::Cuda) {
     throw UsageError("--cuda-allow-shared requires --execution cuda");
+  }
   if (!opt.from_checkpoint.empty()) {
     if (!opt.out_dir.empty()) {
       throw UsageError(
           "--from-checkpoint processes ONE loaded snapshot and writes no "
-          "frames; drop --out (the .vti frames are the visualization output of "
-          "the in-process run)");
+          "frames; drop --out");
     }
     if (opt.checkpoint_every > 0) {
       throw UsageError(
-          "--from-checkpoint writes no checkpoint; drop --checkpoint-every "
-          "(the two-run workflow's first half is the run without it)");
+          "--from-checkpoint writes no checkpoint; drop --checkpoint-every");
     }
     if (opt.steps_given || opt.snapshot_every_given) {
       throw UsageError(
@@ -362,184 +305,37 @@ Options parse_args(int argc, char** argv) {
 }
 
 /**
- * \brief This rank's slab box, as the shared backend factory reports it.
+ * \brief Compute the global mean of `"phi"` across all ranks (Host or Device).
  *
- * The cell and the precompute both build their FFT backend internally, from
- * the same global extents and communicator, through the same deterministic
- * factory (`choose_proc_grid` + `split_world`). A probe built the same way
- * therefore returns the decomposition they will build -- and comparing it with
- * the solver is what turns that convention into a CHECKED one.
+ * COLLECTIVE: every rank must call this.
+ *
+ * \param state FieldState owning `"phi"`.
+ * \param grid  Global spectral grid.
+ * \return Globally averaged value of `"phi"`.
  */
-struct SlabBox {
-  /// The global index of this rank's local (0,0,0).
-  std::array<int, 3> low{0, 0, 0};
-  /// The global index of this rank's local high corner.
-  std::array<int, 3> high{0, 0, 0};
-};
-
-/**
- * \brief Probe the decomposition for `(Nx, Ny, Nz)` on the runtime
- *        communicator.
- *
- * \param nx Global extent along x.
- * \param ny Global extent along y.
- * \param nz Global extent along z (1 for this 2D pipeline).
- * \return The probe backend's inbox (the only authority on the slab layout).
- */
-SlabBox probe_slab(int nx, int ny, int nz) {
-  // The probe must build the SAME transform kind as the solver it mirrors --
-  // the solver's own default, `FftKind::C2C` (docs/DESIGN_R2C.md A5) --
-  // because the slab comparison below is against the solver's real fields.
-  // A mismatched kind makes the comparison throw loudly rather than pass on
-  // two different decompositions.
-  constexpr alouette::FftKind kProbeFftKind = alouette::FftKind::R2C;
-  auto probe = alouette::make_heffte_backend(kProbeFftKind, nx, ny, nz,
-                                             alouette::Runtime::mpi_comm());
-  SlabBox box;
-  box.low = probe->inbox_low();
-  box.high = probe->inbox_high();
-  return box;
-}
-
-/**
- * \brief The D6/R14b startup check: the probe's offsets AND extents against the
- *        solver's.
- *
- * The cell's own constructor already compares the input field's local extents
- * with its backend's box, so an extent drift is loud by construction. The
- * OFFSETS are not covered by that check: a drift confined to them would leave
- * every shape valid and silently misindex every value written or read in a
- * slab -- a wrong answer that looks self-consistent. Comparing
- * `local_x0()/local_y0()/local_z0()` against the probe closes that gap. The
- * message carries both triples so the drift is diagnosable from the failure
- * line alone.
- *
- * Hoisting this probe into a shared helper is the design note's recorded
- * follow-up (R14b); until then the example and the check carry their own copy,
- * deliberately (no second layout convention enters the library).
- *
- * \param solver The constructed CH solver (its `grid()` is authoritative).
- * \param slab   The probe's inbox for the same `(extents, communicator)`.
- * \throws std::runtime_error On any offset or extent mismatch, naming both
- *         slabs.
- */
-void check_slab_alignment(const alouette::StabilizedSemiImplicit& solver,
-                          const SlabBox& slab) {
-  const alouette::Field<double>& phi = solver.field(0);
-  const int probe_nx = slab.high[0] - slab.low[0] + 1;
-  const int probe_ny = slab.high[1] - slab.low[1] + 1;
-  const int probe_nz = slab.high[2] - slab.low[2] + 1;
-
-  const bool offsets_ok = solver.local_x0() == slab.low[0] &&
-                          solver.local_y0() == slab.low[1] &&
-                          solver.local_z0() == slab.low[2];
-  const bool extents_ok = phi.extent(0) == probe_nx &&
-                          phi.extent(1) == probe_ny &&
-                          phi.extent(2) == probe_nz;
-  if (offsets_ok && extents_ok) {
-    return;
+double mean_phi(const alouette::FieldState& state,
+                const alouette::SpectralGrid& grid) {
+  const auto& phi = state.current("phi");
+  if (phi.residency() == alouette::FieldResidency::Host) {
+    return alouette_examples::global_mean(phi, grid);
   }
-
-  char solver_text[160];
-  char probe_text[160];
-  std::snprintf(solver_text, sizeof solver_text,
-                "origin (%d, %d, %d), local shape (%d, %d, %d)",
-                solver.local_x0(), solver.local_y0(), solver.local_z0(),
-                phi.extent(0), phi.extent(1), phi.extent(2));
-  std::snprintf(probe_text, sizeof probe_text,
-                "origin (%d, %d, %d), local shape (%d, %d, %d)", slab.low[0],
-                slab.low[1], slab.low[2], probe_nx, probe_ny, probe_nz);
-  throw std::runtime_error(
-      "slab alignment check FAILED (design note D6/R14b): the probe backend "
-      "says [" +
-      std::string(probe_text) + "] but the solver holds [" +
-      std::string(solver_text) +
-      "]. The composite precompute would silently misindex this rank's slab; "
-      "refusing before any value is written.");
+  const auto shape = phi.shape3();
+  alouette::Field<double> host_phi("phi_host", shape[0], shape[1], shape[2],
+                                   alouette::FieldResidency::Host);
+  host_phi.copy_from(phi);
+  return alouette_examples::global_mean(host_phi, grid);
 }
 
 /**
- * \brief Add the deterministic perturbation to every axis' cell iterate.
- *
- * `eps.host(i, j, k) += A sin(2 pi (gx0+i) / Nx) cos(2 pi (gy0+j) / Ny)` with
- * `A = kCellNoiseAmplitude`, and an explicit 1.0 z factor on a 2D slab. Zero
- * mean and periodic, so it moves the iterate OFF the flat start without
- * disturbing the k = 0 bookkeeping (`<eps> = E`, which the driver pins
- * exactly). A function of the GLOBAL index: a local-index formula would give
- * every rank the same wave and the run would silently change with np.
- *
- * Call AFTER `set_applied_gradient()`, which resets the iterate to eps = E and
- * clears the Anderson history. The perturbation is deterministic, which is what
- * lets the in-process and checkpoint forms agree bit-exactly.
- *
- * \param cell The cell; its non-const gradient(axis) views are perturbed.
- * \param gx0  Global x index of this rank's local i = 0.
- * \param gy0  Global y index of this rank's local j = 0.
- * \param gz0  Global z index of this rank's local k = 0 (0 here).
- * \param nx   Global x extent (the wave's period).
- * \param ny   Global y extent.
- * \param nz   Global z extent (1: the z factor is exactly 1.0).
- * \param loaded_axis The unit-load axis, used to seed CUDA gradients.
+ * \brief Scalar map formula restated for one uniform fraction (t = 0 anchor).
+ * \param map     Selected rule.
+ * \param f       Phase-2 fraction in [0, 1].
+ * \param lambda1 Phase-1 property.
+ * \param lambda2 Phase-2 property.
+ * \return Rule value at fraction `f`.
  */
-void perturb_iterate(alouette::homogenization::thermal::ThermalCell& cell,
-                     int gx0, int gy0, int gz0, int nx, int ny, int nz, int loaded_axis) {
-  for (int a = 0; a < cell.d(); ++a) {
-    alouette::Field<double>& eps = cell.gradient(a);
-    const int lnx = eps.extent(0);
-    const int lny = eps.extent(1);
-    const int lnz = eps.extent(2);
-    std::unique_ptr<alouette::Field<double>> seed;
-    if (eps.residency() == alouette::FieldResidency::Cuda)
-      seed = std::make_unique<alouette::Field<double>>("gradient IC", lnx, lny, lnz);
-    auto& target = seed ? *seed : eps;
-    for (int k = 0; k < lnz; ++k) {
-      for (int j = 0; j < lny; ++j) {
-        for (int i = 0; i < lnx; ++i) {
-          const double zf =
-              (nz == 1)
-                  ? 1.0
-                  : std::sin(kTwoPi * static_cast<double>(gz0 + k) /
-                             static_cast<double>(nz));
-          if (seed) target.host(i, j, k) = a == loaded_axis ? 1.0 : 0.0;
-          target.host(i, j, k) +=
-              kCellNoiseAmplitude *
-              std::sin(kTwoPi * static_cast<double>(gx0 + i) /
-                       static_cast<double>(nx)) *
-              std::cos(kTwoPi * static_cast<double>(gy0 + j) /
-                       static_cast<double>(ny)) *
-              zf;
-        }
-      }
-    }
-    if (seed) eps.copy_from(*seed);
-  }
-}
-
-double mean_phi(const alouette::StabilizedSemiImplicit& solver) {
-  if (solver.execution() == alouette::ExecutionKind::Cuda)
-    return solver.state_diagnostics(0).mass / (kLx * kLy);
-  return alouette_examples::global_mean(solver.field(0), solver.grid());
-}
-
-/**
- * \brief The scalar maps' formula restated for ONE uniform fraction.
- *
- * Used only for the `t = 0` anchor print, where the field is a near-uniform
- * state and the expected `lambda*` is the map's value at the measured lever
- * fraction. It is deliberately NOT a check of the kernel: the kernel is
- * `PhaseFieldMap::scalar_property`, and its check is `m6.scalar_maps`. The
- * formulas are restated here (rather than reaching into the private kernel)
- * exactly as the design note defines them.
- *
- * \param map     The selected rule.
- * \param f       The phase-2 fraction, in [0, 1].
- * \param lambda1 The phase-1 property.
- * \param lambda2 The phase-2 property.
- * \return The rule's value at that fraction.
- */
-double uniform_property(
-    alouette::homogenization::composite::ScalarMap map, double f,
-    double lambda1, double lambda2) {
+double uniform_property(alouette::homogenization::composite::ScalarMap map,
+                        double f, double lambda1, double lambda2) {
   using alouette::homogenization::composite::ScalarMap;
   if (f <= 0.0) {
     return lambda1;
@@ -559,138 +355,104 @@ double uniform_property(
     case ScalarMap::VoigtMixture:
       return f * lambda2 + (1.0 - f) * lambda1;
   }
-  return lambda1;  // unreachable; the switch covers every enum value
+  return lambda1;
 }
 
 /**
- * \brief One snapshot's measured quantities: the table row and the monitors.
+ * \brief Measured quantities for one homogenized snapshot.
  */
 struct SnapshotRow {
-  /// The CH step index; -1 in the checkpoint form (the file carries no step).
   long step = -1;
-  /// The solver's clock.
   double time = 0.0;
-  /// The lever fraction at the conserved mean composition (the CH invariant).
   double f2_lever = 0.0;
-  /// The band-voxel fraction (`band_voxels / cells`).
   double band_fraction = 0.0;
-  /// The band voxel count (a GLOBAL reduction; includes the fallbacks).
   long band_voxels = 0;
-  /// The sub-floor fallback count (a GLOBAL reduction).
   long fallback_voxels = 0;
-  /// Iterations of the e_x cell solve.
-  int iters_x = 0;
-  /// Iterations of the e_y cell solve.
-  int iters_y = 0;
-  /// The full 2x2 lambda* (rows: flux axis, columns: load axis).
+  int iters = 0;
   double lambda_star[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
 };
 
 /**
- * \brief The characteristics summary: what this run is, in one block.
- *
- * Printed once, before the first snapshot: the model, the grid, the
- * COEXISTENCE pair and the property pair (the two pieces a `[0, 1]` reading
- * would get wrong, D2/R1), the selected map, this rank's slab, and either the
- * evolution's schedule (in-process form) or the loaded checkpoint (two-run
- * form). The alignment line records that the probe-vs-solver comparison above
- * passed.
- *
- * \param opt      The parsed command line.
- * \param slab     The probe's inbox (for the slab line).
- * \param restart  The checkpoint path, or empty for the in-process form.
+ * \brief Print the run configuration summary once on rank 0.
+ * \param opt     Parsed command-line options.
+ * \param state   Decomposition-matched FieldState.
+ * \param restart Checkpoint path, or empty for in-process runs.
  */
-void print_characteristics(const Options& opt, const SlabBox& slab,
+void print_characteristics(const Options& opt, const alouette::FieldState& state,
                            const std::string& restart) {
   if (!alouette_examples::is_rank0()) {
     return;
   }
   int np = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &np);
+  const auto& g = state.geometry();
   std::printf(
       "effective_properties: M6 post-hoc pipeline -- a CH spinodal drives a "
       "thermal cell, np = %d\n",
       np);
   std::printf(
-      "   model: spinodal_ch (generated from free_energies/spinodal_ch.json; "
-      "wells at +-1)\n");
+      "   model: spinodal_ch (SpectralEvolutionProblem, wells at +-1)\n");
   std::printf("   grid: %d x %d cells, Lx = Ly = %g (h = %g)\n", kNx, kNy,
               kLx, kLx / static_cast<double>(kNx));
+  std::printf("   execution: %s\n",
+              (opt.execution == alouette::ExecutionKind::Cuda) ? "cuda"
+                                                               : "host");
   std::printf(
-      "   coexistence pair (c1, c2) = (%g, %g): the band is {c1 < phi < c2}; "
-      "f2 = (phi - c1)/(c2 - c1), reported at the conserved mean composition\n",
+      "   coexistence pair (c1, c2) = (%g, %g): band is {c1 < phi < c2}; "
+      "f2 = (phi - c1)/(c2 - c1) at the conserved mean composition\n",
       kC1, kC2);
   std::printf(
       "   property pair (lambda1, lambda2) = (%g, %g) (contrast %g)\n",
       opt.lambda1, opt.lambda2, opt.lambda2 / opt.lambda1);
-  std::printf(
-      "   scalar map: %s%s\n", opt.map_name.c_str(),
-      (opt.map_name == "reuss")
-          ? " (the series-biased mixture; the choice is the user's -- "
-            "m6.scalar_maps measures the ranking)"
-          : "");
+  std::printf("   scalar map: %s\n", opt.map_name.c_str());
   std::printf(
       "   this rank's slab: %d x %d x %d cells, local origin "
       "(x0 = %d, y0 = %d, z0 = %d)\n",
-      slab.high[0] - slab.low[0] + 1, slab.high[1] - slab.low[1] + 1,
-      slab.high[2] - slab.low[2] + 1, slab.low[0], slab.low[1], slab.low[2]);
-  std::printf(
-      "   slab alignment: probe backend == solver offsets and extents "
-      "(CHECKED, design note D6/R14b)\n");
+      g.local_nx, g.local_ny, g.local_nz, g.ox0, g.oy0, g.oz0);
   if (!restart.empty()) {
-    std::printf("   restart: %s (loaded; model, extents and slab validated)\n",
-                restart.c_str());
+    std::printf(
+        "   restart: %s (loaded via load_field_state_h5; layout validated)\n",
+        restart.c_str());
   } else {
     std::printf(
-        "   solver: stabilized semi-implicit, dt = %g; %ld steps, snapshot "
-        "every %ld\n",
+        "   solver: StabilizedSemiImplicit via SpectralEvolutionProblem, "
+        "dt = %g; %ld steps, snapshot every %ld\n",
         opt.dt, opt.steps, opt.snapshot_every);
   }
 }
 
 /**
- * \brief The lambda*(t) table's header.
- *
- * \param map_name The selected map's name.
+ * \brief Print the lambda*(t) table header.
+ * \param map_name Selected map name.
  */
 void print_table_header(const std::string& map_name) {
   std::printf(
-      "\n-- lambda*(t) under the %s map (two unit loads per snapshot; "
-      "iters = e_x/e_y)\n",
+      "\n-- lambda*(t) under the %s map (HomogenizationProblem::Thermal; "
+      "max iters across loads)\n",
       map_name.c_str());
-  std::printf("   %6s %10s %13s %10s %8s %8s %11s %13s %13s\n", "step", "t",
+  std::printf("   %6s %10s %13s %10s %8s %8s %7s %13s %13s\n", "step", "t",
               "f2_lever", "f_band", "band", "fallbk", "iters", "lambda*_xx",
               "lambda*_yy");
 }
 
 /**
- * \brief One row of the lambda*(t) table.
- *
- * \param row The snapshot's measured quantities.
+ * \brief Print one row of the lambda*(t) table.
+ * \param row Snapshot measurements.
  */
 void print_table_row(const SnapshotRow& row) {
-  char iters[32];
-  std::snprintf(iters, sizeof iters, "%d/%d", row.iters_x, row.iters_y);
   const std::string step =
       (row.step >= 0) ? std::to_string(row.step) : std::string("-");
-  std::printf("   %6s %10.4f %13.9f %10.3e %8ld %8ld %11s %13.8g %13.8g\n",
+  std::printf("   %6s %10.4f %13.9f %10.3e %8ld %8ld %7d %13.8g %13.8g\n",
               step.c_str(), row.time, row.f2_lever, row.band_fraction,
-              row.band_voxels, row.fallback_voxels, iters,
+              row.band_voxels, row.fallback_voxels, row.iters,
               row.lambda_star[0][0], row.lambda_star[1][1]);
 }
 
 /**
- * \brief The checkpoint's path for one step.
- *
- * The file names are zero-padded so lexicographic order is chronological, and
- * they land in `--out` when given (the series has already created that
- * directory) and in the current directory otherwise. The step is part of the
- * name because the checkpoint itself does not store it: it stores the state and
- * the clock, which is the physical data.
- *
- * \param opt  The parsed command line (the output directory).
- * \param step The CH step the checkpoint belongs to.
- * \return The path to write.
+ * \brief Construct the HDF5 FieldState checkpoint path for a given step.
+ * \param opt  Parsed command-line options.
+ * \param step CH step index.
+ * \return Checkpoint file path.
  */
 std::string checkpoint_path(const Options& opt, long step) {
   const std::string dir = opt.out_dir.empty() ? std::string(".") : opt.out_dir;
@@ -700,177 +462,172 @@ std::string checkpoint_path(const Options& opt, long step) {
 }
 
 /**
- * \brief The whole per-snapshot pipeline: precompute, map, two cell solves.
- *
- * One call is one full snapshot's worth of M6 work, and it is collective
- * (the precompute borrows FFT transforms, the two solves are collective, and
- * the monitor is a global reduction), so EVERY rank calls it. The outputs are
- * the printed row (rank 0) and two driver-owned slabs -- `lambda_frame` and
- * `f2_frame` -- which the OutputSeries reads at `write()` time.
- *
- * The cell is constructed FROM the freshly mapped property field (R14c's
- * rebuild), then both unit loads are swept. `set_applied_gradient()` resets the
- * iterate to eps = E and clears the Anderson history, so the deterministic
- * perturbation must follow it; both forms apply exactly the same one, which is
- * what makes their lambda* bit-exact.
- *
- * \param map          The precompute (constructed once, reused across
- *                     snapshots; it owns the spectral machinery).
- * \param solver       The CH solver (its `phi` is the snapshot).
- * \param opt          The parsed command line (map and property pair).
- * \param lambda_frame OUT: the mapped property field (the frame buffer).
- * \param f2_frame     OUT: the lever fraction field (the frame buffer).
- * \param step         The CH step, for the table (-1 when unknown).
- * \return The snapshot's measured row and monitors.
+ * \brief Update `"lambda"` and `"f2"` in `state` from `"phi"` for output frames.
+ * \param pf_map Phase-field composite map (Host).
+ * \param state  FieldState holding `"phi"`, `"lambda"`, and `"f2"`.
+ * \param opt    Parsed command-line options (map and property pair).
+ */
+void populate_frame_fields(
+    alouette::homogenization::composite::PhaseFieldMap& pf_map,
+    alouette::FieldState& state, const Options& opt) {
+  const auto& phi = state.current("phi");
+  const auto shape = phi.shape3();
+  alouette::Field<double> phi_host("phi_host", shape[0], shape[1], shape[2],
+                                   alouette::FieldResidency::Host);
+  phi_host.copy_from(phi);
+  auto geom = pf_map.compute(phi_host);
+  const auto prop =
+      pf_map.scalar_property(geom, opt.map, opt.lambda1, opt.lambda2);
+  state.current("lambda").copy_from(prop);
+  state.current("f2").copy_from(geom.f2);
+}
+
+/**
+ * \brief Evaluate one snapshot with `HomogenizationProblem` and optional frames.
+ * \param hom    Configured thermal `HomogenizationProblem`.
+ * \param pf_map Host `PhaseFieldMap` used to populate frame fields when needed.
+ * \param state  Shared `FieldState`.
+ * \param grid   Global spectral grid.
+ * \param opt    Parsed command-line options.
+ * \param t      Current simulation time.
+ * \param step   CH step index (-1 for checkpoint restarts).
+ * \param fill_frames True to populate `"lambda"` and `"f2"` on `state`.
+ * \return Measured snapshot row.
  */
 SnapshotRow analyse_snapshot(
-    alouette::homogenization::composite::PhaseFieldMap& map,
-    const alouette::StabilizedSemiImplicit& solver, const Options& opt,
-    alouette::Field<double>& lambda_frame, alouette::Field<double>& f2_frame,
-    long step) {
-  namespace composite = alouette::homogenization::composite;
+    alouette::HomogenizationProblem& hom,
+    alouette::homogenization::composite::PhaseFieldMap& pf_map,
+    alouette::FieldState& state, const alouette::SpectralGrid& grid,
+    const Options& opt, double t, long step, bool fill_frames) {
+  const alouette::SolveReport report = hom.solve(state, t, opt.dt);
+  if (!report.converged) {
+    throw std::runtime_error("thermal load exhausted its iteration budget");
+  }
+  if (fill_frames) {
+    populate_frame_fields(pf_map, state, opt);
+  }
 
   SnapshotRow row;
   row.step = step;
-  row.time = solver.time();
-
-  composite::InterfaceGeometry geometry = map.compute(solver.field(0));
-  alouette::Field<double> property =
-      map.scalar_property(geometry, opt.map, opt.lambda1, opt.lambda2);
-
-  // The lever fraction at the CONSERVED mean composition: CH conserves <phi>,
-  // so `(<phi> - c1)/(c2 - c1)` is invariant to roundoff. Do NOT average the
-  // per-voxel `geometry.f2` instead: outside the band that field is clamped to
-  // exactly 0 or 1 (the pure phases), so its mean is the phase-2 VOLUME
-  // fraction -- a different quantity, which moves with the band fraction under
-  // coarsening. Comparing the wrong functional is how a real invariant gets
-  // read as a 1e-4 drift (AGENTS.md: same bookkeeping on both sides).
-  row.f2_lever = (mean_phi(solver) - kC1) / (kC2 - kC1);
+  row.time = t;
+  row.f2_lever = (mean_phi(state, grid) - kC1) / (kC2 - kC1);
+  row.band_voxels =
+      static_cast<long>(report.metrics.get_or<int>("band_voxels", 0));
+  row.fallback_voxels =
+      static_cast<long>(report.metrics.get_or<int>("fallback_voxels", 0));
   const double cells = static_cast<double>(kNx) * static_cast<double>(kNy);
-  row.band_voxels = geometry.band_voxels;
-  row.fallback_voxels = geometry.fallback_voxels;
-  row.band_fraction = static_cast<double>(geometry.band_voxels) / cells;
+  row.band_fraction = static_cast<double>(row.band_voxels) / cells;
+  row.iters = report.iterations;
 
-  // The frame buffers: move the freshly built fields into the registered
-  // objects (the Field's address is what OutputSeries holds, its storage is
-  // what `write()` reads).
-  lambda_frame = std::move(property);
-  f2_frame = std::move(geometry.f2);
-
-  // The cell is REBUILT per snapshot: ThermalCell takes its conductivity at
-  // construction and has no field-update path (the recorded v1 form, R14c).
-  alouette::homogenization::thermal::ThermalCell cell(
-      solver.grid(), alouette::Runtime::mpi_comm(), lambda_frame,
-      alouette::homogenization::thermal::GreenOperatorKind::WillotFD,
-      alouette::homogenization::thermal::FaceRule::HarmonicMean,
-      std::numeric_limits<double>::quiet_NaN(), true, alouette::FftKind::R2C, opt.execution);
-  for (int j = 0; j < 2; ++j) {
-    std::array<double, 3> E{0.0, 0.0, 0.0};
-    E[static_cast<std::size_t>(j)] = 1.0;
-    cell.set_applied_gradient(E);
-    perturb_iterate(cell, solver.local_x0(), solver.local_y0(),
-                    solver.local_z0(), kNx, kNy, 1, j);
-    if (!cell.solve(kMaxIter, kEtaTol))
-      throw std::runtime_error("thermal load exhausted its iteration budget");
-    for (int i = 0; i < 2; ++i) {
-      row.lambda_star[i][j] = cell.effective(i, j);
-    }
-    if (j == 0) {
-      row.iters_x = cell.iterations();
-    } else {
-      row.iters_y = cell.iterations();
-    }
+  const auto& k_eff = hom.last_effective_tensor();
+  if (k_eff.size() >= 5) {
+    row.lambda_star[0][0] = k_eff[0];
+    row.lambda_star[0][1] = k_eff[1];
+    row.lambda_star[1][0] = k_eff[3];
+    row.lambda_star[1][1] = k_eff[4];
   }
   return row;
 }
 
 /**
+ * \brief Create and configure the `FieldState` layout shared by both modes.
+ * \param grid Global spectral grid.
+ * \param opt  Parsed command-line options.
+ * \return Decomposition-matched `FieldState` with `phi`, `lambda`, and `f2`.
+ */
+alouette::FieldState make_state(const alouette::SpectralGrid& grid,
+                                const Options& opt) {
+  alouette::FieldState state = alouette_examples::make_periodic_state(
+      grid, opt.execution, alouette::FftKind::R2C,
+      alouette::Runtime::mpi_comm());
+  state.add_field("phi", true);
+  state.add_field("lambda", false);
+  state.add_field("f2", false);
+  return state;
+}
+
+/**
+ * \brief Configure a thermal `HomogenizationProblem` from CLI options.
+ * \param hom Target `HomogenizationProblem` to configure.
+ * \param opt Parsed command-line options.
+ */
+void configure_homogenization(alouette::HomogenizationProblem& hom,
+                              const Options& opt) {
+  hom.set_phase_field("phi", kC1, kC2);
+  hom.set_scalar_map(opt.map, opt.lambda1, opt.lambda2);
+  hom.set_cadence(1);
+  hom.set_solver_parameters(alouette::Parameters{
+      {"max_iter", kMaxIter}, {"eta_tol", kEtaTol}, {"fft", "r2c"}});
+}
+
+/**
  * \brief The in-process pipeline: evolve, snapshot, homogenize, report.
- *
- * \param opt The parsed command line.
+ * \param opt Parsed command-line options.
  * \return 0 on success.
  */
 int run_pipeline(const Options& opt) {
-  // ---- 1. model -----------------------------------------------------------
-  alouette::generated::FreeEnergy_spinodal_ch model;
-
-  // ---- 2. grid ------------------------------------------------------------
-  // The GLOBAL box. The solver copies it and layers this rank's decomposition
-  // on top; every later query goes through the solver, never this object.
+  void* comm = alouette::Runtime::mpi_comm();
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
+  alouette::FieldState state = make_state(grid, opt);
 
-  // ---- 3. solver ----------------------------------------------------------
-  alouette::StabilizedSemiImplicit solver(grid, model, opt.dt, nullptr,
-                                         alouette::FftKind::R2C, opt.execution);
-
-  // ---- 4. initial state ---------------------------------------------------
-  // Noise around phi = 0, inside the spinodal and inside the coexistence band
-  // {|phi| < 1}: at t = 0 every voxel is an interface voxel.
-  auto& phi = solver.field(0);
-  if (phi.residency() == alouette::FieldResidency::Cuda) {
-    alouette::Field<double> seed("phase IC", phi.extent(0), phi.extent(1), phi.extent(2));
-    alouette_examples::fill_noise(seed, solver.local_x0(), solver.local_y0(),
-                                  0.0, kNoiseAmplitude, kSeed);
+  // Initialize phi with deterministic global-index noise around 0.
+  const auto& g = state.geometry();
+  auto& phi = state.current("phi");
+  if (phi.residency() == alouette::FieldResidency::Device) {
+    alouette::Field<double> seed("phase_ic", g.local_nx, g.local_ny,
+                                 g.local_nz, alouette::FieldResidency::Host);
+    alouette_examples::fill_noise(seed, g.ox0, g.oy0, 0.0, kNoiseAmplitude,
+                                  kSeed);
     phi.copy_from(seed);
   } else {
-    alouette_examples::fill_noise(phi, solver.local_x0(), solver.local_y0(),
-                                  0.0, kNoiseAmplitude, kSeed);
+    alouette_examples::fill_noise(phi, g.ox0, g.oy0, 0.0, kNoiseAmplitude,
+                                  kSeed);
   }
+  state.update();
 
-  // The D6/R14b alignment check: the probe is built with the SAME factory the
-  // precompute and the cell use, then compared with the solver's own offsets.
-  const SlabBox slab = probe_slab(kNx, kNy, 1);
-  check_slab_alignment(solver, slab);
-  print_characteristics(opt, slab, "");
+  auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
+  alouette::SpectralEvolutionProblem evolution("ch", grid, opt.execution, comm);
+  evolution.set_model(model, {"phi"});
+  evolution.set_time_integrator(
+      "StabilizedSemiImplicit",
+      alouette::Parameters{{"fft", "r2c"}, {"dt", opt.dt}});
+  evolution.initialize(state);
 
-  // The precompute owns its FFT backend, constructed once and reused for every
-  // snapshot (only the cell is rebuilt per snapshot).
-  alouette::homogenization::composite::PhaseFieldMap map(
-      grid, alouette::Runtime::mpi_comm(), kC1, kC2, alouette::FftKind::R2C, opt.execution);
+  alouette::HomogenizationProblem hom(
+      "thermal", grid, alouette::HomogenizationKind::Thermal, opt.execution,
+      comm);
+  configure_homogenization(hom, opt);
+  hom.initialize(state);
 
-  const int local_nx = solver.field(0).extent(0);
-  const int local_ny = solver.field(0).extent(1);
-  const int local_nz = solver.field(0).extent(2);
-  alouette::Field<double> lambda_frame("lambda_frame", local_nx, local_ny,
-                                       local_nz, phi.residency());
-  alouette::Field<double> f2_frame("f2_frame", local_nx, local_ny, local_nz, phi.residency());
+  alouette::homogenization::composite::PhaseFieldMap pf_map(
+      grid, comm, kC1, kC2, alouette::FftKind::R2C,
+      alouette::ExecutionKind::Host);
 
-  // ---- 5. output ----------------------------------------------------------
-  // The frames are the VISUALIZATION output: `phi` (the evolved microstructure),
-  // `lambda` (its mapped property under the selected rule) and `f2` (the lever
-  // fraction, i.e. the band). One series, one directory, one .pvd collector;
-  // the writer picks .vti vs .pvti by itself. The DATA interface of the
-  // pipeline is the HDF5 checkpoint below, not these frames.
   const bool have_out = !opt.out_dir.empty();
-  std::unique_ptr<alouette::OutputSeries> out;
+  std::unique_ptr<alouette::VtiPostProcessing> vti_pp;
   if (have_out) {
-    out = std::unique_ptr<alouette::OutputSeries>(new alouette::OutputSeries(
+    vti_pp = std::make_unique<alouette::VtiPostProcessing>(
         opt.out_dir, "effective_properties",
-        alouette::output_grid(solver.grid()), alouette::Runtime::mpi_comm()));
-    out->add("phi", solver.field(0));
-    out->add("lambda", lambda_frame);
-    out->add("f2", f2_frame);
+        std::vector<std::string>{"phi", "lambda", "f2"}, 1, comm);
   }
 
-  // Collectives BEFORE the guard: lyapunov() reduces across ranks, so every
-  // rank must call it.
-  const double F0 = solver.lyapunov();
-  const double mean0 = mean_phi(solver);
+  print_characteristics(opt, state, "");
 
-  // ---- 6. time loop -------------------------------------------------------
-  print_table_header(opt.map_name);
+  const double F0 = evolution.lyapunov();
+  const double mean0 = mean_phi(state, grid);
 
-  SnapshotRow first =
-      analyse_snapshot(map, solver, opt, lambda_frame, f2_frame, 0);
-  print_table_row(first);
-
-  // The t = 0 anchor (design note `m6.pipeline_endtoend` (d)): a near-uniform
-  // state makes lambda*(0) the selected map's value at the MEASURED lever
-  // fraction, plus O(noise^2). The reference uses the same lever bookkeeping as
-  // the measurement, not the nominal 0.5.
-  const double anchor =
-      uniform_property(opt.map, first.f2_lever, opt.lambda1, opt.lambda2);
   if (alouette_examples::is_rank0()) {
+    print_table_header(opt.map_name);
+  }
+
+  const bool need_frames_0 = have_out || (opt.checkpoint_every > 0);
+  double t = 0.0;
+  SnapshotRow first = analyse_snapshot(hom, pf_map, state, grid, opt, t, 0,
+                                       need_frames_0);
+  if (alouette_examples::is_rank0()) {
+    print_table_row(first);
+    const double anchor =
+        uniform_property(opt.map, first.f2_lever, opt.lambda1, opt.lambda2);
     const double dev_xx = std::abs(first.lambda_star[0][0] - anchor) / anchor;
     const double dev_yy = std::abs(first.lambda_star[1][1] - anchor) / anchor;
     std::printf(
@@ -880,12 +637,13 @@ int run_pipeline(const Options& opt) {
   }
 
   if (have_out) {
-    out->write(solver.time());
+    vti_pp->execute(state, t, opt.dt, alouette::Parameters{});
   }
   long checkpoints = 0;
   if (opt.checkpoint_every > 0) {
     const std::string path = checkpoint_path(opt, 0);
-    solver.save_checkpoint(path);
+    alouette::save_field_state_h5(path, state, t, opt.dt,
+                                  alouette::Parameters{{"step", 0}}, comm);
     ++checkpoints;
     if (alouette_examples::is_rank0()) {
       std::printf("   checkpoint: %s (step 0)\n", path.c_str());
@@ -896,23 +654,36 @@ int run_pipeline(const Options& opt) {
   double lever_drift = 0.0;
   long fallbacks = first.fallback_voxels;
   double max_asym = std::abs(first.lambda_star[0][1] - first.lambda_star[1][0]);
+
   for (long n = 1; n <= opt.steps; ++n) {
-    solver.step();
-    if (n % opt.snapshot_every == 0) {
-      last = analyse_snapshot(map, solver, opt, lambda_frame, f2_frame, n);
-      print_table_row(last);
+    evolution.solve(state, t, opt.dt);
+    state.update();
+    t += opt.dt;
+
+    const bool do_snap = (n % opt.snapshot_every == 0);
+    const bool do_ckpt = (opt.checkpoint_every > 0 && n % opt.checkpoint_every == 0);
+    if (do_snap) {
+      last = analyse_snapshot(hom, pf_map, state, grid, opt, t, n,
+                              have_out || do_ckpt);
+      if (alouette_examples::is_rank0()) {
+        print_table_row(last);
+      }
       lever_drift =
           std::max(lever_drift, std::abs(last.f2_lever - first.f2_lever));
       fallbacks += last.fallback_voxels;
       max_asym = std::max(
           max_asym, std::abs(last.lambda_star[0][1] - last.lambda_star[1][0]));
       if (have_out) {
-        out->write(solver.time());
+        vti_pp->execute(state, t, opt.dt, alouette::Parameters{});
       }
+    } else if (do_ckpt) {
+      populate_frame_fields(pf_map, state, opt);
     }
-    if (opt.checkpoint_every > 0 && n % opt.checkpoint_every == 0) {
+    if (do_ckpt) {
       const std::string path = checkpoint_path(opt, n);
-      solver.save_checkpoint(path);
+      alouette::save_field_state_h5(
+          path, state, t, opt.dt,
+          alouette::Parameters{{"step", static_cast<int>(n)}}, comm);
       ++checkpoints;
       if (alouette_examples::is_rank0()) {
         std::printf("   checkpoint: %s (step %ld)\n", path.c_str(), n);
@@ -920,130 +691,94 @@ int run_pipeline(const Options& opt) {
     }
   }
 
-  // ---- 7. final report ----------------------------------------------------
-  const double F1 = solver.lyapunov();
-  const double mean1 = mean_phi(solver);
+  const double F1 = evolution.lyapunov();
+  const double mean1 = mean_phi(state, grid);
 
   if (alouette_examples::is_rank0()) {
     std::printf("\n-- invariants and the series' endpoints\n");
     std::printf(
-        "   lever fraction: max |f2(t) - f2(0)| = %.3e (CH conserves <phi>; "
-        "roundoff only)\n",
+        "   lever fraction: max |f2(t) - f2(0)| = %.3e (CH conserves <phi>)\n",
         lever_drift);
     std::printf(
-        "   band fraction: %.3e -> %.3e (statistically non-increasing under "
-        "coarsening; blips exist)\n",
-        first.band_fraction, last.band_fraction);
-    std::printf(
-        "   sub-floor fallbacks over the run: %ld (expected ~0 on resolved "
-        "snapshots; the teeth fixture in m6.normal_spectral keeps the path "
-        "measurable)\n",
-        fallbacks);
+        "   band fraction: %.3e -> %.3e\n", first.band_fraction,
+        last.band_fraction);
+    std::printf("   sub-floor fallbacks over the run: %ld\n", fallbacks);
     std::printf(
         "   lambda* series: first (xx, yy) = (%.8g, %.8g), last = (%.8g, "
         "%.8g)\n",
-        first.lambda_star[0][0], first.lambda_star[1][1], last.lambda_star[0][0],
-        last.lambda_star[1][1]);
-    std::printf(
-        "   direction is MAP-DEPENDENT (design note R13): no monotonicity is "
-        "asserted; the defensible one-sided quantity is the band fraction\n");
+        first.lambda_star[0][0], first.lambda_star[1][1],
+        last.lambda_star[0][0], last.lambda_star[1][1]);
     std::printf("   self-adjointness: max |lambda*_xy - lambda*_yx| = %.3e\n",
                 max_asym);
     std::printf(
         "   F(0) = %.10g  F(%ld) = %.10g  (%s);  mean phi drift = %.3e\n", F0,
         opt.steps, F1, (F1 < F0) ? "decreased" : "DID NOT DECREASE",
         mean1 - mean0);
-  }
-
-  if (have_out) {
-    if (alouette_examples::is_rank0()) {
+    if (have_out) {
       std::printf(
-          "\n   wrote %d frame(s) of phi/lambda/f2:  %s\n   collector: %s   "
-          "(paraview %s)\n   independent check: ./scripts/verify_vti.sh %s\n",
-          out->frame_count(), out->frame_path(0).c_str(),
-          out->collector_path().c_str(), out->collector_path().c_str(),
-          opt.out_dir.c_str());
+          "\n   wrote VTI/PVTI frames to %s/effective_properties.pvd\n"
+          "   independent check: ./scripts/verify_vti.sh %s\n",
+          opt.out_dir.c_str(), opt.out_dir.c_str());
+    } else {
+      std::printf("\n   no --out directory given: no frames written\n");
     }
-  } else if (alouette_examples::is_rank0()) {
-    std::printf(
-        "\n   no --out directory given: no frames written (the .vti frames "
-        "are the visualization output, not the pipeline's data interface)\n");
-  }
-  if (alouette_examples::is_rank0()) {
     if (opt.checkpoint_every > 0) {
       std::printf(
-          "   %ld checkpoint(s) written: the two-run workflow's first half. "
-          "Load one with --from-checkpoint <file>\n",
+          "   %ld checkpoint(s) written via save_field_state_h5; load one with "
+          "--from-checkpoint <file>\n",
           checkpoints);
-    } else {
-      std::printf(
-          "   no checkpoints written (--checkpoint-every N writes the two-run "
-          "workflow's first half; the checkpoint is the data interface)\n");
     }
   }
   return 0;
 }
 
 /**
- * \brief The two-run workflow's second half: load, map, solve, print.
- *
- * Constructs the same model, grid and solver as the in-process run, loads the
- * checkpoint (which validates the model name, the extents, the field count and
- * this rank's slab shape), then runs the EXACT same analysis as the in-process
- * run at that state. Because the checkpoint restores the field bit-for-bit and
- * the analysis is a pure function of it, the printed row reproduces the
- * in-process row at the same step bit-exactly.
- *
- * \param opt The parsed command line (the checkpoint, map and property pair).
+ * \brief The two-run workflow's second half: load FieldState HDF5, solve, print.
+ * \param opt Parsed command-line options.
  * \return 0 on success.
- * \throws std::runtime_error If the checkpoint cannot be read or does not match
- *         this run's model/grid.
  */
 int run_from_checkpoint(const Options& opt) {
-  alouette::generated::FreeEnergy_spinodal_ch model;
+  void* comm = alouette::Runtime::mpi_comm();
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
-  alouette::StabilizedSemiImplicit solver(grid, model, opt.dt, nullptr,
-                                         alouette::FftKind::R2C, opt.execution);
-  solver.load_checkpoint(opt.from_checkpoint);
+  alouette::FieldState state = make_state(grid, opt);
 
-  const SlabBox slab = probe_slab(kNx, kNy, 1);
-  check_slab_alignment(solver, slab);
-  print_characteristics(opt, slab, opt.from_checkpoint);
+  const alouette::FieldStateCheckpointInfo info =
+      alouette::load_field_state_h5(opt.from_checkpoint, state, comm);
 
-  const double F = solver.lyapunov();
-  const double mean = mean_phi(solver);
+  auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
+  alouette::SpectralEvolutionProblem evolution("ch", grid, opt.execution, comm);
+  evolution.set_model(model, {"phi"});
+  evolution.set_time_integrator(
+      "StabilizedSemiImplicit",
+      alouette::Parameters{{"fft", "r2c"}, {"dt", opt.dt}});
+  evolution.initialize(state);
 
-  alouette::homogenization::composite::PhaseFieldMap map(
-      grid, alouette::Runtime::mpi_comm(), kC1, kC2, alouette::FftKind::R2C, opt.execution);
+  alouette::HomogenizationProblem hom(
+      "thermal", grid, alouette::HomogenizationKind::Thermal, opt.execution,
+      comm);
+  configure_homogenization(hom, opt);
+  hom.initialize(state);
+  alouette::homogenization::composite::PhaseFieldMap pf_map(
+      grid, comm, kC1, kC2, alouette::FftKind::R2C,
+      alouette::ExecutionKind::Host);
 
-  const int local_nx = solver.field(0).extent(0);
-  const int local_ny = solver.field(0).extent(1);
-  const int local_nz = solver.field(0).extent(2);
-  alouette::Field<double> lambda_frame("lambda_frame", local_nx, local_ny,
-                                       local_nz);
-  alouette::Field<double> f2_frame("f2_frame", local_nx, local_ny, local_nz);
+  print_characteristics(opt, state, opt.from_checkpoint);
+
+  const double F = evolution.lyapunov();
+  const double mean = mean_phi(state, grid);
+  const long step = info.metrics.get_or<int>("step", -1);
 
   if (alouette_examples::is_rank0()) {
     std::printf(
-        "   loaded state: t = %.10g, F = %.10g, mean phi = %.12g (the "
-        "checkpoint's clock and fields)\n",
-        solver.time(), F, mean);
+        "   loaded state: t = %.10g, F = %.10g, mean phi = %.12g\n",
+        info.time, F, mean);
+    print_table_header(opt.map_name);
   }
 
-  print_table_header(opt.map_name);
   const SnapshotRow row =
-      analyse_snapshot(map, solver, opt, lambda_frame, f2_frame, -1);
-  print_table_row(row);
-
+      analyse_snapshot(hom, pf_map, state, grid, opt, info.time, step, false);
   if (alouette_examples::is_rank0()) {
-    std::printf(
-        "\n   the two-run workflow's second half: ONE checkpoint -> the "
-        "precompute -> the map -> two cell solves -> the row above.\n   The "
-        "in-process run's row at the same step should agree when the "
-        "map, phase properties and execution match (design note D6).\n");
-    std::printf(
-        "   choose the SAME --map and --lambdas as the run that wrote the "
-        "file; the frames are never read back (there is no .vti reader).\n");
+    print_table_row(row);
   }
   return 0;
 }
@@ -1052,12 +787,6 @@ int run_from_checkpoint(const Options& opt) {
 
 /**
  * \brief Example 14 entry point.
- *
- * Initialises the runtime, parses the command line, dispatches to the
- * in-process pipeline or to the checkpoint form, and maps a UsageError to
- * exit 2 and every other exception to exit 1 (one clean message, never
- * std::terminate).
- *
  * \param argc Argument count; forwarded to alouette::Runtime::init.
  * \param argv Argument vector; see print_usage() for the grammar.
  * \return 0 on success, 2 on a usage error, 1 if the run threw.
@@ -1071,31 +800,33 @@ int main(int argc, char** argv) {
       print_usage();
     } else {
       if (opt.execution == alouette::ExecutionKind::Cuda) {
-        if (!alouette::cuda_execution_compiled())
+        if (!alouette::cuda_execution_compiled()) {
           throw UsageError("--execution cuda requires ALOUETTE_WITH_GPU=ON");
+        }
         int initialized = 0;
         MPI_Initialized(&initialized);
         if (!initialized) {
           MPI_Init(&argc, &argv);
           own_mpi = true;
         }
-        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(), opt.allow_shared);
+        alouette::Runtime::configure_cuda(alouette::Runtime::mpi_comm(),
+                                          opt.allow_shared);
       }
       alouette::Runtime::init(argc, argv);
-      rc = opt.from_checkpoint.empty() ? run_pipeline(opt) : run_from_checkpoint(opt);
+      rc = opt.from_checkpoint.empty() ? run_pipeline(opt)
+                                       : run_from_checkpoint(opt);
     }
   } catch (const UsageError& e) {
     std::fprintf(stderr, "effective_properties: %s\n", e.what());
     rc = 2;
   } catch (const std::exception& e) {
-    // Every failure path in alouette_core reports through exceptions; without
-    // this catch a bad parameter aborts with std::terminate and hides the
-    // message.
     std::fprintf(stderr, "effective_properties: %s\n", e.what());
     rc = 1;
   }
 
   alouette::Runtime::finalize();
-  if (own_mpi) MPI_Finalize();
+  if (own_mpi) {
+    MPI_Finalize();
+  }
   return rc;
 }

@@ -8,14 +8,17 @@
  * \author Tommaso Barani
  */
 
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
 #include "alouette/fft/FftBackend.h"
-#include "alouette/io/Output.h"
 #include "alouette/io/png.h"
 #include "alouette/io/voxel.h"
 #include "alouette/homogenization/thermal/ThermalCell.h"
+#include "alouette/problems/PostProcessing.h"
 
 #ifdef ALOUETTE_HAVE_MGIS
 #include "alouette/materials/MgisProperty.h"
@@ -716,6 +719,8 @@ void parse_lib_spec(const std::string& spec, std::string& library,
 /// The command line: the output directory plus the optional structure input
 /// and the optional MFront/materials property request.
 struct Options {
+  /// True when `--help` or `-h` was requested.
+  bool show_help{false};
   /// Directory for the one-frame output (argv positional); empty = print only.
   std::string out_dir;
   /// The .vtk/.png structure to read INSTEAD of the analytic fixtures;
@@ -737,6 +742,20 @@ struct Options {
   /// `<Material>_<Law>` name).
   std::string conductivity_property;
 };
+
+/**
+ * \brief Print the command-line usage message.
+ */
+void print_usage() {
+  std::printf(
+      "usage:\n"
+      "  thermal_cell [out_dir]\n"
+      "  thermal_cell [out_dir] --structure <file.vtk|file.png>\n"
+      "               [--coeffs <Coeffs.txt> | --phase-map <map.json> |\n"
+      "                --lambdas <0=1.0,1=50.0>]\n"
+      "  thermal_cell --conductivity <library.so>:<property>\n"
+      "  thermal_cell --help\n");
+}
 
 /**
  * \brief Parse the command line.
@@ -780,6 +799,10 @@ Options parse_args(int argc, char** argv) {
   Options opt;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
+    if (arg == "--help" || arg == "-h") {
+      opt.show_help = true;
+      return opt;
+    }
     // Consume the value of a flag, refusing a missing one at the cause rather
     // than letting an empty string travel into read_structure/PhaseMap.
     const auto value = [&i, argc, argv](const char* flag) {
@@ -1124,17 +1147,20 @@ int run_structure(const Options& opt) {
                 np);
   }
 
-  // The slab layout from a PROBE BACKEND: the backend's inbox is the only
-  // authority on the decomposition, so the fill cannot disagree with the
-  // solver about where this rank's box is.
-  auto probe = alouette::make_heffte_backend(
-      kProbeFftKind, s.nx, s.ny, (d == 2) ? 1 : s.nz,
-      alouette::Runtime::mpi_comm());
-  const std::array<int, 3> low = probe->inbox_low();
-  const std::array<int, 3> high = probe->inbox_high();
-  const int local_nx = high[0] - low[0] + 1;
-  const int local_ny = high[1] - low[1] + 1;
-  const int local_nz = high[2] - low[2] + 1;
+  // The slab layout from `make_periodic_state`: queries heFFTe's inbox so
+  // the fill cannot disagree with the solver about where this rank's box is.
+  const alouette::SpectralGrid raw_grid =
+      (d == 2) ? alouette::SpectralGrid(s.nx, s.ny, lx, ly)
+               : alouette::SpectralGrid(s.nx, s.ny, s.nz, lx, ly, lz);
+  const alouette::FieldState layout_state =
+      alouette_examples::make_periodic_state(
+          raw_grid, alouette::ExecutionKind::Host, kProbeFftKind,
+          alouette::Runtime::mpi_comm());
+  const auto& geom = layout_state.geometry();
+  const std::array<int, 3> low{geom.ox0, geom.oy0, geom.oz0};
+  const int local_nx = geom.local_nx;
+  const int local_ny = geom.local_ny;
+  const int local_nz = geom.local_nz;
 
   // The field IS the slab (the m4 pattern: local extents from the probe).
   alouette::Field<double> lambda("lambda_structure", local_nx, local_ny,
@@ -1195,26 +1221,26 @@ int run_structure(const Options& opt) {
                 cell.lambda0());
   }
 
-  // The frames (when an output directory was given): ONE PER LOAD, so
-  // ParaView can flip through the d responses. The series borrows the
-  // fields, and write() reads them at call time -- the lambda field is the
-  // microstructure, the eps fields are THAT solve's iterate.
-  // Constructed ONLY when an output directory was given: an OutputSeries
-  // creates its directory and collector as a side effect of construction, so
-  // an always-built series would leave a stray empty .pvd beside a print-only
-  // run (caught by the Python-mirror extension's review).
+  // The frames (when an output directory was given): ONE PER LOAD, written
+  // through `FieldState` + `VtiPostProcessing` (created lazily on first write).
   const bool have_out = !opt.out_dir.empty();
-  std::unique_ptr<alouette::OutputSeries> out;
+  std::unique_ptr<alouette::FieldState> out_state;
+  std::unique_ptr<alouette::VtiPostProcessing> vti_out;
   if (have_out) {
-    out = std::unique_ptr<alouette::OutputSeries>(new alouette::OutputSeries(
-        opt.out_dir, "thermal_cell", alouette::output_grid(grid),
-        alouette::Runtime::mpi_comm()));
-    out->add("lambda", lambda);
-    out->add("eps_x", cell.gradient(0));
-    out->add("eps_y", cell.gradient(1));
+    std::vector<std::string> out_fields{"lambda", "eps_x", "eps_y"};
     if (d == 3) {
-      out->add("eps_z", cell.gradient(2));
+      out_fields.push_back("eps_z");
     }
+    out_state = std::make_unique<alouette::FieldState>(
+        grid, alouette::ExecutionKind::Host, local_nx, local_ny, local_nz,
+        low[0], low[1], low[2]);
+    for (const auto& name : out_fields) {
+      out_state->add_field(name, false);
+    }
+    out_state->current("lambda").copy_from(lambda);
+    vti_out = std::make_unique<alouette::VtiPostProcessing>(
+        opt.out_dir, "thermal_cell", std::move(out_fields), 1,
+        alouette::Runtime::mpi_comm());
   }
 
   double star[3][3] = {{0.0, 0.0, 0.0},
@@ -1231,7 +1257,13 @@ int run_structure(const Options& opt) {
       star[i][j] = cell.effective(i, j);
     }
     if (have_out) {
-      out->write(static_cast<double>(j));
+      out_state->current("eps_x").copy_from(cell.gradient(0));
+      out_state->current("eps_y").copy_from(cell.gradient(1));
+      if (d == 3) {
+        out_state->current("eps_z").copy_from(cell.gradient(2));
+      }
+      vti_out->execute(*out_state, static_cast<double>(j), 0.0,
+                       alouette::Parameters{});
     }
   }
 
@@ -1263,12 +1295,12 @@ int run_structure(const Options& opt) {
   }
 
   if (have_out) {
+    const std::string pvd_path = opt.out_dir + "/thermal_cell.pvd";
     if (alouette_examples::is_rank0()) {
-      std::printf("\n   wrote %d frame(s), one per load:  %s\n", d,
-                  out->frame_path(0).c_str());
+      std::printf("\n   wrote %d frame(s), one per load in %s\n", d,
+                  opt.out_dir.c_str());
       std::printf("   collector:         %s   (paraview %s)\n",
-                  out->collector_path().c_str(),
-                  out->collector_path().c_str());
+                  pvd_path.c_str(), pvd_path.c_str());
       std::printf("   independent check: ./scripts/verify_vti.sh %s\n",
                   opt.out_dir.c_str());
     }
@@ -1304,21 +1336,15 @@ int run(const Options& opt) {
   const alouette::SpectralGrid2D grid(kNx, kNy, kLx, kLy);
 
   // ---- where is this rank's slab? -----------------------------------------
-  // The cell owns its FFT backend internally, so the caller cannot ask it
-  // where the slab is before constructing it.
-  // `make_heffte_backend(kProbeFftKind, ...)` is the factory the cell uses
-  // (ThermalCell.cxx, with the cell's own `fft_kind`, whose default
-  // `kProbeFftKind` mirrors), and for fixed (extents, communicator) the
-  // decomposition is deterministic, so the probe's inbox is the slab the cell
-  // will build. The constructor CHECKS the lambda field's extents against its
-  // own box and throws on a mismatch: this convention is verbatim-checked,
-  // not assumed.
-  auto probe = alouette::make_heffte_backend(
-      kProbeFftKind, kNx, kNy, 1, alouette::Runtime::mpi_comm());
-  const std::array<int, 3> low = probe->inbox_low();
-  const std::array<int, 3> high = probe->inbox_high();
-  const int local_nx = high[0] - low[0] + 1;
-  const int local_ny = high[1] - low[1] + 1;
+  // `make_periodic_state` queries heFFTe's inbox for the exact local slab
+  // extents and origin used by ThermalCell (with `kProbeFftKind`).
+  alouette::FieldState out_state = alouette_examples::make_periodic_state(
+      grid, alouette::ExecutionKind::Host, kProbeFftKind,
+      alouette::Runtime::mpi_comm());
+  const auto& geom = out_state.geometry();
+  const std::array<int, 3> low{geom.ox0, geom.oy0, geom.oz0};
+  const int local_nx = geom.local_nx;
+  const int local_ny = geom.local_ny;
 
   int np = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &np);
@@ -1488,26 +1514,23 @@ int run(const Options& opt) {
 
   // ---- 5. output (only when a directory was given) -------------------------
   // ONE frame of the disk fixture: lambda and the converged gradient of the
-  // LAST solve (E = e_y). OutputSeries is the house writer and it takes
-  // standalone fields -- this steady driver has no Model and no solver grid to
-  // hand it, so the OutputGrid is built from the probe's slab origin. The
-  // writer then picks .vti (serial) vs the .pvti mosaic (mpirun) by itself;
-  // nothing here branches on np. `write(0.0)`: a steady solve has no time, the
-  // timestamp is meaningless and the frame index is 0.
+  // LAST solve (E = e_y), written via `FieldState` + `VtiPostProcessing`.
   if (!out_dir.empty()) {
-    const alouette::SpectralGrid2D slab_grid(kNx, kNy, kLx, kLy, low[0],
-                                             low[1]);
-    alouette::OutputSeries out(out_dir, "thermal_cell",
-                               alouette::output_grid(slab_grid),
-                               alouette::Runtime::mpi_comm());
-    out.add("lambda", lambda_disk);
-    out.add("eps_x", disk_cell.gradient(0));
-    out.add("eps_y", disk_cell.gradient(1));
-    out.write(0.0);
+    out_state.add_field("lambda", false);
+    out_state.add_field("eps_x", false);
+    out_state.add_field("eps_y", false);
+    out_state.current("lambda").copy_from(lambda_disk);
+    out_state.current("eps_x").copy_from(disk_cell.gradient(0));
+    out_state.current("eps_y").copy_from(disk_cell.gradient(1));
+    alouette::VtiPostProcessing vti_out(
+        out_dir, "thermal_cell", {"lambda", "eps_x", "eps_y"}, 1,
+        alouette::Runtime::mpi_comm());
+    vti_out.execute(out_state, 0.0, 0.0, alouette::Parameters{});
+    const std::string pvd_path = out_dir + "/thermal_cell.pvd";
     if (alouette_examples::is_rank0()) {
-      std::printf("\n   wrote ONE frame:  %s\n", out.frame_path(0).c_str());
+      std::printf("\n   wrote ONE frame in %s\n", out_dir.c_str());
       std::printf("   collector:         %s   (paraview %s)\n",
-                  out.collector_path().c_str(), out.collector_path().c_str());
+                  pvd_path.c_str(), pvd_path.c_str());
       std::printf("   independent check: ./scripts/verify_vti.sh %s\n",
                   out_dir.c_str());
     }
@@ -1550,6 +1573,13 @@ int main(int argc, char** argv) {
   int rc = 0;
   try {
     const Options opt = parse_args(argc, argv);
+    if (opt.show_help) {
+      if (alouette_examples::is_rank0()) {
+        print_usage();
+      }
+      alouette::Runtime::finalize();
+      return 0;
+    }
 #ifndef ALOUETTE_HAVE_MGIS
     if (!opt.conductivity_spec.empty() && alouette_examples::is_rank0()) {
       std::fprintf(stderr,

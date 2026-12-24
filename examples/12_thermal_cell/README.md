@@ -113,10 +113,10 @@ $\langle J_i\rangle$), so the full matrix is two solves and a read.
 
 ```bash
 # one-time per shell (AGENTS.md, "Build / test"):
-source /tmp/alouette_env.sh
-export CMAKE_PREFIX_PATH=$PWD/.spack-env/view:$CMAKE_PREFIX_PATH
+source ./envAlouette.sh build
 
 cmake --build build --target thermal_cell        # after the one-time configure
+./build/examples/thermal_cell --help             # usage summary
 ./build/examples/thermal_cell                    # prints only
 ./build/examples/thermal_cell out_thermal_cell   # also writes ONE frame
 ```
@@ -208,9 +208,10 @@ the *fields* and $\lambda^\*$, not the counts.
 
 ## The output frame (only when you pass a directory)
 
-`OutputSeries` accepts **standalone fields**, so the steady driver needs no
-`Model` and no solver grid: the `OutputGrid` is built from the probe's slab
-origin. One frame carries three arrays:
+`thermal_cell.cxx` queries its slab geometry via
+`alouette_examples::make_periodic_state(...)` and writes frames lazily through
+`FieldState` + `VtiPostProcessing` (which wraps `OutputSeries`). One frame
+carries three arrays:
 
 | array | what it is |
 |---|---|
@@ -228,13 +229,14 @@ Both the serial `.vti` and the np = 4 `.pvti` mosaic were verified with
 `vtkXMLPImageDataReader`). A steady solve has no time, so the frame's timestamp
 is a formality; there is one frame and no time series.
 
-**The Python mirror** is `thermal_cell.py` in this directory: the same two
-fixtures through the bound `alouette.ThermalCell` (the binding is
-`docs/DESIGN_VOXEL_INPUT.md` §10, the M8 module grew the voxel path and the
-cell solver by user direction). The mirror prints the same matrices and
-verdicts; it does **not** write a frame (the Python `OutputSeries` binds
-Solver fields, and the cell is not a Solver, the mirror's header says why).
-The checked equivalents of the Python workflow are `tests/python/voxel_pipeline.py`
+**The Python mirror** is `thermal_cell.py` in this directory: wrapped in
+`with alouette.session():`, it runs both analytic fixtures through
+`alouette.ThermalCell` **and** demonstrates the composable
+`FieldState.periodic` + `HomogenizationProblem(HomogenizationKind.Thermal)`
+workflow on the default disk fixture (using `ScalarMap.HInterpolation`). The
+`--structure` path continues to drive `ThermalCell` directly with the exact
+same `--coeffs`, `--phase-map`, `--lambdas`, and `--help` CLI flags. The
+checked equivalents of the Python workflow are `tests/python/voxel_pipeline.py`
 (`voxel.python_binding`, `voxel.python_rank_invariance_{1,2,4}`).
 
 ## Conductivity from an MFront material property (`--conductivity`)

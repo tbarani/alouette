@@ -133,40 +133,30 @@ plateau is claimed.
 
 ## The skeleton in `effective_properties.cxx`
 
-The seven steps of `examples/README.md`, with the M6 additions in steps 3, 6 and
-7:
+The driver uses the composable multiphysics layer while preserving every CLI
+flag (`--map`, `--steps`, `--dt`, `--snapshot-every`, `--lambdas`, `--out`,
+`--checkpoint-every`, `--from-checkpoint`, `--execution`, `--cuda-allow-shared`,
+`--help`):
 
-1. **model**: `generated::FreeEnergy_spinodal_ch`, the codegen'd class from
-   `free_energies/spinodal_ch.json`.
-2. **grid**: `SpectralGrid2D(128, 128, 64, 64)`: the GLOBAL box. Every later
-   query goes through the solver, never through this object.
-3. **solver**: `StabilizedSemiImplicit` for the evolution; for the
-   homogenization, a **fresh `ThermalCell` per snapshot** built from the mapped
-   field. `ThermalCell` takes its conductivity at construction and has no
-   update path, so the rebuild is the recorded v1 form (design note R14c):
-   correct, wasteful, and the reason a `set_lambda`-style API is a recorded
-   optimization rather than something smuggled in here.
+1. **grid & state**: `SpectralGrid2D(128, 128, 64, 64)` paired with
+   `alouette_examples::make_periodic_state(...)`, storing `"phi"` (with
+   history), `"lambda"`, and `"f2"` on the exact heFFTe pencil slab.
+2. **evolution**: `SpectralEvolutionProblem` wrapping
+   `generated::FreeEnergy_spinodal_ch` with `StabilizedSemiImplicit` (`r2c`).
+3. **homogenization**: `HomogenizationProblem` (`HomogenizationKind::Thermal`)
+   configured with `set_phase_field("phi", -1, 1)`, `set_scalar_map(...)`, and
+   `max_iter = 20000`, `eta_tol = 1e-8`.
 4. **initial state**: the M1 noise recipe, on this rank's slab, from the
-   GLOBAL index (`examples/support.h`).
-5. **output**: `OutputSeries` frames of `phi`, `lambda` and `f2`; this is the
-   **ParaView view**, not the pipeline's data interface (the checkpoint is).
-6. **time loop**: `step()`; every snapshot: precompute → map → two unit loads
-   → one table row; optionally a checkpoint.
-7. **final report**: the $\lambda^\*(t)$ table, the lever invariant, the band
-   decay, the fallbacks, the self-adjointness line, $F$ and the mean-$\phi$
-   drift.
-
-**The slab-alignment check (D6/R14b).** The cell and the precompute build their
-own FFT backends internally, so the driver cannot ask them for this rank's slab
-before construction. The factory is deterministic for fixed
-`(extents, communicator)`, so a **probe** built the same way predicts the
-decomposition. The example compares the probe's box **offsets** against the
-solver's `local_x0()/local_y0()/local_z0()` and its **extents** against the
-solver field's. Offsets, not just extents: the cell's constructor already checks
-extents, and a drift confined to the offsets would leave every shape valid and
-silently misindex every value. A mismatch throws with both triples in the
-message. Hoisting the probe into a shared helper is the design note's recorded
-follow-up.
+   GLOBAL index (`examples/support.h`), uploaded to device when `--execution cuda`.
+5. **output**: `VtiPostProcessing` writes `phi`, `lambda`, and `f2` frames when
+   `--out` is given (staging device fields automatically); `--checkpoint-every`
+   and `--from-checkpoint` use `save_field_state_h5` / `load_field_state_h5`
+   (parallel HDF5, collective and transactional).
+6. **time loop**: `evolution.solve(state, t, dt)` + `state.update()`; at each
+   snapshot step, `hom.solve(state, t, dt)` reports `lambda*(t)`, band voxels,
+   fallbacks, and iterations.
+7. **final report**: lever invariant, band decay, fallbacks, self-adjointness,
+   `evolution.lyapunov()`, and mean-$\phi$ drift.
 
 ## Run it
 
@@ -488,15 +478,17 @@ carries.
   comparison, and the spectral-normal/fallback teeth. This example prints; the
   checks assert.
 
-## The Python mirror is deliberately absent
+## Python mirror
 
-Unlike most of the suite, this example ships **no** `.py` mirror, and that is a
-scope statement rather than an omission. The M8 module binds the solver, the
-output series, the voxel path and `ThermalCell`; it does **not** bind
-`PhaseFieldMap` or `ScalarMap` today (there is no composite binding in
-`src/python/`), so a mirror could not run this pipeline without first adding a
-new binding surface; outside this example's task. The precedent is example
-13's recorded Python deferral (design note D14 in
-`docs/DESIGN_M5_ELASTICITY.md`). The smoke entry `examples.python_smoke`
-enumerates `examples/*/*.py`, so an absent mirror is simply not enumerated,
-never a failure.
+`effective_properties.py` runs the composable pipeline on a small `32x32` grid
+(so `examples.python_smoke` completes in well under 5 s) using
+`with alouette.session():`, `FieldState.periodic`, `SpectralEvolutionProblem`,
+`HomogenizationProblem(Thermal)`, and `StaggeredCoupling` to print
+$\lambda^\*(t)$, followed by `PhaseFieldMap`, `LaminateLaw`, and
+`MechanicsCell.effective_stiffness(...)` to print $C^\*$ on the final state.
+
+```bash
+source ./envAlouette.sh build
+OMP_NUM_THREADS=1 python3 examples/14_effective_properties/effective_properties.py
+OMP_NUM_THREADS=1 python3 examples/14_effective_properties/effective_properties.py 5
+```

@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "name": "custom_ch",
+  "description": "Minimal out-of-tree Schema v2 Cahn-Hilliard model with runtime-overridable M, kappa, and W.",
+  "parameters": {
+    "M": 1.0,
+    "kappa": 0.125,
+    "W": 1.0,
+    "S": 2.0
+  },
+  "variables": [
+    {
+      "name": "phi",
+      "kind": "conserved",
+      "mobility": "M",
+      "kappa": "kappa",
+      "stabilization": "S"
+    }
+  ],
+  "helmholtz": "W * (phi**2 - 1)**2 / 4"
+}

@@ -2,28 +2,35 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file grain_growth.cxx
- * \brief Example 02: multi-phase grain growth -- four non-conserved fields,
- *        curvature-driven shrinkage, and why stabilization exists.
+ * \brief Example 02: multi-phase grain growth -- four non-conserved fields on
+ *        the composable FieldState + SpectralEvolutionProblem API.
  * \author Tommaso Barani
  */
 
+#include "alouette/core/Coefficient.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/Output.h"
-#include "alouette/models/Model.h"
-#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/fft/FftBackend.h"
+#include "alouette/problems/PostProcessing.h"
+#include "alouette/problems/SpectralEvolutionProblem.h"
 
 // Generated from free_energies/grain_growth.json: four non-conserved fields.
 #include "free_energy_grain_growth.h"
 #include "support.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -33,46 +40,61 @@ constexpr double kDt = 0.1;  ///< Time step.
 constexpr long kSnapEvery = 30;  ///< Steps between frames.
 constexpr int kGrains = 4;       ///< One field per grain (the model's layout).
 
-}  // namespace
+const std::vector<std::string> kGrainFields = {"phi0", "phi1", "phi2", "phi3"};
+const std::vector<std::string> kVtiFields = {"phi0", "phi1", "phi2", "phi3",
+                                             "sumsq"};
 
 /**
- * \brief Fill the four fields with four circular grains.
+ * \brief Fill the four grain fields using analytic TanhCircleCoefficient ICs.
  *
  * Each field a is 1 inside grain a and 0 outside, with a tanh interface of
- * width sqrt(2 kappa / W) = sqrt(2) for this model. The grains are disjoint
- * and interior, so the initial state is a valid multi-well state: exactly one
- * field is non-zero at each point.
+ * width sqrt(2 kappa / W) = sqrt(2) for this model. TanhCircleCoefficient
+ * evaluates at global coordinates, so the IC is MPI-decomposition-independent.
  *
- * The coordinate of each cell is built from the GLOBAL index (x0 + i): under
- * mpirun a local-index-only coordinate would place every rank's grains at its
- * own origin and the run would change with np.
- *
- * \param s The solver, already constructed.
+ * \param state FieldState holding `phi0..phi3`.
+ * \param grid  Global periodic spectral grid.
  */
-void init_grains(alouette::StabilizedSemiImplicit& s) {
-  const alouette::SpectralGrid& g = s.grid();
-  const double radius = 0.18 * std::min(g.Lx, g.Ly);
+void init_grains(alouette::FieldState& state,
+                 const alouette::SpectralGrid& grid) {
+  const double radius = 0.18 * std::min(grid.Lx, grid.Ly);
   const double width = std::sqrt(2.0);
-  const double cx[kGrains] = {0.25 * g.Lx, 0.75 * g.Lx, 0.25 * g.Lx,
-                              0.75 * g.Lx};
-  const double cy[kGrains] = {0.25 * g.Ly, 0.25 * g.Ly, 0.75 * g.Ly,
-                              0.75 * g.Ly};
-  const int x0 = s.local_x0();
-  const int y0 = s.local_y0();
+  const std::array<double, kGrains> cx = {0.25 * grid.Lx, 0.75 * grid.Lx,
+                                          0.25 * grid.Lx, 0.75 * grid.Lx};
+  const std::array<double, kGrains> cy = {0.25 * grid.Ly, 0.25 * grid.Ly,
+                                          0.75 * grid.Ly, 0.75 * grid.Ly};
   for (int a = 0; a < kGrains; ++a) {
-    alouette::Field<double>& f = s.field(a);
-    const int nx = f.extent(0);
-    const int ny = f.extent(1);
+    const alouette::TanhCircleCoefficient grain_ic(cx[a], cy[a], radius, width,
+                                                   1.0, 0.0);
+    state.initialize_field(kGrainFields[static_cast<std::size_t>(a)], grain_ic,
+                           0.0);
+  }
+}
+
+/**
+ * \brief Refresh the derived `sumsq = sum_a phi_a^2` field inside `state`.
+ * \param state FieldState containing `phi0..phi3` and `sumsq`.
+ */
+void refresh_sumsq(alouette::FieldState& state) {
+  alouette::Field<double>& dst = state.current("sumsq");
+  const int nx = dst.extent(0);
+  const int ny = dst.extent(1);
+  const int nz = dst.extent(2);
+  const auto views = state.const_views(kGrainFields);
+  for (int k = 0; k < nz; ++k) {
     for (int j = 0; j < ny; ++j) {
       for (int i = 0; i < nx; ++i) {
-        const double x = (x0 + i) * g.dx - cx[a];
-        const double y = (y0 + j) * g.dy - cy[a];
-        const double r = std::sqrt(x * x + y * y);
-        f.host(i, j) = 0.5 * (1.0 - std::tanh((r - radius) / width));
+        double sum = 0.0;
+        for (const auto& u : views) {
+          const double v = u.get().host(i, j, k);
+          sum += v * v;
+        }
+        dst.host(i, j, k) = sum;
       }
     }
   }
 }
+
+}  // namespace
 
 /**
  * \brief Example 02 entry point.
@@ -88,81 +110,71 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    // ---- 1. model ----------------------------------------------------------
-    alouette::generated::FreeEnergy_grain_growth model;
+    void* comm = alouette::Runtime::mpi_comm();
 
-    // ---- 2. grid -----------------------------------------------------------
-    alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    // ---- 1. grid and decomposition-matched FieldState ----------------------
+    const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    alouette::FieldState state = alouette_examples::make_periodic_state(
+        grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
+    for (const auto& name : kGrainFields) {
+      state.add_field(name, true);
+    }
+    // Derived indicator stored without history (never stepped by the solver).
+    state.add_field("sumsq", false);
 
-    // ---- 3. solver ---------------------------------------------------------
-    alouette::StabilizedSemiImplicit solver(grid, model, kDt);
+    // ---- 2. initial state --------------------------------------------------
+    init_grains(state, grid);
+    refresh_sumsq(state);
 
-    // ---- 4. initial state --------------------------------------------------
-    init_grains(solver);
+    // ---- 3. model and SpectralEvolutionProblem -----------------------------
+    auto model =
+        std::make_shared<alouette::generated::FreeEnergy_grain_growth>();
+    alouette::SpectralEvolutionProblem problem(
+        "grain_growth", grid, alouette::ExecutionKind::Host, comm);
+    problem.set_model(model, kGrainFields);
+    problem.set_time_integrator("StabilizedSemiImplicit",
+                                alouette::Parameters{{"fft", "r2c"}});
 
-    // ---- 5. output ---------------------------------------------------------
-    // Every field goes in the SAME frames under its declared name, so a
-    // ParaView session can contour any single grain or the sum of squares.
-    alouette::OutputSeries out(out_dir, "grain_growth",
-                               alouette::output_grid(solver.grid()),
-                               alouette::Runtime::mpi_comm());
-    out.add("phi0", solver.field(0));
-    out.add("phi1", solver.field(1));
-    out.add("phi2", solver.field(2));
-    out.add("phi3", solver.field(3));
+    // ---- 4. post-processing ------------------------------------------------
+    // every = 1 because the time loop invokes vti_pp on exact snapshot steps
+    // after refreshing the derived `sumsq` field.
+    alouette::VtiPostProcessing vti_pp(out_dir, "grain_growth", kVtiFields, 1,
+                                       comm);
 
-    // A derived array across ALL fields: sum_a phi_a^2 is ~1 inside any grain
-    // and ~0 in the matrix, which is the cheapest "is there still a grain
-    // here" indicator to look at. The series refills it at every write().
-    alouette::ConstFields us{std::cref(solver.field(0)),
-                             std::cref(solver.field(1)),
-                             std::cref(solver.field(2)),
-                             std::cref(solver.field(3))};
-    out.add_derived("sumsq", [&us](alouette::Field<double>& dst) {
-      const int nx = dst.extent(0);
-      const int ny = dst.extent(1);
-      for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
-          double sum = 0.0;
-          for (const auto& u : us) {
-            const double v = u.get().host(i, j);
-            sum += v * v;
-          }
-          dst.host(i, j) = sum;
-        }
-      }
-      return true;
-    });
+    problem.initialize(state);
 
-    const double F0 = solver.lyapunov();  // collective: every rank
+    const double F0 = problem.lyapunov();  // collective: every rank
     if (alouette_examples::is_rank0()) {
       std::printf("grain_growth: %dx%d, L=%g, dt=%g, steps=%ld, S=%g\n", kN, kN,
-                  kL, kDt, steps, model.stabilization(0));
+                  kL, kDt, steps, model->stabilization(0));
       std::printf("  F(0) = %.10g  (four grains of radius %.2f)\n", F0,
                   0.18 * kL);
     }
 
-    // ---- 6. time loop ------------------------------------------------------
+    // ---- 5. explicit user-owned time loop ----------------------------------
+    double t = 0.0;
     for (long n = 0; n < steps; ++n) {
-      solver.step();
+      const alouette::SolveReport report = problem.solve(state, t, kDt);
+      state.update();
+      t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        const double F_now = solver.lyapunov();  // collective
-        out.write(solver.time());                // collective
+        refresh_sumsq(state);
+        vti_pp.execute(state, t, kDt, report.metrics);  // collective
+        const double F_now = report.metrics.get_double("lyapunov");
         if (alouette_examples::is_rank0()) {
-          std::printf("  t=%7.3f  F=%.10g\n", solver.time(), F_now);
+          std::printf("  t=%7.3f  F=%.10g\n", t, F_now);
         }
       }
     }
 
-    // ---- 7. final report ---------------------------------------------------
-    const double F1 = solver.lyapunov();
+    // ---- 6. final report ---------------------------------------------------
+    const double F1 = problem.lyapunov();
     if (alouette_examples::is_rank0()) {
       std::printf("  F(%ld) = %.10g  (%s)\n", steps, F1,
                   F1 < F0 ? "decreased" : "DID NOT DECREASE");
-      std::printf("  wrote %d frames + %s\n", out.frame_count(),
-                  out.collector_path().c_str());
-      std::printf("  open in ParaView:  paraview %s\n",
-                  out.collector_path().c_str());
+      std::printf("  wrote %s/grain_growth.pvd\n", out_dir.c_str());
+      std::printf("  open in ParaView:  paraview %s/grain_growth.pvd\n",
+                  out_dir.c_str());
     }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "grain_growth: %s\n", e.what());

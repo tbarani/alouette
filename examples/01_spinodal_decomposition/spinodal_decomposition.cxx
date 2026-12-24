@@ -2,29 +2,34 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file spinodal_decomposition.cxx
- * \brief Example 01: binary Cahn-Hilliard spinodal decomposition -- the minimal
- *        complete workflow.
+ * \brief Example 01: binary Cahn-Hilliard spinodal decomposition on the
+ *        composable FieldState + SpectralEvolutionProblem API.
  * \author Tommaso Barani
  */
 
-#include "alouette/core/Field.h"
+#include "alouette/core/Coefficient.h"
+#include "alouette/core/Execution.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/Output.h"
-#include "alouette/models/Model.h"
-#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/fft/FftBackend.h"
+#include "alouette/problems/PostProcessing.h"
+#include "alouette/problems/SpectralEvolutionProblem.h"
 
 // Generated from free_energies/spinodal_ch.json by tools/codegen_free_energy.py
 // at build time. Adding or editing a declaration regenerates this class; see
 // example 10 for that workflow.
 #include "free_energy_spinodal_ch.h"
-// examples/support.h: decomposition-safe noise and global reductions.
+// examples/support.h: decomposition-matched FieldState and global reductions.
 #include "support.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -33,7 +38,9 @@ constexpr double kL = 64.0;  ///< Domain [0, 64)^2. The spinodal wavelength is
                              ///< 2*pi*sqrt(2*kappa) ~ 3.14 for kappa = 0.125,
                              ///< so the box holds ~20 wavelengths.
 constexpr double kDt = 0.05;     ///< Time step.
-constexpr long kSnapEvery = 50;  ///< Steps between frames.
+constexpr int kSnapEvery = 50;   ///< Steps between VTI/CSV outputs and prints.
+constexpr double kMeanPhi = 0.0; ///< Initial mean composition.
+constexpr double kNoiseAmp = 0.05;  ///< Initial perturbation amplitude.
 constexpr unsigned kSeed = 20261013u;  ///< IC seed, fixed so runs are
                                        ///< reproducible.
 
@@ -53,98 +60,92 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
-    // ---- 1. model ----------------------------------------------------------
+    void* comm = alouette::Runtime::mpi_comm();
+
+    // ---- 1. grid and decomposition-matched FieldState ----------------------
+    // A 2D problem is Nz = 1; a 3D one passes three extents (example 08).
+    // make_periodic_state queries heFFTe's r2c pencil layout so FieldState
+    // owns the exact local slab used by SpectralEvolutionProblem.
+    const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    alouette::FieldState state = alouette_examples::make_periodic_state(
+        grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
+    state.add_field("phi", true);
+
+    // ---- 2. initial state --------------------------------------------------
+    // NoiseCoefficient hashes the GLOBAL index (ox0 + i, oy0 + j, oz0 + k), so
+    // the initial condition is identical regardless of MPI rank count.
+    const alouette::NoiseCoefficient ic(kMeanPhi, kNoiseAmp, kSeed);
+    state.initialize_field("phi", ic, 0.0);
+
+    // ---- 3. model and SpectralEvolutionProblem -----------------------------
     // The generated Model subclass of free_energies/spinodal_ch.json. Its
     // parameters (kappa, M, S) come from the declaration: to change them, edit
-    // the JSON and rebuild (example 10). To hand-write a model instead of
-    // declaring one, see example 05.
-    alouette::generated::FreeEnergy_spinodal_ch model;
+    // the JSON and rebuild (example 10).
+    auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
+    alouette::SpectralEvolutionProblem problem(
+        "spinodal_ch", grid, alouette::ExecutionKind::Host, comm);
+    problem.set_model(model, {"phi"});
+    problem.set_time_integrator("StabilizedSemiImplicit",
+                                alouette::Parameters{{"fft", "r2c"}});
 
-    // ---- 2. grid -----------------------------------------------------------
-    // A 2D problem is Nz = 1; a 3D one passes three extents (example 08). The
-    // grid is the GLOBAL box: the solver copies it and fills in this rank's
-    // pencil decomposition, which is why every later query goes to the solver
-    // and never to this object.
-    alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    // ---- 4. post-processing observers --------------------------------------
+    // VtiPostProcessing writes .vti/.pvti frames + .pvd collector;
+    // CsvDiagnosticsPostProcessing logs globally reduced mass/min/max and all
+    // numeric metrics emitted by SolveReport (including lyapunov).
+    const std::string csv_path = out_dir + "/diagnostics.csv";
+    problem.add_post_processing(std::make_unique<alouette::VtiPostProcessing>(
+        out_dir, "spinodal", std::vector<std::string>{"phi"}, kSnapEvery,
+        comm));
+    problem.add_post_processing(
+        std::make_unique<alouette::CsvDiagnosticsPostProcessing>(
+            csv_path, std::vector<std::string>{"phi"}, comm, kSnapEvery));
 
-    // ---- 3. solver ---------------------------------------------------------
-    // The stabilized semi-implicit integrator (the default scheme). dt is
-    // re-read at every step, so set_dt() can change it mid-run.
-    alouette::StabilizedSemiImplicit solver(grid, model, kDt);
+    // Validate fields, build the underlying spectral solver, and stage state.
+    problem.initialize(state);
 
-    // ---- 4. initial state --------------------------------------------------
-    // Fill the solver's OWN fields, over this rank's local slab. The noise is
-    // a function of the GLOBAL cell index (support.h): an IC built from local
-    // indices would give every rank the same rows and the run would silently
-    // change with np.
-    alouette_examples::fill_noise(solver.field(0), solver.local_x0(),
-                                  solver.local_y0(), 0.0, 0.05, kSeed);
-
-    // ---- 5. output ---------------------------------------------------------
-    // One series = one directory, one .pvd collector, every registered array in
-    // every frame. The grid description MUST come from the solver
-    // (output_grid(solver.grid())), never from the grid built above: the
-    // solver works on a copy and is the only authority on this rank's slab.
-    alouette::OutputSeries out(out_dir, "spinodal",
-                               alouette::output_grid(solver.grid()),
-                               alouette::Runtime::mpi_comm());
-    out.add("phi", solver.field(0));
-
-    // A DERIVED array: anything computable from the fields. The series owns the
-    // buffer and refills it inside write(), so a frame can never carry a stale
-    // copy. Here: the local free-energy density f(phi), straight from the
-    // model -- the landscape whose gradient drives the dynamics.
-    alouette::ConstFields us{std::cref(solver.field(0))};
-    out.add_derived("f", [&model, &us](alouette::Field<double>& dst) {
-      model.bulk_density(us, dst);
-      return true;
-    });
-
-    // Collective calls BEFORE the guard: lyapunov() reduces across ranks, so
-    // every rank must call it. Printing stays inside the guard, or the same
-    // numbers appear np times.
-    const double F0 = solver.lyapunov();
-    const double mean0 = alouette_examples::global_mean(solver.field(0),
-                                                        solver.grid());
+    // Collective calls BEFORE the guard: lyapunov() and global_mean() reduce
+    // across ranks, so every rank must call them.
+    const double F0 = problem.lyapunov();
+    const double mean0 = alouette_examples::global_mean(
+        state.current("phi"), problem.solver().grid());
     if (alouette_examples::is_rank0()) {
       std::printf("spinodal_decomposition: %dx%d, L=%g, dt=%g, steps=%ld\n",
                   kN, kN, kL, kDt, steps);
       std::printf("  F(0) = %.10g   mean phi = %.12g\n", F0, mean0);
     }
 
-    // ---- 6. time loop ------------------------------------------------------
+    // ---- 5. explicit user-owned time loop ----------------------------------
+    double t = 0.0;
     for (long n = 0; n < steps; ++n) {
-      solver.step();
+      const alouette::SolveReport report = problem.solve(state, t, kDt);
+      state.update();
+      t += kDt;
+      problem.execute_post_processings(state, t, kDt);
       if ((n + 1) % kSnapEvery == 0) {
-        // Collectives first (every rank), then the report (rank 0 only).
-        const double F_now = solver.lyapunov();
-        const double vmax = alouette_examples::global_max_abs(solver.field(0));
-        out.write(solver.time());
+        const double F_now = report.metrics.get_double("lyapunov");
+        const double vmax =
+            alouette_examples::global_max_abs(state.current("phi"));
         if (alouette_examples::is_rank0()) {
-          std::printf("  t=%7.3f  F=%.10g  max|phi|=%.4f\n", solver.time(),
-                      F_now, vmax);
+          std::printf("  t=%7.3f  F=%.10g  max|phi|=%.4f\n", t, F_now, vmax);
         }
       }
     }
 
-    // ---- 7. final report ---------------------------------------------------
-    const double F1 = solver.lyapunov();
-    const double mean1 = alouette_examples::global_mean(solver.field(0),
-                                                        solver.grid());
+    // ---- 6. final report ---------------------------------------------------
+    const double F1 = problem.lyapunov();
+    const double mean1 = alouette_examples::global_mean(
+        state.current("phi"), problem.solver().grid());
     if (alouette_examples::is_rank0()) {
       std::printf("  F(%ld) = %.10g  (%s)\n", steps, F1,
                   F1 < F0 ? "decreased" : "DID NOT DECREASE");
       std::printf("  mean phi drift = %.3g  (conserved to roundoff)\n",
                   mean1 - mean0);
-      std::printf("  wrote %d frames + %s\n", out.frame_count(),
-                  out.collector_path().c_str());
-      std::printf("  open in ParaView:  paraview %s\n",
-                  out.collector_path().c_str());
+      std::printf("  wrote %s/spinodal.pvd and %s\n", out_dir.c_str(),
+                  csv_path.c_str());
+      std::printf("  open in ParaView:  paraview %s/spinodal.pvd\n",
+                  out_dir.c_str());
     }
   } catch (const std::exception& e) {
-    // Every failure path in alouette_core reports through exceptions; without
-    // this catch a bad parameter aborts with std::terminate and hides the
-    // message.
     std::fprintf(stderr, "spinodal_decomposition: %s\n", e.what());
     rc = 1;
   }

@@ -2,17 +2,21 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file three_dimensional.cxx
- * \brief Example 08: a genuine 3D run -- the 3D grid, host(i, j, k), and the
- *        2D-accessor trap.
+ * \brief Example 08: a genuine 3D run using FieldState, NoiseCoefficient,
+ *        SpectralEvolutionProblem, and VtiPostProcessing.
  * \author Tommaso Barani
  */
 
+#include "alouette/core/Coefficient.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/Output.h"
-#include "alouette/models/Model.h"
-#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/fft/FftBackend.h"
+#include "alouette/problems/PostProcessing.h"
+#include "alouette/problems/SpectralEvolutionProblem.h"
 
 #include "free_energy_spinodal_ch.h"
 #include "support.h"
@@ -20,17 +24,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
 namespace {
 
-constexpr int kN = 48;       ///< Cells per axis (48^3).
-constexpr double kL = 24.0;  ///< Domain [0, 24)^3; dx = 0.5 resolves the
-                             ///< spinodal wavelength (~3.1) and the interface.
-constexpr double kDt = 0.05; ///< Time step.
+constexpr int kN = 48;           ///< Cells per axis (48^3).
+constexpr double kL = 24.0;      ///< Domain [0, 24)^3; dx = 0.5 resolves the
+                                 ///< spinodal wavelength (~3.1) and interface.
+constexpr double kDt = 0.05;     ///< Time step.
 constexpr long kSnapEvery = 40;  ///< Steps between frames.
-constexpr unsigned kSeed = 48u;  ///< IC seed.
+constexpr unsigned kSeed = 48u;  ///< Deterministic global-index noise seed.
+constexpr double kMean = 0.0;    ///< IC mean.
+constexpr double kAmp = 0.05;    ///< IC noise amplitude.
 
 }  // namespace
 
@@ -48,28 +55,32 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
+    void* comm = alouette::Runtime::mpi_comm();
+
     // ---- 1. model ----------------------------------------------------------
     // The model is dimensionality-agnostic: the same generated class serves 2D
     // and 3D, because it only ever sees ksq() at this rank's global modes.
-    alouette::generated::FreeEnergy_spinodal_ch model;
+    auto model = std::make_shared<alouette::generated::FreeEnergy_spinodal_ch>();
 
-    // ---- 2. grid -----------------------------------------------------------
+    // ---- 2. 3D grid and decomposition-matched FieldState -------------------
     // Three extents, three lengths. A 2D run is this with Nz = 1 and Lz = 1.
-    alouette::SpectralGrid2D grid(kN, kN, kN, kL, kL, kL);
+    const alouette::SpectralGrid2D grid(kN, kN, kN, kL, kL, kL);
+    alouette::FieldState state = alouette_examples::make_periodic_state(
+        grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
+    state.add_field("phi", true);
 
-    // ---- 3. solver ---------------------------------------------------------
-    alouette::StabilizedSemiImplicit solver(grid, model, kDt);
-
-    // ---- 4. initial state --------------------------------------------------
-    // The 3D fill: local extents, GLOBAL coordinates on all three axes.
-    alouette_examples::fill_noise_3d(solver.field(0), solver.local_x0(),
-                                     solver.local_y0(), solver.local_z0(), 0.0,
-                                     0.05, kSeed);
+    // ---- 3. initial state via NoiseCoefficient -----------------------------
+    // Evaluates the global-index hash on all three axes (ox0+i, oy0+j, oz0+k).
+    // For a smooth spherical inclusion instead of noise, swap in:
+    //   alouette::TanhSphereCoefficient ic(0.5*kL, 0.5*kL, 0.5*kL, 6.0, 1.0,
+    //                                      1.0, -1.0);
+    const alouette::NoiseCoefficient ic(kMean, kAmp, kSeed);
+    state.initialize_field("phi", ic, 0.0);
 
     // A documented trap, triggered once on purpose. Remove this block in your
     // own code; it is here so you can recognise the refusal.
     try {
-      (void)solver.field(0).host(0, 0);
+      (void)state.current("phi").host(0, 0);
       if (alouette_examples::is_rank0()) {
         std::printf("  host(i,j) did NOT refuse a 3D field (unexpected)\n");
       }
@@ -80,15 +91,21 @@ int main(int argc, char** argv) {
       }
     }
 
-    // ---- 5. output ---------------------------------------------------------
-    // The same OutputSeries as in 2D: the 3D frames are picked up from the
-    // grid description (global_nz > 1).
-    alouette::OutputSeries out(out_dir, "three_dimensional",
-                               alouette::output_grid(solver.grid()),
-                               alouette::Runtime::mpi_comm());
-    out.add("phi", solver.field(0));
+    // ---- 4. composable evolution problem -----------------------------------
+    alouette::SpectralEvolutionProblem problem(
+        "spinodal_ch_3d", grid, alouette::ExecutionKind::Host, comm);
+    problem.set_model(model, {"phi"});
+    problem.set_time_integrator(
+        "StabilizedSemiImplicit",
+        alouette::Parameters{{"fft", "r2c"}, {"dt", kDt}});
+    problem.initialize(state);
 
-    const double F0 = solver.lyapunov();  // collective
+    // ---- 5. post-processing ------------------------------------------------
+    // The same VtiPostProcessing as in 2D: 3D volumes follow from Nz > 1.
+    alouette::VtiPostProcessing vti_pp(
+        out_dir, "three_dimensional", {"phi"}, 1, comm);
+
+    const double F0 = problem.lyapunov();  // collective
     if (alouette_examples::is_rank0()) {
       std::printf("three_dimensional: %dx%dx%d, L=%g, dt=%g, steps=%ld\n", kN,
                   kN, kN, kL, kDt, steps);
@@ -96,26 +113,29 @@ int main(int argc, char** argv) {
     }
 
     // ---- 6. time loop ------------------------------------------------------
+    double t = 0.0;
+    int frame_count = 0;
     for (long n = 0; n < steps; ++n) {
-      solver.step();
+      const alouette::SolveReport report = problem.solve(state, t, kDt);
+      t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        const double F_now = solver.lyapunov();  // collective
-        out.write(solver.time());                // collective
+        const double F_now = report.metrics.get_double("lyapunov");
+        vti_pp.execute(state, t, kDt, report.metrics);  // collective
+        ++frame_count;
         if (alouette_examples::is_rank0()) {
-          std::printf("  t=%7.3f  F=%.10g\n", solver.time(), F_now);
+          std::printf("  t=%7.3f  F=%.10g\n", t, F_now);
         }
       }
     }
 
     // ---- 7. final report ---------------------------------------------------
-    const double F1 = solver.lyapunov();
+    const double F1 = problem.lyapunov();
+    const std::string pvd = out_dir + "/three_dimensional.pvd";
     if (alouette_examples::is_rank0()) {
       std::printf("  F(%ld) = %.10g  (%s)\n", steps, F1,
                   F1 < F0 ? "decreased" : "DID NOT DECREASE");
-      std::printf("  wrote %d frames + %s\n", out.frame_count(),
-                  out.collector_path().c_str());
-      std::printf("  open in ParaView:  paraview %s\n",
-                  out.collector_path().c_str());
+      std::printf("  wrote %d frames + %s\n", frame_count, pvd.c_str());
+      std::printf("  open in ParaView:  paraview %s\n", pvd.c_str());
     }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "three_dimensional: %s\n", e.what());

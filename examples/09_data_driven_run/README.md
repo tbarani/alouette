@@ -1,9 +1,14 @@
 # 09: A data-driven run (configured by the JSON alone)
 
-**Teaches:** the pattern that makes "adding a free energy is only adding a JSON"
-pay off: a driver that resolves the model by name, and takes the grid **and the
-initial condition** from the declaration. It is the skeleton the shipped CLI
-(`src/cli/main.cxx`) uses.
+**Teaches:** how to drive any registered phase-field model directly from its
+JSON specification using the MFEM/MGIS-style composable API:
+`alouette::make_physics`, `Parameters`, `FieldState`, `NoiseCoefficient` /
+`ConstantCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
+(and the matching Python surface under `with alouette.session():`).
+
+For a fully declarative multiphysics driver with zero C++ or Python driver code,
+see **`alouette run <config.json>`** in
+[`examples/16_composable_multiphysics/`](../16_composable_multiphysics/README.md).
 
 ## The physics
 
@@ -18,15 +23,14 @@ Whatever the JSON declares. The example ships with two demonstrations:
 
 ## The three things that are data-driven
 
-1. **the model, by name, through the generated registry.**
-   `alouette::generated::make_model(name)` is regenerated from
-   `free_energies/*.json` at build time, so a new declaration is selectable
-   *because it exists*, the old hand-written registry had drifted, and five of
-   nine declarations were unreachable from the command line. An unknown name
-   prints the available list.
-2. **the grid**, from the spec's `grid` object (`Nx`, `Ny`, `Lx`, `Ly`; defaults
+1. **The model, by name, through the physics registry.**
+   `alouette::make_physics(name)` checks dynamically registered plugins first
+   and falls back to the generated registry built from `free_energies/*.json`.
+   An unknown name prints the list from `alouette::registered_physics_names()`.
+2. **The grid**, from the spec's `grid` object (`Nx`, `Ny`, `Lx`, `Ly`; defaults
    `64×64` on `2π × 2π`).
-3. **the initial condition**, from the spec's per-field block:
+3. **The initial condition**, from the spec's per-field block, evaluated with
+   `ConstantCoefficient` or `NoiseCoefficient`:
 
    ```json
    "initial_condition": {
@@ -35,100 +39,73 @@ Whatever the JSON declares. The example ships with two demonstrations:
    }
    ```
 
-   with a field that has no entry falling back to noise around 0.
+   with a field that has no entry falling back to deterministic hash noise
+   around 0.
 
-### Why the initial condition is in the declaration
-
-The generic fallback fills every field with noise around 0. For a
-grand-potential model whose physical composition is 0.75, starting at
-$c \approx 0$ **runs, converges and simulates nothing**. The initial condition is
-physics, so it belongs with the physics, see example 03's two-phase window.
-
-## Run it
+## Run it (C++)
 
 ```bash
-./build/examples/data_driven_run <model.json> [steps] [dt]
-# from the repository root:
-
+cmake --build build --target data_driven_run
 ./build/examples/data_driven_run free_energies/kks_two_phase.json 500
 ./build/examples/data_driven_run free_energies/spinodal_ch.json 500 0.05
 paraview out_kks_two_phase/kks_two_phase.pvd
 ```
 
-Measured (200 steps each):
+The output directory is `out_<name>`, derived from the declaration.
+`VtiPostProcessing` writes the named `FieldState` fields (`phi`, `c`, …) in
+`.vti`/`.pvti` format with a `.pvd` collector.
 
-```
-  kks_two_phase:  F 32.619 -> 10.857     (frames carry u0, u1 and the derived mu)
-  spinodal_ch:    F 15.239 ->  6.277
-```
+In C++, `data_driven_run.cxx` uses:
 
-The output directory is `out_<name>`, derived from the declaration; the frame
-arrays are `u0..un` plus every derived name the model provides (`mu`, `c`, `T`,
-`alpha` are probed, and only the ones the model answers to are registered, a
-name it does not provide is skipped here, so it never becomes an empty array).
+* `alouette_examples::make_periodic_state(grid, ExecutionKind::Host, FftKind::R2C, comm)`
+  to allocate a decomposition-matched `FieldState`;
+* `ConstantCoefficient` / `NoiseCoefficient` with `state.initialize_field(...)`;
+* `SpectralEvolutionProblem` configured with `Parameters{{"fft", "r2c"}, {"dt", dt}}`;
+* `VtiPostProcessing` invoked on snapshot steps inside the explicit time loop;
+* a quick diagnostic probe of `model->derived_field(...)` reporting available
+  derived fields (such as `mu` on `kks_two_phase`).
 
-## Python mirror
+## Run it (Python)
 
-`data_driven_run.py` is the same declaration-driven run through the binding:
+`data_driven_run.py` uses the matching composable Python API inside
+`with alouette.session():`:
 
 ```bash
-source /tmp/alouette_env.sh          # the spack-env Python (see AGENTS.md)
-export PYTHONPATH=$PWD/build/python
-OMP_NUM_THREADS=1 python examples/09_data_driven_run/data_driven_run.py 500
-OMP_NUM_THREADS=1 python examples/09_data_driven_run/data_driven_run.py \
+source ./envAlouette.sh build
+OMP_NUM_THREADS=1 python3 examples/09_data_driven_run/data_driven_run.py 500
+OMP_NUM_THREADS=1 python3 examples/09_data_driven_run/data_driven_run.py \
     500 free_energies/spinodal_ch.json
 paraview out_kks_two_phase/kks_two_phase.pvd
 ```
 
-Same JSON, same three data-driven things (model by name, grid from the `grid`
-block, IC from `initial_condition`), same output layout (`out_<name>`,
-`u0..un` plus derived). **Needs the spack-env Python** (source the env, then
-export `PYTHONPATH=$PWD/build/python`).
+Notice:
 
-What differs, and why, stated rather than hidden:
+* **Argument order:** `data_driven_run.py [steps] [model.json]` (default
+  `500` steps and `free_energies/kks_two_phase.json`; `dt = 0.05`).
+* **Deterministic IC:** both C++ and Python use `NoiseCoefficient` /
+  `ConstantCoefficient`, so the initial condition is decomposition-independent
+  and identical across ranks and languages for the same seed.
+* **Lifecycle:** all live handles (`FieldState`, `SpectralEvolutionProblem`,
+  `VtiPostProcessing`) live inside `_run_body(...)` called within
+  `with alouette.session():`, guaranteeing they are released before
+  `finalize()` runs.
 
-* **argument order.** The mirrors keep one convention, `argv[1] = steps`
-  (default 500, the C++ default), so this script is
-  `data_driven_run.py [steps] [model.json]`, and `dt` is fixed at the C++
-  default 0.05;
-* **the mechanism.** The C++ example is compiled against the registry header
-  and calls `make_model(name)`. Python has no compiled-in driver: the script
-  reads the SAME JSON with `json`, takes `name` from it and calls
-  `alouette.Model(name)`, which resolves through the same generated registry
-  and refuses an unknown name the same way (listing the available models);
-  the grid and IC are then set directly from the spec's values;
-* **the IC kind evaluation.** `noise` is `mean + amplitude * U[-1, 1)` from a
-  seeded numpy generator on the GLOBAL grid (the C++ helper hashes the global
-  index over each rank's slab); the values are not bit-identical, the
-  np-independence is the same;
-* **the derived probe.** `Model::derived_field` returns `bool` in C++ and
-  raises `ValueError` in Python, so the probe is a `try/except`; a name the
-  model does not provide is still skipped, never registered as an empty array.
+## Declarative alternative: `alouette run`
 
-Measured (`... data_driven_run.py 200`, mirroring the pair above):
+When you do not need a custom driver loop, describe the entire simulation
+(grid, coefficients, problems, coupling, post-processing) in one JSON file and
+run it with the built-in CLI (see
+[`examples/16_composable_multiphysics/`](../16_composable_multiphysics/README.md)):
 
+```bash
+./build/src/alouette run examples/16_composable_multiphysics/config.json --dry-run
+OMP_NUM_THREADS=1 ./build/src/alouette run examples/16_composable_multiphysics/config.json
 ```
-  kks_two_phase:  F 33.214 -> 10.857     (frames carry u0, u1 and the derived mu)
-  spinodal_ch:    F 15.388 ->  6.279
-```
-
-The KKS run settles on the same equilibrium value as the C++ one (the
-two-phase window is physics); the noise-fed `F` values differ at the seed
-level.
-
-## Adapt it
-
-* **Your own driver**: copy this file: it is the same seven-step skeleton as
-  examples 01–08 with steps 1, 2 and 4 made data-driven.
-* **A new model to run**: declare it (`examples/10_new_free_energy/`) and it is
-  immediately selectable here by name, with no recompilation of the driver.
-* **CLI parity**: `--restart`, `--checkpoint-every` and the derived-field probes
-  in `src/cli/main.cxx` are the production version of these same choices.
 
 ## Go deeper
 
-* `tools/codegen_registry.py`, the generated registry, and the drift it exists
-  to prevent.
-* `tests/test_io_derived_field.cxx`, the check that a frame's derived
-  array matches the frame's state (a stale `mu` was a real bug class here).
-* `scripts/check_initial_condition.sh`, the check on the declaration schema.
+* `examples/16_composable_multiphysics/`, full staggered coupling,
+  `alouette run <config.json>`, and out-of-tree Schema v2 plugins.
+* `examples/10_new_free_energy/`, adding a new model via JSON (legacy Schema v1
+  and Schema v2 `tools/codegen_physics.py`).
+* `tools/codegen_registry.py`, the generated registry backing built-in models.

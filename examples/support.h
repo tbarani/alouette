@@ -36,8 +36,12 @@
  */
 #pragma once
 
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/FftBackend.h"
 
 #include <mpi.h>
 
@@ -255,6 +259,33 @@ inline bool is_rank0() {
   int rank = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   return rank == 0;
+}
+
+/**
+ * \brief Create a periodic `FieldState` matched to heFFTe's pencil slab.
+ *
+ * Queries `make_heffte_backend` for the exact local extents and global origin
+ * used by `SpectralEvolutionProblem` and `HomogenizationProblem`, so multi-rank
+ * runs agree automatically without hard-coding decomposition logic in examples.
+ *
+ * \param grid      Global periodic spectral grid.
+ * \param execution Target execution space (`Host` by default).
+ * \param fft       Transform kind (`R2C` by default, or `C2C`).
+ * \param mpi_comm  Optional opaque communicator (`nullptr` uses `Runtime::mpi_comm()`).
+ * \return Decomposition-matched `alouette::FieldState`.
+ */
+inline alouette::FieldState make_periodic_state(
+    const alouette::SpectralGrid& grid,
+    alouette::ExecutionKind execution = alouette::ExecutionKind::Host,
+    alouette::FftKind fft = alouette::FftKind::R2C, void* mpi_comm = nullptr) {
+  void* comm = (mpi_comm != nullptr) ? mpi_comm : alouette::Runtime::mpi_comm();
+  const auto backend =
+      alouette::make_heffte_backend(fft, grid.Nx, grid.Ny, grid.Nz, comm);
+  const auto lo = backend->inbox_low();
+  const auto hi = backend->inbox_high();
+  return alouette::FieldState(grid, execution, hi[0] - lo[0] + 1,
+                              hi[1] - lo[1] + 1, hi[2] - lo[2] + 1, lo[0],
+                              lo[1], lo[2]);
 }
 
 }  // namespace alouette_examples

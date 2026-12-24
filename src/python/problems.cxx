@@ -14,6 +14,7 @@
 #include "alouette/core/Runtime.h"
 #include "alouette/core/ScalarExpr.h"
 #include "alouette/core/SpectralGrid.h"
+#include "alouette/fft/FftBackend.h"
 #include "alouette/homogenization/composite/PhaseFieldMap.h"
 #include "alouette/models/Model.h"
 #include "alouette/physics/PhysicsPlugin.h"
@@ -136,6 +137,91 @@ class PyFieldState {
   }
 
   std::array<int, 3> local_shape() const { return state_->local_shape(); }
+
+  std::array<int, 3> local_origin() const {
+    const auto& g = state_->geometry();
+    return {g.ox0, g.oy0, g.oz0};
+  }
+
+  static std::unique_ptr<PyFieldState> periodic(
+      const alouette::SpectralGrid& grid, const std::string& fft,
+      const std::string& device, py::object comm) {
+    require_init("FieldState.periodic");
+    alouette::FftKind fft_kind = alouette::FftKind::R2C;
+    if (fft == "r2c" || fft.empty()) {
+      fft_kind = alouette::FftKind::R2C;
+    } else if (fft == "c2c") {
+      fft_kind = alouette::FftKind::C2C;
+    } else {
+      throw std::invalid_argument(
+          "FieldState.periodic: unknown fft '" + fft +
+          "' (expected 'r2c' or 'c2c')");
+    }
+    void* opaque = extract_mpi_comm(comm, "FieldState.periodic");
+    if (opaque == nullptr) {
+      opaque = alouette::Runtime::mpi_comm();
+    }
+    const auto backend =
+        alouette::make_heffte_backend(fft_kind, grid.Nx, grid.Ny, grid.Nz,
+                                      opaque);
+    const auto lo = backend->inbox_low();
+    const auto hi = backend->inbox_high();
+    return std::make_unique<PyFieldState>(
+        grid, device, hi[0] - lo[0] + 1, hi[1] - lo[1] + 1,
+        hi[2] - lo[2] + 1, lo[0], lo[1], lo[2]);
+  }
+
+  void set_field_global(
+      const std::string& name,
+      py::array_t<double, py::array::c_style | py::array::forcecast> values,
+      bool previous) {
+    if (values.ndim() != 3) {
+      throw std::invalid_argument(
+          "FieldState.set_field_global: expected a 3-D array shaped (Nz, Ny, Nx), got " +
+          std::to_string(values.ndim()) + "-D");
+    }
+    const auto& g = state_->geometry();
+    const std::array<py::ssize_t, 3> want = {g.nz, g.ny, g.nx};
+    const std::array<py::ssize_t, 3> got = {values.shape(0), values.shape(1),
+                                            values.shape(2)};
+    if (got != want) {
+      throw std::invalid_argument(
+          "FieldState.set_field_global: expected global shape (" +
+          std::to_string(want[0]) + ", " + std::to_string(want[1]) + ", " +
+          std::to_string(want[2]) + ") but got (" + std::to_string(got[0]) +
+          ", " + std::to_string(got[1]) + ", " + std::to_string(got[2]) + ")");
+    }
+    alouette::Field<double>& f =
+        previous ? state_->previous(name) : state_->current(name);
+    const auto [lnx, lny, lnz] = f.shape3();
+    const auto* src = values.data();
+    const std::size_t stride_y = static_cast<std::size_t>(want[2]);
+    const std::size_t stride_z =
+        static_cast<std::size_t>(want[1]) * stride_y;
+    auto copy_slab = [&](double* dst) {
+      for (int k = 0; k < lnz; ++k) {
+        const std::size_t gz = static_cast<std::size_t>(g.oz0 + k);
+        for (int j = 0; j < lny; ++j) {
+          const std::size_t gy = static_cast<std::size_t>(g.oy0 + j);
+          const double* row_src =
+              src + gz * stride_z + gy * stride_y + static_cast<std::size_t>(g.ox0);
+          double* row_dst =
+              dst + (static_cast<std::size_t>(k) * static_cast<std::size_t>(lny) +
+                     static_cast<std::size_t>(j)) *
+                        static_cast<std::size_t>(lnx);
+          std::memcpy(row_dst, row_src,
+                      static_cast<std::size_t>(lnx) * sizeof(double));
+        }
+      }
+    };
+    if (f.residency() == alouette::FieldResidency::Device) {
+      auto edit = f.overwrite_host();
+      copy_slab(edit.values().data());
+      edit.commit();
+    } else {
+      copy_slab(f.host_data());
+    }
+  }
 
   void add_field(const std::string& name, bool with_history) {
     state_->add_field(name, with_history);
@@ -544,6 +630,13 @@ void bind_problems(py::module_& m) {
            py::arg("grid"), py::arg("device") = std::string("host"))
       .def("execution", &PyFieldState::execution)
       .def("local_shape", &PyFieldState::local_shape)
+      .def("local_origin", &PyFieldState::local_origin)
+      .def_static("periodic", &PyFieldState::periodic, py::arg("grid"),
+                  py::arg("fft") = std::string("r2c"),
+                  py::arg("device") = std::string("host"),
+                  py::arg("comm") = py::none(),
+                  "Construct a periodic FieldState matched to heFFTe's pencil "
+                  "slab for the given grid, FFT kind, and MPI communicator.")
       .def("add_field", &PyFieldState::add_field, py::arg("name"),
            py::arg("with_history") = true)
       .def("register_field", &PyFieldState::add_field, py::arg("name"),
@@ -552,6 +645,8 @@ void bind_problems(py::module_& m) {
       .def("has_history", &PyFieldState::has_history, py::arg("name"))
       .def("field_names", &PyFieldState::field_names)
       .def("set_field_local", &PyFieldState::set_field_local, py::arg("name"),
+           py::arg("values"), py::arg("previous") = false)
+      .def("set_field_global", &PyFieldState::set_field_global, py::arg("name"),
            py::arg("values"), py::arg("previous") = false)
       .def("field_snapshot", &PyFieldState::field_snapshot, py::arg("name"),
            py::arg("previous") = false)

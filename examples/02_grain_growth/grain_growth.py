@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file grain_growth.py
-# \brief Example 02 in Python: multi-phase grain growth -- four non-conserved
-#       fields and a tanh initial condition through the alouette binding.
+# \brief Example 02 in Python: multi-phase grain growth on the composable
+#       FieldState + SpectralEvolutionProblem API.
 # \author Tommaso Barani
 
 import math
@@ -19,119 +19,113 @@ KL = 64.0         # domain [0, 64)^2; the interface width sqrt(2 kappa / W)
                   # = sqrt(2) is ~3 cells
 KDT = 0.1         # time step
 KSNAP_EVERY = 30  # steps between frames
-KGRAINS = 4       # one field per grain (the model's layout)
 DEFAULT_STEPS = 600
 OUT_DIR = "out_grain_growth"
 
+GRAIN_FIELDS = ["phi0", "phi1", "phi2", "phi3"]
+VTI_FIELDS = ["phi0", "phi1", "phi2", "phi3", "sumsq"]
 
-def init_grains(solver):
-    r"""Fill the four fields with four circular grains (tanh profile).
 
-    Mirror of `init_grains` in grain_growth.cxx: grain a is 1 inside
-    grain a and 0 outside, with an interface of width sqrt(2 kappa / W) =
-    sqrt(2); the grains are disjoint and interior, so the initial state is
-    a valid multi-well state (exactly one field non-zero at each point).
+def init_grains(state):
+    """Fill the four grain fields with analytic TanhCircleCoefficient ICs.
 
-    The numpy construction is on the GLOBAL grid (the binding's set_field
-    takes the whole global array), which is the decomposition-safe
-    equivalent of the C++ helper's "local extent, global coordinate"
-    loops: the coordinates are the global ones either way.
-
-    \param solver The solver, already constructed.
+    \\param state FieldState holding `phi0..phi3`.
     """
-    radius = 0.18 * KL  # C++: 0.18 * min(Lx, Ly); here Lx == Ly == KL
+    radius = 0.18 * KL
     width = math.sqrt(2.0)
     centers = ((0.25 * KL, 0.25 * KL), (0.75 * KL, 0.25 * KL),
                (0.25 * KL, 0.75 * KL), (0.75 * KL, 0.75 * KL))
-    x = np.arange(KN) * (KL / KN)
-    y = np.arange(KN) * (KL / KN)
-    xx, yy = np.meshgrid(x, y, indexing="xy")  # xx[j, i] = x_i
-    for a, (cx, cy) in enumerate(centers):
-        r = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
-        solver.set_field(
-            a, (0.5 * (1.0 - np.tanh((r - radius) / width)))[None, :, :])
+    for name, (cx, cy) in zip(GRAIN_FIELDS, centers):
+        ic = alouette.TanhCircleCoefficient(cx, cy, radius, width, 1.0, 0.0)
+        state.initialize_field(name, ic)
 
 
-def run(steps):
-    r"""Drive the example; every object lives and dies in this scope.
+def refresh_sumsq(state):
+    """Refresh the derived `sumsq = sum_a phi_a^2` field on this rank's slab.
 
-    The strict ``alouette.finalize()`` refuses while any Solver or
-    OutputSeries is alive, so the caller must drop them first -- keeping
-    everything local to `run` and finalizing from `main` is the standard
-    pattern (design sec 4.4).
-
-    \param steps Number of time steps to take.
+    \\param state FieldState holding `phi0..phi3` and `sumsq`.
     """
-    # ---- 1. model ----------------------------------------------------------
-    model = alouette.Model("grain_growth")
+    acc = None
+    for name in GRAIN_FIELDS:
+        v = state.field_snapshot(name)
+        acc = v * v if acc is None else acc + v * v
+    state.set_field_local("sumsq", acc)
 
-    # ---- 2. grid -----------------------------------------------------------
+
+def _run_body(steps):
+    """Drive the composable workflow inside an active alouette session.
+
+    All live handles remain local to this helper frame so they are destroyed
+    before ``alouette.session()`` exits and calls ``finalize()``.
+
+    \\param steps Number of time steps to take.
+    """
+    # ---- 1. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL)
+    state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    for name in GRAIN_FIELDS:
+        state.add_field(name, with_history=True)
+    state.add_field("sumsq", with_history=False)
 
-    # ---- 3. solver ---------------------------------------------------------
-    # Stabilized semi-implicit; the Allen-Cahn symbols (L_a = -M_a kappa_a
-    # k^2, P_a = 1) come from the model.
-    solver = alouette.Solver(grid, model, dt=KDT)
+    # ---- 2. initial state --------------------------------------------------
+    init_grains(state)
+    refresh_sumsq(state)
 
-    # ---- 4. initial state --------------------------------------------------
-    init_grains(solver)
+    # ---- 3. model and SpectralEvolutionProblem -----------------------------
+    model = alouette.Model("grain_growth")
+    problem = alouette.SpectralEvolutionProblem("grain_growth", grid)
+    problem.set_model(model, GRAIN_FIELDS)
+    integrator_params = alouette.Parameters()
+    integrator_params.set_str("fft", "r2c")
+    problem.set_time_integrator("StabilizedSemiImplicit", integrator_params)
 
-    # ---- 5. output ----------------------------------------------------------
-    # Every field goes in the SAME frames under its declared name, so a
-    # ParaView session can contour any single grain or the sum of squares.
-    out = alouette.OutputSeries(OUT_DIR, "grain_growth", solver)
-    for a in range(KGRAINS):
-        out.add(f"phi{a}", a)
+    # ---- 4. post-processing ------------------------------------------------
+    vti_pp = alouette.VtiPostProcessing(
+        OUT_DIR, "grain_growth", VTI_FIELDS, every=1
+    )
 
-    # A derived array across ALL fields: sum_a phi_a^2 is ~1 inside any
-    # grain and ~0 in the matrix -- the cheapest "is there still a grain
-    # here" indicator. The series refills it inside every write().
-    def local_sumsq(dst):
-        acc = np.zeros_like(dst)
-        for a in range(KGRAINS):
-            v = solver.field(a)
-            acc += v * v
-        dst[...] = acc
-        return True
+    problem.initialize(state)
 
-    out.add_derived("sumsq", local_sumsq)
-
-    F0 = solver.lyapunov()  # collective: every rank
+    F0 = problem.lyapunov()  # collective: every rank
     if alouette.rank() == 0:
-        # The C++ line ends with `, S=<declared stabilization>`; the
-        # binding does not expose that coefficient, so it is omitted here.
-        print(f"grain_growth: {KN}x{KN}, L={KL:g}, dt={KDT:g}, "
-              f"steps={steps}")
-        print(f"  F(0) = {F0:.10g}  (four grains of radius "
-              f"{0.18 * KL:.2f})")
+        print(f"grain_growth: {KN}x{KN}, L={KL:g}, dt={KDT:g}, steps={steps}")
+        print(f"  F(0) = {F0:.10g}  (four grains of radius {0.18 * KL:.2f})")
 
-    # ---- 6. time loop ------------------------------------------------------
+    # ---- 5. explicit user-owned time loop ----------------------------------
+    t = 0.0
     for n in range(1, steps + 1):
-        solver.step()
+        report = problem.solve(state, t, KDT)
+        state.update()
+        t += KDT
         if n % KSNAP_EVERY == 0:
-            F_now = solver.lyapunov()  # collective
-            t = solver.time()
-            out.write(t)               # collective
+            refresh_sumsq(state)
+            vti_pp.execute(state, t, KDT, report.metrics)  # collective
+            F_now = report.metrics.get_double("lyapunov")
             if alouette.rank() == 0:
                 print(f"  t={t:7.3f}  F={F_now:.10g}")
 
-    # ---- 7. final report ---------------------------------------------------
-    F1 = solver.lyapunov()
+    # ---- 6. final report ---------------------------------------------------
+    F1 = problem.lyapunov()
     if alouette.rank() == 0:
         verdict = "decreased" if F1 < F0 else "DID NOT DECREASE"
         print(f"  F({steps}) = {F1:.10g}  ({verdict})")
-        print(f"  wrote {out.frame_count()} frames + {out.collector_path()}")
-        print(f"  open in ParaView:  paraview {out.collector_path()}")
+        print(f"  wrote {OUT_DIR}/grain_growth.pvd")
+        print(f"  open in ParaView:  paraview {OUT_DIR}/grain_growth.pvd")
+
+
+def run(steps):
+    """Run Example 02 inside a managed alouette runtime session.
+
+    \\param steps Number of time steps to take.
+    """
+    with alouette.session():
+        _run_body(steps)
 
 
 def main():
-    """Entry point: init, run, finalize (strict)."""
+    """Entry point: parse optional step count from argv[1] and run."""
     steps = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_STEPS
-    alouette.init()
     run(steps)
-    # run()'s locals (solver, series, views) are gone by now, which is
-    # what lets the strict finalize() succeed.
-    alouette.finalize()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ drivers, start with the [runnable examples](../examples/README.md).
 | Goal | Use | Do not confuse it with |
 |---|---|---|
 | Evolve a periodic microstructure | `phase_field_run`, Python `Solver`, or a periodic example | A box with imposed face values |
-| Run a coupled multiphysics workflow | `alouette run <config.json>`, `Problem`/`Coupling` C++ API, or Example 19 | Hard-coding parameter overrides into compiled v1 models |
+| Run a coupled multiphysics workflow | `alouette run <config.json>`, `Problem`/`Coupling` C++ API, or Example 16 | Hard-coding parameter overrides into compiled v1 models |
 | Run a coupled SI fission-gas model | `fission_gas_run`, example 15 | Periodic thermal profiles have different boundary semantics |
 | Measure effective material properties | `thermal_cell`, `mechanics_cell`, `effective_properties`, or Python `ThermalCell` | Advancing the microstructure inside the cell solve |
 
@@ -329,7 +329,7 @@ physical validation claim.
 In addition to the dedicated `phase_field_run` and `fission_gas_run` drivers
 (which remain supported), Alouette provides a composable MFEM/MGIS-style layer
 and a unified declarative CLI. See
-[Example 19](../examples/19_composable_multiphysics/README.md) for runnable
+[Example 16](../examples/16_composable_multiphysics/README.md) for runnable
 C++, CLI, Python, and out-of-tree plugin demonstrations.
 
 ### 9.1 Unified `alouette run` CLI and discovery
@@ -337,9 +337,9 @@ C++, CLI, Python, and out-of-tree plugin demonstrations.
 ```bash
 ./build/src/alouette --list-physics
 ./build/src/alouette --describe spinodal_ch
-./build/src/alouette run examples/19_composable_multiphysics/config.json --dry-run
+./build/src/alouette run examples/16_composable_multiphysics/config.json --dry-run
 OMP_NUM_THREADS=1 ./build/src/alouette run \
-  examples/19_composable_multiphysics/config.json --set coupling.steps=10
+  examples/16_composable_multiphysics/config.json --set coupling.steps=10
 ```
 
 | Flag | Purpose |
@@ -405,4 +405,4 @@ The composable Python workflow uses `with alouette.session():` to manage
 runtime lifetime cleanly alongside `Grid`, `FieldState`,
 `SpectralEvolutionProblem`, `HomogenizationProblem`, `StaggeredCoupling`, and
 the `mechanics` bindings (see
-`examples/19_composable_multiphysics/composable_multiphysics.py`).
+`examples/16_composable_multiphysics/composable_multiphysics.py`).

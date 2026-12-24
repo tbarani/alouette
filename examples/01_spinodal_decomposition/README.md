@@ -1,7 +1,8 @@
 # 01: Spinodal decomposition (binary Cahn–Hilliard)
 
-**Teaches:** the minimal complete workflow, model → grid → solver → initial
-state → output → loop → report, and the two ways to put data in a frame.
+**Teaches:** the minimal composable workflow: `FieldState` → `NoiseCoefficient`
+→ `SpectralEvolutionProblem` → `VtiPostProcessing` /
+`CsvDiagnosticsPostProcessing` → explicit `solve()` + `state.update()` loop.
 
 ## The physics
 
@@ -44,19 +45,25 @@ $S = 2$) and the code generator turns that into
 
 so that $L\hat\phi + P\hat n$ is exactly $M\nabla^2 f'(\phi)$ in Fourier space.
 
-## The seven steps in `spinodal_decomposition.cxx`
+## The workflow in `spinodal_decomposition.cxx`
 
-1. **model**: `alouette::generated::FreeEnergy_spinodal_ch`, the class the
-   codegen builds from the JSON.
-2. **grid**: `SpectralGrid2D(128, 128, 64, 64)`: the global box. $\kappa=0.125$
-   gives a spinodal wavelength of $\pi$, so the box holds ~20 wavelengths.
-3. **solver**: `StabilizedSemiImplicit solver(grid, model, 0.05)`.
-4. **initial state**: $\phi = 0 + \text{noise}(0.05)$ over this rank's slab,
-   with the noise a function of the GLOBAL index (`examples/support.h`).
-5. **output**: one `OutputSeries` writing `phi`, plus a derived `f` (the local
-   free-energy density) computed by the model inside every `write()`.
-6. **time loop**: 1000 steps of $\Delta t = 0.05$, a frame every 50.
-7. **final report**: $F$, the mean $\phi$, the frame count, the `.pvd` path.
+1. **grid & state**: `SpectralGrid2D(128, 128, 64, 64)` paired with
+   `alouette_examples::make_periodic_state(...)` so `FieldState` owns the exact
+   heFFTe r2c pencil slab; register `"phi"` with history.
+2. **initial state**: `alouette::NoiseCoefficient(0.0, 0.05, 20261013u)` via
+   `state.initialize_field("phi", ic, 0.0)`. The hash depends on the global
+   index `(ox0 + i, oy0 + j, oz0 + k)`, so the IC is MPI-invariant.
+3. **model & problem**: `alouette::generated::FreeEnergy_spinodal_ch` bound to
+   `SpectralEvolutionProblem("spinodal_ch", grid, ...)` via
+   `set_model(model, {"phi"})` and `StabilizedSemiImplicit` (`fft = "r2c"`).
+4. **post-processing**: `VtiPostProcessing` writes `.vti`/`.pvti` snapshots and
+   `spinodal.pvd`; `CsvDiagnosticsPostProcessing` writes `diagnostics.csv` with
+   globally reduced `phi_mass`, `phi_min`, `phi_max`, and `lyapunov`. Both use
+   cadence `kSnapEvery = 50` (writing on calls `0, 50, 100, ...`).
+5. **explicit time loop**: 1000 steps of $\Delta t = 0.05$, calling
+   `problem.solve(state, t, kDt)`, `state.update()`, and
+   `problem.execute_post_processings(state, t, kDt)`.
+6. **final report**: $F$, the mean-$\phi$ drift, and the `.pvd` / `.csv` paths.
 
 ## Run it
 
@@ -66,11 +73,11 @@ so that $L\hat\phi + P\hat n$ is exactly $M\nabla^2 f'(\phi)$ in Fourier space.
 paraview out_spinodal/spinodal.pvd
 ```
 
-Measured (`./build/examples/spinodal_decomposition out_spinodal 300`):
+Measured invariants (`./build/examples/spinodal_decomposition out_spinodal 300`):
 
 ```
   F(0)   = 1027.948739           F(300) = 569.4710488   (decreased)
-  mean phi drift = -1.17e-17     (conserved to roundoff)
+  mean phi drift ~ 1e-17         (conserved to roundoff)
   max|phi| grows from 0.05 towards 1.0 as the phases separate
 ```
 
@@ -79,16 +86,16 @@ not the digits (they move with the step count).
 
 ## Python mirror
 
-`spinodal_decomposition.py` runs the same workflow through the Python
-binding: same model, grid, dt, 50-step frame cadence and printed
-diagnostics; `argv[1]` overrides the step count. It needs the spack-env
-Python (the system Python has no numpy or `alouette` module) and is
-rank-safe as written, so `mpirun` works on it too. Run from the repository
-root so `out_spinodal/` lands there:
+`spinodal_decomposition.py` runs the same composable workflow through Python:
+`with alouette.session():` manages runtime lifetime, `FieldState.periodic`
+matches heFFTe's r2c slab, `NoiseCoefficient` builds the identical MPI-invariant
+initial condition, and `SpectralEvolutionProblem` + `VtiPostProcessing` +
+`CsvDiagnosticsPostProcessing` drive the explicit `solve()` + `state.update()`
+loop. `argv[1]` overrides the step count. Run from the repository root with the
+spack-env Python:
 
 ```bash
-source /tmp/alouette_env.sh                      # see AGENTS.md "Build / test"
-export PYTHONPATH=$PWD/build/python
+source ./envAlouette.sh build
 OMP_NUM_THREADS=1 python examples/01_spinodal_decomposition/spinodal_decomposition.py [steps]
 # defaults: out_spinodal, 1000 steps of dt = 0.05
 paraview out_spinodal/spinodal.pvd
@@ -98,19 +105,19 @@ paraview out_spinodal/spinodal.pvd
 
 * **Different physics parameters**: edit `free_energies/spinodal_ch.json` and
   rebuild; the class, the symbols and the registry all follow. See example 10.
-* **A different initial condition**: replace `fill_noise` (a smooth analytic
-  profile is what example 07 uses; a `tanh` interface is example 02).
-* **More diagnostics in the frames**: `add_derived` takes any callable
-  returning `bool(Field<double>&)`; the series owns the buffer and refills it at
-  every write, so a frame cannot carry a stale array.
-* **Parallel**: run it under `mpirun` as-is: nothing here branches on `np`.
-  Read example 07 first for the three rules that then apply.
+* **A different initial condition**: swap `NoiseCoefficient` for
+  `TanhCircleCoefficient`, `SineCoefficient`, or `ExprCoefficient`.
+* **Add another observer**: attach `CheckpointPostProcessing` for periodic
+  parallel-HDF5 `FieldState` checkpoints alongside VTI and CSV output.
+* **Parallel**: run it under `mpirun` as-is: `make_periodic_state` /
+  `FieldState.periodic`, `NoiseCoefficient`, `VtiPostProcessing`, and
+  `CsvDiagnosticsPostProcessing` are all decomposition-safe.
 
 ## Go deeper
 
+* `examples/16_composable_multiphysics/`, coupling evolution with periodic
+  homogenization on the same `FieldState`.
 * `tests/test_ch_spinodal_decomposition.cxx`, `tests/test_ch_linear_mode.cxx`,
   `tests/test_pf_lyapunov.cxx`, the checked versions (growth rate vs the analytic
   $\sigma(k)$, mass conservation, monotone $F$).
 * `benchmarks/01_spinodal_decomposition/`, the PFHub BM1(a) cross-validation.
-* `AGENTS.md` §"Numerics gotchas": why CH needs no stabilization, and the
-  spectral Lyapunov.

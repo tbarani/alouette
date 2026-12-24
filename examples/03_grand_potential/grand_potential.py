@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file grand_potential.py
-# \brief Example 03 in Python: grand-potential (KKS/Plapp) two-phase model and
-#       a derived chemical potential, through the alouette binding.
+# \brief Example 03 in Python: grand-potential (KKS/Plapp) two-phase model on
+#       the composable FieldState + SpectralEvolutionProblem API.
 # \author Tommaso Barani
 
 import sys
@@ -13,126 +13,161 @@ import numpy as np
 import alouette
 
 # ---- the problem, mirroring the constants in grand_potential.cxx -----------
-KN = 128          # cells per axis (128^2)
-KL = 8.0          # domain [0, 8)^2: 40 interface widths across
-KDT = 0.05        # time step
-KSNAP_EVERY = 50  # steps between frames
-KC0 = 0.45        # mean composition: the middle of the two-phase window
-                  # [0.20, 0.70], so the equilibrium is an equal alpha/beta
-                  # mixture and the mean mu settles near mu* = 0.1
-KSEED_PHI = 31    # seed for the phi noise
+KN = 128            # cells per axis (128^2)
+KL = 8.0            # domain [0, 8)^2: 40 interface widths across
+KDT = 0.05          # time step
+KSNAP_EVERY = 50    # steps between frames
+KPHI_MEAN = 0.5     # barrier top so both phases nucleate
+KPHI_NOISE = 0.05   # initial perturbation amplitude on phi
+KC0 = 0.45          # mean composition: middle of the two-phase window
+                    # [0.20, 0.70], so equilibrium mu settles near mu* = 0.1
+KSEED_PHI = 31      # seed for the phi noise
 DEFAULT_STEPS = 1000
 OUT_DIR = "out_grand_potential"
 
+# gp_fixture thermodynamic parameters (from free_energies/gp_fixture.json),
+# used to refresh the derived "mu" field inside FieldState before VTI output
+# because Python's Model.derived_field() currently takes a legacy Solver.
+CA_EQ = 0.7
+CB_EQ = 0.2
+CHI_A = 0.8
+CHI_B = 1.2
+MU_EQ = 0.1
 
-def noise_at(ix, iy, seed):
-    r"""Deterministic pseudo-random value in [-1, 1) at a GLOBAL 2D index.
+EVOLVED_FIELDS = ["phi", "c"]
+VTI_FIELDS = ["phi", "c", "mu"]
 
-    A vectorized, bit-for-bit port of `noise_at` in examples/support.h
-    (the same integer hash, with uint32 wraparound): the Python side lays
-    down the SAME initial condition the C++ example builds over its
-    local slabs.
 
-    \param ix   Int array of global x (fast-axis) indices.
-    \param iy   Int array of global y indices, broadcastable with `ix`.
-    \param seed Seed, so two fields or two runs can differ.
-    \return Float64 array of the same shape, values in [-1, 1).
+def _global_mean(state, name, grid):
+    """Compute the global mean of a field across all MPI ranks.
+
+    \\param state Active FieldState holding the field.
+    \\param name  Field name to reduce.
+    \\param grid  Global Grid defining total cell count.
+    \\return Global mean identical on every rank.
     """
-    h = np.uint32((0x9E3779B9 ^ ((seed * 0x85EBCA6B) & 0xFFFFFFFF)) & 0xFFFFFFFF)
-    h = h ^ (ix.astype(np.uint32) * np.uint32(0x85EBCA6B))
-    h = h ^ (iy.astype(np.uint32) * np.uint32(0xC2B2AE35))
-    h = h * np.uint32(0x27D4EB2F)
-    h = h ^ (h >> np.uint32(15))
-    return -1.0 + 2.0 * (
-        (h & np.uint32(0xFFFFFF)).astype(np.float64) / 16777216.0)
+    local_sum = float(np.sum(state.field_snapshot(name)))
+    if alouette.size() == 1:
+        total_sum = local_sum
+    else:
+        from mpi4py import MPI  # noqa: PLC0415
+        total_sum = MPI.COMM_WORLD.allreduce(local_sum, op=MPI.SUM)
+    total_cells = float(grid.nx * grid.ny * grid.nz)
+    return total_sum / total_cells
 
 
-def run(steps):
-    r"""Drive the example; every object lives and dies in this scope.
+def _refresh_mu(state):
+    """Compute and store the derived chemical potential `mu` in `state`.
 
-    The strict ``alouette.finalize()`` refuses while any Solver or
-    OutputSeries is alive, so the caller must drop them first -- keeping
-    everything local to `run` and finalizing from `main` is the standard
-    pattern (design sec 4.4).
+    Matches `free_energies/gp_fixture.json`:
+    \\verbatim
+      h(phi) = phi^2 * (3 - 2*phi)
+      c_eq   = h * ca_eq + (1 - h) * cb_eq
+      chi    = h * chi_a + (1 - h) * chi_b
+      mu     = mu_eq + (c - c_eq) / chi
+    \\endverbatim
 
-    \param steps Number of time steps to take.
+    \\param state FieldState containing `phi`, `c`, and `mu`.
     """
-    # ---- 1. model ----------------------------------------------------------
-    # Field layout: 0 = phi (non-conserved), 1 = c (conserved).
-    model = alouette.Model("gp_fixture")
+    phi = state.field_snapshot("phi")
+    c = state.field_snapshot("c")
+    h = phi * phi * (3.0 - 2.0 * phi)
+    c_eq = h * CA_EQ + (1.0 - h) * CB_EQ
+    chi = h * CHI_A + (1.0 - h) * CHI_B
+    mu = MU_EQ + (c - c_eq) / chi
+    state.set_field_local("mu", mu)
 
-    # ---- 2. grid -----------------------------------------------------------
+
+def _run_body(steps):
+    """Drive the composable workflow inside an active alouette session.
+
+    All live handles stay local to this helper frame so they are destroyed
+    before ``alouette.session()`` exits and calls ``finalize()``.
+
+    \\param steps Number of time steps to take.
+    """
+    # ---- 1. grid and decomposition-matched FieldState ----------------------
     grid = alouette.Grid(nx=KN, ny=KN, lx=KL, ly=KL)
+    state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    state.add_field("phi", with_history=True)
+    state.add_field("c", with_history=True)
+    state.add_field("mu", with_history=False)
 
-    # ---- 3. solver ---------------------------------------------------------
-    solver = alouette.Solver(grid, model, dt=KDT)
+    # ---- 2. initial state --------------------------------------------------
+    state.initialize_field(
+        "phi", alouette.NoiseCoefficient(KPHI_MEAN, KPHI_NOISE, KSEED_PHI)
+    )
+    state.initialize_field("c", alouette.ConstantCoefficient(KC0))
 
-    # ---- 4. initial state --------------------------------------------------
-    # phi: 0.5 (the barrier top, so both phases are present) plus noise to
-    # select the pattern. c: uniform 0.45, inside the two-phase window
-    # [0.20, 0.70] -- outside it the whole domain becomes ONE phase and the
-    # run converges to nothing (see the C++ file header).
-    ix, iy = np.meshgrid(np.arange(KN), np.arange(KN), indexing="xy")
-    solver.set_field(0, (0.5 + 0.05 * noise_at(ix, iy, KSEED_PHI))[None, :, :])
-    solver.set_field(1, np.full((1, KN, KN), KC0))  # exactly 0.45, as in C++
+    # ---- 3. model and SpectralEvolutionProblem -----------------------------
+    # Only {"phi", "c"} are passed to set_model(); writes() excludes "mu".
+    model = alouette.Model("gp_fixture")
+    problem = alouette.SpectralEvolutionProblem("gp_fixture", grid)
+    problem.set_model(model, EVOLVED_FIELDS)
+    if problem.writes() != EVOLVED_FIELDS:
+        raise RuntimeError(
+            "grand_potential: SpectralEvolutionProblem.writes() mismatch"
+        )
+    integrator_params = alouette.Parameters()
+    integrator_params.set_str("fft", "r2c")
+    problem.set_time_integrator("StabilizedSemiImplicit", integrator_params)
 
-    # ---- 5. output ----------------------------------------------------------
-    out = alouette.OutputSeries(OUT_DIR, "grand_potential", solver)
-    out.add("phi", 0)
-    out.add("c", 1)
+    # ---- 4. post-processing ------------------------------------------------
+    vti_pp = alouette.VtiPostProcessing(
+        OUT_DIR, "grand_potential", VTI_FIELDS, every=1
+    )
 
-    # The model-aware derived form: the series asks the MODEL for "mu" and
-    # owns the buffer, refilling it inside every write(). A name the model
-    # does not answer to is refused here, not written as an empty array.
-    out.add_derived("mu", model)
+    problem.initialize(state)
+    _refresh_mu(state)
 
-    F0 = solver.lyapunov()  # collective
-    c0_global = solver.gather(1)
-    mean_c0 = float(c0_global.mean()) if alouette.rank() == 0 else 0.0
+    F0 = problem.lyapunov()  # collective
+    mean_c0 = _global_mean(state, "c", grid)
     if alouette.rank() == 0:
         print(f"grand_potential: {KN}x{KN}, L={KL:g}, dt={KDT:g}, "
               f"steps={steps}")
         print(f"  F(0) = {F0:.10g}   mean c = {mean_c0:.12g}")
 
-    # ---- 6. time loop ------------------------------------------------------
+    # ---- 5. explicit user-owned time loop ----------------------------------
+    t = 0.0
     for n in range(1, steps + 1):
-        solver.step()
+        report = problem.solve(state, t, KDT)
+        state.update()
+        t += KDT
         if n % KSNAP_EVERY == 0:
-            # Recover mu exactly as the writer does, so the progress line
-            # reports the same quantity the frames carry (see the header
-            # note on the np>1 slab caveat).
-            mu = model.derived_field("mu", solver)
-            F_now = solver.lyapunov()  # collective
-            c_global = solver.gather(1)
-            t = solver.time()
-            out.write(t)               # collective
+            _refresh_mu(state)
+            mean_mu = _global_mean(state, "mu", grid)
+            mean_c = _global_mean(state, "c", grid)
+            F_now = report.metrics.get_double("lyapunov")
+            vti_pp.execute(state, t, KDT, report.metrics)  # collective
             if alouette.rank() == 0:
-                mean_mu = float(np.mean(mu))
-                mean_c = float(c_global.mean())
                 print(f"  t={t:7.3f}  F={F_now:.10g}  mean c={mean_c:.12g}"
                       f"  mean mu={mean_mu:.6g}")
 
-    # ---- 7. final report ---------------------------------------------------
-    F1 = solver.lyapunov()
-    c1_global = solver.gather(1)
+    # ---- 6. final report ---------------------------------------------------
+    F1 = problem.lyapunov()
+    mean_c1 = _global_mean(state, "c", grid)
     if alouette.rank() == 0:
-        mean_c1 = float(c1_global.mean())
         print(f"  F({steps}) = {F1:.10g}")
         print(f"  mean c drift = {mean_c1 - mean_c0:.3g}  "
               f"(conserved by construction)")
-        print(f"  wrote {out.frame_count()} frames + {out.collector_path()}  "
+        print(f"  wrote {OUT_DIR}/grand_potential.pvd  "
               f"(each frame carries phi, c AND mu)")
-        print(f"  open in ParaView:  paraview {out.collector_path()}")
+        print(f"  open in ParaView:  paraview {OUT_DIR}/grand_potential.pvd")
+
+
+def run(steps):
+    """Run Example 03 inside a managed alouette runtime session.
+
+    \\param steps Number of time steps to take.
+    """
+    with alouette.session():
+        _run_body(steps)
 
 
 def main():
-    """Entry point: init, run, finalize (strict)."""
+    """Entry point: parse optional step count from argv[1] and run."""
     steps = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_STEPS
-    alouette.init()
     run(steps)
-    # run()'s locals (solver, series, views) are gone by now, which is
-    # what lets the strict finalize() succeed.
-    alouette.finalize()
 
 
 if __name__ == "__main__":

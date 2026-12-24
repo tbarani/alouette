@@ -2,7 +2,7 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file composable_multiphysics.cxx
- * \brief Example 19: composable MFEM/MGIS-style multiphysics loop combining
+ * \brief Example 16: composable MFEM/MGIS-style multiphysics loop combining
  *        Cahn-Hilliard evolution and periodic thermal homogenization.
  * \author Tommaso Barani
  */
@@ -68,7 +68,7 @@ void flatten_metrics(const std::string& prefix,
 }  // namespace
 
 /**
- * \brief Example 19 entry point.
+ * \brief Example 16 entry point.
  * \param argc Argument count forwarded to alouette::Runtime::init.
  * \param argv Argument vector: optional argv[1] = out_dir, argv[2] = steps.
  * \return 0 on success, 1 on failure.

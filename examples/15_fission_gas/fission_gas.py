@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file fission_gas.py
-# \brief The Python mirror of examples/15_fission_gas: the coupled
-#       Allen-Cahn / grand-potential fission-gas model on two periodic grain
-#       boundaries, through the M8 binding. Host by default; --device cuda
-#       selects the opt-in device path.
+# \brief Python mirror of examples/15_fission_gas: coupled Allen-Cahn /
+#        grand-potential fission-gas model in SI units using FieldState,
+#        SpectralEvolutionProblem, VtiPostProcessing, and alouette.session().
 # \author Tommaso Barani
 
 import argparse
@@ -16,7 +15,7 @@ import numpy as np
 
 import alouette
 
-# The pinned geometry, mirroring fission_gas.cxx (metres).
+# Pinned geometry, mirroring fission_gas.cxx (metres).
 LX = 1200e-9
 LY = 1120e-9
 GB1 = 300e-9
@@ -30,10 +29,9 @@ NY = 224
 DX = LX / NX
 DY = LY / NY
 DT = 0.5
-SNAPSHOT_EVERY = 20  # the C++ example's default
+SNAPSHOT_EVERY = 20
 
-# The parameters, mirroring parameters() in fission_gas.cxx. The binding's
-# defaults are Kim's; every value here is explicit.
+# Explicit SLOTH test1 SI parameters, mirroring parameters() in fission_gas.cxx.
 PARAMETERS = dict(
     phases=3,
     barrier_coeff=3.0e8,
@@ -60,24 +58,34 @@ PARAMETERS = dict(
     production_vacancy=2.35e19,
 )
 
-# The derived arrays, in the model's names.
+EVOLVED = ("eta_b", "eta_1", "eta_2", "c_g", "c_v")
 DERIVED = ("h", "mu_g", "mu_v", "chi_g", "chi_v", "rho_g", "rho_v")
+ALL_FIELDS = EVOLVED + DERIVED
 
 
 def wrap(value, period):
-    """The nearest periodic image."""
+    """Return the nearest periodic image of ``value`` over ``period``.
+
+    \\param value  Offset coordinate array or scalar.
+    \\param period Periodic box length.
+    \\return Wrapped offset in ``[-period/2, period/2]``.
+    """
     return value - period * np.round(value / period)
 
 
 def bubble_y(k):
-    """The SLOTH bubble centre, with its reproducible jitter."""
+    """Return the jittered SLOTH bubble centre coordinate along y.
+
+    \\param k Bubble index along one grain boundary.
+    \\return Bubble centre coordinate in metres.
+    """
     return (k + 0.5 + 0.18 * math.sin(7.3 * k + 1.1)) * SPACING
 
 
 def initial_fields():
-    """The (5, 1, Ny, Nx) initial state, as functions of the GLOBAL index.
+    """Build the global (5, 1, NY, NX) initial order-parameter arrays.
 
-    :return: A numpy array of shape (5, 1, NY, NX).
+    \\return Float64 NumPy array of shape (5, 1, NY, NX).
     """
     x = np.arange(NX)[None, :] * DX
     y = np.arange(NY)[:, None] * DY
@@ -89,154 +97,230 @@ def initial_fields():
             dy = wrap(y - yk, LY)
             r = np.hypot(dx, dy)
             eta_b = np.maximum(
-                eta_b, 0.5 - 0.5 * np.tanh(2.0 * (r - RADIUS) / WIDTH))
-    # The two-kink grain profile: 1 around x = 0/LX, 0 in (GB1, GB2).
-    s1 = 1.0 / (1.0 + np.exp((x - GB1) / (WIDTH / 4.0))) + 1.0 - \
-        1.0 / (1.0 + np.exp((x - GB2) / (WIDTH / 4.0)))
+                eta_b, 0.5 - 0.5 * np.tanh(2.0 * (r - RADIUS) / WIDTH)
+            )
+    s1 = (
+        1.0 / (1.0 + np.exp((x - GB1) / (WIDTH / 4.0)))
+        + 1.0
+        - 1.0 / (1.0 + np.exp((x - GB2) / (WIDTH / 4.0)))
+    )
     s1 = np.clip(s1, 0.0, 1.0)
     fields = np.zeros((5, 1, NY, NX))
     fields[0, 0] = eta_b
     fields[1, 0] = (1.0 - eta_b) * s1
     fields[2, 0] = (1.0 - eta_b) * (1.0 - s1)
-    # c_s = c_eq(h) at mu = 0, built from the model's OWN h after the etas are
-    # set (see main); the placeholders are overwritten there.
     return fields
 
 
-def main(argv):
-    """Run the mirror.
+def _sync_probe_solver(state, probe_solver):
+    """Mirror evolved fields from ``state`` into the Host derived-field probe.
 
-    :param argv The command line; the optional positional argument is the
-                 step count, and --device selects host or cuda.
-    :return: The process exit status.
+    Python's ``Model.derived_field(name, solver)`` currently accepts a
+    ``Solver`` handle rather than a ``FieldState`` directly.
+
+    \\param state        Active FieldState holding evolved fields.
+    \\param probe_solver Host Solver scratch view for ``model.derived_field``.
     """
-    parser = argparse.ArgumentParser(
-        description="The Python mirror of examples/15_fission_gas.")
-    parser.add_argument("steps", nargs="?", type=int, default=20,
-                        help="number of solver steps (default 20)")
-    parser.add_argument("--device", choices=("host", "cuda"), default="host",
-                        help="execution backend (default host)")
-    args = parser.parse_args(argv[1:])
-    steps = args.steps
-    if steps <= 0:
-        sys.stderr.write("fission_gas.py: steps must be positive\n")
-        return 2
-    alouette.init()
+    for a, name in enumerate(EVOLVED):
+        probe_solver.set_field(a, state.field_snapshot(name))
+
+
+def _populate_derived(model, state, probe_solver):
+    """Evaluate all derived fields via the model and store them in ``state``.
+
+    \\param model        ``alouette.FissionGas`` model instance.
+    \\param state        Active FieldState with registered derived fields.
+    \\param probe_solver Host Solver scratch view synced from ``state``.
+    """
+    _sync_probe_solver(state, probe_solver)
+    for name in DERIVED:
+        state.set_field_local(name, model.derived_field(name, probe_solver))
+
+
+def _run_body(steps, device):
+    """Execute Example 15 inside an active ``alouette.session()``.
+
+    Keeping all live alouette handles inside this helper ensures they are
+    released before ``finalize()`` runs.
+
+    \\param steps  Number of time steps to execute.
+    \\param device Execution backend string (``"host"`` or ``"cuda"``).
+    \\return Process exit status (0 on success, 2 for unsupported np > 1).
+    """
     if alouette.size() > 1:
         if alouette.rank() == 0:
-            print("fission_gas.py: this mirror is SERIAL-ONLY until the "
-                  "stage-5 binding coverage lands (the model's np > 1 checks "
-                  "are stage-5 work, docs/DESIGN_STAGE5_MULTID.md). Run the "
-                  "C++ driver under mpirun for the parallel path.",
-                  file=sys.stderr)
-        alouette.finalize()
+            print(
+                "fission_gas.py: this mirror is SERIAL-ONLY until the "
+                "stage-5 binding coverage lands. Run the C++ driver under "
+                "mpirun for the parallel path.",
+                file=sys.stderr,
+            )
         return 2
-    if alouette.rank() == 0:
-        print("fission_gas (Python mirror): {0}x{1} cells, dx = {2:.3g} nm, "
-              "dt = {3:.3g} s, {4} steps".format(NX, NY, DX * 1e9, DT, steps))
-        print("  parameters: m = {0:.4g} J/m3, kappa = {1:.4g} J/m, "
-              "L = {2:.4g} m3/(J s), D = {3:.4g} m2/s, s_g0 = {4:.4g} "
-              "/(m3 s)".format(PARAMETERS["barrier_coeff"],
-                               PARAMETERS["kappa"],
-                               PARAMETERS["mobility"],
-                               PARAMETERS["diffusivity_gas"],
-                               PARAMETERS["production_gas"]))
-        print("  bubbles: {0} per boundary, {1} total (the periodic mirror "
-              "of the SLOTH half-grain: 1200 nm = the full grain, so twice "
-              "its area and twice its count; the areal density and the "
-              "per-bubble matrix supply match)".format(BUBBLES, 2 * BUBBLES))
 
-    model = alouette.FissionGas(**PARAMETERS)
-    grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
-    solver = alouette.Solver(grid, model, dt=DT, device=args.device)
     if alouette.rank() == 0:
-        print("  execution: {0}".format(solver.execution()))
+        print(
+            f"fission_gas (Python mirror): {NX}x{NY} cells, dx = {DX * 1e9:.3g} nm, "
+            f"dt = {DT:g} s, {steps} steps"
+        )
+        print(
+            f"  parameters: m = {PARAMETERS['barrier_coeff']:.4g} J/m3, "
+            f"kappa = {PARAMETERS['kappa']:.4g} J/m, "
+            f"L = {PARAMETERS['mobility']:.4g} m3/(J s), "
+            f"D = {PARAMETERS['diffusivity_gas']:.4g} m2/s, "
+            f"s_g0 = {PARAMETERS['production_gas']:.4g} /(m3 s)"
+        )
+        print(f"  bubbles: {BUBBLES} per boundary, {2 * BUBBLES} total")
+
+    grid = alouette.Grid(nx=NX, ny=NY, lx=LX, ly=LY)
+    model = alouette.FissionGas(**PARAMETERS)
+    state = alouette.FieldState.periodic(grid, fft="r2c", device=device)
+    for name in EVOLVED:
+        state.add_field(name, with_history=True)
+    for name in DERIVED:
+        state.add_field(name, with_history=False)
 
     fields = initial_fields()
-    for a in range(3):
-        solver.set_field(a, np.ascontiguousarray(fields[a]))
-    # c_s = c_eq(h) at mu = 0, from the model's own switching weight.
-    h = model.derived_field("h", solver)
-    solver.set_field(3, (1.0 - h) * PARAMETERS["gas_equilibrium_matrix"] +
-                     h * PARAMETERS["gas_equilibrium_bubble"])
-    solver.set_field(4, (1.0 - h) * PARAMETERS["vacancy_equilibrium_matrix"] +
-                     h * PARAMETERS["vacancy_equilibrium_bubble"])
+    for a, name in enumerate(EVOLVED[:3]):
+        state.set_field_global(name, np.ascontiguousarray(fields[a]))
+    for name in EVOLVED[3:]:
+        state.set_field_global(name, np.zeros((1, NY, NX), dtype=np.float64))
 
-    out = alouette.OutputSeries("out_fission_gas_py", "fission_gas", solver)
-    names = ("eta_b", "eta_1", "eta_2", "c_g", "c_v")
-    for a, name in enumerate(names):
-        out.add(name, a)
-    for name in DERIVED:
-        out.add_derived(name, model)
+    # Host Solver view used solely because Model.derived_field expects Solver.
+    probe_solver = alouette.Solver(grid, model, dt=DT, device="host")
+    _sync_probe_solver(state, probe_solver)
+    h0 = model.derived_field("h", probe_solver)
+    state.set_field_global(
+        "c_g",
+        (1.0 - h0) * PARAMETERS["gas_equilibrium_matrix"]
+        + h0 * PARAMETERS["gas_equilibrium_bubble"],
+    )
+    state.set_field_global(
+        "c_v",
+        (1.0 - h0) * PARAMETERS["vacancy_equilibrium_matrix"]
+        + h0 * PARAMETERS["vacancy_equilibrium_bubble"],
+    )
+    state.update()
 
+    evolution = alouette.SpectralEvolutionProblem(
+        "fission_gas", grid, device=device
+    )
+    evolution.set_model(model, list(EVOLVED))
+    evo_params = alouette.Parameters()
+    evo_params.set_str("fft", "r2c")
+    evo_params.set_double("dt", DT)
+    evolution.set_time_integrator("StabilizedSemiImplicit", evo_params)
+    evolution.initialize(state)
+
+    if alouette.rank() == 0:
+        print(f"  execution: {state.execution()}")
+
+    vti_pp = alouette.VtiPostProcessing(
+        "out_fission_gas_py", "fission_gas", list(ALL_FIELDS), every=1
+    )
     cell_area = DX * DY
 
-    def diagnostics(time, produced):
-        """Print the coupled diagnostics and return the updated budget."""
-        eta_b = solver.gather(0)
-        c_g = solver.gather(3)
-        c_v = solver.gather(4)
-        mu_g = model.derived_field("mu_g", solver)
-        mu_v = model.derived_field("mu_v", solver)
+    def diagnostics(time):
+        """Print coupled bubble, inventory, and chemical-potential diagnostics."""
+        eta_b = state.field_snapshot("eta_b")
+        c_g = state.field_snapshot("c_g")
+        c_v = state.field_snapshot("c_v")
+        mu_g = state.field_snapshot("mu_g")
+        mu_v = state.field_snapshot("mu_v")
         if alouette.rank() == 0:
             integral = float(np.sum(eta_b)) * cell_area
             left = float(np.sum(eta_b[:, :, : NX // 2])) * cell_area
-            right = float(np.sum(eta_b[:, :, NX // 2:])) * cell_area
-            print("  t={0:8.3g}  eta_b={1:11.5f} nm2  "
-                  "[left={2:11.5f} right={3:11.5f}]  c_g={4:.9f} "
-                  "c_v={5:.9f}  mu_g mean={6:.3e} [{7:.3e},{8:.3e}] "
-                  "mu_v mean={9:.3e} [{10:.3e},{11:.3e}]".format(
-                      time, integral * 1e18, left * 1e18, right * 1e18,
-                      float(np.mean(c_g)), float(np.mean(c_v)),
-                      float(np.mean(mu_g)), float(np.min(mu_g)),
-                      float(np.max(mu_g)), float(np.mean(mu_v)),
-                      float(np.min(mu_v)), float(np.max(mu_v))))
-        return produced
+            right = float(np.sum(eta_b[:, :, NX // 2 :])) * cell_area
+            print(
+                f"  t={time:8.3g}  eta_b={integral * 1e18:11.5f} nm2  "
+                f"[left={left * 1e18:11.5f} right={right * 1e18:11.5f}]  "
+                f"c_g={float(np.mean(c_g)):.9f} c_v={float(np.mean(c_v)):.9f}  "
+                f"mu_g mean={float(np.mean(mu_g)):.3e} "
+                f"[{float(np.min(mu_g)):.3e},{float(np.max(mu_g)):.3e}]  "
+                f"mu_v mean={float(np.mean(mu_v)):.3e} "
+                f"[{float(np.min(mu_v)):.3e},{float(np.max(mu_v)):.3e}]"
+            )
 
-    out.write(0.0)
+    t = 0.0
+    _populate_derived(model, state, probe_solver)
+    vti_pp.execute(state, t, DT)
     produced_gas = 0.0
     produced_vacancy = 0.0
-    initial_gas = float(np.sum(solver.gather(3))) * cell_area
-    initial_vacancy = float(np.sum(solver.gather(4))) * cell_area
-    diagnostics(0.0, (produced_gas, produced_vacancy))
+    initial_gas = float(np.sum(state.field_snapshot("c_g"))) * cell_area
+    initial_vacancy = float(np.sum(state.field_snapshot("c_v"))) * cell_area
+    diagnostics(t)
+
     for n in range(steps):
-        # The production budget uses the state at the START of the step (the
-        # scheme's explicit source is evaluated there).
-        h_now = model.derived_field("h", solver)
-        produced_gas += PARAMETERS["atomic_volume"] * \
-            PARAMETERS["production_gas"] * \
-            float(np.sum(1.0 - h_now)) * cell_area * DT
-        produced_vacancy += PARAMETERS["atomic_volume"] * \
-            PARAMETERS["production_vacancy"] * \
-            float(np.sum(1.0 - h_now)) * cell_area * DT
-        solver.step()
-        if (n + 1) % SNAPSHOT_EVERY == 0:
-            out.write(solver.time())
-            diagnostics(solver.time(), (produced_gas, produced_vacancy))
-        elif (n + 1) == steps:
-            diagnostics(solver.time(), (produced_gas, produced_vacancy))
+        _sync_probe_solver(state, probe_solver)
+        h_now = model.derived_field("h", probe_solver)
+        produced_gas += (
+            PARAMETERS["atomic_volume"]
+            * PARAMETERS["production_gas"]
+            * float(np.sum(1.0 - h_now))
+            * cell_area
+            * DT
+        )
+        produced_vacancy += (
+            PARAMETERS["atomic_volume"]
+            * PARAMETERS["production_vacancy"]
+            * float(np.sum(1.0 - h_now))
+            * cell_area
+            * DT
+        )
+        evolution.solve(state, t, DT)
+        state.update()
+        t += DT
+        do_snap = (n + 1) % SNAPSHOT_EVERY == 0
+        if do_snap or (n + 1) == steps:
+            _populate_derived(model, state, probe_solver)
+            if do_snap:
+                vti_pp.execute(state, t, DT)
+            diagnostics(t)
 
-    final_gas = float(np.sum(solver.gather(3))) * cell_area
-    final_vacancy = float(np.sum(solver.gather(4))) * cell_area
+    final_gas = float(np.sum(state.field_snapshot("c_g"))) * cell_area
+    final_vacancy = float(np.sum(state.field_snapshot("c_v"))) * cell_area
     if alouette.rank() == 0:
-        print("  gas inventory    : delta = {0:.9e}, production = {1:.9e}, "
-              "budget residual = {2:.3e} (relative)".format(
-                  final_gas - initial_gas, produced_gas,
-                  abs((final_gas - initial_gas) - produced_gas) /
-                  max(abs(produced_gas), 1e-300)))
-        print("  vacancy inventory: delta = {0:.9e}, production = {1:.9e}, "
-              "budget residual = {2:.3e} (relative)".format(
-                  final_vacancy - initial_vacancy, produced_vacancy,
-                  abs((final_vacancy - initial_vacancy) - produced_vacancy) /
-                  max(abs(produced_vacancy), 1e-300)))
-        print("  output           = {0}".format(out.collector_path()))
-
-    out = None
-    solver = None
-    model = None
-    grid = None
-    alouette.finalize()
+        print(
+            f"  gas inventory    : delta = {final_gas - initial_gas:.9e}, "
+            f"production = {produced_gas:.9e}, "
+            f"budget residual = {abs((final_gas - initial_gas) - produced_gas) / max(abs(produced_gas), 1e-300):.3e} (relative)"
+        )
+        print(
+            f"  vacancy inventory: delta = {final_vacancy - initial_vacancy:.9e}, "
+            f"production = {produced_vacancy:.9e}, "
+            f"budget residual = {abs((final_vacancy - initial_vacancy) - produced_vacancy) / max(abs(produced_vacancy), 1e-300):.3e} (relative)"
+        )
+        print("  output           = out_fission_gas_py/fission_gas.pvd")
     return 0
+
+
+def main(argv):
+    """Parse CLI arguments and run Example 15 inside ``alouette.session()``.
+
+    \\param argv Command-line arguments (optional steps and ``--device``).
+    \\return Process exit status.
+    """
+    parser = argparse.ArgumentParser(
+        description="The Python mirror of examples/15_fission_gas."
+    )
+    parser.add_argument(
+        "steps",
+        nargs="?",
+        type=int,
+        default=20,
+        help="number of solver steps (default 20)",
+    )
+    parser.add_argument(
+        "--device",
+        choices=("host", "cuda"),
+        default="host",
+        help="execution backend (default host)",
+    )
+    args = parser.parse_args(argv[1:])
+    if args.steps <= 0:
+        sys.stderr.write("fission_gas.py: steps must be positive\n")
+        return 2
+    with alouette.session():
+        return _run_body(args.steps, args.device)
 
 
 if __name__ == "__main__":

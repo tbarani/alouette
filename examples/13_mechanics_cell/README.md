@@ -8,7 +8,7 @@ stiffness $C^\*$ comes out, one column per applied unit strain, five of them in
 (`MgisLaw`) and prints the two $C^\*$ tables side by side with an entry-wise
 comparison; under `ALOUETTE_WITH_MGIS=OFF` it is refused informatively and the
 built-in path runs unchanged (the same both-builds contract as example 12's
-`--conductivity`).
+`--conductivity`). `--help` prints the command-line usage and exits 0.
 
 ## The physics
 
@@ -100,7 +100,11 @@ three that do not apply are marked and explained in the file header:
    $C(x)$. The built-in path takes per-voxel $(\lambda, \mu)$ fields; the
    `--mgis` path takes a `LocalLaw` implementation. Neither is a codegen free
    energy.
-2. **grid**: `SpectralGrid2D(64, 64, 64, 64)`: the global box, $h = 1$.
+2. **grid & state**: `SpectralGrid2D(64, 64, 64, 64)` paired with
+   `alouette_examples::make_periodic_state(grid, ExecutionKind::Host, FftKind::R2C, comm)`
+   and typed `alouette::Parameters` bookkeeping for the fixture moduli and
+   solver tolerances. The `FieldState` owns `lambda_disk` and `mu_disk` on the
+   exact heFFTe pencil slab (`local_nx`, `local_ny`, `ox0`, `oy0`).
 3. **solver**: `MechanicsCell(grid, comm, lambda, mu)`: `WillotHEX1`
    operator, midpoint reference, Anderson on. It owns its own FFT backend (as
    the integrator and the M4 `ThermalCell` do) and does not touch `time/`.
@@ -372,15 +376,14 @@ a check.
 ## Parallel (`mpirun`)
 
 The example is **SPMD-safe at any np** up to the 2D ceiling
-$\min(N_x, N_y) = 64$ (it was run at np = 1 and np = 4 while this README was
-written). The cell builds its own FFT backend internally, so, exactly as in
-example 12, the driver builds a **probe** with the same factory the cell uses
-(`make_heffte_backend` with the cell's own transform kind, `FftKind::C2C`) and
-reads its inbox; the constructor compares
-the fields' local extents with its own backend's box and throws on a mismatch,
-so a decomposition drift is loud, never a silently misindexed solve. Every
-value is a function of the **global** index, and the inclusion count is one
-`MPI_Allreduce`.
+$\min(N_y, \lfloor N_x/2 \rfloor + 1) = 33$ for default `r2c` (it was run at
+np = 1 and np = 4 while this README was written). The driver obtains this
+rank's pencil slab via `alouette_examples::make_periodic_state(...)` (wrapping
+`make_heffte_backend` with the cell's own transform kind, `FftKind::R2C`), and
+the `MechanicsCell` constructor compares the fields' local extents with its
+own backend's box and throws on a mismatch, so a decomposition drift is loud,
+never a silently misindexed solve. Every value is a function of the **global**
+index, and the inclusion count is one `MPI_Allreduce`.
 
 ```bash
 OMP_NUM_THREADS=1 mpirun -np 4 ./build/examples/mechanics_cell
@@ -452,15 +455,19 @@ optional on a small box (see `examples/README.md`).
   probe discipline, and the `--conductivity` flag that consumes an MFront
   **material property** where this example consumes a **behaviour**.
 
-## The Python mirror is deliberately absent
+## Python mirror
 
-Every other example has a Python mirror. This one does not, and that is the
-recorded decision, not an omission: design note **D14** puts the CLI and the
-Python binding *outside* M5's exit check (the M4-D10 pattern, they follow once
-the C++ surface is green). The Python interface also has no analogue of the
-`LocalLaw` seam or `MgisLaw` today, so a mirror would be a different program
-wearing the same name. `examples/README.md`'s index marks the row accordingly;
-when the binding grows the elastic cell, the mirror lands with it (and the
-single `examples.python_smoke` entry will pick it up by glob, it enumerates
-`examples/*/*.py`, so a missing mirror is simply not enumerated, never a
-failure).
+`mechanics_cell.py` runs the same 2D 25%-area Willot disk problem through
+`with alouette.session():`, `Grid`, `FieldState.periodic(grid, fft="r2c")`,
+`IsotropicLaw`, and `MechanicsCell.effective_stiffness(...)`.
+
+```bash
+source ./envAlouette.sh build
+OMP_NUM_THREADS=1 python3 examples/13_mechanics_cell/mechanics_cell.py
+OMP_NUM_THREADS=1 python3 examples/13_mechanics_cell/mechanics_cell.py 5   # smoke override
+```
+
+`argv[1]` overrides `max_iter` (default `20000`) for `examples.python_smoke`.
+When `max_iter` is too small for convergence (such as `5`), the script catches
+the solver's non-convergence `RuntimeError`, prints `converged=False`, and exits
+`0`. The `--mgis` path remains C++-only because `MgisLaw` is Host-only C++.

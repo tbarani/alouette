@@ -58,13 +58,18 @@ def say(message: str) -> None:
         print(message, flush=True)
 
 
-def disk_lambda() -> np.ndarray:
-    """The disk fixture: a centred disk of K_DISK_LAM2 in a K_DISK_LAM1 matrix."""
+def disk_indicator() -> np.ndarray:
+    """Binary phase indicator for the disk fixture: 1 inside, 0 outside."""
     radius = K_NX * np.sqrt(K_DISK_FRACTION / np.pi)
     i = np.arange(K_NX)[None, :] - (K_NX // 2)
     j = np.arange(K_NY)[:, None] - (K_NY // 2)
-    lam = np.where(np.sqrt(i * i + j * j) <= radius, K_DISK_LAM2, K_DISK_LAM1)
-    return lam[None, :, :]  # (Nz, Ny, Nx) = (1, 64, 64), the M8 convention
+    phi = np.where(np.sqrt(i * i + j * j) <= radius, 1.0, 0.0)
+    return phi[None, :, :]  # (Nz, Ny, Nx) = (1, 64, 64)
+
+
+def disk_lambda() -> np.ndarray:
+    """The disk fixture: a centred disk of K_DISK_LAM2 in a K_DISK_LAM1 matrix."""
+    return np.where(disk_indicator() >= 0.5, K_DISK_LAM2, K_DISK_LAM1)
 
 
 def laminate_lambda() -> np.ndarray:
@@ -133,6 +138,38 @@ def run_fixtures(max_iter: int) -> None:
         f"{verdicts[1]}")
     say(f"   symmetry: |lambda*_xy - lambda*_yx| = "
         f"{abs(star[0][1] - star[1][0]):.3e} (self-adjointness)")
+
+    # Composable API counterpart on the same disk fixture:
+    # FieldState.periodic + HomogenizationProblem(HomogenizationKind.Thermal).
+    say("\n1b. the same disk via HomogenizationProblem(Thermal):")
+    disk_grid = alouette.Grid(nx=K_NX, ny=K_NY, lx=K_LX, ly=K_LY)
+    disk_state = alouette.FieldState.periodic(disk_grid, fft="r2c")
+    disk_state.add_field("phi", with_history=False)
+    disk_state.set_field_global("phi", disk_indicator())
+
+    hom_params = alouette.Parameters()
+    hom_params.set_str("fft", "r2c")
+    hom_params.set_int("max_iter", max_iter)
+    hom_params.set_double("eta_tol", K_ETA_TOL)
+
+    hom = alouette.HomogenizationProblem(
+        "disk_hom", disk_grid, alouette.HomogenizationKind.Thermal
+    )
+    hom.set_phase_field("phi", 0.0, 1.0)
+    hom.set_scalar_map(
+        alouette.ScalarMap.HInterpolation, K_DISK_LAM1, K_DISK_LAM2
+    )
+    hom.set_solver_parameters(hom_params)
+    hom.initialize(disk_state)
+    hom_report = hom.solve(disk_state, 0.0, 0.0)
+    k_eff = hom.last_effective_tensor()
+    if k_eff.shape == (3, 3):
+        hom_star = [[float(k_eff[0, 0]), float(k_eff[0, 1])],
+                    [float(k_eff[1, 0]), float(k_eff[1, 1])]]
+        print_matrix("disk_hom", hom_star)
+        say(f"   converged = {hom_report.converged}  "
+            f"(max|k_eff - lambda*| = "
+            f"{max(abs(hom_star[r][c] - star[r][c]) for r in range(2) for c in range(2)):.3e})")
 
     # The laminate: the exact discrete answers (the m4.laminate_2d anchors).
     say("\n2. the two-layer laminate (lambda 1 vs 1000, 50/50):")
@@ -539,37 +576,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_body(args: argparse.Namespace) -> int:
+    """Execute the selected thermal-cell flow inside an active session.
+
+    Keeping all live handles (ThermalCell, FieldState, HomogenizationProblem)
+    in this helper frame ensures they are released before
+    ``alouette.session()`` exits and calls ``finalize()``.
+
+    :param args: The parsed command-line namespace.
+    :return: 0 on success.
+    """
+    global _rank
+    _rank = alouette.rank()
+    validate_options(args)
+    if args.structure is not None:
+        run_structure(args, args.max_iter)
+    else:
+        run_fixtures(args.max_iter)
+    return 0
+
+
 def main(argv) -> int:
-    """Parse the command line, dispatch, and finalise (collective).
+    """Parse the command line, dispatch inside ``alouette.session()``.
 
     :param argv: The command-line arguments (sys.argv[1:]).
     :return: The process exit code (0, or 1 on a refusal/error).
     """
-    global _rank
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    alouette.init()
-    _rank = alouette.rank()
-
     rc = 0
     error = None
-    try:
-        validate_options(args)
-        if args.structure is not None:
-            run_structure(args, args.max_iter)
-        else:
-            run_fixtures(args.max_iter)
-    except Exception as exc:  # noqa: BLE001 -- mirror the C++ catch-all
-        error = str(exc)
-        rc = 1
-    # Outside the handler on purpose: the exception (and the traceback that
-    # would keep its frame, and any live ThermalCell it held, alive) is
-    # released when `exc` goes out of scope, so the strict finalize() below
-    # sees no live object (the coupled_thermal.py precedent).
+    with alouette.session():
+        try:
+            rc = _run_body(args)
+        except Exception as exc:  # noqa: BLE001 -- mirror the C++ catch-all
+            error = str(exc)
+            rc = 1
     if error is not None:
         sys.stderr.write(f"thermal_cell.py: {error}\n")
-    alouette.finalize()
     return rc
 
 

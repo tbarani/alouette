@@ -226,20 +226,21 @@ OMP_NUM_THREADS=1 OMP_PROC_BIND=false \
   python examples/15_fission_gas/fission_gas.py 20 --device cuda
 ```
 
-Host remains the default. The CUDA path runs the same `FissionGas` model
-through the device companion qualified by `gpu.fission_io_2d/3d`,
-`gpu.step_assembly_2d/3d` and `gpu.cli_fission_gas`: the five evolved fields
-stay device-resident, VTK/HDF5 I/O stages them explicitly, and the seven
-derived arrays are recomputed for each frame from a staged Host copy (the
-device companion can also evaluate them; the frame provider is a Host
-callback). The C++ driver also stages the initial condition, the per-step
-production accounting and every diagnostic to Host; the Python mirror gets
-the same staging from `Solver(device="cuda")`, `gather()`/`set_field()` and
-`Model.derived_field()`. `--cuda-transport staged|aware` selects the
-distributed FFT transport policy (`staged` is the default; `aware` requires
-CUDA-aware MPI), and `--cuda-share-device` is for MPI correctness runs with
-several ranks on one GPU, not a performance recommendation. The Python
-mirror remains SERIAL-ONLY (see below), so use the C++ driver for `mpirun`.
+Host remains the default. Both the C++ driver and the Python mirror use the
+composable `FieldState` (`make_periodic_state` / `FieldState.periodic`),
+`SpectralEvolutionProblem` wrapping `FissionGas`, and `VtiPostProcessing`
+(with `with alouette.session():` in Python). The CUDA path runs the same
+`FissionGas` model through the device companion qualified by
+`gpu.fission_io_2d/3d`, `gpu.step_assembly_2d/3d` and `gpu.cli_fission_gas`:
+the five evolved fields stay device-resident, VTK I/O stages them explicitly
+via `VtiPostProcessing`, and the seven derived arrays are recomputed for each
+frame from a staged Host copy (the Python mirror currently keeps a Host
+`Solver` scratch view because `Model.derived_field` expects `Solver`).
+`--cuda-transport staged|aware` selects the distributed FFT transport policy
+(`staged` is the default; `aware` requires CUDA-aware MPI), and
+`--cuda-share-device` is for MPI correctness runs with several ranks on one GPU,
+not a performance recommendation. The Python mirror remains SERIAL-ONLY (see
+below), so use the C++ driver for `mpirun`.
 The Host and CUDA trajectories agree to roundoff (measured maximum relative
 difference ~1e-14 in every evolved field over 20 steps), and the production
 budget's residual stays at its printed roundoff level.

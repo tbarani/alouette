@@ -11,18 +11,25 @@ not registered as ctest tests. The *checked* versions of the same workflows live
 
 ## The common skeleton
 
-Every example is the same seven steps, in the same order, with the same section
-comments, so the differences between them are exactly the interesting parts:
+Every example follows the same composable multiphysics workflow, built from
+`Parameters`, `Coefficient`, `FieldState`, `Problem`, `Coupling`, and
+`PostProcessing` (with `with alouette.session():` managing runtime startup and
+teardown in Python):
 
 ```
-1. model          build the Model (generated / generated-by-name / hand-written)
-2. grid           SpectralGrid2D: the GLOBAL box (a 2D problem is Nz = 1)
-3. solver         StabilizedSemiImplicit solver(grid, model, dt)
-4. initial state  fill the solver's OWN fields over this rank's LOCAL slab,
-                  with coordinates from the GLOBAL index
-5. output         OutputSeries: one directory, one .pvd, every array in one frame
-6. time loop      step(); snapshot every N; report
-7. final report   lyapunov(), means, where the files are
+1. parameters     typed Parameters container (grid, dt, material/solver knobs)
+2. grid & state   SpectralGrid2D/3D (or BoundaryGrid) + decomposition-matched
+                  FieldState (make_periodic_state / FieldState.periodic)
+3. initial state  initialize_field(name, Coefficient) or fill over the local
+                  slab using GLOBAL coordinates
+4. problems       SpectralEvolutionProblem / HomogenizationProblem /
+                  BoundaryEvolutionProblem / SteadyConductionProblem
+5. coupling       StaggeredCoupling or PicardCoupling (transactional commit /
+                  rollback across MPI ranks)
+6. post-process   VtiPostProcessing, CheckpointPostProcessing (HDF5 FieldState),
+                  CsvDiagnosticsPostProcessing
+7. time loop      explicit user-owned loop calling coupling.execute(state, t, dt)
+                  and post-processing hooks; final diagnostics
 ```
 
 Three rules the examples exist to teach, and which bite only under `mpirun`:
@@ -30,13 +37,15 @@ Three rules the examples exist to teach, and which bite only under `mpirun`:
 * **the initial condition is a function of the global cell index**: a
   local-index-only coordinate gives every rank the same wave and the run silently
   changes with `np`;
-* **every collective call is called by every rank**: `lyapunov()`, `write()`,
-  `save_checkpoint()`; put the `printf` in a rank-0 guard, never the collective;
+* **every collective call is called by every rank**: `execute()`, `lyapunov()`,
+  `save_field_state_h5()` / `load_field_state_h5()`, and `VtiPostProcessing`;
+  put the `printf` in a rank-0 guard, never the collective;
 * **the writer picks `.vti` vs `.pvti` by itself**: nothing in a driver branches
   on `np` for that.
 
-`support.h` holds the three helpers those rules need (decomposition-safe noise,
-global reductions, the rank-0 guard), each documented with the trap it avoids.
+`support.h` holds the shared example helpers (decomposition-safe noise, global
+reductions, the rank-0 guard, and `make_periodic_state`), each documented with
+the trap it avoids.
 
 ## The suite
 
@@ -54,9 +63,10 @@ global reductions, the rank-0 guard), each documented with the trap it avoids.
 | 10 | [new_free_energy](10_new_free_energy/README.md) | (a JSON) | declaring and validating a NEW free energy | `new_free_energy.py` |
 | 11 | [python_bindings](11_python_bindings/README.md) | `gp_fixture` | the Python surface itself: SPMD, views, `gather`, derived frames | `run.py` |
 | 12 | [thermal_cell](12_thermal_cell/README.md) | `spinodal_ch` + disk | the steady cell problem: the two laminate limits, the Hashin–Shtrikman bounds, one frame per load; `--structure` reads a Mérope voxelization OR a grayscale-PNG label image (with a per-phase surface-fraction summary); `--conductivity` evaluates a compiled MFront property per voxel | `thermal_cell.py` |
-| 13 | [mechanics_cell](13_mechanics_cell/README.md) | (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | (deferred, D14, see below) |
-| 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline: `lambda*(t)` and `C*` from the same snapshots, the composite-voxel laminate rule, and the two-run checkpoint form | (no Python mirror, see below) |
-| 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget, the honest mapping to the SLOTH test1 reference | `fission_gas.py` |
+| 13 | [mechanics_cell](13_mechanics_cell/README.md) | (a per-voxel stiffness field) | the steady **elastic** tensor cell: the 2D generalized-plane-strain five-load sweep, the 6×6 $C^\*$; `--mgis` drives the same solve through a compiled MFront behaviour (needs `ALOUETTE_WITH_MGIS=ON`) | `mechanics_cell.py` |
+| 14 | [effective_properties](14_effective_properties/README.md) | `spinodal_ch` + the M4/M5 cells | the microstructure → effective-properties pipeline via `FieldState`, `SpectralEvolutionProblem`, `HomogenizationProblem`, `VtiPostProcessing`, and HDF5 `FieldState` checkpoints (`save_field_state_h5` / `load_field_state_h5`); Python adds `PhaseFieldMap` + `LaminateLaw` + `MechanicsCell` | `effective_properties.py` |
+| 15 | [fission_gas](15_fission_gas/README.md) | `FissionGas` (hand-written) | the coupled AC/CH grand-potential fission-gas model in SI via `FieldState`, `SpectralEvolutionProblem`, and `VtiPostProcessing`: bubbles on two periodic grain boundaries, the `mu = 0` initial condition, production-driven inventories and their budget | `fission_gas.py` |
+| 16 | [composable_multiphysics](16_composable_multiphysics/README.md) | `spinodal_ch` + `HomogenizationProblem` | end-to-end composable multiphysics (`Parameters`, `Coefficient`, `FieldState`, `StaggeredCoupling`, `CsvDiagnosticsPostProcessing`, `VtiPostProcessing`), declarative `alouette run config.json`, Python `alouette.session()`, and out-of-tree Schema v2 plugin (`external_consumer/`) | `composable_multiphysics.py` |
 
 ## Build and run
 
@@ -89,28 +99,53 @@ The periodic 2D ceiling is `min(Ny, floor(Nx/2)+1)` for default `r2c` or
 `min(Ny,Nx)` for `c2c`. Supported two-axis 3D layouts also write `.pvti`.
 See the [rank and output notes](../docs/USER_MANUAL.md#7-mpi-cuda-and-output-conventions).
 
-## Python mirrors
+## Declarative CLI (`alouette run`) and out-of-tree plugins
 
-Many C++ examples have a Python mirror (`<name>.py` in the same directory).
-`11_python_bindings` is Python-only. The `12_thermal_cell` mirror prints the response but writes no
-frame because the periodic `OutputSeries` binds evolution solver fields.
-`13_mechanics_cell` and `14_effective_properties` have no Python mirror.
-Use the environment Python and the matching built module on `PYTHONPATH`:
+`examples/16_composable_multiphysics/` also demonstrates running the same
+composable workflow without writing C++ or Python via `alouette run`, and
+consuming an installed Alouette prefix from a standalone CMake project:
 
 ```bash
-export PYTHONPATH=$PWD/build/python
-python examples/01_spinodal_decomposition/spinodal_decomposition.py
+# Declarative JSON config (supports --dry-run and dotted --set overrides):
+./build/src/alouette run examples/16_composable_multiphysics/config.json --dry-run
+OMP_NUM_THREADS=1 ./build/src/alouette run examples/16_composable_multiphysics/config.json \
+    --set coupling.steps=10
+
+# Out-of-tree Schema v2 physics plugin via find_package(Alouette):
+cmake --install build --prefix /path/to/alouette-install
+cmake -S examples/16_composable_multiphysics/external_consumer \
+      -B build-out-of-tree \
+      -DAlouette_DIR=/path/to/alouette-install/lib/cmake/Alouette
+cmake --build build-out-of-tree
+OMP_NUM_THREADS=1 ./build-out-of-tree/out_of_tree_app
+```
+
+See [16_composable_multiphysics/README.md](16_composable_multiphysics/README.md)
+for details on `external_consumer/physics/custom_ch.json` and runtime parameter
+overrides with `load_physics`.
+
+## Python mirrors
+
+All 16 examples have a Python mirror (`<name>.py` in the same directory;
+`11_python_bindings` is Python-only and uses `run.py`). Every mirror uses
+`with alouette.session():` so live Kokkos/MPI handles are released cleanly
+before `finalize()` runs. Use the environment Python and the matching built
+module on `PYTHONPATH`:
+
+```bash
+source ./envAlouette.sh build
+OMP_NUM_THREADS=1 python3 examples/01_spinodal_decomposition/spinodal_decomposition.py
 OMP_NUM_THREADS=1 mpirun -x OMP_NUM_THREADS=1 -np 4 \
-    python examples/07_parallel_output/parallel_output.py
+    python3 examples/07_parallel_output/parallel_output.py
 ```
 
 They print rather than assert, exactly like the C++ suite, and take an optional
-step-count override as `argv[1]`. A script has no build step to rot it against
-the library, so the single ctest entry `examples.python_smoke` runs every
-mirror with a tiny step count and checks exit codes only, a rot alarm, not a
-physics check. The same rules apply in Python (every rank runs the same calls;
-periodic ICs use the GLOBAL `(Nz, Ny, Nx)` grid). The API is documented in
-`AGENTS.md` ("Python interface (M8)") and checked in `tests/python/` (`m8.*`).
+step-count (or `max_iter` in `13_mechanics_cell`) override as `argv[1]`. A
+script has no build step to rot it against the library, so the single ctest
+entry `examples.python_smoke` runs every mirror with `argv[1] = "5"` and checks
+exit codes only — a rot alarm, not a physics check. The same rules apply in
+Python (every rank runs the same calls; periodic ICs use the GLOBAL
+`(Nz, Ny, Nx)` grid).
 
 ## Conventions the examples assume
 

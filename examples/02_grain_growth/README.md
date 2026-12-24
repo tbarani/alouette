@@ -1,8 +1,8 @@
 # 02: Multi-phase grain growth (four-field Allen–Cahn)
 
-**Teaches:** a multi-field model; a `tanh` initial condition built from global
-coordinates; non-conserved (Allen–Cahn) dynamics; why the stabilization `S`
-exists.
+**Teaches:** a multi-field model on `FieldState`; analytic
+`TanhCircleCoefficient` initial conditions; non-conserved (Allen–Cahn) dynamics
+via `SpectralEvolutionProblem`; why the stabilization `S` exists.
 
 ## The physics
 
@@ -41,21 +41,23 @@ switch**: it *weakens* the implicit linear damping as it grows, so "more `S`" is
 not "safer". The measured minimum for this model
 is `S = 0.10`; the declaration's `4.0` sits comfortably above it.
 
-## The seven steps in `grain_growth.cxx`
+## The workflow in `grain_growth.cxx`
 
-1. **model**: `FreeEnergy_grain_growth`: four non-conserved fields, `phi0..phi3`.
-2. **grid**: `128²` on `[0, 64)²`, so the interface width $\sqrt{2\kappa/W} =
-   \sqrt2$ is ~3 cells.
-3. **solver**: `StabilizedSemiImplicit`; the Allen–Cahn symbols come from the
-   model.
-4. **initial state**: four circular grains (radius `0.18 L`) at the quadrant
-   centres, each field a `tanh` profile, `0.5(1 − tanh((r−R)/w))`, evaluated at
-   **global** coordinates.
-5. **output**: the four fields plus a derived `sumsq` $= \sum_a \phi_a^2$: about
-   `1` inside any grain and `0` in the matrix, the cheapest "is there still a
-   grain here" indicator.
-6. **time loop**: 600 steps of $\Delta t = 0.1$, a frame every 30.
-7. **final report**: $F$ before/after, and where the frames are.
+1. **grid & state**: `SpectralGrid2D(128, 128, 64, 64)` with
+   `alouette_examples::make_periodic_state(...)`. Register `phi0..phi3` with
+   history and `sumsq` without history (derived indicator).
+2. **initial state**: four `alouette::TanhCircleCoefficient` grains (radius
+   `0.18 L`, width `sqrt(2)`) at the quadrant centres, applied via
+   `state.initialize_field(...)` — evaluated at global coordinates automatically.
+3. **model & problem**: `FreeEnergy_grain_growth` bound to
+   `SpectralEvolutionProblem("grain_growth", grid, ...)` with
+   `set_model(model, {"phi0", "phi1", "phi2", "phi3"})`. Note that `sumsq` is
+   not passed to the problem and is left untouched by `solve()`.
+4. **post-processing**: `VtiPostProcessing` writes `phi0..phi3` and `sumsq`
+   (`every = 1`, called every 30 steps right after refreshing `sumsq`).
+5. **explicit time loop**: 600 steps of $\Delta t = 0.1$, calling
+   `problem.solve(state, t, kDt)` and `state.update()`.
+6. **final report**: $F$ before/after and the `.pvd` path.
 
 ## Run it
 
@@ -74,17 +76,15 @@ Measured (`... out_grain_growth 120`):
 
 ## Python mirror
 
-`grain_growth.py` reproduces this example through the Python binding, the
-same circular `tanh` grains built in numpy over the global grid, same
-knobs, same `F`/frame diagnostics and the same `sumsq` array in the frames
-(`argv[1]` overrides the step count; the binding does not expose the
-declared `S`, so the header line omits it). It needs the spack-env Python
-and is rank-safe as written, so `mpirun` works on it too. Run from the
-repository root so `out_grain_growth/` lands there:
+`grain_growth.py` runs the same composable workflow inside
+`with alouette.session():`, using `FieldState.periodic`,
+`TanhCircleCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
+(`argv[1]` overrides the step count; the binding does not expose the declared
+`S`, so the header line omits it). Run from the repository root with the
+spack-env Python:
 
 ```bash
-source /tmp/alouette_env.sh                      # see AGENTS.md "Build / test"
-export PYTHONPATH=$PWD/build/python
+source ./envAlouette.sh build
 OMP_NUM_THREADS=1 python examples/02_grain_growth/grain_growth.py [steps]
 # defaults: out_grain_growth, 600 steps of dt = 0.1
 paraview out_grain_growth/grain_growth.pvd
@@ -92,8 +92,8 @@ paraview out_grain_growth/grain_growth.pvd
 
 ## Adapt it
 
-* **A real polycrystal**: replace the four circles with a Voronoi tessellation
-  or a read-in microstructure; the layout (one field per grain) is the same.
+* **A real polycrystal**: combine multiple `TanhCircleCoefficient` instances via
+  `UnionMaxCoefficient`, or load a voxel microstructure with `VoxelCoefficient`.
 * **More grains**: declare more fields in the JSON: the field count, the
   registry and the driver follow the declaration (example 10).
 * **A different interface width**: `kappa` sets it

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 # \file data_driven_run.py
-# \brief Example 09 through the Python binding: a run configured by the JSON
-#       declaration alone -- the model by name, the grid from the spec's
-#       `grid` block, the initial condition from its `initial_condition`.
+# \brief Example 09 through the Python composable API: a run configured by the
+#       JSON declaration alone using FieldState.periodic,
+#       SpectralEvolutionProblem, VtiPostProcessing, and alouette.session().
 # \author Tommaso Barani
 
 import json
@@ -19,74 +19,82 @@ DT = 0.05                                  # The C++ default (argv[3]).
 STEPS_DEFAULT = 500
 DEFAULT_SPEC = "free_energies/kks_two_phase.json"
 SEED = 12345                               # The C++ example's seed.
-GENERIC_MEAN = 0.0                         # The generic fallback's settings,
+GENERIC_MEAN = 0.0                         # Generic fallback settings,
 GENERIC_AMPLITUDE = 0.1                    # mirroring the C++ example.
+TARGET_SNAPSHOTS = 20
 
 
 def load_spec(path):
     """Read the declaration's JSON.
 
-    :param path: Path to a free-energy declaration.
-    :return: The parsed spec.
+    \\param path Path to a free-energy declaration.
+    \\return The parsed spec dict.
     """
     with open(path) as fh:
         return json.load(fh)
 
 
-def init_from_spec(solver, spec, shape, seed):
-    """Seed the fields from the declaration's `initial_condition` block.
+def spec_field_names(spec, n_model):
+    """Extract ordered field names from a model declaration.
 
-    Schema, per field name:
+    \\param spec Parsed JSON declaration.
+    \\param n_model Field count reported by the model.
+    \\return Ordered list of field names (nonconserved then conserved).
+    \\raises ValueError If the declaration count does not match the model.
+    """
+    names = list(spec.get("nonconserved", [])) + list(spec.get("conserved", []))
+    if len(names) != n_model:
+        raise ValueError(
+            "initial_condition: the declaration lists "
+            f"{len(names)} field names but the model has {n_model} fields"
+        )
+    return names
+
+
+def init_from_spec(state, names, spec, seed):
+    """Seed FieldState entries from the declaration's `initial_condition` block.
+
+    Schema, per field name::
 
         "initial_condition": {
           "phi": {"kind": "noise",   "mean": 0.5, "amplitude": 0.05},
           "c":   {"kind": "uniform", "value": 0.75}
         }
 
-    The field NAMES come from the declaration's nonconserved/conserved
-    arrays, in that order -- the model's fixed field layout. A field with
-    no entry falls back to noise around 0.
-
-    :param solver: The solver whose fields to fill.
-    :param spec: The parsed declaration.
-    :param shape: The GLOBAL (Nz, Ny, Nx) array shape.
-    :param seed: Seed for the `noise` kind.
-    :raises ValueError: On an unknown kind, or when the declaration's
-        field names do not match the model's field count.
+    \\param state FieldState to register and initialize.
+    \\param names Ordered field names matching the model layout.
+    \\param spec Parsed JSON declaration.
+    \\param seed Deterministic hash seed for the `noise` kind.
+    \\raises ValueError On an unknown initial-condition kind.
     """
     ic = spec.get("initial_condition", {})
-    names = list(spec.get("nonconserved", [])) + list(spec.get("conserved", []))
-    if len(names) != solver.n_fields():
-        raise ValueError(
-            "initial_condition: the declaration lists "
-            f"{len(names)} field names but the model has "
-            f"{solver.n_fields()} fields")
-
-    rng = np.random.default_rng(seed)
-    for a, fname in enumerate(names):
+    for fname in names:
+        state.add_field(fname, with_history=True)
         entry = ic.get(fname, {})
         kind = entry.get("kind", "noise")
-        if kind not in ("noise", "uniform"):
-            raise ValueError(
-                f"initial_condition for '{fname}': unknown kind '{kind}' "
-                "(expected 'noise' or 'uniform')")
         if kind == "uniform":
-            # A constant field: mean = value, amplitude = 0 in C++ terms.
-            u = np.full(shape, float(entry.get("value", 0.0)))
-        else:
+            coeff = alouette.ConstantCoefficient(float(entry.get("value", 0.0)))
+        elif kind == "noise":
             mean = float(entry.get("mean", GENERIC_MEAN))
             amplitude = float(entry.get("amplitude", GENERIC_AMPLITUDE))
-            u = mean + amplitude * rng.uniform(-1.0, 1.0, shape)
-        solver.set_field(a, u)
+            coeff = alouette.NoiseCoefficient(mean, amplitude, seed)
+        else:
+            raise ValueError(
+                f"initial_condition for '{fname}': unknown kind '{kind}' "
+                "(expected 'noise' or 'uniform')"
+            )
+        state.initialize_field(fname, coeff, 0.0)
 
 
-def run(steps, spec_path):
-    """The seven steps with 1, 2 and 4 made data-driven.
+def _run_body(steps, spec_path):
+    """Execute the composable data-driven loop inside an active session.
 
-    :param steps: Number of time steps to take.
-    :param spec_path: Path to the free-energy declaration to run.
-    :return: 0 on success, 2 on a usage-style refusal (missing spec,
-        unknown model name).
+    All live handles stay in this helper frame so they are released before
+    ``alouette.session()`` exits and calls ``finalize()``.
+
+    \\param steps Number of time steps to take.
+    \\param spec_path Path to the free-energy declaration to run.
+    \\return 0 on success, 2 on a usage-style refusal.
     """
     rank = alouette.rank()
 
@@ -95,16 +103,15 @@ def run(steps, spec_path):
         return 2
     spec = load_spec(spec_path)
 
-    # ---- 1. model: resolved by NAME through the generated registry --------
+    # ---- 1. model: resolved by NAME through the physics registry -----------
     name = spec.get("name", "")
     try:
         model = alouette.Model(name)
     except ValueError as exc:
-        # The binding's refusal names the available models, like the CLI's.
         print(f"data_driven_run: {exc}", file=sys.stderr)
         return 2
 
-    # ---- 2. grid: from the spec's "grid" object, else the defaults --------
+    # ---- 2. parameters and grid from the spec ------------------------------
     g = spec.get("grid", {})
     nx = int(g.get("Nx", 64))
     ny = int(g.get("Ny", 64))
@@ -112,70 +119,84 @@ def run(steps, spec_path):
     ly = float(g.get("Ly", 2.0 * np.pi))
     grid = alouette.Grid(nx=nx, ny=ny, lx=lx, ly=ly)
 
-    # ---- 3. solver ---------------------------------------------------------
-    solver = alouette.Solver(grid, model, dt=DT)
+    params = alouette.Parameters()
+    params.set_str("fft", "r2c")
+    params.set_double("dt", DT)
 
-    # ---- 4. initial state: from the spec, else generic noise --------------
-    init_from_spec(solver, spec, (grid.nz, grid.ny, grid.nx), SEED)
+    # ---- 3. FieldState matched to heFFTe's r2c pencil layout ---------------
+    state = alouette.FieldState.periodic(grid, fft="r2c", device="host")
+    field_names = spec_field_names(spec, model.n_fields())
+    init_from_spec(state, field_names, spec, SEED)
 
-    # ---- 5. output ---------------------------------------------------------
+    # ---- 4. evolution problem ----------------------------------------------
+    problem = alouette.SpectralEvolutionProblem(name, grid)
+    problem.set_model(name, field_names)
+    problem.set_time_integrator("StabilizedSemiImplicit", params)
+    problem.initialize(state)
+
+    # ---- 5. post-processing (VTI/PVTI snapshots of FieldState fields) ------
     out_dir = f"out_{name}"
-    out = alouette.OutputSeries(out_dir, name, solver)
-    for a in range(solver.n_fields()):
-        out.add(f"u{a}", a)
+    vti = alouette.VtiPostProcessing(out_dir, name, field_names, every=1)
 
-    # Probe the derived names the model might answer to, and register the
-    # ones it does. A name it does not provide raises ValueError here and is
-    # skipped, so it never becomes an empty array in every frame.
-    for derived in ("mu", "c", "T", "alpha"):
-        try:
-            model.derived_field(derived, solver)   # the probe
-        except ValueError:
-            continue
-        out.add_derived(derived, model)
-        if rank == 0:
-            print(f"  frame array {derived:<5} = derived (recomputed per frame)")
-
-    snap_every = steps // 20 if steps > 20 else 1
-    F0 = solver.lyapunov()   # collective
+    snap_every = steps // TARGET_SNAPSHOTS if steps > TARGET_SNAPSHOTS else 1
+    f0 = problem.lyapunov()  # collective
     if rank == 0:
-        print(f"data_driven_run: model={name} grid={nx}x{ny} dt={DT:g} "
-              f"steps={steps}")
-        print(f"  F(0) = {F0:.10g}")
+        print(
+            f"data_driven_run: model={name} grid={nx}x{ny} dt={DT:g} "
+            f"steps={steps}"
+        )
+        print(f"  F(0) = {f0:.10g}")
 
-    # ---- 6. time loop ------------------------------------------------------
+    # ---- 6. explicit time loop ---------------------------------------------
+    t = 0.0
+    frames = 0
     for n in range(steps):
-        solver.step()
+        report = problem.solve(state, t, DT)
+        t += DT
         if (n + 1) % snap_every == 0:
-            out.write(solver.time())   # collective
+            vti.execute(state, t, DT, report.metrics)  # collective
+            frames += 1
 
     # ---- 7. final report ---------------------------------------------------
-    F1 = solver.lyapunov()
+    f1 = problem.lyapunov()  # collective
+    pvd = f"{out_dir}/{name}.pvd"
     if rank == 0:
-        print(f"  F({steps}) = {F1:.10g}")
-        print(f"  wrote {out.frame_count()} frames + {out.collector_path()}")
-        print(f"  open in ParaView:  paraview {out.collector_path()}")
+        print(f"  F({steps}) = {f1:.10g}")
+        print(f"  wrote {frames} frames + {pvd}")
+        print(f"  open in ParaView:  paraview {pvd}")
     return 0
 
 
-def main(argv):
-    """Entry point: init, run, finalize.
+def run(steps, spec_path):
+    """Run the declaration-driven example inside ``alouette.session()``.
 
-    :param argv: sys.argv[1:]; argv[0] = optional step count, argv[1] =
-        optional model JSON path.
-    :return: The process exit code.
+    \\param steps Number of time steps to take.
+    \\param spec_path Path to the free-energy declaration to run.
+    \\return Process exit code.
     """
-    alouette.init()
     rc = 0
-    try:
-        steps = int(argv[0]) if argv else STEPS_DEFAULT
-        spec_path = argv[1] if len(argv) > 1 else DEFAULT_SPEC
-        rc = run(steps, spec_path)
-    except Exception as exc:
-        print(f"data_driven_run: {exc}", file=sys.stderr)
-        rc = 1
-    alouette.finalize()
+    error = None
+    with alouette.session():
+        try:
+            rc = _run_body(steps, spec_path)
+        except Exception as exc:
+            error = str(exc)
+            rc = 1
+    if error is not None:
+        print(f"data_driven_run: {error}", file=sys.stderr)
     return rc
+
+
+def main(argv):
+    """Parse optional CLI arguments and execute Example 09.
+
+    \\param argv sys.argv[1:]; argv[0] = optional step count, argv[1] =
+        optional model JSON path.
+    \\return Process exit code.
+    """
+    steps = int(argv[0]) if argv else STEPS_DEFAULT
+    spec_path = argv[1] if len(argv) > 1 else DEFAULT_SPEC
+    return run(steps, spec_path)
 
 
 if __name__ == "__main__":

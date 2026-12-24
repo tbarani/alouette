@@ -2,18 +2,22 @@
 // Copyright 2026 Tommaso Barani
 /**
  * \file custom_model.cxx
- * \brief Example 05: a HAND-WRITTEN Model -- Cahn-Hilliard with the
- *        regular-solution free energy, with the whole interface contract
- *        spelled out.
+ * \brief Example 05: a hand-written Model (regular-solution Cahn-Hilliard)
+ *        running on the composable FieldState + SpectralEvolutionProblem API.
  * \author Tommaso Barani
  */
 
+#include "alouette/core/Coefficient.h"
+#include "alouette/core/Execution.h"
 #include "alouette/core/Field.h"
+#include "alouette/core/FieldState.h"
+#include "alouette/core/Parameters.h"
 #include "alouette/core/Runtime.h"
 #include "alouette/core/SpectralGrid.h"
-#include "alouette/io/Output.h"
+#include "alouette/fft/FftBackend.h"
 #include "alouette/models/Model.h"
-#include "alouette/time/StabilizedSemiImplicit.h"
+#include "alouette/problems/PostProcessing.h"
+#include "alouette/problems/SpectralEvolutionProblem.h"
 
 #include "support.h"
 
@@ -22,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -79,9 +84,42 @@ class RegularSolutionCH final : public alouette::Model {
   }
 
   /// One conserved field (Cahn-Hilliard), no non-conserved ones.
+  /// \return 0 non-conserved fields.
   int n_nonconserved() const override { return 0; }
   /// One conserved field (Cahn-Hilliard), no non-conserved ones.
+  /// \return 1 conserved field.
   int n_conserved() const override { return 1; }
+
+  /**
+   * \brief Physical field name used by `SpectralEvolutionProblem`.
+   * \param field Field index; only 0 exists here.
+   * \return `"phi"` for field 0.
+   */
+  std::string field_name(int field) const override {
+    if (field != 0) {
+      throw std::out_of_range("RegularSolutionCH::field_name: invalid index");
+    }
+    return "phi";
+  }
+
+  /**
+   * \brief Per-field capability declaration.
+   *
+   * Declares `needs_gradient = true` on `"phi"` to show selective per-field
+   * allocation (gradient buffers are allocated without Laplacian or flux slabs).
+   *
+   * \param field Field index; only 0 exists here.
+   * \return Capability flags for `field`.
+   */
+  alouette::FieldCapabilities field_capabilities(int field) const override {
+    if (field != 0) {
+      throw std::out_of_range(
+          "RegularSolutionCH::field_capabilities: invalid index");
+    }
+    alouette::FieldCapabilities caps;
+    caps.needs_gradient = true;
+    return caps;
+  }
 
   /**
    * \brief The diagonal linear symbol: L = -M kappa k^4 for a conserved field.
@@ -198,7 +236,7 @@ class RegularSolutionCH final : public alouette::Model {
    * \brief Derived field by name: `mu` is the chemical potential df/dphi.
    *
    * The same callable the dynamics use, exposed for post-processing. A name
-   * this model does not provide returns false, and the writer then refuses it
+   * this model does not provide returns false, and the caller then refuses it
    * rather than writing an empty array.
    *
    * \param name Requested field name.
@@ -245,11 +283,13 @@ class RegularSolutionCH final : public alouette::Model {
   RegularSolutionParams p_;
 };
 
-constexpr int kN = 128;      ///< Cells per axis.
-constexpr double kL = 32.0;  ///< Domain [0, 32)^2.
-constexpr double kDt = 0.05; ///< Time step.
+constexpr int kN = 128;          ///< Cells per axis.
+constexpr double kL = 32.0;      ///< Domain [0, 32)^2.
+constexpr double kDt = 0.05;     ///< Time step.
 constexpr long kSnapEvery = 50;  ///< Steps between frames.
 constexpr unsigned kSeed = 5u;   ///< IC seed.
+constexpr double kMean = 0.5;    ///< IC mean inside (0, 1).
+constexpr double kAmp = 0.05;    ///< IC noise amplitude.
 
 }  // namespace
 
@@ -267,32 +307,39 @@ int main(int argc, char** argv) {
 
   int rc = 0;
   try {
+    void* comm = alouette::Runtime::mpi_comm();
+
     // ---- 1. model ----------------------------------------------------------
     RegularSolutionParams p;
-    RegularSolutionCH model(p);
+    auto model = std::make_shared<RegularSolutionCH>(p);
 
-    // ---- 2. grid -----------------------------------------------------------
-    alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    // ---- 2. grid and decomposition-matched FieldState ----------------------
+    const alouette::SpectralGrid2D grid(kN, kN, kL, kL);
+    alouette::FieldState state = alouette_examples::make_periodic_state(
+        grid, alouette::ExecutionKind::Host, alouette::FftKind::R2C, comm);
+    // "phi" is evolved with two-state history; "mu" holds the derived field.
+    state.add_field("phi", true);
+    state.add_field("mu", false);
 
-    // ---- 3. solver ---------------------------------------------------------
-    alouette::StabilizedSemiImplicit solver(grid, model, kDt);
-
-    // ---- 4. initial state --------------------------------------------------
-    // phi = 1/2 + small noise. The noise must stay well inside (0, 1): the
+    // ---- 3. initial state via NoiseCoefficient -----------------------------
+    // phi = 1/2 + small noise. The noise stays well inside (0, 1): the
     // entropy diverges at the bounds and this model does not clamp.
-    alouette_examples::fill_noise(solver.field(0), solver.local_x0(),
-                                  solver.local_y0(), 0.5, 0.05, kSeed);
+    const alouette::NoiseCoefficient ic(kMean, kAmp, kSeed);
+    state.initialize_field("phi", ic, 0.0);
 
-    // ---- 5. output ---------------------------------------------------------
-    alouette::OutputSeries out(out_dir, "custom_model",
-                               alouette::output_grid(solver.grid()),
-                               alouette::Runtime::mpi_comm());
-    out.add("phi", solver.field(0));
+    // ---- 4. composable evolution problem -----------------------------------
+    // Leaving `field_names` empty resolves "phi" from model->field_name(0).
+    alouette::SpectralEvolutionProblem problem(
+        "regular_solution_ch", grid, alouette::ExecutionKind::Host, comm);
+    problem.set_model(model);
+    problem.set_time_integrator(
+        "StabilizedSemiImplicit",
+        alouette::Parameters{{"fft", "r2c"}, {"dt", kDt}});
+    problem.initialize(state);
 
-    // `mu` comes from the MODEL, exactly as it would for a generated one: the
-    // interface is the same, which is the point of the interface.
-    alouette::ConstFields us{std::cref(solver.field(0))};
-    out.add_derived("mu", model, us);
+    // ---- 5. post-processing ------------------------------------------------
+    alouette::VtiPostProcessing vti_pp(
+        out_dir, "custom_model", {"phi", "mu"}, 1, comm);
 
     // The analytic reference values, derived from the PARAMETERS:
     //   f''(1/2) = 4T - 2 Omega  (spinodal iff negative)
@@ -300,14 +347,18 @@ int main(int argc, char** argv) {
     //     k*^2 = -f''/(2 kappa),  lambda* = 2 pi / k*,  sigma* = M f''^2/(4 kappa)
     const double fpp = 4.0 * p.T - 2.0 * p.Omega;
     // Collective calls BEFORE the rank guard (lyapunov reduces across ranks).
-    const double F0 = solver.lyapunov();
-    const double mean0 = alouette_examples::global_mean(solver.field(0),
-                                                        solver.grid());
+    const double F0 = problem.lyapunov();
+    const double mean0 = alouette_examples::global_mean(state.current("phi"),
+                                                        grid);
     if (alouette_examples::is_rank0()) {
       std::printf("custom_model: %dx%d, L=%g, dt=%g, steps=%ld\n", kN, kN, kL,
                   kDt, steps);
       std::printf("  T=%g  Omega=%g  kappa=%g  M=%g\n", p.T, p.Omega, p.kappa,
                   p.M);
+      std::printf("  field_name(0)='%s'  needs_gradient=%s\n",
+                  model->field_name(0).c_str(),
+                  model->field_capabilities(0).needs_gradient ? "true"
+                                                              : "false");
       if (fpp < 0.0 && p.kappa > 0.0) {
         const double k_star = std::sqrt(-fpp / (2.0 * p.kappa));
         std::printf(
@@ -327,35 +378,42 @@ int main(int argc, char** argv) {
     }
 
     // ---- 6. time loop ------------------------------------------------------
+    double t = 0.0;
+    int frame_count = 0;
     for (long n = 0; n < steps; ++n) {
-      solver.step();
+      const alouette::SolveReport report = problem.solve(state, t, kDt);
+      t += kDt;
       if ((n + 1) % kSnapEvery == 0) {
-        const double F_now = solver.lyapunov();  // collective
+        const double F_now = report.metrics.get_double("lyapunov");
         double pmin = 0.0;
         double pmax = 0.0;
-        alouette_examples::global_min_max(solver.field(0), pmin, pmax);
+        alouette_examples::global_min_max(state.current("phi"), pmin, pmax);
         const double dev =
-            std::max(std::abs(pmax - 0.5), std::abs(0.5 - pmin));
-        out.write(solver.time());  // collective
+            std::max(std::abs(pmax - kMean), std::abs(kMean - pmin));
+
+        // Update the derived chemical potential from the model itself before
+        // handing the FieldState to VtiPostProcessing.
+        alouette::ConstFields us{std::cref(state.current("phi"))};
+        model->derived_field("mu", us, state.current("mu"));
+        vti_pp.execute(state, t, kDt, report.metrics);  // collective
+        ++frame_count;
         if (alouette_examples::is_rank0()) {
-          std::printf("  t=%7.3f  F=%.10g  max|phi-1/2|=%.4f\n", solver.time(),
-                      F_now, dev);
+          std::printf("  t=%7.3f  F=%.10g  max|phi-1/2|=%.4f\n", t, F_now, dev);
         }
       }
     }
 
     // ---- 7. final report ---------------------------------------------------
-    const double F1 = solver.lyapunov();
-    const double mean1 = alouette_examples::global_mean(solver.field(0),
-                                                        solver.grid());
+    const double F1 = problem.lyapunov();
+    const double mean1 = alouette_examples::global_mean(state.current("phi"),
+                                                        grid);
+    const std::string pvd = out_dir + "/custom_model.pvd";
     if (alouette_examples::is_rank0()) {
       std::printf("  F(%ld) = %.10g\n", steps, F1);
       std::printf("  mean phi = %.12g  (drift %.3g vs t=0; conserved)\n",
                   mean1, mean1 - mean0);
-      std::printf("  wrote %d frames + %s\n", out.frame_count(),
-                  out.collector_path().c_str());
-      std::printf("  open in ParaView:  paraview %s\n",
-                  out.collector_path().c_str());
+      std::printf("  wrote %d frames + %s\n", frame_count, pvd.c_str());
+      std::printf("  open in ParaView:  paraview %s\n", pvd.c_str());
     }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "custom_model: %s\n", e.what());
