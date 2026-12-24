@@ -74,6 +74,9 @@ else
 fi
 
 # --- activate the environment ----------------------------------------------
+# Exported for sibling scripts: configureAlouette.sh --nofftw locates an
+# installed ~fftw heFFTe through this spack binary.
+export ALOUETTE_SPACK_BIN="$_ALOUETTE_SPACK_BIN"
 # `-d <dir>` activates the directory environment (the checked-in spack.yaml).
 # The measured-working flag order on spack 1.0.1 is `env activate -d <dir>
 # --sh` (the `-e -d <dir> env activate --sh` form errors on 1.0.1).
