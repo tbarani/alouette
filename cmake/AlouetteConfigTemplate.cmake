@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Tommaso Barani
 @PACKAGE_INIT@
+# Preserve PACKAGE_PREFIX_DIR before find_dependency() calls overwrite it.
+set(_alouette_package_prefix_dir "${PACKAGE_PREFIX_DIR}")
 
 include(CMakeFindDependencyMacro)
 
@@ -38,9 +40,10 @@ endif()
 if(IS_ABSOLUTE "${_alouette_datadir}")
   set(ALOUETTE_TOOLS_DIR "${_alouette_datadir}/alouette/tools")
 else()
-  set(ALOUETTE_TOOLS_DIR "${PACKAGE_PREFIX_DIR}/${_alouette_datadir}/alouette/tools")
+  set(ALOUETTE_TOOLS_DIR "${_alouette_package_prefix_dir}/${_alouette_datadir}/alouette/tools")
 endif()
 unset(_alouette_datadir)
+unset(_alouette_package_prefix_dir)
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/AlouetteCodegen.cmake")
   include("${CMAKE_CURRENT_LIST_DIR}/AlouetteCodegen.cmake")

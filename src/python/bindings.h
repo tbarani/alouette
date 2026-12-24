@@ -48,10 +48,62 @@ namespace python {
 void require_init(const char* what);
 
 /**
+ * \brief Extract an opaque MPI communicator pointer from an optional mpi4py
+ *        communicator object.
+ *
+ * Returns `nullptr` when `comm` is `None`, preserving the C++ default
+ * (`MPI_COMM_WORLD` / `Runtime::mpi_comm()`). Must be called while the GIL is
+ * held.
+ *
+ * \param comm   Python `None` or an mpi4py communicator exposing `.handle`.
+ * \param caller Short caller name used in exception messages.
+ * \return Opaque `void*` encoding the `MPI_Comm`, or `nullptr` for `None`.
+ * \throws std::invalid_argument If `comm` lacks `.handle` or encodes
+ *         `MPI_COMM_NULL` / a null pointer handle.
+ */
+inline void* extract_mpi_comm(pybind11::object comm, const char* caller) {
+  if (comm.is_none()) {
+    return nullptr;
+  }
+  if (!pybind11::hasattr(comm, "handle")) {
+    throw std::invalid_argument(
+        std::string(caller) +
+        ": comm must be an mpi4py communicator with a .handle");
+  }
+  const auto handle = comm.attr("handle").cast<std::int64_t>();
+  const auto raw_comm = alouette::core::mpi_comm_from_handle(handle);
+  if (raw_comm == MPI_COMM_NULL ||
+      (std::is_pointer_v<MPI_Comm> && handle == 0)) {
+    throw std::invalid_argument(std::string(caller) +
+                                ": comm.handle is not a live MPI_Comm");
+  }
+  return alouette::core::from_mpi_comm(raw_comm);
+}
+
+/**
  * \brief Bind the `alouette.Grid` class. Defined in grid.cxx.
  * \param m The pybind11 module to register the class on.
  */
 void bind_grid(pybind11::module_& m);
+
+/**
+ * \brief Bind the M5/M6 mechanics and composite classes (`IsotropicLaw`,
+ *        `MechanicsCell`, `ScalarMap`, `InterfaceGeometry`, `PhaseFieldMap`,
+ *        `LaminateLaw`). Defined in mechanics.cxx. Must run AFTER bind_grid.
+ * \param m The pybind11 module to register the classes on.
+ */
+void bind_mechanics(pybind11::module_& m);
+
+/**
+ * \brief Bind the composable multiphysics surface (`Parameters`, `ScalarExpr`,
+ *        `Coefficient` hierarchy, `FieldState`, `BoundaryGrid`,
+ *        `BoundaryCondition`, `PostProcessing`, `Problem` hierarchy,
+ *        couplings, HDF5 state I/O, and opt-in physics plugin loading / JIT).
+ *        Defined in problems.cxx. Must run AFTER bind_grid, bind_model, and
+ *        bind_mechanics.
+ * \param m The pybind11 module to register the classes and functions on.
+ */
+void bind_problems(pybind11::module_& m);
 
 /**
  * \brief Bind the `alouette.VoxelStructure` / `alouette.PhaseMap` classes and
@@ -215,22 +267,7 @@ class PySolver {
            pybind11::object comm = pybind11::none())
       : grid_(grid), model_(&model) {
     alouette::python::require_init("Solver");
-    // mpi4py communicator handle -> the sanctioned opaque MPI_Comm boundary.
-    // None keeps the documented world default byte-identical.
-    void* mpi_comm = nullptr;
-    if (!comm.is_none()) {
-      if (!pybind11::hasattr(comm, "handle")) {
-        throw std::invalid_argument(
-            "Solver: comm must be an mpi4py communicator with a .handle");
-      }
-      const auto handle = comm.attr("handle").cast<std::int64_t>();
-      const auto raw_comm = alouette::core::mpi_comm_from_handle(handle);
-      if (raw_comm == MPI_COMM_NULL ||
-          (std::is_pointer_v<MPI_Comm> && handle == 0)) {
-        throw std::invalid_argument("Solver: comm.handle is not a live MPI_Comm");
-      }
-      mpi_comm = alouette::core::from_mpi_comm(raw_comm);
-    }
+    void* mpi_comm = alouette::python::extract_mpi_comm(comm, "Solver");
     if (!(dt > 0.0)) {
       throw std::invalid_argument("Solver: dt must be > 0");
     }

@@ -1,0 +1,73 @@
+{
+  "name": "composable_multiphysics",
+  "parameters": {
+    "radius": 8.0,
+    "width": 1.5,
+    "prop0": 1.0,
+    "prop1": 10.0
+  },
+  "domain": {
+    "kind": "periodic",
+    "nx": 32,
+    "ny": 32,
+    "nz": 1,
+    "lx": 32.0,
+    "ly": 32.0
+  },
+  "fields": {
+    "phi": {
+      "history": true,
+      "initial_condition": {
+        "kind": "tanh_circle",
+        "center": [16.0, 16.0],
+        "radius": 8.0,
+        "width": 1.5,
+        "inside": 1.0,
+        "outside": -1.0
+      }
+    }
+  },
+  "problems": [
+    {
+      "kind": "spectral_evolution",
+      "name": "ch",
+      "model": "spinodal_ch",
+      "fields": ["phi"],
+      "scheme": "StabilizedSemiImplicit",
+      "integrator_params": {
+        "fft": "r2c"
+      }
+    },
+    {
+      "kind": "homogenization",
+      "name": "thermal_hom",
+      "homogenization_kind": "thermal",
+      "phase_field": "phi",
+      "phi0": -1.0,
+      "phi1": 1.0,
+      "scalar_map": {
+        "kind": "h_interpolation",
+        "prop0": 1.0,
+        "prop1": 10.0
+      },
+      "cadence": 5
+    }
+  ],
+  "coupling": {
+    "scheme": "staggered",
+    "dt": 0.05,
+    "steps": 20
+  },
+  "outputs": {
+    "dir": "out_composable_cli",
+    "label": "composable",
+    "csv": {
+      "every": 1,
+      "fields": ["phi"]
+    },
+    "vti": {
+      "every": 5,
+      "fields": ["phi"]
+    }
+  }
+}

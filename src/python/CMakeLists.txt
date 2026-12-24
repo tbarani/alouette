@@ -32,6 +32,8 @@ pybind11_add_module(alouette_py ${_alouette_python_extras}
   fission_gas.cxx
   voxel.cxx
   thermalcell.cxx
+  mechanics.cxx
+  problems.cxx
   solver.cxx
   output.cxx
 )
@@ -42,8 +44,18 @@ target_link_libraries(alouette_py
 )
 
 set_target_properties(alouette_py PROPERTIES
-  OUTPUT_NAME alouette
-  LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/python"
+  OUTPUT_NAME _alouette
+  LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/python/alouette"
+)
+
+add_custom_command(
+  TARGET alouette_py POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/python/alouette"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${PROJECT_SOURCE_DIR}/python/alouette/__init__.py"
+    "${PROJECT_BINARY_DIR}/python/alouette/__init__.py"
+  COMMENT "Staging python/alouette/__init__.py"
+  VERBATIM
 )
 
 # The binding TUs include <pybind11/...> headers. They must also see the

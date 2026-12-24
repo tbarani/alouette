@@ -81,7 +81,7 @@ MPI_Comm world() {
 // documentation lives in m.doc() inside this block, which is what
 // Python actually shows. Excluded deliberately, not suppressed: the
 // block has no C++ doc surface to warn about.
-PYBIND11_MODULE(alouette, m) {
+PYBIND11_MODULE(_alouette, m) {
   m.doc() =
       "The alouette phase-field solver: SPMD, one interpreter per MPI "
       "rank.\n"
@@ -264,6 +264,8 @@ PYBIND11_MODULE(alouette, m) {
   alouette::python::bind_fission_gas(m);          // after Model
   alouette::python::bind_solver(m);
   alouette::python::bind_output_series(m);
+  alouette::python::bind_mechanics(m);  // after Grid
+  alouette::python::bind_problems(m);   // after Grid, Model, mechanics (ScalarMap)
 
   // Best-effort shutdown hook (docs/DESIGN_M8_PYTHON.md sec 4.4 rule 2).
   // Runs at interpreter exit. Finalises only when nothing is live:

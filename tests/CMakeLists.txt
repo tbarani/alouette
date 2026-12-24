@@ -1356,6 +1356,25 @@ if(ALOUETTE_HAS_PYTHON)
   set_tests_properties(m8.binding_contract PROPERTIES
     TIMEOUT 120 SKIP_RETURN_CODE 77)
 
+  # Wave 5: Python problems/coupling API and M5/M6 mechanics/composite bindings.
+  add_test(NAME wave5.problems_api
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/test_problems_api.py)
+  set_tests_properties(wave5.problems_api PROPERTIES
+    TIMEOUT 180 SKIP_RETURN_CODE 77
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
+  add_test(NAME wave5.mechanics_binding
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/python/test_mechanics_binding.py)
+  set_tests_properties(wave5.mechanics_binding PROPERTIES
+    TIMEOUT 120 SKIP_RETURN_CODE 77
+    ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
   # M8.1 gate 2: serial equivalence against a C++ anchor driver.
   # test_m8_anchor is a HELPER binary, not its own gate: it prints the
   # reference values and the gate is the Python comparison against them.

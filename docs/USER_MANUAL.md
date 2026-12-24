@@ -9,6 +9,7 @@ drivers, start with the [runnable examples](../examples/README.md).
 | Goal | Use | Do not confuse it with |
 |---|---|---|
 | Evolve a periodic microstructure | `phase_field_run`, Python `Solver`, or a periodic example | A box with imposed face values |
+| Run a coupled multiphysics workflow | `alouette run <config.json>`, `Problem`/`Coupling` C++ API, or Example 19 | Hard-coding parameter overrides into compiled v1 models |
 | Run a coupled SI fission-gas model | `fission_gas_run`, example 15 | Periodic thermal profiles have different boundary semantics |
 | Measure effective material properties | `thermal_cell`, `mechanics_cell`, `effective_properties`, or Python `ThermalCell` | Advancing the microstructure inside the cell solve |
 
@@ -322,3 +323,86 @@ Start with a small check before a long run, inspect model-appropriate
 balances, and compare solver time separately from end-to-end time. Open the
 [verification and evidence index](README.md) before citing a performance or
 physical validation claim.
+
+## 9. Composable multiphysics, unified CLI, and plugins
+
+In addition to the dedicated `phase_field_run` and `fission_gas_run` drivers
+(which remain supported), Alouette provides a composable MFEM/MGIS-style layer
+and a unified declarative CLI. See
+[Example 19](../examples/19_composable_multiphysics/README.md) for runnable
+C++, CLI, Python, and out-of-tree plugin demonstrations.
+
+### 9.1 Unified `alouette run` CLI and discovery
+
+```bash
+./build/src/alouette --list-physics
+./build/src/alouette --describe spinodal_ch
+./build/src/alouette run examples/19_composable_multiphysics/config.json --dry-run
+OMP_NUM_THREADS=1 ./build/src/alouette run \
+  examples/19_composable_multiphysics/config.json --set coupling.steps=10
+```
+
+| Flag | Purpose |
+|---|---|
+| `--set <key.path=value>` | Repeatable dotted JSON override applied before validation |
+| `--dry-run` | Validate config, fields, problems, and outputs without stepping or creating directories |
+| `--execution host\|device\|cuda` | Select execution backend (default `host`) |
+| `--jit` | Opt in to compiling inline `jit_spec` physics definitions into the local plugin cache |
+| `--restart <file.h5>` | Restart `FieldState` from a parallel HDF5 checkpoint before stepping |
+| `--list-physics` | List built-in, generated, and registered physics models |
+| `--describe <name>` | Emit canonical JSON metadata (fields, capabilities, fingerprint) for a physics model |
+
+`alouette run` reads `name`, `parameters`, `domain` (`periodic` or
+`boundary_2d`), `fields`, `problems` (`spectral_evolution`,
+`boundary_evolution`, `steady_conduction`, or `homogenization`), `coupling`
+(`staggered` or `picard`), and `outputs` (`vti`, `checkpoint`, `csv`).
+
+### 9.2 Composable C++ API
+
+- **Foundation (`include/alouette/core/`):** `Parameters` (typed hierarchical
+  configuration), `ScalarExpr` (portable expression compiler for Host and
+  Device), `Coefficient` (`ConstantCoefficient`, `ExprCoefficient`,
+  `TanhCircleCoefficient`, `NoiseCoefficient`, combinators, `VoxelCoefficient`),
+  and `FieldState` (named two-state `current`/`previous` storage with
+  `update()`, `revert()`, and collective `check_finite()`).
+- **Problems & coupling (`include/alouette/problems/`):** `Problem` defines
+  `reads()`, `writes()`, `initialize()`, `solve()`, `update()`, and `revert()`.
+  Concrete problems are `SpectralEvolutionProblem`, `BoundaryEvolutionProblem`,
+  `SteadyConductionProblem`, and `HomogenizationProblem`.
+  `StaggeredCoupling` and `PicardCoupling` execute problems transactionally
+  with collective failure rollback.
+- **Post-processing & persistence:** `VtiPostProcessing`,
+  `CheckpointPostProcessing` (backed by `save_field_state_h5` /
+  `load_field_state_h5`), `CsvDiagnosticsPostProcessing`, and
+  `FunctionPostProcessing`.
+- **Assembly (`include/alouette/physics/`):** `MaterialLaw` and
+  `ComposedModel` combine explicit multiphysics terms on top of `Model`.
+
+### 9.3 Schema v2 codegen, JIT plugins, and out-of-tree consumers
+
+Schema v2 specifications (`"schema_version": 2`, e.g.,
+`physics/thermal_phase_field.json`) are processed by
+`tools/codegen_physics.py` and generate portable Kokkos C++ models with
+runtime-overridable `Params`.
+
+- **Opt-in JIT cache:** `compile_physics(json_spec, overrides, mpi_comm, opts)`
+  compiles on rank 0 only, caches the `.so` keyed by the canonical AST
+  (excluding numeric values under `"parameters"` so parameter sweeps hit the
+  cache) and ABI stamp, and loads collectively with `load_physics()`.
+- **Out-of-tree CMake integration:** Install Alouette, then consume it via
+  `find_package(Alouette REQUIRED)` and `alouette_codegen_physics()`:
+
+```cmake
+find_package(Alouette REQUIRED)
+add_library(custom_ch_plugin SHARED)
+target_link_libraries(custom_ch_plugin PRIVATE alouette::core)
+alouette_codegen_physics(custom_ch_plugin physics/custom_ch.json PLUGIN)
+```
+
+### 9.4 Python `session()`, `problems`, and `mechanics`
+
+The composable Python workflow uses `with alouette.session():` to manage
+runtime lifetime cleanly alongside `Grid`, `FieldState`,
+`SpectralEvolutionProblem`, `HomogenizationProblem`, `StaggeredCoupling`, and
+the `mechanics` bindings (see
+`examples/19_composable_multiphysics/composable_multiphysics.py`).
