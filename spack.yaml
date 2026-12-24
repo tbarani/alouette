@@ -37,14 +37,37 @@
 # With +cuda enabled Kokkos' DefaultExecutionSpace is the CUDA backend, so the
 # solver-side GPU work is the Field host-mirror rewrite, not a backend switch.
 
+# 2026-12-26 (FFTW-free default, opt-in-FFTW3 plan PR 4): this default
+# environment no longer pulls FFTW3 -- heffte builds ~fftw (stock CPU backend)
+# and the explicit fftw@3.3.10 root is removed, so a concretized default graph
+# contains no fftw node (licensing-clean defaults for the BSD-3-Clause project).
+#   * +avx/+avx512 are NOT upstream heffte variants: they come from the
+#     machine-local overlay recipe in `repos:` below (upstream recipe + two
+#     variants mapping to Heffte_ENABLE_AVX / Heffte_ENABLE_AVX512). The spec
+#     is fully qualified (local.heffte) because the builtin recipe wins
+#     unqualified lookups. Without the overlay, drop +avx +avx512 and pass
+#     -DHeffte_ENABLE_AVX=ON -DHeffte_ENABLE_AVX512=ON as CMake args instead.
+#   * GPU/device transforms are unaffected: heffte +cuda uses cuFFT for device
+#     transforms regardless of ~fftw; only the host-side periodic CPU path
+#     changes (fftw -> stock, AVX/AVX-512 vectorized).
+#   * Opt-in FFTW3: use spack-fftw.yaml instead of this file (same stack with
+#     the fftw root and heffte +fftw restored). Binaries built against it link
+#     GPL-2.0-or-later FFTW3 -- see NOTICE.
+#   * Editing this file does NOT change an already-concretized environment:
+#     apply the flip to an existing install with `spack concretize` +
+#     `spack install` inside the env (this regenerates the view).
+
 spack:
+  # Machine-local overlay recipe providing the +avx/+avx512 heffte variants
+  # (not upstream; see header note above). Required by the local.heffte spec.
+  repos:
+    local: /home/tb263902/projects/spack/var/spack/repos/spack_repo/local
   specs:
   - cmake@3.28
   - cuda@12.9.1
   - openmpi@4.1 +cuda ^cuda@12.9.1
   - kokkos@4 +openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl
-  - fftw@3.3.10 +mpi +openmp
-  - heffte@2.4.1 +fftw +cuda ~mkl ~rocm
+  - local.heffte@2.4.1 ~fftw +cuda ~mkl ~rocm +avx +avx512
   - hdf5@1.14 +mpi ~cxx ~fortran
   - libpng
   - tfel@master

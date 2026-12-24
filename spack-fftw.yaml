@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright 2026 Tommaso Barani
+# alouette: OPT-IN FFTW3 environment (alternative to the default spack.yaml).
+#
+#   spack env create alouette-fftw spack-fftw.yaml
+#   spack env activate alouette-fftw
+#   spack install -j8
+#
+# 2026-12-26: the default spack.yaml is FFTW-free (heffte ~fftw +avx +avx512
+# via the machine-local overlay recipe, no fftw root). This file preserves the
+# previous FFTW-carrying stack for opt-in use: the explicit fftw@3.3.10 root
+# and heffte +fftw. Binaries built against it link GPL-2.0-or-later FFTW3,
+# with the corresponding obligations in the combined binary -- see NOTICE.
+# Everything else is identical to spack.yaml (same GPU stack, same pins); the
+# header comments of spack.yaml apply here too, minus the 2026-12-26 flip note.
+
+# GPU (2026-11-18): one NVIDIA Quadro GV100
+# (sm_70 / volta70, 32 GB, driver 580.173.02, which runs CUDA up to 13.0;
+# measured with nvidia-smi). The toolkit is pinned to cuda@12.9.1: the newest
+# 12.x the driver runs and the newest kokkos@4.7 supports (its +cuda variant
+# requires cuda@12.2:). cuda_arch=70 matches the GV100.
+#   * heffte +cuda refuses openmpi~cuda, so MPI must be CUDA-aware; the
+#     openmpi@4.1 recipe declares the cuda dependency only for @5, hence the
+#     explicit ^cuda on the openmpi line.
+#   * kokkos +cuda with %gcc (not %clang/+cmake_lang) requires +wrapper, i.e.
+#     kokkos-nvcc-wrapper as CMAKE_CXX_COMPILER.
+# With +cuda enabled Kokkos' DefaultExecutionSpace is the CUDA backend, so the
+# solver-side GPU work is the Field host-mirror rewrite, not a backend switch.
+
+spack:
+  specs:
+  - cmake@3.28
+  - cuda@12.9.1
+  - openmpi@4.1 +cuda ^cuda@12.9.1
+  - kokkos@4 +openmp +cuda +wrapper cuda_arch=70 ~rocm ~sycl
+  - fftw@3.3.10 +mpi +openmp
+  - heffte@2.4.1 +fftw +cuda ~mkl ~rocm
+  - hdf5@1.14 +mpi ~cxx ~fortran
+  - libpng
+  - tfel@master
+  - mgis@master
+  - nlohmann-json
+  - py-sympy
+  - py-pybind11@3
+  - py-numpy
+  - py-mpi4py
+  - py-scikit-build-core
+  view: true
+  config:
+    connect_timeout: 60
