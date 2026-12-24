@@ -146,6 +146,14 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/.spack-env/view/include")
 endif()
 list(REMOVE_DUPLICATES _alouette_jit_includes)
 string(JOIN ";" _alouette_jit_includes_str ${_alouette_jit_includes})
+# The C++ side splits ALOUETTE_JIT_EXTRA_INCLUDE_DIRS on ';' (PhysicsPluginCache.cxx),
+# so the joined value must keep literal semicolons. Escaped as \; they survive both
+# CMake list semantics (single COMPILE_DEFINITIONS entry) and shell quoting; unescaped,
+# any list with more than one entry split the -D flag and broke the compile with
+# "/bin/sh: Syntax error: Unterminated quoted string" (measured 2026-12-24 on
+# build-gnu-ompi5, where Kokkos/nlohmann export view include dirs unlike the
+# single-entry .spack-env build tree).
+string(REPLACE ";" "\\;" _alouette_jit_includes_str "${_alouette_jit_includes_str}")
 set_source_files_properties(physics/PhysicsPluginCache.cxx PROPERTIES
   COMPILE_DEFINITIONS
     "ALOUETTE_JIT_CXX=\"${CMAKE_CXX_COMPILER}\";ALOUETTE_JIT_PYTHON=\"${ALOUETTE_CODEGEN_PYTHON}\";ALOUETTE_JIT_CODEGEN_SCRIPT=\"${PROJECT_SOURCE_DIR}/tools/codegen_physics.py\";ALOUETTE_JIT_INCLUDE_DIR=\"${PROJECT_SOURCE_DIR}/include\";ALOUETTE_JIT_EXTRA_INCLUDE_DIRS=\"${_alouette_jit_includes_str}\"")
