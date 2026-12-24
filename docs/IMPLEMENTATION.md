@@ -58,9 +58,10 @@ For the periodic solver, 2D uses `Nz = 1`. The mixed-boundary grid is 2D only.
 
 ## 2. File and license conventions (enforced before any commit)
 
-- SPDX `GPL-3.0-or-later` + copyright line on every tracked source file (FFTW is
-  GPLv2+, Kokkos Apache-2.0 is GPLv3-compatible, so GPL-3.0-or-later is the only
-  family that fits; never declare bare "GPL").
+- SPDX `BSD-3-Clause` + copyright line on every tracked source file (permissive
+  license approved by the sole copyright holder 2026-12; compatible with the
+  Apache-2.0/BSD-3 dependency stack; builds still linking FFTW carry its
+  GPL-2.0-or-later obligations — see `NOTICE`).
 - Every file opens with a **minimal** Doxygen header (`\file`, one-line `\brief`,
   `\author`); the rationale lives in `docs/`, not in the file header (policy
   change 2026-11: headers are bare minimum, theory in `docs/THEORY_*.md` etc.).

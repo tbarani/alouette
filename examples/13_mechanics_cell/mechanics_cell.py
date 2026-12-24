@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file mechanics_cell.py
 # \brief Python mirror of examples/13_mechanics_cell: M5 steady elastic cell

@@ -3,33 +3,24 @@ and FFT-based homogenization.
 
 Copyright (C) 2026 Tommaso Barani.
 
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version.
+alouette is licensed under the BSD 3-Clause License; see the LICENSE file for
+the full text. Every tracked source file carries the SPDX identifier
+BSD-3-Clause and the copyright line above.
 
-This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
-FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
-details.
+Third-party code and dependencies:
 
-You should have received a copy of the GNU General Public License along with
-this program.  If not, see <https://www.gnu.org/licenses/>.
-
-Why GPL-3.0-or-later specifically, and not just "GPL": FFTW3 (the heFFTe CPU
-backend) is GPL-2.0-or-later and Kokkos is Apache-2.0, which is compatible
-with GPLv3 but NOT with GPLv2 -- so a GPLv2-only or even an effectively-v2
-binary of this library cannot exist with Kokkos linked. The "or later" clause
-is what lets a v2-era dependency (FFTW) and an Apache-2.0 dependency (Kokkos)
-meet inside one GPLv3 combined work.
-
-Third-party code vendored in this repository:
-
-* PocketFFT (`src/fft/third_party/pocketfft/pocketfft_hdronly.h`,
+* PocketFFT (src/fft/third_party/pocketfft/pocketfft_hdronly.h,
   https://github.com/mreineck/pocketfft, commit
   2b80f5e8f323e5c5f5aa8f4f579265d9c364728d) is BSD-3-Clause, copyright
   2010-2018 Max-Planck-Society; the full license text travels with the header
-  in `src/fft/third_party/pocketfft/LICENSE.md`. It is compiled privately into
-  alouette_core only, when `ALOUETTE_HOST_FFT_BACKEND=POCKETFFT` is selected.
+  in src/fft/third_party/pocketfft/LICENSE.md. It is compiled privately into
+  alouette_core only, when ALOUETTE_HOST_FFT_BACKEND=POCKETFFT is selected.
 * heFFTe (https://github.com/icl-utk-edu/heffte) is BSD-3-Clause and is
-  consumed as an external Spack dependency, not vendored here.
+  consumed as an external dependency, not vendored here.
+* Kokkos (https://github.com/kokkos/kokkos) is Apache-2.0, consumed as an
+  external dependency.
+* FFTW (https://www.fftw.org) is GPL-2.0-or-later. It is NOT vendored and not
+  required by the default build; builds that select ALOUETTE_HOST_FFT_BACKEND=FFTW
+  or link an heFFTe built with FFTW still carry FFTW's GPL obligations in the
+  resulting combined binary. No-FFTW configurations (POCKETFFT backend with an
+  heFFTe built ~fftw) carry no copyleft dependency.

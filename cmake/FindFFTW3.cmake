@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 
 # FindFFTW3.cmake -- locate the SERIAL FFTW3 library (libfftw3 + fftw3.h).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # Each test links alouette_core, which transitively pulls in Kokkos, heFFTe,
 # MPI, and any generated free-energy models.

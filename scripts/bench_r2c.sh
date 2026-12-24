@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file bench_r2c.sh
 # \brief Worth-it benchmark for the r2c half spectrum (docs/DESIGN_R2C.md §6):

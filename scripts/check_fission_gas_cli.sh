@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file check_fission_gas_cli.sh
 # \brief The stage-5 `fission_gas.cli` check (docs/DESIGN_STAGE5_MULTID.md):

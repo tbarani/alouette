@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file configureAlouette.sh
 # \brief One-shot configure: spack activation + view-first CMAKE_PREFIX_PATH

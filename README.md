@@ -41,4 +41,4 @@ combinations; shared-device MPI checks do not establish multi-GPU scaling.
   history, and verification evidence.
 - [Implementation guide](docs/IMPLEMENTATION.md) and
   [C++ public headers](include/alouette/): contributor and API references.
-- [GPL-3.0-or-later license](LICENSE).
+- [BSD-3-Clause license](LICENSE).

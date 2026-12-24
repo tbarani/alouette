@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 """
 \\file codegen_physics.py
@@ -2151,7 +2151,7 @@ def emitFiles(ir, out_dir, plugin=False, header_only=False):
     cxx_path = out_dir / f"physics_{name}.cxx"
 
     h_lines = [
-        "// SPDX-License-Identifier: GPL-3.0-or-later",
+        "// SPDX-License-Identifier: BSD-3-Clause",
         "// Copyright 2026 Tommaso Barani",
         "/**",
         f" * \\file physics_{name}.h",
@@ -2335,7 +2335,7 @@ def emitFiles(ir, out_dir, plugin=False, header_only=False):
 
     if not header_only:
         cxx_lines = [
-            "// SPDX-License-Identifier: GPL-3.0-or-later",
+            "// SPDX-License-Identifier: BSD-3-Clause",
             "// Copyright 2026 Tommaso Barani",
             "/**",
             f" * \\file physics_{name}.cxx",

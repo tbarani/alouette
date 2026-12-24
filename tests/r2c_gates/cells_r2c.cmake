@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 #
 # Lane C r2c gates (docs/DESIGN_R2C.md section 6): the M4 scalar cell, the

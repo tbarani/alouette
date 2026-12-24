@@ -482,7 +482,8 @@ stream is inflated with `zlib`, the one new CMake dependency
 `libz.so.1` dynamically, so no new library enters the process; the view's
 `libz` is zlib-ng in compat mode, symbol set measured, `crc32`, `inflate`,
 `inflateInit_`, `zlibVersion` all present unmangled, the opposite of the MKL
-case; zlib's licence is GPL-3-compatible, no licensing impact). No image
+case; zlib's licence (zlib/libpng, permissive) is BSD-3-Clause-compatible, no
+licensing impact). No image
 library is linked.
 
 **THE DECODE CONTRACT (pinned here; the frozen header defers to this note):**

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file check_initial_condition.sh
 # \brief The CLI must honour a declaration's `initialCondition`, and REFUSE a bad one.
