@@ -38,6 +38,16 @@ add_executable(alouette_2a 02_ostwald_ripening/alouette_2a.cxx)
 target_link_libraries(alouette_2a PRIVATE alouette_core)
 add_dependencies(alouette_2a alouette_core)
 
+# --- Host FFT backend A/B micro-benchmark (FFTW3-removal plan PR 1 §4.3) ------
+# Manual harness (like scripts/bench_r2c.sh), NOT a ctest gate: it times the
+# selectable host backend (ALOUETTE_HOST_FFT_BACKEND) and is driven by
+# scripts/bench_host_fft_backend.sh, which runs it from two build trees and
+# collates the medians. Needs the private src/ headers.
+add_executable(bench_host_fft bench_host_fft.cxx)
+target_include_directories(bench_host_fft PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(bench_host_fft PRIVATE alouette_core)
+add_dependencies(bench_host_fft alouette_core)
+
 # --- ctest smoke coverage ----------------------------------------------------
 # Short runs so the drivers are built and exercised by CI. The scientific
 # comparison is run by hand (benchmarks/README.md) because it needs the

@@ -291,6 +291,17 @@ target_link_libraries(test_fft_roundtrip PRIVATE alouette_core)
 add_test(NAME fft.roundtrip COMMAND test_fft_roundtrip)
 set_tests_properties(fft.roundtrip PROPERTIES TIMEOUT 60)
 
+# Transform-level gates for the selectable host FFT backend
+# (ALOUETTE_HOST_FFT_BACKEND = FFTW | POCKETFFT). Backend-agnostic on purpose:
+# the same binary gates both backends. Needs the private src/ headers
+# (fft/BatchedR2C.h, fft/FieldRealTransform.h).
+add_executable(test_host_fft_backend test_host_fft_backend.cxx)
+target_include_directories(test_host_fft_backend PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test_host_fft_backend PRIVATE alouette_core)
+add_test(NAME fft.host_backend COMMAND test_host_fft_backend)
+set_tests_properties(fft.host_backend PROPERTIES
+  TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+
 add_executable(test_cli_arguments test_cli_arguments.cxx ../src/cli/Arguments.cxx)
 target_include_directories(test_cli_arguments PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
 target_link_libraries(test_cli_arguments PRIVATE alouette_core)
