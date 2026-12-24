@@ -730,6 +730,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
       kind_(kind),
       face_rule_(face_rule),
       lambda0_(0.0),
+      Lx_(grid.Lx),
+      Ly_(grid.Ly),
+      Lz_(grid.Lz),
       E_{0.0, 0.0, 0.0},
       nx_(0),
       ny_(0),
@@ -917,6 +920,9 @@ ThermalCell::ThermalCell(const SpectralGrid& grid, void* mpi_comm,
       kind_(kind),
       face_rule_(FaceRule::HarmonicMean),
       lambda0_(0.0),
+      Lx_(grid.Lx),
+      Ly_(grid.Ly),
+      Lz_(grid.Lz),
       E_{0.0, 0.0, 0.0},
       nx_(0),
       ny_(0),
@@ -1130,6 +1136,208 @@ void ThermalCell::setAppliedGradient(const std::array<double, 3>& E) {
   if (anderson_) {
     anderson_->reset();
   }
+}
+
+/**
+ * \brief Set an arbitrary macroscopic gradient, optionally warm-starting.
+ *
+ * Parameter documentation lives on the declaration in ThermalCell.h.
+ */
+void ThermalCell::setMacroGradient(const std::array<double, 3>& E,
+                                   bool reset_iterate) {
+  for (int a = 0; a < 3; ++a) {
+    const double val = E[static_cast<std::size_t>(a)];
+    if (!std::isfinite(val)) {
+      throw std::invalid_argument(
+          "ThermalCell::setMacroGradient: gradient component " +
+          std::to_string(a) + " must be finite");
+    }
+    if (a >= d_ && val != 0.0) {
+      throw std::invalid_argument(
+          "ThermalCell::setMacroGradient: inactive axis " +
+          std::to_string(a) + " must be 0.0");
+    }
+  }
+  // Any valid column index lets solve() run; effective() is not meaningful
+  // for a general load (documented on the declaration).
+  applied_j_ = 0;
+  E_ = E;
+
+  if (reset_iterate) {
+    core::collectiveGuard(mpi_comm_, "ThermalCell::setMacroGradient", [&] {
+      detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+        checkFieldsImpl<typename decltype(tag)::type>(eps_, d_);
+      });
+    });
+    for (int a = 0; a < d_; ++a) {
+      const std::size_t au = static_cast<std::size_t>(a);
+      detail::FieldOps::fill(eps_[au], E_[au]);
+      fft_->forward(eps_[au], eps_hat_[au]);
+    }
+  }
+  if (anderson_) {
+    anderson_->reset();
+  }
+}
+
+/**
+ * \brief Replace the voxel conductivity, then refresh lambda0, the Green
+ *        operator and the face conductances.
+ *
+ * Parameter documentation lives on the declaration in ThermalCell.h. The
+ * validation and reduction sequence mirrors the scalar constructor so every
+ * rank executes the same collectives.
+ */
+void ThermalCell::updateConductivity(const Field<double>& lambda_voxels,
+                                     double lambda_ref) {
+  if (is_anisotropic_) {
+    throw std::invalid_argument(
+        "ThermalCell::updateConductivity: not supported on an anisotropic "
+        "ThermalCell");
+  }
+  MPI_Comm comm = core::toMpiComm(mpi_comm_);
+  const auto residency = fft_->residency();
+
+  core::collectiveGuard(mpi_comm_, "ThermalCell::updateConductivity", [&] {
+    if (lambda_voxels.extent(0) != nx_ || lambda_voxels.extent(1) != ny_ ||
+        lambda_voxels.extent(2) != nz_) {
+      throw std::invalid_argument(
+          "lambda_voxels has local shape (" +
+          std::to_string(lambda_voxels.extent(0)) + ", " +
+          std::to_string(lambda_voxels.extent(1)) + ", " +
+          std::to_string(lambda_voxels.extent(2)) +
+          ") but this rank's backend slab is (" + std::to_string(nx_) + ", " +
+          std::to_string(ny_) + ", " + std::to_string(nz_) + ")");
+    }
+    detail::dispatchExec(execOf(lambda_voxels.residency()), [&](auto tag) {
+      detail::FieldAccess::check<typename decltype(tag)::type>(lambda_voxels);
+    });
+  });
+
+  auto [local_bad_lambda, mm] = detail::dispatchExec(
+      execOf(lambda_voxels.residency()), [&](auto tag) {
+        return validateAndMinmaxScalarImpl<typename decltype(tag)::type>(
+            lambda_voxels);
+      });
+  const std::string lambda_refusal = core::collectiveFailure(
+      local_bad_lambda.empty(), local_bad_lambda, mpi_comm_);
+  if (!lambda_refusal.empty()) {
+    throw std::invalid_argument(lambda_refusal);
+  }
+
+  double packed[2] = {mm[0], -mm[1]};
+  MPI_Allreduce(MPI_IN_PLACE, packed, 2, MPI_DOUBLE, MPI_MIN, comm);
+  mm[0] = packed[0];
+  mm[1] = -packed[1];
+  checkLambdaRefAutoAgreement(lambda_ref, comm);
+  double new_lambda0 = 0.0;
+  if (std::isnan(lambda_ref)) {
+    new_lambda0 = 0.5 * (mm[0] + mm[1]);
+    if (!(new_lambda0 > 0.0) || !std::isfinite(new_lambda0)) {
+      throw std::invalid_argument(
+          "ThermalCell::updateConductivity: the midpoint of the field's "
+          "extremes is not positive and finite; pass an explicit lambda_ref");
+    }
+  } else {
+    new_lambda0 = validateExplicitLambdaRef(lambda_ref, mpi_comm_, comm);
+  }
+  lambda0_ = new_lambda0;
+
+  const auto s_low = fft_->spectralOrigin();
+  const SpectralGrid g(Nx_, Ny_, Nz_, Lx_, Ly_, Lz_, s_low[0], s_low[1],
+                       s_low[2]);
+  green_op_ = std::make_unique<GreenOperator>(
+      sx_, sy_, sz_, g, d_, kind_, lambda0_, fft_->halfAxis(), residency);
+
+  computeFaces(lambda_voxels);
+
+  if (anderson_) {
+    anderson_->reset();
+  }
+}
+
+/**
+ * \brief Inclusive global low corner of this rank's real slab.
+ * \return The backend inbox origin.
+ */
+std::array<int, 3> ThermalCell::localLow() const { return fft_->origin(); }
+
+/**
+ * \brief Inclusive global high corner of this rank's real slab.
+ * \return The origin plus the local extents minus one.
+ */
+std::array<int, 3> ThermalCell::localHigh() const {
+  const auto low = fft_->origin();
+  return {low[0] + nx_ - 1, low[1] + ny_ - 1, low[2] + nz_ - 1};
+}
+
+/**
+ * \brief The local heat-flux component of the current iterate.
+ *
+ * Parameter documentation lives on the declaration in ThermalCell.h.
+ */
+Field<double> ThermalCell::flux(int axis) const {
+  if (axis < 0 || axis >= d_) {
+    throw std::invalid_argument(
+        "ThermalCell::flux: axis out of range for a " + std::to_string(d_) +
+        "-dimensional cell");
+  }
+  const bool on_host = (fft_->residency() == FieldResidency::Host);
+  // Host view of a solver field: the field itself on Host, a staged copy
+  // otherwise (the staged copies live in `staged`).
+  std::vector<Field<double>> staged;
+  staged.reserve(9);
+  auto hostOf = [&](const Field<double>& f) -> const Field<double>& {
+    if (on_host) {
+      return f;
+    }
+    staged.emplace_back("thermal_flux_staging", nx_, ny_, nz_);
+    staged.back().copyFrom(f);
+    return staged.back();
+  };
+
+  Field<double> out("thermal_flux_" + std::to_string(axis), nx_, ny_, nz_);
+  const auto au = static_cast<std::size_t>(axis);
+  if (!is_anisotropic_) {
+    const Field<double>& lf = hostOf(lambda_face_[au]);
+    const Field<double>& e = hostOf(eps_[au]);
+    for (int k = 0; k < nz_; ++k) {
+      for (int j = 0; j < ny_; ++j) {
+        for (int i = 0; i < nx_; ++i) {
+          out.host(i, j, k) = lf.host(i, j, k) * e.host(i, j, k);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Stored tensor layout: 2D (xx, yy, xy); 3D (xx, yy, zz, xy, xz, yz).
+  static constexpr int kIdx2[2][2] = {{0, 2}, {2, 1}};
+  static constexpr int kIdx3[3][3] = {{0, 3, 4}, {3, 1, 5}, {4, 5, 2}};
+  std::vector<const Field<double>*> kcomp(static_cast<std::size_t>(d_));
+  std::vector<const Field<double>*> ecomp(static_cast<std::size_t>(d_));
+  for (int b = 0; b < d_; ++b) {
+    const int kc = (d_ == 2) ? kIdx2[axis][b] : kIdx3[axis][b];
+    kcomp[static_cast<std::size_t>(b)] =
+        &hostOf(kappa_tensor_[static_cast<std::size_t>(kc)]);
+  }
+  for (int b = 0; b < d_; ++b) {
+    ecomp[static_cast<std::size_t>(b)] =
+        &hostOf(eps_[static_cast<std::size_t>(b)]);
+  }
+  for (int k = 0; k < nz_; ++k) {
+    for (int j = 0; j < ny_; ++j) {
+      for (int i = 0; i < nx_; ++i) {
+        double s = 0.0;
+        for (int b = 0; b < d_; ++b) {
+          const auto bu = static_cast<std::size_t>(b);
+          s += kcomp[bu]->host(i, j, k) * ecomp[bu]->host(i, j, k);
+        }
+        out.host(i, j, k) = s;
+      }
+    }
+  }
+  return out;
 }
 
 /**

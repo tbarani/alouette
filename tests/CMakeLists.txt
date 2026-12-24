@@ -1860,6 +1860,14 @@ target_include_directories(test_m5_mean_stress_consistent PRIVATE
 add_test(NAME m5.mean_stress_consistent COMMAND test_m5_mean_stress_consistent)
 set_tests_properties(m5.mean_stress_consistent PROPERTIES TIMEOUT 300)
 
+# Full-field coupling APIs on MechanicsCell and ThermalCell (macro loads,
+# warm-start, reference/conductivity updates, local box bounds, flux/stress).
+add_executable(test_cell_coupling_api test_cell_coupling_api.cxx)
+target_link_libraries(test_cell_coupling_api PRIVATE alouette_core)
+add_dependencies(test_cell_coupling_api alouette_core)
+add_test(NAME coupling.cell_api COMMAND test_cell_coupling_api)
+set_tests_properties(coupling.cell_api PROPERTIES TIMEOUT 120)
+
 # The M5 rank invariance (the m4.rank_invariance pattern): the PLAIN scheme
 # at a FIXED iteration count is bit-identical across np -- the k = 0-owner
 # and global-offset discipline (v3: the tensor path has no halos, so this is
@@ -2226,45 +2234,6 @@ if(ALOUETTE_MPIRUN)
     PROPERTIES TIMEOUT 120 LABELS mpi)
 endif()
 
-# --- the S0 C ABI gates (include/alouette/coupling/alouette_micro.h) ------
-# The serial contract gate drives the whole surface in the host lifecycle
-# (MPI_Init first, then alouette_micro_init). The pairing gate is the np = 2
-# asymmetry: a SELF-communicator handle on world rank 1 must refuse through the
-# MODEL's SELF communicator while world rank 0's healthy run completes.
-add_executable(test_coupling_abi test_coupling_abi.cxx)
-target_link_libraries(test_coupling_abi PRIVATE alouette_core)
-add_dependencies(test_coupling_abi alouette_core)
-target_include_directories(test_coupling_abi PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME t.abi COMMAND test_coupling_abi
-  ${CMAKE_CURRENT_BINARY_DIR}/coupling_abi_roundtrip.h5)
-set_tests_properties(t.abi PROPERTIES TIMEOUT 120)
-
-# The ABI v2 gate: the case matrix and its create-time refusals, the
-# transactional set_macro_state contract, the micro-clock readback and the M6
-# property query (the anti-mirror memcmp pin). Serial: the handles are one rank
-# per process, and the test links alouette_core so it can call M6 directly.
-add_executable(test_coupling_abi_v2 test_coupling_abi_v2.cxx)
-target_link_libraries(test_coupling_abi_v2 PRIVATE alouette_core)
-add_dependencies(test_coupling_abi_v2 alouette_core)
-target_include_directories(test_coupling_abi_v2 PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_test(NAME t.abi_v2 COMMAND test_coupling_abi_v2)
-set_tests_properties(t.abi_v2 PROPERTIES TIMEOUT 120)
-
-add_executable(test_coupling_abi_guard_pairing test_coupling_abi_guard_pairing.cxx)
-target_link_libraries(test_coupling_abi_guard_pairing PRIVATE alouette_core)
-add_dependencies(test_coupling_abi_guard_pairing alouette_core)
-target_include_directories(test_coupling_abi_guard_pairing PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-if(ALOUETTE_MPIRUN)
-  add_test(NAME t.abi_guard_pairing
-    COMMAND ${ALOUETTE_MPIRUN} -np 2
-            $<TARGET_FILE:test_coupling_abi_guard_pairing>)
-  set_tests_properties(t.abi_guard_pairing
-    PROPERTIES TIMEOUT 120 LABELS mpi)
-endif()
-
 # --- the S3/T0 monotone-schedule archive (docs/DESIGN_SLOTH_COUPLING.md) ----
 # The coupled schedule's micro-energy monotonicity, measured on a DIRECT solver:
 # the spectral Lyapunov functional exists only on this side (the frozen C ABI
@@ -2284,19 +2253,6 @@ target_include_directories(test_monotone_schedule PRIVATE
 add_test(NAME t.monotone_schedule COMMAND test_monotone_schedule
   ${CMAKE_CURRENT_BINARY_DIR}/monotone_trajectory.bin)
 set_tests_properties(t.monotone_schedule PROPERTIES TIMEOUT 300)
-
-# --- the S1 offline batch (docs/DESIGN_SLOTH_COUPLING.md 3.10 and 6) ------
-# The gate drives the batch as a SEPARATE PROCESS, exactly as S1 runs it: the
-# exchange format is the interface, so the round trip and every refusal are
-# what it pins. It never calls the C ABI itself (t.abi owns that), which is why
-# it is a plain serial entry.
-add_executable(test_offline_batch test_offline_batch.cxx)
-target_include_directories(test_offline_batch PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/reference)
-add_dependencies(test_offline_batch alouette_offline_batch)
-add_test(NAME t.offline_batch
-  COMMAND test_offline_batch $<TARGET_FILE:alouette_offline_batch>)
-set_tests_properties(t.offline_batch PROPERTIES TIMEOUT 300)
 
 # --- r2c gates (docs/DESIGN_R2C.md): each implementation lane drops its own
 # file in tests/r2c_gates/ and this glob picks it up, so parallel lanes never
@@ -2546,9 +2502,7 @@ foreach(_smoke_test IN ITEMS
     solver.workload_report
     anderson.history
     cli.arguments
-    t.abi
-    t.abi_v2
-    t.offline_batch
+    coupling.cell_api
     m4.rank_invariance_1
     m5.rank_invariance_1
     m5.iterate_mean_guard

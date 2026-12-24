@@ -253,6 +253,53 @@ class MechanicsCell {
   void setMacroLoad(const MacroLoad& load);
 
   /**
+   * \brief Set an arbitrary macroscopic strain for full-field (coupled)
+   *        mechanics, optionally warm-starting from the current iterate.
+   *
+   * Accepts any finite symmetric strain, including all zeros for
+   * eigenstrain- or pore-pressure-driven problems. In a 2D run `E[2]` must
+   * be zero (generalized plane strain).
+   *
+   * \param E             The applied macroscopic strain (TFEL order, true
+   *                      shear).
+   * \param reset_iterate If true, resets the iterate to `eps = E`; if false,
+   *                      keeps the current iterate as a warm start (the
+   *                      next solve pins `<eps> = E` at its first
+   *                      projection). The Anderson history is cleared
+   *                      either way.
+   * \throws std::invalid_argument If any component is non-finite, or if
+   *         `E[2] != 0.0` in a 2D run.
+   */
+  void setMacroStrain(const std::array<double, kSymComponents>& E,
+                      bool reset_iterate = true);
+
+  /**
+   * \brief Update the reference isotropic Lamé moduli without rebuilding the
+   *        FFT backend.
+   *
+   * Rebuilds only the Green operator, so evolving phase-field moduli can
+   * reuse the existing FFT plans across time steps. Clears the Anderson
+   * history.
+   *
+   * \param lambda_ref New reference first Lamé coefficient (positive, finite).
+   * \param mu_ref     New reference shear modulus (positive, finite).
+   * \throws std::invalid_argument If either value is not positive and finite.
+   */
+  void setReferenceModuli(double lambda_ref, double mu_ref);
+
+  /**
+   * \brief Inclusive global low corner of this rank's real-space slab.
+   * \return `{ox0, oy0, oz0}` from the FFT backend inbox.
+   */
+  std::array<int, 3> localLow() const;
+
+  /**
+   * \brief Inclusive global high corner of this rank's real-space slab.
+   * \return `{ox0 + nx - 1, oy0 + ny - 1, oz0 + nz - 1}`.
+   */
+  std::array<int, 3> localHigh() const;
+
+  /**
    * \brief Run the fixed-point iteration to tolerance.
    *
    * The monitor `eta` measures the divergence of the stress ONLY, and it is
@@ -409,6 +456,8 @@ class MechanicsCell {
   GreenOperatorKind kind_;
   double lambda0_;
   double mu0_;
+  /// Physical box lengths (kept to rebuild the Green operator).
+  double Lx_, Ly_, Lz_;
   bool use_anderson_;
   MacroLoad load_;
   std::array<double, kSymComponents> E_cur_;

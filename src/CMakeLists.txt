@@ -60,7 +60,6 @@ add_library(alouette_core
   problems/BoundaryEvolutionProblem.cxx
   problems/SteadyConductionProblem.cxx
   problems/HomogenizationProblem.cxx
-  coupling/alouette_micro.cxx
 )
 add_library(alouette::core ALIAS alouette_core)
 set_target_properties(alouette_core PROPERTIES
@@ -317,23 +316,16 @@ set_target_properties(alouette PROPERTIES ENABLE_EXPORTS ON)
 # codegen custom commands wired into alouette_core.
 add_dependencies(alouette alouette_core)
 
-# The S1 offline batch (docs/DESIGN_SLOTH_COUPLING.md 3.10 and 6): reads a
-# macro dump, solves one M4 cell per material point through the FROZEN C ABI,
-# and writes the lambda*(t) response table. It links the library for the ABI's
-# implementation only -- no CLI, no Python, no coupling view: the offline
-# variant's whole point is that the two sides exchange text, not a runtime.
-add_executable(alouette_offline_batch offline/batch.cxx)
-target_link_libraries(alouette_offline_batch PRIVATE alouette_core)
-add_dependencies(alouette_offline_batch alouette_core)
-
 # Install & export ---------------------------------------------------------
-install(TARGETS alouette_core alouette alouette_offline_batch
+install(TARGETS alouette_core alouette
   EXPORT AlouetteTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/alouette"
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES "${ALOUETTE_REGISTRY_H}"
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT AlouetteTargets
   FILE AlouetteTargets.cmake

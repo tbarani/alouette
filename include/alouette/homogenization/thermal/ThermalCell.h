@@ -162,6 +162,64 @@ class ThermalCell {
   void setAppliedGradient(const std::array<double, 3>& E);
 
   /**
+   * \brief Set an arbitrary macroscopic gradient for full-field (coupled)
+   *        solves, optionally warm-starting from the current iterate.
+   *
+   * After this call `effective()` is not meaningful (the load is not a unit
+   * load); read `meanCurrent()` or `flux()` instead.
+   *
+   * \param E             Macroscopic gradient (entries `>= d()` must be 0).
+   * \param reset_iterate If true, resets `eps = E`; if false, warm-starts
+   *                      from the existing iterate. The Anderson history is
+   *                      cleared either way.
+   * \throws std::invalid_argument If any entry is non-finite or an inactive
+   *         axis is non-zero.
+   */
+  void setMacroGradient(const std::array<double, 3>& E,
+                        bool reset_iterate = true);
+
+  /**
+   * \brief Replace the voxel conductivity and refresh the face conductances
+   *        and the Green operator without rebuilding the FFT backend.
+   *
+   * Scalar cells only. Clears the Anderson history.
+   *
+   * \param lambda_voxels New positive, finite conductivity on this rank's slab.
+   * \param lambda_ref    Reference conductivity; NaN recomputes the global
+   *                      midpoint of @p lambda_voxels.
+   * \throws std::invalid_argument On an anisotropic cell, a slab mismatch, a
+   *         non-physical voxel, or a non-positive/non-finite reference
+   *         (rank-local refusals are coordinated collectively).
+   */
+  void updateConductivity(
+      const Field<double>& lambda_voxels,
+      double lambda_ref = std::numeric_limits<double>::quiet_NaN());
+
+  /**
+   * \brief Inclusive global low corner of this rank's real-space slab.
+   * \return `{ox0, oy0, oz0}` from the FFT backend inbox.
+   */
+  std::array<int, 3> localLow() const;
+
+  /**
+   * \brief Inclusive global high corner of this rank's real-space slab.
+   * \return `{ox0 + nx - 1, oy0 + ny - 1, oz0 + nz - 1}`.
+   */
+  std::array<int, 3> localHigh() const;
+
+  /**
+   * \brief The local heat-flux component of the current iterate.
+   *
+   * Scalar cells: `J_axis = lambda_face_axis * eps_axis`; anisotropic cells:
+   * `J_axis = sum_j K_{axis j} eps_j`.
+   *
+   * \param axis The flux axis (0 .. d() - 1).
+   * \return A host-resident Field holding the flux on this rank's slab.
+   * \throws std::invalid_argument If the axis is out of range.
+   */
+  Field<double> flux(int axis) const;
+
+  /**
    * \brief Run the fixed-point iteration to tolerance.
    *
    * The monitor `eta` measures the divergence of the flux ONLY. It is
@@ -250,6 +308,8 @@ class ThermalCell {
   GreenOperatorKind kind_;
   FaceRule face_rule_;
   double lambda0_;
+  /// Physical box lengths (kept to rebuild the Green operator).
+  double Lx_, Ly_, Lz_;
   std::array<double, 3> E_;
   /// The axis of the applied unit load (-1 before setAppliedGradient).
   int applied_j_ = -1;

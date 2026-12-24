@@ -1298,6 +1298,9 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       kind_(kind),
       lambda0_(0.0),
       mu0_(0.0),
+      Lx_(grid.Lx),
+      Ly_(grid.Ly),
+      Lz_(grid.Lz),
       use_anderson_(use_anderson),
       load_{},
       E_cur_{0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
@@ -1403,6 +1406,9 @@ MechanicsCell::MechanicsCell(const SpectralGrid& grid, void* mpi_comm,
       kind_(kind),
       lambda0_(0.0),
       mu0_(0.0),
+      Lx_(grid.Lx),
+      Ly_(grid.Ly),
+      Lz_(grid.Lz),
       use_anderson_(use_anderson),
       load_{},
       E_cur_{0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
@@ -1551,6 +1557,92 @@ void MechanicsCell::setMacroLoad(const MacroLoad& load) {
   if (anderson_) {
     anderson_->reset();
   }
+}
+
+/**
+ * \brief Set an arbitrary macroscopic strain, optionally warm-starting.
+ *
+ * Parameter documentation lives on the declaration in MechanicsCell.h.
+ */
+void MechanicsCell::setMacroStrain(
+    const std::array<double, kSymComponents>& E, bool reset_iterate) {
+  for (int a = 0; a < kSymComponents; ++a) {
+    if (!std::isfinite(E[static_cast<std::size_t>(a)])) {
+      throw std::invalid_argument(
+          "MechanicsCell::setMacroStrain: strain component " +
+          std::to_string(a) + " must be finite");
+    }
+  }
+  if (d_ == 2 && E[2] != 0.0) {
+    throw std::invalid_argument(
+        "MechanicsCell::setMacroStrain: eps_zz must be 0.0 in a 2D run "
+        "(generalized plane-strain constraint)");
+  }
+  load_ = MacroLoad::strain(E);
+  E_cur_ = E;
+  has_load_ = true;
+
+  if (reset_iterate) {
+    core::collectiveGuard(mpi_comm_, "MechanicsCell::setMacroStrain", [&] {
+      detail::dispatchExec(execOf(fft_->residency()), [&](auto tag) {
+        using Exec = typename decltype(tag)::type;
+        for (int a = 0; a < kSymComponents; ++a) {
+          detail::FieldAccess::check<Exec>(eps_[static_cast<std::size_t>(a)]);
+        }
+      });
+    });
+    for (int a = 0; a < kSymComponents; ++a) {
+      const auto idx = static_cast<std::size_t>(a);
+      detail::FieldOps::fill(eps_[idx], E_cur_[idx]);
+      fft_->forward(eps_[idx], eps_hat_[idx]);
+    }
+  }
+  if (anderson_) {
+    anderson_->reset();
+  }
+}
+
+/**
+ * \brief Update the reference Lamé moduli and rebuild only the Green operator.
+ *
+ * Parameter documentation lives on the declaration in MechanicsCell.h.
+ */
+void MechanicsCell::setReferenceModuli(double lambda_ref, double mu_ref) {
+  if (!(lambda_ref > 0.0) || !std::isfinite(lambda_ref)) {
+    throw std::invalid_argument(
+        "MechanicsCell::setReferenceModuli: lambda_ref must be positive and "
+        "finite");
+  }
+  if (!(mu_ref > 0.0) || !std::isfinite(mu_ref)) {
+    throw std::invalid_argument(
+        "MechanicsCell::setReferenceModuli: mu_ref must be positive and "
+        "finite");
+  }
+  lambda0_ = lambda_ref;
+  mu0_ = mu_ref;
+  const auto out_low = fft_->spectralOrigin();
+  const SpectralGrid g(Nx_, Ny_, Nz_, Lx_, Ly_, Lz_, out_low[0], out_low[1],
+                       out_low[2]);
+  green_op_ = std::make_unique<GreenOperator>(sx_, sy_, sz_, g, d_, kind_,
+                                              lambda0_, mu0_, fft_->halfAxis());
+  if (anderson_) {
+    anderson_->reset();
+  }
+}
+
+/**
+ * \brief Inclusive global low corner of this rank's real slab.
+ * \return The backend inbox origin.
+ */
+std::array<int, 3> MechanicsCell::localLow() const { return fft_->origin(); }
+
+/**
+ * \brief Inclusive global high corner of this rank's real slab.
+ * \return The origin plus the local extents minus one.
+ */
+std::array<int, 3> MechanicsCell::localHigh() const {
+  const auto low = fft_->origin();
+  return {low[0] + nx_ - 1, low[1] + ny_ - 1, low[2] + nz_ - 1};
 }
 
 bool MechanicsCell::solveNewton(int max_iter, double eta_tol) {
