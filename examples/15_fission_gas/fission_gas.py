@@ -112,29 +112,15 @@ def initial_fields():
     return fields
 
 
-def _sync_probe_solver(state, probe_solver):
-    """Mirror evolved fields from ``state`` into the Host derived-field probe.
-
-    Python's ``Model.derived_field(name, solver)`` currently accepts a
-    ``Solver`` handle rather than a ``FieldState`` directly.
-
-    \\param state        Active FieldState holding evolved fields.
-    \\param probe_solver Host Solver scratch view for ``model.derived_field``.
-    """
-    for a, name in enumerate(EVOLVED):
-        probe_solver.set_field(a, state.field_snapshot(name))
-
-
-def _populate_derived(model, state, probe_solver):
+def _populate_derived(model, state):
     """Evaluate all derived fields via the model and store them in ``state``.
 
-    \\param model        ``alouette.FissionGas`` model instance.
-    \\param state        Active FieldState with registered derived fields.
-    \\param probe_solver Host Solver scratch view synced from ``state``.
+    \\param model ``alouette.FissionGas`` model instance.
+    \\param state Active FieldState with registered derived fields.
     """
-    _sync_probe_solver(state, probe_solver)
+    evolved = list(EVOLVED)
     for name in DERIVED:
-        state.set_field_local(name, model.derived_field(name, probe_solver))
+        state.set_field_local(name, model.derived_field(name, state, evolved))
 
 
 def _run_body(steps, device):
@@ -185,10 +171,7 @@ def _run_body(steps, device):
     for name in EVOLVED[3:]:
         state.set_field_global(name, np.zeros((1, NY, NX), dtype=np.float64))
 
-    # Host Solver view used solely because Model.derived_field expects Solver.
-    probe_solver = alouette.Solver(grid, model, dt=DT, device="host")
-    _sync_probe_solver(state, probe_solver)
-    h0 = model.derived_field("h", probe_solver)
+    h0 = model.derived_field("h", state, list(EVOLVED))
     state.set_field_global(
         "c_g",
         (1.0 - h0) * PARAMETERS["gas_equilibrium_matrix"]
@@ -241,7 +224,7 @@ def _run_body(steps, device):
             )
 
     t = 0.0
-    _populate_derived(model, state, probe_solver)
+    _populate_derived(model, state)
     vti_pp.execute(state, t, DT)
     produced_gas = 0.0
     produced_vacancy = 0.0
@@ -250,8 +233,7 @@ def _run_body(steps, device):
     diagnostics(t)
 
     for n in range(steps):
-        _sync_probe_solver(state, probe_solver)
-        h_now = model.derived_field("h", probe_solver)
+        h_now = model.derived_field("h", state, list(EVOLVED))
         produced_gas += (
             PARAMETERS["atomic_volume"]
             * PARAMETERS["production_gas"]
@@ -271,7 +253,7 @@ def _run_body(steps, device):
         t += DT
         do_snap = (n + 1) % SNAPSHOT_EVERY == 0
         if do_snap or (n + 1) == steps:
-            _populate_derived(model, state, probe_solver)
+            _populate_derived(model, state)
             if do_snap:
                 vti_pp.execute(state, t, DT)
             diagnostics(t)

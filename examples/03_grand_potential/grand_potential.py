@@ -25,15 +25,6 @@ KSEED_PHI = 31      # seed for the phi noise
 DEFAULT_STEPS = 1000
 OUT_DIR = "out_grand_potential"
 
-# gp_fixture thermodynamic parameters (from free_energies/gp_fixture.json),
-# used to refresh the derived "mu" field inside FieldState before VTI output
-# because Python's Model.derived_field() currently takes a legacy Solver.
-CA_EQ = 0.7
-CB_EQ = 0.2
-CHI_A = 0.8
-CHI_B = 1.2
-MU_EQ = 0.1
-
 EVOLVED_FIELDS = ["phi", "c"]
 VTI_FIELDS = ["phi", "c", "mu"]
 
@@ -56,26 +47,13 @@ def _global_mean(state, name, grid):
     return total_sum / total_cells
 
 
-def _refresh_mu(state):
+def _refresh_mu(model, state):
     """Compute and store the derived chemical potential `mu` in `state`.
 
-    Matches `free_energies/gp_fixture.json`:
-    \\verbatim
-      h(phi) = phi^2 * (3 - 2*phi)
-      c_eq   = h * ca_eq + (1 - h) * cb_eq
-      chi    = h * chi_a + (1 - h) * chi_b
-      mu     = mu_eq + (c - c_eq) / chi
-    \\endverbatim
-
+    \\param model Grand-potential Model providing `derived_field("mu", ...)`.
     \\param state FieldState containing `phi`, `c`, and `mu`.
     """
-    phi = state.field_snapshot("phi")
-    c = state.field_snapshot("c")
-    h = phi * phi * (3.0 - 2.0 * phi)
-    c_eq = h * CA_EQ + (1.0 - h) * CB_EQ
-    chi = h * CHI_A + (1.0 - h) * CHI_B
-    mu = MU_EQ + (c - c_eq) / chi
-    state.set_field_local("mu", mu)
+    state.set_field_local("mu", model.derived_field("mu", state, EVOLVED_FIELDS))
 
 
 def _run_body(steps):
@@ -118,7 +96,7 @@ def _run_body(steps):
     )
 
     problem.initialize(state)
-    _refresh_mu(state)
+    _refresh_mu(model, state)
 
     F0 = problem.lyapunov()  # collective
     mean_c0 = _global_mean(state, "c", grid)
@@ -134,7 +112,7 @@ def _run_body(steps):
         state.update()
         t += KDT
         if n % KSNAP_EVERY == 0:
-            _refresh_mu(state)
+            _refresh_mu(model, state)
             mean_mu = _global_mean(state, "mu", grid)
             mean_c = _global_mean(state, "c", grid)
             F_now = report.metrics.get_double("lyapunov")

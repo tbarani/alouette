@@ -99,11 +99,10 @@ shows $\mu$ jumping across the interface at equilibrium, the coupling is wrong.
 `grand_potential.py` runs the same composable workflow inside
 `with alouette.session():`, using `FieldState.periodic`, `NoiseCoefficient`,
 `ConstantCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
-(`argv[1]` overrides the step count). Because Python's `Model.derived_field()`
-currently accepts only the legacy `Solver`, `_refresh_mu(state)` transcribes
-the `gp_fixture.json` recovery formula onto each rank's local slab before
-`VtiPostProcessing` writes. Run from the repository root with the spack-env
-Python:
+(`argv[1]` overrides the step count), calling
+`model.derived_field("mu", state, ["phi", "c"])` directly on `FieldState`
+before `VtiPostProcessing` writes. Run from the repository root with the
+spack-env Python:
 
 ```bash
 source ./envAlouette.sh build

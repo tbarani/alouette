@@ -258,6 +258,127 @@ def _test_compile_physics_jit_cache_hit():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def _expect_raises(exc_type, fn, label):
+    try:
+        fn()
+    except exc_type:
+        return
+    raise AssertionError(f"{label}: expected {exc_type.__name__} to be raised")
+
+
+def _test_model_derived_field_on_field_state():
+    grid = alouette.Grid(16, 12, 1.0, 1.0, nz=1, lz=1.0)
+
+    # 1. gp_fixture parity against legacy Solver (with an extra 'mu' field present)
+    gp = alouette.Model("gp_fixture")
+    state = alouette.FieldState(grid)
+    state.add_field("phi", with_history=True)
+    state.add_field("c", with_history=True)
+    state.add_field("mu", with_history=False)
+
+    phi = np.linspace(0.1, 0.9, 12 * 16, dtype=np.float64).reshape((1, 12, 16))
+    c = np.linspace(0.2, 0.8, 12 * 16, dtype=np.float64).reshape((1, 12, 16))
+    state.set_field_local("phi", phi)
+    state.set_field_local("c", c)
+    state.update()
+
+    solver = alouette.Solver(grid, gp, dt=0.01, fft="r2c")
+    solver.set_field(0, phi)
+    solver.set_field(1, c)
+    expected_mu = gp.derived_field("mu", solver)
+    got_mu = gp.derived_field("mu", state, fields=["phi", "c"])
+    assert got_mu.shape == (1, 12, 16)
+    assert np.array_equal(got_mu, expected_mu)
+    del solver
+
+    # 2. previous=True reads the s0 slab instead of mutated s1
+    state.set_field_local("c", c + 0.15)
+    mu_curr = gp.derived_field("mu", state, ["phi", "c"])
+    mu_prev = gp.derived_field("mu", state, ["phi", "c"], previous=True)
+    assert not np.array_equal(mu_curr, mu_prev)
+    assert np.array_equal(mu_prev, expected_mu)
+
+    # 3. Default fields=None when state has exact field count
+    exact_state = alouette.FieldState(grid)
+    exact_state.add_field("phi", with_history=True)
+    exact_state.add_field("c", with_history=True)
+    exact_state.set_field_local("phi", phi)
+    exact_state.set_field_local("c", c)
+    assert np.array_equal(gp.derived_field("mu", exact_state), expected_mu)
+
+    # 4. Default fields=None when state carries default model.field_name(a) + extra
+    default_state = alouette.FieldState(grid)
+    default_state.add_field("u0", with_history=True)
+    default_state.add_field("u1", with_history=True)
+    default_state.add_field("extra", with_history=False)
+    default_state.set_field_local("u0", phi)
+    default_state.set_field_local("u1", c)
+    assert np.array_equal(gp.derived_field("mu", default_state), expected_mu)
+
+    # 5. ThermalPhaseField analytic parity
+    th = alouette.ThermalPhaseField(
+        alpha_alpha=3.0, alpha_beta=1.0, latent=0.4, melting=1.0, cp=2.0
+    )
+    th_state = alouette.FieldState(grid)
+    th_state.add_field("phi", with_history=True)
+    th_state.add_field("H", with_history=True)
+    h_vals = phi * phi * (3.0 - 2.0 * phi)
+    enthalpy = 1.5 - 0.4 * h_vals
+    th_state.set_field_local("phi", phi)
+    th_state.set_field_local("H", enthalpy)
+    got_t = th.derived_field("T", th_state, ["phi", "H"])
+    got_alpha = th.derived_field("alpha", th_state, ["phi", "H"])
+    expected_t = (enthalpy + 0.4 * h_vals) / 2.0
+    expected_alpha = h_vals * 3.0 + (1.0 - h_vals) * 1.0
+    assert np.allclose(got_t, expected_t, rtol=1e-14, atol=1e-14)
+    assert np.allclose(got_alpha, expected_alpha, rtol=1e-14, atol=1e-14)
+
+    # 6. FissionGas derived field 'h'
+    fg = alouette.FissionGas()
+    fg_state = alouette.FieldState(grid)
+    for name in ("eta_b", "eta_1", "c_g", "c_v"):
+        fg_state.add_field(name, with_history=True)
+    fg_state.set_field_local("eta_b", np.full((1, 12, 16), 0.3))
+    fg_state.set_field_local("eta_1", np.full((1, 12, 16), 0.7))
+    fg_state.set_field_local("c_g", np.full((1, 12, 16), 0.1))
+    fg_state.set_field_local("c_v", np.full((1, 12, 16), 0.1))
+    got_h = fg.derived_field("h", fg_state, ["eta_b", "eta_1", "c_g", "c_v"])
+    assert got_h.shape == (1, 12, 16)
+    assert np.all((got_h >= 0.0) & (got_h <= 1.0))
+
+    # 7. Error contracts
+    _expect_raises(
+        ValueError,
+        lambda: gp.derived_field("mu", state),
+        "ambiguous FieldState with extra fields and fields=None",
+    )
+    _expect_raises(
+        ValueError,
+        lambda: gp.derived_field("mu", state, fields=["phi"]),
+        "wrong fields count",
+    )
+    _expect_raises(
+        ValueError,
+        lambda: gp.derived_field("mu", state, fields=["phi", "missing"]),
+        "unknown field name in fields",
+    )
+    _expect_raises(
+        ValueError,
+        lambda: gp.derived_field("mu", state, fields=["phi", "mu"], previous=True),
+        "previous=True on history-less field",
+    )
+    _expect_raises(
+        ValueError,
+        lambda: gp.derived_field("no_such_derived", state, fields=["phi", "c"]),
+        "unknown derived field name",
+    )
+    _expect_raises(
+        TypeError,
+        lambda: gp.derived_field("mu", 123),
+        "non-Solver/non-FieldState argument",
+    )
+
+
 def main():
     with alouette.session():
         _test_parameters()
@@ -267,6 +388,7 @@ def main():
         _test_boundary_and_steady_coupling()
         _test_field_state_h5_round_trip()
         _test_compile_physics_jit_cache_hit()
+        _test_model_derived_field_on_field_state()
     print("test_problems_api: PASS")
 
 

@@ -27,9 +27,8 @@ and pointwise derived-field recovery (`mu`) on `gp_fixture`.
 6. `VtiPostProcessing` writes `.vti`/`.pvti` snapshots + `tour.pvd`, and
    `CsvDiagnosticsPostProcessing` logs global mass/min/max diagnostics and
    metrics to `diagnostics.csv`.
-7. `gp_model.derived_field("mu", mu_solver)` demonstrates pointwise chemical
-   potential recovery on `gp_fixture` via the classic `alouette.Solver`
-   wrapper (which accepts `Model.derived_field`).
+7. `gp_model.derived_field("mu", state, ["phi", "c"])` demonstrates pointwise
+   chemical potential recovery directly on the evolved `FieldState`.
 
 ## The SPMD rule
 

@@ -34,8 +34,10 @@ void bind_model(py::module_& m) {
   py::class_<alouette::Model, std::unique_ptr<alouette::Model>>(
       m, "Model",
       "A free-energy model from the generated registry. Construct with a "
-      "name from alouette.model_names(). Hand it to alouette.Solver to "
-      "integrate; read derived fields with derived_field(name, solver).")
+      "name from alouette.model_names(). Hand it to a "
+      "SpectralEvolutionProblem or Solver to integrate; read derived fields "
+      "with derived_field(name, state, fields=..., previous=False) or "
+      "derived_field(name, solver).")
       .def(py::init([](const std::string& name, const py::object& declaration)
                        -> std::unique_ptr<alouette::Model> {
              // require_init is unnecessary: make_model doesn't touch MPI
@@ -76,14 +78,15 @@ void bind_model(py::module_& m) {
           &alouette::python::derived_field,
           py::arg("name"), py::arg("solver"),
           "Recover a field the model derives from its order parameters "
-          "(e.g. 'mu' on a grand-potential model). Returns a numpy array "
-          "of shape (Nz, Ny, Nx) on every rank. Raises ValueError when "
-          "the model does not provide that name (the C++ 'return false' "
-          "contract, mapped to an exception here so Python callers see a "
-          "clear error -- the CLI probes the same way but tolerates the "
-          "absence because it has a list of names to try), or when the "
-          "model's field count differs from the solver's (before any field "
-          "is indexed).");
+          "(e.g. 'mu' on a grand-potential model) from a legacy Solver. "
+          "Prefer derived_field(name, state, fields=..., previous=False) on a "
+          "FieldState. Returns a numpy array of shape (Nz, Ny, Nx) on every "
+          "rank. Raises ValueError when the model does not provide that name "
+          "(the C++ 'return false' contract, mapped to an exception here so "
+          "Python callers see a clear error -- the CLI probes the same way "
+          "but tolerates the absence because it has a list of names to try), "
+          "or when the model's field count differs from the solver's (before "
+          "any field is indexed).");
 }
 
 }  // namespace python

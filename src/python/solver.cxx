@@ -605,39 +605,11 @@ abm_ref(const alouette::StabilizedSemiImplicit& solver) {
 
 }  // namespace
 
-/**
- * \brief Recover a derived field from the model.
- *
- * Returns an OWNED numpy array (not a zero-copy view): the model writes
- * into a scratch Field that is local to this function, and the array
- * is a copy of the scratch contents. Zero-copy is impossible here
- * because the scratch field does not outlive this call. The copy is
- * cheap (one field per call) and matches the "mu" / "c" use case:
- * the caller reads it, typically writes it to a frame, and discards.
- *
- * Raises ValueError when the model does not provide that name, or when the
- * model's field count differs from the solver's (a model kernel indexes the
- * supplied vector by its own count, so a mismatch is refused before the
- * call: the 2026-11-09 audit, A04). The C++ "return false" contract maps
- * to an exception here so Python
- * callers see a clear error -- the CLI probes the same way but
- * tolerates the absence because it has a list of names to try.
- *
- * \param model      The model whose derived_field to call.
- * \param name       The derived field's name (e.g. "mu").
- * \param solver_obj The Python Solver instance (cast to PySolver&
- *                  internally).
- * \return An owned numpy array of shape (Nz, Ny, Nx) with the derived
- *         field's values on this rank's local slab.
- */
+// Returns an owned numpy array copied from a local scratch Field. Raises
+// ValueError if the model lacks `name` or field counts mismatch (A04).
 py::array_t<double> derived_field(const alouette::Model& model,
                                   const std::string& name,
-                                  py::object solver_obj) {
-  // Cast the Python Solver object back to PySolver&. Safe by
-  // construction: the binding only ever receives a registered
-  // Solver instance here (the .def() signature constrains the
-  // argument at the Python level).
-  auto& solver = solver_obj.cast<PySolver&>();
+                                  const PySolver& solver) {
   // The 2026-11-09 audit, A04: a model indexes `us` by its OWN field count,
   // so a shorter vector is out-of-bounds (measured: a GP model reading u[1]
   // past a one-element vector, then SIGSEGV in the interpreter). Refuse the
@@ -650,26 +622,32 @@ py::array_t<double> derived_field(const alouette::Model& model,
   }
   // CUDA state is staged to Host scratch first: Model::derived_field is a Host
   // callback and must never see a device Field. The returned array is owned.
-  std::vector<alouette::Field<double>> staged;
-  std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
-  const bool cuda = solver.solver().execution() == ExecutionKind::Cuda;
-  staged.reserve(static_cast<std::size_t>(solver.solver().n_fields()));
-  us.reserve(static_cast<std::size_t>(solver.solver().n_fields()));
-  for (int a = 0; a < solver.solver().n_fields(); ++a) {
-    if (cuda) {
-      staged.emplace_back("derived staging", solver.solver().field(a).extent(0),
-                          solver.solver().field(a).extent(1),
-                          solver.solver().field(a).extent(2));
-      staged.back().copy_from(solver.solver().field(a));
-      us.push_back(std::cref(staged.back()));
-    } else {
-      us.push_back(std::cref(solver.solver().field(a)));
+  bool ok = false;
+  alouette::Field<double> scratch(name, solver.solver().field(0).extent(0),
+                                  solver.solver().field(0).extent(1),
+                                  solver.solver().field(0).extent(2));
+  {
+    py::gil_scoped_release release;
+    std::vector<alouette::Field<double>> staged;
+    std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
+    const bool cuda = solver.solver().execution() == ExecutionKind::Cuda;
+    staged.reserve(static_cast<std::size_t>(solver.solver().n_fields()));
+    us.reserve(static_cast<std::size_t>(solver.solver().n_fields()));
+    for (int a = 0; a < solver.solver().n_fields(); ++a) {
+      if (cuda) {
+        staged.emplace_back("derived staging",
+                            solver.solver().field(a).extent(0),
+                            solver.solver().field(a).extent(1),
+                            solver.solver().field(a).extent(2));
+        staged.back().copy_from(solver.solver().field(a));
+        us.push_back(std::cref(staged.back()));
+      } else {
+        us.push_back(std::cref(solver.solver().field(a)));
+      }
     }
+    ok = model.derived_field(name, us, scratch);
   }
-  const auto& f0 = solver.solver().field(0);
-  alouette::Field<double> scratch(name, f0.extent(0), f0.extent(1),
-                                  f0.extent(2));
-  if (!model.derived_field(name, us, scratch)) {
+  if (!ok) {
     throw std::invalid_argument(
         "Model.derived_field: model '" + model.name() +
         "' does not provide '" + name + "'");

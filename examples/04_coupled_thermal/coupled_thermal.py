@@ -49,19 +49,16 @@ def interpolation_h(phi):
     return phi * phi * (3.0 - 2.0 * phi)
 
 
-def _refresh_derived(state):
+def _refresh_derived(model, state):
     """Compute and store derived `T` and `alpha` fields in `state`.
 
-    Transcribed from `ThermalPhaseField` because Python's
-    `Model.derived_field()` currently accepts only the legacy `Solver`.
-
+    \\param model `ThermalPhaseField` model providing `T` and `alpha`.
     \\param state FieldState holding `phi`, `H`, `T`, and `alpha`.
     """
-    phi = state.field_snapshot("phi")
-    enthalpy = state.field_snapshot("H")
-    h = interpolation_h(phi)
-    state.set_field_local("T", (enthalpy + LATENT * h) / CP)
-    state.set_field_local("alpha", h * ALPHA_ALPHA + (1.0 - h) * ALPHA_BETA)
+    state.set_field_local("T", model.derived_field("T", state, EVOLVED_FIELDS))
+    state.set_field_local(
+        "alpha", model.derived_field("alpha", state, EVOLVED_FIELDS)
+    )
 
 
 def _global_mean(state, name, grid):
@@ -135,7 +132,7 @@ def _run_body(steps, undercooling):
     phi0 = state.field_snapshot("phi")
     state.set_field_local("H", CP * t0 - LATENT * interpolation_h(phi0))
     state.copy_current_to_previous("H")
-    _refresh_derived(state)
+    _refresh_derived(model, state)
 
     # ---- 4. SpectralEvolutionProblem ---------------------------------------
     problem = alouette.SpectralEvolutionProblem("coupled_thermal", grid)
@@ -168,7 +165,7 @@ def _run_body(steps, undercooling):
         state.update()
         t += DT
         if n % SNAP_EVERY == 0:
-            _refresh_derived(state)
+            _refresh_derived(model, state)
             tmin, tmax = _global_min_max(state, "T")
             h_mean = _global_mean(state, "H", grid)
             phi_mean = _global_mean(state, "phi", grid)

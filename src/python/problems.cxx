@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -352,6 +353,102 @@ py::array_t<double> effective_tensor_numpy(
   std::memcpy(out.mutable_data(), vals.data(), vals.size() * sizeof(double));
   return out;
 }
+
+py::array_t<double> derived_field_from_state(
+    const alouette::Model& model, const std::string& name,
+    const PyFieldState& py_state,
+    std::optional<std::vector<std::string>> fields, bool previous) {
+  const alouette::FieldState& fs = py_state.state();
+  const int nf = model.n_fields();
+  if (nf <= 0) {
+    throw std::invalid_argument("Model.derived_field: model '" + model.name() +
+                                "' declares no fields");
+  }
+
+  std::vector<std::string> resolved;
+  if (fields.has_value()) {
+    if (static_cast<int>(fields->size()) != nf) {
+      throw std::invalid_argument(
+          "Model.derived_field: model '" + model.name() + "' declares " +
+          std::to_string(nf) + " field(s) but fields lists " +
+          std::to_string(fields->size()) + " field(s)");
+    }
+    resolved = std::move(*fields);
+  } else {
+    bool all_default_present = true;
+    std::vector<std::string> default_names;
+    default_names.reserve(static_cast<std::size_t>(nf));
+    for (int a = 0; a < nf; ++a) {
+      std::string dname = model.field_name(a);
+      if (!fs.has_field(dname)) {
+        all_default_present = false;
+        break;
+      }
+      default_names.push_back(std::move(dname));
+    }
+    if (all_default_present) {
+      resolved = std::move(default_names);
+    } else {
+      const std::vector<std::string> all_names = fs.field_names();
+      if (static_cast<int>(all_names.size()) == nf) {
+        resolved = all_names;
+      } else {
+        throw std::invalid_argument(
+            "Model.derived_field: model '" + model.name() + "' declares " +
+            std::to_string(nf) + " field(s) but FieldState carries " +
+            std::to_string(all_names.size()) +
+            " field(s) and does not match the model's default field names; "
+            "pass fields=[...] explicitly");
+      }
+    }
+  }
+
+  std::vector<const alouette::Field<double>*> src_fields;
+  src_fields.reserve(static_cast<std::size_t>(nf));
+  for (const std::string& fname : resolved) {
+    if (!fs.has_field(fname)) {
+      throw std::invalid_argument(
+          "Model.derived_field: FieldState has no field '" + fname + "'");
+    }
+    if (previous && !fs.has_history(fname)) {
+      throw std::invalid_argument("Model.derived_field: FieldState field '" +
+                                  fname + "' has no previous history");
+    }
+    src_fields.push_back(previous ? &fs.previous(fname) : &fs.current(fname));
+  }
+
+  const auto& f0 = *src_fields.front();
+  alouette::Field<double> scratch(name, f0.extent(0), f0.extent(1),
+                                  f0.extent(2));
+  bool ok = false;
+  {
+    py::gil_scoped_release release;
+    std::vector<alouette::Field<double>> staged;
+    std::vector<std::reference_wrapper<const alouette::Field<double>>> us;
+    staged.reserve(static_cast<std::size_t>(nf));
+    us.reserve(static_cast<std::size_t>(nf));
+    for (const alouette::Field<double>* src : src_fields) {
+      if (src->residency() == alouette::FieldResidency::Device) {
+        staged.emplace_back("derived staging", src->extent(0), src->extent(1),
+                            src->extent(2));
+        staged.back().copy_from(*src);
+        us.push_back(std::cref(staged.back()));
+      } else {
+        us.push_back(std::cref(*src));
+      }
+    }
+    ok = model.derived_field(name, us, scratch);
+  }
+  if (!ok) {
+    throw std::invalid_argument("Model.derived_field: model '" + model.name() +
+                                "' does not provide '" + name + "'");
+  }
+  const std::array<int, 3> shape3 = scratch.shape3();
+  py::array_t<double> out({shape3[2], shape3[1], shape3[0]});
+  std::memcpy(out.mutable_data(), scratch.host_data(),
+              static_cast<std::size_t>(out.size()) * sizeof(double));
+  return out;
+}
 /// \endcond
 
 }  // namespace
@@ -660,6 +757,20 @@ void bind_problems(py::module_& m) {
       .def("revert", &PyFieldState::revert)
       .def("check_finite", &PyFieldState::check_finite,
            py::arg("comm") = py::none());
+
+  // Attach the FieldState overload onto the existing Model registration.
+  auto model_cls = m.attr("Model");
+  py::class_<alouette::Model, std::unique_ptr<alouette::Model>>(model_cls)
+      .def("derived_field", &derived_field_from_state, py::arg("name"),
+           py::arg("state"), py::arg("fields") = std::nullopt,
+           py::arg("previous") = false,
+           "Recover a derived field directly from a FieldState. When `fields` "
+           "is omitted, resolves the model's field_name(a) entries if all are "
+           "present, or all FieldState fields in insertion order when the "
+           "count matches model.n_fields(); otherwise pass `fields=[...]` "
+           "explicitly. Set previous=True to evaluate on the previous (s0) "
+           "state. Device fields are staged to Host automatically. Returns an "
+           "owned numpy array shaped (Nz, Ny, Nx) for this rank's local slab.");
 
   // ---- BoundaryCondition --------------------------------------------------
   py::enum_<alouette::BoundarySide>(m, "BoundarySide",

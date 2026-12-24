@@ -113,11 +113,10 @@ Measured (`... out_grow 4000 0.5`):
 [`coupled_thermal.py`](coupled_thermal.py) runs the same composable workflow
 inside `with alouette.session():`, using `FieldState.periodic`,
 `TanhCircleCoefficient`, `SpectralEvolutionProblem`, and `VtiPostProcessing`
-(`argv[1]` = steps, `argv[2]` = undercooling). Because Python's
-`Model.derived_field()` currently accepts only the legacy `Solver`, `H` is
-initialized from the transcribed `enthalpy()` formula and `_refresh_derived()`
-updates `"T"` and `"alpha"` on each rank's local slab before writing VTI
-frames. Run from the repository root with the spack-env Python:
+(`argv[1]` = steps, `argv[2]` = undercooling). `H` is initialized from the
+enthalpy formula, and `_refresh_derived(model, state)` updates `"T"` and
+`"alpha"` directly via `model.derived_field(..., state, ["phi", "H"])` before
+writing VTI frames. Run from the repository root with the spack-env Python:
 
 ```bash
 source ./envAlouette.sh build

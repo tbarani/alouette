@@ -32,9 +32,9 @@ COND_BETA = 10.0
 def _run_body(steps):
     """Run the composable Python tour inside an active alouette session.
 
-    All live handles (FieldState, Problem, PostProcessing, Solver) stay in
-    this helper frame so they are released before ``alouette.session()`` exits
-    and calls ``finalize()``.
+    All live handles (FieldState, Problem, PostProcessing) stay in this helper
+    frame so they are released before ``alouette.session()`` exits and calls
+    ``finalize()``.
 
     \\param steps Number of time steps to execute.
     """
@@ -75,8 +75,9 @@ def _run_body(steps):
         )
 
     # ---- 4. evolution and homogenization problems --------------------------
+    gp_model = alouette.Model(MODEL)
     evolution = alouette.SpectralEvolutionProblem("gp_tour", grid)
-    evolution.set_model(MODEL, ["phi", "c"])
+    evolution.set_model(gp_model, ["phi", "c"])
     evolution.set_time_integrator("StabilizedSemiImplicit", evo_params)
     evolution.initialize(state)
 
@@ -135,18 +136,13 @@ def _run_body(steps):
                 f"  k_eff (xx, yy) = ({k_eff[0, 0]:.8g}, {k_eff[1, 1]:.8g})"
             )
 
-    # ---- 8. derived `mu` recovery on gp_fixture (legacy Solver helper) -----
-    # Model.derived_field(name, solver) recovers pointwise quantities such as
-    # `mu` from (phi, c) on the classic Solver wrapper.
-    gp_model = alouette.Model(MODEL)
-    mu_solver = alouette.Solver(grid, gp_model, dt=DT, fft="r2c")
-    global_shape = (grid.nz, grid.ny, grid.nx)
-    mu_solver.set_field(0, np.full(global_shape, 0.5))
-    mu_solver.set_field(1, np.full(global_shape, C0))
-    mu = gp_model.derived_field("mu", mu_solver)
+    # ---- 8. derived `mu` recovery on gp_fixture ----------------------------
+    # Model.derived_field(name, state, fields) recovers pointwise quantities
+    # such as `mu` directly from the evolved FieldState.
+    mu = gp_model.derived_field("mu", state, ["phi", "c"])
     if rank == 0:
         print(
-            f"  derived mu (at phi=0.5, c={C0}): "
+            f"  derived mu (from evolved state): "
             f"slab {mu.shape}, mean {float(np.mean(mu)):.6g}"
         )
         print(

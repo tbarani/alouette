@@ -234,8 +234,7 @@ composable `FieldState` (`make_periodic_state` / `FieldState.periodic`),
 `gpu.fission_io_2d/3d`, `gpu.step_assembly_2d/3d` and `gpu.cli_fission_gas`:
 the five evolved fields stay device-resident, VTK I/O stages them explicitly
 via `VtiPostProcessing`, and the seven derived arrays are recomputed for each
-frame from a staged Host copy (the Python mirror currently keeps a Host
-`Solver` scratch view because `Model.derived_field` expects `Solver`).
+frame directly from `FieldState` (staging to Host automatically on device).
 `--cuda-transport staged|aware` selects the distributed FFT transport policy
 (`staged` is the default; `aware` requires CUDA-aware MPI), and
 `--cuda-share-device` is for MPI correctness runs with several ranks on one GPU,

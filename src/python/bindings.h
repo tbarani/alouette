@@ -367,26 +367,23 @@ class PySolver {
 };
 
 /**
- * \brief Recover a derived field from the model. Defined in solver.cxx.
+ * \brief Recover a derived field from the model using a legacy Solver.
+ *        Defined in solver.cxx.
  *
- * Takes a py::object (the Python Solver instance) rather than PySolver&
- * directly, because pybind11's type system needs PySolver to be
- * registered with py::class_<PySolver> at the point of any .def() that
- * uses it in a signature -- and model.cxx is compiled independently
- * of solver.cxx. The cast is safe: the binding only ever receives a
- * Python Solver instance here.
+ * Returns an owned numpy array (not a zero-copy view) because the model writes
+ * into a local scratch Field. Raises ValueError when the model does not provide
+ * `name`, or when the model's field count differs from the solver's (A04).
  *
- * \param model      The model whose derived_field to call.
- * \param name       The derived field's name (e.g. "mu" on a
- *                  grand-potential model).
- * \param solver_obj The Python Solver instance (cast to PySolver&
- *                  internally).
+ * \param model  The model whose derived_field to call.
+ * \param name   The derived field's name (e.g. "mu" on a grand-potential
+ *               model).
+ * \param solver The Python Solver instance.
  * \return An owned numpy array of shape (Nz, Ny, Nx) with the derived
  *         field's values on this rank's local slab.
  */
 pybind11::array_t<double> derived_field(const alouette::Model& model,
                                         const std::string& name,
-                                        pybind11::object solver_obj);
+                                        const PySolver& solver);
 
 /**
  * \brief Look up a model by name in the generated registry.

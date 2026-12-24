@@ -29,9 +29,11 @@ void bind_thermal_phase_field(py::module_& m) {
       m, "ThermalPhaseField",
       "The coupled thermal / phase-field model, fields (phi, H). The "
       "temperature is NOT a field: recover it with "
-      "derived_field('T', solver); the conductivity in force with "
-      "derived_field('alpha', solver). Not in the JSON registry (it is "
-      "the one hand-written model), hence this direct constructor.")
+      "derived_field('T', state, ['phi', 'H']) (or derived_field('T', solver)); "
+      "the conductivity in force with derived_field('alpha', state, "
+      "['phi', 'H']) (or derived_field('alpha', solver)). Not in the JSON "
+      "registry (it is the one hand-written model), hence this direct "
+      "constructor.")
       .def(py::init([](double alpha_alpha, double alpha_beta, double latent,
                        double melting, double cp, double W, double kappa,
                        double L_phi, double stabilization) {
