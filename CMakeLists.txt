@@ -33,9 +33,17 @@ endif()
 #     transforms and ~2000x cheaper plan construction than FFTW with
 #     roundoff-only drift (docs/THEORY_FFT.md §6); FFTW remains one configure
 #     flag away (-DALOUETTE_HOST_FFT_BACKEND=FFTW).
-#   * ALOUETTE_REQUIRE_NO_FFTW is a CI/packaging enforcement switch: it refuses
-#     to configure unless BOTH the direct backend is POCKETFFT and the resolved
-#     heFFTe was built without FFTW.
+#   * ALOUETTE_ALLOW_FFTW is THE user-facing "build with FFTW or not" switch
+#     (opt-in-FFTW3 plan, 2026-12-24). OFF (default, licensing-clean builds):
+#     hard no-FFTW -- the direct backend must be POCKETFFT and the resolved
+#     heFFTe must be built ~fftw, else configure fails with the opt-in
+#     instructions. ON: FFTW3 may be linked -- the direct backend follows
+#     ALOUETTE_HOST_FFT_BACKEND and the periodic path follows the resolved
+#     heFFTe (fftw or stock, both qualified). Pair the default with a no-FFTW
+#     spack env (e.g. alouette-nofftw: heffte ~fftw +avx +avx512); opt in with
+#     -DALOUETTE_ALLOW_FFTW=ON against a +fftw env. Existing build trees keep
+#     their cached value across the default change. ALOUETTE_REQUIRE_NO_FFTW
+#     survives as a deprecated alias of OFF.
 set(ALOUETTE_HOST_FFT_BACKEND "POCKETFFT" CACHE STRING
     "Backend for local Host FFTs (RealLineTransform and BatchedR2C<HostExec>): FFTW or POCKETFFT")
 set_property(CACHE ALOUETTE_HOST_FFT_BACKEND PROPERTY STRINGS FFTW POCKETFFT)
@@ -45,8 +53,17 @@ if(NOT ALOUETTE_HOST_FFT_BACKEND IN_LIST _alouette_valid_host_fft_backends)
     "Invalid ALOUETTE_HOST_FFT_BACKEND='${ALOUETTE_HOST_FFT_BACKEND}'. "
     "Expected FFTW or POCKETFFT.")
 endif()
+option(ALOUETTE_ALLOW_FFTW
+       "Allow linking FFTW3 (direct backend opt-in and/or heFFTe+fftw periodic path). OFF (default) enforces a fully FFTW-free build; ON opts in" OFF)
 option(ALOUETTE_REQUIRE_NO_FFTW
-       "Fail configure if direct FFTW or the heFFTe FFTW backend is enabled" OFF)
+       "Deprecated alias of ALOUETTE_ALLOW_FFTW=OFF" OFF)
+if(NOT ALOUETTE_ALLOW_FFTW OR ALOUETTE_REQUIRE_NO_FFTW)
+  set(_alouette_no_fftw ON)
+  set(ALOUETTE_FFTW_PERMITTED OFF)
+else()
+  set(_alouette_no_fftw OFF)
+  set(ALOUETTE_FFTW_PERMITTED ON)
+endif()
 if(ALOUETTE_HOST_FFT_BACKEND STREQUAL "FFTW")
   set(ALOUETTE_WITH_FFTW TRUE)
 else()
@@ -94,21 +111,44 @@ else()
   set(ALOUETTE_HEFFTE_HAS_FFTW OFF)
 endif()
 
-# CI/packaging enforcement switch: refuse any configuration that still carries
+# No-FFTW enforcement (ALOUETTE_ALLOW_FFTW=OFF, or its deprecated alias
+# ALOUETTE_REQUIRE_NO_FFTW=ON): refuse any configuration that still carries
 # FFTW, whether directly (this project's own transforms) or transitively
 # (heFFTe's CPU backend).
-if(ALOUETTE_REQUIRE_NO_FFTW)
+if(_alouette_no_fftw)
   if(ALOUETTE_WITH_FFTW)
     message(FATAL_ERROR
-      "ALOUETTE_REQUIRE_NO_FFTW=ON but ALOUETTE_HOST_FFT_BACKEND=FFTW. "
-      "Select ALOUETTE_HOST_FFT_BACKEND=POCKETFFT.")
+      "ALOUETTE_ALLOW_FFTW is OFF (the default) but ALOUETTE_HOST_FFT_BACKEND="
+      "FFTW. Select ALOUETTE_HOST_FFT_BACKEND=POCKETFFT (the default), or opt "
+      "in to FFTW with -DALOUETTE_ALLOW_FFTW=ON.")
   endif()
   if(ALOUETTE_HEFFTE_HAS_FFTW)
     message(FATAL_ERROR
-      "ALOUETTE_REQUIRE_NO_FFTW=ON but the resolved heFFTe was built with FFTW "
-      "(Heffte_FFTW_FOUND=ON). Use a heFFTe built ~fftw.")
+      "ALOUETTE_ALLOW_FFTW is OFF (the default) but the resolved heFFTe was "
+      "built with FFTW (Heffte_FFTW_FOUND=ON). Either point "
+      "Heffte_DIR/CMAKE_PREFIX_PATH at a heFFTe built ~fftw (e.g. the "
+      "alouette-nofftw spack env: heffte ~fftw +avx +avx512), or opt in to "
+      "FFTW with -DALOUETTE_ALLOW_FFTW=ON.")
   endif()
 endif()
+
+# FFT provenance for the build stamp: the stock backend's ISA state rides on
+# Heffte::Heffte's PUBLIC INTERFACE_COMPILE_OPTIONS (-mfma -mavx, plus
+# -mavx512f -mavx512dq when heFFTe was built with Heffte_ENABLE_AVX512).
+get_target_property(_alouette_heffte_iface_opts Heffte::Heffte INTERFACE_COMPILE_OPTIONS)
+set(ALOUETTE_HEFFTE_HAS_AVX OFF)
+set(ALOUETTE_HEFFTE_HAS_AVX512 OFF)
+if(_alouette_heffte_iface_opts)
+  string(REPLACE ";" " " _alouette_heffte_iface_opts_str "${_alouette_heffte_iface_opts}")
+  if(_alouette_heffte_iface_opts_str MATCHES "(^| )-mavx512f( |$)")
+    set(ALOUETTE_HEFFTE_HAS_AVX512 ON)
+    set(ALOUETTE_HEFFTE_HAS_AVX ON)
+  elseif(_alouette_heffte_iface_opts_str MATCHES "(^| )-mavx( |$)")
+    set(ALOUETTE_HEFFTE_HAS_AVX ON)
+  endif()
+endif()
+unset(_alouette_heffte_iface_opts)
+unset(_alouette_heffte_iface_opts_str)
 
 # MPI is a transitive dep of heffte; surface it explicitly.
 find_package(MPI REQUIRED)

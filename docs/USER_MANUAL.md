@@ -50,6 +50,7 @@ scripts from different dependency environments in one shell.
 | MFront/MGIS | `./configureAlouette.sh build-mgis --mgis` | Enable/install TFEL and MGIS in the dependency environment first. This is a separate Host workflow. |
 | C++ only | `./configureAlouette.sh build -- -DALOUETTE_BUILD_PYTHON=OFF` | Disables pybind11, not SymPy code generation. `ALOUETTE_CODEGEN_PYTHON` selects the interpreter used by the generator. |
 | Host FFT backend | `./configureAlouette.sh build -- -DALOUETTE_HOST_FFT_BACKEND=FFTW` | Direct host transforms default to the vendored PocketFFT header; this flag restores the FFTW direct path. Independent of heFFTe's own CPU backend — see `docs/THEORY_FFT.md` §6. |
+| FFTW-free build | `./configureAlouette.sh build-nofftw` | `ALOUETTE_ALLOW_FFTW` defaults to OFF: any configure still carrying FFTW (direct or via heFFTe) fails with opt-in instructions. Pair with a no-FFTW spack env (heFFTe `~fftw +avx +avx512`, e.g. the `alouette-nofftw` env). Opt in with `-DALOUETTE_ALLOW_FFTW=ON` against a `+fftw` env. |
 
 The wrapper passes arguments after `--` to CMake. Reconfigure when adding a
 target or changing build options. `cmake --build build --target run-ctest`

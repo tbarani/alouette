@@ -60,13 +60,19 @@ else
 fi
 
 # --- 3. a declaration with NO IC keeps the old behaviour --------------------
-# spinodal_ch declares none, so it must still reproduce its anchor.
+# spinodal_ch declares none, so it must still reproduce its anchor. The anchor
+# is the free energy after 200 steps; its last printed digits are backend
+# roundoff (heFFTe+FFTW prints 6.27723884696, heFFTe stock prints
+# 6.27723884697; measured cross-backend drift ~2e-12 relative, 2026-12-24),
+# so the check is a documented relative tolerance, not a literal string match.
 out="$("$BIN" phase_field_run --model free_energies/spinodal_ch.json \
         --steps 200 --dt 0.05 --out "$tmp/c" 2>/dev/null || true)"
-if printf '%s' "$out" | grep -q "6.27723884696"; then
-  ok "a declaration with no initialCondition is unchanged (F = 6.27723884696)"
+f_val="$(printf '%s\n' "$out" | awk '/Lyapunov F/ {print $NF; exit}')"
+if awk -v f="$f_val" 'BEGIN { d = f - 6.27723884696; if (d < 0) d = -d;
+                              exit !(f != "" && d / 6.27723884696 <= 1e-10) }'; then
+  ok "a declaration with no initialCondition is unchanged (F = $f_val, within 1e-10 rel of 6.27723884696)"
 else
-  bad "a declaration with no initial_condition CHANGED"
+  bad "a declaration with no initial_condition CHANGED (F = ${f_val:-<unparsed>})"
 fi
 
 echo

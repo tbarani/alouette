@@ -29,6 +29,12 @@ std::string buildInfoJson() {
       {"features", {{"mgis", build_stamp::mgis},
           {"cudaExecution", cudaExecutionCompiled()},
           {"python_bindings_requested", build_stamp::python}}},
+      {"fft", {{"direct_backend", build_stamp::host_fft_backend},
+          {"fftw_allowed", build_stamp::allow_fftw},
+          {"periodic_backend",
+              build_stamp::heffte_has_fftw ? "heffte-fftw" : "heffte-stock"},
+          {"heffte_avx", build_stamp::heffte_has_avx},
+          {"heffte_avx512", build_stamp::heffte_has_avx512}}},
       {"binary_digest", nullptr}, {"reproducible_build_certified", false}}.dump();
 }
 }  // namespace alouette

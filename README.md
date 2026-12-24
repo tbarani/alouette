@@ -10,6 +10,9 @@ SymPy-generated free-energy derivatives. The direct host FFT backend
 (mixed-boundary transforms) defaults to the vendored PocketFFT header
 (`-DALOUETTE_HOST_FFT_BACKEND=FFTW` restores FFTW); the periodic spectral
 path runs on the resolved heFFTe's own CPU backend.
+`-DALOUETTE_ALLOW_FFTW=ON` opts in to FFTW; the default (OFF) enforces a fully
+FFTW-free build and fails loudly against a FFTW-carrying heFFTe — pair the
+default with a no-FFTW heFFTe env. See `docs/THEORY_FFT.md` §6.
 
 | Workflow | What it does | Start here |
 |---|---|---|

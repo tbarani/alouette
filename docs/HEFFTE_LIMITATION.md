@@ -163,4 +163,6 @@ for `2 × 2 × 16` at `np=8`. That is the signal to relax the guard in
 heFFTe 2.4.1 (`heffte@2.4.1 +fftw ~cuda ~mkl`), spack, OpenMPI 4.1.8, g++ 13.3,
 OpenMP Kokkos backend, Linux x86-64. The finding is about
 `make_procgrid2d`/`make_pencils` in `heffte_geometry.h`; it has not been reported
-upstream.
+upstream. The no-FFTW lanes (opt-in-FFTW3 plan) use `heffte@2.4.1 ~fftw ~cuda ~mkl`
+with `+avx`/`+avx512` (spack envs `alouette-nofftw`, `alouette-nofftw-avx`); the
+rank ceilings above are properties of heFFTe's reshape logic and apply to both.

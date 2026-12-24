@@ -131,10 +131,9 @@ closed form `-(1/4) k^2 h / [1 + h(S + M kappa k^4)]`. The filter itself is
 pinned by `ALOUETTE-MONO-1` and the PFHub gold samples and must not be moved
 silently.
 
-## 6. The direct host FFT backend: PocketFFT (default) vs FFTW
+## 6. The FFT backends and the FFTW switch
 
-Two INDEPENDENT backend controls exist, and conflating them was the central
-hazard of the FFTW3-removal plan:
+Three controls, easily conflated:
 
 - **`ALOUETTE_HOST_FFT_BACKEND`** (`POCKETFFT` default since 2026-12-24, `FFTW`
   opt-in) selects the backend of Alouette's OWN direct host transforms:
@@ -143,29 +142,66 @@ hazard of the FFTW3-removal plan:
   serve the mixed-boundary conduction path and `FieldRealTransform`.
 - **heFFTe's own CPU backend** is a property of the resolved heFFTe
   installation (`Heffte_FFTW_FOUND` → `ALOUETTE_HEFFTE_HAS_FFTW`), not of any
-  Alouette flag. The periodic spectral path (§3–§4) always runs on it; the
-  reference spack env builds heFFTe `+fftw`, and that stays.
+  Alouette flag. The periodic spectral path (§3–§4) always runs on it:
+  `heffte::backend::fftw` when the resolved heFFTe was built `+fftw`,
+  `heffte::backend::stock` otherwise. The stock backend is header-only and its
+  vectorisation is gated on the `Heffte_ENABLE_AVX`/`Heffte_ENABLE_AVX512`
+  config macros plus PUBLIC compile flags (`-mfma -mavx`, plus `-mavx512f
+  -mavx512dq` for AVX-512) — upstream defaults both options to OFF.
+- **`ALOUETTE_ALLOW_FFTW`** (OFF default, licensing-clean builds) is the
+  user-facing "build with FFTW or not" switch. OFF enforces a fully FFTW-free
+  configure: the direct backend must be POCKETFFT and the resolved heFFTe must
+  be `~fftw`, else FATAL_ERROR with opt-in instructions. ON opts in to FFTW.
+  Pair the default with a no-FFTW spack env (e.g. `alouette-nofftw`: heffte
+  `~fftw +avx +avx512`). `ALOUETTE_REQUIRE_NO_FFTW=ON` survives as a
+  deprecated alias of OFF. Existing build trees keep their cached value across
+  the default change; fresh configures default to FFTW-free.
 
-**Decision record (PR 3 go/no-go, 2026-12-24, "middle rule").** The direct
-default was flipped to PocketFFT; full FFTW removal (heFFTe `~fftw`, stock
-backend) was measured and REJECTED for the periodic path:
+**Decision record (2026-12-24), three data-driven steps:**
 
-- Direct transforms, micro-benchmark (`scripts/bench_host_fft_backend.sh`):
-  PocketFFT line transforms 2–6× faster than FFTW, plan construction ~2000×
-  cheaper (vendored header, no planner), batched r2c mixed (0.65–2.3×),
-  end-to-end neutral. Examples A/B (`scripts/bench_examples_ab.sh`, serial +
-  np2 + np4, 128²–1024²): the mixed-boundary conduction case is 1.3–2.4×
-  FASTER with no FFTW at all.
-- Periodic path with heFFTe stock (no FFTW): 1.0–3.5× SLOWER than heFFTe+FFTW
-  (worst: phase-field 512², ~3.1–3.5×), at serial, np2 and np4. Physics drift
-  is roundoff-only (Lyapunov ~1e-12 relative, k_eff ~10 digits, PCG iteration
-  counts identical, same-build determinism exact), but five recorded test
-  anchors calibrated against FFTW roundoff (1-ULP drift, conservation residual
-  ~1e-15) fail under stock and would need a re-pinning policy decision.
-- Keeping heFFTe+FFTW means FFTW is still linked in the default build; the
-  combined binary carries FFTW's GPL-2.0-or-later obligations (see `NOTICE`).
-  `ALOUETTE_REQUIRE_NO_FFTW=ON` remains the CI/packaging switch that refuses
-  any configure still carrying FFTW on either path.
+1. *PR 3 "middle rule".* The direct default flipped to PocketFFT:
+   micro-benchmark (`scripts/bench_host_fft_backend.sh`) measured 2–6× faster
+   line transforms, ~2000× cheaper plan construction, batched r2c mixed
+   (0.65–2.3×), end-to-end neutral; examples A/B
+   (`scripts/bench_examples_ab.sh`) measured the mixed-boundary conduction case
+   1.3–2.4× FASTER with no FFTW at all.
+2. *Opt-in-FFTW3 plan, Stage 1.* The first no-FFTW periodic measurement
+   (heFFTe stock) showed a 1.0–3.5× slowdown vs heFFTe+FFTW — but Gate 0 found
+   both heFFTe builds had `Heffte_ENABLE_AVX=OFF` (upstream default) on a host
+   with AVX-512. Rebuilt with AVX enabled (spack env-scoped package override
+   adding `+avx`/`+avx512` variants; stock is header-only, so the flags ride on
+   the consumer's compile line), the gap collapsed:
+
+   | stock vs heFFTe+fftw, B/A wall (median of 3 interleaved reps) | serial | np2 | np4 |
+   |---|---|---|---|
+   | phasefield 128²–1024², `+avx+avx512` | 1.06–1.22 | 1.04–1.19 | 0.96–1.19 |
+   | homogenization 64²–512², `+avx+avx512` | 1.06–1.17 | 1.02–1.13 | 1.00–1.17 |
+   | boundary (direct path, identical backend both sides — control) | 0.99–1.03 | 0.97–1.01 | 0.99–1.06 |
+   | phasefield 512², `+avx` only | 1.345 | — | — |
+
+   Worst case 1.221× (phasefield 512² serial, `+avx+avx512`); peak RSS
+   0.83–0.99× (LOWER on stock); physics drift roundoff-only (Lyapunov ~1e-12
+   relative, k_eff ~10 digits, PCG iteration counts identical), same-build
+   determinism exact. Host: Xeon Gold 6226R (Cascade Lake, AVX-512), g++ 11.4,
+   OpenMPI 4.1.8, `OMP_NUM_THREADS=1`.
+3. *Decision.* Threshold ≤1.25× wall adopted; the plan's early-exit gate
+   TRIGGERED — the ducc.fft evaluation is skipped. `ALOUETTE_ALLOW_FFTW`
+   defaults to OFF (this changeset), so fresh configures are FFTW-free unless
+   they opt in; the remaining PR 4 step is the env-level default flip (the
+   reference spack env still builds heFFTe `+fftw`, so opting in remains one
+   flag away and default builds against it fail loudly with instructions).
+   Builds that do link FFTW carry its GPL-2.0-or-later obligations in the
+   combined binary (see `NOTICE`).
+
+**Anchor hygiene.** Cross-backend roundoff moved two recorded pins under
+stock: `cli.initial_condition`'s printed free-energy anchor is now compared at
+1e-10 relative (observed cross-backend drift ~2e-12) instead of a literal
+string match, and `tests/test_r2c_cells.cxx`'s outer-iteration budget went
+2000 → 4000 (FFTW worst 1730, stock worst 2041 iterations on the reference
+host; the budget guards against divergence, the physics assertion is
+convergence to `kEtaTol`). The three other former stock failures
+(`fission_gas.python`, `m3.coupling`, `m5.contrast_1e4`) pass under AVX-512
+stock within their existing tolerances.
 
 **PocketFFT provenance and contract.** Vendored header-only under
 `src/fft/third_party/pocketfft/` (upstream mreineck/pocketfft branch `cpp`,
@@ -179,13 +215,17 @@ const; arbitrary non-monotonic strides are supported. Pinned by
 same binary gates both backends) and by the round-trip/anchor suites, which
 pass on both backends with only roundoff-level differences.
 
-**Consumer guard.** `AlouetteConfig.cmake` records all three choices
-(`ALOUETTE_HOST_FFT_BACKEND`, `ALOUETTE_WITH_FFTW`, `ALOUETTE_HEFFTE_HAS_FFTW`)
+**Consumer guard and provenance.** `AlouetteConfig.cmake` records the choices
+(`ALOUETTE_HOST_FFT_BACKEND`, `ALOUETTE_WITH_FFTW`, `ALOUETTE_HEFFTE_HAS_FFTW`,
+`ALOUETTE_ALLOW_FFTW`, `ALOUETTE_HEFFTE_HAS_AVX`, `ALOUETTE_HEFFTE_HAS_AVX512`)
 and refuses a consumer whose resolved heFFTe has a different FFTW state than
 the build's — the public `heffte_backend_t` member types change with
 `Heffte_ENABLE_FFTW`, so a silent mismatch is an ODR/ABI hazard. FFTW-backend
 builds install `FindFFTW3.cmake` beside the config; PocketFFT builds install
-none and add no FFTW dependency.
+none and add no FFTW dependency. Every run manifest's build provenance also
+records the FFT stack (`buildInfoJson()` "fft" object: direct backend, FFTW
+permission, periodic backend, heFFTe AVX/AVX-512 state), so benchmark and
+physics numbers always state which FFT stack produced them.
 
 ## 7. Where to read more
 

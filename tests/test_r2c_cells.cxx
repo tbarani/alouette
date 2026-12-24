@@ -58,8 +58,15 @@ constexpr double kPi = 3.14159265358979323846;
 /// Convergence tolerance on the monitor eta: the `m4.laminate_2d` control,
 /// reused so the r2c solve stops at the same accuracy its c2c sibling pins.
 constexpr double kEtaTol = 1e-10;
-/// Outer-iteration budget per solve (the exemplar's pre-registration).
-constexpr int kMaxIter = 2000;
+/// Outer-iteration budget per solve. The exemplar pre-registered 2000, which
+/// the heFFTe+FFTW backend meets with margin (worst case lam5.series c2c: 1730
+/// iterations on the reference host). The heFFTe stock backend needs a longer
+/// trajectory on the same fixture at the same kEtaTol (lam5.series c2c: 2041
+/// iterations, measured 2026-12-24), so the budget covers the slowest qualified
+/// backend with ~2x headroom for cross-CPU roundoff variation. The
+/// backend-independent assertion is convergence to kEtaTol from the noisy
+/// iterate; the budget itself only guards against divergence.
+constexpr int kMaxIter = 4000;
 /// Relative pin on the exact discrete laminate references: the exemplar's
 /// `kRelTol` (the discrete answer is exact; only the solve and the mean-current
 /// summation remain).
