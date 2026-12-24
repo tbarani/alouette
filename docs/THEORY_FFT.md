@@ -187,11 +187,12 @@ Three controls, easily conflated:
 3. *Decision.* Threshold ≤1.25× wall adopted; the plan's early-exit gate
    TRIGGERED — the ducc.fft evaluation is skipped. `ALOUETTE_ALLOW_FFTW`
    defaults to OFF (this changeset), so fresh configures are FFTW-free unless
-   they opt in; the remaining PR 4 step is the env-level default flip (the
-   reference spack env still builds heFFTe `+fftw`, so opting in remains one
-   flag away and default builds against it fail loudly with instructions).
-   Builds that do link FFTW carry its GPL-2.0-or-later obligations in the
-   combined binary (see `NOTICE`).
+   they opt in; the PR 4 CI lanes and install-tree verification landed with
+   `scripts/check_fft_lanes.sh` (below), leaving the env-level default flip
+   as the remaining step (the reference spack env still builds heFFTe
+   `+fftw`, so opting in remains one flag away and default builds against it
+   fail loudly with instructions). Builds that do link FFTW carry its
+   GPL-2.0-or-later obligations in the combined binary (see `NOTICE`).
 
 **Anchor hygiene.** Cross-backend roundoff moved two recorded pins under
 stock: `cli.initial_condition`'s printed free-energy anchor is now compared at
@@ -227,6 +228,28 @@ records the FFT stack (`buildInfoJson()` "fft" object: direct backend, FFTW
 permission, periodic backend, heFFTe AVX/AVX-512 state), so benchmark and
 physics numbers always state which FFT stack produced them.
 
+**Lane verification (opt-in plan PR 4 §2–§3).** `scripts/check_fft_lanes.sh`
+stage-installs the no-FFTW, opt-in-heFFTe and direct-FFTW build trees into a
+scratch prefix and asserts, on the INSTALLED artifacts: zero libfftw3 linkage
+(`readelf -d`, `ldd`, `nm -u`) with no `FindFFTW3.cmake`, no `FFTW3` target
+reference and no `fftw3.h` in the public headers for the no-FFTW tree (versus
+documented linkage and an installed `FindFFTW3.cmake` for the opt-in trees);
+the recorded config values; an external `find_package(Alouette)` consumer
+(example 16) configuring, building and RUNNING against each matching install;
+the ODR/ABI guard REFUSING both mismatch directions (no-FFTW install with a
+`+fftw` heFFTe, opt-in install with a `~fftw` heFFTe); a guard audit confining
+every `fftw_`/`FFTW3`/`heffte::backend::fftw` reference to the reviewed
+allowlist and the opt-in preprocessor/CMake guards; and a read-only parse of
+the candidate no-FFTW spack env's concretized lock (heffte present, fftw
+absent). Measured 2026-12-26 on the reference host: 47/47 checks pass. The
+same script runs in CI (`.github/workflows/ci.yml`, job `fft-opt-in-lanes`,
+which provisions Kokkos/heFFTe from source on hosted runners and also runs
+the full serial suite on the no-FFTW tree); the MPI suites run on the
+development host with the project test driver. The script is read-only
+towards the spack envs and build trees; `LANES`, `DEPS_PREFIX`,
+`FFTW_HEFFTE`, `STOCK_HEFFTE` and the build-tree variables adapt it to other
+dependency layouts.
+
 ## 7. Where to read more
 
 - Gotchas with measurements: `AGENTS.md` (FFT gotchas, M2 MPI gotchas),
@@ -234,5 +257,7 @@ physics numbers always state which FFT stack produced them.
 - r2c design, checks, benchmark: `DESIGN_R2C.md`.
 - Host backend selector, decision record, benchmarks: §6 above,
   `scripts/bench_host_fft_backend.sh`, `scripts/bench_examples_ab.sh`.
+- Install-tree lane verification (FFTW opt-in): `scripts/check_fft_lanes.sh`,
+  CI job `fft-opt-in-lanes`.
 - The integrator that consumes all of this: `THEORY_PHASE_FIELD.md` §2,
   `IMPLEMENTATION.md` §3.
