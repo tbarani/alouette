@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 cmake_minimum_required(VERSION 3.20)
 project(alouette_out_of_tree_example LANGUAGES CXX)

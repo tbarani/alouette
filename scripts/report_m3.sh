@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file report_m3.sh
 # \brief Spec §13: produce the machine-readable verification results.

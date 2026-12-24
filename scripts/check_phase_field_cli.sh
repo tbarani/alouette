@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file check_phase_field_cli.sh
 # \brief A10 (the 2026-11-09 audit): `phase_field_run` refuses an unknown

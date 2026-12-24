@@ -1,13 +1,13 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2026 Tommaso Barani
 /**
  * \file RealTransform.cxx
- * \brief RealTransform: FFTW r2r line transforms and the serial reference
+ * \brief RealTransform: host r2r line transforms (FFTW or PocketFFT backend,
+ *        selected by ALOUETTE_HOST_FFT_BACKEND) and the serial reference
  *        inverse of the mixed-boundary reference operator.
  * \author Tommaso Barani
  */
 #include "alouette/fft/RealTransform.h"
-#include "FftwLock.h"
 
 #include <cmath>
 #include <cstring>
@@ -18,7 +18,14 @@
 #include <stdexcept>
 #include <string>
 
+#if defined(ALOUETTE_HOST_FFT_FFTW)
+#include "FftwLock.h"
 #include <fftw3.h>
+#elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
+#include "third_party/pocketfft/pocketfft_hdronly.h"
+#else
+#error "RealTransform.cxx: define ALOUETTE_HOST_FFT_FFTW or ALOUETTE_HOST_FFT_POCKETFFT (CMake sets one from ALOUETTE_HOST_FFT_BACKEND)"
+#endif
 
 namespace alouette {
 namespace fft {
@@ -27,14 +34,15 @@ namespace {
 /// The pi this file needs, named rather than inlined (house rule 6).
 constexpr double kPi = 3.14159265358979323846;
 
-/// The factor FFTW's REDFT10/RODFT10 put in front of the sum, and the pair
-/// scale a forward/inverse round trip therefore multiplies by.
+/// The factor the REDFT10/RODFT10 forward puts in front of the sum (FFTW's
+/// and PocketFFT's shared convention), and the pair scale a forward/inverse
+/// round trip therefore multiplies by.
 constexpr double kForwardFactor = 2.0;
 
 /// The `4 sin^2(...)` numerator of the cell-centred eigenvalue.
 constexpr double kEigenNumerator = 4.0;
 
-/// The largest count FFTW and MPI can both carry in an `int`.
+/// The largest batch span an `int` index and MPI's int counts can both carry.
 constexpr double kMaxCount =
     static_cast<double>(std::numeric_limits<int>::max());
 
@@ -74,6 +82,7 @@ void requireBox(const Field<double>& f, int nx, int ny, const char* what) {
   }
 }
 
+#if defined(ALOUETTE_HOST_FFT_FFTW)
 /**
  * \brief Copy one batch, element by element, in place.
  *
@@ -82,6 +91,9 @@ void requireBox(const Field<double>& f, int nx, int ny, const char* what) {
  * (`istride == 1`, `idist == n`) take a memcpy; strided ones (a column
  * direction) a linear loop. Both layouts this class builds visit every element
  * of the box exactly once.
+ *
+ * Only the FFTW backend stages through instance-owned buffers; the PocketFFT
+ * backend reads and writes the caller's buffers directly.
  *
  * \param src     Source batch.
  * \param dst     Destination batch.
@@ -112,6 +124,7 @@ void copyBatch(const double* src, double* dst, int n, int howmany, int istride,
     }
   }
 }
+#endif  // defined(ALOUETTE_HOST_FFT_FFTW)
 
 }  // namespace
 
@@ -139,6 +152,7 @@ double realEigenvalue(RealBasis basis, int mode, int n, double h) {
 
 namespace detail {
 
+#if defined(ALOUETTE_HOST_FFT_FFTW)
 /**
  * \brief The FFTW resources of one line transform: aligned buffers and the two
  *        plans that read and write them.
@@ -215,6 +229,18 @@ struct RealLineTransformImpl {
     return plan;
   }
 };
+#elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
+/**
+ * \brief PocketFFT keeps no per-instance state.
+ *
+ * Plans are cached globally per transform length inside the header, and every
+ * `execute()` call reads and writes the caller's buffers directly (`data_in`
+ * is const and never modified; arbitrary byte strides are accepted), so there
+ * is nothing to plan or stage here. The pimpl remains so `RealLineTransform`'s
+ * layout and move semantics stay identical across backends.
+ */
+struct RealLineTransformImpl {};
+#endif
 
 }  // namespace detail
 
@@ -232,12 +258,13 @@ RealLineTransform::RealLineTransform(int n, RealBasis basis, int howmany,
                       1.0;
   if (span > kMaxCount) {
     throw std::invalid_argument(
-        "RealLineTransform: the batch span exceeds the largest count FFTW and "
-        "MPI can both carry");
+        "RealLineTransform: the batch span exceeds the largest count an int "
+        "index and MPI can both carry");
   }
   span_ = static_cast<int>(span);
 
   impl_ = std::make_unique<detail::RealLineTransformImpl>();
+#if defined(ALOUETTE_HOST_FFT_FFTW)
   const std::size_t bytes = static_cast<std::size_t>(span_) * sizeof(double);
   impl_->in = static_cast<double*>(fftw_malloc(bytes));
   impl_->out = static_cast<double*>(fftw_malloc(bytes));
@@ -254,6 +281,7 @@ RealLineTransform::RealLineTransform(int n, RealBasis basis, int howmany,
       impl_->makePlan(forward_kind, n_, howmany_, istride_, idist_);
   impl_->inverse_plan =
       impl_->makePlan(inverse_kind, n_, howmany_, istride_, idist_);
+#endif
 }
 
 RealLineTransform::~RealLineTransform() = default;
@@ -280,15 +308,42 @@ void RealLineTransform::execute(const double* in, double* out,
         "RealLineTransform: the input and output batches overlap; this "
         "transform keeps its input read-only and cannot do that in place");
   }
+#if defined(ALOUETTE_HOST_FFT_FFTW)
   copyBatch(in, impl_->in, n_, howmany_, istride_, idist_, 1.0);
   fftw_execute(backward ? impl_->inverse_plan : impl_->forward_plan);
-  // The forward multiplies by 2n; the inverse undoes exactly that, so a
-  // forward/inverse pair is the identity and a tensor product of per-axis
-  // inverses carries the full 1/(4 nx ny) without either axis knowing about
-  // the other.
+  // The forward carries a factor of 2 (kForwardFactor); the unnormalised
+  // forward/inverse round trip therefore multiplies by 2n, so the inverse
+  // divides by 2n. A forward/inverse pair is the identity and a tensor
+  // product of per-axis inverses carries the full 1/(4 nx ny) without either
+  // axis knowing about the other.
   const double scale =
       backward ? 1.0 / (kForwardFactor * static_cast<double>(n_)) : 1.0;
   copyBatch(impl_->out, out, n_, howmany_, istride_, idist_, scale);
+#elif defined(ALOUETTE_HOST_FFT_POCKETFFT)
+  // PocketFFT reads the caller's buffers directly: data_in is const and never
+  // modified, arbitrary (including non-monotonic) byte strides are accepted,
+  // and plans are cached globally per length inside the header -- so the FFTW
+  // backend's staging copies are unnecessary here. The scaling contract is
+  // identical: type 2 is the unnormalised forward (factor 2), type 3 the
+  // unnormalised inverse, and fct = 1/(2n) on the inverse makes the round trip
+  // the identity (pinned by tests/test_host_fft_backend.cxx).
+  const pocketfft::shape_t shape{static_cast<std::size_t>(howmany_),
+                                 static_cast<std::size_t>(n_)};
+  const pocketfft::stride_t stride{
+      static_cast<std::ptrdiff_t>(idist_) *
+          static_cast<std::ptrdiff_t>(sizeof(double)),
+      static_cast<std::ptrdiff_t>(istride_) *
+          static_cast<std::ptrdiff_t>(sizeof(double))};
+  const pocketfft::shape_t axes{1};
+  const int type = backward ? 3 : 2;
+  const double fct =
+      backward ? 1.0 / (kForwardFactor * static_cast<double>(n_)) : 1.0;
+  if (basis_ == RealBasis::CosineII) {
+    pocketfft::dct(shape, stride, stride, axes, type, in, out, fct, false, 1);
+  } else {
+    pocketfft::dst(shape, stride, stride, axes, type, in, out, fct, false, 1);
+  }
+#endif
 }
 
 RealTransform::RealTransform(int nx, int ny, double hx, double hy, RealBasis bx,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file checkpoint_restart.py
 # \brief Example 06 (Python mirror): FieldState HDF5 checkpoint and restart

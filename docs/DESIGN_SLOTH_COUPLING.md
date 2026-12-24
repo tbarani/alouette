@@ -369,6 +369,20 @@ SLOTH remains distributable LGPLv3 alone.** One recorded dissent: the deepseek s
 process-level by default; noted, not adopted. The SLOTH-side patch stays LGPLv3 in the SLOTH
 repository; the coupling glue in alouette is GPL-3.0-or-later.
 
+> **Addendum 2026-12-24 (supersedes the licence conclusion above, not the
+> architecture decision).** The sole copyright holder approved relicensing
+> alouette to **BSD-3-Clause**; every SPDX header, `LICENSE` and `NOTICE` now
+> say so, and the GPL-3.0-or-later references throughout this document
+> (including the §3.1 diagram) are historical. A linked SLOTH + alouette binary
+> now combines LGPLv3 (SLOTH) with permissive BSD-3-Clause (alouette), which
+> LGPLv3 explicitly permits; the section 4 conditions (notices, modification
+> and reverse-engineering rights, source/relink or suitable-shared-library
+> means) continue to apply to the SLOTH parts, so the SHARED-library coupling
+> build and the recorded distribution obligations stay as decided. One caveat
+> carries over: coupling environments that link an heFFTe built `+fftw` still
+> carry FFTW's GPL-2.0-or-later obligations in the combined binary (see
+> `NOTICE`); a no-FFTW coupling env (heFFTe `~fftw`) removes them.
+
 ---
 
 ## 3. The interface

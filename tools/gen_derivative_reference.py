@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file gen_derivative_reference.py
 # \brief Emit the sympy-computed reference table for the codegen cross-check.
@@ -119,7 +119,7 @@ def emit(out_path, out_dir):
                        [cap[a] for a in range(nf)]))
 
     lines = []
-    lines.append("// SPDX-License-Identifier: GPL-3.0-or-later")
+    lines.append("// SPDX-License-Identifier: BSD-3-Clause")
     lines.append("// Copyright 2026 Tommaso Barani")
     lines.append("/**")
     lines.append(f" * \\file {os.path.basename(out_path)}")

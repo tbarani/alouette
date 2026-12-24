@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2026 Tommaso Barani
 /**
  * \file BuildStamp.h
@@ -19,4 +19,9 @@ inline constexpr auto heffte_version = R"stamp(@STAMP_HEFFTE_VERSION@)stamp";
 inline constexpr auto hdf5_version = R"stamp(@STAMP_HDF5_VERSION@)stamp";
 inline constexpr bool mgis = @STAMP_MGIS@;
 inline constexpr bool python = @STAMP_PYTHON@;
+inline constexpr auto host_fft_backend = R"stamp(@STAMP_HOST_FFT_BACKEND@)stamp";
+inline constexpr bool allow_fftw = @STAMP_ALLOW_FFTW@;
+inline constexpr bool heffte_has_fftw = @STAMP_HEFFTE_HAS_FFTW@;
+inline constexpr bool heffte_has_avx = @STAMP_HEFFTE_HAS_AVX@;
+inline constexpr bool heffte_has_avx512 = @STAMP_HEFFTE_HAS_AVX512@;
 }

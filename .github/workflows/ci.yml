@@ -31,12 +31,129 @@ jobs:
           ./scripts/check_codegen_baseline.sh
           ./scripts/check_fission_gas_baseline.sh
 
-  # Build-and-test jobs (host-release, host-mpi, host-asan) are intentionally
-  # disabled. GitHub-hosted runners provide none of the required dependencies
-  # (Kokkos 4, heFFTe 2.4, MPI, FFTW3, HDF5, nlohmann_json, PNG, ZLIB), which
-  # this project provisions through Spack (see spack.yaml and
-  # docs/USER_MANUAL.md); the jobs failed at the first find_package on a bare
-  # runner. Build-and-test CI resumes once a dependency provisioning strategy
-  # for hosted runners is chosen (for example building Kokkos and heFFTe from
-  # source in the workflow, or a prebuilt dependency image). Do not re-enable
-  # these jobs without that strategy in place.
+  # FFTW opt-in lanes (opt_in_fftw3_stock_vs_ducc_fft_benchmark_plan.md PR 4
+  # §2-§3). The lane logic lives in scripts/check_fft_lanes.sh and runs
+  # identically on the development host against the Spack stack; this job
+  # reproduces it on a hosted runner.
+  #
+  # Provisioning strategy (the precondition for any build job on hosted
+  # runners): packaged dependencies come from apt; the two unpackaged ones
+  # (Kokkos 4, heFFTe 2.4.1) are built from source into $DEPS and cached
+  # between runs. heFFTe is built twice: `heffte-stock` (~fftw, AVX/AVX-512,
+  # the no-FFTW default candidate) and `heffte-fftw` (+fftw, the opt-in
+  # counterpart).
+  #
+  # Coverage split, deliberately: this job runs the full SERIAL suite on the
+  # no-FFTW tree plus every install-tree / external-consumer / guard-audit
+  # lane. The MPI suites (np up to 40) and the full opt-in suite need a
+  # bigger or self-hosted runner; they are executed on the development host
+  # with the same script and the project test driver.
+  fft-opt-in-lanes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DEPS: /home/runner/alouette-deps
+      ALOUETTE_PYTHON: /usr/bin/python3
+      OMP_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packaged dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git ripgrep \
+            libopenmpi-dev openmpi-bin \
+            libhdf5-openmpi-dev \
+            nlohmann-json3-dev libpng-dev zlib1g-dev \
+            libfftw3-dev libfftw3-mpi-dev \
+            python3 python3-pip
+          python3 -m pip install --break-system-packages sympy==1.14.0
+
+      - name: Restore cached source-built dependencies
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/alouette-deps
+          key: alouette-fft-deps-v1-kokkos4.7.04-heffte2.4.1
+
+      - name: Build Kokkos and heFFTe from source (on cache miss)
+        run: |
+          set -e
+          if [ ! -f "$DEPS/lib/cmake/Kokkos/KokkosConfig.cmake" ]; then
+            git clone --depth 1 --branch 4.7.04 https://github.com/kokkos/kokkos.git /tmp/kokkos
+            cmake -S /tmp/kokkos -B /tmp/kokkos-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" \
+              -DCMAKE_CXX_STANDARD=20 \
+              -DKokkos_ENABLE_OPENMP=ON -DKokkos_ENABLE_SERIAL=ON
+            cmake --build /tmp/kokkos-build -j4
+            cmake --install /tmp/kokkos-build
+          fi
+          if [ ! -f "$DEPS/heffte-stock/lib/cmake/Heffte/HeffteConfig.cmake" ]; then
+            git clone --depth 1 --branch v2.4.1 https://github.com/icl-utk-edu/heffte.git /tmp/heffte
+            cmake -S /tmp/heffte -B /tmp/heffte-stock-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+              -DCMAKE_INSTALL_PREFIX="$DEPS/heffte-stock" \
+              -DHeffte_ENABLE_FFTW=OFF -DHeffte_ENABLE_MKL=OFF \
+              -DHeffte_ENABLE_AVX=ON -DHeffte_ENABLE_AVX512=ON \
+              -DHeffte_ENABLE_PYTHON=OFF -DHeffte_ENABLE_FORTRAN=OFF
+            cmake --build /tmp/heffte-stock-build -j4
+            cmake --install /tmp/heffte-stock-build
+            cmake -S /tmp/heffte -B /tmp/heffte-fftw-build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+              -DCMAKE_INSTALL_PREFIX="$DEPS/heffte-fftw" \
+              -DHeffte_ENABLE_FFTW=ON -DHeffte_ENABLE_MKL=OFF \
+              -DHeffte_ENABLE_PYTHON=OFF -DHeffte_ENABLE_FORTRAN=OFF
+            cmake --build /tmp/heffte-fftw-build -j4
+            cmake --install /tmp/heffte-fftw-build
+          fi
+
+      - name: Configure and build the no-FFTW tree (full, for the serial suite)
+        run: |
+          cmake -S . -B build-stock -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$DEPS;$DEPS/heffte-stock" \
+            -DALOUETTE_ALLOW_FFTW=OFF -DALOUETTE_BUILD_PYTHON=OFF
+          cmake --build build-stock -j4
+
+      - name: Run the full serial suite on the no-FFTW tree
+        run: |
+          ctest --test-dir build-stock -LE mpi --output-on-failure -j4
+
+      - name: Configure and build the opt-in FFTW trees (install artifacts only)
+        run: |
+          cmake -S . -B build-fftwon -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$DEPS;$DEPS/heffte-fftw" \
+            -DALOUETTE_ALLOW_FFTW=ON -DALOUETTE_BUILD_PYTHON=OFF
+          cmake --build build-fftwon -j4 --target alouette alouette_core
+          cmake -S . -B build-direct-fftw -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$DEPS;$DEPS/heffte-fftw" \
+            -DALOUETTE_ALLOW_FFTW=ON -DALOUETTE_HOST_FFT_BACKEND=FFTW \
+            -DALOUETTE_BUILD_PYTHON=OFF
+          cmake --build build-direct-fftw -j4 --target alouette alouette_core
+
+      - name: Verify the FFTW lanes on the installed trees
+        env:
+          DEPS_PREFIX: /home/runner/alouette-deps
+          FFTW_HEFFTE: /home/runner/alouette-deps/heffte-fftw
+          STOCK_HEFFTE: /home/runner/alouette-deps/heffte-stock
+          CODEGEN_PYTHON: /usr/bin/python3
+          STOCK_BUILD: build-stock
+          FFTW_BUILD: build-fftwon
+          DIRECT_FFTW_BUILD: build-direct-fftw
+          STAGE_ROOT: /home/runner/fft-lanes-stage
+          LANES: stock fftw direct audit
+        run: bash scripts/check_fft_lanes.sh
+
+  # Build-and-test jobs (host-release, host-mpi, host-asan) remain
+  # intentionally disabled. GitHub-hosted runners provide none of the
+  # required dependencies (Kokkos 4, heFFTe 2.4, MPI, FFTW3, HDF5,
+  # nlohmann_json, PNG, ZLIB), which this project provisions through Spack
+  # (see spack.yaml and docs/USER_MANUAL.md); those jobs failed at the first
+  # find_package on a bare runner. The fft-opt-in-lanes job above is the
+  # exception: it provisions its own dependencies (apt + source-built Kokkos
+  # and heFFTe) and covers the FFTW opt-in verification. Do not re-enable the
+  # general build jobs without a dependency provisioning strategy in place
+  # (for example a prebuilt dependency image). MPI suites additionally need
+  # a runner with enough slots for the np ceilings (up to np=40).

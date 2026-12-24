@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file verify_png_gray.py
 # \brief Re-read a grayscale PNG with PIL -- an INDEPENDENT decoder -- and dump

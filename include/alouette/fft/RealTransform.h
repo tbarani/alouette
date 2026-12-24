@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 // Copyright 2026 Tommaso Barani
 /**
  * \file RealTransform.h
@@ -56,10 +56,11 @@ struct RealLineTransformImpl;  // opaque; defined in RealTransform.cxx
 }  // namespace detail
 
 /**
- * \brief A batched, strided, one-axis real transform (FFTW r2r, RAII).
+ * \brief A batched, strided, one-axis real transform (host r2r, RAII).
  *
- * The conventions are FFTW's own and are the ones the mixed-boundary path is
- * written against:
+ * The backend is selected at configure time by `ALOUETTE_HOST_FFT_BACKEND`
+ * (`FFTW` or `POCKETFFT`); both implement the same conventions, which are
+ * FFTW's own and are the ones the mixed-boundary path is written against:
  *
  * \verbatim
  *   CosineII:  forward  REDFT10  c_p = 2   sum_i u_i cos(pi p (i+1/2)/n)
@@ -141,6 +142,11 @@ class RealLineTransform {
    * \param out Batch of `howmany` coefficient lines, same layout. Must not
    *            alias `in`.
    * \throws std::invalid_argument If `in` and `out` alias.
+   *
+   * Thread safety: on FFTW builds the plans execute on instance-owned staging
+   * buffers, so concurrent `forward`/`inverse` calls on ONE instance are not
+   * safe (existing behavior); the PocketFFT backend carries no per-instance
+   * state and reads/writes the caller's buffers directly.
    */
   void forward(const double* in, double* out) const;
 

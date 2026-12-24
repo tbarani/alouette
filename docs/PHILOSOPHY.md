@@ -71,11 +71,15 @@ environment changes, re-measure before planning on the old fact.
 
 ## 8. Licensing is a consequence, not a label
 
-GPL-3.0-or-later is enacted (`LICENSE`, SPDX in every file) because FFTW is
-GPLv2+ and Kokkos is Apache-2.0 (GPLv3-compatible but not GPLv2-compatible), so
-GPL-3.0-or-later is the only family that fits while FFTW is linked. Never
-declare bare "GPL". If the license ever changes to permissive, switch heFFTe to
-`stock`/`+mkl` and drop FFTW.
+BSD-3-Clause is enacted (`LICENSE`, SPDX in every file) because the dependency
+stack is permissive — Kokkos is Apache-2.0, heFFTe and PocketFFT are
+BSD-3-Clause — and the sole copyright holder approved the permissive license
+(2026-12). The earlier GPL-3.0-or-later choice was driven by FFTW (GPLv2+)
+being linked; any build that still links FFTW (the `FFTW` host backend, or an
+heFFTe built `+fftw`, including the SLOTH coupling environment) still carries
+FFTW's GPL obligations in the combined binary — see `NOTICE`. No-FFTW
+configurations (POCKETFFT backend with an heFFTe built `~fftw`) carry no
+copyleft dependency.
 
 ## 9. The standing operational rules
 

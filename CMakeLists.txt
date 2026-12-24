@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 cmake_minimum_required(VERSION 3.22)
 # C is enabled for HDF5 discovery: FindHDF5 locates the C library (HDF5's
@@ -20,6 +20,54 @@ if(ALOUETTE_WITH_GPU AND ALOUETTE_WITH_MGIS)
     "ALOUETTE_WITH_GPU=ON with ALOUETTE_WITH_MGIS=ON is not supported. "
     "Use separate GPU and host MGIS build directories; CUDA/MGIS integration "
     "has not been qualified.")
+endif()
+
+# Host FFT backend selector (FFTW3-removal plan PR 2; default flipped to
+# POCKETFFT by the PR 3 go/no-go of 2026-12-24, "middle rule": PocketFFT direct
+# + heFFTe keeps its own FFTW backend). Two INDEPENDENT controls:
+#   * ALOUETTE_HOST_FFT_BACKEND picks the backend of the DIRECT host transforms
+#     (RealLineTransform in fft/RealTransform.cxx and BatchedR2C<HostExec> in
+#     fft/BatchedR2C.cxx). It says nothing about heFFTe's own CPU backend,
+#     which keeps whatever the resolved heFFTe was built with (FFTW in the
+#     reference spack env). Default POCKETFFT: measured 2-6x faster line
+#     transforms and ~2000x cheaper plan construction than FFTW with
+#     roundoff-only drift (docs/THEORY_FFT.md §6); FFTW remains one configure
+#     flag away (-DALOUETTE_HOST_FFT_BACKEND=FFTW).
+#   * ALOUETTE_ALLOW_FFTW is THE user-facing "build with FFTW or not" switch
+#     (opt-in-FFTW3 plan, 2026-12-24). OFF (default, licensing-clean builds):
+#     hard no-FFTW -- the direct backend must be POCKETFFT and the resolved
+#     heFFTe must be built ~fftw, else configure fails with the opt-in
+#     instructions. ON: FFTW3 may be linked -- the direct backend follows
+#     ALOUETTE_HOST_FFT_BACKEND and the periodic path follows the resolved
+#     heFFTe (fftw or stock, both qualified). Pair the default with a no-FFTW
+#     spack env (e.g. alouette-nofftw: heffte ~fftw +avx +avx512); opt in with
+#     -DALOUETTE_ALLOW_FFTW=ON against a +fftw env. Existing build trees keep
+#     their cached value across the default change. ALOUETTE_REQUIRE_NO_FFTW
+#     survives as a deprecated alias of OFF.
+set(ALOUETTE_HOST_FFT_BACKEND "POCKETFFT" CACHE STRING
+    "Backend for local Host FFTs (RealLineTransform and BatchedR2C<HostExec>): FFTW or POCKETFFT")
+set_property(CACHE ALOUETTE_HOST_FFT_BACKEND PROPERTY STRINGS FFTW POCKETFFT)
+set(_alouette_valid_host_fft_backends FFTW POCKETFFT)
+if(NOT ALOUETTE_HOST_FFT_BACKEND IN_LIST _alouette_valid_host_fft_backends)
+  message(FATAL_ERROR
+    "Invalid ALOUETTE_HOST_FFT_BACKEND='${ALOUETTE_HOST_FFT_BACKEND}'. "
+    "Expected FFTW or POCKETFFT.")
+endif()
+option(ALOUETTE_ALLOW_FFTW
+       "Allow linking FFTW3 (direct backend opt-in and/or heFFTe+fftw periodic path). OFF (default) enforces a fully FFTW-free build; ON opts in" OFF)
+option(ALOUETTE_REQUIRE_NO_FFTW
+       "Deprecated alias of ALOUETTE_ALLOW_FFTW=OFF" OFF)
+if(NOT ALOUETTE_ALLOW_FFTW OR ALOUETTE_REQUIRE_NO_FFTW)
+  set(_alouette_no_fftw ON)
+  set(ALOUETTE_FFTW_PERMITTED OFF)
+else()
+  set(_alouette_no_fftw OFF)
+  set(ALOUETTE_FFTW_PERMITTED ON)
+endif()
+if(ALOUETTE_HOST_FFT_BACKEND STREQUAL "FFTW")
+  set(ALOUETTE_WITH_FFTW TRUE)
+else()
+  set(ALOUETTE_WITH_FFTW FALSE)
 endif()
 
 # C++20 (MGIS 3 requires it; everyone else is happy with it)
@@ -50,6 +98,57 @@ find_package(Kokkos 4 REQUIRED)
 # heFFTe installs `HeffteConfig.cmake` (capital H) and exports the imported
 # target `Heffte::Heffte` (which pulls in the FFTW backend and MPI).
 find_package(Heffte 2.4 REQUIRED)
+
+# The authoritative FFTW-state query for the RESOLVED heFFTe, verified against
+# the installed HeffteConfig.cmake of heFFTe 2.4.1: that file sets
+# Heffte_FFTW_FOUND to "ON"/"OFF" and creates the Heffte::FFTW imported target
+# exactly when heFFTe was built with FFTW (Gate 0 of the FFTW3-removal plan).
+# This is a property of the heFFTe installation, independent of
+# ALOUETTE_HOST_FFT_BACKEND.
+if(Heffte_FFTW_FOUND)
+  set(ALOUETTE_HEFFTE_HAS_FFTW ON)
+else()
+  set(ALOUETTE_HEFFTE_HAS_FFTW OFF)
+endif()
+
+# No-FFTW enforcement (ALOUETTE_ALLOW_FFTW=OFF, or its deprecated alias
+# ALOUETTE_REQUIRE_NO_FFTW=ON): refuse any configuration that still carries
+# FFTW, whether directly (this project's own transforms) or transitively
+# (heFFTe's CPU backend).
+if(_alouette_no_fftw)
+  if(ALOUETTE_WITH_FFTW)
+    message(FATAL_ERROR
+      "ALOUETTE_ALLOW_FFTW is OFF (the default) but ALOUETTE_HOST_FFT_BACKEND="
+      "FFTW. Select ALOUETTE_HOST_FFT_BACKEND=POCKETFFT (the default), or opt "
+      "in to FFTW with -DALOUETTE_ALLOW_FFTW=ON.")
+  endif()
+  if(ALOUETTE_HEFFTE_HAS_FFTW)
+    message(FATAL_ERROR
+      "ALOUETTE_ALLOW_FFTW is OFF (the default) but the resolved heFFTe was "
+      "built with FFTW (Heffte_FFTW_FOUND=ON). Either point "
+      "Heffte_DIR/CMAKE_PREFIX_PATH at a heFFTe built ~fftw (e.g. the "
+      "alouette-nofftw spack env: heffte ~fftw +avx +avx512), or opt in to "
+      "FFTW with -DALOUETTE_ALLOW_FFTW=ON.")
+  endif()
+endif()
+
+# FFT provenance for the build stamp: the stock backend's ISA state rides on
+# Heffte::Heffte's PUBLIC INTERFACE_COMPILE_OPTIONS (-mfma -mavx, plus
+# -mavx512f -mavx512dq when heFFTe was built with Heffte_ENABLE_AVX512).
+get_target_property(_alouette_heffte_iface_opts Heffte::Heffte INTERFACE_COMPILE_OPTIONS)
+set(ALOUETTE_HEFFTE_HAS_AVX OFF)
+set(ALOUETTE_HEFFTE_HAS_AVX512 OFF)
+if(_alouette_heffte_iface_opts)
+  string(REPLACE ";" " " _alouette_heffte_iface_opts_str "${_alouette_heffte_iface_opts}")
+  if(_alouette_heffte_iface_opts_str MATCHES "(^| )-mavx512f( |$)")
+    set(ALOUETTE_HEFFTE_HAS_AVX512 ON)
+    set(ALOUETTE_HEFFTE_HAS_AVX ON)
+  elseif(_alouette_heffte_iface_opts_str MATCHES "(^| )-mavx( |$)")
+    set(ALOUETTE_HEFFTE_HAS_AVX ON)
+  endif()
+endif()
+unset(_alouette_heffte_iface_opts)
+unset(_alouette_heffte_iface_opts_str)
 
 # MPI is a transitive dep of heffte; surface it explicitly.
 find_package(MPI REQUIRED)
@@ -85,31 +184,38 @@ find_package(ZLIB REQUIRED)
 # decoding in io/png.cxx. View-first resolution via CMAKE_PREFIX_PATH.
 find_package(PNG REQUIRED)
 
-# FFTW3, discovered DIRECTLY.
-# heFFTe links FFTW for its own backend, and that linkage is not a portable
-# promise that the FFTW headers and symbols reach us as public transitives --
-# the mixed-boundary path calls fftw_plan_many_r2r itself (DCT-II / DST-II:
-# heFFTe has no real-to-real transforms at all), so it owns its dependency.
+# FFTW3, discovered DIRECTLY, only when ALOUETTE_HOST_FFT_BACKEND=FFTW.
+# The direct host transforms that need it are fft/RealTransform.cxx
+# (fftw_plan_many_r2r: DCT-II/DST-II line transforms of the mixed-boundary
+# path) and fft/BatchedR2C.cxx (fftw_plan_many_dft_r2c/c2r: the host batched
+# half-spectrum transforms behind FieldRealTransform). heFFTe's own CPU
+# backend is a SEPARATE question governed by the heFFTe build
+# (ALOUETTE_HEFFTE_HAS_FFTW above); this find_package covers only Alouette's
+# own calls, because heFFTe's linkage is not a portable promise that the FFTW
+# headers and symbols reach us as public transitives.
 #
 # CMake ships no FindFFTW3 module and upstream's own config is unusable here (it
 # sets FFTW3_LIBRARIES to the bare name `fftw3`, points includes at the
 # concretized spec's store path instead of the view, and exports no imported
 # target), so the discovery lives in cmake/FindFFTW3.cmake: view-first through
 # CMAKE_PREFIX_PATH, never a hard-coded store hash. That module is also
-# installed beside AlouetteConfig.cmake, so the installed export names the
-# FFTW3::FFTW3 target and a downstream find_dependency(FFTW3) resolves it
-# exactly as this build did -- instead of the export baking the absolute path
-# of this host's spack view. The measured hazard the module guards (two
-# libfftw3 in one process, fftw_malloc and fftw_plan_many_r2r binding to
+# installed beside AlouetteConfig.cmake (only for FFTW builds), so the installed
+# export names the FFTW3::FFTW3 target and a downstream find_dependency(FFTW3)
+# resolves it exactly as this build did -- instead of the export baking the
+# absolute path of this host's spack view. The measured hazard the module guards
+# (two libfftw3 in one process, fftw_malloc and fftw_plan_many_r2r binding to
 # different libraries) is documented at the top of that file.
 #
 # The serial library is the right one: each rank transforms its own lines and
 # exchanges the result with MPI transposes, so no fftw_mpi plan is created and
 # libfftw3_threads is not used either (FFTW runs one thread per rank, Kokkos
-# included).
+# included). The POCKETFFT backend needs no discovery at all: the header is
+# vendored under src/fft/third_party/pocketfft/ and compiled privately.
 # Local CMake modules (FindFFTW3.cmake here, AlouetteCodegen.cmake below).
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
-find_package(FFTW3 REQUIRED)
+if(ALOUETTE_WITH_FFTW)
+  find_package(FFTW3 REQUIRED)
+endif()
 
 # Standard installation directories and package config helpers
 include(GNUInstallDirs)
@@ -405,14 +511,20 @@ write_basic_package_version_file(
 install(FILES
   "${PROJECT_BINARY_DIR}/AlouetteConfig.cmake"
   "${PROJECT_BINARY_DIR}/AlouetteConfigVersion.cmake"
-  # CMake ships no FindFFTW3 module and AlouetteConfig.cmake calls
-  # find_dependency(FFTW3), so the module must travel with the package: without
-  # it a downstream find_package(Alouette) fails on an unknown module instead
-  # of resolving the FFT stack.
-  "${PROJECT_SOURCE_DIR}/cmake/FindFFTW3.cmake"
   "${PROJECT_SOURCE_DIR}/cmake/AlouetteCodegen.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Alouette
 )
+# FindFFTW3.cmake travels with the package ONLY for FFTW builds: CMake ships no
+# FindFFTW3 module and an FFTW-build AlouetteConfig.cmake calls
+# find_dependency(FFTW3), so without the module a downstream find_package(Alouette)
+# would fail on an unknown module instead of resolving the FFT stack. A
+# POCKETFFT build's config never looks FFTW3 up and must not install the module.
+if(ALOUETTE_WITH_FFTW)
+  install(FILES
+    "${PROJECT_SOURCE_DIR}/cmake/FindFFTW3.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Alouette
+  )
+endif()
 install(FILES
   "${PROJECT_SOURCE_DIR}/tools/codegen_physics.py"
   "${PROJECT_SOURCE_DIR}/tools/codegen_free_energy.py"

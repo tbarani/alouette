@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 @PACKAGE_INIT@
 # Preserve PACKAGE_PREFIX_DIR before find_dependency() calls overwrite it.
@@ -9,16 +9,49 @@ include(CMakeFindDependencyMacro)
 find_dependency(Kokkos 4)
 find_dependency(Heffte 2.4)
 
-# CMake ships no FindFFTW3 module: ours is installed beside this file, and
-# find_dependency searches CMAKE_MODULE_PATH, so lend it this directory for the
-# call and restore the caller's path afterwards. The order matters -- Heffte is
-# found first so FindFFTW3 can prefer the FFT stack heFFTe already loaded and
-# refuse a second libfftw3 in the process.
-set(_alouette_saved_module_path "${CMAKE_MODULE_PATH}")
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
-find_dependency(FFTW3)
-set(CMAKE_MODULE_PATH "${_alouette_saved_module_path}")
-unset(_alouette_saved_module_path)
+# Record what this build was configured with (root CMakeLists.txt).
+set(ALOUETTE_HOST_FFT_BACKEND "@ALOUETTE_HOST_FFT_BACKEND@")
+set(ALOUETTE_WITH_FFTW @ALOUETTE_WITH_FFTW@)
+set(ALOUETTE_HEFFTE_HAS_FFTW @ALOUETTE_HEFFTE_HAS_FFTW@)
+set(ALOUETTE_ALLOW_FFTW @ALOUETTE_FFTW_PERMITTED@)
+set(ALOUETTE_HEFFTE_HAS_AVX @ALOUETTE_HEFFTE_HAS_AVX@)
+set(ALOUETTE_HEFFTE_HAS_AVX512 @ALOUETTE_HEFFTE_HAS_AVX512@)
+
+# Consistency guard: the consumer's resolved heFFTe must have the SAME FFTW
+# state this build was made against. heffte_backend_t (public
+# include/alouette/fft/HeffteBackend.h) changes the member types of
+# HeffteBackendC2C/HeffteBackendR2C with Heffte_ENABLE_FFTW, so a silent
+# mismatch is an ODR/ABI hazard, not a warning. The query is the same
+# authoritative one the build used: HeffteConfig.cmake sets Heffte_FFTW_FOUND.
+if(Heffte_FFTW_FOUND)
+  set(_alouette_consumer_heffte_fftw ON)
+else()
+  set(_alouette_consumer_heffte_fftw OFF)
+endif()
+if(NOT "${_alouette_consumer_heffte_fftw}" STREQUAL "${ALOUETTE_HEFFTE_HAS_FFTW}")
+  message(FATAL_ERROR
+    "Alouette was built against an heFFTe with FFTW "
+    "${ALOUETTE_HEFFTE_HAS_FFTW}, but the heFFTe resolved for this consumer "
+    "has FFTW ${_alouette_consumer_heffte_fftw}. Point CMAKE_PREFIX_PATH at "
+    "the matching heFFTe installation; mixing the two changes the public "
+    "backend types (ODR/ABI mismatch).")
+endif()
+unset(_alouette_consumer_heffte_fftw)
+
+# FFTW is a dependency only of FFTW-backend builds
+# (ALOUETTE_HOST_FFT_BACKEND=FFTW). CMake ships no FindFFTW3 module: ours is
+# installed beside this file, and find_dependency searches CMAKE_MODULE_PATH,
+# so lend it this directory for the call and restore the caller's path
+# afterwards. The order matters -- Heffte is found first so FindFFTW3 can
+# prefer the FFT stack heFFTe already loaded and refuse a second libfftw3 in
+# the process. POCKETFFT builds skip this entirely and install no FindFFTW3.
+if(ALOUETTE_WITH_FFTW)
+  set(_alouette_saved_module_path "${CMAKE_MODULE_PATH}")
+  list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
+  find_dependency(FFTW3)
+  set(CMAKE_MODULE_PATH "${_alouette_saved_module_path}")
+  unset(_alouette_saved_module_path)
+endif()
 
 find_dependency(MPI)
 find_dependency(nlohmann_json 3)

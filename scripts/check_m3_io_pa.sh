@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Tommaso Barani
 # \file check_m3_io_pa.sh
 # \brief Spec §11 IO-01/IO-02 and PA-01/PA-02, on the grand-potential fixture.

@@ -1,7 +1,10 @@
 # heFFTe rank ceiling: the empty pencil, and the real bound
 
 **Status:** ceiling LIFTED for 3D (two-axis split). One residual gap, §6.
-**Affects:** the `np` upper bound of every distributed run.
+**Affects:** the `np` upper bound of every distributed run on the periodic
+spectral path. **Scope:** heFFTe only — the direct host transforms of the
+mixed-boundary path default to the vendored PocketFFT backend and do not go
+through heFFTe at all (`docs/THEORY_FFT.md` §6).
 **Pinned by:** `tests/test_heffte_rank_ceiling.cxx` (`ctest -R m2.rank_ceiling_refused`)
 and `tests/test_m2_multiaxis.cxx` (`ctest -R m2.multiaxis`).
 
@@ -160,4 +163,6 @@ for `2 × 2 × 16` at `np=8`. That is the signal to relax the guard in
 heFFTe 2.4.1 (`heffte@2.4.1 +fftw ~cuda ~mkl`), spack, OpenMPI 4.1.8, g++ 13.3,
 OpenMP Kokkos backend, Linux x86-64. The finding is about
 `make_procgrid2d`/`make_pencils` in `heffte_geometry.h`; it has not been reported
-upstream.
+upstream. The no-FFTW lanes (opt-in-FFTW3 plan) use `heffte@2.4.1 ~fftw ~cuda ~mkl`
+with `+avx`/`+avx512` (spack envs `alouette-nofftw`, `alouette-nofftw-avx`); the
+rank ceilings above are properties of heFFTe's reshape logic and apply to both.
